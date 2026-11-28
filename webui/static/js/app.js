@@ -81,6 +81,121 @@ function safeColor(v, fb) {
 
 function chartTheme() { return { grid: cssVar('--chart-grid') || 'rgba(128,128,128,0.1)', text: cssVar('--chart-text') || '#888' }; }
 
+// ═════════════════════════════════════════════════════════════════════════
+// [v1.28.6] VOCABULARY COLOR SCHEMES (client mirror) — the user's
+// conditional-formatting rules for tickers + ISINs, in the same pill
+// style as the Insiders cargo/tipo badges (border + text in the hue,
+// background = the same hue at ~8% alpha, hex suffix '14').
+//
+// The Python side lives in skills/_colors/vocab.py (THE registry —
+// cargo/tipo/ativo/ticker/ISIN); these two dicts mirror it for the
+// client-rendered ticker surfaces (Painel cards + rankings, carteira,
+// observados, screener). tests/webui/test_v128_6.py asserts both
+// sides stay identical (anti-drift). Keep the literals JSON-parseable
+// (quoted keys) — the test reads them straight from this file.
+//   ending 3  (ON)   -> yellow  #ca8a04    ISIN ACNOR
+//   ending 4  (PN)   -> green   #16a34a    ISIN ACNPR
+//   ending 5  (PNA)  -> violet  #7c3aed    ISIN ACNPA
+//   ending 6  (PNB)  -> rose    #be185d    ISIN ACNPB
+//   ending 11 (UNIT) -> sky     #0369a1    ISIN CDAM
+//   endings 32-39 (BDR)        -> orange   #ea580c
+// ═════════════════════════════════════════════════════════════════════════
+var TK_SUFFIX_COLORS = {
+  "3": "#ca8a04", "4": "#16a34a", "5": "#7c3aed",
+  "6": "#be185d", "11": "#0369a1", "BDR": "#ea580c"
+};
+var TK_SUFFIX_LABELS = {
+  "3": "ON — Ação Ordinária", "4": "PN — Ação Preferencial",
+  "5": "PNA — Preferencial Classe A", "6": "PNB — Preferencial Classe B",
+  "11": "UNIT — Units / FIIs / ETFs", "BDR": "BDR — Brazilian Depositary Receipts"
+};
+var TK_FALLBACK_HUES = ["#0ea5e9", "#8b5cf6", "#f97316", "#14b8a6", "#e11d48",
+                        "#65a30d", "#a16207", "#9333ea", "#475569", "#c026d3"];
+// [v1.28.6 fix 1] The ISIN vocabulary grew: UNT (unit) + BDR + CTF (ETF)
+// matched by contains (the user's examples: BRBPACUNT006, BRA1MDBDR002,
+// BRBOVACTF003) and the new-format PA class marker (BRRAIZA01PA3 —
+// RAIZ55) matched at the tail. Mirrors skills/_colors/vocab.py exactly.
+var ISIN_TYPE_COLORS = {
+  "ACNOR": "#ca8a04", "ACNPR": "#16a34a", "ACNPA": "#7c3aed",
+  "ACNPB": "#be185d", "CDAM": "#0369a1", "UNT": "#0369a1",
+  "BDR": "#ea580c", "CTF": "#0d9488", "PA": "#7c3aed"
+};
+var ISIN_TYPE_LABELS = {
+  "ACNOR": "ACNOR — Ação Ordinária (ON)", "ACNPR": "ACNPR — Ação Preferencial (PN)",
+  "ACNPA": "ACNPA — Ação Classe A (PNA)", "ACNPB": "ACNPB — Ação Classe B (PNB)",
+  "CDAM": "CDAM — Certificado de Depósito de Ativos Monitorados (Unit)",
+  "UNT": "UNT — Unit (Units de ações)",
+  "BDR": "BDR — Brazilian Depositary Receipt",
+  "CTF": "CTF — Fundo negociado em bolsa (ETF)",
+  "PA": "PA — Preferencial Classe A (formato novo de ISIN)"
+};
+
+function _vocabFallback(value) {
+  var s = String(value == null ? '' : value).trim().toLowerCase();
+  var h = 0;
+  for (var i = 0; i < s.length; i++) h += s.charCodeAt(i);
+  return TK_FALLBACK_HUES[h % TK_FALLBACK_HUES.length];
+}
+
+// The ticker's scheme key: its numeric ending ("4"), "BDR" for the
+// 31-39 endings, "" when there is none.
+function tkSuffix(ticker) {
+  var t = String(ticker == null ? '' : ticker).trim().toUpperCase();
+  var digits = '';
+  for (var i = t.length - 1; i >= 0; i--) {
+    var c = t.charAt(i);
+    if (c >= '0' && c <= '9') digits = c + digits; else break;
+  }
+  if (!digits) return '';
+  if (TK_SUFFIX_COLORS[digits]) return digits;
+  var n = parseInt(digits, 10);
+  // [v1.28.6 fix 1] BDR endings run 31-39 (XPBR31 opened the range).
+  if (!isNaN(n) && n >= 31 && n <= 39) return 'BDR';
+  return digits;
+}
+
+function tkSuffixColor(ticker) {
+  var k = tkSuffix(ticker);
+  return TK_SUFFIX_COLORS[k] || _vocabFallback(String(ticker || '').toUpperCase());
+}
+
+// The ISIN's scheme key: the embedded security-type code ("ACNPR" in
+// BRPETRACNPR4), matched by contains — the same strategy as the
+// user's spreadsheet rules. Share-class codes win over form codes; the
+// new-format "PA" marker (BRRAIZA01PA3) matches at the tail. "" when
+// no known code is there.
+function isinType(isin) {
+  var s = String(isin == null ? '' : isin).trim().toUpperCase();
+  if (!s) return '';
+  var classes = ['ACNOR', 'ACNPR', 'ACNPA', 'ACNPB'];
+  var forms = ['CDAM', 'UNT', 'BDR', 'CTF'];
+  for (var i = 0; i < classes.length; i++) {
+    if (s.indexOf(classes[i]) >= 0) return classes[i];
+  }
+  for (var j = 0; j < forms.length; j++) {
+    if (s.indexOf(forms[j]) >= 0) return forms[j];
+  }
+  if (s.length >= 3 && s.slice(-3, -1) === 'PA' && /[0-9]/.test(s.slice(-1))) return 'PA';
+  return '';
+}
+
+function isinTypeColor(isin) {
+  return ISIN_TYPE_COLORS[isinType(isin)] || _vocabFallback(String(isin || '').toUpperCase());
+}
+
+// [v1.28.6] The TICKER PILL — the vocab-pill shape (.v-pill in app.css,
+// the ins-pill twin) with the ending's hue. Same innerHTML contract as
+// everywhere: escape, inline color via safeColor, 8%-alpha background.
+function tkPillHtml(ticker, cls) {
+  var t = String(ticker == null ? '' : ticker).trim().toUpperCase();
+  var color = tkSuffixColor(t);
+  var label = TK_SUFFIX_LABELS[tkSuffix(t)];
+  return '<span class="v-pill' + (cls ? ' ' + cls : '') + '"' +
+    (label ? ' title="' + valEsc(t) + ' — ' + valEsc(label) + '"' : '') +
+    ' style="border-color:' + safeColor(color) + ';color:' + safeColor(color) +
+    ';background:' + safeColor(color) + '14">' + valEsc(t) + '</span>';
+}
+
 // [v1.5] Shared range map (was duplicated ×4 with drift).
 var RANGE_DAYS = { '1M': 21, '3M': 63, '6M': 126, '1A': 252, '5A': 1260, '10A': 2520, 'Tudo': 0 };
 
@@ -3567,6 +3682,18 @@ function valSectionHtml(sec) {
         '<span class="val-collapse-chev" aria-hidden="true">▸</span></summary>'
       : '<div class="val-section"><div class="reg-title">' + valEsc(sec.title || '') + '</div>';
     if (sec.description) h += '<div class="val-desc">' + valEsc(sec.description) + '</div>';
+    // [v1.28.6] Pill columns are LEFT-aligned — headers AND cells. The
+    // old code applied th-num (right-align) to every column > 0, but
+    // pill cells (cargo/tipo/ativo/proventos badges) render left-aligned:
+    // the Cargo and Tipo headers of the Insiders Movimentações tables read
+    // diagonally off their data. Scan the rows once, then skip th-num
+    // for any column whose cells carry a pill or a prov badge.
+    var pillCols = {};
+    (sec.rows || []).forEach(function(row) {
+      (row || []).forEach(function(cell, ci) {
+        if (cell && typeof cell === 'object' && (cell.pill || cell.prov)) pillCols[ci] = true;
+      });
+    });
     h += '<table class="val-table"><thead><tr>';
     // [v1.6 fix1] Numeric columns get th-num so the header aligns with the
     // right-aligned val-val data below it (all-left headers over right
@@ -3574,7 +3701,7 @@ function valSectionHtml(sec) {
     // [v1.8] Sections carrying `sortable` render click-sortable headers
     // (initValTableSort — the Opções chain/position tables).
     (sec.columns || []).forEach(function(c, ci) {
-      var cls = (ci > 0 ? 'th-num' : '');
+      var cls = (ci > 0 && !pillCols[ci] ? 'th-num' : '');
       if (sec.sortable) cls += ' val-sortable';
       h += '<th' + (cls ? ' class="' + cls.trim() + '"' : '') + '>' + valEsc(String(c)) + '</th>';
     });
@@ -3591,6 +3718,26 @@ function valSectionHtml(sec) {
           // default (both name the range).
           h += '<td' + (ci > 0 ? ' class="val-val"' : '') + '>' +
             homePricePill(cell.price, cell.text) + '</td>';
+        } else if (cell && typeof cell === 'object' && cell.dpa) {
+          // [v1.28.6 fix 1] DPA-RANGE cells — the user's DPA.png ranking
+          // (salmon → cream → sage → blues, darker = more awesome) on
+          // every proventos value. Solid chip, the price-pill shape;
+          // the payload carries {bg, color, range} straight from
+          // skills/_colors/dpa.py (single source of truth).
+          h += '<td' + (ci > 0 ? ' class="val-val"' : '') + '>' +
+            '<span class="dpa-chip" style="background:' + safeColor(cell.dpa.bg) +
+            ';color:' + safeColor(cell.dpa.color) + '" title="Faixa de valor (DPA): ' +
+            valEsc(cell.dpa.range || '') + '">' +
+            (cell.text !== undefined && cell.text !== null ? valEsc(String(cell.text)) : '—') + '</span></td>';
+        } else if (cell && typeof cell === 'object' && cell.prov) {
+          // [v1.28.6 fix 1] PROVENTOS type badges — the user's
+          // proventos.png pastels (Dividendo peach · JCP/JRS pink ·
+          // Rendimento mauve · Atualização Monetária lavender ·
+          // Restituição gold), SOLID background + dark text. The
+          // payload carries {bg, color} from skills/_colors/proventos.py.
+          h += '<td><span class="prov-badge prov-badge-inline" style="background:' +
+            safeColor(cell.prov.bg) + ';color:' + safeColor(cell.prov.color) + '">' +
+            valEsc(cell.text || '—') + '</span></td>';
         } else if (cell && typeof cell === 'object' && cell.pill) {
           // [v1.26.1] Colored pill cells — the Insiders cargo/tipo
           // vocabulary (each value its own color, stable across the
@@ -3921,12 +4068,28 @@ function renderProvSubtab(sub, panel, data) {
   mountValCharts(panel);
 }
 
-// Per-share BRL with 2-4 decimals (rates like 0,0204 need the precision).
+// Per-share BRL with 6 decimals — [v1.28.6 fix 1] the user's ask: one
+// fixed form (R$ 1,130000 · R$ 0,994671) so every table compares at a
+// glance. The old 2-4 decimals mixed forms row to row.
 var _provRateFmt = null;
 function provFmtRate(v) {
   if (v === null || v === undefined) return '<span class="muted">—</span>';
-  if (!_provRateFmt) _provRateFmt = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  if (!_provRateFmt) _provRateFmt = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 6, maximumFractionDigits: 6 });
   return 'R$ ' + _provRateFmt.format(Number(v));
+}
+
+// [v1.28.6 fix 1] The DPA-range chip for a rate — the payload's
+// rate_color ({bg, color, range} from skills/_colors/dpa.py) painted
+// as the solid chip; plain text when the color is missing.
+function provRateCell(e) {
+  if (e.rate === null || e.rate === undefined) return '<span class="muted">—</span>';
+  var c = e.rate_color;
+  if (c && c.bg) {
+    return '<span class="dpa-chip" style="background:' + safeColor(c.bg) +
+      ';color:' + safeColor(c.color) + '" title="Faixa de valor (DPA): ' +
+      valEsc(c.range || '') + '">' + provFmtRate(e.rate) + '</span>';
+  }
+  return provFmtRate(e.rate);
 }
 
 function provBadge(ev, tooltips) {
@@ -3989,7 +4152,7 @@ function provRowsHtml(panel) {
          (e.future ? ' <span class="prov-chip">futuro</span>' : '') + '</td>';
     h += '<td>' + (e.approved_on ? fmtDate(e.approved_on) : '<span class="muted">—</span>') + '</td>';
     h += '<td>' + provBadge(e, data.type_tooltips || {}) + '</td>';
-    h += '<td class="val-val">' + provFmtRate(e.rate) + '</td>';
+    h += '<td class="val-val">' + provRateCell(e) + '</td>';
     h += '<td class="val-val">' + fmtPctColored(e.yield_ex) + '</td>';
     h += '<td>' + esc(e.related_to || '—') + '</td>';
     h += '</tr>';
@@ -4055,9 +4218,17 @@ function renderProvHistorico(panel, data) {
     html += '<div class="val-section"><div class="reg-title">Bonificações, Desdobramentos e Grupamentos</div>' +
             '<table class="val-table prov-table"><thead><tr><th>Data Ex</th><th>Aprovação</th><th class="th-ctr">Tipo</th><th class="th-num">Fator</th><th>ISIN Emitido</th></tr></thead><tbody>';
     actions.forEach(function(a) {
+      // [v1.28.6 fix 1] Eventos badges — the user's eventos_proventos.png
+      // set (dark solid + white text: Desdobramento green, Bonificação
+      // blue, Grupamento red, …), the color riding the payload.
+      var lc = a.label_color;
+      var labelHtml = (lc && lc.bg)
+        ? '<span class="ev-badge" style="background:' + safeColor(lc.bg) +
+          ';color:' + safeColor(lc.color || '#fff') + '">' + esc(a.label || '—') + '</span>'
+        : esc(a.label || '—');
       html += '<tr><td>' + (a.ex_date ? fmtDate(a.ex_date) : '<span class="muted">—</span>') + '</td>' +
               '<td>' + (a.approved_on ? fmtDate(a.approved_on) : '<span class="muted">—</span>') + '</td>' +
-              '<td>' + esc(a.label || '—') + '</td>' +
+              '<td>' + labelHtml + '</td>' +
               '<td class="val-val">' + (a.factor !== null && a.factor !== undefined ? esc(String(a.factor).replace('.', ',')) : '—') + '</td>' +
               '<td>' + esc(a.asset_issued || '—') + '</td></tr>';
     });
@@ -6401,7 +6572,7 @@ function scrTableInnerHtml(data) {
       : '';
     html += '<tr' + cls + '>' +
       '<th scope="row"><a class="scr-tk" href="/webui/company/' +
-      encodeURIComponent(r.ticker) + '">' + esc(r.ticker) + '</a>' + star + warn +
+      encodeURIComponent(r.ticker) + '">' + tkPillHtml(r.ticker) + '</a>' + star + warn +
       '<span class="scr-name" title="' + esc(r.name || '') + '">' + esc(r.name || '') + '</span></th>' +
       _scrCell(r, i, best, 'price') +
       _scrCell(r, i, best, 'market_cap') +
@@ -6719,7 +6890,7 @@ function homeTickerRow(item) {
     : valEsc(item.name);
   return '<a class="ticker-row" href="/webui/company/' +
          encodeURIComponent(item.ticker) + '" title="' + infoTip + '">' +
-    '<span class="tk">' + valEsc(item.ticker) + '</span>' +
+    '<span class="tk">' + tkPillHtml(item.ticker) + '</span>' +
     '<span class="tk-info" title="' + infoTip + '">' + infoHtml + '</span>' +
     '<span class="tk-val">' + valHtml + '</span>' +
     '<span class="tk-var">' + vHtml + '</span>' +
@@ -6827,7 +6998,7 @@ function homeTickerCard(tc) {
     '<div class="home-tk-stack">' +
       '<div class="home-tk-head">' +
         '<div class="home-tk-head-id">' +
-          '<div class="home-tk-tkline">' + valEsc(tc.ticker) +
+          '<div class="home-tk-tkline">' + tkPillHtml(tc.ticker) +
             (tc.kind ? '<span class="home-tk-kind">' + valEsc(tc.kind) + '</span>' : '') +
           '</div>' +
           (tc.name ? '<div class="home-tk-name" title="' + valEsc(tc.name) + '">' +
@@ -7665,7 +7836,7 @@ function initCarteiraPage() {
       var buyQty = r.short ? Math.abs(r.raw_qty || 0) : '';
       return '<tr>' +
         '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
-          esc(r.ticker) + '</a></td>' +
+          tkPillHtml(r.ticker) + '</a></td>' +
         '<td class="cart-name">' + esc(r.name) + '</td>' +
         '<td class="cart-sector" title="' + esc(r.sector) + '">' + esc(r.sector) + '</td>' +
         '<td class="val-val">' + pmCell + '</td>' +
@@ -7834,7 +8005,7 @@ function initCarteiraPage() {
       return '<tr>' +
         '<td>' + dateCell + flags + '</td>' +
         '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(t.ticker) + '">' +
-          esc(t.ticker) + '</a></td>' +
+          tkPillHtml(t.ticker) + '</a></td>' +
         '<td>' + typeCell + '</td>' +
         '<td class="val-val">' + esc(corp ? (t.factor_br || '—') : t.qty) + '</td>' +
         '<td class="val-val">' + (corp ? '<span class="muted">—</span>'
@@ -7959,7 +8130,7 @@ function initCarteiraPage() {
         j.by_ticker.map(function(r) {
           return '<tr>' +
             '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
-              esc(r.ticker) + '</a></td>' +
+              tkPillHtml(r.ticker) + '</a></td>' +
             '<td class="cart-name" title="' + esc(r.name) + '">' + esc(r.name) + '</td>' +
             '<td class="val-val">' + esc(String(r.events)) + '</td>' +
             '<td class="val-val">' + esc(r.qty_br) + '</td>' +
@@ -8157,7 +8328,7 @@ function initCarteiraPage() {
         j.by_ticker.map(function(r) {
           return '<tr>' +
             '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
-              esc(r.ticker) + '</a></td>' +
+              tkPillHtml(r.ticker) + '</a></td>' +
             '<td class="cart-sector">' + esc(r.sector) + '</td>' +
             '<td class="val-val">' + valNumHtml(r.value_br) + '</td>' +
             '<td class="val-val">' + esc(r.weight_br || '—') + '</td>' +
@@ -9998,7 +10169,7 @@ function loadPortfolioWidget(force) {
             var cls52 = v52 && v52.charAt(0) === '-' ? 'val-neg'
                       : (v52 && v52.charAt(0) === '+' ? 'val-pos' : 'val-zero');
             return '<tr><td class="cart-tk"><a href="/webui/company/' +
-              encodeURIComponent(t.ticker) + '">' + esc(t.ticker) + '</a></td>' +
+              encodeURIComponent(t.ticker) + '">' + tkPillHtml(t.ticker) + '</a></td>' +
               '<td class="cart-name" title="' + esc(t.name) + '">' + esc(t.name) + '</td>' +
               setorCell +
               '<td class="val-val">' + priceCell + '</td>' +
@@ -10091,7 +10262,7 @@ function loadPortfolioWidget(force) {
 // _homeReq is reset so loadHomeData() refetches, and the memo key on
 // the server (kpis + ticker_kpis + cards) busts the 60s payload cache.
 // ═════════════════════════════════════════════════════════════════════════
-var _HM_TICKER_RE = /^[A-Z]{4,6}\d{1,2}[A-Z]?$/;   // validators.TICKER_RE
+var _HM_TICKER_RE = /^[A-Z][A-Z0-9]{3,5}\d{1,2}[A-Z]?$/;   // validators.TICKER_RE [v1.28.6] — stem digits are legal (B3SA3, A1MD34)
 
 function initHomeManage() {
   var btn = document.getElementById('home-manage-btn');

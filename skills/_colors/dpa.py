@@ -5,22 +5,24 @@ DDM dividends dashboard + any future skill that displays DPA / dividend
 amounts per share. Mirrors the price.py pattern (single _RANGES constant +
 3 thin public functions).
 
-11 DPA ranges (salmon -> pale yellow -> mint -> light blue -> dark royal
-blue gradient). The semantics differ from price.py: DPA ranges use
-half-open (lo < X <= hi] intervals because dividend values cluster near
-zero and the boundaries matter at small decimals.
+11 DPA ranges (salmon -> pale yellow -> sage -> blue gradient, the
+user's DPA.png palette [v1.28.6 fix 1] — bad to really good, the blues
+getting darker as the payout gets more awesome). The semantics differ
+from price.py: DPA ranges use half-open (lo < X <= hi] intervals
+because dividend values cluster near zero and the boundaries matter at
+small decimals.
 
-    X <= 0           -> #f4b5b0 (light red/salmon)    text: black
-    0 < X <= 0.15    -> #fff3d6 (pale yellow/cream)   text: black
-    0.15 < X <= 0.30 -> #e2efda (light mint)          text: black
-    0.30 < X <= 1.0  -> #deebf7 (very light blue)     text: black
-    1.0 < X <= 2.0   -> #bdd7ee (light blue)          text: black
-    2.0 < X <= 3.0   -> #9bc2e6 (medium-light blue)   text: black
-    3.0 < X <= 4.0   -> #8faadc (medium blue)         text: white
-    4.0 < X <= 5.0   -> #7b9fcf (steel blue)          text: white
-    5.0 < X <= 6.0   -> #5b80c1 (darker blue)         text: white
-    6.0 < X <= 7.0   -> #4267b8 (dark blue)           text: white
-    X > 7.0          -> #1a3a8a (dark royal blue)     text: white
+    X <= 0           -> #E19696 (muted salmon)      text: black
+    0 < X <= 0.15    -> #FCEFC7 (pale cream/yellow) text: black
+    0.15 < X <= 0.30 -> #CDE3CC (pale sage green)   text: black
+    0.30 < X <= 1.0  -> #C8D6F5 (very pale blue)    text: black
+    1.0 < X <= 2.0   -> #93B1E8 (soft blue)         text: black
+    2.0 < X <= 3.0   -> #4E86D8 (medium blue)       text: black
+    3.0 < X <= 4.0   -> #3A7DD8 (medium-strong)     text: black
+    4.0 < X <= 5.0   -> #3172D9 (strong blue)       text: white
+    5.0 < X <= 6.0   -> #1747C4 (dark royal)        text: white
+    6.0 < X <= 7.0   -> #0F35D0 (filler band)       text: white
+    X > 7.0          -> #0A1EE8 (vivid pure blue)   text: white
 
 Functions (mirror price.py):
   - dpa_range_color(value)    -> {"bg", "color", "range"}
@@ -52,17 +54,17 @@ from typing import Optional
 # very-light-blue / light-blue / medium-light-blue) get black text; medium
 # blue + steel + darker + dark + dark-royal blue backgrounds get white text.
 _RANGES: list[tuple[Optional[float], Optional[float], str, str, str]] = [
-    (None,   0.0,    "#f4b5b0", "#000", "X \u2264 0"),
-    (0.0,    0.15,   "#fff3d6", "#000", "0 < X \u2264 0.15"),
-    (0.15,   0.30,   "#e2efda", "#000", "0.15 < X \u2264 0.30"),
-    (0.30,   1.0,    "#deebf7", "#000", "0.30 < X \u2264 1.0"),
-    (1.0,    2.0,    "#bdd7ee", "#000", "1.0 < X \u2264 2.0"),
-    (2.0,    3.0,    "#9bc2e6", "#000", "2.0 < X \u2264 3.0"),
-    (3.0,    4.0,    "#8faadc", "#fff", "3.0 < X \u2264 4.0"),
-    (4.0,    5.0,    "#7b9fcf", "#fff", "4.0 < X \u2264 5.0"),
-    (5.0,    6.0,    "#5b80c1", "#fff", "5.0 < X \u2264 6.0"),
-    (6.0,    7.0,    "#4267b8", "#fff", "6.0 < X \u2264 7.0"),
-    (7.0,    None,   "#1a3a8a", "#fff", "X > 7.0"),
+    (None,   0.0,    "#E19696", "#000", "X \u2264 0"),
+    (0.0,    0.15,   "#FCEFC7", "#000", "0 < X \u2264 0.15"),
+    (0.15,   0.30,   "#CDE3CC", "#000", "0.15 < X \u2264 0.30"),
+    (0.30,   1.0,    "#C8D6F5", "#000", "0.30 < X \u2264 1.0"),
+    (1.0,    2.0,    "#93B1E8", "#000", "1.0 < X \u2264 2.0"),
+    (2.0,    3.0,    "#4E86D8", "#000", "2.0 < X \u2264 3.0"),
+    (3.0,    4.0,    "#3A7DD8", "#000", "3.0 < X \u2264 4.0"),
+    (4.0,    5.0,    "#3172D9", "#fff", "4.0 < X \u2264 5.0"),
+    (5.0,    6.0,    "#1747C4", "#fff", "5.0 < X \u2264 6.0"),
+    (6.0,    7.0,    "#0F35D0", "#fff", "6.0 < X \u2264 7.0"),
+    (7.0,    None,   "#0A1EE8", "#fff", "X > 7.0"),
 ]
 
 

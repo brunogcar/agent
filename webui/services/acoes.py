@@ -107,6 +107,7 @@ from data_sources.ddm.acoes.query_engine import (
 
 # ── the skill's display + numerics helpers (no forked numerics) ─────────────
 from skills._colors.price import price_range_color
+from skills._colors.vocab import ticker_suffix_color, ticker_suffix_label
 # [v1.28.3] The SHARED price-pill payload builder — the same
 # {pill, text, range} shape every surface ships (contract.price_pill;
 # no forked colors, one definition).
@@ -407,7 +408,11 @@ class AcoesService:
             if pill:
                 price_cell["price"] = pill
             rows.append([
-                {"text": ticker, "tooltip": f"Faixa de preço: {faixa}."},
+                {"text": ticker,
+                 "pill": ticker_suffix_color(ticker),
+                 "tooltip": (f"{ticker_suffix_label(ticker)} — faixa de "
+                             f"preço: {faixa}.") if ticker_suffix_label(ticker)
+                            else f"Faixa de preço: {faixa}."},
                 s.get("name", "") or "—",
                 _int(s.get("negocios")),
                 price_cell,

@@ -112,6 +112,26 @@
   Mín (52) · Máx (52) · Var. (52) (quotes_for() ships the session
   high/low; the 52-week series feeds Var. (52)); see
   docs/webui/CHANGELOG.md)
+[WebUI v1.28.6] ?v=93 (the color-scheme registry round: the vocabulary
+  schemes gain their ONE home — skills/_colors/vocab.py (cargo/tipo
+  moved, ATIVO + ticker endings + ISIN types new) — and the user's
+  spreadsheet rules go live: every ticker wears its ending's pill
+  (3 ON yellow · 4 PN green · 5 PNA violet · 6 PNB rose · 11 UNIT sky ·
+  32-39 BDR orange) on the Painel rankings + ticker cards, carteira,
+  observados, screener, Ações and the company identity card; the ISIN
+  pill on Identificação reads the embedded type code (ACNOR/ACNPR/
+  ACNPA/ACNPB/CDAM); the Insiders Movimentações gain the ATIVO pill +
+  the Por Ativo subtab (the by_tipo twin on the asset-class axis); the
+  cargo/tipo/ativo column HEADERS align with their pills (pill columns
+  are left-aligned now, both Movimentações tables). Also: B3SA3 works —
+  the four letters-only ticker regexes that rejected B3's own ticker
+  (DFP/ITR/FRE/IPE lookups, Valuation's "Invalid ticker format", the
+  cotahist quote universe) accept stem digits; the bridge FCA fast-path
+  now ensures dividends (proventos for locally-resolved tickers); ITR/
+  DFP/FRE/IPE/CAD syncs LOG ([itr] lines in the drawer + terminal) and
+  partial failures honestly report FALHOU; brapi fully removed (the
+  401-noise ^BVSP call — Beta reads the COTAHIST proxy); see
+  docs/webui/CHANGELOG.md)
 [WebUI v1.28.5] ?v=91 (the Backtest exit-rules fix: the "Saída por
   sinal" thresholds now render BELOW the "Sair quando o sinal reverter"
   checkbox and obey it — checked shows the fields, unchecked hides
@@ -165,7 +185,7 @@
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=91">
+  <link rel="stylesheet" href="/static/css/app.css?v=93">
 </head>
 <body>
   <div class="app-shell">
@@ -319,6 +339,6 @@
   </aside>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=91"></script>
+  <script src="/static/js/app.js?v=93"></script>
 </body>
 </html>

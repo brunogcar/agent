@@ -217,10 +217,33 @@ def ratios(company: str = "") -> dict:
 
     # If financials are missing, partial result
     if fin_status != "ok":
+        # [v1.28.6 fix 1] Honest diagnosis: WHY are all engines empty?
+        # One cheap DFP probe separates "company not resolvable" (bridge
+        # gap — sincronize) from "resolves but no engine rows" (the
+        # statements are there; the account codes/descriptions didn't
+        # match — a data-template issue worth naming).
+        diag = ""
+        try:
+            from data_sources.cvm._db import connect_dfp
+            from data_sources.cvm._bridge import resolve_company
+            _c = connect_dfp(read_only=True)
+            try:
+                _ids, _nome = resolve_company(_c, ticker, auto_sync=True)
+            finally:
+                _c.close()
+            if _ids:
+                diag = (f" (companhia {_nome or ticker} resolvida no DFP — "
+                        "demonstrações sem contas nos motores; "
+                        "sincronize DFP/ITR)")
+            else:
+                diag = " (companhia não encontrada no DFP — sincronize DFP/ITR)"
+        except Exception:
+            pass
         result["ratios"] = {"status": "partial",
                             "price": price, "price_date": price_date,
                             "unit_ticker": unit_ticker,
-                            "note": "Financials unavailable: no data from calculations engines"}
+                            "note": ("Financials unavailable: no data from "
+                                     "calculations engines" + diag)}
         if total_shares and total_shares > 0:
             result["ratios"]["market_cap"] = price * total_shares
             result["ratios"]["market_cap_source"] = "computed"

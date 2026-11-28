@@ -20,6 +20,10 @@ price chart the WebUI already renders above the tabs):
 - Por Tipo [v1.26.1]: agregado por Tipo_Movimentacao em TODO o histórico
   (selos + barras na cor de cada tipo — o gêmeo do Por Cargo no eixo do
   tipo de movimentação).
+- Por Ativo [v1.28.6]: agregado por Tipo_Ativo em TODO o histórico
+  (Ações, Debêntures, Opções de Compra/Venda, Outros… — selos + barras
+  na cor de cada classe, o gêmeo do Por Tipo no eixo da classe de
+  ativo; o selo Ativo da tabela Movimentações usa a mesma paleta).
 - Mensal: 24 meses, tabela sortable + chart de net mensal (verde/vermelho).
 
 Data: InsiderService (webui/services/insiders.py) over the same query
@@ -33,6 +37,7 @@ valSectionsHtml / mountValCharts in app.js) via /sections/insiders:<sub>.
     <button class="subtab-btn" :class="{ 'active': subtab === 'transactions' }" @click="subtab='transactions'" onclick="loadInsSubtab('transactions')" data-lazy="ins:transactions">Movimentações</button>
     <button class="subtab-btn" :class="{ 'active': subtab === 'by_role' }" @click="subtab='by_role'" onclick="loadInsSubtab('by_role')" data-lazy="ins:by_role">Por Cargo</button>
     <button class="subtab-btn" :class="{ 'active': subtab === 'by_tipo' }" @click="subtab='by_tipo'" onclick="loadInsSubtab('by_tipo')" data-lazy="ins:by_tipo">Por Tipo</button>
+    <button class="subtab-btn" :class="{ 'active': subtab === 'by_ativo' }" @click="subtab='by_ativo'" onclick="loadInsSubtab('by_ativo')" data-lazy="ins:by_ativo">Por Ativo</button>
     <button class="subtab-btn" :class="{ 'active': subtab === 'monthly' }" @click="subtab='monthly'" onclick="loadInsSubtab('monthly')" data-lazy="ins:monthly">Mensal</button>
   </nav>
 
@@ -53,6 +58,11 @@ valSectionsHtml / mountValCharts in app.js) via /sections/insiders:<sub>.
 
   {# ── Por Tipo [v1.26.1] — the by_role twin on the movement-type axis ── #}
   <div x-show="subtab === 'by_tipo'" style="display: none;" id="tab-ins-by_tipo" data-ticker="{{ ticker }}">
+    <div class="loading">{{ t("common.loading") }}</div>
+  </div>
+
+  {# ── Por Ativo [v1.28.6] — the by_tipo twin on the asset-class axis ── #}
+  <div x-show="subtab === 'by_ativo'" style="display: none;" id="tab-ins-by_ativo" data-ticker="{{ ticker }}">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 

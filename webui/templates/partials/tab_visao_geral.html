@@ -12,7 +12,19 @@ Chart init via htmx:afterSettle in app.js (detects #price-chart canvas).
       <table>
         {% if header.cnpj %}<tr><td>CNPJ</td><td>{{ header.cnpj }}</td></tr>{% endif %}
         {% if header.cd_cvm %}<tr><td>CD CVM</td><td>{{ header.cd_cvm }}</td></tr>{% endif %}
-        {% if header.isin %}<tr><td>ISIN</td><td>{{ header.isin }}</td></tr>{% endif %}
+        {% if header.isin %}
+        <tr><td>ISIN</td><td>
+          {# [v1.28.6] ISIN pill — the embedded security-type code (ACNOR/
+             ACNPR/CDAM/…) picks the hue; the code label rides the tooltip.
+             The color comes from skills/_colors/vocab.py (server palette,
+             single source of truth) — falls back to plain text when absent. #}
+          {% if header.isin_color %}
+          <span class="v-pill" style="border-color:{{ header.isin_color }};color:{{ header.isin_color }};background:{{ header.isin_color }}14"{% if header.isin_label %} title="{{ header.isin }} — {{ header.isin_label }}"{% endif %}>{{ header.isin }}</span>
+          {% else %}
+          {{ header.isin }}
+          {% endif %}
+        </td></tr>
+        {% endif %}
       </table>
     </div>
     <div class="reg-table">

@@ -5,7 +5,14 @@ market cap, shares). The registration tables live in the Visão Geral tab.
 #}
 <div class="identity-card">
   <div class="identity-left">
+    {# [v1.28.6] Ticker pill — the ending's hue (ON yellow / PN green /
+       UNIT sky / BDR orange…; skills/_colors/vocab.py, the same scheme
+       as the Painel/carteira pills). Falls back to plain text. #}
+    {% if header.ticker_color %}
+    <div class="ticker"><span class="v-pill v-pill-lg" style="border-color:{{ header.ticker_color }};color:{{ header.ticker_color }};background:{{ header.ticker_color }}14"{% if header.ticker_label %} title="{{ header.ticker }} — {{ header.ticker_label }}"{% endif %}>{{ header.ticker }}</span></div>
+    {% else %}
     <div class="ticker">{{ header.ticker }}</div>
+    {% endif %}
     <div class="name">{{ header.name }}</div>
     {% if header.trade_name and header.trade_name != header.name %}
     <div class="trade-name">{{ header.trade_name }}</div>

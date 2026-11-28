@@ -1,7 +1,7 @@
 """Integration tests for CVM skills + data sources with REAL databases.
 
 These tests exercise the full stack against real synced data (DFP, ITR, FRE,
-IPE, CAD, bridge, B3 dividends, brapi, COTAHIST). They skip gracefully when
+IPE, CAD, bridge, B3 dividends, COTAHIST). They skip gracefully when
 a required database is not synced — so they run on the user's machine (full
 DBs) but don't fail in CI / sandbox (no DBs).
 
@@ -201,7 +201,7 @@ class TestFinancialsSkill:
 
 
 class TestValuationSkill:
-    """valuation skill against real DFP + FRE + brapi/investsite."""
+    """valuation skill against real DFP + FRE + cotahist."""
 
     @pytest.mark.parametrize("ticker", TICKERS)
     def test_ratios_returns_price_and_pl(self, dfp_available, fre_available, bridge_available, ticker):
@@ -221,7 +221,7 @@ class TestValuationSkill:
         ratios_data = r["ratios"]
         assert ratios_data["unit_ticker"] is True
         mc_src = ratios_data.get("market_cap_source")
-        # Must be "brapi", "investsite", or "investsite_derived" — NOT "computed"
+        # Must be "investsite", "investsite_derived", or a cotahist source — NOT "computed"
         assert mc_src != "computed", (
             f"UNIT ticker KLBN11 has market_cap_source='computed' (wrong for units). "
             f"p_l_source={ratios_data.get('p_l_source')}"

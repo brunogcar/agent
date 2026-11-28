@@ -111,7 +111,7 @@ def dashboard(tickers: list = None, consolidado: int = 1, company: str = "") -> 
         tickers = [company]
 
     # [fast-tests] Short-circuit on empty tickers BEFORE calling
-    # build_company_header / build_price_chart (which hit real DBs + brapi).
+    # build_company_header / build_price_chart (which hit real DBs).
     if not tickers:
         return {"status": "error", "error": "tickers (list) is required. Min 2."}
 

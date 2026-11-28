@@ -180,10 +180,15 @@ def validate_ticker(symbol: str) -> str:
 
     clean = symbol.strip().upper()
 
-    # Allows 3-6 letters, optionally followed by 1-2 digits (equities/units)
+    # Allows a letter + alphanumerics stem (B3SA3, A1MD34 — digits in the
+    # stem are legal B3 symbology), optionally followed by 1-2 digits
+    # (equities/units)
     # OR futures format: 3+ letters + 1 month letter + 2 digits
     # OR indices: 3-6 letters only
-    if not re.match(r"^[A-Z]{3,6}\d{0,2}$", clean):
+    # [v1.28.6] Was ^[A-Z]{3,6}\d{0,2}$ (letters-only stem) — rejected
+    # B3's OWN ticker B3SA3 at the Valuation layer ("Invalid ticker
+    # format"). Strict superset: nothing accepted before is rejected now.
+    if not re.match(r"^[A-Z][A-Z0-9]{2,5}\d{0,2}$", clean):
         # Try futures/options pattern: LETTERS + MONTH_LETTER + DIGITS
         if not re.match(r"^[A-Z]{2,5}[FGHJKMNQUVXZ]\d{1,2}$", clean):
             raise ValueError(f"Invalid ticker format: {symbol}")

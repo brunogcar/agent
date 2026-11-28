@@ -340,6 +340,10 @@ def _register_builtins() -> None:
     # (query engine by_tipo=True; tipo pills + per-tipo colored bars).
     register("insiders:by_tipo", _bind(InsiderService, "by_tipo"),
              family="insiders", label="Insiders — Por Tipo")
+    # [v1.28.6] Por Ativo — the by_tipo twin on the asset-class axis
+    # (query engine by_ativo=True; ativo pills + per-ativo colored bars).
+    register("insiders:by_ativo", _bind(InsiderService, "by_ativo"),
+             family="insiders", label="Insiders — Por Ativo")
     register("insiders:monthly", _bind(InsiderService, "monthly"),
              family="insiders", label="Insiders — Mensal")
 

@@ -287,6 +287,15 @@ def build_company_header(company: str) -> dict:
             ).fetchone()
             if isin_row:
                 header["isin"] = isin_row["isin"] or ""
+                # [v1.28.6] ISIN color scheme — the embedded security-type
+                # code (ACNOR/ACNPR/CDAM/…) picks the pill hue (the
+                # user's spreadsheet rules; skills/_colors/vocab.py).
+                try:
+                    from skills._colors.vocab import isin_type_color, isin_type_label
+                    header["isin_color"] = isin_type_color(header["isin"])
+                    header["isin_label"] = isin_type_label(header["isin"])
+                except Exception:
+                    pass
             close_row = conn.execute(
                 # [WebUI v1.5] Aligned with valuation fetchers._get_price_cotahist:
                 # market_type=10 (equity spot PVista) + close>0, so an odd
@@ -360,6 +369,16 @@ def build_company_header(company: str) -> dict:
                 trimester = {3: "1T", 6: "2T", 9: "3T", 12: "4T"}.get(month, "")
                 if trimester:
                     header["last_synced_trimester"] = f"{trimester}{year}"
+    except Exception:
+        pass
+
+    # [v1.28.6] Ticker-ending color scheme — the suffix picks the pill
+    # hue (ON yellow / PN green / PNA violet / PNB rose / UNIT sky / BDR
+    # orange; the user's spreadsheet rules; skills/_colors/vocab.py).
+    try:
+        from skills._colors.vocab import ticker_suffix_color, ticker_suffix_label
+        header["ticker_color"] = ticker_suffix_color(header.get("ticker"))
+        header["ticker_label"] = ticker_suffix_label(header.get("ticker"))
     except Exception:
         pass
 

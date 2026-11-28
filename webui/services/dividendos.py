@@ -97,10 +97,13 @@ _ERR = ("Agenda de proventos indisponível — sincronize a fonte "
         "ddm-dividends (DDM — dividendos) na "
         "página Sincronização.")
 
-# The tipo palette (Dividendo teal / JCP amber) + the BDR slate accent —
-# deliberately NOT teal/amber so "é BDR" can never be misread as a tipo.
-_C_DIV = "#0d9488"
-_C_JCP = "#f59e0b"
+# [v1.28.6 fix 1] The tipo palette (Dividendo peach / JCP salmon — the
+# user's proventos.png pastels, medium tones for chart bars) + the BDR
+# slate accent — deliberately different so "é BDR" is never a tipo.
+# [v1.28.6 fix 1] The tipo palette follows the user's proventos.png
+# pastels (badge hue family, medium tones so bars read on white).
+_C_DIV = "#e8a878"    # Dividendo — peach
+_C_JCP = "#e07b74"    # JCP — salmon
 _C_BDR = "#94a3b8"
 
 
@@ -165,17 +168,47 @@ def _distribution_chart(title: str, divs: list[dict[str, Any]],
 def _agenda_table(title: str, divs: list[dict[str, Any]],
                   description: str, note: str) -> dict[str, Any]:
     """The sortable agenda table (the static's, tooltip on the ticker)."""
+    # [v1.28.6 fix 1] The user's color schemes on every row:
+    #   Código — the ticker-ending pill (skills/_colors/vocab.py)
+    #   Tipo   — the proventos pastel badge (skills/_colors/proventos.py)
+    #   Valor  — the DPA range chip (skills/_colors/dpa.py)
+    from skills._colors.vocab import ticker_suffix_color, ticker_suffix_label
+    from skills._colors.proventos import provento_color
+    from skills._colors.dpa import dpa_range_color
+
+    def _tk_cell(tk: str) -> dict:
+        c: dict[str, Any] = {"text": tk,
+                             "pill": ticker_suffix_color(tk)}
+        lab = ticker_suffix_label(tk)
+        if _is_bdr(tk):
+            c["tooltip"] = ("BDR — Brazilian Depositary Receipt "
+                            "(empresa estrangeira negociada na B3).")
+        elif lab:
+            c["tooltip"] = lab
+        return c
+
+    def _tipo_cell(tipo: str) -> dict:
+        key = "jcp" if (tipo or "").strip().upper() in ("JCP", "JRS",
+                "JRS CAP PROPRIO") else "div"
+        c = provento_color(key)
+        return {"text": tipo or "—", "prov": c}
+
+    def _valor_cell(value) -> dict | str:
+        if value is None:
+            return "—"
+        try:
+            c = dpa_range_color(float(value))
+            return {"text": _brl(value), "dpa": c}
+        except (TypeError, ValueError):
+            return "—"
+
     rows: list[list[Any]] = []
     for d in divs:
         ticker = d.get("ticker", "") or ""
-        tip = ""
-        if _is_bdr(ticker):
-            tip = ("BDR — Brazilian Depositary Receipt (empresa "
-                   "estrangeira negociada na B3).")
         rows.append([
-            {"text": ticker, "tooltip": tip} if tip else ticker,
-            d.get("tipo", "") or "—",
-            _brl(d.get("value")),
+            _tk_cell(ticker),
+            _tipo_cell(d.get("tipo", "")),
+            _valor_cell(d.get("value")),
             _fmt_data(d.get("record_date", "")) or "—",
             _fmt_data(d.get("ex_date", "")) or "—",
             _fmt_data(d.get("payment_date", "")) or "—",
@@ -193,7 +226,7 @@ def _agenda_table(title: str, divs: list[dict[str, Any]],
 
 def _top_empresas_chart(title: str, empresas: list[dict[str, Any]],
                         metric: str, description: str) -> dict[str, Any]:
-    """Top 10 empresas bar — B3 (teal) vs BDR (slate) datasets."""
+    """Top 10 empresas bar — B3 (peach) vs BDR (slate) datasets."""
     key = (lambda e: e.get("total_value") or 0.0) if metric == "value" \
         else (lambda e: e.get("events") or 0)
     top = sorted(empresas, key=key, reverse=True)[:10]
@@ -289,7 +322,7 @@ class DividendosService:
                 "Distribuição por Faixa de Valor",
                 natives,
                 "A quantidade de proventos B3 por faixa de valor (R$), "
-                "agrupada por tipo — Dividendo (teal) vs JCP (âmbar). "
+                "agrupada por tipo — Dividendo (pêssego) vs JCP (salmão). "
                 "Faixas: <0,05 | 0,05-0,10 | 0,10-0,25 | 0,25-0,50 | "
                 "0,50-1,00 | 1,00-2,00 | 2,00-5,00 | ≥5,00 — barras "
                 "lado a lado (não empilhadas). Abaixo de R$ 1,00: "
@@ -471,7 +504,7 @@ class DividendosService:
                 "Top 10 Empresas — Valor Total",
                 empresas, "value",
                 "As 10 maiores pagadoras por valor somado — cada barra "
-                "na cor da sua classe (B3 teal, BDR cinza): o topo do "
+                "na cor da sua classe (B3 pêssego, BDR cinza): o topo do "
                 "ranking é dominado por BDRs, a leitura que a tabela "
                 "única escondia."),
             _top_empresas_chart(
@@ -481,20 +514,37 @@ class DividendosService:
                 "várias vezes no mês), na mesma paleta B3/BDR."),
         ]
 
+        # [v1.28.6 fix 1] ticker-ending pills on Empresa + DPA chips on
+        # the value columns (the same schemes as the agenda table).
+        from skills._colors.vocab import ticker_suffix_color, ticker_suffix_label
+        from skills._colors.dpa import dpa_range_color
+
+        def _dpa_cell(v) -> Any:
+            if v is None:
+                return "—"
+            try:
+                return {"text": _brl(v), "dpa": dpa_range_color(float(v))}
+            except (TypeError, ValueError):
+                return "—"
+
         rows: list[list[Any]] = []
         for e in empresas:
             me = e.get("max_event") or {}
+            tcell: dict[str, Any] = {"text": e["ticker"],
+                                     "pill": ticker_suffix_color(e["ticker"])}
+            lab = ticker_suffix_label(e["ticker"])
+            if e["is_bdr"]:
+                tcell["tooltip"] = ("BDR — Brazilian Depositary Receipt "
+                                    "(empresa estrangeira negociada na B3).")
+            elif lab:
+                tcell["tooltip"] = lab
             rows.append([
-                {"text": e["ticker"],
-                 "tooltip": ("BDR — Brazilian Depositary Receipt "
-                             "(empresa estrangeira negociada na B3)."
-                             if e["is_bdr"] else
-                             "Ação listada na B3 (nativa).")},
+                tcell,
                 "BDR" if e["is_bdr"] else "B3",
                 _int(e["events"]),
-                _brl(e["total_value"]),
-                _brl(e["avg_value"]),
-                _brl(me.get("value")),
+                _dpa_cell(e["total_value"]),
+                _dpa_cell(e["avg_value"]),
+                _dpa_cell(me.get("value")),
                 _fmt_data(e["last_payment"]) or "—",
             ])
         tbl = table_section(
@@ -598,12 +648,24 @@ class DividendosService:
                 },
                 description=(
                     "O valor a pagar por data de pagamento — já pago "
-                    "(teal) vs a pagar (âmbar, a partir de hoje). A "
+                    "(pêssego) vs a pagar (salmão, a partir de hoje). A "
                     "agenda é uma janela móvel: cada sincronização da "
                     "fonte ddm-dividends traz o mês corrente."
                 ),
             ),
         ]
+
+        # [v1.28.6 fix 1] DPA chips on the value columns (same scheme as
+        # the agenda table); the payers column keeps its inline text.
+        from skills._colors.dpa import dpa_range_color
+
+        def _dpa_cell(v) -> Any:
+            if v is None:
+                return "—"
+            try:
+                return {"text": _brl(v), "dpa": dpa_range_color(float(v))}
+            except (TypeError, ValueError):
+                return "—"
 
         rows: list[list[Any]] = []
         for d in reversed(days):                     # newest first
@@ -615,8 +677,8 @@ class DividendosService:
                  "tooltip": f"Maiores pagadores do dia: {tip}."},
                 _int(d["events"]),
                 _int(d["bdr_events"]),
-                _brl(d["value"]),
-                _brl(d["bdr_value"]),
+                _dpa_cell(d["value"]),
+                _dpa_cell(d["bdr_value"]),
                 payers or "—",
             ])
         tbl = table_section(

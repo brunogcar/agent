@@ -14,7 +14,7 @@ BCB. This package is the single canonical home for the cross-domain helpers.
 **Scope rule:** only the genuinely cross-domain plumbing (SQLite connection
 management) lives here. Domain-specific patterns (sync engines, fetchers,
 parsers, schema SQL) stay in their respective domain folders — DDM scrapes
-HTML, CVM downloads ZIPs, B3 calls brapi.dev, BCB queries the SGS API.
+HTML, CVM downloads ZIPs, B3 downloads daily files, BCB queries the SGS API.
 
 ## Files (2)
 
@@ -89,7 +89,7 @@ the cross-domain engine cache (`data_sources/_cache.py`). Each domain's
 |--------|----------------|--------------------|
 | DDM    | `ddm/_base/catalog_base.py`                          | `ddm_data_dir`, `connect` (the `BaseDDMCatalog` classmethods delegate transitively) |
 | BCB    | `bcb/sgs/catalog.py`, `bcb/focus/catalog.py`         | `bcb_data_dir`, `db_path`, `connect` (each file) |
-| B3     | `b3/{cotahist,brapi,api,index,dividends}/catalog.py` | `b3_data_dir` / `_db_dir`, `db_path`, `connect` (each file; `dividends` inlines path resolution, `index` keeps private `_db_dir`) |
+| B3     | `b3/{cotahist,api,index,dividends}/catalog.py` | `b3_data_dir` / `_db_dir`, `db_path`, `connect` (each file; `dividends` inlines path resolution, `index` keeps private `_db_dir`) |
 | CVM    | `cvm/_db.py`                                          | `cvm_db_path`, 8 `<src>_db_path`, 9 `connect_<src>` |
 | cache  | `data_sources/_cache.py`                              | `cache_data_dir` |
 
@@ -113,7 +113,7 @@ the cross-domain engine cache (`data_sources/_cache.py`). Each domain's
 - The `b3/dividends/catalog.py:db_path()` had a latent bug (fell back to
   `Path.cwd() / "b3"` instead of `Path.cwd() / "memory_db" / "b3"` when
   `cfg.memory_root` was missing). Migration to `_base.data_dir("b3")`
-  fixes this — consistent fallback matching cotahist/brapi/api/index. No
+  fixes this — consistent fallback matching cotahist/api/index. No
   test caught it because tests always set `cfg.memory_root`.
 - The `cvm_db_path()` 5-level walk-up fallback (dead code —
   `cfg.memory_root` is always set in production) is dropped.

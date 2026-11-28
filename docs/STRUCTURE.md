@@ -217,7 +217,6 @@ data_sources/
 ├── b3/                        # Brazilian stock exchange data
 │   ├── __init__.py            # Domain manifest + route
 │   ├── api/                   # Market data: instruments, trades, derivatives
-│   ├── brapi/                 # brapi.dev quotes + OHLCV + ticker list
 │   ├── cotahist/              # COTAHIST historical OHLCV (fixed-width ZIP)
 │   │                          # (also stores cotahist_derivatives table — same DB)
 │   └── dividends/             # Corporate actions: cash/stock dividends, subscriptions
@@ -272,7 +271,10 @@ skills/
 │   │                          #   (label/value/raw/subtitle/unit + format_fn/formatted)
 │   └── error.py               #   [Phase 4 C1] build_error_section — shared error text section
 ├── _freshness.py              # Cross-domain freshness dict (CVM + B3 + BCB + DDM) — stays separate
-├── _colors/                   # Shared color palettes (price 16-range, dpa dividend bands)
+├── _colors/                   # Shared color palettes — ONE home per scheme:
+│                              # price 22-range, dpa dividend bands (the user's DPA.png),
+│                              # vocab (cargo/tipo/ativo/ticker-endings/ISIN-types),
+│                              # proventos (the pastel event types), eventos (dark)
 │   ├── __init__.py
 │   ├── price.py               # price 16-range red→pink→yellow→green→teal→blue palette
 │   └── dpa.py                 # dividend-band palette

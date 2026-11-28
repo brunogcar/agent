@@ -44,7 +44,7 @@ Skills do **not** use the `@tool` decorator on every function. Instead, they rel
    **Sync behavior varies by domain** (see per-domain docs for details):
    - **CVM sources** (`dfp`, `itr`, `fca`, `fre`, `ipe`, `cad`, `vlmo`, `cgvn`): ALWAYS
      HEAD-checked against CVM's server on every `route()` call. See [docs/skills/CVM.md](skills/CVM.md).
-   - **B3 sources** (`cotahist`, `b3_dividends`, `brapi`, `index`, `bridge`): 24h freshness
+   - **B3 sources** (`cotahist`, `b3_dividends`, `index`, `bridge`): 24h freshness
      window. See [docs/skills/B3.md](skills/B3.md).
    - **BCB sources** (`sgs`): 24h freshness window. See [docs/skills/BCB.md](skills/BCB.md).
 
@@ -549,22 +549,6 @@ print(f"[skill]   {task} done ({_elapsed:.1f}s)", flush=True)
 _total = (_dt.now() - _t0).total_seconds()
 print(f"[skill] Done! {len(tabs)} tabs, {len(kpis)} KPIs in {_total:.1f}s.", flush=True)
 ```
-
-### brapi Timing (data_sources/b3/brapi/fetcher.py)
-
-All brapi calls show timing:
-```
-[brapi] Fetching quote: {ticker}
-[brapi] {ticker} quote OK ({elapsed:.2f}s, price={price})
-[brapi] {ticker} quote FAILED ({elapsed:.2f}s): {error}
-[brapi] Fetching history: {ticker} ({range}/{interval})
-[brapi] {ticker} OK ({elapsed:.2f}s, {N} bars)
-[brapi] {ticker} FAILED ({elapsed:.2f}s): {error}
-[brapi] {ticker} not_found ({elapsed:.2f}s)
-```
-
-On 401 Unauthorized: `[brapi] DISABLED for this session: 401 Unauthorized on {ticker}`
-— all subsequent brapi calls skip entirely (no HTTP request, instant return).
 
 ### Cache (engine_cache_scope)
 

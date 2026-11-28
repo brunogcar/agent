@@ -41,9 +41,10 @@ from statistics import median
 def format_brl(v) -> str:
     """Format a REAL value as a PT-BR Real string.
 
-    Dividend values range from R$0.006 to R$7.96. For values < 1.0 we use
-    6 decimals so small per-share amounts stay readable ("R$ 0,017250").
-    For values >= 1.0 we use 2 decimals ("R$ 7,96").
+    [v1.28.6 fix 1] ALWAYS 6 decimals — the user's comparability ask:
+    values like R$ 1,13 and R$ 0,994671 mixed 2/4/6-decimal forms; one
+    fixed 6-decimal form makes every proventos table comparable at a
+    glance ("R$ 1,130000" vs "R$ 0,994671").
 
     Returns "-" for None / non-numeric inputs.
     """
@@ -53,10 +54,7 @@ def format_brl(v) -> str:
         f = float(v)
     except (ValueError, TypeError):
         return str(v)
-    if abs(f) < 1.0:
-        s = f"{f:.6f}"
-    else:
-        s = f"{f:.2f}"
+    s = f"{f:.6f}"
     return f"R$ {s.replace('.', ',')}"
 
 

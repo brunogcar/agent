@@ -35,10 +35,17 @@ from core.br_validator import parse_escala
 from data_sources.cvm._db import connect_dfp, connect_itr
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
+from skills.cvm.calculations.engines._desc_match import desc_snapshots
 
 
 # CVM account code for Caixa e Equivalentes de Caixa Consolidado (BPA group)
 CAIXA_CODE = "1.01.01"
+
+# [v1.28.6 fix 1] Description fallback stems (financial-template
+# filers) — accent-tolerant via desc_snapshots().
+_CASH_DESC_STEMS = ("Caixa e Equivalentes de Caixa",
+                    "Caixa e Equivalentes",
+                    "Disponibilidades")
 
 
 @engine_cached
@@ -64,6 +71,12 @@ def _get_dfp_cash(company: str) -> dict[str, dict]:
                ORDER BY e.ano DESC""",
             empresa_ids,
         ).fetchall()
+
+        # [v1.28.6 fix 1] Financial-template fallback: no 1.01.01 rows ->
+        # search the BPA by description (accent-tolerant).
+        if not rows:
+            rows = desc_snapshots(conn, empresa_ids, "1.",
+                                  _CASH_DESC_STEMS, (12,))
 
         result = {}
         for r in rows:
@@ -101,6 +114,11 @@ def _get_itr_cash(company: str) -> dict[str, dict]:
                ORDER BY e.ano DESC, c.data_fim_exerc DESC""",
             empresa_ids,
         ).fetchall()
+
+        # [v1.28.6 fix 1] Financial-template fallback (accent-tolerant).
+        if not rows:
+            rows = desc_snapshots(conn, empresa_ids, "1.",
+                                  _CASH_DESC_STEMS, (3, 6, 9))
 
         result = {}
         for r in rows:

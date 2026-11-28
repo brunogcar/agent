@@ -33,7 +33,7 @@ _METRIC_DEFS = [
     # [v1.16] Growth metrics
     ("revenue_growth_3m", "Cresc. Receita", "pct", "growth"),
     ("net_income_growth_3m", "Cresc. Lucro", "pct", "growth"),
-    # [v1.17] Market risk metrics (from BCB SGS + COTAHIST + brapi)
+    # [v1.17] Market risk metrics (from BCB SGS + COTAHIST)
     ("coe", "COE (CAPM)", "pct", "market"),
     ("beta", "Beta (5A)", "ratio", "market"),
     # [v3] WACC/DuPont/Altman Z removed from _METRIC_DEFS — their history_fn

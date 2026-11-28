@@ -22,10 +22,22 @@ from datetime import date, timedelta
 
 from data_sources.b3.cotahist.catalog import connect, db_path, BDI_SHARE_LIKE
 
-# B3 share-like symbols (PETR4, BOVA11, UNIT11, AAPL34…) — the same shape
+# B3 share-like symbols (PETR4, BOVA11, AAPL34, B3SA3…) — the same shape
 # the WebUI ticker validation uses. Filters option series (PETRF274 —
 # 3 trailing digits) and malformed codes out of the market-wide snapshot.
-_SYMBOL_RE = re.compile(r"^[A-Z]{4,6}\d{1,2}[A-Z]?$")
+# [v1.28.6] Stem digits are legal (B3SA3, A1MD34) — the old letters-only
+# stem silently dropped B3SA3 from every quote surface (IBOV Top-10,
+# ticker cards, carteira quotes). The shape alone can't tell an option
+# from a digit-stem share, so _symbol_ok() adds the old contract back:
+# a 3+ consecutive-digit run is an option strike (PETRF274) — rejected.
+_SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9]{3,5}\d{1,2}[A-Z]?$")
+_OPT_STRIKE_RE = re.compile(r"\d{3}")
+
+
+def _symbol_ok(t: str) -> bool:
+    """Share-like shape: the stem-digit pattern MINUS option series."""
+    return bool(_SYMBOL_RE.match(t)) and not _OPT_STRIKE_RE.search(t)
+
 
 # [v1.28.2] The quotable universe in the WHERE clauses below — the share-like
 # BDI set as an SQL IN list ("bdi_code = 2" was the old scope: equities only,
@@ -220,7 +232,7 @@ def market_snapshot() -> dict:
     session_date = ""
     for r in rows:
         ticker = (r["symbol"] or "").strip().upper()
-        if not _SYMBOL_RE.match(ticker):
+        if not _symbol_ok(ticker):
             continue
         close = float(r["close"])
         prev = float(r["prev_close"]) if r["prev_close"] else None
@@ -282,10 +294,10 @@ def quotes_for(symbols: list[str]) -> dict:
 
     "not_synced" when cotahist.db is missing. Symbols with no rows are
     simply absent from ``symbols`` (the caller degrades per-ticker).
-    Invalid shapes are dropped (the _SYMBOL_RE guard).
+    Invalid shapes are dropped (the _symbol_ok guard).
     """
     wanted = sorted({(s or "").strip().upper() for s in symbols
-                     if _SYMBOL_RE.match((s or "").strip().upper())})
+                     if _symbol_ok((s or "").strip().upper())})
     if not wanted:
         return {"status": "ok", "session_date": "", "symbols": []}
 
@@ -387,10 +399,10 @@ def range_52w(symbols: list[str]) -> dict:
 
     "not_synced" when cotahist.db is missing; symbols with no rows in
     the window are simply absent from ``symbols`` (the caller degrades
-    per-ticker). Invalid shapes are dropped (the _SYMBOL_RE guard).
+    per-ticker). Invalid shapes are dropped (the _symbol_ok guard).
     """
     wanted = sorted({(s or "").strip().upper() for s in symbols
-                     if _SYMBOL_RE.match((s or "").strip().upper())})
+                     if _symbol_ok((s or "").strip().upper())})
     if not wanted:
         return {"status": "ok", "symbols": [], "window_from": "",
                 "ref_date": ""}
@@ -475,10 +487,10 @@ def series_52w(symbols: list[str],
 
     "not_synced" when cotahist.db is missing; symbols with no rows in
     the window are simply absent from ``symbols`` (the caller degrades
-    per-ticker). Invalid shapes are dropped (the _SYMBOL_RE guard).
+    per-ticker). Invalid shapes are dropped (the _symbol_ok guard).
     """
     wanted = sorted({(s or "").strip().upper() for s in symbols
-                     if _SYMBOL_RE.match((s or "").strip().upper())})
+                     if _symbol_ok((s or "").strip().upper())})
     if not wanted:
         return {"status": "ok", "symbols": [], "window_from": "",
                 "ref_date": ""}

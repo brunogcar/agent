@@ -9,7 +9,7 @@ Data sources are external data connectors that sync from APIs (CVM, B3, BCB, DDM
 | Domain | What | Landing Page |
 |--------|------|--------------|
 | **CVM** | Brazilian SEC data: DFP (annual), ITR (quarterly), FRE (governance), IPE (events), CAD (register), Bridge (ticker→CNPJ) | [CVM.md](data_sources/CVM.md) |
-| **B3** | Brazilian stock exchange: API (instruments, trades, derivatives), Dividends (corporate actions), BRAPI (quotes/OHLCV), COTAHIST (historical equities), COTAHIST_DERIVATIVES (options + term — shared cotahist.db), INDEX (IBOV, SMLL, BDRX, IFIX, IDIV + 26 catalogued) | [B3.md](data_sources/B3.md) |
+| **B3** | Brazilian stock exchange: API (instruments, trades, derivatives), Dividends (corporate actions), COTAHIST (historical equities), COTAHIST_DERIVATIVES (options + term — shared cotahist.db), INDEX (IBOV, SMLL, BDRX, IFIX, IDIV + 26 catalogued) | [B3.md](data_sources/B3.md) |
 | **BCB** | Brazilian Central Bank: SGS (12 curated macro series - Selic, CDI, TR, IPCA, IGP-M, USD/BRL, PIB, Salario minimo). Public API, no auth. | [BCB.md](data_sources/BCB.md) |
 | **DDM** | Dados de Mercado (dadosdemercado.com.br): inflation, juros, poupanca, acoes, focus, fluxo, dividends. Public HTML scraped with regex (no JS, no auth, no BeautifulSoup). 7 sub-domains + shared `_base/` package (Phase 3 C1). | [DDM.md](data_sources/DDM.md) |
 
@@ -48,7 +48,6 @@ data_sources/
 ├── b3/                            # B3 domain
 │   ├── __init__.py                # Domain hub
 │   ├── api/                       # Market data (instruments, trades, derivatives)
-│   ├── brapi/                     # brapi.dev API (quotes, OHLCV, tickers)
 │   ├── cotahist/                  # B3 official historical trade data — equities (cotahist table)
 │   ├── cotahist_derivatives/      # B3 options + term (cotahist_derivatives table — SAME cotahist.db,
 │   │                              # populated during the standard COTAHIST sync pass). No sync_engine.
@@ -134,8 +133,6 @@ D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.ipe.sync_engine i
 D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.bridge.sync_engine import sync; print(sync(ticker='PETR4'))"
 
 # B3 — sync all
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.brapi.sync_engine import sync_tickers; print(sync_tickers())"
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.brapi.sync_engine import sync_history; print(sync_history(ticker='PETR4'))"
 D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.dividends.sync_engine import sync; print(sync(ticker='PETR4'))"
 D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.api.sync_engine import sync; print(sync(table='trades'))"
 D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist.sync_engine import sync_full_history; print(sync_full_history())"

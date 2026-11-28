@@ -46,10 +46,15 @@ from core.br_validator import parse_escala
 from data_sources.cvm._db import connect_dfp, connect_itr
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
+from skills.cvm.calculations.engines._desc_match import desc_snapshots
 
 
 # CVM account code for Ativo Total Consolidado (BPA group, top-level)
 ATIVO_TOTAL_CODE = "1"
+
+# [v1.28.6 fix 1] Description fallback stems (financial-template
+# filers) — accent-tolerant via desc_snapshots().
+_ATIVO_TOTAL_DESC_STEMS = ("Ativo Total", "Total do Ativo")
 
 
 @engine_cached
@@ -75,6 +80,11 @@ def _get_dfp_total_assets(company: str) -> dict[str, dict]:
                ORDER BY e.ano DESC""",
             empresa_ids,
         ).fetchall()
+
+        # [v1.28.6 fix 1] Financial-template fallback (accent-tolerant).
+        if not rows:
+            rows = desc_snapshots(conn, empresa_ids, "1",
+                                  _ATIVO_TOTAL_DESC_STEMS, (12,))
 
         result = {}
         for r in rows:
@@ -112,6 +122,11 @@ def _get_itr_total_assets(company: str) -> dict[str, dict]:
                ORDER BY e.ano DESC, c.data_fim_exerc DESC""",
             empresa_ids,
         ).fetchall()
+
+        # [v1.28.6 fix 1] Financial-template fallback (accent-tolerant).
+        if not rows:
+            rows = desc_snapshots(conn, empresa_ids, "1",
+                                  _ATIVO_TOTAL_DESC_STEMS, (3, 6, 9))
 
         result = {}
         for r in rows:

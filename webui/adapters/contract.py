@@ -40,11 +40,20 @@ SECTION TYPES
   table       {type, title?, description?, columns: [str, …],
                rows: [[cell, …], …], note?}
               cell = str | {text, tooltip} | {text, tooltip?, price}
+                    | {text, tooltip?, pill} | {text, tooltip?, dpa}
+                    | {text, tooltip?, prov}
               [v1.28.3] a cell carrying ``price`` (the price_pill()
               payload — {pill, text, range}) renders as the Ações
               price-range palette chip: the MAIN price of the row, per
               the user's rule ("just apply to main price") — min/max/
               averages/PM stay plain cells.
+              [v1.26.1] ``pill`` (a hex string) renders the translucent
+              vocabulary pill (insiders cargo/tipo, ticker endings).
+              [v1.28.6 fix 1] ``dpa`` ({bg, color, range} — the DPA
+              range palette, skills/_colors/dpa.py) renders the solid
+              value chip on proventos values; ``prov`` ({bg, color} —
+              skills/_colors/proventos.py) renders the SOLID pastel
+              type badge (Dividendo/JCP/Rendimento/…).
   two_column  {type, left_title, left_rows: [KPI, …],
                right_title, right_rows: [KPI, …]}
   ratio_grid  {type, title?, description?,

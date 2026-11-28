@@ -699,26 +699,39 @@ def set_cached_periods(engine_name: str, company: str, periods: list | dict,
 # reference the user asked the cache to carry) — "store in db with
 # reference to trimester" is literally the fingerprint column.
 
+# [v1.28.6 fix 1] PAYLOAD CODE GENERATION. webui_fingerprint() is
+# DATA-only (DFP+ITR × COTAHIST) — it does not change when the CODE that
+# builds the payload changes. So a payload cached by OLD code (e.g. the
+# pre-B3SA3-fix overview full of "—") kept being served after the code
+# fix, because the data fingerprint was still a match. The generation
+# tag below rides every payload fingerprint: bump it whenever a release
+# changes how payloads are COMPUTED, and every old row misses (one
+# rebuild per company, then the data-only freshness resumes).
+_PAYLOAD_GEN = "gen2"
+
+
 def webui_fingerprint(ticker: str) -> str | None:
     """Composite fingerprint for WebUI payload caches (60s in-memory TTL).
 
     DFP+ITR (the statements side — TTM/annual/quarterly/red-flags all
     derive from it) joined with COTAHIST (the quotes side — WACC/DuPont/
     Altman + year-end prices). Either side syncing new data invalidates.
+    [v1.28.6 fix 1] The payload CODE GENERATION tag prefixes the composite
+    — code upgrades that change payload semantics invalidate too.
     Returns None when NEITHER side resolves (unknown ticker everywhere →
     caller skips the cache entirely, builds fresh every time).
     """
     tk = (ticker or "").strip().upper()
     if not tk:
         return None
-    key = f"webui_composite|{tk}"
+    key = f"webui_composite|{_PAYLOAD_GEN}|{tk}"
     import time as _time
     now = _time.time()
     with _aux_lock:
         hit = _fp_cache.get(key)
         if hit and now - hit[1] < _FP_TTL:
             return hit[0]
-    parts: list[str] = []
+    parts: list[str] = [_PAYLOAD_GEN]
     try:
         cnpj = resolve_cnpj(tk)
     except Exception:
@@ -736,7 +749,7 @@ def webui_fingerprint(ticker: str) -> str | None:
             parts.append("cot:" + fp)
     except Exception:
         pass
-    composite = "|".join(parts) if parts else None
+    composite = "|".join(parts) if len(parts) > 1 else None
     with _aux_lock:
         _fp_cache[key] = (composite, now)
     return composite

@@ -20,6 +20,7 @@ def query(
     limit: int = 50,
     by_role: bool = False,
     by_tipo: bool = False,
+    by_ativo: bool = False,
     summary: bool = False,
     **kwargs,
 ) -> dict:
@@ -31,6 +32,8 @@ def query(
         by_role: If True, group results by role (Tipo_Cargo).
         by_tipo: If True, group results by movement type
             (Tipo_Movimentacao — the [v1.26.1] Por Tipo subtab).
+        by_ativo: If True, group results by asset class
+            (Tipo_Ativo — the [v1.28.6] Por Ativo subtab).
         summary: If True, return net buy/sell summary per month.
 
     Returns:
@@ -55,6 +58,8 @@ def query(
             return _query_summary(conn, cnpj, company)
         elif by_tipo:
             return _query_by_tipo(conn, cnpj, company, limit)
+        elif by_ativo:
+            return _query_by_ativo(conn, cnpj, company, limit)
         elif by_role:
             return _query_by_role(conn, cnpj, company, limit)
         else:
@@ -195,6 +200,42 @@ def _query_by_tipo(conn, cnpj: str, company: str, limit: int) -> dict:
         "cnpj": cnpj,
         "count": len(rows),
         "by_tipo": [dict(r) for r in rows],
+    }
+
+
+def _query_by_ativo(conn, cnpj: str, company: str, limit: int) -> dict:
+    """Group insider transactions by asset class (Tipo_Ativo).
+
+    [v1.28.6] The Por Ativo subtab's data layer — mirrors _query_by_tipo
+    but on the asset-class axis: every VLMO vocabulary value ("AÇÕES",
+    "DEBÊNTURES", "OPÇÃO DE COMPRA", "OPÇÃO DE VENDA", "OUTROS", …)
+    with its count, total quantity, total volume and date range.
+    """
+    rows = conn.execute(
+        """SELECT Tipo_Ativo,
+                  COUNT(*) as transaction_count,
+                  SUM(Quantidade) as total_qty,
+                  SUM(Volume) as total_volume,
+                  MIN(Data_Movimentacao) as earliest_date,
+                  MAX(Data_Movimentacao) as latest_date
+           FROM vlmo_movements
+           WHERE REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', '') = ?
+           GROUP BY Tipo_Ativo
+           ORDER BY transaction_count DESC
+           LIMIT ?""",
+        (cnpj, limit),
+    ).fetchall()
+
+    if not rows:
+        return {"status": "not_found", "error": f"No insider movements for '{company}'",
+                "cnpj": cnpj}
+
+    return {
+        "status": "ok",
+        "company": company,
+        "cnpj": cnpj,
+        "count": len(rows),
+        "by_ativo": [dict(r) for r in rows],
     }
 
 

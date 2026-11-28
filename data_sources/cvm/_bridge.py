@@ -32,7 +32,12 @@ from typing import Any
 from data_sources.cvm._db import cnpj_digits, dfp_db_path, itr_db_path, bridge_db_path, cad_db_path
 
 
-_TICKER_RE = re.compile(r"^[A-Z]{4}\d{1,2}$")
+# [v1.28.6] THE TICKER RE — one shape everywhere (the same fix the
+# WebUI validators.py got in v1.22, now applied to the data-layer
+# copies that had drifted letters-only and rejected B3's OWN ticker
+# B3SA3 — a digit in the stem is legal B3 symbology — and BDRs like
+# A1MD34). Letter + 3-5 alphanumerics + 1-2 digits + optional letter.
+_TICKER_RE = re.compile(r"^[A-Z][A-Z0-9]{3,5}\d{1,2}[A-Z]?$")
 
 # [v1.4] CNPJ is normalized to 14 plain digits at the data level (all 8 sync
 # engines use cnpj_digits() at ingest since v1.1). _find_empresa_ids() now tries

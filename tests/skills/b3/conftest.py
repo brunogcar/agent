@@ -25,21 +25,12 @@ os.environ.setdefault("CVM_SKIP_HTML", "1")
 def mock_b3_slow_calls(monkeypatch):
     """[fast-tests] Mock slow calls that B3 dashboard tests don't need.
 
-    - brapi quote/history → returns dummy data (avoids real HTTP to brapi.dev)
     - investsite fetch_page → returns empty HTML (avoids real HTTP + login)
     - build_company_header → returns dummy company (avoids bridge DB)
-    - build_price_chart → returns None (avoids brapi HTTP for price history)
-    """
-    # Mock brapi — b3/price dashboard calls latest_quote from cotahist
-    # (already mocked by price conftest), but some paths also call brapi.
-    try:
-        monkeypatch.setattr(
-            "data_sources.b3.brapi.query_engine.quote",
-            lambda ticker="", force=False: {"status": "error", "error": "mocked"},
-        )
-    except (ImportError, AttributeError):
-        pass
+    - build_price_chart → returns None (avoids DB round-trips)
 
+    [v1.28.6] brapi mock removed — the data source is gone (paid API).
+    """
     # Mock investsite — valuation fetchers import it as fallback.
     try:
         monkeypatch.setattr(

@@ -35,6 +35,7 @@ from core.br_validator import parse_escala
 from data_sources.cvm._db import connect_dfp, connect_itr
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
+from skills.cvm.calculations.engines._desc_match import desc_like_clause
 
 
 # CVM account code for EBIT (Resultado Antes do Resultado Financeiro e dos Tributos).
@@ -55,8 +56,12 @@ EBIT_CODE = "3.05"
 # Description stems used for the fallback search.  We match on a partial stem
 # (not the full string) so minor wording variations across filers are caught.
 _EBIT_DESC_STEMS = (
+    # [v1.28.6 fix 1] Stems ACCENTED (the real CVM spelling) —
+    # desc_like_clause() adds the unaccented twins. The old
+    # unaccented-only stems never matched (SQLite LIKE is
+    # accent-sensitive), making the fallback dead code.
     "Resultado Antes do Resultado Financeiro",
-    "Resultado Antes Dos Resultados Financeiros",  # plural variant
+    "Resultado Antes dos Resultados Financeiros",
 )
 
 
@@ -126,19 +131,19 @@ def _get_dfp_ebit_by_desc(company: str) -> dict[str, dict]:
         if not empresa_ids:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
-        desc_clause = " OR ".join(
-            f"c.descricao LIKE '%{stem}%'" for stem in _EBIT_DESC_STEMS
-        )
+        # [v1.28.6 fix 1] Accent-tolerant, parameterized clause (the old
+        # unaccented stems never matched the accented CVM descriptions).
+        desc_clause, desc_params = desc_like_clause(_EBIT_DESC_STEMS)
         rows = conn.execute(
             f"""SELECT c.valor, c.escala, c.data_fim_exerc, e.ano, c.descricao
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
                  AND c.codigo LIKE '3.%'
-                 AND ({desc_clause})
+                 AND {desc_clause}
                  AND c.meses = 12
                ORDER BY e.ano DESC""",
-            empresa_ids,
+            empresa_ids + desc_params,
         ).fetchall()
 
         # If multiple rows match per year (shouldn't happen, but defensive),
@@ -218,19 +223,19 @@ def _get_itr_ebit_by_desc(company: str) -> dict[str, dict]:
         if not empresa_ids:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
-        desc_clause = " OR ".join(
-            f"c.descricao LIKE '%{stem}%'" for stem in _EBIT_DESC_STEMS
-        )
+        # [v1.28.6 fix 1] Accent-tolerant, parameterized clause (the old
+        # unaccented stems never matched the accented CVM descriptions).
+        desc_clause, desc_params = desc_like_clause(_EBIT_DESC_STEMS)
         rows = conn.execute(
             f"""SELECT c.valor, c.escala, c.data_fim_exerc, c.meses, e.ano, c.descricao
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
                  AND c.codigo LIKE '3.%'
-                 AND ({desc_clause})
+                 AND {desc_clause}
                  AND c.meses IN (3, 6, 9)
                ORDER BY e.ano DESC, c.data_fim_exerc DESC""",
-            empresa_ids,
+            empresa_ids + desc_params,
         ).fetchall()
 
         # If multiple rows match per period (shouldn't happen), take the first.

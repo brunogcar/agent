@@ -37,10 +37,18 @@ from core.br_validator import parse_escala
 from data_sources.cvm._db import connect_dfp, connect_itr
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
+from skills.cvm.calculations.engines._desc_match import desc_snapshots
 
 
 # CVM account codes for Empréstimos e Financiamentos (loans + financing)
 DEBT_CODES = ("2.01.04", "2.02.01")
+
+# [v1.28.6 fix 1] Description fallback stems (financial-template
+# filers) — accent-tolerant via desc_snapshots(). Deduped per date
+# (parent account wins) so parent+child matches never double-count.
+_DEBT_DESC_STEMS = ("Empréstimos e Financiamentos",
+                    "Empréstimos",
+                    "Financiamentos")
 
 
 def _query_debt_snapshots(conn, empresa_ids: list[int]) -> dict[str, float]:
@@ -101,6 +109,12 @@ def _get_dfp_debt(company: str) -> dict[str, dict]:
             empresa_ids + list(DEBT_CODES),
         ).fetchall()
 
+        # [v1.28.6 fix 1] Financial-template fallback (accent-tolerant):
+        # one row per date (parent account), so the sum below is a no-op.
+        if not rows:
+            rows = desc_snapshots(conn, empresa_ids, "2.",
+                                  _DEBT_DESC_STEMS, (12,))
+
         # Sum both codes per date
         by_date: dict[str, dict] = {}
         for r in rows:
@@ -139,6 +153,11 @@ def _get_itr_debt(company: str) -> dict[str, dict]:
                ORDER BY e.ano DESC, c.data_fim_exerc DESC""",
             empresa_ids + list(DEBT_CODES),
         ).fetchall()
+
+        # [v1.28.6 fix 1] Financial-template fallback (accent-tolerant).
+        if not rows:
+            rows = desc_snapshots(conn, empresa_ids, "2.",
+                                  _DEBT_DESC_STEMS, (3, 6, 9))
 
         by_date: dict[str, dict] = {}
         for r in rows:

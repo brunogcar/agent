@@ -523,6 +523,10 @@ a:hover { text-decoration: underline; }
   border-radius: var(--radius-lg);
 }
 .identity-card .ticker { font-size: 11px; font-family: var(--font-mono); letter-spacing: 2px; color: var(--color-brand); }
+/* [v1.28.6] The identity card's ticker pill — the .v-pill shape at the
+   card's own scale (13px mono, no letter-spacing — the pill has its own
+   padding rhythm; the hue comes inline from ticker_suffix_color). */
+.identity-card .ticker .v-pill-lg { font-size: 13px; letter-spacing: normal; padding: 2px 10px; }
 .identity-card .name { font-size: 20px; font-weight: 700; margin: var(--space-1) 0; }
 .identity-card .trade-name { color: var(--color-text-sec); font-size: 13px; }
 .identity-right { display: flex; gap: var(--space-5); align-items: flex-start; text-align: right; }
@@ -1122,23 +1126,48 @@ td[title], .kpi-card[title] { cursor: help; }
    sortable table headers, upcoming-payments card.
    ════════════════════════════════════════════════════════════════════════ */
 
-/* Type badge — colored pill per provento type (chart palette parity:
-   teal Dividendo / orange JCP / purple Rendimento / slate Restituição). */
+/* Type badge — [v1.28.6 fix 1] the user's proventos.png Google-Sheets
+   pastels: SOLID backgrounds + dark text (the "third style"). JRS == JCP
+   (same event, B3's label); AT MONETARIA + REST CAP DIN complete the
+   vocabulary. Same hexes as skills/_colors/proventos.py. */
 .prov-badge {
   display: inline-block; padding: 2px 8px; border-radius: 999px;
   font-size: 10px; font-weight: 600; letter-spacing: 0.02em;
   white-space: nowrap; cursor: default;
 }
-.prov-badge-div   { background: rgba(13, 148, 136, 0.16);  color: #0d9488; }
-.prov-badge-jcp   { background: rgba(245, 158, 11, 0.16); color: #b45309; }
-.prov-badge-rend  { background: rgba(168, 85, 247, 0.16); color: #7e22ce; }
-.prov-badge-rest  { background: rgba(100, 116, 139, 0.16); color: #475569; }
-.prov-badge-outros{ background: rgba(100, 116, 139, 0.14); color: var(--color-text-sec); }
-/* Dark theme: lift the text tones for contrast on dark surfaces. */
-[data-theme="dark"] .prov-badge-div  { color: #2dd4bf; }
-[data-theme="dark"] .prov-badge-jcp  { color: #fbbf24; }
-[data-theme="dark"] .prov-badge-rend { color: #d8b4fe; }
-[data-theme="dark"] .prov-badge-rest { color: #94a3b8; }
+.prov-badge-div   { background: #FCE5CD; color: #5f3a13; }  /* Dividendo — peach */
+.prov-badge-jcp   { background: #F4CCCC; color: #7c2d2d; }  /* JCP/JRS — pink */
+.prov-badge-rend  { background: #EAD1DC; color: #6b3a6b; }  /* Rendimento — mauve */
+.prov-badge-atm   { background: #D9D2E9; color: #44357a; }  /* Atualização Monetária — lavender */
+.prov-badge-rest  { background: #FFF2CC; color: #7a5d00; }  /* Restituição de Capital — gold */
+.prov-badge-outros{ background: #E9EDF2; color: #475569; }
+/* The pastels are light backgrounds — they read identically in dark
+   theme (no text lift needed; the bg carries the contrast). */
+/* Payload-driven variant ({text, prov} table cells — the palette rides
+   the JSON, same shape as the classes above). */
+.prov-badge-inline { display: inline-block; padding: 2px 8px; border-radius: 999px;
+  font-size: 10px; font-weight: 600; letter-spacing: 0.02em;
+  white-space: nowrap; cursor: default; }
+
+/* [v1.28.6 fix 1] EVENTOS badges — the user's eventos_proventos.png set:
+   DARK solid backgrounds + white text (structural corporate actions read
+   louder than cash payouts). Colors ride the payload (inline), from
+   skills/_colors/eventos.py. */
+.ev-badge {
+  display: inline-block; padding: 2px 8px; border-radius: 999px;
+  font-size: 10px; font-weight: 600; letter-spacing: 0.02em;
+  white-space: nowrap; cursor: default;
+}
+
+/* [v1.28.6 fix 1] DPA chip — the user's DPA.png value ranking (salmon →
+   cream → sage → blues, darker = more awesome) on every proventos value.
+   Colors ride the payload (inline), from skills/_colors/dpa.py. */
+.dpa-chip {
+  display: inline-block; padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.01em;
+  white-space: nowrap; cursor: default;
+  font-variant-numeric: tabular-nums;
+}
 
 /* "futuro" chip on rows already announced but not yet paid */
 .prov-chip {
@@ -2374,6 +2403,25 @@ tr.gov-open { background: rgba(13,148,136,0.05); }
   white-space: nowrap; max-width: 220px; overflow: hidden;
   text-overflow: ellipsis; vertical-align: middle;
 }
+
+/* [v1.28.6] .v-pill — the GENERIC vocabulary pill (the .ins-pill
+   twin): shape only, the color rides inline (border + text in the
+   hue, background = the same hue at ~8% alpha — the "14" suffix the
+   JS appends). Used by the ticker-ending + ISIN schemes (tkPillHtml,
+   the Identificação ISIN pill) wherever the suffix vocabulary shows:
+   Painel rankings + ticker cards, carteira, observados, screener.
+   Mono font — it wears tickers/ISINs. Theme-independent by design
+   (the same decision as .ins-pill). */
+.v-pill {
+  display: inline-block; padding: 1px 8px; border-radius: 999px;
+  border: 1px solid; font-size: 11px; font-weight: 700;
+  font-family: var(--font-mono);
+  white-space: nowrap; max-width: 220px; overflow: hidden;
+  text-overflow: ellipsis; vertical-align: middle;
+}
+/* The ticker pill inside links (carteira positions, screener): the
+   anchor's underline should not draw through the pill. */
+a .v-pill { text-decoration: none; }
 
 .fin-cache-note {
   margin: 0 0 10px 0; font-size: 11px;

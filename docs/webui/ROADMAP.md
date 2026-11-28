@@ -22,6 +22,7 @@
 
 ### Polish
 - [ ] **Theme accent color** — user-selectable accent (teal, blue, violet, orange) via CSS variable override; pairs naturally with the v1.20 settings schema.
+- [ ] **Color-scheme expansion (next waves)** — the v1.28.6 registry now holds cargo/tipo/ativo/ticker/ISIN (vocab.py), the proventos pastels (proventos.py), the eventos dark set (eventos.py) and the DPA value ranking (dpa.py), all live on the company page + Mercado. Next: the user's remaining spreadsheet rules — transaction types in the Carteira ledger, FIIs (when the user shares their sheet conventions) — each one a dict + helper in the registry, the client mirrors only what it must.
 - [ ] **i18n honesty pass** — externalize app.js strings via a `window.I18N` dump OR document pt-BR as the content language and keep en-US for the shell.
 - [ ] **Accessibility** — `role=tab`/`aria-selected` on tab buttons, aria-labels on charts, keyboard nav on the search dropdown.
 - [ ] **Mobile** — sidebar hamburger (the sidebar renders open and squeezes content on every page at 390px today), `overflow-x` on wide tables, touch pan on charts.

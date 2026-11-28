@@ -41,6 +41,7 @@ valKpisHtml + valSectionsHtml + mountValCharts unchanged.
 """
 from __future__ import annotations
 
+import os
 import sys
 import time
 import traceback
@@ -62,9 +63,12 @@ def _log_err(where: str, e: Exception) -> None:
 _TYPES: dict[str, tuple[str, str]] = {
     "DIVIDENDO":       ("Dividendo", "div"),
     "JRS CAP PROPRIO": ("JCP", "jcp"),
+    "JRS":             ("JCP", "jcp"),
     "RENDIMENTO":      ("Rendimento", "rend"),
-    "RESTITUICAO":     ("Restituição", "rest"),
-    "RESTITUIÇÃO":     ("Restituição", "rest"),
+    "AT MONETARIA":    ("Atualização Monetária", "at_monetaria"),
+    "REST CAP DIN":    ("Restituição de Capital", "rest"),
+    "RESTITUICAO":     ("Restituição de Capital", "rest"),
+    "RESTITUIÇÃO":     ("Restituição de Capital", "rest"),
 }
 
 # PT-BR tooltips for the event types (client shows them on the badge).
@@ -72,14 +76,19 @@ _TYPE_TOOLTIPS: dict[str, str] = {
     "Dividendo":   "Dividendo = distribuição de lucros aos acionistas.",
     "JCP":         "JCP = Juros sobre Capital Próprio (dedutível fiscalmente; valor bruto).",
     "Rendimento":  "Rendimento = distribuição de resultado (comum em fundos).",
-    "Restituição": "Restituição = devolução de capital aos acionistas.",
+    "Atualização Monetária": "Atualização Monetária = correção do valor nominal distribuído.",
+    "Restituição de Capital": "Restituição de Capital = devolução de capital aos acionistas.",
 }
 
-# Chart palette — matches the repo convention (teal/orange/purple family).
-_C_DIVIDENDO = "#0d9488"
-_C_JCP = "#f59e0b"
-_C_RENDIMENTO = "#a855f7"
-_C_OUTROS = "#64748b"
+# Chart palette — [v1.28.6 fix 1] the user's proventos.png pastels
+# (skills/_colors/proventos.py is the registry; these are the same hues
+# for chart bars).
+_C_DIVIDENDO = "#FCE5CD"
+_C_JCP = "#F4CCCC"
+_C_RENDIMENTO = "#EAD1DC"
+_C_ATM = "#D9D2E9"
+_C_REST = "#FFF2CC"
+_C_OUTROS = "#CBD5E1"
 _C_YIELD = "#16a34a"
 
 
@@ -95,15 +104,13 @@ def _fmt(value: Any, spec: str) -> str:
 
 
 def _fmt_rate(value: float | None) -> str:
-    """Per-share BRL with 4 decimals (rates like 0,0204 need the precision
-    that brl_full's 2 decimals destroy)."""
+    """Per-share BRL with 6 decimals — [v1.28.6 fix 1] the user's ask:
+    values like R$ 1,13 and R$ 0,994671 mix 2-4-6 decimal forms; one
+    fixed 6-decimal form makes the tables comparable at a glance."""
     if value is None:
         return "—"
     try:
-        if abs(value) >= 1000:
-            s = f"{value:,.2f}"
-        else:
-            s = f"{value:.4f}"
+        s = f"{value:,.6f}"
         return "R$ " + s.replace(",", "X").replace(".", ",").replace("X", ".")
     except Exception:
         return "—"
@@ -114,6 +121,39 @@ def _fmt_date(iso: str | None) -> str:
     if not iso or len(iso) < 10 or iso >= "9999":
         return "—"
     return f"{iso[8:10]}/{iso[5:7]}/{iso[0:4]}"
+
+
+# [v1.28.6 fix 1] DPA-range color for a per-share rate (the user's
+# DPA.png ranking — skills/_colors/dpa.py, the user's exact hexes).
+def _dpa_color(rate: float | None) -> dict | None:
+    if rate is None:
+        return None
+    try:
+        from skills._colors.dpa import dpa_range_color
+        c = dpa_range_color(float(rate))
+        return {"bg": c["bg"], "color": c["color"], "range": c["range"]}
+    except Exception:
+        return None
+
+
+# [v1.28.6 fix 1] The proventos badge palette (skills/_colors/proventos.py
+# — the user's Google-Sheets pastels, solid bg + dark text).
+def _prov_palette() -> dict[str, dict[str, str]]:
+    try:
+        from skills._colors.proventos import provento_colors
+        return provento_colors()
+    except Exception:
+        return {}
+
+
+# [v1.28.6 fix 1] The corporate-actions palette (skills/_colors/eventos.py
+# — dark solid backgrounds + white text, the eventos_proventos.png set).
+def _evento_color(label: str) -> dict | None:
+    try:
+        from skills._colors.eventos import evento_color
+        return evento_color(label)
+    except Exception:
+        return None
 
 
 def _num_or_none(v: Any) -> float | None:
@@ -153,6 +193,10 @@ class ProventosService:
     def __init__(self) -> None:
         # ticker → (fetched_at_monotonic, events list)
         self._events_cache: dict[str, tuple[float, list[dict]]] = {}
+        # [v1.28.6 fix 1] tickers whose b3-dividends self-heal already ran
+        # (one network attempt per ticker per process — a data-less ticker
+        # must not re-fire on every visit).
+        self._selfheal_tried: dict[str, bool] = {}
 
     # ── shared: price map (cotahist, graceful) ──────────────────────────────
 
@@ -193,8 +237,15 @@ class ProventosService:
         """All cash provents for `ticker` — deduped, normalized, enriched.
 
         Each event: {ex_date, pay_date, approved_on, event_date, year, type,
-        type_key, rate, yield_ex, related_to, remarks, classes, future}.
-        Sorted by event date ASC. Cached 60s.
+        type_key, rate, rate_color, yield_ex, related_to, remarks, classes,
+        future}. Sorted by event date ASC. Cached 60s.
+
+        [v1.28.6 fix 1] SELF-HEAL: when NEITHER dividends.db NOR the DDM
+        agenda has a single row for the ticker (the "Nenhum provento
+        encontrado" wall — a ticker whose b3-dividends never synced, like
+        B3SA3 pre-fix), ONE b3-dividends sync runs per ticker per process
+        (the free B3 provents API), then the read retries. The
+        per-process flag keeps a data-less ticker from re-firing.
         """
         tk = ticker.upper()
         hit = self._events_cache.get(tk)
@@ -202,6 +253,23 @@ class ProventosService:
             return hit[1]
 
         events = self._fetch_events(tk)
+        # [v1.28.6 fix 1] The self-heal NEVER fires under pytest or the
+        # CVM_SKIP_SYNC escape hatch (the established convention — tests
+        # stay hermetic, no network from the suite).
+        _heal_allowed = (
+            os.environ.get("CVM_SKIP_SYNC") != "1"
+            and "PYTEST_CURRENT_TEST" not in os.environ
+        )
+        if not events and _heal_allowed and not self._selfheal_tried.get(tk):
+            self._selfheal_tried[tk] = True
+            try:
+                from data_sources.b3.dividends.sync_engine import sync as _b3div
+                res = _b3div(ticker=tk, force=False)
+                if res.get("status") in ("ok", "skipped"):
+                    events = self._fetch_events(tk)
+            except Exception as e:
+                print(f"[webui] proventos self-heal({tk}) skipped: {e}",
+                      file=sys.stderr)
         self._events_cache[tk] = (time.monotonic(), events)
         return events
 
@@ -316,6 +384,7 @@ class ProventosService:
                 "type": type_pt,
                 "type_key": type_key,
                 "rate": rate,
+                "rate_color": _dpa_color(rate),
                 "yield_ex": yield_ex,
                 "related_to": keep.get("related_to") or "",
                 "remarks": keep.get("remarks") or "",
@@ -330,7 +399,10 @@ class ProventosService:
     # ── [v1.22.4] second source: DDM agenda ─────────
 
     _DDM_TYPES = {"Dividendo": ("Dividendo", "div"),
-                  "JCP": ("JCP", "jcp")}
+                  "JCP": ("JCP", "jcp"),
+                  "Rendimento": ("Rendimento", "rend"),
+                  "Atualização Monetária": ("Atualização Monetária", "at_monetaria"),
+                  "Restituição": ("Restituição de Capital", "rest")}
 
     def _merge_ddm(self, tk: str, events: list[dict],
                    dates: list[str], closes: list[float],
@@ -404,6 +476,7 @@ class ProventosService:
                 "type": type_pt,
                 "type_key": type_key,
                 "rate": rate,
+                "rate_color": _dpa_color(rate),
                 "yield_ex": yield_ex,
                 "related_to": "",
                 "remarks": "fonte: Dados de Mercado (agenda)",
@@ -555,7 +628,7 @@ class ProventosService:
         # window events are preserved), so this chart's coverage grows with
         # each re-sync; the multi-year DECLARED history (DVA, CVM) lives in
         # the Anual subtab. The description says so.
-        by_type = {k: [] for k in ("div", "jcp", "rend", "outros")}
+        by_type = {k: [] for k in ("div", "jcp", "rend", "at_monetaria", "rest", "outros")}
         for y in years:
             totals = self._type_totals(events, y)
             for k in by_type:
@@ -581,6 +654,10 @@ class ProventosService:
                          "backgroundColor": _C_JCP, "borderWidth": 0},
                         {"label": "Rendimento", "data": by_type["rend"],
                          "backgroundColor": _C_RENDIMENTO, "borderWidth": 0},
+                        {"label": "Atual. Monetária", "data": by_type["at_monetaria"],
+                         "backgroundColor": _C_ATM, "borderWidth": 0},
+                        {"label": "Restituição", "data": by_type["rest"],
+                         "backgroundColor": _C_REST, "borderWidth": 0},
                         {"label": "Outros", "data": by_type["outros"],
                          "backgroundColor": _C_OUTROS, "borderWidth": 0},
                     ],
@@ -814,6 +891,7 @@ class ProventosService:
                         "ex_date": d.get("last_date_prior") or "",
                         "approved_on": d.get("approved_on") or "",
                         "label": (d.get("label") or "").strip(),
+                        "label_color": _evento_color(d.get("label") or ""),
                         "factor": _num_or_none(d.get("factor")),
                         "asset_issued": d.get("asset_issued") or "",
                     })
@@ -880,6 +958,10 @@ class ProventosService:
             "counts": counts,
             "type_labels": type_labels,
             "type_tooltips": _TYPE_TOOLTIPS,
+            # [v1.28.6 fix 1] the badge palette rides the payload — the
+            # user's proventos.png pastels (solid bg + dark text), one
+            # entry per type_key, straight from the color registry.
+            "type_colors": _prov_palette(),
             "years": years,
             "total_paid": round(total_paid, 6),
             "first_date": events[0]["event_date"] if events else "",
@@ -915,6 +997,13 @@ class ProventosService:
             dates, closes = [], []
 
         # ── table: per-year aggregation (newest first) ──
+        # [v1.28.6 fix 1] Per-type + Total cells ride the DPA range palette
+        # (the {text, dpa} cell contract — the client paints the chip).
+        def _dpa_cell(value: float | None) -> dict | str:
+            if value is None:
+                return "—"
+            return {"text": _fmt_rate(value), "dpa": _dpa_color(value)}
+
         columns = ["Ano", "Eventos", "Dividendos", "JCP", "Rendimento",
                    "Total (R$/ação)", "Δ% ano anterior", "Yield no ano"]
         rows: list[list] = []
@@ -928,10 +1017,10 @@ class ProventosService:
             rows.append([
                 str(y),
                 n_events,
-                _fmt_rate(totals.get("div")),
-                _fmt_rate(totals.get("jcp")),
-                _fmt_rate(totals.get("rend")),
-                _fmt_rate(total),
+                _dpa_cell(totals.get("div")),
+                _dpa_cell(totals.get("jcp")),
+                _dpa_cell(totals.get("rend")),
+                _dpa_cell(total),
                 _fmt(delta, "pct") if delta is not None else "—",
                 _fmt(yld, "pct") if yld is not None else "—",
             ])
@@ -950,7 +1039,7 @@ class ProventosService:
         }]
 
         # ── chart: stacked per year ──
-        by_type = {k: [] for k in ("div", "jcp", "rend", "outros")}
+        by_type = {k: [] for k in ("div", "jcp", "rend", "at_monetaria", "rest", "outros")}
         for y in years:
             totals = self._type_totals(events, y)
             for k in by_type:
@@ -972,6 +1061,10 @@ class ProventosService:
                          "backgroundColor": _C_JCP, "borderWidth": 0},
                         {"label": "Rendimento", "data": by_type["rend"],
                          "backgroundColor": _C_RENDIMENTO, "borderWidth": 0},
+                        {"label": "Atual. Monetária", "data": by_type["at_monetaria"],
+                         "backgroundColor": _C_ATM, "borderWidth": 0},
+                        {"label": "Restituição", "data": by_type["rest"],
+                         "backgroundColor": _C_REST, "borderWidth": 0},
                         {"label": "Outros", "data": by_type["outros"],
                          "backgroundColor": _C_OUTROS, "borderWidth": 0},
                     ],

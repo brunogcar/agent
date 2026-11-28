@@ -75,9 +75,11 @@ SCHEMA: list[dict[str, Any]] = [
     {
         "key": "sync.auto_on_startup", "section": "Sincronização",
         "label": "Sincronizar ao iniciar",
-        "type": "bool", "default": False,
+        "type": "bool", "default": True,
         "help": "Sincroniza automaticamente as fontes desatualizadas quando "
-                "o WebUI inicia (mesmo efeito do botão \"Sincronizar tudo\").",
+                "o WebUI inicia (mesmo efeito do botão \"Sincronizar tudo\"). "
+                "[v1.28.6] Ligado por padrão — ITR/DFP/FRE/IPE ficam "
+                "atualizados sem tocar no botão.",
     },
     {
         "key": "sync.stale_hours", "section": "Sincronização",

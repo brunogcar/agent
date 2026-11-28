@@ -82,18 +82,25 @@ SYNC_FRESHNESS_HOURS = 24
 # out-of-tree / plugin sources.
 KwargsFn = Callable[[int, int, "str | None", str], dict]
 _SYNC_REGISTRY: dict[str, tuple[str, str, KwargsFn]] = {
+    # [v1.28.6] verbose: True for the CVM engine family — the engines'
+    # _log() lines ("[itr] downloading …", "[dfp] 2026: 1.2M rows …")
+    # were gated on verbose and the registry passed False, so a triggered
+    # sync produced ZERO [itr]/[dfp]/[fre]/[ipe]/[cad] lines (the user
+    # saw "itr isn't synchronizing… no logs when updating"). cotahist /
+    # sgs / fca already log unconditionally; now these do too — the
+    # lines flow to the terminal, the 📜 drawer and the SSE sync log.
     "dfp":          ("data_sources.cvm.dfp.sync_engine", "sync",
-                     lambda cy, py, co, ti: {"years": [cy, py], "force": True, "trace_id": ti, "verbose": False}),
+                     lambda cy, py, co, ti: {"years": [cy, py], "force": True, "trace_id": ti, "verbose": True}),
     "itr":          ("data_sources.cvm.itr.sync_engine", "sync",
-                     lambda cy, py, co, ti: {"years": [cy, py], "force": True, "trace_id": ti, "verbose": False}),
+                     lambda cy, py, co, ti: {"years": [cy, py], "force": True, "trace_id": ti, "verbose": True}),
     "fre":          ("data_sources.cvm.fre.sync_engine", "sync",
-                     lambda cy, py, co, ti: {"years": [cy, py], "force": True, "trace_id": ti, "verbose": False}),
+                     lambda cy, py, co, ti: {"years": [cy, py], "force": True, "trace_id": ti, "verbose": True}),
     "ipe":          ("data_sources.cvm.ipe.sync_engine", "sync",
-                     lambda cy, py, co, ti: {"years": [cy, py], "force": True, "trace_id": ti, "verbose": False}),
+                     lambda cy, py, co, ti: {"years": [cy, py], "force": True, "trace_id": ti, "verbose": True}),
     "fca":          ("data_sources.cvm.fca.sync_engine", "sync",
                      lambda cy, py, co, ti: {"year": cy, "force": True}),
     "cad":          ("data_sources.cvm.cad.sync_engine", "sync",
-                     lambda cy, py, co, ti: {"force": True, "trace_id": ti, "verbose": False}),
+                     lambda cy, py, co, ti: {"force": True, "trace_id": ti, "verbose": True}),
     "vlmo":         ("data_sources.cvm.vlmo.sync_engine", "sync",
                      lambda cy, py, co, ti: {"year": cy, "force": True}),
     "cgvn":         ("data_sources.cvm.cgvn.sync_engine", "sync",
@@ -413,7 +420,6 @@ def _trigger_sync(source: str, company: str | None = None, trace_id: str = "") -
       - VLMO/CGVN:       sync(year=current_year, force=True)
       - bridge:          sync(ticker=company, force=True) — only requested ticker
       - cotahist:        sync(year=current_year, force=True)
-      - brapi:           sync_tickers(force=True)
 
     Args:
         source: One of the source names above (or any key registered via
@@ -459,6 +465,21 @@ def _trigger_sync(source: str, company: str | None = None, trace_id: str = "") -
                   f"{result.get('error', '?')}).", flush=True)
             return {"status": "error", "source": source, "result": result,
                     "error": str(result.get("error", "sync failed"))}
+        # [v1.28.6] "partial" is a FAILURE too — the CVM engines (itr/
+        # dfp/fre/ipe) return it when year downloads fail, but the old
+        # code wrapped it as "ok", so the WebUI job said "concluída"
+        # while the DB stayed empty (no sync_state row, freshness
+        # "desatualizado" forever — ITR looked synced but never was).
+        # Surface the per-year errors so the job honestly reports FALHOU.
+        if inner == "partial":
+            errs = result.get("errors") or []
+            err_summary = "; ".join(
+                str(e.get("error", e) if isinstance(e, dict) else e)
+                for e in errs) or "partial sync (some parts failed)"
+            print(f"  [sync] {source} done (engine PARTIAL: "
+                  f"{err_summary}).", flush=True)
+            return {"status": "error", "source": source, "result": result,
+                    "error": f"partial: {err_summary}"}
         print(f"  [sync] {source} done.", flush=True)
         return {"status": "ok", "source": source, "result": result}
     except Exception as e:

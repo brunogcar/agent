@@ -133,7 +133,7 @@ def wacc_at(company: str, date: str) -> float | None:
     """
     coe = coe_at(company, date)
     if coe is None:
-        # [v4 fix] COE returns None when Beta is unavailable (brapi ^BVSP
+        # [v4 fix] COE returns None when Beta is unavailable (the COTAHIST IBOV proxy
         # fails + COTAHIST proxy fails). Instead of giving up, compute a
         # rough COE = Rf + ERP (assuming Beta = 1.0, market-average risk).
         # [v1.12] Falls back to DEFAULT_RF_PCT when SGS DB is missing.

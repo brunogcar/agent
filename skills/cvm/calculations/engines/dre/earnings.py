@@ -50,6 +50,7 @@ from core.br_validator import parse_escala
 from data_sources.cvm._db import connect_dfp, connect_itr
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
+from skills.cvm.calculations.engines._desc_match import desc_like_clause
 
 
 # CVM account code for net income (lucro líquido). Standard position in the
@@ -64,10 +65,18 @@ LUCRO_LIQUIDO_CODE = "3.11"
 # stems (not the full string) so minor wording variations across filers
 # are caught.  Banks/insurers may use "Lucro do Periodo" or
 # "Resultado Líquido Consolidado" instead of "Lucro Liquido".
+# [v1.28.6 fix 1] Stems are now ACCENTED (the way the real CVM data
+# spells them) — desc_like_clause() adds the unaccented twins. The old
+# unaccented-only stems never matched the accented descriptions (SQLite
+# LIKE is accent-sensitive), so the whole fallback was dead code for the
+# financial-template filers it exists for. Added the "Exercício" forms
+# those filers also carry.
 _EARNINGS_DESC_STEMS = (
-    "Lucro Liquido",
-    "Lucro do Periodo",
-    "Resultado Liquido Consolidado",
+    "Lucro Líquido",
+    "Lucro do Período",
+    "Resultado Líquido Consolidado",
+    "Lucro do Exercício",
+    "Lucro ou Prejuízo",
 )
 
 
@@ -137,19 +146,19 @@ def _get_dfp_earnings_by_desc(company: str) -> dict[str, dict]:
         if not empresa_ids:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
-        desc_clause = " OR ".join(
-            f"c.descricao LIKE '%{stem}%'" for stem in _EARNINGS_DESC_STEMS
-        )
+        # [v1.28.6 fix 1] Accent-tolerant, parameterized clause (the old
+        # f-string interpolation + unaccented stems matched nothing).
+        desc_clause, desc_params = desc_like_clause(_EARNINGS_DESC_STEMS)
         rows = conn.execute(
             f"""SELECT c.valor, c.escala, c.data_fim_exerc, e.ano, c.descricao
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
                  AND c.codigo LIKE '3.%'
-                 AND ({desc_clause})
+                 AND {desc_clause}
                  AND c.meses = 12
                ORDER BY e.ano DESC""",
-            empresa_ids,
+            empresa_ids + desc_params,
         ).fetchall()
 
         # If multiple rows match per year (shouldn't happen, but defensive),
@@ -229,19 +238,18 @@ def _get_itr_earnings_by_desc(company: str) -> dict[str, dict]:
         if not empresa_ids:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
-        desc_clause = " OR ".join(
-            f"c.descricao LIKE '%{stem}%'" for stem in _EARNINGS_DESC_STEMS
-        )
+        # [v1.28.6 fix 1] Accent-tolerant, parameterized clause.
+        desc_clause, desc_params = desc_like_clause(_EARNINGS_DESC_STEMS)
         rows = conn.execute(
             f"""SELECT c.valor, c.escala, c.data_fim_exerc, c.meses, e.ano, c.descricao
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
                  AND c.codigo LIKE '3.%'
-                 AND ({desc_clause})
+                 AND {desc_clause}
                  AND c.meses IN (3, 6, 9)
                ORDER BY e.ano DESC, c.data_fim_exerc DESC""",
-            empresa_ids,
+            empresa_ids + desc_params,
         ).fetchall()
 
         # If multiple rows match per period (shouldn't happen), take the first.

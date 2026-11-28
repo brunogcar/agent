@@ -62,6 +62,7 @@ from core.br_validator import parse_escala
 from data_sources.cvm._db import connect_dfp, connect_itr
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
+from skills.cvm.calculations.engines._desc_match import desc_snapshots
 
 
 # CVM account code for Patrimônio Líquido Consolidado (BPP group) — the
@@ -77,6 +78,10 @@ RETAINED_EARNINGS_CODE = "2.08"
 # Descricao substrings that identify the retained-earnings account.  The
 # description check prevents false matches on unrelated 2.08.xx codes.
 _RETAINED_EARNINGS_DESC_TOKENS = ("lucro", "prejuízo", "prejuizo")
+
+# [v1.28.6 fix 1] Description fallback stems (financial-template
+# filers) — accent-tolerant via desc_snapshots().
+_PL_DESC_STEMS = ("Patrimônio Líquido", "Total do Patrimônio Líquido")
 
 
 def _pick_pl_value(candidates: list[dict]) -> tuple[float | None, str | None]:
@@ -177,6 +182,22 @@ def _get_dfp_pl(company: str) -> dict[str, dict]:
             empresa_ids,
         ).fetchall()
 
+        # [v1.28.6 fix 1] Financial-template fallback: no 2.03/2.08 rows ->
+        # search the BPP by description (accent-tolerant, parent account
+        # per date). Built directly — _pick_pl_value only knows 2.03/2.08.
+        if not rows:
+            result = {}
+            for r in desc_snapshots(conn, empresa_ids, "2.",
+                                    _PL_DESC_STEMS, (12,)):
+                escala = parse_escala(r["escala"])
+                valor = float(r["valor"] or 0) * escala
+                if valor:
+                    result[r["data_fim_exerc"]] = {
+                        "value": valor, "year": r["ano"],
+                        "source_code": "desc",
+                    }
+            return result
+
         # Map ano (year) from the FIRST row seen per date (both 2.03 and
         # 2.08 share the same ano for a given data_fim_exerc).
         date_to_year: dict[str, int] = {}
@@ -226,6 +247,22 @@ def _get_itr_pl(company: str) -> dict[str, dict]:
                ORDER BY e.ano DESC, c.data_fim_exerc DESC""",
             empresa_ids,
         ).fetchall()
+
+        # [v1.28.6 fix 1] Financial-template fallback: no 2.03/2.08 rows ->
+        # search the BPP by description (accent-tolerant, parent account
+        # per date). Built directly — _pick_pl_value only knows 2.03/2.08.
+        if not rows:
+            result = {}
+            for r in desc_snapshots(conn, empresa_ids, "2.",
+                                    _PL_DESC_STEMS, (3, 6, 9)):
+                escala = parse_escala(r["escala"])
+                valor = float(r["valor"] or 0) * escala
+                if valor:
+                    result[r["data_fim_exerc"]] = {
+                        "value": valor, "meses": r["meses"],
+                        "year": r["ano"], "source_code": "desc",
+                    }
+            return result
 
         date_to_meta: dict[str, dict] = {}
         for r in rows:

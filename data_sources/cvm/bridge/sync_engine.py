@@ -274,6 +274,17 @@ def _sync_one(ticker: str, force: bool, trace_id: str) -> dict:
                  f"via FCA (local, no network)")
             conn.commit()
             _progress(f"[bridge] {ticker}: FCA resolved cnpj={cnpj} cd_cvm={cd_cvm}")
+            # [v1.28.6] The FCA fast-path used to return BEFORE the
+            # dividends step — so a ticker resolved locally never got
+            # its cash_dividends rows (the Proventos tab showed "Nenhum
+            # provento encontrado" for companies like B3SA3 whose data
+            # was otherwise all there). Ensure dividends on this path
+            # too — b3.dividends.sync checks its own sync_state cache,
+            # so this is a no-op when the rows already exist.
+            try:
+                _ensure_dividends(ticker, force=force, trace_id=trace_id)
+            except Exception as e:  # dividends failure never fails the bridge
+                _progress(f"[bridge] {ticker}: dividends ensure failed: {e}")
             return {
                 "status": "ok", "ticker": ticker, "cd_cvm": cd_cvm,
                 "cnpj": cnpj, "source": "fca",
