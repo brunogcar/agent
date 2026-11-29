@@ -490,3 +490,210 @@ def test_dividendos_tables_use_the_schemes():
     assert '"pill": ticker_suffix_color' in src
     assert '"prov": c' in src
     assert '"dpa": c' in src or '"dpa": dpa_range_color' in src
+
+
+# ── 11. The Focus evolution charts — the BCB Focus (Olinda) annual history ───
+#
+# [v1.28.9] "is it possible to get historical data from BCB SGS + Focus
+# sources to create charts with evolution?" — yes: the visão geral opens
+# with the COMBINED chart (IPCA · PIB · Selic · Câmbio, current-year
+# mediana over survey dates; Câmbio on the right axis) and every themed
+# subtab gets its own evolution chart (one line per reference year),
+# riding the bcb/focus.db annual history. The boletim tables below are
+# untouched. All engines mocked — no DB, the area's own pattern.
+
+import webui.services.focus as fmod                    # noqa: E402
+from webui.services.focus import FocusService          # noqa: E402
+
+# The DDM boletim snapshot (2 years × 7 indicators — the 4 key ones +
+# the externo trio the externo-subtab test needs; the combined chart's
+# year pick: min(years) = 2026).
+_DDM_YEARS = [2026, 2027]
+_DDM_INDICATORS = ["IPCA", "PIB Total", "Selic", "Câmbio",
+                   "Conta corrente", "Balança comercial",
+                   "Investimento direto no país"]
+
+
+def _ddm_obs():
+    out = []
+    for year in _DDM_YEARS:
+        for i, ind in enumerate(_DDM_INDICATORS):
+            out.append({
+                "indicator": ind, "year": year,
+                "four_weeks_ago": 1.0 + i, "one_week_ago": 1.1 + i,
+                "today": 1.2 + i,
+                "comparison": "up" if i % 2 == 0 else "flat",
+                "respondents": 100 + i,
+            })
+    return out
+
+
+def _ddm_all_data():
+    return {
+        "status": "ok", "ref_date": "2026-11-15",
+        "synced_at": "2026-11-15T09:00:00",
+        "observations": _ddm_obs(),
+    }
+
+
+def _ddm_summary():
+    return {
+        "status": "ok", "years": _DDM_YEARS,
+        "indicator_count": len(_DDM_INDICATORS),
+        "row_count": len(_DDM_YEARS) * len(_DDM_INDICATORS),
+    }
+
+
+# The annual mediana history: 4 survey dates × 2 reference years per
+# indicator. PIB Total is deliberately ABSENT (the name-fallback test:
+# the "PIB" candidate carries its rows instead).
+_EVOL_DATES = ["2026-08-07", "2026-08-14", "2026-11-13", "2026-11-20"]
+_EVOL_YEARS = ["2026", "2027"]
+_EVOL_ROWS = {
+    "IPCA":  [[4.10, 4.20, 4.30, 4.40], [3.90, 3.95, 4.00, 4.05]],
+    "Selic": [[13.85, 13.70, 13.20, 13.00], [12.50, 12.40, 12.10, 12.00]],
+    "Câmbio": [[5.60, 5.55, 5.40, 5.30], [5.70, 5.65, 5.50, 5.45]],
+    "PIB":   [[2.10, 2.05, 1.95, 1.90], [2.20, 2.15, 2.05, 2.00]],
+    "Conta corrente": [[-80.0, -78.0, -75.0, -72.0]],
+}
+
+
+def _annual_rows(ind, series_by_year):
+    rows = []
+    for yi, year in enumerate(_EVOL_YEARS if len(series_by_year) > 1
+                              else ["2026"]):
+        for di, date in enumerate(_EVOL_DATES):
+            rows.append({
+                "data": date, "data_referencia": year,
+                "mediana": series_by_year[yi][di],
+                "media": series_by_year[yi][di] + 0.05,
+                "minimo": series_by_year[yi][di] - 0.5,
+                "maximo": series_by_year[yi][di] + 0.5,
+                "numero_respondentes": 90, "base_calculo": 1,
+            })
+    return rows
+
+
+def _bcb_expectations(indicador="", frequency="", limit=0):
+    assert frequency == "annual"
+    if indicador in _EVOL_ROWS:
+        return {"status": "ok", "indicator": indicador, "count": 8,
+                "observations": _annual_rows(indicador, _EVOL_ROWS[indicador])}
+    return {"status": "not_found", "indicator": indicador,
+            "frequency": frequency,
+            "error": f"No expectations for {indicador}/annual"}
+
+
+@pytest.fixture()
+def focus_fx(monkeypatch):
+    """DDM snapshot + Olinda annual history mocked."""
+    monkeypatch.setattr(fmod, "_all_data", _ddm_all_data)
+    monkeypatch.setattr(fmod, "_summary", _ddm_summary)
+    monkeypatch.setattr(fmod, "_bcb_expectations", _bcb_expectations)
+
+
+def test_focus_overview_combined_chart_first(focus_fx):
+    """Visão geral opens with the combined chart — 4 lines, dual axis,
+    ISO survey-date labels, the range selector — before the boletim
+    year tables (which stay exactly as they were)."""
+    r = FocusService().overview()
+    assert r["status"] == "ok"
+    types = [s["type"] for s in r["sections"]]
+    assert types == ["chart", "table", "table"]
+    chart = r["sections"][0]
+    assert "2026" in chart["title"]
+    assert chart["price_range_selector"] is True
+    ds = chart["chart_data"]["data"]["datasets"]
+    assert [d["label"] for d in ds] == [
+        "IPCA (%)", "PIB Total (%)", "Selic (% a.a.)", "Câmbio (R$)"]
+    # Every line aligned onto the SAME sorted ISO survey dates.
+    assert chart["chart_data"]["data"]["labels"] == _EVOL_DATES
+    assert ds[0]["data"] == _EVOL_ROWS["IPCA"][0]
+    assert ds[3]["data"] == _EVOL_ROWS["Câmbio"][0]
+    # Dual axis: Câmbio rides y1 (right), the % trio stays on y.
+    assert ds[3]["yAxisID"] == "y1"
+    assert "y1" not in ds[0]
+    scales = chart["chart_data"]["options"]["scales"]
+    assert scales["y"]["title"]["text"] == "%"
+    assert scales["y1"]["position"] == "right"
+    assert "Câmbio" in scales["y1"]["title"]["text"]
+    # The boletim tables below are untouched (year rows + Comp. glyph).
+    assert r["sections"][1]["title"] == "Boletim Focus — 2026"
+    assert any(row[4] == "▲" for row in r["sections"][1]["rows"])
+
+
+def test_focus_overview_degrades_without_olinda(monkeypatch):
+    """No annual history (source not synced) → no combined chart, the
+    boletim tables alone — exactly the pre-v1.28.9 shape."""
+    monkeypatch.setattr(fmod, "_all_data", _ddm_all_data)
+    monkeypatch.setattr(fmod, "_summary", _ddm_summary)
+
+    def _none(indicador="", frequency="", limit=0):
+        return {"status": "not_synced", "error": "no db"}
+    monkeypatch.setattr(fmod, "_bcb_expectations", _none)
+
+    r = FocusService().overview()
+    assert r["status"] == "ok"
+    assert [s["type"] for s in r["sections"]] == ["table", "table"]
+
+
+def test_focus_juros_evolution_chart_first(focus_fx):
+    """The Juros subtab opens with Selic's own evolution chart — one
+    line per reference year, mediana over survey dates — then the
+    windows bar chart + the per-year table (both untouched)."""
+    r = FocusService().juros()
+    assert r["status"] == "ok"
+    types = [s["type"] for s in r["sections"]]
+    assert types == ["chart", "chart", "table"]
+    evol = r["sections"][0]
+    assert evol["title"] == "Mediana ao longo das pesquisas — Selic (Focus)"
+    ds = evol["chart_data"]["data"]["datasets"]
+    assert [d["label"] for d in ds] == ["2026", "2027"]
+    assert ds[0]["data"] == _EVOL_ROWS["Selic"][0]
+    assert ds[1]["data"] == _EVOL_ROWS["Selic"][1]
+    assert evol["chart_data"]["data"]["labels"] == _EVOL_DATES
+    assert evol["chart_data"]["options"]["scales"]["y"]["title"]["text"] == "%"
+    assert evol["price_range_selector"] is True
+    # The windows bar chart + table follow, untouched.
+    assert r["sections"][1]["title"] == \
+        "Evolução das expectativas — Selic"
+    assert r["sections"][2]["title"] == "Selic — por ano"
+
+
+def test_focus_atividade_pib_name_fallback(focus_fx):
+    """"PIB Total" is not on Olinda (not_found) → the "PIB" candidate
+    carries the rows — the Atividade subtab still gets its evolution
+    chart."""
+    r = FocusService().atividade()
+    assert r["status"] == "ok"
+    evol = r["sections"][0]
+    assert evol["title"] == \
+        "Mediana ao longo das pesquisas — PIB Total (Focus)"
+    assert evol["chart_data"]["data"]["datasets"][0]["data"] == \
+        _EVOL_ROWS["PIB"][0]
+
+
+def test_focus_externo_gets_its_own_chart(focus_fx):
+    """The externo subtab's indicators carry annual history too —
+    Conta corrente opens with its evolution chart (one line per year
+    present), before the windows bar chart."""
+    r = FocusService().externo()
+    assert r["status"] == "ok"
+    evol = r["sections"][0]
+    assert evol["title"] == ("Mediana ao longo das pesquisas — "
+                             "Conta corrente (Focus)")
+    # Balança comercial + Investimento direto have no Olinda rows in
+    # the fixture → their per-indicator sections stay boletim-shaped
+    # (bar chart + table, no evolution chart prepended).
+    titles = [s.get("title", "") for s in r["sections"]]
+    assert any("Balança comercial" in t for t in titles)
+
+
+def test_focus_comp_glyphs_ride_through(focus_fx):
+    """The boletim tables' Comp. column still ships the ▲/▼/= glyphs
+    (the client paints them green/yellow/red) — one up + one flat in
+    the fixture, plus the '=' default for unknown comparisons."""
+    r = FocusService().overview()
+    tbl = next(s for s in r["sections"] if s["type"] == "table")
+    comps = {row[4] for row in tbl["rows"]}
+    assert "▲" in comps and "=" in comps

@@ -1971,7 +1971,11 @@ function renderValSubtab(sub, panel, data) {
   if (sub === 'fundamentals' || sub === 'multiples') { renderValGrouped(panel, data); return; }
   if (sub === 'all') { renderValAll(panel, data); return; }
   // overview / intrinsic → optional KPIs + generic sections
+  // [v1.28.9] The ⚡ payload-cache provenance note (the financials look).
   var html = '';
+  if (data.cache_note) {
+    html += '<div class="fin-cache-note"><span class="fin-cache-bolt">⚡</span> ' + esc(data.cache_note) + '</div>';
+  }
   if (data.kpis && data.kpis.length) html += valKpisHtml(data.kpis);
   html += valSectionsHtml(data.sections || [], panel);
   panel.innerHTML = html || '<div class="loading">Sem dados</div>';
@@ -3431,7 +3435,12 @@ function renderValGrouped(panel, data) {
   var groups = data.groups || [];
   if (!groups.length) { panel.innerHTML = '<div class="loading">Sem dados</div>'; return; }
   panel._valChartCfgs = {};
-  var html = '<div class="val-subnav">';
+  // [v1.28.9] The ⚡ payload-cache provenance note (the financials look).
+  var _note = '';
+  if (data.cache_note) {
+    _note = '<div class="fin-cache-note"><span class="fin-cache-bolt">⚡</span> ' + esc(data.cache_note) + '</div>';
+  }
+  var html = _note + '<div class="val-subnav">';
   groups.forEach(function(g, gi) {
     html += '<button class="subtab-btn' + (gi === 0 ? ' active' : '') +
             '" data-valsub="' + esc('val-' + panel.id + '-g' + gi) + '">' + valEsc(g.name) + '</button>';
@@ -3475,6 +3484,14 @@ function renderValGrouped(panel, data) {
 function valNumHtml(s) {
   var t = String(s === null || s === undefined ? '' : s).trim();
   if (!t || t === '—') return valEsc(t);
+  // [v1.28.9] Direction glyphs in EVERY table (the Focus Comp. columns
+  // today): ▲ green / = yellow / ▼ red — the app's own pos/zero/neg
+  // semantics (--color-success / --color-warning / --color-danger).
+  // Exact-glyph cells only; sort arrows + KPI arrange buttons are UI
+  // chrome, untouched.
+  if (t === '▲') return '<span class="val-pos">▲</span>';
+  if (t === '▼') return '<span class="val-neg">▼</span>';
+  if (t === '=') return '<span class="val-zero">=</span>';
   // Must look numeric: optional sign, optional R$, optional sign, digit.
   if (!/^-?\s*R?\$?\s*-?\s*\d/.test(t)) return valEsc(t);
   var isPct = t.indexOf('%') >= 0;
@@ -3490,6 +3507,19 @@ function valNumHtml(s) {
   return '<span class="' + cls + '">' + valEsc(t) + '</span>';
 }
 
+// [v1.28.9] Range chip for a value cell/card — the {bg, color, range}
+// contract from the server's skills/_colors/* schemes (ROIC/ROE/ROA on
+// the valuation grids + KPI, Div Yield / Payout on the proventos KPIs).
+// Same .dpa-chip shape the comparison grid and the DPA cells use; no
+// chip (or empty bg) → the plain valNumHtml path, untouched.
+function valChipHtml(chip, value) {
+  if (!chip || !chip.bg) return valNumHtml(value);
+  var txt = (value === undefined || value === null || value === '') ? '—' : String(value);
+  return '<span class="dpa-chip" style="background:' + safeColor(chip.bg) +
+         ';color:' + safeColor(chip.color) + '" title="Faixa: ' + valEsc(chip.range || '') + '">' +
+         valEsc(txt) + '</span>';
+}
+
 function valKpisHtml(kpis) {
   var h = '<div class="kpi-grid">';
   (kpis || []).forEach(function(k) {
@@ -3497,7 +3527,7 @@ function valKpisHtml(kpis) {
     h += '<div class="kpi-card"' + (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
          '<div class="kpi-label">' + valEsc(k.label) +
          (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
-         '<div class="kpi-value">' + valNumHtml(k.value) + '</div></div>';
+         '<div class="kpi-value">' + valChipHtml(k.chip, k.value) + '</div></div>';
   });
   return h + '</div>';
 }
@@ -3661,7 +3691,7 @@ function valSectionHtml(sec) {
       (cat.items || []).forEach(function(item) {
         h += '<tr><td title="' + valEsc(item.tooltip || '') + '">' + valEsc(item.label || '') +
              (item.tooltip ? ' <span class="val-info">ⓘ</span>' : '') +
-             '</td><td class="val-val">' + valNumHtml(item.value) + '</td></tr>';
+             '</td><td class="val-val">' + valChipHtml(item.chip, item.value) + '</td></tr>';
       });
       h += '</tbody></table>';
     });
@@ -3783,7 +3813,7 @@ function valBlockHtml(title, rows) {
     var tip = r.tooltip || '';
     h += '<tr><td' + (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' + valEsc(r.label || '') +
          (tip ? ' <span class="val-info">ⓘ</span>' : '') +
-         '</td><td class="val-val">' + valNumHtml(r.value) + '</td></tr>';
+         '</td><td class="val-val">' + valChipHtml(r.chip, r.value) + '</td></tr>';
   });
   return h + '</tbody></table></div>';
 }
@@ -3794,6 +3824,9 @@ function valBlockHtml(title, rows) {
 // by default (79 metrics is a long wall of tables; users open on demand).
 function renderValAll(panel, data) {
   var html = '';
+  if (data.cache_note) {
+    html += '<div class="fin-cache-note"><span class="fin-cache-bolt">⚡</span> ' + esc(data.cache_note) + '</div>';
+  }
   (data.groups || []).forEach(function(g) {
     var n = (g.metrics || []).length;
     html += '<details class="val-cat"><summary>' +
@@ -3803,7 +3836,7 @@ function renderValAll(panel, data) {
       var tip = m.tooltip || '';
       html += '<tr><td' + (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' + valEsc(m.label) +
              (tip ? ' <span class="val-info">ⓘ</span>' : '') +
-             '</td><td class="val-val">' + valNumHtml(m.value) + '</td></tr>';
+             '</td><td class="val-val">' + valChipHtml(m.chip, m.value) + '</td></tr>';
     });
     html += '</tbody></table></details>';
   });

@@ -15,19 +15,62 @@ from __future__ import annotations
 from skills.cvm.valuation.report._helpers import _safe_get, _fmt
 from skills.cvm._shared_report.tooltips import get_tooltip as _get_tooltip
 
+# [v1.28.9] The ROIC/ROE/ROA chip helper (skills/_colors/profitability.py
+# via the profitability report module) — the ROE KPI card and the
+# Resultado (TTM) ROE/ROA/ROIC rows wear the same scheme the Comparação
+# grid and the Retornos grid wear.
+try:
+    from skills.cvm.valuation.report.profitability import _prof_chip
+except Exception:  # pragma: no cover
+    _prof_chip = None
+
+# [v1.28.9] The DPA range chip (skills/_colors/dpa.py) — the DPA (TTM)
+# row of Métricas de Mercado, the Per-share DPA row and the all-metrics
+# dpa row wear the same DPA.png ladder the proventos tables/charts wear.
+try:
+    from skills._colors.dpa import dpa_range_color as _dpa_range_color
+except Exception:  # pragma: no cover
+    _dpa_range_color = None
+
+
+def _chip_for(key: str, raw) -> dict | None:
+    """Chip for a ROIC/ROE/ROA row value (None when N/A)."""
+    if _prof_chip is None or key not in ("roe", "roa", "roic"):
+        return None
+    return _prof_chip(raw)
+
+
+def _dpa_chip(raw) -> dict | None:
+    """Chip for a DPA row value (None when N/A) — the DPA.png ladder."""
+    if _dpa_range_color is None or raw is None:
+        return None
+    try:
+        c = _dpa_range_color(float(raw))
+    except (TypeError, ValueError):
+        return None
+    return {"bg": c["bg"], "color": c["color"], "range": c["range"]} \
+        if c.get("bg") else None
+
 
 # ── KPI cards (top-level, not inside a section) ──────────────────────────────
 
 def build_overview_kpis(ratios_dict: dict | None) -> list[dict]:
     """Build the 6 KPI cards for the dashboard top-level kpis list."""
-    return [
+    kpis = [
         {"label": "P/L",            "value": _fmt(_safe_get(ratios_dict, "p_l"),            "num")},
         {"label": "P/VPA",          "value": _fmt(_safe_get(ratios_dict, "p_vpa"),          "num")},
         {"label": "EV/EBITDA",      "value": _fmt(_safe_get(ratios_dict, "ev_ebitda"),      "num")},
         {"label": "Dividend Yield", "value": _fmt(_safe_get(ratios_dict, "dividend_yield"), "pct")},
         {"label": "Market Cap",     "value": _fmt(_safe_get(ratios_dict, "market_cap"),     "brl")},
-        {"label": "ROE",            "value": _fmt(_safe_get(ratios_dict, "roe"),            "pct")},
     ]
+    # [v1.28.9] The ROE KPI wears the ROIC/ROE/ROA scheme chip.
+    roe_raw = _safe_get(ratios_dict, "roe")
+    roe_card = {"label": "ROE", "value": _fmt(roe_raw, "pct")}
+    chip = _chip_for("roe", roe_raw)
+    if chip:
+        roe_card["chip"] = chip
+    kpis.append(roe_card)
+    return kpis
 
 
 # ── Tab 1: Overview -- summary text + price details collapsible ──────────────
@@ -53,10 +96,16 @@ def build_overview_sections(ratios_dict: dict | None) -> list[dict]:
         ("PSR",                "psr",                "num", _get_tooltip("rps")),
         ("DPA (TTM)",          "dpa",                "brl_full", "Dividendos por Ação = Dividendos pagos / total de ações"),
     ]
-    mercado_rows = [
-        {"label": label, "value": _fmt(_safe_get(ratios_dict, key), spec), "tooltip": tooltip}
-        for label, key, spec, tooltip in _MERCADO_ITEMS
-    ]
+    mercado_rows: list[dict] = []
+    for label, key, spec, tooltip in _MERCADO_ITEMS:
+        raw = _safe_get(ratios_dict, key)
+        row = {"label": label, "value": _fmt(raw, spec), "tooltip": tooltip}
+        # [v1.28.9] The DPA (TTM) row wears the DPA range chip.
+        if key == "dpa":
+            chip = _dpa_chip(raw)
+            if chip:
+                row["chip"] = chip
+        mercado_rows.append(row)
 
     # ── Block 1 right: Resultado TTM ──
     _RESULTADO_ITEMS = [
@@ -67,10 +116,15 @@ def build_overview_sections(ratios_dict: dict | None) -> list[dict]:
         ("ROA",                "roa",                "pct", _get_tooltip("roa")),
         ("ROIC",               "roic",               "pct", _get_tooltip("roic")),
     ]
-    resultado_rows = [
-        {"label": label, "value": _fmt(_safe_get(ratios_dict, key), spec), "tooltip": tooltip}
-        for label, key, spec, tooltip in _RESULTADO_ITEMS
-    ]
+    resultado_rows = []
+    for label, key, spec, tooltip in _RESULTADO_ITEMS:
+        raw = _safe_get(ratios_dict, key)
+        row = {"label": label, "value": _fmt(raw, spec), "tooltip": tooltip}
+        # [v1.28.9] ROE/ROA/ROIC rows wear the ROIC/ROE/ROA scheme chip.
+        chip = _chip_for(key, raw)
+        if chip:
+            row["chip"] = chip
+        resultado_rows.append(row)
 
     sections.append({
         "type": "two_column",
@@ -101,10 +155,17 @@ def build_overview_sections(ratios_dict: dict | None) -> list[dict]:
         ("DPA",  "dpa",  "brl_full", "Dividendos por Ação = Dividendos pagos / total de ações"),
         ("RPA",  "rps",  "brl_full", "Receita por Ação = Receita Líquida / total de ações"),
     ]
-    pershare_rows = [
-        {"label": label, "value": _fmt(_safe_get(ratios_dict, key), spec), "tooltip": tooltip}
-        for label, key, spec, tooltip in _PERSHARE_ITEMS
-    ]
+    pershare_rows: list[dict] = []
+    for label, key, spec, tooltip in _PERSHARE_ITEMS:
+        raw = _safe_get(ratios_dict, key)
+        row = {"label": label, "value": _fmt(raw, spec), "tooltip": tooltip}
+        # [v1.28.9] The Per-share DPA row wears the same DPA chip as the
+        # Métricas de Mercado DPA (TTM) row — same value, same page.
+        if key == "dpa":
+            chip = _dpa_chip(raw)
+            if chip:
+                row["chip"] = chip
+        pershare_rows.append(row)
 
     sections.append({
         "type": "two_column",

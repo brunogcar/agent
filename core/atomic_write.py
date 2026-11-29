@@ -36,15 +36,47 @@ some didn't; some used `Path.unlink(missing_ok=True)`, some used
 `os.unlink` wrapped in try/except OSError). Consolidating into one helper
 eliminates the drift.
 
-This module is intentionally minimal — no logging, no tracer integration,
-no retry. Callers wrap with their own try/except + tracer calls as needed.
+This module is intentionally minimal — no logging, no tracer integration.
+The only retry is the bounded Windows transient-lock retry around
+os.replace (see _replace_with_retry). Callers wrap with their own
+try/except + tracer calls as needed.
 """
 
 from __future__ import annotations
 
 import os
 import tempfile
+import time
 from pathlib import Path
+
+
+# [v1.28.9] Transient-lock retry for os.replace on Windows. WinError 5
+# (Access is denied) / WinError 32 (sharing violation) fire when another
+# handle holds the target for a few milliseconds — antivirus scanners,
+# the search indexer, or a concurrent reader thread (the portfolio
+# service's background enrichment reading webui_portfolio.json while a
+# save lands). Python's open() does not pass FILE_SHARE_DELETE, so the
+# replace fails even though the holder closes a moment later. A short
+# bounded retry (6 attempts, 20ms→320ms exponential, ~0.6s worst case)
+# rides out the transient holders; a persistent lock still raises the
+# original PermissionError. POSIX is unaffected (replace never blocks
+# there, and a PermissionError means a real permission problem — the
+# retry is a no-op pass-through on the first re-raise path only when
+# the lock persists, which is the honest failure).
+_REPLACE_ATTEMPTS = 6
+_REPLACE_BASE_DELAY = 0.02
+
+
+def _replace_with_retry(src: str, dst: Path) -> None:
+    """os.replace with a bounded retry for transient Windows file locks."""
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(_REPLACE_BASE_DELAY * (2 ** attempt))
 
 
 def atomic_write(path: Path, content: str, *, encoding: str = "utf-8") -> None:
@@ -77,6 +109,8 @@ def atomic_write(path: Path, content: str, *, encoding: str = "utf-8") -> None:
     # "did I remember to mkdir?" footgun).
     path.parent.mkdir(parents=True, exist_ok=True)
 
+    # [v1.28.9] The replace goes through _replace_with_retry — see the
+    # module-top comment for the Windows transient-lock story.
     # tempfile in the SAME directory as the target guarantees same-filesystem
     # rename (os.replace is atomic only within the same filesystem). The
     # `.{name}.` prefix + `.tmp` suffix makes leaks visible if they ever
@@ -99,7 +133,7 @@ def atomic_write(path: Path, content: str, *, encoding: str = "utf-8") -> None:
         # On cross-filesystem, os.replace raises OSError (we'd fall through
         # to the cleanup branch and re-raise). Same-filesystem is guaranteed
         # by tempfile.mkstemp(dir=path.parent).
-        os.replace(tmp_path, path)
+        _replace_with_retry(tmp_path, path)
     except Exception:
         # Clean up the tempfile on failure — don't leak .tmp files in the
         # target directory. try/except OSError so the unlink failure doesn't

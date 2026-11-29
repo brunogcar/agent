@@ -1139,6 +1139,10 @@ td[title], .kpi-card[title] { cursor: help; }
 .prov-badge-jcp   { background: #ECA6A6; color: #7c2d2d; }  /* JCP/JRS — pink */
 .prov-badge-rend  { background: #DCB1C4; color: #6b3a6b; }  /* Rendimento — mauve */
 .prov-badge-atm   { background: #BFB3DA; color: #44357a; }  /* Atualização Monetária — lavender */
+/* [v1.28.9] The emitted class is prov-badge-at_monetaria (the payload's
+   type_key), not -atm — the mismatch left the Atualização Monetária
+   badge with NO background since v1.28.6. Both selectors, same colors. */
+.prov-badge-at_monetaria { background: #BFB3DA; color: #44357a; }
 .prov-badge-rest  { background: #FFD96B; color: #7a5d00; }  /* Restituição de Capital — gold */
 .prov-badge-outros{ background: #CCD5E1; color: #475569; }
 /* The pastels are light backgrounds — they read identically in dark

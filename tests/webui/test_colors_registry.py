@@ -345,3 +345,19 @@ def test_app_js_renders_range_chips():
     assert "row.chips && row.chips[i] && row.chips[i].bg" in js
     assert "m.chip && m.chip.bg" in js
     assert "dpa-chip" in js
+
+
+def test_app_js_colors_direction_glyphs():
+    """[v1.28.9] Every table's direction glyphs wear the app's own
+    semantics: ▲ val-pos (green), ▼ val-neg (red), = val-zero (yellow) —
+    exact-glyph cells only (the Focus Comp. columns), inside valNumHtml
+    so every table/two_column/ratio_grid value path gets it."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "if (t === '▲') return '<span class=\"val-pos\">▲</span>'" in js
+    assert "if (t === '▼') return '<span class=\"val-neg\">▼</span>'" in js
+    assert "if (t === '=') return '<span class=\"val-zero\">=</span>'" in js
+    css = APP_JS.parent.joinpath("..", "css", "app.css").resolve(). \
+        read_text(encoding="utf-8")
+    assert ".val-pos { color: var(--color-success)" in css
+    assert ".val-neg { color: var(--color-danger)" in css
+    assert ".val-zero { color: var(--color-warning)" in css

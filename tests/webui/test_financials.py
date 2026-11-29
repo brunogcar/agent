@@ -127,14 +127,21 @@ def test_fin_statements_payload_cache(tmp_path, monkeypatch):
 def test_webui_fingerprint_composite(tmp_path, monkeypatch):
     """DFP side missing → COTAHIST side still identifies the data (and
     vice-versa); the string embeds the quote fingerprint so a new sync
-    invalidates. TTL-cached in memory (second call same result)."""
+    invalidates. TTL-cached in memory (second call same result).
+
+    [v1.28.9] The fake DB now seeds the REAL cotahist schema (table
+    ``cotahist``, columns ``symbol``/``refdate``) — this test used to
+    create a ``daily_prices`` table that never existed in production
+    (the sync engine's schema), which is exactly how the broken
+    daily_prices fingerprint query in _cache.py looked green while the
+    production quotes side of every composite fingerprint was dead."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
     b3 = tmp_path / "b3"
     b3.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(str(b3 / "cotahist.db"))
-    c.execute("CREATE TABLE daily_prices (ticker TEXT, refdate TEXT)")
-    c.execute("INSERT INTO daily_prices VALUES ('PETR4', '2026-11-20')")
+    c.execute("CREATE TABLE cotahist (symbol TEXT, refdate TEXT)")
+    c.execute("INSERT INTO cotahist VALUES ('PETR4', '2026-11-20')")
     c.commit()
     c.close()
 
@@ -148,7 +155,7 @@ def test_webui_fingerprint_composite(tmp_path, monkeypatch):
     assert "2026-11-20" in fp
     # a new quote date changes the composite (cache invalidation)
     c = sqlite3.connect(str(b3 / "cotahist.db"))
-    c.execute("INSERT INTO daily_prices VALUES ('PETR4', '2026-11-21')")
+    c.execute("INSERT INTO cotahist VALUES ('PETR4', '2026-11-21')")
     c.commit()
     c.close()
     _dc._fp_cache.clear()                  # (TTL bypass — deterministic)

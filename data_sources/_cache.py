@@ -291,13 +291,22 @@ def _get_cotahist_fingerprint(ticker: str) -> str | None:
     """Get the data fingerprint for a ticker in COTAHIST.
 
     Returns MAX(refdate) — the latest price date. Changes daily.
+
+    [v1.28.9] FIX: this queried a ``daily_prices`` table (column
+    ``ticker``) that does not exist in the COTAHIST schema — the real
+    table is ``cotahist`` (column ``symbol``; the sync engine's layout,
+    indexed on (symbol, refdate)). Every call raised "no such table",
+    returned None, and the COTAHIST side of every fingerprint silently
+    vanished: webui_fingerprint()'s composite never invalidated on new
+    quotes (stale financials payloads), and cotahist-source engine
+    caches could never validate. Now it reads the real table.
     """
     try:
         from data_sources.b3.cotahist.catalog import connect as connect_cot
         conn = connect_cot(read_only=True)
         try:
             row = conn.execute(
-                "SELECT MAX(refdate) as max_date FROM daily_prices WHERE ticker = ?",
+                "SELECT MAX(refdate) as max_date FROM cotahist WHERE symbol = ?",
                 (ticker,),
             ).fetchone()
             return row["max_date"] if row and row["max_date"] else None
@@ -358,6 +367,21 @@ def _get_fre_fingerprint(cnpj: str) -> str | None:
 # Maps engine_name → (source_type, resolver_args)
 # source_type determines which fingerprint query to use.
 # This is populated lazily from the EngineSpec.source field.
+#
+# [v1.28.9] FUNCTION-NAME KEYS — the fix under the valuation slowness.
+# engine_cache.py's @engine_cached wrapper calls is_valid()/set_cached()
+# with fn.__name__ ("price_series", "beta_stats_at", …), NOT the engine
+# name ("price", "beta") — so every non-DFP engine below fell through
+# to the "dfp" default and had its cache validated against the DFP/ITR
+# filing fingerprint. Consequence: every ITR/DFP sync (the auto-on-
+# startup one included) invalidated ALL price/beta rows for a company
+# and forced the full beta-chain recompute (11 × 5Y COTAHIST series +
+# OLS + the 37-metric walk) — the "valuation taking long time again
+# after recent updates". The fn-name keys below route each engine
+# function to its REAL source; the old engine-name keys stay (harmless,
+# and any direct engine-name caller keeps working). Old rows miss
+# exactly once (fingerprint changes from dfp:… to cotahist:…) and are
+# rewritten with the correct source.
 _ENGINE_SOURCE_MAP: dict[str, str] = {
     # DFP+ITR engines (24)
     "revenue": "dfp", "earnings": "dfp", "ebit": "dfp", "ebt": "dfp",
@@ -381,11 +405,24 @@ _ENGINE_SOURCE_MAP: dict[str, str] = {
     "shares": "fre",
     # B3 dividends engine — uses cotahist-style (per-ticker)
     "dividends": "dividends",
+    # [v1.28.9] the fn-name keys (what @engine_cached actually passes):
+    "price_at": "cotahist", "price_series": "cotahist",
+    "beta_at": "cotahist", "beta_stats_at": "cotahist",
+    "beta_periods": "cotahist",
+    "dividends_at": "dividends", "dividends_periods": "dividends",
+    "selic_at": "sgs", "selic_periods": "sgs",
+    "shares_at": "fre", "shares_periods": "fre",
 }
 
 # [P1 #7] BCB SGS engine → series code mapping
+# [v1.28.9] fn-name keys here too — the sgs branch looks the map up with
+# the same fn.__name__ string, so "selic_at" fell to the dead series 11
+# default (series 11 stopped syncing in v2.1 — MAX(ref_date) of a dead
+# series is None → is_valid False → selic never cached).
 _SGS_ENGINE_TO_SERIES: dict[str, int] = {
     "selic": 432,  # [v2.1] Was 11 — series 11 stopped syncing after switch to 432
+    "selic_at": 432,
+    "selic_periods": 432,
 }
 
 

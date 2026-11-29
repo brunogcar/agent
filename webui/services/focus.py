@@ -37,6 +37,29 @@ Data layer = the SAME query engine the skill's static dashboard runs
 (read-only; no SQL duplication in the WebUI):
   - ``data_sources.ddm.focus.query_engine`` (memory_db/ddm/focus.db —
     the weekly Boletim snapshot scraped from the DDM source)
+  - ``data_sources.bcb.focus.query_engine`` (memory_db/bcb/focus.db —
+    BCB Focus via the Olinda OData API; [v1.28.9] the ANNUAL mediana
+    history the evolution charts read — see "The evolution charts"
+    below)
+
+THE EVOLUTION CHARTS ([v1.28.9] — "is it possible to get historical
+data from BCB SGS + Focus sources?" — yes):
+  - Visão geral opens with the COMBINED chart — the current year's
+    mediana for IPCA · PIB · Selic · Câmbio over survey dates (the %
+    trio on the left axis, Câmbio R$ on the right — the [v1.7.2]
+    server-axis contract renderValChart already honors).
+  - Every themed subtab gets its own evolution chart per indicator
+    (one line per reference year, mediana over survey dates) — the
+    chart rides the SAME annual expectations the Macro page's Focus
+    tab reads; focus.db ACCUMULATES the history (one row per survey
+    date × reference year, the fluxo-style accumulation — nothing to
+    seed by hand) and the sync window now pulls ~3-4 years in one go.
+  - Realized (SGS) history stays where it lives — the Macro page. The
+    Focus section shows what the market PROJECTS and how that
+    projection moved.
+  - Degradation is per-indicator: no annual rows for an indicator
+    (source not synced yet / the Olinda name differs) → no evolution
+    chart for it, the boletim tables + window bars stay untouched.
 
 Formatting = the skill's helpers (``skills/ddm/focus/helpers.py`` —
 ``format_value`` carries the per-indicator unit: % (4 dec), R$ (2 dec),
@@ -75,6 +98,10 @@ from webui.adapters.contract import (
 #    static dashboard runs; no SQL duplication in the WebUI) ─────────────────
 from data_sources.ddm.focus.query_engine import all_data as _all_data
 from data_sources.ddm.focus.query_engine import summary as _summary
+
+# ── [v1.28.9] BCB Focus (Olinda) — the annual mediana history the evolution
+#    charts read (the SAME query engine the Macro page's Focus tab uses)
+from data_sources.bcb.focus.query_engine import expectations as _bcb_expectations
 
 # ── the skill's display helpers (no forked numerics) ────────────────────────
 from skills.ddm.focus.helpers import format_int, format_value
@@ -124,6 +151,47 @@ _WINDOW_COLORS = {"four_weeks_ago": _C_4W, "one_week_ago": _C_1W,
                   "today": _C_TOD}
 
 _COMP_GLYPH = {"up": "▲", "down": "▼"}   # anything else → "="
+
+# ── [v1.28.9] the evolution charts — BCB Focus (Olinda) annual medians ─────
+# DDM indicator name → Olinda Indicador candidates (tried in order until one
+# yields rows; the Boletim and the API mostly spell things the same way —
+# "PIB Total"/"PIB" and "Dívida líquida setor pub"/"Dívida líquida do setor
+# público" are the two known variants).
+_OLINDA_NAMES: dict[str, list[str]] = {
+    "IPCA":                       ["IPCA"],
+    "IPCA Adm":                   ["IPCA Administrados"],
+    "IGP-M":                      ["IGP-M"],
+    "PIB Total":                  ["PIB Total", "PIB"],
+    "Selic":                      ["Selic"],
+    "Câmbio":                     ["Câmbio"],
+    "Conta corrente":             ["Conta corrente"],
+    "Balança comercial":          ["Balança comercial"],
+    "Investimento direto no país": ["Investimento direto no país"],
+    "Dívida líquida setor pub":   ["Dívida líquida do setor público"],
+    "Resultado primário":         ["Resultado primário"],
+    "Resultado nominal":          ["Resultado nominal"],
+}
+
+# The four key indicators of the Visão Geral combined chart, with the
+# line colors each wears (the section's own accent family — the same
+# hexes the Macro page assigns: IPCA amber, Selic teal, Câmbio blue,
+# PIB violet; nothing new invented).
+_COMBINED = [
+    ("IPCA",      "%",     "#f59e0b", False),
+    ("PIB Total", "%",     "#8f5cf6", False),
+    ("Selic",     "% a.a.", "#0d9488", False),
+    ("Câmbio",    "R$",    "#3b82f6", True),    # right axis (y1)
+]
+
+# The per-year line palette (reference years 2026, 2027, 2028, … cycle
+# through the section's accent family — teal, amber, blue, violet, slate).
+_YEAR_COLORS = ["#0d9488", "#f59e0b", "#3b82f6", "#8f5cf6", "#94a3b8"]
+
+_EVOL_DESCRIPTION = (
+    "Mediana das expectativas por data de pesquisa — uma linha por ano "
+    "de referência. Fonte: focus (BCB Focus — Olinda OData); a história "
+    "acumula no banco a cada sincronização."
+)
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
@@ -206,14 +274,167 @@ def _kpi_for(obs: list[dict[str, Any]], indicator: str,
                value, tip)
 
 
+# ── [v1.28.9] the evolution charts — BCB Focus (Olinda) annual medians ──────
+def _dedupe_annual(observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Dedup by (data, data_referencia) keeping the most respondents.
+
+    Same logic as the Macro page's Focus tab (_dedupe_focus — multiple
+    survey rounds on the same day otherwise duplicate chart points).
+    """
+    seen: dict[tuple, dict[str, Any]] = {}
+    for o in observations:
+        key = (o.get("data", ""), o.get("data_referencia", ""))
+        cur = seen.get(key)
+        if cur is None or (o.get("numero_respondentes") or 0) > \
+                (cur.get("numero_respondentes") or 0):
+            seen[key] = o
+    return list(seen.values())
+
+
+def _annual_series(indicator: str) -> list[dict[str, Any]]:
+    """Annual expectations for one DDM indicator name ([] when none).
+
+    Tries the indicator's Olinda name candidates in order (the API and
+    the Boletim spell most names the same way; the known variants live in
+    ``_OLINDA_NAMES``). Not-synced / no rows / any failure → [] — the
+    caller degrades to no chart, the boletim sections stay untouched.
+    """
+    candidates = _OLINDA_NAMES.get(indicator, [indicator])
+    for name in candidates:
+        try:
+            res = _bcb_expectations(indicador=name, frequency="annual",
+                                    limit=2000)
+        except Exception:
+            return []
+        if res.get("status") != "ok":
+            continue
+        rows = _dedupe_annual(res.get("observations", []))
+        rows = [o for o in rows
+                if o.get("mediana") is not None
+                and str(o.get("data_referencia", "")).isdigit()]
+        if rows:
+            return rows
+    return []
+
+
+def _annual_lines(indicator: str) -> tuple[list[str], dict[str, list[Any]]]:
+    """Annual medians as (dates, {year: mediana-per-date})."""
+    rows = _annual_series(indicator)
+    dates = sorted({o["data"] for o in rows})
+    by_year: dict[str, dict[str, Any]] = {}
+    for o in rows:
+        by_year.setdefault(o["data_referencia"], {})[o["data"]] = \
+            o.get("mediana")
+    return dates, {y: [by_year[y].get(d) for d in dates]
+                   for y in sorted(by_year)}
+
+
+def _evolution_chart(indicator: str) -> dict[str, Any] | None:
+    """One evolution chart: mediana per reference year over survey dates."""
+    dates, by_year = _annual_lines(indicator)
+    if not by_year:
+        return None
+    unit = _UNIT.get(indicator, "")
+    datasets = [{
+        "label": str(year),
+        "data": series,
+        "borderColor": _YEAR_COLORS[i % len(_YEAR_COLORS)],
+        "backgroundColor": _YEAR_COLORS[i % len(_YEAR_COLORS)],
+    } for i, (year, series) in enumerate(by_year.items())]
+    options: dict[str, Any] = {}
+    if unit:
+        options = {"scales": {"y": {"title": {"display": True,
+                                              "text": unit}}}}
+    cd: dict[str, Any] = {
+        "type": "line",
+        "data": {"labels": dates, "datasets": datasets},
+    }
+    if options:
+        cd["options"] = options
+    sec = chart_section(
+        f"Mediana ao longo das pesquisas — {indicator} (Focus)",
+        cd,
+        description=_EVOL_DESCRIPTION,
+    )
+    sec["price_range_selector"] = True   # the client-side Tudo/…/1M bar
+    return sec
+
+
+def _combined_chart(year: int) -> dict[str, Any] | None:
+    """The Visão Geral combined chart: IPCA · PIB · Selic · Câmbio (year).
+
+    One line per key indicator — the {year} mediana over survey dates.
+    IPCA/PIB/Selic (%) on the left axis; Câmbio (R$) on the right (y1 —
+    the [v1.7.2] server-axis contract the client already builds).
+    """
+    ref = str(year)
+    # One pass: per-indicator mediana-by-date + the union of survey dates.
+    by_date: dict[str, dict[str, Any]] = {}
+    labels: set[str] = set()
+    for indicator, _unit, _color, _right in _COMBINED:
+        dates, by_year = _annual_lines(indicator)
+        series = by_year.get(ref)
+        if not series:
+            continue
+        by_date[indicator] = dict(zip(dates, series))
+        labels |= set(dates)
+    if not by_date:
+        return None
+    ordered = sorted(labels)
+    aligned: list[dict[str, Any]] = []
+    for indicator, unit, color, right in _COMBINED:
+        if indicator not in by_date:
+            continue
+        ds: dict[str, Any] = {
+            "label": f"{indicator} ({unit})",
+            "data": [by_date[indicator].get(d) for d in ordered],
+            "borderColor": color,
+            "backgroundColor": color,
+        }
+        if right:
+            ds["yAxisID"] = "y1"
+        aligned.append(ds)
+    cd = {
+        "type": "line",
+        "data": {"labels": ordered, "datasets": aligned},
+        "options": {"scales": {
+            "y": {"title": {"display": True, "text": "%"}},
+            "y1": {"position": "right",
+                   "title": {"display": True, "text": "R$ — Câmbio"}},
+        }},
+    }
+    sec = chart_section(
+        f"Expectativas para {year} — IPCA · PIB · Selic · Câmbio "
+        "(mediana Focus)",
+        cd,
+        description=(
+            f"Como a mediana Focus para {year} de cada indicador-chave "
+            "andou ao longo das pesquisas (IPCA, PIB e Selic em % no eixo "
+            "esquerdo; Câmbio em R$ no direito). Realizado: página Macro. "
+            "A história acumula no banco a cada sincronização da fonte "
+            "focus (BCB Focus — Olinda OData)."
+        ),
+    )
+    sec["price_range_selector"] = True
+    return sec
+
+
 def _indicator_sections(indicator: str, obs: list[dict[str, Any]],
                         years: list[int]) -> list[dict[str, Any]]:
-    """Chart (3 windows × years, grouped bars) + table for one indicator.
+    """Evolution chart + chart (3 windows × years) + table for one indicator.
 
-    Mirrors the static's per-indicator tab: one grouped bar chart + one
-    sortable table — now nested inside its themed subtab.
+    [v1.28.9] Each indicator's own evolution chart rides FIRST when the
+    annual mediana history exists (BCB Focus via Olinda — the name
+    candidates in ``_OLINDA_NAMES``); no history → the boletim windows
+    view alone, exactly as before.
     """
     sections: list[dict[str, Any]] = []
+
+    # ── [v1.28.9] the evolution chart (mediana per reference year) ──────
+    evol = _evolution_chart(indicator)
+    if evol is not None:
+        sections.append(evol)
+
     labels = [str(o.get("year")) for o in obs] or [str(y) for y in years]
 
     # ── grouped bar chart: x = years, datasets = time windows ───────────────
@@ -310,6 +531,13 @@ class FocusService:
         ]
 
         sections: list[dict[str, Any]] = []
+        # [v1.28.9] The combined chart opens the subtab — the current
+        # year's mediana for IPCA · PIB · Selic · Câmbio over survey
+        # dates (BCB Focus via Olinda; [] when the history hasn't been
+        # synced — the boletim tables below stand alone as before).
+        combined = _combined_chart(min(years)) if years else None
+        if combined is not None:
+            sections.append(combined)
         for year in years:
             year_obs = [o for o in obs if o.get("year") == year]
             if not year_obs:

@@ -62,6 +62,69 @@ class ValuationService:
             return {"_error": err}
         return r
 
+    # ── [v1.28.9] payload cache (the financials v1.26.1 pattern) ──────────
+    # ValuationService had NO payload cache — unlike FinancialsService
+    # (_NS_OVERVIEW) or the comparison/screener webui_payloads caches —
+    # so every visit re-ran the full 37-metric ratios walk (softened
+    # only by the per-engine DB cache, which the ITR/DFP-fingerprint
+    # mixup kept invalidating — see data_sources/_cache.py [v1.28.9]).
+    # Now every subtab payload is stored whole under the composite
+    # DFP+ITR × COTAHIST fingerprint: repeat visits are a single row
+    # read, and new demonstrações or cotações rebuild automatically.
+
+    @staticmethod
+    def _fingerprint(tk: str) -> str | None:
+        """Composite DFP+ITR × COTAHIST fingerprint (None → skip cache)."""
+        try:
+            from data_sources import _cache as _dc
+            return _dc.webui_fingerprint(tk)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _cache_note(cached_at: str | None) -> str | None:
+        """PT-BR provenance line for a cache hit (None when not a hit)."""
+        if not cached_at:
+            return None
+        ts = str(cached_at)
+        try:
+            from datetime import datetime as _dt
+            ts = _dt.fromisoformat(ts).strftime("%d/%m/%Y %H:%M")
+        except Exception:
+            pass
+        return (f"Pré-calculado em {ts} — os indicadores só mudam com "
+                "novas demonstrações (DFP/ITR) ou cotações; recalculam "
+                "automaticamente após a sincronização.")
+
+    def _cached_payload(self, namespace: str, ticker: str, build) -> dict[str, Any]:
+        """webui_payloads read-through for one subtab payload.
+
+        Hit → the stored JSON + the ⚡ cache_note; miss → build() and
+        store (only when the build carries no _error — errors are never
+        cached, so a transient failure always retries).
+        """
+        tk = (ticker or "").upper()
+        fp = self._fingerprint(tk)
+        if fp:
+            try:
+                from data_sources import _cache as _dc
+                cached = _dc.get_webui_payload(namespace, tk, fp)
+            except Exception:
+                cached = None
+            if cached is not None:
+                note = self._cache_note(cached.pop("_cached_at", None))
+                if note:
+                    cached["cache_note"] = note
+                return cached
+        result = build()
+        if fp and isinstance(result, dict) and "_error" not in result:
+            try:
+                from data_sources import _cache as _dc
+                _dc.set_webui_payload(namespace, tk, fp, result)
+            except Exception:
+                pass
+        return result
+
     # ── subtab 1: Visão Geral ───────────────────────────────────────────────
 
     # KPI label → tooltip (labels come from build_overview_kpis).
@@ -71,7 +134,16 @@ class ValuationService:
     }
 
     def overview(self, ticker: str) -> dict[str, Any]:
-        """KPI cards + heatmap + radar + two-column blocks."""
+        """KPI cards + heatmap + radar + two-column blocks.
+
+        [v1.28.9] Payload-cached (webui_payloads, the financials
+        pattern) — see _cached_payload.
+        """
+        return self._cached_payload("valuation_overview", ticker,
+                                    lambda: self._build_overview(ticker))
+
+    def _build_overview(self, ticker: str) -> dict[str, Any]:
+        """KPI cards + heatmap + radar + two-column blocks (the build)."""
         tk = ticker.upper()
         try:
             from skills._base import engine_cache_scope
@@ -136,6 +208,16 @@ class ValuationService:
 
     def multiples(self, ticker: str) -> dict[str, Any]:
         """Grouped multiple tables + comparativo charts + 5Y history charts.
+
+        [v1.28.9] Payload-cached (webui_payloads, the financials
+        pattern) — see _cached_payload. The build details live on
+        _build_multiples.
+        """
+        return self._cached_payload("valuation_multiples", ticker,
+                                    lambda: self._build_multiples(ticker))
+
+    def _build_multiples(self, ticker: str) -> dict[str, Any]:
+        """The multiples build (see multiples() for the payload layout).
 
         [WebUI v1.4 fix2] Payload grouped for the client's nested subtabs
         — Preço (table + comparativo chart + 5Y history), EBIT/EBITDA
@@ -311,7 +393,16 @@ class ValuationService:
     # ── subtab 3: Valor Intrínseco ──────────────────────────────────────────
 
     def intrinsic(self, ticker: str) -> dict[str, Any]:
-        """DCF + TIR summary + sensitivity table + curve chart."""
+        """DCF + TIR summary + sensitivity table + curve chart.
+
+        [v1.28.9] Payload-cached (webui_payloads, the financials
+        pattern) — see _cached_payload.
+        """
+        return self._cached_payload("valuation_intrinsic", ticker,
+                                    lambda: self._build_intrinsic(ticker))
+
+    def _build_intrinsic(self, ticker: str) -> dict[str, Any]:
+        """The DCF + TIR build (see intrinsic() for the payload layout)."""
         tk = ticker.upper()
         today = date.today().isoformat()
         try:
@@ -379,6 +470,16 @@ class ValuationService:
 
     def fundamentals(self, ticker: str) -> dict[str, Any]:
         """Rentabilidade / Liquidez e Alavancagem / Eficiência e Crescimento.
+
+        [v1.28.9] Payload-cached (webui_payloads, the financials
+        pattern) — see _cached_payload. The build details live on
+        _build_fundamentals.
+        """
+        return self._cached_payload("valuation_fundamentals", ticker,
+                                    lambda: self._build_fundamentals(ticker))
+
+    def _build_fundamentals(self, ticker: str) -> dict[str, Any]:
+        """The fundamentos build (see fundamentals() for the layout).
 
         [WebUI v1.4 fix2] Groups render as the client's nested subtabs —
         one pill per group, one sub-pill per subsection:
@@ -663,6 +764,37 @@ class ValuationService:
             return "int"
         return "num"
 
+    # [v1.28.9] The ROIC/ROE/ROA scheme chip for the all-metrics rows
+    # (skills/_colors/profitability.py — the same scheme the Comparação
+    # grid, the Retornos grid/chart and the overview rows wear).
+    _PROF_KEYS = {"roe", "roa", "roic"}
+    # [v1.28.9] The DPA range chip for the all-metrics dpa row
+    # (skills/_colors/dpa.py — the same DPA.png ladder the overview's
+    # DPA (TTM) row and the proventos tables wear).
+    _DPA_KEYS = {"dpa"}
+
+    @classmethod
+    def _prof_chip_for(cls, key: str, val: Any) -> dict | None:
+        if key not in cls._PROF_KEYS or val is None:
+            return None
+        try:
+            from skills._colors.profitability import profitability_range_color
+            c = profitability_range_color(float(val))
+        except Exception:
+            return None
+        return {"bg": c["bg"], "color": c["color"], "range": c["range"]} if c.get("bg") else None
+
+    @classmethod
+    def _dpa_chip_for(cls, key: str, val: Any) -> dict | None:
+        if key not in cls._DPA_KEYS or val is None:
+            return None
+        try:
+            from skills._colors.dpa import dpa_range_color
+            c = dpa_range_color(float(val))
+        except Exception:
+            return None
+        return {"bg": c["bg"], "color": c["color"], "range": c["range"]} if c.get("bg") else None
+
     def _tooltip_for(self, key: str, spec: Any = None) -> str:
         """Tooltip for a ratio key: shared registry → manual map → "".
 
@@ -681,7 +813,16 @@ class ValuationService:
         return manual or ""
 
     def all_metrics(self, ticker: str) -> dict[str, Any]:
-        """Every ratio in the ratios dict, grouped, PT-BR labels."""
+        """Every ratio in the ratios dict, grouped, PT-BR labels.
+
+        [v1.28.9] Payload-cached (webui_payloads, the financials
+        pattern) — see _cached_payload.
+        """
+        return self._cached_payload("valuation_all", ticker,
+                                    lambda: self._build_all_metrics(ticker))
+
+    def _build_all_metrics(self, ticker: str) -> dict[str, Any]:
+        """The every-ratio build (see all_metrics() for the layout)."""
         tk = ticker.upper()
         try:
             from skills._base import engine_cache_scope
@@ -709,6 +850,8 @@ class ValuationService:
                         "label": self._LABELS.get(key, key),
                         "value": _fmt(val, self._spec_for(key)),
                         "tooltip": self._tooltip_for(key, meta),
+                        "chip": self._prof_chip_for(key, val)
+                                or self._dpa_chip_for(key, val),
                     })
         except Exception as e:
             return {"ticker": tk, "_error": str(e)}

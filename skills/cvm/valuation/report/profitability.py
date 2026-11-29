@@ -13,6 +13,28 @@ import json
 from skills.cvm.valuation.report._helpers import _safe_get, _fmt
 from skills.cvm._shared_report.tooltips import get_tooltip as _get_tooltip
 
+# [v1.28.9] The ROIC/ROE/ROA color scheme (skills/_colors/profitability.py,
+# the user's ROIC-ROE-ROA.png — the same scheme the Comparação grid's
+# ROE/ROA rows wear) now applies HERE too: the Retornos values chip by
+# range and the Retornos bar colors each bar by its value's range.
+# One scheme for the three metrics, one home for the hexes.
+try:
+    from skills._colors.profitability import profitability_range_color
+except Exception:  # pragma: no cover — the scheme module is dependency-free
+    profitability_range_color = None
+
+
+def _prof_chip(raw) -> dict | None:
+    """{bg, color, range} chip for a ROIC/ROE/ROA fraction (None when
+    the scheme is unavailable or the value is missing)."""
+    if profitability_range_color is None or raw is None:
+        return None
+    try:
+        c = profitability_range_color(float(raw))
+    except (TypeError, ValueError):
+        return None
+    return {"bg": c["bg"], "color": c["color"], "range": c["range"]} if c.get("bg") else None
+
 
 # ── Tab 4: Profitability -- ratio_grid ───────────────────────────────────────
 
@@ -46,13 +68,19 @@ def build_profitability_section(ratios_dict: dict | None) -> list[dict]:
     items = []
     for label, key, spec in _PROFITABILITY_ITEMS:
         raw = _safe_get(ratios_dict, key)
-        items.append({
+        item = {
             "label": label,
             "value": _fmt(raw, spec),
             "value_raw": float(raw) if raw is not None else None,
             "tooltip": _get_tooltip(key),
             "key": key,
-        })
+        }
+        # [v1.28.9] The ROIC/ROE/ROA scheme chips the Retornos values
+        # (the margins keep their plain look — the scheme is the three
+        # retorno metrics' own, per the user's sheet).
+        if key in ("roe", "roa", "roic"):
+            item["chip"] = _prof_chip(raw)
+        items.append(item)
     returns_items = items[:3]
     margins_items = items[3:]
 
@@ -74,15 +102,21 @@ def build_profitability_section(ratios_dict: dict | None) -> list[dict]:
     ret_formulas = {i["label"]: i.get("tooltip", "") for i in returns_items}
     if len(ret_labels) >= 2:
         ret_pct = [v * 100 if abs(v) < 1 else v for v in ret_values]
+        # [v1.28.9] Bar colors by the ROIC/ROE/ROA scheme — each bar
+        # wears its value's range color (the same chip the grid beside
+        # it shows; the all-teal single color is gone).
+        ret_colors = [
+            (_prof_chip(v) or {}).get("bg") or "#0d9488" for v in ret_values
+        ]
         sections.append({
             "type": "chart",
             "title": "Retornos — ROE / ROA / ROIC",
-            "description": "Comparativo dos retornos. Maior = melhor.",
+            "description": "Comparativo dos retornos. Maior = melhor. Cores: a faixa do esquema ROIC/ROE/ROA (mesma faixa = mesma cor do chip ao lado).",
             "chart_data": {
                 "type": "bar",
                 "data": {"labels": ret_labels,
                          "datasets": [{"label": "Retornos (%)", "data": ret_pct,
-                                       "backgroundColor": "#0d9488"}]},
+                                       "backgroundColor": ret_colors}]},
                 "options": {"responsive": True, "maintainAspectRatio": False,
                             "scales": {"y": {"beginAtZero": True}},
                             "plugins": {

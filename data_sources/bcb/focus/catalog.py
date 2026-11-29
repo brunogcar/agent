@@ -37,10 +37,28 @@ API_BASE = (
 #   frequency in {monthly, annual}
 #   unit_hint is a display hint (raw values are plain floats; the report
 #   layer formats them per the indicator convention).
+#
+# [v1.28.9] Annual expectations for the FOUR key Focus indicators + the
+# external/fiscal ones (the Boletim's own headline set): the Mercado → Focus
+# evolution charts read the per-year mediana time series these syncs store
+# (one row per survey date × reference year — focus.db accumulates the
+# history, the same accumulation fluxo.db carries by design).
 INDICATOR_CATALOG: dict[str, tuple[str, str, str, str]] = {
     "IPCA":  ("IPCA",  "monthly", "Inflacao - IPCA mensal (% no mes)",         "%"),
     "Selic": ("Selic", "annual",  "Juros - Meta Selic (% a.a.)",               "% a.a."),
     "Câmbio":("Câmbio","monthly", "Cambio - USD/BRL (R$ por dolar, fim mes)",  "R$"),
+    "IPCA anual":  ("IPCA",  "annual", "Inflação - IPCA no ano (%)",                      "%"),
+    "PIB Total":   ("PIB Total", "annual", "Atividade - PIB Total (variação real anual %)",   "%"),
+    "PIB":         ("PIB", "annual", "Atividade - PIB (variação real anual %, grafia alternativa da Olinda)", "%"),
+    "Câmbio anual":("Câmbio","annual", "Câmbio - USD/BRL fim de período (R$)",   "R$"),
+    "IPCA Administrados":     ("IPCA Administrados", "annual", "Inflação - IPCA Administrados no ano (%)", "%"),
+    "IGP-M":                  ("IGP-M", "annual", "Inflação - IGP-M no ano (%)", "%"),
+    "Conta corrente":         ("Conta corrente", "annual", "Setor externo - Conta corrente (US$ bi)",  "US$ bi"),
+    "Balança comercial":      ("Balança comercial", "annual", "Setor externo - Balança comercial (US$ bi)", "US$ bi"),
+    "Investimento direto no país": ("Investimento direto no país", "annual", "Setor externo - Investimento direto no país (US$ bi)", "US$ bi"),
+    "Dívida líquida do setor público": ("Dívida líquida do setor público", "annual", "Fiscal - Dívida líquida do setor público (% do PIB)", "% do PIB"),
+    "Resultado primário":    ("Resultado primário", "annual", "Fiscal - Resultado primário (% do PIB)", "% do PIB"),
+    "Resultado nominal":     ("Resultado nominal", "annual", "Fiscal - Resultado nominal (% do PIB)", "% do PIB"),
 }
 
 # Endpoints per frequency. Each maps to a single Olinda entity set.
@@ -51,10 +69,28 @@ ENDPOINTS: dict[str, str] = {
 
 # All indicators we sync, with their default frequency (some indicators
 # are available in both monthly + annual — we sync the primary one).
+# [v1.28.9] The annual pairs: the key four both ways (IPCA/Câmbio carry a
+# monthly AND an annual row; Selic was annual already) + PIB (both of its
+# Olinda spellings — one of them returns zero rows, dead weight at worst)
+# + the external/fiscal set. The annual tables are the Mercado → Focus
+# evolution charts' data layer.
 DEFAULT_INDICATORS: list[tuple[str, str]] = [
     ("IPCA",   "monthly"),
     ("Selic",  "annual"),
     ("Câmbio", "monthly"),
+    # [v1.28.9] annual history for the evolution charts
+    ("IPCA",   "annual"),
+    ("PIB Total", "annual"),
+    ("PIB",    "annual"),
+    ("Câmbio", "annual"),
+    ("IPCA Administrados", "annual"),
+    ("IGP-M",  "annual"),
+    ("Conta corrente", "annual"),
+    ("Balança comercial", "annual"),
+    ("Investimento direto no país", "annual"),
+    ("Dívida líquida do setor público", "annual"),
+    ("Resultado primário", "annual"),
+    ("Resultado nominal", "annual"),
 ]
 
 

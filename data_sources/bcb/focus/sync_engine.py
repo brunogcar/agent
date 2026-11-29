@@ -2,7 +2,11 @@
 
 Three sync entry points:
   1. sync_expectations(indicador, frequency, force=False)
-       - sync one indicator (most-recent top=100 expectations)
+       - sync one indicator (the top=1000 most-recent expectations —
+         [v1.28.9] raised from 100: the annual tables are the Mercado →
+         Focus evolution charts' history, and ~1000 rows ≈ 3-4 years of
+         weekly medians per reference year; the first sync after the
+         bump seeds the whole window, focus.db keeps it from there)
   2. sync_all(force=False)
        - sync every (indicador, frequency) in DEFAULT_INDICATORS concurrently
   3. sync_indicator(indicador, force=False)
@@ -60,13 +64,15 @@ def _record_sync_state(conn, indicador: str, frequency: str,
 
 
 def sync_expectations(indicador: str, frequency: str = "monthly",
-                      top: int = 100, force: bool = False) -> dict:
+                      top: int = 1000, force: bool = False) -> dict:
     """Sync one indicator/frequency pair from BCB Focus into focus.db.
 
     Args:
         indicador: 'IPCA', 'Selic', 'PIB', 'Cambio'.
         frequency: 'monthly' or 'annual'.
-        top:       Maximum records to fetch (Olinda $top).
+        top:       Maximum records to fetch (Olinda $top — default 1000,
+                   ~3-4 years of weekly survey dates for the annual
+                   tables; the history accumulates in focus.db).
         force:     Re-fetch even if recently synced.
 
     Returns:
@@ -117,12 +123,13 @@ def sync_expectations(indicador: str, frequency: str = "monthly",
             "rows": len(rows), "synced_at": now}
 
 
-def sync_all(force: bool = False, top: int = 100) -> dict:
+def sync_all(force: bool = False, top: int = 1000) -> dict:
     """Sync EVERY (indicador, frequency) in DEFAULT_INDICATORS concurrently.
 
     Args:
         force: Re-fetch even if recently synced.
-        top:   Maximum records per fetch (default 100).
+        top:   Maximum records per fetch (default 1000 — see
+               sync_expectations for the window math).
 
     Returns:
         {"status": "ok"|"partial", "indicators_synced": <int>,
@@ -186,7 +193,7 @@ def sync_all(force: bool = False, top: int = 100) -> dict:
 
 
 def sync_indicator(indicador: str, force: bool = False,
-                   top: int = 100) -> dict:
+                   top: int = 1000) -> dict:
     """Sync one indicator using its primary frequency from DEFAULT_INDICATORS.
 
     Convenience wrapper -- looks up the indicator's primary frequency, then
@@ -195,7 +202,7 @@ def sync_indicator(indicador: str, force: bool = False,
     Args:
         indicador: 'IPCA', 'Selic', 'PIB', 'Cambio'.
         force:     Re-fetch even if recently synced.
-        top:       Maximum records to fetch.
+        top:       Maximum records to fetch (default 1000).
 
     Returns:
         Same shape as sync_expectations.

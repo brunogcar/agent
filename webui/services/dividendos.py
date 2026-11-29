@@ -97,13 +97,17 @@ _ERR = ("Agenda de proventos indisponível — sincronize a fonte "
         "ddm-dividends (DDM — dividendos) na "
         "página Sincronização.")
 
-# [v1.28.6 fix 1] The tipo palette (Dividendo peach / JCP salmon — the
-# user's proventos.png pastels, medium tones for chart bars) + the BDR
-# slate accent — deliberately different so "é BDR" is never a tipo.
-# [v1.28.6 fix 1] The tipo palette follows the user's proventos.png
-# pastels (badge hue family, medium tones so bars read on white).
-_C_DIV = "#e8a878"    # Dividendo — peach
-_C_JCP = "#e07b74"    # JCP — salmon
+# [v1.28.6 fix 1] The tipo palette + the BDR slate accent — deliberately
+# different so "é BDR" is never a tipo.
+# [v1.28.9] UNIFIED with the registry — these still carried the v1.28.6
+# "medium tones" (#e8a878/#e07b74) while every table badge and the
+# company-page charts had moved to the v1.28.8 darker cut, so the
+# Mercado page's four charts read as a different color family from the
+# tables right beside them. Now the same registry values
+# (skills/_colors/proventos.py — Dividendo #F9CEA2 · JCP #ECA6A6), the
+# ONE palette everywhere; BDR keeps its slate (it is not a tipo).
+_C_DIV = "#F9CEA2"    # Dividendo — rich peach (registry darker cut)
+_C_JCP = "#ECA6A6"    # JCP — deep pink (registry darker cut)
 _C_BDR = "#94a3b8"
 
 

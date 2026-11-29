@@ -88,7 +88,7 @@ _C_JCP = "#ECA6A6"
 _C_RENDIMENTO = "#DCB1C4"
 _C_ATM = "#BFB3DA"
 _C_REST = "#FFD96B"
-_C_OUTROS = "#CBD5E1"
+_C_OUTROS = "#CCD5E1"  # [v1.28.9] registry value — was #CBD5E1 (1-bit drift)
 _C_YIELD = "#16a34a"
 
 
@@ -134,6 +134,28 @@ def _dpa_color(rate: float | None) -> dict | None:
         return {"bg": c["bg"], "color": c["color"], "range": c["range"]}
     except Exception:
         return None
+
+
+# [v1.28.9] Div-Yield + Payout range chips for the proventos KPI cards
+# (skills/_colors/divyield.py · payout.py — the same schemes the
+# Comparação grid's Div Yield / Payout rows wear; no new colors).
+def _range_chip(module: str, fn: str, value: float | None) -> dict | None:
+    if value is None:
+        return None
+    try:
+        import importlib
+        c = getattr(importlib.import_module(f"skills._colors.{module}"), fn)(float(value))
+        return {"bg": c["bg"], "color": c["color"], "range": c["range"]} if c.get("bg") else None
+    except Exception:
+        return None
+
+
+def _divyield_chip(value: float | None) -> dict | None:
+    return _range_chip("divyield", "divyield_range_color", value)
+
+
+def _payout_chip(value: float | None) -> dict | None:
+    return _range_chip("payout", "payout_range_color", value)
 
 
 # [v1.28.6 fix 1] The proventos badge palette (skills/_colors/proventos.py
@@ -519,10 +541,14 @@ class ProventosService:
 
     @staticmethod
     def _kpi(label: str, value: Any, spec: str, unit: str = "",
-             tooltip: str = "") -> dict:
+             tooltip: str = "", chip: dict | None = None) -> dict:
         out = {"label": label, "value": _fmt(value, spec), "unit": unit}
         if tooltip:
             out["tooltip"] = tooltip
+        # [v1.28.9] Optional range chip (the {bg, color, range} contract
+        # the client renders as a .dpa-chip — Div Yield / Payout cards).
+        if chip:
+            out["chip"] = chip
         return out
 
     def _error(self, tk: str, e: Exception | None, fallback: str) -> dict:
@@ -566,6 +592,24 @@ class ProventosService:
                         if e["rate"] is not None and e["event_date"] >= cutoff)
         yield_ttm = (ttm_total / last_price) if (last_price and last_price > 0) else None
 
+        # [v1.28.9] Payout (TTM) = proventos por ação (12M) ÷ LPA (12M).
+        # The numerator is THIS service's ttm_total (consistent with the
+        # "Pago nos últimos 12M" card beside it); the LPA comes from the
+        # earnings + shares engines (the same math payout_at uses).
+        payout_ttm = None
+        if ttm_total:
+            try:
+                from skills.cvm.calculations.engines.dre.earnings import ttm_earnings_at
+                from skills.cvm.calculations.engines.shares import shares_at
+                _earn = ttm_earnings_at(tk, today)
+                _shares = shares_at(tk, today)
+                if _earn and _earn > 0 and _shares and _shares > 0:
+                    _lpa = _earn / _shares
+                    if _lpa > 0:
+                        payout_ttm = ttm_total / _lpa
+            except Exception as e:
+                _log_err("proventos payout", e)
+
         # Annual totals per ex-year → média 5A + frequência
         years = sorted({e["year"] for e in events if e["year"]})
         year_totals = {y: sum(self._type_totals(events, y).values()) for y in years}
@@ -584,7 +628,12 @@ class ProventosService:
         next_val = _fmt_rate(next_ev["rate"]) if next_ev else "—"
         kpis = [
             self._kpi("Dividend Yield (TTM)", yield_ttm, "pct", "pct",
-                      "Yield TTM = proventos por ação nos últimos 12 meses ÷ preço atual."),
+                      "Yield TTM = proventos por ação nos últimos 12 meses ÷ preço atual.",
+                      chip=_divyield_chip(yield_ttm)),
+            self._kpi("Payout (TTM)", payout_ttm, "pct", "pct",
+                      "Payout TTM = proventos por ação nos últimos 12 meses ÷ LPA (12M) — "
+                      "quanto do lucro virou provento. Acima de 100% paga mais do que lucra.",
+                      chip=_payout_chip(payout_ttm)),
             self._kpi("Pago nos últimos 12M", ttm_total, "brl_full", "BRL",
                       "Soma dos valores por ação com data-ex nos últimos 365 dias."),
             self._kpi("Média Anual (5A)", avg_5y, "brl_full", "BRL",
