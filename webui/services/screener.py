@@ -109,7 +109,9 @@ class ScreenerService:
     # ticker, fingerprint = the same composite of every sector company
     # (identical to the screener's, so the two caches invalidate
     # together on any new demonstração/cotação/membership change).
-    _MED_NS = "tools_sector_medians_v1"
+    # [v1.28.8] v2: the medians now carry the fundamentalist range
+    # chips — the v1 cache predates them (graceful, but chip-less).
+    _MED_NS = "tools_sector_medians_v2"
 
     def __init__(self) -> None:
         self._cmp = ComparisonService()
@@ -224,13 +226,23 @@ class ScreenerService:
 
         entries = self._fetch_all(peers)
 
+        # [v1.28.8] the four fundamentalist rows' medians carry the
+        # user's new range chip (the same skills/_colors schemes the
+        # comparison grid's cells wear — one color language).
+        from webui.services.comparison import _RANGE_ROWS as _cmp_range_rows
+
         medians: dict[str, dict[str, Any]] = {}
         for _gk, label, candidates, spec, _best, pos_only, _tip in _cmp_rows:
             vals = [_row_value(e, candidates) for e in entries]
             med = self._median(vals, positive_only=pos_only)
             if med is None:
                 continue  # metric unknown across the sector — no cell
-            medians[label] = {"raw": med, "fmt": _fmt(med, spec)}
+            entry: dict[str, Any] = {"raw": med, "fmt": _fmt(med, spec)}
+            resolver = _cmp_range_rows.get(label)
+            if resolver is not None and isinstance(med, (int, float)) \
+                    and med == med:  # NaN guard
+                entry["chip"] = resolver(float(med))
+            medians[label] = entry
 
         if not medians:
             return {

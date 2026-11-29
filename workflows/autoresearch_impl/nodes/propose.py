@@ -62,6 +62,7 @@ fails to apply.
 """
 from __future__ import annotations
 
+import time as _time
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,13 @@ from workflows.autoresearch_impl.state import AutoresearchState
 # core.backoff_retry.retry_with_backoff. The cancellation_check callable is
 # built lazily from workflows.base.is_workflow_cancelled (when tid is set).
 from core.backoff_retry import retry_with_backoff
+
+# [v1.28.8] The stagger seam — the ONLY sleep the parallel path uses.
+# Tests patch THIS name (never time.sleep globally: the sandbox's
+# background threads — telemetry flush, schedule catch-up — sleep on
+# the same global and would flood the recorded durations; the v1.9
+# test's 90,001 recorded sleeps were 90k of those).
+_sleep = _time.sleep
 
 
 def _is_cancelled(tid: str) -> bool:
@@ -547,7 +555,6 @@ def node_propose(state: AutoresearchState) -> dict:
     # placeholders so the batch isn't aborted by one bad call.
     if parallel_count > 1:
         import concurrent.futures
-        import time as _time
 
         tracer.step(
             tid, "propose",
@@ -574,7 +581,7 @@ def node_propose(state: AutoresearchState) -> dict:
                                          _tid=tid, _it=it, _seed=str(i),
                                          _stagger=stagger):
                     if _stagger > 0:
-                        _time.sleep(_stagger)
+                        _sleep(_stagger)
                     return _generate_single_proposal(
                         _system, _user, _tid, _it, variant_seed=_seed,
                     )

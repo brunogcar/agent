@@ -166,8 +166,10 @@ class TestHelpers:
     def test_kv_section_preformats_values(self):
         sec = _kv_section("Indicators", [("Market Cap", 1_000_000, "brl")])
         assert sec["columns"] == ["Indicador", "Valor"]
-        # value pre-formatted via apply_fmt -> "R$ 1,00 M"
-        assert sec["rows"] == [["Market Cap", "R$ 1,00 M"]]
+        # value pre-formatted via apply_fmt -> "R$ 1,00 mi" (the [v2.5]
+        # PT-BR compact suffixes: mi/bi/tri/mil — core br_validator's
+        # M/B/T converted on the way out)
+        assert sec["rows"] == [["Market Cap", "R$ 1,00 mi"]]
         assert sec["formats"]["Valor"] == "text"
 
     def test_safe_num_passthrough(self):
@@ -249,7 +251,8 @@ class TestValuationAdapters:
         out = apply_adapter("valuation_ratios", VALUATION_RATIOS)
         rows = out["sections"][0]["rows"]
         mcap = next(r for r in rows if r[0] == "Market Cap")
-        assert mcap[1] == "R$ 500,00 B"
+        # [v2.5] PT-BR compact suffix (bi, not B)
+        assert mcap[1] == "R$ 500,00 bi"
 
     def test_ratios_error_renders_status(self):
         out = apply_adapter("valuation_ratios", {"status": "error", "error": "no price"})

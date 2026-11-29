@@ -14,12 +14,13 @@ from tools.report_ops import formats
 
 class TestBrl:
     def test_brl_compact_millions(self):
-        # 1,234,567 -> R$ 1,23 M
-        assert formats.fmt_brl(1_234_567.0) == "R$ 1,23 M"
+        # 1,234,567 -> R$ 1,23 mi ([v2.5] PT-BR compact suffixes — the
+        # core M/B/T get converted to mi/bi/tri on the way out)
+        assert formats.fmt_brl(1_234_567.0) == "R$ 1,23 mi"
 
     def test_brl_compact_billions(self):
-        # 500,000,000,000 -> R$ 500,00 B
-        assert formats.fmt_brl(500_000_000_000.0) == "R$ 500,00 B"
+        # 500,000,000,000 -> R$ 500,00 bi
+        assert formats.fmt_brl(500_000_000_000.0) == "R$ 500,00 bi"
 
     def test_brl_full_no_suffix(self):
         # suffix=False -> full with thousands separators
@@ -97,7 +98,7 @@ class TestApplyFmt:
     """The fmt Jinja filter dispatch — one spec tag, one result."""
 
     def test_apply_brl(self):
-        assert formats.apply_fmt(1_234_567.0, "brl") == "R$ 1,23 M"
+        assert formats.apply_fmt(1_234_567.0, "brl") == "R$ 1,23 mi"
 
     def test_apply_brl_full(self):
         assert formats.apply_fmt(1234.56, "brl_full") == "R$ 1.234,56"

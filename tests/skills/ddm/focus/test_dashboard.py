@@ -33,13 +33,25 @@ _MOCK_SUMMARY = {
 
 
 def _patch_query(monkeypatch):
-    """Mock query_engine so no DB access."""
+    """Mock query_engine so no DB access.
+
+    [v1.28.8] Patches BOTH the source module AND the dashboard's local
+    bindings — `from X import name` binds at FIRST import, so when an
+    earlier test in the same process (any webui suite test that walks
+    the skill registry) has already imported the dashboard, patching
+    only the source left the dashboard holding the REAL all_data and
+    the tests read the live focus.db instead of the mocks (the
+    order-dependence the acoes/dividends suites never had — they always
+    patched both namespaces).
+    """
     def _mock_all_data():
         return {"status": "ok", "observations": _MOCK_OBS, "ref_date": "2026-08-22"}
     def _mock_summary():
         return _MOCK_SUMMARY
     monkeypatch.setattr("data_sources.ddm.focus.query_engine.all_data", _mock_all_data)
     monkeypatch.setattr("data_sources.ddm.focus.query_engine.summary", _mock_summary)
+    monkeypatch.setattr("skills.ddm.focus.modes.dashboard.all_data", _mock_all_data)
+    monkeypatch.setattr("skills.ddm.focus.modes.dashboard.summary", _mock_summary)
 
 
 class TestDashboard:

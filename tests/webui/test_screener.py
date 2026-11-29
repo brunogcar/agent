@@ -552,7 +552,9 @@ def test_namespace_bumped_to_v4():
     # pos_of/pos_fmt); cached v3 payloads lack them.
     assert ScreenerService._NS == "tools_screener_v4"
     # the Comparação's Mediana do Setor rides its own namespace
-    assert ScreenerService._MED_NS == "tools_sector_medians_v1"
+    # ([v1.28.8] v2: the medians now carry the fundamentalist range
+    # chips — the v1 cache predates them)
+    assert ScreenerService._MED_NS == "tools_sector_medians_v2"
 
 
 # ── 11. HTTP surface ─────────────────────────────────────────────────────────

@@ -612,7 +612,13 @@ def test_exposure_cards_absent_when_long_only(svc):
 def test_backfill_targets_incomplete_meta(tmp_path, monkeypatch):
     import time as _time
     from core.config import cfg
-    cfg.memory_root = str(tmp_path)
+    # [v1.28.8] monkeypatch, never a bare assignment — the direct
+    # `cfg.memory_root =` leaked past pytest's revert and broke every
+    # LATER test that resolves a DB through cfg (the ddm/focus suite
+    # run after tests/webui saw a deleted tmp_path and its dashboard
+    # degraded to empty tabs — the order-dependence v1.28.7 killed in
+    # tests/webui, same disease).
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
     monkeypatch.setattr(pfmod, "_quotes_for", _fake_quotes_factory({}, {}))
     svc = PortfolioService()
     # Two incomplete tickers + one complete — record the spawn calls.

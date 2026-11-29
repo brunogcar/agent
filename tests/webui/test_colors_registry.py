@@ -180,14 +180,14 @@ def test_proventos_registry():
         provento_colors, provento_color, provento_color_inline,
     )
     pal = provento_colors()
-    assert pal["div"] == {"bg": "#FCE5CD", "color": "#5f3a13"}
-    assert pal["jcp"] == {"bg": "#F4CCCC", "color": "#7c2d2d"}
-    assert pal["rend"] == {"bg": "#EAD1DC", "color": "#6b3a6b"}
-    assert pal["at_monetaria"] == {"bg": "#D9D2E9", "color": "#44357a"}
-    assert pal["rest"] == {"bg": "#FFF2CC", "color": "#7a5d00"}
+    assert pal["div"] == {"bg": "#F9CEA2", "color": "#5f3a13"}
+    assert pal["jcp"] == {"bg": "#ECA6A6", "color": "#7c2d2d"}
+    assert pal["rend"] == {"bg": "#DCB1C4", "color": "#6b3a6b"}
+    assert pal["at_monetaria"] == {"bg": "#BFB3DA", "color": "#44357a"}
+    assert pal["rest"] == {"bg": "#FFD96B", "color": "#7a5d00"}
     # fallback + inline form
-    assert provento_color("nope")["bg"] == "#E9EDF2"
-    assert provento_color_inline("jcp").startswith("background:#F4CCCC")
+    assert provento_color("nope")["bg"] == "#CCD5E1"
+    assert provento_color_inline("jcp").startswith("background:#ECA6A6")
 
 
 def test_eventos_registry():
@@ -224,3 +224,124 @@ def test_dpa_palette_user_hexes():
     assert dpa_range_color(5.50)["bg"] == "#1747C4"
     assert dpa_range_color(8.00)["bg"] == "#0A1EE8"
     assert dpa_range_color(None)["bg"] == ""
+
+
+# ── 5. [v1.28.8] the fundamentalist schemes (payout · divyield ·
+#    profitability — the user's three new Google-Sheets palettes) ────────────
+
+def test_payout_scheme_user_bands():
+    """The Dividend_payout.png scheme: strong red <= 0 (the data red
+    flag), pink->cream->sage through the 0-1 corridor, blues > 1."""
+    from skills._colors.payout import payout_range_color, payout_range_label
+    assert payout_range_color(-0.01) == {"bg": "#CC0000", "color": "#fff",
+                                         "range": "X \u2264 0"}
+    assert payout_range_color(0.0)["bg"] == "#CC0000"     # 0 = distributes nothing
+    assert payout_range_color(0.10)["bg"] == "#F4CCCC"
+    assert payout_range_color(0.30)["bg"] == "#FFF2CC"
+    assert payout_range_color(0.60)["bg"] == "#D9EAD3"
+    assert payout_range_color(0.90)["bg"] == "#C9DAF8"
+    assert payout_range_color(1.50)["bg"] == "#A4C2F4"
+    assert payout_range_color(3.00)["bg"] == "#6D9EEB"
+    assert payout_range_color(6.00) == {"bg": "#3C78D8", "color": "#fff",
+                                        "range": "X > 5,00"}
+    # boundaries are half-open (lo < X <= hi) — 0.25 sits in the SECOND band
+    assert payout_range_color(0.25)["bg"] == "#F4CCCC"
+    assert payout_range_label(0.25) == "0 < X \u2264 0,25"
+    assert payout_range_color(None)["bg"] == ""
+
+
+def test_divyield_scheme_gold_ladder_and_green_sweet_spot():
+    """The Dividend_yield.png scheme: salmon <= 1%, the gold ladder
+    3-5%, the GREEN 7.5-10% sweet spot, then the suspicious blues."""
+    from skills._colors.divyield import divyield_range_color, divyield_range_label
+    assert divyield_range_color(0.005)["bg"] == "#EA9999"
+    assert divyield_range_color(0.015)["bg"] == "#F4CCCC"
+    assert divyield_range_color(0.025)["bg"] == "#FFF2CC"
+    assert divyield_range_color(0.035)["bg"] == "#FFE599"
+    assert divyield_range_color(0.045)["bg"] == "#FFD966"
+    assert divyield_range_color(0.06)["bg"] == "#D9EAD3"
+    # the sweet spot — the ONLY green in the whole family
+    sweet = divyield_range_color(0.08)
+    assert sweet == {"bg": "#6AA84F", "color": "#000",
+                     "range": "0,075 < X \u2264 0,10"}
+    assert divyield_range_color(0.15)["bg"] == "#C9DAF8"
+    assert divyield_range_color(0.25)["bg"] == "#A4C2F4"
+    assert divyield_range_color(0.35)["bg"] == "#6D9EEB"
+    assert divyield_range_color(0.45) == {"bg": "#3C78D8", "color": "#fff",
+                                          "range": "X > 0,40"}
+    assert divyield_range_label(0.10) == "0,075 < X \u2264 0,10"
+    assert divyield_range_color(None)["bg"] == ""
+
+
+def test_profitability_scheme_blue_ladder_red_closer():
+    """The ROIC-ROE-ROA.png scheme: salmon <= 0, the corridor to 40%,
+    strong/dark blue 40-100%, then PURE RED > 100% — 'too good to be
+    true' (tiny equity base / one-off / data problem), never 'most
+    awesome'. Black text on pure red (5.25:1 beats white's 4.0:1)."""
+    from skills._colors.profitability import (profitability_range_color,
+                                              profitability_range_label)
+    assert profitability_range_color(-0.05)["bg"] == "#EA9999"
+    assert profitability_range_color(0.0)["bg"] == "#EA9999"
+    assert profitability_range_color(0.03)["bg"] == "#FFF2CC"
+    assert profitability_range_color(0.08)["bg"] == "#D9EAD3"
+    assert profitability_range_color(0.15)["bg"] == "#C9DAF8"
+    assert profitability_range_color(0.25)["bg"] == "#A4C2F4"
+    assert profitability_range_color(0.35)["bg"] == "#6D9EEB"
+    assert profitability_range_color(0.45) == {"bg": "#3C78D8", "color": "#fff",
+                                               "range": "0,40 < X \u2264 0,50"}
+    assert profitability_range_color(0.80) == {"bg": "#1155CC", "color": "#fff",
+                                               "range": "0,50 < X \u2264 1,00"}
+    alarm = profitability_range_color(1.20)
+    assert alarm == {"bg": "#FF0000", "color": "#000", "range": "X > 1,00"}
+    assert profitability_range_label(0.80) == "0,50 < X \u2264 1,00"
+    assert profitability_range_color(None)["bg"] == ""
+
+
+def test_fundamentalist_schemes_share_the_dpa_family_bands():
+    """Compatibility with upload/DPA.png — the user's ask. All three
+    new schemes reuse the SAME Google-Sheets pastel family the DPA
+    reference uses (cream #FFF2CC, sage #D9EAD3, the C9DAF8/A4C2F4/
+    6D9EEB/3C78D8 blues), so the webui reads as ONE color language;
+    each scheme's accents (payout's strong red, yield's golds + green,
+    profitability's pure-red closer) don't collide with DPA's look."""
+    from skills._colors.payout import ALL_RANGES as PAYOUT
+    from skills._colors.divyield import ALL_RANGES as DIVYIELD
+    from skills._colors.profitability import ALL_RANGES as PROFIT
+    family = {"#FFF2CC", "#D9EAD3", "#C9DAF8", "#A4C2F4", "#6D9EEB", "#3C78D8"}
+    for scheme in (PAYOUT, DIVYIELD, PROFIT):
+        bgs = {bg for (_lbl, bg, _tc) in scheme}
+        assert bgs & family, "every scheme shares the DPA family bands"
+    # the DPA salmon opener is shared by yield + profitability
+    assert "#EA9999" in {bg for (_l, bg, _t) in DIVYIELD}
+    assert "#EA9999" in {bg for (_l, bg, _t) in PROFIT}
+    # each scheme's own accents stay unique
+    assert {bg for (_l, bg, _t) in PAYOUT} >= {"#CC0000", "#F4CCCC"}
+    assert {bg for (_l, bg, _t) in DIVYIELD} >= {"#FFE599", "#FFD966", "#6AA84F"}
+    assert {bg for (_l, bg, _t) in PROFIT} >= {"#1155CC", "#FF0000"}
+
+
+def test_fundamentalist_distributions_cover_every_range():
+    """The distribution helpers count into ALL ranges (even empty)."""
+    from skills._colors.payout import payout_distribution
+    from skills._colors.divyield import divyield_distribution
+    from skills._colors.profitability import profitability_distribution
+    d = payout_distribution([0.10, 0.12, 6.0, None, "x"])
+    assert len(d) == 8
+    assert sum(b["count"] for b in d) == 3
+    assert d[0]["count"] == 0                      # nothing <= 0
+    # 0.10 and 0.12 share the pink band; 6.0 is in the strong-blue tail
+    assert d[1]["count"] == 2
+    assert d[7]["count"] == 1
+    assert len(divyield_distribution([])) == 11
+    assert len(profitability_distribution([0.5])) == 9
+    assert sum(b["count"] for b in profitability_distribution([0.5])) == 1
+
+
+def test_app_js_renders_range_chips():
+    """Anti-drift: app.js carries the row.chips rendering (the
+    fundamentalist rows' cells) + the mediana chip fill — the client
+    end of the skills/_colors payload."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "row.chips && row.chips[i] && row.chips[i].bg" in js
+    assert "m.chip && m.chip.bg" in js
+    assert "dpa-chip" in js

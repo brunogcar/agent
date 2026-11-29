@@ -2,13 +2,21 @@
 
 [v1.28.6] The CASH proventos vocabulary — Dividendo, JCP/JRS, Rendimento,
 Atualização Monetária, Restituição de Capital — following the user's
-Google-Sheets conditional-formatting rules (upload/proventos.png):
+Google-Sheets conditional-formatting rules (upload/proventos.png).
 
-    DIVIDENDO      -> #FCE5CD  peach/cream
-    JRS (JCP)      -> #F4CCCC  pink/salmon
-    RENDIMENTO     -> #EAD1DC  mauve pink
-    AT MONETARIA   -> #D9D2E9  lavender
-    REST CAP DIN   -> #FFF2CC  pale gold
+[v1.28.8] THE DARKER CUT — the user's verdict on the webui render ("all
+alike, too pastel, washed out"): every pastel drops ~9 HSL lightness
+points (same hue, same saturation — a "richer pastel", still the
+Google-Sheets solid style, dark text keeps >= 5.8:1 contrast). The REST
+base is also corrected to the sheet's actual #FFE599 (v1.28.6 had
+#FFF2CC — the DPA cream, not the sheet's gold) before darkening:
+
+    DIVIDENDO      -> #F9CEA2  rich peach      (was #FCE5CD)
+    JRS (JCP)      -> #ECA6A6  deep pink       (was #F4CCCC)
+    RENDIMENTO     -> #DCB1C4  deep mauve      (was #EAD1DC)
+    AT MONETARIA   -> #BFB3DA  deep lavender   (was #D9D2E9)
+    REST CAP DIN   -> #FFD96B  deep gold       (was #FFF2CC / sheet #FFE599)
+    outros         -> #CCD5E1  deep slate      (was #E9EDF2)
 
 THE STYLE — the user's "third style": SOLID pastel backgrounds with dark
 text (the Google-Sheets look), NOT the translucent vocab pill. JRS and
@@ -31,17 +39,17 @@ from typing import Any
 # Keys: div, jcp, rend, at_monetaria, rest, outros (the service's set).
 _PROVENTO_STYLES: dict[str, tuple[str, str]] = {
     # Dividendo — peach/cream (user's sheet rule "Text contains DIVIDENDO")
-    "div":         ("#FCE5CD", "#5f3a13"),
+    "div":         ("#F9CEA2", "#5f3a13"),
     # JCP / JRS CAP PROPRIO — pink ("Text contains JRS"; JRS == JCP)
-    "jcp":         ("#F4CCCC", "#7c2d2d"),
+    "jcp":         ("#ECA6A6", "#7c2d2d"),
     # Rendimento — mauve pink ("Text contains RENDIMENTO")
-    "rend":        ("#EAD1DC", "#6b3a6b"),
+    "rend":        ("#DCB1C4", "#6b3a6b"),
     # Atualização Monetária — lavender ("Text is exactly AT MONETARIA")
-    "at_monetaria": ("#D9D2E9", "#44357a"),
+    "at_monetaria": ("#BFB3DA", "#44357a"),
     # Restituição de Capital (dinheiro) — pale gold ("REST CAP DIN")
-    "rest":        ("#FFF2CC", "#7a5d00"),
+    "rest":        ("#FFD96B", "#7a5d00"),
     # Everything else — neutral slate (no sheet rule)
-    "outros":      ("#E9EDF2", "#475569"),
+    "outros":      ("#CCD5E1", "#475569"),
 }
 
 # Dark-theme twins: the pastels are light enough to keep the SAME bg in

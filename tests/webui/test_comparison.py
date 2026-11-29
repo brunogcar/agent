@@ -575,3 +575,59 @@ def test_comparison_ultima_cotacao_row_pills(tmp_path, monkeypatch):
     # every other row carries no pills key
     pl = next(g for g in groups if g["key"] == "valuation")
     assert all("pills" not in r for r in pl["rows"])
+
+
+# ── [v1.28.8] the fundamentalist range chips (Div Yield · Payout · ROE · ROA) ─
+
+def test_build_groups_range_chips_on_fundamentalist_rows():
+    """The four rows the user's three new sheets cover carry chips —
+    one {bg, color, range} per cell (skills/_colors/payout · divyield ·
+    profitability), None where the value is missing."""
+    from webui.services.comparison import _build_groups
+    groups = _build_groups([PETR_ENTRY, VALE_ENTRY])
+    rows = {r["label"]: r for g in groups for r in g["rows"]}
+
+    # Div Yield: PETR 10.61% -> 0.10-0.20 pale blue; VALE 7.24% ->
+    # sage (0.05-0.075, JUST below the green sweet spot)
+    dy = rows["Div Yield"]["chips"]
+    assert dy[0]["bg"] == "#C9DAF8"
+    assert dy[0]["range"] == "0,10 < X \u2264 0,20"
+    assert dy[1]["bg"] == "#D9EAD3"
+    assert dy[1]["range"] == "0,05 < X \u2264 0,075"
+
+    # Payout: PETR 0.55 -> 0.50-0.75 sage; VALE 1.0 -> 0.75-1.00 pale
+    # blue (pays exactly all its earnings)
+    pay = rows["Payout"]["chips"]
+    assert pay[0]["bg"] == "#D9EAD3"
+    assert pay[1]["bg"] == "#C9DAF8"
+
+    # ROE: PETR 0.3119 -> 0.30-0.40 medium blue
+    assert rows["ROE"]["chips"][0]["bg"] == "#6D9EEB"
+    # ROA: PETR 0.1065 -> 0.10-0.20 pale blue
+    assert rows["ROA"]["chips"][0]["bg"] == "#C9DAF8"
+
+
+def test_build_groups_chips_absent_elsewhere_and_none_when_missing():
+    """Rows outside the user's sheets carry NO chips key; missing
+    values render a None chip (plain dash client-side)."""
+    from webui.services.comparison import _build_groups
+    # one-sided: VALE3 has no roa -> its ROA chip is None, PETR's isn't
+    groups = _build_groups([PETR_ENTRY, _entry("XXXX3")])
+    rows = {r["label"]: r for g in groups for r in g["rows"]}
+    roa = rows["ROA"]["chips"]
+    assert roa[0]["bg"] == "#C9DAF8"
+    assert roa[1] is None
+    # P/L is not one of the user's sheets -> no chips at all
+    assert "chips" not in rows["P/L"]
+
+
+def test_medians_payload_carries_range_chips():
+    """[v1.28.8] the sector medians payload chips the four
+    fundamentalist rows too (the same skills/_colors schemes — one
+    color language across companies AND the mediana column)."""
+    import pathlib
+    src = pathlib.Path("webui/services/screener.py").read_text(encoding="utf-8")
+    assert 'from webui.services.comparison import _RANGE_ROWS' in src
+    assert 'entry["chip"] = resolver(float(med))' in src
+    # the v2 cache namespace (the v1 payloads predate the chips)
+    assert 'tools_sector_medians_v2' in src

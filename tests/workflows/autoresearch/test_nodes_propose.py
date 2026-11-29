@@ -343,8 +343,16 @@ class TestParallelProposeStagger:
     """
 
     def test_parallel_propose_staggers_calls(self, ar_state, tmp_path):
-        """Patch time.sleep to record durations — verify sleeps are
-        [0, 0.5, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0] for N=8 (capped at 2.0)."""
+        """Patch the module's _sleep seam to record durations — verify
+        sleeps are [0, 0.5, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0] for N=8
+        (capped at 2.0).
+
+        [v1.28.8] The patch targets propose._sleep (the stagger seam),
+        NEVER time.sleep globally — the repo's background threads
+        (telemetry flush, schedule catch-up) sleep on the same global
+        and flooded the old test's recorder with ~90k unrelated
+        durations, breaking the count.
+        """
         from workflows.autoresearch_impl.nodes.propose import node_propose
         (tmp_path / "train.py").write_text("print('hi')\n", encoding="utf-8")
         state = dict(ar_state)
@@ -365,7 +373,8 @@ class TestParallelProposeStagger:
 
         with patch("workflows.autoresearch_impl.nodes.propose._call_planner",
                    side_effect=fake_call), \
-             patch("time.sleep", side_effect=fake_sleep):
+             patch("workflows.autoresearch_impl.nodes.propose._sleep",
+                   side_effect=fake_sleep):
             result = node_propose(state)
 
         # The stagger happens INSIDE the submitted function, so we expect 8

@@ -1135,12 +1135,12 @@ td[title], .kpi-card[title] { cursor: help; }
   font-size: 10px; font-weight: 600; letter-spacing: 0.02em;
   white-space: nowrap; cursor: default;
 }
-.prov-badge-div   { background: #FCE5CD; color: #5f3a13; }  /* Dividendo — peach */
-.prov-badge-jcp   { background: #F4CCCC; color: #7c2d2d; }  /* JCP/JRS — pink */
-.prov-badge-rend  { background: #EAD1DC; color: #6b3a6b; }  /* Rendimento — mauve */
-.prov-badge-atm   { background: #D9D2E9; color: #44357a; }  /* Atualização Monetária — lavender */
-.prov-badge-rest  { background: #FFF2CC; color: #7a5d00; }  /* Restituição de Capital — gold */
-.prov-badge-outros{ background: #E9EDF2; color: #475569; }
+.prov-badge-div   { background: #F9CEA2; color: #5f3a13; }  /* Dividendo — peach */
+.prov-badge-jcp   { background: #ECA6A6; color: #7c2d2d; }  /* JCP/JRS — pink */
+.prov-badge-rend  { background: #DCB1C4; color: #6b3a6b; }  /* Rendimento — mauve */
+.prov-badge-atm   { background: #BFB3DA; color: #44357a; }  /* Atualização Monetária — lavender */
+.prov-badge-rest  { background: #FFD96B; color: #7a5d00; }  /* Restituição de Capital — gold */
+.prov-badge-outros{ background: #CCD5E1; color: #475569; }
 /* The pastels are light backgrounds — they read identically in dark
    theme (no text lift needed; the bg carries the contrast). */
 /* Payload-driven variant ({text, prov} table cells — the palette rides

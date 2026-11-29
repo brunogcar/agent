@@ -112,6 +112,43 @@
   Mín (52) · Máx (52) · Var. (52) (quotes_for() ships the session
   high/low; the 52-week series feeds Var. (52)); see
   docs/webui/CHANGELOG.md)
+[WebUI v1.28.8] ?v=95 (the 42-failure round + the fundamentalist
+  color schemes: every failure from the user's full pytest run fixed —
+  the 27 ddm/dividends dashboard tests rewritten for the v2 4-tab
+  Proventos dashboard (they still asserted the retired 1-tab/4-KPI
+  shape and patched a query_engine.summary the module no longer
+  imports — now they document the BDR split, the 6 whole-agenda KPIs,
+  the per-empresa/per-day aggregations and the graceful no-data
+  contract), the 6 ddm/acoes tests PT-BR-ized (Ações · Negócios ·
+  Última (R$) · Variação · Distribuição de Preços — the v2 strings the
+  v1 tests never met) + price_history joined the mocks (a live DB made
+  the chart count nondeterministic — 3 charts, not 1), the 8 report
+  tests updated to the [v2.5] PT-BR compact suffixes (R$ 1,23 mi ·
+  R$ 500,00 bi — the M/B/T → mi/bi/tri conversion fmt_brl shipped in
+  v2.5; the v1.2-era assertions never followed), the stagger test
+  repointed at the propose._sleep seam (patching global time.sleep
+  also caught ~90k sleeps from the sandbox's background telemetry/
+  schedule threads — 90,003 recorded durations broke the count), and
+  the brapi test hardened to a source-shaped check (a leftover
+  __pycache__ dir of the deleted package kept the directory alive on
+  Windows and failed the exists() — now only *.py sources trip it);
+  PLUS two order-dependence diseases the full run never reached: the
+  bare cfg.memory_root = in test_portfolio leaked past pytest's
+  revert (later DB-resolving suites saw a deleted tmp_path — ddm/
+  focus degraded to empty tabs) and the focus tests patched only the
+  query_engine source (any earlier import of the dashboard module
+  bound the REAL all_data — now both namespaces, the acoes/dividends
+  pattern); and the user's three new Google-Sheets schemes go live as
+  chips on the comparison grid's Div Yield · Payout · ROE · ROA rows
+  AND the Mediana do Setor column: payout (strong red <= 0 -> pink ->
+  cream -> sage -> the blues > 1), dividend yield (the gold ladder
+  3-5% -> GREEN 7.5-10% sweet spot -> the suspicious blues > 10%) and
+  ROIC/ROE/ROA (the blue ladder to 100% -> PURE RED > 100%, the
+  too-good-to-be-true alarm) — all three sharing the DPA.png family
+  bands, one color language; and the proventos pastels get THE DARKER
+  CUT ("all alike, too pastel, washed out" — every pastel drops ~9
+  HSL lightness points, REST corrected to the sheet's #FFE599 gold
+  before darkening; see docs/webui/CHANGELOG.md)
 [WebUI v1.28.7] ?v=94 (the tests round + the financial-filer engines:
   the 202 pytest collection errors killed — mcp pinned <2 with an
   actionable ImportError, tree_sitter_languages degrading gracefully,
@@ -200,7 +237,7 @@
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=94">
+  <link rel="stylesheet" href="/static/css/app.css?v=95">
 </head>
 <body>
   <div class="app-shell">
@@ -354,6 +391,6 @@
   </aside>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=94"></script>
+  <script src="/static/js/app.js?v=95"></script>
 </body>
 </html>

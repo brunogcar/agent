@@ -55,6 +55,22 @@ from webui.services.company import CompanyService
 # Cotação row's cells wear the Ações price-band palette (the "price
 # color scheme everywhere" rule; every other metric row stays plain).
 from webui.adapters.contract import price_pill as _pill
+# [v1.28.8] The fundamentalist range schemes — the user's three new
+# Google-Sheets palettes (Dividend_payout / Dividend_yield /
+# ROIC-ROE-ROA .png) joined to the comparison grid's Div Yield /
+# Payout / ROE / ROA rows as chips, the same {bg, color, range} shape
+# the DPA chips ride (skills/_colors — the single source of truth).
+from skills._colors.payout import payout_range_color
+from skills._colors.divyield import divyield_range_color
+from skills._colors.profitability import profitability_range_color
+
+# Row label -> range-scheme resolver (the rows the user's sheets cover).
+_RANGE_ROWS: dict[str, Any] = {
+    "Div Yield": divyield_range_color,
+    "Payout": payout_range_color,
+    "ROE": profitability_range_color,
+    "ROA": profitability_range_color,
+}
 
 # B3 ticker shape (same rule as api.py's Ticker path param).
 _TICKER_RE = re.compile(r"^[A-Z0-9]{4,6}$")
@@ -681,6 +697,13 @@ def _build_groups(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     price), so the client renders the price-band chip on the row's
     cells (the price color scheme everywhere — main price only, and
     the cotação IS this row's metric).
+
+    [v1.28.8] The four fundamentalist rows (Div Yield, Payout, ROE,
+    ROA) also carry ``chips`` — one {bg, color, range} payload per
+    cell from the user's three new schemes (skills/_colors/payout ·
+    divyield · profitability), None where there's no value. The ✓
+    best-of-line badge still applies on top: the chip says WHERE the
+    value sits on its scale, the ✓ says who won the line.
     """
     groups: dict[str, dict[str, Any]] = {
         key: {"key": key, "name": name, "rows": []}
@@ -700,6 +723,18 @@ def _build_groups(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         }
         if label == "Última Cotação":
             row["pills"] = [_pill(v) for v in raw]
+        # [v1.28.8] the fundamentalist range chips (Div Yield · Payout ·
+        # ROE · ROA — the user's three new sheets). NaN-guarded floats
+        # only; everything else (None, strings) renders no chip.
+        resolver = _RANGE_ROWS.get(label)
+        if resolver is not None:
+            def _chip(v: Any) -> dict | None:
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    return None
+                if v != v:  # NaN guard
+                    return None
+                return resolver(float(v))
+            row["chips"] = [_chip(v) for v in raw]
         groups[group_key]["rows"].append(row)
     return [g for g in groups.values() if g["rows"]]
 

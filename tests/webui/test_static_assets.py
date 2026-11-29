@@ -173,9 +173,9 @@ def test_css_and_asset_versions():
                 ".scr-pos-top", ".scr-filterbar", ".scr-filter-input",
                 ".scr-head-tools", ".scr-copy-btn"):
         assert cls in _CSS, f"{cls} missing from app.css"
-    # the cache-busting bump ([v1.28.7] moved to v=94)
-    assert "app.js?v=94" in _BASE
-    assert "app.css?v=94" in _BASE
+    # the cache-busting bump ([v1.28.8] moved to v=95)
+    assert "app.js?v=95" in _BASE
+    assert "app.css?v=95" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -233,7 +233,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=94" in base and "app.css?v=94" in base
+    assert "app.js?v=95" in base and "app.css?v=95" in base
     assert "v1.28.6" in base
 
 

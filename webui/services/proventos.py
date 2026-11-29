@@ -80,14 +80,14 @@ _TYPE_TOOLTIPS: dict[str, str] = {
     "Restituição de Capital": "Restituição de Capital = devolução de capital aos acionistas.",
 }
 
-# Chart palette — [v1.28.6 fix 1] the user's proventos.png pastels
-# (skills/_colors/proventos.py is the registry; these are the same hues
-# for chart bars).
-_C_DIVIDENDO = "#FCE5CD"
-_C_JCP = "#F4CCCC"
-_C_RENDIMENTO = "#EAD1DC"
-_C_ATM = "#D9D2E9"
-_C_REST = "#FFF2CC"
+# Chart palette — [v1.28.6 fix 1] the user's proventos.png pastels,
+# [v1.28.8] the darker cut (the webui wash-out fix — same -0.09 HSL L
+# drop as skills/_colors/proventos.py, the registry these mirror).
+_C_DIVIDENDO = "#F9CEA2"
+_C_JCP = "#ECA6A6"
+_C_RENDIMENTO = "#DCB1C4"
+_C_ATM = "#BFB3DA"
+_C_REST = "#FFD96B"
 _C_OUTROS = "#CBD5E1"
 _C_YIELD = "#16a34a"
 

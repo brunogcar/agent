@@ -95,10 +95,10 @@ class TestNormalizeSection:
 
 class TestNormalizeKpis:
     def test_kpi_preformatted_by_spec(self):
-        # 120B -> R$ 120,00 B (compact BRL tier)
+        # 120B -> R$ 120,00 bi (compact BRL tier, [v2.5] PT-BR suffix)
         kpis = table._normalize_kpis([{"label": "Receita", "value": 120_000_000_000, "format": "brl"}])
         assert kpis[0]["label"] == "Receita"
-        assert kpis[0]["value"] == "R$ 120,00 B"  # pre-formatted string
+        assert kpis[0]["value"] == "R$ 120,00 bi"  # pre-formatted string
 
     def test_kpi_text_passthrough(self):
         kpis = table._normalize_kpis([{"label": "Ticker", "value": "PETR4"}])
@@ -138,8 +138,8 @@ class TestBuildDirect:
         content = html_path.read_text(encoding="utf-8")
         # rows present
         assert "2T2025" in content and "1T2025" in content
-        # BRL compact formatting landed in HTML (120B -> R$ 120,00 B)
-        assert "R$ 120,00 B" in content
+        # BRL compact formatting landed in HTML (120B -> R$ 120,00 bi)
+        assert "R$ 120,00 bi" in content
         # pct formatting landed (0.25 -> 25,00%)
         assert "25,00%" in content
 
@@ -208,7 +208,7 @@ class TestBuildWithAdapter:
         assert "PETR4" in html
         assert "P/L" in html
         # Market cap compact BRL
-        assert "R$ 500,00 B" in html
+        assert "R$ 500,00 bi" in html
 
     def test_unknown_adapter_raises(self, tmp_path, monkeypatch):
         monkeypatch.setattr("tools.report_ops.paths.cfg.workspace_root", tmp_path)

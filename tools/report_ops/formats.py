@@ -14,7 +14,7 @@ only emit spec tags, never pre-formatted strings.
 
 Spec vocabulary
 ---------------
-  "brl"       Compact BRL with B/T/M suffixes        R$ 1,23 B
+  "brl"       Compact BRL with PT-BR suffixes       R$ 1,23 bi
   "brl_full"  Full BRL with thousands separators     R$ 1.234.567,89
   "pct"       Fraction -> percentage                 0.1234 -> 12,34%
   "pct_raw"   Already-percent -> percentage          45.23  -> 45,23%

@@ -168,7 +168,7 @@ def test_proventos_payload_carries_colors():
     out = ps._dpa_color(1.13)
     assert out["bg"] == "#93B1E8" and out["range"] == "1.0 < X ≤ 2.0"
     pal = ps._prov_palette()
-    assert pal["div"]["bg"] == "#FCE5CD"
+    assert pal["div"]["bg"] == "#F9CEA2"
     assert ps._evento_color("DESDOBRAMENTO")["bg"] == "#38761D"
     # the type vocabulary grew (AT MONETARIA + REST CAP DIN + JRS alias)
     assert ps._TYPES["AT MONETARIA"] == ("Atualização Monetária", "at_monetaria")
@@ -182,7 +182,7 @@ def test_proventos_payload_carries_colors():
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(encoding="utf-8")
     assert ".dpa-chip" in css and ".ev-badge" in css
     assert ".prov-badge-atm" in css
-    assert "#FCE5CD" in css  # the solid pastel set
+    assert "#F9CEA2" in css  # the solid pastel set
 
 
 def test_proventos_selfheal_once():

@@ -5568,9 +5568,22 @@ function cmpGridHtml(data) {
         // None where there's no price); every other metric row stays
         // plain (the scheme is for MAIN prices, and this row IS the
         // price row).
-        var cellHtml = (row.pills && row.pills[i])
-          ? homePricePill(row.pills[i], v)
-          : esc(v);
+        // [v1.28.8] The four fundamentalist rows (Div Yield, Payout,
+        // ROE, ROA) wear the user's new range chips — row.chips, one
+        // {bg, color, range} per cell straight from skills/_colors/
+        // payout · divyield · profitability (the Google-Sheets
+        // palettes). The chip carries the value; the ✓ best-of-line
+        // badge still rides beside it.
+        var cellHtml;
+        if (row.pills && row.pills[i]) {
+          cellHtml = homePricePill(row.pills[i], v);
+        } else if (row.chips && row.chips[i] && row.chips[i].bg) {
+          cellHtml = '<span class="dpa-chip" style="background:' + safeColor(row.chips[i].bg) +
+            ';color:' + safeColor(row.chips[i].color) + '" title="Faixa de ' + esc(row.label) +
+            ': ' + valEsc(row.chips[i].range || '') + '">' + esc(v) + '</span>';
+        } else {
+          cellHtml = esc(v);
+        }
         html += '<td class="cmp-cell' + (isBest ? ' cmp-best' : '') + '">' + cellHtml +
           (isBest ? ' <span class="cmp-bestbadge" title="melhor da linha">✓</span>' : '') +
           '</td>';
@@ -5637,7 +5650,16 @@ function cmpLoadMedians() {
         document.querySelectorAll('.cmp-med-cell'), function(cell) {
           var label = cell.getAttribute('data-cmp-med') || '';
           var m = (data.medians || {})[label];
-          cell.textContent = m ? m.fmt : '—';
+          // [v1.28.8] the four fundamentalist rows' medians wear the
+          // same range chip as the company cells (the payload carries
+          // m.chip server-side, from the same skills/_colors schemes).
+          if (m && m.chip && m.chip.bg) {
+            cell.innerHTML = '<span class="dpa-chip" style="background:' + safeColor(m.chip.bg) +
+              ';color:' + safeColor(m.chip.color) + '" title="Faixa de ' + esc(label) +
+              ': ' + valEsc(m.chip.range || '') + '">' + esc(m.fmt) + '</span>';
+          } else {
+            cell.textContent = m ? m.fmt : '—';
+          }
         });
       if (note) {
         note.textContent = 'A coluna Mediana do Setor compara cada linha com ' +

@@ -87,10 +87,22 @@ def test_beta_engine_has_no_brapi():
     assert "from data_sources.b3.brapi" not in src
     assert "_IBOV_BRAPI_FAILED" not in src
     assert "_fetch_ibov_proxy_from_cotahist" in src
-    # the package, its tests and its docs are gone
-    assert not (REPO / "data_sources" / "b3" / "brapi").exists()
-    assert not (REPO / "tests" / "data_sources" / "b3" / "brapi").exists()
-    assert not (REPO / "docs" / "data_sources" / "b3" / "brapi").exists()
+    # the package, its tests and its docs are gone. [v1.28.8] The check
+    # is SOURCE-shaped (no *.py under the path): a leftover __pycache__
+    # dir — Python keeps the compiled cache of a deleted package alive
+    # until cleaned — must not fail the "package is gone" contract.
+    # (If your checkout trips this: git rm the dir or run
+    # Remove-Item -Recurse -Force data_sources\b3\brapi + ...tests +
+    # ...docs twins below.)
+    for _gone in (
+        REPO / "data_sources" / "b3" / "brapi",
+        REPO / "tests" / "data_sources" / "b3" / "brapi",
+        REPO / "docs" / "data_sources" / "b3" / "brapi",
+    ):
+        assert not _gone.exists() or not any(_gone.rglob("*.py")), (
+            f"{_gone} still carries Python sources — the brapi package "
+            f"must be fully deleted"
+        )
 
 
 def test_no_brapi_left_in_live_code():

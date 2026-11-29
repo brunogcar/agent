@@ -1,8 +1,11 @@
 """tests/skills/ddm/acoes/test_dashboard.py - dashboard tests with mocked query_engine.
 
-Mocks data_sources.ddm.acoes.query_engine.stocks_list + summary so no DB /
-HTTP access is needed. Verifies:
-  - 1 tab total: Acoes (group: Acoes)
+Mocks data_sources.ddm.acoes.query_engine.stocks_list + summary +
+price_history so no DB / HTTP access is needed ([v1.28.8] price_history
+joins the mocks: the v2 evolution sections read the stored snapshots and
+a live DB made the chart-count assertions nondeterministic — the user's
+run saw 3 charts, not 1). Verifies:
+  - 1 tab total: Ações (group: Ações — PT-BR accents, the v2 fix)
   - Tab field is "name" (not "label")
   - KPIs are at top level (not per-tab)
   - Table section is sortable: sortable=True + default_sort = {column: 2, direction: "desc"}
@@ -11,6 +14,8 @@ HTTP access is needed. Verifies:
   - Variation cells with negative values would be red (negative_red=True)
   - Distribution chart present + uses 22 colored bars (one per price range)
   - Distribution chart bar colors match skills._colors.price palette
+  - With 0 stored snapshots the evolution degrades to the history NOTE
+    (a text section — no extra charts)
 """
 from __future__ import annotations
 
@@ -47,16 +52,24 @@ def _mock_summary():
     return dict(_MOCK_SUMMARY)
 
 
+def _mock_price_history():
+    """0 stored snapshots — the v2 evolution degrades to the history
+    note (deterministic: no DB, exactly 1 chart section)."""
+    return {"status": "ok", "snapshots": 0, "dates": [], "prices": []}
+
+
 def _patch_query(monkeypatch):
     """Patch query_engine functions at the source module + the dashboard
     namespace (local refs bound at import time)."""
     import data_sources.ddm.acoes.query_engine as qe
     monkeypatch.setattr(qe, "stocks_list", _mock_stocks_list)
     monkeypatch.setattr(qe, "summary", _mock_summary)
+    monkeypatch.setattr(qe, "price_history", _mock_price_history)
 
     from skills.ddm.acoes.modes import dashboard
     monkeypatch.setattr(dashboard, "stocks_list", _mock_stocks_list)
     monkeypatch.setattr(dashboard, "summary", _mock_summary)
+    monkeypatch.setattr(dashboard, "price_history", _mock_price_history)
 
 
 def test_dashboard_has_1_tab(monkeypatch):
@@ -65,14 +78,14 @@ def test_dashboard_has_1_tab(monkeypatch):
     res = dashboard.dashboard()
     assert res["status"] == "ok"
     tab_names = [t["name"] for t in res["tabs"]]
-    assert tab_names == ["Acoes"]
+    assert tab_names == ["Ações"]
 
 
 def test_dashboard_tab_group_is_acoes(monkeypatch):
     _patch_query(monkeypatch)
     from skills.ddm.acoes.modes import dashboard
     res = dashboard.dashboard()
-    assert res["tabs"][0]["group"] == "Acoes"
+    assert res["tabs"][0]["group"] == "Ações"
 
 
 def test_dashboard_uses_name_not_label(monkeypatch):
@@ -102,7 +115,7 @@ def test_dashboard_kpis_have_expected_labels(monkeypatch):
     from skills.ddm.acoes.modes import dashboard
     res = dashboard.dashboard()
     labels = [k["label"] for k in res["kpis"]]
-    assert "Total de Acoes" in labels
+    assert "Total de Ações" in labels
     assert "Mais Negociada" in labels
     assert "Maior Alta" in labels
     assert "Maior Baixa" in labels
@@ -148,8 +161,9 @@ def test_dashboard_table_columns(monkeypatch):
     from skills.ddm.acoes.modes import dashboard
     res = dashboard.dashboard()
     ts = next(s for s in res["tabs"][0]["sections"] if s.get("type") == "table")
-    assert ts["columns"] == ["Ticker", "Nome", "Negocios",
-                             "Valor", "Variacao"]
+    # [v2] PT-BR accented headers (Negócios · Última (R$) · Variação).
+    assert ts["columns"] == ["Ticker", "Nome", "Negócios",
+                             "Última (R$)", "Variação"]
 
 
 def test_dashboard_numeric_cells_have_data_value(monkeypatch):
@@ -199,12 +213,28 @@ def test_dashboard_has_distribution_chart(monkeypatch):
     from skills.ddm.acoes.modes import dashboard
     res = dashboard.dashboard()
     chart_secs = [s for s in res["tabs"][0]["sections"] if s.get("type") == "chart"]
+    # [v1.28.8] Exactly 1 chart: the distribution. The v2 evolution
+    # sections only appear with 2+ stored snapshots — the mocked
+    # price_history carries 0, so the tab shows the history NOTE.
     assert len(chart_secs) == 1
     cs = chart_secs[0]
-    assert cs["title"] == "Distribuicao de Precos"
+    assert cs["title"] == "Distribuição de Preços"
     assert cs["chart_data"]["type"] == "bar"
     # 1 dataset (single bar series).
     assert len(cs["chart_data"]["data"]["datasets"]) == 1
+
+
+def test_dashboard_history_note_when_no_snapshots(monkeypatch):
+    """[v1.28.8] 0 stored snapshots -> the evolution degrades to the
+    history note section (text), not a chart."""
+    _patch_query(monkeypatch)
+    from skills.ddm.acoes.modes import dashboard
+    res = dashboard.dashboard()
+    secs = res["tabs"][0]["sections"]
+    chart_secs = [s for s in secs if s.get("type") == "chart"]
+    note_secs = [s for s in secs if s.get("type") == "text"]
+    assert len(chart_secs) == 1          # only the distribution
+    assert len(note_secs) == 1           # the history note
 
 
 def test_distribution_chart_has_22_bars(monkeypatch):
@@ -260,10 +290,10 @@ def test_distribution_chart_bar_colors_match_price_palette(monkeypatch):
 
 
 def test_distribution_chart_title(monkeypatch):
-    """Chart title + section title are 'Distribuicao de Precos'."""
+    """Chart title + section title are 'Distribuição de Preços' (PT-BR)."""
     _patch_query(monkeypatch)
     from skills.ddm.acoes.modes import dashboard
     res = dashboard.dashboard()
     cs = next(s for s in res["tabs"][0]["sections"] if s.get("type") == "chart")
-    assert cs["title"] == "Distribuicao de Precos"
-    assert cs["chart_data"]["options"]["plugins"]["title"]["text"] == "Distribuicao de Precos"
+    assert cs["title"] == "Distribuição de Preços"
+    assert cs["chart_data"]["options"]["plugins"]["title"]["text"] == "Distribuição de Preços"
