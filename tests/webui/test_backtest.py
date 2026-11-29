@@ -1,4 +1,5 @@
-"""tests/webui/test_backtest_v125.py — the v1.25 Backtest suite.
+"""tests/webui/test_backtest.py — the Backtest tool area (the
+Ferramentas page's third family + the per-ticker simulator endpoints).
 
 Focused (the user's standing rule: "no need to worry too much about the
 tests, just add important ones if really needed"). What actually matters
@@ -30,21 +31,26 @@ in a simulator — the NUMBERS and the GUARDS:
       _drawdown_series, _downsample_indices (first/last always kept).
   7.  HTTP — meta (8 strategies, presets, range), run (buy_hold ok,
       validation error → 400 JSON, text/plain body → 400 — the v1.22
-      CSRF rule), the tab fragment and the page route.
+      CSRF rule).
+  8.  [v1.28.5] THE EXIT-RULE CONTRACT — the exit thresholds the fixed
+      UI toggles are in the strategy catalog, and the pairing the Trade
+      Log's audit line advertises is true BY CONSTRUCTION (every
+      entrada has its saída; a leftover position is force-closed at the
+      last close, reason "fim do período").
+  9.  [v1.28.1] THE TAB IS GONE — the Backtest TAB left the company
+      page (the simulator moved to the Ferramentas page); the tab
+      fragment 404s, the unknown-tab page redirects to the overview
+      (the 302 folded in from the retired v1.25 page test), and the
+      per-ticker endpoints the TOOL calls stay alive.
 
-Run:  python -m pytest tests/webui/test_backtest_v125.py -v
+Run:  python -m pytest tests/webui/test_backtest.py -v
 """
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-import webui.services.backtest as bt                          # noqa: E402
-from webui.services.backtest import (                         # noqa: E402
+from tests.webui.conftest import REPO, sector_root  # noqa: F401
+from webui.services.backtest import (
     BacktestService, STRATEGY_SPECS, _drawdown_series,
     _downsample_indices, _sma_series,
 )
@@ -66,8 +72,6 @@ BH_CLOSING = [10, 10, 11, 12, 13, 14, 15, 5, 15, 16]
 BH_PRICES = [("2026-01-%02d" % (i + 1), p) for i, p in enumerate(BH_CLOSING)]
 BH_RANGE = ("2026-01-01", "2026-01-10")
 BH_DATES = {"start_date": "2026-01-01", "end_date": "2026-01-10"}
-
-_REPO_DB = Path(__file__).resolve().parents[2] / "memory_db" / "b3" / "cotahist.db"
 
 
 def _mk(monkeypatch, prices, rng):
@@ -322,8 +326,8 @@ def client(monkeypatch):
     # (READ-ONLY — meta's MIN/MAX and the fixture's clamps need it) +
     # the 10-bar synthetic price world for run().
     from core.config import cfg
-    monkeypatch.setattr(cfg, "memory_root", str(
-        Path(__file__).resolve().parents[2] / "memory_db"), raising=False)
+    monkeypatch.setattr(cfg, "memory_root", str(REPO / "memory_db"),
+                        raising=False)
     monkeypatch.setattr(BacktestService, "_clean_prices",
                         lambda self, t, f, e: list(BH_PRICES))
     monkeypatch.setattr(BacktestService, "_price_range",
@@ -364,17 +368,128 @@ def test_http_run_ok_and_errors(client):
     assert "JSON" in r3.json()["_error"]
 
 
-def test_http_tab_and_page(client):
-    # [v1.28.1] the Backtest TAB is GONE (the simulator moved to the
-    # Ferramentas page); the per-ticker endpoints stay (the tool calls
-    # them for whichever ticker is picked). The tab fragment 404s in
-    # PT-BR, the company page no longer links it, and the tools page
-    # carries the third family pill instead.
-    r = client.get("/api/webui/company/PETR4/tab/backtest")
-    assert r.status_code == 404
-    r2 = client.get("/webui/company/PETR4/backtest", follow_redirects=False)
-    assert r2.status_code == 302  # unknown tab → redirect to the overview
-    r3 = client.get("/webui/tools")
-    assert r3.status_code == 200
-    assert 'id="family-pill-backtest"' in r3.text
-    assert 'id="bt-tool-search"' in r3.text
+# ── 8. [v1.28.5] the exit-rule contract + the pairing audit ─────────────────
+
+# The flat world — 25 bars at R$ 10,00: any entry condition fires, no
+# stop/max-holding interferes, and the last bar closes every position
+# (the pairing audit's clean stage).
+FLAT_PRICES = [(f"2026-01-{d:02d}", 10.0) for d in range(1, 26)]
+FLAT_RANGE = ("2026-01-01", "2026-01-25")
+
+
+def test_bt_meta_carries_exit_conditions():
+    """The exit thresholds the fixed UI toggles below the checkbox are
+    in the strategy catalog — labeled, bounded, defaulted (they were
+    always in the payload; the form just drew them above the toggle).
+    Asserted on STRATEGY_SPECS (the catalog meta() serves verbatim)
+    so the test stays DB-free."""
+    from webui.services.backtest import STRATEGY_SPECS
+    assert STRATEGY_SPECS["value_pe"]["exit"][0]["key"] == "pe_exit"
+    assert STRATEGY_SPECS["value_pe"]["exit"][0]["label"] == "Sair se P/L acima de"
+    assert STRATEGY_SPECS["value_pe"]["exit"][0]["default"] == 10.0
+    assert STRATEGY_SPECS["composite"]["exit"][0]["key"] == "pe_exit"
+    assert len(STRATEGY_SPECS["composite"]["exit"]) == 2
+    # technical/buy_hold carry no exit conditions — the toggle itself
+    # hides for those kinds (the UI's hasExitConds gate).
+    assert STRATEGY_SPECS["ma_cross"]["exit"] == []
+    assert STRATEGY_SPECS["buy_hold"]["exit"] == []
+
+
+def test_bt_every_entry_has_its_exit(monkeypatch):
+    """[v1.28.5] The pairing audit: the trade log's entradas/saídas
+    counts match BY CONSTRUCTION — a trade is only booked when a
+    position CLOSES, and a position still open at the last bar is
+    force-closed there (reason end_of_period). A buy at bar 0 with no
+    exit rule and no max-holding must end as exactly one paired trade.
+    """
+    from skills.cvm.backtest import helpers
+    s = _mk(monkeypatch, FLAT_PRICES, FLAT_RANGE)
+    # hermetic signals: pe 4.0 every bar → the entry condition (pe < 5)
+    # fires on bar 0 regardless of any DB state
+    monkeypatch.setattr(helpers, "_precompute_signals",
+                        lambda t, f, e, m: {"pe": {d: 4.0
+                                                   for d, _ in FLAT_PRICES}})
+    r = s.run("PETR4", {
+        "strategy": "value_pe", "start_date": "2026-01-01",
+        "end_date": "2026-01-25", "initial_capital": 10000.0,
+        "position_pct": 100.0, "max_holding_days": 0,
+        "stop_loss_pct": 0.0, "take_profit_pct": 0.0, "fee_brl": 0.0,
+        "exit_on_signal": False, "thresholds": {"pe_max": 5.0},
+    })
+    assert r.get("status") == "ok", r
+    trades = r["trades"]
+    assert trades, "the entry must fire (pe < 5 every bar)"
+    assert len(trades) == 1
+    t = trades[0]
+    # one entrada, one saída — same shares, exit at the LAST bar
+    assert t["entry_date"] == "2026-01-01"
+    assert t["exit_date"] == "2026-01-25"
+    assert t["exit_reason"] == "end_of_period"
+    assert t["shares"] > 0
+    assert t["entry_price"] == pytest.approx(10.0)
+    assert t["exit_price"] == pytest.approx(10.0)
+
+
+def test_bt_exit_on_signal_paired_trades(monkeypatch):
+    """With exit_on_signal + the exit thresholds, entries and exits
+    alternate — every trade closed by the signal, none left open."""
+    s = _mk(monkeypatch, FLAT_PRICES, FLAT_RANGE)
+    from skills.cvm.backtest import helpers
+
+    def _signals(ticker, start, end, metrics):
+        # pe 4.0 (entry) on even days, 12.0 (exit) on odd days
+        days = [f"2026-01-{d:02d}" for d in range(1, 26)]
+        return {"pe": {d: (4.0 if i % 2 == 0 else 12.0)
+                       for i, d in enumerate(days)}}
+
+    monkeypatch.setattr(helpers, "_precompute_signals", _signals)
+    r = s.run("PETR4", {
+        "strategy": "value_pe", "start_date": "2026-01-01",
+        "end_date": "2026-01-25", "initial_capital": 10000.0,
+        "position_pct": 100.0, "max_holding_days": 0,
+        "stop_loss_pct": 0.0, "take_profit_pct": 0.0, "fee_brl": 0.0,
+        "exit_on_signal": True,
+        "thresholds": {"pe_max": 5.0, "pe_exit": 10.0},
+    })
+    assert r.get("status") == "ok", r
+    trades = r["trades"]
+    assert len(trades) >= 2
+    # every trade closed by the reversal signal — except a position
+    # still open on the LAST bar, which the engine force-closes there
+    # (end_of_period; entry and exit share the last session's date)
+    reasons = {t["exit_reason"] for t in trades}
+    assert reasons <= {"signal", "end_of_period"}
+    assert reasons == {"signal", "end_of_period"}
+    assert trades[-1]["exit_reason"] == "end_of_period"
+    assert trades[-1]["exit_date"] == "2026-01-25"
+    assert all(t["entry_date"] <= t["exit_date"] for t in trades)
+    # entry(i+1) comes at/after exit(i) — a buy only exists flat
+    for a, b in zip(trades, trades[1:]):
+        assert a["exit_date"] <= b["entry_date"]
+
+
+# ── 9. [v1.28.1] the tab is gone (the tool stays) ────────────────────────────
+
+@pytest.fixture()
+def page_client(sector_root):
+    """The company-page client — the sector-seeded root (the v1.28.1
+    recipe); no engine patches, the page degrades alone."""
+    import webui.app as m
+    from fastapi.testclient import TestClient
+    return TestClient(m.create_app(), base_url="http://127.0.0.1:8000")
+
+
+def test_company_page_lost_the_backtest_tab(page_client):
+    r = page_client.get("/webui/company/PETR4")
+    assert r.status_code == 200
+    assert "tab/backtest" not in r.text
+    frag = page_client.get("/api/webui/company/PETR4/tab/backtest")
+    assert frag.status_code == 404
+    # the unknown-tab PAGE redirects to the overview (folded in from the
+    # retired v1.25 test_http_tab_and_page)
+    r2 = page_client.get("/webui/company/PETR4/backtest",
+                         follow_redirects=False)
+    assert r2.status_code == 302
+    # the per-ticker endpoints the TOOL calls stay alive
+    meta = page_client.get("/api/webui/company/PETR4/backtest/meta")
+    assert meta.status_code == 200

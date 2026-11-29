@@ -35,6 +35,15 @@ def _fake_pm(project_id: str = "proj1", is_agent_root: bool = False, artifact_ro
 # ─── extract_definitions (AST chunking) ─────────────────────────────────────
 
 class TestExtractDefinitions:
+    # [v1.28.7] extract_definitions delegates to tree-sitter; without the
+    # real grammars every extraction degrades to a single "<module>" chunk
+    # and the name/type assertions below would fail. Skip JUST this class —
+    # the rest of the file (embed_texts, vector paths, doc chunks, caching)
+    # mocks LM Studio / chonkie and does not need grammars.
+    @pytest.fixture(autouse=True, scope="class")
+    def _require_tree_sitter_grammars(self):
+        pytest.importorskip("tree_sitter_languages")
+
     def test_extracts_function(self):
         from core.kgraph.embeddings import extract_definitions
         code = "def foo():\n    return 42\n"

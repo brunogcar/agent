@@ -62,7 +62,7 @@ from skills._base import engine_cached  # [v1.8 F7]
 # case-insensitively too (ASCII substring matches work regardless of accents
 # since we only match the un-accented stems 'imobilizado'/'intangivel').
 #
-# SECTION SCOPING (v1.1 fix):
+# SECTION SCOPING (v1.1 fix, broadened in v1.28.7):
 # The broad `grupo LIKE '%Fluxo de Caixa%'` filter matches the ENTIRE DFC
 # statement (operating + investing + financing sections).  The keyword
 # 'imobilizado' alone would also match "Baixa de Imobilizado" — a
@@ -70,9 +70,16 @@ from skills._base import engine_cached  # [v1.8 F7]
 # not the actual capex outflow which lives in the INVESTING section
 # (codigo 6.02.xx, typically "Aquisição de Imobilizado").  Different sign
 # convention, different section — silently mixing them corrupts the sum.
-# Fix: scope to the investing section via `codigo LIKE '6.02.%'`, plus a
-# Python-side accent-normalized exclusion for 'baixa' (disposal/write-off)
-# as defense-in-depth.
+# v1.1 scoped the codigo to '6.02.%' (the investing section of the
+# commercial template) — but FINANCIAL-TEMPLATE filers (banks/insurers/
+# B3SA3) number their DFC sections differently (6.99.xx etc.), so the
+# 6.02.% scope made CapEx None for them. [v1.28.7] The scope is now the
+# whole DFC family ('6.%') — the section separation is enforced by the
+# SAME guards that were already there as defense-in-depth:
+#   1. the Python-side accent-normalized exclusion for 'baixa'/'alienacao'/
+#      'despesa' (_is_disposal_line) — kills the operating-section
+#      write-off/disposal lines that motivated the v1.1 scope;
+#   2. `grupo LIKE '%Fluxo de Caixa%'` — still keeps non-DFC rows out.
 
 CAPEX_KEYWORDS = ("imobilizado", "intangivel")
 
@@ -139,7 +146,7 @@ def _get_dfp_capex(company: str) -> dict[str, dict]:
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
                  AND c.grupo LIKE '%Fluxo de Caixa%'
-                 AND c.codigo LIKE '6.02.%'
+                 AND c.codigo LIKE '6.%'
                  AND ({desc_filter})
                  AND c.meses = 12
                ORDER BY e.ano DESC, c.data_fim_exerc DESC""",
@@ -148,9 +155,10 @@ def _get_dfp_capex(company: str) -> dict[str, dict]:
 
         # Sum all matching line items per (data_fim_exerc, ano)
         # CapEx may be split into multiple codes per filer.
-        # Exclude disposal/write-off lines (e.g. 'Baixa de Imobilizado') that
-        # slip through the 'imobilizado' keyword match despite the 6.02.codigo
-        # scope — defense-in-depth for any edge-case filer.
+        # Exclude disposal/write-off lines (e.g. 'Baixa de Imobilizado') —
+        # with the [v1.28.7] '6.%' scope (financial-template filers number
+        # their DFC outside 6.02.*) this exclusion is the PRIMARY section
+        # guard, not just defense-in-depth.
         by_period: dict[str, dict] = {}
         for r in rows:
             if _is_disposal_line(r["descricao"] or ""):
@@ -192,7 +200,7 @@ def _get_itr_capex(company: str) -> dict[str, dict]:
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
                  AND c.grupo LIKE '%Fluxo de Caixa%'
-                 AND c.codigo LIKE '6.02.%'
+                 AND c.codigo LIKE '6.%'
                  AND ({desc_filter})
                  AND c.meses IN (3, 6, 9)
                ORDER BY e.ano DESC, c.data_fim_exerc DESC""",

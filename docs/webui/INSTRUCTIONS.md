@@ -40,6 +40,18 @@
 
 ---
 
+### 🧪 Tests (the v1.28.7 rules)
+
+21. **Never create per-release test files.** `tests/webui/` is organized PER-AREA (`test_portfolio.py`, `test_screener.py`, `test_financial_filers.py`, …) with the shared fixtures in `tests/webui/conftest.py` — a new test for a surface JOINS its area file. A `test_v128_8.py` would restart the mess this round cleaned up (19 per-release files, duplicated fixtures, shadowed tests).
+
+22. **Never mutate `os.environ` at module/conftest import time for test scoping.** Env vars are process-global: a module-level `os.environ.setdefault("CVM_SKIP_DB_CACHE", "1")` leaks into every later test directory in the same session (the payload-cache tests saw the cache permanently disabled). Use function-scoped `monkeypatch.setenv` — see `tests/skills/cvm/conftest.py`.
+
+23. **Import consumer modules BEFORE patching their source.** `query_engine` binds `connect_ipe` at import time (`from …_db import connect_ipe`); a fixture that patches `_db.connect_ipe` FIRST and then `query_engine.connect_ipe` makes monkeypatch's import bind THE MOCK as the "original" — teardown then restores the mock forever, and every later test in the session reads a stale tmp DB. Import first, patch second — see `tests/data_sources/cvm/ipe/test_ipe_query.py`.
+
+24. **Never bypass the dependency guard silently.** `tests/conftest.py` exits with ONE actionable message when the interpreter lacks the `requirements.txt` set (the 202-traceback wall). `AGENT_TEST_NO_DEPGUARD=1` exists for partial runs — document it when you use it, and never make it the default.
+
+---
+
 ### ALWAYS DO
 
 1. **Always use `TemplateResponse(request, "template.html", context)`.** The Starlette 0.29+ signature requires `request` as the first positional arg. The old `TemplateResponse("template.html", context)` signature raises `unhashable type: 'dict'`.

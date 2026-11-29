@@ -300,7 +300,13 @@ def _process_row(
             "INSERT OR IGNORE INTO empresas (cnpj, nome, ano, cd_cvm) VALUES (?, ?, ?, ?)",
             (cnpj, nome, ano, cd_cvm),
         )
-        conn.commit()
+        # [v1.28.7] NO conn.commit() here. The old immediate commit let a
+        # failed/interrupted year leave empresas rows WITHOUT contas — the
+        # misleading "companhia resolvida no DFP — porém SEM contas
+        # armazenadas" state that ratios.py has to diagnose. empresas +
+        # contas now commit together at the year level (sync()'s
+        # conn.commit() after the sync_state INSERT); the same-connection
+        # SELECT below still sees the uncommitted row.
         # Get the empresa id (either just inserted or already existed)
         row = conn.execute(
             "SELECT id FROM empresas WHERE cnpj=? AND ano=?", (cnpj, ano),

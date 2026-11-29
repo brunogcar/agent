@@ -28,25 +28,35 @@ Scenarios:
       result until the cover; the cover realizes against the short PM
   12. DARF due dates: last business day of the following month
       (weekend → back to Friday)
+  13. The v1.28.5 walk pins (moved from the v1.28.5 suite): a RAIZ55
+      sell after an inplit realizes against the MIGRATED PM in the IR
+      walk; free rights sold at market are 100% swing profit; the
+      classic buy/sell numbers never moved.
+
+This file keeps its own `svc` (it overrides the conftest kit's —
+ir_report() reads the portfolio module's SINGLETON, so the fixture
+points it at OUR store) and its seeding helpers under _ir_* names
+(the acc-factory _seed / the asserting _tx): the conftest kit's plain
+_seed/_tx shapes are imported below for the v1.28.5 walk tests, which
+were written against them.
 
 Run:  python -m pytest tests/webui/test_ir_helper.py -v
 """
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-import webui.services.portfolio as pfmod            # noqa: E402
-from webui.services.portfolio import PortfolioService  # noqa: E402
-from webui.services.ir_helper import _due_date, ir_report  # noqa: E402
+import webui.services.portfolio as pfmod
+from webui.services.portfolio import PortfolioService
+from webui.services.ir_helper import _due_date, ir_report
+from tests.webui.conftest import _seed, _tx  # noqa: F401  (the v1.28.5 shape)
 
 
 @pytest.fixture()
 def svc(tmp_path, monkeypatch):
+    """Overrides the conftest kit's svc: same isolation, PLUS the
+    module-singleton patch — ir_report reads pfmod._portfolio_service,
+    so it must be pointed at OUR store."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
     monkeypatch.setattr(pfmod, "_quotes_for",
@@ -59,7 +69,7 @@ def svc(tmp_path, monkeypatch):
     return s
 
 
-def _seed(svc, user="Ana"):
+def _ir_seed(svc, user="Ana"):
     u = svc.create_user({"name": user})
     assert u["ok"]
     uid = u["user"]["id"]
@@ -70,7 +80,7 @@ def _seed(svc, user="Ana"):
     return uid, acc
 
 
-def _tx(svc, aid, **kw):
+def _ir_tx(svc, aid, **kw):
     body = {"account_id": aid, "ticker": "PETR4", "type": "buy",
             "quantity": 100, "price": 10.0, "fees": 0.0,
             "date": "2026-01-05"}
@@ -91,13 +101,13 @@ def _rows(svc, uid):
 # ── 1. exempt swing (≤ R$ 20k, IRRF under the R$ 1,00 floor) ─────────────────
 
 def test_swing_exempt_and_irrf_floor(svc):
-    uid, acc = _seed(svc)
+    uid, acc = _ir_seed(svc)
     aid = acc()
     # buy 1000@10 + fees 5 → PM 10,005; sell 1000@12 − fees 5:
     # result = 1000×(12 − 10,005) − 5 = 1.990,00; volume 12.000 ≤ 20k
-    _tx(svc, aid, quantity=1000, price=10.0, fees=5.0, date="2026-01-05")
-    _tx(svc, aid, type="sell", quantity=1000, price=12.0, fees=5.0,
-        date="2026-02-10")
+    _ir_tx(svc, aid, quantity=1000, price=10.0, fees=5.0, date="2026-01-05")
+    _ir_tx(svc, aid, type="sell", quantity=1000, price=12.0, fees=5.0,
+           date="2026-02-10")
     rows = _rows(svc, uid)
     m = rows["2026-02"]
     assert m["swing_vol"] == 12000.0
@@ -112,11 +122,11 @@ def test_swing_exempt_and_irrf_floor(svc):
 # ── 2. swing above the exemption (the BTG nota math) ─────────────────────────
 
 def test_swing_above_20k(svc):
-    uid, acc = _seed(svc)
+    uid, acc = _ir_seed(svc)
     aid = acc()
-    _tx(svc, aid, quantity=1000, price=20.0, date="2026-01-05")
-    _tx(svc, aid, type="sell", quantity=1000, price=25.0,
-        date="2026-02-10")
+    _ir_tx(svc, aid, quantity=1000, price=20.0, date="2026-01-05")
+    _ir_tx(svc, aid, type="sell", quantity=1000, price=25.0,
+           date="2026-02-10")
     rows = _rows(svc, uid)
     m = rows["2026-02"]
     assert m["swing_vol"] == 25000.0 and m["exempt"] is False
@@ -131,10 +141,10 @@ def test_swing_above_20k(svc):
 # ── 3. pure day trade ────────────────────────────────────────────────────────
 
 def test_day_trade(svc):
-    uid, acc = _seed(svc)
+    uid, acc = _ir_seed(svc)
     aid = acc()
-    _tx(svc, aid, quantity=100, price=10.0, date="2026-02-10")
-    _tx(svc, aid, type="sell", quantity=100, price=11.0, date="2026-02-10")
+    _ir_tx(svc, aid, quantity=100, price=10.0, date="2026-02-10")
+    _ir_tx(svc, aid, type="sell", quantity=100, price=11.0, date="2026-02-10")
     rows = _rows(svc, uid)
     m = rows["2026-02"]
     assert m["day_res"] == 100.0
@@ -149,12 +159,12 @@ def test_day_trade(svc):
 # ── 4. partial day ───────────────────────────────────────────────────────────
 
 def test_partial_day_trade(svc):
-    uid, acc = _seed(svc)
+    uid, acc = _ir_seed(svc)
     aid = acc()
     # buy 100@10, sell 30@11 same day → day 30×(11−10) = +30;
     # 70 shares stay in position at 10 (nothing realized, no volume)
-    _tx(svc, aid, quantity=100, price=10.0, date="2026-02-10")
-    _tx(svc, aid, type="sell", quantity=30, price=11.0, date="2026-02-10")
+    _ir_tx(svc, aid, quantity=100, price=10.0, date="2026-02-10")
+    _ir_tx(svc, aid, type="sell", quantity=30, price=11.0, date="2026-02-10")
     rows = _rows(svc, uid)
     m = rows["2026-02"]
     assert m["day_res"] == 30.0
@@ -166,13 +176,13 @@ def test_partial_day_trade(svc):
 # ── 5. the day carve-out never touches the PM ────────────────────────────────
 
 def test_day_carveout_keeps_pm(svc):
-    uid, acc = _seed(svc)
+    uid, acc = _ir_seed(svc)
     aid = acc()
-    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
-    _tx(svc, aid, quantity=100, price=12.0, date="2026-02-10")
-    _tx(svc, aid, type="sell", quantity=100, price=13.0, date="2026-02-10")
+    _ir_tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _ir_tx(svc, aid, quantity=100, price=12.0, date="2026-02-10")
+    _ir_tx(svc, aid, type="sell", quantity=100, price=13.0, date="2026-02-10")
     # Feb: day +100; position STILL 100@10 (the round-trip changed nothing)
-    _tx(svc, aid, type="sell", quantity=100, price=11.0, date="2026-03-05")
+    _ir_tx(svc, aid, type="sell", quantity=100, price=11.0, date="2026-03-05")
     rows = _rows(svc, uid)
     assert rows["2026-02"]["day_res"] == 100.0
     assert rows["2026-02"]["swing_vol"] == 0.0
@@ -185,17 +195,17 @@ def test_day_carveout_keeps_pm(svc):
 # ── 6 + 7. carry: exempt-month losses count, exempt gains don't consume ──────
 
 def test_loss_carry_rules(svc):
-    uid, acc = _seed(svc)
+    uid, acc = _ir_seed(svc)
     aid = acc()
     # Jan: −2.000 with volume 18.000 (exempt month, loss → pool grows)
-    _tx(svc, aid, quantity=1000, price=20.0, date="2026-01-05")
-    _tx(svc, aid, type="sell", quantity=1000, price=18.0, date="2026-01-20")
+    _ir_tx(svc, aid, quantity=1000, price=20.0, date="2026-01-05")
+    _ir_tx(svc, aid, type="sell", quantity=1000, price=18.0, date="2026-01-20")
     # Feb: +1.000 with volume 11.000 (exempt month, gain → NO consumption)
-    _tx(svc, aid, quantity=1000, price=10.0, date="2026-02-02")
-    _tx(svc, aid, type="sell", quantity=1000, price=11.0, date="2026-02-20")
+    _ir_tx(svc, aid, quantity=1000, price=10.0, date="2026-02-02")
+    _ir_tx(svc, aid, type="sell", quantity=1000, price=11.0, date="2026-02-20")
     # Mar: +11.000 with volume 21.000 → taxable = 11.000 − 2.000 carry
-    _tx(svc, aid, quantity=1000, price=10.0, date="2026-03-02")
-    _tx(svc, aid, type="sell", quantity=1000, price=21.0, date="2026-03-20")
+    _ir_tx(svc, aid, quantity=1000, price=10.0, date="2026-03-02")
+    _ir_tx(svc, aid, type="sell", quantity=1000, price=21.0, date="2026-03-20")
     rows = _rows(svc, uid)
     assert rows["2026-01"]["swing_res"] == -2000.0
     assert rows["2026-01"]["carry_s_after"] == 2000.0
@@ -213,16 +223,16 @@ def test_loss_carry_rules(svc):
 # ── 8. day pool separate from swing pool ─────────────────────────────────────
 
 def test_day_pool_separate_from_swing(svc):
-    uid, acc = _seed(svc)
+    uid, acc = _ir_seed(svc)
     aid = acc()
     # Jan: day −100 (pool), swing +100 (exempt volume — positive, no tax)
-    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-10")
-    _tx(svc, aid, type="sell", quantity=100, price=9.0, date="2026-01-10")
-    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-11")
-    _tx(svc, aid, type="sell", quantity=100, price=11.0, date="2026-01-12")
+    _ir_tx(svc, aid, quantity=100, price=10.0, date="2026-01-10")
+    _ir_tx(svc, aid, type="sell", quantity=100, price=9.0, date="2026-01-10")
+    _ir_tx(svc, aid, quantity=100, price=10.0, date="2026-01-11")
+    _ir_tx(svc, aid, type="sell", quantity=100, price=11.0, date="2026-01-12")
     # Feb: day +200 → taxable 200 − 100 carry = 100 → 20% = 20 − IRRF 2
-    _tx(svc, aid, quantity=100, price=10.0, date="2026-02-10")
-    _tx(svc, aid, type="sell", quantity=100, price=12.0, date="2026-02-10")
+    _ir_tx(svc, aid, quantity=100, price=10.0, date="2026-02-10")
+    _ir_tx(svc, aid, type="sell", quantity=100, price=12.0, date="2026-02-10")
     rows = _rows(svc, uid)
     assert rows["2026-01"]["day_res"] == -100.0
     assert rows["2026-01"]["swing_res"] == 100.0
@@ -237,14 +247,14 @@ def test_day_pool_separate_from_swing(svc):
 # ── 9. CPF-level aggregation across accounts ─────────────────────────────────
 
 def test_two_accounts_aggregate_for_exemption(svc):
-    uid, acc = _seed(svc)
+    uid, acc = _ir_seed(svc)
     a1, a2 = acc("XP"), acc("BTG")
     # XP: sells 12.000 (result +7.000); BTG: sells 9.000 (result +4.000)
     # — each under 20k, but the CPF total 21.000 is NOT exempt
-    _tx(svc, a1, quantity=1000, price=5.0, date="2026-01-05")
-    _tx(svc, a1, type="sell", quantity=1000, price=12.0, date="2026-02-10")
-    _tx(svc, a2, quantity=1000, price=5.0, date="2026-01-05")
-    _tx(svc, a2, type="sell", quantity=1000, price=9.0, date="2026-02-10")
+    _ir_tx(svc, a1, quantity=1000, price=5.0, date="2026-01-05")
+    _ir_tx(svc, a1, type="sell", quantity=1000, price=12.0, date="2026-02-10")
+    _ir_tx(svc, a2, quantity=1000, price=5.0, date="2026-01-05")
+    _ir_tx(svc, a2, type="sell", quantity=1000, price=9.0, date="2026-02-10")
     rows = _rows(svc, uid)
     m = rows["2026-02"]
     assert m["swing_vol"] == 21000.0
@@ -256,14 +266,14 @@ def test_two_accounts_aggregate_for_exemption(svc):
 # ── 10. residual sell beyond the day's buys ──────────────────────────────────
 
 def test_residual_sell_beyond_day_buys(svc):
-    uid, acc = _seed(svc)
+    uid, acc = _ir_seed(svc)
     aid = acc()
     # hold 100@10; Feb 10: buy 50@11 + sell 120@12 →
     #   matched 50 → day 50×(12−11) = +50
     #   residual sell 70 @ 12 → swing vol 840, realized 70×(12−10) = +140
-    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
-    _tx(svc, aid, quantity=50, price=11.0, date="2026-02-10")
-    _tx(svc, aid, type="sell", quantity=120, price=12.0, date="2026-02-10")
+    _ir_tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _ir_tx(svc, aid, quantity=50, price=11.0, date="2026-02-10")
+    _ir_tx(svc, aid, type="sell", quantity=120, price=12.0, date="2026-02-10")
     rows = _rows(svc, uid)
     m = rows["2026-02"]
     assert m["day_res"] == 50.0
@@ -275,10 +285,10 @@ def test_residual_sell_beyond_day_buys(svc):
 # ── 11. short: volume now, result at the cover ───────────────────────────────
 
 def test_short_sell_and_cover(svc):
-    uid, acc = _seed(svc)
+    uid, acc = _ir_seed(svc)
     aid = acc()
-    _tx(svc, aid, type="sell", quantity=100, price=10.0, date="2026-01-10")
-    _tx(svc, aid, quantity=100, price=8.0, date="2026-02-10")
+    _ir_tx(svc, aid, type="sell", quantity=100, price=10.0, date="2026-01-10")
+    _ir_tx(svc, aid, quantity=100, price=8.0, date="2026-02-10")
     rows = _rows(svc, uid)
     jan, feb = rows["2026-01"], rows["2026-02"]
     assert jan["swing_vol"] == 1000.0 and jan["swing_res"] == 0.0
@@ -293,3 +303,63 @@ def test_due_dates():
     assert _due_date("2026-02") == "2026-03-31"   # Tue
     assert _due_date("2026-12") == "2027-01-29"   # 31/01 Sun → Fri 29/01
     assert _due_date("2026-11") == "2026-12-31"   # Thu
+
+
+# ── 13. the v1.28.5 walk pins — the two walks never disagree, now
+#    across tickers (moved from the v1.28.5 suite; seeding rides the
+#    conftest kit's _seed/_tx shapes) ─────────────────────────────────────────
+
+def test_ir_walk_inplit_then_sell(svc):
+    """A RAIZ55 sell after the inplit realizes against the MIGRATED PM
+    in the IR walk — same number as the engine (30 → sell 33 = +3/ação)."""
+    from webui.services.ir_helper import _walk_account
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ4", quantity=1_000_000, price=0.30,
+        date="2026-01-05")
+    svc.create_tx({"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+                   "action": "inplit", "factor": 0.01,
+                   "new_ticker": "RAIZ55", "date": "2026-02-01"})
+    _tx(svc, aid, ticker="RAIZ55", type="sell", quantity=100, price=33.0,
+        date="2026-03-01")
+    snap = svc._snapshot()
+    acc_txs = [t for t in snap["txs"] if t["account_id"] == aid]
+    buckets = _walk_account(acc_txs)
+    # swing: 100 × (33 − 30) = +300 in 2026-03; buy volume 300.000 in 01
+    assert buckets["2026-01"]["buy_vol"] == pytest.approx(300_000.0)
+    assert buckets["2026-03"]["swing_res"] == pytest.approx(300.0)
+    assert buckets["2026-03"]["swing_vol"] == pytest.approx(3_300.0)
+
+
+def test_ir_walk_rights_full_profit(svc):
+    """Free rights sold at market: 100% of the proceeds is swing profit
+    (the cost basis is zero — the walk mirrors the engine)."""
+    from webui.services.ir_helper import _walk_account
+    _, aid = _seed(svc)
+    svc.create_tx({"account_id": aid, "ticker": "RAIZ1", "type": "corp",
+                   "action": "rights", "quantity": 300,
+                   "date": "2026-02-01"})
+    _tx(svc, aid, ticker="RAIZ1", type="sell", quantity=100, price=1.50,
+        date="2026-02-10")
+    snap = svc._snapshot()
+    acc_txs = [t for t in snap["txs"] if t["account_id"] == aid]
+    buckets = _walk_account(acc_txs)
+    assert buckets["2026-02"]["swing_res"] == pytest.approx(150.0)
+    assert buckets["2026-02"]["swing_vol"] == pytest.approx(150.0)
+
+
+def test_ir_walk_classic_path_unchanged(svc):
+    """The restructure must not move the classic numbers: a plain buy
+    and sell pin the same buckets the old per-ticker walk produced."""
+    from webui.services.ir_helper import _walk_account
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _tx(svc, aid, type="sell", quantity=60, price=12.0, date="2026-02-01")
+    _tx(svc, aid, type="sell", quantity=40, price=9.0, date="2026-02-05")
+    snap = svc._snapshot()
+    acc_txs = [t for t in snap["txs"] if t["account_id"] == aid]
+    buckets = _walk_account(acc_txs)
+    # buy 1.000 in jan; feb swing: 60×(12−10)=+120, 40×(9−10)=−40
+    assert buckets["2026-01"]["buy_vol"] == pytest.approx(1_000.0)
+    assert buckets["2026-02"]["swing_res"] == pytest.approx(80.0)
+    assert buckets["2026-02"]["swing_vol"] == pytest.approx(
+        60 * 12.0 + 40 * 9.0)

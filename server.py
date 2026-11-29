@@ -61,7 +61,17 @@ except Exception as e:
     print(f"[server] WARNING: Config validation failed: {e}", file=sys.stderr)
 
 # -- MCP framework ------------------------------------------------------------
-from mcp.server.fastmcp import FastMCP
+# [v1.28.7] Guarded import — see registry.py: mcp 2.x renamed FastMCP to
+# MCPServer; fail boot with one actionable message instead of a bare traceback.
+try:
+    from mcp.server.fastmcp import FastMCP
+except ImportError as e:  # pragma: no cover
+    raise ImportError(
+        "This project requires the 'mcp' 1.x SDK ('mcp>=1.0,<2', tested with 1.27.1). "
+        "mcp 2.x renamed mcp.server.fastmcp.FastMCP to MCPServer and changed other APIs. "
+        "Fix: pip install 'mcp>=1.0,<2' — in the interpreter you are using: "
+        f"{sys.executable}"
+    ) from e
 from registry import register_all_tools
 
 # -- Build the server (stdout still redirected to stderr here) ----------------

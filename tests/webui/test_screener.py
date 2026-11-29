@@ -1,8 +1,9 @@
-"""tests/webui/test_v128.py — the v1.28 Screener tool suite.
+"""tests/webui/test_screener.py — the Screener tool area (the
+Ferramentas page's second family).
 
-[v1.28] The Ferramentas tab's second tool — hand-computed fixtures
+The v1.28 tool + its v1.28.1/v1.28.4 follow-ups, hand-computed fixtures
 mirroring the REAL data shapes and the PETR4_screener_dashboard.html
-concept numbers (same recipe as test_v127):
+concept numbers:
 
   1. validate() — one ticker, the B3 shape, the PT-BR error messages.
   2. _median — odd/even counts, missing values never drag the median,
@@ -28,66 +29,39 @@ concept numbers (same recipe as test_v127):
      the PEER LIST (membership changes invalidate), the degradation
      paths (unknown sector, single-company sector, no data at all →
      PT-BR sincronize hints).
-  9. HTTP surface — /webui/tools renders BOTH pills, /api/webui/tools/
-     screener validates and degrades in PT-BR.
+  9. RAW COMPANIONS ([v1.28.1]) — the sector table ships price_raw,
+     mktcap_raw, … (the client's sortable headers + best-of-column ✓
+     read them).
+  10. POSIÇÃO ([v1.28.4]) — the subject's rank per metric inside the
+     sector ("P/L: 12º de 38"): the _position math (direction, ties,
+     positive-only eligibility, missing values) and the vs_rows keys
+     (pos_rank/pos_of/pos_fmt) + the namespace bump to v4.
+  11. HTTP surface — /api/webui/tools/screener validates and degrades
+     in PT-BR (the page contract itself lives in test_home.py's
+     consolidated tools test).
 
-Run:  python -m pytest tests/webui/test_v128.py -v
+NOTE — the TWO trios: this file keeps the v1.28 suite's OWN
+PETR4/PRIO3/UGPA3 entries local (its hand-computed medians depend on
+PRIO3 carrying NO dividend yield — the mirror image of conftest's
+concept trio, whose PRIO3 carries an explicit 0%). The [v1.28.4]
+position tests hand-compute over the CONCEPT trio (conftest's
+PETR_ENTRY/SECTOR_ENTRIES, imported with a CONCEPT_ prefix) — PRIO3's
+0% DY keeps Div Yield "1º de 3" honest.
+
+Run:  python -m pytest tests/webui/test_screener.py -v
 """
 from __future__ import annotations
 
-import sqlite3
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.webui.conftest import (  # noqa: F401
+    SECTOR, _screened, sector_root as memory_root,
+    PETR_ENTRY as CONCEPT_PETR_ENTRY,
+    SECTOR_ENTRIES as CONCEPT_SECTOR_ENTRIES,
+)
 
 
-# ── shared fixtures ──────────────────────────────────────────────────────────
-
-PETR = "33000167000101"      # PETR3 + PETR4 (one company, two classes)
-PRIO = "02187300000111"
-UGPA = "33252800000100"
-TEST = "11222333000181"
-
-SECTOR = "Petróleo e Gás"
-
-
-@pytest.fixture()
-def memory_root(tmp_path, monkeypatch):
-    """Isolated memory_root with a bridge.db carrying a WHOLE SECTOR —
-    PETR3/PETR4 (one CNPJ root, two classes) + PRIO3 + UGPA3 in
-    'Petróleo e Gás' (the concept dashboard's own trio); ITUB4 alone in
-    'Bancos'; TEST4 with no sector. The other sources (DFP/ITR/
-    cotahist) degrade to empty against an empty root — the no-data
-    paths."""
-    from core.config import cfg
-    cvm = tmp_path / "cvm"
-    cvm.mkdir(parents=True)
-    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
-    b = sqlite3.connect(str(cvm / "bridge.db"))
-    b.execute("""CREATE TABLE IF NOT EXISTS ticker_map (
-        ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT, trading_name TEXT,
-        cnpj TEXT, denom_social TEXT, denom_comerc TEXT, sit TEXT,
-        setor_ativ TEXT, tp_merc TEXT, synced_at TEXT)""")
-    rows = [
-        ("PETR4", "PETR", "9512", "PETROBRAS", PETR, SECTOR),
-        ("PETR3", "PETR", "9512", "PETROBRAS", PETR, SECTOR),
-        ("PRIO3", "PRIO", "22148", "PRIO", PRIO, SECTOR),
-        ("UGPA3", "UGPA", "20646", "ULTRAPAR", UGPA, SECTOR),
-        ("ITUB4", "ITUB", "54862", "ITAU UNIBANCO", "60872504000123", "Bancos"),
-        ("TEST4", "TEST", "", "TEST COMPANY", TEST, None),
-    ]
-    for tk, iss, cd, name, cnpj, setor in rows:
-        b.execute(
-            "INSERT INTO ticker_map (ticker, issuing, cd_cvm, trading_name, "
-            "cnpj, setor_ativ) VALUES (?, ?, ?, ?, ?, ?)",
-            (tk, iss, cd, name, cnpj, setor))
-    b.commit()
-    b.close()
-    return tmp_path
-
+# ── the v1.28 trio (local — PRIO3 carries NO dividend yield) ─────────────────
 
 def _entry(ticker: str, *, val=None, fin=None, grw=None, mkt=None,
            hist_monthly=None, hist_daily=None, error: str = "") -> dict:
@@ -285,17 +259,6 @@ def test_vs_rows_negative_multiple_is_na_not_cheap():
 
 # ── 6. payload assembly ──────────────────────────────────────────────────────
 
-def _screened(memory_root, monkeypatch, entries=None):
-    """screen() with the engines faked — the bridge sector stays real."""
-    from webui.services.screener import ScreenerService
-    if entries is not None:
-        monkeypatch.setattr(ScreenerService, "_fetch_all",
-                            lambda self, peers: entries)
-    monkeypatch.setattr(ScreenerService, "_fingerprint",
-                        lambda self, tks: None)   # cache OFF for unit paths
-    return ScreenerService().screen("PETR4")
-
-
 def test_build_payload_shape(memory_root, monkeypatch):
     r = _screened(memory_root, monkeypatch, SECTOR_ENTRIES)
     assert r["status"] == "ok"
@@ -464,25 +427,141 @@ def test_screen_unknown_sector_and_single_company_sector(memory_root, monkeypatc
     assert r["status"] == "error" and "não tem outras companhias" in r["error"]
 
 
-# ── 9. HTTP surface ──────────────────────────────────────────────────────────
+# ── 9. [v1.28.1] the raw companions on the table rows ────────────────────────
+
+def test_screener_table_rows_carry_raw_companions(memory_root, monkeypatch):
+    out = _screened(memory_root, monkeypatch, SECTOR_ENTRIES)
+    assert out["status"] == "ok"
+    raw_keys = {"price_raw", "mktcap_raw", "p_l_raw", "p_vpa_raw",
+                "ev_ebitda_raw", "roe_raw", "dy_raw", "receita_raw",
+                "ebitda_raw", "marg_ebitda_raw", "cresc_raw"}
+    for row in out["table"]:
+        missing = raw_keys - set(row)
+        assert not missing, f"{row['ticker']} missing raw keys: {missing}"
+    petr = next(r for r in out["table"] if r["ticker"] == "PETR4")
+    assert petr["price_raw"] == pytest.approx(40.87)
+    assert petr["mktcap_raw"] == pytest.approx(338.85e9)
+    assert petr["roe_raw"] == pytest.approx(0.3119)
+    # the formatted strings still ship alongside
+    assert petr["price"] and petr["p_l"]
+
+
+# ── 10. [v1.28.4] the _position math + the vs_rows position keys ─────────────
+
+def test_position_rank_math():
+    """Cheap = smallest first; above = largest first; ties share the
+    better rank (standard competition ranking)."""
+    from webui.services.screener import ScreenerService
+    pos = ScreenerService._position
+    vals = [5.0, 10.0, 10.0, 20.0]
+    # "cheap" (multiples): only the 5.0 is strictly better than 10.0
+    assert pos(10.0, vals, "cheap", False) == (2, 4)
+    # "above" (quality): only the 20.0 is strictly better than 10.0
+    assert pos(10.0, vals, "above", False) == (2, 4)
+    # the extremes
+    assert pos(5.0, vals, "cheap", False) == (1, 4)
+    assert pos(20.0, vals, "cheap", False) == (4, 4)
+    assert pos(20.0, vals, "above", False) == (1, 4)
+    # a tie on the podium: two 5.0s both rank 1º
+    assert pos(5.0, [5.0, 5.0, 8.0], "cheap", False) == (1, 3)
+
+
+def test_position_positive_only_eligibility():
+    """A loss never ranks (positive-only multiples); the ineligible
+    values leave the denominator too."""
+    from webui.services.screener import ScreenerService
+    pos = ScreenerService._position
+    vals = [-4.2, 10.0, 20.0]
+    # the loss itself carries no position — but the count is honest
+    assert pos(-4.2, vals, "cheap", True) == (None, 2)
+    # 10.0 ranks among the POSITIVE values only
+    assert pos(10.0, vals, "cheap", True) == (1, 2)
+    assert pos(20.0, vals, "cheap", True) == (2, 2)
+    # positive_only off: the loss is just the cheapest
+    assert pos(-4.2, vals, "cheap", False) == (1, 3)
+
+
+def test_position_missing_and_garbage_values():
+    """None/NaN/bool/garbage peers never enter the ranking; a subject
+    with no value carries no rank — but an honest denominator when
+    eligible peers exist (None, N)."""
+    from webui.services.screener import ScreenerService
+    pos = ScreenerService._position
+    nan = float("nan")
+    # the subject itself has nothing — the count stays honest
+    assert pos(None, [1.0, 2.0], "cheap", False) == (None, 2)
+    assert pos(nan, [1.0, 2.0], "cheap", False) == (None, 2)
+    assert pos("n/a", [1.0, 2.0], "cheap", False) == (None, 2)
+    # garbage peers are skipped, the rank still counts the clean ones
+    assert pos(2.0, [None, nan, True, "x", 1.0, 2.0], "cheap", False) == (2, 2)
+    # nothing eligible at all
+    assert pos(1.0, [None, None], "cheap", False) == (None, None)
+
+
+def test_vs_rows_carry_position_keys():
+    """The concept trio's own numbers: PETR4 tops P/L, P/VPA, EV/EBITDA,
+    ROE and DY; trails on Cresc. Receita; owns Dívida Líq./EBITDA
+    alone; and Marg. EBITDA (which it lacks) carries no position."""
+    from webui.services.screener import ScreenerService
+    svc = ScreenerService()
+    rows = {r["label"]: r for r in svc._vs_rows(CONCEPT_PETR_ENTRY,
+                                                CONCEPT_SECTOR_ENTRIES)}
+
+    # cheapest of {2,60 · 11,87 · 13,29}
+    assert rows["P/L"]["pos_rank"] == 1
+    assert rows["P/L"]["pos_of"] == 3
+    assert rows["P/L"]["pos_fmt"] == "1º de 3"
+    # cheapest of {0,81 · 1,78 · 2,01}
+    assert rows["P/VPA"]["pos_fmt"] == "1º de 3"
+    # cheapest of {2,56 · 6,47 · 6,84}
+    assert rows["EV/EBITDA"]["pos_fmt"] == "1º de 3"
+    # highest ROE of {31,19% · 14,98% · 15,14%}
+    assert rows["ROE"]["pos_rank"] == 1
+    assert rows["ROE"]["pos_fmt"] == "1º de 3"
+    # DY (not positive-only): highest of {10,61% · 0% · 3,89%}
+    assert rows["Div Yield"]["pos_fmt"] == "1º de 3"
+    # growth (above): SLOWEST of {0,42% · 8,52% · 6,64%}
+    assert rows["Cresc. Receita YoY"]["pos_rank"] == 3
+    assert rows["Cresc. Receita YoY"]["pos_of"] == 3
+    assert rows["Cresc. Receita YoY"]["pos_fmt"] == "3º de 3"
+    # only PETR4 carries net debt → 1º de 1
+    assert rows["Dívida Líq./EBITDA"]["pos_fmt"] == "1º de 1"
+    # PETR4 has no marg_ebitda → no position at all
+    assert rows["Marg. EBITDA"]["pos_rank"] is None
+    assert rows["Marg. EBITDA"]["pos_fmt"] == "—"
+
+
+def test_vs_rows_position_of_a_negative_pL_subject():
+    """A loss-making subject: no P/L position (positive-only), but a
+    rank on the metrics it does carry."""
+    from webui.services.screener import ScreenerService
+    svc = ScreenerService()
+    subject = _entry("LOSS3", val={"p_l": -4.2, "roe": 0.10})
+    peers = [subject, _entry("A", val={"p_l": 10.0, "roe": 0.20}),
+             _entry("B", val={"p_l": 20.0, "roe": 0.30})]
+    rows = {r["label"]: r for r in svc._vs_rows(subject, peers)}
+    assert rows["P/L"]["pos_rank"] is None
+    assert rows["P/L"]["pos_fmt"] == "—"
+    assert rows["ROE"]["pos_rank"] == 3
+    assert rows["ROE"]["pos_fmt"] == "3º de 3"
+
+
+def test_namespace_bumped_to_v4():
+    from webui.services.screener import ScreenerService
+    # [v1.28.4] v4 — the vs_rows carry the Posição keys (pos_rank/
+    # pos_of/pos_fmt); cached v3 payloads lack them.
+    assert ScreenerService._NS == "tools_screener_v4"
+    # the Comparação's Mediana do Setor rides its own namespace
+    assert ScreenerService._MED_NS == "tools_sector_medians_v1"
+
+
+# ── 11. HTTP surface ─────────────────────────────────────────────────────────
 
 @pytest.fixture()
 def client(memory_root):
     import webui.app as m
     from fastapi.testclient import TestClient
     return TestClient(m.create_app(), base_url="http://127.0.0.1:8000")
-
-
-def test_http_tools_page_renders_both_pills(client):
-    r = client.get("/webui/tools")
-    assert r.status_code == 200
-    body = r.text
-    assert ">Comparação<" in body                # the first tool stays
-    assert ">Screener<" in body                  # the new pill
-    assert "cmp-search" in body and "scr-search" in body
-    assert "family-pill-screener" in body
-    assert 'id="family-screener"' in body        # the panel (hidden until pill)
-    assert "scr-result" in body
 
 
 def test_http_screener_validation(client):
@@ -512,3 +591,36 @@ def test_http_screener_full_payload(client):
     body = r.json()
     assert body["status"] == "error"
     assert "sincronize" in body["error"].lower()
+
+
+# ── The peers table's price pill (the price scheme on the screener) ─────────
+
+def test_screener_peers_price_pill(tmp_path, monkeypatch):
+    """The screener's peers table rows carry price_pill (the Preço
+    column's chip); the multiples ride as plain strings as before."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.screener import ScreenerService
+
+    svc = ScreenerService()
+    monkeypatch.setattr(svc, "_sector_companies",
+                        lambda subject: ("Petróleo", [
+                            {"ticker": "PETR4", "name": "PETROBRAS",
+                             "is_subject": True},
+                            {"ticker": "PRIO3", "name": "PRIO",
+                             "is_subject": False}]))
+
+    def fake_fetch(peers):
+        return [
+            {"ticker": p["ticker"],
+             "val": {"price": 40.87 if p["ticker"] == "PETR4" else 44.0,
+                     "p_l": 2.6},
+             "fin": {}, "grw": {}, "mkt": {}, "error": ""}
+            for p in peers]
+
+    monkeypatch.setattr(svc, "_fetch_all", fake_fetch)
+    payload = svc.screen("PETR4")
+    assert payload["status"] == "ok", payload.get("error")
+    tbl_row = next(r for r in payload["table"] if r["ticker"] == "PETR4")
+    assert tbl_row["price_pill"]["range"] == "40 \u2264 X < 50"
+    assert tbl_row["price"] == "R$ 40,87"

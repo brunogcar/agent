@@ -369,6 +369,10 @@ Pytest suites mirror the source structure. Run with `python -m pytest tests -v -
 
 ```text
 tests/
+├── conftest.py                # [v1.28.7] Dependency guard — a run without
+│                              # the requirements.txt set exits with ONE
+│                              # actionable message (the venv command)
+│                              # instead of N collection tracebacks
 ├── core/                      # Per-subsystem test suites
 │   ├── router/
 │   ├── config/
@@ -379,6 +383,13 @@ tests/
 │   ├── schedule/
 │   ├── parallel/
 │   └── ...
+├── webui/                     # [v1.28.7] PER-AREA (was per-release files):
+│   ├── conftest.py            #   the shared fixture kit (bridge builders,
+│   │                          #   portfolio svc/client, snapshots…)
+│   ├── test_home.py           #   Painel/settings/mercado/comparison… one
+│   ├── test_portfolio.py      #   file per SERVICE/surface, never per
+│   ├── test_financial_filers.py  # version — test_v128_x.py is history
+│   └── ...                    #   (27 area files, ~364 items)
 └── workflows/                 # Per-workflow test suites
     ├── autocode/
     ├── deep_research/
@@ -387,6 +398,19 @@ tests/
 
 **Conventions:**
 - `conftest.py` per tool/workflow folder — fixtures + autouse state reset
+- **Files are named after the area under test** (service/surface), never
+  after the release that introduced them — new tests for a surface JOIN
+  its file; `tests/webui/` is the reference implementation
+- **Env hygiene [v1.28.7]:** test-scoped env vars (`CVM_SKIP_DB_CACHE`,
+  …) go through function-scoped `monkeypatch.setenv` — NEVER module-level
+  `os.environ` mutations, which leak into every later directory in the
+  same session (order-dependent failures)
+- **Import-order hygiene [v1.28.7]:** when a fixture patches a SOURCE
+  module's function (`_db.connect_ipe`) and also a CONSUMER module that
+  binds it at import time (`from … import connect_ipe`), the consumer
+  must be imported BEFORE the first patch — otherwise monkeypatch's
+  target resolution imports it against the mock and teardown "restores"
+  the mock forever
 - `-W error` treats warnings as errors (catches drift early)
 - `--import-mode=importlib` (in `pytest.ini`) prevents test-dir name collisions
 

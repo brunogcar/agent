@@ -40,7 +40,7 @@ never break the scheme.
 
 The WebUI mirrors two of these dicts in app.js (TK_SUFFIX_COLORS /
 ISIN_TYPE_COLORS) for client-rendered ticker pills — tests/webui/
-test_v128_6.py asserts both sides stay identical (anti-drift).
+test_colors_registry.py asserts both sides stay identical (anti-drift).
 """
 from __future__ import annotations
 

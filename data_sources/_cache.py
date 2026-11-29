@@ -439,7 +439,14 @@ def _get_dividends_fingerprint(ticker: str) -> str | None:
 def get_current_fingerprint_uncached(engine_name: str, company: str) -> str | None:
     """Get the current data fingerprint for an engine + company (no TTL cache).
 
-    Returns a string like "3|2025-12-31|47|1250" (DFP) or "2026-08-09" (COTAHIST).
+    Returns a string like "g2|3|2025-12-31|47|1250" (DFP) or "g2|2026-08-09"
+    (COTAHIST) — the [v1.28.7] ENGINE CODE GENERATION tag (see _ENGINE_GEN)
+    prefixes the raw data fingerprint ("3|2025-12-31|47|1250" for DFP,
+    "2026-08-09" for COTAHIST). The tag rides every fingerprint the cache
+    layer writes AND compares (is_valid / set_cached / set_cached_periods all
+    go through get_current_fingerprint), so a code generation that changes
+    computed values — e.g. the v1.28.7 DFC '6.%' scope fix — makes every old
+    untagged row miss exactly once and get rewritten with the tag.
     Returns None if the fingerprint can't be determined (→ cache miss).
     """
     source = _ENGINE_SOURCE_MAP.get(engine_name, "dfp")
@@ -448,23 +455,24 @@ def get_current_fingerprint_uncached(engine_name: str, company: str) -> str | No
         cnpj = resolve_cnpj(company)
         if not cnpj:
             return None
-        return _get_dfp_fingerprint(cnpj)
+        fp = _get_dfp_fingerprint(cnpj)
     elif source == "cotahist":
-        ticker = company.strip().upper()
-        return _get_cotahist_fingerprint(ticker)
+        fp = _get_cotahist_fingerprint(company.strip().upper())
     elif source == "dividends":
-        ticker = company.strip().upper()
-        return _get_dividends_fingerprint(ticker)
+        fp = _get_dividends_fingerprint(company.strip().upper())
     elif source == "sgs":
-        series_code = _SGS_ENGINE_TO_SERIES.get(engine_name, 11)
-        return _get_sgs_fingerprint(series_code)
+        fp = _get_sgs_fingerprint(_SGS_ENGINE_TO_SERIES.get(engine_name, 11))
     elif source == "fre":
         cnpj = resolve_cnpj(company)
         if not cnpj:
             return None
-        return _get_fre_fingerprint(cnpj)
+        fp = _get_fre_fingerprint(cnpj)
     else:
         return None
+
+    if fp is None:
+        return None
+    return f"{_ENGINE_GEN}|{fp}"
 
 
 def get_current_fingerprint(engine_name: str, company: str) -> str | None:
@@ -707,7 +715,22 @@ def set_cached_periods(engine_name: str, company: str, periods: list | dict,
 # tag below rides every payload fingerprint: bump it whenever a release
 # changes how payloads are COMPUTED, and every old row misses (one
 # rebuild per company, then the data-only freshness resumes).
-_PAYLOAD_GEN = "gen2"
+# [v1.28.7] gen3 — the engine fixes (DFC '6.%' scope, DRE desc_flows
+# dedup + stems, financial_result/tax exclusions, shares B3 fallback)
+# change what the Financeiro sections compute.
+_PAYLOAD_GEN = "gen3"
+
+# [v1.28.7] ENGINE CODE GENERATION. Same rationale as _PAYLOAD_GEN, but
+# for the per-engine DB cache (engine_cache / engine_periods validated
+# via engine_cache_meta): the fingerprint was DATA-only, so engine code
+# changes that alter computed values (e.g. the DFC scope fix flipping
+# EBITDA-family values) left stale cached values served. The tag is
+# prepended in get_current_fingerprint_uncached() — the single source
+# that flows into BOTH the compare (is_valid) and the write
+# (set_cached / set_cached_periods), so old untagged rows invalidate
+# exactly once and are rewritten tagged. Bump on every release that
+# changes engine math.
+_ENGINE_GEN = "g2"
 
 
 def webui_fingerprint(ticker: str) -> str | None:

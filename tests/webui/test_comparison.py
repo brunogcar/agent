@@ -1,7 +1,8 @@
-"""tests/webui/test_v127.py — the v1.27 Comparação tool suite.
+"""tests/webui/test_comparison.py — the Comparação tool area (the
+Ferramentas page's first family).
 
-[v1.27] The Ferramentas main tab + its first tool — hand-computed
-fixtures mirroring the REAL data shapes (same recipe as test_v1261):
+The v1.27 tool + its v1.28.1/v1.28.4 follow-ups, one section per
+surface (hand-computed fixtures mirroring the REAL data shapes):
 
   1. validate() — the 2-4 bound, order-preserving dedupe, the B3 shape,
      the string parsing (comma / space / dot separated).
@@ -11,7 +12,8 @@ fixtures mirroring the REAL data shapes (same recipe as test_v1261):
   3. _build_groups — rows assembled from fake per-ticker entries: raw +
      apply_fmt-formatted values, all-None rows dropped, best wired.
   4. Demonstrativos ranking — the annual-statement rows rank MAX like
-     every other row (the user's ask); the Mercado size rows never do.
+     every other row (the user's ask; the Mercado/Dividendos size pins
+     live in the v1.28.1 section below).
   5. _normalize_pct — the radar 0-100 normalization (max → 100,
      negatives clamp to 0, all-non-positive axis → dropped).
   6. _build_price_hist — the two-resolution series (month-ends over
@@ -23,27 +25,38 @@ fixtures mirroring the REAL data shapes (same recipe as test_v1261):
      skipped entirely); the graceful degradation paths (validation
      error, no data at all → the PT-BR "sincronize" error, partial data
      → "dados parciais" with the English internals logged, not leaked).
-  9. HTTP surface — /webui/tools renders, /api/webui/tools/comparison
-     validates, /api/webui/tools/comparison/search hits the bridge DB.
+  9. EVERY ROW RANKS ([v1.28.1]) — _ROWS carries best on 100% of the
+     specs (Mercado size max, every dividend row max), the namespace
+     moved to v3 (old cached payloads carried the half-ranked grid).
+  10. MEDIANA DO SETOR ([v1.28.4]) — the Comparação's new column: its
+     own payload (ONE median per comparison _ROWS metric, positive-only
+     rows positive-only, unavailable metrics skipped), its API route,
+     and the dividends bucket joining the fetch (the grid's Dividendos
+     rows need it).
+  11. HTTP surface — /api/webui/tools/comparison validates,
+     /api/webui/tools/comparison/search hits the bridge DB (the page
+     contract itself — the three family pills — lives in
+     test_home.py's consolidated tools test).
 
-Run:  python -m pytest tests/webui/test_v127.py -v
+Run:  python -m pytest tests/webui/test_comparison.py -v
 """
 from __future__ import annotations
 
 import sqlite3
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.webui.conftest import (  # noqa: F401
+    PETR, SECTOR, TEST, _entry,
+    PETR_ENTRY, SECTOR_ENTRIES, VALE_ENTRY,
+)
 
 
 # ── shared fixtures ──────────────────────────────────────────────────────────
-
-PETR = "33000167000101"
-TEST = "11222333000181"
-
+# The comparison pair's OWN root — PETR4 + TEST4 only, NOT conftest's
+# sector trio: the search test pins results[0] == PETR4, and a PETR3
+# row would sort ahead of it (the local fixture shadows conftest's
+# bare memory_root on purpose).
 
 @pytest.fixture()
 def memory_root(tmp_path, monkeypatch):
@@ -64,53 +77,6 @@ def memory_root(tmp_path, monkeypatch):
     b.commit()
     b.close()
     return tmp_path
-
-
-def _entry(ticker: str, *, val=None, fin=None, div=None, grw=None, mkt=None,
-           hist_monthly=None, hist_daily=None, error: str = "") -> dict:
-    """One fake per-ticker fetch entry (the _fetch_one output shape)."""
-    return {"ticker": ticker, "val": val or {}, "fin": fin or {},
-            "div": div or {}, "grw": grw or {}, "mkt": mkt or {},
-            "hist_monthly": hist_monthly or [], "hist_daily": hist_daily or [],
-            "error": error}
-
-
-# The PETR4/VALE3 pair from the real engines (fractions as fractions —
-# apply_fmt does the ×100; pct values like growth too).
-PETR_ENTRY = _entry(
-    "PETR4",
-    val={"price": 40.87, "market_cap": 338.85e9, "ev": 687.27e9,
-         "total_shares": 7_889_444_211,
-         "p_l": 2.60, "p_vpa": 0.81, "p_ebit": 1.85, "ev_ebitda": 2.56,
-         "psr": 0.63, "ev_sales": 1.24,
-         "roe": 0.3119, "roa": 0.1065, "margem_liquida": 0.2416,
-         "marg_ebitda": 0.3123, "ocf_margin": 0.3976,
-         "dividend_yield": 0.1061, "dpa": 4.56,
-         "divida_pl": 0.92, "liquidez_corrente": 0.71},
-    fin={"receita_liquida": 497.55e9, "ebitda": 155.37e9,
-         "lucro_liquido": 110.61e9, "marg_bruta": 0.4763, "payout": 1.0},
-    div={"event_count": 10},
-    grw={"receita_yoy": 0.0042, "lucro_yoy": 0.0096},
-    mkt={"price": 40.87, "price_date": "2026-11-24", "var_day": 0.012},
-    hist_monthly=[{"date": "2026-10", "close": 38.0},
-                  {"date": "2026-11", "close": 40.87}],
-    hist_daily=[{"date": "2026-10-31", "close": 38.0},
-                {"date": "2026-11-28", "close": 40.87}],
-)
-VALE_ENTRY = _entry(
-    "VALE3",
-    val={"price": 75.68, "market_cap": 322.66e9,
-         "p_l": 77.17, "p_vpa": 1.71, "ev_ebitda": 8.49, "psr": 1.54,
-         "roe": 0.0221, "roa": 0.0088, "margem_liquida": 0.0199,
-         "marg_ebitda": 0.1551, "dividend_yield": 0.0724},
-    fin={"receita_liquida": 213.59e9, "ebitda": 33.14e9,
-         "lucro_liquido": 11.81e9, "marg_bruta": 0.3498, "payout": 1.0},
-    div={"event_count": 4},
-    grw={"receita_yoy": -0.0006},
-    mkt={"price": 75.68, "price_date": "2026-11-24", "var_day": -0.008},
-    hist_monthly=[{"date": "2026-11", "close": 75.68}],
-    hist_daily=[{"date": "2026-11-28", "close": 75.68}],
-)
 
 
 # ── 1. validate ──────────────────────────────────────────────────────────────
@@ -213,11 +179,6 @@ def test_demonstrativos_rank_like_every_other_row():
     assert lucro["best"] == [0]           # 110,61 bi > 11,81 bi
     receita = next(r for r in demo if r["label"] == "Receita Líquida")
     assert receita["best"] == [0]         # 497,55 bi > 213,59 bi
-    # [v1.28.1] …and the MERCADO size rows rank too (the every-row-ranks
-    # grid — "not highlighting the best option for all the items")
-    mcap = next(r for r in by_key["mercado"]["rows"]
-                if r["label"] == "Market Cap")
-    assert mcap["best"] == [0]
     # a one-sided Demonstrativos row keeps its column but can't rank
     groups = _build_groups([PETR_ENTRY, _entry("XXXX3")])
     demo = next(g for g in groups if g["key"] == "demonstrativos")["rows"]
@@ -385,23 +346,186 @@ def test_compare_partial_data_is_ptbr_not_english(monkeypatch, tmp_path):
     assert "calculations engines" not in str(r)     # no English leak
 
 
-# ── 9. HTTP surface ──────────────────────────────────────────────────────────
+# ── 9. [v1.28.1] every row ranks ─────────────────────────────────────────────
+
+def test_every_row_spec_carries_a_ranking_direction():
+    from webui.services.comparison import _ROWS
+    unranked = [label for _gk, label, _c, _f, best, _p, _t in _ROWS
+                if best not in ("min", "max")]
+    assert not unranked, f"rows without a best direction: {unranked}"
+    # the v1.28.1 conversions specifically: cotação min, size max,
+    # every dividend row max
+    by_label = {label: best for _gk, label, _c, _f, best, _p, _t in _ROWS}
+    assert by_label["Última Cotação"] == "min"
+    assert by_label["Market Cap"] == "max"
+    assert by_label["Enterprise Value (EV)"] == "max"
+    assert by_label["Total de Ações"] == "max"
+    for lbl in ("DPA", "Payout", "Eventos (B3)", "Remun. Total (últ. ano)"):
+        assert by_label[lbl] == "max", lbl
+
+
+def test_build_groups_ranks_mercado_and_dividendos_rows():
+    from webui.services.comparison import _build_groups
+    groups = {g["key"]: g for g in _build_groups(SECTOR_ENTRIES)}
+    rows = {r["label"]: r for g in groups.values() for r in g["rows"]}
+    # Mercado: cheapest share price (UGPA3 33,39) + biggest market cap
+    # (PETR4) both carry the ✓ now
+    assert rows["Última Cotação"]["best"] == [2]          # UGPA3
+    assert rows["Market Cap"]["best"] == [0]              # PETR4
+    assert rows["Enterprise Value (EV)"]["best"] == [0]   # PETR4
+    # Dividendos: DPA max = PETR4 (4,20); DY max = PETR4 too
+    assert rows["DPA"]["best"] == [0]
+    assert rows["Div Yield"]["best"] == [0]
+    # a row with values on ONE company only never ranks (2+ rule)
+    solo = _entry("PETR4", val={"quick_ratio": 1.5})
+    empty = _entry("PRIO3")
+    g2 = [r for g in _build_groups([solo, empty]) for r in g["rows"]]
+    qr = next(r for r in g2 if r["label"] == "Liquidez Seca")
+    assert qr["best"] == []
+
+
+def test_comparison_namespace_bumped_to_v3():
+    from webui.services.comparison import ComparisonService
+    assert ComparisonService._NS == "tools_comparison_v3"
+
+
+# ── 10. [v1.28.4] the Comparação's Mediana do Setor payload ──────────────────
+
+def _medians_stub(monkeypatch, entries, peers=None, subject="PETR4"):
+    """sector_medians() over a stubbed sector (no engines, no cache)."""
+    from webui.services.screener import ScreenerService
+    if peers is None:
+        peers = [{"ticker": e["ticker"], "is_subject": e["ticker"] == subject}
+                 for e in entries]
+    monkeypatch.setattr(ScreenerService, "_sector_companies",
+                        lambda self, tk: (SECTOR, peers), raising=False)
+    monkeypatch.setattr(ScreenerService, "_fetch_all",
+                        lambda self, p: entries, raising=False)
+    # None → the webui_payloads read/write is skipped entirely
+    monkeypatch.setattr(ScreenerService, "_fingerprint",
+                        staticmethod(lambda tks: None), raising=False)
+    return ScreenerService().sector_medians(subject)
+
+
+def test_sector_medians_payload_shape(monkeypatch):
+    r = _medians_stub(monkeypatch, SECTOR_ENTRIES)
+
+    assert r["status"] == "ok"
+    assert r["ticker"] == "PETR4"
+    assert r["sector"] == SECTOR
+    assert r["company_count"] == 3
+    meds = r["medians"]
+    # P/L: median of {2,60 · 11,87 · 13,29} = 11,87
+    assert meds["P/L"]["raw"] == pytest.approx(11.87)
+    assert meds["P/L"]["fmt"] == "11,87"
+    # ROE: median of {31,19% · 14,98% · 15,14%} = 15,14%
+    assert meds["ROE"]["raw"] == pytest.approx(0.1514)
+    assert meds["ROE"]["fmt"] == "15,14%"
+    # Última Cotação (the comparison's own row): median price 40,87
+    assert meds["Última Cotação"]["raw"] == pytest.approx(40.87)
+    # the Dividendos rows (the dividends bucket the fetch now reads):
+    # DPA {4,20 · 0,00 · —} → median 2,10 (DPA is not positive-only)
+    assert meds["DPA"]["raw"] == pytest.approx(2.10)
+    # Payout {55% · 10% · —} → median 32,5%
+    assert meds["Payout"]["raw"] == pytest.approx(0.325)
+    assert meds["Payout"]["fmt"] == "32,50%"
+    # a metric NOBODY carries (Eventos reads the dividends bucket the
+    # stub entries lack) is simply absent — no cell, not a fake zero
+    assert "Eventos (B3)" not in meds
+    assert "Remun. Total (últ. ano)" not in meds
+
+
+def test_sector_medians_positive_only_rows(monkeypatch):
+    """The P/L median counts POSITIVE values only (the v1.27 rule) — a
+    loss-making peer never drags the sector's P/L median."""
+    entries = [_entry("AAAA", val={"p_l": 10.0, "price": 10.0}),
+               _entry("BBBB", val={"p_l": 20.0, "price": 20.0}),
+               _entry("LOSS", val={"p_l": -5.0, "price": 5.0})]
+    r = _medians_stub(monkeypatch, entries, subject="AAAA")
+    assert r["status"] == "ok"
+    # median of {10 · 20} — the -5 never enters
+    assert r["medians"]["P/L"]["raw"] == pytest.approx(15.0)
+    # prices are NOT positive-only: {10 · 20 · 5} → 10
+    assert r["medians"]["Última Cotação"]["raw"] == pytest.approx(10.0)
+
+
+def test_sector_medians_validation_and_error_paths(monkeypatch):
+    from webui.services.screener import ScreenerService
+    svc = ScreenerService()
+    # bad ticker → the canonical error payload
+    r = svc.sector_medians("XX")
+    assert r == {"status": "error", "error": "ticker inválido: XX"}
+    assert svc.sector_medians("")["status"] == "error"
+    # unresolvable sector → the PT-BR sync hint
+    monkeypatch.setattr(ScreenerService, "_sector_companies",
+                        lambda self, tk: ("", []), raising=False)
+    r = svc.sector_medians("PETR4")
+    assert r["status"] == "error"
+    assert "setor" in r["error"]
+    # a sector with NO data at all → the PT-BR sources hint
+    empty = [_entry("AAAA"), _entry("BBBB")]
+    monkeypatch.setattr(ScreenerService, "_sector_companies",
+                        lambda self, tk: (SECTOR, [{"ticker": "AAAA"},
+                                                  {"ticker": "BBBB"}]),
+                        raising=False)
+    monkeypatch.setattr(ScreenerService, "_fetch_all",
+                        lambda self, p: empty, raising=False)
+    monkeypatch.setattr(ScreenerService, "_fingerprint",
+                        staticmethod(lambda tks: None), raising=False)
+    r = svc.sector_medians("AAAA")
+    assert r["status"] == "error"
+    assert "indicador" in r["error"]
+
+
+def test_sector_medians_route_registered(memory_root):
+    """/api/webui/tools/comparison/medians answers (not 404) with the
+    canonical error payload on a bad ticker."""
+    import webui.app as m
+    from fastapi.testclient import TestClient
+    client = TestClient(m.create_app(), base_url="http://127.0.0.1:8000")
+    r = client.get("/api/webui/tools/comparison/medians?ticker=XX")
+    assert r.status_code == 200
+    assert r.json()["status"] == "error"
+    # the screener route stays as it was
+    r = client.get("/api/webui/tools/screener?ticker=XX")
+    assert r.status_code == 200
+    assert r.json()["status"] == "error"
+
+
+def test_fetch_all_reads_the_dividends_bucket(memory_root, monkeypatch):
+    """The [v1.28.4] fetch line: _fetch_all also runs the dividends
+    bucket — the comparison grid's Dividendos rows (DPA, payout,
+    eventos, remun.) need it, and the medians payload asks for every
+    _ROWS metric."""
+    from webui.services import comparison as cmp_mod
+    from webui.services.screener import ScreenerService
+
+    called = []
+
+    def _rec(name):
+        def _f(entry):
+            called.append(name)
+        return _f
+
+    for fname in ("_fetch_ratios", "_fetch_financials", "_fetch_growth",
+                  "_fetch_dividends"):
+        monkeypatch.setattr(cmp_mod.ComparisonService, fname,
+                            staticmethod(_rec(fname)), raising=False)
+    peers = [{"ticker": "PETR4", "is_subject": True}]
+    entries = ScreenerService()._fetch_all(peers)
+    assert entries, "the fetch pipeline still assembles entries"
+    for fname in ("_fetch_ratios", "_fetch_financials", "_fetch_growth",
+                  "_fetch_dividends"):
+        assert fname in called, f"{fname} never ran"
+
+
+# ── 11. HTTP surface ─────────────────────────────────────────────────────────
 
 @pytest.fixture()
 def client(memory_root):
     import webui.app as m
     from fastapi.testclient import TestClient
     return TestClient(m.create_app(), base_url="http://127.0.0.1:8000")
-
-
-def test_http_tools_page_renders(client):
-    r = client.get("/webui/tools")
-    assert r.status_code == 200
-    body = r.text
-    assert "Comparação" in body
-    assert "cmp-search" in body            # the picker input
-    assert "nav.tools" not in body         # t() resolved, not raw key
-    assert ">Ferramentas<" in body         # the sidebar item (both locales)
 
 
 def test_http_comparison_validation(client):
@@ -426,3 +550,28 @@ def test_http_comparison_search_hits_bridge(client):
 
     r = client.get("/api/webui/tools/comparison/search", params={"q": "ZZZZ"})
     assert r.json()["results"] == []
+
+
+# ── The Última Cotação row's pills (the price scheme on the comparison) ──────
+
+def test_comparison_ultima_cotacao_row_pills(tmp_path, monkeypatch):
+    """The comparison's Última Cotação row carries one pill per cell
+    (the row IS the price row — every other metric stays plain)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.comparison import _build_groups
+
+    def _entry(tk, price):
+        return {"ticker": tk, "val": {"price": price, "p_l": 2.6},
+                "fin": {}, "div": {}, "grw": {},
+                "mkt": {"price": price}, "hist_monthly": [],
+                "hist_daily": [], "error": ""}
+
+    groups = _build_groups([_entry("PETR4", 40.87), _entry("VALE3", 68.20)])
+    mkt = next(g for g in groups if g["key"] == "mercado")
+    cot = next(r for r in mkt["rows"] if r["label"] == "Última Cotação")
+    assert cot["pills"][0]["pill"] == "#a5d6a7"     # 40 ≤ X < 50
+    assert cot["pills"][1]["pill"] == "#43a047"     # 60 ≤ X < 70
+    # every other row carries no pills key
+    pl = next(g for g in groups if g["key"] == "valuation")
+    assert all("pills" not in r for r in pl["rows"])

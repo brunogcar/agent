@@ -24,13 +24,44 @@ Two main functions:
 
 The old ast_parser.py functions (_parse_dependencies_sync_from_string etc.)
 now delegate to this module for Python, keeping backward compatibility.
+
+[v1.28.7] DEGRADED MODE (tree_sitter_languages not installed):
+  The import at module top is guarded — importing this module (and therefore
+  core.kgraph, which re-exports ast_parser) NEVER hard-crashes without the
+  package. In degraded mode:
+    - ts_available() returns False
+    - extract_imports() returns frozenset() and appends a PT-BR note to the
+      caller's `errors` list (when one is passed)
+    - extract_definitions_ts() returns the single "<module>" fallback chunk
+      (same shape as any other parse failure) and appends the same note
+    - is_supported / get_language_for_file / ALL_SUPPORTED_EXTENSIONS /
+      is_doc_file are pure extension-map lookups and work unchanged
+  Install with: pip install tree-sitter-languages==1.10.2
 """
 from __future__ import annotations
 
 import warnings
 from typing import Optional
 
-from tree_sitter_languages import get_parser as _ts_get_parser
+# [v1.28.7] Guarded import — graceful degradation instead of a hard crash at
+# collection time (this module is imported via core/kgraph/__init__.py →
+# ast_parser.py, so an unguarded failure cascaded into ~200 pytest collection
+# errors in environments without the package).
+try:
+    from tree_sitter_languages import get_parser as _ts_get_parser
+    TREE_SITTER_AVAILABLE = True
+except ImportError:  # graceful degradation — see module docstring
+    _ts_get_parser = None  # type: ignore[assignment]
+    TREE_SITTER_AVAILABLE = False
+
+
+def ts_available() -> bool:
+    """[v1.28.7] True when tree_sitter_languages is importable (real grammars).
+
+    False in degraded mode: extract_imports returns empty sets and
+    extract_definitions_ts returns the "<module>" fallback chunk.
+    """
+    return TREE_SITTER_AVAILABLE
 
 
 # ─── Language detection ─────────────────────────────────────────────────────
@@ -140,6 +171,15 @@ def extract_imports(source: str, language: str, errors: list[str] | None = None)
     _parse_dependencies_sync_from_string wrapper) leave it as None.
     """
     if language not in _IMPORT_NODE_TYPES:
+        return frozenset()
+
+    # [v1.28.7] Degraded mode — same graceful shape as a parse failure.
+    if not TREE_SITTER_AVAILABLE:
+        if errors is not None:
+            errors.append(
+                "tree_sitter_languages não instalado — parser indisponível "
+                "(pip install tree-sitter-languages==1.10.2)"
+            )
         return frozenset()
 
     try:
@@ -270,6 +310,22 @@ def extract_definitions_ts(source: str, language: str, errors: list[str] | None 
     (always return a non-empty list of dicts) is preserved.
     """
     if language not in _DEFINITION_NODE_TYPES:
+        return [{
+            "name": "<module>",
+            "type": "module",
+            "source": source[:4000],
+            "line_start": 1,
+            "line_end": len(source.splitlines()),
+        }]
+
+    # [v1.28.7] Degraded mode — same graceful shape as a parse failure
+    # (single "<module>" fallback chunk).
+    if not TREE_SITTER_AVAILABLE:
+        if errors is not None:
+            errors.append(
+                "tree_sitter_languages não instalado — parser indisponível "
+                "(pip install tree-sitter-languages==1.10.2)"
+            )
         return [{
             "name": "<module>",
             "type": "module",

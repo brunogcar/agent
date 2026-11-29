@@ -325,7 +325,12 @@ def _process_row(
             "INSERT OR IGNORE INTO empresas (cnpj, nome, ano, cd_cvm) VALUES (?, ?, ?, ?)",
             (cnpj, nome, ano, cd_cvm),
         )
-        conn.commit()
+        # [v1.28.7] No per-empresa commit: empresas + contas land in the
+        # same transaction (committed with the year's batch) — a failed or
+        # interrupted ITR year can never leave empresas-without-contas,
+        # the state behind the misleading "resolvida no DFP — sem contas
+        # nos motores" diagnosis. Same-connection SELECT still sees the
+        # uncommitted row.
         row = conn.execute(
             "SELECT id FROM empresas WHERE cnpj=? AND ano=?", (cnpj, ano),
         ).fetchone()

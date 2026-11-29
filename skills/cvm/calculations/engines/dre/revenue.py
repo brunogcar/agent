@@ -49,7 +49,7 @@ from core.br_validator import parse_escala
 from data_sources.cvm._db import connect_dfp, connect_itr
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
-from skills.cvm.calculations.engines._desc_match import desc_like_clause
+from skills.cvm.calculations.engines._desc_match import desc_flows
 
 
 # CVM account code for net revenue (Receita Liquida). Standard position in
@@ -63,16 +63,20 @@ RECEITA_LIQUIDA_CODE = "3.01"
 # stems (not the full string) so minor wording variations across filers
 # are caught.  Banks use "Receitas de Intermediação Financeira" instead
 # of "Receita Liquida".
+# [v1.28.6 fix 1] Stems ACCENTED (the real CVM spelling) —
+# desc_like_clause() adds the unaccented twins. The old
+# unaccented-only stems never matched (SQLite LIKE is
+# accent-sensitive), making the fallback dead code.
+# [v1.28.7] + the service-filer forms (B3's own DRE labels its
+# top line "Receitas de Serviços").
 _RECEITA_DESC_STEMS = (
-    # [v1.28.6 fix 1] Stems ACCENTED (the real CVM spelling) —
-    # desc_like_clause() adds the unaccented twins. The old
-    # unaccented-only stems never matched (SQLite LIKE is
-    # accent-sensitive), making the fallback dead code.
     "Receita Líquida",
     "Receitas de Intermediação Financeira",
     "Receita de Intermediação Financeira",
     "Receita Operacional Líquida",
     "Receitas Operacionais Líquidas",
+    "Receitas de Serviços",
+    "Receita de Serviços",
 )
 
 
@@ -135,42 +139,18 @@ def _get_dfp_revenue_by_desc(company: str) -> dict[str, dict]:
 
     Used when the exact 3.01 code doesn't match (banks/insurers, non-standard
     DRE filers). Mirrors rapinav2's wildcard + description-match approach.
+    [v1.28.7] Now a thin wrapper over desc_flows() — dedup prefers the
+    SHORTEST codigo (the parent/total account) per year and skips zero
+    placeholder rows (the old take-the-first logic could land on a child
+    breakdown line).
     """
     conn = connect_dfp(read_only=True)
     try:
         empresa_ids, _ = resolve_company(conn, company)
         if not empresa_ids:
             return {}
-        emp_ph = ",".join("?" * len(empresa_ids))
-        # [v1.28.6 fix 1] Accent-tolerant, parameterized clause (the old
-        # unaccented stems never matched the accented CVM descriptions).
-        desc_clause, desc_params = desc_like_clause(_RECEITA_DESC_STEMS)
-        rows = conn.execute(
-            f"""SELECT c.valor, c.escala, c.data_fim_exerc, e.ano, c.descricao
-               FROM contas c JOIN empresas e ON c.id_empresa = e.id
-               WHERE c.id_empresa IN ({emp_ph})
-                 AND c.consolidado = 1
-                 AND c.codigo LIKE '3.%'
-                 AND {desc_clause}
-                 AND c.meses = 12
-               ORDER BY e.ano DESC""",
-            empresa_ids + desc_params,
-        ).fetchall()
-
-        # If multiple rows match per year (shouldn't happen, but defensive),
-        # take the first (most recent descricao match).
-        result = {}
-        for r in rows:
-            ano = str(r["ano"])
-            if ano in result:
-                continue
-            escala = parse_escala(r["escala"])
-            valor = float(r["valor"] or 0) * escala
-            result[ano] = {
-                "value": valor,
-                "date": r["data_fim_exerc"],
-            }
-        return result
+        return desc_flows(conn, empresa_ids, "3.", _RECEITA_DESC_STEMS, (12,),
+                          per="year")
     finally:
         conn.close()
 
@@ -233,36 +213,8 @@ def _get_itr_revenue_by_desc(company: str) -> dict[str, dict]:
         empresa_ids, _ = resolve_company(conn, company)
         if not empresa_ids:
             return {}
-        emp_ph = ",".join("?" * len(empresa_ids))
-        # [v1.28.6 fix 1] Accent-tolerant, parameterized clause (the old
-        # unaccented stems never matched the accented CVM descriptions).
-        desc_clause, desc_params = desc_like_clause(_RECEITA_DESC_STEMS)
-        rows = conn.execute(
-            f"""SELECT c.valor, c.escala, c.data_fim_exerc, c.meses, e.ano, c.descricao
-               FROM contas c JOIN empresas e ON c.id_empresa = e.id
-               WHERE c.id_empresa IN ({emp_ph})
-                 AND c.consolidado = 1
-                 AND c.codigo LIKE '3.%'
-                 AND {desc_clause}
-                 AND c.meses IN (3, 6, 9)
-               ORDER BY e.ano DESC, c.data_fim_exerc DESC""",
-            empresa_ids + desc_params,
-        ).fetchall()
-
-        # If multiple rows match per period (shouldn't happen), take the first.
-        result = {}
-        for r in rows:
-            date = r["data_fim_exerc"]
-            if date in result:
-                continue
-            escala = parse_escala(r["escala"])
-            valor = float(r["valor"] or 0) * escala
-            result[date] = {
-                "value": valor,
-                "meses": r["meses"],
-                "year": r["ano"],
-            }
-        return result
+        return desc_flows(conn, empresa_ids, "3.", _RECEITA_DESC_STEMS, (3, 6, 9),
+                          per="date")
     finally:
         conn.close()
 

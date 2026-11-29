@@ -14,14 +14,23 @@ be needed (the DRE splits Resultado Financeiro into Receitas Financeiras
 + Despesas Financeiras at codes 3.06.01 + 3.06.02). That split is a
 ROADMAP item -- this engine returns only the net figure.
 
-NO DESCRIPTION-SEARCH FALLBACK
-------------------------------
-Unlike revenue.py (which needs a description-search fallback for banks/
-insurers whose top-line revenue is "Receitas de Intermediação Financeira"
-instead of "Receita Liquida"), codigo 3.06 (Resultado Financeiro) is a
-standard DRE line that exists uniformly across commercial, industrial,
-AND financial filers. So this engine uses a single direct codigo-3.06
-query path -- no fallback.
+DESCRIPTION-SEARCH FALLBACK [v1.28.7]
+-------------------------------------
+The v1.28.6 note here claimed no fallback was needed ("codigo 3.06
+exists uniformly") — WRONG for financial-template filers. Banks,
+insurers and B3's own B3SA3 use a DRE template where the financial
+result sits at a different 3.xx position with its own label, so the
+exact 3.06 query misses and Cobertura de Juros (interest coverage)
+went None. This engine now mirrors revenue.py: fast path = exact 3.06;
+when that returns nothing, a description search within codigo LIKE
+'3.%' with the stems "Resultado Financeiro" / "Resultados Financeiros".
+
+CRITICAL EXCLUSION: "Resultado Financeiro" is a SUBSTRING of the EBIT
+line "Resultado ANTES DO Resultado Financeiro e dos Tributos" (3.05) —
+without the exclude_stems below the fallback would happily read EBIT
+as the financial result. The "Antes do Resultado Financeiro" /
+"Antes dos Resultados Financeiros" stems are AND-ed as NOT LIKE so the
+EBIT line can never match.
 
 TTM ALGORITHM
 -------------
@@ -54,20 +63,52 @@ from core.br_validator import parse_escala
 from data_sources.cvm._db import connect_dfp, connect_itr
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
+from skills.cvm.calculations.engines._desc_match import desc_flows
 
 
 # CVM account code for Resultado Financeiro (Financial Result = financial
 # income - financial expenses, net figure).
 RESULTADO_FINANCEIRO_CODE = "3.06"
 
+# [v1.28.7] Description-search fallback stems (financial-template filers:
+# banks/insurers/B3SA3 whose DRE carries Resultado Financeiro at a
+# different 3.xx position). Accented — desc_flows adds the unaccented
+# twins.
+_FINRES_DESC_STEMS = (
+    "Resultado Financeiro",
+    "Resultados Financeiros",
+)
+
+# CRITICAL exclusions: "Resultado Financeiro" is a substring of the EBIT
+# line "Resultado Antes do Resultado Financeiro e dos Tributos" (3.05) —
+# those lines must NEVER be read as the financial result.
+_FINRES_EXCLUDE_STEMS = (
+    "Antes do Resultado Financeiro",
+    "Antes dos Resultados Financeiros",
+)
+
 
 @engine_cached
 def _get_dfp_financial_result(company: str) -> dict[str, dict]:
     """Get all annual financial result from DFP (codigo 3.06, meses=12).
 
+    Falls back to a description-based search within the DRE (codigo LIKE
+    '3.%', stems + exclusions — see _FINRES_DESC_STEMS) if the exact 3.06
+    code returns nothing: financial-template filers (banks/insurers/B3SA3)
+    shift the financial result to a different 3.xx position.
+
     Returns: {"2024": {"value": -5e9, "date": "2024-12-31"}, ...}
     Values are in BRL (escala applied). Sign preserved (net: + income, - expense).
     """
+    result = _get_dfp_financial_result_by_code(company, RESULTADO_FINANCEIRO_CODE)
+    if result:
+        return result
+    return _get_dfp_financial_result_by_desc(company)
+
+
+@engine_cached
+def _get_dfp_financial_result_by_code(company: str, code: str) -> dict[str, dict]:
+    """Fast path: exact codigo match (3.06). Returns {} if nothing found."""
     conn = connect_dfp(read_only=True)
     try:
         empresa_ids, _ = resolve_company(conn, company)
@@ -79,7 +120,7 @@ def _get_dfp_financial_result(company: str) -> dict[str, dict]:
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
-                 AND c.codigo = '{RESULTADO_FINANCEIRO_CODE}'
+                 AND c.codigo = '{code}'
                  AND c.meses = 12
                ORDER BY e.ano DESC""",
             empresa_ids,
@@ -99,13 +140,45 @@ def _get_dfp_financial_result(company: str) -> dict[str, dict]:
 
 
 @engine_cached
+def _get_dfp_financial_result_by_desc(company: str) -> dict[str, dict]:
+    """Fallback: search DRE (codigo LIKE '3.%') by financial-result stems.
+
+    [v1.28.7] Used when the exact 3.06 code doesn't match (financial-
+    template filers). The _FINRES_EXCLUDE_STEMS keep the EBIT line
+    ("Resultado ANTES DO Resultado Financeiro e dos Tributos") out.
+    """
+    conn = connect_dfp(read_only=True)
+    try:
+        empresa_ids, _ = resolve_company(conn, company)
+        if not empresa_ids:
+            return {}
+        return desc_flows(conn, empresa_ids, "3.", _FINRES_DESC_STEMS, (12,),
+                          per="year", exclude_stems=_FINRES_EXCLUDE_STEMS)
+    finally:
+        conn.close()
+
+
+@engine_cached
 def _get_itr_financial_result(company: str) -> dict[str, dict]:
     """Get all quarterly cumulative financial result from ITR (codigo 3.06, meses 3/6/9).
+
+    Falls back to a description-based search within the DRE (codigo LIKE
+    '3.%', same stems + exclusions as the DFP fallback) if the exact 3.06
+    code returns nothing.
 
     Returns: {"2024-06-30": {"value": -2.5e9, "meses": 6, "year": 2024}, ...}
     Values are in BRL (escala applied). Cumulative (Jan -> period end).
     Sign preserved (net: + income, - expense).
     """
+    result = _get_itr_financial_result_by_code(company, RESULTADO_FINANCEIRO_CODE)
+    if result:
+        return result
+    return _get_itr_financial_result_by_desc(company)
+
+
+@engine_cached
+def _get_itr_financial_result_by_code(company: str, code: str) -> dict[str, dict]:
+    """Fast path: exact codigo match (3.06). Returns {} if nothing found."""
     conn = connect_itr(read_only=True)
     try:
         empresa_ids, _ = resolve_company(conn, company)
@@ -117,7 +190,7 @@ def _get_itr_financial_result(company: str) -> dict[str, dict]:
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
-                 AND c.codigo = '{RESULTADO_FINANCEIRO_CODE}'
+                 AND c.codigo = '{code}'
                  AND c.meses IN (3, 6, 9)
                ORDER BY e.ano DESC, c.data_fim_exerc DESC""",
             empresa_ids,
@@ -133,6 +206,20 @@ def _get_itr_financial_result(company: str) -> dict[str, dict]:
                 "year": r["ano"],
             }
         return result
+    finally:
+        conn.close()
+
+
+@engine_cached
+def _get_itr_financial_result_by_desc(company: str) -> dict[str, dict]:
+    """Fallback: search DRE (codigo LIKE '3.%') by financial-result stems."""
+    conn = connect_itr(read_only=True)
+    try:
+        empresa_ids, _ = resolve_company(conn, company)
+        if not empresa_ids:
+            return {}
+        return desc_flows(conn, empresa_ids, "3.", _FINRES_DESC_STEMS, (3, 6, 9),
+                          per="date", exclude_stems=_FINRES_EXCLUDE_STEMS)
     finally:
         conn.close()
 
@@ -244,6 +331,6 @@ register_engine(EngineSpec(
     quantity="ttm_financial_result",
     at_fn=financial_result_at,
     periods_fn=financial_result_periods,
-    source="DFP (annual) + ITR (quarterly cumulative) DRE 3.06 -- Resultado Financeiro TTM",
+    source="DFP (annual) + ITR (quarterly cumulative) DRE 3.06 -- Resultado Financeiro TTM (with description-search fallback for financial-template filers)",
     category="dre",
 ))

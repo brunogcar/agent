@@ -1,12 +1,24 @@
-"""tests/workflows/understand/test_tree_sitter_parser.py
+"""tests/core/kgraph/test_tree_sitter_parser.py
 Tests for the multi-language tree-sitter parser.
 
 Covers: language detection, import extraction, definition extraction
 for Python, JavaScript, TypeScript, Go, and Rust.
+
+[v1.28.7] Module-level importorskip: core.kgraph.tree_sitter_parser now
+degrades gracefully when tree_sitter_languages is not installed (see its
+docstring), but these tests assert on REAL grammar output — import names,
+definition names/types, line numbers. Without the package every assertion
+would run against the empty-frozenset / "<module>"-chunk fallback shapes
+and fail ~40 tests with confusing messages. Skipping the whole module
+instead keeps a dependency-less environment readable: collection works and
+the skip reason names the missing package.
 """
 from __future__ import annotations
 
 import pytest
+
+# [v1.28.7] Real tree-sitter grammars required (see module docstring).
+pytest.importorskip("tree_sitter_languages")
 
 
 # ─── Language detection ─────────────────────────────────────────────────────

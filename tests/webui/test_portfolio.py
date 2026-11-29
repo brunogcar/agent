@@ -1,0 +1,774 @@
+"""tests/webui/test_portfolio.py — the Carteira core (the money engine
+behind every number the portfolio page shows).
+
+The PortfolioService regression spine — one test per confirmed finding,
+HAND-COMPUTED values throughout (a refactor that changes any number here
+fails before the user's portfolio does). Absorbed from the three
+per-release suites (engine / v1.22.3 / v1.22.4), grouped by area:
+
+  1. THE MONEY ENGINE (the v1.22.1 adversarial wave) — shorts count in
+     the totals (B109), flip-fee splits on both sides, same-second seq
+     replay, NaN/±inf rejected at the boundary, corrupt-store quarantine
+     + self-heal, the zero-sell rules, the cross-user move block (B125),
+     mixed long+short → PM "—", parseBr, short warnings on edit/delete,
+     and the never-traded ticker that no longer defeats the quote cache.
+  2. MEMOIZATION + STORE RECONCILIATION (v1.22.3 roadmap 8) — the replay
+     memo invalidates on mutation, the published quoteset is immutable,
+     1e999 quantities / no-op factors quarantine as corruption, string
+     numbers normalize.
+  3. THE LEDGER (v1.22.3 roadmap 7 + the v1.22.4 keystroke fix) —
+     newest-last paging, the filter set, page-1 + tx_total riding
+     positions(), and the ticker filter as a case-insensitive PREFIX.
+  4. UNDO / EXPORT / RESTORE (v1.22.3 roadmap 7) — tokens restore
+     (same id/seq on delete-undo), one-shot, round-trips, garbage
+     refused with the store untouched.
+  5. ALERTS (v1.22.3 roadmap 6) — CRUD, one-per-(ticker, op)
+     replacement, live trigger evaluation, 404 on missing.
+  6. THE POSITIONS PAYLOAD (v1.22.3 roadmap 7) — gross long/short
+     exposure cards only when a short exists, the stale-quote date flag.
+  7. BOOT META + HEADER FALLBACK (v1.22.4) — the backfill targets
+     incomplete metadata only (one staggered pass); the company header
+     survives a total DB miss.
+  8. THE HTTP SURFACE — delete-not-found 404 (was a TypeError → 500),
+     the comprehensive CSRF guard (Origin 403 · Sec-Fetch-Site 403 ·
+     text/plain 400 · same-origin 200 — the v1.22.3 re-verification on
+     the new routes folded into ONE test), the logs that no longer
+     capture themselves (B127), and the new endpoints.
+
+Run:  python -m pytest tests/webui/test_portfolio.py -v
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+import webui.services.portfolio as pfmod
+from webui.services.portfolio import PortfolioService
+from tests.webui.conftest import (  # noqa: F401
+    _fake_quotes_factory, _seed, _tx,
+)
+
+
+# ── 1. The money engine (the v1.22.1 adversarial wave) ──────────────────────
+
+def test_short_counts_in_totals(svc):
+    """Short 100 PETR4 @ 38,00; quote 34,20 → cost −R$ 3.800,00,
+    value −R$ 3.420,00, lucro +R$ 380,00 (+10,00%) — and the totals in
+    positions() must equal directory()'s (the old >=0 filter dropped the
+    negative value while keeping the cost: Patrimônio R$ 0,00 / +100%)."""
+    _, aid = _seed(svc)
+    svc._test_quotes["PETR4"] = 34.20
+    r = _tx(svc, aid, type="sell", quantity=100, price=38.0)
+    assert r["ok"], r
+
+    p = svc.positions(f"account:{aid}")
+    assert p["status"] == "ok"
+    row = next(x for x in p["positions"] if x["ticker"] == "PETR4")
+    assert row["short"] is True
+    assert row["qty"] == "-100"
+    assert row["cost"] == "-R$ 3.800,00"
+    assert row["value"] == "-R$ 3.420,00"
+    assert row["profit"] == "+R$ 380,00"
+    assert row["profit_pct"] == "+10,00%"
+
+    # The totals signed-sum: shorts ENTER the Patrimônio (hand: −3.420).
+    assert p["totals"]["cost"] == "-R$ 3.800,00"
+    assert p["totals"]["value"] == "-R$ 3.420,00"
+    assert p["totals"]["profit"] == "+R$ 380,00"
+    assert p["kpis"][0]["label"] == "Patrimônio"
+    assert p["kpis"][0]["value"] == "-R$ 3.420,00"   # NOT "R$ 0,00"
+
+    # Parity with directory() — the B109 repro was two Lucros on one page.
+    d = svc.directory()
+    du = next(u for u in d["users"])
+    assert du["value"] == "-R$ 3.420,00"
+    assert du["profit"] == "+R$ 380,00"
+
+
+def test_flip_buy_fees_split(svc):
+    """short 50@20 + buy 100@10 fees 10 → realizado 495 (cover realizes
+    50·(20−10) − 5 fee share), PM 10,10 (the excess fee share enters the
+    new long: (50·10 + 5)/50)."""
+    _, aid = _seed(svc)
+    assert _tx(svc, aid, type="sell", quantity=50, price=20.0)["ok"]
+    assert _tx(svc, aid, quantity=100, price=10.0, fees=10.0)["ok"]
+
+    p = svc.positions(f"account:{aid}")
+    row = next(x for x in p["positions"] if x["ticker"] == "PETR4")
+    assert row["short"] is False
+    assert row["qty"] == "50"
+    assert row["pm"] == "10,10"
+    kpi_realizado = next(k for k in p["kpis"] if k["label"] == "Lucro realizado")
+    assert kpi_realizado["value"] == "+R$ 495,00"
+
+
+def test_flip_sell_fees_all_realized(svc):
+    """long 50@10 + sell 100@20 fees 10 → realizado 490 (covered 50·(20−10)
+    minus the WHOLE fee — sell fees never enter the short's entry price)
+    and the short 50 opens at 20,00 (cost −R$ 1.000,00)."""
+    _, aid = _seed(svc)
+    assert _tx(svc, aid, quantity=50, price=10.0)["ok"]
+    assert _tx(svc, aid, type="sell", quantity=100, price=20.0, fees=10.0)["ok"]
+
+    p = svc.positions(f"account:{aid}")
+    row = next(x for x in p["positions"] if x["ticker"] == "PETR4")
+    assert row["short"] is True
+    assert row["qty"] == "-50"
+    assert row["pm"] == "20,00"
+    assert row["cost"] == "-R$ 1.000,00"
+    kpi_realizado = next(k for k in p["kpis"] if k["label"] == "Lucro realizado")
+    assert kpi_realizado["value"] == "+R$ 490,00"
+
+
+def test_same_second_seq_order(svc):
+    """buy 100@10 · sell 50@15 · buy 50@20, all the same date AND the same
+    created_at second: the replay must follow INSERTION order (seq) — the
+    sell realizes against PM 10 (50·5 = 250), then the PM blends to 15.
+    The pre-v1.22 uuid tiebreak made this coin-flip."""
+    _, aid = _seed(svc)
+    assert _tx(svc, aid, quantity=100, price=10.0)["ok"]
+    assert _tx(svc, aid, type="sell", quantity=50, price=15.0)["ok"]
+    assert _tx(svc, aid, quantity=50, price=20.0)["ok"]
+
+    # Force the same second on every tx (created_at has 1s resolution).
+    with svc._lock:
+        for t in svc._store["txs"]:
+            t["created_at"] = "2026-01-05T10:00:00"
+
+    p = svc.positions(f"account:{aid}")
+    row = next(x for x in p["positions"] if x["ticker"] == "PETR4")
+    assert row["qty"] == "100"
+    assert row["pm"] == "15,00"
+    kpi_realizado = next(k for k in p["kpis"] if k["label"] == "Lucro realizado")
+    assert kpi_realizado["value"] == "+R$ 250,00"   # 50 · (15 − 10)
+
+
+@pytest.mark.parametrize("field,bad", [
+    ("quantity", "nan"), ("quantity", "NaN"), ("quantity", float("nan")),
+    ("quantity", "inf"), ("quantity", float("inf")),
+    ("price", float("nan")), ("price", "-Infinity"),
+    ("fees", float("nan")),
+])
+def test_nan_infinity_rejected(svc, field, bad):
+    """NaN passed every range check (nan <= 0 is False), persisted as a
+    bare NaN token and poisoned the whole account. Rejected at _num()."""
+    _, aid = _seed(svc)
+    body = {"account_id": aid, "ticker": "PETR4", "type": "buy",
+            "quantity": 100, "price": 10.0, "fees": 0.0,
+            "date": "2026-01-05"}
+    body[field] = bad
+    r = svc.create_tx(body)
+    assert r["ok"] is False
+    assert field in r["errors"]
+    # All-or-nothing: nothing was persisted.
+    assert svc._snapshot()["txs"] == []
+
+
+def test_corrupt_store_quarantine_and_selfheal(svc, tmp_path):
+    _, aid = _seed(svc)
+    assert _tx(svc, aid, quantity=100, price=10.0)["ok"]
+    assert _tx(svc, aid, type="sell", quantity=10, price=11.0)["ok"]  # .bak exists
+    path = tmp_path / "webui_portfolio.json"
+    assert path.exists()
+    assert (tmp_path / "webui_portfolio.json.bak").exists()
+
+    # Corrupt the file on disk. (The explicit utime bumps matter: this
+    # suite can write + read inside one filesystem-timestamp tick — the
+    # reload is mtime-driven and on coarse-granularity filesystems the
+    # ns can collide, including between the two bumps below. NTFS/real
+    # disks are fine; tests must not be. Each bump is strictly bigger.)
+    bumps = iter(range(1, 10))
+
+    def _bump(p):
+        os.utime(p, ns=(p.stat().st_atime_ns,
+                        p.stat().st_mtime_ns + next(bumps) * 1_000_000))
+
+    path.write_text("{ this is not json", encoding="utf-8")
+    _bump(path)
+
+    # Reads keep serving the LAST GOOD store + the degraded banner.
+    st = svc.state()
+    assert len(st["users"]) == 1
+    assert len(svc._snapshot()["txs"]) == 2
+    assert st["store_error"] and "corrompido" in st["store_error"]
+
+    # Writes are refused with a PT-BR 503 — never a silent wipe.
+    r = _tx(svc, aid, quantity=5, price=12.0)
+    assert r["ok"] is False and r.get("status") == 503
+
+    # The damaged file was quarantined, not overwritten.
+    q = list(tmp_path.glob("webui_portfolio.json.corrupt-*"))
+    assert len(q) == 1 and "{ this is not json" in q[0].read_text()
+
+    # Self-heal: replace the file with valid JSON (the .bak serves) —
+    # the next touch re-parses, clears the error and accepts writes.
+    bak = json.loads((tmp_path / "webui_portfolio.json.bak").read_text())
+    path.write_text(json.dumps(bak), encoding="utf-8")
+    _bump(path)
+    st = svc.state()
+    assert st["store_error"] is None
+    assert _tx(svc, aid, quantity=5, price=12.0)["ok"]
+
+
+def test_sell_zero_rejected_buy_zero_ok(svc):
+    _, aid = _seed(svc)
+    r = _tx(svc, aid, quantity=500, price=0.0)
+    assert r["ok"], r                                  # bonificação: a BUY at 0
+    # [v1.28.5] A SELL at R$ 0,00 is now legal on a zero-cost position
+    # (the worthless-rights expiry — PM 0, covered qty → zero realized,
+    # the position just leaves). The pre-v1.28.5 hard refusal is gone
+    # for THIS case only.
+    r = _tx(svc, aid, type="sell", quantity=1, price=0.0)
+    assert r["ok"], r
+    # …but the guard lives on where it always mattered: a zero sell
+    # beyond the position (would open a short at R$ 0,00)…
+    r = _tx(svc, aid, type="sell", quantity=99999, price=0.0)
+    assert r["ok"] is False and "price" in r["errors"]
+    assert "posição" in r["errors"]["price"].lower()
+    # …and a zero sell on a COSTFUL position (the whole cost would
+    # book as a phantom realized loss — [v1.22] rule, unchanged).
+    r = _tx(svc, aid, quantity=100, price=10.0, date="2026-02-01")
+    assert r["ok"], r
+    r = _tx(svc, aid, type="sell", quantity=1, price=0.0, date="2026-02-02")
+    assert r["ok"] is False and "price" in r["errors"]
+    # [v1.22.3] The explanation still points to the price rule.
+    assert "r$ 0,00" in r["errors"]["price"].lower()
+
+
+def test_cross_user_move_blocked(svc):
+    u1, a1 = _seed(svc)
+    u2 = svc.create_user({"name": "Bruno"})
+    a2 = svc.create_account({"user_id": u2["user"]["id"], "name": "Outra"})
+    assert _tx(svc, a1, quantity=100, price=10.0)["ok"]
+    tx_id = svc._snapshot()["txs"][0]["id"]
+
+    r = svc.update_tx(tx_id, {"account_id": a2["account"]["id"]})
+    assert r["ok"] is False
+    assert "outro usuário" in r["errors"]["account_id"]
+
+    # Same-user move is allowed.
+    a3 = svc.create_account({"user_id": u1, "name": "Mesma pessoa"})
+    r = svc.update_tx(tx_id, {"account_id": a3["account"]["id"]})
+    assert r["ok"], r
+
+
+def test_mixed_long_short_pm_null(svc):
+    """100 long @10 in one account + 60 short @20 in another (same user):
+    the blended Σ(qty·pm)/Σqty exists in no broker — PM and Lucro % go
+    null (mixed flag); value − cost still sums the per-leg profit."""
+    u, _ = _seed(svc)
+    a1 = svc.create_account({"user_id": u, "name": "Long"})["account"]["id"]
+    a2 = svc.create_account({"user_id": u, "name": "Short"})["account"]["id"]
+    assert _tx(svc, a1, quantity=100, price=10.0)["ok"]
+    assert _tx(svc, a2, type="sell", quantity=60, price=20.0)["ok"]
+    svc._test_quotes["PETR4"] = 34.20
+
+    p = svc.positions("all")
+    row = next(x for x in p["positions"] if x["ticker"] == "PETR4")
+    assert row["mixed"] is True
+    assert row["pm"] is None
+    assert row["profit_pct"] is None
+    assert row["qty"] == "40"
+    assert row["cost"] == "-R$ 200,00"          # 100·10 − 60·20
+    assert row["value"] == "R$ 1.368,00"        # 40 · 34,20
+    assert row["profit"] == "+R$ 1.568,00"      # 1368 − (−200)
+
+
+def test_parse_br_dot_decimal(svc):
+    _, aid = _seed(svc)
+    assert _tx(svc, aid, quantity=100, price="3.65")["ok"]
+    assert svc._snapshot()["txs"][0]["price"] == pytest.approx(3.65)
+    assert _tx(svc, aid, type="sell", quantity=10, price="1.234")["ok"]
+    assert svc._snapshot()["txs"][1]["price"] == pytest.approx(1234.0)
+    assert _tx(svc, aid, type="sell", quantity=10, price="1.234,56")["ok"]
+    assert svc._snapshot()["txs"][2]["price"] == pytest.approx(1234.56)
+
+
+def test_short_warning_on_edit_and_delete(svc):
+    """The warning fires when a mutation makes a NEW transaction cross
+    zero — an edit that deepens a sell into a short, or a delete that
+    removes the buy behind a partial sell."""
+    # EDIT: sell 50 → 150 crosses zero → warning.
+    _, aid = _seed(svc)
+    assert _tx(svc, aid, quantity=100, price=10.0)["ok"]
+    sell = _tx(svc, aid, type="sell", quantity=50, price=20.0)
+    assert sell["ok"]
+    r = svc.update_tx(sell["tx"]["id"], {"quantity": 150})
+    assert r["ok"] is True
+    assert r.get("warnings"), "deepening the sell into a short must warn"
+    assert "descoberto" in r["warnings"][0]
+
+    # DELETE: removing the buy behind a partial sell reopens the short.
+    _, aid2 = _seed(svc, account="Outra")
+    buy = _tx(svc, aid2, quantity=100, price=10.0)
+    assert buy["ok"]
+    assert _tx(svc, aid2, type="sell", quantity=50, price=20.0)["ok"]
+    r = svc.delete_tx(buy["tx"]["id"])
+    assert r["ok"] is True
+    assert r.get("warnings"), "deleting the buy must warn about the short"
+    assert "descoberto" in r["warnings"][0]
+
+
+def test_missing_ticker_does_not_defeat_cache(svc):
+    _, aid = _seed(svc)
+    svc._test_quotes["PETR4"] = 34.20           # XYZZ4: no quote, ever
+    assert _tx(svc, aid, ticker="PETR4", quantity=10, price=10.0)["ok"]
+    assert _tx(svc, aid, ticker="XYZZ4", quantity=10, price=1.0)["ok"]
+
+    svc.positions("all")                        # queries once (both tickers)
+    svc.positions("all")                        # within TTL: NO re-query
+    assert len(svc._test_calls) == 1, svc._test_calls
+    assert set(svc._test_calls[0]) == {"PETR4", "XYZZ4"}
+
+
+# ── 2. Replay memoization + store reconciliation (v1.22.3 roadmap 8) ────────
+
+def test_memo_invalidates_on_mutation(svc):
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0)
+    snap = svc._snapshot()
+    txs = [t for t in snap["txs"] if t["account_id"] == aid]
+    first = svc._replay_for(aid, txs)[0]["PETR4"]
+    rev_before = svc._rev
+    # second read: memo hit, same numbers, rev unchanged
+    again = svc._replay_for(aid, txs)[0]["PETR4"]
+    assert again["qty"] == first["qty"]
+    assert svc._rev == rev_before
+    # mutation → new rev → new answer
+    _tx(svc, aid, quantity=50, price=12.0, date="2026-03-01")
+    assert svc._rev == rev_before + 1
+    snap = svc._snapshot()
+    txs = [t for t in snap["txs"] if t["account_id"] == aid]
+    after = svc._replay_for(aid, txs)[0]["PETR4"]
+    assert after["qty"] == pytest.approx(150.0)
+
+
+def test_quoteset_is_immutable(svc):
+    svc._refresh_quotes({"PETR4"})
+    published = svc._quotes
+    assert published is not None
+    with pytest.raises(TypeError):
+        published["HACK"] = {"close": 1.0}      # MappingProxyType: no write
+
+
+def test_store_with_inf_quantity_quarantines(svc, tmp_path):
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=10, price=2.0)
+    path = pfmod._portfolio_path()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["txs"][0]["quantity"] = 1e999            # json → inf
+    path.write_text(json.dumps(data), encoding="utf-8")
+    svc._loaded_mtime = None                      # force the reload
+    res = svc.positions("all")
+    # degraded: reads serve the last good store, writes refused
+    assert svc._load_error is not None
+    assert res["status"] == "ok"                  # last-good reads live on
+    r = _tx(svc, aid, quantity=1, price=1.0)
+    assert not r["ok"] and r.get("status") == 503
+
+
+def test_store_string_numbers_normalize(svc, tmp_path):
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=10, price=2.0)
+    path = pfmod._portfolio_path()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["txs"][0]["quantity"] = "77.5"           # a hand edit left a string
+    path.write_text(json.dumps(data), encoding="utf-8")
+    svc._loaded_mtime = None
+    snap = svc._snapshot()                          # triggers the reload
+    assert snap["txs"][0]["quantity"] == 77.5     # canonical float now
+
+
+def test_store_bad_factor_is_corruption(svc, tmp_path):
+    _, aid = _seed(svc)
+    svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
+                   "action": "split", "factor": 2.0, "date": "2026-01-05"})
+    path = pfmod._portfolio_path()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    corp = next(t for t in data["txs"] if t["type"] == "corp")
+    corp["factor"] = 1.0                          # a no-op factor hand-planted
+    path.write_text(json.dumps(data), encoding="utf-8")
+    svc._loaded_mtime = None
+    svc._snapshot()                                # triggers the reload
+    assert svc._load_error is not None            # quarantined, not loaded
+
+
+# ── 3. The ledger — pagination + filters + the prefix ticker filter ─────────
+
+def test_txs_pagination(svc):
+    _, aid = _seed(svc)
+    for i in range(7):
+        _tx(svc, aid, quantity=i + 1, price=10.0,
+            date=f"2026-01-{i + 1:02d}")
+    p1 = svc.txs_page("all", page=1, per_page=3)
+    assert p1["total"] == 7 and p1["pages"] == 3
+    assert [r["quantity"] for r in p1["rows"]] == [5.0, 6.0, 7.0]   # newest
+    p2 = svc.txs_page("all", page=2, per_page=3)
+    assert [r["quantity"] for r in p2["rows"]] == [2.0, 3.0, 4.0]
+    p3 = svc.txs_page("all", page=3, per_page=3)
+    assert [r["quantity"] for r in p3["rows"]] == [1.0]
+    p9 = svc.txs_page("all", page=9, per_page=3)
+    assert p9["rows"] == []                        # beyond the last page
+
+
+def test_txs_filters(svc):
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=1, price=10.0,
+        date="2026-01-05", note="NC 1 · XP")
+    _tx(svc, aid, ticker="VALE3", type="sell", quantity=2, price=60.0,
+        date="2026-02-10")
+    svc.create_tx({"account_id": aid, "ticker": "VALE3", "type": "corp",
+                   "action": "split", "factor": 2.0, "date": "2026-03-01"})
+    assert svc.txs_page("all", 1, 50, ticker="VALE3")["total"] == 2
+    assert svc.txs_page("all", 1, 50, ttype="corp")["total"] == 1
+    assert svc.txs_page("all", 1, 50, ttype="sell")["total"] == 1
+    assert svc.txs_page("all", 1, 50,
+                        date_from="2026-01-10")["total"] == 2
+    assert svc.txs_page("all", 1, 50, date_from="2026-01-10",
+                        date_to="2026-02-15")["total"] == 1
+    assert svc.txs_page("all", 1, 50, query="nc 1")["total"] == 1
+
+
+def test_positions_ships_page1_and_total(svc):
+    _, aid = _seed(svc)
+    for i in range(60):
+        _tx(svc, aid, quantity=i + 1, price=10.0,
+            date=f"2026-01-{(i % 27) + 1:02d}")
+    svc._test_quotes["PETR4"] = 10.0
+    svc._test_refdates["PETR4"] = "2026-11-21"
+    p = svc.positions("all")
+    assert p["tx_total"] == 60
+    assert len(p["txs"]) == 50                    # page-1 seed
+
+
+def test_txs_ticker_filter_prefix_service_side(svc):
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="KLBN4", date="2026-01-10")
+    _tx(svc, aid, ticker="KLBN11", date="2026-01-11")
+    _tx(svc, aid, ticker="VALE3", date="2026-01-12")
+    page = svc.txs_page("all", 1, 50, ticker="kl")
+    assert page["total"] == 2               # case-insensitive prefix
+    page = svc.txs_page("all", 1, 50, ticker="KLBN4")
+    assert page["total"] == 1
+
+
+def test_txs_ticker_filter_is_prefix(client):
+    r = client.post("/api/webui/portfolio/users", json={"name": "Ana"})
+    uid = r.json()["user"]["id"]
+    r = client.post("/api/webui/portfolio/accounts",
+                    json={"user_id": uid, "name": "X"})
+    aid = r.json()["account"]["id"]
+    for tk in ("KLBN4", "KLBN11", "PETR4"):
+        assert client.post("/api/webui/portfolio/txs", json={
+            "account_id": aid, "ticker": tk, "type": "buy",
+            "quantity": 10, "price": 10.0, "fees": 0.0,
+            "date": "2026-02-02"}).json()["ok"]
+
+    # the reported bug: "KL" mid-typing 400'd and wiped the view
+    r = client.get("/api/webui/portfolio/txs?ticker=KL")
+    assert r.status_code == 200
+    j = r.json()
+    assert j["total"] == 2
+    assert {row["ticker"] for row in j["rows"]} == {"KLBN4", "KLBN11"}
+
+    # one letter still works (prefix), full ticker narrows to one
+    assert client.get("/api/webui/portfolio/txs?ticker=K").json()["total"] == 2
+    assert client.get(
+        "/api/webui/portfolio/txs?ticker=KLBN4").json()["total"] == 1
+    assert client.get(
+        "/api/webui/portfolio/txs?ticker=KLBN11").json()["total"] == 1
+
+    # garbage is still refused — but as JSON
+    r = client.get("/api/webui/portfolio/txs?ticker=K%21")
+    assert r.status_code == 400
+    assert r.json()["_error"] == "Ticker inválido."
+
+
+# ── 4. Undo / export / restore (v1.22.3 roadmap 7) ───────────────────────────
+
+def test_undo_create_update_delete(svc):
+    _, aid = _seed(svc)
+    # create → undo removes
+    r = _tx(svc, aid, quantity=100, price=10.0)
+    token = r["undo_token"]
+    assert r["undo_label"]
+    assert svc.undo_mutation(token)["ok"]
+    assert svc._snapshot()["txs"] == []
+    # update → undo restores the previous fields
+    r = _tx(svc, aid, quantity=100, price=10.0)
+    r2 = svc.update_tx(r["tx"]["id"], {"price": 99.0})
+    assert r2["ok"], r2
+    assert svc.undo_mutation(r2["undo_token"])["ok"]
+    snap = svc._snapshot()
+    assert snap["txs"][0]["price"] == 10.0
+    # delete → undo re-inserts with the SAME id
+    tx_id = snap["txs"][0]["id"]
+    seq = snap["txs"][0]["seq"]
+    r3 = svc.delete_tx(tx_id)
+    assert svc.undo_mutation(r3["undo_token"])["ok"]
+    snap = svc._snapshot()
+    assert snap["txs"][0]["id"] == tx_id
+    assert snap["txs"][0]["seq"] == seq
+    # one-shot
+    assert svc.undo_mutation(r3["undo_token"])["ok"] is False
+
+
+def test_export_restore_roundtrip(svc):
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0)
+    svc.add_alert({"ticker": "PETR4", "op": "above", "price": 12.0})
+    exported = svc.export_store()
+    assert exported["users"] and exported["txs"] and exported["alerts"]
+    # wipe by hand (simulate a disaster) and restore
+    svc._store = pfmod._empty_store()
+    svc._save()
+    assert svc._snapshot()["txs"] == []
+    res = svc.restore_store(exported)
+    assert res["ok"], res
+    assert res["counts"]["txs"] == 1
+    snap = svc._snapshot()
+    assert snap["alerts"][0]["ticker"] == "PETR4"
+
+
+def test_restore_garbage_refused(svc):
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=5, price=5.0)
+    res = svc.restore_store({"users": "garbage", "txs": []})
+    assert not res["ok"]
+    assert len(svc._snapshot()["txs"]) == 1       # nothing changed
+
+
+# ── 5. Alerts (v1.22.3 roadmap 6) ────────────────────────────────────────────
+
+def test_alerts_crud_and_trigger(svc):
+    _, aid = _seed(svc)
+    r = svc.add_alert({"ticker": "PETR4", "op": "above", "price": 9.0})
+    assert r["ok"], r
+    # one alert per (ticker, op) — the second replaces the first
+    r2 = svc.add_alert({"ticker": "PETR4", "op": "above", "price": 15.0})
+    assert r2["ok"]
+    svc._test_quotes["PETR4"] = 10.0
+    svc._test_refdates["PETR4"] = "2026-11-21"
+    svc._quotes = None                 # drop the memo so the fake reloads
+    svc._quotes_seen = set()
+    st = svc.alerts_status()
+    alerts = [a for a in st["alerts"] if a["ticker"] == "PETR4"]
+    assert len(alerts) == 1
+    assert alerts[0]["price"] == 15.0
+    assert alerts[0]["triggered"] is False          # 10 < 15
+    # a below alert triggers at 10
+    svc.add_alert({"ticker": "PETR4", "op": "below", "price": 11.0})
+    st = svc.alerts_status()
+    below = [a for a in st["alerts"] if a["op"] == "below"]
+    assert below[0]["triggered"] is True
+    # delete + 404
+    assert svc.delete_alert(below[0]["id"])["ok"]
+    assert svc.delete_alert(below[0]["id"])["ok"] is False
+
+
+# ── 6. The positions payload (v1.22.3 roadmap 7) ─────────────────────────────
+
+def test_gross_exposure_and_stale_quote_flag(svc):
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="VALE3", type="sell", quantity=50, price=60.0,
+        date="2026-01-06")            # short VALE3
+    svc._test_quotes.update({"PETR4": 10.0, "VALE3": 20.0})
+    # VALE3's last session is OLDER than PETR4's → stale flag + own date
+    svc._test_refdates.update({"PETR4": "2026-11-21",
+                               "VALE3": "2026-11-14"})
+    svc._quotes = None
+    svc._quotes_seen = set()
+    p = svc.positions("all")
+    assert p["totals"]["gross_long"] == "R$ 1.000,00"
+    assert p["totals"]["gross_short"] == "R$ 1.000,00"
+    labels = {k["label"] for k in p["kpis"]}
+    assert "Exposição long" in labels and "Exposição short" in labels
+    vale = next(r for r in p["positions"] if r["ticker"] == "VALE3")
+    assert vale["stale_quote"] is True
+    assert vale["quote_date"] == "2026-11-14"
+    petr = next(r for r in p["positions"] if r["ticker"] == "PETR4")
+    assert petr["stale_quote"] is False
+
+
+def test_exposure_cards_absent_when_long_only(svc):
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0)
+    svc._test_quotes["PETR4"] = 10.0
+    svc._test_refdates["PETR4"] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    p = svc.positions("all")
+    labels = {k["label"] for k in p["kpis"]}
+    assert "Exposição long" not in labels
+
+
+# ── 7. Boot meta backfill + the header fallback (v1.22.4) ────────────────────
+
+def test_backfill_targets_incomplete_meta(tmp_path, monkeypatch):
+    import time as _time
+    from core.config import cfg
+    cfg.memory_root = str(tmp_path)
+    monkeypatch.setattr(pfmod, "_quotes_for", _fake_quotes_factory({}, {}))
+    svc = PortfolioService()
+    # Two incomplete tickers + one complete — record the spawn calls.
+    calls: list[str] = []
+    monkeypatch.setattr(svc, "_spawn_meta_refresh", calls.append)
+    svc._store["tickers"] = {
+        "KLBN4": {"name": "Klabin", "sector": "", "updated_at": ""},
+        "MBRF3": {"name": "", "sector": "", "updated_at": ""},
+        "PETR4": {"name": "Petro", "sector": "Petróleo", "updated_at": ""},
+    }
+    svc._save()                     # persist — a missing file wipes to empty
+    svc._meta_backfill_done = False
+    svc._snapshot()
+    # The sequencer staggers its spawns (0,35s apart) — poll for both
+    # instead of racing the daemon thread.
+    deadline = _time.monotonic() + 5.0
+    while _time.monotonic() < deadline:
+        if len(calls) >= 2:
+            break
+        _time.sleep(0.05)
+    assert sorted(calls) == ["KLBN4", "MBRF3"]   # complete one skipped
+    svc._snapshot()                               # once per process
+    assert len(calls) == 2
+
+
+def test_header_survives_total_db_miss(monkeypatch):
+    monkeypatch.setattr("data_sources.cvm._db.fca_db_path",
+                        lambda: Path("/nonexistent/fca.db"))
+    monkeypatch.setattr("data_sources.cvm._db.cad_db_path",
+                        lambda: Path("/nonexistent/cad.db"))
+    monkeypatch.setattr("data_sources.cvm._db.bridge_db_path",
+                        lambda: Path("/nonexistent/bridge.db"))
+    from skills.cvm._shared_report.company_header import build_company_header
+    h = build_company_header("ZZZZ4")
+    assert isinstance(h, dict)
+    assert h.get("sector", "") == ""          # empty, not a crash
+
+
+# ── 8. The HTTP surface — 404s, CSRF, logs, the new endpoints ────────────────
+
+def test_http_delete_not_found_is_404(client):
+    """The _bad(status=) TypeError made every delete-not-found a 500."""
+    r = client.delete("/api/webui/portfolio/txs/deadbeef01")
+    assert r.status_code == 404
+    assert r.json() == {"ok": False, "_error": "Transação não encontrada."}
+
+
+def test_http_csrf_guard(client):
+    """ONE comprehensive CSRF audit (the engine's v1.22 test + the
+    v1.22.3 re-verification on the NEW routes, folded together): every
+    cross-site trigger is refused BEFORE any handler runs, and the
+    same-origin JSON reaches the handler."""
+    B = "/api/webui/portfolio"
+    # Cross-site origin → 403, PT-BR, before any handler runs.
+    r = client.post(B + "/users", json={"name": "evil"},
+                    headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403
+    assert "entre sites" in r.json()["_error"]
+    # text/plain body (the CORS-simple content type that skips the
+    # preflight) → rejected before parsing.
+    r = client.post(B + "/users", content='{"name": "x"}',
+                    headers={"Content-Type": "text/plain"})
+    assert r.status_code == 400
+    assert "JSON" in r.json()["_error"]
+    # Same-origin JSON reaches the handler and succeeds.
+    r = client.post(B + "/users", json={"name": "Legítimo"})
+    assert r.status_code == 200 and r.json()["ok"] is True
+    # Sec-Fetch-Site: cross-site (the v1.22.3 variants, on the new
+    # mutation routes — alerts + undo) → 403, the store untouched.
+    r = client.post(B + "/alerts",
+                    headers={"Content-Type": "application/json",
+                             "Sec-Fetch-Site": "cross-site"},
+                    json={"ticker": "PETR4", "op": "above", "price": 1.0})
+    assert r.status_code == 403
+    r = client.post(B + "/undo",
+                    headers={"Content-Type": "application/json",
+                             "Sec-Fetch-Site": "cross-site"},
+                    json={"token": "abc123"})
+    assert r.status_code == 403
+
+
+def test_http_logs_do_not_capture_themselves(client):
+    """B127: every drawer poll used to append 'GET /api/webui/logs → 200'
+    to the log it was reading — watching the log spammed the log."""
+    client.get("/api/webui/logs")
+    client.get("/api/webui/logs")
+    r = client.get("/api/webui/logs")
+    assert r.status_code == 200
+    for e in r.json()["entries"]:
+        assert "GET /api/webui/logs" not in e["message"], e
+
+
+def test_http_new_endpoints(client):
+    H = {"Content-Type": "application/json"}
+    # seed via the API
+    r = client.post("/api/webui/portfolio/users", headers=H,
+                    json={"name": "Ana"})
+    uid = r.json()["user"]["id"]
+    r = client.post("/api/webui/portfolio/accounts", headers=H,
+                    json={"user_id": uid, "name": "XP"})
+    aid = r.json()["account"]["id"]
+    r = client.post("/api/webui/portfolio/txs", headers=H, json={
+        "account_id": aid, "ticker": "PETR4", "type": "buy",
+        "quantity": 100, "price": 10.0, "date": "2026-01-05"})
+    assert r.status_code == 200
+    undo_tok = r.json()["undo_token"]
+
+    # undo via HTTP
+    r = client.post("/api/webui/portfolio/undo", headers=H,
+                    json={"token": undo_tok})
+    assert r.status_code == 200 and r.json()["ok"]
+    r = client.post("/api/webui/portfolio/undo", headers=H,
+                    json={"token": undo_tok})
+    assert r.status_code == 404
+    # the undo removed the tx — bring the book back for the rest
+    r = client.post("/api/webui/portfolio/txs", headers=H, json={
+        "account_id": aid, "ticker": "PETR4", "type": "buy",
+        "quantity": 100, "price": 10.0, "date": "2026-01-05"})
+    assert r.status_code == 200
+
+    # txs endpoint + filters via HTTP
+    r = client.get("/api/webui/portfolio/txs?scope=all&ticker=VALE3")
+    assert r.status_code == 200 and r.json()["total"] == 0
+    r = client.get("/api/webui/portfolio/txs?scope=all&page=0&per_page=99999")
+    assert r.status_code == 200                    # clamped, never a 500
+    r = client.get("/api/webui/portfolio/txs?scope=bogus")
+    assert r.status_code == 400
+    r = client.get("/api/webui/portfolio/txs?scope=all&type=weird")
+    assert r.status_code == 400
+
+    # alerts via HTTP
+    r = client.post("/api/webui/portfolio/alerts", headers=H,
+                    json={"ticker": "PETR4", "op": "above", "price": 5.0})
+    assert r.status_code == 200
+    r = client.get("/api/webui/portfolio/alerts")
+    assert r.json()["ok"] and len(r.json()["alerts"]) == 1
+
+    # export/restore via HTTP
+    r = client.get("/api/webui/portfolio/export")
+    store = r.json()
+    assert store["users"]
+    r = client.post("/api/webui/portfolio/restore", headers=H, json=store)
+    assert r.status_code == 200 and r.json()["ok"]
+
+    # simulate via HTTP (nothing written)
+    r = client.post("/api/webui/portfolio/simulate", headers=H, json={
+        "scope": "all",
+        "trades": [{"ticker": "PETR4", "type": "sell",
+                    "quantity": 10, "price": 11.0}]})
+    assert r.status_code == 200 and r.json()["ok"]
+    r = client.post("/api/webui/portfolio/simulate", headers=H,
+                    json={"scope": "all", "trades": "nope"})
+    assert r.status_code == 400
+
+    # scope validation on every new GET
+    for path in ("/proventos", "/performance", "/allocation",
+                 "/position-detail"):
+        r = client.get(f"/api/webui/portfolio{path}?scope=bad")
+        assert r.status_code == 400, path

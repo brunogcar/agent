@@ -50,11 +50,23 @@ os.environ.setdefault("CVM_SKIP_SYNC", "1")
 # CVM_SKIP_HTML=0 locally.
 os.environ.setdefault("CVM_SKIP_HTML", "1")
 
-# [engine-cache] Disable DB engine cache for ALL CVM tests. The cache
+# [engine-cache] Disable DB engine cache for CVM tests ONLY. The cache
 # persists engine results to memory_db/cache/engine_cache.db — tests use
-# synthetic DBs and shouldn't read/write the persistent cache. Individual
-# tests that need the DB cache set CVM_SKIP_DB_CACHE=0 locally.
-os.environ.setdefault("CVM_SKIP_DB_CACHE", "1")
+# synthetic DBs and shouldn't read/write the persistent cache.
+# [v1.28.7] Was a module-level os.environ.setdefault — but env vars are
+# PROCESS-global: the setting leaked to every later test directory in the
+# same session (the webui payload-cache tests saw the cache permanently
+# "disabled" and rebuilt on every call — the order-dependent failures).
+# Function-scoped fixture below: set for OUR tests only, restored after.
+# Tests that need the DB cache set CVM_SKIP_DB_CACHE=0 locally (their own
+# monkeypatch.setenv wins — it runs after this fixture).
+
+
+@pytest.fixture(autouse=True)
+def _skip_db_cache(monkeypatch):
+    """CVM_SKIP_DB_CACHE=1 for this test only (see comment above)."""
+    if "CVM_SKIP_DB_CACHE" not in os.environ:
+        monkeypatch.setenv("CVM_SKIP_DB_CACHE", "1")
 
 
 @pytest.fixture(autouse=True)

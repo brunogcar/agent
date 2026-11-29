@@ -222,6 +222,15 @@ def ratios(company: str = "") -> dict:
         # gap — sincronize) from "resolves but no engine rows" (the
         # statements are there; the account codes/descriptions didn't
         # match — a data-template issue worth naming).
+        # [v1.28.7] The probe now distinguishes FOUR failure families:
+        #   (a) companhia não encontrada no DFP (bridge gap);
+        #   (b) resolvida mas SEM contas armazenadas — a failed/interrupted
+        #       sync left empresas without contas (the sync engine now
+        #       commits them together, but an old/partial DB can carry it);
+        #   (c) contas present but ONLY individual statements — the engines
+        #       read consolidado=1;
+        #   (d) consolidated contas present but nothing matched — we sample
+        #       the DRE lines so the user can report the unmapped template.
         diag = ""
         try:
             from data_sources.cvm._db import connect_dfp
@@ -229,16 +238,61 @@ def ratios(company: str = "") -> dict:
             _c = connect_dfp(read_only=True)
             try:
                 _ids, _nome = resolve_company(_c, ticker, auto_sync=True)
+                if not _ids:
+                    diag = (" (companhia não encontrada no DFP — "
+                            "sincronize DFP/ITR)")
+                else:
+                    _ph = ",".join("?" * len(_ids))
+                    _row = _c.execute(
+                        f"SELECT COUNT(*) AS total, "
+                        f"COALESCE(SUM(c.consolidado), 0) AS consol "
+                        f"FROM contas c WHERE c.id_empresa IN ({_ph})",
+                        _ids,
+                    ).fetchone()
+                    _total = _row["total"] if _row else 0
+                    _consol = _row["consol"] if _row else 0
+                    _nome = _nome or ticker
+                    if _total == 0:
+                        diag = (f" (companhia {_nome} resolvida no DFP — "
+                                "porém SEM contas armazenadas: sincronização "
+                                "incompleta/interrompida; sincronize DFP/ITR)")
+                    elif _consol == 0:
+                        diag = (f" (companhia {_nome}: apenas demonstrações "
+                                "individuais no DFP — os motores leem a versão "
+                                "consolidada; sincronize DFP/ITR)")
+                    else:
+                        _sample = _c.execute(
+                            f"SELECT c.codigo, c.descricao FROM contas c "
+                            f"WHERE c.id_empresa IN ({_ph}) "
+                            f"AND c.consolidado = 1 AND c.meses = 12 "
+                            f"AND c.codigo LIKE '3.%' "
+                            f"ORDER BY length(c.codigo) ASC, c.codigo ASC "
+                            f"LIMIT 4",
+                            _ids,
+                        ).fetchall()
+                        if not _sample:
+                            _sample = _c.execute(
+                                f"SELECT c.codigo, c.descricao FROM contas c "
+                                f"WHERE c.id_empresa IN ({_ph}) "
+                                f"AND c.consolidado = 1 AND c.meses = 12 "
+                                f"ORDER BY length(c.codigo) ASC, c.codigo ASC "
+                                f"LIMIT 4",
+                                _ids,
+                            ).fetchall()
+                        _amostra = "; ".join(
+                            f"{r['codigo']} {r['descricao'] or ''}".strip()
+                            for r in _sample
+                        )
+                        diag = (f" (companhia {_nome}: {_total} contas no DFP "
+                                "mas nenhuma casou nos motores — amostra: "
+                                f"{_amostra} — relate estas contas para "
+                                "mapearmos o template)")
             finally:
                 _c.close()
-            if _ids:
-                diag = (f" (companhia {_nome or ticker} resolvida no DFP — "
-                        "demonstrações sem contas nos motores; "
-                        "sincronize DFP/ITR)")
-            else:
-                diag = " (companhia não encontrada no DFP — sincronize DFP/ITR)"
         except Exception:
             pass
+        if len(diag) > 600:
+            diag = diag[:597].rstrip() + "…)"
         result["ratios"] = {"status": "partial",
                             "price": price, "price_date": price_date,
                             "unit_ticker": unit_ticker,

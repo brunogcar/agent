@@ -1,4 +1,5 @@
-"""tests/webui/test_historical_v124.py — the v1.24 Histórico suite.
+"""tests/webui/test_historical.py — the Histórico tab area (the
+per-company historical percentile dashboard).
 
 Focused (the user's v1.24 ask: "no need to worry too much about the
 tests, just add important ones if really needed"). HAND-COMPUTED values
@@ -32,7 +33,7 @@ tests, just add important ones if really needed"). HAND-COMPUTED values
   9.  HTTP — the generic /sections/historical:{overview,valuation}
       endpoint + the tab shell fragment + the page route.
 
-Run:  python -m pytest tests/webui/test_historical_v124.py -v
+Run:  python -m pytest tests/webui/test_historical.py -v
 """
 from __future__ import annotations
 

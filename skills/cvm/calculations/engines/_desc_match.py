@@ -1,4 +1,5 @@
-"""engines/_desc_match.py — accent-tolerant description-LIKE builder.
+"""engines/_desc_match.py — accent-tolerant description-LIKE builder +
+shared desc-fallback query helpers (snapshots + flows).
 
 [v1.28.6 fix 1] THE ACCENT BUG. Every DRE engine's description-search
 fallback built its LIKE clause from UNACCENTED stems ("Lucro Liquido",
@@ -20,7 +21,16 @@ fallback matches:
 
 Stems may be plain strings (auto-expanded to both forms) or explicit
 tuples of variants when a stem has more than one real-world spelling.
+
+[v1.28.7] THE SHARED QUERY HELPERS. The v1.28.6 fix left every engine
+hand-rolling its own fallback query. desc_snapshots() (BPA/BPP) and the
+NEW desc_flows() (DRE/DFC — added for the financial-template round)
+centralize them: code-prefix + accent-tolerant stems, optional grupo
+filter and NOT-LIKE exclusions, deduped per period with the SHORTEST
+codigo (the parent/total account) winning — the old DRE fallbacks took
+the FIRST row per period with no parent/child preference.
 """
+
 from __future__ import annotations
 
 import unicodedata
@@ -149,4 +159,94 @@ def desc_snapshots(conn, empresa_ids: list[int], code_prefix: str,
     return out
 
 
-__all__ = ["strip_accents", "stem_variants", "desc_like_clause", "desc_snapshots"]
+def desc_flows(conn, empresa_ids: list[int], code_prefix: str,
+               stems: Iterable[str | tuple[str, ...]], meses: tuple[int, ...],
+               per: str = "year", exclude_stems: Iterable[str] = (),
+               group_like: str | None = None) -> dict[str, dict]:
+    """[v1.28.7] FLOW-statement (DRE/DFC) desc fallback: code-prefix + stems.
+
+    The DRE engines' description fallbacks each hand-rolled this query and
+deduped per period by taking the FIRST matching row — no preference
+    between a parent/total account and its children when both match, and
+    no way to exclude lookalike lines. desc_flows() centralizes the
+    flow-statement shape:
+
+      - query: contas c JOIN empresas e, id_empresa IN (...),
+        consolidado=1, codigo LIKE 'prefix%', the accent-tolerant
+        desc_like_clause(stems), optional ``c.grupo LIKE`` (group_like),
+        meses IN (...), and each exclude_stem expanded via stem_variants()
+        into AND-ed ``c.descricao NOT LIKE`` clauses.
+      - dedup per period key: per="year" → key = str(e.ano) (the DFP
+        shape: {"2024": {"value", "date"}}); per="date" → key =
+        data_fim_exerc (the ITR shape: {"2024-06-30": {"value", "meses",
+        "year"}}).
+      - when several rows match one key, the SHORTEST codigo (the
+        parent/total account) with a non-zero value wins; zero-value
+        placeholder rows are skipped.
+
+    exclude_stems matter: e.g. tax's "Imposto de Renda" stem substring-
+    matches the EBT line "Resultado ANTES DO Imposto de Renda e
+    Contribuição Social" — the ("antes do",) exclusion keeps the fallback
+    from reading pre-tax income as tax expense. Same for financial
+    result: "Resultado Financeiro" is a substring of the EBIT line
+    "Resultado ANTES DO Resultado Financeiro e dos Tributos".
+
+    Returns {} when nothing matches. parse_escala is applied (values in
+    BRL). Shaped like the engines' existing fallback results, so an
+    engine's _by_desc function becomes a thin wrapper.
+    """
+    from core.br_validator import parse_escala
+
+    if not empresa_ids:
+        return {}
+    emp_ph = ",".join("?" * len(empresa_ids))
+    mes_ph = ",".join("?" * len(meses))
+    clause, params = desc_like_clause(stems)
+
+    sql = f"""SELECT c.codigo, c.valor, c.escala, c.descricao,
+                     c.data_fim_exerc, c.meses, e.ano
+              FROM contas c JOIN empresas e ON c.id_empresa = e.id
+              WHERE c.id_empresa IN ({emp_ph})
+                AND c.consolidado = 1
+                AND c.codigo LIKE ?
+                AND {clause}"""
+    qparams: list = list(empresa_ids) + [code_prefix + "%"] + params
+    if group_like:
+        sql += " AND c.grupo LIKE ?"
+        qparams.append(group_like)
+    # Exclusion clause: every accent-variant of every exclude stem AND-ed
+    # as NOT LIKE — one lookalike line family excluded per stem.
+    for stem in exclude_stems:
+        for v in stem_variants(str(stem)):
+            sql += " AND c.descricao NOT LIKE ?"
+            qparams.append(f"%{v}%")
+    sql += f""" AND c.meses IN ({mes_ph})
+            ORDER BY e.ano DESC, c.data_fim_exerc DESC,
+                     length(c.codigo) ASC, c.codigo ASC"""
+    qparams += list(meses)
+
+    rows = conn.execute(sql, qparams).fetchall()
+
+    result: dict[str, dict] = {}
+    for r in rows:
+        try:
+            valor = float(r["valor"] or 0) * parse_escala(r["escala"])
+        except (TypeError, ValueError):
+            continue
+        if valor == 0:
+            continue  # zero placeholder rows never win a period
+        if per == "date":
+            key = r["data_fim_exerc"]
+            entry = {"value": valor, "meses": r["meses"], "year": r["ano"]}
+        else:
+            key = str(r["ano"])
+            entry = {"value": valor, "date": r["data_fim_exerc"]}
+        # Rows arrive length(codigo) ASC within a period, so the first
+        # non-zero row IS the shortest codigo (parent/total account).
+        if key not in result:
+            result[key] = entry
+    return result
+
+
+__all__ = ["strip_accents", "stem_variants", "desc_like_clause",
+           "desc_snapshots", "desc_flows"]

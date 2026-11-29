@@ -47,7 +47,19 @@ import sys
 from types import ModuleType
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+# [v1.28.7] Guarded import — mcp 2.x renamed mcp.server.fastmcp.FastMCP to
+# MCPServer and changed other APIs, so a bare ImportError here used to surface
+# as 200+ opaque pytest collection errors when pytest ran under an interpreter
+# with mcp 2.x installed. Fail with ONE actionable message instead.
+try:
+    from mcp.server.fastmcp import FastMCP
+except ImportError as e:  # pragma: no cover
+    raise ImportError(
+        "This project requires the 'mcp' 1.x SDK ('mcp>=1.0,<2', tested with 1.27.1). "
+        "mcp 2.x renamed mcp.server.fastmcp.FastMCP to MCPServer and changed other APIs. "
+        "Fix: pip install 'mcp>=1.0,<2' — in the interpreter you are using: "
+        f"{sys.executable}"
+    ) from e
 
 
 def tool(fn: Any) -> Any:

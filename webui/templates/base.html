@@ -112,6 +112,21 @@
   Mín (52) · Máx (52) · Var. (52) (quotes_for() ships the session
   high/low; the 52-week series feeds Var. (52)); see
   docs/webui/CHANGELOG.md)
+[WebUI v1.28.7] ?v=94 (the tests round + the financial-filer engines:
+  the 202 pytest collection errors killed — mcp pinned <2 with an
+  actionable ImportError, tree_sitter_languages degrading gracefully,
+  and a tests/conftest.py dependency guard that turns a wrong-
+  interpreter run into ONE message with the venv command; tests/webui
+  reorganized PER-AREA — 19 per-release files became 27 area files +
+  one conftest.py, duplicates merged, order-dependence fixed (the IPE
+  import-order trap + the CVM_SKIP_DB_CACHE env leak); and the B3SA3
+  engines finished: financial_result/Cobertura Juros, D&A's 6.% DFC
+  scope (the EBITDA family), shares from the B3 dividends company_info
+  (P/L · P/VPA · EV/EBITDA · DY · market cap + the Histórico walls),
+  ebt/tax for ROIC, the parent-account preference, the honest
+  Financials-unavailable diagnosis (SEM contas · individuais · the
+  4-line DRE sample), empresas+contas atomic per year, engine-cache g2
+  code tag; see docs/webui/CHANGELOG.md)
 [WebUI v1.28.6] ?v=93 (the color-scheme registry round: the vocabulary
   schemes gain their ONE home — skills/_colors/vocab.py (cargo/tipo
   moved, ATIVO + ticker endings + ISIN types new) — and the user's
@@ -185,7 +200,7 @@
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=93">
+  <link rel="stylesheet" href="/static/css/app.css?v=94">
 </head>
 <body>
   <div class="app-shell">
@@ -339,6 +354,6 @@
   </aside>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=93"></script>
+  <script src="/static/js/app.js?v=94"></script>
 </body>
 </html>

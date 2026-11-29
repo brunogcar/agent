@@ -15,13 +15,44 @@ from typing import FrozenSet
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
 
-from core.kgraph.tree_sitter_parser import extract_imports as _ts_extract_imports
+from core.kgraph.tree_sitter_parser import (
+    extract_imports as _ts_extract_imports,
+    ts_available as _ts_available,
+)
 
 # Dedicated thread pool for CPU-bound AST work
 _AST_EXECUTOR = ThreadPoolExecutor(
     max_workers=2,
     thread_name_prefix="ast_parser_"
 )
+
+
+def _py_imports_from_source(source: str) -> frozenset[str]:
+    """[v1.28.7] Extract dotted module names from Python source via stdlib ast.
+
+    Shared helper used by:
+      - _parse_file_dependencies_sync (the file path — unchanged behavior)
+      - _parse_dependencies_sync_from_string (the tree-sitter-unavailable
+        fallback, so string-based micro-updates keep working in degraded mode)
+
+    Returns frozenset() on unparseable source (graceful — same contract as
+    the tree-sitter path's parse-failure fallback).
+    """
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, RecursionError, MemoryError, ValueError):
+        return frozenset()
+
+    deps = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                deps.add(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                deps.add(node.module)
+    return frozenset(deps)
+
 
 @lru_cache(maxsize=512)
 def _parse_file_dependencies_sync(project_id: str, file_path: str, md5_hash: str) -> FrozenSet[str]:
@@ -36,18 +67,10 @@ def _parse_file_dependencies_sync(project_id: str, file_path: str, md5_hash: str
     
     try:
         source = path.read_text(encoding="utf-8", errors="replace")
-        tree = ast.parse(source, filename=str(path))
-        
-        deps = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    deps.add(alias.name)
-            elif isinstance(node, ast.ImportFrom):
-                if node.module:
-                    deps.add(node.module)
-                    
-        return frozenset(deps)
+        # [v1.28.7] Shared stdlib-ast extraction (also used by the degraded-
+        # mode fallback below). UnicodeDecodeError is still caught here at
+        # read time; parse errors are handled inside the helper.
+        return _py_imports_from_source(source)
     except (SyntaxError, RecursionError, MemoryError, UnicodeDecodeError):
         return frozenset()  # Graceful fallback
 
@@ -89,9 +112,17 @@ def clear_ast_cache() -> None:
 def _parse_dependencies_sync_from_string(content: str) -> frozenset[str]:
     """Extract Python imports from source string.
 
-    [#4] Now uses tree-sitter under the hood for consistency with multi-language
+    [#4] Uses tree-sitter under the hood for consistency with multi-language
     support. Returns the same frozenset of dotted module names as before.
+
+    [v1.28.7] If tree_sitter_languages is NOT installed, falls back to the
+    stdlib ast extraction (_py_imports_from_source) — same output shape —
+    so state-based micro-updates keep working in degraded mode instead of
+    silently returning empty sets. No behavior change when the package is
+    present.
     """
+    if not _ts_available():
+        return _py_imports_from_source(content)
     return _ts_extract_imports(content, "python")
 
 # [v1.9.2] Cache key is (project_id, content_hash) — NOT content.

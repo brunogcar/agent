@@ -1,4 +1,5 @@
-"""tests/webui/test_governance_v126.py — the v1.26 Governança + IPE suite.
+"""tests/webui/test_governance_ipe.py — the Governança + Informações
+Periódicas tabs (two tabs, two purposes).
 
 [v1.26 fix 1] TWO tabs, TWO purposes (the user's verdict: "both
 provide info, but they are not supposed to be together, different
@@ -39,7 +40,7 @@ v1.26 inspection dump):
      IPE = 1 pane) + both page routes + the unknown-tab 404 + the OLD
      /governance/events route being gone.
 
-Run:  python -m pytest tests/webui/test_governance_v126.py -v
+Run:  python -m pytest tests/webui/test_governance_ipe.py -v
 """
 from __future__ import annotations
 
@@ -197,23 +198,6 @@ def test_browse_default_facets(memory_root):
     # CHRONOLOGICAL (newest first), NEVER count-ordered. The fixture
     # discriminates: by-count would put 2024/2023 (3 events) before
     # 2026 (2); chronological is 2026 → 2022.
-    assert [o["v"] for o in r["facets"]["anos"]] == [
-        "2026", "2024", "2023", "2022"]
-
-
-def test_browse_anos_ordering_under_filter(memory_root):
-    """[v1.26 fix 1] The chronological order survives a narrowed facet:
-    categoria=Assembleia leaves 2024:2, 2023:2, 2022:1 — a count-first
-    sort would tie 2024/2023 (n=2) before 2022; the year-descending
-    order must hold regardless of the counts."""
-    from data_sources.cvm.ipe import query_engine as ipe
-    r = ipe.browse(company="PETR4", categoria="Assembleia")
-    assert [(o["v"], o["n"]) for o in r["facets"]["anos"]] == [
-        ("2024", 2), ("2023", 2), ("2022", 1)]
-    # [v1.26 fix 1] THE USER-REPORTED BUG — the Ano select must be
-    # CHRONOLOGICAL (newest first), NEVER count-ordered. The fixture is
-    # built to discriminate: by-count would put 2024/2023 (3 events)
-    # before 2026 (2); chronological is 2026 → 2022.
     assert [o["v"] for o in r["facets"]["anos"]] == [
         "2026", "2024", "2023", "2022"]
 

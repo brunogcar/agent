@@ -49,7 +49,7 @@ from core.br_validator import parse_escala
 from data_sources.cvm._db import connect_dfp, connect_itr
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
-from skills.cvm.calculations.engines._desc_match import desc_like_clause
+from skills.cvm.calculations.engines._desc_match import desc_flows
 
 
 # CVM account code for income tax (IR + CSLL). Standard position in the DRE
@@ -62,16 +62,27 @@ INCOME_TAX_CODE = "3.08"
 # Description stems used for the fallback search.  We match on partial
 # stems (not the full string) so minor wording variations across filers
 # are caught.  Banks/insurers may use "IRPJ" / "CSLL" as separate lines.
+# [v1.28.6 fix 1] Stems ACCENTED (the real CVM spelling) —
+# desc_like_clause() adds the unaccented twins. The old
+# unaccented-only stems never matched (SQLite LIKE is
+# accent-sensitive), making the fallback dead code.
+# [v1.28.7] + "Provisão para Imposto de Renda" / "Impostos sobre o Lucro".
 _INCOME_TAX_DESC_STEMS = (
-    # [v1.28.6 fix 1] Stems ACCENTED (the real CVM spelling) —
-    # desc_like_clause() adds the unaccented twins. The old
-    # unaccented-only stems never matched (SQLite LIKE is
-    # accent-sensitive), making the fallback dead code.
     "Imposto de Renda",
     "IRPJ",
     "CSLL",
     "Contribuição Social",
+    "Provisão para Imposto de Renda",
+    "Impostos sobre o Lucro",
 )
+
+# [v1.28.7] CRITICAL exclusions: the stem "Imposto de Renda" substring-
+# matches the EBT line "Resultado ANTES DO Imposto de Renda e Contribuição
+# Social" (an Earnings-Before-Tax line) when 3.08 is absent — the old
+# fallback happily read pre-tax income as tax expense (effective tax rate
+# > 100%). Any description containing "antes do" is a pre-tax line and
+# must NEVER be read as tax.
+_TAX_EXCLUDE_STEMS = ("antes do",)
 
 
 @engine_cached
@@ -133,46 +144,24 @@ def _get_dfp_tax_by_desc(company: str) -> dict[str, dict]:
 
     Used when the exact 3.08 code doesn't match (banks/insurers with split
     IRPJ/CSLL components, or non-standard DRE filers). Mirrors rapinav2's
-    wildcard + description-match approach. Sums all matching rows per year
-    so that split IRPJ + CSLL lines collapse into a single tax expense value.
+    wildcard + description-match approach.
+
+    [v1.28.7] Now a thin wrapper over desc_flows() — dedup prefers the
+    SHORTEST codigo (the parent/total account) per year and skips zero
+    placeholder rows. A filer that splits IRPJ + CSLL into children almost
+    always carries the parent total line (shorter codigo) too — picking the
+    parent avoids double-counting; when only the children exist the first
+    (shortest) child wins as before. The _TAX_EXCLUDE_STEMS keep the EBT
+    line ("Resultado ANTES DO Imposto de Renda e Contribuição Social")
+    out — it was the old fallback's silent false match.
     """
     conn = connect_dfp(read_only=True)
     try:
         empresa_ids, _ = resolve_company(conn, company)
         if not empresa_ids:
             return {}
-        emp_ph = ",".join("?" * len(empresa_ids))
-        # [v1.28.6 fix 1] Accent-tolerant, parameterized clause (the old
-        # unaccented stems never matched the accented CVM descriptions).
-        desc_clause, desc_params = desc_like_clause(_INCOME_TAX_DESC_STEMS)
-        rows = conn.execute(
-            f"""SELECT c.valor, c.escala, c.data_fim_exerc, e.ano, c.descricao
-               FROM contas c JOIN empresas e ON c.id_empresa = e.id
-               WHERE c.id_empresa IN ({emp_ph})
-                 AND c.consolidado = 1
-                 AND c.codigo LIKE '3.%'
-                 AND {desc_clause}
-                 AND c.meses = 12
-               ORDER BY e.ano DESC""",
-            empresa_ids + desc_params,
-        ).fetchall()
-
-        # Banks may split IRPJ and CSLL into separate rows under 3.* -- sum
-        # all matching rows per year to recover the total tax expense.
-        result = {}
-        for r in rows:
-            ano = str(r["ano"])
-            escala = parse_escala(r["escala"])
-            valor = float(r["valor"] or 0) * escala
-            if ano not in result:
-                result[ano] = {
-                    "value": valor,
-                    "date": r["data_fim_exerc"],
-                }
-            else:
-                # Sum across split tax lines (IRPJ + CSLL) for the same year.
-                result[ano]["value"] += valor
-        return result
+        return desc_flows(conn, empresa_ids, "3.", _INCOME_TAX_DESC_STEMS, (12,),
+                          per="year", exclude_stems=_TAX_EXCLUDE_STEMS)
     finally:
         conn.close()
 
@@ -231,45 +220,16 @@ def _get_itr_tax_by_code(company: str, code: str) -> dict[str, dict]:
 def _get_itr_tax_by_desc(company: str) -> dict[str, dict]:
     """Fallback: search DRE (codigo LIKE '3.%') by income-tax description stems.
 
-    Sums all matching rows per period so that split IRPJ + CSLL lines
-    collapse into a single tax expense value.
+    [v1.28.7] Thin desc_flows() wrapper — same shortest-codigo dedup and
+    _TAX_EXCLUDE_STEMS guard as the DFP side (see its docstring).
     """
     conn = connect_itr(read_only=True)
     try:
         empresa_ids, _ = resolve_company(conn, company)
         if not empresa_ids:
             return {}
-        emp_ph = ",".join("?" * len(empresa_ids))
-        # [v1.28.6 fix 1] Accent-tolerant, parameterized clause (the old
-        # unaccented stems never matched the accented CVM descriptions).
-        desc_clause, desc_params = desc_like_clause(_INCOME_TAX_DESC_STEMS)
-        rows = conn.execute(
-            f"""SELECT c.valor, c.escala, c.data_fim_exerc, c.meses, e.ano, c.descricao
-               FROM contas c JOIN empresas e ON c.id_empresa = e.id
-               WHERE c.id_empresa IN ({emp_ph})
-                 AND c.consolidado = 1
-                 AND c.codigo LIKE '3.%'
-                 AND {desc_clause}
-                 AND c.meses IN (3, 6, 9)
-               ORDER BY e.ano DESC, c.data_fim_exerc DESC""",
-            empresa_ids + desc_params,
-        ).fetchall()
-
-        # Sum across split tax lines (IRPJ + CSLL) for the same period.
-        result = {}
-        for r in rows:
-            date = r["data_fim_exerc"]
-            escala = parse_escala(r["escala"])
-            valor = float(r["valor"] or 0) * escala
-            if date not in result:
-                result[date] = {
-                    "value": valor,
-                    "meses": r["meses"],
-                    "year": r["ano"],
-                }
-            else:
-                result[date]["value"] += valor
-        return result
+        return desc_flows(conn, empresa_ids, "3.", _INCOME_TAX_DESC_STEMS, (3, 6, 9),
+                          per="date", exclude_stems=_TAX_EXCLUDE_STEMS)
     finally:
         conn.close()
 

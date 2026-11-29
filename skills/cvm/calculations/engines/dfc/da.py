@@ -75,16 +75,22 @@ from skills._base import engine_cached  # [v1.8 F7]
 # case-insensitively too (ASCII substring matches work regardless of accents
 # since we only match the un-accented stems 'deprec'/'amort').
 #
-# SECTION SCOPING (v1.1 fix):
+# SECTION SCOPING (v1.1 fix, broadened in v1.28.7):
 # The broad `grupo LIKE '%Fluxo de Caixa%'` filter matches the ENTIRE DFC
 # statement (operating + investing + financing sections).  The keyword
 # 'amort' alone would also match "Amortização de Empréstimos e Financiamentos"
 # — a FINANCING-activities line (codigo 6.03.xx), not a D&A operating-activities
 # adjustment.  Summing that in would corrupt EBITDA = EBIT + D&A.
-# Fix: scope to the operating section via `codigo LIKE '6.01.%'` (D&A is always
-# an operating-activities non-cash adjustment in both DFC_MI and DFC_MD), plus
-# a Python-side accent-normalized exclusion for 'emprestimo'/'financiamento'
-# as defense-in-depth.
+# v1.1 scoped the codigo to '6.01.%' (the operating section of the commercial
+# template) — but FINANCIAL-TEMPLATE filers (banks/insurers/B3SA3) number their
+# DFC sections differently (6.99.xx etc.), so the 6.01.% scope made ALL
+# EBITDA-family metrics None for them. [v1.28.7] The scope is now the whole
+# DFC family ('6.%') — the section separation is enforced by the SAME two
+# guards that were already there as defense-in-depth:
+#   1. the Python-side accent-normalized exclusion for
+#      'emprestimo'/'financiamento'/'divida' (_is_financing_line) — kills the
+#      financing amortizations that motivated the v1.1 scope;
+#   2. `grupo LIKE '%Fluxo de Caixa%'` — still keeps non-DFC rows out.
 
 # Accent-normalized negative keywords — descriptions containing these stems
 # are financing/debt lines, NOT depreciation & amortization expense.
@@ -138,7 +144,7 @@ def _get_dfp_da(company: str) -> dict[str, dict]:
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
                  AND c.grupo LIKE '%Fluxo de Caixa%'
-                 AND c.codigo LIKE '6.01.%'
+                 AND c.codigo LIKE '6.%'
                  AND (LOWER(c.descricao) LIKE '%deprec%' OR LOWER(c.descricao) LIKE '%amort%')
                  AND c.meses = 12
                ORDER BY e.ano DESC, c.data_fim_exerc DESC""",
@@ -148,8 +154,9 @@ def _get_dfp_da(company: str) -> dict[str, dict]:
         # Sum all matching line items per (data_fim_exerc, ano)
         # D&A may be split into multiple codes per filer.
         # Exclude financing/debt lines (e.g. 'Amortização de Empréstimos e
-        # Financiamentos') that slip through the 'amort' keyword match despite
-        # the 6.01.codigo scope — defense-in-depth for any edge-case filer.
+        # Financiamentos') — with the [v1.28.7] '6.%' scope (financial-template
+        # filers number their DFC outside 6.01.*) this exclusion is the PRIMARY
+        # section guard, not just defense-in-depth.
         by_period: dict[str, dict] = {}
         for r in rows:
             if _is_financing_line(r["descricao"] or ""):
@@ -189,7 +196,7 @@ def _get_itr_da(company: str) -> dict[str, dict]:
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
                  AND c.grupo LIKE '%Fluxo de Caixa%'
-                 AND c.codigo LIKE '6.01.%'
+                 AND c.codigo LIKE '6.%'
                  AND (LOWER(c.descricao) LIKE '%deprec%' OR LOWER(c.descricao) LIKE '%amort%')
                  AND c.meses IN (3, 6, 9)
                ORDER BY e.ano DESC, c.data_fim_exerc DESC""",

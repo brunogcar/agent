@@ -1,0 +1,226 @@
+"""tests/webui/test_colors_registry.py — the color-scheme registry area
+(skills/_colors/*) + its app.js mirror.
+
+The v1.28.6 registry round + its [fix 1] expansion:
+
+  1. THE VOCAB REGISTRY — skills/_colors/vocab.py is the ONE home of the
+     vocabulary color schemes: cargo/tipo (moved verbatim from insiders,
+     the v1.26.1 tests keep passing), the ativo vocabulary (Ações,
+     Debêntures, Opção de Compra/Venda, Outros…), the user's
+     Google-Sheets ticker-ending rules (3 ON yellow · 4 PN green ·
+     5 PNA violet · 6 PNB rose · 11 UNIT sky · 32-39 BDR orange) and
+     the ISIN type codes (ACNOR/ACNPR/ACNPA/ACNPB/CDAM, matched by
+     contains).
+  2. THE CLIENT MIRROR — app.js's TK_SUFFIX_COLORS / ISIN_TYPE_COLORS
+     dicts are identical to the Python ones (anti-drift: the JS literals
+     are JSON-parseable so the tests read them straight from the file).
+  3. [v1.28.6 fix 1] THE EXPANSION — the BDR ending range opened to
+     31-39, the ISIN vocabulary grew (BDR / CTF / UNT by contains + the
+     new-format PA class marker), and the proventos / eventos / DPA
+     palettes landed (the user's exact pastel/hex sets).
+
+Run:  python -m pytest tests/webui/test_colors_registry.py -v
+"""
+from __future__ import annotations
+
+import json
+import re
+
+from tests.webui.conftest import APP_JS  # noqa: F401
+
+
+# ── 1. The vocab registry (skills/_colors/vocab.py) ─────────────────────────
+
+def test_vocab_cargo_tipo_moved_verbatim():
+    """The v1.26.1 cargo/tipo vocabularies now live in the registry —
+    same keys, same colors (the re-export keeps old imports working)."""
+    from skills._colors.vocab import CARGO_COLORS, TIPO_COLORS, cargo_color, tipo_color
+    assert cargo_color("Diretor ou Vinculado") == "#0d9488"
+    assert cargo_color("Controlador ou Vinculado") == "#7c3aed"
+    assert tipo_color("Compra à vista") == "#16a34a"
+    assert tipo_color("Venda à vista") == "#dc2626"
+    # the old import path still resolves (tests + any caller)
+    from webui.services.insiders import (  # noqa: F401
+        CARGO_COLORS as _C, TIPO_COLORS as _T, cargo_color as _cc)
+    assert _C is CARGO_COLORS and _T is TIPO_COLORS
+    # the package re-exports them too
+    from skills._colors import cargo_color as _pkg_cc, ATIVO_COLORS
+    assert _pkg_cc is cargo_color and ATIVO_COLORS
+
+
+def test_vocab_ticker_suffix_scheme():
+    """The user's spreadsheet rules: one hue per ending, stable hash
+    fallback for the rest (7, 8, 12, foreign…)."""
+    from skills._colors.vocab import (
+        ticker_suffix, ticker_suffix_color, ticker_suffix_label)
+    assert ticker_suffix("PETR4") == "4"
+    assert ticker_suffix_color("PETR4") == "#16a34a"      # PN green
+    assert ticker_suffix_color("VALE3") == "#ca8a04"      # ON yellow
+    assert ticker_suffix_color("KLBN11") == "#0369a1"     # UNIT sky
+    assert ticker_suffix_color("TAEE11") == "#0369a1"
+    assert ticker_suffix_color("CMIG4") == "#16a34a"
+    assert ticker_suffix_color("ELET5") == "#7c3aed"      # PNA violet
+    assert ticker_suffix_color("ELET6") == "#be185d"      # PNB rose
+    assert ticker_suffix_color("AAPL34") == "#ea580c"     # BDR orange
+    assert ticker_suffix_color("MSFT35") == "#ea580c"
+    assert ticker_suffix("AAPL34") == "BDR"
+    # labels carry the PT-BR class names (tooltips)
+    assert ticker_suffix_label("PETR4") == "PN — Ação Preferencial"
+    assert ticker_suffix_label("KLBN11") == "UNIT — Units / FIIs / ETFs"
+    # unknown endings: stable fallback, never empty
+    c1 = ticker_suffix_color("ODPV7")
+    assert c1.startswith("#") and c1 == ticker_suffix_color("ODPV7")
+    # case/whitespace tolerant
+    assert ticker_suffix_color(" petr4 ") == "#16a34a"
+    # B3's own ticker (the v1.28.6 regex fix) paints fine
+    assert ticker_suffix_color("B3SA3") == "#ca8a04"
+
+
+def test_vocab_isin_scheme():
+    """The user's spreadsheet rules: the embedded security-type code
+    picks the hue (contains-match, the same strategy), fallback else."""
+    from skills._colors.vocab import isin_type, isin_type_color, isin_type_label
+    assert isin_type("BRPETRACNPR4") == "ACNPR"
+    assert isin_type_color("BRPETRACNPR4") == "#16a34a"   # PN green
+    assert isin_type_color("BRPETRACNOR3") == "#ca8a04"   # ON yellow
+    assert isin_type_color("BRBBSECDAM3") == "#0369a1"    # Unit sky
+    assert isin_type_color("BRSIMHACNPA3") == "#7c3aed"   # Classe A violet
+    assert isin_type_color("BRSIMHACNPB3") == "#be185d"   # Classe B rose
+    assert "Ordinária" in isin_type_label("BRPETRACNOR3")
+    # unknown ISIN → stable fallback (synthetic/legacy codes included)
+    c = isin_type_color("BRPETR00000379")
+    assert c.startswith("#") and c == isin_type_color("BRPETR00000379")
+    assert isin_type("") == "" and isin_type(None) == ""
+
+
+def test_vocab_ativo_scheme():
+    """The Movimentações Ativo vocabulary: Ações teal, Debêntures sky,
+    call green, put red, Outros slate — case-insensitive + prefixes."""
+    from skills._colors.vocab import ativo_color
+    assert ativo_color("AÇÕES") == "#0d9488"
+    assert ativo_color("Ações") == "#0d9488"          # case-insensitive
+    assert ativo_color("PN") == "#0d9488"             # share-class forms
+    assert ativo_color("DEBÊNTURES") == "#0369a1"
+    assert ativo_color("Debêntures Conversíveis") == "#0369a1"
+    assert ativo_color("OPÇÃO DE COMPRA") == "#16a34a"
+    assert ativo_color("Opção de Venda") == "#dc2626"
+    assert ativo_color("OUTROS") == "#64748b"
+    # unseen values → stable hash fallback (never empty)
+    c = ativo_color("Títulos de Infraestrutura")
+    assert c.startswith("#") and c == ativo_color("Títulos de Infraestrutura")
+
+
+# ── 2. The client mirror (app.js) — anti-drift ──────────────────────────────
+
+def _js_dict(name: str) -> dict:
+    """Extract a JSON-parseable dict literal from app.js by name."""
+    src = APP_JS.read_text(encoding="utf-8")
+    m = re.search(r"var\s+" + name + r"\s*=\s*(\{[^;]+?\})\s*;", src, re.S)
+    assert m, f"{name} not found in app.js"
+    return json.loads(m.group(1))
+
+
+def test_js_ticker_suffix_colors_mirror_python():
+    """app.js's TK_SUFFIX_COLORS is EXACTLY the Python registry's dict —
+    the anti-drift contract (both sides wear the same hues)."""
+    from skills._colors.vocab import TICKER_SUFFIX_COLORS
+    assert _js_dict("TK_SUFFIX_COLORS") == dict(TICKER_SUFFIX_COLORS)
+
+
+def test_js_isin_type_colors_mirror_python():
+    from skills._colors.vocab import ISIN_TYPE_COLORS
+    assert _js_dict("ISIN_TYPE_COLORS") == dict(ISIN_TYPE_COLORS)
+
+
+# ── 3. [v1.28.6 fix 1] the expansion ─────────────────────────────────────────
+
+def test_bdr_ending_range_31_39():
+    """XPBR31 opened the BDR range: every 31-39 ending is a BDR (orange),
+    on BOTH sides (the Python registry and the app.js mirror)."""
+    from skills._colors.vocab import ticker_suffix, ticker_suffix_color
+    assert ticker_suffix("XPBR31") == "BDR"
+    assert ticker_suffix_color("XPBR31") == "#ea580c"
+    assert ticker_suffix_color("A1MD34") == "#ea580c"
+    assert ticker_suffix_color("ROXO34") == "#ea580c"
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "n >= 31 && n <= 39" in js
+
+
+def test_isin_vocabulary_expansion():
+    """The user's example list, verbatim: BDR / CTF (ETF) / UNT (unit) by
+    contains + the new-format PA class marker at the tail."""
+    from skills._colors.vocab import isin_type, isin_type_color
+    # BDRs — the ISIN carries BDR
+    assert isin_type("BRA1MDBDR002") == "BDR"
+    assert isin_type("BRXPBRBDR001") == "BDR"
+    assert isin_type("BRROXOBDR007") == "BDR"
+    assert isin_type_color("BRA1MDBDR002") == "#ea580c"   # orange
+    # ETFs — the ISIN carries CTF
+    for etf in ("BRBOVACTF003", "BRSMALCTF002", "BRIVVBCTF001", "BRGOLDCTF015"):
+        assert isin_type(etf) == "CTF", etf
+    assert isin_type_color("BRBOVACTF003") == "#0d9488"   # teal
+    # Units — UNT (new form) and CDAM (classic)
+    assert isin_type("BRBPACUNT006") == "UNT"
+    assert isin_type("BRKLBNCDAM18") == "CDAM"
+    assert isin_type_color("BRBPACUNT006") == "#0369a1"   # sky
+    assert isin_type_color("BRKLBNCDAM18") == "#0369a1"
+    # The different case — RAIZ55's new-format ISIN ends PA+digit
+    assert isin_type("BRRAIZA01PA3") == "PA"
+    assert isin_type_color("BRRAIZA01PA3") == "#7c3aed"   # PNA violet
+    # Share-class codes still WIN over form codes
+    assert isin_type("BRPETRACNPR4") == "ACNPR"
+    assert isin_type("BRPETRACNOR3") == "ACNOR"
+
+
+def test_proventos_registry():
+    """The user's proventos.png pastels — SOLID backgrounds, one per type
+    (Dividendo peach · JCP pink · Rendimento mauve · Atualização
+    Monetária lavender · Restituição gold), neutral fallback."""
+    from skills._colors.proventos import (
+        provento_colors, provento_color, provento_color_inline,
+    )
+    pal = provento_colors()
+    assert pal["div"] == {"bg": "#FCE5CD", "color": "#5f3a13"}
+    assert pal["jcp"] == {"bg": "#F4CCCC", "color": "#7c2d2d"}
+    assert pal["rend"] == {"bg": "#EAD1DC", "color": "#6b3a6b"}
+    assert pal["at_monetaria"] == {"bg": "#D9D2E9", "color": "#44357a"}
+    assert pal["rest"] == {"bg": "#FFF2CC", "color": "#7a5d00"}
+    # fallback + inline form
+    assert provento_color("nope")["bg"] == "#E9EDF2"
+    assert provento_color_inline("jcp").startswith("background:#F4CCCC")
+
+
+def test_eventos_registry():
+    """The user's eventos_proventos.png set — dark solids + white text
+    (Desdobramento green, Bonificação blue, Grupamento red, CIS magenta,
+    Incorporação goldenrod, Restituição em ações indigo, Resgate teal)."""
+    from skills._colors.eventos import evento_color
+    assert evento_color("DESDOBRAMENTO") == {"bg": "#38761D", "color": "#ffffff"}
+    assert evento_color("BONIFICACAO") == {"bg": "#1F6FE0", "color": "#ffffff"}
+    assert evento_color("GRUPAMENTO") == {"bg": "#990000", "color": "#ffffff"}
+    assert evento_color("CIS RED CAP") == {"bg": "#8E2060", "color": "#ffffff"}
+    assert evento_color("INCORPORACAO") == {"bg": "#BF9000", "color": "#ffffff"}
+    assert evento_color("REST CAP ACOES") == {"bg": "#3F3291", "color": "#ffffff"}
+    assert evento_color("RESG TOTAL RV") == {"bg": "#0F608C", "color": "#ffffff"}
+    # accent/case-insensitive variants + fallback
+    assert evento_color("Bonificação")["bg"] == "#1F6FE0"
+    assert evento_color("Redução de Capital")["bg"] == "#8E2060"
+    assert evento_color("Evento Desconhecido")["bg"] == "#475569"
+
+
+def test_dpa_palette_user_hexes():
+    """The user's DPA.png exact hexes — salmon ≤0, cream, sage, then the
+    blues darkening to vivid; white text from the 4-5 band up."""
+    from skills._colors.dpa import dpa_range_color
+    assert dpa_range_color(0.0)["bg"] == "#E19696"
+    assert dpa_range_color(0.10)["bg"] == "#FCEFC7"
+    assert dpa_range_color(0.20)["bg"] == "#CDE3CC"
+    assert dpa_range_color(0.50)["bg"] == "#C8D6F5"
+    assert dpa_range_color(1.50)["bg"] == "#93B1E8"
+    assert dpa_range_color(2.50)["bg"] == "#4E86D8"
+    assert dpa_range_color(3.50)["bg"] == "#3A7DD8"
+    assert dpa_range_color(4.50)["bg"] == "#3172D9"
+    assert dpa_range_color(4.50)["color"] == "#fff"
+    assert dpa_range_color(5.50)["bg"] == "#1747C4"
+    assert dpa_range_color(8.00)["bg"] == "#0A1EE8"
+    assert dpa_range_color(None)["bg"] == ""

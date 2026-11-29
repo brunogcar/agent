@@ -1,4 +1,5 @@
-"""tests/webui/test_mercado_v123.py — the v1.23 Mercado suite.
+"""tests/webui/test_mercado.py — the Mercado page area (every family
+the /webui/mercado sections endpoint serves).
 
 Poupança family + the matrix-before-histório/collapsed-histórico
 convention, HAND-COMPUTED values (the v1.22.1 discipline):
@@ -29,8 +30,15 @@ convention, HAND-COMPUTED values (the v1.22.1 discipline):
       same convention, three families.
   7.  HTTP: GET /api/webui/mercado/sections/poupanca:{overview,
       poupanca} answers the generic renderer contract.
+  8.  THE PAGE COPY — no upstream source named on the Mercado page
+      (the "dadosdemercado" hint scrubbed; Boletim Focus stays).
+  9.  THE AÇÕES TABLE — the Última (R$) cells wear the price pill
+      (the shared Ações palette on the main price column).
+  10. THE DIVIDENDOS TABLES — the agenda/empresas/calendário tables
+      ride the ticker pill, the proventos badge and the DPA chip
+      contracts (the [v1.28.6 fix 1] schemes).
 
-Run:  python -m pytest tests/webui/test_mercado_v123.py -v
+Run:  python -m pytest tests/webui/test_mercado.py -v
 """
 from __future__ import annotations
 
@@ -427,3 +435,58 @@ def test_http_poupanca_sections(client):
     assert body2["status"] == "ok"
     hist = [s for s in body2["sections"] if s["type"] == "table"][0]
     assert hist["collapsed"] is True
+
+
+# ── 8. The page copy — no upstream source named ──────────────────────────────
+
+def test_mercado_copy_names_no_upstream_source(client):
+    """[v1.28.1] The Mercado page copy never names WHERE the data comes
+    from (the "dadosdemercado" hint scrubbed) — the source hint still
+    tells the user WHAT to sync, just not WHERE it comes from."""
+    r = client.get("/webui/mercado")
+    assert r.status_code == 200
+    assert "dadosdemercado" not in r.text
+    assert "Boletim Focus" in r.text
+
+
+# ── 9. The Ações table — the Última (R$) cell wears the pill ─────────────────
+
+def test_acoes_table_ultima_cell_wears_the_pill(tmp_path, monkeypatch):
+    """The Ações B3 table's Última (R$) cells carry the {text, price}
+    shape — the generic renderer's pill branch (the faixa tooltip rides
+    the cell; Negócios/Variação stay plain)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    import webui.services.acoes as acoesmod
+    monkeypatch.setattr(acoesmod, "_stocks", lambda: [
+        {"ticker": "PETR4", "name": "PETROBRAS", "negocios": 88000,
+         "last_price": 40.87, "variation": 1.21, "ref_date": "2026-11-24"},
+        {"ticker": "BOVA11", "name": "ISHARES BOVA", "negocios": 9000,
+         "last_price": 129.35, "variation": 1.21, "ref_date": "2026-11-24"},
+    ])
+    from webui.services.acoes import AcoesService
+    secs = AcoesService().overview()["sections"]
+    tbl = next(s for s in secs if s.get("title") == "Ações B3")
+    row = tbl["rows"][0]
+    cell = row[3]                                  # the Última (R$) column
+    assert cell["text"] == "R$ 40,87"
+    assert cell["price"]["pill"] == "#a5d6a7"      # 40 ≤ X < 50 band
+    assert "Faixa de preço" in cell["tooltip"]
+    # the other columns stay plain strings
+    assert row[2] == "88.000" and isinstance(row[4], str)
+
+
+# ── 10. The Dividendos tables ride the color schemes ─────────────────────────
+
+def test_dividendos_tables_use_the_schemes():
+    """Mercado → Proventos: the agenda/empresas/calendário tables ride
+    the ticker pill, the proventos badge and the DPA chip contracts."""
+    from pathlib import Path as _P
+    src = (_P(__file__).resolve().parents[2] / "webui" / "services" /
+           "dividendos.py").read_text(encoding="utf-8")
+    assert "ticker_suffix_color" in src
+    assert "provento_color" in src
+    assert "dpa_range_color" in src
+    assert '"pill": ticker_suffix_color' in src
+    assert '"prov": c' in src
+    assert '"dpa": c' in src or '"dpa": dpa_range_color' in src

@@ -90,7 +90,7 @@ function chartTheme() { return { grid: cssVar('--chart-grid') || 'rgba(128,128,1
 // The Python side lives in skills/_colors/vocab.py (THE registry —
 // cargo/tipo/ativo/ticker/ISIN); these two dicts mirror it for the
 // client-rendered ticker surfaces (Painel cards + rankings, carteira,
-// observados, screener). tests/webui/test_v128_6.py asserts both
+// observados, screener). tests/webui/test_colors_registry.py asserts both
 // sides stay identical (anti-drift). Keep the literals JSON-parseable
 // (quoted keys) — the test reads them straight from this file.
 //   ending 3  (ON)   -> yellow  #ca8a04    ISIN ACNOR

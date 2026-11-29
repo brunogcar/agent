@@ -13,7 +13,20 @@ from data_sources.cvm.ipe.catalog import SCHEMA_SQL
 
 @pytest.fixture
 def ipe_db(tmp_path, monkeypatch):
-    """Create a synthetic IPE database with test data."""
+    """Create a synthetic IPE database with test data.
+
+    [v1.28.7] The consumer modules MUST be imported BEFORE the first
+    patch below: query_engine/status_reporter bind connect_ipe at import
+    time (from data_sources.cvm._db), and this fixture patches
+    _db.connect_ipe FIRST. If they were still unimported at that point,
+    monkeypatch's target-resolution import would bind THE MOCK as their
+    module-level "original" — and teardown would restore the mock
+    permanently, poisoning every later consumer in the same session
+    (the governance suite read this fixture's tmp DB through the leaked
+    binding: the order-dependent test_browse failures).
+    """
+    import data_sources.cvm.ipe.query_engine  # noqa: F401  (import first!)
+    import data_sources.cvm.ipe.status_reporter  # noqa: F401
     db_path = tmp_path / "ipe.db"
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
