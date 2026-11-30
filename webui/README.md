@@ -73,8 +73,10 @@ webui/static/             app.css · app.js (the ONE client file) ·
   pins the external surface (core/data_sources/skills/tools imports, the
   DYNAMIC `importlib` string paths included) to the SPINOFF.md inventory,
   enforces the ports.py seam, the `_fmt.py` one-home rule, and the
-  INVERSE rule (nothing in the four trees imports `webui.*`). Regen the
-  inventory proposal: `python scripts/regen_boundary_inventory.py`.
+  INVERSE rule (nothing in the four trees imports `webui.*`). The
+  inventories are hand-maintained (the one-shot generator retired in
+  v1.28.13 — `git show 4bc430e:scripts/regen_boundary_inventory.py`
+  brings the walk back).
 - **The data root** (v1.28.12) — `WEBUI_DATA_ROOT` env var beats
   everything; `core.config`'s `MEMORY_ROOT` next; the cwd fallback
   warns on stderr + shows as ⚠ on the preflight panel (silent DB forks

@@ -21,17 +21,20 @@ trunk:
      documented variants with genuinely different None/input contracts
      are the exceptions, listed in ``VARIANT_FMT_DEFS``.
 
-Regenerating the inventories after an intentional change (the same
-walks the tests run):
+The inventories are HAND-MAINTAINED (since v1.28.13 the generator
+script is retired — a one-shot helper that outlived its paste; the
+paste is done, the frozen blocks below are the gate): after an
+intentional boundary change, edit the blocks in this file AND mirror
+the same change in docs/webui/SPINOFF.md — they are each other's
+mirror. The tree walk that printed the paste-ready proposal is one
+command away in history, if ever wanted again:
 
-    python scripts/regen_boundary_inventory.py
+    git show 4bc430e:scripts/regen_boundary_inventory.py
 
-It prints the exact INVENTORY / DYNAMIC_INVENTORY / DYNAMIC_PREFIX_
-INVENTORY blocks to paste back into this file (and a reminder to mirror
-the change in docs/webui/SPINOFF.md). The blocks stay FROZEN in this
-file on purpose: a self-regenerating inventory approves its own growth
-and guards nothing (external review, agreed) — the regen output is a
-PROPOSAL, the paste is the human act.
+The blocks stay FROZEN in this file on purpose: a self-regenerating
+inventory approves its own growth and guards nothing (external
+review, agreed) — even a regenerated proposal is only a PROPOSAL,
+the paste is the human act.
 
 """
 from __future__ import annotations

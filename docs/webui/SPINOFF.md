@@ -43,10 +43,10 @@ extraction of a known surface — not a rewrite.
    including the DYNAMIC surface (`importlib.import_module` string
    paths + f-string prefix loads, since v1.28.12). New coupling is a
    conscious decision: document it here, add it to the test's
-   `INVENTORY` / `DYNAMIC_INVENTORY` / `DYNAMIC_PREFIX_INVENTORY`
-   (regenerate the proposal with
-   `python scripts/regen_boundary_inventory.py`), or (for
-   `core.*`/`tools.*`) route it through `webui/ports.py`.
+   `INVENTORY` / `DYNAMIC_INVENTORY` / `DYNAMIC_PREFIX_INVENTORY` by
+   hand (the one-shot generator retired in v1.28.13 — its walk is one
+   `git show 4bc430e:scripts/regen_boundary_inventory.py` away), or
+   (for `core.*`/`tools.*`) route it through `webui/ports.py`.
 3. **The seam, not the rewrite** — `core.*`/`tools.*` imports flow
    through the ONE seam module `webui/ports.py`. At the cut, its import
    lines repoint to the ported copies and no service file changes.
@@ -83,10 +83,11 @@ extraction of a known surface — not a rewrite.
   (string module paths + f-string prefixes) pinned since v1.28.12;
   the INVERSE rule (nothing in the four trees imports `webui.*`)
   enforced since v1.28.12. Failing messages tell the next editor
-  exactly which file to update. Regen:
-  `python scripts/regen_boundary_inventory.py` prints the paste-ready
-  blocks (the paste is the human act — a self-regenerating inventory
-  approves its own growth and guards nothing).
+  exactly which file to update. The inventories are hand-maintained
+  (the one-shot generator retired in v1.28.13 — `git show
+  4bc430e:scripts/regen_boundary_inventory.py` brings the walk back;
+  the paste is the human act — a self-regenerating inventory approves
+  its own growth and guards nothing).
 - **`webui/README.md`** — the package's own map (layers, service
   families, contracts) written to travel with the code.
 - **[v1.28.12] The security + hermeticity round** — the nota-import
@@ -417,8 +418,8 @@ The v1.28.12 reviews' findings that were deliberately NOT taken:
 
 ---
 
-*Regenerate the inventory:
-`python scripts/regen_boundary_inventory.py` prints the paste-ready
-blocks (the paste is the human act — the frozen blocks are the gate).
-Any change to the moving surface must update BOTH this document and
-`tests/webui/test_boundary.py` — they mirror each other.*
+*The inventories are hand-maintained (v1.28.13 retired the one-shot
+generator — `git show 4bc430e:scripts/regen_boundary_inventory.py`
+brings the walk back; the paste is the human act, the frozen blocks
+are the gate). Any change to the moving surface must update BOTH this
+document and `tests/webui/test_boundary.py` — they mirror each other.*
