@@ -14,18 +14,31 @@ Checklist model:
   - PT-BR labels/details (content language — same convention as the
     sync page partials).
 
-Side-effect policy: diagnostics must not mutate anything. The canonical
-``data_sources._base.catalog.data_dir()`` CREATES directories; this
-service resolves the memory root WITHOUT mkdir so a missing DB never
-leaves empty domain folders behind.
+Side-effect policy: diagnostics must not mutate anything ([v1.28.14]
+the write probe included — ``os.access`` replaced the
+``.preflight_probe`` write/delete). The ONE chain is
+``data_sources._base.catalog.resolve_data_root()`` ([v1.28.14] — this
+service's private ``_memory_root`` copy is gone; the canonical resolver
+does NOT mkdir, so a missing DB never leaves empty domain folders
+behind), and the JSON stores ride the same chain now (the panel checks
+them below — the wave-2 review proved the runbook's instrument panel
+was blind to the single most irreplaceable file in the tree).
+
+DB source (v1.28.14): the ``cfg:dbsource`` row shows the
+``WEBUI_DB_SOURCE`` / ``WEBUI_DB_URL`` contract's state (SPINOFF.md §9b
+— file ok; external = the migration phase hasn't shipped, the launcher
+refuses to start; bad values = FAIL with the reason; the URL never
+echoes credentials).
 
 DB inventory: paths mirror the sync engines' catalogs (single source of
 truth upstream); expected tables mirror the CREATE TABLE statements in
 ``data_sources/*/catalog.py``. Row sanity uses ``MAX(rowid)`` (O(1) —
-COUNT(*) would full-scan multi-GB tables).
+COUNT(*) would full-scan multi-GB tables; a handoff-grade integrity
+proof needs real COUNT(*) + SHA-256 — see SPINOFF.md §9, not this panel).
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -175,20 +188,6 @@ def _db_inventory() -> list[dict[str, Any]]:
     ]
 
 
-def _memory_root() -> Path:
-    """Resolve the memory_db root WITHOUT creating it (mirrors
-    data_sources._base.catalog.data_dir's resolution chain minus mkdir)."""
-    env_root = os.environ.get("WEBUI_DATA_ROOT")
-    if env_root:
-        return Path(env_root)
-    try:
-        from webui.ports import cfg
-        root = getattr(cfg, "memory_root", None)
-    except Exception:
-        root = None
-    return Path(root) if root else Path.cwd() / "memory_db"
-
-
 def _fmt_size(n: float) -> str:
     for unit in ("B", "KB", "MB", "GB", "TB"):
         if n < 1024 or unit == "TB":
@@ -307,6 +306,53 @@ class PreflightService:
                      "(leitores podem bloquear durante syncs)")
         return self._check(cid, label, _OK, " · ".join(parts))
 
+    # ── group: bancos — the JSON stores (v1.28.14) ─────────────────────
+
+    _JSON_STORES = (
+        ("webui_settings.json", "Configurações do WebUI (JSON)"),
+        ("webui_portfolio.json", "Carteira do WebUI (JSON)"),
+    )
+
+    def _json_store_checks(self, root: Path) -> list[dict[str, str]]:
+        """[v1.28.14] The two root-level JSON stores join the panel —
+        the wave-2 review proved the runbook's instrument panel was
+        blind to the single most irreplaceable file in the tree (26
+        SQLite DBs checked, 0 JSON stores: a handoff would move the DBs
+        and leave the portfolio behind, silently). They ride the ONE
+        chain now, so the panel checks them where they really live."""
+        out: list[dict[str, str]] = []
+        for name, label in self._JSON_STORES:
+            cid = f"json:{name}"
+            path = root / name
+            if not path.exists():
+                out.append(self._check(
+                    cid, label, _WARN, "arquivo não encontrado",
+                    hint="criado no primeiro salvamento — os padrões "
+                         "(configurações) ou a carteira vazia servem "
+                         "no lugar até lá"))
+                continue
+            try:
+                size = _fmt_size(path.stat().st_size)
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as e:
+                out.append(self._check(
+                    cid, label, _FAIL, f"ilegível ({e})",
+                    hint="restaure de um backup (a carteira mantém .bak "
+                         "automático a cada gravação) ou substitua o "
+                         "arquivo"))
+                continue
+            if name == "webui_portfolio.json" and isinstance(data, dict):
+                out.append(self._check(
+                    cid, label, _OK,
+                    f"{size} · {len(data.get('users') or [])} usuários · "
+                    f"{len(data.get('accounts') or [])} contas · "
+                    f"{len(data.get('txs') or [])} transações"))
+            else:
+                n = len(data) if isinstance(data, dict) else "?"
+                out.append(self._check(
+                    cid, label, _OK, f"{size} · {n} chaves"))
+        return out
+
     # ── group: dados (sync coverage) ────────────────────────────────────
 
     def _sync_checks(self) -> list[dict[str, str]]:
@@ -373,17 +419,19 @@ class PreflightService:
                 f"{gb:.1f} GB livres",
                 hint="" if gb >= _MIN_FREE_GB
                      else "syncs CVM baixam centenas de MB"))
-            probe = root / ".preflight_probe"
-            try:
-                probe.write_text("ok", encoding="ascii")
-                probe.unlink()
+            # [v1.28.14] os.access instead of the .preflight_probe
+            # write+unlink — the side-effect policy is "diagnostics
+            # never mutate" (the wave-2 reviews caught the probe: it
+            # fails on read-only mounts and races when two preflights
+            # run at once).
+            if os.access(root, os.W_OK):
                 checks.append(self._check(
                     "sys:write", "Escrita no memory_db", _OK,
                     "permissão de escrita confirmada"))
-            except OSError as e:
+            else:
                 checks.append(self._check(
                     "sys:write", "Escrita no memory_db", _FAIL,
-                    f"sem permissão ({e})",
+                    "sem permissão (os.access)",
                     hint="syncs precisam gravar nesta pasta"))
         else:
             checks.append(self._check(
@@ -391,7 +439,6 @@ class PreflightService:
                 f"raiz inexistente: {root}",
                 hint="a pasta memory_db será criada no primeiro sync"))
         return checks
-
     # ── group: adapters ─────────────────────────────────────────────────
 
     def _adapter_checks(self) -> list[dict[str, str]]:
@@ -415,7 +462,7 @@ class PreflightService:
 
     # ── group: configuração ─────────────────────────────────────────────
 
-    def _config_checks(self, root: Path) -> list[dict[str, str]]:
+    def _config_checks(self, root: Path, src: str) -> list[dict[str, str]]:
         checks: list[dict[str, str]] = []
         lan = os.environ.get("WEBUI_ALLOW_LAN", "") == "1"
         checks.append(self._check(
@@ -441,8 +488,10 @@ class PreflightService:
         # is the #1 silent-DB-fork risk (external review proved it: an
         # empty tree gets mkdir'd and the app shows empty pages); it
         # stays visible here instead of passing silently.
-        from data_sources._base.catalog import data_root_source
-        src = data_root_source()
+        # [v1.28.14] The label now comes from run()'s ONE
+        # resolve_data_root() call — the panel can never show a root
+        # from one call and a label from another (the wave-2 review's
+        # two-implementations-of-one-rule finding).
         checks.append(self._check(
             "cfg:rootsrc", "Origem da raiz de dados",
             _OK if src != "cwd-fallback" else _WARN,
@@ -452,6 +501,36 @@ class PreflightService:
             hint="core.config indisponível — a raiz caiu no fallback do "
                  "cwd. Fixe WEBUI_DATA_ROOT para não arriscar DBs "
                  "forkados/vazios" if src == "cwd-fallback" else ""))
+        # [v1.28.14] THE DB SOURCE CONTRACT (SPINOFF.md §9b) — file
+        # today, external (PostgreSQL via WEBUI_DB_URL) is the future
+        # migration phase; the row makes the contract's state VISIBLE
+        # (and the URL never echoes credentials).
+        from data_sources._base.catalog import db_source, db_url_masked
+        try:
+            source, url = db_source()
+        except ValueError as e:
+            checks.append(self._check(
+                "cfg:dbsource", "Fonte de dados (DB)", _FAIL, str(e),
+                hint="corrija WEBUI_DB_SOURCE / WEBUI_DB_URL no .env "
+                     "ou no ambiente"))
+        else:
+            if source == "external":
+                checks.append(self._check(
+                    "cfg:dbsource", "Fonte de dados (DB)", _FAIL,
+                    f"external ({db_url_masked(url)}) — a leitura externa "
+                    "(PostgreSQL) chega com a fase de migração "
+                    "(SPINOFF.md §9b); hoje o WebUI lê os arquivos SQLite "
+                    "e o launcher recusa iniciar",
+                    hint="use WEBUI_DB_SOURCE=file"))
+            else:
+                checks.append(self._check(
+                    "cfg:dbsource", "Fonte de dados (DB)",
+                    _WARN if url else _OK,
+                    "arquivos SQLite (WEBUI_DB_SOURCE=file)" + (
+                        f" — AVISO: WEBUI_DB_URL ({db_url_masked(url)}) "
+                        "definido mas ignorado até a migração" if url else ""),
+                    hint="a URL fica guardada para a fase de migração "
+                         "(SPINOFF.md §9b)" if url else ""))
         return checks
 
     # ── entry point ─────────────────────────────────────────────────────
@@ -459,12 +538,18 @@ class PreflightService:
     def run(self) -> dict[str, Any]:
         """Run every check. Cheap (<1s), stateless, side-effect free."""
         t0 = time.perf_counter()
-        root = _memory_root()
+        # [v1.28.14] the ONE resolver call — the root AND its source
+        # label from the same call (the private _memory_root copy is
+        # gone; a root from one call + a label from another is exactly
+        # the two-implementations drift the wave-2 review killed).
+        from data_sources._base.catalog import resolve_data_root
+        root, src = resolve_data_root()
 
         groups: list[dict[str, Any]] = [
             {"id": "bancos", "name": "Bancos de Dados",
              "checks": [self._check_db(s, root)
-                        for s in _db_inventory()]},
+                        for s in _db_inventory()]
+             + self._json_store_checks(root)},
             {"id": "dados", "name": "Sincronizações",
              "checks": self._sync_checks()},
             {"id": "sistema", "name": "Sistema",
@@ -472,7 +557,7 @@ class PreflightService:
             {"id": "adapters", "name": "Adapters",
              "checks": self._adapter_checks()},
             {"id": "configuracao", "name": "Configuração",
-             "checks": self._config_checks(root)},
+             "checks": self._config_checks(root, src)},
         ]
 
         all_checks = [c for g in groups for c in g["checks"]]

@@ -5,12 +5,16 @@
 > How `webui/` becomes its own repository. The plan, the inventory of
 > everything it consumes from the agent world, the port lists, the
 > phases. Status: **Phase 0 done (v1.28.11) + the review round
-> (v1.28.12)** — the seam, the one-home formatters, the enforced
-> boundary, the hardened guard (dynamic-import surface + the inverse
-> rule), the security fixes the external reviews proved (the nota-import
-> injection, the theme-cookie path), the hermetic test kit, and the
-> data-root contract. The WebUI keeps running inside the agent repo
-> until the cut; every phase leaves `main` green.
+> (v1.28.12) + the DB-source groundwork (v1.28.14)** — the seam, the
+> one-home formatters, the enforced boundary, the hardened guard
+> (dynamic-import surface + the inverse rule), the security fixes the
+> external reviews proved (the nota-import injection, the theme-cookie
+> path), the hermetic test kit, the data-root contract, the ONE
+> data-root resolver everywhere (the JSON stores + the launcher's WAL
+> pass ride it — the wave-2 fork proofs), and the `WEBUI_DB_SOURCE` /
+> `WEBUI_DB_URL` contract (§9b — file today, PostgreSQL later). The
+> WebUI keeps running inside the agent repo until the cut; every phase
+> leaves `main` green.
 >
 > v1.28.12 was driven by five external LLM reviews of the plan + the
 > architecture (openai, mimo, deepseek, mistral, minimax + an independent
@@ -18,6 +22,17 @@
 > accepted finding landed in this document or in code this round; the
 > disagreements are recorded in §10 (so the next reviewer can re-litigate
 > with the reasoning on the table).
+>
+> v1.28.14 answers the SECOND review wave (openai, deepseek, mistral,
+> minimax — the four reviews of 4bc430e) with a scoped DB-groundwork
+> round: the findings INSIDE the data-root/source contract are fixed in
+> code (the JSON stores' private chains, the launcher's WAL root, the
+> preflight's probe write + JSON blindness), the plan-level corrections
+> are folded in here (§4.0's both-numbers closure, §4.7 the moving trees'
+> own imports, §9's slice + rollback, §8's SDK amendment, the §10
+> rejections), and the guard-hardening findings stay SCHEDULED — the
+> round keeps its scope (the user's directive: ground work + docs + the
+> source option now, migration later).
 
 ---
 
@@ -30,6 +45,19 @@ already owns its whole UX; what it borrows from the agent world is
 exactly: **data** (the query/calculation engines), **formatting/color
 conventions**, and **three small utilities**. The spin-off is an
 extraction of a known surface — not a rewrite.
+
+And the standalone is destined to become a PUBLISHED PACKAGE that the
+agent itself consumes later — which sets the transition policy and the
+reason for the machine surfaces (v1.28.14, the user's direction):
+
+- the agent repo keeps working through the WHOLE transition — it keeps
+  its own copies of `skills/` and `data_sources/` (the trees are
+  duplicated at the cut, not moved away from under it), and the in-repo
+  `webui/` stays functional until the package replaces it, then it is
+  removed;
+- the standalone ships first-class API (§8a) + MCP (§8b) surfaces
+  BECAUSE the package must be usable WITHOUT the browser UI — the
+  agent (and any other consumer) drives it programmatically.
 
 ## 2 · The principles
 
@@ -52,12 +80,18 @@ extraction of a known surface — not a rewrite.
    lines repoint to the ported copies and no service file changes.
    `data_sources.*`/`skills.*` are imported directly (they move
    wholesale — renaming ~50 import sites would be churn without value).
-4. **The data moves with the code** — `memory_db/` (the SQLite DBs) is
-   the WebUI's real state. The standalone repo points at the same data
-   root via config (`WEBUI_DATA_ROOT` — see §9); the DBs are never
-   forked, and the data-root resolution chain is fail-loud (the cwd
-   fallback warns on stderr + shows on the preflight panel since
-   v1.28.12).
+4. **The data moves with the code** — the data root (the SQLite DBs +
+   the two JSON stores) is the WebUI's real state. The standalone repo
+   points at the same data root via config (`WEBUI_DATA_ROOT` — see §9);
+   the data is never forked, and the data-root resolution chain is
+   fail-loud + ONE-HOME since v1.28.14
+   (`data_sources/_base/catalog.resolve_data_root()`: the domain dirs,
+   the JSON stores, the preflight panel and the launcher's WAL pass all
+   ride the same call — the wave-2 reviews proved the private copies
+   forked; the cwd fallback warns on stderr + shows on the preflight
+   panel since v1.28.12). The DB SOURCE is a contract now too (§9b):
+   `WEBUI_DB_SOURCE` / `WEBUI_DB_URL` — file today, external
+   (PostgreSQL) later, fail-loud in between.
 5. **Every phase ships** — each phase below is independently
    committable, testable, and leaves the suite green on both sides.
 
@@ -98,6 +132,17 @@ extraction of a known surface — not a rewrite.
   `.env` (PLANNER_MODEL default) and the backtest HTTP fixture is
   synthetic (no live cotahist.db needed); the preflight DB mirror has
   a drift guard against `data_sources` renames.
+- **[v1.28.14] The DB-source groundwork round** — the ONE root resolver
+  everywhere (`resolve_data_root()`: the JSON stores' private chains
+  and the launcher's WAL root joined the contract — the wave-2
+  reviewers proved both forked); the `WEBUI_DB_SOURCE`/`WEBUI_DB_URL`
+  contract (`catalog.db_source()` — fail-loud validation, the launcher
+  refuses `external` until the migration phase, the preflight panel
+  shows the row, the URL never echoes credentials); the preflight's
+  `.preflight_probe` write is gone (os.access — the
+  diagnostics-never-mutate contract) and the JSON stores join the
+  panel; §9's runbook moves only the WebUI's SLICE + gains the
+  rollback step; §9b records the file-today/PostgreSQL-later plan.
 
 ## 4 · The inventory (the frozen moving surface)
 
@@ -124,6 +169,14 @@ stood: "extract the webui package" understates the move by ~3×):
 The agent repo keeps ~118 of its 134 `core/` modules and 353 of its
 354 `tools/` modules — the standalone needs almost none of them.
 
+**[v1.28.14] Both numbers, honestly** (the wave-2 review's correction):
+the 252 / 71,562 closure is the POST-CUT PROJECTION — it holds only
+after the moving trees are pruned of their own `core.*`/`tools.*`
+imports (§4.7). The CURRENT full closure — the trees as they stand,
+their own imports included — is **366 modules / 85,288 LOC** (73
+`core/` + 56 `tools/`). Publish both: the projection is the target,
+the current number is the move you actually stage.
+
 ### 4.1 core — PARTS move, through the seam
 
 | module | consumer(s) | at the cut |
@@ -131,6 +184,7 @@ The agent repo keeps ~118 of its 134 `core/` modules and 353 of its
 | `core.atomic_write` | `webui.ports` | port as `webui/_vendor/atomic_write.py` (or a tiny util) — 2 call sites, zero agent deps |
 | `core.config` (`cfg`) | `webui.ports` | port the config class MINUS the agent fields (memory_root stays — the DB root; agent paths drop); `_vendor/config.py` |
 | `core.gateway_backend.routes` | `webui.app` (the cut line) | DROPS — the standalone WebUI has no MCP gateway mount |
+| `core.db_wal` | `webui.py` (the launcher — OUTSIDE `webui/`, so the boundary test never saw it; the wave-2 review did) | [v1.28.14] the launcher resolves the root via the ONE chain and passes it in; the ~30-line stdlib pragma pass ports into `run.py` at the cut |
 
 ### 4.2 tools — the formatters move, through the seam
 
@@ -150,12 +204,15 @@ below are the exact import surface (their internal deps come along).
 | `cvm` | `_bridge`, `_db`, `cgvn`, `fre.query_engine`, `ipe`, `vlmo.query_engine` (+ the itr/dfp engines behind `_db`/sync, which the WebUI's sync page drives) | proventos, company, comparison, screener, governance, shareholders, ipe, insiders |
 | `ddm` | `acoes.catalog/query_engine`, `dividends.catalog/query_engine`, `fluxo.query_engine`, `focus.query_engine`, `inflation.query_engine`, `juros.query_engine`, `poupanca.query_engine` (+ `home`'s inflation/juros/poupanca reads) | app, acoes, dividendos, fluxo, focus, home, inflation, juros, poupanca, proventos |
 | root | `data_sources._cache` (the webui payload cache facade) | comparison, financials, screener, valuation |
+| root | `data_sources._base.catalog` — the ONE data-root + DB-source contract (`resolve_data_root()` / `data_file()` / `db_source()`, [v1.28.14]) | preflight, settings, portfolio (the JSON stores ride it) |
 
-DBs under `memory_db/`: `cotahist/`, `ddm/*` (ações, dividends, fluxo,
+DBs under the data root: `cotahist/`, `ddm/*` (ações, dividends, fluxo,
 focus, inflation, juros, poupanca), `bcb/sgs`, `cvm/*` (itr, dfp, fre,
 ipe, vlmo, cgvn, dividends), `webui_settings.json`,
-`webui_portfolio.json`. The standalone keeps the same `memory_db/`
-root via the ported `cfg.memory_root`.
+`webui_portfolio.json`. The standalone keeps the same data root via
+`WEBUI_DATA_ROOT` (the ONE chain travels WITH `data_sources/_base/`);
+`MEMORY_ROOT` in .env stays the canonical default while the WebUI
+lives inside the agent repo.
 
 ### 4.4 skills — moves WHOLESALE (the used subtrees)
 
@@ -211,6 +268,25 @@ for root-prefixed module paths; a new dynamic edge fails the suite
 until it lands here (and in `DYNAMIC_INVENTORY` /
 `DYNAMIC_PREFIX_INVENTORY`).
 
+### 4.7 The moving trees' OWN imports (the wave-2 measured correction)
+
+The inventory above is one-sided: it enumerates `webui → external`,
+but the trees that move WHOLESALE carry their own agent-only imports,
+which the boundary test cannot see (it walks `webui/` only). The
+wave-2 reviews verified them at 4bc430e — the round's biggest finding:
+
+| import | where | the Phase 0.5/1 decision |
+|---|---|---|
+| `core.br_validator` | 41 files in `skills/` + `data_sources/` (274 lines, stdlib + pydantic) | moves AS-IS (no agent deps) |
+| `core.tracer` | 8 files (the sync engines — a facade over `core/observability/tracer_engine`) | a null-object tracer stub at the cut |
+| `core.config` | 5 files — incl. `_base/catalog.py` (the data-root contract's own home) and `cvm/_db.py` | preserved import path (a small compatibility package) or repointed onto `_vendor/config` — decided at Phase 0.5, not discovered at the cut |
+| `tools.*` | 19 files in `skills/` (incl. `tools.report_ops.formats` in the report builders) | preserved import path (`tools.report_ops.formats` compat package) |
+| `core.db_wal` | `webui.py` (the launcher) | §4.1's row — the pragma pass ports into `run.py` |
+
+The §3 claim "no service file changes" is corrected: the repoint
+sites are `ports.py` PLUS the trees' compatibility decisions above —
+which is exactly why Phase 0.5 exists (§6).
+
 ## 5 · The proposed standalone layout
 
 ```
@@ -224,7 +300,13 @@ agent-webui/                     (repo root)
     themes/   _fmt.py  i18n.py  theme.py  templating.py  validators.py
   data_sources/                  (ported wholesale — the used trees)
   skills/                        (ported wholesale — the used subtrees)
-  memory_db/                     (same root, same DBs — not forked)
+  database/                      (the standalone's data root — RENAMED
+                                  from the agent's memory_db/ at the
+                                  handoff (§9): the WebUI's data is not
+                                  the agent's "memory" (the agent's
+                                  agent.db/chroma/… stay with the agent);
+                                  WEBUI_DATA_ROOT points here after the
+                                  move)
   tests/webui/                   (the per-area suite + test_boundary)
   pyproject.toml                 (its own deps: fastapi, uvicorn, jinja2,
                                   htmx vendored…; requirements subset)
@@ -241,25 +323,48 @@ from webui._vendor.report_fmt import apply_fmt, fmt_brl, fmt_int, fmt_num, fmt_p
 
 ## 6 · The phases
 
-- **Phase 0 — DONE (v1.28.11 + v1.28.12).** The seam (`ports.py`), the
-  one-home formatters (`_fmt.py`, 14 files deduped), the enforced
-  boundary (`test_boundary.py` — now 97 tests with the dynamic
-  surface + the inverse rule), this plan + the inventory,
-  `webui/README.md`, the in-code cut-line marker, the security +
-  hermeticity round (the XSS sink closed at the source AND the sink,
-  the theme-cookie whitelist, the hermetic test kit, the preflight
-  drift guard, the data-root contract).
+- **Phase 0 — DONE (v1.28.11 + v1.28.12 + the v1.28.14 groundwork).**
+  The seam (`ports.py`), the one-home formatters (`_fmt.py`, 14 files
+  deduped), the enforced boundary (`test_boundary.py` — now 97 tests
+  with the dynamic surface + the inverse rule), this plan + the
+  inventory, `webui/README.md`, the in-code cut-line marker, the
+  security + hermeticity round (the XSS sink closed at the source AND
+  the sink, the theme-cookie whitelist, the hermetic test kit, the
+  preflight drift guard, the data-root contract), the ONE root
+  resolver + the DB-source contract (v1.28.14 — §9b).
+- **Phase 0.5 — the closure audit (the wave-2 reviews' reorder: before
+  ANY packaging).** Freeze the COMPLETE import closure of the moving
+  trees — their own `core.*`/`tools.*` imports (§4.7's table), the
+  launcher, the tests, optional imports, CLI entry points, logging and
+  tracer hooks, agent-root-relative file reads, background threads and
+  scheduler ownership — and DECIDE the compatibility packages
+  (preserved import names vs repointed imports). The staged build
+  (Phase 1) proves it with the agent's `core/` and `tools/` ABSENT: a
+  clean venv inside the agent checkout proves nothing (sys.path keeps
+  feeding it the imports the standalone won't have).
 - **Phase 1 — the standalone bootstrap trial (in the agent repo).**
   `webui/pyproject.toml` + a `requirements-webui.txt` subset
   (fastapi, uvicorn, jinja2, requests, httpx, pandas, numpy,
   python-dotenv, pdfplumber/pypdf, beautifulsoup4, pyyaml — NO
   langgraph/chromadb/playwright/tiktoken); the launcher gets a
   `--standalone` smoke mode (gateway mount skipped by flag, proving
-  the cut line drops cleanly); CI (GitHub Actions, py3.11, the
-  `tests/webui` subset against a clean venv — the clean-venv run IS
-  the proof the dependency set shrank). Also: `_vendor/config.py`
-  lands here (slim memory_root + webui settings, no agent fields, no
-  PLANNER_MODEL) — the conftest shim of v1.28.12 retires with it.
+  the cut line drops cleanly; a missing data root REFUSES to start or
+  takes an explicit `--allow-empty-data` — the fresh standalone has
+  no agent repo to seed it, and an accidental empty root must not
+  boot as "healthy"); CI (GitHub Actions, py3.11, the `tests/webui`
+  subset + the moved trees' OWN engine test directories against a
+  clean venv — the clean-venv run IS the proof the dependency set
+  shrank, and `test_boundary` runs in it too). The acceptance gate
+  (the wave-2 reviews' upgrade of "clean venv"): build the wheel,
+  install it in a FRESH venv, run it from OUTSIDE the checkout with
+  the original repo unimportable, exercise the HTML/HTMX/JSON and
+  sync-status paths, verify templates/static/themes/locales ship IN
+  the artifact, and verify `WEBUI_DATA_ROOT` points at the intended
+  tree with no fallback dir created. Also: `_vendor/config.py` lands
+  here (slim memory_root + webui settings, no agent fields, no
+  PLANNER_MODEL — a pinned attribute contract, not "the config class
+  minus some fields") — the conftest shim of v1.28.12 retires with
+  it.
 - **Phase 1.5 — app.js split (pre-cut, zero-Python, zero-contract).**
   10,990 lines / 207 top-level functions / 64 globals (the reviewers'
   measured numbers — the "~7k" in older docs was stale) — the 55
@@ -279,19 +384,28 @@ from webui._vendor.report_fmt import apply_fmt, fmt_brl, fmt_int, fmt_num, fmt_p
   `ports.py` repoints; `app.py`'s gateway try-block drops (the
   unauthenticated /chat //task //ws surface stops existing — the
   docs SAY the posture changed, they don't keep warning about routes
-  that are gone); the DB root points at the existing `memory_db/`
-  via `WEBUI_DATA_ROOT` (§9's handoff runbook); `tests/webui` moves
+  that are gone); the data root points at the moved slice via
+  `WEBUI_DATA_ROOT` (§9's handoff runbook — the standalone's
+  `database/` root, the WebUI's SLICE only; the agent's own DBs stay
+  in `memory_db/` with the agent); `tests/webui` moves
   with it (the boundary test keeps enforcing the now-internal rules:
   the INVENTORY rows for wholesale trees become no-ops that still
   guard the internal layering); agent repo keeps everything else,
-  including its own `core/`, `tools/`, `server.py`.
+  including its own `core/`, `tools/`, `skills/`, `data_sources/`,
+  `server.py` — the trees are duplicated at the cut (the agent keeps
+  working), and the two copies converge when the package replaces
+  the in-repo webui (Phase 4).
 - **Phase 4 — post-cut governance.** Decide the upstream relationship
   for `data_sources`/`skills` (fork-and-own vs. shared subtree vs.
   private package), split the CHANGELOG streams, version the
   standalone (it starts where the WebUI left: v1.28.x lineage
   continues), keep `test_boundary.py`'s inventory as the standalone's
   own import discipline, decide the shared-leaf formatter question
-  (§4.5), and ship the API + MCP surface (§8).
+  (§4.5), and ship the API + MCP surface (§8). The upstream decision
+  now has a DIRECTION (v1.28.14, the user's): the standalone becomes
+  a PUBLISHED PACKAGE and the agent repo eventually consumes it,
+  replacing its in-repo `webui/` — the trees stay duplicated until
+  that swap, then converge.
 
 ## 7 · Risks & open questions
 
@@ -306,12 +420,17 @@ from webui._vendor.report_fmt import apply_fmt, fmt_brl, fmt_int, fmt_num, fmt_p
    (`WEBUI_DATA_ROOT`, `WEBUI_ALLOW_LAN`, `WEBUI_NO_SYNC`, port) and
    ships a `.env.example`.
 3. **The sync engines' CLI surface.** Some engines have `python -m`
-   entry points that may assume the agent repo layout (e.g.
-   `core.db_wal` — referenced only in a preflight HINT string today,
-   not imported by webui). Phase 2 audit covers it.
-4. **WAL setup.** The launcher (`webui.py`) runs the WAL setup; the
-   ported `run.py` needs that same step (it's already in the WebUI's
-   own launcher, not `core` — verify at Phase 1).
+   entry points that may assume the agent repo layout (`core.db_wal`
+   keeps a preflight HINT string + the launcher import — §4.1/§7.4).
+   Phase 2 audit covers it.
+4. **WAL setup.** [v1.28.14 — corrected] The launcher runs the WAL pass
+   over the ONE chain's resolved root (`resolve_data_root()` →
+   `core.db_wal.enable_wal_on_all_dbs(memory_root=root)`); the
+   `core.db_wal` import itself is launcher-owned and ports into
+   `run.py` (§4.1). The wave-2 review caught the old claim being wrong
+   in BOTH directions: the import was real (not a preflight hint), and
+   the root it walked ignored `WEBUI_DATA_ROOT` (a moved-tree WAL
+   setup would touch the agent's DBs, not the standalone's).
 5. **Vendored JS + themes/locales** are already self-contained — no
    risk.
 6. **Version lineage.** Keep the CHANGELOG contiguous across the cut
@@ -326,6 +445,14 @@ from webui._vendor.report_fmt import apply_fmt, fmt_brl, fmt_int, fmt_num, fmt_p
    already warns on it; the policy (a newer `user_version` than the
    app knows = refuse to run, not "empty pages") gets documented with
    §9's runbook.
+9. **The WebUI's slice vs the agent's own state** ([v1.28.14] — the
+   wave-2 review's §9 correction): `memory_db/` also holds the
+   AGENT's own files (`agent.db`, `task.db`, `sleep_learn_db`,
+   `memory_audit.db`, `gateway_tasks.db`, `chroma/`,
+   `understand/chroma/`). They NEVER move — §9 moves the WebUI's
+   slice only, and the agent's `MEMORY_ROOT` keeps pointing at what
+   stays. A whole-root "RENAME" would break the agent's MCP server,
+   memory engine and kgraph mid-flight — the runbook says so now.
 
 ## 8 · The standalone's API + MCP surface (the simple-machine rule)
 
@@ -365,33 +492,148 @@ opt-in). "Basic agent functions" — if they ever come — grow from this
 same read-only surface (tools that ANSWER questions), never from
 re-importing the agent repo's tool machinery.
 
+**[v1.28.14] The SDK amendment (the wave-2 reviews' point — taken).**
+The "three message shapes, no SDK" framing is WITHDRAWN: a compliant
+MCP server still needs the initialization lifecycle, protocol-version
+negotiation, capability declarations, notifications, error handling
+and correct stdio transport — hand-rolling a spec you don't own is a
+rewrite in disguise. The server uses the official minimal `mcp` SDK
+(already an agent-repo dependency — `mcp.json`, FastMCP), stdio,
+read-only. The per-tool contract gaps the reviews listed land in the
+Phase 4 design notes: explicit quote dates/units/null semantics
+(`cotacao`, `indicadores`), range + point limits (`historico_precos`),
+pagination + ticker normalization (`listar_instrumentos`), account
+scoping + local/stdio-only for `carteira_resumo` (read-only is not
+harmless — it exposes personal portfolio data), stable ranking ids,
+stale-vs-unavailable (`sync_status`). And the HTTP side: before the
+first external consumer, `__version__` + an `API_VERSION` field in
+the `/adapters` manifest + the `/api/webui/` no-prefix decision are
+settled (versioning AFTER the cut is a breaking change; now it's a
+constant), the per-family alias endpoints get deprecated in API.md at
+the cut, and any machine-facing endpoint that would force parsing
+PT-BR strings ships typed values instead (the `*_raw` companions stay
+the sanctioned numeric exception).
+
 ## 9 · The DB handoff runbook (the cut's operational step)
 
-`memory_db/` is gitignored state — the PRODUCT, not a cache. The cut
-does not copy it; it MOVES it (one writer, ever). The runbook:
+The data root is gitignored state — the PRODUCT, not a cache. The cut
+does not copy it; it MOVES it (one writer, ever). The wave-2 reviews
+corrected the runbook's scope and gave it its rollback; both are in.
 
-1. **Freeze writes** — stop the WebUI, the sync scheduler, every
-   background job touching the DBs.
+**THE SLICE (v1.28.14's correction):** the move is the WEBUI's SLICE
+only — `b3/`, `bcb/`, `cvm/`, `ddm/`, `cache/` (the payload cache),
+`webui_settings.json`, `webui_portfolio.json`. The agent's OWN state
+never moves: `agent.db`, `task.db`, `sleep_learn_db`,
+`memory_audit.db`, `gateway_tasks.db`, `chroma/`, `understand/chroma/`
+stay in `memory_db/` with the agent (`MEMORY_ROOT` keeps pointing at
+them — a whole-root rename would break the agent's MCP server, memory
+engine and kgraph mid-flight).
+
+1. **Freeze writes** — stop accepting new sync jobs, DRAIN the active
+   workers (the scheduler's stop must JOIN, not just signal — Phase 2's
+   lifecycle work), stop the WebUI, stop the agent, every background
+   job touching the DBs. The git tag of the last green agent commit is
+   cut BEFORE this step.
 2. **Checkpoint WAL** — `PRAGMA wal_checkpoint(TRUNCATE)` on every DB
    (a WAL-mode DB can hold committed transactions in its `-wal` file;
    copying only the `.db` loses them).
-3. **Checksum** — record size + row counts per DB (the preflight
-   panel IS this report — run it before and after).
-4. **RENAME, don't copy** — the old tree must never be writable again
-   (two writers = forked DBs; the rename makes the old path dead).
-5. **Validate** — re-run the preflight panel against the new root
-   (`WEBUI_DATA_ROOT` set): every DB present, every expected table
-   present, `user_version` known, row counts match the freeze report.
-6. **Switch** — the standalone's config points at the moved root; the
-   old app can no longer reach it.
+3. **Checksum** — the frozen report: per DB, size + SHA-256 after the
+   checkpoint, `journal_mode`, `PRAGMA user_version`, `PRAGMA
+   integrity_check`, table list, real `COUNT(*)` on the critical tables
+   (the preflight panel's `MAX(rowid)` is a cheap sanity probe, NOT a
+   migration-integrity proof — the wave-2 review's point); the two JSON
+   stores get the same report (size + SHA-256 + JSON validity — they
+   are the single most irreplaceable files in the tree; [v1.28.14] the
+   panel checks them now). The manifest is written OUTSIDE the moved
+   tree.
+4. **MOVE the slice, don't copy** — the slice's old paths must never be
+   writable again (two writers = forked DBs). The standalone's root is
+   `database/` (§5's rename). Cross-volume: a rename is not atomic
+   across volumes — freeze + verified copy (compare the SHA-256
+   manifest) + only then delete the source.
+5. **Validate** — re-run the panel (the same checksum manifest) against
+   the new root (`WEBUI_DATA_ROOT` set): every DB present, every
+   expected table present, `user_version` known, checksums + counts
+   match the freeze report.
+6. **Switch + ROLLBACK PLAN** — the standalone's `WEBUI_DATA_ROOT`
+   points at the moved root. Rollback = re-point `WEBUI_DATA_ROOT` at
+   the untouched original root (no `.bak` trees, per INSTRUCTIONS #12)
+   — the checksum manifest is the arbiter of what a partial move left
+   behind.
 
-The preflight panel (root source + DB inventory + drift guard) is the
-runbook's instrument panel — that is why the v1.28.12 round hardened
-it.
+The preflight panel (root source + DB inventory + the JSON stores + the
+DB-source row + the drift guard) is the runbook's instrument panel —
+that is why the v1.28.12 + v1.28.14 rounds hardened it.
+
+## 9b · The DB source plan — file today, PostgreSQL later
+
+The v1.28.14 direction: the memory stays readable from the SQLite
+FILES as it is, and the SAME data must eventually be readable from an
+EXTERNAL database (docker-hosted) — first by the WebUI, later by the
+agent itself. NO migration happens yet; this section + the contract in
+code are the ground it stands on.
+
+**The contract (shipped in v1.28.14):**
+
+- `MEMORY_ROOT` (the agent's own `.env` var — same way the agent does
+  it) stays the canonical FILES root for both the agent and the WebUI;
+  `WEBUI_DATA_ROOT` still overrides it for the WebUI/standalone (and
+  `.env` beats the process env — the core.config Windows fix, so the
+  documented precedence is .env-first).
+- `WEBUI_DB_SOURCE` = `file` (default) | `external` — recognized,
+  validated, fail-loud in `data_sources/_base.catalog.db_source()`:
+  an unknown value, `external` without `WEBUI_DB_URL`, or a non-
+  PostgreSQL URL raise ValueError (a typo must never silently read
+  files while the operator believes an external DB answers).
+- `external` REFUSES TO START (the launcher gate + a FAIL row on the
+  preflight panel): the external read path arrives with the migration
+  phase — starting anyway (silently reading the SQLite files) would be
+  exactly the half-configured fork the data-root contract exists to
+  kill. A `WEBUI_DB_URL` set while `source=file` only WARNS at startup
+  (staged for the migration, ignored until then). The URL never echoes
+  credentials (`catalog.db_url_masked()` — logs and the panel show
+  `postgresql://…@host/db`).
+
+**Why PostgreSQL** (the decision, from the current architecture — 26
+SQLite DBs of relational tables + 2 JSON stores, read through
+per-domain engines with hand-written SQL):
+
+- the smallest honest step: same relational model, WAL-style
+  concurrent readers (the semantics the launcher already sets up
+  pragmatically in SQLite), first-class psycopg/SQLAlchemy support,
+  JSONB for the two JSON stores, `pg_dump` for backups, one docker
+  image + a volume + a healthcheck (the migration phase ships the
+  compose file);
+- rejected: MySQL/MariaDB (the weaker JSON story, the licensing
+  split), MongoDB (document model ≠ the tables + SQL the engines
+  speak), DuckDB (file-bound analytics, not a server), and
+  SQLite-on-a-network-share (documented corruption risk — and
+  "external" exists precisely because WebUI + agent must read the
+  same data from two processes without forking it).
+
+**The migration phase (NOT now) — the shape:**
+
+1. DDL per domain (the catalogs' CREATE TABLEs translated; JSONB
+   variants for the 2 stores);
+2. a one-shot import from the frozen SQLite slice (§9's checksummed
+   freeze — pgloader or a small Python importer);
+3. the engines' READ paths grow the external branch (per-domain
+   psycopg connections; the SQL is mostly shared, the placeholders
+   and a few pragmas differ) — with a dual-read verification against
+   the files before any switch;
+4. flip `WEBUI_DB_SOURCE=external` (the gate already refuses until
+   this is real — the flag can never lie);
+5. the agent adopts the same contract later (it lives in
+   `data_sources/_base/catalog.py`, the tree the agent keeps its own
+   copy of; the agent-side wiring is a post-cut decision).
+
+**The rename:** in the standalone the data folder is `database/` (§5)
+— the WebUI's data is not the agent's "memory".
 
 ## 10 · The review disagreements (recorded, not litigated)
 
-The v1.28.12 reviews' findings that were deliberately NOT taken:
+The v1.28.12 reviews' findings that were deliberately NOT taken (the
+v1.28.14 wave-2 ones are items 6-9):
 
 1. **"The seam must cover `skills.*`/`data_sources.*` too"** (openai,
    deepseek, mimo, mistral) — they assume the standalone takes only
@@ -415,6 +657,29 @@ The v1.28.12 reviews' findings that were deliberately NOT taken:
 5. **"Split app.js before anything else"** (verifier, minimax) —
    scheduled as Phase 1.5, but AFTER the packaging trial: the split is
    zero-Python churn and does not gate the cut's correctness.
+6. **"Start the standalone at v2.0.0"** (mistral, wave 2) —
+   contradicts §7.6's recorded decision: the CHANGELOG stays contiguous,
+   the v1.28.x lineage continues, and the standalone's first release
+   points back at the agent-repo history. Re-litigable with §7.6 on the
+   table.
+7. **"Route the gateway mount through ports.py"** (mistral, wave 2 —
+   again) — §10.2 already adjudicated it: the mount IS the cut line, and
+   the standalone simply won't have it. Third raise, same verdict.
+8. **"A `webui/_vendor/catalog.py` wrapper for the DB path"** (mistral,
+   wave 2) — the resolver lives in `data_sources/_base/catalog.py`,
+   which moves WITH the wholesale trees; wrapping it in webui would
+   fork the ONE contract one home exists to protect. The real gap the
+   reviews found (the trees' own `core.config` import) is handled where
+   it lives (§4.7).
+9. **Known limit, accepted for now** (deepseek + minimax, wave 2 — the
+   computed-path bypasses): the boundary guard pins literal strings and
+   f-string static parts only; `".".join(...)`-built and variable-rooted
+   dynamic imports are invisible to the static walk (the probes proved
+   it — four ways around the guard, all executed). The candidate fix is
+   a runtime meta-path guard test (a subprocess importing `webui.app`
+   with a finder raising on the four roots) + the REPO-resolution and
+   bare-root-regex fixes. Scheduled as the guard-hardening round — NOT
+   snuck into v1.28.14 (the DB-source groundwork keeps its scope).
 
 ---
 

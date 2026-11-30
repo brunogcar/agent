@@ -77,10 +77,20 @@ webui/static/             app.css · app.js (the ONE client file) ·
   inventories are hand-maintained (the one-shot generator retired in
   v1.28.13 — `git show 4bc430e:scripts/regen_boundary_inventory.py`
   brings the walk back).
-- **The data root** (v1.28.12) — `WEBUI_DATA_ROOT` env var beats
-  everything; `core.config`'s `MEMORY_ROOT` next; the cwd fallback
-  warns on stderr + shows as ⚠ on the preflight panel (silent DB forks
-  are the #1 spin-off risk — SPINOFF.md §9's runbook).
+- **The data root** (v1.28.12 + v1.28.14) — ONE chain, one home
+  (`data_sources/_base/catalog.resolve_data_root()`): `WEBUI_DATA_ROOT`
+  env var beats everything; `core.config`'s `MEMORY_ROOT` next; the cwd
+  fallback warns on stderr + shows as ⚠ on the preflight panel. Every
+  consumer rides it — the domain DB dirs, the two JSON stores
+  (`webui_settings.json` / `webui_portfolio.json` via `data_file()`) and
+  the launcher's WAL pass (the wave-2 reviews proved the private copies
+  forked). Silent DB forks are the #1 spin-off risk — SPINOFF.md §9.
+- **The DB source** (v1.28.14) — `WEBUI_DB_SOURCE` (`file`, the default
+  | `external`) + `WEBUI_DB_URL`: the file-today/external-later contract
+  (SPINOFF.md §9b) — validated fail-loud (`catalog.db_source()`), shown
+  on the preflight panel, URL credentials never echoed; `external`
+  (PostgreSQL, the decided engine) is the future migration phase and the
+  launcher refuses to start on it until then.
 - **The adapters manifest** (v1.28.12) — `GET /api/webui/adapters`
   serves the registry's own key/family/label/generic snapshot: the
   server's contract is self-describing, consumers validate their keys
@@ -95,4 +105,5 @@ python webui.py            # http://127.0.0.1:8000/webui  (loopback-only
 
 `--no-sync` skips the startup freshness check; `--reload` for dev.
 Never `uvicorn webui.app:create_app` directly — the launcher sets up
-sys.path and WAL first.
+sys.path, the DB-source gate (`WEBUI_DB_SOURCE`/`WEBUI_DB_URL`, v1.28.14)
+and WAL first.

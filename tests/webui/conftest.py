@@ -99,8 +99,14 @@ def _bridge(root: Path, pairs: list[tuple[str, str]]) -> None:
 @pytest.fixture()
 def memory_root(tmp_path, monkeypatch):
     """An isolated memory_root (no synced DBs — every section degrades
-    alone against it)."""
+    alone against it).
+
+    [v1.28.14] WEBUI_DATA_ROOT is cleared too: the JSON stores ride the
+    ONE catalog chain now (env beats the patched cfg.memory_root), so an
+    ambient env var would silently break this fixture's isolation
+    contract."""
     from core.config import cfg
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
     monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
     return tmp_path
 

@@ -137,17 +137,17 @@ _COTAHIST_ERR = ("Cotações do pregão indisponíveis — sincronize a fonte "
                  "ver Valor Hoje e Lucro.")
 
 
-# ── storage path (same resolution chain as settings.py) ──────────────────────
+# ── storage path (the ONE catalog chain — v1.28.14) ──────────────────────────
 def _portfolio_path() -> Path:
-    """memory_db/webui_portfolio.json (cfg.memory_root, cwd fallback)."""
-    try:
-        from webui.ports import cfg
-        memory_root = getattr(cfg, "memory_root", None)
-    except Exception:
-        memory_root = None
-    if memory_root:
-        return Path(memory_root) / "webui_portfolio.json"
-    return Path.cwd() / "memory_db" / "webui_portfolio.json"
+    """memory_db/webui_portfolio.json — via ``data_sources/_base.catalog``
+    ([v1.28.14] the ONE chain, same as _settings_path: WEBUI_DATA_ROOT
+    beats the agent config's MEMORY_ROOT, cwd fallback warns. The old
+    local copy ignored WEBUI_DATA_ROOT — the wave-2 external review
+    proved the §9 handoff would move the SQLite DBs and leave the
+    PORTFOLIO behind: the standalone would boot with an empty carteira
+    and default settings, silently — the worst fork of them all)."""
+    from data_sources._base.catalog import data_file
+    return data_file("webui_portfolio.json")
 
 
 def _empty_store() -> dict[str, Any]:

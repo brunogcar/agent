@@ -34,10 +34,11 @@ Wiring (every setting below actually does something — no dead knobs):
   - logs.buffer           → SystemLog ring-buffer size (applies live)
 
 Storage: ONE JSON file (``memory_db/webui_settings.json`` — the same
-memory_root every data_source DB lives under), written via
-core.atomic_write (temp file + os.replace — readers never see a partial
-file). Reads are an in-memory dict refreshed on mtime change; the file is
-tiny so a full re-read per change is free.
+memory_root every data_source DB lives under, resolved through the ONE
+catalog chain since v1.28.14: WEBUI_DATA_ROOT > MEMORY_ROOT > cwd),
+written via core.atomic_write (temp file + os.replace — readers never
+see a partial file). Reads are an in-memory dict refreshed on mtime
+change; the file is tiny so a full re-read per change is free.
 
 Labels/help are PT-BR by design (the WebUI's stated i18n position: the
 shell is bilingual, content is pt-BR — these are content).
@@ -52,17 +53,16 @@ from typing import Any
 
 from webui.ports import atomic_write
 
-# ── storage path (same resolution chain as data_sources/_base/catalog) ───────
+# ── storage path (the ONE catalog chain — v1.28.14) ──────────────────────────
 def _settings_path() -> Path:
-    """memory_db/webui_settings.json (cfg.memory_root, cwd fallback)."""
-    try:
-        from webui.ports import cfg
-        memory_root = getattr(cfg, "memory_root", None)
-    except Exception:
-        memory_root = None
-    if memory_root:
-        return Path(memory_root) / "webui_settings.json"
-    return Path.cwd() / "memory_db" / "webui_settings.json"
+    """memory_db/webui_settings.json — via ``data_sources/_base.catalog``
+    ([v1.28.14] the ONE chain: WEBUI_DATA_ROOT beats the agent config's
+    MEMORY_ROOT, cwd fallback warns. The old local copy ignored
+    WEBUI_DATA_ROOT — the wave-2 external review proved the §9 handoff
+    would move the SQLite DBs and leave this file behind, silently
+    forking every setting)."""
+    from data_sources._base.catalog import data_file
+    return data_file("webui_settings.json")
 
 
 # ── THE schema — adding a setting = one dict entry here ──────────────────────

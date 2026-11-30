@@ -26,6 +26,15 @@ Usage:
 Security note [v1.5]: the app is loopback-only by default. To bind a
 non-loopback host (--host 0.0.0.0) you must ALSO set WEBUI_ALLOW_LAN=1 —
 the gateway routes (/task, /chat, /ws) run agent tools unauthenticated.
+
+Data source note [v1.28.14]: WEBUI_DB_SOURCE=file (the SQLite files under
+the ONE resolved data root — WEBUI_DATA_ROOT > MEMORY_ROOT (.env) > cwd
+fallback) is the only working mode today; WEBUI_DB_SOURCE=external
+(PostgreSQL via WEBUI_DB_URL) is the future migration phase
+(docs/webui/SPINOFF.md §9b) and the launcher REFUSES to start on it
+until then — fail-loud on purpose: a half-configured external must
+never silently read the files (that is the fork scenario the data-root
+contract exists to kill).
 """
 from __future__ import annotations
 
@@ -37,6 +46,32 @@ from pathlib import Path
 _AGENT_ROOT = Path(__file__).resolve().parent
 if str(_AGENT_ROOT) not in sys.path:
     sys.path.insert(0, str(_AGENT_ROOT))
+
+
+def _data_source_gate() -> int:
+    """[v1.28.14] Validate the DB source contract BEFORE anything touches
+    the data (SPINOFF.md §9b). Returns 0 to proceed; 2 = refuse (the exit
+    code uvicorn never sees because we exit first — fail-loud beats a
+    half-configured start)."""
+    from data_sources._base.catalog import DB_SOURCE_EXTERNAL, db_source, db_url_masked
+    try:
+        source, url = db_source()
+    except ValueError as e:
+        print(f"[startup] ERRO: {e}", file=sys.stderr)
+        return 2
+    if source == DB_SOURCE_EXTERNAL:
+        print("[startup] ERRO: WEBUI_DB_SOURCE=external — a leitura externa "
+              "(PostgreSQL) chega com a fase de migração "
+              "(docs/webui/SPINOFF.md §9b); hoje o WebUI lê os arquivos "
+              "SQLite. Use WEBUI_DB_SOURCE=file para iniciar.",
+              file=sys.stderr)
+        return 2
+    if url:
+        print(f"[startup] AVISO: WEBUI_DB_URL definido ({db_url_masked(url)}) "
+              "mas WEBUI_DB_SOURCE=file — a URL fica guardada para a fase "
+              "de migração (docs/webui/SPINOFF.md §9b); as leituras seguem "
+              "nos arquivos SQLite.", file=sys.stderr)
+    return 0
 
 
 def main() -> None:
@@ -54,14 +89,25 @@ def main() -> None:
         print("uvicorn not installed. Run: pip install uvicorn fastapi", file=sys.stderr)
         raise SystemExit(1)
 
+    # ── [v1.28.14] The DB source gate — BEFORE any data access ───────────
+    if (rc := _data_source_gate()) != 0:
+        raise SystemExit(rc)
+
     # ── Critical: SQLite WAL mode BEFORE any request ────────────────────────
     # Concurrent reads (WebUI) + background sync writes need WAL or you get
     # `database is locked`. Idempotent — safe to run on every startup.
+    # [v1.28.14] The root comes from the ONE catalog chain now — the wave-2
+    # external reviews proved the launcher's WAL pass walked
+    # core.config's root while the engines honored WEBUI_DATA_ROOT: the WAL
+    # setup could scan a DIFFERENT tree than the app reads/writes.
     try:
         from core.db_wal import enable_wal_on_all_dbs
-        enabled, already, failed = enable_wal_on_all_dbs()
-        print(f"[startup] SQLite WAL: {enabled} enabled, {already} already WAL, {failed} failed",
-              file=sys.stderr)
+        from data_sources._base.catalog import resolve_data_root
+        _wal_root, _root_label = resolve_data_root()
+        enabled, already, failed = enable_wal_on_all_dbs(
+            memory_root=_wal_root)
+        print(f"[startup] SQLite WAL: {enabled} enabled, {already} already "
+              f"WAL, {failed} failed (root: {_wal_root})", file=sys.stderr)
         if failed:
             print(f"[startup] WARNING: {failed} DBs failed WAL setup (may be read-only or locked)",
                   file=sys.stderr)
