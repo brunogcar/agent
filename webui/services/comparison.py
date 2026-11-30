@@ -683,7 +683,7 @@ def _best_indices(values: list[Any], best: str | None, pos_only: bool) -> list[i
 def _fmt(value: Any, spec: str) -> str:
     """apply_fmt that never raises ("—" on None/garbage)."""
     try:
-        from tools.report_ops.formats import apply_fmt
+        from webui.ports import apply_fmt
         return apply_fmt(value, spec)
     except Exception:
         return "—" if value is None else str(value)

@@ -38,10 +38,10 @@ import time
 from datetime import date
 from typing import Any
 
-from tools.report_ops.formats import fmt_num
+from webui.ports import fmt_num
 
 from webui.services.portfolio import portfolio_service
-from webui.services.macro import _brl2, _fmt_date
+from webui.services._fmt import brl2 as _brl2, fmt_date as _fmt_date
 
 # ── price maps (cotahist price_series, cached) ───────────────────────────────
 

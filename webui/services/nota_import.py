@@ -33,7 +33,7 @@ from typing import Any
 
 # ONE ticker definition for every layer (the v1.22 lesson — B3SA3/BDRs).
 from webui.validators import TICKER_RE
-from tools.report_ops.formats import fmt_num
+from webui.ports import fmt_num
 
 # ── number grammar (PT-BR: "." thousands, "," decimals) ──────────────────────
 

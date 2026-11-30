@@ -23,10 +23,10 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from tools.report_ops.formats import fmt_num
+from webui.ports import fmt_num
 
 from webui.services.portfolio import portfolio_service
-from webui.services.macro import _brl2, _fmt_date
+from webui.services._fmt import brl2 as _brl2
 
 
 def _scope_accounts(snap: dict, scope: str) -> list[dict]:

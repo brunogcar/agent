@@ -65,7 +65,7 @@ from data_sources.cvm.fre.query_engine import (
 from skills.cvm.shareholders.modes.equity_structure import (
     equity_structure as _dfp_equity_structure,
 )
-from tools.report_ops.formats import fmt_brl, fmt_int, fmt_pct
+from webui.ports import fmt_brl, fmt_int, fmt_pct
 
 # Palette (same accents as the static dashboard / the rest of the UI).
 _COLOR_FF = "#0d9488"       # teal   — % Total circulação (free float)
@@ -97,20 +97,9 @@ _HOLDERS_CAP = 60
 
 
 # [v1.9] ISO date detector — same convention as options.py (v1.8 fix1).
-_ISO_DATE_RE = _re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-
-def _fmt_date(s: Any) -> Any:
-    """ISO "2026-12-31" → "31/12/2026" (padrão brasileiro).
-
-    Non-ISO values (None, "-", "", already formatted) pass through
-    untouched so degraded paths keep their placeholders. Chart labels are
-    the deliberate exception — they ship ISO and the client formats the
-    axis ticks + tooltip titles (v1.8 fix1 convention).
-    """
-    if isinstance(s, str) and _ISO_DATE_RE.match(s):
-        return f"{s[8:10]}/{s[5:7]}/{s[:4]}"
-    return s
+# [v1.28.11] the shared cell formatters moved to their ONE home
+# (webui/services/_fmt.py — the spin-off prep round):
+from webui.services._fmt import fmt_date as _fmt_date
 
 
 def _log_err(where: str, e: BaseException) -> None:

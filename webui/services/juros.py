@@ -134,13 +134,9 @@ _MONTHS_TABLE = 24   # overview comparison table window (macro precedent)
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
-def _br_month(ym: Any) -> Any:
-    """'2026-11' → 'nov/2026' (short PT-BR month, sortable by _valSortKey)."""
-    if isinstance(ym, str) and len(ym) == 7 and ym[4] == "-":
-        m = int(ym[5:7])
-        if 1 <= m <= 12:
-            return f"{_BR_MONTHS[m - 1]}/{ym[0:4]}"
-    return ym
+# [v1.28.11] the shared cell formatters moved to their ONE home
+# (webui/services/_fmt.py — the spin-off prep round):
+from webui.services._fmt import br_month as _br_month
 
 
 def _series(slug: str) -> dict[str, Any] | None:

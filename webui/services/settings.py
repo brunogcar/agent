@@ -50,13 +50,13 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from core.atomic_write import atomic_write
+from webui.ports import atomic_write
 
 # ── storage path (same resolution chain as data_sources/_base/catalog) ───────
 def _settings_path() -> Path:
     """memory_db/webui_settings.json (cfg.memory_root, cwd fallback)."""
     try:
-        from core.config import cfg
+        from webui.ports import cfg
         memory_root = getattr(cfg, "memory_root", None)
     except Exception:
         memory_root = None

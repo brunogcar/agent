@@ -28,10 +28,14 @@ and memorizing) and its gaps get fixed, not copied:
                     verde/vermelho por sinal de CADA investidor — os 4
                     do estático consolidados + Outros, que o estático
                     só mostrava como coluna da tabela diária — e, desde
-                    [v1.28.10], ABAIXO de cada um o ACUMULADO MENSAL
-                    (um ponto por mês) e o ACUMULADO ANUAL (a linha YTD
-                    que reseta em 1º de janeiro), ambos com a linha que
-                    fica VERDE acima de zero e VERMELHA abaixo)
+                    [v1.28.10], os dois ACUMULADOS por investidor; desde
+                    [v1.28.11] em TRÊS BLOCOS de cinco: os 5 fluxos
+                    diários primeiro, depois os 5 ACUMULADOS MENSAIS
+                    (a soma corrida dentro do mês com DATAS DIÁRIAS no
+                    eixo — reseta a cada virada de mês), depois os 5
+                    ACUMULADOS ANUAIS (a linha YTD que reseta em 1º de
+                    janeiro) — todos com a linha que fica VERDE acima
+                    de zero e VERMELHA abaixo)
 
 Every method returns the v1.7 FLAT contract payload
 (``{"status": "ok", "kpis"?, "sections"}``) and takes NO ticker — the
@@ -116,25 +120,13 @@ _KPI_INVESTORS = [i for i in _INVESTORS if i[0] != "outros"]
 _C_POS = "#22c55e"   # green — positive day (buy)
 _C_NEG = "#ef4444"   # red   — negative day (sell)
 
-_BR_MONTHS = ("jan", "fev", "mar", "abr", "mai", "jun",
-              "jul", "ago", "set", "out", "nov", "dez")
-
-
 # ── helpers ─────────────────────────────────────────────────────────────────
-def _fmt_date(s: Any) -> Any:
-    """ISO YYYY-MM-DD → dd/mm/yyyy (v1.8 fix1 convention; passthrough)."""
-    if isinstance(s, str) and len(s) == 10 and s[4] == "-" and s[7] == "-":
-        return f"{s[8:10]}/{s[5:7]}/{s[0:4]}"
-    return s
-
-
-def _br_month(ym: Any) -> Any:
-    """'2026-11' → 'nov/2026' (short PT-BR month, sortable by _valSortKey)."""
-    if isinstance(ym, str) and len(ym) == 7 and ym[4] == "-":
-        m = int(ym[5:7])
-        if 1 <= m <= 12:
-            return f"{_BR_MONTHS[m - 1]}/{ym[0:4]}"
-    return ym
+# [v1.28.11] the shared cell formatters moved to their ONE home
+# (webui/services/_fmt.py — the spin-off prep round):
+from webui.services._fmt import (
+    br_month as _br_month,
+    fmt_date as _fmt_date,
+)
 
 
 def _snapshot() -> dict[str, Any]:
@@ -518,18 +510,27 @@ class FluxoService:
         comparison chart the colors distinguish investors, here they
         distinguish direction.
 
-        [v1.28.10] Below each daily chart, the two ACUMULADOS the user
-        asked for — both line charts whose SEGMENTS paint green while
-        the line runs above 0 and red below (the ``signLine`` dataset
-        flag — renderValChart installs Chart.js's per-segment
-        borderColor a JSON payload can't carry):
-          - acumulado MENSAL — one point per month (the month's net
-            total; the Mensal subtab's own bucketing, one investor at a
-            time) — "a line that becomes green when positive, above 0
-            and red when negative";
+        [v1.28.10] The two ACUMULADOS the user asked for joined the
+        family — line charts whose SEGMENTS paint green while the line
+        runs above 0 and red below (the ``signLine`` dataset flag —
+        renderValChart installs Chart.js's per-segment borderColor a
+        JSON payload can't carry).
+
+        [v1.28.11] THE ORDER FIX (the user's verdict: "almost good"):
+        the interleaved per-investor trios (diário + mensal + anual × 5)
+        become three SETS of five — the 5 FLUXO DIÁRIO charts first, then
+        the 5 ACUMULADO MENSAL, then the 5 ACUMULADO ANUAL — and the
+        mensal switches from one point per month (the month bucket) to
+        the running month-to-date line on DAILY dates ("with daily
+        dates not monthly") — the monthly twin of the anual's own
+        sawtooth: the line resets at each month's 1st, climbs pregão by
+        pregão, and the next reset drops it back to zero:
+          - acumulado MENSAL — the running MTD line, one point per
+            session, resetting at each month turn (the Mensal subtab's
+            sawtooth, per investor), best/worst month in the
+            description;
           - acumulado ANUAL — the running YTD line that resets each
-            January 1st (the Anual subtab's own sawtooth, per investor),
-            same green-above / red-below coloring.
+            January 1st (the Anual subtab's own sawtooth, per investor).
         """
         snap = _snapshot()
         if "_error" in snap:
@@ -538,6 +539,7 @@ class FluxoService:
         obs = snap["observations"]
         labels = [o["ref_date"] for o in obs]
 
+        # SET 1 — the five FLUXO DIÁRIO charts (v1.13 shape, unchanged)
         sections = []
         for f, label, _color in _INVESTORS:
             data = [o.get(f) for o in obs]
@@ -556,56 +558,62 @@ class FluxoService:
                 ),
             ))
 
-            # ── [v1.28.10] acumulado mensal — the month buckets ──
-            months: dict[str, float] = {}
+        # SET 2 — the five ACUMULADO MENSAL (running MTD on daily dates)
+        for f, label, _color in _INVESTORS:
+            m_labels: list[str] = []
+            m_data: list[float] = []
+            state, current_month = 0.0, ""
             for o in obs:
                 ym = o["ref_date"][:7]
+                if ym != current_month:       # the month's 1st session
+                    current_month = ym        # resets the MTD state
+                    state = 0.0
                 v = o.get(f)
                 if v is not None:
-                    months[ym] = months.get(ym, 0.0) + v
-            ym_list = sorted(months)
-            m_data = [round(months[ym], 2) for ym in ym_list]
+                    state += v
+                m_labels.append(o["ref_date"])
+                m_data.append(round(state, 2))
             m_points = [_C_POS if v >= 0 else _C_NEG for v in m_data]
+            months: dict[str, float] = {}
+            for o in obs:
+                v = o.get(f)
+                if v is not None:
+                    ym = o["ref_date"][:7]
+                    months[ym] = months.get(ym, 0.0) + v
             m_best = max(months.values()) if months else None
             m_worst = min(months.values()) if months else None
-            sections.append(chart_section(
+            sections.append(_range_chart(
                 f"{label} — acumulado mensal",
-                {
-                    "type": "line",
-                    "data": {
-                        # raw YYYY-MM labels — renderValChart formats
-                        # them as nov/2026 (the month-axis convention)
-                        "labels": ym_list,
-                        "datasets": [{
-                            "label": label, "data": m_data,
-                            "borderColor": _C_POS,
-                            "backgroundColor": _C_POS,
-                            "pointBackgroundColor": m_points,
-                            "pointBorderColor": m_points,
-                            "signLine": True,
-                            "borderWidth": 2, "pointRadius": 1.5,
-                            "tension": 0.25, "fill": False,
-                        }],
-                    },
-                    "options": {"scales": {
-                        "y": {"title": {"display": True,
-                                        "text": "R$ mi"}}}},
-                },
+                [{
+                    "label": label, "data": m_data,
+                    "borderColor": _C_POS,
+                    "backgroundColor": _C_POS,
+                    "pointBackgroundColor": m_points,
+                    "pointBorderColor": m_points,
+                    "signLine": True,
+                    "borderWidth": 2, "pointRadius": 0,
+                    "tension": 0.25, "fill": False,
+                }],
+                m_labels,
+                y_title="R$ mi (acumulado no mês)",
+                chart_type="line",
                 description=(
-                    f"Saldo líquido de {label} em cada mês — a soma dos "
-                    f"fluxos diários do mês (o recorte mensal da subaba "
-                    f"Mensal, um investidor por vez). A linha fica "
-                    f"VERDE acima de zero (mês de compra líquida) e "
-                    f"VERMELHA abaixo (venda líquida). Melhor mês: "
+                    f"Acumulado de {label} dentro de cada mês — a soma "
+                    f"corrida dos fluxos diários desde o 1º pregão do "
+                    f"mês, com um ponto por pregão (eixo com datas "
+                    f"diárias; a linha reseta a cada virada de mês — o "
+                    f"dente-de-serra mensal, o recorte da subaba Mensal "
+                    f"um investidor por vez): VERDE com o acumulado do "
+                    f"mês acima de zero, VERMELHO abaixo. Melhor mês: "
                     f"{_fmt_big(m_best)} · pior mês: {_fmt_big(m_worst)}."
                 ),
             ))
 
-            # ── [v1.28.10] acumulado anual — the running YTD line ──
+        # SET 3 — the five ACUMULADO ANUAL (running YTD on daily dates)
+        for f, label, _color in _INVESTORS:
             a_labels: list[str] = []
             a_data: list[float] = []
-            state = 0.0
-            current_year = ""
+            state, current_year = 0.0, ""
             for o in obs:
                 y = o["ref_date"][:4]
                 if y != current_year:

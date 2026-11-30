@@ -179,7 +179,7 @@ def _memory_root() -> Path:
     """Resolve the memory_db root WITHOUT creating it (mirrors
     data_sources._base.catalog.data_dir's resolution chain minus mkdir)."""
     try:
-        from core.config import cfg
+        from webui.ports import cfg
         root = getattr(cfg, "memory_root", None)
     except Exception:
         root = None

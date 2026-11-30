@@ -36,13 +36,17 @@ from bisect import bisect_right
 from datetime import date
 from typing import Any
 
-from tools.report_ops.formats import fmt_num
+from webui.ports import fmt_num
 
 from webui.services.portfolio import portfolio_service
 
 # [v1.22.3] Formatting: the portfolio.py house style (macro.py owns
 # the PT-BR numerics — no forks).
-from webui.services.macro import _brl2, _fmt_date, _pct
+from webui.services._fmt import (
+    brl2 as _brl2,
+    fmt_date as _fmt_date,
+    pct as _pct,
+)
 
 _MAX_EVENT_ROWS = 300          # the events table cap (newest first)
 

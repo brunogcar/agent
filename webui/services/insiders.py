@@ -64,7 +64,6 @@ the user to sync the ``vlmo`` source on the Sincronização page.
 """
 from __future__ import annotations
 
-import re as _re
 import sys
 from typing import Any
 
@@ -78,7 +77,7 @@ from webui.adapters.contract import (
 # ── the skill's data layer (single source of truth — same queries the
 #    static dashboard runs; no SQL duplication in the WebUI) ─────────────────
 from data_sources.cvm.vlmo.query_engine import query as _vlmo_query
-from tools.report_ops.formats import fmt_brl, fmt_int
+from webui.ports import fmt_brl, fmt_int
 
 # [v1.28.6] The vocabulary color schemes moved to their ONE home —
 # skills/_colors/vocab.py (the color-scheme registry: cargo, tipo,
@@ -127,46 +126,17 @@ _NET_VOLUME_TOOLTIP = (
     "insiders comprando (sentimento positivo); negativo = insiders vendendo."
 )
 
-# [v1.9] ISO date detector — same convention as options.py (v1.8 fix1).
-_ISO_DATE_RE = _re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
 # [v1.10] Cargo display cap — chart labels / KPI values (full name stays
 # in the table).
 _CARGO_CAP = 28
 
 
-def _fmt_date(s: Any) -> Any:
-    """ISO "2026-12-31" → "31/12/2026" (padrão brasileiro).
-
-    Non-ISO values (None, "-", "", already formatted) pass through
-    untouched so degraded paths keep their placeholders. Chart labels are
-    the deliberate exception — they ship ISO and the client formats the
-    axis ticks + tooltip titles (v1.8 fix1 convention).
-    """
-    if isinstance(s, str) and _ISO_DATE_RE.match(s):
-        return f"{s[8:10]}/{s[5:7]}/{s[:4]}"
-    return s
-
-
-def _br_month(s: Any) -> Any:
-    """'2026-06' → 'jun/2026' (short PT-BR month).
-
-    Used everywhere the user READS a month — monthly chart labels, the
-    Mensal table's Mês column and the Melhor/Pior Mês KPIs. Non-month
-    strings pass through so degraded "—" survives. The client's
-    _valSortKey parses this form back into chronological order.
-    """
-    t = str(s or "").strip()
-    parts = t.split("-")
-    if len(parts) == 2 and len(parts[0]) == 4 and parts[0].isdigit() \
-            and parts[1].isdigit():
-        mi = int(parts[1])
-        if 1 <= mi <= 12:
-            names = ["jan", "fev", "mar", "abr", "mai", "jun",
-                     "jul", "ago", "set", "out", "nov", "dez"]
-            return f"{names[mi - 1]}/{parts[0]}"
-    return s
-
+# [v1.28.11] the shared cell formatters moved to their ONE home
+# (webui/services/_fmt.py — the spin-off prep round):
+from webui.services._fmt import (
+    br_month as _br_month,
+    fmt_date as _fmt_date,
+)
 
 def _log_err(where: str, e: BaseException) -> None:
     print(f"[webui-insiders] {where}: {type(e).__name__}: {e}",

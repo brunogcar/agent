@@ -92,11 +92,9 @@ _ERR = ("Composição de índices indisponível — sincronize a fonte "
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
-def _fmt_date(s: Any) -> Any:
-    """ISO YYYY-MM-DD → dd/mm/yyyy (v1.8 fix1 convention; passthrough)."""
-    if isinstance(s, str) and len(s) == 10 and s[4] == "-" and s[7] == "-":
-        return f"{s[8:10]}/{s[5:7]}/{s[0:4]}"
-    return s
+# [v1.28.11] the shared cell formatters moved to their ONE home
+# (webui/services/_fmt.py — the spin-off prep round):
+from webui.services._fmt import fmt_date as _fmt_date
 
 
 def _snapshot() -> dict[str, Any]:

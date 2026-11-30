@@ -27,7 +27,6 @@ canonical ``_error`` payload telling the user which source to sync.
 from __future__ import annotations
 
 import datetime as _dt
-import re as _re
 from typing import Any
 
 from webui.adapters.contract import (
@@ -86,27 +85,9 @@ _HEAT_MATURITY_CAP = 8
 _MATURITY_PILL_CAP = 12
 
 
-# [v1.8 fix1] ISO date detector — "2026-09-18" style strings only.
-_ISO_DATE_RE = _re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-
-def _fmt_date(s: Any) -> Any:
-    """ISO "2026-09-18" → "18/09/2026" (padrão brasileiro).
-
-    Used for every date the user READS: table cells (Data / Vencimento
-    columns) and prose refs ("ref: …", "vencimento …"). Anything that isn't
-    an ISO date (None, "-", "", already formatted) passes through
-    untouched so the degraded paths keep their placeholders.
-
-    Chart labels are the ONE deliberate exception — they ship ISO on
-    purpose: renderValChart detects all-ISO labels and formats the axis
-    ticks + tooltip titles client-side (v1.8 fix1), the same fmtDate
-    convention as every other chart in the app. Keeping the payload ISO
-    also keeps valChartRange's label slicing trivial.
-    """
-    if isinstance(s, str) and _ISO_DATE_RE.match(s):
-        return f"{s[8:10]}/{s[5:7]}/{s[:4]}"
-    return s
+# [v1.28.11] the shared cell formatters moved to their ONE home
+# (webui/services/_fmt.py — the spin-off prep round):
+from webui.services._fmt import fmt_date as _fmt_date
 
 
 def _log_err(where: str, e: BaseException) -> None:

@@ -101,7 +101,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from core.atomic_write import atomic_write
+from webui.ports import atomic_write
 from webui.adapters.contract import kpi
 # [v1.28.3] The SHARED price-pill payload builder — the price
 # color scheme everywhere (contract.price_pill, one palette, no forked
@@ -112,10 +112,10 @@ from webui.adapters.contract import price_pill as _pill
 # the old letters-only stem rejected B3's own ticker (B3SA3) and BDRs.
 from webui.validators import TICKER_RE as _TICKER_RE
 
-# ── formatting helpers (macro.py owns the PT-BR numerics — no forks) ─────────
-from webui.services.macro import _brl2, _fmt_date, _pct
+# ── formatting helpers (the ONE home owns the PT-BR numerics — no forks) ────
+from webui.services._fmt import brl2 as _brl2, fmt_date as _fmt_date
 
-from tools.report_ops.formats import fmt_num
+from webui.ports import fmt_num
 
 # ── the skill's data layer (single source of truth — same DB the Painel
 # cards read; no SQL duplication in the WebUI). [v1.21] quotes_for(): the
@@ -141,7 +141,7 @@ _COTAHIST_ERR = ("Cotações do pregão indisponíveis — sincronize a fonte "
 def _portfolio_path() -> Path:
     """memory_db/webui_portfolio.json (cfg.memory_root, cwd fallback)."""
     try:
-        from core.config import cfg
+        from webui.ports import cfg
         memory_root = getattr(cfg, "memory_root", None)
     except Exception:
         memory_root = None

@@ -1,0 +1,86 @@
+# webui — the Brazilian Financial Data WebUI
+
+Server-rendered (Jinja2 + HTMX + Alpine.js + Chart.js) local web UI over
+the agent's market databases — companies, portfolio, market pages.
+The full HTTP/endpoint reference lives in [docs/webui/API.md](../docs/webui/API.md);
+the design rationale in [docs/webui/ARCHITECTURE.md](../docs/webui/ARCHITECTURE.md);
+the editing rules in [docs/webui/INSTRUCTIONS.md](../docs/webui/INSTRUCTIONS.md);
+and the plan to extract this package into its own repository in
+[docs/webui/SPINOFF.md](../docs/webui/SPINOFF.md). This file is the
+package's own map — it travels WITH the code at the spin-off.
+
+## The layers (one direction: routes → services → engines)
+
+```
+webui.py (repo root)      the launcher: sys.path, WAL setup, uvicorn
+webui/app.py              the FastAPI factory + middleware + routers
+webui/routes/             thin HTTP handlers (pages, api, portfolio,
+                          sync, system, preflight) — no data logic
+webui/adapters/
+    contract.py           THE payload builders (kpi, chart_section,
+                          table_section, ratio_grid, heatmap, …) + the
+                          flat-payload validator every section passes
+    registry.py           key → service-method dispatch (v1.7): ONE
+                          generic endpoint serves every subtab
+webui/services/           the data layer — one module per family,
+                          importing the query/calculation engines
+webui/ports.py            [v1.28.11] THE seam: the only module that
+                          imports core.*/tools.* — at the spin-off cut
+                          its import lines repoint and nothing else
+                          changes (see SPINOFF.md)
+webui/services/_fmt.py    [v1.28.11] ONE home for the shared PT-BR cell
+                          formatters (fmt_date, br_month, pct, brl2,
+                          brl4) — the dedup twin of ports.py: no
+                          service re-forks them
+webui/validators.py       ticker grammar (letters + stem digits + BDR
+                          endings)
+webui/i18n.py + locales/  JSON i18n (pt-BR default, en-US)
+webui/theme.py + themes/  JSON themes over CSS variables (3 layers)
+webui/templating.py       Jinja2 env (the t() i18n function, the
+                          theme tokens)
+webui/templates/          base + pages/ + partials/ (server-rendered)
+webui/static/             app.css · app.js (the ONE client file) ·
+                          vendored JS (no CDN, ever)
+```
+
+## The service families (one module per Mercado/Carteira page family)
+
+| module | page family | data layer |
+|---|---|---|
+| `home.py` | Painel (the ranking-card catalog) | cotahist + ddm series |
+| `company.py` | Empresa (identity card) | cvm._db + skills' header |
+| `financials.py` `valuation.py` `historical.py` `comparison.py` `screener.py` | the fundamentalist family | skills.cvm.* engines + cvm._db |
+| `proventos.py` `dividendos.py` | proventos (company + Mercado) | b3/ddm dividends + cvm earnings |
+| `acoes.py` `indexes.py` `fluxo.py` `focus.py` `inflation.py` `juros.py` `poupanca.py` `macro.py` | Mercado pages | one ddm/bcb/b3 engine each |
+| `insiders.py` `shareholders.py` `governance.py` `ipe.py` | corporate structure | cvm vlmo/fre/cgvn/ipe |
+| `options.py` `price.py` `backtest.py` | derivatives + price + backtest | b3 cotahist/api/derivatives |
+| `portfolio.py` (+ `_perf`, `_provents`, `_views`) | Carteira | portfolio json + engines |
+| `sync.py` `preflight.py` `settings.py` `syslog.py` `nota_import.py` `ir_helper.py` | the system family | skills._base sync guard + settings store |
+
+## The contracts that hold it together
+
+- **The flat payload** — every service method returns
+  `{"status": "ok", "kpis"?, "sections"}` (or `{"_error": …}`), built
+  ONLY with `adapters/contract.py` helpers; the dispatcher validates.
+- **Pre-formatted PT-BR strings** — every number the user reads is
+  formatted server-side (`_fmt.py` + the skills' helpers); the client
+  only colorizes. Chart labels are the deliberate exception (ISO dates,
+  formatted client-side).
+- **The generic endpoint** — `GET /api/webui/{page}/sections/{key}` and
+  `GET /api/webui/company/{ticker}/sections/{key}` serve every subtab
+  through the registry; no per-subtab routes.
+- **The boundary** (v1.28.11) — `tests/webui/test_boundary.py` pins the
+  external surface (core/data_sources/skills/tools imports) to the
+  SPINOFF.md inventory, enforces the ports.py seam and the `_fmt.py`
+  one-home rule.
+
+## Running
+
+```bash
+python webui.py            # http://127.0.0.1:8000/webui  (loopback-only
+                           # by default; WEBUI_ALLOW_LAN=1 to bind out)
+```
+
+`--no-sync` skips the startup freshness check; `--reload` for dev.
+Never `uvicorn webui.app:create_app` directly — the launcher sets up
+sys.path and WAL first.

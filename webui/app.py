@@ -299,6 +299,13 @@ def create_app() -> FastAPI:
     # This brings /chat, /task, /ws, /health onto the same app so the WebUI
     # can also drive the agent. Wrapped in try/except so the WebUI still
     # works if the gateway has import issues.
+    #
+    # [v1.28.11] THE SPIN-OFF CUT LINE: this try-block is the one place
+    # the WebUI touches the agent's own machinery (the MCP gateway
+    # routers). When the WebUI spins off as a standalone project
+    # (docs/webui/SPINOFF.md), this whole block DROPS — everything else
+    # the WebUI needs from the agent world flows through webui/ports.py
+    # (the seam) or the ported data_sources/skills trees.
     try:
         from core.gateway_backend.routes import tasks, chat, health, metrics, traces, reports, websocket
         app.include_router(tasks.router, tags=["Tasks"])

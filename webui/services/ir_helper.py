@@ -35,7 +35,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from tools.report_ops.formats import fmt_num
+from webui.ports import fmt_num
 
 # Aliquotas / limites (Lei 11.033 / regras B3 vigentes)
 SWING_RATE = 0.15            # operações comuns acima da isenção

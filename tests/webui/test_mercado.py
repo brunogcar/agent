@@ -733,24 +733,26 @@ def fluxo_fx(monkeypatch):
 
 
 def test_fluxo_por_investidor_carries_the_acumulados(fluxo_fx, monkeypatch):
-    """[v1.28.10] Por Investidor: below EACH of the 5 daily charts the
-    acumulado MENSAL (one point per month = the month's net total) and
-    the acumulado ANUAL (the running YTD line that resets on Jan 1st) —
-    both signLine datasets whose segments paint green above 0 / red
-    below (renderValChart installs Chart.js's segment callback from
-    the flag a JSON payload can't carry)."""
+    """[v1.28.10 + v1.28.11] Por Investidor: the 5 FLUXO DIÁRIO charts
+    first, then the 5 ACUMULADO MENSAL, then the 5 ACUMULADO ANUAL (the
+    order fix — the interleaved per-investor trios became three SETS of
+    five). The mensal is the running month-to-date line on DAILY dates
+    ("with daily dates not monthly" — one point per session, resetting
+    at each month turn) and the anual is the running YTD that resets on
+    Jan 1st — both signLine datasets whose segments paint green above
+    0 / red below (renderValChart installs Chart.js's segment callback
+    from the flag a JSON payload can't carry)."""
     from webui.services.fluxo import FluxoService
     r = FluxoService().por_investidor()
     assert r["status"] == "ok"
-    # 5 investors × (diário + acumulado mensal + acumulado anual)
+    # 3 SETS × 5 investors — diário, then mensal, then anual
     assert len(r["sections"]) == 15
     titles = [s["title"] for s in r["sections"]]
-    assert titles[:3] == ["Estrangeiro — fluxo diário",
-                          "Estrangeiro — acumulado mensal",
-                          "Estrangeiro — acumulado anual"]
-    assert titles[-3:] == ["Outros — fluxo diário",
-                            "Outros — acumulado mensal",
-                            "Outros — acumulado anual"]
+    investors = ["Estrangeiro", "Institucional", "Pessoa física",
+                 "Inst. Financeira", "Outros"]
+    assert titles[0:5] == [f"{i} — fluxo diário" for i in investors]
+    assert titles[5:10] == [f"{i} — acumulado mensal" for i in investors]
+    assert titles[10:15] == [f"{i} — acumulado anual" for i in investors]
 
     # the daily chart stays exactly the v1.13 shape (bars, sign colors)
     diario = r["sections"][0]
@@ -761,41 +763,47 @@ def test_fluxo_por_investidor_carries_the_acumulados(fluxo_fx, monkeypatch):
         "backgroundColor"] == ["#22c55e", "#22c55e", "#ef4444", "#22c55e"]
     assert "signLine" not in diario["chart_data"]["data"]["datasets"][0]
 
-    # the ACUMULADO MENSAL — one point per month, raw YYYY-MM labels
-    mensal = r["sections"][1]
+    # the ACUMULADO MENSAL — the running MTD on DAILY ISO labels, one
+    # point per session, resetting at each month turn (2025-12 → 2026-01)
+    mensal = r["sections"][5]
     cd = mensal["chart_data"]
     assert cd["type"] == "line"
-    assert cd["data"]["labels"] == ["2025-12", "2026-01"]
+    assert cd["data"]["labels"] == [o["ref_date"] for o in _FLUXO_OBS]
     ds = cd["data"]["datasets"][0]
-    # 2025-12: 100 + 50 = 150 · 2026-01: −20 + 40 = 20 (hand-computed)
-    assert ds["data"] == [150.0, 20.0]
+    # dec ramp 100→150, the jan reset −20, then +40 (hand-computed)
+    assert ds["data"] == [100.0, 150.0, -20.0, 20.0]
     assert ds["signLine"] is True
-    assert ds["pointBackgroundColor"] == ["#22c55e", "#22c55e"]
+    # the crossing month: −20 paints the point RED, +20 GREEN
+    assert ds["pointBackgroundColor"] == \
+        ["#22c55e", "#22c55e", "#ef4444", "#22c55e"]
     # the description carries the best/worst month of the investor
     assert "R$ 150,00 mi" in mensal["description"]
     assert "R$ 20,00 mi" in mensal["description"]
-    # ~one point per month — no range selector (the daily pair keeps it)
-    assert "price_range_selector" not in mensal
+    # daily-date line — the range bar joins (the anual's own selector)
+    assert mensal["price_range_selector"] is True
+    assert cd["options"]["scales"]["y"]["title"]["text"] == \
+        "R$ mi (acumulado no mês)"
 
     # the ACUMULADO ANUAL — the running YTD that RESETS on Jan 1st
-    anual = r["sections"][2]
+    anual = r["sections"][10]
     ad = anual["chart_data"]
     assert ad["type"] == "line"
     assert ad["data"]["datasets"][0]["data"] == [100.0, 150.0, -20.0, 20.0]
     assert ad["data"]["labels"] == [o["ref_date"] for o in _FLUXO_OBS]
     assert ad["data"]["datasets"][0]["signLine"] is True
-    # the crossing month: −20 paints the point RED, +20 GREEN
     assert ad["data"]["datasets"][0]["pointBackgroundColor"] == \
         ["#22c55e", "#22c55e", "#ef4444", "#22c55e"]
     assert anual["price_range_selector"] is True
     assert ad["options"]["scales"]["y"]["title"]["text"] == "R$ mi (acumulado)"
 
-    # a NEGATIVE investor: institucional's mensal points all red
+    # a NEGATIVE investor: institucional's MTD points — dec −40, −30 red,
+    # jan resets +30 green, then −30 back to red (the sign crossings)
     inst = {s["title"]: s for s in r["sections"]}[
         "Institucional — acumulado mensal"]
     ids = inst["chart_data"]["data"]["datasets"][0]
-    assert ids["data"] == [-30.0, -30.0]
-    assert ids["pointBackgroundColor"] == ["#ef4444", "#ef4444"]
+    assert ids["data"] == [-40.0, -30.0, 30.0, -30.0]
+    assert ids["pointBackgroundColor"] == \
+        ["#ef4444", "#ef4444", "#22c55e", "#ef4444"]
 
     # the degradation path: fluxo.db down → the named _error
     monkeypatch.setattr(

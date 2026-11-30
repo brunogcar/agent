@@ -187,7 +187,7 @@ class HistoricalService:
         if v is None:
             return "—"
         try:
-            from tools.report_ops.formats import apply_fmt
+            from webui.ports import apply_fmt
             return apply_fmt(v, spec)
         except Exception:
             return str(v)

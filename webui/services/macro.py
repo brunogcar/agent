@@ -91,7 +91,7 @@ from data_sources.bcb.focus.query_engine import (
     expectations as _focus_expectations,
 )
 
-from tools.report_ops.formats import fmt_brl, fmt_int, fmt_num
+from webui.ports import fmt_brl, fmt_int
 
 # ── series codes (mirror skills/bcb/macro/modes/dashboard.py) ───────────────
 SELIC_DAILY = 11     # % a.d. (base 252)
@@ -125,59 +125,16 @@ _C_PIB = "#0d9488"     # teal    — atividade
 _C_SAL = "#3b82f6"     # blue    — salário
 _C_REAL = "#0d9488"    # teal    — retorno real
 
-# [v1.9] ISO date detector — same convention as options.py/insiders.py.
-import re as _re
-
-_ISO_DATE_RE = _re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-_BR_MONTHS = ("jan", "fev", "mar", "abr", "mai", "jun",
-              "jul", "ago", "set", "out", "nov", "dez")
-
-
-# ── formatting helpers (PT-BR pre-formatted strings — client only colors) ───
-def _fmt_date(s: Any) -> Any:
-    """ISO "2026-12-31" → "31/12/2026" (padrão brasileiro).
-
-    Non-ISO values pass through untouched so degraded "-" survives. Chart
-    labels are the deliberate exception — they ship ISO and the client
-    formats axis ticks + tooltip titles (v1.8 fix1 convention).
-    """
-    if isinstance(s, str) and _ISO_DATE_RE.match(s):
-        return f"{s[8:10]}/{s[5:7]}/{s[:4]}"
-    return s
-
-
-def _br_month(s: Any) -> Any:
-    """'2026-06' → 'jun/2026' (short PT-BR month, sortable by _valSortKey)."""
-    if isinstance(s, str) and len(s) >= 7 and s[4] == "-":
-        try:
-            m = int(s[5:7])
-            if 1 <= m <= 12:
-                return f"{_BR_MONTHS[m - 1]}/{s[:4]}"
-        except ValueError:
-            pass
-    return s
-
-
-def _pct(v: Any, dec: int = 2) -> str:
-    """12.7989... → '12,80%'. None → '-'."""
-    if v is None:
-        return "-"
-    return fmt_num(v, decimals=dec).replace("-", "-") + "%"
-
-
-def _brl4(v: Any) -> str:
-    """5.8889 → 'R$ 5,8889' (ptax 4-decimal convention)."""
-    if v is None:
-        return "-"
-    return "R$ " + fmt_num(v, decimals=4)
-
-
-def _brl2(v: Any) -> str:
-    """1621.0 → 'R$ 1.621,00'."""
-    if v is None:
-        return "-"
-    return "R$ " + fmt_num(v, decimals=2)
+# [v1.28.11] the shared cell formatters moved to their ONE home
+# (webui/services/_fmt.py — the spin-off prep round; the aliases keep
+# every call site below unchanged):
+from webui.services._fmt import (
+    br_month as _br_month,
+    brl2 as _brl2,
+    brl4 as _brl4,
+    fmt_date as _fmt_date,
+    pct as _pct,
+)
 
 
 def _tri_br(v_milhoes: Any) -> str:

@@ -173,7 +173,7 @@ from data_sources.ddm.poupanca.query_engine import last_value as _poup_last
 # contract.price_pill() builder (one definition, every surface).
 from data_sources.ddm.juros.query_engine import last_value as _juros_last
 
-from tools.report_ops.formats import fmt_brl, fmt_num
+from webui.ports import fmt_brl, fmt_num
 
 # ── the skill's display helpers (no forked numerics) ────────────────────────
 from skills.b3.index.helpers import format_pct as _fmt_weight  # "10,886%"
