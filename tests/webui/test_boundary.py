@@ -21,35 +21,18 @@ trunk:
      documented variants with genuinely different None/input contracts
      are the exceptions, listed in ``VARIANT_FMT_DEFS``.
 
-Regenerating the inventory after an intentional change (the same AST
-walk the test runs):
+Regenerating the inventories after an intentional change (the same
+walks the tests run):
 
-    python - <<'EOF'
-    import ast, os
-    from collections import defaultdict
-    used = defaultdict(set)
-    for dirpath, dirnames, filenames in os.walk("webui"):
-        dirnames[:] = [d for d in dirnames
-                       if d not in ("__pycache__", "static", "templates",
-                                    "locales", "themes")]
-        for fn in filenames:
-            if not fn.endswith(".py"):
-                continue
-            path = os.path.join(dirpath, fn)
-            rel = path[:-3].replace(os.sep, ".")
-            tree = ast.parse(open(path, encoding="utf-8").read())
-            for node in ast.walk(tree):
-                mods = [a.name for a in node.names] \\
-                    if isinstance(node, ast.Import) else \\
-                    ([node.module] if isinstance(node, ast.ImportFrom)
-                     and node.level == 0 and node.module else [])
-                for m in mods:
-                    if m.split(".")[0] in ("core", "data_sources",
-                                           "skills", "tools"):
-                        used[m].add(rel)
-    for m in sorted(used):
-        print(f'    "{m}": {{' + ", ".join(f'"{c}"' for c in sorted(used[m])) + "},")
-    EOF
+    python scripts/regen_boundary_inventory.py
+
+It prints the exact INVENTORY / DYNAMIC_INVENTORY / DYNAMIC_PREFIX_
+INVENTORY blocks to paste back into this file (and a reminder to mirror
+the change in docs/webui/SPINOFF.md). The blocks stay FROZEN in this
+file on purpose: a self-regenerating inventory approves its own growth
+and guards nothing (external review, agreed) — the regen output is a
+PROPOSAL, the paste is the human act.
+
 """
 from __future__ import annotations
 
@@ -73,6 +56,7 @@ INVENTORY: dict[str, set[str]] = {
                      "webui.services.financials",
                      "webui.services.screener",
                      "webui.services.valuation"},
+    "data_sources._base.catalog": {"webui.services.preflight"},
     "data_sources.b3.api.query_engine": {"webui.services.options"},
     "data_sources.b3.cotahist.derivatives_query": {"webui.services.options"},
     "data_sources.b3.cotahist.query_engine": {"webui.services.home",
@@ -212,6 +196,25 @@ SEAM_MODULE = "webui.ports"
 CUT_LINE_MODULE = "webui.app"
 CUT_LINE_IMPORT = "core.gateway_backend.routes"
 
+# [v1.28.12] DYNAMIC import surface — module paths reached at runtime
+# through importlib.import_module()/__import__ STRING CONSTANTS. The AST
+# import walk can't see these (external reviews flagged the hole: a
+# naive grep/AST-only guard passes while sync.py reaches whole engines
+# through a dict of dotted paths). Same discipline as INVENTORY: a new
+# dynamically-reached module is a conscious decision — document it in
+# docs/webui/SPINOFF.md and add the row here.
+DYNAMIC_INVENTORY: dict[str, set[str]] = {
+    "data_sources.b3.dividends.sync_engine": {"webui.services.sync"},
+    "data_sources.cvm.bridge.sync_engine": {"webui.services.sync"},
+}
+
+# [v1.28.12] Dynamic PREFIX loads — f-string imports (f"skills._colors.
+# {module}"): ANY module under the root can load. The root must be a
+# wholesale-moving subtree (SPINOFF.md §4.4) and the loader is pinned.
+DYNAMIC_PREFIX_INVENTORY: dict[str, set[str]] = {
+    "skills._colors": {"webui.services.proventos"},
+}
+
 # The shared cell formatters with ONE home: webui/services/_fmt.py.
 FMT_HOME = "webui.services._fmt"
 FMT_NAMES = {"fmt_date", "br_month", "pct", "brl2", "brl4"}
@@ -252,7 +255,7 @@ def _webui_py_files() -> tuple[tuple[str, str, ast.Module], ...]:
                 continue
             path = os.path.join(dirpath, fn)
             mod = path[:-3].replace(os.sep, ".")
-            tree = ast.parse(open(path, encoding="utf-8").read())
+            tree = ast.parse(open(path, encoding="utf-8-sig").read())
             out.append((mod, path, tree))
     return tuple(out)
 
@@ -390,3 +393,157 @@ def test_the_fmt_home_imports_only_the_seam():
     assert fmt.pct(None) == "-"
     assert fmt.brl2(1621.0) == "R$ 1.621,00"
     assert fmt.brl4(5.8889) == "R$ 5,8889"
+
+
+# ── 4. the dynamic surface (v1.28.12 — the reviews' proven hole) ────────────
+_ROOT_RE = None  # compiled lazily (module import must stay side-effect free)
+
+
+def _root_path_re():
+    """^(core|tools|skills|data_sources) followed by dotted segments —
+    a module path (or a prefix, when it ends with a trailing dot)."""
+    global _ROOT_RE
+    import re
+    if _ROOT_RE is None:
+        _ROOT_RE = re.compile(
+            r"^(core|tools|skills|data_sources)(?:\.[A-Za-z_][A-Za-z0-9_]*)"
+            r"(?:\.[A-Za-z_][A-Za-z0-9_]*)*\.?$")
+    return _ROOT_RE
+
+
+def _docstring_nodes(tree: ast.Module) -> set[int]:
+    """The Constant nodes that are docstrings (module/class/function
+    first-statements) — prose that MENTIONS module paths, not loads."""
+    skip: set[int] = set()
+
+    def _first_const(body):
+        if (body and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)):
+            skip.add(id(body[0].value))
+    _first_const(tree.body)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                             ast.ClassDef)):
+            _first_const(node.body)
+    return skip
+
+
+def _module_path_strings(tree: ast.Module) -> set[str]:
+    """Every string CONSTANT (joined f-string parts included) that looks
+    like a module path into the four external roots — docstrings out."""
+    skip = _docstring_nodes(tree)
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        parts: list[str] = []
+        if isinstance(node, ast.JoinedStr):
+            for v in node.values:
+                if isinstance(v, ast.Constant) and isinstance(v.value, str):
+                    parts.append(v.value)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if id(node) in skip:
+                continue
+            parts.append(node.value)
+        for s in parts:
+            if _root_path_re().match(s):
+                out.add(s)
+    return out
+
+
+def test_dynamic_import_strings_are_in_the_inventory():
+    """importlib.import_module('data_sources...') and f-string prefix
+    loads are INVISIBLE to the import walk — this scan catches them:
+    every root-prefixed module-path string must be a row of INVENTORY /
+    DYNAMIC_INVENTORY (exact) or DYNAMIC_PREFIX_INVENTORY (a trailing
+    dot). sync.py's _BULK_SYNC dict and proventos' _colors f-string are
+    the live cases."""
+    for mod, _path, tree in _webui_py_files():
+        for s in _module_path_strings(tree):
+            if s.endswith("."):
+                root = s.rstrip(".")
+                ok = (mod in DYNAMIC_PREFIX_INVENTORY.get(root, set()))
+                assert ok, (
+                    f"{mod} builds dynamic import prefix '{root}.*' — "
+                    f"document it in docs/webui/SPINOFF.md and add the "
+                    f"row to DYNAMIC_PREFIX_INVENTORY.")
+            else:
+                allowed = (INVENTORY.get(s, set())
+                           | DYNAMIC_INVENTORY.get(s, set()))
+                assert mod in allowed, (
+                    f"{mod} reaches {s} dynamically (a string module "
+                    f"path) — import it statically through the inventory,"
+                    f" or document it and add the row to DYNAMIC_INVENTORY.")
+
+
+def test_the_dynamic_rows_are_live():
+    """The reverse side: every DYNAMIC row is really used (no stale
+    rows — the same both-ways mirror INVENTORY has)."""
+    found: dict[str, set[str]] = {}
+    prefixes: dict[str, set[str]] = {}
+    for mod, _path, tree in _webui_py_files():
+        for s in _module_path_strings(tree):
+            if s.endswith("."):
+                prefixes.setdefault(s.rstrip("."), set()).add(mod)
+            else:
+                found.setdefault(s, set()).add(mod)
+    for module, consumers in DYNAMIC_INVENTORY.items():
+        actual = found.get(module, set()) & consumers
+        assert actual == consumers, (
+            f"DYNAMIC_INVENTORY row {module}: expected consumers "
+            f"{sorted(consumers)}, strings found in {sorted(actual)} — "
+            f"keep the plan and the guard in sync.")
+    for root, consumers in DYNAMIC_PREFIX_INVENTORY.items():
+        actual = prefixes.get(root, set()) & consumers
+        assert actual == consumers, (
+            f"DYNAMIC_PREFIX_INVENTORY row {root}: expected consumers "
+            f"{sorted(consumers)}, prefix strings found in "
+            f"{sorted(actual)} — keep the plan and the guard in sync.")
+
+
+# ── 5. the inverse rule (v1.28.12 — SPINOFF principle 1, now enforced) ──────
+def test_no_agent_tree_imports_webui():
+    """SPINOFF.md principle 1: the dependency is ONE-WAY — nothing in
+    core/, tools/, skills/, data_sources/ may import webui.* (static or
+    dynamic), or the agent repo takes a hidden dependency on the tree
+    that leaves at the cut (external review: 'the cut must not leave
+    the agent depending on the UI')."""
+    import re
+    webui_path = re.compile(
+        r"^webui(?:\.[A-Za-z_][A-Za-z0-9_]*)+\.?$")
+    offenders: list[str] = []
+    for pkg in ("core", "tools", "skills", "data_sources"):
+        root = os.path.join(".", pkg)
+        if not os.path.isdir(root):
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+            for fn in sorted(filenames):
+                if not fn.endswith(".py"):
+                    continue
+                path = os.path.join(dirpath, fn)
+                rel = path[:-3].replace(os.sep, ".")
+                tree = ast.parse(open(path, encoding="utf-8-sig").read())
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Import):
+                        names = [a.name for a in node.names]
+                    elif (isinstance(node, ast.ImportFrom)
+                          and node.module):
+                        names = [node.module]
+                    else:
+                        continue
+                    for m in names:
+                        if m == "webui" or m.startswith("webui."):
+                            offenders.append(f"{rel} imports {m}")
+                # dynamic strings too — importlib paths ride the same rule
+                # (docstrings are prose, not loads: _docstring_nodes out)
+                skip = _docstring_nodes(tree)
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Constant) \
+                            and isinstance(node.value, str) \
+                            and id(node) not in skip \
+                            and webui_path.match(node.value):
+                        offenders.append(
+                            f"{rel} builds dynamic path {node.value}")
+    assert not offenders, (
+        "The agent trees depend on webui (one-way rule broken — "
+        "SPINOFF.md principle 1):\n  " + "\n  ".join(offenders))

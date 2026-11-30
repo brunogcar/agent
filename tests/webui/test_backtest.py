@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.webui.conftest import REPO, sector_root  # noqa: F401
+from tests.webui.conftest import sector_root  # noqa: F401
 from webui.services.backtest import (
     BacktestService, STRATEGY_SPECS, _drawdown_series,
     _downsample_indices, _sma_series,
@@ -321,13 +321,27 @@ def test_downsample_indices():
 # ── 7. HTTP surface ─────────────────────────────────────────────────────────
 
 @pytest.fixture()
-def client(monkeypatch):
-    # memory_root isolated (the v124 recipe) + the real cotahist.db
-    # (READ-ONLY — meta's MIN/MAX and the fixture's clamps need it) +
-    # the 10-bar synthetic price world for run().
-    from core.config import cfg
-    monkeypatch.setattr(cfg, "memory_root", str(REPO / "memory_db"),
-                        raising=False)
+def client(tmp_path, monkeypatch):
+    # [v1.28.12] HERMETIC — external review proved the old fixture's
+    # hole: it pointed memory_root at REPO/"memory_db" (the REAL synced
+    # DBs — read-only), so on a fresh clone with no cotahist.db the
+    # meta endpoint degraded to the "_error" payload and test_http_meta
+    # died at KeyError: 'status' (60 failed / 175 errors at collection
+    # was the sibling disease). Now the fixture SYNTHESIZES its own
+    # cotahist.db (the BH_PRICES world — same dates, market_type 10,
+    # bdi 2) and _cotahist_path points at it: no real DB, no live sync,
+    # runs green on any clone.
+    import sqlite3
+    db = tmp_path / "cotahist.db"
+    conn = sqlite3.connect(str(db))
+    conn.execute("CREATE TABLE cotahist (refdate TEXT, symbol TEXT, "
+                 "bdi_code INT, market_type INT, close REAL, volume REAL)")
+    conn.executemany(
+        "INSERT INTO cotahist VALUES (?, 'PETR4', 2, 10, ?, 1000)",
+        [(d, p) for d, p in BH_PRICES])
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(BacktestService, "_cotahist_path", lambda self: db)
     monkeypatch.setattr(BacktestService, "_clean_prices",
                         lambda self, t, f, e: list(BH_PRICES))
     monkeypatch.setattr(BacktestService, "_price_range",

@@ -69,10 +69,20 @@ webui/static/             app.css · app.js (the ONE client file) ·
 - **The generic endpoint** — `GET /api/webui/{page}/sections/{key}` and
   `GET /api/webui/company/{ticker}/sections/{key}` serve every subtab
   through the registry; no per-subtab routes.
-- **The boundary** (v1.28.11) — `tests/webui/test_boundary.py` pins the
-  external surface (core/data_sources/skills/tools imports) to the
-  SPINOFF.md inventory, enforces the ports.py seam and the `_fmt.py`
-  one-home rule.
+- **The boundary** (v1.28.11 + v1.28.12) — `tests/webui/test_boundary.py`
+  pins the external surface (core/data_sources/skills/tools imports, the
+  DYNAMIC `importlib` string paths included) to the SPINOFF.md inventory,
+  enforces the ports.py seam, the `_fmt.py` one-home rule, and the
+  INVERSE rule (nothing in the four trees imports `webui.*`). Regen the
+  inventory proposal: `python scripts/regen_boundary_inventory.py`.
+- **The data root** (v1.28.12) — `WEBUI_DATA_ROOT` env var beats
+  everything; `core.config`'s `MEMORY_ROOT` next; the cwd fallback
+  warns on stderr + shows as ⚠ on the preflight panel (silent DB forks
+  are the #1 spin-off risk — SPINOFF.md §9's runbook).
+- **The adapters manifest** (v1.28.12) — `GET /api/webui/adapters`
+  serves the registry's own key/family/label/generic snapshot: the
+  server's contract is self-describing, consumers validate their keys
+  against the live server.
 
 ## Running
 

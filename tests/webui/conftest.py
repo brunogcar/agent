@@ -42,6 +42,7 @@ Run:  python -m pytest tests/webui -q
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -54,6 +55,16 @@ import pytest
 # copies of this line are gone.
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
+
+# [v1.28.12] HERMETIC COLLECTION — external review proved it: on a fresh
+# clone with no .env, importing core.config raises RuntimeError
+# ("PLANNER_MODEL is required in .env") and the webui suite dies at
+# COLLECTION (60 failed / 175 errors before a single test runs). The
+# webui tests never use the LLM config — this default exists solely so
+# `import core.config` succeeds; a real .env always wins (setdefault).
+# It disappears at the spin-off cut (SPINOFF.md: _vendor/config.py has
+# no agent fields).
+os.environ.setdefault("PLANNER_MODEL", "webui-test-local-model")
 
 APP_JS = REPO / "webui" / "static" / "js" / "app.js"
 

@@ -178,6 +178,9 @@ def _db_inventory() -> list[dict[str, Any]]:
 def _memory_root() -> Path:
     """Resolve the memory_db root WITHOUT creating it (mirrors
     data_sources._base.catalog.data_dir's resolution chain minus mkdir)."""
+    env_root = os.environ.get("WEBUI_DATA_ROOT")
+    if env_root:
+        return Path(env_root)
     try:
         from webui.ports import cfg
         root = getattr(cfg, "memory_root", None)
@@ -434,6 +437,21 @@ class PreflightService:
             "cfg:root", "Raiz de dados (memory_db)",
             _OK if root.exists() else _FAIL,
             str(root)))
+        # [v1.28.12] WHICH rule resolved the root — a cwd-fallback root
+        # is the #1 silent-DB-fork risk (external review proved it: an
+        # empty tree gets mkdir'd and the app shows empty pages); it
+        # stays visible here instead of passing silently.
+        from data_sources._base.catalog import data_root_source
+        src = data_root_source()
+        checks.append(self._check(
+            "cfg:rootsrc", "Origem da raiz de dados",
+            _OK if src != "cwd-fallback" else _WARN,
+            {"env": "WEBUI_DATA_ROOT (variável de ambiente)",
+             "agent-config": "core.config (MEMORY_ROOT / padrão do repo)",
+             "cwd-fallback": "diretório atual (fallback)"}[src],
+            hint="core.config indisponível — a raiz caiu no fallback do "
+                 "cwd. Fixe WEBUI_DATA_ROOT para não arriscar DBs "
+                 "forkados/vazios" if src == "cwd-fallback" else ""))
         return checks
 
     # ── entry point ─────────────────────────────────────────────────────

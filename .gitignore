@@ -18,3 +18,7 @@ venv/
 .artifacts/
 # Codebase Knowledge Graph artifacts
 .understand/
+
+# the commit-message scratch file (git commit -F .git-commit-message.txt
+# on PowerShell — never tracked, the v1.28.10 accident)
+.git-commit-message.txt

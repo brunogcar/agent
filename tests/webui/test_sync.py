@@ -24,8 +24,10 @@ Run:  python -m pytest tests/webui/test_sync.py -v
 """
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
+from pathlib import Path
 from types import ModuleType
 
 import pytest
@@ -280,3 +282,63 @@ def test_financial_filer_engine_fallback(tmp_path, monkeypatch):
     assert total_assets_at("B3SA3", today) == pytest.approx(48901200000.0)
     assert operating_cf_at("B3SA3", today) == pytest.approx(10012000000.0)
     assert investing_cf_at("B3SA3", today) == pytest.approx(-5248000000.0)
+
+
+# ── the v1.28.12 preflight-mirror drift guard (external review) ────────────
+
+def test_preflight_db_inventory_does_not_drift_from_upstream():
+    """[v1.28.12] preflight.py hand-mirrors the sync engines' DB inventory
+    (paths + expected tables) — external review flagged it as the highest
+    drift risk at the spin-off cut: upstream renames a table and the panel
+    silently starts reporting 'tabelas ausentes' for tables that were only
+    RENAMED. This pins the mirror: every mirrored (domain, file) must still
+    be a DB the data_sources tree references, and every mirrored table must
+    still exist upstream (as a created/declared name). An upstream rename
+    fails HERE first — the failure names the exact row to update."""
+    import re as _re
+    from webui.services.preflight import _db_inventory
+
+    src = []
+    for dirpath, dirnames, filenames in os.walk(
+            Path(__file__).resolve().parents[2] / "data_sources"):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+        for fn in filenames:
+            if fn.endswith(".py"):
+                src.append(open(Path(dirpath) / fn,
+                                encoding="utf-8-sig").read())
+    upstream = "\n".join(src)
+
+    drift: list[str] = []
+    for spec in _db_inventory():
+        where = f"{spec['domain']}/{spec['file']}"
+        if spec["file"] not in upstream:
+            drift.append(f"{where}: the .db file is not referenced by any "
+                         f"data_sources module anymore (renamed upstream?)")
+        for tbl in spec["tables"]:
+            if not _re.search(r"\b" + _re.escape(tbl) + r"\b", upstream):
+                drift.append(f"{where}: table '{tbl}' does not exist "
+                             f"upstream (renamed?)")
+    assert not drift, (
+        "preflight's DB inventory drifted from data_sources (update "
+        "webui/services/preflight.py's _db_inventory to match "
+        "upstream — the panel was about to report phantom 'tabelas "
+        "ausentes'):\n  " + "\n  ".join(drift))
+
+
+def test_the_data_root_resolution_is_pinned():
+    """[v1.28.12] The WEBUI_DATA_ROOT / agent-config / cwd-fallback chain
+    (external review's silent-fork finding) — pinned both ways: the env
+    var BEATS the agent config, and the fallback only fires when
+    core.config is unimportable (the loud stderr warning rides along)."""
+    import data_sources._base.catalog as catalog
+
+    # env wins over the agent config
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("WEBUI_DATA_ROOT", str(Path("/tmp/zzz-root")))
+        assert catalog.data_root_source() == "env"
+        d = catalog.data_dir("ddm")
+        assert str(d) == str(Path("/tmp/zzz-root/ddm"))
+        assert d.exists()  # created (idempotent mkdir stays)
+    # without the env, the agent config wins (core.config imports in the
+    # agent repo) — and the source is visible for the preflight panel
+    assert catalog.data_root_source() == "agent-config"

@@ -23,7 +23,23 @@ _THEMES_DIR = Path(__file__).parent / "themes"
 _cache: dict[str, dict] = {}
 
 
+def _known_theme_ids() -> frozenset[str]:
+    """The registry: the *.json stems that exist in webui/themes/."""
+    return frozenset(f.stem for f in _THEMES_DIR.glob("*.json"))
+
+
 def _load(theme_id: str) -> dict:
+    """Load a theme by id — VALIDATED against the registry first.
+
+    [v1.28.12] The theme id arrives from a browser cookie; it joins a
+    filesystem path AND gets interpolated into a CSS selector
+    (`:root[data-theme="{id}"]`). An id outside the registry (traversal,
+    quotes, suffixes) renders NO CSS — never a path read outside the
+    themes dir, never a selector injection. External review flagged the
+    unvalidated join; the whitelist closes both doors at once.
+    """
+    if theme_id not in _known_theme_ids():
+        return {}
     if theme_id in _cache:
         return _cache[theme_id]
     path = _THEMES_DIR / f"{theme_id}.json"

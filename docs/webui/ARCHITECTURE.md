@@ -4,7 +4,7 @@
 
 > File map, design decisions, and data flow for the Brazilian Financial Data WebUI.
 
-Last updated: 2026-11-21 (v1.7 — adapter contract + registry + pre-flight checks)
+Last updated: 2026-11-30 (v1.28.12 — the review round: ports.py the seam, _fmt.py, the boundary guard v2, the security fixes; see [SPINOFF.md](SPINOFF.md))
 
 ---
 
@@ -106,6 +106,8 @@ agent/
 | File | Purpose |
 |------|---------|
 | `webui.py` | Entry point — parses CLI args, runs WAL setup, launches uvicorn |
+| `webui/ports.py` | [v1.28.11] THE seam — the only `core.*`/`tools.*` import site (atomic_write, cfg, the report formatters); at the spin-off cut only this file's import lines repoint (see [SPINOFF.md](SPINOFF.md)) |
+| `webui/services/_fmt.py` | [v1.28.11] The ONE home of the shared PT-BR cell formatters (fmt_date/br_month/pct/brl2/brl4) + the documented variant list (the domain display helpers stay with their domains — SPINOFF.md §4.5) |
 | `core/db_wal.py` | Sets `PRAGMA journal_mode=WAL` on every SQLite DB at startup |
 | `webui/app.py` | FastAPI app factory — mounts routes, static files, existing gateway; [v1.22] `CrossSiteGuardMiddleware` (pure ASGI, every router): cross-site mutations rejected (`Sec-Fetch-Site: cross-site` always; non-loopback `Origin` unless `WEBUI_ALLOW_LAN=1`) + JSON bodies must be `application/json` |
 | `webui/adapters/contract.py` | [v1.7] Section payload contract — shapes, builders, validation |
@@ -140,6 +142,8 @@ agent/
 | `webui/services/insiders.py` | [v1.10] Company Insiders tab — CVM insider trading: transações, mensal, por cargo; [v1.26.1] the cargo/tipo color vocabulary (CARGO_COLORS/TIPO_COLORS — pills across all subtabs) + the Por Tipo subtab |
 | `webui/services/juros.py` | [v1.16] Mercado page / Juros family — Selic, CDI, meta Selic (DDM) |
 | `webui/services/poupanca.py` | [v1.23] Mercado page / Poupança family — the caderneta vs IPCA/CDI (12m compounded) + the per-index view with matrix-before-collapsed-histórico (DDM) |
+| `webui/services/ir_helper.py` | [v1.22.2] IR Helper — the annual position/PM/proventos/IRRF report generator over the carteira's ledger (per-year aggregation + the IRFF-withholding summary the nota imports tag) |
+| `webui/services/nota_import.py` | [v1.22.2] Nota import — the PDF text parser (XP / modelo B3 / BTG layouts) + fee pro-rata allocation + dedup key + the all-or-nothing import; [v1.28.12] every free-text PDF field goes through `_clean_text` (control chars dropped, length capped) and the client escapes AT THE SINK (app.js `importCell`) — the third-party-PDF injection the external reviews proved is closed at both ends |
 | `webui/services/macro.py` | [v1.11] Macro page — BCB SGS + Focus in 8 lazy subtabs; home.py imports its numerics (the no-forked-numerics rule) |
 | `webui/services/options.py` | [v1.8] Company Opções tab — B3 options: chain, IV, activity, positions |
 | `webui/services/shareholders.py` | [v1.9] Company Acionistas tab — CVM shareholders: holders, free float, evolução da posição; [v1.26.1] Visão Geral = the CURRENT snapshot (controle × FF doughnut + top-N concentração — no more subtab duplicates) |
@@ -153,7 +157,7 @@ agent/
 | `webui/routes/portfolio.py` | [v1.21] Carteira REST — state/positions/overview + users/accounts/txs/watchlist CRUD + ticker-metadata refresh |
 | `webui/templates/base.html` | Shell — sidebar, topbar, FOUC prevention, vendor JS |
 | `webui/static/css/app.css` | 3-layer CSS: primitives (from theme JSON) → semantic → component |
-| `webui/static/js/app.js` | Tab/subtab loaders + generic section renderer + Chart.js lifecycle |
+| `webui/static/js/app.js` | Tab/subtab loaders + the generic section renderer + the Chart.js lifecycle + the carteira/nota-import/backtest/comparison/screener page initializers — 10,990 lines in ONE file (the [SPINOFF.md](SPINOFF.md) Phase 1.5 split target: the 55 section banners are the module map; plain ordered `<script>` tags, no bundler) |
 
 ---
 

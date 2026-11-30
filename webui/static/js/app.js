@@ -9512,7 +9512,9 @@ function initCarteiraPage() {
     var acc = stAccount(st.level.id);
     var html = '';
 
-    // header facts
+    // header facts — importCell escapes EVERYTHING at the sink (the
+    // [v1.28.12] XSS fix: broker/client/conta come from a third-party
+    // PDF, so no caller may pass pre-built HTML into the cell value)
     html += '<div class="cart-import-grid">' +
       importCell('Corretora', p.broker + (p.broker_cnpj ? ' · CNPJ ' + p.broker_cnpj : '')) +
       importCell('Nota nº', p.nota + (p.folhas ? ' · folha ' + p.folhas : '')) +
@@ -9520,7 +9522,7 @@ function initCarteiraPage() {
       importCell('Cliente', p.client_name + (p.client_cpf ? ' · ' + p.client_cpf : '')) +
       importCell('Conta na corretora', p.account_code || '—') +
       importCell('Destino', '🏦 ' + (acc ? acc.name : '—') +
-        ' (usuário ' + esc((userById(acc && acc.user_id) || {}).name || '—') + ')') +
+        ' (usuário ' + ((userById(acc && acc.user_id) || {}).name || '—') + ')') +
       '</div>';
 
     // dedup — the same nota in two layouts (XP vs modelo B3) is the
@@ -9582,7 +9584,7 @@ function initCarteiraPage() {
       'negócio — a soma fecha exata no centavo.' +
       (p.irrf ? ' IRRF retido: R$ ' + esc(String(p.irrf).replace('.', ',')) +
         ' (não entra nas taxas — compensável no IR anual).' : '') +
-      (p.unsupported_count ? ' ⛔ ' + p.unsupported_count +
+      (p.unsupported_count ? ' ⛔ ' + esc(String(p.unsupported_count)) +
         ' negócio(s) em mercado não suportado ficam de fora.' : '') + '</p>';
 
     box.innerHTML = html;
@@ -9613,9 +9615,15 @@ function initCarteiraPage() {
     btn.textContent = '✅ Importar ' + (p.trades || []).length + ' negócio(s)';
   }
 
-  function importCell(label, valueHtml) {
+  function importCell(label, valueText) {
+    // [v1.28.12] THE SINK ESCAPES EVERYTHING — the label AND the value.
+    // The value fields come from a third-party PDF parsed server-side
+    // (broker name, client name, account code); one pre-esc call site
+    // used to leave the raw string in the HTML (the proven injection:
+    // importCell('Cliente', p.client_name + …) rendered <script> raw).
+    // Rule: callers pass PLAIN text — this is the one esc() that counts.
     return '<div class="cart-import-cell"><span>' + esc(label) + '</span>' +
-      '<b>' + (valueHtml || '—') + '</b></div>';
+      '<b>' + esc(valueText == null || valueText === '' ? '—' : valueText) + '</b></div>';
   }
 
   function importMapping() {

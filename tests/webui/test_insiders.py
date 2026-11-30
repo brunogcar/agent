@@ -214,3 +214,29 @@ def test_registry_has_by_ativo():
     entry = [e for e in adapters_info() if e["key"] == "insiders:by_ativo"][0]
     assert entry["family"] == "insiders"
     assert entry["label"] == "Insiders — Por Ativo"
+
+
+# ── the v1.28.12 /api/webui/adapters manifest (external review) ────────────
+
+def test_adapters_manifest_endpoint(client):
+    """[v1.28.12] The server's adapter contract is SELF-DESCRIBING: the
+    registry keys are the contract but the client half lived only as
+    string literals (data-lazy attributes + app.js) — a rename broke
+    the UI silently (external review). The manifest serves key/family/
+    label/generic so any consumer can validate against the live
+    server."""
+    r = client.get("/api/webui/adapters")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ok"
+    assert body["count"] == len(body["adapters"]) > 0
+    keys = [a["key"] for a in body["adapters"]]
+    assert keys == sorted(keys)                 # stable, sorted by key
+    assert len(keys) == len(set(keys))           # no dupes
+    for a in body["adapters"]:
+        assert set(a) == {"key", "family", "label", "generic"}
+        assert isinstance(a["generic"], bool)
+        assert a["family"] and a["label"]
+    # the manifest mirrors the registry's own snapshot exactly
+    from webui.adapters import adapter_keys
+    assert keys == sorted(adapter_keys())

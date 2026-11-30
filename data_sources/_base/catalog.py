@@ -19,20 +19,47 @@ Functions:
 """
 from __future__ import annotations
 
+import os
 import sqlite3
+import sys
 from pathlib import Path
+
+
+def data_root_source() -> str:
+    """[v1.28.12] Which resolution rule wins for the data root — the
+    preflight panel shows this so a cwd-fallback root is VISIBLE, not
+    silent. Returns one of ``env`` / ``agent-config`` / ``cwd-fallback``.
+
+    External review proved the fork scenario: run from a directory with
+    no ``memory_db/`` and the cwd fallback mkdirs a fresh EMPTY tree —
+    the app then shows empty pages, and a sync writes to a FORKED set of
+    DBs. The fallback stays (standalone scripts without the agent
+    package rely on it) but it is never silent again.
+    """
+    if os.environ.get("WEBUI_DATA_ROOT"):
+        return "env"
+    try:
+        from core.config import cfg  # noqa: F401
+        return "agent-config"
+    except Exception:
+        return "cwd-fallback"
 
 
 def data_dir(domain: str) -> Path:
     """Return the data directory for a domain.
 
     Resolution order:
-      1. ``core.config.cfg.memory_root / <domain>`` (canonical — always set
-         in production via ``MEMORY_ROOT`` env var, defaults to
+      1. ``WEBUI_DATA_ROOT`` env var — the explicit, fail-closed knob
+         ([v1.28.12] the standalone spin-off's documented data root; it
+         beats everything so a wrong cwd/env can never shadow it).
+      2. ``core.config.cfg.memory_root / <domain>`` (canonical — always
+         set in production via ``MEMORY_ROOT`` env var, defaults to
          ``<agent_root>/memory_db``).
-      2. ``cwd / "memory_db" / <domain>`` (fallback when ``core.config``
+      3. ``cwd / "memory_db" / <domain>`` (fallback when ``core.config``
          can't be imported — e.g. standalone scripts without the agent
-         package on sys.path).
+         package on sys.path). [v1.28.12] The fallback now WARNS LOUDLY
+         on first use: a cwd-resolved root is the #1 silent-DB-fork
+         risk (empty app, forked syncs) and must never pass silently.
 
     Creates the directory if it doesn't exist (idempotent — safe to call on
     every read or write path).
@@ -44,6 +71,11 @@ def data_dir(domain: str) -> Path:
     domain already uses), so the resolution chain is unified across DDM /
     BCB / B3 / CVM.
     """
+    env_root = os.environ.get("WEBUI_DATA_ROOT")
+    if env_root:
+        d = Path(env_root) / domain
+        d.mkdir(parents=True, exist_ok=True)
+        return d
     try:
         from core.config import cfg
         memory_root = getattr(cfg, "memory_root", None)
@@ -53,6 +85,17 @@ def data_dir(domain: str) -> Path:
         d = Path(memory_root) / domain
         d.mkdir(parents=True, exist_ok=True)
         return d
+    # the last resort: warn LOUDLY, once per process (a silent cwd root
+    # is how the DBs fork — see data_root_source's docstring)
+    if not getattr(data_dir, "_warned_cwd_fallback", False):
+        data_dir._warned_cwd_fallback = True  # type: ignore[attr-defined]
+        print(
+            "[data_sources] AVISO: core.config indisponível — resolvendo o "
+            "data root a partir do DIRETÓRIO ATUAL (" + str(Path.cwd() /
+                                                             "memory_db") +
+            "). Set WEBUI_DATA_ROOT para fixar o caminho. Um cwd errado "
+            "significa DBs vazios/forkados — veja docs/webui/SPINOFF.md.",
+            file=sys.stderr)
     d = Path.cwd() / "memory_db" / domain
     d.mkdir(parents=True, exist_ok=True)
     return d

@@ -31,6 +31,19 @@ CONTRACTS — unifying them is a decision, not a dedup):
   - home._ym_label         — the month label but None/"" → "-" (the
     DDM family tables' own value placeholder).
 
+[v1.28.12] The DOMAIN display helpers are deliberately NOT here either
+(external review's "22 edges" finding, adjudicated in
+docs/webui/SPINOFF.md §4.5): the per-domain conventions — the DDM
+family's `skills.ddm.*.helpers` (ações's plain BRL, dividends's
+6-decimal DPA, fluxo's "R$ mi" compact), `skills.b3.index.helpers`'s
+3-decimal participation % — live WITH their domains (they move wholesale
+at the spin-off, so a service's `from skills.ddm.juros.helpers import
+format_pct` is an INTERNAL import at the cut). The rule that holds:
+generic PT-BR cell formatting has ONE home (THIS file); per-domain
+display conventions live with their domain; the two never mix — and
+every domain edge stays pinned in test_boundary.py's INVENTORY (a new
+one is a conscious, plan-visible decision).
+
 Enforced by tests/webui/test_boundary.py (the one-home guard): no
 service may re-fork these — new cell formatters either land here or
 carry a genuinely different contract under a different name.

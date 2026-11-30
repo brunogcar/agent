@@ -64,13 +64,38 @@ def _flatten(d: dict, prefix: str, out: dict[str, str]) -> None:
 
 def negotiate_locale(query_lang: str | None = None, cookie_lang: str | None = None,
                      accept_header: str = "") -> str:
-    """Pick the best locale. Priority: query > cookie > Accept-Language > default."""
+    """Pick the best locale. Priority: query > cookie > Accept-Language > default.
+
+    [v1.28.12] Accept-Language now honors the quality WEIGHTS (external
+    review: "pt-BR;q=0.5, en-US;q=0.9" used to pick pt-BR just because it
+    was listed first — the first acceptable language is not the PREFERRED
+    one). Tags parse with their q= values, sort by weight (stable:
+    list order breaks ties), and the best supported locale wins. A
+    weight of 0 means "explicitly not wanted" and is skipped; tags with
+    no q= default to 1.0 per RFC 9110.
+    """
     if query_lang and query_lang in SUPPORTED_LOCALES:
         return query_lang
     if cookie_lang and cookie_lang in SUPPORTED_LOCALES:
         return cookie_lang
     if accept_header:
-        for tag in [t.split(";")[0].strip().lower() for t in accept_header.split(",")]:
+        parsed: list[tuple[float, int, str]] = []
+        for pos, part in enumerate(accept_header.split(",")):
+            bits = part.split(";")
+            tag = bits[0].strip().lower()
+            if not tag:
+                continue
+            q = 1.0
+            for param in bits[1:]:
+                if param.strip().lower().startswith("q="):
+                    try:
+                        q = float(param.strip()[2:])
+                    except ValueError:
+                        q = 1.0
+            parsed.append((q, pos, tag))
+        for q, _pos, tag in sorted(parsed, key=lambda p: (-p[0], p[1])):
+            if q <= 0:
+                continue
             for s in SUPPORTED_LOCALES:
                 if tag.startswith(s.lower().split("-")[0]):
                     return s

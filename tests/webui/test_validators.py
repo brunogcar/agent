@@ -89,3 +89,34 @@ def test_br_validator_accepts_b3sa3():
     for bad in ("", "P3TR4!", "P#TR4"):
         with pytest.raises(ValueError):
             validate_ticker(bad)
+
+
+# ── the v1.28.12 i18n negotiation round (external review) ───────────────────
+
+def test_negotiate_locale_honors_quality_weights():
+    """[v1.28.12] "pt-BR;q=0.5, en-US;q=0.9" must pick en-US — the first
+    ACCEPTABLE language is not the PREFERRED one (external review's
+    finding: the old loop returned the first tag that matched any
+    supported prefix, ignoring the q= weights entirely)."""
+    from webui.i18n import negotiate_locale, SUPPORTED_LOCALES, DEFAULT_LOCALE
+    # weights decide
+    assert negotiate_locale(accept_header="pt-BR;q=0.5, en-US;q=0.9") \
+        == "en-US"
+    # equal weights keep the caller's order
+    assert negotiate_locale(accept_header="en-US;q=0.9, pt-BR;q=0.9") \
+        == "en-US"
+    # no weights → 1.0 for everyone, list order wins
+    assert negotiate_locale(accept_header="pt-BR,en-US") == "pt-BR"
+    # q=0 is an explicit refusal — skipped, not preferred
+    assert negotiate_locale(accept_header="pt-BR;q=0, en-US;q=0.3") \
+        == "en-US"
+    # garbage q= degrades to 1.0 (never a crash, never a preference)
+    assert negotiate_locale(accept_header="pt-BR;q=nonsense") == "pt-BR"
+    # nothing supported → default
+    assert negotiate_locale(accept_header="fr-FR,de-DE") == DEFAULT_LOCALE
+    # query > cookie > header, unchanged
+    assert negotiate_locale(query_lang="en-US", cookie_lang="pt-BR",
+                            accept_header="pt-BR") == "en-US"
+    assert negotiate_locale(cookie_lang="pt-BR",
+                            accept_header="en-US") == "pt-BR"
+    assert DEFAULT_LOCALE in SUPPORTED_LOCALES

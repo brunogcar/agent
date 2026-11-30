@@ -364,3 +364,62 @@ def test_http_import_endpoints(client):
     assert client.delete(B + "/import/nota/deadbeef01").status_code == 404
     assert client.get(B + "/ir?scope=nonsense").status_code == 400
     assert client.get(B + "/ir?scope=all").status_code == 200
+
+
+# ── 13. the v1.28.12 XSS round (external review: proven injection) ─────────
+
+HOSTILE_NOTA = XP_NOTA.replace(
+    "CONSUMIDOR TESTE DA SILVA",
+    'Fulano <script>window.__xss=1</script> \x01\x02 de Tal'
+).replace(
+    "CORRETORA TESTE CCTVM S.A.",
+    "CASA <img src=x onerror=window.__xss2=1> & CIA " + "A" * 300
+)
+
+
+def test_hostile_pdf_text_is_sanitized_server_side():
+    """[v1.28.12] The reviewer's executed probe, as a regression test:
+    the nota's free-text fields come from a THIRD-PARTY PDF. Two lines
+    of defense, both pinned: (1) the broker-line regex structurally
+    rejects hostile characters (< > =) — the payload can't even become
+    a broker name ("Corretora desconhecida" wins); (2) the client name
+    regex accepts any characters, so IT is the path that carries —
+    control chars dropped, whitespace collapsed, length capped, and
+    the HTML-looking text survives AS TEXT (the client-side esc() at
+    importCell's sink renders it inert; escaping is the client's job,
+    at the sink, exactly once)."""
+    r = parse_nota_text(HOSTILE_NOTA)
+    assert r["ok"] is True
+    # (1) hostile broker line — rejected by the parser's own charset
+    # (the defense the reviewer missed), never a payload string
+    assert "<img" not in r["broker"]
+    assert r["broker"] == "Corretora desconhecida"
+    assert "<img" not in r["broker_short"]
+    # (2) the client name IS the open path — sanitized, not stripped:
+    # control chars die, whitespace collapses, the <script> TEXT
+    # survives for the client-side esc() to render inert
+    assert "\x01" not in r["client_name"]
+    assert r["client_name"] == \
+        "Fulano <script>window.__xss=1</script> de Tal"
+
+
+def test_hostile_b3_client_line_is_sanitized():
+    """The B3-model client regex (.{3,80}?) accepts ANY characters — the
+    same probe through the second layout: the sanitizer's output is the
+    one string the client renders (and importCell escapes)."""
+    hostile_b3 = B3_NOTA.replace(
+        "CONSUMIDOR TESTE", "Ciclano <svg onload=alert(1)> Bezerro")
+    r = parse_nota_text(hostile_b3)
+    assert r["ok"] is True
+    assert r["client_name"] == "Ciclano <svg onload=alert(1)> Bezerro"
+
+
+def test_clean_text_contract():
+    """The sanitizer's own edges: None passes through (the payload's
+    own '—' placeholders own the no-value case), control chars die,
+    whitespace collapses, empty-after-clean becomes None."""
+    from webui.services.nota_import import _clean_text
+    assert _clean_text(None) is None
+    assert _clean_text("  A\x00B\x1fC  D  ") == "ABC D"
+    assert _clean_text("\x01\x02") is None
+    assert _clean_text("A" * 300) == "A" * 160

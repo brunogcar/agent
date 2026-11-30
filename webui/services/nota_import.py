@@ -253,6 +253,24 @@ def _strip_fraction(ticker: str) -> str:
     return ticker
 
 
+def _clean_text(value: str | None, max_len: int = 160) -> str | None:
+    """[v1.28.12] Sanitize a text field pulled from a THIRD-PARTY PDF.
+
+    The preview payload renders these fields as HTML (the nota-import
+    preview cells); the CLIENT escapes at the sink (app.js importCell
+    — the real XSS fix), and this is the server-side belt: drop control
+    characters (except the spaces the regexes already collapsed), cap
+    the length (a hostile/hostile-looking PDF can't ship a 10 MB
+    "broker name"), and normalize whitespace. None passes through —
+    the payload's own "—" placeholders handle the no-value case.
+    """
+    if value is None:
+        return None
+    cleaned = re.sub(r"[\x00-\x1f\x7f]", "", value)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:max_len] if cleaned else None
+
+
 def _broker_short(name: str) -> str:
     n = re.sub(r"\s+", " ", (name or "").strip().upper())
     if "PACTUAL" in n:
@@ -444,6 +462,18 @@ def parse_nota_text(text: str) -> dict[str, Any]:
         warnings.append(
             f"{len(needs_mapping)} especificação(ões) sem ticker no PDF "
             "(modelo B3) — informe o ticker de cada uma antes de importar.")
+
+    # [v1.28.12] every free-text field that came out of the PDF goes
+    # through _clean_text before it enters the payload (control chars
+    # dropped, whitespace collapsed, length capped) — the client-side
+    # esc() at the sink is the real XSS line; this is the belt.
+    broker_name = _clean_text(broker_name)
+    broker_cnpj = _clean_text(broker_cnpj, 32)
+    nota_nr = _clean_text(nota_nr, 32)
+    folhas = _clean_text(folhas, 32)
+    client_name = _clean_text(client_name)
+    client_cpf = _clean_text(client_cpf, 32)
+    account_code = _clean_text(account_code, 32)
 
     return {
         "ok": True,

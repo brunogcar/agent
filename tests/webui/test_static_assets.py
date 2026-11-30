@@ -23,6 +23,7 @@ Run:  python -m pytest tests/webui/test_static_assets.py -v
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from tests.webui.conftest import REPO  # noqa: F401
 
@@ -173,10 +174,10 @@ def test_css_and_asset_versions():
                 ".scr-pos-top", ".scr-filterbar", ".scr-filter-input",
                 ".scr-head-tools", ".scr-copy-btn"):
         assert cls in _CSS, f"{cls} missing from app.css"
-    # the cache-busting bump ([v1.28.10] moved to v=98 — the ranking
-    # twins + the fluxo acumulados + the proventos chips round's assets)
-    assert "app.js?v=98" in _BASE
-    assert "app.css?v=98" in _BASE
+    # the cache-busting bump ([v1.28.12] moved to v=99 — the review
+    # round's assets: the importCell sink fix)
+    assert "app.js?v=99" in _BASE
+    assert "app.css?v=99" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -229,12 +230,12 @@ def test_js_pill_alignment_and_pill_builder():
 def test_css_vpill_shape_exists():
     """The .v-pill shape-only class (the .ins-pill twin) + the
     identity-card size variant exist in app.css; the cache-bust bump
-    (?v=98 — [v1.28.10] bumped it) shipped the round."""
+    (?v=99 — [v1.28.12] bumped it) shipped the round."""
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(encoding="utf-8")
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=98" in base and "app.css?v=98" in base
+    assert "app.js?v=99" in base and "app.css?v=99" in base
     assert "v1.28.6" in base
 
 
@@ -248,3 +249,54 @@ def test_templates_render_pills():
     ins = (REPO / "webui" / "templates" / "partials" / "tab_insiders.html").read_text(encoding="utf-8")
     assert "by_ativo" in ins and "Por Ativo" in ins
     assert "ins:by_ativo" in ins          # the lazy-load hook
+
+
+# ── 4. The v1.28.12 import-preview XSS guard (esc AT THE SINK) ──────────────
+
+def test_import_cell_escapes_the_value_at_the_sink():
+    """[v1.28.12] The external review's proven injection, pinned shut:
+    importCell() must escape BOTH the label and the value — the value
+    fields (broker, client name, account code) come from a third-party
+    PDF, so no caller may pass pre-built HTML and no version of the
+    function may interpolate the value raw."""
+    js = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+        encoding="utf-8")
+    m = re.search(r"function importCell\((.*?)\}\n", js, re.S)
+    assert m, "importCell() not found in app.js"
+    body = m.group(0)
+    # the value goes through esc() — the one esc() that counts
+    assert "esc(valueText == null || valueText === '' ? '—' : valueText)" \
+        in body
+    # ...and there is no raw interpolation left (the pre-v1.28.12 body
+    # interpolated (valueHtml || '—') straight into the <b>)
+    assert "valueHtml" not in body
+    # the callers pass plain text — no pre-escaping, no HTML building
+    # (double-escaping is its own bug: esc(esc(x)) renders &amp;lt;)
+    # region-slice the Destino call: the multi-line ternary defeats a
+    # [^)] regex, so take the source window from the call to the grid's
+    # closing '</div>' and pin the WHOLE window esc-free
+    i = js.index("importCell('Destino',")
+    window = js[i:js.index("'</div>'", i)]
+    assert "esc(" not in window, (
+        "the Destino importCell call pre-escapes its value — pass plain "
+        "text; importCell's own esc() is the one esc() that counts")
+
+
+def test_theme_ids_validate_against_the_registry():
+    """[v1.28.12] theme.py resolves the cookie-controlled theme id into
+    a filesystem path AND interpolates it into a CSS selector — the
+    registry whitelist (the *.json stems in webui/themes/) is the one
+    gate: an unknown/traversal id renders NO CSS, never a path read or
+    a selector injection."""
+    import webui.theme as theme
+    # a real theme renders its CSS variables
+    css = theme.render_theme_css(theme.available_themes()[0]["id"])
+    assert css.startswith(':root[data-theme=')
+    # traversal / injection ids render nothing — no path read, no CSS
+    for bad in ("../evil", "x\"] {}", "..", "nope", "dark.json",
+                "dark/../../etc/passwd"):
+        assert theme.render_theme_css(bad) == ""
+        assert theme._load(bad) == {}
+    # and every available theme id is a bare stem (no separators)
+    for t in theme.available_themes():
+        assert t["id"] == Path(t["id"]).name

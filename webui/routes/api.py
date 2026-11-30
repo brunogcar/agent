@@ -198,6 +198,26 @@ def _tr(request: Request):
     return lambda key, **fmt: t(key, locale=locale, **fmt)
 
 
+@router.get("/adapters")
+def adapters_manifest():
+    """[v1.28.12] The adapter registry's own manifest — the server's
+    contract, self-describing.
+
+    External review's finding (deepseek): the registry keys are the
+    SERVER contract, but the client half lives as string literals in
+    data-lazy attributes and app.js — a key rename breaks the UI
+    SILENTLY (dispatch returns an error payload nobody requested).
+    This endpoint serves the registry's own key/family/label/generic
+    snapshot so (a) any consumer can validate its keys against the
+    live server, (b) the standalone spin-off ships a self-describing
+    API (SPINOFF.md §8 — the API surface), and (c) a key-drift test
+    has a first-class source of truth to pin.
+    """
+    from webui.adapters import adapters_info
+    return JSONResponse({"status": "ok", "count": len(adapters_info()),
+                         "adapters": adapters_info()})
+
+
 @router.get("/home")
 def home_overview():
     """[v1.19] Painel landing page — one payload, one screen.
