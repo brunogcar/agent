@@ -1,0 +1,53 @@
+feat(webui): v1.28.10 — the ranking-cards family round + ROA on the historical tab + the proventos schemes completed + the fluxo acumulados
+
+THE RANKING CARDS BECOME A FAMILY (the BDR twins were the first of a
+set): every ranking kind on the Painel gains its ETF + FII + BDR
+twins — Maiores Altas + Maiores Quedas for ETF and FII ("same way as
+it was created for BDR") and Mais Negócios + Maiores Volumes for ETF,
+FII and BDR. Sixteen cotahist cards (4 kinds x 4 universes), the same
+"ticker · extra · price · %" row grammar, the >= 100-trades liquidity
+gate on every movers slice (negócios/volumes never had one, keep it
+that way); scoped by the snapshot's bdi_code (12=FII, 14=ETF) and the
+shared is_bdr predicate (suffix 34/35/36). The catalog doubles
+8 -> 18 boxes (kind first — negócios → volumes → altas → baixas —
+instrument inside it: nativas → ETF → FII → BDR) and a saved home.cards
+EQUAL to a previous release's default upgrades to the current one on
+read (the default evolution — a custom layout is never touched): the
+ten new boxes APPEAR, the way the BDR cards always did.
+
+ROA JOINS THE HISTÓRICO TAB (right after ROIC, both places the user
+named): the Heatmap de Valoração — Indicadores Coloridos row + the
+Rentabilidade e Crescimento subtab's own 5A band chart + its
+Tendência table row — the registry's own Lucro Líquido ÷ Ativo Total
+ratio, the same high-is-favorable direction as ROE/ROIC (the static
+dashboard never carried it; the webui roster does now).
+
+THE PROVENTOS SCHEMES COMPLETED where they were missing (all existing
+schemes, no new colors): the Visão Geral's Último pagamento realizado
+/ Próximo pagamento anunciado rows chip their Tipo (the proventos
+pastel), Valor por ação (the DPA ladder) and Yield na data-ex (the
+dividend-yield ladder — riding the same chip key the KPI cards use,
+one valChipHtml); the Anual table's Yield no ano column wears the
+dividend-yield ladder (the new {text, chip} generic table-cell
+contract); and the Histórico's Yield Ex column chips the same way
+(every event ships yield_color, mirroring rate_color's contract).
+
+THE FLUXO ACUMULADOS (Mercado → Fluxo → Por Investidor): below each of
+the 5 daily charts, the acumulado MENSAL (one point per month = the
+month's net total, the Mensal subtab's own bucketing one investor at a
+time) and the acumulado ANUAL (the running YTD line that resets each
+Jan 1st, the Anual subtab's sawtooth per investor) — both lines GREEN
+above zero and RED below (the signLine dataset flag; renderValChart
+installs Chart.js's per-segment borderColor a JSON payload can't
+carry, painting each segment by its end point's sign so the line turns
+exactly where it crosses zero; points colored per-sign too).
+
+Verified: tests/webui 387 green; the wide area run (webui + skills +
+report + atomic_write) 2117 green with the two test_perf_infra
+failures pre-existing on the base commit (sandbox sync-guard env,
+verified by stash — they pass on the user's machine). Live E2E on the
+real DBs: the 18-card Painel renders with the settings upgrade, ROA
+on PETR4's heatmap (10,27%, 85,7º, Acima da faixa) + the ROA — 5A
+chart beside ROIC's, the two_column chips, the Yield no ano chips, and
+the 15-section Por Investidor (daily + mensal + anual × 5). Assets
+?v=98.

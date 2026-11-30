@@ -61,12 +61,20 @@ _HIST_TTL = 600.0
 #   direction — 'low' (lower is favorable) | 'high' (higher is favorable)
 # Mirrors skills/cvm/historical/modes/dashboard.py's _METRIC_DEFS +
 # the favorability direction the static dashboard's language lacked.
+# [v1.28.10] The one addition the static doesn't carry: ROA right after
+# ROIC (the registry computes it — earnings ÷ total_assets — it just
+# never joined the dashboard's roster).
 _METRIC_DEFS: list[tuple[str, str, str, str, str]] = [
     ("lpa", "P/L", "ratio", "valuation", "low"),
     ("vpa", "P/VPA", "ratio", "valuation", "low"),
     ("ev_ebitda", "EV/EBITDA", "ratio", "valuation", "low"),
     ("roe", "ROE", "pct", "profitability", "high"),
     ("roic", "ROIC", "pct", "profitability", "high"),
+    # [v1.28.10] ROA joins right after ROIC — the user's ask ("add ROA
+    # after ROIC" on the heatmap + the profitability subtab): the SAME
+    # earnings/total_assets ratio the registry computes (Lucro Líquido ÷
+    # Ativo Total), same high-is-favorable direction as ROE/ROIC.
+    ("roa", "ROA", "pct", "profitability", "high"),
     ("dpa", "Dividend Yield", "pct", "profitability", "high"),
     ("gross_margin", "Marg. Bruta", "pct", "profitability", "high"),
     ("net_margin", "Marg. Líquida", "pct", "profitability", "high"),
@@ -103,7 +111,10 @@ _KPI_METRICS = [
 # carry the profitability family; the leverage subtab absorbs the
 # static's "Risco de Mercado" (COE + beta).
 _VALUATION_CHARTS = ["lpa", "vpa", "ev_ebitda", "dpa"]
-_PROFIT_CHARTS = ["roe", "roic", "gross_margin", "net_margin",
+# [v1.28.10] ROA joins after ROIC — its own 5A band chart + the trend
+# table row (the user's ask: "add ROA to this subtab as well — add
+# chart and add to the table").
+_PROFIT_CHARTS = ["roe", "roic", "roa", "gross_margin", "net_margin",
                   "revenue_growth_3m", "net_income_growth_3m"]
 _LEVERAGE_CHARTS = ["debt_equity", "net_debt_ebitda",
                     "interest_coverage", "coe", "beta"]
@@ -508,7 +519,11 @@ class HistoricalService:
     # ── subtab 3: Rentabilidade e Crescimento ───────────────────────────
 
     def profitability(self, ticker: str) -> dict[str, Any]:
-        """ROE | ROIC | margens | crescimento 5A + the trend subset."""
+        """ROE | ROIC | ROA | margens | crescimento 5A + the trend subset.
+
+        [v1.28.10] ROA joins right after ROIC — its own band chart + the
+        trend table row (the user's ask).
+        """
         tk = ticker.upper()
         try:
             data = self._build(tk)

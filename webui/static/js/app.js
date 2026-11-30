@@ -3515,8 +3515,14 @@ function valNumHtml(s) {
 function valChipHtml(chip, value) {
   if (!chip || !chip.bg) return valNumHtml(value);
   var txt = (value === undefined || value === null || value === '') ? '—' : String(value);
+  // [v1.28.10] Range chips keep the "Faixa:" tooltip; a chip without a
+  // range (the proventos Tipo badge pastel) falls back to its own tip
+  // (the type's formula note) or no tooltip at all.
+  var title = '';
+  if (chip.range) title = ' title="Faixa: ' + valEsc(chip.range) + '"';
+  else if (chip.tip) title = ' title="' + valEsc(chip.tip) + '"';
   return '<span class="dpa-chip" style="background:' + safeColor(chip.bg) +
-         ';color:' + safeColor(chip.color) + '" title="Faixa: ' + valEsc(chip.range || '') + '">' +
+         ';color:' + safeColor(chip.color) + '"' + title + '>' +
          valEsc(txt) + '</span>';
 }
 
@@ -3759,6 +3765,14 @@ function valSectionHtml(sec) {
             ';color:' + safeColor(cell.dpa.color) + '" title="Faixa de valor (DPA): ' +
             valEsc(cell.dpa.range || '') + '">' +
             (cell.text !== undefined && cell.text !== null ? valEsc(String(cell.text)) : '—') + '</span></td>';
+        } else if (cell && typeof cell === 'object' && cell.chip) {
+          // [v1.28.10] Generic range-chip cells — the {text, chip} cell
+          // contract (the same {bg, color, range} payload valChipHtml
+          // renders on the KPI cards / ratio grids / two_column rows,
+          // now on table cells): the proventos Anual table's Yield no
+          // ano column wears the dividend-yield ladder this way.
+          h += '<td' + (ci > 0 ? ' class="val-val"' : '') + '>' +
+            valChipHtml(cell.chip, cell.text) + '</td>';
         } else if (cell && typeof cell === 'object' && cell.prov) {
           // [v1.28.6 fix 1] PROVENTOS type badges — the user's
           // proventos.png pastels (Dividendo peach · JCP/JRS pink ·
@@ -3906,6 +3920,21 @@ function renderValChart(canvas, cd) {
       if (d.fill === undefined) d.fill = false;
       if (d.tension === undefined) d.tension = 0.3;
       if (d.borderWidth === undefined) d.borderWidth = 2;
+    }
+    // [v1.28.10] SIGN-COLORED line datasets — the fluxo Por Investidor
+    // acumulado charts ("a line that becomes green when positive, above
+    // 0, and red when negative"): a `signLine: true` flag installs the
+    // Chart.js segment.borderColor callback a JSON payload can't carry
+    // — each segment paints by its END point's sign (green >= 0, red
+    // below), so the line turns exactly where it crosses zero. Optional
+    // signPos/signNeg hexes override the app's green/red defaults.
+    if (d.signLine) {
+      var _sp = d.signPos || '#22c55e', _sn = d.signNeg || '#ef4444';
+      d.segment = { borderColor: function(ctx) {
+        var y1 = ctx.p1 && ctx.p1.parsed ? ctx.p1.parsed.y : null;
+        return (y1 === null || y1 === undefined || isNaN(y1) || y1 >= 0) ? _sp : _sn;
+      } };
+      delete d.signLine; delete d.signPos; delete d.signNeg;
     }
     return d;
   });
@@ -4125,6 +4154,27 @@ function provRateCell(e) {
   return provFmtRate(e.rate);
 }
 
+// [v1.28.10] The dividend-yield-range chip for the event's Yield Ex —
+// the payload's yield_color ({bg, color, range} from
+// skills/_colors/divyield.py — the same ladder the KPI card and the
+// Anual table's Yield no ano column wear), solid chip over the % text;
+// the sign-colored plain text when the color is missing.
+function provYieldCell(e) {
+  if (e.yield_ex === null || e.yield_ex === undefined || isNaN(e.yield_ex)) {
+    return '<span class="muted">—</span>';
+  }
+  var c = e.yield_color;
+  var pct = (e.yield_ex * 100).toFixed(2).replace('.', ',') + '%';
+  if (c && c.bg) {
+    return '<span class="dpa-chip" style="background:' + safeColor(c.bg) +
+      ';color:' + safeColor(c.color) + '" title="Faixa (dividend yield): ' +
+      valEsc(c.range || '') + '">' + pct + '</span>';
+  }
+  var color = e.yield_ex < 0 ? 'var(--color-danger)' :
+              (e.yield_ex > 0 ? 'var(--color-success)' : 'var(--color-warning)');
+  return '<span style="color: ' + color + '">' + pct + '</span>';
+}
+
 function provBadge(ev, tooltips) {
   var tip = (tooltips || {})[ev.type] || '';
   return '<span class="prov-badge prov-badge-' + esc(ev.type_key) + '"' +
@@ -4186,7 +4236,7 @@ function provRowsHtml(panel) {
     h += '<td>' + (e.approved_on ? fmtDate(e.approved_on) : '<span class="muted">—</span>') + '</td>';
     h += '<td>' + provBadge(e, data.type_tooltips || {}) + '</td>';
     h += '<td class="val-val">' + provRateCell(e) + '</td>';
-    h += '<td class="val-val">' + fmtPctColored(e.yield_ex) + '</td>';
+    h += '<td class="val-val">' + provYieldCell(e) + '</td>';
     h += '<td>' + esc(e.related_to || '—') + '</td>';
     h += '</tr>';
   });

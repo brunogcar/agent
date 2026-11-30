@@ -67,9 +67,13 @@ answers "where does Brazil stand?" in one glance:
                    Top 10 IBOV · Top 10 SMLL          [b3-index + cotahist]
                    Mais Negócios · Maiores Volumes ·
                    Maiores Altas · Maiores Baixas ·
-                   Maiores Altas BDR · Maiores Quedas BDR [cotahist]
+                   and the instrument twins of each   [cotahist]
+                   (Mais Negócios / Maiores Volumes /
+                   Maiores Altas / Maiores Quedas × ETF / FII / BDR)
                    ("add box with maiores quedas BDR as well" — the
-                   losers twin of v1.28.1's gainers card)
+                   losers twin of v1.28.1's gainers card; [v1.28.10] the
+                   family complete: every kind gains its ETF + FII +
+                   BDR slices)
 
 [v1.21 fix 1] KPI row reorganized (rates → inflation mês+12m → FX) with
 the three additions the user asked (IPCA mês, IGP-M mês, TR); new
@@ -249,17 +253,39 @@ def _ym_label(ym: Any) -> str:
 # subset AND the display order; unknown keys are dropped at read. The
 # catalog rides the payload (``card_catalog``) so the manage UI never
 # hardcodes titles.
+# [v1.28.10] The catalog DOUBLES: the BDR twins (v1.28.1/v1.28.3) were the
+# first of a FAMILY — every ranking kind now carries its ETF / FII / BDR
+# slices ("create Maiores Altas and Maiores Quedas for ETF and FII same
+# way as it was created for BDR" + "mais negocios, maiores volumes — ETF
+# FII BDR"). Canonical order: kind first (negócios → volumes → altas →
+# baixas), instrument inside it (nativas → ETF → FII → BDR).
 _CARD_CATALOG: tuple[tuple[str, str], ...] = (
     ("ibov", "IBOV · Top 10"),
     ("smll", "SMLL · Top 10"),
     ("negocios", "Mais Negócios"),
+    ("negocios_etf", "Mais Negócios ETF"),
+    ("negocios_fii", "Mais Negócios FII"),
+    ("negocios_bdr", "Mais Negócios BDR"),
     ("volumes", "Maiores Volumes (R$)"),
+    ("volumes_etf", "Maiores Volumes (R$) ETF"),
+    ("volumes_fii", "Maiores Volumes (R$) FII"),
+    ("volumes_bdr", "Maiores Volumes (R$) BDR"),
     ("altas", "Maiores Altas"),
-    ("baixas", "Maiores Baixas"),
+    ("altas_etf", "Maiores Altas ETF"),
+    ("altas_fii", "Maiores Altas FII"),
     ("altas_bdr", "Maiores Altas BDR"),
+    ("baixas", "Maiores Baixas"),
+    ("baixas_etf", "Maiores Quedas ETF"),
+    ("baixas_fii", "Maiores Quedas FII"),
     ("baixas_bdr", "Maiores Quedas BDR"),
 )
 _CARD_TITLES: dict[str, str] = dict(_CARD_CATALOG)
+
+# [v1.28.10] The SIXTEEN cotahist cards (the catalog minus the two
+# b3-index ones), in the order ``_ranking_cards`` builds them — the
+# degraded branch (snapshot down) renders every one of them with the
+# cotahist message.
+_COTAHIST_CARDS: tuple[tuple[str, str], ...] = _CARD_CATALOG[2:]
 
 # [v1.28.3] The ticker cards' instrument badge — the snapshot's bdi_code
 # names the kind (2=ação, 12=FII, 14=ETF, 34/35/36=BDR).
@@ -827,27 +853,29 @@ class HomeService:
 
     # ── cotahist ranking cards ──────────────────────────────────────────────
     def _ranking_cards(self, snap: dict) -> list[dict[str, Any]]:
-        """Mais negócios + maiores volumes + altas + baixas + the two BDR
-        slices (latest session).
+        """The FOUR kinds (negócios / volumes / altas / baixas) × the FOUR
+        universe slices (nativas / ETF / FII / BDR) — sixteen cards.
 
         [v1.19 fix 1] Takes the ALREADY-FETCHED snapshot (see _quotes).
         [v1.21 fix 1] "Maiores Volumes (R$)" joins after Mais Negócios —
         ranked by the session's FINANCIAL volume (quantidade × preço, the
         cotahist ``volume`` column); the quote rides as the row's extra.
-        [v1.28.3] "Maiores Quedas BDR" — the losers twin of v1.28.1's
-        gainers card ("add box with maiores quedas BDR as well"), same
-        universe, same liquidity gate, right after Maiores Altas BDR.
+        [v1.28.1/v1.28.3] the BDR twins (Maiores Altas / Maiores Quedas
+        BDR) — same rows, same liquidity gate, scoped by the shared
+        is_bdr predicate. [v1.28.10] the family COMPLETE: every kind
+        gains its ETF + FII + BDR slices ("create Maiores Altas and
+        Maiores Quedas for ETF and FII same way as it was created for
+        BDR" + "create mais negocios, maiores volumes — ETF FII BDR").
+        Universe scoping: nativas = bdi 2, ETF = bdi 14, FII = bdi 12,
+        BDR = the is_bdr ticker predicate (suffix 34/35/36 — the
+        no-forked-predicates rule). The altas/baixas liquidity gate
+        (>= 100 negócios) applies to EVERY slice; negócios/volumes never
+        had one and keep it that way.
         """
         if snap.get("status") != "ok":
             err = {"subtitle": "", "error": _COTAHIST_ERR, "items": []}
-            return [
-                {"key": "negocios", "title": "Mais Negócios", **err},
-                {"key": "volumes", "title": "Maiores Volumes (R$)", **err},
-                {"key": "altas", "title": "Maiores Altas", **err},
-                {"key": "baixas", "title": "Maiores Baixas", **err},
-                {"key": "altas_bdr", "title": "Maiores Altas BDR", **err},
-                {"key": "baixas_bdr", "title": "Maiores Quedas BDR", **err},
-            ]
+            return [{"key": k, "title": t, **err}
+                    for k, t in _COTAHIST_CARDS]
 
         session = _fmt_date(snap.get("session_date", "")) or "-"
         symbols = snap.get("symbols", [])
@@ -869,83 +897,92 @@ class HomeService:
                 "extra": extra,
             }
 
-        # [v1.28.2] The four ranking cards stay NATIVES-ONLY (BDI 2) —
-        # their content is byte-identical to what they always showed.
-        # The snapshot's universe spans equities/FIIs/ETFs/BDRs now (it
-        # has to: the ETF row and the BDR card read it), so the slice is
-        # explicit instead of implicit in the SQL.
-        natives = [s for s in symbols if s.get("bdi_code") == 2]
-
-        # Mais negócios — by trade_count (volume as the card's context).
         top = _card_rows()
-        by_trades = sorted(natives, key=lambda s: -s["trade_count"])[:top]
-        trades_card = {
-            "key": "negocios", "title": "Mais Negócios", "subtitle": sub,
-            "error": None,
-            "items": [row(s, {"label": "negócios",
-                              "text": fmt_num(s["trade_count"], decimals=0)})
-                      for s in by_trades],
-        }
 
-        # Maiores volumes — financial volume (quantidade × preço).
-        # [v1.28.3] The row STANDARDIZED with every other card:
-        # "ticker - that extra info - price - %" — the VOLUME rides the
-        # info slot (label "volume") and the COTAÇÃO is the row's main
-        # value, wearing the price-band pill like every ranking price
-        # (the old shape had the volume as the main value and the price
-        # as the extra — the user's ask unifies the row grammar).
-        by_volume = sorted(natives, key=lambda s: -s.get("volume") or 0.0)[:top]
-        volume_card = {
-            "key": "volumes", "title": "Maiores Volumes (R$)", "subtitle": sub,
-            "error": None,
-            "items": [row(s, {"label": "volume",
-                              "text": fmt_brl(s.get("volume") or 0.0)})
-                      for s in by_volume],
-        }
+        def trades_card(key: str, title: str,
+                        universe: list[dict[str, Any]]) -> dict[str, Any]:
+            # Mais negócios — by trade_count (volume as the row's context).
+            data = sorted(universe,
+                          key=lambda s: -s["trade_count"])[:top]
+            return {
+                "key": key, "title": title, "subtitle": sub, "error": None,
+                "items": [row(s, {"label": "negócios",
+                                  "text": fmt_num(s["trade_count"],
+                                                  decimals=0)})
+                          for s in data],
+            }
 
-        # Variações — close vs previous session, liquidity-gated.
-        liquid = [s for s in natives
-                  if s.get("variation_pct") is not None
-                  and s["trade_count"] >= _MIN_TRADES]
-        gainers = sorted(liquid, key=lambda s: -s["variation_pct"])[:top]
-        losers = sorted(liquid, key=lambda s: s["variation_pct"])[:top]
+        def volume_card(key: str, title: str,
+                        universe: list[dict[str, Any]]) -> dict[str, Any]:
+            # Maiores volumes — financial volume (quantidade × preço);
+            # the row STANDARDIZED with every other card: the VOLUME
+            # rides the info slot, the COTAÇÃO is the main value (pill).
+            data = sorted(universe,
+                          key=lambda s: -s.get("volume") or 0.0)[:top]
+            return {
+                "key": key, "title": title, "subtitle": sub, "error": None,
+                "items": [row(s, {"label": "volume",
+                                  "text": fmt_brl(s.get("volume") or 0.0)})
+                          for s in data],
+            }
 
-        # [v1.28.1] Maiores Altas BDR — the same gainers ranking scoped
-        # to the BDR universe (the Proventos family's is_bdr predicate:
-        # BDRs are the FOREIGN companies' shares traded on B3), same
-        # liquidity gate. [v1.28.2] the card MOVED after Maiores Baixas
-        # (the user's ask: native rankings first, the BDR slice last) —
-        # and the predicate itself is the SHARED helper (suffix 34/35/36,
-        # no forked inline check — the no-forked-numerics rule,
-        # predicates included). The BDR rows only exist in the DB after
-        # the one-time cotahist re-sync (BDI 34/35/36 joined the sync
-        # filter in v1.28.2). [v1.28.3] Maiores Quedas BDR joins right
-        # after it — the losers twin (ascending variation, same gate).
-        bdr_liquid = [s for s in symbols
+        def movers_cards(key_up: str, title_up: str, key_down: str,
+                         title_down: str,
+                         universe: list[dict[str, Any]]
+                         ) -> list[dict[str, Any]]:
+            # Variações — close vs previous session, liquidity-gated
+            # (the same >= 100-trades gate on every slice: an illiquid
+            # one-lot print would own ANY instrument's ranking).
+            liquid = [s for s in universe
                       if s.get("variation_pct") is not None
-                      and s["trade_count"] >= _MIN_TRADES
-                      and _is_bdr(s["ticker"])]
-        bdr_gainers = sorted(bdr_liquid,
+                      and s["trade_count"] >= _MIN_TRADES]
+            gainers = sorted(liquid,
                              key=lambda s: -s["variation_pct"])[:top]
-        bdr_losers = sorted(bdr_liquid,
+            losers = sorted(liquid,
                             key=lambda s: s["variation_pct"])[:top]
+            return [
+                {"key": key_up, "title": title_up, "subtitle": sub,
+                 "error": None, "items": [row(s) for s in gainers]},
+                {"key": key_down, "title": title_down, "subtitle": sub,
+                 "error": None, "items": [row(s) for s in losers]},
+            ]
 
-        return [
-            trades_card,
-            volume_card,
-            {"key": "altas", "title": "Maiores Altas", "subtitle": sub,
-             "error": None,
-             "items": [row(s) for s in gainers]},
-            {"key": "baixas", "title": "Maiores Baixas", "subtitle": sub,
-             "error": None,
-             "items": [row(s) for s in losers]},
-            {"key": "altas_bdr", "title": "Maiores Altas BDR", "subtitle": sub,
-             "error": None,
-             "items": [row(s) for s in bdr_gainers]},
-            {"key": "baixas_bdr", "title": "Maiores Quedas BDR", "subtitle": sub,
-             "error": None,
-             "items": [row(s) for s in bdr_losers]},
+        # The universe slices: the snapshot spans equities / FIIs / ETFs
+        # / BDRs and every row carries its bdi_code (2=ação, 12=FII,
+        # 14=ETF) — the BDR cut rides the shared is_bdr predicate
+        # (suffix 34/35/36), same as the v1.28.1 BDR cards.
+        natives = [s for s in symbols if s.get("bdi_code") == 2]
+        etfs = [s for s in symbols if s.get("bdi_code") == 14]
+        fiis = [s for s in symbols if s.get("bdi_code") == 12]
+        bdrs = [s for s in symbols if _is_bdr(s["ticker"])]
+
+        trades = [
+            trades_card("negocios", "Mais Negócios", natives),
+            trades_card("negocios_etf", "Mais Negócios ETF", etfs),
+            trades_card("negocios_fii", "Mais Negócios FII", fiis),
+            trades_card("negocios_bdr", "Mais Negócios BDR", bdrs),
         ]
+        volumes = [
+            volume_card("volumes", "Maiores Volumes (R$)", natives),
+            volume_card("volumes_etf", "Maiores Volumes (R$) ETF", etfs),
+            volume_card("volumes_fii", "Maiores Volumes (R$) FII", fiis),
+            volume_card("volumes_bdr", "Maiores Volumes (R$) BDR", bdrs),
+        ]
+        mover_pairs = [
+            movers_cards("altas", "Maiores Altas",
+                         "baixas", "Maiores Baixas", natives),
+            movers_cards("altas_etf", "Maiores Altas ETF",
+                         "baixas_etf", "Maiores Quedas ETF", etfs),
+            movers_cards("altas_fii", "Maiores Altas FII",
+                         "baixas_fii", "Maiores Quedas FII", fiis),
+            movers_cards("altas_bdr", "Maiores Altas BDR",
+                         "baixas_bdr", "Maiores Quedas BDR", bdrs),
+        ]
+        # Gainers first, then the losers — the catalog's order
+        # (altas × 4 universes, then baixas × 4).
+        return (trades + volumes
+                + [pair[0] for pair in mover_pairs]
+                + [pair[1] for pair in mover_pairs])
 
     # ── the landing payload ─────────────────────────────────────────────────
     def __init__(self) -> None:

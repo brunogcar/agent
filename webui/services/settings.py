@@ -141,10 +141,15 @@ SCHEMA: list[dict[str, Any]] = [
         "key": "home.cards", "section": "Painel",
         "label": "Cards de ranking",
         "type": "list",
-        "default": ["ibov", "smll", "negocios", "volumes", "altas",
-                    "baixas", "altas_bdr", "baixas_bdr"],
+        "default": ["ibov", "smll",
+                    "negocios", "negocios_etf", "negocios_fii",
+                    "negocios_bdr",
+                    "volumes", "volumes_etf", "volumes_fii", "volumes_bdr",
+                    "altas", "altas_etf", "altas_fii", "altas_bdr",
+                    "baixas", "baixas_etf", "baixas_fii", "baixas_bdr"],
         "help": "Quais caixas de ranking aparecem no Painel e em que "
-                "ordem (chaves do catálogo). Gerencie pelo ⚙️ no canto "
+                "ordem (chaves do catálogo — cada ranking também existe "
+                "nas versões ETF, FII e BDR). Gerencie pelo ⚙️ no canto "
                 "superior direito do Painel.",
     },
     # ── Aparência (cookie-backed — o cookie continua a fonte da verdade) ──
@@ -188,6 +193,32 @@ SCHEMA: list[dict[str, Any]] = [
 _SCHEMA_BY_KEY: dict[str, dict[str, Any]] = {s["key"]: s for s in SCHEMA}
 
 
+# [v1.28.10] The default EVOLUTION — a stored value that is EQUAL to a
+# previous release's default upgrades to the CURRENT default on read (a
+# virtual migration: no file rewrite — the next ⚙️ box save persists
+# the new list). A user's CUSTOM list (anything that never was a
+# default) is never touched. Needed the first time here: home.cards
+# shipped its v1.28.3-1.28.9 default (the 8-key list) to every user
+# who saved the Painel layout before v1.28.10 — without the upgrade
+# the ten NEW instrument twins (ETF / FII / BDR × every ranking kind)
+# would stay hidden behind the ⚙️ box instead of appearing the way the
+# BDR cards always did.
+_DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
+    "home.cards": [[
+        "ibov", "smll", "negocios", "volumes", "altas", "baixas",
+        "altas_bdr", "baixas_bdr"]],
+}
+
+
+def _upgraded(key: str, stored: Any, spec: dict[str, Any]) -> Any:
+    """The stored value — or the CURRENT default when it equals a
+    previous release's default ([v1.28.10] — see _DEFAULT_UPGRADES)."""
+    for old in _DEFAULT_UPGRADES.get(key) or ():
+        if stored == old:
+            return spec["default"]
+    return stored
+
+
 class SettingsService:
     """Schema-driven settings store — one JSON file, in-memory cache."""
 
@@ -229,24 +260,34 @@ class SettingsService:
             self._loaded_mtime = mtime
 
     def get(self, key: str, default: Any = None) -> Any:
-        """One setting, validated against the schema (defaults for absent)."""
+        """One setting, validated against the schema (defaults for absent).
+
+        [v1.28.10] A stored value equal to a PREVIOUS release's default
+        upgrades to the current one on read (the default evolution —
+        `_upgraded`); a custom value is served verbatim.
+        """
         spec = _SCHEMA_BY_KEY.get(key)
         if spec is None:
             return default
         with self._lock:
             self._maybe_reload()
             if key in self._values:
-                return self._values[key]
+                return _upgraded(key, self._values[key], spec)
         return spec["default"]
 
     def values(self) -> dict[str, Any]:
-        """Every setting merged over its default (a copy — safe to hold)."""
+        """Every setting merged over its default (a copy — safe to hold).
+
+        [v1.28.10] The default evolution applies here too (get()'s).
+        """
         out: dict[str, Any] = {}
         with self._lock:
             self._maybe_reload()
             stored = dict(self._values)
         for spec in SCHEMA:
-            out[spec["key"]] = stored.get(spec["key"], spec["default"])
+            k = spec["key"]
+            out[k] = (_upgraded(k, stored[k], spec) if k in stored
+                      else spec["default"])
         return out
 
     # ── writes ───────────────────────────────────────────────────────────────

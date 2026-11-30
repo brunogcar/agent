@@ -191,25 +191,36 @@ def test_bdr_gainers_card_scopes_to_the_bdr_suffixes():
     assert bdr["title"] == "Maiores Altas BDR"
     assert [i["ticker"] for i in bdr["items"]] == ["AAPL34", "MSBR34"]
     assert bdr["items"][0]["variation"].startswith("+")
-    # [v1.28.2] the BDR card sits AFTER Maiores Baixas (the user's ask:
-    # native rankings first, the BDR slice last); [v1.28.3] Maiores
-    # Quedas BDR closes the row (the losers twin)
+    # [v1.28.2] the BDR movers sit AFTER the native baixas (natives
+    # first, the instrument slices after); [v1.28.10] the family grew to
+    # SIXTEEN cards — 4 kinds × {nativas, ETF, FII, BDR} — every kind's
+    # instrument twins grouped together
     keys = [c["key"] for c in cards]
-    assert keys.index("altas_bdr") > keys.index("baixas")
-    assert keys == ["negocios", "volumes", "altas", "baixas",
-                    "altas_bdr", "baixas_bdr"]
-    # [v1.28.2] the four ranking cards stay NATIVES-ONLY (bdi 2): the
-    # snapshot universe spans ETFs/FIIs/BDRs now, so the equities slice
+    assert keys == [
+        "negocios", "negocios_etf", "negocios_fii", "negocios_bdr",
+        "volumes", "volumes_etf", "volumes_fii", "volumes_bdr",
+        "altas", "altas_etf", "altas_fii", "altas_bdr",
+        "baixas", "baixas_etf", "baixas_fii", "baixas_bdr"]
+    # the four gainers cards, then the four losers — the catalog's order
+    assert keys.index("altas_bdr") > keys.index("altas")
+    assert keys.index("baixas") > keys.index("altas_bdr")
+    # [v1.28.2] the four NATIVE ranking cards stay natives-only (bdi 2):
+    # the snapshot universe spans ETFs/FIIs/BDRs, so the equities slice
     # is explicit — the cards' content is unchanged (a BDR can no longer
     # lead Maiores Altas; an ETF can't top Mais Negócios)
     altas = next(c for c in cards if c["key"] == "altas")
     assert [i["ticker"] for i in altas["items"]] == ["PETR4"]
     negocios = next(c for c in cards if c["key"] == "negocios")
     assert [i["ticker"] for i in negocios["items"]] == ["PETR4"]
-    # the degraded branch carries the BDR cards too (last, same as the ok path)
+    # the degraded branch carries ALL SIXTEEN (cotahist down — every
+    # ranking kind, every instrument slice)
     dead = HomeService()._ranking_cards({"status": "not_synced"})
     assert [c["key"] for c in dead] == [
-        "negocios", "volumes", "altas", "baixas", "altas_bdr", "baixas_bdr"]
+        "negocios", "negocios_etf", "negocios_fii", "negocios_bdr",
+        "volumes", "volumes_etf", "volumes_fii", "volumes_bdr",
+        "altas", "altas_etf", "altas_fii", "altas_bdr",
+        "baixas", "baixas_etf", "baixas_fii", "baixas_bdr"]
+    assert all(c["error"] for c in dead)
 
 
 def test_bdr_gainers_respect_the_liquidity_gate():
@@ -222,6 +233,65 @@ def test_bdr_gainers_respect_the_liquidity_gate():
     cards = HomeService()._ranking_cards(snap)
     bdr = next(c for c in cards if c["key"] == "altas_bdr")
     assert bdr["items"] == []
+
+
+def test_instrument_twins_scope_to_their_universes():
+    """[v1.28.10] The family complete — every ranking kind carries its
+    ETF / FII / BDR twins: negócios/volumes scoped by bdi_code (14=ETF,
+    12=FII) and the is_bdr predicate for BDR, all on the same row
+    grammar; the movers keep the >= 100-trades liquidity gate on every
+    slice, negócios/volumes keep having none."""
+    from webui.services.home import HomeService
+    cards = {c["key"]: c for c in
+             HomeService()._ranking_cards(_snap_fixture())}
+
+    # negócios: the ETF card shows the ETF universe ONLY (PETR4's 88000
+    # trades can't leak in), the FII card HGBS11, the BDR card the pair
+    assert [i["ticker"] for i in cards["negocios_etf"]["items"]] == \
+        ["BOVA11", "SMAL11", "IVVB11"]
+    assert [i["ticker"] for i in cards["negocios_fii"]["items"]] == ["HGBS11"]
+    assert [i["ticker"] for i in cards["negocios_bdr"]["items"]] == \
+        ["AAPL34", "MSBR34"]
+    assert cards["negocios_etf"]["title"] == "Mais Negócios ETF"
+    assert cards["negocios_fii"]["items"][0]["extra"]["label"] == "negócios"
+
+    # volumes: same scoping, the volume riding the extra slot
+    assert [i["ticker"] for i in cards["volumes_etf"]["items"]] == \
+        ["BOVA11", "SMAL11", "IVVB11"]
+    assert [i["ticker"] for i in cards["volumes_fii"]["items"]] == ["HGBS11"]
+    assert [i["ticker"] for i in cards["volumes_bdr"]["items"]] == \
+        ["AAPL34", "MSBR34"]
+    assert cards["volumes_fii"]["title"] == "Maiores Volumes (R$) FII"
+    assert cards["volumes_etf"]["items"][0]["extra"]["label"] == "volume"
+
+    # movers: the top-N-of-the-universe semantics every movers card uses
+    # (the fixture's 3 liquid ETFs all fit in top-10): BOVA11 leads the
+    # ETF gainers (desc), SMAL11 the ETF losers (asc); HGBS11 is the
+    # lone FII on both; the BDR twins keep their shape
+    assert [i["ticker"] for i in cards["altas_etf"]["items"]] == \
+        ["BOVA11", "IVVB11", "SMAL11"]
+    assert [i["ticker"] for i in cards["baixas_etf"]["items"]] == \
+        ["SMAL11", "IVVB11", "BOVA11"]
+    assert [i["ticker"] for i in cards["altas_fii"]["items"]] == ["HGBS11"]
+    assert [i["ticker"] for i in cards["baixas_fii"]["items"]] == ["HGBS11"]
+    assert [i["ticker"] for i in cards["altas_bdr"]["items"]] == \
+        ["AAPL34", "MSBR34"]
+    assert cards["baixas_fii"]["title"] == "Maiores Quedas FII"
+    # no extra on movers rows — the client fills the slot with the NAME
+    assert cards["altas_etf"]["items"][0]["extra"] is None
+
+    # the liquidity gate applies to every movers twin (all ETFs under
+    # 100 trades → both movers empty), while negócios/volumes NEVER had
+    # one (the ETF cards stay populated)
+    snap = _snap_fixture()
+    for s in snap["symbols"]:
+        if s["bdi_code"] == 14:
+            s["trade_count"] = 3
+    dead = {c["key"]: c for c in HomeService()._ranking_cards(snap)}
+    assert dead["altas_etf"]["items"] == []
+    assert dead["baixas_etf"]["items"] == []
+    assert dead["negocios_etf"]["items"]
+    assert dead["volumes_etf"]["items"]
 
 
 def test_ranking_rows_are_standardized(tmp_path, monkeypatch):
@@ -260,7 +330,7 @@ def test_ranking_rows_are_standardized(tmp_path, monkeypatch):
 
 def test_cards_setting_selects_and_orders(tmp_path, monkeypatch):
     """home.cards picks WHICH boxes render and in WHAT order — unknown
-    keys drop at read; the catalog (all 8) always rides the payload."""
+    keys drop at read; the catalog (all 18) always rides the payload."""
     homemod = _isolated_settings(tmp_path, monkeypatch)
     monkeypatch.setattr(homemod, "_market_snapshot", _snap_fixture)
     monkeypatch.setattr(homemod, "_query_index",
@@ -277,10 +347,13 @@ def test_cards_setting_selects_and_orders(tmp_path, monkeypatch):
     assert payload["cards"][0]["title"] == "Maiores Quedas BDR"
     # the degraded ibov card still renders (its own error message)
     assert payload["cards"][1]["error"]
-    # the catalog — all 8, canonical order, for the ⚙️ box
+    # the catalog — all 18, canonical order, for the ⚙️ box
     assert [c["key"] for c in payload["card_catalog"]] == [
-        "ibov", "smll", "negocios", "volumes", "altas", "baixas",
-        "altas_bdr", "baixas_bdr"]
+        "ibov", "smll",
+        "negocios", "negocios_etf", "negocios_fii", "negocios_bdr",
+        "volumes", "volumes_etf", "volumes_fii", "volumes_bdr",
+        "altas", "altas_etf", "altas_fii", "altas_bdr",
+        "baixas", "baixas_etf", "baixas_fii", "baixas_bdr"]
     assert "etfs" not in payload          # the v1.28.1 row key is gone
 
 
@@ -602,7 +675,7 @@ def test_overview_memo_busts_on_a_settings_change(tmp_path, monkeypatch):
     svc = HomeService()
     svc._kpis = lambda: ([], None)
     first = svc.overview()
-    assert len(first["cards"]) == 8                 # the schema default
+    assert len(first["cards"]) == 18                # the schema default
 
     assert settings_service().update({"home.cards": ["baixas"],
                                       "home.ticker_kpis": ["PETR4"]})["ok"]

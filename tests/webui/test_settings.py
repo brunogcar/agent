@@ -24,8 +24,11 @@ def test_schema_carries_the_painel_settings():
     by_key = {s["key"]: s for s in SCHEMA}
     assert by_key["home.ticker_kpis"]["default"] == ["BOVA11", "SMAL11", "IVVB11"]
     assert by_key["home.cards"]["default"] == [
-        "ibov", "smll", "negocios", "volumes", "altas", "baixas",
-        "altas_bdr", "baixas_bdr"]
+        "ibov", "smll",
+        "negocios", "negocios_etf", "negocios_fii", "negocios_bdr",
+        "volumes", "volumes_etf", "volumes_fii", "volumes_bdr",
+        "altas", "altas_etf", "altas_fii", "altas_bdr",
+        "baixas", "baixas_etf", "baixas_fii", "baixas_bdr"]
     assert by_key["home.ticker_kpis"]["type"] == "list"
     assert by_key["home.cards"]["type"] == "list"
     # [v1.28.3] home.kpis — the macro row, default = the v1.21 seven
@@ -63,3 +66,39 @@ def test_list_settings_coerce_strings_lists_and_caps(tmp_path, monkeypatch):
                                      [f"T{i:03d}4" for i in range(45)]})
     assert not res["ok"]
     assert "40" in res["errors"]["home.ticker_kpis"]
+
+
+# ── 3. The default evolution ─────────────────────────────────────────────────
+
+def test_old_default_upgrades_to_the_new_one(tmp_path, monkeypatch):
+    """[v1.28.10] A stored value EQUAL to a previous release's default
+    upgrades to the CURRENT default on read (the home.cards 8-key list
+    every pre-1.28.10 save carries — the ten new instrument twins
+    appear, the way the BDR cards always did); a CUSTOM list is served
+    verbatim, and the file itself is never rewritten."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.settings import settings_service
+    svc = settings_service()
+
+    old_default = ["ibov", "smll", "negocios", "volumes", "altas",
+                   "baixas", "altas_bdr", "baixas_bdr"]
+    new_default = svc.get("home.cards")          # no file → the schema default
+    assert len(new_default) == 18
+    assert new_default[:2] == ["ibov", "smll"]
+
+    # the stored OLD default → serves the NEW one (get + values)
+    svc.update({"home.cards": old_default})
+    assert svc.get("home.cards") == new_default
+    assert svc.values()["home.cards"] == new_default
+    # …but the FILE still carries the stored list (a virtual migration —
+    # the next ⚙️ box save persists the new one)
+    import json
+    stored = json.loads((tmp_path / "webui_settings.json").read_text(
+        encoding="utf-8"))
+    assert stored["home.cards"] == old_default
+
+    # a CUSTOM list (never was a default) is served verbatim
+    custom = ["ibov", "negocios_etf", "baixas_fii"]
+    svc.update({"home.cards": custom})
+    assert svc.get("home.cards") == custom

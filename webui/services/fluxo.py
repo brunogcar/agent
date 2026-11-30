@@ -27,7 +27,11 @@ and memorizing) and its gaps get fixed, not copied:
   por_investidor → "o que cada tipo fez?"             (o chart diário
                     verde/vermelho por sinal de CADA investidor — os 4
                     do estático consolidados + Outros, que o estático
-                    só mostrava como coluna da tabela diária)
+                    só mostrava como coluna da tabela diária — e, desde
+                    [v1.28.10], ABAIXO de cada um o ACUMULADO MENSAL
+                    (um ponto por mês) e o ACUMULADO ANUAL (a linha YTD
+                    que reseta em 1º de janeiro), ambos com a linha que
+                    fica VERDE acima de zero e VERMELHA abaixo)
 
 Every method returns the v1.7 FLAT contract payload
 (``{"status": "ok", "kpis"?, "sections"}``) and takes NO ticker — the
@@ -507,12 +511,25 @@ class FluxoService:
 
     # ── Por Investidor ──────────────────────────────────────────────────────
     def por_investidor(self) -> dict[str, Any]:
-        """O que cada tipo fez — fluxo diário verde/vermelho por sinal.
+        """O que cada tipo fez — diário + acumulado mensal + acumulado anual.
 
         The static's 4 per-investor daily charts consolidated (+ Outros,
         new). Sign coloring (green buy / red sell) per bar — in the
         comparison chart the colors distinguish investors, here they
         distinguish direction.
+
+        [v1.28.10] Below each daily chart, the two ACUMULADOS the user
+        asked for — both line charts whose SEGMENTS paint green while
+        the line runs above 0 and red below (the ``signLine`` dataset
+        flag — renderValChart installs Chart.js's per-segment
+        borderColor a JSON payload can't carry):
+          - acumulado MENSAL — one point per month (the month's net
+            total; the Mensal subtab's own bucketing, one investor at a
+            time) — "a line that becomes green when positive, above 0
+            and red when negative";
+          - acumulado ANUAL — the running YTD line that resets each
+            January 1st (the Anual subtab's own sawtooth, per investor),
+            same green-above / red-below coloring.
         """
         snap = _snapshot()
         if "_error" in snap:
@@ -522,7 +539,7 @@ class FluxoService:
         labels = [o["ref_date"] for o in obs]
 
         sections = []
-        for f, label, color in _INVESTORS:
+        for f, label, _color in _INVESTORS:
             data = [o.get(f) for o in obs]
             bar_colors = [_C_POS if (v is not None and v >= 0) else _C_NEG
                           for v in data]
@@ -536,6 +553,91 @@ class FluxoService:
                     f"Fluxo diário de {label} (milhões de R$): verde = "
                     f"entrada (compra), vermelho = saída (venda). "
                     f"Saldo no período sincronizado: {_fmt_big(ytd)}."
+                ),
+            ))
+
+            # ── [v1.28.10] acumulado mensal — the month buckets ──
+            months: dict[str, float] = {}
+            for o in obs:
+                ym = o["ref_date"][:7]
+                v = o.get(f)
+                if v is not None:
+                    months[ym] = months.get(ym, 0.0) + v
+            ym_list = sorted(months)
+            m_data = [round(months[ym], 2) for ym in ym_list]
+            m_points = [_C_POS if v >= 0 else _C_NEG for v in m_data]
+            m_best = max(months.values()) if months else None
+            m_worst = min(months.values()) if months else None
+            sections.append(chart_section(
+                f"{label} — acumulado mensal",
+                {
+                    "type": "line",
+                    "data": {
+                        # raw YYYY-MM labels — renderValChart formats
+                        # them as nov/2026 (the month-axis convention)
+                        "labels": ym_list,
+                        "datasets": [{
+                            "label": label, "data": m_data,
+                            "borderColor": _C_POS,
+                            "backgroundColor": _C_POS,
+                            "pointBackgroundColor": m_points,
+                            "pointBorderColor": m_points,
+                            "signLine": True,
+                            "borderWidth": 2, "pointRadius": 1.5,
+                            "tension": 0.25, "fill": False,
+                        }],
+                    },
+                    "options": {"scales": {
+                        "y": {"title": {"display": True,
+                                        "text": "R$ mi"}}}},
+                },
+                description=(
+                    f"Saldo líquido de {label} em cada mês — a soma dos "
+                    f"fluxos diários do mês (o recorte mensal da subaba "
+                    f"Mensal, um investidor por vez). A linha fica "
+                    f"VERDE acima de zero (mês de compra líquida) e "
+                    f"VERMELHA abaixo (venda líquida). Melhor mês: "
+                    f"{_fmt_big(m_best)} · pior mês: {_fmt_big(m_worst)}."
+                ),
+            ))
+
+            # ── [v1.28.10] acumulado anual — the running YTD line ──
+            a_labels: list[str] = []
+            a_data: list[float] = []
+            state = 0.0
+            current_year = ""
+            for o in obs:
+                y = o["ref_date"][:4]
+                if y != current_year:
+                    current_year = y
+                    state = 0.0
+                v = o.get(f)
+                if v is not None:
+                    state += v
+                a_labels.append(o["ref_date"])
+                a_data.append(round(state, 2))
+            a_points = [_C_POS if v >= 0 else _C_NEG for v in a_data]
+            sections.append(_range_chart(
+                f"{label} — acumulado anual",
+                [{
+                    "label": label, "data": a_data,
+                    "borderColor": _C_POS,
+                    "backgroundColor": _C_POS,
+                    "pointBackgroundColor": a_points,
+                    "pointBorderColor": a_points,
+                    "signLine": True,
+                    "borderWidth": 2, "pointRadius": 0,
+                    "tension": 0.25, "fill": False,
+                }],
+                a_labels,
+                y_title="R$ mi (acumulado)",
+                chart_type="line",
+                description=(
+                    f"Saldo líquido acumulado de {label} desde 1º de "
+                    f"janeiro — a linha reseta a cada ano (o dente-de-"
+                    f"serra da subaba Anual, um investidor por vez): "
+                    f"VERDE com o acumulado acima de zero, VERMELHO "
+                    f"abaixo."
                 ),
             ))
 

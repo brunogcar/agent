@@ -37,6 +37,10 @@ convention, HAND-COMPUTED values (the v1.22.1 discipline):
   10. THE DIVIDENDOS TABLES — the agenda/empresas/calendário tables
       ride the ticker pill, the proventos badge and the DPA chip
       contracts (the [v1.28.6 fix 1] schemes).
+  11. THE FLUXO POR INVESTIDOR ACUMULADOS — [v1.28.10] below each of
+      the 5 daily charts the acumulado mensal (one point per month)
+      and the acumulado anual (the YTD reset line), both signLine
+      datasets with per-sign point colors (green >= 0, red below).
 
 Run:  python -m pytest tests/webui/test_mercado.py -v
 """
@@ -55,6 +59,7 @@ import webui.services.juros as jmod                      # noqa: E402
 from webui.services.poupanca import (                    # noqa: E402
     PoupancaService, _cdi_12m, _pp,
 )
+from tests.webui.conftest import APP_JS                  # noqa: E402
 
 
 # ── fixtures (mocked query engines — no DB, the skills' own pattern) ─────────
@@ -697,3 +702,117 @@ def test_focus_comp_glyphs_ride_through(focus_fx):
     tbl = next(s for s in r["sections"] if s["type"] == "table")
     comps = {row[4] for row in tbl["rows"]}
     assert "▲" in comps and "=" in comps
+
+
+# ── 11. The Fluxo family — Por Investidor (the [v1.28.10] acumulados) ──────
+
+# 4 sessions across a year turn: the YTD reset (Jan 1st) and the sign
+# crossings (both directions) are all in the fixture.
+_FLUXO_OBS = [
+    {"ref_date": "2025-12-30", "estrangeiro": 100.0, "institucional": -40.0,
+     "pessoa_fisica": 20.0, "inst_financeira": 5.0, "outros": 1.0},
+    {"ref_date": "2025-12-31", "estrangeiro": 50.0, "institucional": 10.0,
+     "pessoa_fisica": -5.0, "inst_financeira": 0.0, "outros": 2.0},
+    {"ref_date": "2026-01-02", "estrangeiro": -20.0, "institucional": 30.0,
+     "pessoa_fisica": 10.0, "inst_financeira": -2.0, "outros": 0.5},
+    {"ref_date": "2026-01-05", "estrangeiro": 40.0, "institucional": -60.0,
+     "pessoa_fisica": 5.0, "inst_financeira": 4.0, "outros": 1.5},
+]
+
+
+@pytest.fixture()
+def fluxo_fx(monkeypatch):
+    """The fluxo query engine mocked — 4 sessions across a year turn."""
+    import webui.services.fluxo as flx
+    monkeypatch.setattr(flx, "_fluxo_data",
+                        lambda: {"status": "ok",
+                                 "observations": _FLUXO_OBS})
+    monkeypatch.setattr(flx, "_summary", lambda: {
+        "status": "ok", "last_date": "2026-01-05",
+        "first_date": "2025-12-30", "row_count": 4})
+
+
+def test_fluxo_por_investidor_carries_the_acumulados(fluxo_fx, monkeypatch):
+    """[v1.28.10] Por Investidor: below EACH of the 5 daily charts the
+    acumulado MENSAL (one point per month = the month's net total) and
+    the acumulado ANUAL (the running YTD line that resets on Jan 1st) —
+    both signLine datasets whose segments paint green above 0 / red
+    below (renderValChart installs Chart.js's segment callback from
+    the flag a JSON payload can't carry)."""
+    from webui.services.fluxo import FluxoService
+    r = FluxoService().por_investidor()
+    assert r["status"] == "ok"
+    # 5 investors × (diário + acumulado mensal + acumulado anual)
+    assert len(r["sections"]) == 15
+    titles = [s["title"] for s in r["sections"]]
+    assert titles[:3] == ["Estrangeiro — fluxo diário",
+                          "Estrangeiro — acumulado mensal",
+                          "Estrangeiro — acumulado anual"]
+    assert titles[-3:] == ["Outros — fluxo diário",
+                            "Outros — acumulado mensal",
+                            "Outros — acumulado anual"]
+
+    # the daily chart stays exactly the v1.13 shape (bars, sign colors)
+    diario = r["sections"][0]
+    assert diario["chart_data"]["type"] == "bar"
+    assert diario["chart_data"]["data"]["datasets"][0]["data"] == \
+        [100.0, 50.0, -20.0, 40.0]
+    assert diario["chart_data"]["data"]["datasets"][0][
+        "backgroundColor"] == ["#22c55e", "#22c55e", "#ef4444", "#22c55e"]
+    assert "signLine" not in diario["chart_data"]["data"]["datasets"][0]
+
+    # the ACUMULADO MENSAL — one point per month, raw YYYY-MM labels
+    mensal = r["sections"][1]
+    cd = mensal["chart_data"]
+    assert cd["type"] == "line"
+    assert cd["data"]["labels"] == ["2025-12", "2026-01"]
+    ds = cd["data"]["datasets"][0]
+    # 2025-12: 100 + 50 = 150 · 2026-01: −20 + 40 = 20 (hand-computed)
+    assert ds["data"] == [150.0, 20.0]
+    assert ds["signLine"] is True
+    assert ds["pointBackgroundColor"] == ["#22c55e", "#22c55e"]
+    # the description carries the best/worst month of the investor
+    assert "R$ 150,00 mi" in mensal["description"]
+    assert "R$ 20,00 mi" in mensal["description"]
+    # ~one point per month — no range selector (the daily pair keeps it)
+    assert "price_range_selector" not in mensal
+
+    # the ACUMULADO ANUAL — the running YTD that RESETS on Jan 1st
+    anual = r["sections"][2]
+    ad = anual["chart_data"]
+    assert ad["type"] == "line"
+    assert ad["data"]["datasets"][0]["data"] == [100.0, 150.0, -20.0, 20.0]
+    assert ad["data"]["labels"] == [o["ref_date"] for o in _FLUXO_OBS]
+    assert ad["data"]["datasets"][0]["signLine"] is True
+    # the crossing month: −20 paints the point RED, +20 GREEN
+    assert ad["data"]["datasets"][0]["pointBackgroundColor"] == \
+        ["#22c55e", "#22c55e", "#ef4444", "#22c55e"]
+    assert anual["price_range_selector"] is True
+    assert ad["options"]["scales"]["y"]["title"]["text"] == "R$ mi (acumulado)"
+
+    # a NEGATIVE investor: institucional's mensal points all red
+    inst = {s["title"]: s for s in r["sections"]}[
+        "Institucional — acumulado mensal"]
+    ids = inst["chart_data"]["data"]["datasets"][0]
+    assert ids["data"] == [-30.0, -30.0]
+    assert ids["pointBackgroundColor"] == ["#ef4444", "#ef4444"]
+
+    # the degradation path: fluxo.db down → the named _error
+    monkeypatch.setattr(
+        "webui.services.fluxo._fluxo_data",
+        lambda: {"status": "not_synced"})
+    dead = FluxoService().por_investidor()
+    assert "_error" in dead and "ddm-fluxo" in dead["_error"]
+
+
+def test_fluxo_signline_segment_callback_installed():
+    """The client half: renderValChart installs Chart.js's
+    segment.borderColor from the signLine flag — green while the
+    segment's END point is >= 0, red below — and strips the flag
+    itself (it is not a Chart.js option)."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "d.signLine" in js
+    assert "segment = { borderColor" in js or "segment={borderColor" in js \
+        or "d.segment" in js
+    # the table-side chip + the proventos yield chip shipped together
+    assert "provYieldCell" in js and "cell.chip" in js

@@ -174,15 +174,136 @@ def test_proventos_payload_carries_colors():
     assert ps._TYPES["AT MONETARIA"] == ("Atualização Monetária", "at_monetaria")
     assert ps._TYPES["REST CAP DIN"][1] == "rest"
     assert ps._TYPES["JRS"][1] == "jcp"
+    # [v1.28.10] the three scheme helpers the new chips ride
+    assert ps._divyield_chip(0.031)["bg"] == "#FFE599"      # the yield ladder
+    assert ps._tipo_chip("jcp") == {"bg": "#ECA6A6", "color": "#7c2d2d"}
+    assert ps._tipo_chip("div")["bg"] == "#F9CEA2"
+    assert ps._tipo_chip("nope")["bg"] == "#CCD5E1"   # the outros fallback
+    assert ps._tipo_chip(None) is None
     # the client renders the payload-driven shapes
     from tests.webui.conftest import REPO
     js = APP_JS.read_text(encoding="utf-8")
     assert "cell.dpa" in js and "cell.prov" in js
     assert "provRateCell" in js and "ev-badge" in js
+    # [v1.28.10] the generic table chip cell + the Yield Ex chip
+    assert "cell.chip" in js and "provYieldCell" in js
+    assert "yield_color" in js
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(encoding="utf-8")
     assert ".dpa-chip" in css and ".ev-badge" in css
     assert ".prov-badge-atm" in css
     assert "#F9CEA2" in css  # the solid pastel set
+
+
+def _chip_ev(**kw):
+    """A minimal event dict for the overview/anual chip tests."""
+    base = {"ex_date": "2026-10-01", "pay_date": "2026-10-15",
+            "approved_on": "", "event_date": "2026-10-01",
+            "year": 2026, "type": "Dividendo", "type_key": "div",
+            "rate": 1.13, "rate_color": None, "yield_ex": None,
+            "yield_color": None, "related_to": "", "remarks": "",
+            "classes": 1, "future": False, "source": "b3"}
+    base.update(kw)
+    return base
+
+
+def test_proventos_resumo_rows_wear_their_chips():
+    """[v1.28.10] The two_column's Último/Próximo pagamento rows wear
+    their schemes — Tipo the proventos pastel chip, Valor por ação the
+    DPA ladder, Yield na data-ex the dividend-yield ladder — riding the
+    same ``chip`` key the KPI cards use (valChipHtml renders them); the
+    plain rows (dates, Relativo a) stay chip-less."""
+    from webui.services.proventos import ProventosService
+
+    svc = ProventosService()
+    svc._events = lambda tk: [
+        _chip_ev(yield_ex=0.031),                        # último (pago)
+        _chip_ev(type="JCP", type_key="jcp", rate=0.50,
+                 ex_date="2026-12-01", event_date="2026-12-01",
+                 pay_date="2099-01-15", future=True),     # próximo (anunciado)
+    ]
+    r = svc.overview("PETR4")
+    assert r["status"] == "ok"
+    resumo = next(s for s in r["sections"] if s["type"] == "two_column")
+    assert resumo["left_title"] == "Último pagamento realizado"
+    assert resumo["right_title"] == "Próximo pagamento anunciado"
+    left = {row["label"]: row for row in resumo["left_rows"]}
+    right = {row["label"]: row for row in resumo["right_rows"]}
+
+    # Tipo — the proventos badge pastel (Dividendo peach, JCP pink)
+    assert left["Tipo"]["chip"] == {"bg": "#F9CEA2", "color": "#5f3a13"}
+    assert right["Tipo"]["chip"]["bg"] == "#ECA6A6"
+    # Valor por ação — the DPA ladder
+    assert left["Valor por ação"]["chip"]["bg"] == "#93B1E8"
+    assert left["Valor por ação"]["chip"]["range"] == "1.0 < X ≤ 2.0"
+    assert right["Valor por ação"]["chip"]["bg"] == "#C8D6F5"   # 0.50 band
+    # Yield na data-ex — the dividend-yield ladder (0.031 → pale gold)
+    assert left["Yield na data-ex"]["chip"]["bg"] == "#FFE599"
+    assert left["Yield na data-ex"]["value"] == "3,10%"
+    # without a computable yield the row simply doesn't exist (right side)
+    assert "Yield na data-ex" not in right
+    # the plain rows stay chip-less
+    assert "chip" not in left["Data de pagamento"]
+    assert "chip" not in left["Relativo a"]
+
+
+def test_proventos_anual_yield_column_wears_the_divyield_chip():
+    """[v1.28.10] The Anual table's Yield no ano cells wear the
+    dividend-yield ladder chip — the {text, chip} cell contract (the
+    same scheme the KPI card and the two_column row wear); the other
+    value cells keep the {text, dpa} shape they already had."""
+    from webui.services.proventos import ProventosService
+
+    svc = ProventosService()
+    svc._events = lambda tk: [
+        _chip_ev(rate=1.13, yield_ex=0.113),
+        _chip_ev(rate=0.87, ex_date="2025-06-01",
+                 event_date="2025-06-01", pay_date="2025-06-20",
+                 year=2025),
+    ]
+    # one close per year-end: 2026-12-31 (10.0) and 2025-12-31 (20.0)
+    svc._price_map = staticmethod(
+        lambda tk, a, b: (["2025-12-31", "2026-12-31"], [20.0, 10.0]))
+    r = svc.anual("PETR4")
+    assert r["status"] == "ok"
+    tbl = r["sections"][0]
+    assert tbl["title"] == "Proventos Recebidos por Ano (por data-ex)"
+    assert tbl["columns"][-1] == "Yield no ano"
+    rows = {row[0]: row for row in tbl["rows"]}
+    # 2026: total 1.13 ÷ close 10.0 = 0.113 → the 0.10-0.20 pale-blue band
+    y26 = rows["2026"]
+    assert y26[-1] == {"text": "11,30%",
+                       "chip": {"bg": "#C9DAF8", "color": "#000",
+                                "range": "0,10 < X ≤ 0,20"}}
+    # the Total cell keeps its DPA shape (unchanged contract)
+    assert y26[5]["dpa"]["bg"] == "#93B1E8"
+
+
+def test_events_carry_the_yield_color(tmp_path, monkeypatch):
+    """[v1.28.10] Every fetched event gains yield_color — the
+    dividend-yield ladder chip mirroring rate_color's contract —
+    whenever the pre-ex price makes the yield computable; no price →
+    no yield, no chip."""
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-04-10",
+         "2026-05-02", 1.10, "", "2026-05-30", ""),
+    ])
+    from webui.services.proventos import ProventosService
+    svc = ProventosService()
+    monkeypatch.setattr(
+        ProventosService, "_price_map",
+        staticmethod(lambda tk, a, b: (["2026-05-01"], [10.0])))
+    events = svc._fetch_events("PETR4")
+    # rate 1.10 ÷ the last close before the ex-date (10.0) = 0.11
+    assert events[0]["yield_ex"] == pytest.approx(0.11)
+    assert events[0]["yield_color"]["bg"] == "#C9DAF8"   # 0.10 < X ≤ 0.20
+    # no price at all → the yield row degrades cleanly (None both)
+    monkeypatch.setattr(
+        ProventosService, "_price_map",
+        staticmethod(lambda tk, a, b: ([], [])))
+    svc2 = ProventosService()
+    events2 = svc2._fetch_events("PETR4")
+    assert events2[0]["yield_ex"] is None
+    assert events2[0]["yield_color"] is None
 
 
 def test_proventos_selfheal_once():

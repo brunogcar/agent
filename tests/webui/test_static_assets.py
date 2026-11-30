@@ -173,10 +173,10 @@ def test_css_and_asset_versions():
                 ".scr-pos-top", ".scr-filterbar", ".scr-filter-input",
                 ".scr-head-tools", ".scr-copy-btn"):
         assert cls in _CSS, f"{cls} missing from app.css"
-    # the cache-busting bump ([v1.28.9] moved to v=97 — the Focus
-    # evolution round's assets: the ▲/=/▼ glyph coloring in app.js)
-    assert "app.js?v=97" in _BASE
-    assert "app.css?v=97" in _BASE
+    # the cache-busting bump ([v1.28.10] moved to v=98 — the ranking
+    # twins + the fluxo acumulados + the proventos chips round's assets)
+    assert "app.js?v=98" in _BASE
+    assert "app.css?v=98" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -229,12 +229,12 @@ def test_js_pill_alignment_and_pill_builder():
 def test_css_vpill_shape_exists():
     """The .v-pill shape-only class (the .ins-pill twin) + the
     identity-card size variant exist in app.css; the cache-bust bump
-    (?v=97 — [v1.28.9] bumped it) shipped the round."""
+    (?v=98 — [v1.28.10] bumped it) shipped the round."""
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(encoding="utf-8")
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=97" in base and "app.css?v=97" in base
+    assert "app.js?v=98" in base and "app.css?v=98" in base
     assert "v1.28.6" in base
 
 

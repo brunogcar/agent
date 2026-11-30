@@ -27,13 +27,20 @@ dashboard (skills/cvm/dividends) which was the design reference:
 Endpoints (one lazy JSON per subtab, mirroring ValuationService):
   - overview()   → 6 KPI cards + Resumo two_column + 3 charts
                    (Proventos por Ano stacked, Sazonalidade mensal,
-                   Yield TTM histórico when price data exists)
+                   Yield TTM histórico when price data exists).
+                   [v1.28.10] The two_column's Tipo / Valor por ação /
+                   Yield na data-ex rows wear their chips (the proventos
+                   badge pastel, the DPA ladder, the dividend-yield
+                   ladder — the schemes the rest of the tab already wore)
   - historico()  → full event list + corporate actions + subscriptions
                    (custom client renderer: type pills, year filter,
-                   sortable columns, upcoming-payments card)
+                   sortable columns, upcoming-payments card; the Yield Ex
+                   column wears the dividend-yield chip since [v1.28.10])
   - anual()      → per-ex-year aggregation table (Eventos, Dividendos,
-                   JCP, Rendimento, Total, Δ% YoY, Yield no ano) +
-                   stacked chart + DVA-declared table (DFP 7.08.04.*)
+                   JCP, Rendimento, Total, Δ% YoY, Yield no ano — the
+                   yield column wears the dividend-yield ladder chip
+                   since [v1.28.10]) + stacked chart + DVA-declared
+                   table (DFP 7.08.04.*)
 
 Sections are emitted in the SAME generic shape the valuation tab uses
 (table / two_column / chart with chart_data) so the client reuses
@@ -156,6 +163,21 @@ def _divyield_chip(value: float | None) -> dict | None:
 
 def _payout_chip(value: float | None) -> dict | None:
     return _range_chip("payout", "payout_range_color", value)
+
+
+# [v1.28.10] The Tipo badge chip — the proventos palette (skills/_colors/
+# proventos.py) on a KPI-shaped row: the same pastel the histórico's
+# badges wear, riding the generic {bg, color} chip (no range — the chip's
+# tooltip comes from the row's own tooltip).
+def _tipo_chip(type_key: str | None) -> dict | None:
+    if not type_key:
+        return None
+    try:
+        from skills._colors.proventos import provento_color
+        c = provento_color(type_key)
+        return {"bg": c["bg"], "color": c["color"]} if c.get("bg") else None
+    except Exception:
+        return None
 
 
 # [v1.28.6 fix 1] The proventos badge palette (skills/_colors/proventos.py
@@ -408,6 +430,10 @@ class ProventosService:
                 "rate": rate,
                 "rate_color": _dpa_color(rate),
                 "yield_ex": yield_ex,
+                # [v1.28.10] the dividend-yield ladder chip (the same
+                # scheme the KPI + anual table wear) for the histórico's
+                # Yield Ex column — mirrors rate_color's contract.
+                "yield_color": _divyield_chip(yield_ex),
                 "related_to": keep.get("related_to") or "",
                 "remarks": keep.get("remarks") or "",
                 "classes": classes,
@@ -500,6 +526,7 @@ class ProventosService:
                 "rate": rate,
                 "rate_color": _dpa_color(rate),
                 "yield_ex": yield_ex,
+                "yield_color": _divyield_chip(yield_ex),
                 "related_to": "",
                 "remarks": "fonte: Dados de Mercado (agenda)",
                 "classes": 1,
@@ -649,18 +676,29 @@ class ProventosService:
         ]
 
         # ── Resumo two_column ──
+        # [v1.28.10] The three scheme-missing values wear their chips:
+        # Tipo carries the proventos badge palette (the same pastels the
+        # histórico's badges wear), Valor por ação the DPA ladder, Yield
+        # na data-ex the dividend-yield ladder — the two_column rows are
+        # KPI-shaped, so the chips ride the same ``chip`` key the KPI
+        # cards use (valChipHtml renders them).
         def _ev_rows(ev: dict | None) -> list[dict]:
             if not ev:
                 return [{"label": "Data de pagamento", "value": "—"}]
+            tipo_chip = _tipo_chip(ev.get("type_key"))
             rows = [
                 {"label": "Data de pagamento", "value": _fmt_date(ev["pay_date"])},
                 {"label": "Data-ex", "value": _fmt_date(ev["ex_date"])},
-                {"label": "Tipo", "value": ev["type"]},
-                {"label": "Valor por ação", "value": _fmt_rate(ev["rate"])},
+                {"label": "Tipo", "value": ev["type"], "chip": tipo_chip,
+                 "tooltip": _TYPE_TOOLTIPS.get(ev["type"], "")},
+                {"label": "Valor por ação", "value": _fmt_rate(ev["rate"]),
+                 "chip": _dpa_color(ev["rate"])},
                 {"label": "Relativo a", "value": ev["related_to"] or "—"},
             ]
             if ev.get("yield_ex") is not None:
-                rows.append({"label": "Yield na data-ex", "value": _fmt(ev["yield_ex"], "pct")})
+                rows.append({"label": "Yield na data-ex",
+                             "value": _fmt(ev["yield_ex"], "pct"),
+                             "chip": _divyield_chip(ev["yield_ex"])})
             return rows
 
         sections: list[dict] = [{
@@ -1048,10 +1086,20 @@ class ProventosService:
         # ── table: per-year aggregation (newest first) ──
         # [v1.28.6 fix 1] Per-type + Total cells ride the DPA range palette
         # (the {text, dpa} cell contract — the client paints the chip).
+        # [v1.28.10] Yield no ano wears the DIVIDEND-YIELD ladder chip
+        # ("apply color scheme to dividend yield for Yield no ano column")
+        # — the {text, chip} cell contract, the same scheme the KPI card
+        # and the two_column row wear.
         def _dpa_cell(value: float | None) -> dict | str:
             if value is None:
                 return "—"
             return {"text": _fmt_rate(value), "dpa": _dpa_color(value)}
+
+        def _yield_cell(value: float | None) -> dict | str:
+            if value is None:
+                return "—"
+            return {"text": _fmt(value, "pct"),
+                    "chip": _divyield_chip(value)}
 
         columns = ["Ano", "Eventos", "Dividendos", "JCP", "Rendimento",
                    "Total (R$/ação)", "Δ% ano anterior", "Yield no ano"]
@@ -1071,7 +1119,7 @@ class ProventosService:
                 _dpa_cell(totals.get("rend")),
                 _dpa_cell(total),
                 _fmt(delta, "pct") if delta is not None else "—",
-                _fmt(yld, "pct") if yld is not None else "—",
+                _yield_cell(yld),
             ])
             prev_total = total if total else prev_total
         sections: list[dict] = [{

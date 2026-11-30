@@ -5,7 +5,7 @@ Focused (the user's v1.24 ask: "no need to worry too much about the
 tests, just add important ones if really needed"). HAND-COMPUTED values
 (the v1.22.1 discipline):
 
-  1.  METRIC DEFS integrity — 17 metrics, unique names, valid
+  1.  METRIC DEFS integrity — 18 metrics, unique names, valid
       directions/categories, KPI + chart rosters ⊆ defs.
   2.  _verdict — the direction-aware coloring: P/L 93º = "Cara vs
       histórico" RED (low is favorable, high percentile = bad) vs
@@ -165,12 +165,20 @@ def mocked(monkeypatch):
 # ── 1. metric defs integrity ────────────────────────────────────────────────
 
 def test_metric_defs_integrity():
-    assert len(_METRIC_DEFS) == 17
+    assert len(_METRIC_DEFS) == 18
     names = [m[0] for m in _METRIC_DEFS]
     assert len(names) == len(set(names))
     assert all(m[3] in hmod._CATEGORY_LABELS for m in _METRIC_DEFS)
     assert all(m[4] in ("low", "high") for m in _METRIC_DEFS)
     assert all(m[2] in ("ratio", "pct") for m in _METRIC_DEFS)
+    # [v1.28.10] ROA sits right after ROIC (the heatmap order) and
+    # rides the profitability roster (its own chart + trend row)
+    assert names.index("roa") == names.index("roic") + 1
+    assert "roa" in hmod._PROFIT_CHARTS
+    assert hmod._PROFIT_CHARTS.index("roa") == \
+        hmod._PROFIT_CHARTS.index("roic") + 1
+    assert hmod._METRICS_BY_NAME["roa"] == \
+        ("roa", "ROA", "pct", "profitability", "high")
     # every roster ⊆ defs
     for n, _l in hmod._KPI_METRICS:
         assert n in hmod._METRICS_BY_NAME
@@ -236,7 +244,7 @@ def test_overview_payload(mocked):
     hm = r["sections"][0]
     assert hm["type"] == "heatmap"
     assert hm["title"] == "Heatmap de Valoração — Indicadores Coloridos"
-    assert len(hm["rows"]) == 17
+    assert len(hm["rows"]) == 18
     rows = {row[0]["text"]: row for row in hm["rows"]}
     pl = rows["P/L"]
     # col 0 = {text, tooltip}; quartiles hand-checked (5/6/7/8/10)
@@ -256,11 +264,17 @@ def test_overview_payload(mocked):
     inv = rows["Giro Estoque"]
     assert inv[1]["text"] == "—"
     assert inv[8]["text"] == "—"
+    # [v1.28.10] ROA — right after ROIC on the heatmap, the generic
+    # pct mock (current 0.10, percentil 50) → neutral "Na faixa"
+    assert list(rows).index("ROA") == list(rows).index("ROIC") + 1
+    assert rows["ROA"][1] == {"text": "10,00%", "bg": _NEUTRAL[0],
+                              "color": _NEUTRAL[1]}
+    assert rows["ROA"][8]["text"] == "Na faixa"
 
     # the trend table — COLLAPSED (the v1.23 convention), Δ hand-checked
     tr = r["sections"][1]
     assert tr["collapsed"] is True
-    assert len(tr["rows"]) == 17
+    assert len(tr["rows"]) == 18
     tpl = [row for row in tr["rows"]
            if (row[0]["text"] if isinstance(row[0], dict) else row[0])
            == "P/L"][0]
@@ -309,6 +323,27 @@ def test_valuation_band_charts(mocked):
     tr = r["sections"][-1]
     assert len(tr["rows"]) == 4
     assert not tr.get("collapsed")
+
+
+def test_profitability_carries_roa(mocked):
+    """[v1.28.10] The Rentabilidade e Crescimento subtab carries ROA —
+    its own band chart right after ROIC's + the trend table row after
+    ROIC's (the generic pct mock: series month-ends 0.10/0.11/0.12 →
+    ×100 once → 10.0/11.0/12.0)."""
+    r = mocked.profitability("PETR4")
+    assert r["status"] == "ok"
+    charts = [s for s in r["sections"] if s["type"] == "chart"]
+    titles = [c["title"] for c in charts]
+    assert titles.index("ROA — 5A") == titles.index("ROIC — 5A") + 1
+    roa = next(c for c in charts if c["title"] == "ROA — 5A")
+    assert roa["chart_data"]["options"]["tooltipUnit"] == "%"
+    ds = roa["chart_data"]["data"]["datasets"]
+    assert ds[3]["label"] == "ROA"
+    assert ds[3]["data"] == [10.0, 11.0, 12.0]
+    # the trend table carries the ROA row, right after ROIC's
+    tr = r["sections"][-1]
+    labels = [row[0]["text"] for row in tr["rows"]]
+    assert labels.index("ROA") == labels.index("ROIC") + 1
 
 
 def test_leverage_advanced(mocked):
