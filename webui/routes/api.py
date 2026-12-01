@@ -627,13 +627,23 @@ def company_ipe_events(
 
 
 @router.get("/company/{ticker}/tab/{tab}", response_class=HTMLResponse)
-def company_tab_fragment(request: Request, ticker: Ticker, tab: str):
+def company_tab_fragment(request: Request, ticker: Ticker, tab: str,
+                         sub: str = ""):
     """Tab content — HTML fragment for HTMX swap.
 
     [WebUI v1.5] `tab` is validated against the allow-list; unknown tabs
     get a 404 PLAIN-TEXT PT-BR message. The old fallback interpolated the
     raw path param into HTMLResponse — reflected XSS
     (/tab/%3Cimg%20src%3Dx%20onerror%3D…%3E executed).
+
+    [WebUI 2.0.1] `?sub=` — the subtab deep link's initial subtab (the
+    URL contract: /webui/company/PETR4/valuation/fundamentos fetches
+    this fragment with sub=fundamentals). Validated against nav.py's
+    catalog (the tab's registered subtabs); an unknown/blank sub falls
+    back to the partial's default — never a 404 (a stale link must still
+    render the tab). The partials render their Alpine x-data + the
+    data-subtab boot attribute from it; app.js's bootCompanyTabs() then
+    loads the ACTIVE subtab's pane (not always the old hardcoded first).
     """
     if tab not in _ALLOWED_TABS:
         return PlainTextResponse(
@@ -641,12 +651,21 @@ def company_tab_fragment(request: Request, ticker: Ticker, tab: str):
         )
     tr = _tr(request)
     ticker = ticker.upper()
+    # [WebUI 2.0.1] Resolve + validate the initial subtab (nav.py — the
+    # ONE home; unknown/blank → "" → the partial's own default).
+    from webui.nav import company_sub_from_slug
+    sub_id = ""
+    if sub:
+        entry = company_sub_from_slug(tab, sub)
+        sub_id = entry["id"] if entry else ""
+    ctx = {"ticker": ticker, "t": tr, "subtab": sub_id}
     if tab == "visao_geral":
         header = _company_service.header(ticker)
+        ctx["header"] = header
         return templates.TemplateResponse(
             request,
             "partials/tab_visao_geral.html",
-            {"ticker": ticker, "header": header, "t": tr},
+            ctx,
         )
     elif tab == "valuation":
         # [WebUI v1.4] Shell only — subtabs fetch their own JSON endpoints
@@ -654,13 +673,13 @@ def company_tab_fragment(request: Request, ticker: Ticker, tab: str):
         return templates.TemplateResponse(
             request,
             "partials/tab_valuation.html",
-            {"ticker": ticker, "t": tr},
+            ctx,
         )
     elif tab == "preco":
         return templates.TemplateResponse(
             request,
             "partials/tab_preco.html",
-            {"ticker": ticker, "t": tr},
+            ctx,
         )
     elif tab == "historical":
         # [v1.24] Shell only — subtabs fetch through the generic
@@ -670,7 +689,7 @@ def company_tab_fragment(request: Request, ticker: Ticker, tab: str):
         return templates.TemplateResponse(
             request,
             "partials/tab_historical.html",
-            {"ticker": ticker, "t": tr},
+            ctx,
         )
     elif tab == "proventos":
         # [WebUI v1.6] Shell only — subtabs fetch their own JSON endpoints
@@ -678,7 +697,7 @@ def company_tab_fragment(request: Request, ticker: Ticker, tab: str):
         return templates.TemplateResponse(
             request,
             "partials/tab_proventos.html",
-            {"ticker": ticker, "t": tr},
+            ctx,
         )
     elif tab == "governance":
         # [v1.26] Governança — CGVN only (Código de Melhores Práticas:
@@ -689,7 +708,7 @@ def company_tab_fragment(request: Request, ticker: Ticker, tab: str):
         return templates.TemplateResponse(
             request,
             "partials/tab_governance.html",
-            {"ticker": ticker, "t": tr},
+            ctx,
         )
     elif tab == "ipe":
         # [v1.26 fix 1] Informações Periódicas — the IPE event index in
@@ -699,7 +718,7 @@ def company_tab_fragment(request: Request, ticker: Ticker, tab: str):
         return templates.TemplateResponse(
             request,
             "partials/tab_ipe.html",
-            {"ticker": ticker, "t": tr},
+            ctx,
         )
     elif tab == "options":
         # [WebUI v1.8] Shell only — subtabs fetch through the generic
@@ -708,7 +727,7 @@ def company_tab_fragment(request: Request, ticker: Ticker, tab: str):
         return templates.TemplateResponse(
             request,
             "partials/tab_options.html",
-            {"ticker": ticker, "t": tr},
+            ctx,
         )
     elif tab == "shareholders":
         # [WebUI v1.9] Shell only — subtabs fetch through the generic
@@ -717,7 +736,7 @@ def company_tab_fragment(request: Request, ticker: Ticker, tab: str):
         return templates.TemplateResponse(
             request,
             "partials/tab_shareholders.html",
-            {"ticker": ticker, "t": tr},
+            ctx,
         )
     elif tab == "insiders":
         # [WebUI v1.10] Shell only — subtabs fetch through the generic
@@ -726,11 +745,11 @@ def company_tab_fragment(request: Request, ticker: Ticker, tab: str):
         return templates.TemplateResponse(
             request,
             "partials/tab_insiders.html",
-            {"ticker": ticker, "t": tr},
+            ctx,
         )
     else:  # financials
         return templates.TemplateResponse(
             request,
             "partials/tab_financials.html",
-            {"ticker": ticker, "t": tr},
+            ctx,
         )

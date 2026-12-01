@@ -139,7 +139,13 @@ class ValuationService:
         [v1.28.9] Payload-cached (webui_payloads, the financials
         pattern) — see _cached_payload.
         """
-        return self._cached_payload("valuation_overview", ticker,
+        # [WebUI 2.0.1] Namespace bumped (valuation_overview → _v2): the
+        # payload's shape changed (the Dividend Yield row's yield-ladder
+        # chip + the heatmap's ROA row and metric-name formula tooltips),
+        # and every pre-2.0.1 cached row is stale by shape — a hit would
+        # serve the old chip-less/ROA-less payload (the DPA-chip-missing
+        # report was exactly this class of staleness).
+        return self._cached_payload("valuation_overview_v2", ticker,
                                     lambda: self._build_overview(ticker))
 
     def _build_overview(self, ticker: str) -> dict[str, Any]:

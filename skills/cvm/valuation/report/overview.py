@@ -32,6 +32,17 @@ try:
 except Exception:  # pragma: no cover
     _dpa_range_color = None
 
+# [WebUI 2.0.1] The dividend-yield range chip (skills/_colors/divyield.py)
+# — the user's ask: "Métricas de Mercado table — Dividend Yield and DPA
+# (TTM) didnt get the color scheme for them". The Dividend Yield row
+# wears the same 11-range yield ladder (salmon → gold → sage → green →
+# blue) the proventos views wear; DPA (TTM) already wore its own
+# (v1.28.9) — both rows now read chipped.
+try:
+    from skills._colors.divyield import divyield_range_color as _dy_range_color
+except Exception:  # pragma: no cover
+    _dy_range_color = None
+
 
 def _chip_for(key: str, raw) -> dict | None:
     """Chip for a ROIC/ROE/ROA row value (None when N/A)."""
@@ -46,6 +57,19 @@ def _dpa_chip(raw) -> dict | None:
         return None
     try:
         c = _dpa_range_color(float(raw))
+    except (TypeError, ValueError):
+        return None
+    return {"bg": c["bg"], "color": c["color"], "range": c["range"]} \
+        if c.get("bg") else None
+
+
+def _dy_chip(raw) -> dict | None:
+    """[WebUI 2.0.1] Chip for a Dividend Yield row value (a FRACTION —
+    0.0264 = 2,64%): the yield ladder's 11 bands (None when N/A)."""
+    if _dy_range_color is None or raw is None:
+        return None
+    try:
+        c = _dy_range_color(float(raw))
     except (TypeError, ValueError):
         return None
     return {"bg": c["bg"], "color": c["color"], "range": c["range"]} \
@@ -101,8 +125,15 @@ def build_overview_sections(ratios_dict: dict | None) -> list[dict]:
         raw = _safe_get(ratios_dict, key)
         row = {"label": label, "value": _fmt(raw, spec), "tooltip": tooltip}
         # [v1.28.9] The DPA (TTM) row wears the DPA range chip.
+        # [WebUI 2.0.1] The Dividend Yield row wears the yield ladder chip
+        # (the user's ask — the same scheme every proventos yield view
+        # wears; the ladder reads fractions, the raw ratio's own unit).
         if key == "dpa":
             chip = _dpa_chip(raw)
+            if chip:
+                row["chip"] = chip
+        elif key == "dividend_yield":
+            chip = _dy_chip(raw)
             if chip:
                 row["chip"] = chip
         mercado_rows.append(row)
@@ -285,6 +316,18 @@ def build_valuation_heatmap(ratios_dict: dict | None) -> dict | None:
     Each metric is color-coded: green (good), yellow (neutral), red (bad).
     Colors are based on standard valuation thresholds.
 
+    [WebUI 2.0.1] The user's round: "add tool tips / ROA is missing / here
+    isn't to aply color scheme as its heatmap":
+      - The METRIC NAMES now carry the shared formula tooltip (the
+        {text, tooltip} col-0 shape the Histórico heatmap has used since
+        v1.24 — the formula registry, not the threshold line the VALUE
+        cell already carries);
+      - ROA joins right after ROE (the ROE/ROA/ROIC trio the Margens +
+        Resultado tables read — >8% bom, <4% ruim);
+      - NO chips here — the heat coloring IS the scheme (the user's
+        "here isn't to apply color scheme as it's a heatmap"; the ROE
+        KPI card + the Resultado TTM rows keep their chips).
+
     Returns a heatmap section dict, or None if no data available.
     """
     if not isinstance(ratios_dict, dict):
@@ -295,12 +338,22 @@ def build_valuation_heatmap(ratios_dict: dict | None) -> dict | None:
         "P/VPA": "Preço / Valor Patrimonial por Ação. <1 barato, >3 caro.",
         "EV/EBITDA": "Enterprise Value / EBITDA. <8 barato, >15 caro.",
         "ROE": "Lucro Líquido / PL. >20% bom, <10% ruim.",
+        "ROA": "Lucro Líquido / Ativo Total. >8% bom, <4% ruim.",
         "ROIC": "NOPAT / Capital Investido. >12% bom, <7% ruim.",
         "Margem Líquida": "Lucro / Receita. >15% bom, <5% ruim.",
         "Margem EBITDA": "EBITDA / Receita. >25% bom, <10% ruim.",
         "D/E": "Dívida / PL. <0,5 bom, >2,0 ruim.",
         "Liquidez Corrente": "Ativo Circ / Passivo Circ. >1,5 bom, <1,0 ruim.",
         "Dividend Yield": "Dividendos / Preço. >5% bom, <2% ruim.",
+    }
+    # [WebUI 2.0.1] Metric label → the shared FORMULA tooltip registry key
+    # (the same source every other tooltip reads — _get_tooltip).
+    _METRIC_FORMULAS = {
+        "P/L": "lpa", "P/VPA": "vpa", "EV/EBITDA": "ev_ebitda",
+        "ROE": "roe", "ROA": "roa", "ROIC": "roic",
+        "Margem Líquida": "net_margin", "Margem EBITDA": "ebitda_margin",
+        "D/E": "debt_equity", "Liquidez Corrente": "current_ratio",
+        "Dividend Yield": "dpa",
     }
 
     def _heat(val, good_max, bad_max, reverse=False, tooltip=""):
@@ -334,17 +387,24 @@ def build_valuation_heatmap(ratios_dict: dict | None) -> dict | None:
         else:
             return {"text": f"{val:.2f}", "bg": "rgba(220,38,38,0.2)", "color": "#dc2626", "tooltip": tooltip}
 
+    def _metric(label: str) -> dict:
+        """[WebUI 2.0.1] Col-0 cell — the label + the shared formula
+        tooltip (the Histórico heatmap's {text, tooltip} shape)."""
+        tip = _get_tooltip(_METRIC_FORMULAS.get(label, ""))
+        return {"text": label, "tooltip": tip} if tip else label
+
     rows = [
-        ["P/L", _heat(_safe_get(ratios_dict, "p_l"), 10, 25, reverse=True, tooltip=_HEATMAP_TOOLTIPS["P/L"])],
-        ["P/VPA", _heat(_safe_get(ratios_dict, "p_vpa"), 1.0, 3.0, reverse=True, tooltip=_HEATMAP_TOOLTIPS["P/VPA"])],
-        ["EV/EBITDA", _heat(_safe_get(ratios_dict, "ev_ebitda"), 8, 15, reverse=True, tooltip=_HEATMAP_TOOLTIPS["EV/EBITDA"])],
-        ["ROE", _heat(_safe_get(ratios_dict, "roe"), 0.20, 0.10, tooltip=_HEATMAP_TOOLTIPS["ROE"])],
-        ["ROIC", _heat(_safe_get(ratios_dict, "roic"), 0.12, 0.07, tooltip=_HEATMAP_TOOLTIPS["ROIC"])],
-        ["Margem Líquida", _heat(_safe_get(ratios_dict, "net_margin"), 0.15, 0.05, tooltip=_HEATMAP_TOOLTIPS["Margem Líquida"])],
-        ["Margem EBITDA", _heat(_safe_get(ratios_dict, "ebitda_margin"), 0.25, 0.10, tooltip=_HEATMAP_TOOLTIPS["Margem EBITDA"])],
-        ["D/E", _heat(_safe_get(ratios_dict, "debt_equity"), 0.5, 2.0, reverse=True, tooltip=_HEATMAP_TOOLTIPS["D/E"])],
-        ["Liquidez Corrente", _heat_ratio(_safe_get(ratios_dict, "current_ratio"), 1.5, 1.0, tooltip=_HEATMAP_TOOLTIPS["Liquidez Corrente"])],
-        ["Dividend Yield", _heat(_safe_get(ratios_dict, "dividend_yield"), 0.05, 0.02, tooltip=_HEATMAP_TOOLTIPS["Dividend Yield"])],
+        [_metric("P/L"), _heat(_safe_get(ratios_dict, "p_l"), 10, 25, reverse=True, tooltip=_HEATMAP_TOOLTIPS["P/L"])],
+        [_metric("P/VPA"), _heat(_safe_get(ratios_dict, "p_vpa"), 1.0, 3.0, reverse=True, tooltip=_HEATMAP_TOOLTIPS["P/VPA"])],
+        [_metric("EV/EBITDA"), _heat(_safe_get(ratios_dict, "ev_ebitda"), 8, 15, reverse=True, tooltip=_HEATMAP_TOOLTIPS["EV/EBITDA"])],
+        [_metric("ROE"), _heat(_safe_get(ratios_dict, "roe"), 0.20, 0.10, tooltip=_HEATMAP_TOOLTIPS["ROE"])],
+        [_metric("ROA"), _heat(_safe_get(ratios_dict, "roa"), 0.08, 0.04, tooltip=_HEATMAP_TOOLTIPS["ROA"])],
+        [_metric("ROIC"), _heat(_safe_get(ratios_dict, "roic"), 0.12, 0.07, tooltip=_HEATMAP_TOOLTIPS["ROIC"])],
+        [_metric("Margem Líquida"), _heat(_safe_get(ratios_dict, "net_margin"), 0.15, 0.05, tooltip=_HEATMAP_TOOLTIPS["Margem Líquida"])],
+        [_metric("Margem EBITDA"), _heat(_safe_get(ratios_dict, "ebitda_margin"), 0.25, 0.10, tooltip=_HEATMAP_TOOLTIPS["Margem EBITDA"])],
+        [_metric("D/E"), _heat(_safe_get(ratios_dict, "debt_equity"), 0.5, 2.0, reverse=True, tooltip=_HEATMAP_TOOLTIPS["D/E"])],
+        [_metric("Liquidez Corrente"), _heat_ratio(_safe_get(ratios_dict, "current_ratio"), 1.5, 1.0, tooltip=_HEATMAP_TOOLTIPS["Liquidez Corrente"])],
+        [_metric("Dividend Yield"), _heat(_safe_get(ratios_dict, "dividend_yield"), 0.05, 0.02, tooltip=_HEATMAP_TOOLTIPS["Dividend Yield"])],
     ]
 
     return {

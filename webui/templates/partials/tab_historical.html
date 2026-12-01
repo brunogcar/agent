@@ -1,3 +1,10 @@
+{# [WebUI 2.0.1] The subtab BUTTONS became LINKS (the URL contract —
+   every subtab is a /webui/company/{ticker}/historico[/<sub>] URL):
+   plain href (bookmarks, middle/ctrl-click) + hx-get the fragment
+   endpoint with ?sub= (the no-reload path — the partial re-renders
+   with the right initial subtab) + hx-push-url the page URL. The
+   Alpine x-data keeps only the initial pane visibility; the root's
+   data-subtab drives bootCompanyTabs() (app.js). #}
 {# webui/templates/partials/tab_historical.html — Histórico tab with subtabs.
 
 [WebUI v1.24] The company vs its OWN history ("PETR4 está barata vs os
@@ -26,12 +33,32 @@ Data: HistoricalService — summaries + quartiles + month-end series via
 skills/cvm/historical (ONE engine-cache-scoped build per ticker, 10-min
 TTL), rendered client-side by the ONE generic section renderer.
 #}
-<div class="tab-historical" x-data="{ subtab: 'overview' }">
+<div class="tab-historical" x-data="{ subtab: '{{ subtab or 'overview' }}' }" data-subtab="{{ subtab or 'overview' }}">
   <nav class="subtab-nav">
-    <button class="subtab-btn" :class="{ 'active': subtab === 'overview' }" @click="subtab='overview'" onclick="loadHistSubtab('overview')" data-lazy="hist:overview">Visão Geral</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'valuation' }" @click="subtab='valuation'" onclick="loadHistSubtab('valuation')" data-lazy="hist:valuation">Valuation 5A</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'profitability' }" @click="subtab='profitability'" onclick="loadHistSubtab('profitability')" data-lazy="hist:profitability">Rentabilidade e Crescimento</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'leverage' }" @click="subtab='leverage'" onclick="loadHistSubtab('leverage')" data-lazy="hist:leverage">Alavancagem e Risco</button>
+    <a class="subtab-btn{{ ' active' if (subtab or 'overview') == 'overview' else '' }}"
+       href="/webui/company/{{ ticker }}/historico"
+       hx-get="/api/webui/company/{{ ticker }}/tab/historical?sub=overview"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/historico">Visão Geral</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'valuation' else '' }}"
+       href="/webui/company/{{ ticker }}/historico/valuation-5a"
+       hx-get="/api/webui/company/{{ ticker }}/tab/historical?sub=valuation"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/historico/valuation-5a">Valuation 5A</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'profitability' else '' }}"
+       href="/webui/company/{{ ticker }}/historico/rentabilidade-e-crescimento"
+       hx-get="/api/webui/company/{{ ticker }}/tab/historical?sub=profitability"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/historico/rentabilidade-e-crescimento">Rentabilidade e Crescimento</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'leverage' else '' }}"
+       href="/webui/company/{{ ticker }}/historico/alavancagem-e-risco"
+       hx-get="/api/webui/company/{{ ticker }}/tab/historical?sub=leverage"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/historico/alavancagem-e-risco">Alavancagem e Risco</a>
   </nav>
 
   {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}

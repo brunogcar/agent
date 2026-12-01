@@ -15,10 +15,30 @@ endpoints in api.py.
   - Handlers are plain `def` (threadpool) — see api.py.
   - One shared Jinja env from webui/templating.py (was CWD-relative ×2).
 
+[WebUI 2.0.1] THE URL CONTRACT — every tab/subtab/family became a real
+URL (the user's ask, their examples: /webui/company/PETR4/financeiro and
+/webui/company/PETR4/valuation/fundamentos; slugs are label-folded ASCII
+— no ç/é). The slug → internal-id resolution + the alias redirects
+live in webui/nav.py (the ONE home); these routes render the SAME page
+shells with the initial tab/subtab context (data attributes the JS
+boots read — the fragment endpoints/JS loaders keep their stable
+underscore ids):
+
+  GET /webui/company/{ticker}                       → Visão Geral (the root)
+  GET /webui/company/{ticker}/{tab}                  → tab (slug or legacy id)
+  GET /webui/company/{ticker}/{tab}/{sub}           → tab + subtab
+  GET /webui/mercado[/{family}[/{sub}]]             → family + subtab
+  GET /webui/macro[/{sub}]                           → macro subtab
+  GET /webui/tools[/{tool}]                          → Ferramentas tool
+  GET /webui/carteira[/usuario/{id}|/conta/{id}]    → carteira level
+
+Unknown slugs redirect to the page root (never a 404 — a typo must land
+somewhere usable); legacy pre-2.0.1 ids (financials, options, ipe, …)
+302 to the canonical slug so old bookmarks keep working.
+
 Routes:
   GET /webui                      → dashboard (home, no ticker)
   GET /webui/company/{ticker}     → company overview
-  GET /webui/company/{ticker}/{tab}  → company tab (visao_geral/preco/financials/valuation)
   GET /webui/macro                → macro page
   GET /webui/mercado              → mercado page (DDM dashboards) [v1.12]
   GET /webui/carteira             → carteira (portfolio) page [v1.21]
@@ -31,23 +51,21 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from webui.i18n import negotiate_locale, t
-from webui.nav import nav_tabs
+from webui.nav import (
+    company_href,
+    company_sub_from_slug,
+    company_tab_from_slug,
+    macro_sub_from_slug,
+    mercado_family_from_slug,
+    mercado_sub_from_slug,
+    nav_tabs,
+    tool_from_slug,
+)
 from webui.services.settings import settings_service
 from webui.theme import available_themes, render_all_themes_css
 from webui.templating import templates
 
 router = APIRouter(prefix="/webui", tags=["webui-pages"])
-
-# Tabs that have a page shell (must match api.py's _ALLOWED_TABS).
-# [v1.9] shareholders. [v1.10] insiders. [v1.24] historical (the
-# company-vs-its-own-history tab — between Valuation and Proventos).
-# [v1.26] governance (Governança — CGVN) + ipe (Informações Periódicas
-# — the IPE event index, SPLIT into its own tab in v1.26 fix 1:
-# "both provide info, but they are not supposed to be together,
-# different purpose"; both between Insiders and where Backtest used
-# to live). [v1.28.1] backtest REMOVED — the simulator moved to the
-# Ferramentas page ("lets move backtest from companies to tools").
-_PAGE_TABS = {"visao_geral", "preco", "financials", "valuation", "historical", "proventos", "options", "shareholders", "insiders", "governance", "ipe"}
 
 
 def _ctx(request: Request, **extra) -> dict:
@@ -108,32 +126,102 @@ def company_overview(request: Request, ticker: str):
     fragment via HTMX (hx-trigger="load"); computing it here doubled the
     FCA/CAD/COTAHIST/B3 query cost per page load for a context value
     company.html never rendered.
+
+    [WebUI 2.0.1] The Visão Geral tab IS the company root URL — its tab
+    link reads /webui/company/{ticker} (no slug segment), every other
+    tab appends its slug (nav.py's company_href — the ONE home).
     """
     return templates.TemplateResponse(
         request, "pages/company.html",
-        _ctx(request, ticker=ticker.upper(), active_tab="visao_geral"),
+        _ctx(request, ticker=ticker.upper(), active_tab="visao_geral",
+             active_sub=""),
     )
 
 
 @router.get("/company/{ticker}/{tab}", response_class=HTMLResponse)
 def company_tab(request: Request, ticker: str, tab: str):
-    """Company tab page (visao_geral, preco, financials, valuation)."""
-    if tab not in _PAGE_TABS:
-        # Unknown tab → redirect to the default (Jinja escapes everything,
-        # but there's no page shell for arbitrary tab names anyway).
-        return RedirectResponse(
-            url=f"/webui/company/{ticker.upper()}", status_code=302,
-        )
+    """Company tab page — slug or legacy id, 302 to the canonical slug.
+
+    [WebUI 2.0.1] The slug contract: ``/webui/company/PETR4/financeiro``
+    (label-folded ASCII — the user's rule: no ç/é). Legacy pre-2.0.1 ids
+    (``financials``, ``options``, ``ipe``, ``visao_geral``, …) resolve
+    too and redirect to the canonical URL so old bookmarks keep working;
+    unknown slugs land on the company root.
+    """
+    tk = ticker.upper()
+    entry = company_tab_from_slug(tab)
+    if not entry:
+        return RedirectResponse(url=company_href(tk), status_code=302)
+    canonical = company_href(tk, entry["id"])
+    if tab != canonical.rsplit("/", 1)[-1] or canonical == f"/webui/company/{tk}":
+        # A legacy id (financials…) or the visao-geral alias → canonical.
+        return RedirectResponse(url=canonical, status_code=302)
     return templates.TemplateResponse(
         request, "pages/company.html",
-        _ctx(request, ticker=ticker.upper(), active_tab=tab),
+        _ctx(request, ticker=tk, active_tab=entry["id"], active_sub=""),
+    )
+
+
+@router.get("/company/{ticker}/{tab}/{sub}", response_class=HTMLResponse)
+def company_subtab(request: Request, ticker: str, tab: str, sub: str):
+    """Company tab + SUBTAB page — the deep link (2.0.1's headline).
+
+    ``/webui/company/PETR4/valuation/fundamentos`` — the user's example.
+    The page renders the company shell with the tab AND the subtab
+    context (data attributes); the fragment endpoint serves the partial
+    with the right initial subtab (?sub=), the boot loader fills the
+    pane. Unknown sub → the tab's canonical URL.
+    """
+    tk = ticker.upper()
+    tab_entry = company_tab_from_slug(tab)
+    if not tab_entry:
+        return RedirectResponse(url=company_href(tk), status_code=302)
+    sub_entry = company_sub_from_slug(tab_entry["id"], sub)
+    if not sub_entry:
+        return RedirectResponse(
+            url=company_href(tk, tab_entry["id"]), status_code=302)
+    canonical = company_href(tk, tab_entry["id"], sub_entry["id"])
+    if tab != canonical.split("/")[4] or sub != canonical.rsplit("/", 1)[-1]:
+        # A legacy id on either segment → the canonical deep link.
+        return RedirectResponse(url=canonical, status_code=302)
+    return templates.TemplateResponse(
+        request, "pages/company.html",
+        _ctx(request, ticker=tk, active_tab=tab_entry["id"],
+             active_sub=sub_entry["id"]),
     )
 
 
 @router.get("/macro", response_class=HTMLResponse)
 def macro_page(request: Request):
+    """Macro page — the landing (Visão Geral subtab).
+
+    [WebUI 2.0.1] Every macro subtab is a URL now (nav.py's MACRO_SUBS):
+    /webui/macro/juros, /webui/macro/curva-de-juros, … The subtab links
+    are HTMX links (hx-select="#content" — the v2.0 main-tab pattern one
+    level down); this route renders the page with the default subtab.
+    """
     return templates.TemplateResponse(
-        request, "pages/macro.html", _ctx(request, active_tab="macro"),
+        request, "pages/macro.html",
+        _ctx(request, active_tab="macro", macro_sub="overview"),
+    )
+
+
+@router.get("/macro/{sub}", response_class=HTMLResponse)
+def macro_sub_page(request: Request, sub: str):
+    """Macro subtab deep link — /webui/macro/juros (slug or legacy id).
+
+    Unknown sub → /webui/macro; legacy ids (retorno_real, …) 302 to the
+    canonical slug.
+    """
+    entry = macro_sub_from_slug(sub)
+    if not entry:
+        return RedirectResponse(url="/webui/macro", status_code=302)
+    if entry["slug"] != sub:
+        return RedirectResponse(
+            url=f"/webui/macro/{entry['slug']}", status_code=302)
+    return templates.TemplateResponse(
+        request, "pages/macro.html",
+        _ctx(request, active_tab="macro", macro_sub=entry["id"]),
     )
 
 
@@ -146,9 +234,63 @@ def mercado_page(request: Request):
     SGS indicators). Family + subtab shell (macro.html pattern, one
     level deeper — the company page's tab / subtab architecture on a
     standalone page).
+
+    [WebUI 2.0.1] Every family AND subtab is a URL (nav.py's
+    MERCADO_FAMILIES): /webui/mercado/fluxo, /webui/mercado/indices/ibov,
+    /webui/mercado/proventos/calendario … The family pills + subtab
+    buttons became HTMX links (full #content swaps, hx-push-url — the
+    v2.0 pattern); this route renders the landing (Focus/overview).
     """
     return templates.TemplateResponse(
-        request, "pages/mercado.html", _ctx(request, active_tab="mercado"),
+        request, "pages/mercado.html",
+        _ctx(request, active_tab="mercado", mercado_family="focus",
+             mercado_sub="overview"),
+    )
+
+
+@router.get("/mercado/{family}", response_class=HTMLResponse)
+def mercado_family_page(request: Request, family: str):
+    """[WebUI 2.0.1] Mercado family deep link — /webui/mercado/fluxo.
+
+    Unknown family → /webui/mercado; legacy ids (dividendos, …) 302 to
+    the canonical slug (the dividendos family DISPLAYS "Proventos" —
+    its slug follows the label).
+    """
+    entry = mercado_family_from_slug(family)
+    if not entry:
+        return RedirectResponse(url="/webui/mercado", status_code=302)
+    if entry["slug"] != family:
+        return RedirectResponse(
+            url=f"/webui/mercado/{entry['slug']}", status_code=302)
+    return templates.TemplateResponse(
+        request, "pages/mercado.html",
+        _ctx(request, active_tab="mercado", mercado_family=entry["id"],
+             mercado_sub="overview"),
+    )
+
+
+@router.get("/mercado/{family}/{sub}", response_class=HTMLResponse)
+def mercado_sub_page(request: Request, family: str, sub: str):
+    """[WebUI 2.0.1] Mercado family + subtab deep link —
+    /webui/mercado/indices/ibov, /webui/mercado/proventos/calendario …
+
+    Unknown segments redirect to the nearest canonical parent.
+    """
+    fam = mercado_family_from_slug(family)
+    if not fam:
+        return RedirectResponse(url="/webui/mercado", status_code=302)
+    sub_entry = mercado_sub_from_slug(fam["id"], sub)
+    if not sub_entry:
+        return RedirectResponse(
+            url=f"/webui/mercado/{fam['slug']}", status_code=302)
+    if fam["slug"] != family or sub_entry["slug"] != sub:
+        return RedirectResponse(
+            url=f"/webui/mercado/{fam['slug']}/{sub_entry['slug']}",
+            status_code=302)
+    return templates.TemplateResponse(
+        request, "pages/mercado.html",
+        _ctx(request, active_tab="mercado", mercado_family=fam["id"],
+             mercado_sub=sub_entry["id"]),
     )
 
 
@@ -163,9 +305,36 @@ def tools_page(request: Request):
     radar/bars/performance charts). Future tools join as new pills.
     Data: GET /api/webui/tools/comparison?tickers=… (payload-cached on
     the composite fingerprint of every compared ticker).
+
+    [WebUI 2.0.1] Every tool is a URL (/webui/tools/comparacao, …), but
+    the family switch stays CLIENT-side (unlike mercado) — the tools'
+    deep-link query params (?t=/?s=/?b=) are picker state that must
+    survive the switch, so the pills are plain links + toolsFamilyNav in
+    app.js (pushState keeping the query, popstate switching back).
     """
     return templates.TemplateResponse(
-        request, "pages/tools.html", _ctx(request, active_tab="tools"),
+        request, "pages/tools.html",
+        _ctx(request, active_tab="tools", tools_family="comparacao"),
+    )
+
+
+@router.get("/tools/{tool}", response_class=HTMLResponse)
+def tools_family_page(request: Request, tool: str):
+    """[WebUI 2.0.1] Ferramentas tool deep link — /webui/tools/screener.
+
+    Renders the same page shell with the tool's panel as the initial
+    family (the query params ride along untouched — the picker state is
+    the tool's own). Unknown tool → /webui/tools.
+    """
+    entry = tool_from_slug(tool)
+    if not entry:
+        return RedirectResponse(url="/webui/tools", status_code=302)
+    if entry["slug"] != tool:
+        return RedirectResponse(
+            url=f"/webui/tools/{entry['slug']}", status_code=302)
+    return templates.TemplateResponse(
+        request, "pages/tools.html",
+        _ctx(request, active_tab="tools", tools_family=entry["id"]),
     )
 
 
@@ -179,9 +348,47 @@ def carteira_page(request: Request):
     the KPI/tables containers and the CRUD modals; initCarteiraPage()
     in app.js owns the data flow (GET state + positions, optimistic
     re-render after every mutation).
+
+    [WebUI 2.0.1] The three LEVELS became URLs (the user's ask — the
+    same as the other pages): /webui/carteira (👥 Usuários),
+    /webui/carteira/usuario/{id} (👤 user), /webui/carteira/conta/{id}
+    (🏦 conta). The levels are JS-driven (the drill-down renders from
+    JSON) — the routes render the same shell with a data-goto the boot
+    reads, and goto() in app.js pushState's the level URL (popstate
+    switches back — see initCarteiraPage).
     """
     return templates.TemplateResponse(
-        request, "pages/carteira.html", _ctx(request, active_tab="carteira"),
+        request, "pages/carteira.html",
+        _ctx(request, active_tab="carteira", carteira_goto=""),
+    )
+
+
+@router.get("/carteira/usuario/{user_id}", response_class=HTMLResponse)
+def carteira_user_page(request: Request, user_id: str):
+    """[WebUI 2.0.1] Carteira 👤 user level — /webui/carteira/usuario/{id}.
+
+    The boot deep-links to the user's accounts (an unknown id degrades
+    gracefully — reconcileLevel() falls back to 👥 Usuários when the
+    directory loads and the user doesn't exist).
+    """
+    return templates.TemplateResponse(
+        request, "pages/carteira.html",
+        _ctx(request, active_tab="carteira",
+             carteira_goto=f"user:{user_id}"),
+    )
+
+
+@router.get("/carteira/conta/{account_id}", response_class=HTMLResponse)
+def carteira_account_page(request: Request, account_id: str):
+    """[WebUI 2.0.1] Carteira 🏦 conta level — /webui/carteira/conta/{id}.
+
+    Same deep-link contract as the usuario route (the account's KPI row
+    + posições/transações tables scoped to THIS account).
+    """
+    return templates.TemplateResponse(
+        request, "pages/carteira.html",
+        _ctx(request, active_tab="carteira",
+             carteira_goto=f"account:{account_id}"),
     )
 
 

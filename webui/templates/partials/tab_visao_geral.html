@@ -10,7 +10,7 @@ Chart init via htmx:afterSettle in app.js (detects #price-chart canvas).
     <div class="reg-table">
       <div class="reg-title">Identificação</div>
       <table>
-        {% if header.cnpj %}<tr><td>CNPJ</td><td>{{ header.cnpj }}</td></tr>{% endif %}
+        {% if header.cnpj %}<tr><td>CNPJ</td><td>{{ header.cnpj | replace('.', '') | replace('/', '') | replace('-', '') }}</td></tr>{% endif %}
         {% if header.cd_cvm %}<tr><td>CD CVM</td><td>{{ header.cd_cvm }}</td></tr>{% endif %}
         {% if header.isin %}
         <tr><td>ISIN</td><td>

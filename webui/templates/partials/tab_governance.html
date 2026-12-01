@@ -1,3 +1,10 @@
+{# [WebUI 2.0.1] The subtab BUTTONS became LINKS (the URL contract —
+   every subtab is a /webui/company/{ticker}/governanca[/<sub>] URL):
+   plain href (bookmarks, middle/ctrl-click) + hx-get the fragment
+   endpoint with ?sub= (the no-reload path — the partial re-renders
+   with the right initial subtab) + hx-push-url the page URL. The
+   Alpine x-data keeps only the initial pane visibility; the root's
+   data-subtab drives bootCompanyTabs() (app.js). #}
 {# webui/templates/partials/tab_governance.html — Governança tab (CGVN).
 
 [v1.26 fix 1] Governança is the Código de Melhores Práticas
@@ -15,10 +22,20 @@ info, but they are not supposed to be together, different purpose".
   selects + busca; the huge Explicação texts expand on click.
   Dedicated GET /governance/practices (filters are server-side).
 #}
-<div class="tab-governance" x-data="{ subtab: 'overview' }">
+<div class="tab-governance" x-data="{ subtab: '{{ subtab or 'overview' }}' }" data-subtab="{{ subtab or 'overview' }}">
   <nav class="subtab-nav">
-    <button class="subtab-btn" :class="{ 'active': subtab === 'overview' }" @click="subtab='overview'" onclick="loadGovSubtab('overview')" data-lazy="gov:overview">Visão Geral</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'practices' }" @click="subtab='practices'" onclick="loadGovSubtab('practices')" data-lazy="gov:practices">Práticas</button>
+    <a class="subtab-btn{{ ' active' if (subtab or 'overview') == 'overview' else '' }}"
+       href="/webui/company/{{ ticker }}/governanca"
+       hx-get="/api/webui/company/{{ ticker }}/tab/governance?sub=overview"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/governanca">Visão Geral</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'practices' else '' }}"
+       href="/webui/company/{{ ticker }}/governanca/praticas"
+       hx-get="/api/webui/company/{{ ticker }}/tab/governance?sub=practices"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/governanca/praticas">Práticas</a>
   </nav>
 
   {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}

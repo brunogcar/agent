@@ -1,4 +1,4 @@
-"""webui/nav.py — the main tab catalog (the shell's ONE home).
+"""webui/nav.py — the main tab catalog + the URL contract (the ONE home).
 
 [WebUI 2.0] The sidebar died; the shell is a top TAB BAR now (the
 SD.Next pattern — vladmandic/sdnext: the horizontal tab-nav is the
@@ -19,6 +19,27 @@ renderers can never drift apart:
 The company pages carry no main tab (the search box navigates to them;
 ``syncMainTabs()`` in app.js simply highlights none — the pre-2.0
 shell's convention, kept).
+
+[WebUI 2.0.1] THE URL CONTRACT — every tab, subtab and family became a
+real URL (the user's ask: "companies … to have link to its sub tabs …
+and even its sub sub tabs … the same for Carteira/Mercado/Macro/
+Ferramentas"; their examples ``/webui/company/PETR4/financeiro`` and
+``/webui/company/PETR4/valuation/fundamentos``). The slugs are
+label-based ASCII (the user's rule: "better to not use portuguese own
+chars like ç or é" — label, unaccented, lowercased, spaces → dashes),
+the catalogs live here once, and the page routes resolve slugs → the
+INTERNAL ids (the fragment endpoints/JS loaders keep their stable
+underscore ids — no data-layer churn):
+
+  - COMPANY_TABS        — /webui/company/{ticker}[/{tab}[/{sub}]]
+  - MERCADO_FAMILIES   — /webui/mercado[/{family}[/{sub}]]
+  - MACRO_SUBS         — /webui/macro[/{sub}]
+  - TOOLS              — /webui/tools[/{tool}]
+  - carteira levels    — /webui/carteira[/usuario/{id}|/conta/{id}]
+
+The pre-2.0.1 URLs (the internal ids — /webui/company/PETR4/financials,
+/webui/mercado, …) are ALIASES: the page routes 302 them to the
+canonical slug so old bookmarks keep working.
 """
 from __future__ import annotations
 
@@ -69,3 +90,266 @@ def nav_tabs(active_tab: str, configured: list[str] | None = None) -> list[dict]
         t["active"] = tid == active_tab
         out.append(t)
     return out
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# [WebUI 2.0.1] THE URL CONTRACT — sub-page catalogs (slugs ↔ internal ids)
+# ═══════════════════════════════════════════════════════════════════════════
+# Shape: {"id": <internal id>, "slug": <URL segment>, "label": <PT label>,
+#         "subs": [{"id", "slug", "label"}, …]}. slugs are label-folded
+# ASCII (no ç/é/ã — the user's rule); ids are the stable internal ids the
+# fragment endpoints + JS loaders have always used.
+
+# Company page tabs. Labels match the tab bar (company.html) exactly —
+# the slug is the label folded (Visão Geral → visao-geral, Financeiro →
+# financeiro, Informações Periódicas → informacoes-periodicas).
+COMPANY_TABS: list[dict] = [
+    {"id": "visao_geral", "slug": "visao-geral", "label": "Visão Geral",
+     "subs": []},
+    {"id": "preco", "slug": "preco", "label": "Preço",
+     "subs": [
+         {"id": "cotacao", "slug": "cotacao", "label": "Cotação"},
+         {"id": "indicadores", "slug": "indicadores", "label": "Indicadores"},
+         {"id": "volatilidade", "slug": "volatilidade", "label": "Volatilidade"},
+         {"id": "volume", "slug": "volume", "label": "Volume"},
+         {"id": "fibonacci", "slug": "fibonacci", "label": "Fibonacci"},
+     ]},
+    {"id": "financials", "slug": "financeiro", "label": "Financeiro",
+     "subs": [
+         {"id": "visao_geral", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "demonstracoes", "slug": "demonstracoes", "label": "Demonstrações"},
+     ]},
+    {"id": "valuation", "slug": "valuation", "label": "Valuation",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "multiples", "slug": "multiplos", "label": "Múltiplos"},
+         {"id": "intrinsic", "slug": "valor-intrinseco", "label": "Valor Intrínseco"},
+         {"id": "fundamentals", "slug": "fundamentos", "label": "Fundamentos"},
+         {"id": "all", "slug": "todas-as-metricas", "label": "Todas as métricas"},
+     ]},
+    {"id": "historical", "slug": "historico", "label": "Histórico",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "valuation", "slug": "valuation-5a", "label": "Valuation 5A"},
+         {"id": "profitability", "slug": "rentabilidade-e-crescimento",
+          "label": "Rentabilidade e Crescimento"},
+         {"id": "leverage", "slug": "alavancagem-e-risco",
+          "label": "Alavancagem e Risco"},
+     ]},
+    {"id": "proventos", "slug": "proventos", "label": "Proventos",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "historico", "slug": "historico", "label": "Histórico"},
+         {"id": "anual", "slug": "anual", "label": "Anual"},
+     ]},
+    {"id": "options", "slug": "opcoes", "label": "Opções",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "chain", "slug": "cadeia", "label": "Cadeia"},
+         {"id": "activity", "slug": "volume-e-exercicios", "label": "Volume & Exercícios"},
+         {"id": "iv", "slug": "vol-implicita", "label": "Vol. Implícita"},
+         {"id": "positions", "slug": "posicoes", "label": "Posições"},
+     ]},
+    {"id": "shareholders", "slug": "acionistas", "label": "Acionistas",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "holders", "slug": "posicao-acionaria", "label": "Posição Acionária"},
+         {"id": "free_float", "slug": "free-float", "label": "Free Float"},
+         {"id": "equity", "slug": "estrutura-patrimonial", "label": "Estrutura Patrimonial"},
+     ]},
+    {"id": "insiders", "slug": "insiders", "label": "Insiders",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "transactions", "slug": "movimentacoes", "label": "Movimentações"},
+         {"id": "by_role", "slug": "por-cargo", "label": "Por Cargo"},
+         {"id": "by_tipo", "slug": "por-tipo", "label": "Por Tipo"},
+         {"id": "by_ativo", "slug": "por-ativo", "label": "Por Ativo"},
+         {"id": "monthly", "slug": "mensal", "label": "Mensal"},
+     ]},
+    {"id": "governance", "slug": "governanca", "label": "Governança",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "practices", "slug": "praticas", "label": "Práticas"},
+     ]},
+    {"id": "ipe", "slug": "informacoes-periodicas",
+     "label": "Informações Periódicas", "subs": []},
+]
+
+# Mercado page families (mercado.html). The dividendos family DISPLAYS
+# "Proventos" — the URL slug follows the label, the internal id keeps the
+# data-family key.
+MERCADO_FAMILIES: list[dict] = [
+    {"id": "focus", "slug": "focus", "label": "Focus",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "inflacao", "slug": "inflacao", "label": "Inflação"},
+         {"id": "atividade", "slug": "atividade", "label": "Atividade"},
+         {"id": "juros", "slug": "juros", "label": "Juros"},
+         {"id": "cambio", "slug": "cambio", "label": "Câmbio"},
+         {"id": "externo", "slug": "setor-externo", "label": "Setor Externo"},
+         {"id": "fiscal", "slug": "fiscal", "label": "Fiscal"},
+     ]},
+    {"id": "fluxo", "slug": "fluxo", "label": "Fluxo",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "mensal", "slug": "mensal", "label": "Mensal"},
+         {"id": "anual", "slug": "anual", "label": "Anual"},
+         {"id": "por_investidor", "slug": "por-investidor", "label": "Por Investidor"},
+     ]},
+    {"id": "indices", "slug": "indices", "label": "Índices",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "ibov", "slug": "ibov", "label": "IBOV"},
+         {"id": "smll", "slug": "smll", "label": "SMLL"},
+         {"id": "bdrx", "slug": "bdrx", "label": "BDRX"},
+         {"id": "ifix", "slug": "ifix", "label": "IFIX"},
+         {"id": "idiv", "slug": "idiv", "label": "IDIV"},
+     ]},
+    {"id": "inflacao", "slug": "inflacao", "label": "Inflação",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "igpm", "slug": "igp-m", "label": "IGP-M"},
+         {"id": "ipca", "slug": "ipca", "label": "IPCA"},
+         {"id": "inpc", "slug": "inpc", "label": "INPC"},
+     ]},
+    {"id": "juros", "slug": "juros", "label": "Juros",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "selic", "slug": "selic", "label": "Selic"},
+         {"id": "meta_selic", "slug": "meta-selic", "label": "Meta Selic"},
+         {"id": "cdi", "slug": "cdi", "label": "CDI"},
+     ]},
+    {"id": "poupanca", "slug": "poupanca", "label": "Poupança",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "poupanca", "slug": "poupanca", "label": "Poupança"},
+     ]},
+    {"id": "acoes", "slug": "acoes", "label": "Ações",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "evolucao", "slug": "evolucao", "label": "Evolução"},
+     ]},
+    {"id": "dividendos", "slug": "proventos", "label": "Proventos",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "bdrs", "slug": "bdrs", "label": "BDRs"},
+         {"id": "empresas", "slug": "por-empresa", "label": "Por Empresa"},
+         {"id": "calendario", "slug": "calendario", "label": "Calendário"},
+     ]},
+]
+
+# Macro page subtabs (macro.html).
+MACRO_SUBS: list[dict] = [
+    {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+    {"id": "juros", "slug": "juros", "label": "Juros"},
+    {"id": "inflacao", "slug": "inflacao", "label": "Inflação"},
+    {"id": "cambio", "slug": "cambio", "label": "Câmbio"},
+    {"id": "atividade", "slug": "atividade", "label": "Atividade"},
+    {"id": "retorno_real", "slug": "retorno-real", "label": "Retorno Real"},
+    {"id": "focus", "slug": "expectativas-focus", "label": "Expectativas Focus"},
+    {"id": "curva", "slug": "curva-de-juros", "label": "Curva de Juros"},
+]
+
+# Ferramentas page tools (tools.html).
+TOOLS: list[dict] = [
+    {"id": "comparacao", "slug": "comparacao", "label": "Comparação"},
+    {"id": "screener", "slug": "screener", "label": "Screener"},
+    {"id": "backtest", "slug": "backtest", "label": "Backtest"},
+]
+
+
+def _by(entry_list: list[dict], key: str) -> dict:
+    return {e[key]: e for e in entry_list}
+
+
+_COMPANY_BY_ID = _by(COMPANY_TABS, "id")
+_COMPANY_BY_SLUG = _by(COMPANY_TABS, "slug")
+_MERCADO_BY_ID = _by(MERCADO_FAMILIES, "id")
+_MERCADO_BY_SLUG = _by(MERCADO_FAMILIES, "slug")
+_MACRO_BY_ID = _by(MACRO_SUBS, "id")
+_MACRO_BY_SLUG = _by(MACRO_SUBS, "slug")
+_TOOLS_BY_ID = _by(TOOLS, "id")
+_TOOLS_BY_SLUG = _by(TOOLS, "slug")
+
+
+def company_tab_from_slug(slug: str) -> dict | None:
+    """URL slug (or legacy internal id) → the company tab entry (or None).
+
+    Legacy ids (``financials``, ``options``, ``ipe``, the underscore
+    forms, …) resolve too — the page route 302s them to the canonical
+    slug so pre-2.0.1 bookmarks keep working.
+    """
+    if not slug:
+        return None
+    s = slug.strip().lower()
+    return (_COMPANY_BY_SLUG.get(s) or _COMPANY_BY_ID.get(s)
+            or _COMPANY_BY_ID.get(s.replace("-", "_")))
+
+
+def company_sub_from_slug(tab_id: str, sub_slug: str) -> dict | None:
+    """Subtab slug (or legacy id) → the sub entry within a tab (or None)."""
+    tab = _COMPANY_BY_ID.get(tab_id)
+    if not tab or not sub_slug:
+        return None
+    s = str(sub_slug).strip().lower()
+    by_slug = _by(tab["subs"], "slug")
+    by_id = _by(tab["subs"], "id")
+    return by_slug.get(s) or by_id.get(s) or by_id.get(s.replace("-", "_"))
+
+
+def company_href(ticker: str, tab_id: str | None = None,
+                 sub_id: str | None = None) -> str:
+    """The canonical company URL — /webui/company/T[/tab][/sub].
+
+    The Visão Geral tab has NO slug segment (it IS the company root —
+    ``/webui/company/PETR4``), every other tab adds its slug, a subtab
+    adds its own (slug-based; unknown ids fall back to the tab/root).
+    """
+    base = f"/webui/company/{(ticker or '').upper()}"
+    tab = _COMPANY_BY_ID.get(tab_id or "")
+    if not tab:
+        return base
+    url = base if tab["id"] == "visao_geral" else f"{base}/{tab['slug']}"
+    if sub_id and tab.get("subs"):
+        sub = _by(tab["subs"], "id").get(sub_id)
+        if sub:
+            url = f"{base}/{tab['slug']}/{sub['slug']}"
+    return url
+
+
+def mercado_family_from_slug(slug: str) -> dict | None:
+    """URL slug (or legacy id) → the mercado family entry (or None)."""
+    if not slug:
+        return None
+    s = slug.strip().lower()
+    return (_MERCADO_BY_SLUG.get(s) or _MERCADO_BY_ID.get(s)
+            or _MERCADO_BY_ID.get(s.replace("-", "_")))
+
+
+def mercado_sub_from_slug(family_id: str, sub_slug: str) -> dict | None:
+    """Subtab slug (or legacy id) → the sub entry within a family."""
+    fam = _MERCADO_BY_ID.get(family_id)
+    if not fam or not sub_slug:
+        return None
+    s = str(sub_slug).strip().lower()
+    by_slug = _by(fam["subs"], "slug")
+    by_id = _by(fam["subs"], "id")
+    return by_slug.get(s) or by_id.get(s) or by_id.get(s.replace("-", "_"))
+
+
+def macro_sub_from_slug(slug: str) -> dict | None:
+    """URL slug (or legacy id) → the macro subtab entry (or None)."""
+    if not slug:
+        return None
+    s = slug.strip().lower()
+    return (_MACRO_BY_SLUG.get(s) or _MACRO_BY_ID.get(s)
+            or _MACRO_BY_ID.get(s.replace("-", "_")))
+
+
+def tool_from_slug(slug: str) -> dict | None:
+    """URL slug (or legacy id) → the Ferramentas tool entry (or None)."""
+    if not slug:
+        return None
+    s = slug.strip().lower()
+    return (_TOOLS_BY_SLUG.get(s) or _TOOLS_BY_ID.get(s)
+            or _TOOLS_BY_ID.get(s.replace("-", "_")))

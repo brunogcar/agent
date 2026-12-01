@@ -1,7 +1,21 @@
 {% extends "base.html" %}
 {% block title %}{{ ticker }} — {{ t("nav.company") }}{% endblock %}
 {% block content %}
-<div class="page-company" x-data="{ tab: '{{ active_tab }}' }">
+{# webui/templates/pages/company.html — the company shell.
+
+[WebUI 2.0.1] THE URL CONTRACT — every tab is a real LINK now (the user's
+ask: "companies … to have link to its sub tabs", their example
+/webui/company/PETR4/financeiro; SD.Next's options-open-as-tabs pattern):
+plain href (bookmarks, middle/ctrl-click, no-JS) + hx-get on the FRAGMENT
+endpoint (the no-reload path — one round trip, exactly what the old
+buttons fetched) + hx-push-url with the PAGE URL (the URL stays honest,
+back/forward ride htmx's history). slugs are label-folded ASCII (no ç/é —
+nav.py's COMPANY_TABS is the ONE home; the old ids — financials, options,
+ipe … — are aliases the page routes 302). syncCompanyTabs() re-syncs the
+active tab from the URL on every settle (the fragment swap can't touch
+this bar). Visão Geral IS the company root (/webui/company/{ticker}, no
+slug segment). #}
+<div class="page-company">
   {# ── Identity card (persistent across all tabs) ── #}
   <div id="company-header"
        hx-get="/api/webui/company/{{ ticker }}/header"
@@ -11,89 +25,94 @@
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 
-  {# ── Company tabs (second-tier nav) ── #}
-  {# [WebUI v1.3 fix 2] Tab order: Visão Geral — Preço — Financeiro — Valuation.
-     [WebUI v1.5] Histórico button HIDDEN until its partial exists (it
-     rendered "Tab '…' not implemented yet"). Re-enable when it ships.
-     [WebUI v1.6] Proventos tab (dividendos + JCP + rendimentos +
-     bonificações + subscrições) — route slug "proventos", i18n label
-     company.dividends = "Proventos" (pt-BR). #}
-  <nav class="company-tabs">
-    <button class="tab-btn" :class="{ 'active': tab === 'visao_geral' }"
-            @click="tab='visao_geral'"
-            hx-get="/api/webui/company/{{ ticker }}/tab/visao_geral"
-            hx-target="#tab-content"
-            hx-swap="innerHTML">
+  {# ── Company tabs (second-tier nav — LINKS since 2.0.1) ── #}
+  {# Tab order: Visão Geral — Preço — Financeiro — Valuation — Histórico
+     — Proventos — Opções — Acionistas — Insiders — Governança —
+     Informações Periódicas. Each link: href = the canonical page URL
+     (nav.py's company_href), hx-get = the fragment endpoint (what the
+     old button fetched), hx-push-url = the page URL again. #}
+  <nav class="company-tabs" aria-label="{{ t('nav.company') }}">
+    <a href="/webui/company/{{ ticker }}"
+       class="tab-btn{{ ' active' if active_tab == 'visao_geral' else '' }}"
+       hx-get="/api/webui/company/{{ ticker }}/tab/visao_geral"
+       hx-target="#tab-content"
+       hx-swap="innerHTML show:window:top"
+       hx-push-url="/webui/company/{{ ticker }}">
       Visão Geral
-    </button>
-    <button class="tab-btn" :class="{ 'active': tab === 'preco' }"
-            @click="tab='preco'"
-            hx-get="/api/webui/company/{{ ticker }}/tab/preco"
-            hx-target="#tab-content"
-            hx-swap="innerHTML">
+    </a>
+    <a href="/webui/company/{{ ticker }}/preco"
+       class="tab-btn{{ ' active' if active_tab == 'preco' else '' }}"
+       hx-get="/api/webui/company/{{ ticker }}/tab/preco"
+       hx-target="#tab-content"
+       hx-swap="innerHTML show:window:top"
+       hx-push-url="/webui/company/{{ ticker }}/preco">
       Preço
-    </button>
-    <button class="tab-btn" :class="{ 'active': tab === 'financials' }"
-            @click="tab='financials'"
-            hx-get="/api/webui/company/{{ ticker }}/tab/financials"
-            hx-target="#tab-content"
-            hx-swap="innerHTML">
+    </a>
+    <a href="/webui/company/{{ ticker }}/financeiro"
+       class="tab-btn{{ ' active' if active_tab == 'financials' else '' }}"
+       hx-get="/api/webui/company/{{ ticker }}/tab/financials"
+       hx-target="#tab-content"
+       hx-swap="innerHTML show:window:top"
+       hx-push-url="/webui/company/{{ ticker }}/financeiro">
       {{ t("company.financials") }}
-    </button>
-    <button class="tab-btn" :class="{ 'active': tab === 'valuation' }"
-            @click="tab='valuation'"
-            hx-get="/api/webui/company/{{ ticker }}/tab/valuation"
-            hx-target="#tab-content"
-            hx-swap="innerHTML">
+    </a>
+    <a href="/webui/company/{{ ticker }}/valuation"
+       class="tab-btn{{ ' active' if active_tab == 'valuation' else '' }}"
+       hx-get="/api/webui/company/{{ ticker }}/tab/valuation"
+       hx-target="#tab-content"
+       hx-swap="innerHTML show:window:top"
+       hx-push-url="/webui/company/{{ ticker }}/valuation">
       {{ t("company.valuation") }}
-    </button>
+    </a>
     {# [WebUI v1.24] Histórico tab — the company vs its OWN 5A history
-       (percentis, band charts side by side, tendência; reference:
-       PETR4_historical_dashboard.html / skills/cvm/historical — the
-       9 static tabs reshaped into 4 subtabs). Sits right after
+       (percentis, band charts side by side, tendência). Sits right after
        Valuation: "vs o setor" → "vs ela mesma". #}
-    <button class="tab-btn" :class="{ 'active': tab === 'historical' }"
-            @click="tab='historical'"
-            hx-get="/api/webui/company/{{ ticker }}/tab/historical"
-            hx-target="#tab-content"
-            hx-swap="innerHTML">
+    <a href="/webui/company/{{ ticker }}/historico"
+       class="tab-btn{{ ' active' if active_tab == 'historical' else '' }}"
+       hx-get="/api/webui/company/{{ ticker }}/tab/historical"
+       hx-target="#tab-content"
+       hx-swap="innerHTML show:window:top"
+       hx-push-url="/webui/company/{{ ticker }}/historico">
       {{ t("company.historical") }}
-    </button>
-    <button class="tab-btn" :class="{ 'active': tab === 'proventos' }"
-            @click="tab='proventos'"
-            hx-get="/api/webui/company/{{ ticker }}/tab/proventos"
-            hx-target="#tab-content"
-            hx-swap="innerHTML">
+    </a>
+    <a href="/webui/company/{{ ticker }}/proventos"
+       class="tab-btn{{ ' active' if active_tab == 'proventos' else '' }}"
+       hx-get="/api/webui/company/{{ ticker }}/tab/proventos"
+       hx-target="#tab-content"
+       hx-swap="innerHTML show:window:top"
+       hx-push-url="/webui/company/{{ ticker }}/proventos">
       {{ t("company.dividends") }}
-    </button>
+    </a>
     {# [WebUI v1.8] Opções tab — the reorganized options dashboard
        (reference: PETR4_options_dashboard.html / skills/b3/options). #}
-    <button class="tab-btn" :class="{ 'active': tab === 'options' }"
-            @click="tab='options'"
-            hx-get="/api/webui/company/{{ ticker }}/tab/options"
-            hx-target="#tab-content"
-            hx-swap="innerHTML">
+    <a href="/webui/company/{{ ticker }}/opcoes"
+       class="tab-btn{{ ' active' if active_tab == 'options' else '' }}"
+       hx-get="/api/webui/company/{{ ticker }}/tab/options"
+       hx-target="#tab-content"
+       hx-swap="innerHTML show:window:top"
+       hx-push-url="/webui/company/{{ ticker }}/opcoes">
       {{ t("company.options") }}
-    </button>
+    </a>
     {# [WebUI v1.9] Acionistas tab — FRE posição acionária + free float +
-       DFP estrutura patrimonial (reference: PETR4_shareholders_dashboard
-       .html / skills/cvm/shareholders). #}
-    <button class="tab-btn" :class="{ 'active': tab === 'shareholders' }"
-            @click="tab='shareholders'"
-            hx-get="/api/webui/company/{{ ticker }}/tab/shareholders"
-            hx-target="#tab-content"
-            hx-swap="innerHTML">
+       DFP estrutura patrimonial. #}
+    <a href="/webui/company/{{ ticker }}/acionistas"
+       class="tab-btn{{ ' active' if active_tab == 'shareholders' else '' }}"
+       hx-get="/api/webui/company/{{ ticker }}/tab/shareholders"
+       hx-target="#tab-content"
+       hx-swap="innerHTML show:window:top"
+       hx-push-url="/webui/company/{{ ticker }}/acionistas">
       {{ t("company.shareholders") }}
-    </button>
+    </a>
     {# [WebUI v1.10] Insiders tab — VLMO movimentações de administradores
        (reference: PETR4_insider_dashboard.html / skills/cvm/insider). #}
-    <button class="tab-btn" :class="{ 'active': tab === 'insiders' }"
-            @click="tab='insiders'"
-            hx-get="/api/webui/company/{{ ticker }}/tab/insiders"
-            hx-target="#tab-content"
-            hx-swap="innerHTML">
+    <a href="/webui/company/{{ ticker }}/insiders"
+       class="tab-btn{{ ' active' if active_tab == 'insiders' else '' }}"
+       hx-get="/api/webui/company/{{ ticker }}/tab/insiders"
+       hx-target="#tab-content"
+       hx-swap="innerHTML show:window:top"
+       hx-push-url="/webui/company/{{ ticker }}/insiders">
       {{ t("company.insiders") }}
-    </button>
+    </a>
     {# [v1.26] Governança tab — CGVN (Código de Melhores Práticas:
        score, 54 práticas, evolução por exercício) — the
        SELF-ASSESSMENT source. [v1.26 fix 1] Informações Periódicas
@@ -102,24 +121,26 @@
        to be together, different purpose". Between Insiders and where
        Backtest used to live: estrutura → pessoas → governança →
        eventos. #}
-    <button class="tab-btn" :class="{ 'active': tab === 'governance' }"
-            @click="tab='governance'"
-            hx-get="/api/webui/company/{{ ticker }}/tab/governance"
-            hx-target="#tab-content"
-            hx-swap="innerHTML">
+    <a href="/webui/company/{{ ticker }}/governanca"
+       class="tab-btn{{ ' active' if active_tab == 'governance' else '' }}"
+       hx-get="/api/webui/company/{{ ticker }}/tab/governance"
+       hx-target="#tab-content"
+       hx-swap="innerHTML show:window:top"
+       hx-push-url="/webui/company/{{ ticker }}/governanca">
       {{ t("company.governance") }}
-    </button>
+    </a>
     {# [v1.26 fix 1] Informações Periódicas tab — the IPE event index
        (AGO/AGE, avisos aos acionistas, fatos relevantes, calendário
        de eventos corporativos — the faceted events explorer, its own
        tab). What the company FILED, next to how it self-assesses. #}
-    <button class="tab-btn" :class="{ 'active': tab === 'ipe' }"
-            @click="tab='ipe'"
-            hx-get="/api/webui/company/{{ ticker }}/tab/ipe"
-            hx-target="#tab-content"
-            hx-swap="innerHTML">
+    <a href="/webui/company/{{ ticker }}/informacoes-periodicas"
+       class="tab-btn{{ ' active' if active_tab == 'ipe' else '' }}"
+       hx-get="/api/webui/company/{{ ticker }}/tab/ipe"
+       hx-target="#tab-content"
+       hx-swap="innerHTML show:window:top"
+       hx-push-url="/webui/company/{{ ticker }}/informacoes-periodicas">
       {{ t("company.ipe") }}
-    </button>
+    </a>
     {# [v1.28.1] Backtest tab REMOVED — the simulator moved to the
        Ferramentas page (🧰 → Backtest, its own ticker picker): "lets
        move backtest from companies to tools, to be with the other
@@ -136,10 +157,14 @@
   </nav>
 
   {# ── Tab content (HTMX-swapped) ── #}
-  {# [WebUI v1.5] data-ticker/data-tab drive the initial load — the old
+  {# data-ticker/data-active-tab drive the initial load — the old
      inline <script> interpolated the ticker into a JS string (XSS surface,
-     and it required htmx.config.includeScriptTags=true to even run). #}
-  <div id="tab-content" class="tab-content" data-ticker="{{ ticker }}" data-active-tab="{{ active_tab }}">
+     and it required htmx.config.includeScriptTags=true to even run).
+     [WebUI 2.0.1] data-subtab: the deep link's initial subtab (the
+     fragment endpoint serves the partial with ?sub= — initCompanyPage
+     forwards it; the fragment endpoints themselves carry the tab bar's
+     hx-push-url deep links). #}
+  <div id="tab-content" class="tab-content" data-ticker="{{ ticker }}" data-active-tab="{{ active_tab }}" data-subtab="{{ active_sub or '' }}">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 </div>

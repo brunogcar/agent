@@ -28,7 +28,15 @@
    Data flow (initCarteiraPage in app.js): GET /directory (users/user
    levels), GET /positions?scope=account:ID (account level), a re-render
    after every mutation. PM math = webui/services/portfolio.py. #}
-<div class="page-carteira" id="carteira-root">
+{# [WebUI 2.0.1] THE URL CONTRACT — the three levels are URLs now (the
+   user's ask, same as the other pages): /webui/carteira (👥 Usuários),
+   /webui/carteira/usuario/{id} (👤), /webui/carteira/conta/{id} (🏦).
+   The levels are JS-rendered — the routes render this shell with
+   data-goto (below), readLevel() consumes it on boot (the one-shot
+   sessionStorage Painel deep link stays as a fallback), goto() in
+   app.js pushState's the level URL, and the window-level popstate
+   handler switches back. #}
+<div class="page-carteira" id="carteira-root" data-goto="{{ carteira_goto or '' }}">
   <div class="cart-head">
     <div class="cart-head-title">
       <h1>💼 {{ t("nav.carteira") }}</h1>

@@ -69,6 +69,22 @@ webui/static/             app.css · app.js (the ONE client file) ·
 - **The generic endpoint** — `GET /api/webui/{page}/sections/{key}` and
   `GET /api/webui/company/{ticker}/sections/{key}` serve every subtab
   through the registry; no per-subtab routes.
+- **The URL contract** (v2.0.1) — every tab, subtab and family is a real
+  URL, and every slug catalog lives in `webui/nav.py` (the ONE home):
+  `/webui/company/{ticker}[/{tab}[/{sub}]]` (visao-geral · preco ·
+  financeiro · valuation · historico · proventos · opcoes · acionistas ·
+  insiders · governanca · informacoes-periodicas, each with its subtab
+  slugs — e.g. `/webui/company/PETR4/valuation/fundamentos`),
+  `/webui/mercado[/{family}[/{sub}]]` (focus · fluxo · indices ·
+  inflacao · juros · poupanca · acoes · proventos),
+  `/webui/macro[/{sub}]`, `/webui/tools[/{tool}]` and the carteira
+  levels (`/webui/carteira[/usuario/{id}|/conta/{id}]`). Slugs are
+  label-folded ASCII (no ç/é); the pre-2.0.1 ids (financials, options,
+  ipe, …) are aliases the page routes 302 to the canonical slug; unknown
+  slugs land on the page root. The tabs/subtabs themselves are HTMX
+  links (plain href + `hx-get` + `hx-push-url` — the v2.0 shell pattern
+  one level down), so the URLs work for bookmarks, middle/ctrl-click
+  AND the no-reload navigation.
 - **The boundary** (v1.28.11 + v1.28.12) — `tests/webui/test_boundary.py`
   pins the external surface (core/data_sources/skills/tools imports, the
   DYNAMIC `importlib` string paths included) to the SPINOFF.md inventory,

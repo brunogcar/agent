@@ -17,7 +17,7 @@ options opening tabs" round):
     (pane-guarded, idempotent — the v1.20+ dual-boot architecture).
   - Alt+1..9 switch tabs, "/" focuses the search box (SD.Next's
     keyboard-shortcut setting, ported as fixed bindings in app.js).
-  - ?v=100 (app.js/app.css/base.html).
+  - ?v=101 (app.js/app.css — the 2.0.1 URL-contract round).
 [WebUI v2] Changes:
   - Cache-busting query strings on all static URLs (prevents browser caching stale JS/CSS)
   - Favicon link
@@ -313,7 +313,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=100">
+  <link rel="stylesheet" href="/static/css/app.css?v=101">
 </head>
 <body>
   <div class="app-shell">
@@ -448,6 +448,6 @@ options opening tabs" round):
   </aside>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=100"></script>
+  <script src="/static/js/app.js?v=101"></script>
 </body>
 </html>

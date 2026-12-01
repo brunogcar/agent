@@ -1,3 +1,10 @@
+{# [WebUI 2.0.1] The subtab BUTTONS became LINKS (the URL contract —
+   every subtab is a /webui/company/{ticker}/insiders[/<sub>] URL):
+   plain href (bookmarks, middle/ctrl-click) + hx-get the fragment
+   endpoint with ?sub= (the no-reload path — the partial re-renders
+   with the right initial subtab) + hx-push-url the page URL. The
+   Alpine x-data keeps only the initial pane visibility; the root's
+   data-subtab drives bootCompanyTabs() (app.js). #}
 {# webui/templates/partials/tab_insiders.html — Insiders tab with subtabs.
 
 [WebUI v1.10] The CVM insider-trading view — a reorganized take on the
@@ -31,14 +38,44 @@ layer as the skill's static dashboard (vlmo.db — VLMO). All subtabs
 render through the generic section renderer (loadInsSubtab → valKpisHtml /
 valSectionsHtml / mountValCharts in app.js) via /sections/insiders:<sub>.
 #}
-<div class="tab-insiders" x-data="{ subtab: 'overview' }">
+<div class="tab-insiders" x-data="{ subtab: '{{ subtab or 'overview' }}' }" data-subtab="{{ subtab or 'overview' }}">
   <nav class="subtab-nav">
-    <button class="subtab-btn" :class="{ 'active': subtab === 'overview' }" @click="subtab='overview'" onclick="loadInsSubtab('overview')" data-lazy="ins:overview">Visão Geral</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'transactions' }" @click="subtab='transactions'" onclick="loadInsSubtab('transactions')" data-lazy="ins:transactions">Movimentações</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'by_role' }" @click="subtab='by_role'" onclick="loadInsSubtab('by_role')" data-lazy="ins:by_role">Por Cargo</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'by_tipo' }" @click="subtab='by_tipo'" onclick="loadInsSubtab('by_tipo')" data-lazy="ins:by_tipo">Por Tipo</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'by_ativo' }" @click="subtab='by_ativo'" onclick="loadInsSubtab('by_ativo')" data-lazy="ins:by_ativo">Por Ativo</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'monthly' }" @click="subtab='monthly'" onclick="loadInsSubtab('monthly')" data-lazy="ins:monthly">Mensal</button>
+    <a class="subtab-btn{{ ' active' if (subtab or 'overview') == 'overview' else '' }}"
+       href="/webui/company/{{ ticker }}/insiders"
+       hx-get="/api/webui/company/{{ ticker }}/tab/insiders?sub=overview"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/insiders">Visão Geral</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'transactions' else '' }}"
+       href="/webui/company/{{ ticker }}/insiders/movimentacoes"
+       hx-get="/api/webui/company/{{ ticker }}/tab/insiders?sub=transactions"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/insiders/movimentacoes">Movimentações</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'by_role' else '' }}"
+       href="/webui/company/{{ ticker }}/insiders/por-cargo"
+       hx-get="/api/webui/company/{{ ticker }}/tab/insiders?sub=by_role"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/insiders/por-cargo">Por Cargo</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'by_tipo' else '' }}"
+       href="/webui/company/{{ ticker }}/insiders/por-tipo"
+       hx-get="/api/webui/company/{{ ticker }}/tab/insiders?sub=by_tipo"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/insiders/por-tipo">Por Tipo</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'by_ativo' else '' }}"
+       href="/webui/company/{{ ticker }}/insiders/por-ativo"
+       hx-get="/api/webui/company/{{ ticker }}/tab/insiders?sub=by_ativo"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/insiders/por-ativo">Por Ativo</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'monthly' else '' }}"
+       href="/webui/company/{{ ticker }}/insiders/mensal"
+       hx-get="/api/webui/company/{{ ticker }}/tab/insiders?sub=monthly"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/insiders/mensal">Mensal</a>
   </nav>
 
   {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}

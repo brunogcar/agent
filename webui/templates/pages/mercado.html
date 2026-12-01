@@ -1,3 +1,13 @@
+{# [WebUI 2.0.1] THE URL CONTRACT — every family AND subtab is a real
+   URL now (the user's ask — the same as the company pages): family
+   pills /webui/mercado/{focus|fluxo|indices|inflacao|juros|poupanca|
+   acoes|proventos}, subtabs one level deeper (/webui/mercado/indices/
+   ibov, /webui/mercado/proventos/calendario …). The links are HTMX
+   links (the v2.0 main-tab pattern one level down): hx-get the page
+   URL, hx-select="#content", hx-push-url — the no-reload swap keeps
+   the shell, the Alpine x-data initial + the root's data-family/
+   data-subtab carry the deep link's state (bootPageTabs in app.js
+   loads the ACTIVE family:sub pane). #}
 {% extends "base.html" %}
 {% block title %}{{ t("nav.mercado") }} — Agent{% endblock %}
 {% block content %}
@@ -142,7 +152,7 @@ acoes.db + dividends.db — sincronize as fontes ddm-focus / ddm-fluxo /
 ddm-inflation / ddm-juros / ddm-poupanca / ddm-acoes / ddm-dividends na
 página Sincronização; índices: b3-index (B3 indexProxy).
 #}
-<div class="page-mercado tab-mercado" x-data="{ family: 'focus', subtab: 'overview' }">
+<div class="page-mercado tab-mercado" x-data="{ family: '{{ mercado_family or 'focus' }}', subtab: '{{ mercado_sub or 'overview' }}' }" data-family="{{ mercado_family or 'focus' }}" data-subtab="{{ mercado_sub or 'overview' }}">
   <div class="macro-header">
     <h1>{{ t("nav.mercado") }}</h1>
     <p class="macro-subtitle">
@@ -167,58 +177,116 @@ página Sincronização; índices: b3-index (B3 indexProxy).
 
   {# ── Family pills (level 1 — one per DDM dashboard family) ── #}
   <nav class="subtab-nav mercado-family-nav" aria-label="Famílias do Mercado">
-    <button class="subtab-btn mercado-family-btn"
-            :class="{ 'active': family === 'focus' }"
-            @click="family='focus'; subtab='overview'"
-            onclick="loadFocusSubtab('overview')"
-            data-lazy="foc:overview">Focus</button>
-    <button class="subtab-btn mercado-family-btn"
-            :class="{ 'active': family === 'fluxo' }"
-            @click="family='fluxo'; subtab='overview'"
-            onclick="loadFluxoSubtab('overview')"
-            data-lazy="flx:overview">Fluxo</button>
-    <button class="subtab-btn mercado-family-btn"
-            :class="{ 'active': family === 'indices' }"
-            @click="family='indices'; subtab='overview'"
-            onclick="loadIndicesSubtab('overview')"
-            data-lazy="ind:overview">Índices</button>
-    <button class="subtab-btn mercado-family-btn"
-            :class="{ 'active': family === 'inflacao' }"
-            @click="family='inflacao'; subtab='overview'"
-            onclick="loadInflacaoSubtab('overview')"
-            data-lazy="inf:overview">Inflação</button>
-    <button class="subtab-btn mercado-family-btn"
-            :class="{ 'active': family === 'juros' }"
-            @click="family='juros'; subtab='overview'"
-            onclick="loadJurosSubtab('overview')"
-            data-lazy="jur:overview">Juros</button>
-    <button class="subtab-btn mercado-family-btn"
-            :class="{ 'active': family === 'poupanca' }"
-            @click="family='poupanca'; subtab='overview'"
-            onclick="loadPoupancaSubtab('overview')"
-            data-lazy="pou:overview">Poupança</button>
-    <button class="subtab-btn mercado-family-btn"
-            :class="{ 'active': family === 'acoes' }"
-            @click="family='acoes'; subtab='overview'"
-            onclick="loadAcoesSubtab('overview')"
-            data-lazy="aco:overview">Ações</button>
-    <button class="subtab-btn mercado-family-btn"
-            :class="{ 'active': family === 'dividendos' }"
-            @click="family='dividendos'; subtab='overview'"
-            onclick="loadDividendosSubtab('overview')"
-            data-lazy="div:overview">Proventos</button>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if (mercado_family or 'focus') == 'focus' else '' }}"
+            href="/webui/mercado"
+            hx-get="/webui/mercado"
+            hx-select="#content"
+            hx-target="#content"
+            hx-swap="outerHTML show:window:top"
+            hx-push-url="true">Focus</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'fluxo' else '' }}"
+            href="/webui/mercado/fluxo"
+            hx-get="/webui/mercado/fluxo"
+            hx-select="#content"
+            hx-target="#content"
+            hx-swap="outerHTML show:window:top"
+            hx-push-url="true">Fluxo</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'indices' else '' }}"
+            href="/webui/mercado/indices"
+            hx-get="/webui/mercado/indices"
+            hx-select="#content"
+            hx-target="#content"
+            hx-swap="outerHTML show:window:top"
+            hx-push-url="true">Índices</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'inflacao' else '' }}"
+            href="/webui/mercado/inflacao"
+            hx-get="/webui/mercado/inflacao"
+            hx-select="#content"
+            hx-target="#content"
+            hx-swap="outerHTML show:window:top"
+            hx-push-url="true">Inflação</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'juros' else '' }}"
+            href="/webui/mercado/juros"
+            hx-get="/webui/mercado/juros"
+            hx-select="#content"
+            hx-target="#content"
+            hx-swap="outerHTML show:window:top"
+            hx-push-url="true">Juros</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'poupanca' else '' }}"
+            href="/webui/mercado/poupanca"
+            hx-get="/webui/mercado/poupanca"
+            hx-select="#content"
+            hx-target="#content"
+            hx-swap="outerHTML show:window:top"
+            hx-push-url="true">Poupança</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'acoes' else '' }}"
+            href="/webui/mercado/acoes"
+            hx-get="/webui/mercado/acoes"
+            hx-select="#content"
+            hx-target="#content"
+            hx-swap="outerHTML show:window:top"
+            hx-push-url="true">Ações</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'dividendos' else '' }}"
+            href="/webui/mercado/proventos"
+            hx-get="/webui/mercado/proventos"
+            hx-select="#content"
+            hx-target="#content"
+            hx-swap="outerHTML show:window:top"
+            hx-push-url="true">Proventos</a>
   </nav>
 
   {# ── Focus family panel ── #}
   <div x-show="family === 'focus'" id="family-focus">
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas do Focus">
-      <button class="subtab-btn" :class="{ 'active': subtab === 'overview' }" @click="subtab='overview'" onclick="loadFocusSubtab('overview')" data-lazy="foc:overview">Visão Geral</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'inflacao' }" @click="subtab='inflacao'" onclick="loadFocusSubtab('inflacao')" data-lazy="foc:inflacao">Inflação</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'atividade' }" @click="subtab='atividade'" onclick="loadFocusSubtab('atividade')" data-lazy="foc:atividade">Atividade</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'juros' }" @click="subtab='juros'" onclick="loadFocusSubtab('juros')" data-lazy="foc:juros">Juros</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'cambio' }" @click="subtab='cambio'" onclick="loadFocusSubtab('cambio')" data-lazy="foc:cambio">Câmbio</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'externo' }" @click="subtab='externo'" onclick="loadFocusSubtab('externo')" data-lazy="foc:externo">Setor Externo</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'fiscal' }" @click="subtab='fiscal'" onclick="loadFocusSubtab('fiscal')" data-lazy="foc:fiscal">Fiscal</button>
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       href="/webui/mercado"
+       hx-get="/webui/mercado"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'inflacao' else '' }}"
+       href="/webui/mercado/inflacao"
+       hx-get="/webui/mercado/inflacao"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Inflação</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'atividade' else '' }}"
+       href="/webui/mercado/atividade"
+       hx-get="/webui/mercado/atividade"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Atividade</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'juros' else '' }}"
+       href="/webui/mercado/juros"
+       hx-get="/webui/mercado/juros"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Juros</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'cambio' else '' }}"
+       href="/webui/mercado/cambio"
+       hx-get="/webui/mercado/cambio"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Câmbio</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'externo' else '' }}"
+       href="/webui/mercado/setor-externo"
+       hx-get="/webui/mercado/setor-externo"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Setor Externo</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'fiscal' else '' }}"
+       href="/webui/mercado/fiscal"
+       hx-get="/webui/mercado/fiscal"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Fiscal</a>
     </nav>
 
     {# ── Visão Geral (loads on page open — see initApp) ── #}
@@ -260,10 +328,34 @@ página Sincronização; índices: b3-index (B3 indexProxy).
   {# ── Fluxo family panel [v1.13] ── #}
   <div x-show="family === 'fluxo'" style="display: none;" id="family-fluxo">
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas do Fluxo">
-      <button class="subtab-btn" :class="{ 'active': subtab === 'overview' }" @click="subtab='overview'" onclick="loadFluxoSubtab('overview')" data-lazy="flx:overview">Visão Geral</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'mensal' }" @click="subtab='mensal'" onclick="loadFluxoSubtab('mensal')" data-lazy="flx:mensal">Mensal</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'anual' }" @click="subtab='anual'" onclick="loadFluxoSubtab('anual')" data-lazy="flx:anual">Anual</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'por_investidor' }" @click="subtab='por_investidor'" onclick="loadFluxoSubtab('por_investidor')" data-lazy="flx:por_investidor">Por Investidor</button>
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       href="/webui/mercado/fluxo"
+       hx-get="/webui/mercado/fluxo"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'mensal' else '' }}"
+       href="/webui/mercado/fluxo/mensal"
+       hx-get="/webui/mercado/fluxo/mensal"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Mensal</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'anual' else '' }}"
+       href="/webui/mercado/fluxo/anual"
+       hx-get="/webui/mercado/fluxo/anual"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Anual</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'por_investidor' else '' }}"
+       href="/webui/mercado/fluxo/por-investidor"
+       hx-get="/webui/mercado/fluxo/por-investidor"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Por Investidor</a>
     </nav>
 
     {# ── Visão Geral ── #}
@@ -290,12 +382,48 @@ página Sincronização; índices: b3-index (B3 indexProxy).
   {# ── Índices family panel [v1.14] ── #}
   <div x-show="family === 'indices'" style="display: none;" id="family-indices">
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Índices">
-      <button class="subtab-btn" :class="{ 'active': subtab === 'overview' }" @click="subtab='overview'" onclick="loadIndicesSubtab('overview')" data-lazy="ind:overview">Visão Geral</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'ibov' }" @click="subtab='ibov'" onclick="loadIndicesSubtab('ibov')" data-lazy="ind:ibov">IBOV</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'smll' }" @click="subtab='smll'" onclick="loadIndicesSubtab('smll')" data-lazy="ind:smll">SMLL</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'bdrx' }" @click="subtab='bdrx'" onclick="loadIndicesSubtab('bdrx')" data-lazy="ind:bdrx">BDRX</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'ifix' }" @click="subtab='ifix'" onclick="loadIndicesSubtab('ifix')" data-lazy="ind:ifix">IFIX</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'idiv' }" @click="subtab='idiv'" onclick="loadIndicesSubtab('idiv')" data-lazy="ind:idiv">IDIV</button>
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       href="/webui/mercado/indices"
+       hx-get="/webui/mercado/indices"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'ibov' else '' }}"
+       href="/webui/mercado/indices/ibov"
+       hx-get="/webui/mercado/indices/ibov"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">IBOV</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'smll' else '' }}"
+       href="/webui/mercado/indices/smll"
+       hx-get="/webui/mercado/indices/smll"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">SMLL</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'bdrx' else '' }}"
+       href="/webui/mercado/indices/bdrx"
+       hx-get="/webui/mercado/indices/bdrx"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">BDRX</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'ifix' else '' }}"
+       href="/webui/mercado/indices/ifix"
+       hx-get="/webui/mercado/indices/ifix"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">IFIX</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'idiv' else '' }}"
+       href="/webui/mercado/indices/idiv"
+       hx-get="/webui/mercado/indices/idiv"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">IDIV</a>
     </nav>
 
     {# ── Visão Geral ── #}
@@ -332,10 +460,34 @@ página Sincronização; índices: b3-index (B3 indexProxy).
   {# ── Inflação family panel [v1.15] ── #}
   <div x-show="family === 'inflacao'" style="display: none;" id="family-inflacao">
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas da Inflação">
-      <button class="subtab-btn" :class="{ 'active': subtab === 'overview' }" @click="subtab='overview'" onclick="loadInflacaoSubtab('overview')" data-lazy="inf:overview">Visão Geral</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'igpm' }" @click="subtab='igpm'" onclick="loadInflacaoSubtab('igpm')" data-lazy="inf:igpm">IGP-M</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'ipca' }" @click="subtab='ipca'" onclick="loadInflacaoSubtab('ipca')" data-lazy="inf:ipca">IPCA</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'inpc' }" @click="subtab='inpc'" onclick="loadInflacaoSubtab('inpc')" data-lazy="inf:inpc">INPC</button>
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       href="/webui/mercado/inflacao"
+       hx-get="/webui/mercado/inflacao"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'igpm' else '' }}"
+       href="/webui/mercado/inflacao/igp-m"
+       hx-get="/webui/mercado/inflacao/igp-m"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">IGP-M</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'ipca' else '' }}"
+       href="/webui/mercado/inflacao/ipca"
+       hx-get="/webui/mercado/inflacao/ipca"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">IPCA</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'inpc' else '' }}"
+       href="/webui/mercado/inflacao/inpc"
+       hx-get="/webui/mercado/inflacao/inpc"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">INPC</a>
     </nav>
 
     {# ── Visão Geral ── #}
@@ -362,10 +514,34 @@ página Sincronização; índices: b3-index (B3 indexProxy).
   {# ── Juros family panel [v1.16] ── #}
   <div x-show="family === 'juros'" style="display: none;" id="family-juros">
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Juros">
-      <button class="subtab-btn" :class="{ 'active': subtab === 'overview' }" @click="subtab='overview'" onclick="loadJurosSubtab('overview')" data-lazy="jur:overview">Visão Geral</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'selic' }" @click="subtab='selic'" onclick="loadJurosSubtab('selic')" data-lazy="jur:selic">Selic</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'meta_selic' }" @click="subtab='meta_selic'" onclick="loadJurosSubtab('meta_selic')" data-lazy="jur:meta_selic">Meta Selic</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'cdi' }" @click="subtab='cdi'" onclick="loadJurosSubtab('cdi')" data-lazy="jur:cdi">CDI</button>
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       href="/webui/mercado/juros"
+       hx-get="/webui/mercado/juros"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'selic' else '' }}"
+       href="/webui/mercado/juros/selic"
+       hx-get="/webui/mercado/juros/selic"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Selic</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'meta_selic' else '' }}"
+       href="/webui/mercado/juros/meta-selic"
+       hx-get="/webui/mercado/juros/meta-selic"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Meta Selic</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'cdi' else '' }}"
+       href="/webui/mercado/juros/cdi"
+       hx-get="/webui/mercado/juros/cdi"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">CDI</a>
     </nav>
 
     {# ── Visão Geral ── #}
@@ -396,8 +572,20 @@ página Sincronização; índices: b3-index (B3 indexProxy).
      histórico — the v1.23 convention). #}
   <div x-show="family === 'poupanca'" style="display: none;" id="family-poupanca">
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas da Poupança">
-      <button class="subtab-btn" :class="{ 'active': subtab === 'overview' }" @click="subtab='overview'" onclick="loadPoupancaSubtab('overview')" data-lazy="pou:overview">Visão Geral</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'poupanca' }" @click="subtab='poupanca'" onclick="loadPoupancaSubtab('poupanca')" data-lazy="pou:poupanca">Poupança</button>
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       href="/webui/mercado/poupanca"
+       hx-get="/webui/mercado/poupanca"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'poupanca' else '' }}"
+       href="/webui/mercado/poupanca/poupanca"
+       hx-get="/webui/mercado/poupanca/poupanca"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Poupança</a>
     </nav>
 
     {# ── Visão Geral (a caderneta contra o IPCA e o CDI) ── #}
@@ -414,8 +602,20 @@ página Sincronização; índices: b3-index (B3 indexProxy).
   {# ── Ações family panel [v1.17] ── #}
   <div x-show="family === 'acoes'" style="display: none;" id="family-acoes">
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas das Ações">
-      <button class="subtab-btn" :class="{ 'active': subtab === 'overview' }" @click="subtab='overview'" onclick="loadAcoesSubtab('overview')" data-lazy="aco:overview">Visão Geral</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'evolucao' }" @click="subtab='evolucao'" onclick="loadAcoesSubtab('evolucao')" data-lazy="aco:evolucao">Evolução</button>
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       href="/webui/mercado/acoes"
+       hx-get="/webui/mercado/acoes"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'evolucao' else '' }}"
+       href="/webui/mercado/acoes/evolucao"
+       hx-get="/webui/mercado/acoes/evolucao"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Evolução</a>
     </nav>
 
     {# ── Visão Geral ── #}
@@ -435,10 +635,34 @@ página Sincronização; índices: b3-index (B3 indexProxy).
      B3 natives only; the *34 tickers live in BDRs. #}
   <div x-show="family === 'dividendos'" style="display: none;" id="family-dividendos">
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Proventos">
-      <button class="subtab-btn" :class="{ 'active': subtab === 'overview' }" @click="subtab='overview'" onclick="loadDividendosSubtab('overview')" data-lazy="div:overview">Visão Geral</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'bdrs' }" @click="subtab='bdrs'" onclick="loadDividendosSubtab('bdrs')" data-lazy="div:bdrs">BDRs</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'empresas' }" @click="subtab='empresas'" onclick="loadDividendosSubtab('empresas')" data-lazy="div:empresas">Por Empresa</button>
-      <button class="subtab-btn" :class="{ 'active': subtab === 'calendario' }" @click="subtab='calendario'" onclick="loadDividendosSubtab('calendario')" data-lazy="div:calendario">Calendário</button>
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       href="/webui/mercado/proventos"
+       hx-get="/webui/mercado/proventos"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'bdrs' else '' }}"
+       href="/webui/mercado/proventos/bdrs"
+       hx-get="/webui/mercado/proventos/bdrs"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">BDRs</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'empresas' else '' }}"
+       href="/webui/mercado/proventos/por-empresa"
+       hx-get="/webui/mercado/proventos/por-empresa"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Por Empresa</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'calendario' else '' }}"
+       href="/webui/mercado/proventos/calendario"
+       hx-get="/webui/mercado/proventos/calendario"
+       hx-select="#content"
+       hx-target="#content"
+       hx-swap="outerHTML show:window:top"
+       hx-push-url="true">Calendário</a>
     </nav>
 
     {# ── Visão Geral (B3 natives — the "main display") ── #}

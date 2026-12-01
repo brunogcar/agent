@@ -1,3 +1,10 @@
+{# [WebUI 2.0.1] The subtab BUTTONS became LINKS (the URL contract —
+   every subtab is a /webui/company/{ticker}/preco[/<sub>] URL):
+   plain href (bookmarks, middle/ctrl-click) + hx-get the fragment
+   endpoint with ?sub= (the no-reload path — the partial re-renders
+   with the right initial subtab) + hx-push-url the page URL. The
+   Alpine x-data keeps only the initial pane visibility; the root's
+   data-subtab drives bootCompanyTabs() (app.js). #}
 {# webui/templates/partials/tab_preco.html — Preço tab with subtabs.
 
 [WebUI v1.2] Subtabs: Cotação + Indicadores + Volatilidade.
@@ -11,14 +18,39 @@ the DEFAULT subtab (the only one that never gets a click) spin on
 "Carregando…" forever. data-lazy="preco:<sub>" enables hover prefetch
 (app.js) so first clicks feel instant without v1.4's eager burst.
 #}
-<div class="tab-preco" x-data="{ subtab: 'cotacao' }">
+<div class="tab-preco" x-data="{ subtab: '{{ subtab or 'cotacao' }}' }" data-subtab="{{ subtab or 'cotacao' }}">
   {# ── Subtab nav ── #}
   <nav class="subtab-nav">
-    <button class="subtab-btn" :class="{ 'active': subtab === 'cotacao' }" @click="subtab='cotacao'" onclick="loadPrecoSubtab('cotacao')" data-lazy="preco:cotacao">Cotação</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'indicadores' }" @click="subtab='indicadores'" onclick="loadPrecoSubtab('indicadores')" data-lazy="preco:indicadores">Indicadores</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'volatilidade' }" @click="subtab='volatilidade'" onclick="loadPrecoSubtab('volatilidade')" data-lazy="preco:volatilidade">Volatilidade</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'volume' }" @click="subtab='volume'" onclick="loadPrecoSubtab('volume')" data-lazy="preco:volume">Volume</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'fibonacci' }" @click="subtab='fibonacci'" onclick="loadPrecoSubtab('fibonacci')" data-lazy="preco:fibonacci">Fibonacci</button>
+    <a class="subtab-btn{{ ' active' if (subtab or 'cotacao') == 'cotacao' else '' }}"
+       href="/webui/company/{{ ticker }}/preco"
+       hx-get="/api/webui/company/{{ ticker }}/tab/preco?sub=cotacao"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/preco">Cotação</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'indicadores' else '' }}"
+       href="/webui/company/{{ ticker }}/preco/indicadores"
+       hx-get="/api/webui/company/{{ ticker }}/tab/preco?sub=indicadores"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/preco/indicadores">Indicadores</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'volatilidade' else '' }}"
+       href="/webui/company/{{ ticker }}/preco/volatilidade"
+       hx-get="/api/webui/company/{{ ticker }}/tab/preco?sub=volatilidade"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/preco/volatilidade">Volatilidade</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'volume' else '' }}"
+       href="/webui/company/{{ ticker }}/preco/volume"
+       hx-get="/api/webui/company/{{ ticker }}/tab/preco?sub=volume"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/preco/volume">Volume</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'fibonacci' else '' }}"
+       href="/webui/company/{{ ticker }}/preco/fibonacci"
+       hx-get="/api/webui/company/{{ ticker }}/tab/preco?sub=fibonacci"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/preco/fibonacci">Fibonacci</a>
   </nav>
 
   {# ── Cotação subtab (id follows the tab-<sub> convention now) ── #}

@@ -1,3 +1,10 @@
+{# [WebUI 2.0.1] The subtab BUTTONS became LINKS (the URL contract —
+   every subtab is a /webui/company/{ticker}/proventos[/<sub>] URL):
+   plain href (bookmarks, middle/ctrl-click) + hx-get the fragment
+   endpoint with ?sub= (the no-reload path — the partial re-renders
+   with the right initial subtab) + hx-push-url the page URL. The
+   Alpine x-data keeps only the initial pane visibility; the root's
+   data-subtab drives bootCompanyTabs() (app.js). #}
 {# webui/templates/partials/tab_proventos.html — Proventos tab with subtabs.
 
 [WebUI v1.6] New tab — the complete corporate-actions view (dividendos,
@@ -27,11 +34,26 @@ Visão Geral + Anual render through the SAME generic section renderer
 as the Valuation tab (valKpisHtml/valSectionsHtml/mountValCharts);
 Histórico has a custom renderer (badges, filters, sorting).
 #}
-<div class="tab-proventos" x-data="{ subtab: 'overview' }">
+<div class="tab-proventos" x-data="{ subtab: '{{ subtab or 'overview' }}' }" data-subtab="{{ subtab or 'overview' }}">
   <nav class="subtab-nav">
-    <button class="subtab-btn" :class="{ 'active': subtab === 'overview' }" @click="subtab='overview'" onclick="loadProvSubtab('overview')" data-lazy="prov:overview">Visão Geral</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'historico' }" @click="subtab='historico'" onclick="loadProvSubtab('historico')" data-lazy="prov:historico">Histórico</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'anual' }" @click="subtab='anual'" onclick="loadProvSubtab('anual')" data-lazy="prov:anual">Anual</button>
+    <a class="subtab-btn{{ ' active' if (subtab or 'overview') == 'overview' else '' }}"
+       href="/webui/company/{{ ticker }}/proventos"
+       hx-get="/api/webui/company/{{ ticker }}/tab/proventos?sub=overview"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/proventos">Visão Geral</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'historico' else '' }}"
+       href="/webui/company/{{ ticker }}/proventos/historico"
+       hx-get="/api/webui/company/{{ ticker }}/tab/proventos?sub=historico"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/proventos/historico">Histórico</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'anual' else '' }}"
+       href="/webui/company/{{ ticker }}/proventos/anual"
+       hx-get="/api/webui/company/{{ ticker }}/tab/proventos?sub=anual"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/proventos/anual">Anual</a>
   </nav>
 
   {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}

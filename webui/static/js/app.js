@@ -293,6 +293,140 @@ function initMainTabs() {
   });
 }
 
+// [WebUI 2.0.1] THE COMPANY TAB BAR — the tab LINKS' active state. The
+// links (company.html) hx-swap the #tab-content fragment only — the bar
+// itself never re-renders, so the active state must re-sync from the URL
+// on every settle (the syncMainTabs pattern one level down; the fragment
+// endpoint carries hx-push-url, so location.pathname is always honest).
+// A link is active when the current path IS its href or dives INTO it
+// (…/financeiro/demonstracoes → the financeiro link); the Visão Geral
+// link (the company root href) is active on the bare company path only.
+function syncCompanyTabs() {
+  var bar = document.querySelector('.page-company .company-tabs');
+  if (!bar) return;
+  var path = location.pathname;
+  var links = bar.querySelectorAll('a.tab-btn');
+  var anyActive = false;
+  Array.prototype.forEach.call(links, function(a) {
+    var href = a.getAttribute('href') || '';
+    var on = href === path ||
+             (href.indexOf('/webui/company/') === 0 &&
+              path.lastIndexOf(href + '/', 0) === 0);
+    // The root link (no slug segment) is active only on the bare path —
+    // …/PETR4/preco must not light Visão Geral up too.
+    if (href.lastIndexOf('/webui/company/', 0) === 0) {
+      var rest = href.slice('/webui/company/'.length);
+      if (rest.indexOf('/') === -1) on = (href === path);
+    }
+    a.classList.toggle('active', on);
+    if (on) { a.setAttribute('aria-current', 'page'); anyActive = true; }
+    else a.removeAttribute('aria-current');
+  });
+  // The <title> follows the tab when the page fragment didn't render it
+  // (the no-reload fragment swaps never touch document.title).
+  if (anyActive) {
+    var active = bar.querySelector('a.tab-btn.active');
+    if (active) {
+      var label = active.textContent.trim();
+      var m = path.match(/^\/webui\/company\/([A-Z0-9]+)/i);
+      if (label && m) document.title = m[1].toUpperCase() + ' — Agent';
+    }
+  }
+}
+
+// [WebUI 2.0.1] bootCompanyTabs — the company tab partials' subtab boot.
+// The old afterSettle handler hardcoded every family's FIRST subtab
+// (loadFinSubtab('visao_geral'), …) — the URL contract makes the ACTIVE
+// subtab data-driven: each partial root carries data-subtab (the ?sub=
+// context the fragment endpoint rendered), so the deep link
+// …/valuation/fundamentos boots fundamentals, not the old default.
+// Pane-guarded per family (the loader no-ops when its pane is absent).
+var _COMPANY_SUB_BOOT = [
+  ['.tab-preco', 'loadPrecoSubtab', 'cotacao'],
+  ['.tab-financials', 'loadFinSubtab', 'visao_geral'],
+  ['.tab-valuation', 'loadValSubtab', 'overview'],
+  ['.tab-proventos', 'loadProvSubtab', 'overview'],
+  ['.tab-options', 'loadOptSubtab', 'overview'],
+  ['.tab-shareholders', 'loadShSubtab', 'overview'],
+  ['.tab-insiders', 'loadInsSubtab', 'overview'],
+  ['.tab-governance', 'loadGovSubtab', 'overview'],
+  ['.tab-historical', 'loadHistSubtab', 'overview'],
+];
+function bootCompanyTabs() {
+  var tc = document.getElementById('tab-content');
+  if (!tc) return;
+  _COMPANY_SUB_BOOT.forEach(function(row) {
+    var root = tc.querySelector(row[0]);
+    if (!root) return;
+    var fn = window[row[1]];
+    if (!fn) return;
+    try { fn(root.getAttribute('data-subtab') || row[2]); }
+    catch (err) { /* keep booting the others */ }
+  });
+}
+
+// [WebUI 2.0.1] bootPageTabs — the macro/mercado pages' subtab boot.
+// Same data-driven pattern as bootCompanyTabs: the page root carries
+// data-subtab (macro) or data-family + data-subtab (mercado) from the
+// route context, so /webui/mercado/indices/ibov boots ind:ibov (the old
+// hardcoded loadFocusSubtab('overview') would have booted foc:overview).
+function bootPageTabs() {
+  var mac = document.querySelector('.page-macro');
+  if (mac) {
+    try { loadMacroSubtab(mac.getAttribute('data-subtab') || 'overview'); }
+    catch (err) { /* noop */ }
+  }
+  var mer = document.querySelector('.page-mercado');
+  if (mer) {
+    var fam = mer.getAttribute('data-family') || 'focus';
+    var sub = mer.getAttribute('data-subtab') || 'overview';
+    var fns = {
+      focus: loadFocusSubtab, fluxo: loadFluxoSubtab,
+      indices: loadIndicesSubtab, inflacao: loadInflacaoSubtab,
+      juros: loadJurosSubtab, poupanca: loadPoupancaSubtab,
+      acoes: loadAcoesSubtab, dividendos: loadDividendosSubtab,
+    };
+    if (fns[fam]) {
+      try { fns[fam](sub); } catch (err) { /* noop */ }
+    }
+  }
+}
+
+// [WebUI 2.0.1] toolsFamilyNav — the Ferramentas family switch's URL half.
+// The pills (tools.html) are plain <a> links to /webui/tools[/{tool}], but
+// the switch stays CLIENT-side: the deep-link query params (?t=/?s=/?b=)
+// are picker state that must survive, so this intercepts the plain left
+// click (preventDefault), lets the Alpine @click do the instant family
+// switch, focuses the tool's picker and pushState's the tool path
+// KEEPING the query string. Middle/ctrl/shift clicks fall through to the
+// plain href (open in a new tab — the deep-link params ride along).
+var _toolsNavSilent = false;
+window.toolsFamilyNav = function(fam, after, ev) {
+  if (ev && !(ev.ctrlKey || ev.metaKey || ev.shiftKey ||
+             ev.button === 1)) ev.preventDefault();
+  if (!_toolsNavSilent && location.pathname !== '/webui/tools' + (fam === 'comparacao' ? '' : '/' + fam)) {
+    history.pushState(null, '', '/webui/tools' + (fam === 'comparacao' ? '' : '/' + fam) + location.search);
+  }
+  if (typeof after === 'function') after();
+};
+
+// [WebUI 2.0.1] toolsPop — back/forward between the tool URLs. Simulates
+// the family pill's click (the Alpine @click switches the panel + the
+// onclick focuses the picker) with the pushState suppressed — one code
+// path for the real click and the history restore.
+function toolsPop() {
+  var root = document.getElementById('tools-root');
+  if (!root) return;
+  var m = location.pathname.match(/^\/webui\/tools(?:\/([a-z-]+))?\/?$/i);
+  var fam = (m && m[1] ? m[1] : 'comparacao').toLowerCase();
+  if (fam !== 'screener' && fam !== 'backtest') fam = 'comparacao';
+  var pill = root.querySelector('a[data-family="' + fam + '"]');
+  if (!pill) return;
+  _toolsNavSilent = true;
+  try { pill.click(); } catch (err) { /* noop */ }
+  _toolsNavSilent = false;
+}
+
 // ── Candlestick chart ──
 // [v1.5] Range buttons are data-driven (tab_visao_geral.html renders
 // #price-range-bar; one delegated listener in initApp dispatches here —
@@ -1082,8 +1216,16 @@ function renderFinVisaoGeral(tab, ticker, data) {
   html += finRowPct1('Margem EBITDA', r.marg_ebitda);
   html += finRowPct1('Margem Operacional (EBIT)', r.marg_ebit);
   html += finRowPct1('Margem Líquida', r.marg_liquida);
-  html += finRowPct1('ROE', r.roe);
-  html += finRowPct1('ROA', r.roa);
+  // [WebUI 2.0.1] The ROE/ROA/ROIC rows wear the profitability ladder —
+  // the SAME scheme the Retornos grid + the Resultado TTM table wear
+  // (the user's ask: "ROE and ROA didnt get the color scheme, also add
+  // ROIC here"). ROE/ROA read the TTM ratios; ROIC rides the payload
+  // (data.roic — the registry's own TTM ROIC, shipped by
+  // financials.overview) — the chips come with them (margin_chips).
+  var mchips = data.margin_chips || {};
+  html += finRowPct1('ROE', r.roe, mchips.roe);
+  html += finRowPct1('ROA', r.roa, mchips.roa);
+  html += finRowPct1('ROIC', data.roic, mchips.roic);
   html += '</table></div>';
   // [v1.7.1 fix1] Balanço: Δ column now real — latest TTM (4-quarter average
   // snapshot) vs TTM one year ago, same semantics as the Resultado table.
@@ -1443,12 +1585,22 @@ function finRow1(label, value, type) {
   else v = value !== null && value !== undefined ? Number(value).toFixed(2).replace('.', ',') : '—';
   return '<tr><td>' + label + '</td><td class="val">' + v + '</td></tr>';
 }
-function finRowPct1(label, value) {
+function finRowPct1(label, value, chip) {
   var v = value !== null && value !== undefined ? (value * 100).toFixed(2).replace('.', ',') + '%' : '—';
   // [v1.5] zero → yellow (was green).
   var color = value === null || value === undefined ? '' :
     (value < 0 ? 'var(--color-danger)' : (value > 0 ? 'var(--color-success)' : 'var(--color-warning)'));
-  return '<tr><td>' + label + '</td><td class="val"' + (color ? ' style="color:' + color + '"' : '') + '>' + v + '</td></tr>';
+  // [WebUI 2.0.1] The optional chip (the ROE/ROA/ROIC rows of the Margens
+  // table — the user's ask: "ROE and ROA didnt get the color scheme,
+  // also add ROIC here") wears the profitability ladder the Retornos
+  // grid wears, shipped server-side in the payload's margin_chips. When
+  // present it replaces the plain sign-colored value.
+  var inner = (chip && chip.bg)
+    ? '<span class="dpa-chip" style="background:' + safeColor(chip.bg) +
+      ';color:' + safeColor(chip.color) + '"' +
+      (chip.range ? ' title="Faixa: ' + valEsc(chip.range) + '"' : '') + '>' + valEsc(v) + '</span>'
+    : v;
+  return '<tr><td>' + label + '</td><td class="val"' + (color && !(chip && chip.bg) ? ' style="color:' + color + '"' : '') + '>' + inner + '</td></tr>';
 }
 
 function renderFinTrajChart(tab) {
@@ -5094,6 +5246,12 @@ function initSettingsPage() {
 // ticker into a JS string (and needed htmx.config.includeScriptTags=true
 // to even run — that flag also disabled HTMX's script sandbox, so it's
 // gone). #tab-content carries data-ticker + data-active-tab now.
+// [WebUI 2.0.1] data-subtab joins them — the deep link's initial subtab
+// (/webui/company/PETR4/valuation/fundamentos fetches the fragment with
+// ?sub=fundamentals, so the partial renders fundamentals as the initial
+// subtab). Also called from the afterSettle handler now: a no-reload
+// main-tab arrival leaves a FRESH #tab-content element (no _booted), and
+// the guard rides the element — not the process.
 function initCompanyPage() {
   var tc = document.getElementById('tab-content');
   if (!tc || tc._booted) return;
@@ -5101,10 +5259,12 @@ function initCompanyPage() {
   if (!ticker) return;
   tc._booted = true;
   var tab = tc.getAttribute('data-active-tab') || 'visao_geral';
+  var sub = tc.getAttribute('data-subtab') || '';
+  var url = '/api/webui/company/' + encodeURIComponent(ticker) +
+            '/tab/' + encodeURIComponent(tab);
+  if (sub) url += '?sub=' + encodeURIComponent(sub);
   if (typeof htmx !== 'undefined') {
-    htmx.ajax('GET',
-      '/api/webui/company/' + encodeURIComponent(ticker) + '/tab/' + encodeURIComponent(tab),
-      '#tab-content');
+    htmx.ajax('GET', url, '#tab-content');
   }
 }
 
@@ -7600,7 +7760,17 @@ function initCarteiraPage() {
   // every entry. The Painel's conta rows still deep-link: they set a
   // ONE-SHOT sessionStorage key right before navigating (consumed and
   // removed here, so a refresh after landing also goes to the users page).
+  // [WebUI 2.0.1] THE URL CONTRACT — the levels are URLs now
+  // (/webui/carteira, /webui/carteira/usuario/{id}, /webui/carteira/
+  // conta/{id}): the route renders data-goto on the root (consumed
+  // FIRST here), goto() pushState's the level URL, and the window-level
+  // popstate handler (carteiraPop, registered once per process) switches
+  // back/forward. The sessionStorage key stays as the Painel's fallback.
   function readLevel() {
+    var g = (root.getAttribute('data-goto') || '').trim();
+    root.removeAttribute('data-goto');
+    if (g.indexOf('user:') === 0) return { kind: 'user', id: g.slice(5) };
+    if (g.indexOf('account:') === 0) return { kind: 'account', id: g.slice(8) };
     var v = '';
     try {
       v = sessionStorage.getItem('webui_carteira_goto') || '';
@@ -7611,9 +7781,25 @@ function initCarteiraPage() {
     return { kind: 'users' };
   }
 
+  // [WebUI 2.0.1] The level's URL — 👥 /webui/carteira · 👤
+  // /webui/carteira/usuario/{id} · 🏦 /webui/carteira/conta/{id}.
+  function levelUrl(level) {
+    if (level.kind === 'user') return '/webui/carteira/usuario/' + encodeURIComponent(level.id);
+    if (level.kind === 'account') return '/webui/carteira/conta/' + encodeURIComponent(level.id);
+    return '/webui/carteira';
+  }
+
+  var _carteiraSilent = false;  // popstate switches WITHOUT pushing
+
   function goto(kind, id) {
     st.level = kind === 'users' ? { kind: 'users' }
              : { kind: kind, id: id };
+    // [WebUI 2.0.1] The URL follows the level (a history entry per
+    // drill-down/back-to-users — back/forward walks the levels).
+    if (!_carteiraSilent && location.pathname !== levelUrl(st.level)) {
+      try { history.pushState(null, '', levelUrl(st.level) + location.search); }
+      catch (err) { /* noop */ }
+    }
     st.view = 'positions';
     st.txPage = 1;                     // [v1.22.3] ledger state resets
     st.txRows = null;
@@ -7621,6 +7807,29 @@ function initCarteiraPage() {
     $('cart-level').innerHTML = '<span class="loading">⏳ Carregando…</span>';
     hideNote();
     loadLevel();
+  }
+
+  // [WebUI 2.0.1] back/forward between the level URLs — parses the
+  // path and switches WITHOUT pushing (the _carteiraSilent flag).
+  function carteiraPop() {
+    if (!document.getElementById('carteira-root')) return;  // not on the page
+    var m = location.pathname.match(/^\/webui\/carteira\/usuario\/([^/]+)$/i);
+    var a = location.pathname.match(/^\/webui\/carteira\/conta\/([^/]+)$/i);
+    var kind = m ? 'user' : a ? 'account' : 'users';
+    var id = m ? m[1] : a ? a[1] : null;
+    if (st.level.kind === kind && (kind === 'users' || String(st.level.id) === String(id))) return;
+    _carteiraSilent = true;
+    try { goto(kind, id); } finally { _carteiraSilent = false; }
+  }
+  // The listener is registered ONCE per process; the HANDLER is always the
+  // CURRENT boot's closure (a no-reload re-entry re-boots initCarteiraPage
+  // with a fresh st — the old closure's st must never answer a popstate).
+  window._carteiraPopHandler = carteiraPop;
+  if (!window._carteiraPopBooted) {
+    window._carteiraPopBooted = true;
+    window.addEventListener('popstate', function() {
+      if (window._carteiraPopHandler) window._carteiraPopHandler();
+    });
   }
 
   function reconcileLevel() {
@@ -11113,6 +11322,10 @@ function initApp() {
     // page <title> are the shell's own state now (also covers the
     // subtab settles: idempotent + cheap).
     syncMainTabs();
+    // [WebUI 2.0.1] The company tab bar — same re-sync one level down
+    // (the company tab links swap only #tab-content; the bar's active
+    // state follows the URL hx-push-url keeps honest).
+    syncCompanyTabs();
     // Candlestick (Visão Geral tab)
     var canvas = document.getElementById('price-chart');
     if (canvas && !canvas._initialized) {
@@ -11121,36 +11334,19 @@ function initApp() {
       var r = canvas.getAttribute('data-range') || '1A';
       if (t) loadCandlestick(t, r);
     }
-    // First (active) subtab of each tab — the rest load on click.
-    loadPrecoSubtab('cotacao');
-    loadFinSubtab('visao_geral');
-    loadValSubtab('overview');
-    loadProvSubtab('overview');
-    // [v1.8] Opções — first subtab of the options tab (loads on settle,
-    // same pattern as the other lazy tabs; the shell no-ops elsewhere).
-    loadOptSubtab('overview');
-    // [v1.9] Acionistas — first subtab of the shareholders tab.
-    loadShSubtab('overview');
-    // [v1.10] Insiders — first subtab of the insiders tab.
-    loadInsSubtab('overview');
-    // [v1.24] Histórico — first subtab of the historical tab (the
-    // KPI row + heatmap; the heavy 5A charts load on subtab click).
-    loadHistSubtab('overview');
-    // [v1.26] Governança — first subtab (CGVN KPIs + donut + evolução;
-    // Práticas loads on subtab click).
-    loadGovSubtab('overview');
+    // [WebUI 2.0.1] The company tab partials' subtabs — DATA-DRIVEN now
+    // (each partial root's data-subtab, from the fragment endpoint's
+    // ?sub= — the deep link …/valuation/fundamentos boots fundamentals;
+    // the old hardcoded first-subtab calls are gone). Pane-guarded per
+    // family: no partial, no call.
+    bootCompanyTabs();
     // [v1.26 fix 1] Informações Periódicas — its OWN tab now (no-op
     // elsewhere: only the ipe tab carries #tab-ipe-events).
     initIpeTab();
-    // [v1.28.1] Backtest — the simulator lives in the FERRAMENTAS page
-    // now (initToolsPage boots it); the company tab's boot call is gone
-    // with the tab itself.
-    // [v1.11] Macro — first subtab of the macro page (no-op elsewhere:
-    // the loader guards on the pane's existence).
-    loadMacroSubtab('overview');
-    // [v1.12] Mercado — first subtab of the Focus family (same no-op
-    // guard — only the /webui/mercado page carries the pane).
-    loadFocusSubtab('overview');
+    // [WebUI 2.0.1] The macro/mercado pages' subtabs — same data-driven
+    // boot (the page root's data-subtab + mercado's data-family, from
+    // the route context: /webui/mercado/indices/ibov boots ind:ibov).
+    bootPageTabs();
     // [v1.19] Painel — the landing page's KPI row + ticker cards (no-op
     // everywhere else: only /webui carries the panes).
     loadHomeData();
@@ -11167,10 +11363,6 @@ function initApp() {
     // [v1.21 fix 1] Company page — the ⭐ watch button in the tab bar
     // (no-op everywhere else: only company pages carry the button).
     initCompanyWatch();
-    // [v1.13/v1.14] Fluxo/Índices — NOT booted eagerly (fluxo precedent:
-    // only the first family boots; the others load on family-pill click,
-    // with the data-lazy hover prefetch hiding the latency).
-    // [v1.15] Inflação — same (boot on family-pill click only).
     // Sync page (full page load or HTMX navigation)
     initSyncPage();
     // [v1.20] drawer + settings (idempotent — the _booted guards no-op
@@ -11180,6 +11372,11 @@ function initApp() {
     // [v1.21] Carteira page (idempotent — the _booted guard no-ops
     // everywhere but /webui/carteira).
     initCarteiraPage();
+    // [WebUI 2.0.1] The company page's initial fragment — after a
+    // no-reload main-tab swap the #tab-content element is NEW (fresh
+    // placeholder + data attrs), so the boot must re-run (the _booted
+    // guard rides the element, not the process).
+    initCompanyPage();
   });
 
   initPriceRangeBar();
@@ -11203,12 +11400,15 @@ function initApp() {
   initCarteiraPage();
   loadPortfolioWidget();
   initCompanyWatch();
-  // [v1.11] Macro — direct full-page load (the /webui/macro page is
-  // server-rendered; no HTMX settle fires, so the first subtab boots
-  // here — the loader no-ops on every other page).
-  loadMacroSubtab('overview');
-  // [v1.12] Mercado — same for /webui/mercado (Focus family first).
-  loadFocusSubtab('overview');
+  // [WebUI 2.0.1] The company/macro/mercado subtab boots — DATA-DRIVEN
+  // now (the partial/page roots' data-subtab attrs, so the deep links
+  // /webui/company/T/valuation/fundamentos and /webui/mercado/indices/
+  // ibov boot their OWN panes). These replace the old direct-load calls
+  // (loadMacroSubtab('overview') + loadFocusSubtab('overview') + the
+  // per-family firsts the afterSettle handler used to hardcode).
+  bootCompanyTabs();
+  initIpeTab();
+  bootPageTabs();
   // [v1.19] Painel — direct full-page load (the /webui landing is
   // server-rendered; the loader no-ops on every other page).
   loadHomeData();
@@ -11218,16 +11418,21 @@ function initApp() {
   // [v1.27] Ferramentas — direct full-page load (the /webui/tools page
   // is server-rendered; the boot guard no-ops on every other page).
   initToolsPage();
-  // [v1.13/v1.14] Fluxo/Índices boot on family-pill click only (the
-  // mercadoLoader pane guard no-ops them everywhere else).
-  // [v1.15] Inflação — same.
+  // [WebUI 2.0.1] The tools' URL router — back/forward between
+  // /webui/tools[/{tool}] switches the family (registered ONCE per
+  // process; the popstate handler is window-level).
+  if (!window._toolsPopBooted) {
+    window._toolsPopBooted = true;
+    window.addEventListener('popstate', toolsPop);
+    toolsPop();
+  }
 
   // [v1.5 fix1] Hover/focus prefetch for lazy subtabs — the fetch starts
   // when the pointer heads toward the button (~300ms before the click),
   // so first-click latency shrinks without v1.4's eager 5-fetch burst.
-  // Buttons carry data-lazy="<family>:<sub>"; the loaders are idempotent
-  // (_loaded guard on the pane), so a hover that never turns into a click
-  // costs one request that lands in the pane early.
+  // [WebUI 2.0.1] The subtab buttons became links (the URL contract), so
+  // no data-lazy elements ship anymore — the listener stays registered
+  // (no-op) for any future family that wants the hover prefetch back.
   document.body.addEventListener('mouseover', prefetchSubtab);
   document.body.addEventListener('focusin', prefetchSubtab);
 

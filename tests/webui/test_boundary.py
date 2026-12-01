@@ -116,7 +116,11 @@ INVENTORY: dict[str, set[str]] = {
     "skills._colors.payout": {"webui.services.comparison"},
     "skills._colors.price": {"webui.adapters.contract",
                              "webui.services.acoes"},
+    # [WebUI 2.0.1] + webui.services.financials — the Margens (TTM)
+    # ROE/ROA/ROIC chips (the user's ask; the profitability ladder the
+    # comparison grid + the valuation Retornos grid already wear).
     "skills._colors.profitability": {"webui.services.comparison",
+                                     "webui.services.financials",
                                      "webui.services.valuation"},
     "skills._colors.proventos": {"webui.services.dividendos",
                                  "webui.services.proventos"},

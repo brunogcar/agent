@@ -73,7 +73,12 @@ class FinancialsService:
     """Financial data service — wraps financials modes directly."""
 
     # [v1.26.1] Payload-cache namespaces (data_sources._cache.webui_payloads).
-    _NS_OVERVIEW = "financials_overview"
+    # [WebUI 2.0.1] _NS_OVERVIEW bumped to v2 — the payload grew the
+    # margin_chips + roic keys (the Margens (TTM) ROE/ROA/ROIC rows), so
+    # every pre-2.0.1 cached row is stale by shape (a hit would render
+    # the new rows chip-less — the exact complaint that started 2.0.1's
+    # fixes round).
+    _NS_OVERVIEW = "financials_overview_v2"
     _NS_STATEMENTS = "financials_statements"
 
     @staticmethod
@@ -200,6 +205,44 @@ class FinancialsService:
             result["ratios_error"] = "falha ao calcular indicadores"
             print(f"[webui] financials.overview ratios({tk}) failed: {e}\n"
                   f"{traceback.format_exc()}", file=sys.stderr)
+
+        # ── 4b. [WebUI 2.0.1] Margens (TTM): ROE/ROA/ROIC chips + ROIC ──
+        # The user's ask: "Margens (TTM) table — ROE and ROA didnt get the
+        # color scheme, also add ROIC here". ROE/ROA wear the profitability
+        # ladder (skills/_colors/profitability.py — the SAME scheme the
+        # Retornos grid + the Resultado TTM table wear) computed from the
+        # TTM ratios the table itself renders; ROIC rides the ratios
+        # walk's own registry value (TTM NOPAT / capital investido — the
+        # same number the valuation heatmap + the Resultado TTM table
+        # show). Chips are absent (None) when the value is — the client
+        # renders the plain value then (the pre-2.0.1 look).
+        try:
+            from skills._colors.profitability import \
+                profitability_range_color as _prof_color
+
+            def _pchip(v: Any) -> dict | None:
+                if v is None:
+                    return None
+                try:
+                    c = _prof_color(float(v))
+                except (TypeError, ValueError):
+                    return None
+                return ({"bg": c["bg"], "color": c["color"],
+                         "range": c["range"]} if c.get("bg") else None)
+
+            ttm_ratios = ((result.get("ttm") or {}).get("ratios")) or {}
+            roic_val = ((result.get("ratios") or {}).get("roic"))
+            result["roic"] = roic_val
+            result["margin_chips"] = {
+                "roe": _pchip(ttm_ratios.get("roe")),
+                "roa": _pchip(ttm_ratios.get("roa")),
+                "roic": _pchip(roic_val),
+            }
+        except Exception as e:
+            result["roic"] = None
+            result["margin_chips"] = {"roe": None, "roa": None, "roic": None}
+            print(f"[webui] financials.overview margin_chips({tk}) failed: {e}",
+                  file=sys.stderr)
 
         # ── 5. Year-end prices for the Trajetória overlay ──
         # {year: close} — Dec-31 (or closest prior trading day) close.

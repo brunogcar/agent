@@ -88,25 +88,39 @@ the v1.26.1 webui_payloads foundation) + GET
 /api/webui/tools/comparison/search?q=… for ALL THREE pickers +
 GET/POST /api/webui/company/{ticker}/backtest/meta|run for the
 simulator. #}
-<div class="page-tools" id="tools-root" x-data="{ family: 'comparacao' }">
+<div class="page-tools" id="tools-root" x-data="{ family: '{{ tools_family or 'comparacao' }}' }">
   <div class="macro-header">
     <h1>🧰 {{ t("nav.tools") }}</h1>
   </div>
 
-  {# ── Family pills (level 1 — one per tool) ── #}
+  {# ── Family pills (level 1 — one per tool) ──
+     [WebUI 2.0.1] THE URL CONTRACT — every tool is a real URL
+     (/webui/tools, /webui/tools/screener, /webui/tools/backtest), but the
+     family switch stays CLIENT-side (unlike mercado/macro): the tools'
+     deep-link query params (?t=/?s=/?b=) are picker state that must
+     SURVIVE the switch, and an HTMX page swap would drop them from the
+     URL. So: plain href (bookmarks, middle/ctrl-click — the deep-link
+     params ride along), toolsFamilyNav() (app.js) preventDefaults the
+     plain left click, does the instant Alpine switch + the picker focus
+     and pushState's the tool path KEEPING the query (popstate switches
+     back — toolsPop in app.js). The route renders the initial family
+     (pages.py::tools_family_page). #}
   <nav class="subtab-nav mercado-family-nav" aria-label="Ferramentas">
-    <button id="family-pill-comparacao" class="subtab-btn mercado-family-btn active"
-            :class="{ 'active': family === 'comparacao' }"
-            @click="family='comparacao'"
-            onclick="cmpFocusPicker()">Comparação</button>
-    <button id="family-pill-screener" class="subtab-btn mercado-family-btn"
-            :class="{ 'active': family === 'screener' }"
-            @click="family='screener'"
-            onclick="scrFocusPicker()">Screener</button>
-    <button id="family-pill-backtest" class="subtab-btn mercado-family-btn"
-            :class="{ 'active': family === 'backtest' }"
-            @click="family='backtest'"
-            onclick="btToolFocusPicker()">Backtest</button>
+    <a id="family-pill-comparacao" class="subtab-btn mercado-family-btn{{ ' active' if (tools_family or 'comparacao') == 'comparacao' else '' }}"
+       href="/webui/tools"
+       data-family="comparacao"
+       @click="family='comparacao'"
+       onclick="toolsFamilyNav('comparacao', cmpFocusPicker, event)">Comparação</a>
+    <a id="family-pill-screener" class="subtab-btn mercado-family-btn{{ ' active' if tools_family == 'screener' else '' }}"
+       href="/webui/tools/screener"
+       data-family="screener"
+       @click="family='screener'"
+       onclick="toolsFamilyNav('screener', scrFocusPicker, event)">Screener</a>
+    <a id="family-pill-backtest" class="subtab-btn mercado-family-btn{{ ' active' if tools_family == 'backtest' else '' }}"
+       href="/webui/tools/backtest"
+       data-family="backtest"
+       @click="family='backtest'"
+       onclick="toolsFamilyNav('backtest', btToolFocusPicker, event)">Backtest</a>
   </nav>
 
   {# ── Comparação tool panel ── #}

@@ -11,14 +11,29 @@
   84px in both period modes) and statement-specific charts per the
   financials dashboard reference
 
-[WebUI v1.5 fix1] data-lazy="fin:<sub>" on the subtab buttons enables
-hover/focus prefetch (app.js) — the fetch starts when the pointer
-heads toward the button instead of on click.
-#}
-<div class="tab-financials" x-data="{ subtab: 'visao_geral' }">
+[WebUI 2.0.1] The subtab BUTTONS became LINKS (the URL contract — the
+user's ask; the subtabs are /webui/company/{ticker}/financeiro and
+…/financeiro/demonstracoes): plain href (bookmarks, middle/ctrl-click)
++ hx-get the fragment endpoint with ?sub= (the no-reload path — the
+partial re-renders with the right initial subtab) + hx-push-url the page
+URL. The Alpine x-data keeps only the INITIAL pane visibility (the
+server renders the right subtab context — no client switching anymore).
+The root's data-subtab drives bootCompanyTabs() (app.js) — the ACTIVE
+pane loads, not always the old hardcoded first. #}
+<div class="tab-financials" x-data="{ subtab: '{{ subtab or 'visao_geral' }}' }" data-subtab="{{ subtab or 'visao_geral' }}">
   <nav class="subtab-nav">
-    <button class="subtab-btn" :class="{ 'active': subtab === 'visao_geral' }" @click="subtab='visao_geral'" onclick="loadFinSubtab('visao_geral')" data-lazy="fin:visao_geral">Visão Geral</button>
-    <button class="subtab-btn" :class="{ 'active': subtab === 'demonstracoes' }" @click="subtab='demonstracoes'" onclick="loadFinSubtab('demonstracoes')" data-lazy="fin:demonstracoes">Demonstrações</button>
+    <a class="subtab-btn{{ ' active' if (subtab or 'visao_geral') == 'visao_geral' else '' }}"
+       href="/webui/company/{{ ticker }}/financeiro"
+       hx-get="/api/webui/company/{{ ticker }}/tab/financials?sub=visao_geral"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/financeiro">Visão Geral</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'demonstracoes' else '' }}"
+       href="/webui/company/{{ ticker }}/financeiro/demonstracoes"
+       hx-get="/api/webui/company/{{ ticker }}/tab/financials?sub=demonstracoes"
+       hx-target="#tab-content"
+       hx-swap="innerHTML"
+       hx-push-url="/webui/company/{{ ticker }}/financeiro/demonstracoes">Demonstrações</a>
   </nav>
 
   {# ── Visão Geral subtab ── #}

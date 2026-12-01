@@ -619,6 +619,15 @@ a:hover { text-decoration: underline; }
 .tab-btn.active { color: var(--color-brand); border-bottom-color: var(--color-brand); font-weight: 600; }
 .tab-content { padding-top: var(--space-4); }
 
+/* [WebUI 2.0.1] THE URL CONTRACT — the tab/subtab/family BUTTONS became
+   <a> LINKS (bookmarks, middle/ctrl-click, no-JS): anchor defaults must
+   not fight the button look they inherited (no underline, the palette's
+   colors — hover/active keep the same states the buttons had). */
+a.tab-btn, .subtab-nav a.subtab-btn {
+  text-decoration: none; -webkit-tap-highlight-color: transparent;
+}
+.company-tabs { flex-wrap: wrap; }
+
 /* ── Valuation tab ── */
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-5); }
 .kpi-card {
@@ -668,13 +677,17 @@ a:hover { text-decoration: underline; }
 /* ── Subtab nav ── */
 /* [v1.4 fix2] .val-subnav (nested valuation pills) shares the same look */
 .subtab-nav, .val-subnav { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--color-border); margin-bottom: var(--space-4); }
-.subtab-nav button, .val-subnav button {
+/* [WebUI 2.0.1] The subtab BUTTONS became <a class="subtab-btn"> LINKS (the
+   URL contract) — the same base/hover/active states cover both element
+   kinds now (the old button-only selectors would have left the links
+   naked). */
+.subtab-nav button, .val-subnav button, .subtab-nav a.subtab-btn {
   padding: var(--space-2) var(--space-4);
   background: none; border: none; border-bottom: 2px solid transparent;
   color: var(--color-text-sec); cursor: pointer; font-size: 13px;
 }
-.subtab-nav button:hover, .val-subnav button:hover { color: var(--color-text); }
-.subtab-nav button.active, .val-subnav button.active { color: var(--color-brand); border-bottom-color: var(--color-brand); }
+.subtab-nav button:hover, .val-subnav button:hover, .subtab-nav a.subtab-btn:hover { color: var(--color-text); }
+.subtab-nav button.active, .val-subnav button.active, .subtab-nav a.subtab-btn.active { color: var(--color-brand); border-bottom-color: var(--color-brand); font-weight: 600; }
 
 /* ── Financials tab ── */
 .tab-financials { display: flex; flex-direction: column; gap: var(--space-4); }
@@ -1063,6 +1076,12 @@ td[title], .kpi-card[title] { cursor: help; }
 /* Heatmap — server supplies per-cell bg/color inline; first col left-aligned */
 .val-heatmap td.val-heat { text-align: center; font-weight: 600; }
 .val-heatmap td.val-metric { text-align: left; }
+/* [WebUI 2.0.1] The PLAIN cells of a heatmap table (the Histórico heatmap's
+   Mín 5A · 25º · Mediana 5A · 75º · Máx 5A columns — string cells, not
+   colored objects) center like their CENTERED headers (.val-heatmap
+   th:not(:first-child)); the generic .val-table td.val-val right-align
+   made them read diagonally off their headers (the user's report). */
+.val-heatmap td.val-val { text-align: center; }
 
 /* [v1.4 fix2] Signed-value coloring — financials parity: negatives red;
    % green (+) / red (−) / yellow (0). Applied by valNumHtml in app.js. */
