@@ -42,11 +42,13 @@ def _growth_cell(key: str, val):
 # ── Tab 6: Efficiency & Growth -- table + chart ──────────────────────────────
 
 _EFFICIENCY_ITEMS: list[tuple[str, str, str]] = [
-    ("Asset Turnover",        "asset_turnover",       "num"),
-    ("Inventory Turnover",    "inventory_turnover",   "num"),
-    ("Receivables Turnover",  "receivables_turnover", "num"),
-    ("Fixed Asset Turnover",  "fixed_asset_turnover", "num"),
-    ("CapEx/Revenue",         "capex_revenue",        "pct"),
+    # [WebUI v2.0.4] PT-BR labels (the user's "also use portuguese in
+    # those" — the same names the Todas as métricas view carries).
+    ("Giro do Ativo",           "asset_turnover",       "num"),
+    ("Giro de Estoques",        "inventory_turnover",   "num"),
+    ("Giro de Contas a Receber", "receivables_turnover", "num"),
+    ("Giro do Ativo Fixo",      "fixed_asset_turnover", "num"),
+    ("CapEx/Receita",           "capex_revenue",        "pct"),
 ]
 
 # Growth metrics — these are NOT directly available in ratios_dict (they need

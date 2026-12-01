@@ -112,7 +112,8 @@ INVENTORY: dict[str, set[str]] = {
                      "webui.services.valuation"},
     "skills._base.sync_guard": {"webui.services.preflight",
                                 "webui.services.sync"},
-    "skills._colors.divyield": {"webui.services.comparison"},
+    "skills._colors.divyield": {"webui.services.comparison",
+                               "webui.services.historical"},
     "skills._colors.dpa": {"webui.services.comparison",
                            "webui.services.dividendos",
                            "webui.services.proventos",
@@ -122,24 +123,38 @@ INVENTORY: dict[str, set[str]] = {
     # liquida-ebit-ebitda.png sheet): the comparison grid's Marg. rows +
     # the screener's my/med cells ride it via _RANGE_ROWS (comparison's
     # import), and the financials Margens (TTM) chips ride it directly.
+    # [WebUI 2.0.4] + webui.services.historical — the Tendência tables'
+    # Atual cells (margens + crescimento rows).
     "skills._colors.margins": {"webui.services.comparison",
-                                "webui.services.financials"},
+                                "webui.services.financials",
+                                "webui.services.historical"},
     # [WebUI 2.0.3] The multiples family ladders (the five uploaded
     # sheets: pl-psr · p_vp family · vpa+EBIT/EBITDA family ·
     # dl_ebit-dl_ebitda · lpa): the comparison grid's P/L · PSR · P/VPA ·
     # P/EBIT · EV/EBITDA · Dívida Líq./EBITDA rows ride them via
     # _RANGE_ROWS (comparison's import), and the valuation all-metrics
     # rows ride the key router directly.
+    # [WebUI 2.0.4] + webui.services.historical — the Tendência tables'
+    # Atual cells (P/L · P/VPA · EV/EBITDA · Dív. Líq./EBITDA ·
+    # crescimento rows).
     "skills._colors.multiples": {"webui.services.comparison",
+                                  "webui.services.historical",
                                   "webui.services.valuation"},
+    # [WebUI 2.0.4] The liquidity ladder (upload/liquidez corrente-
+    # liquide imediata.png — the 4-band sheet covering Corrente +
+    # Seca + Imediata): the all-metrics Liquidez rows ride it directly.
+    "skills._colors.liquidity": {"webui.services.valuation"},
     "skills._colors.payout": {"webui.services.comparison"},
     "skills._colors.price": {"webui.adapters.contract",
                              "webui.services.acoes"},
     # [WebUI 2.0.1] + webui.services.financials — the Margens (TTM)
     # ROE/ROA/ROIC chips (the user's ask; the profitability ladder the
     # comparison grid + the valuation Retornos grid already wear).
+    # [WebUI 2.0.4] + webui.services.historical — the Tendência tables'
+    # Atual cells (ROE · ROIC · ROA rows).
     "skills._colors.profitability": {"webui.services.comparison",
                                      "webui.services.financials",
+                                     "webui.services.historical",
                                      "webui.services.valuation"},
     "skills._colors.proventos": {"webui.services.dividendos",
                                  "webui.services.proventos"},

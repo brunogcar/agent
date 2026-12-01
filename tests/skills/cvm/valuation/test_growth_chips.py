@@ -66,10 +66,12 @@ def test_growth_tables_plain_when_no_value():
 
 def test_efficiency_table_stays_plain():
     """The Índices de Eficiência rows are outside every family — plain
-    strings, no {text, chip} shape (asset_turnover etc.)."""
+    strings, no {text, chip} shape (asset_turnover etc.). [WebUI v2.0.4]
+    The labels read Portuguese now (the user's "also use portuguese in
+    those" — Giro do Ativo, CapEx/Receita, …)."""
     ratios = {"asset_turnover": 0.5, "capex_revenue": 0.06}
     secs = build_efficiency_growth_sections(ratios, None)
     eff = {r[0]["text"]: r[1] for r in
            next(s for s in secs if s.get("title") == "Índices de Eficiência")["rows"]}
-    assert eff["Asset Turnover"] == "0,50"
-    assert not isinstance(eff["CapEx/Revenue"], dict)
+    assert eff["Giro do Ativo"] == "0,50"
+    assert not isinstance(eff["CapEx/Receita"], dict)

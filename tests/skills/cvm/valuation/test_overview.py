@@ -78,20 +78,37 @@ def test_mercado_multiples_rows_wear_the_family_ladders():
 
 def test_overview_kpi_cards_wear_the_family_ladders():
     """[WebUI 2.0.3] The P/L · P/VPA · EV/EBITDA KPI cards chip like
-    their rows (the ROE card keeps the profitability ladder)."""
-    ratios = {"p_l": 8.0, "p_vpa": 2.5, "ev_ebitda": 5.0, "roe": 0.18}
+    their rows (the ROE card keeps the profitability ladder).
+    [WebUI 2.0.4] The Dividend Yield KPI card wears the yield ladder
+    chip too — the user's report: "Dividend Yield KPI doesnt have its
+    color scheme applied" (the Mercado row already did)."""
+    ratios = {"p_l": 8.0, "p_vpa": 2.5, "ev_ebitda": 5.0, "roe": 0.18,
+              "dividend_yield": 0.0264}
     kpis = {k["label"]: k for k in build_overview_kpis(ratios)}
     assert kpis["P/L"]["chip"]["bg"] == "#B6CFF7"
     assert kpis["P/VPA"]["chip"]["bg"] == "#B6CFF5"
     assert kpis["EV/EBITDA"]["chip"]["bg"] == "#C9D7F8"
     assert kpis["ROE"]["chip"]["bg"]  # the v1.28.9 profitability chip
+    # [WebUI 2.0.4] the DY card — the yield ladder (reads the fraction)
+    assert kpis["Dividend Yield"]["chip"] == {
+        "bg": "#FFF2CC", "color": "#000",
+        "range": "0,02 < X ≤ 0,03 — Baixo"}
     assert "chip" not in kpis["Market Cap"]
+
+
+def test_overview_kpi_dy_card_degrades_without_value():
+    """[WebUI 2.0.4] No yield — no chip on the Dividend Yield card."""
+    kpis = {k["label"]: k for k in build_overview_kpis({})}
+    assert "chip" not in kpis["Dividend Yield"]
 
 
 def test_pershare_lpa_vpa_rows_wear_their_ladders():
     """[WebUI 2.0.3] The Per-share LPA row (lpa.png ladder) and the VPA
-    row (the vpa family sheet — kept as the user drew it)."""
-    ratios = {"lpa": 13.4, "vpa": 3.5}
+    row (the vpa family sheet — kept as the user drew it).
+    [WebUI 2.0.4] The RPA row wears the new RPA ladder — the user's
+    ask ("create similar color scheme to RPA" — the LPA.png shape
+    scaled to receita-por-ação magnitudes)."""
+    ratios = {"lpa": 13.4, "vpa": 3.5, "rps": 63.10}
     rows = _section_rows(build_overview_sections(ratios),
                          "Valores por Ação")
     by_label = {r["label"]: r for r in rows}
@@ -99,8 +116,9 @@ def test_pershare_lpa_vpa_rows_wear_their_ladders():
         "bg": "#C9DAF8", "color": "#000",
         "range": "X > 2,00 — Excelente"}
     assert by_label["VPA"]["chip"]["bg"] == "#C6E2B5"  # 2-4 sage
-    # RPA (rps) is outside every family — stays plain.
-    assert "chip" not in by_label["RPA"]
+    assert by_label["RPA"]["chip"] == {
+        "bg": "#C9DAF8", "color": "#000",
+        "range": "X > 60 — Excelente"}   # the RPA ladder's blue closer
 
 
 def test_mercado_dpa_row_degrades_without_value():
@@ -161,7 +179,10 @@ def test_all_metrics_dpa_row_wears_the_dpa_chip():
 def test_all_metrics_multiples_chip_router():
     """[WebUI 2.0.3] The Todas as métricas rows chip through the
     multiples-family + growth/CAGR router (ValuationService.
-    _multiples_chip_for — testable without the engine stack)."""
+    _multiples_chip_for — testable without the engine stack).
+    [WebUI 2.0.4] The router grew p_fco · p_fcf · p_cg · cgpa · rps ·
+    rbpa · net_debt_ebit; the Liquidez keys route through the service's
+    own liquidity branch instead."""
     from webui.services.valuation import ValuationService as V
     # the five families route
     assert V._multiples_chip_for("p_l", 8.0)["bg"] == "#B6CFF7"
@@ -181,8 +202,20 @@ def test_all_metrics_multiples_chip_router():
     # the growth/CAGR keys route to the margins ladder
     assert V._multiples_chip_for("revenue_cagr_5y", 0.0557)["bg"] == "#FCE8B2"
     assert V._multiples_chip_for("net_income_growth_1y", 0.25)["bg"] == "#BFD4F2"
+    # [WebUI 2.0.4] the completion round's router keys
+    assert V._multiples_chip_for("p_fco", 6.7)["bg"] == "#B6CFF7"
+    assert V._multiples_chip_for("p_fcf", 12.4)["bg"] == "#B6CFF7"
+    assert V._multiples_chip_for("p_cg", 7.0)["bg"] == "#B6CFF7"
+    assert V._multiples_chip_for("cgpa", 7.0)["bg"] == "#B6CFF7"
+    assert V._multiples_chip_for("rps", 63.1)["bg"] == "#C9DAF8"
+    assert V._multiples_chip_for("rbpa", 4.62)["bg"] == "#C6E0B4"
+    assert V._multiples_chip_for("net_debt_ebit", 0.86)["bg"] == "#C6DBF5"
+    # [WebUI 2.0.4] the Liquidez keys route through the liquidity branch
+    assert V._liq_chip_for("current_ratio", 1.0)["bg"] == "#F2C7C9"
+    assert V._liq_chip_for("quick_ratio", 1.8)["bg"] == "#CDE5CB"
+    assert V._liq_chip_for("cash_ratio", 0.12)["bg"] == "#F2C7C9"
     # outside every family — None (no chip)
-    for key in ("p_fco", "ev_sales", "debt_equity", "roe", "dpa",
-                "rbpa", "cgpa", "price", "market_cap"):
+    for key in ("ev_sales", "debt_equity", "roe", "dpa",
+                "price", "market_cap"):
         assert V._multiples_chip_for(key, 5.0) is None, key
     assert V._multiples_chip_for("p_l", None) is None

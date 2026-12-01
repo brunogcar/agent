@@ -37,16 +37,23 @@ def _row(sections, title, label):
 
 
 def test_price_table_family_chips():
-    """P/L · P/VPA · PSR wear their hills; P/FCO · P/FCF stay plain."""
+    """P/L · P/VPA · PSR wear their hills; [v2.0.4] P/FCO · P/FCF wear
+    their designed hills (the 6–10 and 10–20 blue tops)."""
     ratios = {"p_l": 8.0, "p_vpa": 2.5, "psr": 3.0,
               "p_fco": 4.0, "p_fcf": 6.0}
     secs = build_multiples_sections(ratios)
     assert _row(secs, "Múltiplos de Preço", "P/L")[1]["chip"]["bg"] == "#B6CFF7"
     assert _row(secs, "Múltiplos de Preço", "P/VPA")[1]["chip"]["bg"] == "#B6CFF5"
     assert _row(secs, "Múltiplos de Preço", "PSR")[1]["chip"]["bg"] == "#C6E0B4"
-    # outside the families — plain strings, no {text, chip} shape
-    assert _row(secs, "Múltiplos de Preço", "P/FCO")[1] == "4,00"
-    assert not isinstance(_row(secs, "Múltiplos de Preço", "P/FCF")[1], dict)
+    # [WebUI 2.0.4] the designed hills — the metric's own corridors
+    assert _row(secs, "Múltiplos de Preço", "P/FCO")[1] == {
+        "text": "4,00", "chip": {"bg": "#C6E0B4", "color": "#000",
+                                  "range": "1 < X ≤ 6 — Barato"}}
+    assert _row(secs, "Múltiplos de Preço", "P/FCF")[1]["chip"]["bg"] == "#C6E0B4"
+    # the corridors read at their own tops
+    secs2 = build_multiples_sections({"p_fco": 8.0, "p_fcf": 15.0})
+    assert _row(secs2, "Múltiplos de Preço", "P/FCO")[1]["chip"]["bg"] == "#B6CFF7"
+    assert _row(secs2, "Múltiplos de Preço", "P/FCF")[1]["chip"]["bg"] == "#B6CFF7"
 
 
 def test_ebit_ebitda_ev_tables_family_chips():
@@ -72,10 +79,12 @@ def test_ebit_ebitda_ev_tables_family_chips():
 
 def test_per_share_table_family_chips():
     """The Valor (R$) cell: LPA the lpa.png ladder · VPA the vpa family
-    · DPA the DPA ladder. The Preço/Valor column: LPA→P/L · VPA→P/VPA ·
-    RPA→PSR (the ratio_key lookups carry exactly those keys)."""
+    · DPA the DPA ladder · [v2.0.4] RPA the new RPA ladder. The
+    Preço/Valor column: LPA→P/L · VPA→P/VPA · RPA→PSR · [v2.0.4] DPA→the
+    Dividend Yield with the yield chip."""
     ratios = {"lpa": 13.4, "vpa": 3.5, "dpa": 2.5, "rps": 21.0,
-              "p_l": 8.0, "p_vpa": 2.5, "psr": 1.8, "price": 38.0}
+              "p_l": 8.0, "p_vpa": 2.5, "psr": 1.8, "price": 38.0,
+              "dividend_yield": 0.0658}  # 38.0 / 2.5 ≈ 6.58%
     secs = build_per_share_sections(ratios)
     lpa = _row(secs, "Per-share Values (R$)", "LPA")
     vpa = _row(secs, "Per-share Values (R$)", "VPA")
@@ -86,10 +95,46 @@ def test_per_share_table_family_chips():
                               "range": "X > 2,00 — Excelente"}
     assert vpa[1]["chip"]["bg"] == "#C6E2B5"       # 2-4 sage (the vpa family)
     assert dpa[1]["chip"]["bg"] == "#4E86D8"      # the DPA ladder
+    assert rpa[1]["chip"]["bg"] == "#FCEFC7"       # 15-30 creme (the RPA ladder)
     # the Preço/Valor column (the family multiples)
     assert lpa[2]["chip"]["bg"] == "#B6CFF7"       # P/L 8.0 → 5-10 blue
     assert vpa[2]["chip"]["bg"] == "#B6CFF5"       # P/VPA 2.5 → 2-3 blue
     assert rpa[2]["chip"]["bg"] == "#C6E0B4"       # PSR 1.8 → 1-5 sage
+    # [WebUI 2.0.4] the DPA row's Preço/Valor = the DIVIDEND YIELD (%) —
+    # not the 15,2-style cover multiple — wearing the yield ladder
+    assert dpa[2]["text"] == "6,58%"
+    assert dpa[2]["chip"]["bg"] == "#D9EAD3"       # the yield ladder's green
+
+
+def test_per_share_table_ratio_key_rows_read_straight():
+    """[WebUI 2.0.4] The rbpa · cgpa · dbpa · apa · ppa rows: the ratios
+    mode fills those keys with the P/ MULTIPLE, so Valor (R$) shows the
+    TRUE per-share (price / the multiple) and Preço/Valor shows the
+    multiple with its chip — the old table showed the two swapped."""
+    ratios = {"price": 113.03,
+              "rbpa": 4.62,   # P/RB — real RBPA = 113.03/4.62 ≈ 24,46
+              "cgpa": 7.5,    # P/CG — real CGPA ≈ 15,07
+              "dbpa": 4.03,   # P/DB — real DBPA ≈ 28,04
+              "apa": 0.87,    # P/Ativo — real APA ≈ 129,92
+              "ppa": 1.57}    # P/Passivo — real PPA ≈ 71,99
+    secs = build_per_share_sections(ratios)
+    t = _table(secs, "Per-share Values (R$)")
+    cells = {(r[0]["text"] if isinstance(r[0], dict) else r[0]): r
+             for r in t["rows"]}
+    # the Valor (R$) column = the TRUE per-share values (plain BRL,
+    # no chip — no per-share ladder for these)
+    assert cells["RBPA"][1] == "R$ 24,47"
+    assert cells["CGPA"][1] == "R$ 15,07"
+    assert cells["DBPA"][1] == "R$ 28,05"
+    assert cells["APA"][1] == "R$ 129,92"
+    assert cells["PPA"][1] == "R$ 71,99"
+    # the Preço/Valor column = the P/ multiples, chipped per family
+    assert cells["RBPA"][2] == {"text": "4,62", "chip": {
+        "bg": "#C6E0B4", "color": "#000", "range": "1 < X ≤ 5 — Barato"}}
+    assert cells["CGPA"][2]["chip"]["bg"] == "#B6CFF7"   # the p_cg 5-10 hill
+    assert cells["DBPA"][2]["chip"]["bg"] == "#FCE8B2"   # 4-6 creme (pvp)
+    assert cells["APA"][2]["chip"]["bg"] == "#FCE8B2"    # 0-1 creme (pvp)
+    assert cells["PPA"][2]["chip"]["bg"] == "#C6E3B5"    # 1-2 sage (pvp)
 
 
 def test_per_share_table_degrades_without_values():
@@ -97,6 +142,12 @@ def test_per_share_table_degrades_without_values():
     secs = build_per_share_sections({"price": 10.0})
     rbpa = _row(secs, "Per-share Values (R$)", "RBPA")
     assert rbpa[1] == "—"
+    # [WebUI 2.0.4] the DPA row without a yield falls back to the old
+    # cover multiple (price/DPA), plain — no yield, no chip
+    ratios = {"price": 10.0, "dpa": 2.0}
+    secs = build_per_share_sections(ratios)
+    dpa = _row(secs, "Per-share Values (R$)", "DPA")
+    assert dpa[2] == "5,00"
 
 
 def test_negative_pl_opens_the_salmon_band():

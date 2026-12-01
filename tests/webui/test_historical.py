@@ -284,7 +284,11 @@ def test_overview_payload(mocked):
     tpl = [row for row in tr["rows"]
            if (row[0]["text"] if isinstance(row[0], dict) else row[0])
            == "P/L"][0]
-    assert tpl[1] == "10,00"
+    # [WebUI v2.0.4] the Atual cell wears its ladder chip — the P/L
+    # current 10.0 lands on the pl-psr hill's blue band (inclusive edge)
+    assert tpl[1] == {"text": "10,00",
+                      "chip": {"bg": "#B6CFF7", "color": "#000",
+                               "range": "5 < X ≤ 10 — Faixa de valor"}}
     assert tpl[2] == "8,00"
     assert tpl[3] == "+25,00%"      # (10−8)/8
     assert tpl[4] == "12,00"
@@ -292,6 +296,47 @@ def test_overview_payload(mocked):
     assert tpl[6] == "15,00"
     assert tpl[7] == "-33,33%"      # (10−15)/15
     assert "note" in tr
+
+
+def test_trend_atual_column_wears_the_ladders(mocked):
+    """[WebUI v2.0.4] The user's ask: "apply color schemes to tables
+    on those pages Atual column" — every Tendência table's Atual cell
+    chips through its metric's ladder; metrics without a family (Dívida/
+    PL · Cobertura Juros · Giros · COE · Beta) stay plain strings."""
+    r = mocked.overview("PETR4")
+    tr = next(s for s in r["sections"] if s.get("collapsed"))
+    cells = {(row[0]["text"] if isinstance(row[0], dict) else row[0]): row[1]
+             for row in tr["rows"]}
+    # P/L 10.0 → the pl-psr hill's blue top (inclusive edge)
+    assert cells["P/L"] == {"text": "10,00",
+                             "chip": {"bg": "#B6CFF7", "color": "#000",
+                                      "range": "5 < X ≤ 10 — Faixa de valor"}}
+    # DY 0.05 → the yield ladder reads the fraction
+    dy = cells["Dividend Yield"]
+    assert dy["text"] == "5,00%"
+    assert dy["chip"]["bg"]          # the yield band (whatever its hue)
+    # the generic pct mock (0.10) → the profitability ladder's 0,05–0,10
+    # "Baixo" band (0,10 is the band's inclusive edge) — [v1.28.9] note:
+    # #D9EAD3 sage, not the 0,10–0,20 "Razoável" #C9DAF8
+    assert cells["ROE"]["chip"]["bg"] == "#D9EAD3"
+    assert cells["ROIC"]["chip"]["bg"] == "#D9EAD3"
+    assert cells["ROA"]["chip"]["bg"] == "#D9EAD3"
+    # the margins ladder (0.10 falls inside the (0, 0.10] creme band)
+    assert cells["Marg. Bruta"]["chip"]["bg"] == "#FCE8B2"
+    assert cells["Marg. Líquida"]["chip"]["bg"] == "#FCE8B2"
+    # the growth keys (0.10 → the margins ladder via growth_chip)
+    assert cells["Cresc. Receita"]["chip"]["bg"] == "#FCE8B2"
+    assert cells["Cresc. Lucro"]["chip"]["bg"] == "#FCE8B2"
+    # the generic ratio mock (10.0) on the multiples families
+    assert cells["P/VPA"]["chip"]["bg"] == "#E8B9BC"   # pvp > 6 pink
+    assert cells["EV/EBITDA"]["chip"]["bg"] == "#FCE8B2"  # 8–10 creme
+    assert cells["Dív. Líq./EBITDA"]["chip"]["bg"] == "#F2C7C9"  # >5,5 pink
+    # metrics WITHOUT a family — plain strings (no dict shape)
+    for label in ("Dívida/PL", "Cobertura Juros", "Giro Ativo",
+                  "COE (CAPM)", "Beta (5A)"):
+        assert isinstance(cells[label], str), label
+    # the degraded metric renders the plain dash
+    assert cells["Giro Estoque"] == "—"
 
 
 def test_valuation_band_charts(mocked):
@@ -373,6 +418,14 @@ def test_degradation_all_metrics_fail(monkeypatch):
                         lambda **kw: dict(_ERROR_SUMMARY))
     monkeypatch.setattr(regmod, "resolve_metric",
                         lambda n: _Spec("x", lambda c, f, t: []))
+    # [WebUI v2.0.4] The mocked fixture's own rule, applied here too: the
+    # persistent payload cache is DISABLED (_fingerprint → None) — a
+    # real fingerprint would READ a cached row (the degradation assertions
+    # then see real data) and, worse, POISON the real cache with the
+    # all-dashes overview build (status ok, so it stores). The latent
+    # v2.0.3 gap surfaced when the sandbox DB carried a matching row.
+    monkeypatch.setattr(HistoricalService, "_fingerprint",
+                        staticmethod(lambda tk: None))
     svc = HistoricalService()
     r = svc.overview("PETR4")
     # heatmap + trend still render (all-— rows); the chart subtabs error.

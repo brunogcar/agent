@@ -124,6 +124,14 @@ def build_overview_kpis(ratios_dict: dict | None) -> list[dict]:
         chip = _multiples_chip(key, _safe_get(ratios_dict, key))
         if chip:
             kpis[i]["chip"] = chip
+    # [WebUI 2.0.4] The Dividend Yield KPI card wears the yield ladder
+    # chip too — the user's report: "Dividend Yield KPI doesnt have its
+    # color scheme applied" (the Mercado row already did, since 2.0.1;
+    # the card now matches). The ladder reads the FRACTION (0.0264 =
+    # 2,64%), the ratio's own unit.
+    dy_chip = _dy_chip(_safe_get(ratios_dict, "dividend_yield"))
+    if dy_chip:
+        kpis[3]["chip"] = dy_chip
     return kpis
 
 

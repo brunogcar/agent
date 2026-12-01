@@ -12,6 +12,21 @@ translated verbatim):
   - upload/dl_ebit-dl_ebitda.png     -> DL/EBIT + DL/EBITDA (dl_ebitda)
   - upload/lpa.png                   -> LPA                 (lpa)
 
+[WebUI v2.0.4] The completion round — four more ladders:
+
+  - upload/p_capital_giro.png        -> P/Capital de Giro   (p_cg)
+  - P/FCO + P/FCF (the user's "you know how i did lots of color
+    schemes, so you have idea" — designed on the P/L hill shape, each
+    with its own fair-value corridor: P/FCO tops at 6–10, P/FCF at
+    10–20, both straight from each metric's own interpretation note)
+  - RPA (Receita por Ação, the per-share R$ ladder the overview's
+    Valores por Ação RPA row + the Per-share table's RPA row wear —
+    the LPA.png shape scaled to receita-por-ação magnitudes)
+
+The p_capital_giro sheet is the SAME 7-band hill as P/L (≤0 salmon ·
+0–1 creme · 1–5 sage · 5–10 BLUE · 10–20 sage · 20–30 creme · ≥30
+pink) — kept verbatim as drawn.
+
 The user's reading of the first four (the "first it gets better, then
 it gets worse" shape the message spelled out): these are HILL scales —
 NOT monotonic. A P/L of 7 is not "cheaper is better all the way": very
@@ -67,6 +82,33 @@ assessed at delivery, kept as drawn):
     which is which.
   - LPA: FAIR — monotonically better; ≤0 red = prejuízo; ≥2 blue =
     strong per-share earnings.
+
+[WebUI v2.0.4] FAIRNESS CHECK on the four new ladders (assessed at
+delivery, kept as drawn/designed):
+
+  - P/CG (upload/p_capital_giro.png): FAIR — the sheet is the same
+    7-band hill as P/L, and the reading holds: working capital is an
+    annual-flow-sized stock, so 5–10 as the fair-value corridor is the
+    P/L corridor's sibling; ≤0 salmon = giro negativo (passivo
+    circulante acima do ativo); ≥30 pink = the speculative tail. Kept
+    VERBATIM as drawn.
+  - P/FCO (designed): FAIR — the hill tops at 6–10, exactly the
+    metric's own interpretation note ("<6 cheap · 6–10 fair · 10–15
+    expensive · >15 very expensive"). Operating cash flow is stickier
+    than earnings, so the corridor sits BELOW P/L's 5–10–ish top
+    shifted one band right — same shape, honest bands.
+  - P/FCF (designed): FAIR — the hill tops at 10–20, again the
+    metric's own note ("<10 cheap · 10–20 fair · 20–30 expensive ·
+    >30 very expensive"). FCF carries capex, so the corridor sits
+    ABOVE P/FCO's — the ladder encodes that capex drag.
+  - RPA (designed): ACCEPTABLE with the LPA/VPA caveat recorded —
+    RPA is an ABSOLUTE R$-per-share figure, so the bands reflect
+    share count as much as revenue quality (PETR4's R$ 63,10 paints
+    "Excelente" the same way its 58,40 VPA painted "Muito caro" —
+    both are post-split magnitudes). Scaled off the LPA.png shape
+    (≤0 red · 0–15 pink · 15–30 creme · 30–60 sage · ≥60 blue).
+    The RBPA-style per-share relatives carry no ladder — only RPA
+    (the true receita por ação the ratios mode restores) does.
 
 Boundaries follow the dpa.py convention: half-open (lo < X <= hi],
 first match wins. All values are the RAW ratios the services carry
@@ -282,6 +324,120 @@ def lpa_distribution(values: list[float | None]) -> list[dict]:
     return _distribution(_LPA_RANGES, values)
 
 
+# ── 6. P/Capital de Giro (upload/p_capital_giro.png) ────────────────────────
+# [WebUI v2.0.4] The user's sheet, verbatim — the SAME 7-band hill as P/L
+# (rule 1's range in the sheet even covers the same family block). The
+# blue top at 5–10; the ≤0 salmon = giro negativo (AC < PC).
+_P_CG_RANGES: _RANGE_T = [
+    (None,  0.0,   "#E69999", "#000", "X \u2264 0 \u2014 Giro negativo"),
+    (0.0,   1.0,   "#FCE8B2", "#000", "0 < X \u2264 1 \u2014 Muito baixo, desconfie"),
+    (1.0,   5.0,   "#C6E0B4", "#000", "1 < X \u2264 5 \u2014 Barato"),
+    (5.0,   10.0,  "#B6CFF7", "#000", "5 < X \u2264 10 \u2014 Faixa de valor"),
+    (10.0,  20.0,  "#C6E0B4", "#000", "10 < X \u2264 20 \u2014 Razo\u00e1vel"),
+    (20.0,  30.0,  "#FCE8B2", "#000", "20 < X \u2264 30 \u2014 Caro"),
+    (30.0,  None,  "#F4C7C3", "#000", "X > 30 \u2014 Muito caro"),
+]
+
+
+def p_cg_range_color(value: float | None) -> dict:
+    """P/Capital de Giro chip (upload/p_capital_giro.png, verbatim)."""
+    return _range_color(_P_CG_RANGES, value)
+
+
+def p_cg_range_label(value: float | None) -> str:
+    return _range_label(_P_CG_RANGES, value)
+
+
+def p_cg_distribution(values: list[float | None]) -> list[dict]:
+    return _distribution(_P_CG_RANGES, values)
+
+
+# ── 7. P/FCO (designed — the user's "you have idea" grant) ──────────────────
+# The P/L hill shape with the corridor each metric's own interpretation
+# note carries: P/FCO < 6 cheap · 6–10 fair · 10–15 expensive · >15 very
+# expensive. Cash flow is harder to manipulate than earnings, so a very
+# low band still reads as the value-trap warning.
+_P_FCO_RANGES: _RANGE_T = [
+    (None,  0.0,   "#E69999", "#000", "X \u2264 0 \u2014 FCO negativo"),
+    (0.0,   1.0,   "#FCE8B2", "#000", "0 < X \u2264 1 \u2014 Muito baixo, desconfie"),
+    (1.0,   6.0,   "#C6E0B4", "#000", "1 < X \u2264 6 \u2014 Barato"),
+    (6.0,   10.0,  "#B6CFF7", "#000", "6 < X \u2264 10 \u2014 Faixa de valor"),
+    (10.0,  15.0,  "#C6E0B4", "#000", "10 < X \u2264 15 \u2014 Razo\u00e1vel"),
+    (15.0,  25.0,  "#FCE8B2", "#000", "15 < X \u2264 25 \u2014 Caro"),
+    (25.0,  None,  "#F4C7C3", "#000", "X > 25 \u2014 Muito caro"),
+]
+
+
+def p_fco_range_color(value: float | None) -> dict:
+    """P/FCO chip (the hill tops at 6–10, the metric's own corridor)."""
+    return _range_color(_P_FCO_RANGES, value)
+
+
+def p_fco_range_label(value: float | None) -> str:
+    return _range_label(_P_FCO_RANGES, value)
+
+
+def p_fco_distribution(values: list[float | None]) -> list[dict]:
+    return _distribution(_P_FCO_RANGES, values)
+
+
+# ── 8. P/FCF (designed — the user's "you have idea" grant) ──────────────────
+# The same hill shape, corridor one octave up: P/FCF < 10 cheap · 10–20
+# fair · 20–30 expensive · >30 very expensive. FCF carries capex, so the
+# corridor sits above P/FCO's — the ladder encodes that drag.
+_P_FCF_RANGES: _RANGE_T = [
+    (None,  0.0,   "#E69999", "#000", "X \u2264 0 \u2014 FCF negativo"),
+    (0.0,   2.0,   "#FCE8B2", "#000", "0 < X \u2264 2 \u2014 Muito baixo, desconfie"),
+    (2.0,   10.0,  "#C6E0B4", "#000", "2 < X \u2264 10 \u2014 Barato"),
+    (10.0,  20.0,  "#B6CFF7", "#000", "10 < X \u2264 20 \u2014 Faixa de valor"),
+    (20.0,  30.0,  "#C6E0B4", "#000", "20 < X \u2264 30 \u2014 Razo\u00e1vel"),
+    (30.0,  40.0,  "#FCE8B2", "#000", "30 < X \u2264 40 \u2014 Caro"),
+    (40.0,  None,  "#F4C7C3", "#000", "X > 40 \u2014 Muito caro"),
+]
+
+
+def p_fcf_range_color(value: float | None) -> dict:
+    """P/FCF chip (the hill tops at 10–20, the metric's own corridor)."""
+    return _range_color(_P_FCF_RANGES, value)
+
+
+def p_fcf_range_label(value: float | None) -> str:
+    return _range_label(_P_FCF_RANGES, value)
+
+
+def p_fcf_distribution(values: list[float | None]) -> list[dict]:
+    return _distribution(_P_FCF_RANGES, values)
+
+
+# ── 9. RPA — Receita por Ação (designed, the LPA.png shape scaled) ──────────
+# [WebUI v2.0.4] The per-share R$ ladder for RPA — the user's ask
+# ("Resultado (TTM) table — create similar color scheme to RPA" — the
+# RPA row of Valores por Ação, the only unchipped sibling). The LPA.png
+# shape (red → pink → creme → sage → blue) scaled to receita-por-ação
+# magnitudes; the same absolute-figure caveat the VPA ladder carries
+# (share count drives the number as much as revenue quality).
+_RPA_RANGES: _RANGE_T = [
+    (None,  0.0,   "#E57373", "#000", "X \u2264 0 \u2014 Sem receita"),
+    (0.0,   15.0,  "#F4C7C3", "#000", "0 < X \u2264 15 \u2014 Muito baixo"),
+    (15.0,  30.0,  "#FCEFC7", "#000", "15 < X \u2264 30 \u2014 Baixo"),
+    (30.0,  60.0,  "#C6E0B4", "#000", "30 < X \u2264 60 \u2014 Bom"),
+    (60.0,  None,  "#C9DAF8", "#000", "X > 60 \u2014 Excelente"),
+]
+
+
+def rpa_range_color(value: float | None) -> dict:
+    """RPA (Receita por Ação, R$ per share) chip."""
+    return _range_color(_RPA_RANGES, value)
+
+
+def rpa_range_label(value: float | None) -> str:
+    return _range_label(_RPA_RANGES, value)
+
+
+def rpa_distribution(values: list[float | None]) -> list[dict]:
+    return _distribution(_RPA_RANGES, values)
+
+
 # ── The KEY ROUTER (the services' single entry point) ──────────────────────
 
 # Ratio key -> its ladder's *_range_color. Every key of the five uploaded
@@ -300,6 +456,11 @@ _SCHEME_BY_KEY: dict[str, object] = {
     "apa": pvp_range_color,
     "ppa": pvp_range_color,
     "dbpa": pvp_range_color,
+    # [WebUI v2.0.4] P/RB — PSR's gross sibling (resultado bruto < receita
+    # líquida, so P/RB runs HIGHER than PSR): the pl-psr family's 5–10
+    # hill, which fits P/RB's magnitudes even better than PSR's (the
+    # 2.0.3 note's PSR caveat relaxes as the denominator shrinks).
+    "rbpa": pl_psr_range_color,
     # VPA · P/EBIT · P/EBITDA · EV/EBIT · EV/EBITDA
     "vpa": ebit_ebitda_range_color,
     "p_ebit": ebit_ebitda_range_color,
@@ -308,10 +469,21 @@ _SCHEME_BY_KEY: dict[str, object] = {
     "ev_ebitda": ebit_ebitda_range_color,
     # DL/EBIT · DL/EBITDA
     "dl_ebit": dl_ebitda_range_color,
+    "net_debt_ebit": dl_ebitda_range_color,
     "net_debt_ebitda": dl_ebitda_range_color,
     "divida_liquida_ebitda": dl_ebitda_range_color,
     # LPA
     "lpa": lpa_range_color,
+    # [WebUI v2.0.4] the completion round: P/Capital de Giro (the
+    # uploaded sheet — cgpa carries the P/CG multiple in the ratios
+    # mode, the same way apa/ppa/dbpa/rbpa carry theirs), P/FCO +
+    # P/FCF (designed hills), RPA (rps — the true receita por ação the
+    # ratios mode restores).
+    "p_cg": p_cg_range_color,
+    "cgpa": p_cg_range_color,
+    "p_fco": p_fco_range_color,
+    "p_fcf": p_fcf_range_color,
+    "rps": rpa_range_color,
 }
 
 # Growth/CAGR keys the margins ladder also covers (the user's "also can
@@ -396,6 +568,15 @@ DL_EBITDA_RANGES: list[tuple[str, str, str]] = [
     (label, bg, color) for (_, _, bg, color, label) in _DL_EBITDA_RANGES]
 LPA_RANGES: list[tuple[str, str, str]] = [
     (label, bg, color) for (_, _, bg, color, label) in _LPA_RANGES]
+# [WebUI v2.0.4] the completion round's four
+P_CG_RANGES: list[tuple[str, str, str]] = [
+    (label, bg, color) for (_, _, bg, color, label) in _P_CG_RANGES]
+P_FCO_RANGES: list[tuple[str, str, str]] = [
+    (label, bg, color) for (_, _, bg, color, label) in _P_FCO_RANGES]
+P_FCF_RANGES: list[tuple[str, str, str]] = [
+    (label, bg, color) for (_, _, bg, color, label) in _P_FCF_RANGES]
+RPA_RANGES: list[tuple[str, str, str]] = [
+    (label, bg, color) for (_, _, bg, color, label) in _RPA_RANGES]
 
 
 __all__ = [
@@ -407,6 +588,11 @@ __all__ = [
     "dl_ebitda_range_color", "dl_ebitda_range_label",
     "dl_ebitda_distribution",
     "lpa_range_color", "lpa_range_label", "lpa_distribution",
+    # [WebUI v2.0.4] the four completion ladders
+    "p_cg_range_color", "p_cg_range_label", "p_cg_distribution",
+    "p_fco_range_color", "p_fco_range_label", "p_fco_distribution",
+    "p_fcf_range_color", "p_fcf_range_label", "p_fcf_distribution",
+    "rpa_range_color", "rpa_range_label", "rpa_distribution",
     # the router
     "scheme_for_key", "is_growth_key",
     "multiples_range_color", "multiples_chip",
@@ -414,4 +600,5 @@ __all__ = [
     # the range tables
     "PL_PSR_RANGES", "PVP_RANGES", "EBIT_EBITDA_RANGES",
     "DL_EBITDA_RANGES", "LPA_RANGES",
+    "P_CG_RANGES", "P_FCO_RANGES", "P_FCF_RANGES", "RPA_RANGES",
 ]

@@ -125,6 +125,59 @@ _GOOD = ("rgba(34,197,94,0.18)", "#16a34a")   # favorable position
 _BAD = ("rgba(220,38,38,0.18)", "#dc2626")    # unfavorable
 _NEUTRAL = ("rgba(245,158,11,0.16)", "#d97706")  # faixa média
 
+# [WebUI v2.0.4] The user's ask: "apply color schemes to tables on those
+# pages Atual column" — the Tendência tables' Atual cell wears the same
+# ladder every other view wears, routed per metric. The heatmap keeps its
+# own verdict coloring (the 2.0.1 rule: a heatmap's coloring IS its
+# scheme). Metrics without a family (Dívida/PL · Cobertura Juros · Giros ·
+# COE · Beta) render the plain cell — the multiples.py convention.
+#
+# metric name → its ladder, with the value the ladder reads:
+#   lpa            → P/L raw ratio (the metric's ratio_key is 'pe')
+#   vpa           → P/VPA raw ratio
+#   ev_ebitda     → raw ratio
+#   dpa           → the DY FRACTION (the metric's current is 'dy')
+#   roe/roic/roa  → fractions
+#   gross/net_margin → fractions
+#   net_debt_ebitda → raw ratio
+#   revenue/net_income_growth_3m → fractions (the growth ladder)
+def _atual_chip(name: str, cur) -> dict | None:
+    """Chip dict for a Tendência Atual cell (None when no family)."""
+    if cur is None:
+        return None
+    try:
+        v = float(cur)
+        if v != v:  # NaN guard
+            return None
+        if name in ("lpa", "vpa", "ev_ebitda", "dpa", "net_debt_ebitda",
+                    "roe", "roic", "roa", "gross_margin", "net_margin",
+                    "revenue_growth_3m", "net_income_growth_3m"):
+            from skills._colors.multiples import (multiples_chip as _mc,
+                                                   growth_chip as _gc)
+            from skills._colors.divyield import divyield_range_color as _dy
+            from skills._colors.profitability import profitability_range_color as _pr
+            from skills._colors.margins import margins_range_color as _mg
+            if name == "lpa":
+                c = _mc("p_l", v)
+            elif name == "vpa":
+                c = _mc("p_vpa", v)
+            elif name in ("ev_ebitda", "net_debt_ebitda"):
+                c = _mc(name, v)
+            elif name == "dpa":
+                c = _dy(v)
+            elif name in ("roe", "roic", "roa"):
+                c = _pr(v)
+            elif name in ("gross_margin", "net_margin"):
+                c = _mg(v)
+            else:  # the growth keys (the margins ladder via growth_chip)
+                c = _gc(name, v)
+            if c and c.get("bg"):
+                return {"bg": c["bg"], "color": c["color"],
+                        "range": c["range"]}
+        return None
+    except Exception:
+        return None
+
 
 class HistoricalService:
     """The Histórico tab's 4 subtab payloads (one lazy endpoint each)."""
@@ -418,9 +471,16 @@ class HistoricalService:
             s = entry.get("summary") or {}
             avgs = (s.get("averages") or {}) if isinstance(s, dict) else {}
             spec_fmt = "pct" if unit == "pct" else "num"
+            # [WebUI v2.0.4] The Atual cell wears its ladder chip (the
+            # same scheme every other view wears — the user's ask);
+            # metrics without a family keep the plain formatted string.
+            atual_txt = self._fmt(cur, spec_fmt)
+            chip = _atual_chip(name, cur)
+            atual_cell: Any = ({"text": atual_txt, "chip": chip}
+                               if chip else atual_txt)
             rows.append([
                 {"text": label, "tooltip": _gt(name)},
-                self._fmt(cur, spec_fmt),
+                atual_cell,
                 self._fmt(avgs.get("1y"), spec_fmt),
                 _chg(cur, avgs.get("1y")),
                 self._fmt(avgs.get("3y"), spec_fmt),
@@ -547,9 +607,11 @@ class HistoricalService:
         [WebUI v2.0.3] Payload-cached (webui_payloads — the valuation
         pattern; see _cached_payload): repeat visits and cold starts
         read ONE SQLite row instead of re-running the 17-metric walk.
+        [WebUI v2.0.4] Namespace bumped (historical_overview_v1 → _v2):
+        the Tendência table's Atual column gained its ladder chips.
         """
         return self._cached_payload(
-            "historical_overview_v1", ticker,
+            "historical_overview_v2", ticker,
             lambda: self._build_overview(ticker))
 
     def _build_overview(self, ticker: str) -> dict[str, Any]:
@@ -584,9 +646,11 @@ class HistoricalService:
         """P/L | P/VPA | EV/EBITDA | Div Yield 5A + the trend subset.
 
         [WebUI v2.0.3] Payload-cached (webui_payloads — see overview).
+        [WebUI v2.0.4] Namespace bumped (historical_valuation_v1 → _v2):
+        the Tendência table's Atual column gained its ladder chips.
         """
         return self._cached_payload(
-            "historical_valuation_v1", ticker,
+            "historical_valuation_v2", ticker,
             lambda: self._build_valuation(ticker))
 
     def _build_valuation(self, ticker: str) -> dict[str, Any]:
@@ -612,9 +676,11 @@ class HistoricalService:
         [v1.28.10] ROA joins right after ROIC — its own band chart + the
         trend table row (the user's ask).
         [WebUI v2.0.3] Payload-cached (webui_payloads — see overview).
+        [WebUI v2.0.4] Namespace bumped (historical_profitability_v1 →
+        _v2): the Tendência table's Atual column gained its ladder chips.
         """
         return self._cached_payload(
-            "historical_profitability_v1", ticker,
+            "historical_profitability_v2", ticker,
             lambda: self._build_profitability(ticker))
 
     def _build_profitability(self, ticker: str) -> dict[str, Any]:
@@ -638,9 +704,11 @@ class HistoricalService:
         """Alavancagem + risco 5A charts + trend + Avançado table.
 
         [WebUI v2.0.3] Payload-cached (webui_payloads — see overview).
+        [WebUI v2.0.4] Namespace bumped (historical_leverage_v1 → _v2):
+        the Tendência table's Atual column gained its ladder chips.
         """
         return self._cached_payload(
-            "historical_leverage_v1", ticker,
+            "historical_leverage_v2", ticker,
             lambda: self._build_leverage(ticker))
 
     def _build_leverage(self, ticker: str) -> dict[str, Any]:

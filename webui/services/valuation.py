@@ -150,7 +150,10 @@ class ValuationService:
         # EV/EBITDA · PSR + the Per-share LPA · VPA rows gained the
         # multiples-family chips — pre-2.0.3 cached payloads are chip-less
         # for those rows.
-        return self._cached_payload("valuation_overview_v3", ticker,
+        # [WebUI 2.0.4] Bumped again (_v3 → _v4): the Dividend Yield KPI
+        # card + the Per-share RPA row gained their chips (the yield
+        # ladder + the new RPA ladder).
+        return self._cached_payload("valuation_overview_v4", ticker,
                                     lambda: self._build_overview(ticker))
 
     def _build_overview(self, ticker: str) -> dict[str, Any]:
@@ -226,8 +229,13 @@ class ValuationService:
         [WebUI 2.0.3] Namespace bumped (valuation_multiples → _v2): the
         Preço/EBIT/EBITDA/EV tables' Valor cells + the Per-share LPA/
         VPA/DPA rows gained the multiples-family chips.
+        [WebUI 2.0.4] Bumped again (_v2 → _v3): P/FCO + P/FCF gained
+        their designed hills, the Per-share table's columns read
+        straight (the rbpa/cgpa/dbpa/apa/ppa swap fix — Valor (R$) now
+        the TRUE per-share, Preço/Valor the P/ multiple with its chip)
+        + the DPA row's Preço/Valor became the Dividend Yield.
         """
-        return self._cached_payload("valuation_multiples_v2", ticker,
+        return self._cached_payload("valuation_multiples_v3", ticker,
                                     lambda: self._build_multiples(ticker))
 
     def _build_multiples(self, ticker: str) -> dict[str, Any]:
@@ -500,8 +508,11 @@ class ValuationService:
         [WebUI 2.0.3] Namespace bumped (valuation_fundamentals → _v2):
         the Crescimento 3M/1Y/5Y tables' values gained the margins-ladder
         chips (the user's "also can be applied to crescimento" round).
+        [WebUI 2.0.4] Bumped again (_v2 → _v3): the Liquidez/Alavancagem/
+        Eficiência labels went Portuguese + the Liquidez items gained
+        the uploaded 4-band ladder (Quick Ratio included).
         """
-        return self._cached_payload("valuation_fundamentals_v2", ticker,
+        return self._cached_payload("valuation_fundamentals_v3", ticker,
                                     lambda: self._build_fundamentals(ticker))
 
     def _build_fundamentals(self, ticker: str) -> dict[str, Any]:
@@ -805,6 +816,10 @@ class ValuationService:
     # (skills/_colors/dpa.py — the same DPA.png ladder the overview's
     # DPA (TTM) row and the proventos tables wear).
     _DPA_KEYS = {"dpa"}
+    # [WebUI v2.0.4] The liquidity ladder chip for the all-metrics
+    # Liquidez rows (skills/_colors/liquidity.py — the same uploaded
+    # 4-band ladder the Fundamentos Liquidez items wear).
+    _LIQ_KEYS = {"current_ratio", "quick_ratio", "cash_ratio"}
     # [WebUI 2.0.3] The margins-ladder chip for the crescimento/CAGR
     # rows (upload/Margem-bruta-liquida-ebit-ebitda.png — "also can be
     # applied to crescimento and CAGR") and the multiples-family chips
@@ -838,6 +853,20 @@ class ValuationService:
         try:
             from skills._colors.dpa import dpa_range_color
             c = dpa_range_color(float(val))
+        except Exception:
+            return None
+        return {"bg": c["bg"], "color": c["color"], "range": c["range"]} if c.get("bg") else None
+
+    # [WebUI v2.0.4] The liquidity ladder chip for the all-metrics
+    # Liquidez rows (upload/liquidez corrente- liquide imediata.png —
+    # the same 4-band ladder the Fundamentos Liquidez items wear).
+    @classmethod
+    def _liq_chip_for(cls, key: str, val: Any) -> dict | None:
+        if key not in cls._LIQ_KEYS or val is None:
+            return None
+        try:
+            from skills._colors.liquidity import liquidity_range_color
+            c = liquidity_range_color(float(val))
         except Exception:
             return None
         return {"bg": c["bg"], "color": c["color"], "range": c["range"]} if c.get("bg") else None
@@ -881,8 +910,11 @@ class ValuationService:
         [WebUI 2.0.3] Namespace bumped (valuation_all → _v2): the rows
         gained the multiples-family/growth chips + the apa/ppa/dbpa/
         rbpa/cgpa labels/specs became the honest P/ multiples.
+        [WebUI 2.0.4] Bumped again (_v2 → _v3): the P/FCO · P/FCF ·
+        P/Capital de Giro · Receita por Ação rows gained their new
+        ladders + the Liquidez rows gained the liquidity ladder.
         """
-        return self._cached_payload("valuation_all_v2", ticker,
+        return self._cached_payload("valuation_all_v3", ticker,
                                     lambda: self._build_all_metrics(ticker))
 
     def _build_all_metrics(self, ticker: str) -> dict[str, Any]:
@@ -920,9 +952,12 @@ class ValuationService:
                         # [v1.28.9] ROE/ROA/ROIC + DPA chips;
                         # [WebUI 2.0.3] the multiples-family + growth/CAGR
                         # chips (the five new sheets + the margins ladder's
-                        # "also can be applied to" note).
+                        # "also can be applied to" note);
+                        # [WebUI 2.0.4] the Liquidez rows' ladder (the
+                        # uploaded 4-band sheet).
                         "chip": self._prof_chip_for(key, val)
                                 or self._dpa_chip_for(key, val)
+                                or self._liq_chip_for(key, val)
                                 or self._multiples_chip_for(key, val),
                     })
         except Exception as e:

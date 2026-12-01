@@ -453,30 +453,51 @@ def test_lpa_scheme_monotonic():
 
 def test_multiples_router_covers_every_family_key():
     """The key router: every key of the five families routes to its
-    ladder; keys outside (P/FCO, EV/Sales, D/E, rbpa, cgpa) render no
-    chip; the growth/CAGR keys route to the margins ladder."""
+    ladder; keys outside (EV/Sales, D/E, roe, dpa) render no chip; the
+    growth/CAGR keys route to the margins ladder; [v2.0.4] the four
+    completion ladders (P/CG · P/FCO · P/FCF · RPA/rps) route too."""
     from skills._colors.multiples import (
         multiples_chip, growth_chip, scheme_for_key, is_growth_key,
         pl_psr_range_color, pvp_range_color, ebit_ebitda_range_color,
         dl_ebitda_range_color, lpa_range_color,
+        p_cg_range_color, p_fco_range_color, p_fcf_range_color,
+        rpa_range_color,
     )
     assert scheme_for_key("p_l") is pl_psr_range_color
     assert scheme_for_key("psr") is pl_psr_range_color
     for k in ("p_vpa", "p_ev", "p_db", "apa", "ppa", "dbpa"):
         assert scheme_for_key(k) is pvp_range_color, k
+    # [WebUI v2.0.4] P/RB — PSR's gross sibling on the pl-psr family
+    assert scheme_for_key("rbpa") is pl_psr_range_color
     for k in ("vpa", "p_ebit", "p_ebitda", "ev_ebit", "ev_ebitda"):
         assert scheme_for_key(k) is ebit_ebitda_range_color, k
-    for k in ("dl_ebit", "net_debt_ebitda", "divida_liquida_ebitda"):
+    for k in ("dl_ebit", "net_debt_ebit", "net_debt_ebitda",
+              "divida_liquida_ebitda"):
         assert scheme_for_key(k) is dl_ebitda_range_color, k
     assert scheme_for_key("lpa") is lpa_range_color
+    # [WebUI v2.0.4] the completion round's four
+    assert scheme_for_key("p_cg") is p_cg_range_color
+    assert scheme_for_key("cgpa") is p_cg_range_color
+    assert scheme_for_key("p_fco") is p_fco_range_color
+    assert scheme_for_key("p_fcf") is p_fcf_range_color
+    assert scheme_for_key("rps") is rpa_range_color
     # outside the families — no chip
-    for k in ("p_fco", "p_fcf", "ev_sales", "ev_fcf", "debt_equity",
-              "rbpa", "cgpa", "roe", "dpa"):
+    for k in ("ev_sales", "ev_fcf", "debt_equity", "roe", "dpa",
+              "quick_ratio", "current_ratio", "cash_ratio"):
         assert multiples_chip(k, 5.0) is None, k
     # NaN / None / bool safety
     assert multiples_chip("p_l", None) is None
     assert multiples_chip("p_l", float("nan")) is None
     assert multiples_chip("p_l", True) is None
+    # [WebUI v2.0.4] the four ladders' bands (the hills + the RPA scale)
+    assert p_fco_range_color(6.7)["bg"] == "#B6CFF7"       # 6–10 blue top
+    assert p_fco_range_color(30.0)["bg"] == "#F4C7C3"     # >25 pink tail
+    assert p_fcf_range_color(12.4)["bg"] == "#B6CFF7"      # 10–20 blue top
+    assert p_fcf_range_color(45.0)["bg"] == "#F4C7C3"      # >40 pink tail
+    assert p_cg_range_color(7.0)["bg"] == "#B6CFF7"        # the sheet's 5–10
+    assert p_cg_range_color(0.0)["bg"] == "#E69999"        # ≤0 salmon
+    assert rpa_range_color(63.10)["bg"] == "#C9DAF8"       # >60 blue
+    assert rpa_range_color(0.0)["bg"] == "#E57373"         # ≤0 red
     # growth/CAGR keys → the margins ladder (receita, resultado bruto,
     # lucro líquido — every horizon; NOT ebitda growth)
     for k in ("revenue_growth_3m", "revenue_growth_1y", "revenue_growth_5y",
@@ -500,14 +521,56 @@ def test_multiples_distributions_cover_every_range():
     from skills._colors.multiples import (
         pl_psr_distribution, pvp_distribution, ebit_ebitda_distribution,
         dl_ebitda_distribution, lpa_distribution,
+        p_cg_distribution, p_fco_distribution, p_fcf_distribution,
+        rpa_distribution,
     )
     assert len(pl_psr_distribution([])) == 7
     assert len(pvp_distribution([])) == 7
     assert len(ebit_ebitda_distribution([])) == 7
     assert len(dl_ebitda_distribution([])) == 5
     assert len(lpa_distribution([])) == 5
+    # [WebUI v2.0.4] the completion round's four
+    assert len(p_cg_distribution([])) == 7   # the sheet's P/L-shaped hill
+    assert len(p_fco_distribution([])) == 7
+    assert len(p_fcf_distribution([])) == 7
+    assert len(rpa_distribution([])) == 5     # the LPA-shaped scale
     d = pl_psr_distribution([8.0, 9.0, 40.0, None, "x", -1.0])
     assert sum(b["count"] for b in d) == 4
     assert d[3]["count"] == 2   # the 5-10 blue top
     assert d[6]["count"] == 1   # the pink closer
     assert d[0]["count"] == 1   # the salmon opener
+
+
+def test_liquidity_scheme_bands():
+    """[WebUI v2.0.4] The uploaded liquidity ladder (upload/liquidez
+    corrente- liquide imediata.png — D12:D13 covers Corrente + Imediata,
+    the user's ask adds Seca): 4 bands, the 1,0 floor reads pink, the
+    1,5–2 corridor sage, >2 blue; the chip helper is NaN-safe."""
+    from skills._colors.liquidity import (
+        liquidity_range_color, liquidity_range_label, liquidity_distribution,
+        liquidity_chip, LIQUIDITY_KEYS, ALL_RANGES,
+    )
+    assert LIQUIDITY_KEYS == {"current_ratio", "quick_ratio", "cash_ratio"}
+    assert len(ALL_RANGES) == 4
+    # the sheet's bands, verbatim
+    assert liquidity_range_color(1.0) == {
+        "bg": "#F2C7C9", "color": "#000", "range": "X ≤ 1 — Crítica"}
+    assert liquidity_range_color(1.2)["bg"] == "#FCEFC7"    # 1–1,5 creme
+    assert liquidity_range_color(1.75)["bg"] == "#CDE5CB"   # 1,5–2 sage
+    assert liquidity_range_color(2.5)["bg"] == "#C6DBF5"    # >2 blue
+    # the boundaries are half-open (lo < X ≤ hi]
+    assert liquidity_range_color(1.0001)["bg"] == "#FCEFC7"
+    assert liquidity_range_color(1.5)["bg"] == "#FCEFC7"
+    assert liquidity_range_color(2.0)["bg"] == "#CDE5CB"
+    # PETR4's read (corrente 1,00 pink · imediata 0,12 pink)
+    assert liquidity_range_label(1.00) == "X ≤ 1 — Crítica"
+    assert liquidity_range_label(0.1173) == "X ≤ 1 — Crítica"
+    # the distribution covers all 4 bands; the chip is NaN-safe
+    assert len(liquidity_distribution([])) == 4
+    d = liquidity_distribution([1.0, 0.5, 2.2, None, "x"])
+    assert d[0]["count"] == 2
+    assert d[3]["count"] == 1
+    assert liquidity_chip(None) is None
+    assert liquidity_chip(float("nan")) is None
+    assert liquidity_chip(True) is None
+    assert liquidity_chip(1.8)["bg"] == "#CDE5CB"

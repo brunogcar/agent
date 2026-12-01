@@ -100,6 +100,19 @@ except ImportError:  # pragma: no cover -- defensive
     multiples_range_color = multiples_chip = None  # type: ignore[assignment]
     growth_range_color = growth_chip = None  # type: ignore[assignment]
 
+# [WebUI v2.0.4] Re-export the LIQUIDITY ladder (skills/_colors/
+# liquidity.py — upload/liquidez corrente- liquide imediata.png, the
+# 4-band sheet covering Liquidez Corrente + Imediata + Seca).
+try:
+    from skills._colors.liquidity import (
+        liquidity_range_color, liquidity_range_label,
+        liquidity_distribution, liquidity_chip, LIQUIDITY_KEYS,
+    )
+except ImportError:  # pragma: no cover -- defensive
+    liquidity_range_color = liquidity_range_label = None  # type: ignore[assignment]
+    liquidity_distribution = liquidity_chip = None  # type: ignore[assignment]
+    LIQUIDITY_KEYS = set()  # type: ignore[assignment]
+
 
 __all__ = [
     # price color scheme
@@ -128,4 +141,7 @@ __all__ = [
     "scheme_for_key", "is_growth_key",
     "multiples_range_color", "multiples_chip",
     "growth_range_color", "growth_chip",
+    # [WebUI v2.0.4] the liquidity ladder
+    "liquidity_range_color", "liquidity_range_label",
+    "liquidity_distribution", "liquidity_chip", "LIQUIDITY_KEYS",
 ]
