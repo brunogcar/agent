@@ -23,11 +23,58 @@ serialization overhead).
 from __future__ import annotations
 
 import sys
+import threading
+import time
 import traceback
 from datetime import date
 from typing import Any
 
 from skills.cvm._shared_report.company_header import build_company_header
+
+
+# ── [WebUI v2.0.2] The header's 60s in-process memo ──────────────────────
+# A company page load asks for the header TWICE — the identity card's
+# fragment (/api/webui/company/{t}/header, hx-trigger="load") AND the
+# Visão Geral tab's fragment (company_tab_fragment renders the
+# registration tables from it). Both requests fire within milliseconds
+# and both raced the payload builders (FCA/CAD/COTAHIST/B3 queries ×2
+# per page load). The home.py memo pattern + one in-flight Event per
+# ticker: the first caller builds, the concurrent second WAITS for it
+# (bounded by one header build) instead of duplicating the queries.
+_HEADER_MEMO: dict[str, tuple[float, dict[str, Any]]] = {}
+_HEADER_INFLIGHT: dict[str, threading.Event] = {}
+_HEADER_MEMO_LOCK = threading.Lock()
+_HEADER_MEMO_TTL = 60.0
+
+
+def _memoized_header(tk: str) -> dict[str, Any]:
+    """build_company_header() behind the 60s per-ticker memo."""
+    now = time.monotonic()
+    with _HEADER_MEMO_LOCK:
+        hit = _HEADER_MEMO.get(tk)
+        if hit and now - hit[0] < _HEADER_MEMO_TTL:
+            return hit[1]
+        ev = _HEADER_INFLIGHT.get(tk)
+        owner = ev is None
+        if owner:
+            ev = threading.Event()
+            _HEADER_INFLIGHT[tk] = ev
+    if not owner:
+        ev.wait(timeout=30.0)
+        with _HEADER_MEMO_LOCK:
+            hit = _HEADER_MEMO.get(tk)
+        if hit:
+            return hit[1]
+        return build_company_header(tk)  # the owner failed — build anyway
+    try:
+        built = build_company_header(tk)
+        with _HEADER_MEMO_LOCK:
+            _HEADER_MEMO[tk] = (time.monotonic(), built)
+        return built
+    finally:
+        with _HEADER_MEMO_LOCK:
+            _HEADER_INFLIGHT.pop(tk, None)
+        ev.set()
 
 
 class CompanyService:
@@ -38,8 +85,13 @@ class CompanyService:
 
         Reuses build_company_header() — already fetches FCA/CAD/COTAHIST/
         B3-instruments + computes market_cap + total_shares.
+        [WebUI v2.0.2] Behind the 60s per-ticker memo (_memoized_header):
+        the identity card + the Visão Geral fragment share one build per
+        page load instead of racing two (the "slower than what it was"
+        report was this double computation + the syncs' cold caches).
         """
-        return build_company_header(ticker)
+        tk = (ticker or "").strip().upper() or ticker
+        return _memoized_header(tk)
 
     def search(self, query: str, limit: int = 10) -> list[dict[str, str]]:
         """Ticker search via the bridge DB. Returns [{ticker, name}, ...].

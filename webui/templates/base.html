@@ -313,7 +313,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=101">
+  <link rel="stylesheet" href="/static/css/app.css?v=102">
 </head>
 <body>
   <div class="app-shell">
@@ -447,7 +447,14 @@ options opening tabs" round):
     </div>
   </aside>
 
+  {# ── [WebUI v2.0.2] The nav-catalog island — the slug catalogs (webui/nav.py,
+     the ONE home) as JSON for app.js's client-side subtab navigation
+     (deepNavApply/navResolve: URL → internal ids without duplicating the
+     slug tables in JS). type="application/json" so nothing executes it;
+     the tojson filter (templating.py) escapes </ and stays quote-honest. ── #}
+  <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
+
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=101"></script>
+  <script src="/static/js/app.js?v=102"></script>
 </body>
 </html>

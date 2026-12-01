@@ -109,10 +109,17 @@ INVENTORY: dict[str, set[str]] = {
     "skills._base.sync_guard": {"webui.services.preflight",
                                 "webui.services.sync"},
     "skills._colors.divyield": {"webui.services.comparison"},
-    "skills._colors.dpa": {"webui.services.dividendos",
+    "skills._colors.dpa": {"webui.services.comparison",
+                           "webui.services.dividendos",
                            "webui.services.proventos",
                            "webui.services.valuation"},
     "skills._colors.eventos": {"webui.services.proventos"},
+    # [WebUI 2.0.2] The margins ladder (the user's upload/Margem-bruta-
+    # liquida-ebit-ebitda.png sheet): the comparison grid's Marg. rows +
+    # the screener's my/med cells ride it via _RANGE_ROWS (comparison's
+    # import), and the financials Margens (TTM) chips ride it directly.
+    "skills._colors.margins": {"webui.services.comparison",
+                                "webui.services.financials"},
     "skills._colors.payout": {"webui.services.comparison"},
     "skills._colors.price": {"webui.adapters.contract",
                              "webui.services.acoes"},

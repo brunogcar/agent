@@ -317,7 +317,7 @@ def test_ranking_rows_are_standardized(tmp_path, monkeypatch):
     neg = rank["negocios"]["items"][0]
     assert neg["extra"]["label"] == "negócios"
     assert neg["value"] == "R$ 40,87"
-    assert neg["price"]["range"] == "40 \u2264 X < 50"
+    assert neg["price"]["range"] == "40 \u2264 X < 50 \u2014 Alta"
 
     # altas/baixas (+BDR twins): no extra — the client fills the info
     # slot with the NAME
@@ -614,10 +614,10 @@ def test_price_pills_wear_the_acoes_palette(tmp_path, monkeypatch):
     by_tk = {c["ticker"]: c for c in cards}
     # BOVA11 129,35 → the 125–150 band (royal blue, white text)
     assert by_tk["BOVA11"]["price"] == {
-        "pill": "#2563eb", "text": "#fff", "range": "125 \u2264 X < 150"}
+        "pill": "#2563eb", "text": "#fff", "range": "125 \u2264 X < 150 \u2014 High ticket"}
     # PETR4 40,87 → the 40–50 band (pale green, black text)
     assert by_tk["PETR4"]["price"] == {
-        "pill": "#a5d6a7", "text": "#000", "range": "40 \u2264 X < 50"}
+        "pill": "#a5d6a7", "text": "#000", "range": "40 \u2264 X < 50 \u2014 Alta"}
     # the band matches the palette's own definition (no forked colors)
     from skills._colors.price import price_range_color
     assert by_tk["BOVA11"]["price"]["pill"] == price_range_color(129.35)["bg"]
@@ -625,12 +625,12 @@ def test_price_pills_wear_the_acoes_palette(tmp_path, monkeypatch):
     rank = {c["key"]: c for c in svc._ranking_cards(_snap_fixture())}
     petr = next(i for i in rank["altas"]["items"]
                 if i["ticker"] == "PETR4")
-    assert petr["price"]["range"] == "40 \u2264 X < 50"
+    assert petr["price"]["range"] == "40 \u2264 X < 50 \u2014 Alta"
     # the volumes card: [v1.28.3] the row is STANDARDIZED with
     # every other card — the COTAÇÃO is the main value (pill and all)
     # and the volume rides the info slot
     vol_row = rank["volumes"]["items"][0]
-    assert vol_row["price"]["range"] == "40 \u2264 X < 50"
+    assert vol_row["price"]["range"] == "40 \u2264 X < 50 \u2014 Alta"
     assert vol_row["extra"]["label"] == "volume"
     assert vol_row["extra"]["text"].startswith("R$")
     assert "price" not in (vol_row["extra"] or {})
@@ -641,7 +641,7 @@ def test_price_pills_wear_the_acoes_palette(tmp_path, monkeypatch):
                           "participation": 10.886}]})
     ibov = svc._index_card("IBOV", "IBOV · Top 10",
                            HomeService._quotes(_snap_fixture()))
-    assert ibov["items"][0]["price"]["range"] == "40 \u2264 X < 50"
+    assert ibov["items"][0]["price"]["range"] == "40 \u2264 X < 50 \u2014 Alta"
 
 
 def test_price_pill_is_the_shared_palette():
@@ -652,7 +652,7 @@ def test_price_pill_is_the_shared_palette():
     from webui.adapters.contract import price_pill
     from skills._colors.price import price_range_color
     assert price_pill(129.35) == {
-        "pill": "#2563eb", "text": "#fff", "range": "125 \u2264 X < 150"}
+        "pill": "#2563eb", "text": "#fff", "range": "125 \u2264 X < 150 \u2014 High ticket"}
     assert price_pill(40.87)["pill"] == price_range_color(40.87)["bg"]
     assert price_pill(None) is None
     # home.py's helper is the same builder
@@ -784,7 +784,7 @@ def test_observados_row_carries_setor_and_day_range(tmp_path, monkeypatch):
     # Var. (52) — the series' first close vs the last
     assert obs["var_52"] == "+36,23%"
     # the pill stays on the MAIN price only
-    assert obs["price_pill"]["range"] == "40 \u2264 X < 50"
+    assert obs["price_pill"]["range"] == "40 \u2264 X < 50 \u2014 Alta"
     for plain in ("low_day", "high_day", "low_52", "high_52"):
         assert isinstance(obs[plain], str)       # plain strings, no pill
 
@@ -841,7 +841,7 @@ def test_observados_and_positions_carry_the_pill(tmp_path, monkeypatch):
 
     ov = s.overview()
     obs = ov["tickers"][0]
-    assert obs["price_pill"]["range"] == "40 \u2264 X < 50"
+    assert obs["price_pill"]["range"] == "40 \u2264 X < 50 \u2014 Alta"
     assert "price_pill" not in obs["high_52"]      # min/max stay plain
 
     # a position: Valor Hoje carries the pill, PM does not

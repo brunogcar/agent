@@ -55,15 +55,15 @@ from typing import Optional
 #   lo: strict lower bound (lo < X). None means no lower bound (-inf).
 #   hi: inclusive upper bound (X <= hi). None means no upper bound (+inf).
 _RANGES: list[tuple[Optional[float], Optional[float], str, str, str]] = [
-    (None,  0.0,    "#EA9999", "#000", "X \u2264 0"),
-    (0.0,   0.05,   "#FFF2CC", "#000", "0 < X \u2264 0,05"),
-    (0.05,  0.1,    "#D9EAD3", "#000", "0,05 < X \u2264 0,10"),
-    (0.1,   0.2,    "#C9DAF8", "#000", "0,10 < X \u2264 0,20"),
-    (0.2,   0.3,    "#A4C2F4", "#000", "0,20 < X \u2264 0,30"),
-    (0.3,   0.4,    "#6D9EEB", "#000", "0,30 < X \u2264 0,40"),
-    (0.4,   0.5,    "#3C78D8", "#fff", "0,40 < X \u2264 0,50"),
-    (0.5,   1.0,    "#1155CC", "#fff", "0,50 < X \u2264 1,00"),
-    (1.0,   None,   "#FF0000", "#000", "X > 1,00"),
+    (None,  0.0,    "#EA9999", "#000", "X \u2264 0 \u2014 Ruim"),
+    (0.0,   0.05,   "#FFF2CC", "#000", "0 < X \u2264 0,05 \u2014 Muito baixo"),
+    (0.05,  0.1,    "#D9EAD3", "#000", "0,05 < X \u2264 0,10 \u2014 Baixo"),
+    (0.1,   0.2,    "#C9DAF8", "#000", "0,10 < X \u2264 0,20 \u2014 Razo\u00e1vel"),
+    (0.2,   0.3,    "#A4C2F4", "#000", "0,20 < X \u2264 0,30 \u2014 Bom"),
+    (0.3,   0.4,    "#6D9EEB", "#000", "0,30 < X \u2264 0,40 \u2014 Muito bom"),
+    (0.4,   0.5,    "#3C78D8", "#fff", "0,40 < X \u2264 0,50 \u2014 Excelente"),
+    (0.5,   1.0,    "#1155CC", "#fff", "0,50 < X \u2264 1,00 \u2014 Excepcional"),
+    (1.0,   None,   "#FF0000", "#000", "X > 1,00 \u2014 Suspeito"),
 ]
 
 

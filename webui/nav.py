@@ -353,3 +353,56 @@ def tool_from_slug(slug: str) -> dict | None:
     s = slug.strip().lower()
     return (_TOOLS_BY_SLUG.get(s) or _TOOLS_BY_ID.get(s)
             or _TOOLS_BY_ID.get(s.replace("-", "_")))
+
+
+# [WebUI v2.0.2] nav_catalog — the slug catalogs as ONE JSON island for
+# app.js's client-side navigation (deepNavApply/navResolve in app.js). The
+# subtab/family pills are CLIENT-SIDE switches now (the toolsFamilyNav
+# pattern — the 2.0.1 fragment/full-page re-fetch per click was the
+# "calculating everything everytime" regression), so the client must
+# resolve URL → internal ids WITHOUT duplicating the slug tables: this
+# dict renders into base.html (#nav-catalog) and both sides read the ONE
+# home. Every key form resolves (slug, legacy internal id, and the
+# underscore form — the same triple company_tab_from_slug accepts).
+# STILL IMPORTS NOTHING (the frozen boundary row set unchanged).
+def nav_catalog() -> dict:
+    """{company, mercado, macro} → the id-resolving island payload."""
+    def _keys(entry: dict) -> list[str]:
+        ks = [entry["slug"], entry["id"]]
+        underscore = entry["slug"].replace("-", "_")
+        if underscore not in ks:
+            ks.append(underscore)
+        return ks
+
+    company: dict[str, dict] = {}
+    for tab in COMPANY_TABS:
+        if tab["id"] == "visao_geral":
+            continue  # the company root — no slug segment
+        subs: dict[str, str] = {}
+        for sub in tab["subs"]:
+            for key in _keys(sub):
+                subs[key] = sub["id"]
+        entry = {
+            "id": tab["id"],
+            "default": tab["subs"][0]["id"] if tab["subs"] else "",
+            "subs": subs,
+        }
+        for key in _keys(tab):
+            company[key] = entry
+
+    mercado: dict[str, dict] = {}
+    for fam in MERCADO_FAMILIES:
+        subs = {}
+        for sub in fam["subs"]:
+            for key in _keys(sub):
+                subs[key] = sub["id"]
+        entry = {"id": fam["id"], "default": "overview", "subs": subs}
+        for key in _keys(fam):
+            mercado[key] = entry
+
+    macro: dict[str, str] = {}
+    for sub in MACRO_SUBS:
+        for key in _keys(sub):
+            macro[key] = sub["id"]
+
+    return {"company": company, "mercado": mercado, "macro": macro}

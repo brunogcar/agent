@@ -23,6 +23,16 @@ try:
 except Exception:  # pragma: no cover — the scheme module is dependency-free
     profitability_range_color = None
 
+# [v2.0.2] The MARGINS ladder (skills/_colors/margins.py — the user's
+# upload/Margem-bruta-liquida-ebit-ebitda.png: ≤0 salmão / 0–10% creme /
+# 10–20% verde / >20% azul) chips the six margin values too — "financeiro
+# and other margins" (the v1.28.9 note "the margins keep their plain
+# look" is superseded by the user's new sheet).
+try:
+    from skills._colors.margins import margins_range_color
+except Exception:  # pragma: no cover — the scheme module is dependency-free
+    margins_range_color = None
+
 
 def _prof_chip(raw) -> dict | None:
     """{bg, color, range} chip for a ROIC/ROE/ROA fraction (None when
@@ -31,6 +41,18 @@ def _prof_chip(raw) -> dict | None:
         return None
     try:
         c = profitability_range_color(float(raw))
+    except (TypeError, ValueError):
+        return None
+    return {"bg": c["bg"], "color": c["color"], "range": c["range"]} if c.get("bg") else None
+
+
+def _margins_chip(raw) -> dict | None:
+    """{bg, color, range} chip for a margin fraction (margins ladder;
+    None when the scheme is unavailable or the value is missing)."""
+    if margins_range_color is None or raw is None:
+        return None
+    try:
+        c = margins_range_color(float(raw))
     except (TypeError, ValueError):
         return None
     return {"bg": c["bg"], "color": c["color"], "range": c["range"]} if c.get("bg") else None
@@ -75,11 +97,14 @@ def build_profitability_section(ratios_dict: dict | None) -> list[dict]:
             "tooltip": _get_tooltip(key),
             "key": key,
         }
-        # [v1.28.9] The ROIC/ROE/ROA scheme chips the Retornos values
-        # (the margins keep their plain look — the scheme is the three
-        # retorno metrics' own, per the user's sheet).
+        # [v1.28.9] The ROIC/ROE/ROA scheme chips the Retornos values.
+        # [v2.0.2] The margins ladder chips the six margin values (the
+        # user's new Margem-bruta-liquida-ebit-ebitda.png sheet).
         if key in ("roe", "roa", "roic"):
             item["chip"] = _prof_chip(raw)
+        elif key in ("gross_margin", "operating_margin", "net_margin",
+                     "ebitda_margin", "ocf_margin", "fcf_margin"):
+            item["chip"] = _margins_chip(raw)
         items.append(item)
     returns_items = items[:3]
     margins_items = items[3:]

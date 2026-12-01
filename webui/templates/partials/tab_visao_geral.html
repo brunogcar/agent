@@ -10,7 +10,14 @@ Chart init via htmx:afterSettle in app.js (detects #price-chart canvas).
     <div class="reg-table">
       <div class="reg-title">Identificação</div>
       <table>
-        {% if header.cnpj %}<tr><td>CNPJ</td><td>{{ header.cnpj | replace('.', '') | replace('/', '') | replace('-', '') }}</td></tr>{% endif %}
+        {# [v2.0.2] CNPJ — the CAD mask RENDERS as-is (33.000.167/0001-01).
+           The old line stripped the punctuation with Jinja replace filters
+           (the 2.0.1 fix claimed the template stripped it but never edited
+           this line — the bug the user re-reported: "33000167000101 — still
+           not displaying as 33.000.167/0001-01"). When CAD is unreachable
+           and the bridge row carries the digits-only fallback, mask it so
+           BOTH sources read masked. #}
+        {% if header.cnpj %}<tr><td>CNPJ</td><td>{% if header.cnpj|length == 14 and header.cnpj.isdigit() %}{{ header.cnpj[0:2] }}.{{ header.cnpj[2:5] }}.{{ header.cnpj[5:8] }}/{{ header.cnpj[8:12] }}-{{ header.cnpj[12:14] }}{% else %}{{ header.cnpj }}{% endif %}</td></tr>{% endif %}
         {% if header.cd_cvm %}<tr><td>CD CVM</td><td>{{ header.cd_cvm }}</td></tr>{% endif %}
         {% if header.isin %}
         <tr><td>ISIN</td><td>
@@ -30,9 +37,13 @@ Chart init via htmx:afterSettle in app.js (detects #price-chart canvas).
     <div class="reg-table">
       <div class="reg-title">Instrumento B3</div>
       <table>
-        {% if header.market_name %}<tr><td>Mercado</td><td>{{ header.market_name }}</td></tr>{% endif %}
-        {% if header.security_category %}<tr><td>Categoria</td><td>{{ header.security_category }}</td></tr>{% endif %}
-        {% if header.b3_segment %}<tr><td>Segmento B3</td><td>{{ header.b3_segment }}</td></tr>{% endif %}
+        {# [v2.0.2] The three Instrumento B3 pills — the user's Google-Sheets
+           rules (upload/SgmtNm.png / MktNm.png / SctyCtgyNm.png): each
+           vocabulary value gets its own hue + the PT-BR label on the
+           tooltip (skills/_colors/vocab.py; falls back to plain text). #}
+        {% if header.market_name %}<tr><td>Mercado</td><td>{% if header.market_color %}<span class="v-pill" style="border-color:{{ header.market_color }};color:{{ header.market_color }};background:{{ header.market_color }}14"{% if header.market_label %} title="{{ header.market_label }}"{% endif %}>{{ header.market_name }}</span>{% else %}{{ header.market_name }}{% endif %}</td></tr>{% endif %}
+        {% if header.security_category %}<tr><td>Categoria</td><td>{% if header.security_category_color %}<span class="v-pill" style="border-color:{{ header.security_category_color }};color:{{ header.security_category_color }};background:{{ header.security_category_color }}14"{% if header.security_category_label %} title="{{ header.security_category_label }}"{% endif %}>{{ header.security_category }}</span>{% else %}{{ header.security_category }}{% endif %}</td></tr>{% endif %}
+        {% if header.b3_segment %}<tr><td>Segmento B3</td><td>{% if header.b3_segment_color %}<span class="v-pill" style="border-color:{{ header.b3_segment_color }};color:{{ header.b3_segment_color }};background:{{ header.b3_segment_color }}14"{% if header.b3_segment_label %} title="{{ header.b3_segment_label }}"{% endif %}>{{ header.b3_segment }}</span>{% else %}{{ header.b3_segment }}{% endif %}</td></tr>{% endif %}
       </table>
     </div>
     <div class="reg-table">

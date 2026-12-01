@@ -1,10 +1,14 @@
-{# [WebUI 2.0.1] The subtab BUTTONS became LINKS (the URL contract —
-   every subtab is a /webui/company/{ticker}/governanca[/<sub>] URL):
-   plain href (bookmarks, middle/ctrl-click) + hx-get the fragment
-   endpoint with ?sub= (the no-reload path — the partial re-renders
-   with the right initial subtab) + hx-push-url the page URL. The
-   Alpine x-data keeps only the initial pane visibility; the root's
-   data-subtab drives bootCompanyTabs() (app.js). #}
+{# [WebUI v2.0.2] The subtab LINKS keep their real URLs but switch
+   CLIENT-SIDE now (the toolsFamilyNav pattern — the 2.0.1 fragment
+   re-fetch per click destroyed the panes' loaded state and re-
+   calculated everything on every switch): plain href (bookmarks,
+   middle/ctrl-click, no-JS) + data-nav-sub (the internal id —
+   app.js's deepNavApply switches the Alpine pane, boots the loader
+   and pushState's the URL; back/forward re-apply) + data-lazy (the
+   hover/focus prefetch — the v1.5 instant-click feel). The pane
+   visibility is SERVER-driven: only the NON-initial panes render
+   style="display:none" (the deep link's pane is visible from the
+   first paint). #}
 {# webui/templates/partials/tab_governance.html — Governança tab (CGVN).
 
 [v1.26 fix 1] Governança is the Código de Melhores Práticas
@@ -25,17 +29,13 @@ info, but they are not supposed to be together, different purpose".
 <div class="tab-governance" x-data="{ subtab: '{{ subtab or 'overview' }}' }" data-subtab="{{ subtab or 'overview' }}">
   <nav class="subtab-nav">
     <a class="subtab-btn{{ ' active' if (subtab or 'overview') == 'overview' else '' }}"
-       href="/webui/company/{{ ticker }}/governanca"
-       hx-get="/api/webui/company/{{ ticker }}/tab/governance?sub=overview"
-       hx-target="#tab-content"
-       hx-swap="innerHTML"
-       hx-push-url="/webui/company/{{ ticker }}/governanca">Visão Geral</a>
+       data-nav-sub="overview"
+       data-lazy="gov:overview"
+       href="/webui/company/{{ ticker }}/governanca">Visão Geral</a>
     <a class="subtab-btn{{ ' active' if subtab == 'practices' else '' }}"
-       href="/webui/company/{{ ticker }}/governanca/praticas"
-       hx-get="/api/webui/company/{{ ticker }}/tab/governance?sub=practices"
-       hx-target="#tab-content"
-       hx-swap="innerHTML"
-       hx-push-url="/webui/company/{{ ticker }}/governanca/praticas">Práticas</a>
+       data-nav-sub="practices"
+       data-lazy="gov:practices"
+       href="/webui/company/{{ ticker }}/governanca/praticas">Práticas</a>
   </nav>
 
   {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}
@@ -44,7 +44,7 @@ info, but they are not supposed to be together, different purpose".
   </div>
 
   {# ── Práticas subtab (CGVN) ── #}
-  <div x-show="subtab === 'practices'" style="display: none;" id="tab-gov-practices" data-ticker="{{ ticker }}">
+  <div x-show="subtab === 'practices'"{{ ' style="display: none;"' if (subtab or 'overview') != 'practices' else '' }} id="tab-gov-practices" data-ticker="{{ ticker }}">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 </div>

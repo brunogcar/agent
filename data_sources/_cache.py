@@ -755,7 +755,14 @@ def set_cached_periods(engine_name: str, company: str, periods: list | dict,
 # [v1.28.7] gen3 — the engine fixes (DFC '6.%' scope, DRE desc_flows
 # dedup + stems, financial_result/tax exclusions, shares B3 fallback)
 # change what the Financeiro sections compute.
-_PAYLOAD_GEN = "gen3"
+# [v2.0.2] gen4 — the color-scheme round: EVERY range label gained the
+# verdict suffix ("0,20 < X ≤ 0,30 — Bom" — the user's "say like heatmap,
+# if its fair, cheap, low" ask) + the margins ladder joined the chips
+# (financials margin_chips, the fundamentals' margins items, the
+# comparison grid's Marg. rows, the screener's my/med cells) — every
+# cached chip row is stale by shape, so the generation moves once and
+# every payload rebuilds with the verdict-bearing labels.
+_PAYLOAD_GEN = "gen4"
 
 # [v1.28.7] ENGINE CODE GENERATION. Same rationale as _PAYLOAD_GEN, but
 # for the per-engine DB cache (engine_cache / engine_periods validated

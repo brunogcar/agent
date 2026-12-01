@@ -216,9 +216,16 @@ class FinancialsService:
         # same number the valuation heatmap + the Resultado TTM table
         # show). Chips are absent (None) when the value is — the client
         # renders the plain value then (the pre-2.0.1 look).
+        #
+        # [WebUI v2.0.2] The four MARGIN rows (Margem Bruta / EBITDA /
+        # EBIT / Líquida) + the DuPont box's Margem Líquida join them —
+        # the user's NEW margins sheet (upload/Margem-bruta-liquida-ebit-
+        # ebitda.png → skills/_colors/margins.py: ≤0 salmão Prejuízo /
+        # 0–10% creme Fina / 10–20% verde Saudável / >20% azul Forte).
         try:
             from skills._colors.profitability import \
                 profitability_range_color as _prof_color
+            from skills._colors.margins import margins_range_color as _marg_color
 
             def _pchip(v: Any) -> dict | None:
                 if v is None:
@@ -230,13 +237,33 @@ class FinancialsService:
                 return ({"bg": c["bg"], "color": c["color"],
                          "range": c["range"]} if c.get("bg") else None)
 
+            def _mchip(v: Any) -> dict | None:
+                if v is None:
+                    return None
+                try:
+                    c = _marg_color(float(v))
+                except (TypeError, ValueError):
+                    return None
+                return ({"bg": c["bg"], "color": c["color"],
+                         "range": c["range"]} if c.get("bg") else None)
+
             ttm_ratios = ((result.get("ttm") or {}).get("ratios")) or {}
-            roic_val = ((result.get("ratios") or {}).get("roic"))
+            fin_ratios = result.get("ratios") or {}
+            roic_val = fin_ratios.get("roic")
             result["roic"] = roic_val
             result["margin_chips"] = {
                 "roe": _pchip(ttm_ratios.get("roe")),
                 "roa": _pchip(ttm_ratios.get("roa")),
                 "roic": _pchip(roic_val),
+                # [v2.0.2] the margins ladder (the user's new sheet)
+                "marg_bruta": _mchip(ttm_ratios.get("marg_bruta")),
+                "marg_ebitda": _mchip(ttm_ratios.get("marg_ebitda")),
+                "marg_ebit": _mchip(ttm_ratios.get("marg_ebit")),
+                "marg_liquida": _mchip(ttm_ratios.get("marg_liquida")),
+                "dupont_marg_liquida": _mchip(
+                    fin_ratios.get("net_margin")
+                    if fin_ratios.get("net_margin") is not None
+                    else fin_ratios.get("margem_liquida")),
             }
         except Exception as e:
             result["roic"] = None

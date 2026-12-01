@@ -60,9 +60,16 @@ from webui.adapters.contract import price_pill as _pill
 # ROIC-ROE-ROA .png) joined to the comparison grid's Div Yield /
 # Payout / ROE / ROA rows as chips, the same {bg, color, range} shape
 # the DPA chips ride (skills/_colors — the single source of truth).
+# [v2.0.2] The round the user re-asked for ("you forgot to apply some
+# of the color schemes to comparaçao e screener"): the MARGINS ladder
+# (upload/Margem-bruta-liquida-ebit-ebitda.png → skills/_colors/
+# margins.py) joins the three margin rows, and the DPA ladder (the
+# same scheme the dividendos tables wear) joins the DPA row.
 from skills._colors.payout import payout_range_color
 from skills._colors.divyield import divyield_range_color
 from skills._colors.profitability import profitability_range_color
+from skills._colors.margins import margins_range_color
+from skills._colors.dpa import dpa_range_color
 
 # Row label -> range-scheme resolver (the rows the user's sheets cover).
 _RANGE_ROWS: dict[str, Any] = {
@@ -70,6 +77,10 @@ _RANGE_ROWS: dict[str, Any] = {
     "Payout": payout_range_color,
     "ROE": profitability_range_color,
     "ROA": profitability_range_color,
+    "Marg. Bruta": margins_range_color,
+    "Marg. EBITDA": margins_range_color,
+    "Marg. Líquida": margins_range_color,
+    "DPA": dpa_range_color,
 }
 
 # B3 ticker shape (same rule as api.py's Ticker path param).

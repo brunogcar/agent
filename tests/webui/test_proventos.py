@@ -166,7 +166,7 @@ def test_proventos_payload_carries_colors():
         {"type": "Dividendo", "type_key": "div", "rate": 1.13},
     ]
     out = ps._dpa_color(1.13)
-    assert out["bg"] == "#93B1E8" and out["range"] == "1.0 < X ≤ 2.0"
+    assert out["bg"] == "#93B1E8" and out["range"] == "1.0 < X ≤ 2.0 — Bom"
     pal = ps._prov_palette()
     assert pal["div"]["bg"] == "#F9CEA2"
     assert ps._evento_color("DESDOBRAMENTO")["bg"] == "#38761D"
@@ -234,7 +234,7 @@ def test_proventos_resumo_rows_wear_their_chips():
     assert right["Tipo"]["chip"]["bg"] == "#ECA6A6"
     # Valor por ação — the DPA ladder
     assert left["Valor por ação"]["chip"]["bg"] == "#93B1E8"
-    assert left["Valor por ação"]["chip"]["range"] == "1.0 < X ≤ 2.0"
+    assert left["Valor por ação"]["chip"]["range"] == "1.0 < X ≤ 2.0 — Bom"
     assert right["Valor por ação"]["chip"]["bg"] == "#C8D6F5"   # 0.50 band
     # Yield na data-ex — the dividend-yield ladder (0.031 → pale gold)
     assert left["Yield na data-ex"]["chip"]["bg"] == "#FFE599"
@@ -273,7 +273,7 @@ def test_proventos_anual_yield_column_wears_the_divyield_chip():
     y26 = rows["2026"]
     assert y26[-1] == {"text": "11,30%",
                        "chip": {"bg": "#C9DAF8", "color": "#000",
-                                "range": "0,10 < X ≤ 0,20"}}
+                                "range": "0,10 < X ≤ 0,20 — Alto"}}
     # the Total cell keeps its DPA shape (unchanged contract)
     assert y26[5]["dpa"]["bg"] == "#93B1E8"
 

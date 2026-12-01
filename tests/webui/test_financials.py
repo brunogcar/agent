@@ -208,9 +208,15 @@ def test_payload_cache_generation_stamp():
     [v1.28.7] Both generations bumped: the payload tag (gen2 → gen3) and
     the NEW engine-cache tag (_ENGINE_GEN) that rides every per-engine
     fingerprint — the DFC-scope/DRE-stems/shares-fallback round changes
-    what both caches compute."""
+    what both caches compute.
+
+    [v2.0.2] The payload tag moved again (gen3 → gen4): every range
+    label gained the VERDICT suffix ("0,20 < X ≤ 0,30 — Bom") + the
+    margins ladder joined the chips — every cached chip row is stale
+    by shape. The engine tag stays g2 (the ENGINE computations did
+    not change)."""
     from data_sources import _cache as dc
-    assert dc._PAYLOAD_GEN == "gen3"
+    assert dc._PAYLOAD_GEN == "gen4"
     assert dc._ENGINE_GEN == "g2"
     assert dc.webui_fingerprint.__doc__ is not None
     assert "GENERATION" in dc.webui_fingerprint.__doc__

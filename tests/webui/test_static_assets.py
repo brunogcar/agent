@@ -174,10 +174,11 @@ def test_css_and_asset_versions():
                 ".scr-pos-top", ".scr-filterbar", ".scr-filter-input",
                 ".scr-head-tools", ".scr-copy-btn"):
         assert cls in _CSS, f"{cls} missing from app.css"
-    # the cache-busting bump ([v1.28.12] moved to v=99 — the review
-    # round's assets: the importCell sink fix)
-    assert "app.js?v=99" in _BASE
-    assert "app.css?v=99" in _BASE
+    # the cache-busting bump ([v2.0.2] moved to v=102 — the deep-nav
+    # round's assets: the client-side subtab switching; v99→101 were
+    # the v1.28.12 + 2.0.0/2.0.1 bumps this pin failed to follow)
+    assert "app.js?v=102" in _BASE
+    assert "app.css?v=102" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -230,12 +231,12 @@ def test_js_pill_alignment_and_pill_builder():
 def test_css_vpill_shape_exists():
     """The .v-pill shape-only class (the .ins-pill twin) + the
     identity-card size variant exist in app.css; the cache-bust bump
-    (?v=99 — [v1.28.12] bumped it) shipped the round."""
+    (?v=102 — [v2.0.2] bumped it) shipped the round."""
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(encoding="utf-8")
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=99" in base and "app.css?v=99" in base
+    assert "app.js?v=102" in base and "app.css?v=102" in base
     assert "v1.28.6" in base
 
 

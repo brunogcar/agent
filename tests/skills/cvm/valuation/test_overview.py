@@ -49,7 +49,7 @@ def test_mercado_dpa_row_wears_the_dpa_chip():
                          "Métricas de Mercado")
     dpa = next(r for r in rows if r["label"] == "DPA (TTM)")
     assert dpa["chip"] == {"bg": "#4E86D8", "color": "#000",
-                           "range": "2.0 < X ≤ 3.0"}
+                           "range": "2.0 < X ≤ 3.0 — Bom, alto"}
     # Every other row stays plain (no chip key at all).
     pl = next(r for r in rows if r["label"] == "P/L")
     assert "chip" not in pl
@@ -102,7 +102,7 @@ def test_all_metrics_dpa_row_wears_the_dpa_chip():
     from webui.services.valuation import ValuationService
     chip = ValuationService._dpa_chip_for("dpa", 2.5)
     assert chip == {"bg": "#4E86D8", "color": "#000",
-                    "range": "2.0 < X ≤ 3.0"}
+                    "range": "2.0 < X ≤ 3.0 — Bom, alto"}
     # Only the dpa key chips; a None value never does.
     assert ValuationService._dpa_chip_for("lpa", 2.5) is None
     assert ValuationService._dpa_chip_for("dpa", None) is None

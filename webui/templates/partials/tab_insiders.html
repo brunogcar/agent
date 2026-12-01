@@ -1,10 +1,14 @@
-{# [WebUI 2.0.1] The subtab BUTTONS became LINKS (the URL contract —
-   every subtab is a /webui/company/{ticker}/insiders[/<sub>] URL):
-   plain href (bookmarks, middle/ctrl-click) + hx-get the fragment
-   endpoint with ?sub= (the no-reload path — the partial re-renders
-   with the right initial subtab) + hx-push-url the page URL. The
-   Alpine x-data keeps only the initial pane visibility; the root's
-   data-subtab drives bootCompanyTabs() (app.js). #}
+{# [WebUI v2.0.2] The subtab LINKS keep their real URLs but switch
+   CLIENT-SIDE now (the toolsFamilyNav pattern — the 2.0.1 fragment
+   re-fetch per click destroyed the panes' loaded state and re-
+   calculated everything on every switch): plain href (bookmarks,
+   middle/ctrl-click, no-JS) + data-nav-sub (the internal id —
+   app.js's deepNavApply switches the Alpine pane, boots the loader
+   and pushState's the URL; back/forward re-apply) + data-lazy (the
+   hover/focus prefetch — the v1.5 instant-click feel). The pane
+   visibility is SERVER-driven: only the NON-initial panes render
+   style="display:none" (the deep link's pane is visible from the
+   first paint). #}
 {# webui/templates/partials/tab_insiders.html — Insiders tab with subtabs.
 
 [WebUI v1.10] The CVM insider-trading view — a reorganized take on the
@@ -41,41 +45,29 @@ valSectionsHtml / mountValCharts in app.js) via /sections/insiders:<sub>.
 <div class="tab-insiders" x-data="{ subtab: '{{ subtab or 'overview' }}' }" data-subtab="{{ subtab or 'overview' }}">
   <nav class="subtab-nav">
     <a class="subtab-btn{{ ' active' if (subtab or 'overview') == 'overview' else '' }}"
-       href="/webui/company/{{ ticker }}/insiders"
-       hx-get="/api/webui/company/{{ ticker }}/tab/insiders?sub=overview"
-       hx-target="#tab-content"
-       hx-swap="innerHTML"
-       hx-push-url="/webui/company/{{ ticker }}/insiders">Visão Geral</a>
+       data-nav-sub="overview"
+       data-lazy="ins:overview"
+       href="/webui/company/{{ ticker }}/insiders">Visão Geral</a>
     <a class="subtab-btn{{ ' active' if subtab == 'transactions' else '' }}"
-       href="/webui/company/{{ ticker }}/insiders/movimentacoes"
-       hx-get="/api/webui/company/{{ ticker }}/tab/insiders?sub=transactions"
-       hx-target="#tab-content"
-       hx-swap="innerHTML"
-       hx-push-url="/webui/company/{{ ticker }}/insiders/movimentacoes">Movimentações</a>
+       data-nav-sub="transactions"
+       data-lazy="ins:transactions"
+       href="/webui/company/{{ ticker }}/insiders/movimentacoes">Movimentações</a>
     <a class="subtab-btn{{ ' active' if subtab == 'by_role' else '' }}"
-       href="/webui/company/{{ ticker }}/insiders/por-cargo"
-       hx-get="/api/webui/company/{{ ticker }}/tab/insiders?sub=by_role"
-       hx-target="#tab-content"
-       hx-swap="innerHTML"
-       hx-push-url="/webui/company/{{ ticker }}/insiders/por-cargo">Por Cargo</a>
+       data-nav-sub="by_role"
+       data-lazy="ins:by_role"
+       href="/webui/company/{{ ticker }}/insiders/por-cargo">Por Cargo</a>
     <a class="subtab-btn{{ ' active' if subtab == 'by_tipo' else '' }}"
-       href="/webui/company/{{ ticker }}/insiders/por-tipo"
-       hx-get="/api/webui/company/{{ ticker }}/tab/insiders?sub=by_tipo"
-       hx-target="#tab-content"
-       hx-swap="innerHTML"
-       hx-push-url="/webui/company/{{ ticker }}/insiders/por-tipo">Por Tipo</a>
+       data-nav-sub="by_tipo"
+       data-lazy="ins:by_tipo"
+       href="/webui/company/{{ ticker }}/insiders/por-tipo">Por Tipo</a>
     <a class="subtab-btn{{ ' active' if subtab == 'by_ativo' else '' }}"
-       href="/webui/company/{{ ticker }}/insiders/por-ativo"
-       hx-get="/api/webui/company/{{ ticker }}/tab/insiders?sub=by_ativo"
-       hx-target="#tab-content"
-       hx-swap="innerHTML"
-       hx-push-url="/webui/company/{{ ticker }}/insiders/por-ativo">Por Ativo</a>
+       data-nav-sub="by_ativo"
+       data-lazy="ins:by_ativo"
+       href="/webui/company/{{ ticker }}/insiders/por-ativo">Por Ativo</a>
     <a class="subtab-btn{{ ' active' if subtab == 'monthly' else '' }}"
-       href="/webui/company/{{ ticker }}/insiders/mensal"
-       hx-get="/api/webui/company/{{ ticker }}/tab/insiders?sub=monthly"
-       hx-target="#tab-content"
-       hx-swap="innerHTML"
-       hx-push-url="/webui/company/{{ ticker }}/insiders/mensal">Mensal</a>
+       data-nav-sub="monthly"
+       data-lazy="ins:monthly"
+       href="/webui/company/{{ ticker }}/insiders/mensal">Mensal</a>
   </nav>
 
   {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}
@@ -84,27 +76,27 @@ valSectionsHtml / mountValCharts in app.js) via /sections/insiders:<sub>.
   </div>
 
   {# ── Movimentações ── #}
-  <div x-show="subtab === 'transactions'" style="display: none;" id="tab-ins-transactions" data-ticker="{{ ticker }}">
+  <div x-show="subtab === 'transactions'"{{ ' style="display: none;"' if (subtab or 'overview') != 'transactions' else '' }} id="tab-ins-transactions" data-ticker="{{ ticker }}">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 
   {# ── Por Cargo ── #}
-  <div x-show="subtab === 'by_role'" style="display: none;" id="tab-ins-by_role" data-ticker="{{ ticker }}">
+  <div x-show="subtab === 'by_role'"{{ ' style="display: none;"' if (subtab or 'overview') != 'by_role' else '' }} id="tab-ins-by_role" data-ticker="{{ ticker }}">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 
   {# ── Por Tipo [v1.26.1] — the by_role twin on the movement-type axis ── #}
-  <div x-show="subtab === 'by_tipo'" style="display: none;" id="tab-ins-by_tipo" data-ticker="{{ ticker }}">
+  <div x-show="subtab === 'by_tipo'"{{ ' style="display: none;"' if (subtab or 'overview') != 'by_tipo' else '' }} id="tab-ins-by_tipo" data-ticker="{{ ticker }}">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 
   {# ── Por Ativo [v1.28.6] — the by_tipo twin on the asset-class axis ── #}
-  <div x-show="subtab === 'by_ativo'" style="display: none;" id="tab-ins-by_ativo" data-ticker="{{ ticker }}">
+  <div x-show="subtab === 'by_ativo'"{{ ' style="display: none;"' if (subtab or 'overview') != 'by_ativo' else '' }} id="tab-ins-by_ativo" data-ticker="{{ ticker }}">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 
   {# ── Mensal ── #}
-  <div x-show="subtab === 'monthly'" style="display: none;" id="tab-ins-monthly" data-ticker="{{ ticker }}">
+  <div x-show="subtab === 'monthly'"{{ ' style="display: none;"' if (subtab or 'overview') != 'monthly' else '' }} id="tab-ins-monthly" data-ticker="{{ ticker }}">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 </div>

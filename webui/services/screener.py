@@ -640,7 +640,16 @@ class ScreenerService:
 
     def _vs_rows(self, subject: dict[str, Any],
                  entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """The Meu Valor × Mediana table — one row per metric."""
+        """The Meu Valor × Mediana table — one row per metric.
+
+        [v2.0.2] The rows whose labels have a range scheme (the
+        comparison grid's _RANGE_ROWS — the user's "forgot to apply
+        some of the color schemes to … screener" round) carry
+        ``my_chip``/``med_chip`` — the same {bg, color, range} shape the
+        comparison grid's cells + the medians cells wear, so the My
+        Value × Median cells read on the same color language.
+        """
+        from webui.services.comparison import _RANGE_ROWS as _cmp_range_rows
         rows = []
         for label, candidates, spec, direction, tip in self._METRICS:
             mine = _row_value(subject, candidates)
@@ -676,14 +685,34 @@ class ScreenerService:
             pos_fmt = (f"{pos_rank}º de {pos_of}"
                        if pos_rank is not None and pos_of is not None
                        else "—")
+            # [v2.0.2] The scheme chips for the Meu Valor / Mediana cells
+            # (the labels the user's sheets cover — ROE/ROA/margins/
+            # Div Yield ride the same resolvers the medians + the
+            # comparison grid use; no scheme → None → plain value).
+            resolver = _cmp_range_rows.get(label)
+
+            def _cell_chip(v: Any) -> dict | None:
+                if resolver is None or v is None:
+                    return None
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    return None
+                if v != v:  # NaN guard
+                    return None
+                try:
+                    return resolver(float(v))
+                except (TypeError, ValueError):
+                    return None
+
             rows.append({
                 "label": label,
                 "tip": tip,
                 "fmt": spec,
                 "my": mine,
                 "my_fmt": _fmt(mine, spec),
+                "my_chip": _cell_chip(mine),
                 "med": med,
                 "med_fmt": _fmt(med, spec),
+                "med_chip": _cell_chip(med),
                 "delta": delta,
                 "delta_fmt": _fmt(delta, "pct") if delta is not None else "—",
                 "verdict": self._verdict(direction, mine, med, positive_only),

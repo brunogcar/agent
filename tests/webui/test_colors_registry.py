@@ -234,7 +234,7 @@ def test_payout_scheme_user_bands():
     flag), pink->cream->sage through the 0-1 corridor, blues > 1."""
     from skills._colors.payout import payout_range_color, payout_range_label
     assert payout_range_color(-0.01) == {"bg": "#CC0000", "color": "#fff",
-                                         "range": "X \u2264 0"}
+                                         "range": "X \u2264 0 \u2014 Sem distribui\u00e7\u00e3o"}
     assert payout_range_color(0.0)["bg"] == "#CC0000"     # 0 = distributes nothing
     assert payout_range_color(0.10)["bg"] == "#F4CCCC"
     assert payout_range_color(0.30)["bg"] == "#FFF2CC"
@@ -243,10 +243,10 @@ def test_payout_scheme_user_bands():
     assert payout_range_color(1.50)["bg"] == "#A4C2F4"
     assert payout_range_color(3.00)["bg"] == "#6D9EEB"
     assert payout_range_color(6.00) == {"bg": "#3C78D8", "color": "#fff",
-                                        "range": "X > 5,00"}
+                                        "range": "X > 5,00 \u2014 Insustent\u00e1vel"}
     # boundaries are half-open (lo < X <= hi) — 0.25 sits in the SECOND band
     assert payout_range_color(0.25)["bg"] == "#F4CCCC"
-    assert payout_range_label(0.25) == "0 < X \u2264 0,25"
+    assert payout_range_label(0.25) == "0 < X \u2264 0,25 \u2014 Baixa"
     assert payout_range_color(None)["bg"] == ""
 
 
@@ -263,13 +263,13 @@ def test_divyield_scheme_gold_ladder_and_green_sweet_spot():
     # the sweet spot — the ONLY green in the whole family
     sweet = divyield_range_color(0.08)
     assert sweet == {"bg": "#6AA84F", "color": "#000",
-                     "range": "0,075 < X \u2264 0,10"}
+                     "range": "0,075 < X \u2264 0,10 \u2014 Muito bom"}
     assert divyield_range_color(0.15)["bg"] == "#C9DAF8"
     assert divyield_range_color(0.25)["bg"] == "#A4C2F4"
     assert divyield_range_color(0.35)["bg"] == "#6D9EEB"
     assert divyield_range_color(0.45) == {"bg": "#3C78D8", "color": "#fff",
-                                          "range": "X > 0,40"}
-    assert divyield_range_label(0.10) == "0,075 < X \u2264 0,10"
+                                          "range": "X > 0,40 \u2014 Raro, cuidado"}
+    assert divyield_range_label(0.10) == "0,075 < X \u2264 0,10 \u2014 Muito bom"
     assert divyield_range_color(None)["bg"] == ""
 
 
@@ -288,12 +288,12 @@ def test_profitability_scheme_blue_ladder_red_closer():
     assert profitability_range_color(0.25)["bg"] == "#A4C2F4"
     assert profitability_range_color(0.35)["bg"] == "#6D9EEB"
     assert profitability_range_color(0.45) == {"bg": "#3C78D8", "color": "#fff",
-                                               "range": "0,40 < X \u2264 0,50"}
+                                               "range": "0,40 < X \u2264 0,50 \u2014 Excelente"}
     assert profitability_range_color(0.80) == {"bg": "#1155CC", "color": "#fff",
-                                               "range": "0,50 < X \u2264 1,00"}
+                                               "range": "0,50 < X \u2264 1,00 \u2014 Excepcional"}
     alarm = profitability_range_color(1.20)
-    assert alarm == {"bg": "#FF0000", "color": "#000", "range": "X > 1,00"}
-    assert profitability_range_label(0.80) == "0,50 < X \u2264 1,00"
+    assert alarm == {"bg": "#FF0000", "color": "#000", "range": "X > 1,00 \u2014 Suspeito"}
+    assert profitability_range_label(0.80) == "0,50 < X \u2264 1,00 \u2014 Excepcional"
     assert profitability_range_color(None)["bg"] == ""
 
 

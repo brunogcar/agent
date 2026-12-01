@@ -272,9 +272,9 @@ def test_distribution_chart_counts_match_input(monkeypatch):
     by_label = dict(zip(labels, counts))
     # 3 mock stocks -> 3 non-zero buckets.
     assert sum(counts) == 3
-    assert by_label["30 \u2264 X < 40"] == 1   # ITUB4 @ 33.20
-    assert by_label["40 \u2264 X < 50"] == 1   # PETR4 @ 44.30
-    assert by_label["60 \u2264 X < 70"] == 1   # VALE3 @ 61.45
+    assert by_label["30 \u2264 X < 40 \u2014 Alta"] == 1   # ITUB4 @ 33.20
+    assert by_label["40 \u2264 X < 50 \u2014 Alta"] == 1   # PETR4 @ 44.30
+    assert by_label["60 \u2264 X < 70 \u2014 Premium"] == 1   # VALE3 @ 61.45
 
 
 def test_distribution_chart_bar_colors_match_price_palette(monkeypatch):

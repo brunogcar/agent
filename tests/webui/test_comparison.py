@@ -591,9 +591,9 @@ def test_build_groups_range_chips_on_fundamentalist_rows():
     # sage (0.05-0.075, JUST below the green sweet spot)
     dy = rows["Div Yield"]["chips"]
     assert dy[0]["bg"] == "#C9DAF8"
-    assert dy[0]["range"] == "0,10 < X \u2264 0,20"
+    assert dy[0]["range"] == "0,10 < X \u2264 0,20 \u2014 Alto"
     assert dy[1]["bg"] == "#D9EAD3"
-    assert dy[1]["range"] == "0,05 < X \u2264 0,075"
+    assert dy[1]["range"] == "0,05 < X \u2264 0,075 \u2014 Bom"
 
     # Payout: PETR 0.55 -> 0.50-0.75 sage; VALE 1.0 -> 0.75-1.00 pale
     # blue (pays exactly all its earnings)

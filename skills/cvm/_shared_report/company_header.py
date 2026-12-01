@@ -327,6 +327,27 @@ def build_company_header(company: str) -> dict:
             header["b3_segment"] = row["SgmtNm"] or ""
             header["market_name"] = row["MktNm"] or ""
             header["security_category"] = row["SctyCtgyNm"] or ""
+            # [v2.0.2] The Instrumento B3 pills — the user's Google-Sheets
+            # rules (upload/SgmtNm.png + MktNm.png + SctyCtgyNm.png — the
+            # same class of scheme the ISIN/ticker pills ride): each
+            # vocabulary value gets its own hue, the PT-BR label rides
+            # the tooltip (skills/_colors/vocab.py — the ONE home).
+            try:
+                from skills._colors.vocab import (
+                    sgmt_name_color, sgmt_name_label,
+                    mkt_name_color, mkt_name_label,
+                    scty_ctgy_color, scty_ctgy_label,
+                )
+                header["b3_segment_color"] = sgmt_name_color(header["b3_segment"])
+                header["b3_segment_label"] = sgmt_name_label(header["b3_segment"])
+                header["market_color"] = mkt_name_color(header["market_name"])
+                header["market_label"] = mkt_name_label(header["market_name"])
+                header["security_category_color"] = scty_ctgy_color(
+                    header["security_category"])
+                header["security_category_label"] = scty_ctgy_label(
+                    header["security_category"])
+            except Exception:
+                pass
         conn.close()
     except Exception:
         pass

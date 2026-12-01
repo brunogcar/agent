@@ -14,6 +14,9 @@ Schemes defined here:
   - ATIVO_COLORS / ativo_color()    — Insiders Tipo_Ativo (NEW v1.28.6)
   - TICKER_SUFFIX_COLORS / ticker_suffix_color() — B3 ticker endings (NEW)
   - ISIN_TYPE_COLORS  / isin_type_color()        — ISIN security-type codes (NEW)
+  - SGMT_NAME_COLORS / MKT_NAME_COLORS / SCTY_CTGY_COLORS + their
+    *_color()/_label() helpers — the B3 instrument vocabulary (NEW
+    v2.0.2 — the Instrumento B3 pills: SgmtNm, MktNm, SctyCtgyNm)
 
 The ticker-suffix + ISIN palettes follow the user's Google-Sheets
 conditional-formatting rules (pastel yellows/greens/blues/purples/pinks
@@ -139,6 +142,126 @@ ISIN_TYPE_LABELS: dict[str, str] = {
     "BDR": "BDR — Brazilian Depositary Receipt",
     "CTF": "CTF — Fundo negociado em bolsa (ETF)",
     "PA": "PA — Preferencial Classe A (formato novo de ISIN)",
+}
+
+# ── B3 instrument vocabulary (NEW v2.0.2 — the user's Google-Sheets rules) ─
+# The three Instrumento B3 fields of the company header (B3's instruments.db
+# reference columns): MktNm (Mercado), SctyCtgyNm (Categoria) and SgmtNm
+# (Segmento B3). The user's Sheets colors (upload/SgmtNm.png, MktNm.png,
+# SctyCtgyNm.png) are Google-Sheets fills — translated to the pill style's
+# medium-strong hues (the ticker/ISIN precedent: the 8%-alpha background
+# stays visible and the text stays readable), keeping each map's own rainbow
+# ordering. Anything outside a vocabulary gets the stable hash fallback.
+
+# SgmtNm — the B3 segment (upload/SgmtNm.png: CASH brick red → ODD LOT coral
+# → Equity Block pink → EQUITY FORWARD orange → FINANCIAL yellow →
+# AGRIBUSINESS green → FORWARD teal → METAL sky → EQUITY CALL violet →
+# EQUITY PUT orchid → ETF PRIMARY MARKET white).
+SGMT_NAME_COLORS: dict[str, str] = {
+    "CASH": "#c0392b",                  # mercado à vista (dinheiro)
+    "ODD LOT": "#d65c5c",              # mercado fracionário
+    "EQUITY BLOCK TRADING LOT": "#cc6f6f",  # bloco de equidades
+    "EQUITY FORWARD": "#d97706",       # termo de ações
+    "FINANCIAL": "#ca8a04",            # financeiro
+    "AGRIBUSINESS": "#65a30d",          # agroindústria
+    "FORWARD": "#0891b2",              # termo
+    "METAL": "#0369a1",                # metal
+    "EQUITY CALL": "#7c3aed",          # call de ações
+    "EQUITY PUT": "#be185d",            # put de ações
+    "ETF PRIMARY MARKET": "#64748b",   # mercado primário de ETF (neutro)
+}
+
+SGMT_NAME_LABELS: dict[str, str] = {
+    "CASH": "CASH — Mercado à vista (dinheiro)",
+    "ODD LOT": "ODD LOT — Mercado fracionário",
+    "EQUITY BLOCK TRADING LOT": "Equity Block Trading Lot — Bloco de negociações de equidades",
+    "EQUITY FORWARD": "EQUITY FORWARD — Termo de ações",
+    "FINANCIAL": "FINANCIAL — Financeiro",
+    "AGRIBUSINESS": "AGRIBUSINESS — Agroindústria",
+    "FORWARD": "FORWARD — Termo",
+    "METAL": "METAL — Metal",
+    "EQUITY CALL": "EQUITY CALL — Call de ações",
+    "EQUITY PUT": "EQUITY PUT — Put de ações",
+    "ETF PRIMARY MARKET": "ETF Primary Market — Mercado primário de ETF",
+}
+
+# MktNm — the B3 market (upload/MktNm.png: the red → orange → yellow → green
+# → cyan → blue → purple → magenta rainbow, EQUITY-CASH the dark-red anchor).
+MKT_NAME_COLORS: dict[str, str] = {
+    "EQUITY-CASH": "#991b1b",       # ações à vista (vermelho escuro)
+    "EQUITY-DERIVATE": "#dc2626",  # ações — derivativos
+    "FUTURE": "#ea580c",           # futuro
+    "OPTIONS ON FUTURE": "#ca8a04",  # opções sobre futuro
+    "OPTIONS ON SPOT": "#16a34a",   # opções sobre à vista
+    "METAL": "#0891b2",            # metal
+    "SPOT": "#2563eb",             # à vista
+    "FORWARD": "#7c3aed",          # termo
+    "FIXED INCOME": "#c026d3",     # renda fixa
+}
+
+MKT_NAME_LABELS: dict[str, str] = {
+    "EQUITY-CASH": "Equity-Cash — Ações à vista",
+    "EQUITY-DERIVATE": "Equity-Derivate — Ações (derivativos)",
+    "FUTURE": "FUTURE — Futuro",
+    "OPTIONS ON FUTURE": "Options on Future — Opções sobre futuro",
+    "OPTIONS ON SPOT": "Options on Spot — Opções sobre à vista",
+    "METAL": "METAL — Metal",
+    "SPOT": "SPOT — À vista",
+    "FORWARD": "FORWARD — Termo",
+    "FIXED INCOME": "Fixed Income — Renda fixa",
+}
+
+# SctyCtgyNm — the B3 security category (upload/SctyCtgyNm.png: the 22-rule
+# salmon → pink → peach → yellow → sage → green → lavender → steel → violet
+# → sky → periwinkle → teal → gold → coral → raspberry rainbow).
+SCTY_CTGY_COLORS: dict[str, str] = {
+    "FUNDS": "#f43f5e",
+    "SHARES": "#f472b6",
+    "BDR": "#fb923c",
+    "COMMON EQUITIES": "#facc15",
+    "RECEIPTS": "#a3e635",
+    "ETF FOREIGN INDEX": "#4ade80",
+    "UNIT": "#2dd4bf",
+    "RIGHTS": "#38bdf8",
+    "WARRANT": "#818cf8",
+    "STOCK FUTURE": "#f87171",
+    "ROLLOVER": "#e879f9",
+    "ETF EQUITIES": "#a78bfa",
+    "INDEX": "#60a5fa",
+    "FORWARD RATE": "#7dd3fc",
+    "FORWARD POINTS": "#5eead4",
+    "FORW/FUT GOLD": "#86efac",
+    "FX SWAP": "#fde047",
+    "VOLATILITY": "#fdba74",
+    "OPTION ON EQUITIES": "#fb7185",
+    "OPTION ON INDEX": "#ef4444",
+    "FIXED INCOME TRADABLE": "#b91c1c",
+    "ETF PRIMARY MARKET": "#e11d48",
+}
+
+SCTY_CTGY_LABELS: dict[str, str] = {
+    "FUNDS": "FUNDS — Fundos",
+    "SHARES": "SHARES — Ações",
+    "BDR": "BDR — Brazilian Depositary Receipt",
+    "COMMON EQUITIES": "Common Equities — Ações (classe comum)",
+    "RECEIPTS": "RECEIPTS — Recibos",
+    "ETF FOREIGN INDEX": "ETF Foreign Index — ETF de índice estrangeiro",
+    "UNIT": "UNIT — Units (ação + bônus de subscrição)",
+    "RIGHTS": "RIGHTS — Direitos (subscrição)",
+    "WARRANT": "WARRANT — Warrants",
+    "STOCK FUTURE": "Stock Future — Futuro de ações",
+    "ROLLOVER": "ROLLOVER — Rollover",
+    "ETF EQUITIES": "ETF Equities — ETF de ações",
+    "INDEX": "INDEX — Índice",
+    "FORWARD RATE": "Forward Rate — Taxa a termo",
+    "FORWARD POINTS": "Forward Points — Pontos a termo",
+    "FORW/FUT GOLD": "Forw/Fut Gold — Termo/futuro de ouro",
+    "FX SWAP": "FX Swap — Swap cambial",
+    "VOLATILITY": "VOLATILITY — Volatilidade",
+    "OPTION ON EQUITIES": "Option on Equities — Opção sobre ações",
+    "OPTION ON INDEX": "Option on Index — Opção sobre índice",
+    "FIXED INCOME TRADABLE": "Fixed Income Tradable — Renda fixa negociável",
+    "ETF PRIMARY MARKET": "ETF Primary Market — Mercado primário de ETF",
 }
 
 # Fallback rotation for values outside the vocabularies: a stable hash
@@ -278,11 +401,68 @@ def isin_type_label(isin: Any) -> str:
     return ISIN_TYPE_LABELS.get(isin_type(isin), "")
 
 
+def _vocab_hit(value: Any, colors: dict[str, str]) -> str | None:
+    """Case-insensitive vocabulary lookup (B3 reference values ship in
+    mixed case — "Equity Block Trading Lot", "CASH", …)."""
+    v = (value or "").strip()
+    if not v:
+        return None
+    return colors.get(v) or colors.get(v.upper())
+
+
+def sgmt_name_color(segment: Any) -> str:
+    """Stable pill color for a B3 SgmtNm value (vocabulary + fallback)."""
+    hit = _vocab_hit(segment, SGMT_NAME_COLORS)
+    if hit:
+        return hit
+    return _fallback_color(str(segment or "").strip().upper())
+
+
+def sgmt_name_label(segment: Any) -> str:
+    """PT-BR label for a B3 SgmtNm value ("" when unknown)."""
+    v = (segment or "").strip()
+    return SGMT_NAME_LABELS.get(v) or SGMT_NAME_LABELS.get(v.upper(), "")
+
+
+def mkt_name_color(market: Any) -> str:
+    """Stable pill color for a B3 MktNm value (vocabulary + fallback)."""
+    hit = _vocab_hit(market, MKT_NAME_COLORS)
+    if hit:
+        return hit
+    return _fallback_color(str(market or "").strip().upper())
+
+
+def mkt_name_label(market: Any) -> str:
+    """PT-BR label for a B3 MktNm value ("" when unknown)."""
+    v = (market or "").strip()
+    return MKT_NAME_LABELS.get(v) or MKT_NAME_LABELS.get(v.upper(), "")
+
+
+def scty_ctgy_color(category: Any) -> str:
+    """Stable pill color for a B3 SctyCtgyNm value (vocab + fallback)."""
+    hit = _vocab_hit(category, SCTY_CTGY_COLORS)
+    if hit:
+        return hit
+    return _fallback_color(str(category or "").strip().upper())
+
+
+def scty_ctgy_label(category: Any) -> str:
+    """PT-BR label for a B3 SctyCtgyNm value ("" when unknown)."""
+    v = (category or "").strip()
+    return SCTY_CTGY_LABELS.get(v) or SCTY_CTGY_LABELS.get(v.upper(), "")
+
+
 __all__ = [
     "CARGO_COLORS", "TIPO_COLORS", "ATIVO_COLORS",
     "TICKER_SUFFIX_COLORS", "TICKER_SUFFIX_LABELS",
     "ISIN_TYPE_COLORS", "ISIN_TYPE_LABELS",
+    "SGMT_NAME_COLORS", "SGMT_NAME_LABELS",
+    "MKT_NAME_COLORS", "MKT_NAME_LABELS",
+    "SCTY_CTGY_COLORS", "SCTY_CTGY_LABELS",
     "cargo_color", "tipo_color", "ativo_color",
     "ticker_suffix", "ticker_suffix_color", "ticker_suffix_label",
     "isin_type", "isin_type_color", "isin_type_label",
+    "sgmt_name_color", "sgmt_name_label",
+    "mkt_name_color", "mkt_name_label",
+    "scty_ctgy_color", "scty_ctgy_label",
 ]

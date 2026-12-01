@@ -54,14 +54,14 @@ from typing import Optional
 #   lo: strict lower bound (lo < X). None means no lower bound (-inf).
 #   hi: inclusive upper bound (X <= hi). None means no upper bound (+inf).
 _RANGES: list[tuple[Optional[float], Optional[float], str, str, str]] = [
-    (None,  0.0,    "#CC0000", "#fff", "X \u2264 0"),
-    (0.0,   0.25,   "#F4CCCC", "#000", "0 < X \u2264 0,25"),
-    (0.25,  0.5,    "#FFF2CC", "#000", "0,25 < X \u2264 0,50"),
-    (0.5,   0.75,   "#D9EAD3", "#000", "0,50 < X \u2264 0,75"),
-    (0.75,  1.0,    "#C9DAF8", "#000", "0,75 < X \u2264 1,00"),
-    (1.0,   2.0,    "#A4C2F4", "#000", "1,00 < X \u2264 2,00"),
-    (2.0,   5.0,    "#6D9EEB", "#000", "2,00 < X \u2264 5,00"),
-    (5.0,   None,   "#3C78D8", "#fff", "X > 5,00"),
+    (None,  0.0,    "#CC0000", "#fff", "X \u2264 0 \u2014 Sem distribui\u00e7\u00e3o"),
+    (0.0,   0.25,   "#F4CCCC", "#000", "0 < X \u2264 0,25 \u2014 Baixa"),
+    (0.25,  0.5,    "#FFF2CC", "#000", "0,25 < X \u2264 0,50 \u2014 Equilibrado"),
+    (0.5,   0.75,   "#D9EAD3", "#000", "0,50 < X \u2264 0,75 \u2014 Saud\u00e1vel"),
+    (0.75,  1.0,    "#C9DAF8", "#000", "0,75 < X \u2264 1,00 \u2014 Generoso"),
+    (1.0,   2.0,    "#A4C2F4", "#000", "1,00 < X \u2264 2,00 \u2014 Acima do lucro"),
+    (2.0,   5.0,    "#6D9EEB", "#000", "2,00 < X \u2264 5,00 \u2014 Excepcional"),
+    (5.0,   None,   "#3C78D8", "#fff", "X > 5,00 \u2014 Insustent\u00e1vel"),
 ]
 
 

@@ -442,11 +442,19 @@ def test_http_tab_fragments_and_pages(client):
     assert "tab-ipe-events" in r_i.text
     assert "subtab-nav" not in r_i.text
 
-    # both deep-linkable page routes
-    assert client.get("/webui/company/PETR4/governance",
+    # both deep-linkable page routes — slugs 200; the LEGACY ids (the
+    # pre-2.0.1 internal names) 302 to the canonical slug ([WebUI 2.0.1]
+    # the URL contract; this pin asserted the pre-2.0.1 direct render).
+    assert client.get("/webui/company/PETR4/governanca",
+                      follow_redirects=False).status_code == 200
+    r_leg = client.get("/webui/company/PETR4/governance",
+                       follow_redirects=False)
+    assert r_leg.status_code == 302
+    assert r_leg.headers["location"] == "/webui/company/PETR4/governanca"
+    assert client.get("/webui/company/PETR4/informacoes-periodicas",
                       follow_redirects=False).status_code == 200
     assert client.get("/webui/company/PETR4/ipe",
-                      follow_redirects=False).status_code == 200
+                      follow_redirects=False).status_code == 302
     # unknown tab still 404 PT-BR
     r3 = client.get("/api/webui/company/PETR4/tab/nope")
     assert r3.status_code == 404 and "não implementada" in r3.text

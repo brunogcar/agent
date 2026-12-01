@@ -624,5 +624,5 @@ def test_screener_peers_price_pill(tmp_path, monkeypatch):
     payload = svc.screen("PETR4")
     assert payload["status"] == "ok", payload.get("error")
     tbl_row = next(r for r in payload["table"] if r["ticker"] == "PETR4")
-    assert tbl_row["price_pill"]["range"] == "40 \u2264 X < 50"
+    assert tbl_row["price_pill"]["range"] == "40 \u2264 X < 50 \u2014 Alta"
     assert tbl_row["price"] == "R$ 40,87"

@@ -1,11 +1,12 @@
-{# [WebUI 2.0.1] THE URL CONTRACT — every macro subtab is a real URL
-   now (the user's ask — the same as the company pages): /webui/macro/
-   {juros|inflacao|cambio|atividade|retorno-real|expectativas-focus|
-   curva-de-juros}. The links are HTMX links (the v2.0 main-tab
-   pattern one level down): hx-get the page URL, hx-select="#content",
-   hx-push-url — the no-reload swap keeps the shell, the Alpine x-data
-   initial + the root's data-subtab carry the deep link's state
-   (bootPageTabs in app.js loads the ACTIVE pane). #}
+{# [WebUI v2.0.2] THE URL CONTRACT, REVISED — the subtab pills keep
+   their real URLs but switch CLIENT-SIDE now (the toolsFamilyNav
+   pattern — the 2.0.1 full-page re-fetch per click re-rendered the
+   page on every switch): plain href (bookmarks, middle/ctrl-click,
+   no-JS) + data-nav-sub (the internal id — app.js's deepNavApply
+   switches the Alpine pane, boots loadMacroSubtab and pushState's
+   the URL; back/forward re-apply) + data-lazy (hover prefetch). The
+   pane visibility is SERVER-driven: only the non-initial panes
+   render style="display:none". #}
 {% extends "base.html" %}
 {% block title %}{{ t("nav.macro") }} — Agent{% endblock %}
 {% block content %}
@@ -44,61 +45,37 @@ renders through the SAME generic renderer as the company tabs
 
   <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas da Macro">
     <a class="subtab-btn{{ ' active' if (macro_sub or 'overview') == 'overview' else '' }}"
-       href="/webui/macro"
-       hx-get="/webui/macro"
-       hx-select="#content"
-       hx-target="#content"
-       hx-swap="outerHTML show:window:top"
-       hx-push-url="true">Visão Geral</a>
+       data-nav-sub="overview"
+       data-lazy="mac:overview"
+       href="/webui/macro">Visão Geral</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'juros' else '' }}"
-       href="/webui/macro/juros"
-       hx-get="/webui/macro/juros"
-       hx-select="#content"
-       hx-target="#content"
-       hx-swap="outerHTML show:window:top"
-       hx-push-url="true">Juros</a>
+       data-nav-sub="juros"
+       data-lazy="mac:juros"
+       href="/webui/macro/juros">Juros</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'inflacao' else '' }}"
-       href="/webui/macro/inflacao"
-       hx-get="/webui/macro/inflacao"
-       hx-select="#content"
-       hx-target="#content"
-       hx-swap="outerHTML show:window:top"
-       hx-push-url="true">Inflação</a>
+       data-nav-sub="inflacao"
+       data-lazy="mac:inflacao"
+       href="/webui/macro/inflacao">Inflação</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'cambio' else '' }}"
-       href="/webui/macro/cambio"
-       hx-get="/webui/macro/cambio"
-       hx-select="#content"
-       hx-target="#content"
-       hx-swap="outerHTML show:window:top"
-       hx-push-url="true">Câmbio</a>
+       data-nav-sub="cambio"
+       data-lazy="mac:cambio"
+       href="/webui/macro/cambio">Câmbio</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'atividade' else '' }}"
-       href="/webui/macro/atividade"
-       hx-get="/webui/macro/atividade"
-       hx-select="#content"
-       hx-target="#content"
-       hx-swap="outerHTML show:window:top"
-       hx-push-url="true">Atividade</a>
+       data-nav-sub="atividade"
+       data-lazy="mac:atividade"
+       href="/webui/macro/atividade">Atividade</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'retorno_real' else '' }}"
-       href="/webui/macro/retorno-real"
-       hx-get="/webui/macro/retorno-real"
-       hx-select="#content"
-       hx-target="#content"
-       hx-swap="outerHTML show:window:top"
-       hx-push-url="true">Retorno Real</a>
+       data-nav-sub="retorno_real"
+       data-lazy="mac:retorno_real"
+       href="/webui/macro/retorno-real">Retorno Real</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'focus' else '' }}"
-       href="/webui/macro/expectativas-focus"
-       hx-get="/webui/macro/expectativas-focus"
-       hx-select="#content"
-       hx-target="#content"
-       hx-swap="outerHTML show:window:top"
-       hx-push-url="true">Expectativas Focus</a>
+       data-nav-sub="focus"
+       data-lazy="mac:focus"
+       href="/webui/macro/expectativas-focus">Expectativas Focus</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'curva' else '' }}"
-       href="/webui/macro/curva-de-juros"
-       hx-get="/webui/macro/curva-de-juros"
-       hx-select="#content"
-       hx-target="#content"
-       hx-swap="outerHTML show:window:top"
-       hx-push-url="true">Curva de Juros</a>
+       data-nav-sub="curva"
+       data-lazy="mac:curva"
+       href="/webui/macro/curva-de-juros">Curva de Juros</a>
   </nav>
 
   {# ── Visão Geral (loads on page open — see initApp) ── #}
@@ -107,37 +84,37 @@ renders through the SAME generic renderer as the company tabs
   </div>
 
   {# ── Juros ── #}
-  <div x-show="subtab === 'juros'" style="display: none;" id="tab-macro-juros">
+  <div x-show="subtab === 'juros'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'juros' else '' }} id="tab-macro-juros">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 
   {# ── Inflação ── #}
-  <div x-show="subtab === 'inflacao'" style="display: none;" id="tab-macro-inflacao">
+  <div x-show="subtab === 'inflacao'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'inflacao' else '' }} id="tab-macro-inflacao">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 
   {# ── Câmbio ── #}
-  <div x-show="subtab === 'cambio'" style="display: none;" id="tab-macro-cambio">
+  <div x-show="subtab === 'cambio'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'cambio' else '' }} id="tab-macro-cambio">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 
   {# ── Atividade ── #}
-  <div x-show="subtab === 'atividade'" style="display: none;" id="tab-macro-atividade">
+  <div x-show="subtab === 'atividade'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'atividade' else '' }} id="tab-macro-atividade">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 
   {# ── Retorno Real ── #}
-  <div x-show="subtab === 'retorno_real'" style="display: none;" id="tab-macro-retorno_real">
+  <div x-show="subtab === 'retorno_real'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'retorno_real' else '' }} id="tab-macro-retorno_real">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 
   {# ── Expectativas Focus ── #}
-  <div x-show="subtab === 'focus'" style="display: none;" id="tab-macro-focus">
+  <div x-show="subtab === 'focus'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'focus' else '' }} id="tab-macro-focus">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 
   {# ── Curva de Juros ── #}
-  <div x-show="subtab === 'curva'" style="display: none;" id="tab-macro-curva">
+  <div x-show="subtab === 'curva'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'curva' else '' }} id="tab-macro-curva">
     <div class="loading">{{ t("common.loading") }}</div>
   </div>
 </div>

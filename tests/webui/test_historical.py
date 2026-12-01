@@ -444,7 +444,12 @@ def test_http_historical_tab_and_page(client):
     for pane in ("tab-hist-overview", "tab-hist-valuation",
                  "tab-hist-profitability", "tab-hist-leverage"):
         assert pane in r.text
-    assert "loadHistSubtab" in r.text
+    # [v2.0.2] the subtab pills are CLIENT-SIDE links — data-nav-sub (the
+    # internal id deepNavApply switches on) + data-lazy (hover prefetch).
+    # The pre-2.0.1 onclick="loadHistSubtab(...)" buttons are long gone
+    # (the 2.0.1 links dropped them; this pin failed to follow).
+    assert 'data-nav-sub="overview"' in r.text
+    assert 'data-lazy="hist:overview"' in r.text
     # the page route (server-rendered shell, active_tab=historical)
     r2 = client.get("/webui/company/PETR4/historical")
     assert r2.status_code == 200

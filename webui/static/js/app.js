@@ -427,6 +427,207 @@ function toolsPop() {
   _toolsNavSilent = false;
 }
 
+// ═══ [WebUI v2.0.2] THE NO-RELOAD SUBTAB NAVIGATION ══════════════════════
+// The 2.0.1 URL contract made every subtab click a FRAGMENT (company) or
+// FULL-PAGE (mercado/macro) re-fetch: every switch re-rendered the partial,
+// destroyed the panes' loaded state and re-calculated everything — the
+// user's report ("pages are slower to load and calculating everything
+// everytime, its slower than what it was"). The v2.0.2 contract: the
+// subtab/family pills keep their real hrefs (bookmarks, middle/ctrl-click,
+// no-JS) but a left click switches CLIENT-SIDE — the toolsFamilyNav
+// pattern, one level deeper, on all three pages:
+//   company partials: Alpine x-data subtab + bootCompanyTabs' loader
+//   mercado: Alpine family+subtab + bootPageTabs' family loader
+//   macro:   Alpine subtab + bootPageTabs' loadMacroSubtab
+// The panes' _loaded state SURVIVES the switch (touring a tab's subtabs
+// touches each payload once); back/forward walk the pushed URLs and
+// re-apply the state (popstate); a cross-TAB pop fetches the fragment
+// with ?sub= (the deep-link boot path — the same thing initCompanyPage
+// does on a full load). The URL resolution rides the nav-catalog JSON
+// island (base.html — rendered from webui/nav.py, the ONE home; no
+// slug catalog is ever duplicated in JS). When anything is off (no
+// catalog, no Alpine state, a partial from another tab) the interceptor
+// declines and the plain href carries the click — the server renders
+// the deep link (never a dead end).
+function _navCatalog() {
+  if (window._navCatalogCache !== undefined) return window._navCatalogCache;
+  var el = document.getElementById('nav-catalog');
+  var cat = null;
+  if (el) { try { cat = JSON.parse(el.textContent); } catch (err) { cat = null; } }
+  window._navCatalogCache = cat;
+  return cat;
+}
+
+// Any webui path → {page: 'company'|'mercado'|'macro', ticker?, tab, sub,
+// family?} with the INTERNAL ids (the island maps slugs AND legacy ids).
+// null when the path isn't one of the three deep-nav pages.
+function navResolve(path) {
+  var cat = _navCatalog();
+  if (!cat) return null;
+  var seg = String(path || '').split('?')[0].split('/').filter(Boolean);
+  if (seg[0] !== 'webui') return null;
+  if (seg[1] === 'company' && seg[2]) {
+    var tab = seg[3] ? (cat.company[seg[3]] || null) : null;
+    return {
+      page: 'company',
+      ticker: seg[2].toUpperCase(),
+      tab: tab ? tab.id : 'visao_geral',
+      sub: tab ? ((tab.subs && seg[4] && tab.subs[seg[4]]) || tab.default || '') : ''
+    };
+  }
+  if (seg[1] === 'mercado') {
+    var fam = seg[2] ? (cat.mercado[seg[2]] || null) : null;
+    var family = fam ? fam.id : (cat.mercado && cat.mercado.focus ? cat.mercado.focus.id : 'focus');
+    return {
+      page: 'mercado',
+      family: family,
+      sub: (fam && seg[3] && fam.subs && fam.subs[seg[3]]) ? fam.subs[seg[3]] : 'overview'
+    };
+  }
+  if (seg[1] === 'macro') {
+    return { page: 'macro', sub: (seg[2] && cat.macro && cat.macro[seg[2]]) || 'overview' };
+  }
+  return null;
+}
+
+// Set a reactive Alpine x-data key on an element (false when the state
+// can't be reached — the caller then declines the client-side switch).
+function _alpineSet(el, key, val) {
+  try {
+    if (window.Alpine && window.Alpine.$data && el) {
+      var d = window.Alpine.$data(el);
+      if (d && (key in d)) { d[key] = val; return true; }
+    }
+  } catch (err) { /* fall through */ }
+  return false;
+}
+
+function _syncSubActive(root, attr, want) {
+  Array.prototype.forEach.call(
+    root.querySelectorAll('.subtab-nav a.subtab-btn, nav a.subtab-btn'),
+    function(a) {
+      a.classList.toggle('active', (a.getAttribute(attr) || '') === want);
+    });
+}
+
+// Company: switch the CURRENT partial's subtab (false when the partial
+// root or its Alpine state is missing).
+function applyCompanySub(sub) {
+  var tc = document.getElementById('tab-content');
+  if (!tc) return false;
+  var root = tc.querySelector('[data-subtab]');
+  if (!root) return false;
+  var want = sub || root.getAttribute('data-subtab') || '';
+  if (!want) return false;
+  if (!_alpineSet(root, 'subtab', want)) return false;
+  root.setAttribute('data-subtab', want);
+  _syncSubActive(root, 'data-nav-sub', want);
+  return true;
+}
+
+// Mercado: family + subtab (all family panes live in the page root).
+function applyMercadoState(family, sub) {
+  var root = document.querySelector('.page-mercado');
+  if (!root) return false;
+  var fam = family || root.getAttribute('data-family') || 'focus';
+  var sb = sub || 'overview';
+  if (!_alpineSet(root, 'family', fam)) return false;
+  _alpineSet(root, 'subtab', sb);
+  root.setAttribute('data-family', fam);
+  root.setAttribute('data-subtab', sb);
+  Array.prototype.forEach.call(root.querySelectorAll('a.subtab-btn'), function(a) {
+    var af = a.getAttribute('data-nav-family');
+    if (af) a.classList.toggle('active', af === fam);
+    else a.classList.toggle('active', (a.getAttribute('data-nav-sub') || '') === sb);
+  });
+  return true;
+}
+
+// Macro: subtab only.
+function applyMacroState(sub) {
+  var root = document.querySelector('.page-macro');
+  if (!root) return false;
+  var sb = sub || 'overview';
+  if (!_alpineSet(root, 'subtab', sb)) return false;
+  root.setAttribute('data-subtab', sb);
+  _syncSubActive(root, 'data-nav-sub', sb);
+  return true;
+}
+
+// ONE entry: apply a resolved state, push the URL when asked. A company
+// CROSS-TAB switch fetches the fragment with ?sub= (the deep-link boot
+// path — #tab-content's data attrs re-sync so a later client-side
+// switch inside the new tab reads honest state).
+function deepNavApply(path, push) {
+  var st = navResolve(path);
+  if (!st) return false;
+  if (st.page === 'company') {
+    var tc = document.getElementById('tab-content');
+    if (!tc || !st.ticker) return false;
+    var cur = tc.getAttribute('data-active-tab') || 'visao_geral';
+    if (cur === st.tab && applyCompanySub(st.sub)) {
+      if (push) history.pushState({ webuiNav: 1 }, '', path);
+      syncCompanyTabs();
+      bootCompanyTabs();
+      return true;
+    }
+    if (typeof htmx !== 'undefined') {
+      var url = '/api/webui/company/' + encodeURIComponent(st.ticker) +
+                '/tab/' + encodeURIComponent(st.tab);
+      if (st.sub) url += '?sub=' + encodeURIComponent(st.sub);
+      if (push) history.pushState({ webuiNav: 1 }, '', path);
+      tc.setAttribute('data-active-tab', st.tab);
+      tc.setAttribute('data-subtab', st.sub || '');
+      htmx.ajax('GET', url, '#tab-content');
+      syncCompanyTabs();
+      return true;
+    }
+    return false;
+  }
+  if (st.page === 'mercado') {
+    if (!applyMercadoState(st.family, st.sub)) return false;
+    if (push) history.pushState({ webuiNav: 1 }, '', path);
+    bootPageTabs();
+    return true;
+  }
+  if (st.page === 'macro') {
+    if (!applyMacroState(st.sub)) return false;
+    if (push) history.pushState({ webuiNav: 1 }, '', path);
+    bootPageTabs();
+    return true;
+  }
+  return false;
+}
+
+// The delegated interceptor: left clicks on the deep-nav pills switch
+// client-side; modifier/middle clicks fall through to the plain href
+// (open in a new tab — the deep link rides along).
+function initDeepNav() {
+  if (window._deepNavBooted) return;
+  window._deepNavBooted = true;
+  document.body.addEventListener('click', function(e) {
+    if (e.defaultPrevented) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
+    var a = e.target && e.target.closest
+      ? e.target.closest('a.subtab-btn[data-nav-sub], a.subtab-btn[data-nav-family]')
+      : null;
+    if (!a) return;
+    if (!a.closest('.page-company, .page-mercado, .page-macro')) return;
+    var href = a.getAttribute('href') || '';
+    if (href.indexOf('/webui/') !== 0) return;
+    if (deepNavApply(href, true)) e.preventDefault();
+  });
+  // Back/forward between the deep URLs. htmx's own states ({htmx:true})
+  // restore their fragments by themselves — the handler only re-applies
+  // OUR states (and best-effort on a null state: the initial entry).
+  window.addEventListener('popstate', function(e) {
+    if (e.state && e.state.htmx) return;
+    if (!e.state || e.state.webuiNav) deepNavApply(location.pathname, false);
+  });
+  try { history.replaceState({ webuiNav: 1 }, '', location.href); } catch (err) { /* noop */ }
+}
+
+
 // ── Candlestick chart ──
 // [v1.5] Range buttons are data-driven (tab_visao_geral.html renders
 // #price-range-bar; one delegated listener in initApp dispatches here —
@@ -1212,17 +1413,22 @@ function renderFinVisaoGeral(tab, ticker, data) {
   // always "—" (margins are ratios, Δ vs year-ago isn't shown), so it's gone
   // (finRowPct1, same as the WACC/DuPont/Altman boxes).
   html += '<div class="reg-table"><div class="reg-title">Margens ' + (isTTM ? '(TTM)' : '') + '</div><table class="price-table">';
-  html += finRowPct1('Margem Bruta', r.marg_bruta);
-  html += finRowPct1('Margem EBITDA', r.marg_ebitda);
-  html += finRowPct1('Margem Operacional (EBIT)', r.marg_ebit);
-  html += finRowPct1('Margem Líquida', r.marg_liquida);
   // [WebUI 2.0.1] The ROE/ROA/ROIC rows wear the profitability ladder —
   // the SAME scheme the Retornos grid + the Resultado TTM table wear
   // (the user's ask: "ROE and ROA didnt get the color scheme, also add
   // ROIC here"). ROE/ROA read the TTM ratios; ROIC rides the payload
   // (data.roic — the registry's own TTM ROIC, shipped by
   // financials.overview) — the chips come with them (margin_chips).
+  // [WebUI 2.0.2] The four MARGIN rows join them — the user's NEW margins
+  // sheet (upload/Margem-bruta-liquida-ebit-ebitda.png →
+  // skills/_colors/margins.py: ≤0 salmão Prejuízo / 0–10% creme Fina /
+  // 10–20% verde Saudável / >20% azul Forte — the same {bg, color, range}
+  // chip shape; plain value when the chip is absent).
   var mchips = data.margin_chips || {};
+  html += finRowPct1('Margem Bruta', r.marg_bruta, mchips.marg_bruta);
+  html += finRowPct1('Margem EBITDA', r.marg_ebitda, mchips.marg_ebitda);
+  html += finRowPct1('Margem Operacional (EBIT)', r.marg_ebit, mchips.marg_ebit);
+  html += finRowPct1('Margem Líquida', r.marg_liquida, mchips.marg_liquida);
   html += finRowPct1('ROE', r.roe, mchips.roe);
   html += finRowPct1('ROA', r.roa, mchips.roa);
   html += finRowPct1('ROIC', data.roic, mchips.roic);
@@ -1302,7 +1508,9 @@ function renderFinVisaoGeral(tab, ticker, data) {
   html += finRowPct1('WACC', ratios.wacc);
   html += '</table></div>';
   html += '<div class="reg-table"><div class="reg-title">DuPont ROE</div><table class="price-table">';
-  html += finRowPct1('Margem Líquida', ratios.net_margin !== undefined ? ratios.net_margin : ratios.margem_liquida);
+  // [WebUI v2.0.2] The DuPont Margem Líquida wears the margins ladder too
+  // ("financeiro and other margins" — margin_chips.dupont_marg_liquida).
+  html += finRowPct1('Margem Líquida', ratios.net_margin !== undefined ? ratios.net_margin : ratios.margem_liquida, (data.margin_chips || {}).dupont_marg_liquida);
   html += finRow1('Giro do Ativo', ratios.asset_turnover, 'num');
   html += finRow1('Alavancagem', ratios.financial_leverage, 'num');
   html += finRowPct1('ROE (DuPont)', ratios.dupont);
@@ -2183,17 +2391,28 @@ function renderFinStmtChartDef(canvas, def, labels) {
 
 window.loadValSubtab = function(sub) {
   var panel = document.getElementById('tab-val-' + sub);
-  if (!panel || panel._loaded) return;
+  // [v2.0.2] _loading — the in-flight guard (the loadOptSubtab pattern): a
+  // second call while the fetch is out must never start a DUPLICATE engine
+  // computation (the 2.0.1 double-fetch class: bootCompanyTabs fired on
+  // every settle — the identity card + the tab fragment — and both settles
+  // started the same heavy build before _loaded ever landed).
+  if (!panel || panel._loaded || panel._loading) return;
   var ticker = panel.getAttribute('data-ticker');
   if (!ticker) return;
+  panel._loading = true;
   // [v1.5] _loaded is set only AFTER a successful render — the old code set
   // it before the fetch, so a failed subtab could never be retried.
   // [v1.7] Fetches through the generic adapter endpoint (/sections/<key>)
   // — same payload, now dispatched + contract-checked by the registry.
   fetch('/api/webui/company/' + encodeURIComponent(ticker) + '/sections/valuation:' + sub + '?_t=' + Date.now())
     .then(function(r) { return r.json(); })
-    .then(function(data) { panel._loaded = true; renderValSubtab(sub, panel, data); })
+    .then(function(data) {
+      panel._loading = false;
+      panel._loaded = true;
+      renderValSubtab(sub, panel, data);
+    })
     .catch(function(err) {
+      panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
 };
@@ -4349,15 +4568,23 @@ function renderValChart(canvas, cd) {
 
 window.loadProvSubtab = function(sub) {
   var panel = document.getElementById('tab-prov-' + sub);
-  if (!panel || panel._loaded) return;
+  // [v2.0.2] _loading — the in-flight guard (the loadOptSubtab pattern;
+  // the 2.0.1 double-fetch class: two settles, two identical builds).
+  if (!panel || panel._loaded || panel._loading) return;
   var ticker = panel.getAttribute('data-ticker');
   if (!ticker) return;
+  panel._loading = true;
   // [v1.7] Generic adapter endpoint (/sections/proventos:<sub>) — same
   // payload via the registry dispatch path.
   fetch('/api/webui/company/' + encodeURIComponent(ticker) + '/sections/proventos:' + sub + '?_t=' + Date.now())
     .then(function(r) { return r.json(); })
-    .then(function(data) { panel._loaded = true; renderProvSubtab(sub, panel, data); })
+    .then(function(data) {
+      panel._loading = false;
+      panel._loaded = true;
+      renderProvSubtab(sub, panel, data);
+    })
     .catch(function(err) {
+      panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
 };
@@ -5398,14 +5625,21 @@ window.optMat = function(btn) {
 // passthrough here — FRE data is annual, nothing is refetched client-side.
 window.loadShSubtab = function(sub) {
   var panel = document.getElementById('tab-sh-' + sub);
-  if (!panel || panel._loaded) return;
+  // [v2.0.2] _loading — the in-flight guard (the loadOptSubtab pattern).
+  if (!panel || panel._loaded || panel._loading) return;
   var ticker = panel.getAttribute('data-ticker');
   if (!ticker) return;
+  panel._loading = true;
   fetch('/api/webui/company/' + encodeURIComponent(ticker) +
         '/sections/shareholders:' + encodeURIComponent(sub) + '?_t=' + Date.now())
     .then(function(r) { return r.json(); })
-    .then(function(data) { panel._loaded = true; renderShSubtab(panel, data); })
+    .then(function(data) {
+      panel._loading = false;
+      panel._loaded = true;
+      renderShSubtab(panel, data);
+    })
     .catch(function(err) {
+      panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
 };
@@ -5433,14 +5667,21 @@ function renderShSubtab(panel, data) {
 // VLMO data is historical, nothing is refetched client-side.
 window.loadInsSubtab = function(sub) {
   var panel = document.getElementById('tab-ins-' + sub);
-  if (!panel || panel._loaded) return;
+  // [v2.0.2] _loading — the in-flight guard (the loadOptSubtab pattern).
+  if (!panel || panel._loaded || panel._loading) return;
   var ticker = panel.getAttribute('data-ticker');
   if (!ticker) return;
+  panel._loading = true;
   fetch('/api/webui/company/' + encodeURIComponent(ticker) +
         '/sections/insiders:' + encodeURIComponent(sub) + '?_t=' + Date.now())
     .then(function(r) { return r.json(); })
-    .then(function(data) { panel._loaded = true; renderInsSubtab(panel, data); })
+    .then(function(data) {
+      panel._loading = false;
+      panel._loaded = true;
+      renderInsSubtab(panel, data);
+    })
     .catch(function(err) {
+      panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
 };
@@ -5470,12 +5711,19 @@ function renderInsSubtab(panel, data) {
 // — the range bar on history charts filters client-side (valChartRange).
 window.loadMacroSubtab = function(sub) {
   var panel = document.getElementById('tab-macro-' + sub);
-  if (!panel || panel._loaded) return;
+  // [v2.0.2] _loading — the in-flight guard (the loadOptSubtab pattern).
+  if (!panel || panel._loaded || panel._loading) return;
+  panel._loading = true;
   fetch('/api/webui/macro/sections/macro:' + encodeURIComponent(sub) +
         '?_t=' + Date.now())
     .then(function(r) { return r.json(); })
-    .then(function(data) { panel._loaded = true; renderMacroSubtab(panel, data); })
+    .then(function(data) {
+      panel._loading = false;
+      panel._loaded = true;
+      renderMacroSubtab(panel, data);
+    })
     .catch(function(err) {
+      panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
 };
@@ -5505,14 +5753,19 @@ function renderMacroSubtab(panel, data) {
 function mercadoLoader(family) {
   return function(sub) {
     var panel = document.getElementById('tab-' + family + '-' + sub);
-    if (!panel || panel._loaded) return;
+    // [v2.0.2] _loading — the in-flight guard (the loadOptSubtab pattern).
+    if (!panel || panel._loaded || panel._loading) return;
+    panel._loading = true;
     fetch('/api/webui/mercado/sections/' + family + ':' +
           encodeURIComponent(sub) + '?_t=' + Date.now())
       .then(function(r) { return r.json(); })
       .then(function(data) {
-        panel._loaded = true; renderMercadoSubtab(panel, data);
+        panel._loading = false;
+        panel._loaded = true;
+        renderMercadoSubtab(panel, data);
       })
       .catch(function(err) {
+        panel._loading = false;
         panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
       });
   };
@@ -7183,10 +7436,25 @@ function scrVsHtml(data) {
     var v = SCR_VERDICTS[r.verdict] || SCR_VERDICTS.na;
     var deltaCls = (r.verdict === 'cheap' || r.verdict === 'above') ? 'good'
       : (r.verdict === 'expensive' || r.verdict === 'below') ? 'bad' : 'na';
+    // [v2.0.2] The scheme chips on the Meu Valor / Mediana cells (the
+    // user's "forgot to apply some of the color schemes to … screener"
+    // round): r.my_chip/r.med_chip — the same {bg, color, range} shape the
+    // comparison grid's cells wear (the range carries the verdict word —
+    // "0,10 < X ≤ 0,20 — Saudável"); plain value when the row's metric
+    // has no scheme.
+    function chipCell(chip, txt) {
+      if (chip && chip.bg) {
+        return '<span class="dpa-chip" style="background:' + safeColor(chip.bg) +
+          ';color:' + safeColor(chip.color) + '"' +
+          (chip.range ? ' title="Faixa: ' + valEsc(chip.range) + '"' : '') + '>' +
+          valEsc(txt) + '</span>';
+      }
+      return esc(txt);
+    }
     html += '<tr><th scope="row" class="cmp-rowlabel" title="' + esc(r.tip || '') + '">' +
       esc(r.label) + (r.tip ? ' <span class="cmp-info" aria-hidden="true">ⓘ</span>' : '') + '</th>' +
-      '<td class="scr-heat-cell ' + scrHeatCls(r) + '">' + esc(r.my_fmt) + '</td>' +
-      '<td>' + esc(r.med_fmt) + '</td>' +
+      '<td class="scr-heat-cell ' + scrHeatCls(r) + '">' + chipCell(r.my_chip, r.my_fmt) + '</td>' +
+      '<td>' + chipCell(r.med_chip, r.med_fmt) + '</td>' +
       // [v1.28.4] the Posição column — the subject's rank inside the
       // sector per metric ("P/L: 12º de 38"). 1º wears the success
       // green — the top of the sector on that metric; ties share the
@@ -11426,6 +11694,10 @@ function initApp() {
     window.addEventListener('popstate', toolsPop);
     toolsPop();
   }
+  // [WebUI 2.0.2] The deep-nav interceptor — the subtab/family pills'
+  // client-side switch + the back/forward re-apply (registered ONCE per
+  // process; the click + popstate listeners are window-level).
+  initDeepNav();
 
   // [v1.5 fix1] Hover/focus prefetch for lazy subtabs — the fetch starts
   // when the pointer heads toward the button (~300ms before the click),
