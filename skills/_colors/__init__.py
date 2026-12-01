@@ -78,7 +78,27 @@ except ImportError:  # pragma: no cover -- defensive
 try:
     from skills._colors.eventos import evento_color, evento_colors
 except ImportError:  # pragma: no cover -- defensive
-    evento_color = evento_colors = None  # type: ignore[assignment]
+    evento_color = evento_colors = None
+
+# [WebUI v2.0.3] Re-export the MULTIPLES family ladders (skills/_colors/
+# multiples.py — the five uploaded sheets: P/L+PSR, the P/VP family, the
+# EBIT/EBITDA family, DL/EBIT·DL/EBITDA, LPA) + the key router the
+# services ride (multiples_chip / growth_chip).
+try:
+    from skills._colors.multiples import (
+        pl_psr_range_color, pvp_range_color, ebit_ebitda_range_color,
+        dl_ebitda_range_color, lpa_range_color,
+        scheme_for_key, is_growth_key,
+        multiples_range_color, multiples_chip,
+        growth_range_color, growth_chip,
+    )
+except ImportError:  # pragma: no cover -- defensive
+    pl_psr_range_color = pvp_range_color = None  # type: ignore[assignment]
+    ebit_ebitda_range_color = dl_ebitda_range_color = None  # type: ignore[assignment]
+    lpa_range_color = None  # type: ignore[assignment]
+    scheme_for_key = is_growth_key = None  # type: ignore[assignment]
+    multiples_range_color = multiples_chip = None  # type: ignore[assignment]
+    growth_range_color = growth_chip = None  # type: ignore[assignment]
 
 
 __all__ = [
@@ -102,4 +122,10 @@ __all__ = [
     # [v1.28.6 fix 1] proventos + eventos schemes
     "provento_colors", "provento_color", "provento_color_inline",
     "evento_color", "evento_colors",
+    # [WebUI v2.0.3] multiples family ladders + the key router
+    "pl_psr_range_color", "pvp_range_color", "ebit_ebitda_range_color",
+    "dl_ebitda_range_color", "lpa_range_color",
+    "scheme_for_key", "is_growth_key",
+    "multiples_range_color", "multiples_chip",
+    "growth_range_color", "growth_chip",
 ]

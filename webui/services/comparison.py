@@ -65,11 +65,26 @@ from webui.adapters.contract import price_pill as _pill
 # (upload/Margem-bruta-liquida-ebit-ebitda.png → skills/_colors/
 # margins.py) joins the three margin rows, and the DPA ladder (the
 # same scheme the dividendos tables wear) joins the DPA row.
+# [v2.0.3] The five multiples sheets (skills/_colors/multiples.py —
+# upload/pl-psr · p_vp-p_ev-p_divida_bruta-p_ativos-p_passivos ·
+# vpa-p_ebit-p_ebitda-ev_ebit-ev_ebitda · dl_ebit-dl_ebitda · lpa)
+# join the valuation + endividamento rows (P/L · PSR the 5–10 hill,
+# P/VPA the 2–3 hill, P/EBIT · EV/EBITDA the 4–6 hill, Dívida
+# Líq./EBITDA the 0–1,5 blue opener), and the margins ladder's
+# "also can be applied to crescimento" note joins the Receita/Lucro
+# YoY + QoQ rows (receita líquida + lucro líquido — EBITDA growth is
+# NOT in the user's list, its rows stay chip-less).
 from skills._colors.payout import payout_range_color
 from skills._colors.divyield import divyield_range_color
 from skills._colors.profitability import profitability_range_color
 from skills._colors.margins import margins_range_color
 from skills._colors.dpa import dpa_range_color
+from skills._colors.multiples import (
+    pl_psr_range_color,
+    pvp_range_color,
+    ebit_ebitda_range_color,
+    dl_ebitda_range_color,
+)
 
 # Row label -> range-scheme resolver (the rows the user's sheets cover).
 _RANGE_ROWS: dict[str, Any] = {
@@ -81,6 +96,21 @@ _RANGE_ROWS: dict[str, Any] = {
     "Marg. EBITDA": margins_range_color,
     "Marg. Líquida": margins_range_color,
     "DPA": dpa_range_color,
+    # [v2.0.3] the multiples family + the growth rows
+    "P/L": pl_psr_range_color,
+    "PSR": pl_psr_range_color,
+    "P/VPA": pvp_range_color,
+    "P/EBIT": ebit_ebitda_range_color,
+    "EV/EBITDA": ebit_ebitda_range_color,
+    "Dívida Líq./EBITDA": dl_ebitda_range_color,
+    "Receita YoY": margins_range_color,
+    "Lucro Líq. YoY": margins_range_color,
+    "Receita QoQ": margins_range_color,
+    "Lucro Liq. QoQ": margins_range_color,
+    # the Screener's own label for the same receita YoY row (the shared
+    # map the medians + the Meu Valor × Mediana cells read — no
+    # comparison row carries this label, the entry is screener-only)
+    "Cresc. Receita YoY": margins_range_color,
 }
 
 # B3 ticker shape (same rule as api.py's Ticker path param).
@@ -110,7 +140,10 @@ class ComparisonService:
     # Dividendos included (the user's ask: "not highlighting the best
     # option for all the items"). Old cached payloads carry the
     # half-ranked grid, so the namespace moves again.
-    _NS = "tools_comparison_v3"
+    # v4 [v2.0.3]: the valuation + endividamento + crescimento rows
+    # gained the multiples-family/growth chips — the namespace moves
+    # again (pre-v4 cached payloads are chip-less for those rows).
+    _NS = "tools_comparison_v4"
 
     def __init__(self) -> None:
         self._company = CompanyService()

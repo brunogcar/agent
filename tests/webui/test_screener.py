@@ -546,15 +546,17 @@ def test_vs_rows_position_of_a_negative_pL_subject():
     assert rows["ROE"]["pos_fmt"] == "3º de 3"
 
 
-def test_namespace_bumped_to_v4():
+def test_namespace_bumped():
     from webui.services.screener import ScreenerService
     # [v1.28.4] v4 — the vs_rows carry the Posição keys (pos_rank/
-    # pos_of/pos_fmt); cached v3 payloads lack them.
-    assert ScreenerService._NS == "tools_screener_v4"
+    # pos_of/pos_fmt); cached v3 payloads lack them. [v2.0.3] v5 —
+    # the Meu Valor × Mediana rows gained the multiples-family/growth
+    # chips; cached v4 payloads are chip-less for them.
+    assert ScreenerService._NS == "tools_screener_v5"
     # the Comparação's Mediana do Setor rides its own namespace
     # ([v1.28.8] v2: the medians now carry the fundamentalist range
-    # chips — the v1 cache predates them)
-    assert ScreenerService._MED_NS == "tools_sector_medians_v2"
+    # chips; [v2.0.3] v3: the multiples family + growth chips joined)
+    assert ScreenerService._MED_NS == "tools_sector_medians_v3"
 
 
 # ── 11. HTTP surface ─────────────────────────────────────────────────────────

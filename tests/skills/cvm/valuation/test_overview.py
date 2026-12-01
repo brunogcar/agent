@@ -43,16 +43,64 @@ def _section_rows(sections, title):
 
 def test_mercado_dpa_row_wears_the_dpa_chip():
     """The DPA (TTM) row of Métricas de Mercado carries the
-    {bg, color, range} chip — the DPA.png ladder, not a new scheme."""
+    {bg, color, range} chip — the DPA.png ladder, not a new scheme.
+    [WebUI 2.0.3] The P/L row now wears its pl-psr ladder chip too (the
+    user's five new sheets) — the assertion moved from "no chip" to
+    "the right chip"."""
     ratios = {"dpa": 2.5, "p_l": 10.0}
     rows = _section_rows(build_overview_sections(ratios),
                          "Métricas de Mercado")
     dpa = next(r for r in rows if r["label"] == "DPA (TTM)")
     assert dpa["chip"] == {"bg": "#4E86D8", "color": "#000",
                            "range": "2.0 < X ≤ 3.0 — Bom, alto"}
-    # Every other row stays plain (no chip key at all).
+    # [WebUI 2.0.3] The P/L row wears the pl-psr hill (5-10 = the blue
+    # top; p_l=10 lands exactly on the blue band's inclusive edge).
     pl = next(r for r in rows if r["label"] == "P/L")
-    assert "chip" not in pl
+    assert pl["chip"] == {"bg": "#B6CFF7", "color": "#000",
+                          "range": "5 < X ≤ 10 — Faixa de valor"}
+    # Rows outside every family stay plain (no chip key at all).
+    mcap = next(r for r in rows if r["label"] == "Market Cap")
+    assert "chip" not in mcap
+
+
+def test_mercado_multiples_rows_wear_the_family_ladders():
+    """[WebUI 2.0.3] The P/L · P/VPA · EV/EBITDA · PSR rows wear their
+    multiples-family ladders (pl-psr · pvp · ebit_ebitda · pl-psr)."""
+    ratios = {"p_l": 8.0, "p_vpa": 2.5, "ev_ebitda": 5.0, "psr": 3.0}
+    rows = _section_rows(build_overview_sections(ratios),
+                         "Métricas de Mercado")
+    by_label = {r["label"]: r for r in rows}
+    assert by_label["P/L"]["chip"]["bg"] == "#B6CFF7"        # 5-10 blue
+    assert by_label["P/VPA"]["chip"]["bg"] == "#B6CFF5"       # 2-3 blue
+    assert by_label["EV/EBITDA"]["chip"]["bg"] == "#C9D7F8"   # 4-6 blue
+    assert by_label["PSR"]["chip"]["bg"] == "#C6E0B4"         # 1-5 sage
+
+
+def test_overview_kpi_cards_wear_the_family_ladders():
+    """[WebUI 2.0.3] The P/L · P/VPA · EV/EBITDA KPI cards chip like
+    their rows (the ROE card keeps the profitability ladder)."""
+    ratios = {"p_l": 8.0, "p_vpa": 2.5, "ev_ebitda": 5.0, "roe": 0.18}
+    kpis = {k["label"]: k for k in build_overview_kpis(ratios)}
+    assert kpis["P/L"]["chip"]["bg"] == "#B6CFF7"
+    assert kpis["P/VPA"]["chip"]["bg"] == "#B6CFF5"
+    assert kpis["EV/EBITDA"]["chip"]["bg"] == "#C9D7F8"
+    assert kpis["ROE"]["chip"]["bg"]  # the v1.28.9 profitability chip
+    assert "chip" not in kpis["Market Cap"]
+
+
+def test_pershare_lpa_vpa_rows_wear_their_ladders():
+    """[WebUI 2.0.3] The Per-share LPA row (lpa.png ladder) and the VPA
+    row (the vpa family sheet — kept as the user drew it)."""
+    ratios = {"lpa": 13.4, "vpa": 3.5}
+    rows = _section_rows(build_overview_sections(ratios),
+                         "Valores por Ação")
+    by_label = {r["label"]: r for r in rows}
+    assert by_label["LPA"]["chip"] == {
+        "bg": "#C9DAF8", "color": "#000",
+        "range": "X > 2,00 — Excelente"}
+    assert by_label["VPA"]["chip"]["bg"] == "#C6E2B5"  # 2-4 sage
+    # RPA (rps) is outside every family — stays plain.
+    assert "chip" not in by_label["RPA"]
 
 
 def test_mercado_dpa_row_degrades_without_value():
@@ -108,3 +156,33 @@ def test_all_metrics_dpa_row_wears_the_dpa_chip():
     assert ValuationService._dpa_chip_for("dpa", None) is None
     # The ROIC/ROE/ROA chips still resolve through their own helper.
     assert ValuationService._prof_chip_for("roe", 0.18)["bg"]
+
+
+def test_all_metrics_multiples_chip_router():
+    """[WebUI 2.0.3] The Todas as métricas rows chip through the
+    multiples-family + growth/CAGR router (ValuationService.
+    _multiples_chip_for — testable without the engine stack)."""
+    from webui.services.valuation import ValuationService as V
+    # the five families route
+    assert V._multiples_chip_for("p_l", 8.0)["bg"] == "#B6CFF7"
+    assert V._multiples_chip_for("psr", 3.0)["bg"] == "#C6E0B4"
+    assert V._multiples_chip_for("p_vpa", 2.5)["bg"] == "#B6CFF5"
+    assert V._multiples_chip_for("p_ev", 0.9)["bg"] == "#FCE8B2"
+    assert V._multiples_chip_for("p_ebit", 5.0)["bg"] == "#C9D7F8"
+    assert V._multiples_chip_for("ev_ebitda", 6.3)["bg"] == "#C6E2B5"
+    assert V._multiples_chip_for("dl_ebit", 0.86)["bg"] == "#C6DBF5"
+    assert V._multiples_chip_for("divida_liquida_ebitda", 0.64)["bg"] == "#C6DBF5"
+    assert V._multiples_chip_for("lpa", 13.4)["bg"] == "#C9DAF8"
+    assert V._multiples_chip_for("vpa", 3.5)["bg"] == "#C6E2B5"
+    # apa/ppa/dbpa carry the P/Ativos / P/Passivos / P/DB multiples
+    assert V._multiples_chip_for("apa", 0.87)["bg"] == "#FCE8B2"
+    assert V._multiples_chip_for("ppa", 1.57)["bg"] == "#C6E3B5"
+    assert V._multiples_chip_for("dbpa", 4.03)["bg"] == "#FCE8B2"
+    # the growth/CAGR keys route to the margins ladder
+    assert V._multiples_chip_for("revenue_cagr_5y", 0.0557)["bg"] == "#FCE8B2"
+    assert V._multiples_chip_for("net_income_growth_1y", 0.25)["bg"] == "#BFD4F2"
+    # outside every family — None (no chip)
+    for key in ("p_fco", "ev_sales", "debt_equity", "roe", "dpa",
+                "rbpa", "cgpa", "price", "market_cap"):
+        assert V._multiples_chip_for(key, 5.0) is None, key
+    assert V._multiples_chip_for("p_l", None) is None

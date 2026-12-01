@@ -222,7 +222,7 @@ colors (the schemes), and the shared report scaffolding:
 | subtree | modules consumed | role |
 |---|---|---|
 | `skills/_base` (+ `.sync_guard`) | the sync guard, engine cache scope | the freshness/sync contract the Sincronização page rides |
-| `skills/_colors` | `dpa`, `divyield`, `payout`, `profitability`, `price`, `proventos`, `vocab`, `eventos` (the whole subtree — proventos loads scheme modules dynamically via `f"skills._colors.{module}"`, pinned in `DYNAMIC_PREFIX_INVENTORY`) | the color-scheme registry (ONE home per scheme — no new colors ever) |
+| `skills/_colors` | `dpa`, `divyield`, `payout`, `profitability`, `price`, `proventos`, `vocab`, `eventos`, `margins`, `multiples` (the whole subtree — proventos loads scheme modules dynamically via `f"skills._colors.{module}"`, pinned in `DYNAMIC_PREFIX_INVENTORY`) | the color-scheme registry (ONE home per scheme — no new colors ever; `margins` = the Margens/crescimento ladder, `multiples` = the five multiples-family ladders + the key router) |
 | `skills/_freshness` | freshness formatting | sync freshness |
 | `skills/cvm/*` | calculations registry + engines (price, shares, dre.earnings, altman_z, dupont, wacc), financials modes + fetchers + report analysis, historical, comparison, valuation reports, dividends modes, shareholders, `_shared_report` (company_header, tooltips), backtest helpers | the whole fundamentalist family's numerics + section builders |
 | `skills/ddm/*` | helpers for acoes, dividends, fluxo, focus, inflation, juros (+ `juros.history`), poupanca | DDM display helpers (see §4.5 — the formatting-ownership decision) |

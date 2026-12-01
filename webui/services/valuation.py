@@ -145,7 +145,12 @@ class ValuationService:
         # and every pre-2.0.1 cached row is stale by shape — a hit would
         # serve the old chip-less/ROA-less payload (the DPA-chip-missing
         # report was exactly this class of staleness).
-        return self._cached_payload("valuation_overview_v2", ticker,
+        # [WebUI 2.0.3] Namespace bumped again (_v2 → _v3): the KPI cards'
+        # P/L · P/VPA · EV/EBITDA + the Mercado rows' P/L · P/VPA ·
+        # EV/EBITDA · PSR + the Per-share LPA · VPA rows gained the
+        # multiples-family chips — pre-2.0.3 cached payloads are chip-less
+        # for those rows.
+        return self._cached_payload("valuation_overview_v3", ticker,
                                     lambda: self._build_overview(ticker))
 
     def _build_overview(self, ticker: str) -> dict[str, Any]:
@@ -218,8 +223,11 @@ class ValuationService:
         [v1.28.9] Payload-cached (webui_payloads, the financials
         pattern) — see _cached_payload. The build details live on
         _build_multiples.
+        [WebUI 2.0.3] Namespace bumped (valuation_multiples → _v2): the
+        Preço/EBIT/EBITDA/EV tables' Valor cells + the Per-share LPA/
+        VPA/DPA rows gained the multiples-family chips.
         """
-        return self._cached_payload("valuation_multiples", ticker,
+        return self._cached_payload("valuation_multiples_v2", ticker,
                                     lambda: self._build_multiples(ticker))
 
     def _build_multiples(self, ticker: str) -> dict[str, Any]:
@@ -403,8 +411,10 @@ class ValuationService:
 
         [v1.28.9] Payload-cached (webui_payloads, the financials
         pattern) — see _cached_payload.
+        [WebUI 2.0.3] Namespace bumped (valuation_intrinsic → _v2): the
+        summary table's P/L · EV/EBITDA rows gained their chips.
         """
-        return self._cached_payload("valuation_intrinsic", ticker,
+        return self._cached_payload("valuation_intrinsic_v2", ticker,
                                     lambda: self._build_intrinsic(ticker))
 
     def _build_intrinsic(self, ticker: str) -> dict[str, Any]:
@@ -457,7 +467,14 @@ class ValuationService:
             if v is not None:
                 any_val = True
             tip = _gt(tip_src) if tip_kind == "k" else tip_src
-            rows.append([{"text": label, "tooltip": tip}, _fmt(v, spec)])
+            # [WebUI 2.0.3] The P/L · EV/EBITDA rows wear their ladders
+            # (the same chips every multiples view wears).
+            cell: Any = _fmt(v, spec)
+            if v is not None:
+                chip = self._multiples_chip_for(key, v)
+                if chip:
+                    cell = {"text": _fmt(v, spec), "chip": chip}
+            rows.append([{"text": label, "tooltip": tip}, cell])
         if not any_val:
             return None
         return {
@@ -480,8 +497,11 @@ class ValuationService:
         [v1.28.9] Payload-cached (webui_payloads, the financials
         pattern) — see _cached_payload. The build details live on
         _build_fundamentals.
+        [WebUI 2.0.3] Namespace bumped (valuation_fundamentals → _v2):
+        the Crescimento 3M/1Y/5Y tables' values gained the margins-ladder
+        chips (the user's "also can be applied to crescimento" round).
         """
-        return self._cached_payload("valuation_fundamentals", ticker,
+        return self._cached_payload("valuation_fundamentals_v2", ticker,
                                     lambda: self._build_fundamentals(ticker))
 
     def _build_fundamentals(self, ticker: str) -> dict[str, Any]:
@@ -584,6 +604,13 @@ class ValuationService:
     # ── subtab 5: Todas as métricas ─────────────────────────────────────────
 
     # PT-BR display labels for every ratio key (registry + manual).
+    # [WebUI 2.0.3] The registry's per-share-shaped keys that the ratios
+    # mode actually fills with the RATIO value (apa = P/Ativo, ppa =
+    # P/Passivo, dbpa = P/Dívida Bruta, rbpa = P/RB, cgpa = P/CG — the
+    # compute_all_ratios overwrite the manual per-share restores never
+    # covered) finally say what they carry: the P/ labels. They display
+    # as multiples ("num"), not R$ per-share — the old "Ativo por Ação"
+    # labels showed "R$ 0,87" under a per-share name.
     _LABELS: dict[str, str] = {
         # manual — mercado
         "price": "Preço Atual", "market_cap": "Market Cap",
@@ -657,10 +684,10 @@ class ValuationService:
         # market
         "beta": "Beta", "coe": "Custo do Capital Próprio (Ke)",
         # per-share
-        "apa": "Ativo por Ação", "cgpa": "Capital de Giro por Ação",
-        "dbpa": "Dívida Bruta por Ação", "dpa": "Dividendos por Ação",
-        "lpa": "Lucro por Ação", "ppa": "Passivo por Ação",
-        "rbpa": "Receita Bruta por Ação", "rps": "Receita por Ação",
+        "apa": "P/Ativos", "cgpa": "P/Capital de Giro",
+        "dbpa": "P/Dívida Bruta", "dpa": "Dividendos por Ação",
+        "lpa": "Lucro por Ação", "ppa": "P/Passivos",
+        "rbpa": "P/Receita Bruta", "rps": "Receita por Ação",
         "vpa": "Valor Patrimonial por Ação",
         # cash flow
         "fcl": "Fluxo de Caixa Livre", "fct": "Fluxo de Caixa Total",
@@ -676,7 +703,7 @@ class ValuationService:
         "dcf_margin_of_safety",
     }
     _PS_KEYS = {  # per-share / per-stock BRL
-        "lpa", "vpa", "dpa", "rps", "apa", "cgpa", "dbpa", "ppa", "rbpa",
+        "lpa", "vpa", "dpa", "rps",
         "eps", "price", "dcf_intrinsic_value", "graham_number",
     }
     _BRL_KEYS = {
@@ -778,6 +805,20 @@ class ValuationService:
     # (skills/_colors/dpa.py — the same DPA.png ladder the overview's
     # DPA (TTM) row and the proventos tables wear).
     _DPA_KEYS = {"dpa"}
+    # [WebUI 2.0.3] The margins-ladder chip for the crescimento/CAGR
+    # rows (upload/Margem-bruta-liquida-ebit-ebitda.png — "also can be
+    # applied to crescimento and CAGR") and the multiples-family chips
+    # for the five new sheets (skills/_colors/multiples.py — the key
+    # router: P/L · PSR · P/VP · P/EV · P/DB · P/Ativos · P/Passivos ·
+    # VPA · P/EBIT · P/EBITDA · EV/EBIT · EV/EBITDA · DL/EBIT ·
+    # DL/EBITDA · LPA).
+    # The five registry keys whose ratios-mode values are the P/
+    # multiples (apa/ppa/dbpa/rbpa/cgpa — see _LABELS) move to the
+    # Valuation group: they read as multiples there, not per-share BRL.
+    _MULTIPLE_KEY_GROUP = {
+        "apa": "Valuation", "ppa": "Valuation", "dbpa": "Valuation",
+        "rbpa": "Valuation", "cgpa": "Valuation",
+    }
 
     @classmethod
     def _prof_chip_for(cls, key: str, val: Any) -> dict | None:
@@ -801,6 +842,20 @@ class ValuationService:
             return None
         return {"bg": c["bg"], "color": c["color"], "range": c["range"]} if c.get("bg") else None
 
+    # [WebUI 2.0.3] The multiples-family + growth/CAGR chips (the five
+    # uploaded sheets + the margins ladder's "also applies to" note) —
+    # one router call per row; None when the key has no family.
+    @staticmethod
+    def _multiples_chip_for(key: str, val: Any) -> dict | None:
+        if val is None:
+            return None
+        try:
+            from skills._colors.multiples import (
+                multiples_chip as _mc, growth_chip as _gc)
+            return _mc(key, val) or _gc(key, val)
+        except Exception:
+            return None
+
     def _tooltip_for(self, key: str, spec: Any = None) -> str:
         """Tooltip for a ratio key: shared registry → manual map → "".
 
@@ -823,8 +878,11 @@ class ValuationService:
 
         [v1.28.9] Payload-cached (webui_payloads, the financials
         pattern) — see _cached_payload.
+        [WebUI 2.0.3] Namespace bumped (valuation_all → _v2): the rows
+        gained the multiples-family/growth chips + the apa/ppa/dbpa/
+        rbpa/cgpa labels/specs became the honest P/ multiples.
         """
-        return self._cached_payload("valuation_all", ticker,
+        return self._cached_payload("valuation_all_v2", ticker,
                                     lambda: self._build_all_metrics(ticker))
 
     def _build_all_metrics(self, ticker: str) -> dict[str, Any]:
@@ -851,13 +909,21 @@ class ValuationService:
                         grp = self._MANUAL_GROUP.get(key)
                         if grp is None:
                             continue
+                    # [WebUI 2.0.3] The P/-labeled registry keys sit with
+                    # the multiples they are, not under per-share BRL.
+                    grp = self._MULTIPLE_KEY_GROUP.get(key, grp)
                     groups.setdefault(grp, []).append({
                         "key": key,
                         "label": self._LABELS.get(key, key),
                         "value": _fmt(val, self._spec_for(key)),
                         "tooltip": self._tooltip_for(key, meta),
+                        # [v1.28.9] ROE/ROA/ROIC + DPA chips;
+                        # [WebUI 2.0.3] the multiples-family + growth/CAGR
+                        # chips (the five new sheets + the margins ladder's
+                        # "also can be applied to" note).
                         "chip": self._prof_chip_for(key, val)
-                                or self._dpa_chip_for(key, val),
+                                or self._dpa_chip_for(key, val)
+                                or self._multiples_chip_for(key, val),
                     })
         except Exception as e:
             return {"ticker": tk, "_error": str(e)}

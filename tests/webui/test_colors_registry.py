@@ -361,3 +361,153 @@ def test_app_js_colors_direction_glyphs():
     assert ".val-pos { color: var(--color-success)" in css
     assert ".val-neg { color: var(--color-danger)" in css
     assert ".val-zero { color: var(--color-warning)" in css
+
+
+# ── 6. [WebUI v2.0.3] the multiples family (the five uploaded sheets:
+#    pl-psr · p_vp-p_ev-p_divida_bruta-p_ativos-p_passivos ·
+#    vpa-p_ebit-p_ebitda-ev_ebit-ev_ebitda · dl_ebit-dl_ebitda · lpa) ──────
+
+def test_pl_psr_scheme_hill():
+    """upload/pl-psr.png — the HILL: the 5-10 blue top, sage shoulders,
+    creme tails, pink closer (very low = the value-trap warning, not a
+    bargain)."""
+    from skills._colors.multiples import pl_psr_range_color, pl_psr_range_label
+    assert pl_psr_range_color(-1.0)["bg"] == "#E69999"      # prejuízo
+    assert pl_psr_range_color(0.0)["bg"] == "#E69999"      # 0 = sem lucro
+    assert pl_psr_range_color(0.5)["bg"] == "#FCE8B2"      # muito baixo
+    assert pl_psr_range_color(3.0)["bg"] == "#C6E0B4"     # barato
+    assert pl_psr_range_color(8.0) == {"bg": "#B6CFF7", "color": "#000",
+                                        "range": "5 < X ≤ 10 — Faixa de valor"}
+    assert pl_psr_range_color(15.0)["bg"] == "#C6E0B4"    # razoável
+    assert pl_psr_range_color(25.0)["bg"] == "#FCE8B2"    # caro
+    assert pl_psr_range_color(40.0) == {"bg": "#F4C7C3", "color": "#000",
+                                        "range": "X > 30 — Muito caro"}
+    assert pl_psr_range_label(8.0) == "5 < X ≤ 10 — Faixa de valor"
+    assert pl_psr_range_color(None)["bg"] == ""
+
+
+def test_pvp_scheme_hill():
+    """upload/p_vp-p_ev-p_divida_bruta-p_ativos-p_passivos.png — the
+    hill tops at 2-3 (the fair-value band), red negative opener, pink
+    closer at >= 6."""
+    from skills._colors.multiples import pvp_range_color
+    assert pvp_range_color(-0.5)["bg"] == "#E06666"
+    assert pvp_range_color(0.0)["bg"] == "#E06666"
+    assert pvp_range_color(0.9)["bg"] == "#FCE8B2"
+    assert pvp_range_color(1.5)["bg"] == "#C6E3B5"
+    assert pvp_range_color(2.5) == {"bg": "#B6CFF5", "color": "#000",
+                                    "range": "2 < X ≤ 3 — Faixa de valor"}
+    assert pvp_range_color(3.5)["bg"] == "#C6E3B5"
+    assert pvp_range_color(5.0)["bg"] == "#FCE8B2"
+    assert pvp_range_color(9.0) == {"bg": "#E8B9BC", "color": "#000",
+                                    "range": "X > 6 — Muito caro"}
+    assert pvp_range_color(None)["bg"] == ""
+
+
+def test_ebit_ebitda_scheme_hill():
+    """upload/vpa-p_ebit-p_ebitda-ev_ebit-ev_ebitda.png — the hill tops
+    at 4-6 (the operating-multiple corridor); VPA rides it too (kept as
+    drawn — the absolute-value caveat is recorded in the module)."""
+    from skills._colors.multiples import ebit_ebitda_range_color
+    assert ebit_ebitda_range_color(-1.0)["bg"] == "#E08B8B"
+    assert ebit_ebitda_range_color(0.0)["bg"] == "#E08B8B"
+    assert ebit_ebitda_range_color(1.5)["bg"] == "#FCE8B2"
+    assert ebit_ebitda_range_color(3.0)["bg"] == "#C6E2B5"
+    assert ebit_ebitda_range_color(5.0) == {"bg": "#C9D7F8", "color": "#000",
+                                            "range": "4 < X ≤ 6 — Faixa de valor"}
+    assert ebit_ebitda_range_color(7.0)["bg"] == "#C6E2B5"
+    assert ebit_ebitda_range_color(9.0)["bg"] == "#FCE8B2"
+    assert ebit_ebitda_range_color(15.0) == {"bg": "#F4C7C3", "color": "#000",
+                                             "range": "X > 10 — Muito caro"}
+    assert ebit_ebitda_range_color(None)["bg"] == ""
+
+
+def test_dl_ebitda_scheme_monotonic():
+    """upload/dl_ebit-dl_ebitda.png — monotonic (lower = better): blue
+    0-1.5, sage 1.5-3.5, creme 3.5-5.5, pink closer."""
+    from skills._colors.multiples import dl_ebitda_range_color
+    assert dl_ebitda_range_color(-0.5)["bg"] == "#E58B8B"
+    assert dl_ebitda_range_color(0.0)["bg"] == "#E58B8B"  # X ≤ 0 — negativo
+    assert dl_ebitda_range_color(1.0) == {"bg": "#C6DBF5", "color": "#000",
+                                           "range": "0 < X ≤ 1,5 — Baixa alavancagem"}
+    assert dl_ebitda_range_color(2.0)["bg"] == "#CDE5CB"
+    assert dl_ebitda_range_color(4.0)["bg"] == "#FCEFC7"
+    assert dl_ebitda_range_color(8.0) == {"bg": "#F2C7C9", "color": "#000",
+                                          "range": "X > 5,5 — Endividado"}
+    assert dl_ebitda_range_color(None)["bg"] == ""
+
+
+def test_lpa_scheme_monotonic():
+    """upload/lpa.png — monotonic (higher = better): red prejuízo opener,
+    pink, creme, sage, blue >= 2 closer."""
+    from skills._colors.multiples import lpa_range_color
+    assert lpa_range_color(-0.5)["bg"] == "#E57373"
+    assert lpa_range_color(0.0)["bg"] == "#E57373"
+    assert lpa_range_color(0.3)["bg"] == "#F4C7C3"
+    assert lpa_range_color(0.8)["bg"] == "#FCEFC7"
+    assert lpa_range_color(1.5)["bg"] == "#C6E0B4"
+    assert lpa_range_color(13.4) == {"bg": "#C9DAF8", "color": "#000",
+                                     "range": "X > 2,00 — Excelente"}
+    assert lpa_range_color(None)["bg"] == ""
+
+
+def test_multiples_router_covers_every_family_key():
+    """The key router: every key of the five families routes to its
+    ladder; keys outside (P/FCO, EV/Sales, D/E, rbpa, cgpa) render no
+    chip; the growth/CAGR keys route to the margins ladder."""
+    from skills._colors.multiples import (
+        multiples_chip, growth_chip, scheme_for_key, is_growth_key,
+        pl_psr_range_color, pvp_range_color, ebit_ebitda_range_color,
+        dl_ebitda_range_color, lpa_range_color,
+    )
+    assert scheme_for_key("p_l") is pl_psr_range_color
+    assert scheme_for_key("psr") is pl_psr_range_color
+    for k in ("p_vpa", "p_ev", "p_db", "apa", "ppa", "dbpa"):
+        assert scheme_for_key(k) is pvp_range_color, k
+    for k in ("vpa", "p_ebit", "p_ebitda", "ev_ebit", "ev_ebitda"):
+        assert scheme_for_key(k) is ebit_ebitda_range_color, k
+    for k in ("dl_ebit", "net_debt_ebitda", "divida_liquida_ebitda"):
+        assert scheme_for_key(k) is dl_ebitda_range_color, k
+    assert scheme_for_key("lpa") is lpa_range_color
+    # outside the families — no chip
+    for k in ("p_fco", "p_fcf", "ev_sales", "ev_fcf", "debt_equity",
+              "rbpa", "cgpa", "roe", "dpa"):
+        assert multiples_chip(k, 5.0) is None, k
+    # NaN / None / bool safety
+    assert multiples_chip("p_l", None) is None
+    assert multiples_chip("p_l", float("nan")) is None
+    assert multiples_chip("p_l", True) is None
+    # growth/CAGR keys → the margins ladder (receita, resultado bruto,
+    # lucro líquido — every horizon; NOT ebitda growth)
+    for k in ("revenue_growth_3m", "revenue_growth_1y", "revenue_growth_5y",
+              "gross_profit_growth_3m", "net_income_growth_1y",
+              "revenue_cagr_3m", "revenue_cagr_1y", "revenue_cagr_5y",
+              "gross_profit_cagr_5y", "earnings_cagr_3m", "earnings_cagr_1y",
+              "earnings_cagr_5y"):
+        assert is_growth_key(k), k
+        assert growth_chip(k, 0.05) is not None, k
+    for k in ("ebitda_growth_1y", "ebitda_cagr_5y", "roe", "lpa", ""):
+        assert not is_growth_key(k), k
+    assert growth_chip("ebitda_growth_1y", 0.05) is None
+    # the margins ladder semantics (a fraction rides the 4 bands)
+    assert growth_chip("revenue_cagr_5y", 0.0557)["bg"] == "#FCE8B2"
+    assert growth_chip("net_income_growth_1y", 0.25)["bg"] == "#BFD4F2"
+    assert growth_chip("gross_profit_cagr_3m", -0.02)["bg"] == "#F4A7A3"
+
+
+def test_multiples_distributions_cover_every_range():
+    """The distribution helpers count into ALL ranges (even empty)."""
+    from skills._colors.multiples import (
+        pl_psr_distribution, pvp_distribution, ebit_ebitda_distribution,
+        dl_ebitda_distribution, lpa_distribution,
+    )
+    assert len(pl_psr_distribution([])) == 7
+    assert len(pvp_distribution([])) == 7
+    assert len(ebit_ebitda_distribution([])) == 7
+    assert len(dl_ebitda_distribution([])) == 5
+    assert len(lpa_distribution([])) == 5
+    d = pl_psr_distribution([8.0, 9.0, 40.0, None, "x", -1.0])
+    assert sum(b["count"] for b in d) == 4
+    assert d[3]["count"] == 2   # the 5-10 blue top
+    assert d[6]["count"] == 1   # the pink closer
+    assert d[0]["count"] == 1   # the salmon opener

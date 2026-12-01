@@ -137,6 +137,74 @@ class HistoricalService:
         # (computed once per TTL window, only the leverage subtab asks).
         self._adv_cache: dict[str, tuple[float, list[list[Any]]]] = {}
 
+    # ── [WebUI v2.0.3] the persistent payload cache (the every-visit ──
+    # rebuild fix — the user's report: "i still feel its slower than
+    # before, specially historical, it takes time to load everytime
+    # same company"). The valuation/financials tabs ride webui_payloads
+    # (skills/cvm/valuation/valuation.py's _cached_payload pattern — the
+    # composite DFP+ITR × COTAHIST fingerprint): a repeat visit is ONE
+    # SQLite row read, cold start included. Historical only had the
+    # 10-min IN-MEMORY cache — every restart and every >10-min gap
+    # re-ran the ~17-metric engine walk the valuation tabs skip. Now
+    # each subtab payload rides the SAME persistent store: namespace
+    # "historical_<sub>_v1", fingerprint = the same composite (a new
+    # demonstração or cotação rebuilds automatically; series are
+    # month-downsampled, so each payload is small). The in-memory layer
+    # stays as the hot path on top.
+
+    @staticmethod
+    def _fingerprint(tk: str) -> str | None:
+        """Composite DFP+ITR × COTAHIST fingerprint (None → skip cache)."""
+        try:
+            from data_sources import _cache as _dc
+            return _dc.webui_fingerprint(tk)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _cache_note(cached_at: str | None) -> str | None:
+        """PT-BR provenance line for a cache hit (None when not a hit)."""
+        if not cached_at:
+            return None
+        ts = str(cached_at)
+        try:
+            from datetime import datetime as _dt
+            ts = _dt.fromisoformat(ts).strftime("%d/%m/%Y %H:%M")
+        except Exception:
+            pass
+        return (f"Pré-calculado em {ts} — as séries 5A só mudam com novas "
+                "demonstrações (DFP/ITR) ou cotações; recalculam "
+                "automaticamente após a sincronização.")
+
+    def _cached_payload(self, namespace: str, ticker: str, build) -> dict[str, Any]:
+        """webui_payloads read-through for one subtab payload.
+
+        Hit → the stored JSON + the ⚡ cache_note; miss → build() and
+        store (only when the build carries no _error — errors are never
+        cached, so a transient failure always retries).
+        """
+        tk = (ticker or "").upper()
+        fp = self._fingerprint(tk)
+        if fp:
+            try:
+                from data_sources import _cache as _dc
+                cached = _dc.get_webui_payload(namespace, tk, fp)
+            except Exception:
+                cached = None
+            if cached is not None:
+                note = self._cache_note(cached.pop("_cached_at", None))
+                if note:
+                    cached["cache_note"] = note
+                return cached
+        result = build()
+        if fp and isinstance(result, dict) and "_error" not in result:
+            try:
+                from data_sources import _cache as _dc
+                _dc.set_webui_payload(namespace, tk, fp, result)
+            except Exception:
+                pass
+        return result
+
     # ── the shared build ────────────────────────────────────────────────
 
     def _build(self, ticker: str) -> dict[str, Any]:
@@ -474,7 +542,18 @@ class HistoricalService:
     # ── subtab 1: Visão Geral ───────────────────────────────────────────
 
     def overview(self, ticker: str) -> dict[str, Any]:
-        """KPI cards + the colored heatmap + the collapsed trend table."""
+        """KPI cards + the colored heatmap + the collapsed trend table.
+
+        [WebUI v2.0.3] Payload-cached (webui_payloads — the valuation
+        pattern; see _cached_payload): repeat visits and cold starts
+        read ONE SQLite row instead of re-running the 17-metric walk.
+        """
+        return self._cached_payload(
+            "historical_overview_v1", ticker,
+            lambda: self._build_overview(ticker))
+
+    def _build_overview(self, ticker: str) -> dict[str, Any]:
+        """The overview build (KPIs + heatmap + trend table)."""
         tk = ticker.upper()
         try:
             data = self._build(tk)
@@ -502,7 +581,16 @@ class HistoricalService:
     # ── subtab 2: Valuation 5A ──────────────────────────────────────────
 
     def valuation(self, ticker: str) -> dict[str, Any]:
-        """P/L | P/VPA | EV/EBITDA | Div Yield 5A + the trend subset."""
+        """P/L | P/VPA | EV/EBITDA | Div Yield 5A + the trend subset.
+
+        [WebUI v2.0.3] Payload-cached (webui_payloads — see overview).
+        """
+        return self._cached_payload(
+            "historical_valuation_v1", ticker,
+            lambda: self._build_valuation(ticker))
+
+    def _build_valuation(self, ticker: str) -> dict[str, Any]:
+        """The valuation build (charts + trend table)."""
         tk = ticker.upper()
         try:
             data = self._build(tk)
@@ -523,7 +611,14 @@ class HistoricalService:
 
         [v1.28.10] ROA joins right after ROIC — its own band chart + the
         trend table row (the user's ask).
+        [WebUI v2.0.3] Payload-cached (webui_payloads — see overview).
         """
+        return self._cached_payload(
+            "historical_profitability_v1", ticker,
+            lambda: self._build_profitability(ticker))
+
+    def _build_profitability(self, ticker: str) -> dict[str, Any]:
+        """The profitability build (charts + trend table)."""
         tk = ticker.upper()
         try:
             data = self._build(tk)
@@ -540,7 +635,16 @@ class HistoricalService:
     # ── subtab 4: Alavancagem e Risco ───────────────────────────────────
 
     def leverage(self, ticker: str) -> dict[str, Any]:
-        """Alavancagem + risco 5A charts + trend + Avançado table."""
+        """Alavancagem + risco 5A charts + trend + Avançado table.
+
+        [WebUI v2.0.3] Payload-cached (webui_payloads — see overview).
+        """
+        return self._cached_payload(
+            "historical_leverage_v1", ticker,
+            lambda: self._build_leverage(ticker))
+
+    def _build_leverage(self, ticker: str) -> dict[str, Any]:
+        """The leverage build (charts + trend + advanced table)."""
         tk = ticker.upper()
         try:
             data = self._build(tk)

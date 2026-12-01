@@ -43,12 +43,35 @@ try:
 except Exception:  # pragma: no cover
     _dy_range_color = None
 
+# [WebUI 2.0.3] The MULTIPLES family ladders (skills/_colors/multiples.py
+# — the five uploaded sheets of the round: pl-psr, the p_vp family, the
+# vpa+EBIT/EBITDA family, dl_ebit-dl_ebitda, lpa) via the key router.
+# The KPI cards' P/L / P/VPA / EV/EBITDA and the Mercado rows' P/L /
+# P/VPA / EV/EBITDA / PSR + the Per-share LPA / VPA rows wear them — the
+# HEATMAP stays chip-free (the user's 2.0.1 rule: "here isn't to apply
+# color scheme as its heatmap").
+try:
+    from skills._colors.multiples import multiples_chip as _mult_chip
+except Exception:  # pragma: no cover
+    _mult_chip = None
+
 
 def _chip_for(key: str, raw) -> dict | None:
     """Chip for a ROIC/ROE/ROA row value (None when N/A)."""
     if _prof_chip is None or key not in ("roe", "roa", "roic"):
         return None
     return _prof_chip(raw)
+
+
+def _multiples_chip(key: str, raw) -> dict | None:
+    """[WebUI 2.0.3] Chip for a multiples-family row value — the key
+    router picks the ladder (None when the key has no family / N/A)."""
+    if _mult_chip is None or raw is None:
+        return None
+    try:
+        return _mult_chip(key, float(raw))
+    except (TypeError, ValueError):
+        return None
 
 
 def _dpa_chip(raw) -> dict | None:
@@ -94,6 +117,13 @@ def build_overview_kpis(ratios_dict: dict | None) -> list[dict]:
     if chip:
         roe_card["chip"] = chip
     kpis.append(roe_card)
+    # [WebUI 2.0.3] The P/L · P/VPA · EV/EBITDA KPI cards wear their
+    # multiples-family ladders (pl-psr · pvp · ebit_ebitda — the three
+    # headline cards the ratios dict always carries).
+    for i, key in enumerate(("p_l", "p_vpa", "ev_ebitda")):
+        chip = _multiples_chip(key, _safe_get(ratios_dict, key))
+        if chip:
+            kpis[i]["chip"] = chip
     return kpis
 
 
@@ -128,12 +158,18 @@ def build_overview_sections(ratios_dict: dict | None) -> list[dict]:
         # [WebUI 2.0.1] The Dividend Yield row wears the yield ladder chip
         # (the user's ask — the same scheme every proventos yield view
         # wears; the ladder reads fractions, the raw ratio's own unit).
+        # [WebUI 2.0.3] The P/L · P/VPA · EV/EBITDA · PSR rows wear the
+        # multiples-family ladders (the user's five new sheets).
         if key == "dpa":
             chip = _dpa_chip(raw)
             if chip:
                 row["chip"] = chip
         elif key == "dividend_yield":
             chip = _dy_chip(raw)
+            if chip:
+                row["chip"] = chip
+        else:
+            chip = _multiples_chip(key, raw)
             if chip:
                 row["chip"] = chip
         mercado_rows.append(row)
@@ -192,8 +228,14 @@ def build_overview_sections(ratios_dict: dict | None) -> list[dict]:
         row = {"label": label, "value": _fmt(raw, spec), "tooltip": tooltip}
         # [v1.28.9] The Per-share DPA row wears the same DPA chip as the
         # Métricas de Mercado DPA (TTM) row — same value, same page.
+        # [WebUI 2.0.3] The LPA and VPA rows wear their ladders (lpa.png
+        # and the vpa family sheet — the user's round).
         if key == "dpa":
             chip = _dpa_chip(raw)
+            if chip:
+                row["chip"] = chip
+        else:
+            chip = _multiples_chip(key, raw)
             if chip:
                 row["chip"] = chip
         pershare_rows.append(row)

@@ -384,9 +384,12 @@ def test_build_groups_ranks_mercado_and_dividendos_rows():
     assert qr["best"] == []
 
 
-def test_comparison_namespace_bumped_to_v3():
+def test_comparison_namespace_bumped():
+    """[v2.0.3] v4 — the valuation + endividamento + crescimento rows
+    gained the multiples-family/growth chips; pre-v4 cached payloads are
+    chip-less for those rows."""
     from webui.services.comparison import ComparisonService
-    assert ComparisonService._NS == "tools_comparison_v3"
+    assert ComparisonService._NS == "tools_comparison_v4"
 
 
 # ── 10. [v1.28.4] the Comparação's Mediana do Setor payload ──────────────────
@@ -617,8 +620,10 @@ def test_build_groups_chips_absent_elsewhere_and_none_when_missing():
     roa = rows["ROA"]["chips"]
     assert roa[0]["bg"] == "#C9DAF8"
     assert roa[1] is None
-    # P/L is not one of the user's sheets -> no chips at all
-    assert "chips" not in rows["P/L"]
+    # [v2.0.3] P/L joined the sheets (pl-psr.png) -> it chips now;
+    # EV/Receita is NOT in the sheets -> no chips at all
+    assert rows["P/L"]["chips"][0]["bg"]  # the pl-psr hill
+    assert "chips" not in rows["EV/Receita"]
 
 
 def test_medians_payload_carries_range_chips():
@@ -629,5 +634,6 @@ def test_medians_payload_carries_range_chips():
     src = pathlib.Path("webui/services/screener.py").read_text(encoding="utf-8")
     assert 'from webui.services.comparison import _RANGE_ROWS' in src
     assert 'entry["chip"] = resolver(float(med))' in src
-    # the v2 cache namespace (the v1 payloads predate the chips)
-    assert 'tools_sector_medians_v2' in src
+    # the v3 cache namespace (the v2 payloads predate the multiples
+    # family + growth chips — [v2.0.3])
+    assert 'tools_sector_medians_v3' in src

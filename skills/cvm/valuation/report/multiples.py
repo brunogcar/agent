@@ -16,6 +16,36 @@ from skills.cvm.valuation.report._helpers import (
 )
 from skills.cvm._shared_report.tooltips import get_tooltip as _get_tooltip
 
+# [WebUI 2.0.3] The multiples-family chips (skills/_colors/multiples.py
+# — the five uploaded sheets: pl-psr · p_vp family · vpa+EBIT/EBITDA
+# family · dl_ebit-dl_ebitda · lpa). The key router picks the ladder:
+# P/L+PSR the hill with the 5–10 blue top; P/VP · P/EV the 2–3 hill;
+# P/EBIT · P/EBITDA · EV/EBIT · EV/EBITDA the 4–6 hill; DL/EBIT ·
+# DL/EBITDA the 0–1,5 blue opener; LPA the monotonic red→blue ladder.
+# Keys outside the families (P/FCO, P/FCF, EV/Sales, EV/FCF) render no
+# chip — the user's sheets don't cover them.
+try:
+    from skills._colors.multiples import multiples_chip as _mult_chip
+    from skills._colors.dpa import dpa_range_color as _dpa_range_color
+except Exception:  # pragma: no cover
+    _mult_chip = None
+    _dpa_range_color = None
+
+
+def _val_cell(key: str, value, spec: str):
+    """[WebUI 2.0.3] A table's value cell: {text, chip} when the key's
+    family has a ladder, the plain formatted string otherwise (the
+    generic renderer renders both — the {text, chip} branch since
+    [v1.28.10])."""
+    text = _fmt(value, spec)
+    if _mult_chip is None or value is None:
+        return text
+    try:
+        chip = _mult_chip(key, float(value))
+    except (TypeError, ValueError):
+        chip = None
+    return {"text": text, "chip": chip} if chip else text
+
 
 def build_multiples_sections(ratios_dict: dict | None) -> list[dict]:
     """Build the Multiples tab sections — split by group.
@@ -49,7 +79,9 @@ def build_multiples_sections(ratios_dict: dict | None) -> list[dict]:
     price_chart_values = []
     for label, key, spec, interp, formula in _PRICE_MULTIPLES:
         value = _lookup(key)
-        price_rows.append([{"text": label, "tooltip": formula}, _fmt(value, spec), interp if value is not None else "—"])
+        price_rows.append([{"text": label, "tooltip": formula},
+                           _val_cell(key, value, spec),
+                           interp if value is not None else "—"])
         if value is not None:
             price_chart_labels.append(label)
             price_chart_values.append(float(value))
@@ -88,7 +120,9 @@ def build_multiples_sections(ratios_dict: dict | None) -> list[dict]:
     ebit_rows = []
     for label, key, spec, interp, formula in _EBIT_MULTIPLES:
         value = _lookup(key)
-        ebit_rows.append([{"text": label, "tooltip": formula}, _fmt(value, spec), interp if value is not None else "—"])
+        ebit_rows.append([{"text": label, "tooltip": formula},
+                          _val_cell(key, value, spec),
+                          interp if value is not None else "—"])
     sections.append({
         "title": "Múltiplos EBIT",
         "type": "table",
@@ -108,7 +142,9 @@ def build_multiples_sections(ratios_dict: dict | None) -> list[dict]:
     ebitda_rows = []
     for label, key, spec, interp, formula in _EBITDA_MULTIPLES:
         value = _lookup(key)
-        ebitda_rows.append([{"text": label, "tooltip": formula}, _fmt(value, spec), interp if value is not None else "—"])
+        ebitda_rows.append([{"text": label, "tooltip": formula},
+                            _val_cell(key, value, spec),
+                            interp if value is not None else "—"])
     sections.append({
         "title": "Múltiplos EBITDA",
         "type": "table",
@@ -131,7 +167,9 @@ def build_multiples_sections(ratios_dict: dict | None) -> list[dict]:
     ev_chart_values = []
     for label, key, spec, interp, formula in _EV_MULTIPLES:
         value = _lookup(key)
-        ev_rows.append([{"text": label, "tooltip": formula}, _fmt(value, spec), interp if value is not None else "—"])
+        ev_rows.append([{"text": label, "tooltip": formula},
+                        _val_cell(key, value, spec),
+                        interp if value is not None else "—"])
         if value is not None:
             ev_chart_labels.append(label)
             ev_chart_values.append(float(value))
@@ -295,7 +333,25 @@ def build_per_share_sections(ratios_dict: dict | None) -> list[dict]:
             ratio_value = _safe_div(price, value)
         # [v1.8] Add tooltip/formula column.
         formula = _get_tooltip(value_key) or f"{label} = valor total / total de ações"
-        rows.append([{"text": label, "tooltip": formula}, _fmt(value, "brl_full"), _fmt(ratio_value, "num")])
+        # [WebUI 2.0.3] The Valor (R$) cell chips per the family: LPA the
+        # lpa.png ladder, VPA the vpa-family sheet, DPA the DPA ladder
+        # (the same scheme the overview's Per-share DPA row wears).
+        # The Preço/Valor column chips too where it IS a family multiple:
+        # LPA→P/L, VPA→P/VPA, RPA→PSR (the ratio_key lookup carries
+        # exactly those keys).
+        if value_key == "dpa" and _dpa_range_color is not None and value is not None:
+            try:
+                c = _dpa_range_color(float(value))
+                val_cell = {"text": _fmt(value, "brl_full"),
+                            "chip": {"bg": c["bg"], "color": c["color"],
+                                     "range": c["range"]}} if c.get("bg") else _fmt(value, "brl_full")
+            except (TypeError, ValueError):
+                val_cell = _fmt(value, "brl_full")
+        else:
+            val_cell = _val_cell(value_key, value, "brl_full")
+        ratio_cell = (_val_cell(ratio_key, ratio_value, "num")
+                      if ratio_key else _fmt(ratio_value, "num"))
+        rows.append([{"text": label, "tooltip": formula}, val_cell, ratio_cell])
         # Collect for chart (skip DPA — usually much smaller than LPA/VPA/RPA;
         # but include for completeness).
         chart_labels.append(label)

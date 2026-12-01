@@ -11,6 +11,33 @@ from __future__ import annotations
 from skills.cvm.valuation.report._helpers import _safe_get, _fmt
 from skills.cvm._shared_report.tooltips import get_tooltip as _get_tooltip
 
+# [WebUI 2.0.3] The margins-ladder chips on the crescimento values
+# (upload/Margem-bruta-liquida-ebit-ebitda.png — the user's "also can
+# be applied to (crescimento > receita líquida-resultado bruto-lucro
+# líquido)" note: the SAME 4-band ladder — ≤0 salmon Prejuízo / 0–10%
+# creme Fina / 10–20% verde Saudável / >20% azul Forte). The growth
+# keys route through skills/_colors/multiples.py's growth_chip (the
+# margins ladder); EBITDA growth is not in the user's list (EBITDA
+# rides the MARGENS rows) — but no EBITDA growth row exists here, so
+# the router just covers the three keys these tables carry.
+try:
+    from skills._colors.multiples import growth_chip as _growth_chip
+except Exception:  # pragma: no cover
+    _growth_chip = None
+
+
+def _growth_cell(key: str, val):
+    """[WebUI 2.0.3] A growth table's value cell: {text, chip} with the
+    margins ladder, the plain formatted string when no chip applies."""
+    text = _fmt(val, "pct")
+    if _growth_chip is None or val is None:
+        return text
+    try:
+        chip = _growth_chip(key, float(val))
+    except (TypeError, ValueError):
+        chip = None
+    return {"text": text, "chip": chip} if chip else text
+
 
 # ── Tab 6: Efficiency & Growth -- table + chart ──────────────────────────────
 
@@ -157,7 +184,8 @@ def build_efficiency_growth_sections(
             formula = _get_tooltip(key)
             if not formula:
                 formula = f"Crescimento de {metric_label} {win_label} = (atual - anterior) / |anterior|"
-            rows.append([{"text": metric_label, "tooltip": formula}, _fmt(val, "pct")])
+            rows.append([{"text": metric_label, "tooltip": formula},
+                         _growth_cell(key, val)])
             if val is not None:
                 chart_labels.append(metric_label)
                 chart_values.append(val * 100 if abs(val) < 1 else val)

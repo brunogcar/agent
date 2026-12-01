@@ -148,7 +148,11 @@ def _fake_resolve_metric(name):
 
 @pytest.fixture()
 def mocked(monkeypatch):
-    """Patch the summary/resolve_metric seam + the advanced trio."""
+    """Patch the summary/resolve_metric seam + the advanced trio.
+    [WebUI v2.0.3] The persistent payload cache is DISABLED here
+    (fingerprint None): the mocked builds must never read — nor
+    POISON — the real engine_cache.db rows, and the assertions target
+    the mocked values, not a cached copy."""
     import skills.cvm.historical.modes.summary as summod
     import skills.cvm.calculations._registry as regmod
     monkeypatch.setattr(summod, "summary", _fake_summary)
@@ -159,6 +163,8 @@ def mocked(monkeypatch):
     monkeypatch.setattr(wmod, "wacc_at", lambda c, d: 0.1589)
     monkeypatch.setattr(dmod, "dupont_at", lambda c, d: 0.2294)
     monkeypatch.setattr(amod, "altman_z_at", lambda c, d: 2.42)
+    monkeypatch.setattr(HistoricalService, "_fingerprint",
+                        staticmethod(lambda tk: None))
     return HistoricalService()
 
 
@@ -394,6 +400,69 @@ def test_cache_shared_across_subtabs(mocked):
         summod.summary = real
 
 
+# ── 8b. [WebUI v2.0.3] the persistent payload cache ─────────────────────────
+
+def test_persistent_payload_cache_roundtrip(tmp_path, monkeypatch):
+    """[WebUI v2.0.3] The every-visit rebuild fix: the 4 subtab payloads
+    ride webui_payloads (the valuation pattern). A second call with the
+    SAME fingerprint = ONE SQLite row read (no rebuild); a changed
+    fingerprint (new demonstração/cotação) = miss + rebuild; a None
+    fingerprint skips the cache entirely."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    calls = {"n": 0}
+
+    def fake_build(self, tk):
+        calls["n"] += 1
+        return {"ticker": tk, "status": "ok", "sections": [
+            {"type": "table", "title": "x", "columns": ["a"],
+             "rows": [["1"]]}]}
+
+    monkeypatch.setattr(HistoricalService, "_build_overview", fake_build)
+    monkeypatch.setattr(HistoricalService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-A"))
+    svc = HistoricalService()
+    r1 = svc.overview("PETR4")
+    assert calls["n"] == 1
+    assert "cache_note" not in r1          # fresh build — no note
+    r2 = svc.overview("PETR4")
+    assert calls["n"] == 1                 # HIT — one row read, no rebuild
+    assert "Pré-calculado" in r2["cache_note"]
+    assert r2["sections"][0]["title"] == "x"   # the payload roundtrips
+    # the changed fingerprint (new filing/quote synced) → miss → rebuild
+    monkeypatch.setattr(HistoricalService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-B"))
+    r3 = svc.overview("PETR4")
+    assert calls["n"] == 2
+    assert "cache_note" not in r3
+    # each subtab rides its OWN namespace (overview ≠ valuation rows)
+    monkeypatch.setattr(HistoricalService, "_build_valuation", fake_build)
+    svc.valuation("PETR4")
+    assert calls["n"] == 3                 # a separate namespace = a miss
+    svc.valuation("PETR4")
+    assert calls["n"] == 3                 # …which then hits
+
+
+def test_persistent_payload_cache_no_fingerprint(tmp_path, monkeypatch):
+    """Fingerprint unresolvable (nothing synced yet) → every call builds,
+    nothing crashes, nothing is stored."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    calls = {"n": 0}
+
+    def fake_build(self, tk):
+        calls["n"] += 1
+        return {"ticker": tk, "status": "ok", "sections": []}
+
+    monkeypatch.setattr(HistoricalService, "_build_leverage", fake_build)
+    monkeypatch.setattr(HistoricalService, "_fingerprint",
+                        staticmethod(lambda tk: None))
+    svc = HistoricalService()
+    svc.leverage("PETR4")
+    svc.leverage("PETR4")
+    assert calls["n"] == 2                 # never cached
+
+
 # ── 9. HTTP surface ─────────────────────────────────────────────────────────
 
 @pytest.fixture()
@@ -412,6 +481,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(wmod, "wacc_at", lambda c, d: 0.1589)
     monkeypatch.setattr(dmod, "dupont_at", lambda c, d: 0.2294)
     monkeypatch.setattr(amod, "altman_z_at", lambda c, d: 2.42)
+    monkeypatch.setattr(HistoricalService, "_fingerprint",
+                        staticmethod(lambda tk: None))
     import webui.app as m
     from fastapi.testclient import TestClient
     return TestClient(m.create_app(), base_url="http://127.0.0.1:8000")

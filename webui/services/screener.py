@@ -100,7 +100,10 @@ class ScreenerService:
     # v4 [v1.28.4]: the vs_rows carry the POSITION keys (pos_rank/
     # pos_of/pos_fmt — the subject's rank per metric inside the
     # sector); cached v3 payloads lack them, so the namespace moves.
-    _NS = "tools_screener_v4"
+    # v5 [v2.0.3]: the Meu Valor × Mediana rows gained the multiples-
+    # family/growth chips (the five new sheets + the margins ladder's
+    # crescimento note) — cached v4 payloads are chip-less for them.
+    _NS = "tools_screener_v5"
 
     # [v1.28.4] The Comparação's Mediana do Setor column rides its OWN
     # payload (the comparison itself stays fast — the medians compute
@@ -111,7 +114,10 @@ class ScreenerService:
     # together on any new demonstração/cotação/membership change).
     # [v1.28.8] v2: the medians now carry the fundamentalist range
     # chips — the v1 cache predates them (graceful, but chip-less).
-    _MED_NS = "tools_sector_medians_v2"
+    # [v2.0.3] v3: the medians gained the multiples-family/growth chips
+    # too (P/L · PSR · P/VPA · P/EBIT · EV/EBITDA · Dívida Líq./EBITDA ·
+    # Cresc. Receita YoY — the same _RANGE_ROWS the grid reads).
+    _MED_NS = "tools_sector_medians_v3"
 
     def __init__(self) -> None:
         self._cmp = ComparisonService()

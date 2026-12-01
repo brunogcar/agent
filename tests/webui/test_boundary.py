@@ -55,8 +55,12 @@ INVENTORY: dict[str, set[str]] = {
     # tools — the report formatters, via the seam
     "tools.report_ops.formats": {"webui.ports"},
     # data_sources — ported wholesale at the cut
+    # [WebUI 2.0.3] + webui.services.historical — the 4 subtab payloads
+    # ride webui_payloads now (the every-visit rebuild fix; the same
+    # _cached_payload pattern the valuation/financials tabs use).
     "data_sources": {"webui.services.comparison",
                      "webui.services.financials",
+                     "webui.services.historical",
                      "webui.services.screener",
                      "webui.services.valuation"},
     "data_sources._base.catalog": {"webui.services.portfolio",
@@ -120,6 +124,14 @@ INVENTORY: dict[str, set[str]] = {
     # import), and the financials Margens (TTM) chips ride it directly.
     "skills._colors.margins": {"webui.services.comparison",
                                 "webui.services.financials"},
+    # [WebUI 2.0.3] The multiples family ladders (the five uploaded
+    # sheets: pl-psr · p_vp family · vpa+EBIT/EBITDA family ·
+    # dl_ebit-dl_ebitda · lpa): the comparison grid's P/L · PSR · P/VPA ·
+    # P/EBIT · EV/EBITDA · Dívida Líq./EBITDA rows ride them via
+    # _RANGE_ROWS (comparison's import), and the valuation all-metrics
+    # rows ride the key router directly.
+    "skills._colors.multiples": {"webui.services.comparison",
+                                  "webui.services.valuation"},
     "skills._colors.payout": {"webui.services.comparison"},
     "skills._colors.price": {"webui.adapters.contract",
                              "webui.services.acoes"},
