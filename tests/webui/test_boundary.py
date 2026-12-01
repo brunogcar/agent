@@ -144,6 +144,17 @@ INVENTORY: dict[str, set[str]] = {
     # liquide imediata.png — the 4-band sheet covering Corrente +
     # Seca + Imediata): the all-metrics Liquidez rows ride it directly.
     "skills._colors.liquidity": {"webui.services.valuation"},
+    # [WebUI 2.0.5] The leverage + market-risk family (Dívida/PL ·
+    # FCO/Dívida · Multiplicador · Cobertura de Juros + COE · Beta —
+    # the fundamentos Alavancagem round + the histórico Tendência/
+    # all_metrics rows).
+    "skills._colors.leverage": {"webui.services.historical",
+                                "webui.services.valuation"},
+    # [WebUI 2.0.5] The efficiency family (the Giros + CapEx/Receita —
+    # the Índices de Eficiência round + the histórico Tendência/
+    # all_metrics rows).
+    "skills._colors.efficiency": {"webui.services.historical",
+                                  "webui.services.valuation"},
     "skills._colors.payout": {"webui.services.comparison"},
     "skills._colors.price": {"webui.adapters.contract",
                              "webui.services.acoes"},

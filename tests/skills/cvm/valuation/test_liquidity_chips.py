@@ -9,7 +9,16 @@ DB, plain ratios dicts).
   - "apply same color scheme to Quick Ratio" (upload/liquidez corrente-
     liquide imediata.png) — the 4-band liquidity ladder chips ALL THREE
     liquidity items; the leverage rows chip where a family exists
-    (Dív. Líq./EBITDA — the DL/EBITDA sheet), the rest render plain.
+    (Dív. Líq./EBITDA — the DL/EBITDA sheet).
+
+[WebUI v2.0.5] The user's round: "Alavancagem table — create color
+scheme to valor column to Dívida/PL, FCO/Dívida" + the spotted
+siblings — EVERY Alavancagem row + the Detalhada table + the
+Interpretação column now read the families (Dívida/PL · FCO/Dívida ·
+Multiplicador · Cobertura de Juros via skills/_colors/leverage.py;
+the interp column reads the chip's own verdict — the old 0,3/0,6
+bands contradicted the new ladders and read "Alta" for a 0,48 the
+chip paints "Baixa").
 
 Run:  python -m pytest tests/skills/cvm/valuation/test_liquidity_chips.py -v
 """
@@ -59,8 +68,10 @@ def test_liquidity_chips_degrade_without_value():
 
 
 def test_leverage_items_pt_labels_and_family_chips():
-    """The Alavancagem grid: PT-BR labels; the Dív. Líq./EBITDA row
-    wears the DL/EBITDA ladder, the family-less rows stay plain."""
+    """The Alavancagem grid: PT-BR labels; every row wears its ladder
+    [WebUI v2.0.5] — Dív. Líq./EBITDA the uploaded DL/EBITDA sheet,
+    Dívida/PL · Multiplicador · Cobertura de Juros · FCO/Dívida the new
+    leverage family (each on its metric's own registry note)."""
     ratios = {"debt_equity": 0.48, "net_debt_ebitda": 0.64,
               "financial_leverage": 2.23, "interest_coverage": 22.7,
               "cash_flow_to_debt": 0.602}
@@ -72,14 +83,22 @@ def test_leverage_items_pt_labels_and_family_chips():
     assert items["Dív. Líq./EBITDA"]["chip"] == {
         "bg": "#C6DBF5", "color": "#000",
         "range": "0 < X ≤ 1,5 — Baixa alavancagem"}
-    for plain in ("Dívida/PL", "Multiplicador de Alavancagem",
-                 "Cobertura de Juros", "FCO/Dívida"):
-        assert "chip" not in items[plain], plain
+    # the leverage family ladders (PETR4's own synced values)
+    assert items["Dívida/PL"]["chip"] == {
+        "bg": "#C6DBF5", "color": "#000", "range": "X ≤ 0,5 — Baixa"}
+    assert items["Multiplicador de Alavancagem"]["chip"] == {
+        "bg": "#CDE5CB", "color": "#000",
+        "range": "1,5 < X ≤ 3 — Moderada"}
+    assert items["Cobertura de Juros"]["chip"] == {
+        "bg": "#C6DBF5", "color": "#000", "range": "X > 20 — Forte"}
+    assert items["FCO/Dívida"]["chip"] == {
+        "bg": "#C6DBF5", "color": "#000", "range": "X > 0,30 — Forte"}
 
 
 def test_working_capital_and_detailed_tables_pt():
     """The Capital de Giro table + Alavancagem Detalhada read
-    Portuguese; the detailed Dív. Líq. rows wear their chips."""
+    Portuguese; every detailed row wears its chip + the Interpretação
+    column reads the chip's own verdict word."""
     ratios = {"working_capital": 1_000.0, "net_debt_ebit": 0.86,
               "net_debt_ebitda": 0.64, "gross_debt_equity": 0.48}
     secs = build_liquidity_leverage_sections(ratios)
@@ -87,7 +106,7 @@ def test_working_capital_and_detailed_tables_pt():
     wc = _table_rows(secs, "Capital de Giro (R$)")
     assert wc[0][0]["text"] == "Capital de Giro"
     assert wc[0][1] == "R$ 1.000,00"
-    # the detailed table — PT labels + the DL/EBITDA family chips
+    # the detailed table — PT labels + the family chips
     det = _table_rows(secs, "Alavancagem Detalhada")
     labels = [r[0]["text"] for r in det]
     assert labels == ["Dív. Líq./EBIT", "Dív. Líq./EBITDA",
@@ -96,4 +115,11 @@ def test_working_capital_and_detailed_tables_pt():
         "bg": "#C6DBF5", "color": "#000",
         "range": "0 < X ≤ 1,5 — Baixa alavancagem"}}
     assert det[1][1]["chip"]["bg"] == "#C6DBF5"
-    assert det[2][1] == "48,00%"    # no family — plain string
+    # [WebUI v2.0.5] Dívida Bruta/PL joined the family (the debt_equity
+    # ladder) + the Interpretação column reads the chip's verdict — the
+    # old hand-rolled <0,3/0,6 bands said "Alta" for the same 0,48 the
+    # chip paints blue "Baixa" (the spotted contradiction, fixed)
+    assert det[2][1] == {"text": "48,00%", "chip": {
+        "bg": "#C6DBF5", "color": "#000", "range": "X ≤ 0,5 — Baixa"}}
+    assert det[2][2] == "Baixa"     # the chip's verdict word
+    assert det[0][2] == "Baixa alavancagem"

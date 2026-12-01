@@ -29,10 +29,12 @@ try:
     from skills._colors.multiples import multiples_chip as _mult_chip
     from skills._colors.dpa import dpa_range_color as _dpa_range_color
     from skills._colors.divyield import divyield_range_color as _dy_range_color
+    from skills._colors.pershare import pershare_chip as _pershare_chip
 except Exception:  # pragma: no cover
     _mult_chip = None
     _dpa_range_color = None
     _dy_range_color = None
+    _pershare_chip = None
 
 
 def _val_cell(key: str, value, spec: str):
@@ -58,6 +60,8 @@ def build_multiples_sections(ratios_dict: dict | None) -> list[dict]:
       2. Múltiplos EV (EV/EBIT, EV/EBITDA, EV/Sales, EV/FCF, P/EV)
       3. Menos Comuns (P/Ativos, P/Passivos, P/RB, P/CG, P/DB, P/Tangible Book)
     Each group has its own bar chart. Less Common is now a table (was collapsible).
+    [WebUI v2.0.5] The EV table's EV/Sales + EV/FCF rows gained their designed
+    hills (the key router grew the two keys — the chips ride _val_cell).
     """
     sections: list[dict] = []
     derived = _derive_multiples(ratios_dict)
@@ -188,7 +192,7 @@ def build_multiples_sections(ratios_dict: dict | None) -> list[dict]:
         sections.append({
             "type": "chart",
             "title": "Múltiplos EV — Comparativo",
-            "description": "EV/EBIT, EV/EBITDA, EV/Sales, EV/FCF. Menor = mais barato.",
+            "description": "EV/Sales, EV/FCF, P/EV. Menor = mais barato.",
             "chart_data": {
                 "type": "bar",
                 "data": {
@@ -332,6 +336,12 @@ def build_per_share_sections(ratios_dict: dict | None) -> list[dict]:
         useless and has no ladder.
       - The RPA row's Valor (R$) cell wears the new RPA ladder (the
         rps router key — the LPA.png shape scaled, the user's ask).
+      - [WebUI v2.0.5] The rbpa · cgpa · dbpa · apa · ppa rows' Valor (R$)
+        cells wear the per-share ladders (skills/_colors/pershare.py):
+        CGPA the p_capital_giro.png hill verbatim (the user's reference
+        for this row), the others the designed shapes — the router reads
+        the TRUE per-share value (price / the multiple), NEVER the P/
+        multiple the same keys carry in the ratios dict.
     """
     sections: list[dict] = []
     derived = _derive_per_share(ratios_dict)
@@ -375,11 +385,13 @@ def build_per_share_sections(ratios_dict: dict | None) -> list[dict]:
         # lpa.png ladder, VPA the vpa-family sheet, DPA the DPA ladder,
         # RPA the new RPA ladder (the same scheme the overview's
         # Valores por Ação rows wear). The ratio-key rows (rbpa · cgpa ·
-        # dbpa · apa · ppa) carry NO per-share ladder — plain BRL cells.
+        # dbpa · apa · ppa) were plain BRL cells until 2.0.5.
         # [WebUI 2.0.4] The Preço/Valor column: LPA→P/L, VPA→P/VPA,
         # RPA→PSR (the ratio_key lookups) + the ratio-key rows' own
         # multiples (P/RB · P/CG · P/DB · P/Ativos · P/Passivos — the
         # key router chips every one) + the DPA row's Dividend Yield.
+        # [WebUI 2.0.5] The ratio-key rows' Valor (R$) cells wear the new
+        # per-share ladders (pershare.py — CGPA the uploaded hill).
         if value_key == "dpa" and _dpa_range_color is not None and value is not None:
             try:
                 c = _dpa_range_color(float(value))
@@ -389,7 +401,17 @@ def build_per_share_sections(ratios_dict: dict | None) -> list[dict]:
             except (TypeError, ValueError):
                 val_cell = _fmt(value, "brl_full")
         elif value_key in _P_RATIO_KEYS:
-            val_cell = _fmt(value, "brl_full")  # the true per-share R$
+            # [WebUI 2.0.5] the TRUE per-share R$, chipped by its own
+            # per-share ladder (NOT the multiple router — the same key
+            # names carry the P/ multiple in the ratios dict).
+            val_cell = _fmt(value, "brl_full")
+            if value is not None and _pershare_chip is not None:
+                try:
+                    chip = _pershare_chip(value_key, float(value))
+                except (TypeError, ValueError):
+                    chip = None
+                if chip:
+                    val_cell = {"text": _fmt(value, "brl_full"), "chip": chip}
         else:
             val_cell = _val_cell(value_key, value, "brl_full")
         if value_key == "dpa":

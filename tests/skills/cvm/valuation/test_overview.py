@@ -214,8 +214,17 @@ def test_all_metrics_multiples_chip_router():
     assert V._liq_chip_for("current_ratio", 1.0)["bg"] == "#F2C7C9"
     assert V._liq_chip_for("quick_ratio", 1.8)["bg"] == "#CDE5CB"
     assert V._liq_chip_for("cash_ratio", 0.12)["bg"] == "#F2C7C9"
+    # [WebUI v2.0.5] the EV subtab's two joined the router + the new
+    # leverage/efficiency families ride their own chain method
+    assert V._multiples_chip_for("ev_sales", 2.0)["bg"] == "#B6CFF5"
+    assert V._multiples_chip_for("ev_fcf", 12.0)["bg"] == "#B6CFF7"
+    assert V._family_chip_for("debt_equity", 0.48)["bg"] == "#C6DBF5"
+    assert V._family_chip_for("cash_flow_to_debt", 0.602)["bg"] == "#C6DBF5"
+    assert V._family_chip_for("interest_coverage", 22.7)["bg"] == "#C6DBF5"
+    assert V._family_chip_for("asset_turnover", 0.48)["bg"] == "#FCEFC7"
+    assert V._family_chip_for("capex_revenue", -0.15)["bg"] == "#CDE5CB"
     # outside every family — None (no chip)
-    for key in ("ev_sales", "debt_equity", "roe", "dpa",
+    for key in ("debt_equity", "roe", "dpa",
                 "price", "market_cap"):
         assert V._multiples_chip_for(key, 5.0) is None, key
     assert V._multiples_chip_for("p_l", None) is None

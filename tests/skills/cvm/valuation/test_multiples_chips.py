@@ -6,8 +6,14 @@ on the multiples tables: the Preço table's P/L · P/VPA · PSR values,
 the EBIT table's P/EBIT · EV/EBIT · DL/EBIT values, the EBITDA table's
 P/EBITDA · EV/EBITDA · DL/EBITDA values, the EV table's P/EV value,
 and the Per-share table's LPA · VPA · DPA values + the Preço/Valor
-column (LPA→P/L, VPA→P/VPA, RPA→PSR). Keys outside the families
-(P/FCO, P/FCF, EV/Sales, EV/FCF, RBPA…) render plain strings — no chip.
+column (LPA→P/L, VPA→P/VPA, RPA→PSR).
+[WebUI v2.0.4] P/FCO · P/FCF · P/Capital de Giro · RPA gained their
+ladders + the ratio-key rows read straight (Valor (R$) the TRUE
+per-share, Preço/Valor the multiple).
+[WebUI v2.0.5] The EV table's EV/Sales · EV/FCF gained their designed
+hills (1–3 and 10–20 blue tops) + the Per-share table's Valor (R$)
+cells gained the per-share ladders (RBPA · CGPA [the p_capital_giro.
+png hill verbatim] · DBPA · APA · PPA — skills/_colors/pershare.py).
 
 Run:  python -m pytest tests/skills/cvm/valuation/test_multiples_chips.py -v
 """
@@ -59,7 +65,8 @@ def test_price_table_family_chips():
 def test_ebit_ebitda_ev_tables_family_chips():
     """P/EBIT · EV/EBIT (the 4-6 hill) + DL/EBIT (the 0-1,5 blue) on the
     EBIT table; P/EBITDA · EV/EBITDA · DL/EBITDA on the EBITDA table;
-    P/EV (the 2-3 hill) on the EV table — EV/Sales · EV/FCF stay plain."""
+    P/EV (the 2-3 hill) + [v2.0.5] EV/Sales (the 1-3 hill) + EV/FCF
+    (the 10-20 hill) on the EV table."""
     ratios = {"p_ebit": 5.0, "ev_ebit": 6.0, "dl_ebit": 0.9,
               "p_ebitda": 5.5, "ev_ebitda": 4.5, "net_debt_ebitda": 0.6,
               "p_ev": 2.2, "ev_sales": 1.5, "ev_fcf": 12.0,
@@ -73,8 +80,18 @@ def test_ebit_ebitda_ev_tables_family_chips():
     assert _row(secs, "Múltiplos EBITDA", "EV/EBITDA")[1]["chip"]["bg"] == "#C9D7F8"
     assert _row(secs, "Múltiplos EBITDA", "DL/EBITDA")[1]["chip"]["bg"] == "#C6DBF5"
     assert _row(secs, "Múltiplos EV (Enterprise Value)", "P/EV")[1]["chip"]["bg"] == "#B6CFF5"
-    assert not isinstance(_row(secs, "Múltiplos EV (Enterprise Value)",
-                                "EV/Sales")[1], dict)
+    # [WebUI v2.0.5] the designed hills — EV/Sales tops at 1-3 (the
+    # metric's own "cheap if < 1" note), EV/FCF at 10-20 (the P/FCF
+    # shape with the note's > 25 tail)
+    assert _row(secs, "Múltiplos EV (Enterprise Value)", "EV/Sales")[1] == {
+        "text": "1,50", "chip": {"bg": "#B6CFF5", "color": "#000",
+                                  "range": "1 < X ≤ 3 — Faixa de valor"}}
+    assert _row(secs, "Múltiplos EV (Enterprise Value)", "EV/FCF")[1]["chip"]["bg"] == "#B6CFF7"
+    # the tails read their own bands too (EV/Sales 6 → 5-8 creme Caro;
+    # EV/FCF 28 → 25-35 creme Caro)
+    secs2 = build_multiples_sections({"ev_sales": 6.0, "ev_fcf": 28.0})
+    assert _row(secs2, "Múltiplos EV (Enterprise Value)", "EV/Sales")[1]["chip"]["bg"] == "#FCE8B2"
+    assert _row(secs2, "Múltiplos EV (Enterprise Value)", "EV/FCF")[1]["chip"]["bg"] == "#FCE8B2"
 
 
 def test_per_share_table_family_chips():
@@ -110,7 +127,9 @@ def test_per_share_table_ratio_key_rows_read_straight():
     """[WebUI 2.0.4] The rbpa · cgpa · dbpa · apa · ppa rows: the ratios
     mode fills those keys with the P/ MULTIPLE, so Valor (R$) shows the
     TRUE per-share (price / the multiple) and Preço/Valor shows the
-    multiple with its chip — the old table showed the two swapped."""
+    multiple with its chip — the old table showed the two swapped.
+    [WebUI 2.0.5] The Valor (R$) cells wear the per-share ladders
+    (skills/_colors/pershare.py — CGPA the p_capital_giro.png hill)."""
     ratios = {"price": 113.03,
               "rbpa": 4.62,   # P/RB — real RBPA = 113.03/4.62 ≈ 24,46
               "cgpa": 7.5,    # P/CG — real CGPA ≈ 15,07
@@ -121,13 +140,19 @@ def test_per_share_table_ratio_key_rows_read_straight():
     t = _table(secs, "Per-share Values (R$)")
     cells = {(r[0]["text"] if isinstance(r[0], dict) else r[0]): r
              for r in t["rows"]}
-    # the Valor (R$) column = the TRUE per-share values (plain BRL,
-    # no chip — no per-share ladder for these)
-    assert cells["RBPA"][1] == "R$ 24,47"
-    assert cells["CGPA"][1] == "R$ 15,07"
-    assert cells["DBPA"][1] == "R$ 28,05"
-    assert cells["APA"][1] == "R$ 129,92"
-    assert cells["PPA"][1] == "R$ 71,99"
+    # the Valor (R$) column = the TRUE per-share values, chipped by the
+    # per-share ladders (PETR4's own post-split magnitudes: RBPA 24,46
+    # sage Bom · CGPA 15,07 sage Razoável · DBPA 28,04 creme Atenção ·
+    # APA 129,92 blue Excelente · PPA 71,99 pink Alto)
+    assert cells["RBPA"][1] == {"text": "R$ 24,47", "chip": {
+        "bg": "#C6E0B4", "color": "#000",
+        "range": "15 < X ≤ 30 — Bom"}}
+    assert cells["CGPA"][1]["chip"] == {
+        "bg": "#C6E0B4", "color": "#000",
+        "range": "10 < X ≤ 20 — Razoável"}
+    assert cells["DBPA"][1]["chip"]["bg"] == "#FCEFC7"  # 20-35 creme
+    assert cells["APA"][1]["chip"]["bg"] == "#C9DAF8"   # >80 blue
+    assert cells["PPA"][1]["chip"]["bg"] == "#F2C7C9"   # >45 pink
     # the Preço/Valor column = the P/ multiples, chipped per family
     assert cells["RBPA"][2] == {"text": "4,62", "chip": {
         "bg": "#C6E0B4", "color": "#000", "range": "1 < X ≤ 5 — Barato"}}
@@ -142,6 +167,14 @@ def test_per_share_table_degrades_without_values():
     secs = build_per_share_sections({"price": 10.0})
     rbpa = _row(secs, "Per-share Values (R$)", "RBPA")
     assert rbpa[1] == "—"
+    # [WebUI v2.0.5] a derivable RBPA chips; an underivable CGPA
+    # stays the plain dash (None never reaches the pershare router)
+    ratios = {"price": 113.03, "rbpa": 4.62}
+    secs = build_per_share_sections(ratios)
+    rbpa2 = _row(secs, "Per-share Values (R$)", "RBPA")
+    assert rbpa2[1]["chip"]["bg"] == "#C6E0B4"   # 24,47 → sage Bom
+    cgpa = _row(secs, "Per-share Values (R$)", "CGPA")
+    assert cgpa[1] == "—"
     # [WebUI 2.0.4] the DPA row without a yield falls back to the old
     # cover multiple (price/DPA), plain — no yield, no chip
     ratios = {"price": 10.0, "dpa": 2.0}

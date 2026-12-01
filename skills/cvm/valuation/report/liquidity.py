@@ -29,6 +29,11 @@ from skills.cvm._shared_report.tooltips import get_tooltip as _get_tooltip
 # Saudável · >2 blue Confortável — + the multiples key router for the
 # leverage rows that have a family (net_debt_ebitda → the DL/EBITDA
 # ladder; the rest render plain).
+# [WebUI v2.0.5] The leverage family completed the Alavancagem grid:
+# EVERY row wears its ladder now (Dívida/PL · FCO/Dívida ·
+# Multiplicador · Cobertura de Juros via skills/_colors/leverage.py —
+# each on its metric's own registry note; Dív. Líq./EBITDA keeps the
+# uploaded DL/EBITDA sheet).
 try:
     from skills._colors.liquidity import liquidity_chip as _liq_chip
 except Exception:  # pragma: no cover
@@ -38,6 +43,14 @@ try:
     from skills._colors.multiples import multiples_chip as _mult_chip
 except Exception:  # pragma: no cover
     _mult_chip = None
+
+# [WebUI v2.0.5] The leverage family (skills/_colors/leverage.py — the
+# user's ask: Dívida/PL + FCO/Dívida, plus the spotted siblings
+# Multiplicador de Alavancagem · Cobertura de Juros · COE · Beta).
+try:
+    from skills._colors.leverage import leverage_chip as _lev_chip
+except Exception:  # pragma: no cover
+    _lev_chip = None
 
 
 # ── Tab 5: Liquidity & Leverage -- ratio_grid + collapsible ──────────────────
@@ -85,13 +98,23 @@ def build_liquidity_leverage_sections(ratios_dict: dict | None) -> list[dict]:
 
     def _ratio_chip(key: str, raw) -> dict | None:
         """[WebUI v2.0.4] Chip for a leverage row via the multiples key
-        router (None when the key has no family / no value)."""
-        if _mult_chip is None or raw is None:
+        router (None when the key has no family / no value).
+        [WebUI v2.0.5] The leverage router follows (Dívida/PL · FCO/
+        Dívida · Multiplicador · Cobertura de Juros — the user's round):
+        multiples family first (the DL/EBITDA sheet keeps its uploaded
+        ladder), then the leverage family."""
+        if raw is None:
             return None
-        try:
-            return _mult_chip(key, float(raw))
-        except (TypeError, ValueError):
-            return None
+        for router in (_mult_chip, _lev_chip):
+            if router is None:
+                continue
+            try:
+                chip = router(key, float(raw))
+            except (TypeError, ValueError):
+                chip = None
+            if chip:
+                return chip
+        return None
 
     sections: list[dict] = []
 
@@ -152,6 +175,9 @@ def build_liquidity_leverage_sections(ratios_dict: dict | None) -> list[dict]:
         # [WebUI v2.0.4] The ladder chips where a family exists (Dív.
         # Líq./EBITDA → the DL/EBITDA sheet); the rest render plain —
         # the multiples.py "no family, no chip" convention.
+        # [WebUI v2.0.5] EVERY row has a family now: Dívida/PL · FCO/
+        # Dívida · Multiplicador · Cobertura de Juros → the leverage
+        # ladders (each on its metric's own registry note).
         chip = _ratio_chip(key, raw)
         if chip:
             item["chip"] = chip
@@ -209,6 +235,12 @@ def build_liquidity_leverage_sections(ratios_dict: dict | None) -> list[dict]:
         value = _safe_get(ratios_dict, key)
         if value is None:
             value = derived.get(key)
+        # [WebUI v2.0.5] BUG SPOTTED + FIXED: the old hand-rolled interp
+        # bands contradicted the ladders — a 0,48 Dívida/PL read "Alta"
+        # here (the old <0,3/0,6 bands) while the chip read "Baixa —
+        # X ≤ 0,5". The Interpretação column now reads the chip's own
+        # verdict word (one source of truth per row); the hand-rolled
+        # bands below are only the no-family fallback.
         interp = ""
         if key == "net_debt_ebit" and value is not None:
             interp = "Baixa alavancagem" if value < 2 else "Alta alavancagem" if value > 4 else "Alavancagem moderada"
@@ -222,11 +254,16 @@ def build_liquidity_leverage_sections(ratios_dict: dict | None) -> list[dict]:
         # [WebUI v2.0.4] The Valor cell wears the ladder chip where a
         # family exists (Dív. Líq./EBIT + Dív. Líq./EBITDA → the
         # DL/EBITDA sheet; Dívida Bruta/PL has no family — plain).
+        # [WebUI v2.0.5] Dívida Bruta/PL joined the family too (the
+        # debt_equity ladder — same dívida bruta / PL both engines
+        # carry, same chip as the grid's Dívida/PL row) + the interp
+        # column reads the chip's verdict.
         cell: object = _fmt(value, spec)
         if value is not None:
             chip = _ratio_chip(key, value)
             if chip:
                 cell = {"text": _fmt(value, spec), "chip": chip}
+                interp = (chip.get("range") or "").split("—")[-1].strip() or interp
         detail_rows.append([{"text": label, "tooltip": formula}, cell, interp if value is not None else "—"])
     sections.append({
         "title": "Alavancagem Detalhada",

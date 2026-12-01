@@ -64,12 +64,15 @@ _PROFITABILITY_ITEMS: list[tuple[str, str, str]] = [
     ("ROE",            "roe",              "pct"),
     ("ROA",            "roa",              "pct"),
     ("ROIC",           "roic",             "pct"),
-    ("Gross Margin",   "gross_margin",     "pct"),
-    ("Operating Margin","operating_margin","pct"),
-    ("Net Margin",     "net_margin",       "pct"),
-    ("EBITDA Margin",  "ebitda_margin",    "pct"),
-    ("OCF Margin",     "ocf_margin",       "pct"),
-    ("FCF Margin",     "fcf_margin",       "pct"),
+    # [WebUI v2.0.5] The 2.0.4 "also use portuguese in those" round
+    # missed this grid (the only English labels left on the Fundamentos
+    # page) — the Todas as métricas view's own PT-BR names now.
+    ("Margem Bruta",      "gross_margin",     "pct"),
+    ("Margem Operacional","operating_margin",  "pct"),
+    ("Margem Líquida",    "net_margin",        "pct"),
+    ("Margem EBITDA",     "ebitda_margin",     "pct"),
+    ("Margem FCO",        "ocf_margin",        "pct"),
+    ("Margem FCF",        "fcf_margin",        "pct"),
 ]
 
 

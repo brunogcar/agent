@@ -409,6 +409,70 @@ def p_fcf_distribution(values: list[float | None]) -> list[dict]:
     return _distribution(_P_FCF_RANGES, values)
 
 
+# ── 10. EV/Sales (designed — the user's "you have idea" grant) ──────────────
+# [WebUI v2.0.5] The EV subtab's ask: "Múltiplos EV table — create color
+# scheme to valor column to EV/Sales". PSR's enterprise sibling (the
+# same receita denominator, but EV instead of price — lower for net-debt
+# companies, higher for net-cash ones). The pl-psr hill shape with the
+# corridor at each metric's own note: the table's own reading says
+# "Cheap if < 1; expensive if > 3" — so the blue top sits at 1–3, the
+# band the P/L ladder's 5–10 note could never give PSR (the 2.0.3
+# caveat relaxes here: the hill was re-scaled to EV/Sales magnitudes,
+# which is exactly what the "cheap if < 1" note prescribes).
+_EV_SALES_RANGES: _RANGE_T = [
+    (None,  0.0,   "#E06666", "#000", "X \u2264 0 \u2014 Negativo"),
+    (0.0,   0.5,   "#FCE8B2", "#000", "0 < X \u2264 0,5 \u2014 Muito baixo"),
+    (0.5,   1.0,   "#C6E3B5", "#000", "0,5 < X \u2264 1 \u2014 Barato"),
+    (1.0,   3.0,   "#B6CFF5", "#000", "1 < X \u2264 3 \u2014 Faixa de valor"),
+    (3.0,   5.0,   "#C6E3B5", "#000", "3 < X \u2264 5 \u2014 Razo\u00e1vel"),
+    (5.0,   8.0,   "#FCE8B2", "#000", "5 < X \u2264 8 \u2014 Caro"),
+    (8.0,   None,  "#E8B9BC", "#000", "X > 8 \u2014 Muito caro"),
+]
+
+
+def ev_sales_range_color(value: float | None) -> dict:
+    """EV/Sales chip (the hill tops at 1-3, the metric's own corridor)."""
+    return _range_color(_EV_SALES_RANGES, value)
+
+
+def ev_sales_range_label(value: float | None) -> str:
+    return _range_label(_EV_SALES_RANGES, value)
+
+
+def ev_sales_distribution(values: list[float | None]) -> list[dict]:
+    return _distribution(_EV_SALES_RANGES, values)
+
+
+# ── 11. EV/FCF (designed — the user's "you have idea" grant) ─────────────────
+# [WebUI v2.0.5] The EV subtab's ask. The P/FCF hill shape (the 10-20
+# blue top) with the tail the metric's own note prescribes ("Cheap if
+# < 10; expensive if > 25"): sage "Razo\u00e1vel" closes at 25, creme
+# "Caro" 25-35. EV > market cap for net-debt companies, so the corridor
+# sits honestly on the note, one notch above where P/FCF's tail starts.
+_EV_FCF_RANGES: _RANGE_T = [
+    (None,  0.0,   "#E69999", "#000", "X \u2264 0 \u2014 FCF negativo"),
+    (0.0,   2.0,   "#FCE8B2", "#000", "0 < X \u2264 2 \u2014 Muito baixo, desconfie"),
+    (2.0,   10.0,  "#C6E0B4", "#000", "2 < X \u2264 10 \u2014 Barato"),
+    (10.0,  20.0,  "#B6CFF7", "#000", "10 < X \u2264 20 \u2014 Faixa de valor"),
+    (20.0,  25.0,  "#C6E0B4", "#000", "20 < X \u2264 25 \u2014 Razo\u00e1vel"),
+    (25.0,  35.0,  "#FCE8B2", "#000", "25 < X \u2264 35 \u2014 Caro"),
+    (35.0,  None,  "#F4C7C3", "#000", "X > 35 \u2014 Muito caro"),
+]
+
+
+def ev_fcf_range_color(value: float | None) -> dict:
+    """EV/FCF chip (the hill tops at 10-20, the note's own corridor)."""
+    return _range_color(_EV_FCF_RANGES, value)
+
+
+def ev_fcf_range_label(value: float | None) -> str:
+    return _range_label(_EV_FCF_RANGES, value)
+
+
+def ev_fcf_distribution(values: list[float | None]) -> list[dict]:
+    return _distribution(_EV_FCF_RANGES, values)
+
+
 # ── 9. RPA — Receita por Ação (designed, the LPA.png shape scaled) ──────────
 # [WebUI v2.0.4] The per-share R$ ladder for RPA — the user's ask
 # ("Resultado (TTM) table — create similar color scheme to RPA" — the
@@ -416,6 +480,8 @@ def p_fcf_distribution(values: list[float | None]) -> list[dict]:
 # shape (red → pink → creme → sage → blue) scaled to receita-por-ação
 # magnitudes; the same absolute-figure caveat the VPA ladder carries
 # (share count drives the number as much as revenue quality).
+
+
 _RPA_RANGES: _RANGE_T = [
     (None,  0.0,   "#E57373", "#000", "X \u2264 0 \u2014 Sem receita"),
     (0.0,   15.0,  "#F4C7C3", "#000", "0 < X \u2264 15 \u2014 Muito baixo"),
@@ -484,6 +550,11 @@ _SCHEME_BY_KEY: dict[str, object] = {
     "p_fco": p_fco_range_color,
     "p_fcf": p_fcf_range_color,
     "rps": rpa_range_color,
+    # [WebUI v2.0.5] the EV subtab's two: EV/Sales (the 1–3 hill the
+    # metric's own "cheap if < 1" note prescribes) + EV/FCF (the
+    # P/FCF shape with the note's > 25 tail).
+    "ev_sales": ev_sales_range_color,
+    "ev_fcf": ev_fcf_range_color,
 }
 
 # Growth/CAGR keys the margins ladder also covers (the user's "also can
@@ -577,6 +648,11 @@ P_FCF_RANGES: list[tuple[str, str, str]] = [
     (label, bg, color) for (_, _, bg, color, label) in _P_FCF_RANGES]
 RPA_RANGES: list[tuple[str, str, str]] = [
     (label, bg, color) for (_, _, bg, color, label) in _RPA_RANGES]
+# [WebUI v2.0.5] the EV subtab's two
+EV_SALES_RANGES: list[tuple[str, str, str]] = [
+    (label, bg, color) for (_, _, bg, color, label) in _EV_SALES_RANGES]
+EV_FCF_RANGES: list[tuple[str, str, str]] = [
+    (label, bg, color) for (_, _, bg, color, label) in _EV_FCF_RANGES]
 
 
 __all__ = [
@@ -593,6 +669,9 @@ __all__ = [
     "p_fco_range_color", "p_fco_range_label", "p_fco_distribution",
     "p_fcf_range_color", "p_fcf_range_label", "p_fcf_distribution",
     "rpa_range_color", "rpa_range_label", "rpa_distribution",
+    # [WebUI v2.0.5] the EV subtab's two
+    "ev_sales_range_color", "ev_sales_range_label", "ev_sales_distribution",
+    "ev_fcf_range_color", "ev_fcf_range_label", "ev_fcf_distribution",
     # the router
     "scheme_for_key", "is_growth_key",
     "multiples_range_color", "multiples_chip",
@@ -601,4 +680,5 @@ __all__ = [
     "PL_PSR_RANGES", "PVP_RANGES", "EBIT_EBITDA_RANGES",
     "DL_EBITDA_RANGES", "LPA_RANGES",
     "P_CG_RANGES", "P_FCO_RANGES", "P_FCF_RANGES", "RPA_RANGES",
+    "EV_SALES_RANGES", "EV_FCF_RANGES",
 ]

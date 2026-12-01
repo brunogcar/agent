@@ -129,8 +129,12 @@ _NEUTRAL = ("rgba(245,158,11,0.16)", "#d97706")  # faixa média
 # pages Atual column" — the Tendência tables' Atual cell wears the same
 # ladder every other view wears, routed per metric. The heatmap keeps its
 # own verdict coloring (the 2.0.1 rule: a heatmap's coloring IS its
-# scheme). Metrics without a family (Dívida/PL · Cobertura Juros · Giros ·
-# COE · Beta) render the plain cell — the multiples.py convention.
+# scheme).
+# [WebUI v2.0.5] The leftover-family note retired: Dívida/PL · Cobertura
+# Juros · Giro Ativo/Estoque · COE · Beta all gained ladders (skills/
+# _colors/leverage.py + efficiency.py — the fundamentos round's
+# families), so no Tendência metric renders chip-less anymore (COE and
+# Beta included — the "Risco de Mercado" rows, the last plain ones).
 #
 # metric name → its ladder, with the value the ladder reads:
 #   lpa            → P/L raw ratio (the metric's ratio_key is 'pe')
@@ -141,6 +145,11 @@ _NEUTRAL = ("rgba(245,158,11,0.16)", "#d97706")  # faixa média
 #   gross/net_margin → fractions
 #   net_debt_ebitda → raw ratio
 #   revenue/net_income_growth_3m → fractions (the growth ladder)
+#   debt_equity   → raw ratio (the leverage family)
+#   interest_coverage → raw ratio (the leverage family)
+#   asset_turnover/inventory_turnover → raw ratios (the efficiency family)
+#   coe           → fraction (the leverage family — designed bands)
+#   beta          → raw ratio (the leverage family — designed bands)
 def _atual_chip(name: str, cur) -> dict | None:
     """Chip dict for a Tendência Atual cell (None when no family)."""
     if cur is None:
@@ -171,9 +180,18 @@ def _atual_chip(name: str, cur) -> dict | None:
                 c = _mg(v)
             else:  # the growth keys (the margins ladder via growth_chip)
                 c = _gc(name, v)
-            if c and c.get("bg"):
-                return {"bg": c["bg"], "color": c["color"],
-                        "range": c["range"]}
+        elif name in ("debt_equity", "interest_coverage", "coe", "beta",
+                      "asset_turnover", "inventory_turnover"):
+            # [WebUI v2.0.5] the leverage + efficiency families (the
+            # fundamentos round — every leftover metric joined a family)
+            from skills._colors.leverage import leverage_chip as _lc
+            from skills._colors.efficiency import efficiency_chip as _ec
+            c = _lc(name, v) or _ec(name, v)
+        else:
+            return None
+        if c and c.get("bg"):
+            return {"bg": c["bg"], "color": c["color"],
+                    "range": c["range"]}
         return None
     except Exception:
         return None
@@ -609,9 +627,13 @@ class HistoricalService:
         read ONE SQLite row instead of re-running the 17-metric walk.
         [WebUI v2.0.4] Namespace bumped (historical_overview_v1 → _v2):
         the Tendência table's Atual column gained its ladder chips.
+        [WebUI v2.0.5] Bumped again (_v2 → _v3): the Tendência rows
+        Dívida/PL · Cobertura Juros · Giro Ativo · Giro Estoque · COE ·
+        Beta gained the leverage/efficiency family chips (the last
+        plain rows).
         """
         return self._cached_payload(
-            "historical_overview_v2", ticker,
+            "historical_overview_v3", ticker,
             lambda: self._build_overview(ticker))
 
     def _build_overview(self, ticker: str) -> dict[str, Any]:
@@ -706,9 +728,13 @@ class HistoricalService:
         [WebUI v2.0.3] Payload-cached (webui_payloads — see overview).
         [WebUI v2.0.4] Namespace bumped (historical_leverage_v1 → _v2):
         the Tendência table's Atual column gained its ladder chips.
+        [WebUI v2.0.5] Bumped again (_v2 → _v3): the Tendência rows
+        Dívida/PL · Cobertura Juros · COE · Beta gained the leverage
+        family chips (the fundamentos round — the leftover-family note
+        retired).
         """
         return self._cached_payload(
-            "historical_leverage_v2", ticker,
+            "historical_leverage_v3", ticker,
             lambda: self._build_leverage(ticker))
 
     def _build_leverage(self, ticker: str) -> dict[str, Any]:

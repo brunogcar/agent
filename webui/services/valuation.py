@@ -234,8 +234,12 @@ class ValuationService:
         straight (the rbpa/cgpa/dbpa/apa/ppa swap fix — Valor (R$) now
         the TRUE per-share, Preço/Valor the P/ multiple with its chip)
         + the DPA row's Preço/Valor became the Dividend Yield.
+        [WebUI v2.0.5] Bumped again (_v3 → _v4): the EV table's EV/Sales
+        + EV/FCF rows gained their designed hills + the Per-share
+        table's Valor (R$) cells gained the per-share ladders (CGPA the
+        p_capital_giro.png hill, the user's reference for the row).
         """
-        return self._cached_payload("valuation_multiples_v3", ticker,
+        return self._cached_payload("valuation_multiples_v4", ticker,
                                     lambda: self._build_multiples(ticker))
 
     def _build_multiples(self, ticker: str) -> dict[str, Any]:
@@ -511,8 +515,13 @@ class ValuationService:
         [WebUI 2.0.4] Bumped again (_v2 → _v3): the Liquidez/Alavancagem/
         Eficiência labels went Portuguese + the Liquidez items gained
         the uploaded 4-band ladder (Quick Ratio included).
+        [WebUI v2.0.5] Bumped again (_v3 → _v4): the Alavancagem grid's
+        every row + the Alavancagem Detalhada + the Índices de
+        Eficiência table gained their family ladders (the user's round)
+        + the Detalhada's Interpretação column now reads the chip's own
+        verdict (the old bands contradicted the ladders).
         """
-        return self._cached_payload("valuation_fundamentals_v3", ticker,
+        return self._cached_payload("valuation_fundamentals_v4", ticker,
                                     lambda: self._build_fundamentals(ticker))
 
     def _build_fundamentals(self, ticker: str) -> dict[str, Any]:
@@ -681,7 +690,12 @@ class ValuationService:
         "quick_ratio": "Liquidez Seca", "working_capital": "Capital de Giro",
         # leverage
         "altman_z": "Altman Z-Score", "cash_flow_to_debt": "FCO / Dívida Total",
-        "debt_equity": "Dívida Líquida / PL", "dl_ebit": "Dívida Líq. / EBIT",
+        # [WebUI v2.0.5] BUG FIXED: this key always carried Dívida BRUTA /
+        # PL (the debt engine sums 2.01.04 + 2.02.01 — same value as
+        # gross_debt_equity), but the label claimed "Dívida Líquida / PL"
+        # — the grid's own "Dívida/PL" name, matching the registry's
+        # ratio_label, is the honest one.
+        "debt_equity": "Dívida / PL", "dl_ebit": "Dívida Líq. / EBIT",
         "financial_leverage": "Multiplicador de Alavancagem (Ativo/PL)",
         "gross_debt_equity": "Dívida Bruta / PL",
         "interest_coverage": "Cobertura de Juros",
@@ -885,6 +899,21 @@ class ValuationService:
         except Exception:
             return None
 
+    # [WebUI v2.0.5] The leverage + efficiency family chips (the user's
+    # round: Dívida/PL · FCO/Dívida · Multiplicador · Cobertura de Juros
+    # · COE · Beta · the Giros · CapEx/Receita) — rides the chain after
+    # the multiples router (None when the key has no family).
+    @staticmethod
+    def _family_chip_for(key: str, val: Any) -> dict | None:
+        if val is None:
+            return None
+        try:
+            from skills._colors.leverage import leverage_chip as _lc
+            from skills._colors.efficiency import efficiency_chip as _ec
+            return _lc(key, val) or _ec(key, val)
+        except Exception:
+            return None
+
     def _tooltip_for(self, key: str, spec: Any = None) -> str:
         """Tooltip for a ratio key: shared registry → manual map → "".
 
@@ -913,8 +942,12 @@ class ValuationService:
         [WebUI 2.0.4] Bumped again (_v2 → _v3): the P/FCO · P/FCF ·
         P/Capital de Giro · Receita por Ação rows gained their new
         ladders + the Liquidez rows gained the liquidity ladder.
+        [WebUI v2.0.5] Bumped again (_v3 → _v4): the leverage +
+        efficiency rows gained their family chips + the debt_equity
+        label became the honest "Dívida / PL" (it always carried
+        dívida bruta).
         """
-        return self._cached_payload("valuation_all_v3", ticker,
+        return self._cached_payload("valuation_all_v4", ticker,
                                     lambda: self._build_all_metrics(ticker))
 
     def _build_all_metrics(self, ticker: str) -> dict[str, Any]:
@@ -954,11 +987,15 @@ class ValuationService:
                         # chips (the five new sheets + the margins ladder's
                         # "also can be applied to" note);
                         # [WebUI 2.0.4] the Liquidez rows' ladder (the
-                        # uploaded 4-band sheet).
+                        # uploaded 4-band sheet);
+                        # [WebUI v2.0.5] the leverage + efficiency families
+                        # (Dívida/PL · FCO/Dívida · Multiplicador ·
+                        # Cobertura · COE · Beta · Giros · CapEx/Receita).
                         "chip": self._prof_chip_for(key, val)
                                 or self._dpa_chip_for(key, val)
                                 or self._liq_chip_for(key, val)
-                                or self._multiples_chip_for(key, val),
+                                or self._multiples_chip_for(key, val)
+                                or self._family_chip_for(key, val),
                     })
         except Exception as e:
             return {"ticker": tk, "_error": str(e)}

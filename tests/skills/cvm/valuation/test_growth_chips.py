@@ -64,14 +64,26 @@ def test_growth_tables_plain_when_no_value():
     assert not isinstance(t3m["Receita Líquida"], dict)
 
 
-def test_efficiency_table_stays_plain():
-    """The Índices de Eficiência rows are outside every family — plain
-    strings, no {text, chip} shape (asset_turnover etc.). [WebUI v2.0.4]
-    The labels read Portuguese now (the user's "also use portuguese in
-    those" — Giro do Ativo, CapEx/Receita, …)."""
-    ratios = {"asset_turnover": 0.5, "capex_revenue": 0.06}
+def test_efficiency_table_wears_the_ladder_chips():
+    """[WebUI v2.0.5] The Índices de Eficiência rows wear their own
+    ladders (skills/_colors/efficiency.py — the user's round: "all in
+    Índices de Eficiência table"), each on its metric's registry note.
+    The labels read Portuguese since 2.0.4 (Giro do Ativo, CapEx/
+    Receita, …)."""
+    ratios = {"asset_turnover": 0.75, "capex_revenue": 0.06}
     secs = build_efficiency_growth_sections(ratios, None)
     eff = {r[0]["text"]: r[1] for r in
            next(s for s in secs if s.get("title") == "Índices de Eficiência")["rows"]}
-    assert eff["Giro do Ativo"] == "0,50"
-    assert not isinstance(eff["CapEx/Receita"], dict)
+    # Giro do Ativo 0,75 → the note's 0,5–1 moderate band (sage); the
+    # 0,50 edge itself stays in the creme band (the half-open (lo, hi])
+    assert eff["Giro do Ativo"] == {
+        "text": "0,75", "chip": {"bg": "#CDE5CB", "color": "#000",
+                                 "range": "0,5 < X ≤ 1 — Moderado"}}
+    secs2 = build_efficiency_growth_sections({"asset_turnover": 0.5}, None)
+    giro = {r[0]["text"]: r[1] for r in
+            next(s for s in secs2 if s.get("title") == "Índices de Eficiência")["rows"]}
+    assert giro["Giro do Ativo"]["chip"]["range"] == "0,3 < X ≤ 0,5 — Baixo"
+    # a POSITIVE capex_revenue (net investment inflow) reads the blue
+    # Leve band — the metric's negative-sign convention (> -0,05)
+    assert eff["CapEx/Receita"]["text"] == "6,00%"
+    assert eff["CapEx/Receita"]["chip"]["range"] == "X > -0,05 — Leve"

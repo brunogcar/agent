@@ -25,6 +25,16 @@ try:
 except Exception:  # pragma: no cover
     _growth_chip = None
 
+# [WebUI v2.0.5] The efficiency family (skills/_colors/efficiency.py —
+# the user's ask: "all in Índices de Eficiência table") — each ladder on
+# its metric's own registry note (Giro do Ativo: >1 eficiente ·
+# Giro de Estoques/Contas a Receber: the DSO reads · Giro do Ativo Fixo:
+# >5 eficiente · CapEx/Receita: the NEGATIVE sign convention).
+try:
+    from skills._colors.efficiency import efficiency_chip as _eff_chip
+except Exception:  # pragma: no cover
+    _eff_chip = None
+
 
 def _growth_cell(key: str, val):
     """[WebUI 2.0.3] A growth table's value cell: {text, chip} with the
@@ -34,6 +44,20 @@ def _growth_cell(key: str, val):
         return text
     try:
         chip = _growth_chip(key, float(val))
+    except (TypeError, ValueError):
+        chip = None
+    return {"text": text, "chip": chip} if chip else text
+
+
+def _eff_cell(key: str, val, spec: str):
+    """[WebUI 2.0.5] An efficiency table's value cell: {text, chip} with
+    the metric's own ladder (skills/_colors/efficiency.py), the plain
+    formatted string when no chip applies."""
+    text = _fmt(val, spec)
+    if _eff_chip is None or val is None:
+        return text
+    try:
+        chip = _eff_chip(key, float(val))
     except (TypeError, ValueError):
         chip = None
     return {"text": text, "chip": chip} if chip else text
@@ -96,12 +120,14 @@ def build_efficiency_growth_sections(
 
     # ── Efficiency table ──
     # [v1.8] Added tooltips + value_raw for consistency with other tabs.
+    # [WebUI 2.0.5] Every Valor cell wears its metric's own ladder chip
+    # (the user's ask: "all in Índices de Eficiência table").
     eff_rows: list[list[str]] = []
     for label, key, spec in _EFFICIENCY_ITEMS:
         raw = _safe_get(ratios_dict, key)
         eff_rows.append([
             {"text": label, "tooltip": _get_tooltip(key)},
-            _fmt(raw, spec),
+            _eff_cell(key, raw, spec),
         ])
     sections.append({
         "title": "Índices de Eficiência",

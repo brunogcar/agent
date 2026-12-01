@@ -301,8 +301,10 @@ def test_overview_payload(mocked):
 def test_trend_atual_column_wears_the_ladders(mocked):
     """[WebUI v2.0.4] The user's ask: "apply color schemes to tables
     on those pages Atual column" — every Tendência table's Atual cell
-    chips through its metric's ladder; metrics without a family (Dívida/
-    PL · Cobertura Juros · Giros · COE · Beta) stay plain strings."""
+    chips through its metric's ladder. [WebUI v2.0.5] The leftover-family
+    note retired: Dívida/PL · Cobertura Juros · Giro Ativo · COE · Beta
+    gained the leverage/efficiency family chips (the fundamentos round)
+    — no metric renders a plain cell anymore."""
     r = mocked.overview("PETR4")
     tr = next(s for s in r["sections"] if s.get("collapsed"))
     cells = {(row[0]["text"] if isinstance(row[0], dict) else row[0]): row[1]
@@ -331,10 +333,22 @@ def test_trend_atual_column_wears_the_ladders(mocked):
     assert cells["P/VPA"]["chip"]["bg"] == "#E8B9BC"   # pvp > 6 pink
     assert cells["EV/EBITDA"]["chip"]["bg"] == "#FCE8B2"  # 8–10 creme
     assert cells["Dív. Líq./EBITDA"]["chip"]["bg"] == "#F2C7C9"  # >5,5 pink
-    # metrics WITHOUT a family — plain strings (no dict shape)
-    for label in ("Dívida/PL", "Cobertura Juros", "Giro Ativo",
-                  "COE (CAPM)", "Beta (5A)"):
-        assert isinstance(cells[label], str), label
+    # [WebUI v2.0.5] the formerly family-less rows — the leverage +
+    # efficiency families (the generic ratio mock 10.0 / pct mock 0.10)
+    assert cells["Dívida/PL"] == {"text": "10,00",
+                                  "chip": {"bg": "#F2C7C9", "color": "#000",
+                                           "range": "X > 2,5 — Excessiva"}}
+    assert cells["Cobertura Juros"]["chip"] == {
+        "bg": "#CDE5CB", "color": "#000",
+        "range": "5 < X ≤ 20 — Confortável"}
+    assert cells["Giro Ativo"]["chip"] == {
+        "bg": "#C6DBF5", "color": "#000", "range": "X > 1 — Eficiente"}
+    assert cells["COE (CAPM)"]["chip"] == {
+        "bg": "#CDE5CB", "color": "#000",
+        "range": "0,08 < X ≤ 0,12 — Típico"}
+    assert cells["Beta (5A)"]["chip"] == {
+        "bg": "#F2C7C9", "color": "#000",
+        "range": "X > 1,5 — Muito agressivo"}
     # the degraded metric renders the plain dash
     assert cells["Giro Estoque"] == "—"
 

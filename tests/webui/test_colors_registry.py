@@ -453,15 +453,16 @@ def test_lpa_scheme_monotonic():
 
 def test_multiples_router_covers_every_family_key():
     """The key router: every key of the five families routes to its
-    ladder; keys outside (EV/Sales, D/E, roe, dpa) render no chip; the
-    growth/CAGR keys route to the margins ladder; [v2.0.4] the four
-    completion ladders (P/CG · P/FCO · P/FCF · RPA/rps) route too."""
+    ladder; keys outside (D/E, roe, dpa) render no chip; the growth/CAGR
+    keys route to the margins ladder; [v2.0.4] the four completion
+    ladders (P/CG · P/FCO · P/FCF · RPA/rps) route too; [v2.0.5] the
+    EV subtab's two (EV/Sales · EV/FCF) joined the router."""
     from skills._colors.multiples import (
         multiples_chip, growth_chip, scheme_for_key, is_growth_key,
         pl_psr_range_color, pvp_range_color, ebit_ebitda_range_color,
         dl_ebitda_range_color, lpa_range_color,
         p_cg_range_color, p_fco_range_color, p_fcf_range_color,
-        rpa_range_color,
+        rpa_range_color, ev_sales_range_color, ev_fcf_range_color,
     )
     assert scheme_for_key("p_l") is pl_psr_range_color
     assert scheme_for_key("psr") is pl_psr_range_color
@@ -481,8 +482,11 @@ def test_multiples_router_covers_every_family_key():
     assert scheme_for_key("p_fco") is p_fco_range_color
     assert scheme_for_key("p_fcf") is p_fcf_range_color
     assert scheme_for_key("rps") is rpa_range_color
+    # [WebUI v2.0.5] the EV subtab's two
+    assert scheme_for_key("ev_sales") is ev_sales_range_color
+    assert scheme_for_key("ev_fcf") is ev_fcf_range_color
     # outside the families — no chip
-    for k in ("ev_sales", "ev_fcf", "debt_equity", "roe", "dpa",
+    for k in ("debt_equity", "roe", "dpa",
               "quick_ratio", "current_ratio", "cash_ratio"):
         assert multiples_chip(k, 5.0) is None, k
     # NaN / None / bool safety
@@ -574,3 +578,149 @@ def test_liquidity_scheme_bands():
     assert liquidity_chip(float("nan")) is None
     assert liquidity_chip(True) is None
     assert liquidity_chip(1.8)["bg"] == "#CDE5CB"
+
+
+# ── [WebUI v2.0.5] The EV subtab's two designed hills ───────────────────────
+
+def test_ev_sales_ev_fcf_scheme_hills():
+    """EV/Sales tops at 1–3 (the metric's own "cheap if < 1" note — the
+    hill the P/L ladder's 5–10 could never give PSR's sibling) · EV/FCF
+    tops at 10–20 with the note's >25 tail; the router chips both keys."""
+    from skills._colors.multiples import (
+        ev_sales_range_color, ev_fcf_range_color,
+        ev_sales_distribution, ev_fcf_distribution,
+        multiples_range_color, multiples_chip,
+    )
+    assert ev_sales_range_color(1.5) == {
+        "bg": "#B6CFF5", "color": "#000", "range": "1 < X ≤ 3 — Faixa de valor"}
+    assert ev_sales_range_color(0.7)["bg"] == "#C6E3B5"   # 0,5–1 sage
+    assert ev_sales_range_color(-0.5)["bg"] == "#E06666"  # negative EV
+    assert ev_sales_range_color(6.0)["bg"] == "#FCE8B2"   # 5–8 creme Caro
+    assert ev_fcf_range_color(15.0)["range"] == "10 < X ≤ 20 — Faixa de valor"
+    assert ev_fcf_range_color(5.0)["bg"] == "#C6E0B4"     # 2–10 sage Barato
+    assert ev_fcf_range_color(28.0)["bg"] == "#FCE8B2"    # 25–35 creme Caro
+    assert ev_fcf_range_color(0.0)["bg"] == "#E69999"    # X ≤ 0 — FCF negativo
+    assert ev_fcf_range_color(0.5)["bg"] == "#FCE8B2"    # 0–2 desconfie
+    # the boundaries are half-open (lo < X ≤ hi]
+    assert ev_sales_range_color(3.0)["bg"] == "#B6CFF5"   # the inclusive edge
+    assert ev_fcf_range_color(20.0)["bg"] == "#B6CFF7"    # the inclusive edge
+    # the router grew the two keys (the EV table + all_metrics ride it)
+    assert multiples_range_color("ev_sales", 2.0)["bg"] == "#B6CFF5"
+    assert multiples_range_color("ev_fcf", 12.0)["bg"] == "#B6CFF7"
+    assert multiples_chip("ev_sales", None) is None
+    assert len(ev_sales_distribution([])) == 7
+    assert len(ev_fcf_distribution([])) == 7
+
+
+# ── [WebUI v2.0.5] The per-share R$ ladders (the Per-share table round) ──────
+
+def test_pershare_scheme_ladders_and_router():
+    """The Per-share Values (R$) table's Valor column round: CGPA the
+    p_capital_giro.png hill VERBATIM (bands + colors, the labels read
+    the stock-value form) · RBPA the RPA shape scaled · DBPA/PPA
+    monotonic down · APA the RPA shape one octave up. The router reads
+    the TRUE per-share value — never the P/ multiple the same keys
+    carry in the ratios dict."""
+    from skills._colors.pershare import (
+        rbpa_ps_range_color, cgpa_ps_range_color, dbpa_ps_range_color,
+        apa_ps_range_color, ppa_ps_range_color,
+        pershare_range_color, pershare_chip, PERSHARE_KEYS,
+        CGPA_PS_RANGES,
+    )
+    assert PERSHARE_KEYS == {"rbpa", "cgpa", "dbpa", "apa", "ppa"}
+    # CGPA — the uploaded sheet's 7-band hill, verbatim bands + colors
+    # (the ≤0 opener catches the exactly-zero giro — no cushion at all)
+    assert len(CGPA_PS_RANGES) == 7
+    assert cgpa_ps_range_color(0.0)["bg"] == "#E69999"    # X ≤ 0 salmon
+    assert cgpa_ps_range_color(0.5)["bg"] == "#FCE8B2"    # 0–1 creme
+    assert cgpa_ps_range_color(3.0)["bg"] == "#C6E0B4"   # 1–5 sage
+    assert cgpa_ps_range_color(7.5)["bg"] == "#B6CFF7"    # 5–10 BLUE top
+    assert cgpa_ps_range_color(15.07)["range"] == "10 < X ≤ 20 — Razoável"
+    assert cgpa_ps_range_color(-1.0)["range"] == "X ≤ 0 — Giro negativo"
+    # the designed siblings (PETR4's own post-split magnitudes)
+    assert rbpa_ps_range_color(24.46)["range"] == "15 < X ≤ 30 — Bom"
+    assert dbpa_ps_range_color(28.04)["bg"] == "#FCEFC7"  # 20–35 creme Atenção
+    assert apa_ps_range_color(129.92)["bg"] == "#C9DAF8"  # >80 blue
+    assert ppa_ps_range_color(71.99)["bg"] == "#F2C7C9"   # >45 pink
+    # the router + NaN-safety
+    assert pershare_range_color("cgpa", 7.5)["bg"] == "#B6CFF7"
+    assert pershare_range_color("lpa", 13.4)["bg"] == ""   # not a ps key
+    assert pershare_chip("rbpa", None) is None
+    assert pershare_chip("dbpa", float("nan")) is None
+    assert pershare_chip("apa", 50.0)["bg"] == "#C6E0B4"   # 40–80 sage Bom
+
+
+# ── [WebUI v2.0.5] The leverage + market-risk family ────────────────────────
+
+def test_leverage_scheme_ladders_and_router():
+    """The Alavancagem round: Dívida/PL + FCO/Dívida (the user's ask) +
+    the spotted siblings Multiplicador · Cobertura de Juros · COE ·
+    Beta — each on its metric's own registry note (PETR4's synced
+    values hand-checked)."""
+    from skills._colors.leverage import (
+        debt_equity_range_color, cash_flow_to_debt_range_color,
+        financial_leverage_range_color, interest_coverage_range_color,
+        coe_range_color, beta_range_color,
+        leverage_range_color, leverage_chip, LEVERAGE_KEYS,
+    )
+    assert LEVERAGE_KEYS == {"debt_equity", "gross_debt_equity",
+                             "cash_flow_to_debt", "financial_leverage",
+                             "interest_coverage", "coe", "beta"}
+    # the metric's own notes, PETR4's values
+    assert debt_equity_range_color(0.48) == {
+        "bg": "#C6DBF5", "color": "#000", "range": "X ≤ 0,5 — Baixa"}
+    assert debt_equity_range_color(0.9)["bg"] == "#CDE5CB"    # 0,5–1,5 sage
+    assert debt_equity_range_color(3.5)["bg"] == "#F2C7C9"    # >2,5 pink
+    assert cash_flow_to_debt_range_color(0.602)["range"] == "X > 0,30 — Forte"
+    assert cash_flow_to_debt_range_color(0.07)["bg"] == "#FCEFC7"  # apertada
+    assert cash_flow_to_debt_range_color(-0.1)["bg"] == "#E58B8B"  # FCO neg
+    assert financial_leverage_range_color(2.23)["range"] == \
+        "1,5 < X ≤ 3 — Moderada"
+    assert financial_leverage_range_color(-1.0)["range"] == "X ≤ 0 — PL negativo"
+    assert interest_coverage_range_color(22.7)["range"] == "X > 20 — Forte"
+    assert interest_coverage_range_color(0.8)["range"] == \
+        "X ≤ 1 — Não cobre os juros"
+    assert coe_range_color(0.10)["range"] == "0,08 < X ≤ 0,12 — Típico"
+    assert beta_range_color(1.53)["range"] == "X > 1,5 — Muito agressivo"
+    assert beta_range_color(0.5)["bg"] == "#C6DBF5"          # defensivo
+    # the router (gross_debt_equity rides debt_equity's ladder) + safety
+    assert leverage_range_color("gross_debt_equity", 0.48)["bg"] == "#C6DBF5"
+    assert leverage_range_color("p_l", 8.0)["bg"] == ""      # not its family
+    assert leverage_chip("coe", None) is None
+    assert leverage_chip("beta", float("nan")) is None
+    assert leverage_chip("beta", True) is None
+
+
+# ── [WebUI v2.0.5] The efficiency family (the Giros round) ───────────────────
+
+def test_efficiency_scheme_ladders_and_router():
+    """The Índices de Eficiência round — every ladder on its metric's
+    own registry note; CapEx/Receita reads the NEGATIVE fraction (the
+    metric's own sign convention)."""
+    from skills._colors.efficiency import (
+        asset_turnover_range_color, inventory_turnover_range_color,
+        receivables_turnover_range_color, fixed_asset_turnover_range_color,
+        capex_revenue_range_color,
+        efficiency_range_color, efficiency_chip, EFFICIENCY_KEYS,
+    )
+    assert EFFICIENCY_KEYS == {"asset_turnover", "inventory_turnover",
+                               "receivables_turnover",
+                               "fixed_asset_turnover", "capex_revenue"}
+    # the notes' reads
+    assert asset_turnover_range_color(0.48)["range"] == "0,3 < X ≤ 0,5 — Baixo"
+    assert asset_turnover_range_color(1.4)["bg"] == "#C6DBF5"   # >1 blue
+    assert inventory_turnover_range_color(6.0)["bg"] == "#FCEFC7"
+    assert receivables_turnover_range_color(14.0)["bg"] == "#C6DBF5"  # >12
+    assert fixed_asset_turnover_range_color(1.6)["bg"] == "#FCEFC7"
+    # CapEx/Receita — NEGATIVE values, ascending band list
+    assert capex_revenue_range_color(-0.15) == {
+        "bg": "#CDE5CB", "color": "#000",
+        "range": "-0,20 < X ≤ -0,05 — Moderado"}
+    assert capex_revenue_range_color(-0.45)["bg"] == "#F2C7C9"  # muito pesado
+    assert capex_revenue_range_color(-0.02)["bg"] == "#C6DBF5"  # leve
+    # the router + NaN-safety
+    assert efficiency_range_color("asset_turnover", 2.0)["bg"] == "#C6DBF5"
+    assert efficiency_range_color("p_l", 8.0)["bg"] == ""  # not its family
+    assert efficiency_chip("capex_revenue", None) is None
+    assert efficiency_chip("asset_turnover", float("nan")) is None
+    assert efficiency_chip("capex_revenue", True) is None
