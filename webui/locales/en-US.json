@@ -8,7 +8,8 @@
     "tools": "Tools",
     "carteira": "Portfolio",
     "sync": "Sync",
-    "settings": "Settings"
+    "settings": "Settings",
+    "main_aria": "Main navigation"
   },
   "dashboard": {
     "subtitle": "Brazil at a glance — economy, indices and the B3 session",
@@ -45,7 +46,10 @@
   },
   "settings": {
     "intro": "Every option below is a schema entry on the server — adding a new setting is one line there, and this page re-renders itself.",
-    "loading": "Loading settings…"
+    "loading": "Loading settings…",
+    "search": "Filter settings…",
+    "sections": "Sections",
+    "no_match": "No settings found."
   },
   "common": {
     "loading": "Loading...",

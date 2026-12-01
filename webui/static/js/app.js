@@ -210,6 +210,89 @@ function destroyChartsIn(root) {
   });
 }
 
+// [WebUI 2.0] Sync-page SSE cleanup — the no-reload tab navigation
+// removes #content wholesale, so any EventSource living inside it (the
+// Sincronização page's live log) must close with its element: every
+// visit used to leak one more connection, writing into a detached node
+// forever. Same walker contract as destroyChartsIn (the removed element
+// itself + everything below it).
+function closeSyncStreamsIn(root) {
+  if (!root) return;
+  var nodes = [];
+  try {
+    if (root.matches && root.matches('[data-sync-stream]')) nodes.push(root);
+    if (root.querySelectorAll) {
+      nodes = nodes.concat(Array.prototype.slice.call(
+        root.querySelectorAll('[data-sync-stream]')));
+    }
+  } catch (e) { return; }
+  nodes.forEach(function(el) {
+    if (el._esObj) {
+      try { el._esObj.close(); } catch (e) { /* noop */ }
+      el._esObj = null;
+    }
+  });
+}
+
+// [WebUI 2.0] THE MAIN TAB BAR — the SD.Next shell (vladmandic/sdnext:
+// the horizontal tab-nav is the primary navigation; their ui.ts ships
+// switchToTab for programmatic switching, their settings page opens as
+// a tab). The tabs themselves are HTMX links (base.html) — hx-select
+// "#content" + hx-swap outerHTML + hx-push-url — so navigation never
+// re-renders the shell. This is the client half the swap can't do:
+// re-sync the ACTIVE tab + document.title from the live URL (the
+// server-rendered active flag is only true on full loads), plus the
+// keyboard bindings (their shortcuts: Alt+1..9 switch tabs, "/"
+// focuses the search — plain digits would fight every input).
+function syncMainTabs() {
+  var path = location.pathname;
+  var active = '';
+  if (path === '/' || path === '/webui' || path === '/webui/') {
+    active = 'dashboard';
+  } else {
+    var m = path.match(/^\/webui\/([a-z]+)/i);
+    if (m) active = m[1].toLowerCase();
+    // company pages keep no main tab (the pre-2.0 convention — the
+    // search box is their path; "company" matches no tab id, so the
+    // tabs simply all read inactive).
+  }
+  var titleFor = '';
+  var tabs = document.querySelectorAll('.main-tabs .main-tab');
+  Array.prototype.forEach.call(tabs, function(a) {
+    var on = a.getAttribute('data-tab') === active;
+    a.classList.toggle('active', on);
+    if (on) {
+      a.setAttribute('aria-current', 'page');
+      titleFor = a.getAttribute('data-title') || '';
+    } else {
+      a.removeAttribute('aria-current');
+    }
+  });
+  // The page's <title> rides the tab (the swapped fragment carries no
+  // <title>; htmx doesn't touch it for non-boosted swaps).
+  if (titleFor) document.title = titleFor;
+}
+
+function initMainTabs() {
+  if (document.body._mainTabsBooted) return;
+  document.body._mainTabsBooted = true;
+  syncMainTabs();
+  window.addEventListener('popstate', syncMainTabs);
+  document.addEventListener('keydown', function(ev) {
+    var tag = (ev.target && ev.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (ev.altKey && !ev.ctrlKey && !ev.metaKey &&
+        ev.key >= '1' && ev.key <= '9') {
+      var tabs = document.querySelectorAll('.main-tabs .main-tab');
+      var t = tabs[parseInt(ev.key, 10) - 1];
+      if (t) { ev.preventDefault(); t.click(); }
+    } else if (ev.key === '/' && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+      var inp = document.querySelector('.search-box input');
+      if (inp) { ev.preventDefault(); inp.focus(); }
+    }
+  });
+}
+
 // ── Candlestick chart ──
 // [v1.5] Range buttons are data-driven (tab_visao_geral.html renders
 // #price-range-bar; one delegated listener in initApp dispatches here —
@@ -2415,7 +2498,7 @@ function renderIpeEvents(panel, data) {
 // payload already carried them, the grid never showed them) and a
 // proper loading card while /backtest/meta opens a ticker.
 var btState = { meta: null, ticker: '', result: null, running: false,
-                toolBooted: false, activeIdx: -1 };
+                activeIdx: -1 };
 
 // scenario pin colors (fixed roster — the overlay legend stays readable)
 var BT_SCEN_COLORS = ['#0d9488', '#2563eb', '#d97706', '#7c3aed', '#dc2626',
@@ -2471,8 +2554,11 @@ window.btToolFocusPicker = function() {
 function initBacktestTool() {
   var input = document.getElementById('bt-tool-search');
   var drop = document.getElementById('bt-tool-dropdown');
-  if (!input || !drop || btState.toolBooted) return;
-  btState.toolBooted = true;
+  // [WebUI 2.0] element-scoped guard (was btState.toolBooted — same
+  // revisit fix as initToolsPage/initScreener; the running backtest's
+  // state survives the tab navigation).
+  if (!input || !drop || input._booted) return;
+  input._booted = true;
 
   // Deep link: ?b=PETR4 — opens the simulator and switches the family
   // pill (same as the screener's ?s= boot).
@@ -2515,11 +2601,17 @@ function initBacktestTool() {
       btToolDropHide(drop);
     }
   });
-  document.addEventListener('click', function(ev) {
-    if (!drop.hidden && drop.parentNode && !drop.parentNode.contains(ev.target)) {
-      btToolDropHide(drop);
-    }
-  });
+  // Click outside closes the dropdown — ONE listener per process
+  // ([WebUI 2.0] fresh query per click, the cmp/scr convention).
+  if (!window._btDocClickWired) {
+    window._btDocClickWired = true;
+    document.addEventListener('click', function(ev) {
+      var d = document.getElementById('bt-tool-dropdown');
+      if (d && !d.hidden && d.parentNode && !d.parentNode.contains(ev.target)) {
+        btToolDropHide(d);
+      }
+    });
+  }
 
   if (btState.ticker) btToolOpen(); else btToolShowEmpty();
 }
@@ -4405,12 +4497,16 @@ window.loadFinSubtab = function(sub) {
 // EventSource needs no extension and auto-reconnects.
 function initSyncPage() {
   var log = document.getElementById('sync-log');
-  if (!log || log._es) return;
+  if (!log || log._esObj) return;
   var url = log.getAttribute('data-sync-stream');
   if (!url || typeof EventSource === 'undefined') return;
-  log._es = true;
   log.innerHTML = '';
   var es = new EventSource(url);
+  // [WebUI 2.0] the guard IS the connection: the EventSource lives on
+  // the element so closeSyncStreamsIn (the beforeCleanupElement walk)
+  // can close it when the no-reload tab navigation removes the page —
+  // every visit used to leak one more SSE connection.
+  log._esObj = es;
   es.onmessage = function(evt) {
     try { appendSyncLog(log, JSON.parse(evt.data)); } catch (e) { /* ignore */ }
   };
@@ -4741,10 +4837,31 @@ function initSyslogDrawer() {
 // dropdown. Dirty keys are tracked client-side; Save PUTs ONLY the patch.
 // ui.theme / ui.locale are saved server-side via Set-Cookie — the client
 // reloads so the whole shell (data-theme, FOUC script, locale) applies.
+// [WebUI 2.0] THE SD.NEXT SETTINGS CHROME (their ui/settings.ts, ported):
+// - the SEARCH box filters rows live and hides empty sections (their
+//   doSettingsSearch: 250ms debounce, show-all-first, match on the
+//   label + help + key);
+// - the SECTION PILLS jump to each section (their openSettingsSection:
+//   click the section's button, scrollIntoView smooth) and carry the
+//   dirty dot (their markIfModified aggregates the unsaved changes on
+//   the section's tab-nav indicator);
+// - the edited ROW lights up until saved/discarded (their 'changed'
+//   class — the savebar's unsaved count was already ours; the per-row
+//   + per-section indicators make it visible where it happens).
+function _settingsSecId(name) {
+  return 'settings-sec-' + String(name || '').toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
 function initSettingsPage() {
   var root = document.getElementById('settings-root');
   if (!root || root._booted) return;
   root._booted = true;
+
+  var search = document.getElementById('settings-search');
+  var pills = document.getElementById('settings-pills');
+  var noMatch = document.getElementById('settings-no-match');
 
   var state = { sections: [], values: {}, serverValues: {}, dirty: {} };
 
@@ -4769,18 +4886,25 @@ function initSettingsPage() {
     return '<input type="text" class="set-input" data-key="' + s.key + '" value="' + esc(String(v)) + '">';
   }
 
+  // row: the dirty flag rides the row element + the search haystack rides
+  // data-search (label + help + key — the fields a user would grep for).
+  function rowHtml(s) {
+    return '<div class="setting-row' + (state.dirty[s.key] ? ' is-dirty' : '') +
+           '" data-key="' + esc(s.key) + '" data-search="' +
+           esc((s.label + ' ' + (s.help || '') + ' ' + s.key).toLowerCase()) + '">' +
+             '<div class="setting-label">' +
+               '<span class="setting-name">' + esc(s.label) + '</span>' +
+               (s.help ? '<span class="setting-help">' + esc(s.help) + '</span>' : '') +
+             '</div>' +
+             '<div class="setting-control">' + controlHtml(s) + '</div>' +
+           '</div>';
+  }
+
   function render() {
     var html = state.sections.map(function(sec) {
-      var rows = sec.settings.map(function(s) {
-        return '<div class="setting-row">' +
-                 '<div class="setting-label">' +
-                   '<span class="setting-name">' + esc(s.label) + '</span>' +
-                   (s.help ? '<span class="setting-help">' + esc(s.help) + '</span>' : '') +
-                 '</div>' +
-                 '<div class="setting-control">' + controlHtml(s) + '</div>' +
-               '</div>';
-      }).join('');
-      return '<div class="settings-section"><h3>' + esc(sec.name) + '</h3>' + rows + '</div>';
+      var rows = sec.settings.map(rowHtml).join('');
+      return '<div class="settings-section" id="' + _settingsSecId(sec.name) + '">' +
+             '<h3>' + esc(sec.name) + '</h3>' + rows + '</div>';
     }).join('');
     html += '<div class="settings-savebar" id="settings-savebar">' +
               '<span class="settings-msg" id="settings-msg"></span>' +
@@ -4788,8 +4912,72 @@ function initSettingsPage() {
               '<button class="settings-btn primary" id="settings-save" disabled>Salvar</button>' +
             '</div>';
     root.innerHTML = html;
+    renderPills();
+    applyFilter(true);
     wire();
     updateBar();
+  }
+
+  // the section pills — one per schema section, click scrolls to it
+  // (openSettingsSection); the dirty dot mirrors the section's unsaved
+  // changes (the tab-nav modification indicator).
+  function renderPills() {
+    if (!pills) return;
+    pills.innerHTML = state.sections.map(function(sec) {
+      return '<button type="button" class="settings-pill" data-sec="' +
+             _settingsSecId(sec.name) + '">' + esc(sec.name) + '</button>';
+    }).join('');
+    pills.hidden = !state.sections.length;
+    Array.prototype.forEach.call(pills.querySelectorAll('.settings-pill'), function(btn) {
+      btn.addEventListener('click', function() {
+        var el = document.getElementById(btn.getAttribute('data-sec'));
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        Array.prototype.forEach.call(pills.querySelectorAll('.settings-pill'), function(b) {
+          b.classList.remove('is-active');
+        });
+        btn.classList.add('is-active');
+      });
+    });
+    updatePillDirty();
+  }
+
+  function updatePillDirty() {
+    if (!pills) return;
+    Array.prototype.forEach.call(pills.querySelectorAll('.settings-pill'), function(btn) {
+      var sec = document.getElementById(btn.getAttribute('data-sec'));
+      var has = false;
+      if (sec) {
+        Array.prototype.forEach.call(sec.querySelectorAll('.setting-row'), function(row) {
+          if (state.dirty[row.getAttribute('data-key')]) has = true;
+        });
+      }
+      btn.classList.toggle('has-dirty', has);
+    });
+  }
+
+  // the search filter (doSettingsSearch: show all first, hide the
+  // non-matching rows, hide the empty sections, the no-match line when
+  // nothing survives). ``force`` re-runs after a render.
+  var filterTimer = null;
+  var lastFilter = null;
+  function applyFilter(force) {
+    var q = search && search.value ? search.value.trim().toLowerCase() : '';
+    if (!force && q === lastFilter) return;
+    lastFilter = q;
+    var any = false;
+    Array.prototype.forEach.call(root.querySelectorAll('.settings-section'), function(sec) {
+      var vis = 0;
+      Array.prototype.forEach.call(sec.querySelectorAll('.setting-row'), function(row) {
+        var on = !q || (row.getAttribute('data-search') || '').indexOf(q) >= 0;
+        row.style.display = on ? '' : 'none';
+        if (on) vis++;
+      });
+      sec.style.display = vis ? '' : 'none';
+      if (vis) any = true;
+    });
+    if (noMatch) noMatch.hidden = any;
+    var bar = document.getElementById('settings-savebar');
+    if (bar) bar.style.display = any ? '' : 'none';
   }
 
   function wire() {
@@ -4798,6 +4986,11 @@ function initSettingsPage() {
       if (!key) return;
       state.values[key] = this.type === 'checkbox' ? this.checked : this.value;
       state.dirty[key] = true;
+      // [WebUI 2.0] the row lights up + the section pill grows its dot
+      // (markIfModified's 'changed' class + the tab-nav indicator).
+      var row = this.closest ? this.closest('.setting-row') : null;
+      if (row) row.classList.add('is-dirty');
+      updatePillDirty();
       updateBar();
     }
     root.querySelectorAll('[data-key]').forEach(function(el) {
@@ -4812,6 +5005,10 @@ function initSettingsPage() {
       state.dirty = {};
       render();
     });
+    if (search) search.addEventListener('input', function() {
+      clearTimeout(filterTimer);
+      filterTimer = setTimeout(function() { applyFilter(); }, 250);
+    });
   }
 
   function updateBar() {
@@ -4823,6 +5020,13 @@ function initSettingsPage() {
       msg.className = 'settings-msg';
       msg.textContent = n > 0 ? n + ' alteração' + (n > 1 ? 'ões' : '') + ' sem salvar' : '';
     }
+  }
+
+  function clearDirtyMarks() {
+    Array.prototype.forEach.call(root.querySelectorAll('.setting-row.is-dirty'), function(row) {
+      row.classList.remove('is-dirty');
+    });
+    updatePillDirty();
   }
 
   function savePatch() {
@@ -4853,6 +5057,9 @@ function initSettingsPage() {
         state.values = Object.assign({}, res.j.values);
         state.serverValues = Object.assign({}, res.j.values);
         var applied = res.j.applied || [];
+        // [WebUI 2.0] the saved rows/pills clear their dirty marks with
+        // the bar (no re-render — the edit-in-place state survives).
+        clearDirtyMarks();
         if (applied.indexOf('ui.theme') >= 0 || applied.indexOf('ui.locale') >= 0) {
           save.textContent = 'Aplicando…';
           location.reload();
@@ -5290,7 +5497,7 @@ window.toolCompare = function(tk) {
 
 var CMP_MAX = 4;
 var CMP_COLORS = ['#0d9488', '#f59e0b', '#8b5cf6', '#e11d48'];
-var cmpState = { booted: false, tickers: [], perfRange: '1A', histRange: '1A', data: null, activeIdx: -1 };
+var cmpState = { tickers: [], perfRange: '1A', histRange: '1A', data: null, activeIdx: -1 };
 
 window.cmpFocusPicker = function() {
   var el = document.getElementById('cmp-search');
@@ -5299,8 +5506,15 @@ window.cmpFocusPicker = function() {
 
 function initToolsPage() {
   var root = document.getElementById('tools-root');
-  if (!root || cmpState.booted) return;
-  cmpState.booted = true;
+  // [WebUI 2.0] element-scoped guard (was cmpState.booted): the
+  // no-reload tab navigation swaps #content wholesale — a module-level
+  // guard would leave a REVISITED tools page dead (fresh DOM, no
+  // wiring). The module state (tickers, ranges, data) deliberately
+  // SURVIVES the navigation: coming back to Ferramentas restores the
+  // comparison/screener/backtest in progress — the SD.Next tab-state
+  // behavior (their tabs keep every tab's state alive client-side).
+  if (!root || root._booted) return;
+  root._booted = true;
 
   // Deep link: ?t=PETR4.VALE3 (dots — tickers never carry them).
   try {
@@ -5349,12 +5563,19 @@ function initToolsPage() {
       cmpDropHide(drop);
     }
   });
-  // Click outside closes the dropdown (one listener per page boot).
-  document.addEventListener('click', function(ev) {
-    if (!drop.hidden && drop.parentNode && !drop.parentNode.contains(ev.target)) {
-      cmpDropHide(drop);
-    }
-  });
+  // Click outside closes the dropdown — ONE listener per process
+  // ([WebUI 2.0] each revisit used to stack another on document; the
+  // fresh query keeps it working on the CURRENT dropdown after the
+  // no-reload navigation swapped the page).
+  if (!window._cmpDocClickWired) {
+    window._cmpDocClickWired = true;
+    document.addEventListener('click', function(ev) {
+      var d = document.getElementById('cmp-dropdown');
+      if (d && !d.hidden && d.parentNode && !d.parentNode.contains(ev.target)) {
+        cmpDropHide(d);
+      }
+    });
+  }
 
   cmpRenderChips();
   if (cmpState.tickers.length >= 2) cmpLoad(); else cmpShowEmpty();
@@ -6013,7 +6234,7 @@ function cmpMountCharts(box, data) {
 // sector and can take a few seconds — the loading line says so).
 // ═══════════════════════════════════════════════════════════════════
 
-var scrState = { booted: false, ticker: '', histRange: '1A', data: null,
+var scrState = { ticker: '', histRange: '1A', data: null,
                 activeIdx: -1, sortKey: 'p_l', sortDir: 'asc',
                 // [v1.28.4] the sector-table range filters (min–max
                 // bounds as typed — strings; '' = no bound)
@@ -6028,8 +6249,12 @@ window.scrFocusPicker = function() {
 function initScreener() {
   var input = document.getElementById('scr-search');
   var drop = document.getElementById('scr-dropdown');
-  if (!input || !drop || scrState.booted) return;
-  scrState.booted = true;
+  // [WebUI 2.0] element-scoped guard (was scrState.booted — the
+  // no-reload navigation would leave a revisited screener dead); the
+  // module state survives the swap, so the screen in progress
+  // restores on the way back.
+  if (!input || !drop || input._booted) return;
+  input._booted = true;
 
   // Deep link: ?s=PETR4 — boots the screen and switches the family
   // pill (the click drives Alpine's family state, same as a user tap).
@@ -6072,11 +6297,19 @@ function initScreener() {
       scrDropHide(drop);
     }
   });
-  document.addEventListener('click', function(ev) {
-    if (!drop.hidden && drop.parentNode && !drop.parentNode.contains(ev.target)) {
-      scrDropHide(drop);
-    }
-  });
+  // Click outside closes the dropdown — ONE listener per process
+  // ([WebUI 2.0] fresh query per click — the current dropdown after a
+  // no-reload navigation is a different node than the one this
+  // closure captured at first boot).
+  if (!window._scrDocClickWired) {
+    window._scrDocClickWired = true;
+    document.addEventListener('click', function(ev) {
+      var d = document.getElementById('scr-dropdown');
+      if (d && !d.hidden && d.parentNode && !d.parentNode.contains(ev.target)) {
+        scrDropHide(d);
+      }
+    });
+  }
 
   // [v1.28.1] the sector table's sort — ONE delegated listener on the
   // result box (the table re-renders on every sort/screen; per-th
@@ -10833,8 +11066,12 @@ function initApp() {
   // Chart lifecycle: destroy Chart.js instances in every element HTMX is
   // about to remove (tab switches used to leak them — resize observers +
   // rAF loops kept running on detached canvases).
+  // [WebUI 2.0] closeSyncStreamsIn joins the walk — the no-reload tab
+  // navigation removes whole pages now, and the Sync page's SSE stream
+  // must die with its element.
   document.body.addEventListener('htmx:beforeCleanupElement', function(evt) {
     destroyChartsIn(evt.target);
+    closeSyncStreamsIn(evt.target);
   });
 
   // Failed HTMX swaps now show a message in the target (the old handler
@@ -10871,6 +11108,11 @@ function initApp() {
   });
 
   document.body.addEventListener('htmx:afterSettle', function() {
+    // [WebUI 2.0] The main tab bar re-syncs on every settle — the
+    // no-reload navigation swaps #content, and the active tab + the
+    // page <title> are the shell's own state now (also covers the
+    // subtab settles: idempotent + cheap).
+    syncMainTabs();
     // Candlestick (Visão Geral tab)
     var canvas = document.getElementById('price-chart');
     if (canvas && !canvas._initialized) {
@@ -10946,6 +11188,10 @@ function initApp() {
   initValTableSort();
   initCompanyPage();
   initSyncPage();
+  // [WebUI 2.0] The main tab bar (active-state sync + Alt+1..9 + /
+  // shortcuts) — boots ONCE per process (the shell never re-renders;
+  // the guards make every later call a no-op).
+  initMainTabs();
   // [v1.20] System log drawer (base.html — every page) + the
   // schema-driven settings form (settings.html — the loader no-ops
   // everywhere else).

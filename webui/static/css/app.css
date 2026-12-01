@@ -59,87 +59,38 @@ body {
 a { color: var(--color-brand); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-/* ── App shell (sidebar + main) ── */
+/* ── App shell v2.0 (topbar + MAIN TAB BAR — the SD.Next pattern) ──
+   [WebUI 2.0] The sidebar is gone; the primary navigation is the
+   horizontal tab bar under the topbar (vladmandic/sdnext's tab-nav).
+   Column layout: sticky header (topbar + tabs) + content below. */
 .app-shell {
   display: flex;
+  flex-direction: column;
   min-height: 100vh;
 }
-
-/* ── Sidebar ── */
-.sidebar {
-  width: var(--sidebar-width);
-  background: var(--color-bg-sec);
-  border-right: 1px solid var(--color-border);
-  display: flex;
-  flex-direction: column;
+.app-header {
   position: sticky;
   top: 0;
-  height: 100vh;
-  transition: width 0.2s;
-}
-.sidebar.collapsed {
-  width: var(--sidebar-collapsed);
-}
-.sidebar.collapsed .sidebar-header {
-  justify-content: center;
-}
-.sidebar.collapsed .nav-item {
-  justify-content: center;
-}
-.sidebar.collapsed .collapse-btn {
-  text-align: center;
-}
-.sidebar-header {
-  padding: var(--space-4);
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  z-index: 10;
+  background: var(--color-bg-sec);
   border-bottom: 1px solid var(--color-border);
 }
-.sidebar-header .logo { font-size: 24px; }
-.sidebar-header .title { font-weight: 700; font-size: 16px; }
-.sidebar-nav {
-  flex: 1;
-  padding: var(--space-2);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.nav-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  color: var(--color-text-sec);
-  text-decoration: none;
-  font-size: 13px;
-  transition: background 0.15s;
-}
-.nav-item:hover { background: var(--color-brand-dim); text-decoration: none; }
-.nav-item.active { background: var(--color-brand-dim); color: var(--color-brand); font-weight: 600; }
-.nav-item .icon { font-size: 16px; width: 20px; text-align: center; }
-.sidebar-footer { padding: var(--space-2); border-top: 1px solid var(--color-border); }
-.collapse-btn {
-  width: 100%; padding: var(--space-1); background: none; border: none;
-  color: var(--color-text-sec); cursor: pointer; font-size: 12px;
-}
-
-/* ── Main area ── */
-.main-area { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 
 /* ── Topbar ── */
 .topbar {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  gap: var(--space-4);
   padding: var(--space-3) var(--space-5);
-  background: var(--color-bg-sec);
-  border-bottom: 1px solid var(--color-border);
-  position: sticky;
-  top: 0;
-  z-index: 10;
 }
+.topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+.topbar-brand .logo { font-size: 22px; line-height: 1; }
+.topbar-brand .brand-title { font-weight: 700; font-size: 15px; }
 .search-box { position: relative; flex: 1; max-width: 400px; }
 .search-box input {
   width: 100%;
@@ -177,13 +128,14 @@ a:hover { text-decoration: underline; }
 .search-list .name { color: var(--color-text-sec); font-size: 12px; }
 .no-results { padding: var(--space-3); color: var(--color-text-sec); font-style: italic; }
 
-.topbar-actions { display: flex; gap: var(--space-3); align-items: center; }
+.topbar-actions { display: flex; gap: var(--space-3); align-items: center; margin-left: auto; }
 .icon-btn {
   background: none; border: 1px solid var(--color-border);
   border-radius: var(--radius-md); padding: var(--space-2);
   cursor: pointer; color: var(--color-text); font-size: 14px;
 }
 .icon-btn:hover { border-color: var(--color-brand); }
+.icon-btn:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
 .dropdown {
   position: absolute; top: 100%; right: 0;
   background: var(--color-bg-card);
@@ -208,9 +160,54 @@ a:hover { text-decoration: underline; }
 .dropdown button.dropdown-item:hover { background: var(--color-brand-dim); }
 .theme-switcher, .lang-switcher { position: relative; }
 
+/* ── MAIN TAB BAR (the SD.Next tab-nav — the primary navigation) ──
+   Active tab: brand color + the underline merging into the header's
+   border (margin-bottom: -1px). Horizontal scroll on narrow screens
+   (their tabs scroll the same way). */
+.main-tabs {
+  display: flex;
+  gap: var(--space-1);
+  padding: 0 var(--space-4);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.main-tabs::-webkit-scrollbar { display: none; }
+.main-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text-sec);
+  text-decoration: none;
+  font-size: 13px;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  transition: background 0.15s, color 0.15s;
+}
+.main-tab .icon { font-size: 14px; }
+.main-tab:hover { color: var(--color-text); background: var(--color-brand-dim); text-decoration: none; }
+.main-tab:focus-visible { outline: 2px solid var(--color-brand); outline-offset: -2px; }
+.main-tab.active {
+  color: var(--color-brand);
+  font-weight: 600;
+  border-bottom-color: var(--color-brand);
+}
+
 /* ── Content area ── */
 .content { flex: 1; padding: var(--space-5); overflow-y: auto; }
 .loading { color: var(--color-text-sec); font-style: italic; padding: var(--space-3); }
+
+/* ── Shell v2.0 mobile: the topbar wraps (search drops to its own row,
+   the brand-title hides) and the tab bar scrolls horizontally. ── */
+@media (max-width: 720px) {
+  .topbar { flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-3); }
+  .topbar-brand .brand-title { display: none; }
+  .search-box { order: 3; min-width: 100%; max-width: none; }
+  .main-tabs { padding: 0 var(--space-2); }
+  .content { padding: var(--space-3); }
+}
 
 /* ── Dashboard page (Painel landing) [v1.19] ── */
 .page-dashboard h1 { font-size: 24px; margin-bottom: var(--space-1); }
@@ -1395,6 +1392,76 @@ td[title], .kpi-card[title] { cursor: help; }
   color: var(--color-text-sec); font-size: 13px;
   margin-bottom: var(--space-4);
 }
+
+/* ── [WebUI 2.0] Settings chrome — the SD.Next patterns: the search
+   filter + the section pills + the dirty indicators. ── */
+.settings-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+.settings-search {
+  width: 100%;
+  max-width: 380px;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  font-size: 13px;
+}
+.settings-search:focus { outline: none; border-color: var(--color-brand); }
+.settings-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.settings-pill {
+  padding: 4px 12px;
+  font-size: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-sec);
+  cursor: pointer;
+  position: relative;
+  transition: color 0.15s, border-color 0.15s;
+}
+.settings-pill:hover { border-color: var(--color-brand); color: var(--color-text); }
+.settings-pill:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+.settings-pill.is-active {
+  color: var(--color-brand);
+  border-color: var(--color-brand);
+  font-weight: 600;
+}
+/* the dirty dot — SD.Next's tab-nav modification indicator: the pill
+   of a section carrying unsaved changes grows the amber dot (with it,
+   "where is that pending change?" is answered before scrolling). */
+.settings-pill.has-dirty::after {
+  content: '';
+  display: inline-block;
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--color-warning, #b45309);
+  margin-left: 6px;
+  vertical-align: middle;
+}
+/* the edited row lights up (markIfModified's 'changed' class) until
+   saved or discarded */
+.setting-row.is-dirty {
+  border-left: 2px solid var(--color-warning, #b45309);
+  padding-left: var(--space-3);
+}
+.settings-no-match {
+  color: var(--color-text-sec);
+  font-style: italic;
+  padding: var(--space-4);
+  background: var(--color-bg-card);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+}
+
 .settings-section {
   background: var(--color-bg-card);
   border: 1px solid var(--color-border);

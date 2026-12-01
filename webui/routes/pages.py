@@ -31,6 +31,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from webui.i18n import negotiate_locale, t
+from webui.nav import nav_tabs
+from webui.services.settings import settings_service
 from webui.theme import available_themes, render_all_themes_css
 from webui.templating import templates
 
@@ -49,7 +51,16 @@ _PAGE_TABS = {"visao_geral", "preco", "financials", "valuation", "historical", "
 
 
 def _ctx(request: Request, **extra) -> dict:
-    """Build the Jinja2 context with i18n + theme + request."""
+    """Build the Jinja2 context with i18n + theme + request.
+
+    [WebUI 2.0] ``nav_tabs`` — the top tab bar's render-ready list
+    (order + visibility from the ``ui.tabs`` setting, the SD.Next
+    ``ui_tab_reorder`` port; the tab ids live in webui/nav.py, the ONE
+    home — the setting's default rides the same list so the two can
+    never drift). Every page passes its own ``active_tab`` through
+    ``extra`` — same convention as before, the sidebar just became a
+    tab bar.
+    """
     locale = negotiate_locale(
         query_lang=request.query_params.get("lang"),
         cookie_lang=request.cookies.get("webui_locale"),
@@ -65,6 +76,9 @@ def _ctx(request: Request, **extra) -> dict:
         "t": lambda key, **fmt: t(key, locale=locale, **fmt),
         "_": lambda key, **fmt: t(key, locale=locale, **fmt),
     }
+    active = extra.get("active_tab", "")
+    ctx["nav_tabs"] = nav_tabs(
+        active, settings_service().get("ui.tabs"))
     ctx.update(extra)
     return ctx
 

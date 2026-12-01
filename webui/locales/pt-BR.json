@@ -8,7 +8,8 @@
     "tools": "Ferramentas",
     "carteira": "Carteira",
     "sync": "Sincronização",
-    "settings": "Configurações"
+    "settings": "Configurações",
+    "main_aria": "Navegação principal"
   },
   "dashboard": {
     "subtitle": "O Brasil em uma tela — economia, índices e o pregão da B3",
@@ -45,7 +46,10 @@
   },
   "settings": {
     "intro": "Cada opção abaixo vive no servidor como uma entrada de schema — adicionar uma configuração nova é acrescentar uma linha lá, e esta página se re-renderiza sozinha.",
-    "loading": "Carregando configurações…"
+    "loading": "Carregando configurações…",
+    "search": "Filtrar configurações…",
+    "sections": "Seções",
+    "no_match": "Nenhuma configuração encontrada."
   },
   "common": {
     "loading": "Carregando...",

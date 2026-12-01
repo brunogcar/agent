@@ -1,5 +1,23 @@
-{# webui/templates/base.html — main shell with sidebar + topbar.
+{# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[WebUI 2.0] THE SD.NEXT SHELL (vladmandic/sdnext — "the tab bars work,
+options opening tabs" round):
+  - The SIDEBAR IS GONE; the primary navigation is a horizontal TOP
+    TAB BAR (their tab-nav pattern) rendered from webui/nav.py (the ONE
+    home of the tab ids) through routes/pages.py's _ctx (order +
+    visibility from the ui.tabs setting — the ui_tab_reorder port).
+  - NO-RELOAD NAVIGATION: the tabs are HTMX-driven — hx-get fetches the
+    page, hx-select="#content" extracts the content pane from the full
+    response, hx-swap="outerHTML show:window:top" replaces it and
+    hx-push-url keeps the URL honest (middle/ctrl-click falls through to
+    the plain href — accessibility and bookmarks keep working). The
+    shell never re-renders: app.js's syncMainTabs() re-syncs the active
+    tab + document.title on every htmx:afterSettle, and the page
+    loaders all live in the body-level afterSettle handler already
+    (pane-guarded, idempotent — the v1.20+ dual-boot architecture).
+  - Alt+1..9 switch tabs, "/" focuses the search box (SD.Next's
+    keyboard-shortcut setting, ported as fixed bindings in app.js).
+  - ?v=100 (app.js/app.css/base.html).
 [WebUI v2] Changes:
   - Cache-busting query strings on all static URLs (prevents browser caching stale JS/CSS)
   - Favicon link
@@ -13,6 +31,7 @@
   - Theme + language switchers are BUTTONS now (the old <a href="?theme=">
     navigated with a query param the server ignores — dead URL state)
   - Sidebar collapse persists in localStorage (was reset on every page load)
+    [WebUI 2.0] the sidebar itself is gone; the key stays unused.
   - Search input has an aria-label
 [WebUI v1.11] ?v=51 (Macro page — app.js/app.css) — table cells dd/mm/yyyy, chart axes + tooltips via renderValChart — see CHANGELOG)
 [WebUI v1.12] ?v=52 (Mercado page — app.js/app.css + nav item)
@@ -294,67 +313,30 @@
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=99">
+  <link rel="stylesheet" href="/static/css/app.css?v=100">
 </head>
 <body>
   <div class="app-shell">
-    {# ── Sidebar ── #}
-    <aside class="sidebar"
-           x-data="{ collapsed: localStorage.getItem('webui_sidebar') === '1' }"
-           :class="{ 'collapsed': collapsed }">
-      <div class="sidebar-header">
-        <span class="logo">📊</span>
-        <span class="title" x-show="!collapsed">WebUI</span>
-      </div>
-      <nav class="sidebar-nav">
-        <a href="/webui" class="nav-item {{ 'active' if active_tab == 'dashboard' else '' }}">
-          <span class="icon">🏠</span>
-          <span class="label" x-show="!collapsed">{{ t("nav.dashboard") }}</span>
-        </a>
-        {# [v1.21] Carteira — the user's own money (users → accounts →
-           buy/sell transactions → PM positions + watchlist). #}
-        <a href="/webui/carteira" class="nav-item {{ 'active' if active_tab == 'carteira' else '' }}">
-          <span class="icon">💼</span>
-          <span class="label" x-show="!collapsed">{{ t("nav.carteira") }}</span>
-        </a>
-        <a href="/webui/mercado" class="nav-item {{ 'active' if active_tab == 'mercado' else '' }}">
-          <span class="icon">📈</span>
-          <span class="label" x-show="!collapsed">{{ t("nav.mercado") }}</span>
-        </a>
-        <a href="/webui/macro" class="nav-item {{ 'active' if active_tab == 'macro' else '' }}">
-          <span class="icon">🌎</span>
-          <span class="label" x-show="!collapsed">{{ t("nav.macro") }}</span>
-        </a>
-        {# [v1.27, v1.28] Ferramentas — analysis utilities (Comparação + Screener). #}
-        <a href="/webui/tools" class="nav-item {{ 'active' if active_tab == 'tools' else '' }}">
-          <span class="icon">🧰</span>
-          <span class="label" x-show="!collapsed">{{ t("nav.tools") }}</span>
-        </a>
-        <a href="/webui/sync" class="nav-item {{ 'active' if active_tab == 'sync' else '' }}">
-          <span class="icon">🔄</span>
-          <span class="label" x-show="!collapsed">{{ t("nav.sync") }}</span>
-        </a>
-        <a href="/webui/settings" class="nav-item {{ 'active' if active_tab == 'settings' else '' }}">
-          <span class="icon">⚙️</span>
-          <span class="label" x-show="!collapsed">{{ t("nav.settings") }}</span>
-        </a>
-      </nav>
-      <div class="sidebar-footer">
-        <button class="collapse-btn" aria-label="Recolher ou expandir menu lateral"
-                @click="collapsed = !collapsed; localStorage.setItem('webui_sidebar', collapsed ? '1' : '0')"
-                :title="collapsed ? 'Expandir' : 'Recolher'">
-          <span x-text="collapsed ? '▶' : '◀'"></span>
-        </button>
-      </div>
-    </aside>
-
-    {# ── Main area ── #}
-    <div class="main-area">
-      {# ── Top bar ── #}
+    {# ── [WebUI 2.0] The sticky header: topbar + MAIN TAB BAR (the
+       SD.Next shell — vladmandic/sdnext: the horizontal tab-nav is the
+       primary navigation). The tabs render from webui/nav.py (ONE home)
+       with the order/visibility from the ui.tabs setting; each is an
+       HTMX link — hx-select extracts the new page's #content, the swap
+       replaces this page's #content and hx-push-url keeps the URL
+       honest, so the shell (and every chart below) never re-renders on
+       navigation. syncMainTabs() in app.js owns the active state after
+       the swap; the plain href stays for ctrl/middle-click, bookmarks
+       and no-JS. Company pages highlight no main tab (the pre-2.0
+       convention — the search box is their path). ── #}
+    <div class="app-header">
       <header class="topbar">
+        <div class="topbar-brand">
+          <span class="logo" aria-hidden="true">📊</span>
+          <span class="brand-title">WebUI</span>
+        </div>
         <div class="search-box">
           <input type="text"
-                 aria-label="Buscar ticker"
+                 aria-label="{{ t('company.search_placeholder') }}"
                  placeholder="{{ t('company.search_placeholder') }}"
                  hx-get="/api/webui/search"
                  hx-trigger="keyup changed delay:300ms"
@@ -399,12 +381,30 @@
           </div>
         </div>
       </header>
-
-      {# ── Content area (HTMX swaps here) ── #}
-      <main class="content" id="content">
-        {% block content %}{% endblock %}
-      </main>
+      <nav class="main-tabs" aria-label="{{ t('nav.main_aria') }}">
+        {% for tab in nav_tabs %}
+        <a href="{{ tab.href }}"
+           class="main-tab{{ ' active' if tab.active else '' }}"
+           data-tab="{{ tab.id }}"
+           data-title="{{ t(tab.key) }} — Agent"
+           hx-get="{{ tab.href }}"
+           hx-select="#content"
+           hx-target="#content"
+           hx-swap="outerHTML show:window:top"
+           hx-push-url="true"
+           {% if tab.active %}aria-current="page"{% endif %}>
+          <span class="icon" aria-hidden="true">{{ tab.icon }}</span>
+          <span class="label">{{ t(tab.key) }}</span>
+        </a>
+        {% endfor %}
+      </nav>
     </div>
+
+    {# ── Content area (HTMX swaps here — the main tabs swap this whole
+       element's outerHTML, the subtab loaders swap inside it) ── #}
+    <main class="content" id="content">
+      {% block content %}{% endblock %}
+    </main>
   </div>
 
   {# ── [v1.20] System log drawer — on EVERY page (base.html), fed by
@@ -448,6 +448,6 @@
   </aside>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=99"></script>
+  <script src="/static/js/app.js?v=100"></script>
 </body>
 </html>

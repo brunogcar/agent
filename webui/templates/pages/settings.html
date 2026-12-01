@@ -8,13 +8,41 @@
    with unit, select → dropdown), tracks the dirty keys and PUTs the patch.
    ui.theme / ui.locale save via Set-Cookie + reload (the cookie stays the
    single source of truth — this page replaces the old hardcoded selects,
-   which only set those two cookies). #}
+   which only set those two cookies).
+
+   [WebUI 2.0] THE SD.NEXT SETTINGS CHROME (their ui/settings.ts):
+   - the SEARCH box filters rows live and hides empty sections (their
+     doSettingsSearch — 250ms debounce, show-all-first, match on label +
+     help + key);
+   - the SECTION PILLS under it jump to each section (their
+     openSettingsSection: click the section, scrollIntoView smooth) and
+     carry the dirty dot (their modification-indicator-on-the-tab-nav —
+     markIfModified aggregates the unsaved changes per section);
+   - each edited row lights up until saved/discarded (their
+     markIfModified 'changed' class — the savebar's count was already
+     ours; the per-row + per-section indicators make it visible).
+   The search input + the no-match line render server-side (locale-aware);
+   the pills render from the schema (the sections only exist client-side). #}
 <div class="page-settings">
   <h1>{{ t("nav.settings") }}</h1>
   <p class="settings-intro">{{ t("settings.intro") }}</p>
 
+  <div class="settings-tools">
+    <input type="search" id="settings-search" class="settings-search"
+           placeholder="{{ t('settings.search') }}"
+           aria-label="{{ t('settings.search') }}"
+           autocomplete="off">
+    <nav class="settings-pills" id="settings-pills"
+         aria-label="{{ t('settings.sections') }}" hidden></nav>
+  </div>
+
   <div id="settings-root">
     <div class="loading">{{ t("settings.loading") }}</div>
+  </div>
+  {# [WebUI 2.0] the search's empty state — server-rendered (locale-aware),
+     hidden until a filter matches nothing (initSettingsPage toggles it). #}
+  <div class="settings-no-match" id="settings-no-match" hidden>
+    {{ t("settings.no_match") }}
   </div>
 </div>
 {% endblock %}

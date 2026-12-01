@@ -30,6 +30,10 @@ Wiring (every setting below actually does something — no dead knobs):
   - ui.theme / ui.locale  → cookies (Set-Cookie on save + reload; the FOUC
                             script and negotiate_locale read them — the
                             cookie stays the single source of truth)
+  - ui.tabs               → webui/routes/pages.py _ctx → base.html tab bar
+                            (the order/visibility knob — [WebUI 2.0], the
+                            SD.Next ui_tab_reorder port, default from
+                            webui/nav.py's TABS)
   - logs.level            → SystemLog minimum captured level
   - logs.buffer           → SystemLog ring-buffer size (applies live)
 
@@ -53,6 +57,11 @@ from typing import Any
 
 from webui.ports import atomic_write
 
+# [WebUI 2.0] The main tab catalog — the ui.tabs default rides the SAME
+# list the shell renders from (webui/nav.py): the setting and the bar
+# can never drift apart (one home for the tab ids).
+from webui.nav import default_tab_ids as _default_tab_ids
+
 # ── storage path (the ONE catalog chain — v1.28.14) ──────────────────────────
 def _settings_path() -> Path:
     """memory_db/webui_settings.json — via ``data_sources/_base.catalog``
@@ -71,6 +80,24 @@ def _settings_path() -> Path:
 #       (ordered list of short strings — managed by a dedicated UI;
 #       the settings page renders it as a comma-joined text input)
 SCHEMA: list[dict[str, Any]] = [
+    # ── Interface (WebUI 2.0 — the SD.Next shell settings) ──
+    # [v2.0.0] The tab bar's order + visibility (the SD.Next
+    # ui_tab_reorder port: their sortUIElements applies the option's
+    # order to the tab-nav; ours renders from this list server-side).
+    # Managed here like any list setting; the ids are the shell's own
+    # (webui/nav.py TABS — Painel, Carteira, Mercado, Macro,
+    # Ferramentas, Sincronização, Configurações). Unknown ids drop on
+    # render (a typo never renders a dead tab); an empty/invalid list
+    # falls back to the default order.
+    {
+        "key": "ui.tabs", "section": "Interface",
+        "label": "Abas visíveis",
+        "type": "list", "default": _default_tab_ids(),
+        "help": "Quais abas aparecem na barra superior e em que ordem "
+                "(ids: dashboard, carteira, mercado, macro, tools, sync, "
+                "settings). Ocultar a Configuração a esconde da barra — a "
+                "página continua acessível pela URL.",
+    },
     # ── Sincronização ──
     {
         "key": "sync.auto_on_startup", "section": "Sincronização",
