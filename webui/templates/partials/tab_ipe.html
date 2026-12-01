@@ -17,6 +17,6 @@ initIpeTab(); the Ano select is chronological, newest first).
 #}
 <div class="tab-ipe" id="ipe-root">
   <div id="tab-ipe-events" data-ticker="{{ ticker }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 </div>

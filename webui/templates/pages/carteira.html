@@ -52,7 +52,7 @@
 
   {# ── The current level's content (JS renders users / accounts / account) ── #}
   <div id="cart-level" class="cart-level">
-    <span class="loading">{{ t("carteira.loading") }}</span>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ══════════════════ CRUD dialogs (native <dialog>, dead-center) ══════════ #}
@@ -254,7 +254,7 @@
     <div class="cart-modal-col">
       <h3 id="cart-manage-title">⚙️ {{ t("carteira.manage") }}</h3>
       <div id="cart-manage-body" class="cart-manage-body">
-        <span class="loading">{{ t("carteira.loading") }}</span>
+        {% include "partials/_pane_loading.html" %}
       </div>
       <div class="cart-modal-actions">
         <span class="cart-modal-msg" id="cart-manage-msg"></span>

@@ -174,11 +174,12 @@ def test_css_and_asset_versions():
                 ".scr-pos-top", ".scr-filterbar", ".scr-filter-input",
                 ".scr-head-tools", ".scr-copy-btn"):
         assert cls in _CSS, f"{cls} missing from app.css"
-    # the cache-busting bump ([v2.0.2] moved to v=102 — the deep-nav
-    # round's assets: the client-side subtab switching; v99→101 were
-    # the v1.28.12 + 2.0.0/2.0.1 bumps this pin failed to follow)
-    assert "app.js?v=102" in _BASE
-    assert "app.css?v=102" in _BASE
+    # the cache-busting bump ([v2.0.6] moved to v=103 — the navigation
+    # round's assets: the nav lock + the drag-and-drop + the pane
+    # spinners; v99→102 were the earlier bumps this pin failed to
+    # follow twice)
+    assert "app.js?v=103" in _BASE
+    assert "app.css?v=103" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -231,12 +232,12 @@ def test_js_pill_alignment_and_pill_builder():
 def test_css_vpill_shape_exists():
     """The .v-pill shape-only class (the .ins-pill twin) + the
     identity-card size variant exist in app.css; the cache-bust bump
-    (?v=102 — [v2.0.2] bumped it) shipped the round."""
+    (?v=103 — [v2.0.6] bumped it) shipped the round."""
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(encoding="utf-8")
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=102" in base and "app.css?v=102" in base
+    assert "app.js?v=103" in base and "app.css?v=103" in base
     assert "v1.28.6" in base
 
 
@@ -249,7 +250,10 @@ def test_templates_render_pills():
     assert "header.ticker_color" in identity and "v-pill-lg" in identity
     ins = (REPO / "webui" / "templates" / "partials" / "tab_insiders.html").read_text(encoding="utf-8")
     assert "by_ativo" in ins and "Por Ativo" in ins
-    assert "ins:by_ativo" in ins          # the lazy-load hook
+    # [v2.0.6] the data-lazy lazy-load hook is RETIRED (the hover-prefetch
+    # storm); the pane ids + the pane-loading include carry the contract
+    assert 'id="tab-ins-by_ativo"' in ins
+    assert "_pane_loading.html" in ins
 
 
 # ── 4. The v1.28.12 import-preview XSS guard (esc AT THE SINK) ──────────────

@@ -22,7 +22,7 @@ slug segment). #}
        hx-trigger="load"
        hx-target="this"
        hx-swap="innerHTML">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Company tabs (second-tier nav — LINKS since 2.0.1) ── #}
@@ -31,9 +31,9 @@ slug segment). #}
      Informações Periódicas. Each link: href = the canonical page URL
      (nav.py's company_href), hx-get = the fragment endpoint (what the
      old button fetched), hx-push-url = the page URL again. #}
-  <nav class="company-tabs" aria-label="{{ t('nav.company') }}">
+  <nav class="company-tabs" role="tablist" aria-label="{{ t('nav.company') }}">
     <a href="/webui/company/{{ ticker }}"
-       class="tab-btn{{ ' active' if active_tab == 'visao_geral' else '' }}"
+       class="tab-btn{{ ' active' if active_tab == 'visao_geral' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'visao_geral' else 'false' }}"
        hx-get="/api/webui/company/{{ ticker }}/tab/visao_geral"
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
@@ -41,7 +41,7 @@ slug segment). #}
       Visão Geral
     </a>
     <a href="/webui/company/{{ ticker }}/preco"
-       class="tab-btn{{ ' active' if active_tab == 'preco' else '' }}"
+       class="tab-btn{{ ' active' if active_tab == 'preco' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'preco' else 'false' }}"
        hx-get="/api/webui/company/{{ ticker }}/tab/preco"
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
@@ -49,7 +49,7 @@ slug segment). #}
       Preço
     </a>
     <a href="/webui/company/{{ ticker }}/financeiro"
-       class="tab-btn{{ ' active' if active_tab == 'financials' else '' }}"
+       class="tab-btn{{ ' active' if active_tab == 'financials' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'financials' else 'false' }}"
        hx-get="/api/webui/company/{{ ticker }}/tab/financials"
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
@@ -57,7 +57,7 @@ slug segment). #}
       {{ t("company.financials") }}
     </a>
     <a href="/webui/company/{{ ticker }}/valuation"
-       class="tab-btn{{ ' active' if active_tab == 'valuation' else '' }}"
+       class="tab-btn{{ ' active' if active_tab == 'valuation' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'valuation' else 'false' }}"
        hx-get="/api/webui/company/{{ ticker }}/tab/valuation"
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
@@ -68,7 +68,7 @@ slug segment). #}
        (percentis, band charts side by side, tendência). Sits right after
        Valuation: "vs o setor" → "vs ela mesma". #}
     <a href="/webui/company/{{ ticker }}/historico"
-       class="tab-btn{{ ' active' if active_tab == 'historical' else '' }}"
+       class="tab-btn{{ ' active' if active_tab == 'historical' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'historical' else 'false' }}"
        hx-get="/api/webui/company/{{ ticker }}/tab/historical"
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
@@ -76,7 +76,7 @@ slug segment). #}
       {{ t("company.historical") }}
     </a>
     <a href="/webui/company/{{ ticker }}/proventos"
-       class="tab-btn{{ ' active' if active_tab == 'proventos' else '' }}"
+       class="tab-btn{{ ' active' if active_tab == 'proventos' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'proventos' else 'false' }}"
        hx-get="/api/webui/company/{{ ticker }}/tab/proventos"
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
@@ -86,7 +86,7 @@ slug segment). #}
     {# [WebUI v1.8] Opções tab — the reorganized options dashboard
        (reference: PETR4_options_dashboard.html / skills/b3/options). #}
     <a href="/webui/company/{{ ticker }}/opcoes"
-       class="tab-btn{{ ' active' if active_tab == 'options' else '' }}"
+       class="tab-btn{{ ' active' if active_tab == 'options' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'options' else 'false' }}"
        hx-get="/api/webui/company/{{ ticker }}/tab/options"
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
@@ -96,7 +96,7 @@ slug segment). #}
     {# [WebUI v1.9] Acionistas tab — FRE posição acionária + free float +
        DFP estrutura patrimonial. #}
     <a href="/webui/company/{{ ticker }}/acionistas"
-       class="tab-btn{{ ' active' if active_tab == 'shareholders' else '' }}"
+       class="tab-btn{{ ' active' if active_tab == 'shareholders' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'shareholders' else 'false' }}"
        hx-get="/api/webui/company/{{ ticker }}/tab/shareholders"
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
@@ -106,7 +106,7 @@ slug segment). #}
     {# [WebUI v1.10] Insiders tab — VLMO movimentações de administradores
        (reference: PETR4_insider_dashboard.html / skills/cvm/insider). #}
     <a href="/webui/company/{{ ticker }}/insiders"
-       class="tab-btn{{ ' active' if active_tab == 'insiders' else '' }}"
+       class="tab-btn{{ ' active' if active_tab == 'insiders' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'insiders' else 'false' }}"
        hx-get="/api/webui/company/{{ ticker }}/tab/insiders"
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
@@ -122,7 +122,7 @@ slug segment). #}
        Backtest used to live: estrutura → pessoas → governança →
        eventos. #}
     <a href="/webui/company/{{ ticker }}/governanca"
-       class="tab-btn{{ ' active' if active_tab == 'governance' else '' }}"
+       class="tab-btn{{ ' active' if active_tab == 'governance' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'governance' else 'false' }}"
        hx-get="/api/webui/company/{{ ticker }}/tab/governance"
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
@@ -134,7 +134,7 @@ slug segment). #}
        de eventos corporativos — the faceted events explorer, its own
        tab). What the company FILED, next to how it self-assesses. #}
     <a href="/webui/company/{{ ticker }}/informacoes-periodicas"
-       class="tab-btn{{ ' active' if active_tab == 'ipe' else '' }}"
+       class="tab-btn{{ ' active' if active_tab == 'ipe' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'ipe' else 'false' }}"
        hx-get="/api/webui/company/{{ ticker }}/tab/ipe"
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
@@ -165,7 +165,7 @@ slug segment). #}
      forwards it; the fragment endpoints themselves carry the tab bar's
      hx-push-url deep links). #}
   <div id="tab-content" class="tab-content" data-ticker="{{ ticker }}" data-active-tab="{{ active_tab }}" data-subtab="{{ active_sub or '' }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 </div>
 {% endblock %}

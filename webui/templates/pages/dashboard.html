@@ -31,7 +31,7 @@
        (2) KPIs de tickers — #home-tickers below, its OWN medium grid.
        (3) Cards de ranking — #home-cards, full size. #}
   <div id="home-kpis" class="home-kpis">
-    <span class="loading">{{ t("dashboard.loading_kpis") }}</span>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# [v1.28.3] The SECOND set — the ticker KPI cards (ETFs, BDRs,
@@ -41,7 +41,7 @@
      22-range palette), the 52-week position bar, Máx/Mín 52 sem and the
      day's volume. Never stretched alongside the ranking boxes. #}
   <div id="home-tickers" class="home-tk-grid">
-    <span class="loading">{{ t("dashboard.loading_cards") }}</span>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# [v1.28.3] The THIRD set — the ranking boxes at FULL size
@@ -50,7 +50,7 @@
      from the latest cotahist session). Every price wears the palette
      pill. Same payload, same loader. #}
   <div id="home-cards" class="home-grid">
-    <span class="loading">{{ t("dashboard.loading_cards") }}</span>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# [v1.21] Carteira widget — watched accounts + watchlist tickers

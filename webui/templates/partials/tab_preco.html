@@ -4,8 +4,9 @@
    calculated everything on every switch): plain href (bookmarks,
    middle/ctrl-click, no-JS) + data-nav-sub (the internal id —
    app.js's deepNavApply switches the Alpine pane, boots the loader
-   and pushState's the URL; back/forward re-apply) + data-lazy (the
-   hover/focus prefetch — the v1.5 instant-click feel). The pane
+   and pushState's the URL; back/forward re-apply). [v2.0.6] the
+   v1.5 data-lazy hover prefetch is RETIRED — panes load on click.
+   The pane
    visibility is SERVER-driven: only the NON-initial panes render
    style="display:none" (the deep link's pane is visible from the
    first paint). #}
@@ -19,56 +20,52 @@ OHLCV computations, 4 of them for panels the user never opened).
 [WebUI v1.5 fix1] Cotação pane id RENAMED tab-preco → tab-cotacao: the
 lazy loader looks up getElementById('tab-' + sub) and the old id made
 the DEFAULT subtab (the only one that never gets a click) spin on
-"Carregando…" forever. data-lazy="preco:<sub>" enables hover prefetch
-(app.js) so first clicks feel instant without v1.4's eager burst.
+"Carregando…" forever. [v2.0.6] the v1.5 data-lazy hover prefetch
+is retired (it shotgun-fired every pane's build on mouse passes —
+panes load on click).
 #}
 <div class="tab-preco" x-data="{ subtab: '{{ subtab or 'cotacao' }}' }" data-subtab="{{ subtab or 'cotacao' }}">
   {# ── Subtab nav ── #}
   <nav class="subtab-nav">
     <a class="subtab-btn{{ ' active' if (subtab or 'cotacao') == 'cotacao' else '' }}"
        data-nav-sub="cotacao"
-       data-lazy="preco:cotacao"
        href="/webui/company/{{ ticker }}/preco">Cotação</a>
     <a class="subtab-btn{{ ' active' if subtab == 'indicadores' else '' }}"
        data-nav-sub="indicadores"
-       data-lazy="preco:indicadores"
        href="/webui/company/{{ ticker }}/preco/indicadores">Indicadores</a>
     <a class="subtab-btn{{ ' active' if subtab == 'volatilidade' else '' }}"
        data-nav-sub="volatilidade"
-       data-lazy="preco:volatilidade"
        href="/webui/company/{{ ticker }}/preco/volatilidade">Volatilidade</a>
     <a class="subtab-btn{{ ' active' if subtab == 'volume' else '' }}"
        data-nav-sub="volume"
-       data-lazy="preco:volume"
        href="/webui/company/{{ ticker }}/preco/volume">Volume</a>
     <a class="subtab-btn{{ ' active' if subtab == 'fibonacci' else '' }}"
        data-nav-sub="fibonacci"
-       data-lazy="preco:fibonacci"
        href="/webui/company/{{ ticker }}/preco/fibonacci">Fibonacci</a>
   </nav>
 
   {# ── Cotação subtab (id follows the tab-<sub> convention now) ── #}
   <div x-show="subtab === 'cotacao'" id="tab-cotacao" data-ticker="{{ ticker }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Indicadores subtab ── #}
   <div x-show="subtab === 'indicadores'"{{ ' style="display: none;"' if (subtab or 'cotacao') != 'indicadores' else '' }} id="tab-indicadores" data-ticker="{{ ticker }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Volatilidade subtab ── #}
   <div x-show="subtab === 'volatilidade'"{{ ' style="display: none;"' if (subtab or 'cotacao') != 'volatilidade' else '' }} id="tab-volatilidade" data-ticker="{{ ticker }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Volume subtab ── #}
   <div x-show="subtab === 'volume'"{{ ' style="display: none;"' if (subtab or 'cotacao') != 'volume' else '' }} id="tab-volume" data-ticker="{{ ticker }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Fibonacci subtab ── #}
   <div x-show="subtab === 'fibonacci'"{{ ' style="display: none;"' if (subtab or 'cotacao') != 'fibonacci' else '' }} id="tab-fibonacci" data-ticker="{{ ticker }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 </div>

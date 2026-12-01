@@ -313,7 +313,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=102">
+  <link rel="stylesheet" href="/static/css/app.css?v=103">
 </head>
 <body>
   <div class="app-shell">
@@ -381,10 +381,17 @@ options opening tabs" round):
           </div>
         </div>
       </header>
-      <nav class="main-tabs" aria-label="{{ t('nav.main_aria') }}">
+      {# [v2.0.6] THE ACCESSIBILITY PASS (the roadmap's item): the bar is a
+         real tablist now — role=tab per link + aria-selected riding the
+         active flag (syncMainTabs in app.js keeps both honest on every
+         no-reload settle), and initTabLists walks ←/→/Home/End through
+         the tabs. The plain href + hx-get contract is untouched. #}
+      <nav class="main-tabs" role="tablist" aria-label="{{ t('nav.main_aria') }}">
         {% for tab in nav_tabs %}
         <a href="{{ tab.href }}"
            class="main-tab{{ ' active' if tab.active else '' }}"
+           role="tab"
+           aria-selected="{{ 'true' if tab.active else 'false' }}"
            data-tab="{{ tab.id }}"
            data-title="{{ t(tab.key) }} — Agent"
            hx-get="{{ tab.href }}"
@@ -455,6 +462,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=102"></script>
+  <script src="/static/js/app.js?v=103"></script>
 </body>
 </html>

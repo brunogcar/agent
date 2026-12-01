@@ -24,21 +24,19 @@ pane loads, not always the old hardcoded first. #}
   <nav class="subtab-nav">
     <a class="subtab-btn{{ ' active' if (subtab or 'visao_geral') == 'visao_geral' else '' }}"
        data-nav-sub="visao_geral"
-       data-lazy="fin:visao_geral"
        href="/webui/company/{{ ticker }}/financeiro">Visão Geral</a>
     <a class="subtab-btn{{ ' active' if subtab == 'demonstracoes' else '' }}"
        data-nav-sub="demonstracoes"
-       data-lazy="fin:demonstracoes"
        href="/webui/company/{{ ticker }}/financeiro/demonstracoes">Demonstrações</a>
   </nav>
 
   {# ── Visão Geral subtab ── #}
   <div x-show="subtab === 'visao_geral'" id="tab-fin-visao-geral" data-ticker="{{ ticker }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Demonstrações subtab ── #}
   <div x-show="subtab === 'demonstracoes'"{{ ' style="display: none;"' if (subtab or 'visao_geral') != 'demonstracoes' else '' }} id="tab-fin-demonstracoes" data-ticker="{{ ticker }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 </div>

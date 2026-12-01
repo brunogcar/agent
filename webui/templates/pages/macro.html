@@ -4,8 +4,9 @@
    page on every switch): plain href (bookmarks, middle/ctrl-click,
    no-JS) + data-nav-sub (the internal id — app.js's deepNavApply
    switches the Alpine pane, boots loadMacroSubtab and pushState's
-   the URL; back/forward re-apply) + data-lazy (hover prefetch). The
-   pane visibility is SERVER-driven: only the non-initial panes
+   the URL; back/forward re-apply). [v2.0.6] the data-lazy hover
+   prefetch is RETIRED — panes load on click. The pane visibility is
+   SERVER-driven: only the non-initial panes
    render style="display:none". #}
 {% extends "base.html" %}
 {% block title %}{{ t("nav.macro") }} — Agent{% endblock %}
@@ -46,76 +47,68 @@ renders through the SAME generic renderer as the company tabs
   <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas da Macro">
     <a class="subtab-btn{{ ' active' if (macro_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
-       data-lazy="mac:overview"
        href="/webui/macro">Visão Geral</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'juros' else '' }}"
        data-nav-sub="juros"
-       data-lazy="mac:juros"
        href="/webui/macro/juros">Juros</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'inflacao' else '' }}"
        data-nav-sub="inflacao"
-       data-lazy="mac:inflacao"
        href="/webui/macro/inflacao">Inflação</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'cambio' else '' }}"
        data-nav-sub="cambio"
-       data-lazy="mac:cambio"
        href="/webui/macro/cambio">Câmbio</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'atividade' else '' }}"
        data-nav-sub="atividade"
-       data-lazy="mac:atividade"
        href="/webui/macro/atividade">Atividade</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'retorno_real' else '' }}"
        data-nav-sub="retorno_real"
-       data-lazy="mac:retorno_real"
        href="/webui/macro/retorno-real">Retorno Real</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'focus' else '' }}"
        data-nav-sub="focus"
-       data-lazy="mac:focus"
        href="/webui/macro/expectativas-focus">Expectativas Focus</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'curva' else '' }}"
        data-nav-sub="curva"
-       data-lazy="mac:curva"
        href="/webui/macro/curva-de-juros">Curva de Juros</a>
   </nav>
 
   {# ── Visão Geral (loads on page open — see initApp) ── #}
   <div x-show="subtab === 'overview'" id="tab-macro-overview">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Juros ── #}
   <div x-show="subtab === 'juros'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'juros' else '' }} id="tab-macro-juros">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Inflação ── #}
   <div x-show="subtab === 'inflacao'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'inflacao' else '' }} id="tab-macro-inflacao">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Câmbio ── #}
   <div x-show="subtab === 'cambio'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'cambio' else '' }} id="tab-macro-cambio">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Atividade ── #}
   <div x-show="subtab === 'atividade'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'atividade' else '' }} id="tab-macro-atividade">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Retorno Real ── #}
   <div x-show="subtab === 'retorno_real'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'retorno_real' else '' }} id="tab-macro-retorno_real">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Expectativas Focus ── #}
   <div x-show="subtab === 'focus'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'focus' else '' }} id="tab-macro-focus">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Curva de Juros ── #}
   <div x-show="subtab === 'curva'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'curva' else '' }} id="tab-macro-curva">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 </div>
 {% endblock %}

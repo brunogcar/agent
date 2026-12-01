@@ -1,0 +1,16 @@
+{# webui/templates/partials/_pane_loading.html — [v2.0.6] the SHARED pane
+   placeholder (the roadmap's "loading indicators" item — every lazy pane
+   used to render a bare italic "Carregando…" that looked dead while the
+   first builds ran for seconds). One include, worn by every pane div in
+   the tab partials + the macro/mercado pages: a spinner + the label +
+   a live elapsed counter — app.js's ONE 1s ticker (initPaneTicker)
+   stamps each .pane-loading-elapsed on first sight (≈ fetch start) and
+   keeps a "12s" counter while the engine builds; the placeholder dies
+   with the payload render (renderValSubtab and friends replace the
+   pane's innerHTML). No data-t0 needed server-side — the ticker stamps
+   it on first sight, so no clock rides the payload. #}
+<div class="pane-loading" role="status" aria-live="polite">
+  <span class="pane-spinner" aria-hidden="true"></span>
+  <span class="pane-loading-label">{{ t("common.loading") }}</span>
+  <span class="pane-loading-elapsed" aria-hidden="true"></span>
+</div>

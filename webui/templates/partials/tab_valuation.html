@@ -28,48 +28,43 @@ the root's data-subtab drives bootCompanyTabs() (app.js). #}
   <nav class="subtab-nav">
     <a class="subtab-btn{{ ' active' if (subtab or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
-       data-lazy="val:overview"
        href="/webui/company/{{ ticker }}/valuation">Visão Geral</a>
     <a class="subtab-btn{{ ' active' if subtab == 'multiples' else '' }}"
        data-nav-sub="multiples"
-       data-lazy="val:multiples"
        href="/webui/company/{{ ticker }}/valuation/multiplos">Múltiplos</a>
     <a class="subtab-btn{{ ' active' if subtab == 'intrinsic' else '' }}"
        data-nav-sub="intrinsic"
-       data-lazy="val:intrinsic"
        href="/webui/company/{{ ticker }}/valuation/valor-intrinseco">Valor Intrínseco</a>
     <a class="subtab-btn{{ ' active' if subtab == 'fundamentals' else '' }}"
        data-nav-sub="fundamentals"
-       data-lazy="val:fundamentals"
        href="/webui/company/{{ ticker }}/valuation/fundamentos">Fundamentos</a>
     <a class="subtab-btn{{ ' active' if subtab == 'all' else '' }}"
        data-nav-sub="all"
-       data-lazy="val:all"
        href="/webui/company/{{ ticker }}/valuation/todas-as-metricas">Todas as métricas</a>
   </nav>
 
   {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}
   <div x-show="subtab === 'overview'" id="tab-val-overview" data-ticker="{{ ticker }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Múltiplos subtab ── #}
   <div x-show="subtab === 'multiples'"{{ ' style="display: none;"' if (subtab or 'overview') != 'multiples' else '' }} id="tab-val-multiples" data-ticker="{{ ticker }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Valor Intrínseco subtab ── #}
   <div x-show="subtab === 'intrinsic'"{{ ' style="display: none;"' if (subtab or 'overview') != 'intrinsic' else '' }} id="tab-val-intrinsic" data-ticker="{{ ticker }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Fundamentos subtab ── #}
   <div x-show="subtab === 'fundamentals'"{{ ' style="display: none;"' if (subtab or 'overview') != 'fundamentals' else '' }} id="tab-val-fundamentals" data-ticker="{{ ticker }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 
   {# ── Todas as métricas subtab ── #}
   <div x-show="subtab === 'all'"{{ ' style="display: none;"' if (subtab or 'overview') != 'all' else '' }} id="tab-val-all" data-ticker="{{ ticker }}">
-    <div class="loading">{{ t("common.loading") }}</div>
+    {% include "partials/_pane_loading.html" %}
   </div>
 </div>

@@ -4,8 +4,9 @@
    whole page on every switch): plain href (bookmarks, middle/ctrl-
    click, no-JS) + data-nav-family/data-nav-sub (the internal ids —
    app.js's deepNavApply switches the Alpine family:sub pane, boots
-   the loader and pushState's the URL; back/forward re-apply) +
-   data-lazy (hover/focus prefetch). The 2.0.1 focus-pane URL BUG is
+   the loader and pushState's the URL; back/forward re-apply).
+   [v2.0.6] the data-lazy hover/focus prefetch is RETIRED — panes
+   load on click. The 2.0.1 focus-pane URL BUG is
    fixed here too: the Focus subs are FAMILY-SCOPED (/webui/mercado/
    focus/inflacao …) — the old short URLs collided with the inflacao/
    juros FAMILY urls and 302'd back to the landing for the rest. The
@@ -183,42 +184,34 @@ página Sincronização; índices: b3-index (B3 indexProxy).
     <a class="subtab-btn mercado-family-btn{{ ' active' if (mercado_family or 'focus') == 'focus' else '' }}"
        data-nav-family="focus"
        data-nav-sub="overview"
-       data-lazy="foc:overview"
        href="/webui/mercado">Focus</a>
     <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'fluxo' else '' }}"
        data-nav-family="fluxo"
        data-nav-sub="overview"
-       data-lazy="flx:overview"
        href="/webui/mercado/fluxo">Fluxo</a>
     <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'indices' else '' }}"
        data-nav-family="indices"
        data-nav-sub="overview"
-       data-lazy="ind:overview"
        href="/webui/mercado/indices">Índices</a>
     <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'inflacao' else '' }}"
        data-nav-family="inflacao"
        data-nav-sub="overview"
-       data-lazy="inf:overview"
        href="/webui/mercado/inflacao">Inflação</a>
     <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'juros' else '' }}"
        data-nav-family="juros"
        data-nav-sub="overview"
-       data-lazy="jur:overview"
        href="/webui/mercado/juros">Juros</a>
     <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'poupanca' else '' }}"
        data-nav-family="poupanca"
        data-nav-sub="overview"
-       data-lazy="pou:overview"
        href="/webui/mercado/poupanca">Poupança</a>
     <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'acoes' else '' }}"
        data-nav-family="acoes"
        data-nav-sub="overview"
-       data-lazy="aco:overview"
        href="/webui/mercado/acoes">Ações</a>
     <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'dividendos' else '' }}"
        data-nav-family="dividendos"
        data-nav-sub="overview"
-       data-lazy="div:overview"
        href="/webui/mercado/proventos">Proventos</a>
   </nav>
 
@@ -227,67 +220,60 @@ página Sincronização; índices: b3-index (B3 indexProxy).
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas do Focus">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
-       data-lazy="foc:overview"
        href="/webui/mercado">Visão Geral</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'inflacao' else '' }}"
        data-nav-sub="inflacao"
-       data-lazy="foc:inflacao"
        href="/webui/mercado/focus/inflacao">Inflação</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'atividade' else '' }}"
        data-nav-sub="atividade"
-       data-lazy="foc:atividade"
        href="/webui/mercado/focus/atividade">Atividade</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'juros' else '' }}"
        data-nav-sub="juros"
-       data-lazy="foc:juros"
        href="/webui/mercado/focus/juros">Juros</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'cambio' else '' }}"
        data-nav-sub="cambio"
-       data-lazy="foc:cambio"
        href="/webui/mercado/focus/cambio">Câmbio</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'externo' else '' }}"
        data-nav-sub="externo"
-       data-lazy="foc:externo"
        href="/webui/mercado/focus/setor-externo">Setor Externo</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'fiscal' else '' }}"
        data-nav-sub="fiscal"
-       data-lazy="foc:fiscal"
        href="/webui/mercado/focus/fiscal">Fiscal</a>
     </nav>
 
     {# ── Visão Geral (loads on page open — see initApp) ── #}
     <div x-show="subtab === 'overview'" id="tab-focus-overview">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Inflação ── #}
     <div x-show="subtab === 'inflacao'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'inflacao' else '' }} id="tab-focus-inflacao">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Atividade ── #}
     <div x-show="subtab === 'atividade'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'atividade' else '' }} id="tab-focus-atividade">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Juros ── #}
     <div x-show="subtab === 'juros'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'juros' else '' }} id="tab-focus-juros">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Câmbio ── #}
     <div x-show="subtab === 'cambio'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'cambio' else '' }} id="tab-focus-cambio">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Setor Externo ── #}
     <div x-show="subtab === 'externo'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'externo' else '' }} id="tab-focus-externo">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Fiscal ── #}
     <div x-show="subtab === 'fiscal'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'fiscal' else '' }} id="tab-focus-fiscal">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
   </div>
 
@@ -296,40 +282,36 @@ página Sincronização; índices: b3-index (B3 indexProxy).
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas do Fluxo">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
-       data-lazy="flx:overview"
        href="/webui/mercado/fluxo">Visão Geral</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'mensal' else '' }}"
        data-nav-sub="mensal"
-       data-lazy="flx:mensal"
        href="/webui/mercado/fluxo/mensal">Mensal</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'anual' else '' }}"
        data-nav-sub="anual"
-       data-lazy="flx:anual"
        href="/webui/mercado/fluxo/anual">Anual</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'por_investidor' else '' }}"
        data-nav-sub="por_investidor"
-       data-lazy="flx:por_investidor"
        href="/webui/mercado/fluxo/por-investidor">Por Investidor</a>
     </nav>
 
     {# ── Visão Geral ── #}
     <div x-show="subtab === 'overview'" id="tab-fluxo-overview">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Mensal ── #}
     <div x-show="subtab === 'mensal'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'mensal' else '' }} id="tab-fluxo-mensal">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Anual ── #}
     <div x-show="subtab === 'anual'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'anual' else '' }} id="tab-fluxo-anual">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Por Investidor ── #}
     <div x-show="subtab === 'por_investidor'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'por_investidor' else '' }} id="tab-fluxo-por_investidor">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
   </div>
 
@@ -338,58 +320,52 @@ página Sincronização; índices: b3-index (B3 indexProxy).
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Índices">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
-       data-lazy="ind:overview"
        href="/webui/mercado/indices">Visão Geral</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'ibov' else '' }}"
        data-nav-sub="ibov"
-       data-lazy="ind:ibov"
        href="/webui/mercado/indices/ibov">IBOV</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'smll' else '' }}"
        data-nav-sub="smll"
-       data-lazy="ind:smll"
        href="/webui/mercado/indices/smll">SMLL</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'bdrx' else '' }}"
        data-nav-sub="bdrx"
-       data-lazy="ind:bdrx"
        href="/webui/mercado/indices/bdrx">BDRX</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'ifix' else '' }}"
        data-nav-sub="ifix"
-       data-lazy="ind:ifix"
        href="/webui/mercado/indices/ifix">IFIX</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'idiv' else '' }}"
        data-nav-sub="idiv"
-       data-lazy="ind:idiv"
        href="/webui/mercado/indices/idiv">IDIV</a>
     </nav>
 
     {# ── Visão Geral ── #}
     <div x-show="subtab === 'overview'" id="tab-indices-overview">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── IBOV ── #}
     <div x-show="subtab === 'ibov'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'ibov' else '' }} id="tab-indices-ibov">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── SMLL ── #}
     <div x-show="subtab === 'smll'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'smll' else '' }} id="tab-indices-smll">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── BDRX ── #}
     <div x-show="subtab === 'bdrx'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'bdrx' else '' }} id="tab-indices-bdrx">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── IFIX ── #}
     <div x-show="subtab === 'ifix'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'ifix' else '' }} id="tab-indices-ifix">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── IDIV ── #}
     <div x-show="subtab === 'idiv'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'idiv' else '' }} id="tab-indices-idiv">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
   </div>
 
@@ -398,40 +374,36 @@ página Sincronização; índices: b3-index (B3 indexProxy).
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas da Inflação">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
-       data-lazy="inf:overview"
        href="/webui/mercado/inflacao">Visão Geral</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'igpm' else '' }}"
        data-nav-sub="igpm"
-       data-lazy="inf:igpm"
        href="/webui/mercado/inflacao/igp-m">IGP-M</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'ipca' else '' }}"
        data-nav-sub="ipca"
-       data-lazy="inf:ipca"
        href="/webui/mercado/inflacao/ipca">IPCA</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'inpc' else '' }}"
        data-nav-sub="inpc"
-       data-lazy="inf:inpc"
        href="/webui/mercado/inflacao/inpc">INPC</a>
     </nav>
 
     {# ── Visão Geral ── #}
     <div x-show="subtab === 'overview'" id="tab-inflacao-overview">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── IGP-M ── #}
     <div x-show="subtab === 'igpm'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'igpm' else '' }} id="tab-inflacao-igpm">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── IPCA ── #}
     <div x-show="subtab === 'ipca'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'ipca' else '' }} id="tab-inflacao-ipca">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── INPC ── #}
     <div x-show="subtab === 'inpc'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'inpc' else '' }} id="tab-inflacao-inpc">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
   </div>
 
@@ -440,40 +412,36 @@ página Sincronização; índices: b3-index (B3 indexProxy).
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Juros">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
-       data-lazy="jur:overview"
        href="/webui/mercado/juros">Visão Geral</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'selic' else '' }}"
        data-nav-sub="selic"
-       data-lazy="jur:selic"
        href="/webui/mercado/juros/selic">Selic</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'meta_selic' else '' }}"
        data-nav-sub="meta_selic"
-       data-lazy="jur:meta_selic"
        href="/webui/mercado/juros/meta-selic">Meta Selic</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'cdi' else '' }}"
        data-nav-sub="cdi"
-       data-lazy="jur:cdi"
        href="/webui/mercado/juros/cdi">CDI</a>
     </nav>
 
     {# ── Visão Geral ── #}
     <div x-show="subtab === 'overview'" id="tab-juros-overview">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Selic ── #}
     <div x-show="subtab === 'selic'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'selic' else '' }} id="tab-juros-selic">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Meta Selic ── #}
     <div x-show="subtab === 'meta_selic'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'meta_selic' else '' }} id="tab-juros-meta_selic">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── CDI ── #}
     <div x-show="subtab === 'cdi'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'cdi' else '' }} id="tab-juros-cdi">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
   </div>
 
@@ -486,22 +454,20 @@ página Sincronização; índices: b3-index (B3 indexProxy).
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas da Poupança">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
-       data-lazy="pou:overview"
        href="/webui/mercado/poupanca">Visão Geral</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'poupanca' else '' }}"
        data-nav-sub="poupanca"
-       data-lazy="pou:poupanca"
        href="/webui/mercado/poupanca/poupanca">Poupança</a>
     </nav>
 
     {# ── Visão Geral (a caderneta contra o IPCA e o CDI) ── #}
     <div x-show="subtab === 'overview'" id="tab-poupanca-overview">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Poupança (evolução + matriz + histórico recolhido) ── #}
     <div x-show="subtab === 'poupanca'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'poupanca' else '' }} id="tab-poupanca-poupanca">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
   </div>
 
@@ -510,22 +476,20 @@ página Sincronização; índices: b3-index (B3 indexProxy).
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas das Ações">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
-       data-lazy="aco:overview"
        href="/webui/mercado/acoes">Visão Geral</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'evolucao' else '' }}"
        data-nav-sub="evolucao"
-       data-lazy="aco:evolucao"
        href="/webui/mercado/acoes/evolucao">Evolução</a>
     </nav>
 
     {# ── Visão Geral ── #}
     <div x-show="subtab === 'overview'" id="tab-acoes-overview">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Evolução ── #}
     <div x-show="subtab === 'evolucao'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'evolucao' else '' }} id="tab-acoes-evolucao">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
   </div>
 
@@ -537,40 +501,36 @@ página Sincronização; índices: b3-index (B3 indexProxy).
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Proventos">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
-       data-lazy="div:overview"
        href="/webui/mercado/proventos">Visão Geral</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'bdrs' else '' }}"
        data-nav-sub="bdrs"
-       data-lazy="div:bdrs"
        href="/webui/mercado/proventos/bdrs">BDRs</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'empresas' else '' }}"
        data-nav-sub="empresas"
-       data-lazy="div:empresas"
        href="/webui/mercado/proventos/por-empresa">Por Empresa</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'calendario' else '' }}"
        data-nav-sub="calendario"
-       data-lazy="div:calendario"
        href="/webui/mercado/proventos/calendario">Calendário</a>
     </nav>
 
     {# ── Visão Geral (B3 natives — the "main display") ── #}
     <div x-show="subtab === 'overview'" id="tab-dividendos-overview">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── BDRs ── #}
     <div x-show="subtab === 'bdrs'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'bdrs' else '' }} id="tab-dividendos-bdrs">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Por Empresa ── #}
     <div x-show="subtab === 'empresas'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'empresas' else '' }} id="tab-dividendos-empresas">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
 
     {# ── Calendário ── #}
     <div x-show="subtab === 'calendario'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'calendario' else '' }} id="tab-dividendos-calendario">
-      <div class="loading">{{ t("common.loading") }}</div>
+      {% include "partials/_pane_loading.html" %}
     </div>
   </div>
 </div>

@@ -261,6 +261,9 @@ function syncMainTabs() {
   Array.prototype.forEach.call(tabs, function(a) {
     var on = a.getAttribute('data-tab') === active;
     a.classList.toggle('active', on);
+    // [v2.0.6] aria-selected rides the same toggle (the a11y pass —
+    // role=tab + aria-selected ship server-side in base.html).
+    a.setAttribute('aria-selected', on ? 'true' : 'false');
     if (on) {
       a.setAttribute('aria-current', 'page');
       titleFor = a.getAttribute('data-title') || '';
@@ -319,6 +322,7 @@ function syncCompanyTabs() {
       if (rest.indexOf('/') === -1) on = (href === path);
     }
     a.classList.toggle('active', on);
+    a.setAttribute('aria-selected', on ? 'true' : 'false');   // [v2.0.6] a11y
     if (on) { a.setAttribute('aria-current', 'page'); anyActive = true; }
     else a.removeAttribute('aria-current');
   });
@@ -506,7 +510,9 @@ function _syncSubActive(root, attr, want) {
   Array.prototype.forEach.call(
     root.querySelectorAll('.subtab-nav a.subtab-btn, nav a.subtab-btn'),
     function(a) {
-      a.classList.toggle('active', (a.getAttribute(attr) || '') === want);
+      var on = (a.getAttribute(attr) || '') === want;
+      a.classList.toggle('active', on);
+      a.setAttribute('aria-selected', on ? 'true' : 'false');   // [v2.0.6] a11y
     });
 }
 
@@ -537,8 +543,10 @@ function applyMercadoState(family, sub) {
   root.setAttribute('data-subtab', sb);
   Array.prototype.forEach.call(root.querySelectorAll('a.subtab-btn'), function(a) {
     var af = a.getAttribute('data-nav-family');
-    if (af) a.classList.toggle('active', af === fam);
-    else a.classList.toggle('active', (a.getAttribute('data-nav-sub') || '') === sb);
+    var on = af ? af === fam
+      : (a.getAttribute('data-nav-sub') || '') === sb;
+    a.classList.toggle('active', on);
+    a.setAttribute('aria-selected', on ? 'true' : 'false');   // [v2.0.6] a11y
   });
   return true;
 }
@@ -627,6 +635,87 @@ function initDeepNav() {
   try { history.replaceState({ webuiNav: 1 }, '', location.href); } catch (err) { /* noop */ }
 }
 
+// ═══ [v2.0.6] THE ACCESSIBILITY PASS (the roadmap's "role=tab /
+// aria-selected on tab buttons, keyboard nav" item) ══════════════════════
+// The main tab bar + the company tab bar carry the roles server-side
+// (base.html / company.html); the subtab pills get theirs HERE (the
+// navs render in 12 templates — one boot pass beats 12 edits, and the
+// aria-selected state stays honest wherever the ACTIVE class is toggled:
+// syncMainTabs, syncCompanyTabs, _syncSubActive and applyMercadoState
+// all write both). The keyboard half is ONE roving listener for every
+// [role=tablist]: ←/→ walk the tabs (selection follows focus — the
+// links click through the same no-reload paths a real click takes),
+// Home/End jump to the ends.
+function ariaTabbars() {
+  Array.prototype.forEach.call(
+    document.querySelectorAll('.subtab-nav, .val-subnav'),
+    function(nav) {
+      nav.setAttribute('role', 'tablist');
+      Array.prototype.forEach.call(
+        nav.querySelectorAll('a.subtab-btn'),
+        function(a) {
+          a.setAttribute('role', 'tab');
+          a.setAttribute('aria-selected',
+            a.classList.contains('active') ? 'true' : 'false');
+        });
+    });
+}
+
+function initTabLists() {
+  if (window._tabListsBooted) return;
+  window._tabListsBooted = true;
+  ariaTabbars();
+  document.body.addEventListener('keydown', function(e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    var k = e.key;
+    if (k !== 'ArrowLeft' && k !== 'ArrowRight' &&
+        k !== 'Home' && k !== 'End') return;
+    var tab = e.target && e.target.closest
+      ? e.target.closest('[role="tab"]') : null;
+    if (!tab) return;
+    var list = tab.closest('[role="tablist"]');
+    if (!list) return;
+    var tabs = Array.prototype.filter.call(
+      list.querySelectorAll('[role="tab"]'),
+      function(t) { return !t.disabled && t.offsetParent !== null; });
+    var i = tabs.indexOf(tab);
+    if (i < 0) return;
+    var next = k === 'Home' ? 0
+      : k === 'End' ? tabs.length - 1
+      : k === 'ArrowRight' ? (i + 1) % tabs.length
+      : (i - 1 + tabs.length) % tabs.length;
+    var t = tabs[next];
+    if (!t) return;
+    e.preventDefault();
+    t.focus();
+    t.click();
+  });
+}
+
+// ═══ [v2.0.6] THE PANE-LOADING TICKER (the roadmap's "loading
+// indicators" item) ════════════════════════════════════════════════════
+// Every pane placeholder (partials/_pane_loading.html — the include the
+// tab partials + the macro/mercado pages ship) carries a
+// .pane-loading-elapsed span; this ONE 1s interval stamps each on first
+// sight (fetch start ≈ boot time) and keeps a live "12s" counter while
+// the engine builds. The placeholder dies with the payload render, so
+// an idle second is one cheap querySelector — and the user watching a
+// slow first build sees WORK, not a dead "Carregando…".
+function paneTickerTick() {
+  var els = document.querySelectorAll('.pane-loading-elapsed');
+  for (var i = 0; i < els.length; i++) {
+    var el = els[i];
+    if (!el.getAttribute('data-t0')) el.setAttribute('data-t0', String(Date.now()));
+    var s = Math.max(0, Math.round((Date.now() - Number(el.getAttribute('data-t0'))) / 1000));
+    if (el._lastS !== s) { el._lastS = s; el.textContent = s + 's'; }
+  }
+}
+function initPaneTicker() {
+  if (window._paneTickerBooted) return;
+  window._paneTickerBooted = true;
+  paneTickerTick();
+  window.setInterval(paneTickerTick, 1000);
+}
 
 // ── Candlestick chart ──
 // [v1.5] Range buttons are data-driven (tab_visao_geral.html renders
@@ -7918,30 +8007,18 @@ function initValTableSort() {
   });
 }
 
-// ── Hover/focus prefetch for lazy subtabs [WebUI v1.5 fix1] ───────────────
-// Subtab buttons carry data-lazy="<family>:<sub>" (preco/fin/val). Pointer
-// intent (mouseover) or keyboard focus starts the fetch ~300ms before the
-// click lands — the lazy model keeps its cold-start savings, the user
-// stops seeing a "Carregando…" flash on every first click.
-function prefetchSubtab(e) {
-  var btn = e.target && e.target.closest ? e.target.closest('[data-lazy]') : null;
-  if (!btn || btn._prefetched) return;
-  btn._prefetched = true;
-  var parts = (btn.getAttribute('data-lazy') || '').split(':');
-  var fns = { preco: window.loadPrecoSubtab, fin: window.loadFinSubtab,
-              val: window.loadValSubtab, prov: window.loadProvSubtab,
-              opt: window.loadOptSubtab, sh: window.loadShSubtab,
-              ins: window.loadInsSubtab, mac: window.loadMacroSubtab,
-              foc: window.loadFocusSubtab, flx: window.loadFluxoSubtab,
-              ind: window.loadIndicesSubtab, inf: window.loadInflacaoSubtab,
-              jur: window.loadJurosSubtab, pou: window.loadPoupancaSubtab,
-              aco: window.loadAcoesSubtab,
-              div: window.loadDividendosSubtab,
-              hist: window.loadHistSubtab,
-              gov: window.loadGovSubtab };
-  var fn = fns[parts[0]];
-  if (fn && parts[1]) { try { fn(parts[1]); } catch (err) { /* noop */ } }
-}
+// ── [v2.0.6] The hover-prefetch is RETIRED ───────────────────────────────
+// The v1.5 fix1 fired a pane's engine computation on every mouseover of
+// its pill (data-lazy + prefetchSubtab): moving the pointer down a pill
+// bar started EVERY pane's build — on a machine where the first builds
+// are heavy, the server spent minutes on panes nobody clicked ("try to
+// at the end load extra pages from next subtab"), competing with the
+// loads the user actually wanted ("some pages are taking long to
+// load"). The pills load on click now (the boot loaders); nothing
+// fetches on hover. The data-lazy attributes left the templates in the
+// same round — if a future family wants prefetch back, gate it on
+// REAL intent (a settled ~300ms hover, cancelled on leave), never a
+// bare mouseover.
 
 // ═════════════════════════════════════════════════════════════════════════
 // ── Carteira (portfolio) [WebUI v1.21 fix 1] ────────────────────────────────
@@ -11156,6 +11233,18 @@ function initHomeManage() {
         ' title="▼ Mover para baixo">▼</button>';
   }
 
+  // [v2.0.6] The DRAG HANDLE — every ordered row gains a ⠿ grip next to
+  // the ▲▼ arrows (the user's ask: "add an option to grab and drag to
+  // organize as well, that way it wont go up just 1"). The handle is
+  // the draggable element; dragover reorders the <li> live and the
+  // drop commits the DOM order back into the state array (same
+  // immediate-save flow as the arrows — msg('') + render() +
+  // saveLayout()).
+  function dragHandle() {
+    return '<span class="hm-drag-handle" draggable="true" ' +
+      'title="⠿ Arraste para reordenar" aria-label="Arraste para reordenar">⠿</span>';
+  }
+
   function render() {
     var body = document.getElementById('home-manage-body');
     if (!body) return;
@@ -11175,12 +11264,13 @@ function initHomeManage() {
       .map(function(c) { return c.key; })
       .filter(function(k) { return st.kpiKeys.indexOf(k) < 0; });
     h += '<section class="cart-manage-sec" data-hm-sec="macro"><h4>📈 KPIs macro</h4>' +
-      '<p class="cart-muted">💡 Os KPIs do topo do Painel, em ordem — as ' +
-      'opções novas vêm das famílias do Mercado: CDI e Meta Selic ' +
-      '(Juros), INPC (Inflação) e Poupança.</p>';
+      '<p class="cart-muted">💡 Os KPIs do topo do Painel, em ordem — ▲▼ ou ' +
+      'arrastando pelo ⠿. As opções novas vêm das famílias do Mercado: ' +
+      'CDI e Meta Selic (Juros), INPC (Inflação) e Poupança.</p>';
     h += st.kpiKeys.length
-      ? '<ul class="cart-manage-list">' + st.kpiKeys.map(function(k, i) {
-          return '<li><label class="hm-card-label">' +
+      ? '<ul class="cart-manage-list" data-hm-list="macro">' + st.kpiKeys.map(function(k, i) {
+          return '<li data-hm-key="' + esc(k) + '">' + dragHandle() +
+            '<label class="hm-card-label">' +
             '<input type="checkbox" checked data-hm-macro="' + esc(k) + '">' +
             '<span class="cart-mname">' + esc(kpiTitle(k)) + '</span></label>' +
             '<span class="cart-actions">' + moveBtns(st.kpiKeys, i, 'm') +
@@ -11208,8 +11298,9 @@ function initHomeManage() {
       'style="text-transform: uppercase;" aria-label="Ticker do KPI">' +
       '<button class="cart-btn" id="hm-kpi-add">➕ Adicionar</button></div>';
     h += st.kpis.length
-      ? '<ul class="cart-manage-list">' + st.kpis.map(function(tk, i) {
-          return '<li><span class="cart-mname cart-tk">' + esc(tk) + '</span>' +
+      ? '<ul class="cart-manage-list" data-hm-list="kpis">' + st.kpis.map(function(tk, i) {
+          return '<li data-hm-key="' + esc(tk) + '">' + dragHandle() +
+            '<span class="cart-mname cart-tk">' + esc(tk) + '</span>' +
             '<span class="cart-actions">' + moveBtns(st.kpis, i, 'k') +
             '<button class="cart-icon-btn" data-hm-del-k="' + i +
             '" title="🗑️ Remover KPI">🗑️</button></span></li>';
@@ -11224,10 +11315,11 @@ function initHomeManage() {
       .filter(function(k) { return st.cards.indexOf(k) < 0; });
     h += '<section class="cart-manage-sec" data-hm-sec="cards"><h4>🃏 Cards de ranking</h4>' +
       '<p class="cart-muted">💡 Marque as caixas que aparecem no Painel e ' +
-      'ordene com ▲▼ — cada mudança salva na hora.</p>';
+      'ordene com ▲▼ ou arrastando pelo ⠿ — cada mudança salva na hora.</p>';
     h += st.cards.length
-      ? '<ul class="cart-manage-list">' + st.cards.map(function(k, i) {
-          return '<li><label class="hm-card-label">' +
+      ? '<ul class="cart-manage-list" data-hm-list="cards">' + st.cards.map(function(k, i) {
+          return '<li data-hm-key="' + esc(k) + '">' + dragHandle() +
+            '<label class="hm-card-label">' +
             '<input type="checkbox" checked data-hm-card="' + esc(k) + '">' +
             '<span class="cart-mname">' + esc(title(k)) + '</span></label>' +
             '<span class="cart-actions">' + moveBtns(st.cards, i, 'c') +
@@ -11436,6 +11528,72 @@ function initHomeManage() {
     msg(''); render(); saveLayout();
   });
 
+  // ── [v2.0.6] THE DRAG-AND-DROP REORDER (the ⠿ handles) ────────────────
+  // dragstart locks the dragged <li>; dragover reorders the live DOM
+  // (insertBefore above/below the hovered row, same-list only); the
+  // drop/dragend commits — the DOM order becomes the state array's
+  // order and the same immediate save as the ▲▼ arrows runs. A drag
+  // that ends outside the list (dragend with no drop) still commits:
+  // the DOM was already reordered live, so the commit reads exactly
+  // what the user saw. Delegated on the body (the list re-renders per
+  // change — per-element listeners would die with every render).
+  var hmDrag = null;   // { li, ul }
+  function hmDragCommit() {
+    if (!hmDrag) return;
+    var ul = hmDrag.ul, li = hmDrag.li;
+    hmDrag = null;
+    li.classList.remove('hm-dragging');
+    if (!ul.isConnected || !li.parentNode) return;
+    var which = ul.getAttribute('data-hm-list');
+    var arr = which === 'macro' ? st.kpiKeys
+      : which === 'kpis' ? st.kpis
+      : which === 'cards' ? st.cards : null;
+    if (!arr) return;
+    var order = [];
+    Array.prototype.forEach.call(ul.querySelectorAll(':scope > li[data-hm-key]'),
+      function(row) { order.push(row.getAttribute('data-hm-key')); });
+    // only commit when the order actually changed (keys intact — the
+    // list is re-rendered on every other mutation, so a half-state
+    // can't sneak in here)
+    if (order.length !== arr.length ||
+        arr.some(function(k, i) { return k !== order[i]; })) return;
+    arr.length = 0;
+    Array.prototype.push.apply(arr, order);
+    msg(''); render(); saveLayout();
+  }
+  body.addEventListener('dragstart', function(e) {
+    var handle = e.target && e.target.closest
+      ? e.target.closest('.hm-drag-handle') : null;
+    if (!handle) return;
+    var li = handle.closest('li[data-hm-key]');
+    var ul = li && li.closest('ul.cart-manage-list');
+    if (!li || !ul) { e.preventDefault(); return; }
+    hmDrag = { li: li, ul: ul };
+    li.classList.add('hm-dragging');
+    try {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', li.getAttribute('data-hm-key') || '');
+    } catch (err) { /* IE-era guard */ }
+  });
+  body.addEventListener('dragover', function(e) {
+    if (!hmDrag) return;
+    e.preventDefault();              // allow the drop
+    var li = e.target && e.target.closest
+      ? e.target.closest('li[data-hm-key]') : null;
+    if (!li || li === hmDrag.li) return;
+    var ul = li.closest('ul.cart-manage-list');
+    if (ul !== hmDrag.ul) return;    // same list only (the keys differ per list)
+    var rect = li.getBoundingClientRect();
+    var after = (e.clientY - rect.top) > rect.height / 2;
+    ul.insertBefore(hmDrag.li, after ? li.nextSibling : li);
+  });
+  body.addEventListener('drop', function(e) {
+    if (!hmDrag) return;
+    e.preventDefault();
+    hmDragCommit();
+  });
+  body.addEventListener('dragend', function() { hmDragCommit(); });
+
   // Enter in the add inputs = the ➕ button
   body.addEventListener('keydown', function(e) {
     if (e.key !== 'Enter') return;
@@ -11551,6 +11709,55 @@ function initApp() {
     closeSyncStreamsIn(evt.target);
   });
 
+  // ── [v2.0.6] THE NAVIGATION LOCK + the top progress bar ──────────────
+  // The user's report ("click on another switching tabs doesn't change
+  // the tabs, just F5 fixes"): the two htmx navigation surfaces are
+  // #content (the main tab bar) and #tab-content (the company tab bar);
+  // htmx resolves the swap target at CLICK time, so two rapid clicks
+  // meant two in-flight requests — the first to arrive swapped the
+  // pane, and the LATE response then swapped into the DETACHED old node
+  // (invisible) while still pushing ITS url: the url said one page, the
+  // content showed another, and nothing but F5 reconciled them (the
+  // network-verified reproduction: url=/webui/mercado with the
+  // Ferramentas h1 on screen). LAST-CLICK-WINS now: a new navigation on
+  // either surface aborts the previous one BEFORE it can land — the
+  // aborted request never swaps and never pushes, so the page and the
+  // url can never disagree again.
+  var _navFlightXhr = null;
+  var _navBar = null;
+  function _navBarToggle(on) {
+    if (on) {
+      if (!_navBar) {
+        _navBar = document.createElement('div');
+        _navBar.className = 'nav-progress';
+        _navBar.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(_navBar);
+      }
+    } else if (_navBar && _navBar.parentNode) {
+      _navBar.parentNode.removeChild(_navBar);
+      _navBar = null;
+    }
+  }
+  document.body.addEventListener('htmx:beforeRequest', function(evt) {
+    var d = evt.detail || {};
+    var tgt = d.target;
+    if (!tgt || !tgt.id ||
+        (tgt.id !== 'content' && tgt.id !== 'tab-content')) return;
+    if (_navFlightXhr && _navFlightXhr !== d.xhr) {
+      try { _navFlightXhr.abort(); } catch (err) { /* noop */ }
+    }
+    _navFlightXhr = d.xhr;
+    _navBarToggle(true);
+    // loadend covers success, abort, error and timeout alike — the bar
+    // dies exactly when the flight does (the swap happens in onload).
+    d.xhr.addEventListener('loadend', function() {
+      if (_navFlightXhr === d.xhr) {
+        _navFlightXhr = null;
+        _navBarToggle(false);
+      }
+    });
+  });
+
   // Failed HTMX swaps now show a message in the target (the old handler
   // only console.error'd — the identity card spun "Carregando…" forever
   // when /header 500'd).
@@ -11590,6 +11797,10 @@ function initApp() {
     // page <title> are the shell's own state now (also covers the
     // subtab settles: idempotent + cheap).
     syncMainTabs();
+    // [v2.0.6] The subtab pills' tablist roles ride every settle too —
+    // fresh fragments (#tab-content swaps) ship the plain <nav>, and
+    // the boot pass assigns + aria-selected mirrors the ACTIVE class.
+    ariaTabbars();
     // [WebUI 2.0.1] The company tab bar — same re-sync one level down
     // (the company tab links swap only #tab-content; the bar's active
     // state follows the URL hx-push-url keeps honest).
@@ -11699,14 +11910,12 @@ function initApp() {
   // process; the click + popstate listeners are window-level).
   initDeepNav();
 
-  // [v1.5 fix1] Hover/focus prefetch for lazy subtabs — the fetch starts
-  // when the pointer heads toward the button (~300ms before the click),
-  // so first-click latency shrinks without v1.4's eager 5-fetch burst.
-  // [WebUI 2.0.1] The subtab buttons became links (the URL contract), so
-  // no data-lazy elements ship anymore — the listener stays registered
-  // (no-op) for any future family that wants the hover prefetch back.
-  document.body.addEventListener('mouseover', prefetchSubtab);
-  document.body.addEventListener('focusin', prefetchSubtab);
+  // [v2.0.6] The hover-prefetch is GONE (see the retired-prefetch note
+  // at prefetchSubtab's old home) — panes load on click. The
+  // [v2.0.6] tablist keyboard pass + the pane-loading ticker join the
+  // once-per-process boots here (both idempotent, both body-level).
+  initTabLists();
+  initPaneTicker();
 
   // Full page load with the chart already in the DOM (no HTMX settle).
   var canvas = document.getElementById('price-chart');
