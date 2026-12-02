@@ -1,0 +1,277 @@
+"""tests/webui/test_recurrence.py — the 🔁 agendamentos area (the
+monthly Movimentação/Transação rules, their materializer and the ➕
+Transação price-for-date lookup).
+
+[v2.0.11] The DISSOLUTION round (the user's standing rule: no generic
+per-round test files — one file per AREA): the v2.0.10 recurrence tests
+that lived in test_review_round3.py move to their ONE topical home,
+merged with this round's hardening:
+
+  - CRUD + validation (day of month, price modes, the honest clamp
+    message), materialization at the occurrence's OWN date, the
+    last_done idempotency, the missed-days catch-up, the end_date stop
+  - market/fixed price modes; the public rows (next_date, day_label,
+    active) + the state() list
+  - price_for_date: today → the live quote; a past day → the last
+    close ≤ the day
+  - [v2.0.11] the store boundary DROPS a malformed rule (an
+    end_date that is not a calendar day) instead of loading it (openai
+    1.6) — and one bad rule never costs the run (per-rule isolation)
+  - [v2.0.11] the stalled flag: an enabled rule whose next date sits in
+    the PAST (a market-price occurrence with no close) says so (mistral
+    O3) + last_done_br rides the row (mistral #1)
+  - [v2.0.11] create's response carries the first two occurrence dates
+    (the dry-run toast — mistral #3)
+  - [v2.0.11] deleting an account deletes its rules (openai 1.12)
+  - [v2.0.11] _price_at reads the LAST close ≤ the date directly (no
+    12-day window — openai 1.11)
+
+Run:  python -m pytest tests/webui/test_recurrence.py -v
+"""
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+import pytest
+
+from tests.webui.conftest import (  # noqa: F401
+    _seed, _tx,
+)
+
+
+def _rec_fund(svc, aid, **kw):
+    body = {"kind": "fund", "account_id": aid, "fund_kind": "deposit",
+            "amount": 500.0, "day_of_month": 5,
+            "start_date": "2026-01-01", "end_date": "", "note": "aporte"}
+    body.update(kw)
+    return svc.create_recurrence(body)
+
+
+def test_recurrence_crud_and_validation(svc):
+    _, aid = _seed(svc)
+    r = _rec_fund(svc, aid)
+    assert r["ok"], r
+    rid = next(x["id"] for x in svc._snapshot()["recurrences"])
+    # bad day of month
+    bad = _rec_fund(svc, aid, day_of_month=32)
+    assert not bad["ok"] and "day_of_month" in bad["errors"]
+    # [v2.0.11] the honest clamp message (mistral O4): only 0/31 always
+    # land on the month's last day
+    assert "último dia" in bad["errors"]["day_of_month"]
+    assert "29–31 caem no último dia dos meses mais curtos" \
+        in bad["errors"]["day_of_month"]
+    # bad price mode
+    bad = svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "PETR4",
+        "tx_type": "buy", "quantity": 10, "price_mode": "nope",
+        "day_of_month": 5, "start_date": "2026-01-01"})
+    assert not bad["ok"] and "price_mode" in bad["errors"]
+    # market mode needs no price; fixed mode does
+    ok = svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "PETR4",
+        "tx_type": "buy", "quantity": 10, "price_mode": "market",
+        "day_of_month": 5, "start_date": "2026-01-01"})
+    assert ok["ok"], ok
+    no_price = svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "PETR4",
+        "tx_type": "buy", "quantity": 10, "price_mode": "fixed",
+        "price": None, "day_of_month": 5, "start_date": "2026-01-01"})
+    assert not no_price["ok"] and "price" in no_price["errors"]
+    # update + delete roundtrip
+    assert svc.update_recurrence(rid, {"enabled": False})["ok"]
+    assert svc.delete_recurrence(rid)["ok"]
+    assert svc.delete_recurrence(rid)["ok"] is False
+
+
+def test_recurrence_create_answers_the_first_two_dates(svc):
+    """[v2.0.11] The dry-run twin (mistral #3): the create response
+    carries the first two occurrence dates — the toast says "próximas:
+    15/12, 15/01" so a wrong day is caught at creation time."""
+    _, aid = _seed(svc)
+    r = _rec_fund(svc, aid, day_of_month=15,
+                  start_date="2026-12-01")
+    assert r["ok"]
+    assert r["next_dates"] == ["15/12/2026", "15/01/2027"]
+
+
+def test_recurrence_materializes_on_its_own_dates(svc):
+    """Day-5 fund rule started mid-Nov: by Dec 2 BOTH occurrences (Nov
+    5, Dec 5 ≤ today? no — Nov 5 only here; the second asserts the
+    last_done walk) land dated their OWN day, one run each."""
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, day_of_month=5,
+                     start_date="2026-11-01")["ok"]
+    made = svc.run_recurrences(today=date(2026, 12, 2))
+    assert made == 1
+    funds = svc._snapshot()["funds"]
+    assert [f["date"] for f in funds] == ["2026-11-05"]
+    assert funds[0]["amount"] == 500.0
+    # idempotent: a second run the same day books nothing
+    assert svc.run_recurrences(today=date(2026, 12, 2)) == 0
+    # the next month's day lands when due, dated its own day
+    assert svc.run_recurrences(today=date(2026, 12, 6)) == 1
+    assert [f["date"] for f in svc._snapshot()["funds"]] == [
+        "2026-11-05", "2026-12-05"]
+
+
+def test_recurrence_end_date_and_missing_account_stop(svc):
+    _, aid = _seed(svc)
+    # end_date stops the rule
+    assert _rec_fund(svc, aid, day_of_month=5, start_date="2026-11-01",
+                     end_date="2026-11-30")["ok"]
+    assert svc.run_recurrences(today=date(2027, 3, 1)) == 1
+    assert svc.run_recurrences(today=date(2027, 4, 1)) == 0
+    # a deleted account stops the walk (no crash)
+    assert _rec_fund(svc, aid, day_of_month=10,
+                     start_date="2026-11-01")["ok"]
+    assert svc.delete_account(aid)["ok"]
+    assert svc.run_recurrences(today=date(2026, 12, 31)) == 0
+
+
+def test_recurrence_tx_market_price_and_fixed(svc, monkeypatch):
+    """A market-mode tx books the occurrence-day close; fixed books the
+    rule's own price."""
+    _, aid = _seed(svc)
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(
+        pfmod.PortfolioService, "_price_at",
+        lambda self, t, d: ((38.5, "cotahist") if t == "PETR4" else None))
+    assert svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "PETR4",
+        "tx_type": "buy", "quantity": 10, "price_mode": "market",
+        "day_of_month": 20, "start_date": "2026-06-01"})["ok"]
+    assert svc.run_recurrences(today=date(2026, 6, 21)) == 1
+    tx = [t for t in svc._snapshot()["txs"]][0]
+    assert tx["date"] == "2026-06-20" and tx["price"] == 38.5
+    assert "cotahist" in tx["note"]
+    # fixed mode
+    assert svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "VALE3",
+        "tx_type": "buy", "quantity": 5, "price_mode": "fixed",
+        "price": 60.0, "day_of_month": 20,
+        "start_date": "2026-06-01"})["ok"]
+    assert svc.run_recurrences(today=date(2026, 6, 21)) == 1
+    tx = [t for t in svc._snapshot()["txs"] if t["ticker"] == "VALE3"][0]
+    assert tx["price"] == 60.0
+
+
+def test_recurrence_public_rows_and_state(svc):
+    """The public row answers next_date (BR), day_label, active; state()
+    carries the recurrences list (the Agenda's block)."""
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, day_of_month=15,
+                     start_date="2026-12-01")["ok"]
+    rows = svc.recurrences_public()
+    assert len(rows) == 1
+    assert rows[0]["next_date"] == "2026-12-15"
+    assert rows[0]["next_br"] == "15/12/2026"
+    assert rows[0]["day_label"] == "todo dia 15 do mês"
+    assert rows[0]["active"] is True
+    assert rows[0]["account"] == "Principal"
+    # [v2.0.11] the Agenda's Último column reads last_done_br (mistral
+    # #1) and a healthy fresh rule is NOT stalled
+    assert rows[0]["last_done_br"] is None
+    assert rows[0]["stalled"] is False
+    st = svc.state()
+    assert len(st["recurrences"]) == 1
+
+
+def test_recurrence_stalled_flag_when_price_is_missing(svc, monkeypatch):
+    """[v2.0.11] mistral O3: a market-price rule whose occurrence is due
+    but has no close retries forever — the public row now says so
+    (enabled + next_date in the PAST = stalled), instead of a silent
+    "▶️ Ativo" that never books."""
+    _, aid = _seed(svc)
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
+                        lambda self, t, d: None)
+    assert svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "PETR4",
+        "tx_type": "buy", "quantity": 10, "price_mode": "market",
+        "day_of_month": 5, "start_date": "2026-11-01"})["ok"]
+    made = svc.run_recurrences(today=date(2026, 12, 2))
+    assert made == 0                       # the price never came
+    row = svc.recurrences_public()[0]
+    assert row["enabled"] is True
+    # the unbooked occurrence is the one still due: 2026-11-05 (in the
+    # PAST vs the run day) — stalled, not silent
+    assert row["next_date"] == "2026-11-05"
+    assert row["stalled"] is True
+
+
+def test_store_boundary_drops_a_malformed_rule(svc, monkeypatch):
+    """[v2.0.11] openai 1.6: a hand-edited rule with end_date
+    "2026-02-31" (ISO-shaped, not a calendar day) is DROPPED at the
+    store boundary — the rest of the rules load and run; the materializer
+    no longer dies on the parse (per-rule isolation)."""
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, day_of_month=5,
+                     start_date="2026-11-01")["ok"]
+    # plant the malformed rule straight into the store + save
+    store = svc._store
+    store["recurrences"].append({
+        "id": "bad-rule", "kind": "tx", "account_id": aid,
+        "ticker": "PETR4", "tx_type": "buy", "quantity": 1,
+        "price_mode": "fixed", "price": 10.0, "fees": 0.0,
+        "day_of_month": 10, "start_date": "2026-11-01",
+        "end_date": "2026-02-31",          # not a calendar day
+        "enabled": True, "last_done": ""})
+    svc._save()
+    # a FRESH service re-reads the file from DISK (the in-memory one
+    # already matches its own save): the bad rule is dropped at the
+    # parse boundary, the good one survives and still materializes.
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod.PortfolioService, "_spawn_meta_refresh",
+                        lambda self, ticker: None)
+    fresh = pfmod.PortfolioService()
+    fresh._maybe_reload()               # the boot read (lazy otherwise)
+    ids = [r["id"] for r in fresh._store["recurrences"]]
+    assert "bad-rule" not in ids and len(ids) == 1
+    made = fresh.run_recurrences(today=date(2026, 12, 2))
+    assert made == 1                        # the VALID rule ran
+    assert [f["date"] for f in fresh._snapshot()["funds"]] == ["2026-11-05"]
+
+
+def test_delete_account_removes_its_rules(svc):
+    """[v2.0.11] openai 1.12: deleting an account used to leave its
+    rules "active" in the Agenda forever, promising bookings that never
+    come — the rules follow the account out."""
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, day_of_month=15,
+                     start_date="2026-12-01")["ok"]
+    assert svc.delete_account(aid)["ok"]
+    assert svc.recurrences_public() == []
+    assert svc._snapshot()["recurrences"] == []
+
+
+def test_price_for_date_today_uses_the_live_quote(svc):
+    """The ➕ Transação lookup: today → the live quote map; a past day
+    with no bar → the last close ≤ the day."""
+    _, aid = _seed(svc)
+    svc._test_quotes["PETR4"] = 45.32        # the faked quote map
+    svc._test_refdates["PETR4"] = date.today().isoformat()
+    svc._refresh_quotes({"PETR4"})
+    got = svc.price_for_date("PETR4", date.today().isoformat())
+    assert got["ok"] and got["price"] == 45.32
+    assert got["source"] == "cotação"
+    assert svc.price_for_date("PETR4", "2020-01-01")["price"] is None
+    bad = svc.price_for_date("XXXX", date.today().isoformat())
+    assert not bad["ok"]
+
+
+def test_price_for_date_reads_the_last_close_beyond_12_days(svc,
+                                                             monkeypatch):
+    """[v2.0.11] openai 1.11: a ticker whose last close sits MORE than
+    12 sessions back (a suspension) still resolves — the lookup reads
+    the last close ≤ the date directly, no fixed window."""
+    def _last_close(ticker, date_to):
+        return ({"date": "2026-06-01", "close": 33.33}
+                if ticker == "SUSP4" and date_to >= "2026-06-01"
+                else None)
+
+    # _price_at imports the engine INSIDE the function — patch the
+    # module attribute the import reads.
+    monkeypatch.setattr(
+        "skills.b3.price.engines.last_close_on_or_before", _last_close)
+    got = svc._price_at("SUSP4", "2026-12-01")
+    assert got == (33.33, "cotahist")

@@ -351,10 +351,14 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
     """[(payment_date, net_cash, account_id)] — every provento this
     scope was ENTITLED to (ex-date join) and has been PAID
     (payment-date cash), JCP net of the IRRF, attributed PER ACCOUNT
-    ([v2.0.10] — the account-isolated ledger's lanes). Events without a
-    payment date fall back to the ex-date + a counter in the meta (the
-    payload's note names them) — the cash exists, the date is the
-    honest approximation."""
+    ([v2.0.10] — the account-isolated ledger's lanes).
+    [v2.0.11] An event with NO payment date creates NO cashflow — the
+    external reviews' P1 (openai 1.2): the old ``pay or ex`` fallback
+    credited the cash on the ex-date while Proventos correctly showed
+    it as pending, so the total-return curve could include cash the
+    investor never received. The meta counts the skipped events so the
+    payload's note can disclose them (they sit in "A receber" until
+    the source publishes the date)."""
     from webui.services.portfolio_provents import _events as _prov_events
     out: list[tuple[str, float, str]] = []
     meta = {"events": 0, "no_pay_date": 0, "net_total": 0.0}
@@ -383,6 +387,14 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
             pay = ev.get("pay_date") or ""
             if pay and pay > today:
                 continue            # announced, cash still to come
+            # [v2.0.11] NO cashflow until the payment date exists AND
+            # has passed (openai 1.2): ``ev_pay = pay or ex`` credited
+            # a no-date event on the ex-date while Proventos showed it
+            # as pending — the ledger and the Proventos view now agree
+            # (pending until the source publishes the date).
+            if not pay:
+                meta["no_pay_date"] += 1
+                continue
             # [v2.0.10] SIGNED, PER-ACCOUNT quantity (the external review
             # round, openai 1.2 + mistral B2): a short position PAYS the
             # distribution — the old max(0, …) clamp made the debit vanish
@@ -396,13 +408,10 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
                 qty = _qty_at(rows, dates, ex)
                 if abs(qty) < 1e-9:
                     continue        # this account not held at the cum-date
-                ev_pay = pay or ex
-                if not pay:
-                    meta["no_pay_date"] += 1
                 cash = _net_rate(float(rate), ev.get("type") or "") * qty
                 if abs(cash) < 1e-9:
                     continue
-                out.append((ev_pay, cash, acc_id))
+                out.append((pay, cash, acc_id))
                 meta["events"] += 1
                 meta["net_total"] += cash
     return out, meta
@@ -470,11 +479,27 @@ def cash_ledger(scope: str) -> dict[str, Any]:
     # — the account that held the position at the cum-date.
     for d, cash, acc_id in divs:
         movs.append((d, cash, "dividend", acc_id))
-    movs.sort(key=lambda m: (m[0], _MOV_ORDER.get(m[1], 9)))
+    # [v2.0.11] THE SORT KEY (the external reviews' unanimous P1 —
+    # deepseek, openai 1.1/1.3, mistral B1): the tuple is
+    # (date, amount, kind, account_id), so the KIND is index 2 — the
+    # old ``m[1]`` looked up the signed AMOUNT and ``_MOV_ORDER.get``
+    # returned 9 for EVERY row, killing the documented within-date
+    # order (aportes → dividends → sells → buys → retiradas). A
+    # same-day dividend could no longer fund a same-day buy (an
+    # implicit aporte was invented instead), a sell's proceeds could
+    # no longer net a same-day buy, and a same-day retirada drained
+    # cash BEFORE the buy it should have followed — phantom external
+    # flows that moved the total-return TWR/XIRR.
+    movs.sort(key=lambda m: (m[0], _MOV_ORDER.get(m[2], 9)))
 
     # Per-account walks: cash may never go negative on a buy — the
     # shortfall is an external deposit ON that date, in THAT account.
     implicit: dict[str, float] = {}
+    # [v2.0.11] The per-(date, account) drill-down (deepseek's P3 —
+    # the date-keyed map couldn't say WHICH account was funded; the
+    # consolidated ``implicit`` map stays, the UI's drill-down reads
+    # this one).
+    implicit_by_acc: dict[str, float] = {}
     totals = {"deposits": 0.0, "withdraws": 0.0, "dividends": 0.0,
               "buys": 0.0, "sells": 0.0}
     acc_cash: dict[str, float] = {}          # account → running balance
@@ -484,6 +509,8 @@ def cash_ledger(scope: str) -> dict[str, Any]:
         if amt < 0 and kind == "buy" and cash + amt < 0.0:
             fill = -(cash + amt)
             implicit[d] = implicit.get(d, 0.0) + fill
+            implicit_by_acc[f"{d}|{acc_id}"] = \
+                implicit_by_acc.get(f"{d}|{acc_id}", 0.0) + fill
             cash += fill
         cash += amt
         acc_cash[acc_id] = cash
@@ -534,6 +561,9 @@ def cash_ledger(scope: str) -> dict[str, Any]:
         "balance_at": balance_at,
         "totals": {k: round(v, 2) for k, v in totals.items()},
         "implicit": {d: round(v, 2) for d, v in sorted(implicit.items())},
+        # [v2.0.11] "date|account_id" → the implicit fill per lane.
+        "implicit_by_account": {k: round(v, 2) for k, v in
+                                 sorted(implicit_by_acc.items())},
         "implicit_total": round(sum(implicit.values()), 2),
         "dividends_meta": div_meta,
         "first_date": movs[0][0] if movs else None,
@@ -592,8 +622,9 @@ def funds_report(scope: str) -> dict[str, Any]:
     dmeta = led["dividends_meta"]
     if dmeta.get("no_pay_date"):
         notes.append(f"⚠️ {dmeta['no_pay_date']} evento(s) de provento sem "
-                     "data de pagamento — creditados na data com "
-                     "(aproximação).")
+                     "data de pagamento — NÃO contam no caixa nem no "
+                     "retorno total (ficam em A receber na aba 🪙 "
+                     "Proventos até a fonte publicar a data).")
     if led["balance_today"] < 0:
         notes.append("⚠️ Saldo NEGATIVO — há retirada maior que o caixa; "
                      "confira as movimentações.")
@@ -664,7 +695,13 @@ def performance_report(scope: str) -> dict[str, Any]:
                 ladders.append({"ticker": tk, "rows": rows,
                                 "dates": [r["date"] for r in rows]})
 
-    px_from = first_date[:8] + "01"
+    # [v2.0.11] The price window starts at PERF_START (deepseek's
+    # overlooked finding): an aporte in January with the first buy in
+    # February used to leave every January grid point without a price
+    # (``px_from`` keyed on the first TRADE's month) — the benchmark
+    # line started a month late while the total line started in
+    # January. The month of perf_start covers both.
+    px_from = perf_start[:8] + "01"
     prices: dict[str, tuple[list[str], list[float]]] = {}
     missing_px: list[str] = []
     for tk in sorted(tickers):
@@ -901,13 +938,71 @@ def performance_report(scope: str) -> dict[str, Any]:
     curve_ibov: list[float | None] = []
     curve_ivvb: list[float | None] = []
     pat0 = None
-    # [v2.0.10] total0 (mistral B3): the benchmarks scale from the TOTAL
-    # line's first point — the old pat0 (stocks only) made "Patrimônio
-    # total" start pat0 + caixa while CDI/IBOV/S&P started at pat0: the
-    # cash read as instant fake outperformance and every later gap
-    # carried the constant. The headline comparison is total-vs-benchmark
-    # — both lines now start at the same number.
-    total0: float | None = None
+    # [v2.0.11] THE FLOW-ADJUSTED BENCHMARKS (the user's ask): the
+    # benchmark lines no longer scale passively from the window's
+    # first total — they apply the SAME external flows (aportes +
+    # aportes implícitos − retiradas) the patrimônio line consumed:
+    # every aporte "buys" the benchmark at its own date, every retirada
+    # "sells" at its own date, so CDI/BOVA11/IVVB11 follow the money
+    # actually invested over time and the lines read against
+    # "Patrimônio total" as a real "what if I had put the SAME money
+    # there" comparison (the old passive scaling read every later
+    # aporte as instant benchmark under-performance — the line never
+    # grew as more money entered).
+    ext_flows = sorted(ext_by_date.items())
+    # CDI prefix products: cum[i] = Π factors through cdi day i — the
+    # factor from date d to g is cum(g) / cum(d) (money earns from the
+    # day AFTER it lands, matching a same-day buy at the close).
+    cdi_days = [dd for dd, _ in cdi]
+    cdi_cums: list[float] = []
+    _acc_cdi = 1.0
+    for _dd, _f in cdi:
+        _acc_cdi *= _f
+        cdi_cums.append(_acc_cdi)
+
+    def _cdi_cum_at(x: str) -> float | None:
+        i = _bisect_right_str(cdi_days, x)
+        return cdi_cums[i - 1] if i > 0 else None
+
+    def _bench_cdi(g: str) -> float | None:
+        """Σ flows × CDI growth from each flow's own date to g."""
+        if not cdi or not ext_flows:
+            return None
+        cg = _cdi_cum_at(g)
+        if cg is None:
+            return None
+        total = 0.0
+        for d, amt in ext_flows:
+            if d > g:
+                break
+            cd = _cdi_cum_at(d)
+            if cd is None or cd <= 0:
+                continue
+            total += amt * (cg / cd)
+        return total
+
+    def _bench_px(g: str, px_dates: list[str],
+                  px_closes: list[float]) -> float | None:
+        """Σ flows × price growth from each flow's own date to g
+        (each aporte buys at the last close ≤ its date)."""
+        if not px_dates or not ext_flows or not px_closes:
+            return None
+        pg = _last_close_le(px_dates, px_closes, g)
+        if pg is None or pg <= 0:
+            return None
+        total = 0.0
+        for d, amt in ext_flows:
+            if d > g:
+                break
+            pd = _last_close_le(px_dates, px_closes, d)
+            if pd is None or pd <= 0:
+                # a flow before the benchmark's first bar (rare — the
+                # window starts at perf_start's month): buy at the
+                # earliest close we know.
+                pd = px_closes[0]
+            total += amt * (pg / pd)
+        return total
+
     for g in grid:
         v, comp = value_at(g)
         if not comp:
@@ -928,38 +1023,18 @@ def performance_report(scope: str) -> dict[str, Any]:
         # the distance between the two lines IS the cash the book paid
         # the investor that the price line never showed.
         curve_total.append(round(g_total, 2))
-        if total0 is None:
-            total0 = curve_total[-1]
-        if cdi:
-            # CDI accumulated from the curve's first point
-            acc = 1.0
-            for dd, f in cdi:
-                if dd > g:
-                    break
-                if dd >= curve_labels[0]:
-                    acc *= f
-            curve_cdi.append(round(total0 * acc, 2))
-        else:
-            curve_cdi.append(None)
-        if ibov_dates and ibov_total is not None:
-            base = _last_close_le(ibov_dates, ibov_closes, curve_labels[0])
-            px = _last_close_le(ibov_dates, ibov_closes, g)
-            if base and px:
-                curve_ibov.append(round(total0 * px / base, 2))
-            else:
-                curve_ibov.append(None)
-        else:
-            curve_ibov.append(None)
+        # [v2.0.11] Each benchmark = the same flows grown from their
+        # own dates (see _bench_cdi/_bench_px above); None when the
+        # series or the flows are missing keeps the line honest.
+        bc = _bench_cdi(g)
+        curve_cdi.append(round(bc, 2) if bc is not None else None)
+        bb = (_bench_px(g, ibov_dates, ibov_closes)
+              if (ibov_dates and ibov_total is not None) else None)
+        curve_ibov.append(round(bb, 2) if bb is not None else None)
         # [v1.22.4] the S&P 500 (BRL) line — IVVB11 over the same grid.
-        if ivvb_dates and ivvb_total is not None:
-            base = _last_close_le(ivvb_dates, ivvb_closes, curve_labels[0])
-            px = _last_close_le(ivvb_dates, ivvb_closes, g)
-            if base and px:
-                curve_ivvb.append(round(total0 * px / base, 2))
-            else:
-                curve_ivvb.append(None)
-        else:
-            curve_ivvb.append(None)
+        bi = (_bench_px(g, ivvb_dates, ivvb_closes)
+              if (ivvb_dates and ivvb_total is not None) else None)
+        curve_ivvb.append(round(bi, 2) if bi is not None else None)
 
     has_short = any(
         abs(l["rows"][-1]["run_qty"]) > 1e-9 and l["rows"][-1]["run_qty"] < 0
@@ -1034,6 +1109,18 @@ def performance_report(scope: str) -> dict[str, Any]:
         "— carteira sem registros de caixa lê igual ao modelo antigo.",
         "IBOV aproximado pelo BOVA11 e S&P 500 pelo IVVB11 (ETFs B3 em "
         "R$) — os índices em si não têm série no cotahist.",
+        # [v2.0.11] The benchmark-curve methodology note (the user's
+        # ask, made explicit at the point of reading): the lines apply
+        # the SAME money, so a growing aporte line grows the benchmarks
+        # too; the KPI percentages stay the pure window returns.
+        "[v2.0.11] As linhas de benchmark do gráfico aplicam os MESMOS "
+        "fluxos externos da carteira (aportes e aportes implícitos "
+        "entram na data de cada um; retiradas saem na data de cada uma) "
+        "— o mesmo dinheiro aplicado em CDI/BOVA11/IVVB11, comparável "
+        "ao Patrimônio total linha a linha. Os percentuais dos cards "
+        "acima continuam o retorno PURO da janela (sem aportes). "
+        "BOVA11/IVVB11 carregam só o PREÇO do ETF (price-return — os "
+        "proventos que os ETFs distribuem ficam fora da linha).",
     ]
     if div_net:
         notes.append(f"Proventos creditados no período (líquido): "
@@ -1042,7 +1129,9 @@ def performance_report(scope: str) -> dict[str, Any]:
     dmeta = ledger["dividends_meta"]
     if dmeta.get("no_pay_date"):
         notes.append(f"⚠️ {dmeta['no_pay_date']} evento(s) sem data de "
-                     "pagamento — creditados na data com (aproximação).")
+                     "pagamento — NÃO contam no caixa nem neste retorno "
+                     "(ficam em A receber na aba 🪙 Proventos até a "
+                     "fonte publicar a data).")
     if twr_sign_flip or twrt_sign_flip:
         notes.append("⚠️ O patrimônio trocou de sinal entre "
                      "movimentações (short ou compra muito acima do "

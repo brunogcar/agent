@@ -75,6 +75,7 @@ from webui.adapters.contract import (
 #    static dashboard runs; no SQL duplication in the WebUI) ─────────────────
 from data_sources.b3.index.query_engine import (
     index as _query_index,
+    rank_history as _query_rank_history,
     summary as _summary,
 )
 from data_sources.b3.index.catalog import INDEX_CATALOG
@@ -85,6 +86,15 @@ from skills.b3.index.helpers import (
     format_pct as _fmt_pct,         # "10,886%"
     format_qty as _fmt_qty,         # "3.535.764.048"
     pie_colors as _pie_colors,      # deterministic doughnut palette
+)
+
+# [v2.0.11] The user's color scheme on the Índices tables (the same vocab
+# the Mercado → Proventos tables wear — one definition, no forked colors):
+# the ticker pill (skills/_colors/vocab.py) on the Código column of every
+# constituents table.
+from skills._colors.vocab import (
+    ticker_suffix_color as _tk_suffix_color,
+    ticker_suffix_label as _tk_suffix_label,
 )
 
 _ERR = ("Composição de índices indisponível — sincronize a fonte "
@@ -371,28 +381,223 @@ class IndexesService:
             cutout="55%",
         )
 
+        # ── [v2.0.11] THE RANK EVOLUTION — the per-sync rank history
+        # (the user's ask: "create a way to save rank per ticker, so
+        # show evolution as one company raises or lower on that rank").
+        # Every sync now saves one rank snapshot per (ticker, day) in
+        # rank_history (plus a one-time backfill of the historical
+        # ref_dates already stored); this section reads it back: the Δ
+        # column on the main table below + the movers chart + the
+        # per-date rank matrix.
+        # [v2.0.11 fix 1] ONE snapshot is no longer INVISIBLE: the user
+        # ("no idea if you did this, i cant see anything, but yet, there
+        # is just today and current indices rankings") was right — a
+        # fresh install has a single day and the >= 2 gate hid every
+        # piece of the feature. The matrix + its honest note render from
+        # day one; the Δ column and the movers chart wait for the SECOND
+        # distinct day (a same-day re-sync replaces the day's own
+        # snapshot — it never counts as evolution).
+        rank_secs: list[dict[str, Any]] = []
+        delta_by_ticker: dict[str, dict[str, Any]] = {}
+        moved_by: dict[str, int] = {}
+        try:
+            hist = _query_rank_history(code)
+        except Exception:
+            hist = {"status": "error"}
+        prev_date = ""
+        if hist.get("status") == "ok" and len(hist.get("dates") or []) >= 1:
+            dates = hist["dates"]
+            last_date = dates[-1]
+            if len(dates) >= 2:
+                prev_date = dates[-2]
+            rank_by: dict[str, dict[str, int]] = {}
+            name_by: dict[str, str] = {}
+            for r in hist.get("rows") or []:
+                rank_by.setdefault(r["ticker"], {})[r["snap_date"]] = \
+                    int(r["rank"] or 0)
+                name_by[r["ticker"]] = r.get("company_name") or ""
+            # Δ vs the previous snapshot (rank DOWN = a RISE = green):
+            if prev_date:
+                for tk, by_date in rank_by.items():
+                    now_r = by_date.get(last_date)
+                    prev_r = by_date.get(prev_date)
+                    if now_r is None or prev_r is None:
+                        continue
+                    d = prev_r - now_r        # positive = rank improved
+                    if d:
+                        moved_by[tk] = abs(d)
+                        delta_by_ticker[tk] = {
+                            "text": f"{prev_r}→{now_r}",
+                            "delta": {"text": ("↑" if d > 0 else "↓")
+                                      + str(abs(d)),
+                                      "dir": 1 if d > 0 else -1},
+                            "tooltip": (f"Rank {prev_r} → {now_r} vs o snapshot "
+                                        f"de {_fmt_date(prev_date)} — "
+                                        + ("subiu" if d > 0 else "caiu")
+                                        + f" {abs(d)} posição(ões)."),
+                        }
+            # (a) The MOVERS CHART — the biggest |Δ| tickers' rank over
+            # every snapshot, y-axis REVERSED (rank 1 on top): a line
+            # going UP on screen = a company RISING in the index.
+            movers = sorted(moved_by.items(), key=lambda kv: -kv[1])
+            if len(movers) >= 1:
+                chart_tks = [tk for tk, _ in movers[:8]]
+                movers_labels = [_fmt_date(d) for d in dates]
+                palette = ["#0d9488", "#dc2626", "#f59e0b", "#7c3aed",
+                           "#0369a1", "#65a30d", "#be185d", "#475569"]
+                ds = []
+                for i, tk in enumerate(chart_tks):
+                    ds.append({
+                        "label": tk,
+                        "data": [rank_by[tk].get(d) for d in dates],
+                        "backgroundColor": palette[i % len(palette)],
+                        "borderColor": palette[i % len(palette)],
+                        "borderWidth": 2, "pointRadius": 2,
+                        "tension": 0.15, "fill": False,
+                        "spanGaps": True,
+                    })
+                cd = {
+                    "type": "line",
+                    "data": {"labels": movers_labels, "datasets": ds},
+                    "options": {
+                        "scales": {
+                            "y": {"reverse": True,
+                                  "title": {"display": True,
+                                            "text": "Rank (1 = topo)"}},
+                        },
+                        "plugins": {"legend": {"display": True,
+                                               "position": "top"}},
+                    },
+                }
+                rank_secs.append(chart_section(
+                    f"Evolução do rank — {len(chart_tks)} maiores movimentos",
+                    cd,
+                    description=(
+                        f"O RANK das {len(chart_tks)} empresas que mais "
+                        f"moveram no {code} entre os snapshots "
+                        f"{_fmt_date(dates[0])} e {_fmt_date(dates[-1])} — "
+                        "o eixo y é INVERTIDO (rank 1 no topo): linha "
+                        "subindo na tela = empresa SUBINDO no índice. Um "
+                        "ponto por sincronização da fonte b3-index; "
+                        "linhas que começam no meio entraram no índice, "
+                        "linhas que terminam antes do fim saíram."
+                    ),
+                ))
+            # (b) The per-date rank MATRIX — one column per snapshot
+            # (newest first), one row per ticker sorted by the current
+            # rank; "—" when the paper was not in the index that day.
+            matrix_dates = list(reversed(dates[-10:]))
+            rows_m = []
+            current = sorted(
+                ((tk, by.get(last_date)) for tk, by in rank_by.items()
+                 if by.get(last_date)),
+                key=lambda t: (t[1] or 9999))
+            gone = sorted(
+                ((tk, max(by.values()))
+                 for tk, by in rank_by.items()
+                 if not by.get(last_date)),
+                key=lambda t: t[1])
+            for tk, _r in current + gone:
+                by = rank_by[tk]
+                cells = []
+                for d in matrix_dates:
+                    r = by.get(d)
+                    if r is None:
+                        cells.append("—")
+                        continue
+                    entry = {"text": str(r)}
+                    if d == last_date and tk in delta_by_ticker:
+                        entry["delta"] = delta_by_ticker[tk]["delta"]
+                        entry["tooltip"] = delta_by_ticker[tk]["tooltip"]
+                    cells.append(entry)
+                rows_m.append([
+                    {"text": tk, "pill": _tk_suffix_color(tk),
+                     "tooltip": (_tk_suffix_label(tk)
+                                 or f"{name_by.get(tk, '')}")},
+                    name_by.get(tk, ""),
+                    *cells,
+                ])
+            one_snap = len(dates) < 2
+            matrix = table_section(
+                "Rank por sincronização",
+                ["Ticker", "Empresa",
+                 *[{"text": _fmt_date(d),
+                    "tooltip": "Snapshot da sincronização de "
+                               + _fmt_date(d)} for d in matrix_dates]],
+                rows_m,
+                description=(
+                    f"O rank de cada papel do {code} em cada snapshot "
+                    "(um por sincronização — a mais recente primeiro); "
+                    + ("a célula da data mais recente carrega o movimento "
+                       "vs o snapshot anterior (↑ verde subiu / ↓ vermelho "
+                       "caiu); "
+                       if not one_snap else "")
+                    + "\"—\" = fora do índice naquele dia. As "
+                    "linhas do fim são papéis que SAÍRAM (ordenados pelo "
+                    "último rank conhecido)."
+                ),
+                note=(
+                    ("⏳ Só UM snapshot por enquanto (" + _fmt_date(last_date)
+                     + ") — o rank de cada papel já está sendo SALVO por "
+                     "sincronização; sincronize a fonte b3-index em outro "
+                     "dia e a evolução (a coluna Δ, o gráfico de maiores "
+                     "movimentos e as colunas por data) aparece aqui "
+                     "automaticamente." if one_snap else
+                     "O histórico cresce um snapshot por sincronização "
+                     "da fonte b3-index (re-sincronizar no mesmo dia "
+                     "substitui o do dia) — os ranks mudam conforme os "
+                     "pesos/participações recalculam.")
+                ),
+            )
+            matrix["sortable"] = True
+            rank_secs.append(matrix)
+
         # Full table — EVERY constituent (user request: was top-20).
-        rows = [
-            [str(c.get("rank", "")), c["ticker"],
-             c.get("company_name") or "", _fmt_type(c.get("type")),
-             _fmt_qty(c.get("theorical_qty")),
-             _fmt_pct(c.get("participation"))]
-            for c in constituents
-        ]
+        # [v2.0.11] The Ticker column wears the suffix PILL (the user's
+        # color-scheme ask) and a Δ column rides beside Rank when the
+        # rank history has a previous snapshot to diff against.
+        has_delta = bool(delta_by_ticker)
+        rows = []
+        for c in constituents:
+            tk = c["ticker"]
+            tk_cell = {"text": tk, "pill": _tk_suffix_color(tk)}
+            lab = _tk_suffix_label(tk)
+            if lab:
+                tk_cell["tooltip"] = lab
+            row: list[Any] = [str(c.get("rank", ""))]
+            if has_delta:
+                d = delta_by_ticker.get(tk)
+                row.append(d if d is not None else "—")
+            row.extend([tk_cell, c.get("company_name") or "",
+                        _fmt_type(c.get("type")),
+                        _fmt_qty(c.get("theorical_qty")),
+                        _fmt_pct(c.get("participation"))])
+            rows.append(row)
+        cols: list[Any] = ["Rank"]
+        if has_delta:
+            cols.append({"text": "Δ",
+                         "tooltip": "Movimento do rank vs o snapshot de "
+                                    + (prev_date and _fmt_date(prev_date)
+                                       or "—")
+                                    + " (↑ subiu / ↓ caiu)."})
+        cols.extend(["Ticker", "Empresa", "Tipo", "Qtde", "Part. %"])
         tbl = table_section(
             f"Todos os constituintes ({len(constituents)})",
-            ["Rank", "Ticker", "Empresa", "Tipo", "Qtde", "Part. %"],
+            cols,
             rows,
             description=(
                 f"A composição INTEIRA de {name} em {_fmt_date(ref)} — o "
-                "dashboard estático listava apenas o top 20. Clique no "
-                "cabeçalho para ordenar."
+                "dashboard estático listava apenas o top 20. "
+                + ("A coluna Δ mostra o movimento do rank vs o snapshot "
+                   "anterior. " if has_delta else "")
+                + "O ticker carrega a cor da sua classe (ON/PN/UNIT/BDR). "
+                "Clique no cabeçalho para ordenar."
             ),
         )
         tbl["sortable"] = True
 
         return {"status": "ok", "kpis": kpis,
-                "sections": [full, by_type, tbl]}
+                "sections": [full, by_type, tbl, *rank_secs]}
 
     def ibov(self) -> dict[str, Any]:
         """Ibovespa — a carteira das 78+ maiores da B3."""

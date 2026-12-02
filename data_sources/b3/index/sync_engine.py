@@ -8,6 +8,13 @@ Supports:
 IDEMPOTENT: INSERT OR REPLACE on (index_code, ticker, ref_date) PK.
 HISTORICAL: Each sync stores with the ref_date from B3, so historical
 compositions are preserved for tracking changes over time.
+
+[v2.0.11] RANK HISTORY: every sync ALSO writes one rank_history
+snapshot keyed on the sync DAY (snap_date) — the rank/participation
+the API returned that day — plus a one-time backfill from every
+historical ref_date already in index_constituents, so the WebUI can
+chart a company rising or falling in its index from the very first
+run (the user's ask: "save rank per ticker, show the evolution").
 """
 from __future__ import annotations
 
@@ -19,6 +26,43 @@ from data_sources.b3.index.catalog import (
     INDEX_CATALOG, ACTIVE_INDICES, connect, ensure_schema,
 )
 from data_sources.b3.index.fetcher import fetch_index, fetch_indices_concurrent
+
+
+def _store_rank_history(conn, index_code: str, constituents: list,
+                        verbose: bool = True) -> int:
+    """[v2.0.11] One rank_history snapshot for TODAY + the one-time
+    backfill from index_constituents' historical ref_dates.
+
+    The backfill uses INSERT OR IGNORE — historical ref_dates fill the
+    gaps, today's rows (written after, INSERT OR REPLACE) win for the
+    snap_date they share. Returns the snapshot's row count.
+    """
+    snap_date = datetime.now().strftime("%Y-%m-%d")
+    # (a) the one-time backfill: every historical ref_date of this index
+    #     becomes a rank_history snapshot dated its own ref_date.
+    try:
+        conn.execute(
+            """INSERT OR IGNORE INTO rank_history
+               (index_code, ticker, company_name, rank, participation, snap_date)
+               SELECT index_code, ticker, company_name, rank, participation, ref_date
+               FROM index_constituents WHERE index_code = ?""",
+            (index_code,),
+        )
+    except Exception as e:
+        if verbose:
+            print(f"[b3.index] rank_history backfill failed for {index_code}: {e}",
+                  file=sys.stderr, flush=True)
+    # (b) today's snapshot — one per (ticker, day); a same-day re-sync
+    #     replaces it.
+    for c in constituents:
+        conn.execute(
+            """INSERT OR REPLACE INTO rank_history
+               (index_code, ticker, company_name, rank, participation, snap_date)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (index_code, c["ticker"], c.get("company_name"), c.get("rank"),
+             c.get("participation"), snap_date),
+        )
+    return len(constituents)
 
 
 def sync_index(index_code: str, force: bool = False, verbose: bool = True) -> dict:
@@ -66,6 +110,10 @@ def sync_index(index_code: str, force: bool = False, verbose: bool = True) -> di
                  c.get("theorical_qty"), c.get("participation"),
                  c.get("rank"), ref_date, synced_at),
             )
+
+        # [v2.0.11] the rank snapshot of the DAY (the user's rank-evolution
+        # ask) + the one-time backfill of historical ref_dates.
+        _store_rank_history(conn, index_code, constituents, verbose=verbose)
 
         conn.execute(
             """INSERT OR REPLACE INTO sync_state
@@ -141,6 +189,9 @@ def sync_all(force: bool = False, verbose: bool = True) -> dict:
                      c.get("theorical_qty"), c.get("participation"),
                      c.get("rank"), ref_date, row_synced_at),
                 )
+
+            # [v2.0.11] the rank snapshot of the DAY + backfill.
+            _store_rank_history(conn, code, constituents, verbose=verbose)
 
             conn.execute(
                 """INSERT OR REPLACE INTO sync_state

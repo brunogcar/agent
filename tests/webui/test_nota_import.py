@@ -27,6 +27,18 @@ Coverage:
       tx shows in the alive counter; undo of unknown id → 404 shape
   12. HTTP surface: preview 400 on garbage b64, CSRF 403 on cross-site
       commit, GET /ir scope validation
+  13. [v2.0.11 fix 1] planilha parse: the user's exact uploaded CSV
+      format ("Ticket, Data Compra, Quantidade, Valor Compra", "R$ x,xx")
+  14. planilha .xlsx: native date/numeric cells + the Operação column
+      flipping rows to sells
+  15. planilha synonyms + ';' delimiter + EN decimal + per-row errors
+      with sheet line numbers (bad ticker/date/qty)
+  16. planilha refuse-the-unparseable: no header, no price column,
+      not-base64
+  17. import_spreadsheet: one atomic save, "planilha …" note tag,
+      same-file dedup (409), undo removes the whole import
+  18. import_spreadsheet all-or-nothing + a sell row booking a short
+      (the engine's signed-qty contract, same as the manual form)
 
 Run:  python -m pytest tests/webui/test_nota_import.py -v
 """
@@ -423,3 +435,192 @@ def test_clean_text_contract():
     assert _clean_text("  A\x00B\x1fC  D  ") == "ABC D"
     assert _clean_text("\x01\x02") is None
     assert _clean_text("A" * 300) == "A" * 160
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [v2.0.11 fix 1] THE PLANILHA IMPORT — the CSV/XLSX twin (the user's ask:
+# "make a button to import from those cvs or xlsx like the exemples i
+# uploaded" — upload/Transaçoes.csv · upload/Transaçoes.xlsx, header
+# "Ticket, Data Compra, Quantidade, Valor Compra"). Same two-step
+# contract as the nota: the preview is a pure parse, the commit
+# re-validates + writes atomically + registers for undo/dedup.
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _b64(data: bytes) -> str:
+    import base64
+    return base64.b64encode(data).decode()
+
+
+USER_CSV = (
+    "Ticket,Data Compra,Quantidade,Valor Compra\r\n"
+    "IVVB11,25/09/2022,10,\"R$ 213,75\"\r\n"
+    "BOVA11,25/09/2022,10,\"R$ 107,84\"\r\n"
+    "SMAL11,25/09/2022,10,\"R$ 108,06\"\r\n"
+    "IVVB11,01/10/2022,1,\"R$ 209,14\"\r\n"
+)
+
+
+def test_sheet_parse_the_users_exact_csv():
+    """The uploaded format verbatim: 'Ticket' (not Ticker), PT-BR dates,
+    quantities, 'R$ x,xx' prices — every row OK, buys by default."""
+    from webui.services.sheet_import import preview_spreadsheet
+    out = preview_spreadsheet(_b64(USER_CSV.encode("utf-8")),
+                              "Transaçoes.csv")
+    assert out["ok"], out
+    s = out["summary"]
+    assert s["n_rows"] == 4 and s["n_ok"] == 4 and s["n_error"] == 0
+    assert s["tickers"] == ["BOVA11", "IVVB11", "SMAL11"]
+    assert s["date_min_br"] == "25/09/2022"
+    assert s["date_max_br"] == "01/10/2022"
+    # hand: 10×213,75 + 10×107,84 + 10×108,06 + 1×209,14 = 4.505,64
+    assert s["total_br"] == "R$ 4.505,64"
+    r0 = out["rows"][0]
+    assert r0["ticker"] == "IVVB11" and r0["type"] == "buy"
+    assert r0["date"] == "2022-09-25"
+    assert r0["quantity"] == 10.0 and r0["price"] == 213.75
+    assert r0["line"] == 2          # header counts from sheet line 1
+
+
+def test_sheet_parse_xlsx_native_cells():
+    """A real .xlsx (openpyxl-written): native dates/numerics + the
+    Operação column flipping one row to a sell."""
+    from openpyxl import Workbook
+    from webui.services.sheet_import import preview_spreadsheet
+    import datetime
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Ticket", "Data Compra", "Quantidade", "Valor Compra",
+               "Operação"])
+    ws.append(["PETR4", datetime.date(2026, 1, 5), 100, 38.5, "Compra"])
+    ws.append(["PETR4", datetime.date(2026, 2, 5), 100, 40.0, "Venda"])
+    ws.append(["BOVA11", datetime.date(2026, 3, 5), 10, 100.25, "compra"])
+    import io
+    bio = io.BytesIO()
+    wb.save(bio)
+    out = preview_spreadsheet(_b64(bio.getvalue()), "Transaçoes.xlsx")
+    assert out["ok"], out
+    assert out["summary"]["n_ok"] == 3 and out["summary"]["n_error"] == 0
+    assert [r["type"] for r in out["rows"]] == ["buy", "sell", "buy"]
+    assert out["rows"][0]["date"] == "2026-01-05"
+    assert out["rows"][1]["price"] == 40.0
+    assert out["rows"][2]["price"] == 100.25
+
+
+def test_sheet_parse_synonyms_delimiters_and_errors():
+    """';'-delimited CSV + the synonym headers (Ticker, Data, Qtd,
+    Preço) + EN decimal + per-row errors with sheet line numbers."""
+    from webui.services.sheet_import import preview_spreadsheet
+    csv_txt = (
+        "Ticker;Data;Qtd;Preço\n"
+        "PETR4;05/01/2026;100;38.50\n"
+        "XX;05/01/2026;100;10\n"               # bad ticker (too short)
+        "VALE3;31/02/2026;100;10\n"            # impossible date
+        "BOVA11;05/01/2026;0;10\n"             # zero qty
+        "SMAL11;05/01/2026;5;R$ 92,15\n"       # PT-BR price fine
+    )
+    out = preview_spreadsheet(_b64(csv_txt.encode("utf-8")), "x.csv")
+    assert out["ok"], out
+    s = out["summary"]
+    assert s["n_rows"] == 5 and s["n_ok"] == 2 and s["n_error"] == 3
+    errs = {e["line"]: e["error"] for e in out["errors"]}
+    assert errs[3] == "ticker inválido (padrão B3, ex: PETR4, BOVA11)"
+    assert "data" in errs[4]
+    assert "quantidade" in errs[5]
+    ok_rows = [r for r in out["rows"] if "error" not in r]
+    assert ok_rows[0]["price"] == 38.5          # EN single-dot decimal
+    assert ok_rows[1]["price"] == 92.15         # R$ + comma decimal
+
+
+def test_sheet_parse_refuses_the_unparseable():
+    from webui.services.sheet_import import preview_spreadsheet as prev
+    # header without the columns
+    r = prev(_b64(b"A,B,C\n1,2,3\n"), "x.csv")
+    assert r["ok"] is False and "Cabeçalho" in r["_error"]
+    # missing the price column
+    r = prev(_b64(b"Ticket,Data Compra,Quantidade\nX,25/09/2022,10\n"),
+             "x.csv")
+    assert r["ok"] is False and "valor" in r["_error"].lower()
+    # not base64 at all
+    r = prev("!!!not-base64!!!", "x.csv")
+    assert r["ok"] is False
+
+
+def test_sheet_commit_dedup_and_undo(svc):
+    """The commit: all rows land as one atomic save, the nota tag rides
+    ("planilha …"), the SAME file is refused (409), undo removes them
+    all at once."""
+    from webui.services.sheet_import import preview_spreadsheet
+    _, aid = _seed(svc)
+    p = preview_spreadsheet(_b64(USER_CSV.encode("utf-8")),
+                            "Transaçoes.csv")
+    rows = [{"ticker": r["ticker"], "type": r["type"],
+             "quantity": r["quantity"], "price": r["price"],
+             "fees": r["fees"], "date": r["date"]}
+            for r in p["rows"] if "error" not in r]
+    r = svc.import_spreadsheet({"account_id": aid,
+                                 "file_name": "Transaçoes.csv",
+                                 "rows": rows})
+    assert r["ok"], r
+    assert r["created"] == 4
+    txs = svc._snapshot()["txs"]
+    assert len(txs) == 4
+    assert all(t["note"].startswith("planilha Transaçoes.csv")
+               for t in txs)
+    # the same file again → 409 duplicate, nothing added
+    r2 = svc.import_spreadsheet({"account_id": aid,
+                                 "file_name": "Transaçoes.csv",
+                                 "rows": rows})
+    assert r2.get("status") == 409 and "já foi importada" in r2["_error"]
+    assert len(svc._snapshot()["txs"]) == 4
+    # undo removes the whole import in one shot
+    r3 = svc.undo_import(r["nota_id"])
+    assert r3["ok"] and r3["removed"] == 4
+    assert len(svc._snapshot()["txs"]) == 0
+
+
+def test_sheet_commit_all_or_nothing(svc):
+    """One bad row → per-row PT-BR error, the store untouched."""
+    _, aid = _seed(svc)
+    rows = [
+        {"ticker": "PETR4", "type": "buy", "quantity": 10,
+         "price": 38.5, "fees": 0, "date": "2026-01-05"},
+        {"ticker": "nope", "type": "buy", "quantity": 10,
+         "price": 38.5, "fees": 0, "date": "2026-01-05"},
+        {"ticker": "PETR4", "type": "buy", "quantity": 10,
+         "price": 38.5, "fees": 0, "date": "2099-01-01"},   # future
+    ]
+    before = len(svc._snapshot()["txs"])
+    r = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+                                "rows": rows})
+    assert r["ok"] is False
+    errs = r["errors"]["rows"]
+    assert "ticker" in errs["1"]
+    assert "data" in errs["2"].get("date", "")
+    assert len(svc._snapshot()["txs"]) == before      # nothing written
+    # a bad account id is a hard error, not a per-row one
+    r2 = svc.import_spreadsheet({"account_id": "zzz",
+                                 "file_name": "f.csv", "rows": rows[:1]})
+    assert r2["ok"] is False and "conta" in r2["_error"]
+
+
+def test_sheet_commit_sell_side_books_a_short(svc):
+    """A planilha sell on an empty book COMMITS as a short (the engine
+    supports shorts — v2.0.10's signed-qty round; the parse defaults to
+    buys, but an Operação 'Venda' row rides the sell path through the
+    SAME _validate_tx a manual sell rides)."""
+    from webui.services.sheet_import import preview_spreadsheet
+    _, aid = _seed(svc)
+    csv_txt = ("Ticket,Data Compra,Quantidade,Valor Compra,Operação\n"
+               "PETR4,05/01/2026,100,\"R$ 38,50\",Venda\n")
+    p = preview_spreadsheet(_b64(csv_txt.encode("utf-8")), "v.csv")
+    assert p["ok"] and p["summary"]["n_ok"] == 1
+    rows = [{"ticker": r["ticker"], "type": r["type"],
+             "quantity": r["quantity"], "price": r["price"],
+             "fees": r["fees"], "date": r["date"]}
+            for r in p["rows"] if "error" not in r]
+    r = svc.import_spreadsheet({"account_id": aid, "file_name": "v.csv",
+                                "rows": rows})
+    assert r["ok"], r
+    txs = svc._snapshot()["txs"]
+    assert len(txs) == 1 and txs[0]["type"] == "sell"
+    assert txs[0]["ticker"] == "PETR4" and txs[0]["price"] == 38.5

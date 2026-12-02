@@ -20,10 +20,12 @@ Run:  python -m pytest tests/webui/test_portfolio_proventos.py -v
 """
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 import pytest
 
 from tests.webui.conftest import (  # noqa: F401
-    _fake_events, _seed, _tx,
+    _fake_events, _fake_prices, _seed, _tx,
 )
 
 
@@ -111,3 +113,157 @@ def test_proventos_entitlement_after_inplit(svc, monkeypatch):
     rep = pp.proventos_report("all")
     ev = [e for e in rep["events"] if e["qty"]]
     assert ev and ev[0]["qty"] == pytest.approx(10_000.0)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [v2.0.11] THE DISSOLUTION ROUND — the external-review suites' proventos/
+# agenda tests (the v2.0.9 agenda, the v2.0.10 short/no-pay fixes) move
+# here, into their ONE topical home.
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+def test_agenda_report_future_and_firm_events(svc, monkeypatch):
+    """Future ex-date → ESTIMADO (the current position); past ex + future
+    pay → GARANTIDO; JCP net of the IRRF."""
+    from tests.webui.conftest import _fake_events
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    today = date.today().isoformat()
+    future_ex = (date.today() + timedelta(days=10)).isoformat()
+    future_pay = (date.today() + timedelta(days=40)).isoformat()
+    past_ex = (date.today() - timedelta(days=10)).isoformat()
+    _fake_events(monkeypatch, {"PETR4": [
+        # future ex + future pay → estimado
+        {"ex_date": future_ex, "pay_date": future_pay,
+         "event_date": future_ex, "type": "Dividendo", "type_key": "div",
+         "rate": 1.0, "future": True, "source": "b3"},
+        # past ex + future pay → direito garantido, JCP NET of 15%
+        {"ex_date": past_ex, "pay_date": future_pay,
+         "event_date": past_ex, "type": "JCP", "type_key": "jcp",
+         "rate": 1.0, "future": True, "source": "b3"},
+        # already ex and already paid → NOT on the agenda
+        {"ex_date": "2026-01-10", "pay_date": "2026-02-10",
+         "event_date": "2026-01-10", "type": "Dividendo",
+         "rate": 5.0, "future": False, "source": "b3"},
+    ]})
+    from webui.services.portfolio_provents import agenda_report
+    rep = agenda_report("all")
+    assert rep["ok"] and rep["rows_total"] == 2
+    kinds = {r["firm"] for r in rep["rows"]}
+    assert kinds == {True, False}
+    jcp = next(r for r in rep["rows"] if r["type"] == "JCP")
+    # 100 shares × 1,00 × 0,85 = 85,00 líquido
+    assert jcp["net_br"] == "R$ 85,00"
+    assert jcp["gross_br"] == "R$ 100,00"
+    assert jcp["firm"] is True
+    est = next(r for r in rep["rows"] if not r["firm"])
+    assert est["net_br"] == "R$ 100,00"      # dividend: already net
+    # [v2.0.11] the rows carry the Tipo badge key + the palette (the
+    # user's ask: the Agenda's Tipo column wears the color scheme)
+    assert jcp["type_key"] == "jcp"
+    assert est["type_key"] == "div"
+    assert rep["type_colors"]["jcp"]["bg"]
+    assert rep["type_colors"]["div"]["bg"]
+
+
+def test_agenda_books_short_obligations_as_a_pagar(svc, monkeypatch):
+    """The agenda's row for a short is negative + "A pagar"; the KPIs
+    split A receber from A pagar."""
+    from tests.webui.conftest import _fake_events
+    _, aid = _seed(svc)
+    _tx(svc, aid, type="sell", quantity=100, price=10.0,
+        date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    today = date.today()
+    ex = (today - timedelta(days=30)).isoformat()      # past ex (firm)
+    pay = (today + timedelta(days=15)).isoformat()     # future pay
+    _fake_events(monkeypatch, {"PETR4": [{
+        "ex_date": ex, "pay_date": pay,
+        "event_date": ex, "type": "Dividendo",
+        "rate": 1.0, "future": False, "source": "b3"}]})
+    from webui.services.portfolio_provents import agenda_report
+    rep = agenda_report("all")
+    assert rep["rows"], rep
+    r = rep["rows"][0]
+    assert r["short"] is True
+    assert r["net"] == pytest.approx(-100.0)
+    assert "A PAGAR" in r["status"]
+    kpis = {k["label"]: k for k in rep["kpis"]}
+    assert kpis["A receber (líquido)"]["value"] == "R$ 0,00"
+    assert kpis["A pagar (shorts, líquido)"]["value"] == "R$ 100,00"
+
+
+def test_proventos_no_pay_date_is_pending_not_received(svc, monkeypatch):
+    """deepseek's P1: an event with a past ex-date and NO pay_date sat
+    in "Recebido" (and the monthly chart); it belongs in A receber."""
+    from tests.webui.conftest import _fake_events
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    _fake_events(monkeypatch, {"PETR4": [{
+        "ex_date": "2026-06-01", "pay_date": "",
+        "event_date": "2026-06-01", "type": "Dividendo",
+        "rate": 1.0, "future": False, "source": "b3"}]})
+    from webui.services.portfolio_provents import proventos_report
+    rep = proventos_report("all")
+    by_tk = rep["by_ticker"][0]
+    assert by_tk["received"] == 0.0
+    assert by_tk["pending"] == pytest.approx(100.0)
+    assert rep["kpis"][0]["value"] == "R$ 0,00"          # recebido
+    assert rep["kpis"][2]["value"] == "R$ 100,00"       # a receber
+    # the 12m window ignores the no-pay event (payment date only)
+    assert rep["kpis"][1]["value"] == "R$ 0,00"
+    # the monthly bars are GROSS LONG (the v2.0.11 deepseek finding):
+    # no month carries the pending event
+    assert rep["monthly"] == []
+
+
+def test_proventos_monthly_bars_match_the_received_card(svc, monkeypatch):
+    """[v2.0.11] deepseek's finding: the monthly bars netted the shorts'
+    debit while the "Recebido" card is gross long — the bars now sum the
+    long leg only, matching the card (the shorts stay in the notes)."""
+    from tests.webui.conftest import _fake_events
+    _, aid = _seed(svc)
+    # one long (100 shares) + one short (50 shares), both paid 2026-06
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _tx(svc, aid, type="sell", quantity=100, price=10.0,
+        date="2026-01-06", ticker="VALE3")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)],
+                                "VALE3": [("2026-01-06", 10.0)]})
+    _fake_events(monkeypatch, {
+        "PETR4": [{"ex_date": "2026-06-01", "pay_date": "2026-06-30",
+                   "event_date": "2026-06-01", "type": "Dividendo",
+                   "rate": 1.0, "future": False, "source": "b3"}],
+        "VALE3": [{"ex_date": "2026-06-01", "pay_date": "2026-06-30",
+                   "event_date": "2026-06-01", "type": "Dividendo",
+                   "rate": 0.60, "future": False, "source": "b3"}]})
+    from webui.services.portfolio_provents import proventos_report
+    rep = proventos_report("all")
+    # the long leg: 100 × 1,00 = 100,00 — the card and the bar agree
+    assert rep["kpis"][0]["value"] == "R$ 100,00"
+    assert rep["monthly"] == [{"month": "2026-06",
+                               "total_br": "R$ 100,00"}]
+
+
+def test_proventos_12m_window_survives_feb_29():
+    """The 12m window builder uses timedelta (the old .replace(year=-1)
+    crashed the WHOLE Proventos view on Feb 29 — minimax's P1)."""
+    src = open("webui/services/portfolio_provents.py",
+               encoding="utf-8").read()
+    assert "timedelta(days=365)).isoformat()" in src
+    assert ".replace(year=date.today().year - 1)" not in src
+
+
+def test_agenda_payload_carries_recurrences(svc, monkeypatch):
+    """[v2.0.10] the Agenda's 🔁 block reads the recurrence rules through
+    the state; the public row answers next_br (the Agenda's Próxima)."""
+    _, aid = _seed(svc)
+    body = {"kind": "fund", "account_id": aid, "fund_kind": "deposit",
+            "amount": 500.0, "day_of_month": 15,
+            "start_date": "2026-12-01", "end_date": "", "note": "aporte"}
+    assert svc.create_recurrence(body)["ok"]
+    rows = svc.recurrences_public()
+    assert rows[0]["next_br"] == "15/12/2026"
+    st = svc.state()
+    assert len(st["recurrences"]) == 1

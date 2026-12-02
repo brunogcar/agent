@@ -71,6 +71,18 @@ def _pct_br(v: float | None) -> str | None:
     return _pct(v * 100.0) if v is not None else None
 
 
+# [v2.0.11] The proventos pastel palette (skills/_colors/proventos.py —
+# the same Google-Sheets set the company Proventos tab wears), riding
+# the Carteira payloads so the 📅 Agenda's Tipo column and the 🪙
+# Proventos events table badge like the rest of the app.
+def _prov_palette() -> dict[str, dict[str, str]]:
+    try:
+        from skills._colors.proventos import provento_colors
+        return provento_colors()
+    except Exception:
+        return {}
+
+
 # ── the entitlement ladder ───────────────────────────────────────────────────
 
 def _qty_at(ladder_rows: list[dict], dates: list[str], when: str) -> float:
@@ -207,11 +219,20 @@ def proventos_report(scope: str) -> dict[str, Any]:
                 received += valor
                 debited += debit
                 month = pay[:7]
-                monthly[month] = monthly.get(month, 0.0) + valor - debit
+                # [v2.0.11] The monthly bars are GROSS LONG (valor only,
+                # deepseek's finding): the old ``valor − debit`` netted
+                # the shorts' obligation into the bar while the
+                # "Recebido" card sums the long leg only — the bars
+                # couldn't match the card whenever a short paid in the
+                # window. The shorts' debits stay disclosed in the
+                # notes ("Proventos debitados por shorts"), each correct
+                # in isolation, no silent mixing.
+                monthly[month] = monthly.get(month, 0.0) + valor
             tk_events.append({
                 "ex_date": ex, "ex_br": _fmt_date(ex),
                 "pay_date": pay, "pay_br": _fmt_date(pay) if pay else None,
                 "type": ev.get("type") or "—",
+                "type_key": ev.get("type_key") or "",
                 "rate": rate,
                 "rate_br": fmt_num(rate, decimals=4)
                 if rate < 1 else fmt_num(rate, decimals=2),
@@ -361,6 +382,9 @@ def proventos_report(scope: str) -> dict[str, Any]:
         "events": events_out[:_MAX_EVENT_ROWS],
         "events_total": len(events_out),
         "monthly": month_rows[:24],
+        # [v2.0.11] the Tipo badge palette (the events table's Tipo
+        # column badges like the company tab's — the user's ask).
+        "type_colors": _prov_palette(),
         "notes": notes,
     }
 
@@ -460,6 +484,7 @@ def agenda_report(scope: str) -> dict[str, Any]:
                     "pay": pay,
                     "ex": ex,
                     "type": ev.get("type") or "—",
+                    "type_key": ev.get("type_key") or "",
                     "source": ev.get("source") or "b3",
                     "qty": qty,
                     "qty_br": fmt_num(qty, decimals=0)
@@ -529,6 +554,9 @@ def agenda_report(scope: str) -> dict[str, Any]:
         "kpis": kpis,
         "rows": rows[:200],
         "rows_total": len(rows),
+        # [v2.0.11] the Tipo badge palette (the user's ask: the Agenda's
+        # ticker + Tipo columns wear the schemes).
+        "type_colors": _prov_palette(),
         "notes": notes,
     }
 

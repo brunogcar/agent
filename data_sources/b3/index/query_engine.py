@@ -242,3 +242,55 @@ def ticker_search(ticker: str = "") -> dict:
         }
     finally:
         conn.close()
+
+
+def rank_history(index_code: str = "", days: int = 400) -> dict:
+    """[v2.0.11] Per-sync rank snapshots for one index (ALL constituents).
+
+    The rank every sync saw, per (ticker, snap_date) — the data the
+    WebUI's "Evolução do rank" section reads to show a company RISING
+    or FALLING in its index over time.
+
+    Returns:
+        {"status": "ok", "index", "dates": [snap_date ASC],
+         "rows": [{ticker, company_name, snap_date, rank, participation}]}
+    """
+    if not index_code:
+        return {"status": "error", "error": "index_code is required"}
+
+    conn = connect(read_only=True)
+    try:
+        dates = [r["snap_date"] for r in conn.execute(
+            """SELECT DISTINCT snap_date FROM rank_history
+               WHERE index_code = ? AND snap_date >= date('now', ?)
+               ORDER BY snap_date ASC""",
+            (index_code, f"-{days} days"),
+        ).fetchall()]
+
+        if not dates:
+            return {"status": "not_found", "index": index_code,
+                    "error": f"No rank history for {index_code}"}
+
+        rows = conn.execute(
+            """SELECT ticker, company_name, snap_date, rank, participation
+               FROM rank_history
+               WHERE index_code = ? AND snap_date >= date('now', ?)
+               ORDER BY snap_date ASC, rank ASC""",
+            (index_code, f"-{days} days"),
+        ).fetchall()
+
+        return {
+            "status": "ok",
+            "index": index_code,
+            "snapshot_count": len(dates),
+            "dates": dates,
+            "rows": [{
+                "ticker": r["ticker"],
+                "company_name": r["company_name"] or "",
+                "snap_date": r["snap_date"],
+                "rank": r["rank"],
+                "participation": r["participation"],
+            } for r in rows],
+        }
+    finally:
+        conn.close()

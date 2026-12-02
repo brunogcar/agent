@@ -93,6 +93,7 @@ import json
 import math
 import re
 import shutil
+import sys
 import threading
 import time
 import traceback
@@ -132,6 +133,19 @@ from data_sources.b3.cotahist.query_engine import (  # noqa: E401
 )
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _valid_calendar_date(iso: Any) -> bool:
+    """[v2.0.11] An ISO-shaped date that is also a REAL calendar date
+    (``2026-02-31`` matches the regex but is not a day) — the recurrence
+    store boundary's rule-level check."""
+    try:
+        date.fromisoformat(str(iso))
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
 _QUOTE_TTL = 30.0            # seconds the filtered quote map stays memoized
 _COTAHIST_ERR = ("Cotações do pregão indisponíveis — sincronize a fonte "
                  "cotahist (B3 — COTAHIST) na página Sincronização para "
@@ -215,14 +229,45 @@ def _parse_store(data: Any) -> dict[str, Any]:
             raise ValueError("'funds' deve ser uma lista de objetos")
         store["funds"] = data["funds"]
     # [v2.0.10] Recurrences (🔁 agendamentos — monthly Movimentações /
-    # Transações). Optional like 'funds'; the fields themselves are
-    # re-validated by _validate_recurrence on every materialization,
-    # so a hand-edited bad rule can only fail ITS own run, not the load.
+    # Transações). Optional like 'funds'.
+    # [v2.0.11] RULE-LEVEL validation at the boundary (openai 1.6): the
+    # materializer's per-rule try/except contains the damage, but a
+    # malformed rule (a non-calendar ``end_date: "2026-02-31"``) used
+    # to survive the load looking alive in the Agenda forever. A rule
+    # whose id/kind/dates/day_of_month fail the shape checks is
+    # DROPPED here with a stderr warning — the rest of the store loads
+    # (one bad rule never costs the book), and the drop is visible in
+    # the syslogs, not silent.
     if "recurrences" in data:
         if not isinstance(data["recurrences"], list) or any(
                 not isinstance(x, dict) for x in data["recurrences"]):
             raise ValueError("'recurrences' deve ser uma lista de objetos")
-        store["recurrences"] = data["recurrences"]
+        kept: list[dict] = []
+        for r in data["recurrences"]:
+            ok = (isinstance(r.get("id"), str) and r.get("id")
+                  and str(r.get("kind") or "") in ("fund", "tx")
+                  and isinstance(r.get("start_date"), str)
+                  and _ISO_DATE_RE.match(r.get("start_date") or "")
+                  and _valid_calendar_date(r.get("start_date"))
+                  and (not r.get("end_date")
+                       or (_ISO_DATE_RE.match(r.get("end_date") or "")
+                           and _valid_calendar_date(r.get("end_date"))))
+                  and (not r.get("last_done")
+                       or (_ISO_DATE_RE.match(r.get("last_done") or "")
+                           and _valid_calendar_date(r.get("last_done"))))
+                  and isinstance(r.get("day_of_month"), int)
+                  and 0 <= r.get("day_of_month", -1) <= 31
+                  and isinstance(r.get("enabled"), bool))
+            if ok:
+                kept.append(r)
+            else:
+                print(f"[webui] agendamento inválido descartado ao carregar: "
+                      f"{r.get('id') or r.get('kind') or '?'} "
+                      f"(start={r.get('start_date')}, "
+                      f"end={r.get('end_date')}, "
+                      f"last_done={r.get('last_done')})",
+                      file=sys.stderr)
+        store["recurrences"] = kept
     for t in store["txs"]:
         _reconcile_tx(t)
     for f in store["funds"]:
@@ -915,6 +960,11 @@ class PortfolioService:
             # [v2.0.9] The user's fund movements follow its accounts out.
             self._store["funds"] = [f for f in self._store["funds"]
                                     if f.get("account_id") not in acc_ids]
+            # [v2.0.11] Its 🔁 agendamentos follow (openai 1.12, same as
+            # delete_account).
+            self._store["recurrences"] = [
+                r for r in (self._store.get("recurrences") or [])
+                if r.get("account_id") not in acc_ids]
             self._store["users"] = [u for u in self._store["users"]
                                     if u.get("id") != user_id]
             self._save()
@@ -1013,12 +1063,25 @@ class PortfolioService:
             # [v2.0.9] The account's fund movements follow its txs out.
             self._store["funds"] = [f for f in self._store["funds"]
                                     if f.get("account_id") != account_id]
+            # [v2.0.11] Its 🔁 agendamentos follow too (openai 1.12): the
+            # materializer already stops on the missing account, but the
+            # rule stayed "active" in the Agenda forever, promising a
+            # booking that never comes. The rules for this account go out
+            # WITH the account (the landed rows stay, the future ones go).
+            rules_before = len(self._store.get("recurrences") or [])
+            self._store["recurrences"] = [
+                r for r in (self._store.get("recurrences") or [])
+                if r.get("account_id") != account_id]
             self._store["accounts"] = [a for a in self._store["accounts"]
                                        if a.get("id") != account_id]
             self._save()
             removed = before - len(self._store["txs"])
+            removed_rules = rules_before - len(self._store["recurrences"])
         self._syslog("info", f"conta excluída: {account.get('name')} "
                              f"({removed} transação(ões))")
+        if removed_rules:
+            self._syslog("info", f"{removed_rules} agendamento(s) da conta "
+                                 "excluído(s) junto")
         return {"ok": True, "removed_txs": removed}
 
     # ════════════════════════════════════════════════════════════════════════
@@ -1742,7 +1805,9 @@ class PortfolioService:
             fees = _num(body.get("fees"))
             if fees is None:
                 fees = 0.0
-            if fees is None or fees < 0 or fees > _PX_MAX:
+            # [v2.0.11] the unreachable second ``fees is None`` is gone
+            # (mistral O5a — the dead check misled every future reader).
+            if fees < 0 or fees > _PX_MAX:
                 errs["fees"] = "Taxas devem ser um número maior ou igual a zero."
             else:
                 out["fees"] = float(fees)
@@ -1753,8 +1818,12 @@ class PortfolioService:
         if dom is None or not isinstance(dom, (int, float)) \
                 or isinstance(dom, bool) or int(dom) != dom \
                 or int(dom) < 0 or int(dom) > 31:
-            errs["day_of_month"] = ("Dia do mês deve ser 1–28, ou 0/29/30/31 "
-                                    "= sempre no último dia do mês.")
+            # [v2.0.11] the honest clamp semantics (mistral O4): only 0
+            # (and 31) always lands on the LAST day — 29/30 fall back
+            # only on the months that don't have them.
+            errs["day_of_month"] = ("Dia do mês deve ser 1–28; 0 = sempre "
+                                    "no último dia do mês; 29–31 caem no "
+                                    "último dia dos meses mais curtos.")
         else:
             out["day_of_month"] = int(dom)
 
@@ -1821,14 +1890,29 @@ class PortfolioService:
                 m, y = 1, y + 1
         return None
 
-    def _recurrence_public(self, store: dict, r: dict,
-                           today: date) -> dict:
-        """The API/Agenda row for one rule (id, next occurrence, label)."""
-        last_done = (date.fromisoformat(r["last_done"])
-                     if r.get("last_done") else None)
-        nxt = self._next_occurrence(r, last_done or
-                                    (date.fromisoformat(r["start_date"])
-                                     - timedelta(days=1)))
+    def _recurrence_public(self, store: dict, r: dict) -> dict:
+        """The API/Agenda row for one rule (id, next occurrence, label).
+
+        [v2.0.11] ``today`` is derived here (the old parameter was
+        never used — mistral O5b) and the row gains two fields: the
+        BR-formatted ``last_done`` (mistral's #1 — the user confirms a
+        booking actually landed instead of trusting "Próxima" alone)
+        and ``stalled`` — an ENABLED rule whose next date is in the
+        PAST means the materializer could not book it (a market-price
+        occurrence with no close yet): the Agenda renders it as
+        "⚠️ aguardando o preço" instead of a silent "▶️ Ativo" forever
+        (mistral O3)."""
+        _today = date.today()
+        try:
+            last_done = (date.fromisoformat(r["last_done"])
+                         if r.get("last_done") else None)
+        except ValueError:
+            last_done = None
+        try:
+            start = date.fromisoformat(r["start_date"])
+        except ValueError:
+            start = _today
+        nxt = self._next_occurrence(r, last_done or (start - timedelta(days=1)))
         account = next((a for a in store.get("accounts", [])
                         if a.get("id") == r.get("account_id")), None)
         return {
@@ -1850,6 +1934,8 @@ class PortfolioService:
             "enabled": bool(r.get("enabled", True)),
             "note": r.get("note") or "",
             "last_done": r.get("last_done") or "",
+            "last_done_br": (_fmt_date(r.get("last_done"))
+                             if r.get("last_done") else None),
             "next_date": (nxt.isoformat() if nxt else ""),
             # BR-formatted cells for the UI (the agenda row pattern).
             "next_br": (nxt.strftime("%d/%m/%Y") if nxt else "—"),
@@ -1865,13 +1951,14 @@ class PortfolioService:
                           if r.get("day_of_month") else "último")
                           + " do mês"),
             "active": bool(r.get("enabled", True)) and nxt is not None,
+            "stalled": bool(bool(r.get("enabled", True)) and nxt is not None
+                             and nxt < _today),
         }
 
     def recurrences_public(self) -> list[dict]:
         """Every rule (public rows) — the Agenda's 🔁 block + manage."""
         store = self._snapshot()
-        today = date.today()
-        return [self._recurrence_public(store, r, today)
+        return [self._recurrence_public(store, r)
                 for r in store.get("recurrences", [])]
 
     def create_recurrence(self, body: dict) -> dict:
@@ -1892,8 +1979,22 @@ class PortfolioService:
             self._store["recurrences"].append(rule)
             self._save()
             label = self._recurrence_label(self._store, rule)
+            # [v2.0.11] The dry-run twin (mistral's #3): the first two
+            # occurrence dates ride the response — the toast can say
+            # "próximas: 15/12, 15/01" so a wrong day is caught at
+            # CREATION time, when fixing it is free.
+            nxt_dates: list[str] = []
+            _after = (date.fromisoformat(fields["start_date"])
+                      - timedelta(days=1))
+            for _ in range(2):
+                _occ = self._next_occurrence(rule, _after)
+                if _occ is None:
+                    break
+                nxt_dates.append(_occ.strftime("%d/%m/%Y"))
+                _after = _occ
         self._syslog("info", f"agendamento criado: {label}")
-        return {"ok": True, "recurrence": label}
+        return {"ok": True, "recurrence": label,
+                "next_dates": nxt_dates}
 
     def update_recurrence(self, rule_id: str, body: dict) -> dict:
         with self._lock:
@@ -1969,15 +2070,16 @@ class PortfolioService:
                 return (float(price), "cotação")
         # cotahist: the last close ON or BEFORE the day (weekends/holidays
         # carry no bar — the previous close is the honest price).
+        # [v2.0.11] ONE indexed DESC lookup, not a fixed 12-day window
+        # (openai 1.11): a ticker suspended for more than 12 sessions
+        # used to return None here, so a market-price recurrence for it
+        # retried forever and never advanced last_done — the last
+        # close ≤ the date is what "mercado na data" always meant.
         try:
-            from skills.b3.price.engines import ohlcv_series
-            rows = ohlcv_series(ticker, day_iso, day_iso) or []
-            if rows:
-                return (float(rows[-1]["close"]), "cotahist")
-            past = (day - timedelta(days=12)).isoformat()
-            rows = ohlcv_series(ticker, past, day_iso) or []
-            if rows:
-                return (float(rows[-1]["close"]), "cotahist")
+            from skills.b3.price.engines import last_close_on_or_before
+            hit = last_close_on_or_before(ticker, day_iso)
+            if hit:
+                return (float(hit["close"]), "cotahist")
         except Exception:
             pass
         return None
@@ -2014,6 +2116,11 @@ class PortfolioService:
             rules = [r for r in self._store.get("recurrences", [])
                      if r.get("enabled", True)]
             for rule in rules:
+                # [v2.0.11] PER-RULE isolation (openai 1.6): every date
+                # the materializer parses rides the try — a hand-edited
+                # end_date like "2026-02-31" used to raise OUTSIDE the
+                # guard and kill the WHOLE tick (the valid rules after it
+                # never ran). One malformed rule now costs only itself.
                 try:
                     after = (date.fromisoformat(rule["last_done"])
                              if rule.get("last_done") else
@@ -2021,8 +2128,11 @@ class PortfolioService:
                              - timedelta(days=1))
                 except ValueError:
                     continue               # hand-edited bad dates — skip
-                end = (date.fromisoformat(rule["end_date"])
-                       if rule.get("end_date") else None)
+                try:
+                    end = (date.fromisoformat(rule["end_date"])
+                           if rule.get("end_date") else None)
+                except ValueError:
+                    continue               # bad end_date — this rule only
                 # Walk every due occurrence (a late open books each month
                 # at its OWN date, not today's).
                 for _ in range(400):       # bounded: ~33 years of months
@@ -2278,6 +2388,111 @@ class PortfolioService:
         rows.sort(key=lambda n: (n.get("pregao") or "",
                                  n.get("nota") or ""), reverse=True)
         return {"ok": True, "notas": rows}
+
+    def import_spreadsheet(self, body: dict) -> dict:
+        """[v2.0.11 fix 1] Bulk tx insert from a parsed CSV/XLSX planilha
+        (the user's ask: import the Transações.csv/xlsx buys BESIDES the
+        nota PDF) — the import_nota pattern: every row validates BEFORE
+        any write (all-or-nothing), one atomic save, one notas-registry
+        row so ↩️ Desfazer removes the whole import and re-importing
+        the SAME file is refused (dedup key: ("PLANILHA", filename,
+        "")). Only rows the preview marked OK ride the payload — the
+        commit re-validates each against the store anyway (the client
+        is never trusted).
+
+        Body: {account_id, file_name, rows: [{ticker, type?, quantity,
+        price, fees?, date (ISO)}]}.
+        """
+        with self._lock:
+            guard = self._write_guard()
+            if guard:
+                return guard
+            self._maybe_reload()
+            guard = self._write_guard()
+            if guard:
+                return guard
+            store = self._store
+
+            account = self._account(store, str(body.get("account_id") or ""))
+            if account is None:
+                return {"ok": False, "_error": "Selecione uma conta "
+                        "válida para importar a planilha."}
+            rows = body.get("rows")
+            if not isinstance(rows, list) or not rows:
+                return {"ok": False, "_error": "Nenhuma transação para "
+                        "importar."}
+            if len(rows) > 5000:
+                return {"ok": False, "_error": "Planilha grande demais "
+                        "(limite 5.000 linhas)."}
+
+            fname = str(body.get("file_name") or "planilha").strip()[:80]
+            key = self._nota_key("PLANILHA", fname, "")
+            for n in store.get("notas") or []:
+                if self._nota_key(n.get("broker_cnpj"), n.get("nota"),
+                                  n.get("pregao")) == key:
+                    return {"ok": False, "status": 409,
+                            "_error": "Esta planilha já foi importada "
+                            f"({n.get('nota')} · conta "
+                            f"{(self._account(store, n.get('account_id')) or {}).get('name', '—')})"
+                            " — use ↩️ Desfazer na lista de notas se "
+                            "quiser refazer."}
+
+            # Validate every row BEFORE writing anything (all-or-nothing).
+            fields_rows: list[dict] = []
+            errs: dict[str, dict[str, str]] = {}
+            for i, t in enumerate(rows):
+                if not isinstance(t, dict):
+                    errs[str(i)] = {"ticker": "Linha inválida."}
+                    continue
+                fields, e = self._validate_tx(store, {
+                    "account_id": account["id"],
+                    "ticker": t.get("ticker"),
+                    "type": t.get("type") or "buy",
+                    "quantity": t.get("quantity"),
+                    "price": t.get("price"),
+                    "fees": t.get("fees") if t.get("fees") is not None
+                            else 0.0,
+                    "date": t.get("date"),
+                    "note": "",
+                })
+                if e:
+                    errs[str(i)] = e
+                else:
+                    fields_rows.append(fields)
+            if errs:
+                return {"ok": False, "errors": {"rows": errs}}
+
+            nota_id = _new_id()
+            tx_ids: list[str] = []
+            seq = self._next_seq(store)
+            stamp = date.today().isoformat() + "T" + \
+                time.strftime("%H:%M:%S")
+            note_tag = f"planilha {fname[:52]}"
+            for fields in fields_rows:
+                tx = {"id": _new_id(), "seq": seq,
+                      "created_at": stamp, **fields,
+                      "note": (fields.get("note") or note_tag)[:200]}
+                tx_ids.append(tx["id"])
+                seq += 1
+                store["txs"].append(tx)
+                self._ensure_ticker_meta(store, tx["ticker"])
+            store.setdefault("notas", []).append({
+                "id": nota_id,
+                "broker": "Planilha (CSV/XLSX)",
+                "broker_cnpj": key[0],
+                "nota": key[1], "pregao": key[2],
+                "client_name": "",
+                "account_id": account["id"],
+                "tx_ids": tx_ids, "trade_count": len(tx_ids),
+                "fees_total": 0.0,
+                "irrf": None,
+                "imported_at": stamp,
+            })
+            self._save()
+        self._syslog("info", f"planilha {fname} importada: "
+                             f"{len(tx_ids)} transações")
+        return {"ok": True, "created": len(tx_ids), "nota_id": nota_id}
+
 
     # ════════════════════════════════════════════════════════════════════════
     # Ledger — the paginated/filtered tx endpoint (roadmap 7)
@@ -2566,7 +2781,7 @@ class PortfolioService:
                 # [v1.22.3] Price alerts (the Gerenciar + banner UI).
                 "alerts": snap.get("alerts") or [],
                 # [v2.0.10] 🔁 recurrence rules (the Agenda's block).
-                "recurrences": [self._recurrence_public(snap, r, date.today())
+                "recurrences": [self._recurrence_public(snap, r)
                                 for r in snap.get("recurrences") or []],
                 # [v1.22] Degraded-store banner (corrupt file on disk —
                 # writes refused). Null when healthy.

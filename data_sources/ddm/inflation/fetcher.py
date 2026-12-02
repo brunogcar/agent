@@ -139,14 +139,28 @@ def parse_historical_table(html: str) -> list[dict]:
     # bridged year, not a year-to-date) and the 12m window must carry
     # EXACTLY 12 consecutive refs (any shorter consecutive run used to
     # publish as a 12-month acumulado).
+    # [v2.0.11] The window refs now require a PARSED month_value too
+    # (openai 1.5): a row whose month cell failed to parse still passed
+    # the DATE-only continuity check, so a blank month could ride inside
+    # a "consecutive" window while the site's accumulated cell kept its
+    # number — the Juros/Poupança fetchers already build their window
+    # refs from non-None observations only; Inflação now matches them.
     from data_sources.ddm._parsers import full_12m_window, ytd_months
-    refs = [r["ref_date"] for r in rows]
-    for i, row in enumerate(rows):
+    refs = [r["ref_date"] for r in rows if r["month_value"] is not None]
+    ref_pos = {d: i for i, d in enumerate(refs)}
+    for row in rows:
+        if row["month_value"] is None:
+            # the month's own observation is missing — neither window
+            # can honestly span it (absence, not a bridged number).
+            row["year_acumulado"] = None
+            row["acumulado_12m"] = None
+            continue
+        pos = ref_pos[row["ref_date"]]
         year = row["ref_date"][:4]
-        year_refs = [d for d in refs[:i + 1] if d.startswith(f"{year}-")]
+        year_refs = [d for d in refs[:pos + 1] if d.startswith(f"{year}-")]
         if not ytd_months(year_refs):
             row["year_acumulado"] = None
-        if i >= 11 and not full_12m_window(refs[i - 11:i + 1]):
+        if pos >= 11 and not full_12m_window(refs[pos - 11:pos + 1]):
             row["acumulado_12m"] = None
     return rows
 

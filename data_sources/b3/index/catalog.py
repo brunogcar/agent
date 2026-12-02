@@ -82,6 +82,24 @@ CREATE TABLE IF NOT EXISTS sync_state (
     synced_at   TEXT,
     row_count   INTEGER
 );
+
+-- [v2.0.11] RANK HISTORY — one snapshot per (index, ticker, snap_date):
+-- the rank/participation every sync sees, so the WebUI can show a
+-- company RISING or FALLING in its index over time (the user's ask).
+-- snap_date = the DAY OF THE SYNC (one snapshot per day; a same-day
+-- re-sync replaces); a backfill from index_constituents' historical
+-- ref_dates seeds instant history on first run.
+CREATE TABLE IF NOT EXISTS rank_history (
+    index_code    TEXT NOT NULL,
+    ticker        TEXT NOT NULL,
+    company_name  TEXT,
+    rank          INTEGER,
+    participation REAL,
+    snap_date     TEXT NOT NULL,
+    PRIMARY KEY (index_code, ticker, snap_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_rank_history_index ON rank_history(index_code, snap_date);
 """
 
 

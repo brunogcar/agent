@@ -23,6 +23,9 @@ options opening tabs" round):
     the catch-gen guards, the dead-retry fix; the Caixa/Agenda views).
   - ?v=108 (app.js/app.css — the v2.0.10 round: the SETTINGS-SAVE fix
     (the row-DIV data-key listeners that nulled every edit), the views
+  - ?v=110 (app.js/app.css — the v2.0.11 round: the rank-evolution
+    y.reverse + the flight tokens + the settings in-flight preservation
+    + the price autofetch guards + the recurrence EDIT modal).
     map's Caixa/Agenda fix, the 🔁 recurrence UI, the 📅 calendar twins,
     the ➕ Transação price autofetch, the side-by-side macro tables, the
     force-sync button, the chart-leak + lazy-race fixes).
@@ -321,7 +324,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=108">
+  <link rel="stylesheet" href="/static/css/app.css?v=111">
 </head>
 <body>
   <div class="app-shell">
@@ -483,6 +486,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=108"></script>
+  <script src="/static/js/app.js?v=111"></script>
 </body>
 </html>

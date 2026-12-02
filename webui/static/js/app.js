@@ -4597,6 +4597,12 @@ window.valChartRange = function(btn) {
   var range = btn.getAttribute('data-range');
   var full = cv._valFull;
   var start = 0;
+  // [v2.0.11] ``end`` is DECLARED (mistral B2): the descending branch
+  // assigns it but the ascending branch never reset it, so the value
+  // leaked onto window and a later ascending-chart range click sliced
+  // with a stale ``end`` from a previous descending chart — up to an
+  // empty chart (start > end). One word, gone forever.
+  var end;
   if (range !== 'all') {
     var months = { '10y': 120, '5y': 60, '1y': 12, '6m': 6, '3m': 3, '1m': 1 }[range] || 0;
     // [v2.0.8] Two boundary fixes from the external review round:
@@ -4771,6 +4777,13 @@ function valSectionHtml(sec) {
              '<span class="th-color-box" style="background:' + grad + '"></span>' +
              (c.text ? valEsc(String(c.text)) : '') +
              '<span class="th-arrow"></span></th>';
+      } else if (c && typeof c === 'object' && c.text) {
+        // [v2.0.11] A {text, tooltip} DICT column (the rank-evolution
+        // tables' Δ header and the per-date snapshot columns) — the
+        // old path fell to String(c) and rendered "[object Object]".
+        h += '<th' + (cls ? ' class="' + cls.trim() + '"' : '') +
+             (c.tooltip ? ' title="' + valEsc(c.tooltip) + '"' : '') + '>' +
+             valEsc(String(c.text)) + '<span class="th-arrow"></span></th>';
       } else {
         h += '<th' + (cls ? ' class="' + cls.trim() + '"' : '') + '>' + valEsc(String(c)) + '</th>';
       }
@@ -5049,6 +5062,10 @@ function renderValChart(canvas, cd) {
     var yScale = { grid: { color: th.grid }, ticks: { color: th.text } };
     if (srvY.beginAtZero) yScale.beginAtZero = true;
     if (srvY.stacked) yScale.stacked = true;
+    // [v2.0.11] y.reverse too — the Índices "Evolução do rank" movers
+    // chart draws rank 1 at the TOP (a line going up on screen = a
+    // company RISING in its index — the user's rank-evolution ask).
+    if (srvY.reverse) yScale.reverse = true;
     // [v1.17] y.max too — the Ações 100% stacked area sums to exactly
     // 100.00 per date, but float dust (8.87 + 9.14 + … = 100.00000000000001)
     // makes the auto-nice axis jump to 120 and leave dead space on top;
@@ -5158,6 +5175,16 @@ function renderValChart(canvas, cd) {
         y: yScale
       }
     };
+    // [v2.0.11] Pies/doughnuts carry NO cartesian scales — the generic
+    // x/y pair above leaked onto the Índices composition rings (the
+    // external review's VLM pass caught it live: numeric tick rails
+    // 0–1 and 0–76 behind a doughnut). Chart.js ignores them for the
+    // geometry but still DRAWS the axes + gridlines when they are in
+    // options — a doughnut now ships clean.
+    if (type === 'pie' || type === 'doughnut') {
+      delete options.scales;
+      options.interaction = { mode: 'nearest', intersect: true };
+    }
     // [v2.0.9] indexAxis 'y' — the horizontal layout (the server's
     // option rides through; every other chart keeps the default 'x').
     if (srvIndex === 'y') options.indexAxis = 'y';
@@ -5609,21 +5636,36 @@ function initSyncButtons() {
     var allBtn = e.target && e.target.closest ? e.target.closest('.sync-all-btn') : null;
     if (allBtn) {
       if (allBtn.disabled) return;
-      allBtn.disabled = true;
-      var origAll = allBtn.textContent;
-      allBtn.textContent = 'Sincronizando…';
       var forcedAll = allBtn.getAttribute('data-force') === '1';
-      fetch('/api/webui/sync/all' + (forcedAll ? '?force=1' : ''), { method: 'POST' })
-        .then(function(r) { return r.json(); })
-        .then(function(res) {
-          if (res && res._error) { allBtn.textContent = 'Erro'; return; }
-          var n = res && res.started ? res.started.length : 0;
-          allBtn.textContent = n > 0
-            ? 'Iniciado (' + n + ' fonte' + (n > 1 ? 's' : '') + ')'
-            : 'Tudo atualizado';
-          setTimeout(function() { try { allBtn.disabled = false; allBtn.textContent = origAll; } catch (err) { /* noop */ } }, 30000);
-        })
-        .catch(function() { allBtn.disabled = false; allBtn.textContent = origAll; });
+      var runSyncAll = function() {
+        allBtn.disabled = true;
+        var origAll = allBtn.textContent;
+        allBtn.textContent = 'Sincronizando…';
+        fetch('/api/webui/sync/all' + (forcedAll ? '?force=1' : ''), { method: 'POST' })
+          .then(function(r) { return r.json(); })
+          .then(function(res) {
+            if (res && res._error) { allBtn.textContent = 'Erro'; return; }
+            var n = res && res.started ? res.started.length : 0;
+            allBtn.textContent = n > 0
+              ? 'Iniciado (' + n + ' fonte' + (n > 1 ? 's' : '') + ')'
+              : 'Tudo atualizado';
+            setTimeout(function() { try { allBtn.disabled = false; allBtn.textContent = origAll; } catch (err) { /* noop */ } }, 30000);
+          })
+          .catch(function() { allBtn.disabled = false; allBtn.textContent = origAll; });
+      };
+      // [v2.0.11] The FORCE twin asks first (mistral's #4): it re-downloads
+      // EVERY source regardless of the freshness window — a multi-minute
+      // full re-sync on a metered connection deserves one confirm (the
+      // normal "Sincronizar tudo" runs unasked, as always). The sync page
+      // has no styled dialog of its own (the carteira's lives in its
+      // template) — the native confirm carries it.
+      if (forcedAll && !window.confirm(
+          'Forçar sincronização: baixar TODAS as fontes agora, mesmo as ' +
+          'já atualizadas (ignora o limite de horas)?\n\n' +
+          'Uma sincronização completa pode levar vários minutos.')) {
+        return;
+      }
+      runSyncAll();
       return;
     }
     var btn = e.target && e.target.closest ? e.target.closest('.sync-btn') : null;
@@ -6113,13 +6155,36 @@ function initSettingsPage() {
           if (msg) { msg.className = 'settings-msg is-error'; msg.textContent = errs; }
           return;
         }
-        state.dirty = {};
-        state.values = Object.assign({}, res.j.values);
+        // [v2.0.11] Edits made WHILE the save was in flight survive
+        // (openai 1.8): the old block cleared the WHOLE dirty map and
+        // replaced state wholesale with the server response — a second
+        // control edited during the request kept its on-screen value
+        // but lost its dirty flag, so the next save silently skipped
+        // it. The edited keys' CURRENT values are captured before the
+        // server response lands, and only the keys that still hold the
+        // SUBMITTED value clear their dirty flag.
+        var newer = {};
+        Object.keys(state.dirty).forEach(function(k) {
+          if (state.values[k] !== patch[k]) newer[k] = state.values[k];
+        });
+        Object.keys(patch).forEach(function(k) {
+          if (state.values[k] === patch[k]) delete state.dirty[k];
+        });
+        state.values = Object.assign({}, res.j.values, newer);
         state.serverValues = Object.assign({}, res.j.values);
         var applied = res.j.applied || [];
         // [WebUI 2.0] the saved rows/pills clear their dirty marks with
         // the bar (no re-render — the edit-in-place state survives).
         clearDirtyMarks();
+        // [v2.0.11] rows still dirty (edited during the flight) keep
+        // their marks — the bar above follows state.dirty.
+        Array.prototype.forEach.call(
+            root.querySelectorAll('.setting-row[data-key]'),
+            function(row) {
+              if (state.dirty[row.getAttribute('data-key')])
+                row.classList.add('is-dirty');
+            });
+        updateBar();
         // [v2.0.9] ui.accent joins the reload set — the user's report:
         // "when i change theme i dont see any change in the page". The
         // accent rides base.html's <html data-accent> (rendered from
@@ -8847,6 +8912,7 @@ function initCarteiraPage() {
     txRows: null, txPage: 1, txPages: 1, txTotal: 0,
     txFilters: { ticker: '', type: '', from: '', to: '', q: '' },
     editUser: null, editAccount: null, editTx: null, editFund: null,
+    editRec: null,        // [v2.0.11] id → the 🔁 rule being EDITED via the modal
     fundRows: null,        // [v2.0.9] id → movement row (the edit modal)
     storeError: null,   // [v1.22] degraded-store banner (corrupt file)
     pendingNote: null,  // [v1.22] {text, until} — post-mutation warnings
@@ -9103,6 +9169,16 @@ function initCarteiraPage() {
       // the broker PDF instead of typing each trade.
       html += '<button class="cart-btn" data-act="import" ' +
               'title="Importar nota de corretagem (PDF) nesta conta">📥 Importar nota</button>';
+      // [v2.0.11 fix 1] the planilha twin (the user's ask: import the
+      // Transaçoes.csv/xlsx buys BESIDES the nota PDF).
+      html += '<button class="cart-btn" data-act="import-sheet" ' +
+              'title="Importar planilha CSV/XLSX de transações (ex.: Ticket, Data Compra, Quantidade, Valor Compra)">📊 Importar planilha</button>';
+    }
+    if (st.level.kind === 'user' || st.level.kind === 'users') {
+      // [v2.0.11 fix 1] available everywhere — the modal picks the
+      // destination account itself.
+      html += '<button class="cart-btn" data-act="import-sheet" ' +
+              'title="Importar planilha CSV/XLSX de transações — escolhe a conta de destino">📊 Importar planilha</button>';
     }
     if (st.level.kind === 'users') {
       html += '<button class="cart-btn primary" data-act="user" ' +
@@ -9418,6 +9494,8 @@ function initCarteiraPage() {
         'title="Registrar transação ou evento corporativo nesta conta">➕ Transação</button>' +
       '<button class="cart-btn" data-act="import" ' +
         'title="Importar nota de corretagem (PDF) nesta conta">📥 Importar nota</button>' +
+      '<button class="cart-btn" data-act="import-sheet" ' +
+        'title="Importar planilha CSV/XLSX (Ticket, Data Compra, Quantidade, Valor Compra)">📊 Importar planilha</button>' +
       '<button class="cart-btn ghost" data-act="reload" aria-label="Recarregar" ' +
         'title="Recarregar dados">🔄</button></div>';
     html += '<div id="cart-positions" class="cart-view"' +
@@ -9474,7 +9552,9 @@ function initCarteiraPage() {
       '<p>Registre uma compra ou venda — a posição, o preço médio e o lucro ' +
       'aparecem aqui. ✅ compra · ❌ venda · preço 0 = ⚠️ bonificação.</p>' +
       '<button class="cart-btn primary" data-act="tx">➕ Registrar transação</button> ' +
-      '<button class="cart-btn" data-act="import">📥 Importar nota de corretagem</button></div>';
+      '<button class="cart-btn" data-act="import">📥 Importar nota de corretagem</button> ' +
+      '<button class="cart-btn" data-act="import-sheet" ' +
+        'title="Importar planilha CSV/XLSX (Ticket, Data Compra, Quantidade, Valor Compra)">📊 Importar planilha</button></div>';
   }
 
   function signedHtml(s) {
@@ -9641,8 +9721,18 @@ function initCarteiraPage() {
   function loadTxs() {
     var box = $('cart-txs');
     if (!box) return;
+    // [v2.0.11] The flight token (openai 1.7 — the Caixa/Agenda/Perf
+    // loaders had one, these three older ones didn't): a slow response
+    // for account A / an older filter could land AFTER the switch to
+    // account B / the newer filter and overwrite the fresh table with
+    // STALE rows. Both the generation AND the request's own scope+qs
+    // are re-checked before anything touches state or the DOM.
+    var gen = (st.txsGen = (st.txsGen || 0) + 1);
+    var wantScope = scopeStr();
+    var wantQs = txFilter_qs();
     box.innerHTML = '<span class="loading">⏳ Carregando transações…</span>';
-    api('GET', '/txs?' + txFilter_qs()).then(function(res) {
+    api('GET', '/txs?' + wantQs).then(function(res) {
+      if (gen !== st.txsGen || scopeStr() !== wantScope) return;
       if (!res.ok) {
         // non-destructive: the bar (with the user's typing) stays.
         renderTxsTable();
@@ -9659,6 +9749,7 @@ function initCarteiraPage() {
       st.txPage = res.j.page || 1;
       renderTxsTable();
     }).catch(function(err) {
+      if (gen !== st.txsGen || scopeStr() !== wantScope) return;
       renderTxsTable();
       var errBox = $('txf-error');
       if (errBox) {
@@ -9797,12 +9888,18 @@ function initCarteiraPage() {
   function loadProventos() {
     var box = $('cart-proventos');
     if (!box) return;
+    // [v2.0.11] same flight token as loadTxs (openai 1.7): a slow
+    // account-A response can no longer overwrite account B's pane.
+    var gen = (st.provGen = (st.provGen || 0) + 1);
+    var wantScope = scopeStr();
     box.innerHTML = '<span class="loading">⏳ Calculando proventos…</span>';
-    api('GET', '/proventos?scope=' + encodeURIComponent(scopeStr()))
+    api('GET', '/proventos?scope=' + encodeURIComponent(wantScope))
       .then(function(res) {
+        if (gen !== st.provGen || scopeStr() !== wantScope) return;
         renderProventos(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
       })
       .catch(function(err) {
+        if (gen !== st.provGen || scopeStr() !== wantScope) return;
         renderProventos({ _error: 'Erro: ' + err.message });
       });
   }
@@ -9827,7 +9924,11 @@ function initCarteiraPage() {
         '<th class="th-num">Qtd atual</th><th class="th-num">PM</th>' +
         '<th class="th-num">Recebido</th><th class="th-num">A receber</th>' +
         '<th class="th-num" title="Yield sobre o custo — total recebido ÷ custo atual">YOC</th>' +
-        '<th>Período</th></tr></thead><tbody>' +
+        // [v2.0.11] th-num (the user's report): the Período header was
+        // left-aligned while its data cells ride the generic
+        // ``.val-table td:last-child`` right-align — the column read
+        // diagonally off its data.
+        '<th class="th-num">Período</th></tr></thead><tbody>' +
         j.by_ticker.map(function(r) {
           return '<tr>' +
             '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
@@ -9862,8 +9963,11 @@ function initCarteiraPage() {
             '<td>' + esc(e.ex_br) + (e.future ? ' ' + flagHtml('⏳',
               'Pagamento futuro — direito já garantido na data com.') : '') + '</td>' +
             '<td>' + (e.pay_br ? esc(e.pay_br) : '—') + '</td>' +
-            '<td class="cart-tk">' + esc(e.ticker) + '</td>' +
-            '<td>' + esc(e.type) + '</td>' +
+            // [v2.0.11] the ticker pill + Tipo badge (the Agenda's ask,
+            // on the twin table for the same reading).
+            '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(e.ticker) + '">' +
+              tkPillHtml(e.ticker) + '</a></td>' +
+            '<td>' + provTypeBadge(j, e.type_key, e.type) + '</td>' +
             '<td class="val-val">' + esc(e.rate_br) +
               (e.source === 'ddm' ? ' ' + flagHtml('🅓',
                 'Evento da agenda Dados de Mercado — fora do provents da B3.') : '') + '</td>' +
@@ -9958,6 +10062,9 @@ function initCarteiraPage() {
   // select, BR date mask, cents-fill money, field errors, undo toast).
   function openFundModal(fundId) {
     st.editFund = fundId || null;
+    // [v2.0.11] a recurrence edit rides this modal too — every FRESH
+    // open clears it (editRecurrence re-sets it after opening).
+    st.editRec = null;
     var m = $('cart-fund-modal');
     if (!m) return;
     var f = null;
@@ -10044,25 +10151,49 @@ function initCarteiraPage() {
     }
     var endIso = parseRepeatEnd(m, 'cart-fund');
     if (endIso === false) return;
-    api('POST', '/recurrences', {
-      kind: 'fund',
-      account_id: $('cart-fund-account').value,
-      fund_kind: $('cart-fund-kind').value,
-      amount: amount,
-      day_of_month: parseInt($('cart-fund-repeat-day').value, 10) || 0,
-      start_date: iso,
-      end_date: endIso || '',
-      note: $('cart-fund-note').value,
-    }).then(function(res) {
+    // [v2.0.11] ✏️ edit mode → PUT the whole rule (the server keeps
+    // last_done unless the schedule moved back); else the POST create.
+    var call = st.editRec
+      ? api('PUT', '/recurrences/' + encodeURIComponent(st.editRec.id), {
+          kind: 'fund',
+          account_id: $('cart-fund-account').value,
+          fund_kind: $('cart-fund-kind').value,
+          amount: amount,
+          day_of_month: parseInt($('cart-fund-repeat-day').value, 10) || 0,
+          start_date: iso,
+          end_date: endIso || '',
+          note: $('cart-fund-note').value,
+        })
+      : api('POST', '/recurrences', {
+          kind: 'fund',
+          account_id: $('cart-fund-account').value,
+          fund_kind: $('cart-fund-kind').value,
+          amount: amount,
+          day_of_month: parseInt($('cart-fund-repeat-day').value, 10) || 0,
+          start_date: iso,
+          end_date: endIso || '',
+          note: $('cart-fund-note').value,
+        });
+    call.then(function(res) {
       if (!res.ok) {
         fieldErrs(m, res.j);
         $('cart-fund-msg').textContent = (res.j && res.j._error) || '';
         return;
       }
       m.close();
-      st.pendingNote = { text: '🔁 Agendamento criado — ' +
-        (res.j && res.j.recurrence || '') + '. Acompanhe na aba 📅 Agenda.',
-        until: Date.now() + 15000 };
+      if (st.editRec) {
+        st.editRec = null;
+        st.pendingNote = { text: '🔁 Agendamento atualizado — ' +
+          (res.j && res.j.recurrence || '') + '.',
+          until: Date.now() + 12000 };
+      } else {
+        st.pendingNote = { text: '🔁 Agendamento criado — ' +
+          (res.j && res.j.recurrence || '') + '.' +
+          (res.j && res.j.next_dates && res.j.next_dates.length
+            ? ' Próximas: ' + res.j.next_dates.join(', ') + '.' : '') +
+          ' Acompanhe na aba 📅 Agenda.',
+          until: Date.now() + 15000 };
+      }
       reload();
       if (st.view === 'caixa') loadCaixa();
       if (st.view === 'agenda') loadAgenda();
@@ -10111,6 +10242,19 @@ function initCarteiraPage() {
       });
   }
 
+  // [v2.0.11] The proventos pastel badge (the user's ask: the Agenda's
+  // Tipo column wears the color scheme — the same Google-Sheets set the
+  // company Proventos tab wears). The palette rides the payload
+  // (type_colors from skills/_colors/proventos.py); unknown keys fall
+  // back to plain text.
+  function provTypeBadge(j, typeKey, typeLabel) {
+    var c = (j.type_colors || {})[typeKey];
+    if (!c || !c.bg) return esc(typeLabel);
+    return '<span class="prov-badge" style="background:' + safeColor(c.bg) +
+      ';color:' + safeColor(c.color) + '" title="' + esc(typeLabel) + '">' +
+      esc(typeLabel) + '</span>';
+  }
+
   function renderAgenda(j) {
     var box = $('cart-agenda');
     if (!box) return;
@@ -10144,10 +10288,12 @@ function initCarteiraPage() {
           return '<tr>' +
             '<td>' + esc(r.ex_br) + '</td>' +
             '<td><b>' + esc(r.pay_br) + '</b></td>' +
+            // [v2.0.11] the ticker pill + the Tipo pastel badge (the
+            // user's ask: "apply color scheme to ticker and Tipo").
             '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
-              esc(r.ticker) + '</a></td>' +
+              tkPillHtml(r.ticker) + '</a></td>' +
             '<td class="cart-name" title="' + esc(r.account) + '">' + esc(r.account) + '</td>' +
-            '<td>' + esc(r.type) +
+            '<td>' + provTypeBadge(j, r.type_key, r.type) +
               (r.source === 'ddm' ? ' <span class="cart-flag" title="Evento da agenda Dados de Mercado">🅓</span>' : '') + '</td>' +
             '<td class="val-val">' + esc(r.qty_br) + '</td>' +
             '<td class="val-val">' + esc(r.rate_br) + '</td>' +
@@ -10165,6 +10311,14 @@ function initCarteiraPage() {
     // [v2.0.10] 🔁 Agendamentos — the monthly Movimentações/Transações
     // rules: next date, what lands, market/fixed price, pause/resume,
     // delete. One block, the same table look.
+    // [v2.0.11] Three upgrades (mistral's O2/O3/#1): the ✏️ EDIT button
+    // (the modal reopens pre-filled and PUTs — the hint's "edite na
+    // aba 📅 Agenda" is finally honest), the Último column (last_done,
+    // so a booking that landed is confirmable at a glance), and the
+    // ⚠️ stalled state — an enabled rule whose next date is in the
+    // PAST means the materializer is waiting (a market-price
+    // occurrence with no close yet): it says so instead of a silent
+    // "▶️ Ativo" forever.
     if (rules.length) {
       st.recRows = {};
       rules.forEach(function(r) { st.recRows[r.id] = r; });
@@ -10175,7 +10329,7 @@ function initCarteiraPage() {
         'title="Agendar um aporte/retirada mensal (➕ Movimentação → Todo mês)">➕ Movimentação</button></div>';
       html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
         '<th>Próxima</th><th>O que acontece</th><th>Conta</th><th>Preço</th>' +
-        '<th>Até</th><th>Situação</th><th></th></tr></thead><tbody>' +
+        '<th>Até</th><th>Último</th><th>Situação</th><th></th></tr></thead><tbody>' +
         rules.map(function(r) {
           var what = r.kind === 'fund'
             ? (r.fund_kind === 'deposit' ? '➕ Aporte' : '➖ Retirada') +
@@ -10183,32 +10337,40 @@ function initCarteiraPage() {
             : (r.tx_type === 'buy' ? '✅ Compra' : '❌ Venda') +
               ' <b>' + esc(r.quantity_br || r.quantity) + '</b> ' +
               '<a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
-              esc(r.ticker) + '</a>';
+              tkPillHtml(r.ticker) + '</a>';
           var price = r.kind !== 'fund'
             ? (r.price_mode === 'fixed'
                ? 'fixo ' + valNumHtml(r.price_br || r.price)
                : 'mercado na data')
             : '—';
+          var state = !r.enabled ? '⏸️ Pausado'
+            : r.stalled
+              ? '⚠️ Aguardando o preço de ' + esc(r.next_br) +
+                ' — sincronize a fonte cotahist'
+              : (r.active ? '▶️ Ativo' : '✅ Concluído');
           return '<tr>' +
             '<td><b>' + esc(r.next_br) + '</b></td>' +
             '<td>' + what + ' <span class="muted">(' + esc(r.day_label) + ')</span></td>' +
             '<td class="cart-name" title="' + esc(r.account) + '">' + esc(r.account) + '</td>' +
             '<td>' + price + '</td>' +
             '<td>' + (r.end_date ? esc(r.end_br || r.end_date) : '—') + '</td>' +
-            '<td>' + (r.enabled
-                ? (r.active ? '▶️ Ativo' : '✅ Concluído')
-                : '⏸️ Pausado') + '</td>' +
+            '<td>' + (r.last_done_br ? esc(r.last_done_br)
+                      : '<span class="muted">—</span>') + '</td>' +
+            '<td>' + state + '</td>' +
             '<td><button class="cart-icon-btn" data-rt="' + esc(r.id) +
               '" title="' + (r.enabled ? 'Pausar' : 'Retomar') + '">' +
               (r.enabled ? '⏸️' : '▶️') + '</button> ' +
-              '<button class="cart-icon-btn" data-rd="' + esc(r.id) +
+              '<button class="cart-icon-btn" data-re="' + esc(r.id) +
+                '" title="Editar agendamento (o histórico já lançado fica)">✏️</button> '
+              + '<button class="cart-icon-btn" data-rd="' + esc(r.id) +
               '" title="Excluir agendamento">🗑️</button></td></tr>';
         }).join('') + '</tbody></table></div>' +
         '<ul class="cart-notes-list"><li>ℹ️ No dia de cada agendamento o ' +
         'lançamento é registrado automaticamente (a transação pelo preço ' +
         'do mercado na data, quando "mercado na data"). Se o app estiver ' +
         'fechado, o lançamento entra na primeira abertura do dia — sempre ' +
-        'datado o dia certo.</li></ul>';
+        'datado o dia certo. O ✏️ reabre o mesmo modal PRÉ-PREENCHIDO — ' +
+        'edite o dia, o valor ou o preço; o que já foi lançado fica.</li></ul>';
     } else {
       st.recRows = {};
     }
@@ -10232,6 +10394,74 @@ function initCarteiraPage() {
         loadAgenda();
       })
       .catch(function() { window.alert('Erro de rede.'); });
+  }
+
+  // [v2.0.11] ✏️ Edit a 🔁 agendamento through the SAME modal the rule
+  // was born from (mistral O2's feature fix): the tx/fund modal opens
+  // fresh, then the RULE fills it — start date, day of month, price
+  // mode, end date, note — with the repeat block on "Todo mês". Saving
+  // PUTs /recurrences/{id} (the server keeps last_done unless the
+  // schedule moved back); the booked history stays.
+  function editRecurrence(id) {
+    var r = (st.recRows || {})[id];
+    if (!r) return;
+    if (r.kind === 'fund') openFundModal();
+    else openTxModal();
+    st.editRec = r;
+    var m = $(r.kind === 'fund' ? 'cart-fund-modal' : 'cart-tx-modal');
+    m.querySelector(r.kind === 'fund' ? '#cart-fund-title'
+                                       : '#cart-tx-title').textContent =
+      '✏️ Editar agendamento';
+    var prefix = r.kind === 'fund' ? 'cart-fund' : 'cart-tx';
+    if (r.kind === 'fund') {
+      var accF = $('cart-fund-account');
+      if (accF) accF.value = r.account_id;
+      $('cart-fund-kind').value = r.fund_kind || 'deposit';
+      $('cart-fund-date').value = isoToBr(r.start_date);
+      setMoney($('cart-fund-amount'), r.amount);
+      $('cart-fund-note').value = r.note || '';
+    } else {
+      var accT = $('cart-tx-account');
+      if (accT) accT.value = r.account_id;
+      $('cart-tx-ticker').value = r.ticker || '';
+      $('cart-tx-type').value = r.tx_type || 'buy';
+      $('cart-tx-date').value = isoToBr(r.start_date);
+      $('cart-tx-qty').value = String(r.quantity || '').replace('.', ',');
+      setMoney($('cart-tx-price'),
+               r.price_mode === 'fixed' ? r.price : null);
+      setMoney($('cart-tx-fees'), r.fees || 0);
+      $('cart-tx-note').value = r.note || '';
+    }
+    // The repeat block ON, "Todo mês", the rule's own day/end/price-mode.
+    var mode = $(prefix + '-repeat-mode');
+    if (mode) mode.value = 'monthly';
+    var block = $(prefix + '-repeat');
+    if (block) block.hidden = false;
+    var day = $(prefix + '-repeat-day');
+    if (day) day.value = String(r.day_of_month || 0);
+    var endEl = $(prefix + '-repeat-end');
+    if (endEl) endEl.value = r.end_date ? isoToBr(r.end_date) : '';
+    ['repeat-day-field', 'repeat-end-field'].forEach(function(id) {
+      var el = $(prefix + '-' + id);
+      if (el) el.hidden = false;
+    });
+    if (r.kind === 'tx') {
+      var pm = $('cart-tx-repeat-price');
+      if (pm) pm.value = r.price_mode || 'market';
+      var pf = $('cart-tx-repeat-price-field');
+      if (pf) pf.hidden = false;
+      var phint = $('cart-tx-price-hint');
+      if (phint) {
+        phint.innerHTML = '✏️ Editando o AGENDAMENTO — nada é lançado ' +
+          'agora; as próximas ocorrências usam estes dados.';
+        phint.hidden = false;
+      }
+    }
+    var hint = $(prefix + '-repeat-hint');
+    if (hint) hint.hidden = false;
+    fieldErrs(m, {});
+    var msgEl = $(prefix + '-msg');
+    if (msgEl) msgEl.textContent = '';
   }
 
   function confirmDeleteRecurrence(id) {
@@ -10321,20 +10551,28 @@ function initCarteiraPage() {
     // [v2.0.9] The TOTAL patrimônio line — stocks + caixa (aportes +
     // proventos pagos + vendas − compras − retiradas): the gap between
     // the two lines is the cash the price line never showed.
+    // [v2.0.11] The line is now a BRIGHT BLUE (the user's ask: ações
+    // (teal) and patrimônio (emerald) read almost the same color on
+    // the chart — the total line moves to a blue far from both).
     if (j.curve.total && j.curve.total.some(function(v, i) {
           return v !== null && v !== j.curve.patrimonio[i];
         })) {
       ds.push(mk('Patrimônio total (com caixa)', j.curve.total,
-                 '#10b981'));
+                 '#3b82f6'));
     }
+    // [v2.0.11] The benchmark labels say what they now are (the user's
+    // ask): the lines apply the SAME aportes/retiradas of the book —
+    // "aportes aplicados" — so the growth follows the money invested
+    // and reads against Patrimônio total, not against a passive
+    // first-point scaling.
     if (j.curve.cdi && j.curve.cdi.some(function(v) { return v !== null; })) {
-      ds.push(mk('CDI', j.curve.cdi, '#f59e0b', [5, 3]));
+      ds.push(mk('CDI (aportes aplicados)', j.curve.cdi, '#f59e0b', [5, 3]));
     }
     if (j.curve.ibov && j.curve.ibov.some(function(v) { return v !== null; })) {
-      ds.push(mk('IBOV (BOVA11)', j.curve.ibov, '#94a3b8', [2, 3]));
+      ds.push(mk('IBOV — BOVA11 (aportes aplicados)', j.curve.ibov, '#94a3b8', [2, 3]));
     }
     if (j.curve.ivvb && j.curve.ivvb.some(function(v) { return v !== null; })) {
-      ds.push(mk('S&P 500 (IVVB11)', j.curve.ivvb, '#dc2626', [6, 3]));
+      ds.push(mk('S&P 500 — IVVB11 (aportes aplicados)', j.curve.ivvb, '#dc2626', [6, 3]));
     }
     // [v2.0.10] The leak fix (the external review round's B1): a bare
     // new Chart() on a canvas whose pane gets re-rendered (scope change,
@@ -11049,6 +11287,9 @@ function initCarteiraPage() {
 
   function openTxModal(txId, prefill) {
     st.editTx = txId || null;
+    // [v2.0.11] a recurrence edit rides this modal too — every FRESH
+    // open clears it (editRecurrence re-sets it after opening).
+    st.editRec = null;
     prefill = prefill || {};
     var m = $('cart-tx-modal');
     var tx = null;
@@ -11437,7 +11678,10 @@ function initCarteiraPage() {
     var fv = parseBr($('cart-tx-fees').value);
     var endIso = parseRepeatEnd(m, 'cart-tx');
     if (endIso === false) return;
-    api('POST', '/recurrences', {
+    // [v2.0.11] ✏️ edit mode → PUT the whole rule; else the POST create
+    // (both carry the same body; the server keeps last_done unless the
+    // schedule moved back).
+    var body = {
       kind: 'tx',
       account_id: $('cart-tx-account').value,
       ticker: ($('cart-tx-ticker').value || '').trim().toUpperCase(),
@@ -11450,16 +11694,30 @@ function initCarteiraPage() {
       start_date: iso,
       end_date: endIso || '',
       note: $('cart-tx-note').value,
-    }).then(function(res) {
+    };
+    var call = st.editRec
+      ? api('PUT', '/recurrences/' + encodeURIComponent(st.editRec.id), body)
+      : api('POST', '/recurrences', body);
+    call.then(function(res) {
       if (!res.ok) {
         fieldErrs(m, res.j);
         $('cart-tx-msg').textContent = (res.j && res.j._error) || '';
         return;
       }
       m.close();
-      st.pendingNote = { text: '🔁 Agendamento criado — ' +
-        (res.j && res.j.recurrence || '') + '. Acompanhe na aba 📅 Agenda.',
-        until: Date.now() + 15000 };
+      if (st.editRec) {
+        st.editRec = null;
+        st.pendingNote = { text: '🔁 Agendamento atualizado — ' +
+          (res.j && res.j.recurrence || '') + '.',
+          until: Date.now() + 12000 };
+      } else {
+        st.pendingNote = { text: '🔁 Agendamento criado — ' +
+          (res.j && res.j.recurrence || '') + '.' +
+          (res.j && res.j.next_dates && res.j.next_dates.length
+            ? ' Próximas: ' + res.j.next_dates.join(', ') + '.' : '') +
+          ' Acompanhe na aba 📅 Agenda.',
+          until: Date.now() + 15000 };
+      }
       reload();
       if (st.view === 'agenda') loadAgenda();
     }).catch(function() {
@@ -11838,12 +12096,199 @@ function initCarteiraPage() {
     });
   }
 
+  // ── [v2.0.11 fix 1] 📊 planilha import (CSV/XLSX) — the nota's twin ──
+  // The user's ask: "make a button to import from those cvs or xlsx like
+  // the exemples i uploaded" (Ticket, Data Compra, Quantidade, Valor
+  // Compra) BESIDES the nota PDF. Same two-step contract: the preview is
+  // a pure parse (no write); the commit sends only the OK rows back, the
+  // server re-validates + writes atomically + registers the import (one
+  // ↩️ Desfazer removes it all; the same file is refused a second time).
+  function sheetMsg(text, isError) {
+    // the same .cart-modal-msg importMsg uses (danger-red by design).
+    var el = $('cart-sheet-msg');
+    if (!el) return;
+    el.textContent = text || '';
+  }
+
+  function openSheetModal() {
+    st.sheet = null;
+    $('cart-sheet-file').value = '';
+    $('cart-sheet-preview').innerHTML = '';
+    $('cart-sheet-commit').hidden = true;
+    sheetMsg('');
+    // the account select — grouped by user (the tx modal's own twin);
+    // inside an account it preselects itself.
+    var groups = {};
+    (st.accounts || []).forEach(function(a) {
+      var g = a.user_name || a.user_id;
+      (groups[g] = groups[g] || []).push(a);
+    });
+    var html = '';
+    Object.keys(groups).forEach(function(g) {
+      html += '<optgroup label="' + esc(g) + '">';
+      groups[g].forEach(function(a) {
+        html += '<option value="' + esc(a.id) + '">' +
+          esc(a.name + (a.broker ? ' · ' + a.broker : '')) + '</option>';
+      });
+      html += '</optgroup>';
+    });
+    var sel = $('cart-sheet-account');
+    if (!st.accounts.length || !html) {
+      sel.innerHTML = '<option value="">— crie uma conta primeiro —</option>';
+    } else {
+      sel.innerHTML = html;
+      if (st.level.kind === 'account') sel.value = st.level.id;
+    }
+    $('cart-sheet-modal').showModal();
+  }
+
+  function readSheetFile(file) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      sheetMsg('Arquivo muito grande (limite 5 MB).', true);
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function() {
+      var b64 = String(reader.result || '').split(',')[1] || '';
+      $('cart-sheet-preview').innerHTML =
+        '<span class="loading">⏳ Lendo a planilha…</span>';
+      $('cart-sheet-commit').hidden = true;
+      sheetMsg('');
+      api('POST', '/import/spreadsheet',
+          { file_b64: b64, filename: file.name })
+        .then(function(res) {
+          if (!res.ok || !res.j || !res.j.ok) {
+            $('cart-sheet-preview').innerHTML = '';
+            sheetMsg((res.j && res.j._error) ||
+                     'Não foi possível ler a planilha.', true);
+            return;
+          }
+          st.sheet = res.j;
+          renderSheetPreview();
+        })
+        .catch(function(err) {
+          sheetMsg('Erro: ' + err.message, true);
+        });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function renderSheetPreview() {
+    var p = st.sheet;
+    var box = $('cart-sheet-preview');
+    if (!p || !box) return;
+    var s = p.summary || {};
+    var accSel = $('cart-sheet-account');
+    var acc = stAccount(accSel.value);
+    var user = userById(acc && acc.user_id) || {};
+    var html = '<div class="cart-import-grid">' +
+      importCell('Arquivo', s.file) +
+      importCell('Linhas', s.n_rows) +
+      importCell('Válidas', s.n_ok) +
+      importCell('Com erro', s.n_error) +
+      importCell('Tickers', (s.tickers || []).join(', ')) +
+      importCell('Período', (s.date_min_br || '—') + ' → ' +
+        (s.date_max_br || '—')) +
+      importCell('Total', s.total_br) +
+      importCell('Destino', acc ? '🏦 ' + acc.name +
+        ' (usuário ' + (user.name || '—') + ')' : '—') +
+      '</div>';
+    if (s.n_error) {
+      html += '<div class="cart-import-banner is-warn">⚠️ ' +
+        s.n_error + ' linha(s) com erro ficam DE FORA da importação ' +
+        '(corrija a planilha e reenvie para importá-las).</div>';
+    }
+    html += '<div class="cart-table-wrap"><table class="val-table cart-table">' +
+      '<thead><tr><th>Linha</th><th>Ticker</th><th>Data</th><th>Tipo</th>' +
+      '<th class="th-num">Qtd</th><th class="th-num">Valor</th>' +
+      '<th class="th-num">Total</th><th>Observação</th></tr></thead><tbody>' +
+      (p.rows || []).map(function(r) {
+        return '<tr>' +
+          '<td class="val-val">' + esc(String(r.line)) + '</td>' +
+          '<td class="cart-tk">' + esc(r.ticker || '—') + '</td>' +
+          '<td>' + esc(r.date_br) + '</td>' +
+          '<td><span class="cart-type ' +
+            (r.type === 'buy' ? 'is-buy' : 'is-sell') + '">' +
+            (r.type === 'buy' ? '✅ Compra' : '❌ Venda') + '</span></td>' +
+          '<td class="val-val">' + esc(r.qty_br) + '</td>' +
+          '<td class="val-val">' + valNumHtml(r.price_br) + '</td>' +
+          '<td class="val-val">' + valNumHtml(r.total_br) + '</td>' +
+          '<td>' + (r.error ? '<span class="val-neg">' + esc(r.error) +
+            '</span>' : '<span class="muted">—</span>') + '</td>' +
+          '</tr>';
+      }).join('') + '</tbody></table></div>';
+    box.innerHTML = html;
+    var btn = $('cart-sheet-commit');
+    btn.hidden = !s.n_ok;
+    btn.textContent = '✅ Importar ' + s.n_ok + ' transação(ões)';
+  }
+
+  function commitSheet() {
+    var p = st.sheet;
+    if (!p) return;
+    var accSel = $('cart-sheet-account');
+    var accId = accSel.value;
+    var acc = stAccount(accId);
+    if (!accId || !acc) {
+      sheetMsg('Selecione a conta de destino.', true);
+      return;
+    }
+    var rows = (p.rows || []).filter(function(r) { return !r.error; })
+      .map(function(r) {
+        return { ticker: r.ticker, type: r.type, quantity: r.quantity,
+                price: r.price, fees: r.fees || 0, date: r.date };
+      });
+    if (!rows.length) {
+      sheetMsg('Nenhuma linha válida para importar.', true);
+      return;
+    }
+    var btn = $('cart-sheet-commit');
+    btn.disabled = true;
+    btn.textContent = '⏳ Importando…';
+    api('POST', '/import/spreadsheet/commit', {
+      account_id: accId, file_name: (p.summary || {}).file || 'planilha',
+      rows: rows,
+    }).then(function(res) {
+      btn.disabled = false;
+      btn.textContent = '✅ Importar';
+      var j = res.j || {};
+      if (!res.ok) {
+        if (j.errors && j.errors.rows) {
+          var first = Object.keys(j.errors.rows)[0];
+          var fe = j.errors.rows[first];
+          var fld = Object.keys(fe)[0];
+          sheetMsg('Linha ' + (Number(first) + 1) + ': ' + fe[fld], true);
+        } else {
+          sheetMsg(j._error || 'Erro ao importar.', true);
+        }
+        return;
+      }
+      $('cart-sheet-modal').close();
+      st.pendingNote = {
+        text: 'Planilha importada: ' + j.created + ' transação(ões) em ' +
+              acc.name + '.',
+        until: Date.now() + 15000,
+      };
+      reload();
+    }).catch(function(err) {
+      btn.disabled = false;
+      btn.textContent = '✅ Importar';
+      sheetMsg('Erro: ' + err.message, true);
+    });
+  }
+
   // ── imported-notas registry (per account) ───────────────────────────────
   function loadNotas() {
     var box = $('cart-notas');
     if (!box || st.level.kind !== 'account') return;
-    api('GET', '/import/notas?account_id=' + encodeURIComponent(st.level.id))
+    // [v2.0.11] same flight token (openai 1.7): a slow account-A
+    // response can no longer render account B's notas.
+    var gen = (st.notasGen = (st.notasGen || 0) + 1);
+    var wantAcc = st.level.id;
+    api('GET', '/import/notas?account_id=' + encodeURIComponent(wantAcc))
       .then(function(res) {
+        if (gen !== st.notasGen || st.level.id !== wantAcc) return;
         if (!res.ok || !res.j || !res.j.ok) return;
         renderNotas(res.j.notas || []);
       });
@@ -12163,7 +12608,7 @@ function initCarteiraPage() {
     var el = e.target && e.target.closest ? e.target.closest(
       '[data-act],[data-nav],[data-view],[data-eu],[data-du],[data-aw],' +
       '[data-ea],[data-da],[data-qb],[data-qs],[data-et],[data-dt],[data-un],' +
-      '[data-ef],[data-df],[data-pd],[data-dclose],[data-rt],[data-rd],' +
+      '[data-ef],[data-df],[data-pd],[data-dclose],[data-rt],[data-rd],[data-re],' +
       '.cart-ucard') : null;
     if (!el) return;
 
@@ -12174,6 +12619,7 @@ function initCarteiraPage() {
       else if (act === 'tx') openTxModal();
       else if (act === 'fund') openFundModal();   // [v2.0.9] aporte/retirada
       else if (act === 'import') openImportModal();
+      else if (act === 'import-sheet') openSheetModal();  // [v2.0.11 fix 1]
       else if (act === 'sim') openSimModal();   // [v1.22.3] what-if
       else if (act === 'manage') {
         $('cart-manage-msg').textContent = '';
@@ -12232,6 +12678,11 @@ function initCarteiraPage() {
     if (el.hasAttribute('data-df')) { confirmDeleteFund(el.getAttribute('data-df')); return; }
     if (el.hasAttribute('data-rt')) { toggleRecurrence(el.getAttribute('data-rt')); return; }
     if (el.hasAttribute('data-rd')) { confirmDeleteRecurrence(el.getAttribute('data-rd')); return; }
+    // [v2.0.11] ✏️ edit a 🔁 agendamento — the same modal, pre-filled
+    // with the RULE (start date, day, price mode, end, note), saving via
+    // PUT /recurrences/{id} (mistral O2's feature fix — the hint's
+    // "edite na aba 📅 Agenda" is finally true).
+    if (el.hasAttribute('data-re')) { editRecurrence(el.getAttribute('data-re')); return; }
     if (el.hasAttribute('data-un')) { confirmUndoNota(el.getAttribute('data-un')); return; }
     if (el.hasAttribute('data-qb')) {
       var q = el.getAttribute('data-qq');
@@ -12389,9 +12840,18 @@ function initCarteiraPage() {
   // that asset for the date, if user wants can input new value"). Only an
   // EMPTY price is prefilled — a typed value is never clobbered; the hint
   // link re-fetches on demand.
+  // [v2.0.11] Stale-response guards (openai 1.4): (a) the sequence is
+  // invalidated on EVERY ticker/date/type change — including the ones
+  // that early-return (an incomplete ticker, a switch to corporate
+  // action) — so an in-flight response can never land for a form state
+  // it no longer reflects; (b) the auto-fill re-checks that the price
+  // field is STILL empty before writing — a price typed while the
+  // request was pending is never clobbered (the manual 🔄 re-fetch link
+  // still fills over a typed value, by explicit user intent).
   var _priceFetchSeq = 0;
   function maybeFetchPrice() {
     var m = $('cart-tx-modal');
+    var seq = ++_priceFetchSeq;         // invalidate the in-flight one
     if (!m || !m.open) return;
     if ($('cart-tx-type').value === 'corp') return;
     var tk = ($('cart-tx-ticker').value || '').trim().toUpperCase();
@@ -12399,7 +12859,6 @@ function initCarteiraPage() {
     if (!tk || tk.length < 5 || !iso) return;
     var hintEl = $('cart-tx-price-hint');
     if (!hintEl) return;
-    var seq = ++_priceFetchSeq;
     var priceEl = $('cart-tx-price');
     var empty = !String(priceEl.value || '').replace(/\D/g, '');
     var run = function() {
@@ -12408,13 +12867,22 @@ function initCarteiraPage() {
         .then(function(res) {
           if (seq !== _priceFetchSeq || !res.ok || !res.j || !res.j.ok) return;
           if (!m.open) return;          // modal closed mid-flight
+          // the form may have moved on while the request was flying —
+          // the response belongs to the (ticker, date) it captured.
+          var tkNow = ($('cart-tx-ticker').value || '').trim().toUpperCase();
+          var isoNow = brToIso($('cart-tx-date').value);
+          if (tkNow !== tk || isoNow !== iso) return;
           if (res.j.price === null || res.j.price === undefined) {
             hintEl.innerHTML = '🔎 Sem preço de ' + esc(isoToBr(iso)) +
               ' para ' + esc(tk) + ' no histórico — informe o preço manualmente.';
             hintEl.hidden = false;
             return;
           }
-          setMoney(priceEl, res.j.price);
+          // auto-fill only over an EMPTY field — a price typed during
+          // the request stays (openai 1.4's second half).
+          if (!String(priceEl.value || '').replace(/\D/g, '')) {
+            setMoney(priceEl, res.j.price);
+          }
           hintEl.innerHTML = '✅ Preço de ' + esc(isoToBr(iso)) + ' (' +
             esc(res.j.source) + ') carregado — <a href="#" data-price-refetch="' +
             esc(tk) + '">buscar de novo</a> ou digite outro valor.';
@@ -12439,6 +12907,10 @@ function initCarteiraPage() {
     });
   });
   $('cart-tx-type').addEventListener('change', function() {
+    // [v2.0.11] switching to a corporate action invalidates the
+    // in-flight price lookup too (openai 1.4) — the old response can
+    // no longer land for a form that stopped being a buy/sell.
+    _priceFetchSeq++;
     var hintEl = $('cart-tx-price-hint');
     if (hintEl && $('cart-tx-type').value === 'corp') hintEl.hidden = true;
   });
@@ -12479,6 +12951,16 @@ function initCarteiraPage() {
     readImportFile(this.files && this.files[0]);
   });
   $('cart-import-commit').addEventListener('click', commitImport);
+
+  // [v2.0.11 fix 1] the planilha twin — same wiring; the account
+  // change re-renders the preview's Destino cell.
+  $('cart-sheet-file').addEventListener('change', function() {
+    readSheetFile(this.files && this.files[0]);
+  });
+  $('cart-sheet-commit').addEventListener('click', commitSheet);
+  $('cart-sheet-account').addEventListener('change', function() {
+    if (st.sheet) renderSheetPreview();
+  });
 
   // [v1.22.4] 🔍 drawer — a click OUTSIDE it (or Esc) closes. The
   // opener button [data-pd] is excluded (it re-opens); clicks inside

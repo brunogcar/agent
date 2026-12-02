@@ -77,6 +77,34 @@ def ohlcv_series(ticker: str, date_from: str, date_to: str) -> list[dict]:
         return []
 
 
+def last_close_on_or_before(ticker: str, date_to: str) -> dict | None:
+    """[v2.0.11] The LAST close on or before ``date_to`` — one indexed
+    SQL lookup (``idx_cotahist_symbol_date``), no window scan.
+
+    The portfolio's recurrence price lookup used to fetch a fixed
+    12-day window and give up on anything suspended longer than that;
+    this reads the honest "last traded price ≤ the date" the COTAHIST
+    always carries (a ticker halted for months still has its last
+    close here). Returns {"date", "close"} or None.
+    """
+    try:
+        conn = _connect()
+        row = conn.execute(
+            """SELECT refdate, close
+               FROM cotahist
+               WHERE symbol = ? AND refdate <= ?
+                 AND market_type = 10 AND close IS NOT NULL AND close > 0
+               ORDER BY refdate DESC LIMIT 1""",
+            (ticker.strip().upper(), date_to),
+        ).fetchone()
+        conn.close()
+        if not row:
+            return None
+        return {"date": row["refdate"], "close": float(row["close"])}
+    except Exception:
+        return None
+
+
 def latest_quote(ticker: str) -> dict | None:
     """Get the latest available quote for a ticker."""
     try:

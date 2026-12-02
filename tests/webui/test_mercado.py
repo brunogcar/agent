@@ -1105,3 +1105,130 @@ def test_acoes_evolution_legend_and_distribution_table(monkeypatch):
     assert jan[1] == "1"
     assert jan[2:18] == ["1", "0", "0", "0", "0", "0", "0", "0",
                          "0", "0", "0", "0", "0", "0", "0", "0"]
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [v2.0.11] THE DISSOLUTION ROUND — the external-review suites' Ações/
+# Poupança/Inflação-family tests move here, into their ONE topical home:
+#   - the v2.0.9 horizontal composition chart + the delta cells (now on
+#     EVERY date — the user's v2.0.11 ask) + the 100% exact shares
+#   - the v2.0.9 Poupança freshness regression (found live)
+#   - the v2.0.8 missing-series column
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+def test_evolucao_horizontal_chart_and_delta_payload(monkeypatch):
+    """[v2.0.9] the horizontal composition chart (the user's uploaded
+    image) + [v2.0.11] the delta cells now ride EVERY date (the user's
+    ask: "extend the increase or decrease of stocks per range from just
+    last date to all dates") — each row reads its own movement vs the
+    snapshot before it; only the OLDEST row stays plain."""
+    import webui.services.acoes as acoesmod
+    monkeypatch.setattr(acoesmod, "_price_history", lambda: {
+        "status": "ok",
+        "dates": ["2026-01-05", "2026-02-05", "2026-03-05"],
+        "prices": [[0.99],
+                   [0.99, 3.00, 3.50, 60.0, 400.0],
+                   [0.99, 3.00, 3.50, 3.60, 60.0, 400.0]],
+        "counts": [1, 5, 6],
+    })
+    d = acoesmod.AcoesService().evolucao()
+    charts = [s for s in d["sections"] if s["type"] == "chart"]
+    h = [c for c in charts
+         if c["chart_data"].get("options", {}).get("indexAxis") == "y"]
+    assert len(h) == 1, "the horizontal composition chart exists"
+    cd = h[0]["chart_data"]
+    # the 16 GROUPED ranges; newest date FIRST (the image's top row)
+    assert len(cd["data"]["datasets"]) == 16
+    assert cd["data"]["labels"][0] == "2026-03-05"
+    assert cd["data"]["labels"][-1] == "2026-01-05"
+    assert cd["options"]["scales"]["x"]["max"] == 100
+    assert cd["options"]["scales"]["x"]["stacked"] is True
+    # the shares sum to exactly 100 per date (16 values)
+    for i in range(len(cd["data"]["datasets"][0]["data"])):
+        total = sum(ds["data"][i] for ds in cd["data"]["datasets"])
+        assert total == pytest.approx(100.0, abs=0.05)
+    # the delta cells: the newest TWO rows carry them (i=2 vs i=1 and
+    # i=1 vs i=0); the oldest row (i=0, no predecessor) stays plain
+    tbl = [s for s in d["sections"] if s["type"] == "table"][0]
+    newest, middle, oldest = tbl["rows"][0], tbl["rows"][1], tbl["rows"][2]
+    assert isinstance(newest[1], dict) and newest[1]["delta"]["dir"] == 1
+    assert isinstance(middle[1], dict) and middle[1]["delta"]["dir"] == 1
+    assert isinstance(oldest[1], str) and oldest[1] == "1"
+    # the delta tooltip names the date each movement compares against
+    assert "05/02/2026" in newest[1]["tooltip"]
+
+
+def test_grouped_shares_sum_to_exactly_100():
+    """[v2.0.10] openai 2.1: three equal groups read 99.99 without the
+    exact-100 residual."""
+    from webui.services.acoes import _grouped_shares
+    counts = [0] * 22
+    total = 3
+    counts[0] = counts[5] = counts[10] = 1
+    shares = _grouped_shares(counts, total)
+    assert sum(shares) == pytest.approx(100.0, abs=1e-9)
+    # a real-ish spread also lands exactly
+    counts = [(i * 7) % 23 + 1 for i in range(22)]
+    shares = _grouped_shares(counts, sum(counts))
+    assert abs(sum(shares) - 100.0) < 1e-9
+
+
+def test_poupanca_overview_carries_the_freshness_line(monkeypatch):
+    """[v2.0.9] the 🛰️ line must SURVIVE the payload — not vanish under
+    a swallowed NameError (the live Poupança page shipped no line while
+    Inflação/Juros did — the exact silent-failure shape the reviews
+    hunt)."""
+    import webui.services.poupanca as pmod
+    obs = [{"ref_date": "2026-10", "month_value": 0.50,
+            "acumulado_no_ano": 5.00, "acumulado_12m": 6.00},
+           {"ref_date": "2026-11", "month_value": 0.50,
+            "acumulado_no_ano": 5.50, "acumulado_12m": 6.10}]
+    monkeypatch.setattr(
+        pmod, "_poupanca_history",
+        lambda slug="", limit=60: {"status": "ok",
+                                   "observations": obs})
+    monkeypatch.setattr(pmod, "_index_history",
+                        lambda *a, **k: {"status": "not_synced"})
+    monkeypatch.setattr(pmod, "_juros_history",
+                        lambda *a, **k: {"status": "not_synced"})
+    import skills._freshness as fr
+    monkeypatch.setattr(fr, "get_freshness",
+                        lambda: {"ddm-poupanca": "2026-11-29T17:50:18"})
+    # the module imports get_freshness INSIDE overview() — patch the
+    # attribute the call site reads (skills._freshness.get_freshness).
+    out = pmod.PoupancaService().overview()
+    assert "freshness" in out, (
+        "the 🛰️ line vanished — a swallowed exception dropped it")
+    assert "DDM Poupança" in out["freshness"]
+    assert "nov/2026" in out["freshness"]
+    assert "29/11 17:50" in out["freshness"]
+
+
+def test_missing_series_keeps_its_column():
+    """[v2.0.8] deepseek: two of three indices loaded → the table still
+    has THREE index columns (the missing one "-") and the description
+    names it."""
+    import webui.services.inflation as infl
+    from webui.services.inflation import InflationService
+
+    def _hist(slug="", limit=0):
+        if slug == "ipca":
+            return {"status": "ok", "slug": slug, "observations": [
+                {"ref_date": "2026-01", "month_value": 0.4,
+                 "year_acumulado": 0.4, "acumulado_12m": 4.7}]}
+        return {"status": "not_synced"}           # IGP-M + INPC missing
+
+    orig = infl._index_history
+    infl._index_history = _hist
+    try:
+        ov = InflationService().overview()
+    finally:
+        infl._index_history = orig
+    tbl = [s for s in ov["sections"] if s["type"] == "table"][0]
+    # the FULL family list builds the columns: Mês + IGP-M + IPCA + INPC
+    assert tbl["columns"] == ["Mês", "IGP-M", "IPCA", "INPC"]
+    row = tbl["rows"][0]
+    assert row[1] == "-" and row[3] == "-"       # the missing ones kept
+    assert row[2]["text"] == "0,40%"
+    assert "IGP-M" in tbl["description"] and "INPC" in tbl["description"]

@@ -102,3 +102,24 @@ def test_old_default_upgrades_to_the_new_one(tmp_path, monkeypatch):
     custom = ["ibov", "negocios_etf", "baixas_fii"]
     svc.update({"home.cards": custom})
     assert svc.get("home.cards") == custom
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [v2.0.11] THE DISSOLUTION ROUND — the v2.0.8 accent-cookie whitelist test
+# moves here, into its ONE topical home.
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+def test_settings_route_rejects_stray_accent_cookies(memory_root):
+    """A webui_accent=chartreuse cookie must not leak into the settings
+    payload (the old raw pass-through rendered an empty <select>)."""
+    import webui.app as m
+    from fastapi.testclient import TestClient
+    client = TestClient(m.create_app(), base_url="http://127.0.0.1:8000")
+    r = client.get("/api/webui/settings",
+                   cookies={"webui_accent": "chartreuse"})
+    assert r.status_code == 200
+    assert r.json()["values"]["ui.accent"] == "teal"
+    # and the valid accents pass through
+    r = client.get("/api/webui/settings", cookies={"webui_accent": "violet"})
+    assert r.json()["values"]["ui.accent"] == "violet"

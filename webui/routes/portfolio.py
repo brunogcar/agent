@@ -348,6 +348,42 @@ def undo_import(nota_id: Id):
     return res if res.get("ok") else _bad(res, status_code=res.get("status", 404))
 
 
+# ── planilha (CSV/XLSX) import [v2.0.11 fix 1] — the user's ask: import the
+#    Transaçoes.csv/xlsx buys BESIDES the nota PDF (preview → commit, the
+#    nota's own two-step contract). ───────────────────────────────────────────
+
+@router.post("/import/spreadsheet")
+async def import_spreadsheet_preview(request: Request):
+    """base64 CSV/XLSX → parsed preview (NO store write — the dry-run).
+
+    Body: {file_b64, filename}. The response carries one row per sheet
+    line (ticker, date, qty, price, total — each with its PT-BR twin)
+    + the per-row errors + the summary (counts, tickers, period).
+    """
+    body = await _json_body(request)
+    if body is None:
+        return _bad({"_error": "Corpo inválido — esperado um objeto JSON."})
+    from webui.services.sheet_import import preview_spreadsheet
+    out = await run_in_threadpool(
+        preview_spreadsheet, str(body.get("file_b64") or ""),
+        str(body.get("filename") or ""))
+    if not out.get("ok"):
+        return _bad(out, status_code=400)
+    return JSONResponse(out)
+
+
+@router.post("/import/spreadsheet/commit")
+async def import_spreadsheet_commit(request: Request):
+    """Parsed planilha rows → txs, one atomic save (the nota commit's
+    twin: every row re-validates BEFORE any write; the registry row
+    makes the import undoable + the same file refusable)."""
+    body = await _json_body(request)
+    if body is None:
+        return _bad({"_error": "Corpo inválido — esperado um objeto JSON."})
+    res = await run_in_threadpool(_svc.import_spreadsheet, body)
+    return res if res.get("ok") else _bad(res, status_code=res.get("status", 400))
+
+
 # ── IR / DARF helper [v1.22.2] ───────────────────────────────────────────────
 
 @router.get("/ir")

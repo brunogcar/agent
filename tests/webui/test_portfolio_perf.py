@@ -211,3 +211,410 @@ def test_report_endpoints_answer_json_even_when_broken(client, monkeypatch):
     assert body["ok"] is False
     assert "Falha ao calcular" in body["_error"]
     assert "RuntimeError" in body["_error"]
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [v2.0.11] THE DISSOLUTION ROUND — the external-review suites' perf tests
+# (the v2.0.9 total-return ledger, the v2.0.10 account-isolated walk, the
+# v2.0.11 same-day ordering + flow-adjusted benchmarks) move here, into
+# their ONE topical home. No per-round files: this area owns them.
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+# ── 7. THE CASH LEDGER (the v2.0.9 total-return round) ───────────────────────
+
+def test_cash_ledger_implicit_deposit(svc, monkeypatch):
+    """A LEGACY book (no fund records): every buy is implicitly funded
+    at its own date — saldo = proventos + vendas, nothing invented."""
+    from tests.webui.conftest import _fake_events
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    _fake_events(monkeypatch, {"PETR4": [{
+        "ex_date": "2026-06-01", "pay_date": "2026-06-30",
+        "event_date": "2026-06-01", "type": "Dividendo",
+        "rate": 1.0, "future": False, "source": "b3"}]})
+    import webui.services.portfolio_perf as pp
+    led = pp.cash_ledger("all")
+    # the buy (1000) is fully implicit; the dividend (rate 1.00 × 100)
+    # lands on the PAYMENT date
+    assert led["implicit_total"] == pytest.approx(1000.0)
+    assert led["totals"]["deposits"] == 0.0
+    assert led["totals"]["dividends"] == pytest.approx(100.0)
+    assert led["balance_today"] == pytest.approx(100.0)
+
+
+def test_cash_ledger_aportes_jcp_net_and_retirada(svc, monkeypatch):
+    """Aporte 2000 → buy 1000 → JCP 1,00/ação (NET 0,85 — the IRRF)
+    → retirada 100: saldo = 985."""
+    from tests.webui.conftest import _fake_events
+    _, aid = _seed(svc)
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-01-02", "amount": 2000.0,
+                            "note": "aporte inicial"})["ok"]
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    _fake_events(monkeypatch, {"PETR4": [{
+        "ex_date": "2026-06-01", "pay_date": "2026-06-30",
+        "event_date": "2026-06-01", "type": "JCP",
+        "rate": 1.0, "future": False, "source": "b3"}]})
+    assert svc.create_fund({"account_id": aid, "kind": "withdraw",
+                            "date": "2026-11-20", "amount": 100.0})["ok"]
+    import webui.services.portfolio_perf as pp
+    led = pp.cash_ledger("all")
+    # the aporte COVERS the buy — no implicit deposit anywhere
+    assert led["implicit_total"] == 0.0
+    assert led["totals"]["deposits"] == pytest.approx(2000.0)
+    assert led["totals"]["withdraws"] == pytest.approx(100.0)
+    # JCP credits NET of the 15% IRRF: 100 shares × 1,00 × 0,85 = 85
+    assert led["totals"]["dividends"] == pytest.approx(85.0)
+    assert led["balance_today"] == pytest.approx(985.0)
+
+
+def test_total_return_beats_price_return_with_dividends(svc, monkeypatch):
+    """The v2.0.9 round's #1: a dividend-heavy book read as
+    underperforming its actual investor return — the total pair now
+    reads ABOVE the price pair by exactly the dividend effect."""
+    from tests.webui.conftest import _fake_events
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [
+        ("2026-01-05", 10.0), ("2026-11-01", 11.0)]})
+    _fake_events(monkeypatch, {"PETR4": [{
+        "ex_date": "2026-06-01", "pay_date": "2026-06-30",
+        "event_date": "2026-06-01", "type": "Dividendo",
+        "rate": 1.0, "future": False, "source": "b3"}]})
+    import webui.services.portfolio_perf as pp
+    monkeypatch.setattr(pp, "_cdi_daily",
+                        lambda f, t: ([], {"source": "sgs-diária",
+                                           "coverage": 0.0}))
+    rep = pp.performance_report("all")
+    # price: 1000 → 1100 (+10%); total: 1100 + 100 cash = +20%
+    assert rep["twr_total"] == pytest.approx(0.10, abs=1e-6)
+    assert rep["twr_total_return"] == pytest.approx(0.20, abs=1e-6)
+    assert rep["dividends_net"] == pytest.approx(100.0)
+    assert rep["cash_balance"] == pytest.approx(100.0)
+    assert rep["xirr_total"] >= rep["xirr"]
+    assert rep["cdi_source"] == "sgs-diária"
+
+
+# ── 8. THE SAME-DAY ORDERING (the v2.0.11 round's unanimous P1) ──────────────
+
+def test_same_day_order_deposit_dividend_sell_buy_withdraw(svc, monkeypatch):
+    """THE reviews' P1 (deepseek/openai/mistral): the walk's sort key
+    read the signed AMOUNT (m[1]) instead of the KIND (m[2]), so
+    _MOV_ORDER never applied — a same-day dividend could no longer fund
+    a same-day buy (a phantom implicit aporte was invented instead) and
+    a same-day retirada drained cash BEFORE the buy. One date, the full
+    menu, zero implicit deposits."""
+    from tests.webui.conftest import _fake_events
+    _, aid = _seed(svc)
+    # everything on 2026-03-10: dividend 100 → sell 550 → buy 550 →
+    # withdraw 50. In the documented order: the dividend + the sell
+    # cover the buy AND the retirada — implicit = 0 for the DAY (the
+    # Feb seed lot has its own aporte, so nothing else is implicit).
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-02-05", "amount": 600.0})["ok"]
+    _tx(svc, aid, quantity=50, price=10.0, date="2026-02-05")   # seed lot
+    _fake_prices(monkeypatch, {"PETR4": [
+        ("2026-02-05", 10.0), ("2026-03-10", 11.0)]})
+    _fake_events(monkeypatch, {"PETR4": [{
+        "ex_date": "2026-03-05", "pay_date": "2026-03-10",
+        "event_date": "2026-03-05", "type": "Dividendo",
+        "rate": 2.0, "future": False, "source": "b3"}]})    # 50 × 2 = 100
+    _tx(svc, aid, type="sell", quantity=50, price=11.0, date="2026-03-10")
+    _tx(svc, aid, quantity=100, price=5.5, date="2026-03-10")   # cost 550
+    assert svc.create_fund({"account_id": aid, "kind": "withdraw",
+                            "date": "2026-03-10", "amount": 50.0})["ok"]
+    import webui.services.portfolio_perf as pp
+    led = pp.cash_ledger("all")
+    # aporte 600 − feb buy 500 + dividend 100 + sell 550 − buy 550
+    # − retirada 50 = 150 — and NO implicit deposit anywhere: the
+    # same-day dividend + sell funded the buy and the retirada took
+    # what was left (the broken sort birthed phantom fills here).
+    assert led["implicit_total"] == 0.0
+    assert led["implicit"] == {}
+    assert led["implicit_by_account"] == {}
+    assert led["balance_today"] == pytest.approx(150.0)
+
+
+def test_same_day_retirada_after_the_buy(svc, monkeypatch):
+    """The inverse order the broken sort produced: retirada sorts AFTER
+    the buy (the old insertion order drained the cash first and birthed
+    a phantom implicit aporte)."""
+    _, aid = _seed(svc)
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-01-05", "amount": 300.0})["ok"]
+    _tx(svc, aid, quantity=10, price=10.0, date="2026-01-05")   # 100 buy
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-02-02", "amount": 200.0})["ok"]
+    # same day: a buy of 150 + a retirada of 200 — the aporte covers
+    # the buy, the retirada takes what's left
+    _tx(svc, aid, quantity=15, price=10.0, date="2026-02-02")   # 150 buy
+    assert svc.create_fund({"account_id": aid, "kind": "withdraw",
+                            "date": "2026-02-02", "amount": 200.0})["ok"]
+    import webui.services.portfolio_perf as pp
+    led = pp.cash_ledger("all")
+    assert led["implicit_total"] == 0.0
+    # 300 + 200 aportes − 100 − 150 buys − 200 retirada = 50
+    assert led["balance_today"] == pytest.approx(50.0)
+    assert led["totals"]["withdraws"] == pytest.approx(200.0)
+
+
+def test_no_pay_date_event_never_credits_the_ledger(svc, monkeypatch):
+    """[v2.0.11] openai 1.2: a past-ex event with NO payment date used to
+    credit the ledger on the ex-date while Proventos showed it pending —
+    the ledger and the view now agree (no cashflow until the date
+    exists and has passed)."""
+    from tests.webui.conftest import _fake_events
+    from webui.services.portfolio_provents import proventos_report
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    _fake_events(monkeypatch, {"PETR4": [{
+        "ex_date": "2026-06-01", "pay_date": "",
+        "event_date": "2026-06-01", "type": "Dividendo",
+        "rate": 1.0, "future": False, "source": "b3"}]})
+    import webui.services.portfolio_perf as pp
+    led = pp.cash_ledger("all")
+    assert led["totals"]["dividends"] == 0.0
+    assert led["dividends_meta"]["no_pay_date"] == 1
+    # …and the same event is PENDING in the Proventos view (the two
+    # services agree)
+    rep = proventos_report("all")
+    assert rep["by_ticker"][0]["received"] == 0.0
+    assert rep["by_ticker"][0]["pending"] == pytest.approx(100.0)
+
+
+# ── 9. THE ACCOUNT-ISOLATED WALK (the v2.0.10 round) ─────────────────────────
+
+def test_cash_walk_is_account_isolated(svc, monkeypatch):
+    """Account A's aporte must NOT fund account B's buy: B's buy births
+    its OWN implicit deposit; the consolidated saldo counts both."""
+    _, a1 = _seed(svc, account="A", broker="XP")
+    u2 = svc.create_user({"name": "Bruno"})
+    a2 = svc.create_account({"user_id": u2["user"]["id"],
+                              "name": "B", "broker": "BTG"})["account"]["id"]
+    assert svc.create_fund({"account_id": a1, "kind": "deposit",
+                            "date": "2026-01-02", "amount": 1000.0})["ok"]
+    _tx(svc, a2, quantity=100, price=10.0, date="2026-01-05")   # 1000 buy
+    from webui.services import portfolio_perf as pp
+    led = pp.cash_ledger("all")
+    # the OLD pooled walk let A's 1000 cover B's buy (no implicit, saldo
+    # 0); the isolated walk books B's own implicit 1000 (saldo 1000).
+    assert led["implicit_total"] == pytest.approx(1000.0)
+    assert led["balance_today"] == pytest.approx(1000.0)
+    # scope=account B alone: its implicit deposit is B's, not A's
+    led_b = pp.cash_ledger(f"account:{a2}")
+    assert led_b["implicit_total"] == pytest.approx(1000.0)
+    led_a = pp.cash_ledger(f"account:{a1}")
+    assert led_a["implicit_total"] == pytest.approx(0.0)
+    assert led_a["balance_today"] == pytest.approx(1000.0)
+    # [v2.0.11] the per-account drill-down names the funded lane
+    assert any(k.endswith(f"|{a2}") for k in led["implicit_by_account"])
+
+
+def test_short_position_dividend_debits_the_ledger(svc, monkeypatch):
+    """A short position's dividend lands as a NEGATIVE cashflow on the
+    payment date (the old max(0, …) clamp dropped it — total return was
+    overstated for short books)."""
+    from tests.webui.conftest import _fake_events
+    _, aid = _seed(svc)
+    _tx(svc, aid, type="sell", quantity=100, price=10.0,
+        date="2026-01-05")                     # sell without holding = short
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    _fake_events(monkeypatch, {"PETR4": [{
+        "ex_date": "2026-06-01", "pay_date": "2026-06-30",
+        "event_date": "2026-06-01", "type": "Dividendo",
+        "rate": 1.0, "future": False, "source": "b3"}]})
+    from webui.services import portfolio_perf as pp
+    led = pp.cash_ledger("all")
+    assert led["totals"]["dividends"] == pytest.approx(-100.0)
+
+
+def test_corp_only_book_with_aporte_does_not_crash(svc, monkeypatch):
+    """Only a corp tx + an aporte: the price branch has no tx_dates and
+    the old ``days`` was unbound at the total-return annualization —
+    HTTP 500. The windows are separate now (price_days/total_days)."""
+    _, aid = _seed(svc)
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-01-02", "amount": 1000.0})["ok"]
+    assert svc.create_tx({"account_id": aid, "ticker": "PETR4",
+                          "type": "corp", "action": "split", "factor": 2.0,
+                          "date": "2026-01-05"})["ok"]
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    from webui.services.portfolio_perf import performance_report
+    rep = performance_report("all")
+    assert rep["ok"]
+    assert rep["days"] >= 0
+
+
+# ── 10. THE FLOW-ADJUSTED BENCHMARKS (the v2.0.11 round's ask) ───────────────
+
+def test_benchmarks_apply_the_same_flows(svc, monkeypatch):
+    """The user's ask: "CDI BOVA11 IVVB11 growth isnt following the
+    evolution of patrimonio investido — as i bought more assets the
+    bought value should be used to calculate those as well". The
+    benchmark lines now apply the SAME external flows: a second aporte
+    later in the window grows the benchmark from ITS own date (the old
+    passive scaling from the first point read every later aporte as
+    instant benchmark under-performance)."""
+    _, aid = _seed(svc)
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-01-02", "amount": 500.0})["ok"]
+    _tx(svc, aid, quantity=50, price=10.0, date="2026-02-05")   # 500 buy
+    # the SECOND aporte — 1000 on April 2
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-04-02", "amount": 1000.0})["ok"]
+    _tx(svc, aid, quantity=90, price=11.0, date="2026-04-05")    # 990 buy
+    _fake_prices(monkeypatch, {
+        "PETR4": [("2026-01-02", 10.0), ("2026-02-05", 10.0),
+                  ("2026-04-05", 11.0), ("2026-06-05", 11.0)],
+        "BOVA11": [("2026-01-02", 100.0), ("2026-02-05", 100.0),
+                   ("2026-04-02", 110.0), ("2026-04-05", 110.0),
+                   ("2026-06-05", 121.0)]})
+    from webui.services.portfolio_perf import performance_report
+    rep = performance_report("all")
+    curve = rep["curve"]
+    assert curve["ibov"][0] is not None
+    # at the curve's start (Jan/Feb grid): 500 aporte × 1.0 ≈ 500
+    assert curve["ibov"][0] == pytest.approx(500.0, abs=1.0)
+    # at the end: 500 grown Jan→Jun (100→121: ×1.21) + 1000 grown
+    # Apr→Jun (110→121: ×1.1) = 605 + 1100 = 1705 — the benchmark
+    # FOLLOWS the money invested (the old passive line read 500 × 1.21
+    # = 605 forever, blind to the April aporte).
+    assert curve["ibov"][-1] == pytest.approx(1705.0, abs=2.0)
+
+
+def test_benchmark_price_window_starts_at_perf_start(svc, monkeypatch):
+    """[v2.0.11] deepseek's overlooked finding: an aporte in January
+    with the first buy in February left every January grid point
+    without prices (px_from keyed on the first TRADE's month) — the
+    benchmark line started a month late while the total line started
+    in January."""
+    _, aid = _seed(svc)
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-01-02", "amount": 500.0})["ok"]
+    _tx(svc, aid, quantity=50, price=10.0, date="2026-02-05")
+    _fake_prices(monkeypatch, {"PETR4": [
+        ("2026-01-02", 10.0), ("2026-02-05", 10.0)],
+        "BOVA11": [("2026-01-02", 100.0), ("2026-02-05", 100.0),
+                   ("2026-03-05", 101.0), ("2026-04-05", 101.0)]})
+    from webui.services.portfolio_perf import performance_report
+    rep = performance_report("all")
+    # the window includes the aporte month (the grid starts there)…
+    assert rep["from"] == "2026-01-02"
+    # …and the benchmark's FIRST point is a number (a January price
+    # exists — the old px_from left it None and the line started late)
+    assert rep["curve"]["ibov"][0] is not None
+
+
+# ── 11. THE CDI COVERAGE GUARDS (the v2.0.9/v2.0.10 rounds) ──────────────────
+
+def test_cdi_partial_daily_forces_the_monthly_fallback(monkeypatch):
+    """A non-empty but INCOMPLETE daily SGS series must not compound as
+    if complete — the monthly fallback takes over and the provenance
+    names the estimate. [v2.0.11] The fake juros_history now rides the
+    REAL module path (data_sources.ddm.juros.query_engine) — the old
+    skills.ddm.juros.history path does not exist (mistral O1: the test
+    was dead and red on main)."""
+    import webui.services.portfolio_perf as pp
+
+    def _sgs(code, start="", end=""):
+        # 1 business day over a 30-business-day window (~3% coverage)
+        return {"status": "ok",
+                "observations": [{"ref_date": "2026-01-05", "value": 0.05}]}
+
+    import data_sources.bcb.sgs.query_engine as sgsmod
+    monkeypatch.setattr(sgsmod, "series", _sgs)
+    monkeypatch.setattr(pp, "_cdi_cache", {})
+
+    def _juros(slug="", limit=0):
+        return {"status": "ok", "observations": [
+            {"ref_date": "2026-01", "month_value": 13.0}]}
+
+    import data_sources.ddm.juros.query_engine as jqe
+    monkeypatch.setattr(jqe, "juros_history", _juros)
+    factors, prov = pp._cdi_daily("2026-01-01", "2026-02-15")
+    # the partial daily series was REFUSED — the monthly derivation ran
+    assert prov["source"] == "ddm-mensal (estimada)"
+    assert prov["degraded_daily"] is True
+    assert factors, "the fallback produced factors"
+
+
+def test_cdi_holiday_residual_series_keeps_sgs_daily(monkeypatch):
+    """A COMPLETE real-world series scores ~0.95–0.97 of the weekday
+    count (the ~9/year B3/BC holidays): the old 0.98 gate rejected it
+    (every real window) — 0.90 keeps sgs-diária; a genuine 30% gap
+    still falls back."""
+    import webui.services.portfolio_perf as pp
+    from data_sources.bcb.sgs import query_engine as sgsmod
+
+    def _sgs(code, start=None, end=None, **kw):
+        d0 = date.fromisoformat(start)
+        d1 = date.fromisoformat(end)
+        obs, d = [], d0
+        while d <= d1:
+            if d.weekday() < 5:
+                # 9 holidays/year ≈ skip ~1 in 28 weekdays
+                if (d - d0).days % 28 != 0:
+                    obs.append({"ref_date": d.isoformat(),
+                                "value": 0.03})
+            d += timedelta(days=1)
+        return {"status": "ok", "observations": obs}
+
+    monkeypatch.setattr(sgsmod, "series", _sgs)
+    pp._cdi_cache.clear()
+    out, prov = pp._cdi_daily("2026-01-01", "2026-12-31")
+    assert out, "a complete-minus-holidays series must compound"
+    assert prov["source"] == "sgs-diária"
+    assert not prov.get("degraded_daily")
+    # a genuine 30% gap falls back (the monthly derivation faked —
+    # the real one reads the DDM DB which the test env does not carry)
+    def _sgs_gap(code, start=None, end=None, **kw):
+        res = _sgs(code, start=start, end=end)
+        keep = res["observations"][::10]     # ~10% coverage
+        return {"status": "ok", "observations": keep}
+    monkeypatch.setattr(sgsmod, "series", _sgs_gap)
+
+    import data_sources.ddm.juros.query_engine as jqe
+    monkeypatch.setattr(
+        jqe, "juros_history",
+        lambda slug="cdi", limit=0: {"status": "ok", "observations": [
+            {"ref_date": f"2026-{m:02d}", "month_value": 0.5}
+            for m in range(1, 13)]})
+    pp._cdi_cache.clear()
+    out2, prov2 = pp._cdi_daily("2026-01-01", "2026-12-31")
+    assert prov2.get("degraded_daily") is True
+    assert prov2["source"] == "ddm-mensal (estimada)"
+
+
+# ── 12. THE PRICE CACHE (the v2.0.8 round) ───────────────────────────────────
+
+def test_price_map_cache_keys_on_the_full_range(monkeypatch):
+    """A second report holding the same ticker with an OLDER first
+    transaction must not reuse the first report's truncated history
+    (the old cache key was the ticker alone)."""
+    import webui.services.portfolio_perf as pp
+
+    calls = []
+
+    def _series(ticker, date_from, date_to):
+        calls.append((ticker, date_from, date_to))
+        start = int(date_from[:4])
+        end = int(date_to[:4])
+        return [{"date": f"{y}-01-01", "close": float(y)}
+                for y in range(start, end + 1)]
+
+    import skills.cvm.calculations.engines.price as pe
+    monkeypatch.setattr(pe, "price_series", _series)
+    pp._px_cache.clear()
+
+    d1, c1 = pp._price_map("PETR4", "2020-01-01", "2026-01-01")
+    d2, c2 = pp._price_map("PETR4", "2024-01-01", "2026-01-01")
+    assert len(d1) == 7 and len(d2) == 3      # each range its own history
+    # a repeat of the FIRST range still hits the cache (one call per key)
+    pp._price_map("PETR4", "2020-01-01", "2026-01-01")
+    assert calls == [("PETR4", "2020-01-01", "2026-01-01"),
+                     ("PETR4", "2024-01-01", "2026-01-01")]

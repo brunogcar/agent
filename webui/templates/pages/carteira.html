@@ -291,7 +291,8 @@
           💡 <b>Agendamento</b> — nada é lançado agora: no dia escolhido de
           cada mês a transação é registrada automaticamente (com o preço
           do mercado na data, ou o fixo). A data acima vira a
-          <b>primeira data</b>; acompanhe e edite na aba 📅 Agenda.
+          <b>primeira data</b>; acompanhe, pause, <b>edite</b> (✏️) ou
+          exclua na aba 📅 Agenda.
         </div>
       </div>
       <label class="cart-field">
@@ -384,8 +385,8 @@
         <div id="cart-fund-repeat-hint" class="cart-hints" hidden>
           💡 <b>Agendamento</b> — nada é lançado agora: no dia escolhido de
           cada mês o aporte/retirada é registrado automaticamente. A data
-          acima vira a <b>primeira data</b>; acompanhe e edite na aba 📅
-          Agenda.
+          acima vira a <b>primeira data</b>; acompanhe, pause, <b>edite</b>
+          (✏️) ou exclua na aba 📅 Agenda.
         </div>
       </div>
       <label class="cart-field">
@@ -451,6 +452,47 @@
                 data-close>{{ t("common.close") }}</button>
         <button type="button" class="cart-btn primary"
                 id="cart-import-commit" hidden>✅ Importar</button>
+      </div>
+    </div>
+  </dialog>
+
+  {# ── [v2.0.11 fix 1] 📊 Importar planilha — the CSV/XLSX twin of the
+        nota import (the user's ask: "make a button to import from those
+        csv or xlsx like the exemples i uploaded"). Expected header
+        (synonyms accepted): Ticket/Ticker · Data Compra/Data ·
+        Quantidade/Qtd · Valor Compra/Valor/Preço; optional
+        Operação/Tipo (compra/venda) and Taxas. Preview → commit, the
+        nota's own two-step contract; every row validates before any
+        write and ↩️ Desfazer removes the whole import at once. ── #}
+  <dialog id="cart-sheet-modal" class="cart-modal cart-modal-wide"
+          aria-labelledby="cart-sheet-title">
+    <div class="cart-modal-col">
+      <h3 id="cart-sheet-title">📊 Importar planilha (CSV/XLSX)</h3>
+      <div id="cart-sheet-body" class="cart-manage-body">
+        <label class="cart-field">
+          <span>🏦 Conta de destino</span>
+          <select id="cart-sheet-account" class="cart-select"></select>
+          <em class="cart-err" data-err="account_id" hidden></em>
+        </label>
+        <p class="cart-muted">📄 Selecione um arquivo <b>.csv</b> ou
+          <b>.xlsx</b> com uma linha por transação — colunas esperadas
+          (sinônimos aceitos): <b>Ticket</b> (ou Ticker/Ativo),
+          <b>Data Compra</b> (dd/mm/aaaa), <b>Quantidade</b> e
+          <b>Valor Compra</b> (R$) — exatamente o layout
+          “Ticket, Data Compra, Quantidade, Valor Compra”. Coluna
+          <b>Operação/Tipo</b> opcional (compra/venda; sem ela, tudo
+          entra como compra). Limite 5 MB.</p>
+        <input type="file" id="cart-sheet-file"
+               accept=".csv,.xlsx,.xlsm,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+               class="cart-import-file">
+        <div id="cart-sheet-preview" class="cart-import-preview"></div>
+      </div>
+      <div class="cart-modal-actions">
+        <span class="cart-modal-msg" id="cart-sheet-msg"></span>
+        <button type="button" value="close" class="cart-btn"
+                data-close>{{ t("common.close") }}</button>
+        <button type="button" class="cart-btn primary"
+                id="cart-sheet-commit" hidden>✅ Importar</button>
       </div>
     </div>
   </dialog>

@@ -199,7 +199,11 @@ _KPI_KEYS = {"label", "value", "tooltip", "chip", "delta", "provenance"}
 _CELL_KEYS = {"text", "tooltip", "price", "pill", "dpa", "prov",
               "chip", "link", "delta"}
 _DELTA_KEYS = {"text", "dir"}
-_HEAT_KEYS = {"text", "bg", "color", "tooltip"}
+# [v2.0.11] value_num + spec join the heatmap cell vocabulary (openai
+# 1.9): the v2.0.10 export rides them on every numeric cell so the
+# XLSX writes native numbers — the guard reported them as unknown
+# keys, a systematic false-positive on every valid Histórico payload.
+_HEAT_KEYS = {"text", "bg", "color", "tooltip", "value_num", "spec"}
 _COL_KEYS = {"box", "tooltip", "text"}
 
 

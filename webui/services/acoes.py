@@ -678,6 +678,11 @@ class AcoesService:
         # the day's movement vs the PREVIOUS snapshot — "+3" (green) or
         # "-1" (red) BEFORE the count, a space between; just the last
         # date, just the top of the table.
+        # [v2.0.11] The deltas now ride EVERY date (the user's ask:
+        # "extend the increase or decrease of stocks per range from
+        # just last date to all dates") — each row reads its own
+        # movement vs the snapshot before it; only the OLDEST row (no
+        # predecessor) stays plain.
         tbl_rows: list[list[Any]] = []
         for i in reversed(range(n)):
             d = dates[i]
@@ -686,10 +691,9 @@ class AcoesService:
             day_prices = [p for p in (prices_by_date[i] or [])
                           if p is not None]
             tip = _top3_ranges(c_row, ranges, total)
-            # [v2.0.9] the deltas ride ONLY the most recent date — and
-            # only when a previous snapshot exists to diff against.
-            is_last = (i == n - 1)
-            if is_last and n >= 2:
+            # [v2.0.11] every row with a predecessor carries its own
+            # deltas (was: only the most recent one).
+            if i >= 1:
                 g_now = _grouped_counts(c_row)
                 g_prev = _grouped_counts(snap["counts"][i - 1])
                 cells = [_delta_cell(
@@ -729,11 +733,12 @@ class AcoesService:
                 "gráfico 100% acima; o ⓘ da data carrega as 3 faixas "
                 "mais comuns do dia). Mais recentes primeiro — clique "
                 "no cabeçalho para ordenar."
-                + ("" if n < 2 else " A linha de cima (o snapshot mais "
-                   "recente) abre com o movimento do dia por coluna: "
-                   "+N (verde) entraram na faixa / −N (vermelho) "
-                   "saíram, o total depois do espaço — só na última "
-                   "data, só no topo.")
+                + ("" if n < 2 else " CADA linha com um snapshot anterior "
+                   "abre com o movimento do próprio dia por coluna: "
+                   "+N (verde) entraram na faixa / −N (vermelho) saíram, "
+                   "o total depois do espaço — o tooltip do delta nomeia "
+                   "a data comparada (só a primeira linha, sem "
+                   "predecessor, fica simples).")
             ),
             note=(
                 "O histórico cresce um ponto por sincronização da fonte "

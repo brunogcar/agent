@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 
 from tests.webui.conftest import REPO  # noqa: F401
+APP_JS = REPO / "webui" / "static" / "js" / "app.js"
 
 
 # ── 1. The v1.28.3 layout pins (the user's explicit asks) ────────────────────
@@ -178,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=108" in _BASE
-    assert "app.css?v=108" in _BASE
+    assert "app.js?v=111" in _BASE
+    assert "app.css?v=111" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -237,12 +238,12 @@ def test_js_pill_alignment_and_pill_builder():
 def test_css_vpill_shape_exists():
     """The .v-pill shape-only class (the .ins-pill twin) + the
     identity-card size variant exist in app.css; the cache-bust bump
-    (?v=108 — [v2.0.9] bumped it) shipped the round."""
+    (?v=111 — [v2.0.11 fix 1] bumped it) shipped the round."""
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(encoding="utf-8")
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=108" in base and "app.css?v=108" in base
+    assert "app.js?v=111" in base and "app.css?v=111" in base
     assert "v1.28.6" in base
 
 
@@ -310,3 +311,138 @@ def test_theme_ids_validate_against_the_registry():
     # and every available theme id is a bare stem (no separators)
     for t in theme.available_themes():
         assert t["id"] == Path(t["id"]).name
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [v2.0.11] THE DISSOLUTION ROUND — the JS-side review fixes move here (the
+# settings-save selector + the views map from the v2.0.10 round) + this
+# round's client guards: the three flight tokens (openai 1.7), the valChartRange
+# ``end`` leak (mistral B2), the settings in-flight edit preservation (openai
+# 1.8), the price autofetch stale guards (openai 1.4), the force-sync confirm
+# and the recurrence EDIT modal wiring.
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+def test_settings_wire_selector_matches_controls_only():
+    """[v2.0.10] The settings save bug: wire() attached input/change
+    listeners to EVERY [data-key] element — the setting-ROW divs carry
+    data-key too, so every edit ran onEdit twice (the control's value,
+    then the row DIV's undefined as the event bubbled) — the LAST write
+    won, JSON.stringify dropped the undefined key and the PUT shipped
+    {}. The selector now matches ONLY form controls."""
+    src = APP_JS.read_text(encoding="utf-8")
+    assert ("root.querySelectorAll('input[data-key], select[data-key], "
+            "textarea[data-key]')") in src
+    # the old selector must be gone from the wire() block
+    assert "root.querySelectorAll('[data-key]')" not in src
+
+
+def test_carteira_views_map_includes_caixa_and_agenda():
+    """[v2.0.10] The user's "Carteira and Agenda dont display anything":
+    the v2.0.9 views map never listed cart-caixa/cart-agenda, so the
+    click handler left them hidden (openai's 1.1)."""
+    src = APP_JS.read_text(encoding="utf-8")
+    assert "caixa: 'cart-caixa', agenda: 'cart-agenda'" in src
+
+
+def test_lazy_loaders_carry_flight_tokens():
+    """[v2.0.11] openai 1.7: loadTxs/loadProventos/loadNotas gain the
+    generation + captured-context checks the Caixa/Agenda/Perf loaders
+    already had — a stale response can no longer overwrite the current
+    pane."""
+    src = APP_JS.read_text(encoding="utf-8")
+    # the three tokens exist
+    for gen in ("st.txsGen", "st.provGen", "st.notasGen"):
+        assert gen in src, gen
+    # each loader re-checks its generation before touching state/DOM
+    assert "if (gen !== st.txsGen || scopeStr() !== wantScope) return;" in src
+    assert "if (gen !== st.provGen || scopeStr() !== wantScope) return;" in src
+    assert "if (gen !== st.notasGen || st.level.id !== wantAcc) return;" in src
+
+
+def test_valchart_range_declares_end():
+    """[v2.0.11] mistral B2: the descending branch assigned ``end``
+    without declaring it — the implicit global leaked into the next
+    ascending chart's slice (up to an empty chart). ``var end;`` rides
+    the declaration block now."""
+    src = APP_JS.read_text(encoding="utf-8")
+    i = src.index("window.valChartRange = function(btn) {")
+    block = src[i:i + 2000]
+    assert "var start = 0;" in block
+    assert "var end;" in block
+
+
+def test_settings_save_preserves_inflight_edits():
+    """[v2.0.11] openai 1.8: a control edited WHILE a save is in flight
+    keeps its dirty flag — the success path clears only the keys that
+    still hold the SUBMITTED value."""
+    src = APP_JS.read_text(encoding="utf-8")
+    assert "if (state.values[k] !== patch[k]) newer[k] = state.values[k];" in src
+    assert "if (state.values[k] === patch[k]) delete state.dirty[k];" in src
+    assert "Object.assign({}, res.j.values, newer)" in src
+
+
+def test_price_autofetch_guards_stale_responses():
+    """[v2.0.11] openai 1.4: the autofetch sequence invalidates on every
+    call (even the early returns), the response re-checks the captured
+    (ticker, date), and the auto-fill only writes over an EMPTY field."""
+    src = APP_JS.read_text(encoding="utf-8")
+    # the seq bumps BEFORE the early returns
+    assert "var seq = ++_priceFetchSeq;         // invalidate the in-flight one" in src
+    # the response re-checks the captured context
+    assert "if (tkNow !== tk || isoNow !== iso) return;" in src
+    # the auto-fill only over an empty field
+    assert "if (!String(priceEl.value || '').replace(/\\D/g, '')) {\n" \
+           "            setMoney(priceEl, res.j.price);" in src
+    # switching to corp invalidates too
+    assert "_priceFetchSeq++;" in src
+
+
+def test_force_sync_asks_before_the_full_redownload():
+    """[v2.0.11] mistral #4: the FORCE twin confirms before re-syncing
+    every source (the normal "Sincronizar tudo" stays unasked)."""
+    src = APP_JS.read_text(encoding="utf-8")
+    assert "if (forcedAll && !window.confirm(" in src
+    assert "Forçar sincronização: baixar TODAS as fontes agora" in src
+
+
+def test_recurrence_edit_button_and_modal_wiring():
+    """[v2.0.11] mistral O2: the ✏️ button opens the SAME modal
+    pre-filled (editRecurrence) and the save branches PUT /recurrences
+    when editing — the hint's "edite na aba 📅 Agenda" is honest."""
+    src = APP_JS.read_text(encoding="utf-8")
+    assert "function editRecurrence(id) {" in src
+    assert "'/recurrences/' + encodeURIComponent(st.editRec.id)" in src
+    assert "data-re=\"" in src
+    # the Último column + the stalled state ride the Agendamentos table
+    assert "r.last_done_br" in src
+    assert "r.stalled" in src
+    assert "Aguardando o preço de" in src
+
+
+def test_proventos_periodo_header_aligns():
+    """[v2.0.11] the user's report: the Por ativo table's Período header
+    was left-aligned over right-aligned (last-child) data — the th-num
+    rides the header now."""
+    src = APP_JS.read_text(encoding="utf-8")
+    assert "'<th class=\"th-num\">Período</th></tr></thead><tbody>'" in src
+
+
+def test_agenda_tipo_badges_ride_the_palette():
+    """[v2.0.11] the user's ask: the Agenda's ticker + Tipo columns wear
+    the schemes — tkPillHtml on the ticker, the provTypeBadge pastel on
+    the Tipo (the palette rides the payload)."""
+    src = APP_JS.read_text(encoding="utf-8")
+    assert "function provTypeBadge(j, typeKey, typeLabel)" in src
+    assert "provTypeBadge(j, r.type_key, r.type)" in src
+    assert "tkPillHtml(r.ticker)" in src
+
+
+def test_perf_chart_total_line_is_a_bright_blue():
+    """[v2.0.11] the user's ask: ações (teal) and patrimônio (emerald)
+    read almost the same — the total line is a bright blue now, and the
+    benchmark labels say what the lines are (aportes aplicados)."""
+    src = APP_JS.read_text(encoding="utf-8")
+    assert "'#3b82f6'" in src
+    assert "'CDI (aportes aplicados)'" in src
+    assert "'IBOV — BOVA11 (aportes aplicados)'" in src

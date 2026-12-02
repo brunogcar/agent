@@ -190,9 +190,11 @@ INVENTORY: dict[str, set[str]] = {
                                      "webui.services.historical",
                                      "webui.services.valuation"},
     "skills._colors.proventos": {"webui.services.dividendos",
+                                 "webui.services.portfolio_provents",
                                  "webui.services.proventos"},
     "skills._colors.vocab": {"webui.services.acoes",
                              "webui.services.dividendos",
+                             "webui.services.indexes",
                              "webui.services.insiders"},
     # [v2.0.9] The freshness round: home + the three DDM families
     # read get_freshness() for the inline 🛰️ lines.

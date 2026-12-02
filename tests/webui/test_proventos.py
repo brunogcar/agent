@@ -18,6 +18,8 @@ Run:  python -m pytest tests/webui/test_proventos.py -v
 """
 from __future__ import annotations
 
+from datetime import date
+
 import os
 import sqlite3
 
@@ -354,3 +356,180 @@ def test_proventos_selfheal_once():
             os.environ["PYTEST_CURRENT_TEST"] = orig_flag
         if orig_skip is not None:
             os.environ["CVM_SKIP_SYNC"] = orig_skip
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [v2.0.11] THE DISSOLUTION ROUND — the external-review suites' proventos
+# engine tests (the v2.0.8 share-class/TTM/YoY fixes, the v2.0.9
+# ex-date/5A/last-paid fixes) move here, into their ONE topical home.
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+# ── the share-class rule (the v2.0.8 round, openai P1) ──────────────────────
+
+def _cls_rows():
+    """Two class rows with different rates + a highest-rate tail (the
+    ISIN marker sits at slice [9:11] of the 12-char code)."""
+    return [
+        {"isin_code": "BRXXXXACNOR1", "rate": 1.00},    # [9:11] = OR
+        {"isin_code": "BRXXXXACNPR1", "rate": 2.00},    # [9:11] = PR
+        {"isin_code": "BRXXXXACNZZ1", "rate": 3.00},    # unmatched marker
+    ]
+
+
+def test_pick_class_row_reads_the_full_suffix():
+    from webui.services.proventos import ProventosService
+    rows = _cls_rows()
+    # 3 = ON → the OR row
+    assert ProventosService._pick_class_row(rows, "PETR3") is rows[0]
+    # 4-8 = PN classes A-D → the PR row (7 included: PNC is preferred)
+    for suffix in ("4", "5", "6", "7", "8"):
+        assert ProventosService._pick_class_row(
+            rows, f"TEST{suffix}") is rows[1], suffix
+    # 11 = UNIT → the documented highest-rate fallback, never ON
+    assert ProventosService._pick_class_row(rows, "BBSE11") is rows[2]
+    # no digit → fallback
+    assert ProventosService._pick_class_row(rows, "TEST") is rows[2]
+
+
+def test_cvm_engine_pick_class_row_matches_the_proventos_rule():
+    from skills.cvm.calculations.engines.dividends import _pick_class_row
+    rows = _cls_rows()
+    assert _pick_class_row(rows, "PETR3") is rows[0]
+    assert _pick_class_row(rows, "KLBN7") is rows[1]      # PNC — was ON
+    assert _pick_class_row(rows, "PETR11") is rows[2]      # unit — was ON
+
+
+# ── the TTM window is bounded BOTH ways (the v2.0.8 round) ───────────────────
+
+def _prov_event(ex_date, pay_date, rate, ev_type="Dividendo"):
+    return {"ex_date": ex_date, "pay_date": pay_date,
+            "approved_on": ex_date,
+            "event_date": ex_date or pay_date,
+            "year": int((ex_date or pay_date)[:4]), "type": ev_type,
+            "type_key": "jcp" if ev_type == "JCP" else "div",
+            "rate": rate, "rate_color": None, "yield_ex": None,
+            "yield_color": None, "related_to": "", "remarks": "",
+            "classes": [], "future": False}
+
+
+def test_ttm_excludes_future_ex_dates():
+    """A dividend announced with a FUTURE ex-date stays out of the
+    trailing 12M total (the old filter had only a lower bound)."""
+    from datetime import timedelta
+    from webui.services.proventos import ProventosService
+    import time as _t
+    svc = ProventosService()
+    today = date.today()
+    events = [
+        _prov_event((today - timedelta(days=100)).isoformat(), None, 0.10),
+        _prov_event((today - timedelta(days=400)).isoformat(), None, 9.99),
+        _prov_event((today + timedelta(days=30)).isoformat(), None, 5.00),
+    ]
+    for e in events:
+        e["pay_date"] = e["ex_date"]
+    svc._events_cache["TEST4"] = (_t.monotonic(), events)
+    res = svc.overview("TEST4")
+    by_label = {k["label"]: k for k in res["kpis"]}
+    # 0.10 only — the future 5.00 never enters the trailing total
+    assert by_label["Proventos 12M (data-ex)"]["value"] == "R$ 0,10"
+    # the renamed card's tooltip says the date convention it uses
+    assert "data-ex" in by_label["Proventos 12M (data-ex)"]["tooltip"]
+
+
+def test_ttm_demands_a_real_ex_date():
+    """An event whose event_date FELL BACK to a payment date (no
+    ex-date shipped) stays OUT of the ex-date TTM window."""
+    from datetime import timedelta
+    from webui.services.proventos import ProventosService
+    import time as _t
+    svc = ProventosService()
+    today = date.today()
+    events = [
+        _prov_event((today - timedelta(days=100)).isoformat(), None, 0.10),
+        # NO ex-date: the payment date carries it for display only —
+        # the TTM must NOT count the 7.00
+        _prov_event(None, (today - timedelta(days=50)).isoformat(), 7.00),
+    ]
+    for e in events:
+        e["event_date"] = e["ex_date"] or e["pay_date"]
+    svc._events_cache["TEST9"] = (_t.monotonic(), events)
+    res = svc.overview("TEST9")
+    by_label = {k["label"]: k for k in res["kpis"]}
+    assert by_label["Proventos 12M (data-ex)"]["value"] == "R$ 0,10"
+
+
+# ── the annual YoY compares with the PREVIOUS calendar year ─────────────────
+
+def test_anual_yoy_compares_with_the_previous_calendar_year():
+    """2025 (2,00) vs 2024 (1,00) → +100% — the old code compared 2025
+    with the NEWER 2026 and printed -33%."""
+    from webui.services.proventos import ProventosService
+    import time as _t
+    svc = ProventosService()
+    year = date.today().year + 1                      # a "future" 3rd year
+    events = [_prov_event(f"{y}-06-01", f"{y}-06-30", float(yi))
+              for yi, y in enumerate((year - 2, year - 1, year), 1)]
+    svc._events_cache["TEST4"] = (_t.monotonic(), events)
+    svc._price_map = lambda *a, **k: ([], [])
+    res = svc.anual("TEST4")
+    tbl = res["sections"][0]
+    by_year = {r[0]: r for r in tbl["rows"]}
+    # newest first, delta vs the PREVIOUS calendar year (3.00 vs 2.00
+    # → 50%; 2.00 vs 1.00 → 100% — the old code read −33%/+100% the
+    # other way around, comparing with the NEWER year)
+    assert by_year[str(year)][6] == "50,00%"
+    assert by_year[str(year - 1)][6] == "100,00%"
+    # the oldest year has no previous → "—"
+    assert by_year[str(year - 2)][6] == "—"
+
+
+# ── the 5A average + the last PAID event (the v2.0.9 round) ───────────────────
+
+def test_5a_average_labels_the_event_bearing_years():
+    from webui.services.proventos import ProventosService
+    import time as _t
+    svc = ProventosService()
+    year = date.today().year + 1
+    events = [_prov_event(f"{y}-06-01", f"{y}-06-30", 1.0)
+              for y in (year - 3, year - 2, year - 1)]
+    svc._events_cache["TEST9"] = (_t.monotonic(), events)
+    res = svc.overview("TEST9")
+    by_label = {k["label"]: k for k in res["kpis"]}
+    card = by_label["Média dos Anos com Eventos (5A)"]
+    assert card["value"] == "R$ 1,00"
+    # the tooltip names the EVENT-BEARING COMPLETE years it rode
+    # (the current year is never "complete")
+    assert str(year - 2) in card["tooltip"] and "eventos" in card["tooltip"]
+
+
+def test_last_paid_event_is_chosen_by_payment_date():
+    """Two paid events whose payment dates do NOT follow their ex-date
+    order: the card names the LATEST cash that landed."""
+    from datetime import timedelta
+    from webui.services.proventos import ProventosService
+    import time as _t
+    svc = ProventosService()
+    today = date.today()
+    events = [
+        # ex LATER, paid EARLIER
+        _prov_event((today - timedelta(days=80)).isoformat(),
+                    (today - timedelta(days=70)).isoformat(), 9.99),
+        # ex EARLIER, paid LATER ← the last pagamento realizado
+        _prov_event((today - timedelta(days=100)).isoformat(),
+                    (today - timedelta(days=40)).isoformat(), 0.10),
+    ]
+    for e in events:
+        e["event_date"] = e["ex_date"]
+    svc._events_cache["TEST9"] = (_t.monotonic(), events)
+    res = svc.overview("TEST9")
+    sec = next(s for s in res["sections"]
+               if s.get("type") == "two_column"
+               and "Último pagamento" in s.get("left_title", ""))
+    pay_row = sec["left_rows"][0]            # "Data de pagamento"
+    # the 0.10's payment (40 days ago) is the most recent cash — the
+    # 9.99's (70 days ago) is NOT the last despite its later ex-date
+    dd, mm, yy = (today - timedelta(days=40)).isoformat()[8:10], \
+        (today - timedelta(days=40)).isoformat()[5:7], \
+        (today - timedelta(days=40)).isoformat()[:4]
+    assert pay_row["value"] == f"{dd}/{mm}/{yy}"

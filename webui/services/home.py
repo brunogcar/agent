@@ -889,13 +889,18 @@ class HomeService:
         # ── [v2.0.9] The freshness line (openai's roadmap #3): the
         # source, the last observation, the last successful sync and
         # the missing-month warning — beside the KPIs it describes.
+        # [v2.0.11] A source the overview NEEDS is always present in
+        # the line (openai 1.10): an ok-but-empty source (a fresh
+        # install, an empty DB after a sync) used to be OMITTED
+        # entirely — the KPI showed nothing and the line showed no
+        # "sem observações" warning. The part rides with last_obs=None
+        # and freshness_line() renders the missing-observation state.
         parts: list[dict[str, Any]] = []
         if sgs:
             _lasts = [str(r.get("ref_date") or "") for r in sgs.values()
                       if r.get("ref_date")]
-            if _lasts:
-                parts.append({"label": "BCB SGS", "sync": "sgs",
-                              "last_obs": max(_lasts)})
+            parts.append({"label": "BCB SGS", "sync": "sgs",
+                          "last_obs": (max(_lasts) if _lasts else None)})
         for _label, _sync, _src, _keys in (
                 ("DDM Inflação", "ddm-inflation", infl,
                  ("ipca_ano", "inpc_mes", "inpc_ano", "inpc_12m")),
@@ -908,9 +913,13 @@ class HomeService:
                 continue
             _src = _src or {}
             _lo = _src.get("ref_date") if _src.get("status") == "ok" else None
-            if _lo:
+            # [v2.0.11] status ok but no ref_date → the part STILL rides
+            # (last_obs None) — the line's "sem observações" state names
+            # the source instead of dropping it.
+            if _src.get("status") == "ok" or _lo:
                 parts.append({"label": _label, "sync": _sync,
-                              "last_obs": str(_lo), "monthly": True})
+                              "last_obs": (str(_lo) if _lo else None),
+                              "monthly": True})
         freshness = None
         if parts:
             from webui.services.freshness import freshness_line

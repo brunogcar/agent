@@ -342,3 +342,34 @@ def test_the_data_root_resolution_is_pinned():
     # without the env, the agent config wins (core.config imports in the
     # agent repo) — and the source is visible for the preflight panel
     assert catalog.data_root_source() == "agent-config"
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [v2.0.11] THE DISSOLUTION ROUND — the v2.0.10 force-sync route test moves
+# here, into its ONE topical home.
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+def test_sync_all_force_param_reaches_the_service():
+    """?force=1 → trigger_sync_all(stale_only=False) — the user's ask:
+    "i couldnt sync sources as it is set to 24 hours"."""
+    from fastapi.testclient import TestClient
+    from webui.app import create_app
+    client = TestClient(create_app(), base_url="http://127.0.0.1:8000")
+    calls: list[bool] = []
+
+    from webui.routes import sync as syncmod
+    orig = syncmod._sync_service.trigger_sync_all
+
+    def _spy(stale_only=True):
+        calls.append(stale_only)
+        return {"started": [], "skipped_fresh": 0, "already_running": 0,
+                "total_sources": 0}
+
+    syncmod._sync_service.trigger_sync_all = _spy
+    try:
+        assert client.post("/api/webui/sync/all").status_code == 200
+        assert client.post("/api/webui/sync/all?force=1").status_code == 200
+    finally:
+        syncmod._sync_service.trigger_sync_all = orig
+    assert calls == [True, False]

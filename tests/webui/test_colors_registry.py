@@ -896,3 +896,37 @@ def test_app_js_renders_the_color_box_header():
     # the sort arrow rides its own span (the legacy textContent rewrite
     # would clobber the box strip)
     assert "querySelector('.th-arrow')" in js
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [v2.0.11] THE DISSOLUTION ROUND — the v2.0.8 ladder edge-alignment test
+# (claude's float-dust finding) moves here, into its ONE topical home.
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+def test_scaled_edges_match_the_monthly_ladder_at_one_month():
+    """0.1 at months=1 sits EXACTLY on the monthly edge — the float dust
+    (1.2 * 1/12 = 0.09999…) used to push it one band off (claude's
+    finding). The two sheets' COLORS differ by design ("notice there is
+    difference between monthly and acumulated") — what must align is
+    the RANGE: the edge lands in the SAME band of each ladder, never
+    one band up."""
+    from skills._colors.inflation import (
+        inflation_acum_range_color, inflation_mes_range_color)
+    m = inflation_mes_range_color(0.1)
+    a = inflation_acum_range_color(0.1, 1)
+    assert m["range"] == "0 ≤ X ≤ 0,1 — Quase zero"      # the monthly read
+    assert a["range"] == m["range"]                        # aligned, not #5B7FDB
+    # the same edge-alignment fix on the poupança ladder (0.25/0.5/0.75
+    # were the three values the float dust pushed one band up). The two
+    # ladders' edges differ BY DESIGN (the accumulated sheet's own), so
+    # what must hold is the VERDICT word at each edge — never the next
+    # band up.
+    from skills._colors.poupanca import (
+        poupanca_acum_range_color, poupanca_mes_range_color)
+    for edge, verdict in ((0.25, "Muito baixo"), (0.5, "Normal"),
+                          (0.75, "Cheia")):
+        m = poupanca_mes_range_color(edge)["range"]
+        a = poupanca_acum_range_color(edge, 1)["range"]
+        assert m.split(" — ")[-1] == verdict, (edge, m)
+        assert a.split(" — ")[-1] == verdict, (edge, a)

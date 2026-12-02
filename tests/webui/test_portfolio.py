@@ -778,3 +778,45 @@ def test_http_new_endpoints(client):
                  "/position-detail"):
         r = client.get(f"/api/webui/portfolio{path}?scope=bad")
         assert r.status_code == 400, path
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [v2.0.11] THE DISSOLUTION ROUND — the external-review suites' core-store
+# tests move here: the v2.0.9 FUNDS CRUD roundtrip (the total-return
+# round's movements engine).
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+def test_funds_crud_roundtrip(svc):
+    """[v2.0.9] the aporte/retirada CRUD: validation (bad kind / zero
+    amount / future date / bad account), create → edit → delete, the
+    undo tokens riding every mutation."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=10, price=5.0, date="2026-01-05")
+    # validation: bad kind / zero amount / future date / bad account
+    bad = svc.create_fund({"account_id": aid, "kind": "loan",
+                           "date": "2026-01-02", "amount": 100.0})
+    assert not bad["ok"] and "kind" in bad["errors"]
+    bad = svc.create_fund({"account_id": aid, "kind": "deposit",
+                          "date": "2026-01-02", "amount": 0})
+    assert not bad["ok"] and "amount" in bad["errors"]
+    bad = svc.create_fund({"account_id": aid, "kind": "deposit",
+                          "date": "2099-01-02", "amount": 100.0})
+    assert not bad["ok"] and "date" in bad["errors"]
+    bad = svc.create_fund({"account_id": "nope", "kind": "deposit",
+                          "date": "2026-01-02", "amount": 100.0})
+    assert not bad["ok"] and "account_id" in bad["errors"]
+    # create → edit → delete (the undo tokens ride every mutation)
+    r = svc.create_fund({"account_id": aid, "kind": "deposit",
+                         "date": "2026-01-02", "amount": 500.0,
+                         "note": "teste"})
+    assert r["ok"] and r["undo_token"]
+    fid = r["fund"]["id"]
+    e = svc.update_fund(fid, {"amount": 750.0, "kind": "withdraw"})
+    assert e["ok"] and e["fund"]["amount"] == 750.0
+    assert e["fund"]["kind"] == "withdraw"
+    d = svc.delete_fund(fid)
+    assert d["ok"]
+    from webui.services.portfolio_perf import funds_report
+    rep = funds_report("all")
+    assert rep["ok"] and rep["movements"] == []

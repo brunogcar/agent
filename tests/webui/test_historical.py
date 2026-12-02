@@ -611,3 +611,30 @@ def test_http_historical_tab_and_page(client):
     # unknown tab still redirects to the overview (v1.5 rule)
     r3 = client.get("/webui/company/PETR4/gibberish", follow_redirects=False)
     assert r3.status_code == 302
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [v2.0.11] THE DISSOLUTION ROUND — the v2.0.10 export's numeric 5A cells +
+# the provenance column (minimax 2 + 5) move here, into their ONE topical home.
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+def test_export_5a_sheet_writes_numbers():
+    """The Histórico 5A sheet ships native numbers + the 'Como foi
+    calculado?' column rides the Métricas sheet (minimax 2 + 5). The
+    live export needs the full CVM DBs the test env does not carry —
+    the numeric pair is pinned at the CELL level (the value_num/spec
+    assertions) and the writer at the source level (the half-ticker
+    round's own pattern)."""
+    api = open("webui/routes/api.py", encoding="utf-8").read()
+    # the 5A sheet writes NUMBERS when the cell carries value_num
+    assert 'float(c["value_num"])' in api
+    # ...and formats them through the spec's Excel format
+    assert 'excel_format(spec) if spec else None' in api
+    # the Métricas sheet carries the provenance column
+    assert '"Como foi calculado?"' in api
+    # the standalone HTML report carries the drilldown
+    tpl = open("webui/templates/reports/company_report.html",
+               encoding="utf-8").read()
+    assert "🧮 Como foi calculado?" in tpl
+    assert "{% if m.provenance %}" in tpl
