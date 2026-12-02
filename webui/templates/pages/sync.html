@@ -20,10 +20,17 @@
      (stale sources only). Placed OUTSIDE #sync-status on purpose: the
      div's innerHTML is re-swapped every 30s by HTMX and would wipe the
      button's disabled/"Iniciado (N fontes)" state mid-run. The click is
-     handled by the delegated .sync-all-btn listener in app.js. #}
+     handled by the delegated .sync-all-btn listener in app.js.
+     [v2.0.10] "Forçar sincronização" — the same POST with ?force=1: the
+     user's ask ("option on sync page to force sync" — everything already
+     fresh within the window answered "Tudo atualizado" with no way to
+     re-run on demand). Both share the .sync-all-btn handler; the force
+     button rides data-force. #}
   <div class="sync-actions">
     <button class="sync-btn sync-all-btn"
-            title="Sincroniza apenas as fontes desatualizadas (&gt; 24h)">Sincronizar tudo</button>
+            title="Sincroniza apenas as fontes desatualizadas (&gt; {{ settings_stale_hours }}h)">Sincronizar tudo</button>
+    <button class="sync-btn sync-all-btn sync-force-btn" data-force="1"
+            title="Sincroniza TODAS as fontes, mesmo as atualizadas (ignora o limite de horas)">Forçar sincronização</button>
   </div>
 
   {# Freshness table + per-source "Sincronizar" buttons (HTML partial,

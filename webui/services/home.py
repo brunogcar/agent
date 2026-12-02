@@ -505,9 +505,17 @@ class HomeService:
             o = (ddm_hist.get(slug_key) or {}).get("observations") or []
             return o[-2].get(field) if len(o) >= 2 else None
 
-        def _delta(now: Any, prev: Any) -> dict[str, Any] | None:
+        def _delta(now: Any, prev: Any,
+                   good_when_down: bool = False) -> dict[str, Any] | None:
             """The signed percentage-point rider: "+0,25 p.p." green /
-            "−0,12 p.p." red / None when nothing to compare."""
+            "−0,12 p.p." red / None when nothing to compare.
+
+            [v2.0.10] ``good_when_down`` (the external review's O2): the
+            INFLATION cards pass True — a RISING IPCA/IGP-M/INPC is BAD
+            news (their own faixa ladders paint high inflation red), so
+            the chip colors by the NEWS, not the number's sign. The
+            rate cards keep the number-sign reading (a cut or a hike
+            has no universal good side)."""
             if now is None or prev is None:
                 return None
             try:
@@ -516,9 +524,10 @@ class HomeService:
                 return None
             if abs(d) < 5e-3:
                 return None
+            up_is_good = (d > 0) != good_when_down
             return {"text": (f"{d:+.2f}".replace(".", ",") + " p.p.")
                               .replace("-", "−"),
-                    "dir": 1 if d > 0 else -1}
+                    "dir": 1 if up_is_good else -1}
 
 
         note = None
@@ -747,7 +756,8 @@ class HomeService:
                     ("IPCA — variação do mês (a meta do Copom é 3% a.a.). "
                      f"Ref: {_fmt_date(last.get('ref_date'))}."),
                     None if v is None else _macro_chip(_imes_color(v)),
-                    delta=_delta(v, _prev_monthly(monthly.get("ipca") or []))))
+                    delta=_delta(v, _prev_monthly(monthly.get("ipca") or []),
+                                 good_when_down=True)))
             elif k == "ipca_ano":
                 # [v1.28.3] The Inflação page's "IPCA — ano" — the
                 # year-to-date acumulado from the SAME ddm-inflation
@@ -780,7 +790,8 @@ class HomeService:
                     ("IGP-M — variação do mês (preços ao produtor). "
                      f"Ref: {_fmt_date(last.get('ref_date'))}."),
                     None if v is None else _macro_chip(_imes_color(v)),
-                    delta=_delta(v, _prev_monthly(monthly.get("igpm") or []))))
+                    delta=_delta(v, _prev_monthly(monthly.get("igpm") or []),
+                                 good_when_down=True)))
             elif k == "igpm_ano":
                 i = infl.get("igpm") or {}
                 ok = i.get("status") == "ok"
@@ -813,7 +824,8 @@ class HomeService:
                      f"Acumulado no ano: "
                      f"{_pct(i.get('year_acumulado'))}."),
                     None if v is None else _macro_chip(_imes_color(v)),
-                    delta=_delta(v, _prev_ddm("inpc"))))
+                    delta=_delta(v, _prev_ddm("inpc"),
+                                 good_when_down=True)))
             elif k == "inpc_ano":
                 i = infl.get("inpc") or {}
                 ok = i.get("status") == "ok"

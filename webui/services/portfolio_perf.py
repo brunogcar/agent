@@ -176,15 +176,29 @@ def _cdi_daily(date_from: str, date_to: str
     # business day — a series materially shorter than the window's
     # weekday count has a GAP (an incomplete sync), and compounding
     # the available factors alone would read as a REAL low CDI.
+    # [v2.0.10] THRESHOLD 0.98 → 0.90 (the external review round's P1,
+    # both openai and deepseek): ``expected`` counts Mon–Fri WEEKDAYS,
+    # but SGS série 12 skips the ~9/year B3/BC holidays — a COMPLETE
+    # series scores ~0.95–0.966 over a real year, so the 0.98 gate
+    # tripped on EVERY real window and the primary path was effectively
+    # unreachable (every CDI read "estimada"). 0.90 tolerates the
+    # holiday residual while a genuine 10% sync gap still fails.
     expected = _business_days(date.fromisoformat(date_from),
                               date.fromisoformat(date_to))
     coverage = (len(out) / expected) if expected else 0.0
     prov: dict[str, Any] = {"source": "sgs-diária",
                             "coverage": round(coverage, 3)}
-    if not out or coverage < 0.98:
+    if not out or coverage < 0.90:
         out = []
         try:
-            from skills.ddm.juros.history import juros_history
+            # [v2.0.10] The REAL module path (the external-review round's
+            # live probe found the latent v2.0.9 bug: the import said
+            # ``skills.ddm.juros.history``, which does not exist — the
+            # fallback silently failed to [] on EVERY degraded window,
+            # so a partial SGS series read "CDI indisponível" instead of
+            # the monthly derivation. The real engine lives in
+            # data_sources.ddm.juros.query_engine).
+            from data_sources.ddm.juros.query_engine import juros_history
             res = juros_history(slug="cdi", limit=0)
             if res.get("status") == "ok":
                 monthly = {o["ref_date"]: float(o["month_value"])
@@ -271,12 +285,15 @@ def _annualize(total: float | None, days: int) -> float | None:
     return base ** (365.0 / days) - 1.0
 
 
-def _xirr(flows: list[tuple[str, float]], end_date: str) -> float | None:
+def _xirr(flows: list[tuple[str, float]]) -> float | None:
     """Annualized rate zeroing the NPV (bisection, 240 iterations).
 
     flows: [(iso date, amount)] — deposits negative, withdrawals and
     the terminal value positive. None when the bracket has no sign
     change (no solution in [-99,9%, +1000%]).
+    [v2.0.10] The dead ``end_date`` parameter is gone (the external
+    review's O5 — the terminal value rides in ``flows``; the parameter
+    documented nothing and did nothing).
     """
     if not flows:
         return None
@@ -329,18 +346,21 @@ def _qty_at(rows: list[dict], dates: list[str], when: str) -> float:
 
 
 def _dividend_cashflows(accounts: list[dict], txs: list[dict],
-                        today: str) -> tuple[list[tuple[str, float]], dict]:
-    """[(payment_date, net_cash)] — every provento this scope was
-    ENTITLED to (ex-date join) and has been PAID (payment-date cash),
-    JCP net of the IRRF. Events without a payment date fall back to
-    the ex-date + a counter in the meta (the payload's note names
-    them) — the cash exists, the date is the honest approximation."""
+                        today: str
+                        ) -> tuple[list[tuple[str, float, str]], dict]:
+    """[(payment_date, net_cash, account_id)] — every provento this
+    scope was ENTITLED to (ex-date join) and has been PAID
+    (payment-date cash), JCP net of the IRRF, attributed PER ACCOUNT
+    ([v2.0.10] — the account-isolated ledger's lanes). Events without a
+    payment date fall back to the ex-date + a counter in the meta (the
+    payload's note names them) — the cash exists, the date is the
+    honest approximation."""
     from webui.services.portfolio_provents import _events as _prov_events
-    out: list[tuple[str, float]] = []
+    out: list[tuple[str, float, str]] = []
     meta = {"events": 0, "no_pay_date": 0, "net_total": 0.0}
     tickers = sorted({t.get("ticker", "") for t in txs if t.get("ticker")})
     for tk in tickers:
-        ladders: list[tuple[list[dict], list[str]]] = []
+        ladders: list[tuple[list[dict], list[str], str]] = []
         for acc in accounts:
             acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
             if not acc_txs:
@@ -348,7 +368,7 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
             from webui.services.portfolio import portfolio_service as _psvc
             rows = _psvc()._ticker_ladder(acc_txs, tk)
             if rows:
-                ladders.append((rows, [r["date"] for r in rows]))
+                ladders.append((rows, [r["date"] for r in rows], acc["id"]))
         if not ladders:
             continue
         try:
@@ -363,20 +383,28 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
             pay = ev.get("pay_date") or ""
             if pay and pay > today:
                 continue            # announced, cash still to come
-            qty = math.fsum(
-                max(0.0, _qty_at(rows, dates, ex))
-                for rows, dates in ladders)
-            if qty < 1e-9:
-                continue            # not held at the cum-date
-            if not pay:
-                pay = ex
-                meta["no_pay_date"] += 1
-            cash = _net_rate(float(rate), ev.get("type") or "") * qty
-            if abs(cash) < 1e-9:
-                continue
-            out.append((pay, cash))
-            meta["events"] += 1
-            meta["net_total"] += cash
+            # [v2.0.10] SIGNED, PER-ACCOUNT quantity (the external review
+            # round, openai 1.2 + mistral B2): a short position PAYS the
+            # distribution — the old max(0, …) clamp made the debit vanish
+            # from the ledger (total return overstated for short books).
+            # Per-account rows keep the account-isolated ledger honest (the
+            # account that held the position is the account the cash
+            # credits/debits); the walk already handles negative movements
+            # (a short's debit lands as a negative dividend cashflow on
+            # the payment date).
+            for rows, dates, acc_id in ladders:
+                qty = _qty_at(rows, dates, ex)
+                if abs(qty) < 1e-9:
+                    continue        # this account not held at the cum-date
+                ev_pay = pay or ex
+                if not pay:
+                    meta["no_pay_date"] += 1
+                cash = _net_rate(float(rate), ev.get("type") or "") * qty
+                if abs(cash) < 1e-9:
+                    continue
+                out.append((ev_pay, cash, acc_id))
+                meta["events"] += 1
+                meta["net_total"] += cash
     return out, meta
 
 
@@ -410,10 +438,20 @@ def cash_ledger(scope: str) -> dict[str, Any]:
              if f.get("account_id") in account_ids]
     today = date.today().isoformat()
 
-    movs: list[tuple[str, float, str]] = []
+    # [v2.0.10] ACCOUNT-ISOLATED walk (the external review round's P1,
+    # openai 1.3): every movement carries its account_id and the implicit-
+    # deposit walk runs PER ACCOUNT — Account A's aporte can no longer
+    # fund Account B's purchase (the old single scalar cash pool let one
+    # account's cash cover another's buy, suppressing B's implicit aporte
+    # and understating the consolidated balance by exactly that amount).
+    # Aggregation happens only AFTER each account's own shortfall is
+    # resolved; a transfer between accounts must be registered as
+    # retirada + aporte (two explicit external movements).
+    movs: list[tuple[str, float, str, str]] = []
     for f in funds:
         signed = f["amount"] if f.get("kind") == "deposit" else -f["amount"]
-        movs.append((f["date"], signed, f["kind"]))
+        movs.append((f["date"], signed, f["kind"],
+                     f.get("account_id") or ""))
     for t in txs:
         if t.get("type") not in ("buy", "sell"):
             continue
@@ -421,27 +459,35 @@ def cash_ledger(scope: str) -> dict[str, Any]:
         p = float(t.get("price") or 0.0)
         fees = float(t.get("fees") or 0.0)
         if t.get("type") == "buy":
-            movs.append((t.get("date") or today, -(q * p + fees), "buy"))
+            movs.append((t.get("date") or today, -(q * p + fees), "buy",
+                         t.get("account_id") or ""))
         else:
-            movs.append((t.get("date") or today, q * p - fees, "sell"))
+            movs.append((t.get("date") or today, q * p - fees, "sell",
+                         t.get("account_id") or ""))
     divs, div_meta = _dividend_cashflows(accounts, txs, today)
-    for d, cash in divs:
-        movs.append((d, cash, "dividend"))
-    movs.sort(key=lambda m: (m[0], _MOV_ORDER.get(m[2], 9)))
+    # [v2.0.10] Per-account dividend cashflows (see _dividend_cashflows):
+    # each (date, cash, account_id) credits/debits its OWN account's lane
+    # — the account that held the position at the cum-date.
+    for d, cash, acc_id in divs:
+        movs.append((d, cash, "dividend", acc_id))
+    movs.sort(key=lambda m: (m[0], _MOV_ORDER.get(m[1], 9)))
 
-    # The implicit-deposit walk: cash may never go negative on a buy —
-    # the shortfall is an external deposit ON that date.
-    cash = 0.0
+    # Per-account walks: cash may never go negative on a buy — the
+    # shortfall is an external deposit ON that date, in THAT account.
     implicit: dict[str, float] = {}
-    balance_points: list[tuple[str, float]] = []
     totals = {"deposits": 0.0, "withdraws": 0.0, "dividends": 0.0,
               "buys": 0.0, "sells": 0.0}
-    for d, amt, kind in movs:
+    acc_cash: dict[str, float] = {}          # account → running balance
+    acc_points: dict[str, list[tuple[str, float]]] = {}
+    for d, amt, kind, acc_id in movs:
+        cash = acc_cash.get(acc_id, 0.0)
         if amt < 0 and kind == "buy" and cash + amt < 0.0:
             fill = -(cash + amt)
             implicit[d] = implicit.get(d, 0.0) + fill
             cash += fill
         cash += amt
+        acc_cash[acc_id] = cash
+        acc_points.setdefault(acc_id, []).append((d, round(cash, 2)))
         if kind == "deposit":
             totals["deposits"] += amt
         elif kind == "withdraw":
@@ -452,7 +498,26 @@ def cash_ledger(scope: str) -> dict[str, Any]:
             totals["buys"] += -amt
         elif kind == "sell":
             totals["sells"] += amt
-        balance_points.append((d, round(cash, 2)))
+
+    # The consolidated balance curve: every movement date, the SUM of
+    # every account's balance at that date (each account's balance is
+    # piecewise-constant between its own movements — read at the merged
+    # timeline's dates).
+    acc_lists = {a: (pts and list(zip(*pts)))
+                 for a, pts in acc_points.items()}
+    def _acc_balance_at(a: str, when: str) -> float:
+        got = acc_lists.get(a)
+        if not got:
+            return 0.0
+        dates, vals = got[0], list(got[1])
+        i = _bisect_right_str(list(dates), when)
+        return vals[i - 1] if i > 0 else 0.0
+
+    cash = sum(acc_cash.values())
+    all_dates = sorted({d for pts in acc_points.values() for d, _ in pts})
+    balance_points = [(d, round(math.fsum(_acc_balance_at(a, d)
+                                          for a in acc_cash), 2))
+                      for d in all_dates]
 
     balance_dates = [d for d, _ in balance_points]
     balance_vals = [v for _, v in balance_points]
@@ -560,6 +625,26 @@ def performance_report(scope: str) -> dict[str, Any]:
 
     today = date.today().isoformat()
     first_date = min(t.get("date") or today for t in txs)
+    # [v2.0.10] The days counter starts HERE, before either TWR branch
+    # (the external review round's P1, openai 1.4): ``days`` used to be
+    # assigned only inside the price-TWR branch — a book with ONLY corp
+    # txs + a fund aporte left it UNBOUND at the total-return
+    # annualization (UnboundLocalError → HTTP 500). Two separate windows
+    # now: price_days (first tx) and total_days (first EXTERNAL flow —
+    # an aporte that predates the first buy widens the total window,
+    # which the benchmarks and the grid follow below).
+    price_days = (date.fromisoformat(today) -
+                  date.fromisoformat(first_date)).days
+
+    # [v2.0.10] The benchmark/window base includes FUND dates (mistral
+    # B3): an aporte before the first buy is part of the book's window —
+    # the curve, the benchmarks and the notes start there (not at the
+    # first trade only).
+    fund_dates = [f.get("date") for f in (svc._snapshot().get("funds") or [])
+                  if f.get("account_id") in account_ids and f.get("date")]
+    perf_start = min([first_date, *fund_dates]) if fund_dates else first_date
+    total_days = (date.fromisoformat(today) -
+                  date.fromisoformat(perf_start)).days
 
     # Per (account, ticker): the engine ladder + its date column; the
     # price map for the ticker (window padded to the month start for
@@ -668,8 +753,6 @@ def performance_report(scope: str) -> dict[str, Any]:
                 if ratio < 0:
                     twr_sign_flip = True
                 chain *= ratio
-        days = (date.fromisoformat(today) -
-                date.fromisoformat(first_date)).days
         if twr_sign_flip:
             # The chain crossed zero — "return" is undefined (a short
             # book flipping against a long one, or a buy far above the
@@ -677,7 +760,7 @@ def performance_report(scope: str) -> dict[str, Any]:
             twr_total = None
         elif chain > 0:
             twr_total = chain - 1.0
-            twr_annual = _annualize(twr_total, days)
+            twr_annual = _annualize(twr_total, price_days)
         else:
             twr_total = None
 
@@ -692,7 +775,7 @@ def performance_report(scope: str) -> dict[str, Any]:
     xirr = None
     if flows and final_value != 0.0:
         flows.append((today, final_value))
-        xirr = _xirr(flows, today)
+        xirr = _xirr(flows)
 
     # ── [v2.0.9] THE TOTAL-RETURN LEDGER — proventos + caixa + aportes ──
     # V_total(t) = stocks(t) + cash(t); EXTERNAL flows only break the
@@ -749,7 +832,7 @@ def performance_report(scope: str) -> dict[str, Any]:
             twr_total_return = None
         elif chain > 0:
             twr_total_return = chain - 1.0
-            twr_annual_return = _annualize(twr_total_return, days)
+            twr_annual_return = _annualize(twr_total_return, total_days)
 
     v_total_final, comp_total_final = value_total_at(today)
     if not comp_total_final:
@@ -758,24 +841,26 @@ def performance_report(scope: str) -> dict[str, Any]:
     flows_total = [(d, -ext_by_date[d]) for d in ext_dates]
     if flows_total and v_total_final != 0.0:
         flows_total.append((today, v_total_final))
-        xirr_total_return = _xirr(flows_total, today)
+        xirr_total_return = _xirr(flows_total)
 
     # ── benchmarks over the same window ──
-    cdi, cdi_prov = _cdi_daily(first_date, today)
+    # [v2.0.10] The window is perf_start (funds included — mistral B3):
+    # an aporte before the first buy is part of the book's own window;
+    # the benchmarks cover it too.
+    cdi, cdi_prov = _cdi_daily(perf_start, today)
     cdi_total = None
     if cdi:
         cdi_total = 1.0
         for _d, f in cdi:
             cdi_total *= f
         cdi_total -= 1.0
-    days = (date.fromisoformat(today) -
-            date.fromisoformat(first_date)).days
+    days = total_days
     cdi_annual = _annualize(cdi_total, days)
 
     ibov_dates, ibov_closes = _price_map("BOVA11", px_from, today)
     ibov_total = None
     if ibov_dates:
-        start_px = _last_close_le(ibov_dates, ibov_closes, first_date)
+        start_px = _last_close_le(ibov_dates, ibov_closes, perf_start)
         end_px = _last_close_le(ibov_dates, ibov_closes, today)
         if start_px and start_px > 0 and end_px:
             ibov_total = end_px / start_px - 1.0
@@ -786,15 +871,17 @@ def performance_report(scope: str) -> dict[str, Any]:
     ivvb_dates, ivvb_closes = _price_map("IVVB11", px_from, today)
     ivvb_total = None
     if ivvb_dates:
-        start_px = _last_close_le(ivvb_dates, ivvb_closes, first_date)
+        start_px = _last_close_le(ivvb_dates, ivvb_closes, perf_start)
         end_px = _last_close_le(ivvb_dates, ivvb_closes, today)
         if start_px and start_px > 0 and end_px:
             ivvb_total = end_px / start_px - 1.0
     ivvb_annual = _annualize(ivvb_total, days)
 
     # ── the curve grid: month ends + today ──
+    # [v2.0.10] from perf_start (the aporte-first book's window — the
+    # total line starts there, not at the first trade).
     grid: list[str] = []
-    d0 = date.fromisoformat(first_date)
+    d0 = date.fromisoformat(perf_start)
     cur = d0
     while True:
         grid.append(_month_end(cur).isoformat())
@@ -805,7 +892,7 @@ def performance_report(scope: str) -> dict[str, Any]:
         if cur > date.today():
             break
     grid.append(today)
-    grid = sorted(set(g for g in grid if first_date <= g <= today))
+    grid = sorted(set(g for g in grid if perf_start <= g <= today))
 
     curve_labels: list[str] = []
     curve_pat: list[float] = []
@@ -814,21 +901,35 @@ def performance_report(scope: str) -> dict[str, Any]:
     curve_ibov: list[float | None] = []
     curve_ivvb: list[float | None] = []
     pat0 = None
+    # [v2.0.10] total0 (mistral B3): the benchmarks scale from the TOTAL
+    # line's first point — the old pat0 (stocks only) made "Patrimônio
+    # total" start pat0 + caixa while CDI/IBOV/S&P started at pat0: the
+    # cash read as instant fake outperformance and every later gap
+    # carried the constant. The headline comparison is total-vs-benchmark
+    # — both lines now start at the same number.
+    total0: float | None = None
     for g in grid:
         v, comp = value_at(g)
         if not comp:
             partial = True
         if pat0 is None and abs(v) > 1e-9:
             pat0 = v
-        if pat0 is None:
-            continue
+        # [v2.0.10] A grid point before the first BUY (an aporte-only
+        # month) still counts: the total line starts at the aporte (100%
+        # caixa) and the price line reads an honest 0 — the old
+        # pat0-gate skipped the cash-only prefix an early aporte creates.
+        g_total = v + balance_at(g)
+        if pat0 is None and abs(g_total) < 1e-9:
+            continue            # nothing at all yet (no stock, no cash)
         curve_labels.append(g)
         curve_pat.append(round(v, 2))
         # [v2.0.9] The TOTAL patrimônio line — stocks + the cash ledger
         # (aportes + proventos pagos + vendas − compras − retiradas):
         # the distance between the two lines IS the cash the book paid
         # the investor that the price line never showed.
-        curve_total.append(round(v + balance_at(g), 2))
+        curve_total.append(round(g_total, 2))
+        if total0 is None:
+            total0 = curve_total[-1]
         if cdi:
             # CDI accumulated from the curve's first point
             acc = 1.0
@@ -837,14 +938,14 @@ def performance_report(scope: str) -> dict[str, Any]:
                     break
                 if dd >= curve_labels[0]:
                     acc *= f
-            curve_cdi.append(round(pat0 * acc, 2))
+            curve_cdi.append(round(total0 * acc, 2))
         else:
             curve_cdi.append(None)
         if ibov_dates and ibov_total is not None:
             base = _last_close_le(ibov_dates, ibov_closes, curve_labels[0])
             px = _last_close_le(ibov_dates, ibov_closes, g)
             if base and px:
-                curve_ibov.append(round(pat0 * px / base, 2))
+                curve_ibov.append(round(total0 * px / base, 2))
             else:
                 curve_ibov.append(None)
         else:
@@ -854,7 +955,7 @@ def performance_report(scope: str) -> dict[str, Any]:
             base = _last_close_le(ivvb_dates, ivvb_closes, curve_labels[0])
             px = _last_close_le(ivvb_dates, ivvb_closes, g)
             if base and px:
-                curve_ivvb.append(round(pat0 * px / base, 2))
+                curve_ivvb.append(round(total0 * px / base, 2))
             else:
                 curve_ivvb.append(None)
         else:
@@ -921,7 +1022,7 @@ def performance_report(scope: str) -> dict[str, Any]:
                      "tooltip": "O retorno do IVVB11 anualizado."})
 
     notes = [
-        "Janela: " + _fmt_date(first_date) + " → " + _fmt_date(today)
+        "Janela: " + _fmt_date(perf_start) + " → " + _fmt_date(today)
         + f" ({days} dias).",
         "XIRR — preço usa os fluxos das transações + o valor atual da "
         "carteira; TWR encadeia os retornos entre movimentações "
@@ -971,7 +1072,7 @@ def performance_report(scope: str) -> dict[str, Any]:
     return {
         "ok": True,
         "empty": None,
-        "from": first_date,
+        "from": perf_start,
         "to": today,
         "days": days,
         "kpis": kpis,

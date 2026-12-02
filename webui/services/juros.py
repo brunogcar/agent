@@ -552,7 +552,25 @@ class JurosService:
         tbl["collapsed"] = True
         sections.append(tbl)
 
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.0.10] The SAME freshness line the overview carries rides
+        # the per-rate views (the review round's minimax 3: the warning
+        # was invisible exactly where the series lives — "Visão Geral"
+        # flagged the missing month, "Selic" showed nothing).
+        from webui.services.freshness import freshness_line
+        from skills._freshness import get_freshness
+        out = {"status": "ok", "kpis": kpis, "sections": sections}
+        try:
+            _fr = freshness_line([{"label": "DDM Juros",
+                                   "sync": "ddm-juros",
+                                   "last_obs": (obs[-1].get("ref_date")
+                                                if obs else None),
+                                   "monthly": True}],
+                                  get_freshness())
+            if _fr:
+                out["freshness"] = _fr
+        except Exception:
+            pass
+        return out
 
     # ── Selic ───────────────────────────────────────────────────────────────
     def selic(self) -> dict[str, Any]:

@@ -414,8 +414,16 @@ def carteira_account_page(request: Request, account_id: str):
 
 @router.get("/sync", response_class=HTMLResponse)
 def sync_page(request: Request):
+    # [v2.0.10] settings_stale_hours — the "Sincronizar tudo" tooltip
+    # reads the CURRENT threshold (the sync.stale_hours setting, not the
+    # old hardcoded 24h), so the button never lies about the window it
+    # enforces.
+    from webui.services.settings import settings_service
     return templates.TemplateResponse(
-        request, "pages/sync.html", _ctx(request, active_tab="sync"),
+        request, "pages/sync.html", _ctx(
+            request, active_tab="sync",
+            settings_stale_hours=settings_service().get(
+                "sync.stale_hours", 24)),
     )
 
 

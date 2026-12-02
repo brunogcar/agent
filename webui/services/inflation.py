@@ -570,7 +570,24 @@ class InflationService:
         tbl["collapsed"] = True
         sections.append(tbl)
 
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.0.10] The per-index freshness line (the same line the
+        # overview carries — minimax 3: the missing-month warning
+        # belongs where the series lives).
+        from webui.services.freshness import freshness_line
+        from skills._freshness import get_freshness
+        out = {"status": "ok", "kpis": kpis, "sections": sections}
+        try:
+            _fr = freshness_line([{"label": "DDM Inflação",
+                                   "sync": "ddm-inflation",
+                                   "last_obs": (obs[-1].get("ref_date")
+                                                if obs else None),
+                                   "monthly": True}],
+                                  get_freshness())
+            if _fr:
+                out["freshness"] = _fr
+        except Exception:
+            pass
+        return out
 
     # ── IGP-M ───────────────────────────────────────────────────────────────
     def igpm(self) -> dict[str, Any]:

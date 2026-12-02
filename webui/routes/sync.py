@@ -109,18 +109,24 @@ async def sync_status_json():
 
 
 @router.post("/all")
-async def trigger_sync_all():
+async def trigger_sync_all(force: bool = False):
     """[v1.5 fix1] Trigger background syncs for every syncable source.
 
-    Stale sources only (fresh within 24h are skipped) — one click brings
-    everything up to date without re-downloading data that is current.
+    Stale sources only by default (fresh within the sync.stale_hours window
+    are skipped) — one click brings everything up to date without
+    re-downloading data that is current.
+    [v2.0.10] ``?force=1`` syncs EVERY source regardless of freshness (the
+    user's ask: "option on sync page to force sync" — the 24h window kept
+    answering "Tudo atualizado" right after a sync, with no way to re-run
+    a source on demand). The per-source buttons always forced; now the
+    bulk button can too.
     Returns {started: [jobs], skipped_fresh, already_running, total_sources}.
 
     NOTE: this route MUST stay ABOVE POST /{source} — Starlette matches in
     registration order, and "/all" would otherwise be captured as a source
     name and rejected with 400.
     """
-    return JSONResponse(_sync_service.trigger_sync_all(stale_only=True))
+    return JSONResponse(_sync_service.trigger_sync_all(stale_only=not force))
 
 
 @router.post("/{source}")

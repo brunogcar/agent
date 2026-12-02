@@ -45,13 +45,33 @@ def _obs_label(last_obs: str | None) -> str:
 
 
 def _sync_label(sync_ts: str | None) -> str:
-    """'2026-12-02T16:30:12' → '02/12 16:30' (the compact sync stamp)."""
+    """'2026-12-02T16:30:12' → '02/12 16:30' (the compact sync stamp).
+
+    [v2.0.10] UTC → LOCAL (the external review's minimax 4): DDM/SGS/Focus
+    write ``synced_at`` as UTC ISO strings, and the raw strftime printed
+    16:30 for a 13:30 BRT sync — three hours ahead of the user's clock
+    with no hint. The house parser (skills/_base/sync_guard.py
+    ``_parse_sync_ts``, the same one the Sync page's staleness math uses)
+    converts to local time; a bare string (no tz) stays as-is (some
+    sources write local already)."""
     s = str(sync_ts or "")
     try:
         ts = datetime.fromisoformat(s.replace("Z", "+00:00"))
-        return ts.strftime("%d/%m %H:%M")
     except ValueError:
-        return "?"
+        return s[:16] or "?"
+    if ts.tzinfo is not None:
+        try:
+            from skills._base.sync_guard import _parse_sync_ts
+            local = _parse_sync_ts(s)
+            if local is not None:
+                return local.strftime("%d/%m %H:%M")
+        except Exception:
+            pass
+        try:
+            ts = ts.astimezone()      # the server's local zone
+        except Exception:
+            pass
+    return ts.strftime("%d/%m %H:%M")
 
 
 def _months_behind(last_obs: str | None, today: date | None = None) -> int:
@@ -83,6 +103,20 @@ def freshness_line(parts: list[dict[str, Any]],
     for p in parts:
         last_obs = p.get("last_obs") or None
         if not last_obs:
+            # [v2.0.10] An entirely missing source no longer vanishes
+            # silently (the external review's deepseek P2 — the same
+            # failure mode as the Poupança regression v2.0.9 fixed at
+            # the other end: a fresh install with the source never
+            # synced rendered KPIs with NO line and NO warning). The
+            # part carries its own "sem observações" warning.
+            label = p.get("label", "?")
+            bit = f"{label} · obs —"
+            sync_ts = syncs.get(p.get("sync") or "")
+            if sync_ts:
+                bit += f" · sync {_sync_label(sync_ts)}"
+            bits.append(bit)
+            warns.append(f"{label}: sem observações — sincronize a fonte "
+                         f"na página Sincronização")
             continue
         stamp = _obs_label(last_obs)
         sync_ts = syncs.get(p.get("sync") or "")

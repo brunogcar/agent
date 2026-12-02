@@ -346,7 +346,12 @@ def validate_section(sec: Any, path: str = "section") -> list[str]:
                 if not isinstance(r, list):
                     issues.append(f"{path}.rows[{ri}]: must be a list")
                     continue
-                for ci, cell in enumerate(r[1:] if len(r) > 1 else r):
+                # [v2.0.10] Length-1 rows are label-only (nothing to
+                # validate as a cell — and the old path said "index 1"
+                # for the label at 0; deepseek's P3). Skip them.
+                if len(r) < 2:
+                    continue
+                for ci, cell in enumerate(r[1:]):
                     issues.extend(_cell_issues(
                         cell, f"{path}.rows[{ri}][{ci + 1}]", _HEAT_KEYS))
     return issues

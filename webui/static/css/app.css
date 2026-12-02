@@ -1085,8 +1085,11 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .sync-btn:disabled { opacity: 0.6; cursor: default; }
 /* [v1.5 fix1] "Sincronizar tudo" — slightly larger than the per-row
    buttons, sits above the freshness table (outside the HTMX-swapped div). */
-.sync-actions { margin-bottom: var(--space-4); }
+.sync-actions { margin-bottom: var(--space-4); display: flex; flex-wrap: wrap; gap: 8px; }
 .sync-all-btn { padding: 6px 14px; font-size: 13px; font-weight: 600; }
+/* [v2.0.10] The force twin — same shape, warning tint (it re-downloads
+   everything regardless of the freshness window). */
+.sync-force-btn { border-color: var(--color-warning, #d97706); color: var(--color-warning, #d97706); }
 .sync-line { padding: 2px 0; color: var(--color-text-sec); }
 .sync-line.sync-ev-sync-completed { color: #22c55e; }
 .sync-line.sync-ev-sync-failed { color: #ef4444; }
@@ -1207,6 +1210,24 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   margin-bottom: var(--space-5);
 }
 .val-pair-grid .val-section { margin-bottom: 0; }
+/* [v2.0.10] side-by-side table ROWS — the macro families' monthly tables
+   (Juros: Selic · CDI · Meta Copom · TR · Selic acumulada; Inflação:
+   IPCA · IGP-M) share one responsive grid instead of one long stack
+   (the user's ask: "make tables display side by side"). Tighter minmax
+   than val-pair-grid — these are narrow 2-3 column tables; auto-fit
+   collapses to one column on phones. Same numbers of rows, side by
+   side; each keeps its own scroll. */
+.val-side-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+  margin-bottom: var(--space-5);
+}
+.val-side-grid .val-section { margin-bottom: 0; }
+@media (max-width: 640px) {
+  .val-side-grid { grid-template-columns: 1fr; }
+}
 .val-range-bar { display: flex; gap: var(--space-1); flex-wrap: wrap; margin: var(--space-2) 0; }
 
 /* [WebUI v1.8] Opções — maturity pill bar (chain/activity/iv): reuses the
@@ -2008,6 +2029,40 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
 .cart-field input:focus, .cart-field .cart-select:focus {
   outline: none; border-color: var(--color-brand);
 }
+/* [v2.0.10] The 📅 calendar twin — the masked text field + the 📅 button
+   in one inline row (the hidden native picker sits off-layout). */
+.cart-date-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.cart-date-field input[type="text"] { flex: 1 1 auto; min-width: 0; }
+.cart-date-btn {
+  flex: 0 0 auto;
+  font-size: 15px;
+  line-height: 1;
+  padding: 6px 8px;
+}
+.cart-date-pick {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  pointer-events: none;
+}
+/* [v2.0.10] 🔁 The repeat block — the same field rhythm, a subtle top
+   divider so it reads as its own optional section. */
+.cart-repeat {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--color-border, #e5e7eb);
+}
+.cart-price-hint { font-size: 12.5px; }
+.cart-price-hint a { color: var(--color-brand); }
+
 .cart-grid-2 {
   display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--space-3);
 }

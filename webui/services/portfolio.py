@@ -88,6 +88,7 @@ refused.
 """
 from __future__ import annotations
 
+import calendar
 import json
 import math
 import re
@@ -96,7 +97,7 @@ import threading
 import time
 import traceback
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -153,7 +154,7 @@ def _portfolio_path() -> Path:
 def _empty_store() -> dict[str, Any]:
     return {"users": [], "accounts": [], "txs": [],
             "watchlist": [], "tickers": {}, "notas": [],
-            "alerts": [], "funds": []}
+            "alerts": [], "funds": [], "recurrences": []}
 
 
 class PortfolioStoreError(RuntimeError):
@@ -213,6 +214,15 @@ def _parse_store(data: Any) -> dict[str, Any]:
                 not isinstance(x, dict) for x in data["funds"]):
             raise ValueError("'funds' deve ser uma lista de objetos")
         store["funds"] = data["funds"]
+    # [v2.0.10] Recurrences (🔁 agendamentos — monthly Movimentações /
+    # Transações). Optional like 'funds'; the fields themselves are
+    # re-validated by _validate_recurrence on every materialization,
+    # so a hand-edited bad rule can only fail ITS own run, not the load.
+    if "recurrences" in data:
+        if not isinstance(data["recurrences"], list) or any(
+                not isinstance(x, dict) for x in data["recurrences"]):
+            raise ValueError("'recurrences' deve ser uma lista de objetos")
+        store["recurrences"] = data["recurrences"]
     for t in store["txs"]:
         _reconcile_tx(t)
     for f in store["funds"]:
@@ -658,6 +668,9 @@ class PortfolioService:
                 "alerts": [dict(x) for x in self._store.get("alerts") or []],
                 # [v2.0.9] The cash ledger's own leg (aportes/retiradas).
                 "funds": [dict(f) for f in self._store.get("funds") or []],
+                # [v2.0.10] The 🔁 recurrence rules.
+                "recurrences": [dict(r) for r in
+                                self._store.get("recurrences") or []],
                 "rev": self._rev,       # [v1.22.3] memoization key carrier
             }
 
@@ -1645,6 +1658,447 @@ class PortfolioService:
         self._save()
 
     # ════════════════════════════════════════════════════════════════════════
+    # [v2.0.10] 🔁 Recurrences — monthly Movimentações / Transações that
+    # materialize themselves on their day (the user's ask: "add option to
+    # monthly add/withdraw funds automaticly with ➕ Movimentação at some
+    # specific or repeat dates" + the same for ➕ Transação "at the current
+    # price at the time").
+    #
+    # A recurrence is a RULE, not a tx: the store keeps it under
+    # "recurrences" and the materializer (run_recurrences) writes the
+    # actual tx/fund rows on each due occurrence — dated the OCCURRENCE
+    # day, so opening the app days late still books every month at its
+    # own date. The trigger points: every portfolio read (page load),
+    # app boot, and the hourly daemon thread (portfolio_recurrence_loop
+    # in app.py) — one run per due day, no matter who finds it first.
+    # ════════════════════════════════════════════════════════════════════════
+
+    def _validate_recurrence(self, store: dict, body: dict
+                             ) -> tuple[dict, dict[str, str]]:
+        """Fields + errors for one recurrence rule (the _validate_tx
+        pattern). kind: 'fund' (Movimentação) or 'tx' (Transação)."""
+        errs: dict[str, str] = {}
+        out: dict[str, Any] = {}
+
+        account = self._account(store, str(body.get("account_id") or ""))
+        if account is None:
+            errs["account_id"] = "Selecione uma conta válida."
+        else:
+            out["account_id"] = account["id"]
+
+        kind = str(body.get("kind") or "").strip().lower()
+        if kind not in ("fund", "tx"):
+            errs["kind"] = "Tipo inválido (movimentação ou transação)."
+        else:
+            out["kind"] = kind
+
+        if kind == "fund":
+            fkind = str(body.get("fund_kind") or "").strip().lower()
+            if fkind not in ("deposit", "withdraw"):
+                errs["fund_kind"] = "Tipo inválido (aporte ou retirada)."
+            else:
+                out["fund_kind"] = fkind
+            amount = _num(body.get("amount"))
+            if amount is None or not math.isfinite(amount) or amount <= 0:
+                errs["amount"] = "Informe um valor maior que zero."
+            elif amount > 1e12:
+                errs["amount"] = "Valor fora dos limites."
+            else:
+                out["amount"] = float(amount)
+        elif kind == "tx":
+            ticker = str(body.get("ticker") or "").strip().upper()
+            if not _TICKER_RE.match(ticker):
+                errs["ticker"] = ("Ticker inválido — use o padrão B3 "
+                                  "(ex: POMO4, PETR4, BOVA11).")
+            else:
+                out["ticker"] = ticker
+            ttype = str(body.get("tx_type") or "").strip().lower()
+            if ttype not in ("buy", "sell"):
+                errs["tx_type"] = "Tipo deve ser compra ou venda."
+            else:
+                out["tx_type"] = ttype
+            q = _num(body.get("quantity"))
+            if q is None or q <= 0 or q > _QTY_MAX:
+                errs["quantity"] = "Quantidade deve ser um número maior que zero."
+            else:
+                out["quantity"] = q
+            # [v2.0.10] price_mode: 'market' books the CURRENT price when
+            # the occurrence fires (the user's "at the current price at
+            # the time"); 'fixed' books the rule's own price.
+            pmode = str(body.get("price_mode") or "market").strip().lower()
+            if pmode not in ("market", "fixed"):
+                errs["price_mode"] = "Preço deve ser 'mercado' ou 'fixo'."
+            else:
+                out["price_mode"] = pmode
+                if pmode == "fixed":
+                    p = _num(body.get("price"))
+                    if p is None or p <= 0 or p > _PX_MAX:
+                        errs["price"] = ("Informe o preço fixo (maior que "
+                                         "zero).")
+                    else:
+                        out["price"] = float(p)
+                else:
+                    out["price"] = None
+            fees = _num(body.get("fees"))
+            if fees is None:
+                fees = 0.0
+            if fees is None or fees < 0 or fees > _PX_MAX:
+                errs["fees"] = "Taxas devem ser um número maior ou igual a zero."
+            else:
+                out["fees"] = float(fees)
+
+        dom = body.get("day_of_month")
+        if isinstance(dom, str) and dom.strip():
+            dom = _num(dom)
+        if dom is None or not isinstance(dom, (int, float)) \
+                or isinstance(dom, bool) or int(dom) != dom \
+                or int(dom) < 0 or int(dom) > 31:
+            errs["day_of_month"] = ("Dia do mês deve ser 1–28, ou 0/29/30/31 "
+                                    "= sempre no último dia do mês.")
+        else:
+            out["day_of_month"] = int(dom)
+
+        start = str(body.get("start_date") or "").strip()
+        if not _ISO_DATE_RE.match(start):
+            errs["start_date"] = "Data inicial inválida (use AAAA-MM-DD)."
+        else:
+            out["start_date"] = start
+        end = str(body.get("end_date") or "").strip()
+        if end:
+            if not _ISO_DATE_RE.match(end):
+                errs["end_date"] = "Data final inválida (use AAAA-MM-DD)."
+            elif end < start:
+                errs["end_date"] = "A data final deve vir depois da inicial."
+            else:
+                out["end_date"] = end
+        else:
+            out["end_date"] = None
+
+        out["enabled"] = bool(body.get("enabled", True))
+        out["note"] = str(body.get("note") or "").strip()[:200]
+        return out, errs
+
+    @staticmethod
+    def _recurrence_label(store: dict, r: dict) -> str:
+        """Short PT-BR label for toasts/logs (the _tx_label pattern)."""
+        account = next((a for a in store.get("accounts", [])
+                         if a.get("id") == r.get("account_id")), None)
+        where = (account or {}).get("name") or "conta"
+        dom = r.get("day_of_month") or 0
+        when = "todo dia " + (str(dom) if dom else "último") + " do mês"
+        if r.get("kind") == "fund":
+            what = ("aporte de " + _px(r.get("amount"))
+                    if r.get("fund_kind") == "deposit"
+                    else "retirada de " + _px(r.get("amount")))
+        else:
+            verb = "compra" if r.get("tx_type") == "buy" else "venda"
+            what = (verb + " de " + _qty(r.get("quantity") or 0.0)
+                    + " " + (r.get("ticker") or ""))
+        return f"{what} · {where} · {when}"
+
+    @staticmethod
+    def _occurrence_date(year: int, month: int, day_of_month: int) -> date:
+        """The rule's date in (year, month) — 0/29/30/31 clamp to the
+        month's LAST day (todo dia 31 = every month, short or long)."""
+        last = calendar.monthrange(year, month)[1]
+        return date(year, month, min(day_of_month, last) if day_of_month
+                    else last)
+
+    def _next_occurrence(self, r: dict, after: date) -> date | None:
+        """The first occurrence strictly AFTER ``after`` (None = done:
+        past end_date). A cheap calendar walk — at most ~13 steps."""
+        end = (date.fromisoformat(r["end_date"])
+               if r.get("end_date") else None)
+        y, m = after.year, after.month
+        for _ in range(14):
+            occ = self._occurrence_date(y, m, r["day_of_month"])
+            if occ > after:
+                if end is not None and occ > end:
+                    return None
+                return occ
+            m += 1
+            if m > 12:
+                m, y = 1, y + 1
+        return None
+
+    def _recurrence_public(self, store: dict, r: dict,
+                           today: date) -> dict:
+        """The API/Agenda row for one rule (id, next occurrence, label)."""
+        last_done = (date.fromisoformat(r["last_done"])
+                     if r.get("last_done") else None)
+        nxt = self._next_occurrence(r, last_done or
+                                    (date.fromisoformat(r["start_date"])
+                                     - timedelta(days=1)))
+        account = next((a for a in store.get("accounts", [])
+                        if a.get("id") == r.get("account_id")), None)
+        return {
+            "id": r.get("id"),
+            "kind": r.get("kind"),
+            "account_id": r.get("account_id"),
+            "account": (account or {}).get("name") or "—",
+            "fund_kind": r.get("fund_kind"),
+            "amount": r.get("amount"),
+            "ticker": r.get("ticker"),
+            "tx_type": r.get("tx_type"),
+            "quantity": r.get("quantity"),
+            "price_mode": r.get("price_mode"),
+            "price": r.get("price"),
+            "fees": r.get("fees"),
+            "day_of_month": r.get("day_of_month"),
+            "start_date": r.get("start_date"),
+            "end_date": r.get("end_date"),
+            "enabled": bool(r.get("enabled", True)),
+            "note": r.get("note") or "",
+            "last_done": r.get("last_done") or "",
+            "next_date": (nxt.isoformat() if nxt else ""),
+            # BR-formatted cells for the UI (the agenda row pattern).
+            "next_br": (nxt.strftime("%d/%m/%Y") if nxt else "—"),
+            "amount_br": (_brl2(r.get("amount"))
+                          if isinstance(r.get("amount"), (int, float)) else None),
+            "price_br": (_px(r.get("price"))
+                         if isinstance(r.get("price"), (int, float)) else None),
+            "quantity_br": (_qty(r.get("quantity") or 0.0)
+                            if r.get("kind") == "tx" else None),
+            "end_br": (_fmt_date(r.get("end_date"))
+                       if r.get("end_date") else None),
+            "day_label": ("todo dia " + (str(r.get("day_of_month"))
+                          if r.get("day_of_month") else "último")
+                          + " do mês"),
+            "active": bool(r.get("enabled", True)) and nxt is not None,
+        }
+
+    def recurrences_public(self) -> list[dict]:
+        """Every rule (public rows) — the Agenda's 🔁 block + manage."""
+        store = self._snapshot()
+        today = date.today()
+        return [self._recurrence_public(store, r, today)
+                for r in store.get("recurrences", [])]
+
+    def create_recurrence(self, body: dict) -> dict:
+        with self._lock:
+            guard = self._write_guard()
+            if guard:
+                return guard
+            self._maybe_reload()
+            guard = self._write_guard()
+            if guard:
+                return guard
+            fields, errs = self._validate_recurrence(self._store, body)
+            if errs:
+                return {"ok": False, "errors": errs}
+            rule = {"id": _new_id(),
+                    "created_at": _now_iso(),
+                    "last_done": "", **fields}
+            self._store["recurrences"].append(rule)
+            self._save()
+            label = self._recurrence_label(self._store, rule)
+        self._syslog("info", f"agendamento criado: {label}")
+        return {"ok": True, "recurrence": label}
+
+    def update_recurrence(self, rule_id: str, body: dict) -> dict:
+        with self._lock:
+            guard = self._write_guard()
+            if guard:
+                return guard
+            self._maybe_reload()
+            guard = self._write_guard()
+            if guard:
+                return guard
+            rule = next((r for r in self._store["recurrences"]
+                         if r.get("id") == rule_id), None)
+            if rule is None:
+                return {"ok": False, "_error": "Agendamento não encontrado."}
+            merged = dict(rule)
+            # last_done survives an edit EXCEPT when the schedule moved
+            # back in time (the user edited the start/day to re-fire).
+            for k, v in body.items():
+                if k in ("account_id", "kind", "fund_kind", "amount",
+                         "ticker", "tx_type", "quantity", "price_mode",
+                         "price", "fees", "day_of_month", "start_date",
+                         "end_date", "enabled", "note"):
+                    merged[k] = v
+            fields, errs = self._validate_recurrence(self._store, merged)
+            if errs:
+                return {"ok": False, "errors": errs}
+            if merged.get("start_date", "") > rule.get("last_done", ""):
+                fields["last_done"] = ""
+            else:
+                fields["last_done"] = rule.get("last_done", "")
+            rule.update(fields)
+            self._save()
+            label = self._recurrence_label(self._store, rule)
+        self._syslog("info", f"agendamento editado: {label}")
+        return {"ok": True, "recurrence": label}
+
+    def delete_recurrence(self, rule_id: str) -> dict:
+        with self._lock:
+            guard = self._write_guard()
+            if guard:
+                return guard
+            self._maybe_reload()
+            guard = self._write_guard()
+            if guard:
+                return guard
+            rule = next((r for r in self._store["recurrences"]
+                         if r.get("id") == rule_id), None)
+            if rule is None:
+                return {"ok": False, "_error": "Agendamento não encontrado."}
+            self._store["recurrences"] = [r for r in
+                                          self._store["recurrences"]
+                                          if r.get("id") != rule_id]
+            self._save()
+            label = self._recurrence_label(self._store, rule)
+        self._syslog("info", f"agendamento excluído: {label}")
+        return {"ok": True}
+
+    def _price_at(self, ticker: str, day_iso: str) -> tuple[float, str] | None:
+        """(price, source) for ``ticker`` at ``day_iso`` — the live quote
+        map when the day is TODAY (the user's "current price at the
+        time"), else the last cotahist close ≤ the day."""
+        try:
+            day = date.fromisoformat(day_iso)
+        except ValueError:
+            return None
+        if day >= date.today():
+            self._refresh_quotes({ticker})
+            q = self._quote(ticker) or {}
+            # [v2.0.10] the quote rows carry "close" (the quotes_for
+            # contract — position_detail reads the same key).
+            price = q.get("close") or q.get("price")
+            if price and price > 0:
+                return (float(price), "cotação")
+        # cotahist: the last close ON or BEFORE the day (weekends/holidays
+        # carry no bar — the previous close is the honest price).
+        try:
+            from skills.b3.price.engines import ohlcv_series
+            rows = ohlcv_series(ticker, day_iso, day_iso) or []
+            if rows:
+                return (float(rows[-1]["close"]), "cotahist")
+            past = (day - timedelta(days=12)).isoformat()
+            rows = ohlcv_series(ticker, past, day_iso) or []
+            if rows:
+                return (float(rows[-1]["close"]), "cotahist")
+        except Exception:
+            pass
+        return None
+
+    def price_for_date(self, ticker: str, day_iso: str) -> dict:
+        """The ➕ Transação form's price lookup (ticker + date → price)."""
+        ticker = str(ticker or "").strip().upper()
+        if not _TICKER_RE.match(ticker):
+            return {"ok": False, "_error": "Ticker inválido."}
+        hit = self._price_at(ticker, day_iso)
+        if not hit:
+            return {"ok": True, "ticker": ticker, "date": day_iso,
+                    "price": None, "source": None}
+        return {"ok": True, "ticker": ticker, "date": day_iso,
+                "price": hit[0], "source": hit[1]}
+
+    def run_recurrences(self, today: date | None = None) -> int:
+        """Materialize every due occurrence (idempotent — one per day).
+
+        Called from the portfolio reads (page loads), app boot and the
+        hourly daemon. For each enabled rule, every occurrence from
+        (last_done, today] becomes a real tx/fund row dated its own
+        day; the rule's last_done advances so a second run in the same
+        day is a no-op. A 'market' occurrence with no price available
+        retries on the next run (last_done stays put for that day).
+        Returns the number of rows materialized.
+        """
+        today = today or date.today()
+        made = 0
+        with self._lock:
+            self._maybe_reload()
+            if self._load_error:
+                return 0
+            rules = [r for r in self._store.get("recurrences", [])
+                     if r.get("enabled", True)]
+            for rule in rules:
+                try:
+                    after = (date.fromisoformat(rule["last_done"])
+                             if rule.get("last_done") else
+                             date.fromisoformat(rule["start_date"])
+                             - timedelta(days=1))
+                except ValueError:
+                    continue               # hand-edited bad dates — skip
+                end = (date.fromisoformat(rule["end_date"])
+                       if rule.get("end_date") else None)
+                # Walk every due occurrence (a late open books each month
+                # at its OWN date, not today's).
+                for _ in range(400):       # bounded: ~33 years of months
+                    occ = self._next_occurrence(rule, after)
+                    if occ is None or occ > today:
+                        break
+                    account = self._account(self._store,
+                                            rule.get("account_id") or "")
+                    if account is None:
+                        break              # account deleted — rule stops
+                    note = (rule.get("note") or "").strip()
+                    if rule.get("kind") == "fund":
+                        fund = {"id": _new_id(),
+                                "seq": self._next_seq(self._store),
+                                "created_at": _now_iso(),
+                                "account_id": rule["account_id"],
+                                "date": occ.isoformat(),
+                                "kind": rule.get("fund_kind"),
+                                "amount": float(rule.get("amount") or 0.0),
+                                "note": note or "🔁 agendamento"}
+                        self._store["funds"].append(fund)
+                        _reconcile_fund(fund)
+                        made += 1
+                        self._syslog("info",
+                                     "movimentação agendada registrada: "
+                                     + self._fund_label(fund))
+                    else:
+                        price = rule.get("price")
+                        source = "preço fixo"
+                        if rule.get("price_mode") != "fixed":
+                            hit = self._price_at(rule["ticker"],
+                                                 occ.isoformat())
+                            if not hit:
+                                # No price yet (market closed / not synced)
+                                # — stop HERE; this day retries next run.
+                                break
+                            price, source = hit[0], hit[1]
+                        tx = {"id": _new_id(),
+                              "seq": self._next_seq(self._store),
+                              "created_at": _now_iso(),
+                              "account_id": rule["account_id"],
+                              "ticker": rule.get("ticker") or "",
+                              "type": rule.get("tx_type") or "buy",
+                              "date": occ.isoformat(),
+                              "quantity": float(rule.get("quantity") or 0.0),
+                              "price": float(price),
+                              "fees": float(rule.get("fees") or 0.0),
+                              "note": (note or "🔁 agendamento")
+                                      + (f" ({source})" if rule.get(
+                                          "price_mode") != "fixed" else "")}
+                        self._store["txs"].append(tx)
+                        _reconcile_tx(tx)
+                        self._ensure_ticker_meta(self._store, tx["ticker"])
+                        made += 1
+                        self._syslog("info",
+                                     "transação agendada registrada: "
+                                     + self._tx_log(tx, "automática"))
+                    after = occ
+                    rule["last_done"] = occ.isoformat()
+                # end_date reached with nothing more due → fine, the
+                # public row answers active=False.
+        if made:
+            self._save()
+        return made
+
+    def _recurrence_tick(self) -> None:
+        """Fire-and-forget materialization on the read paths (page
+        loads). Cheap when nothing is due (a per-rule date compare); a
+        due occurrence writes the row + one _save."""
+        try:
+            self.run_recurrences()
+        except Exception as e:      # never fail a read for the scheduler
+            print(f"[webui] recurrence tick failed: {e}\n"
+                  f"{traceback.format_exc()}", file=sys.stderr)
+
+    # ════════════════════════════════════════════════════════════════════════
     # Notas de Corretagem — import (bulk, dedup, single save) / undo
     # [v1.22.2] webui/services/nota_import.py owns the PDF → trades
     # parsing; THIS method owns the write: all-or-nothing, one atomic
@@ -2079,7 +2533,11 @@ class PortfolioService:
         Warms the quote map for the held/watched tickers first (ONE fast
         quotes_for) so the ticker table can fall back to cotahist's
         corp_name when the CVM metadata is still empty/partial.
+        [v2.0.10] The 🔁 recurrence materializer rides every read path
+        (state/directory/positions) — opening the Carteira books every
+        due agendamento at its own date.
         """
+        self._recurrence_tick()
         snap = self._snapshot()
         with self._lock:
             store_error = self._load_error
@@ -2107,6 +2565,9 @@ class PortfolioService:
                 "tickers": tickers,
                 # [v1.22.3] Price alerts (the Gerenciar + banner UI).
                 "alerts": snap.get("alerts") or [],
+                # [v2.0.10] 🔁 recurrence rules (the Agenda's block).
+                "recurrences": [self._recurrence_public(snap, r, date.today())
+                                for r in snap.get("recurrences") or []],
                 # [v1.22] Degraded-store banner (corrupt file on disk —
                 # writes refused). Null when healthy.
                 "store_error": store_error}
@@ -2468,6 +2929,7 @@ class PortfolioService:
         return list(snap["accounts"])
 
     def positions(self, scope: str) -> dict:
+        self._recurrence_tick()
         """The Carteira page payload: KPIs + position rows + totals + txs."""
         snap = self._snapshot()
         accounts = self._scope_accounts(snap, scope)
@@ -3028,6 +3490,7 @@ class PortfolioService:
     # ── the Carteira landing/user pages payload ──────────────────────────────
 
     def directory(self) -> dict:
+        self._recurrence_tick()
         """[v1.21 fix 1] Users → accounts tree with live KPIs.
 
         Powers the Carteira landing page (the USERS cards — totals of

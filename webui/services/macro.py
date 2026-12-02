@@ -513,12 +513,17 @@ class MacroService:
             rows = [[_br_month(m["ref_date"]),
                      _pct(_annualize(m["value"]) if annualize else m["value"])]
                     for m in monthly]
-            sections.append(table_section(
+            tbl = table_section(
                 f"{label} — mensal (fim do mês)",
                 ["Mês", f"Valor ({unit})"], rows,
                 description="Última observação de cada mês"
                             + (" anualizada (base 252)." if annualize else "."),
-            ))
+            )
+            # [v2.0.10] The five monthly tables render SIDE BY SIDE (the
+            # user's ask) — consecutive layout=side-by-side sections share
+            # one responsive grid row in valSectionsHtml.
+            tbl["layout"] = "side-by-side"
+            sections.append(tbl)
         return {"status": "ok", "kpis": kpis, "sections": sections}
 
     # ── Inflação ────────────────────────────────────────────────────────────
@@ -591,10 +596,13 @@ class MacroService:
             last24.reverse()
             rows = [[_br_month(r["ref_date"]), _pct(r.get("value")),
                      _pct(r.get("acum_12m"))] for r in last24]
-            sections.append(table_section(
+            tbl = table_section(
                 f"{name} — mensal", ["Mês", "Mês (%)", "Acum. 12m (%)"],
                 rows, description="Últimos 24 meses.",
-            ))
+            )
+            # [v2.0.10] Same side-by-side contract as the juros tables.
+            tbl["layout"] = "side-by-side"
+            sections.append(tbl)
         return {"status": "ok", "kpis": kpis, "sections": sections}
 
     # ── Câmbio ──────────────────────────────────────────────────────────────

@@ -4523,7 +4523,12 @@ function valSectionsHtml(sections, panel) {
            '<div class="reg-title">' + valEsc(sec.title || '') + '</div></div>';
       if (sec.description) h += '<div class="val-desc">' + valEsc(sec.description) + '</div>';
       if (sec.price_range_selector) h += valRangeBarHtml();
-      h += '<div class="chart-container"><canvas data-val-chart="' + idx + '"' +
+      // [v2.0.10] The section's own chart height (px) — a server-side
+      // ask ("increase the height of charts X and Y by 50%") that
+      // rides as data instead of a new CSS rule per chart.
+      var hstyle = (sec.chart_height && isFinite(sec.chart_height))
+        ? ' style="height:' + parseInt(sec.chart_height, 10) + 'px"' : '';
+      h += '<div class="chart-container"' + hstyle + '><canvas data-val-chart="' + idx + '"' +
            (sec.price_range_selector ? ' data-val-range="1"' : '') +
            '></canvas></div></div>';
     });
@@ -4540,6 +4545,24 @@ function valSectionsHtml(sections, panel) {
       html += '<div class="val-pair-grid">' + valSectionHtml(sec) + valSectionHtml(nxt) + '</div>';
       i++;  // the paired section is consumed
       continue;
+    }
+    // [v2.0.10] layout=side-by-side — CONSECUTIVE sections marked with it
+    // share one responsive grid row (the user's ask: the macro Juros
+    // Selic/CDI/Meta Copom/TR/Selic acumulada and the Inflação
+    // IPCA/IGP-M monthly tables "display side by side" instead of one
+    // long vertical stack). Two+ in a row → the grid; a lone one
+    // renders alone (no behavior change for unmarked payloads).
+    if (sec && sec.layout === 'side-by-side') {
+      var group = [sec];
+      while (secs[i + 1] && secs[i + 1].layout === 'side-by-side'
+             && secs[i + 1].type !== 'chart') {
+        group.push(secs[++i]);
+      }
+      if (group.length > 1) {
+        html += '<div class="val-side-grid">' +
+          group.map(valSectionHtml).join('') + '</div>';
+        continue;
+      }
     }
     html += valSectionHtml(sec);
   }
@@ -4595,15 +4618,36 @@ window.valChartRange = function(btn) {
     // month from the window.
     var _firstLbl = String(full.labels[0] || '');
     if (/^\d{4}-\d{2}$/.test(_firstLbl)) iso = iso.slice(0, 7);
-    for (var i = 0; i < full.labels.length; i++) {
-      if (String(full.labels[i]) >= iso) { start = i; break; }
+    // [v2.0.10] Direction-aware (the external review's 1.5): the
+    // horizontal composition charts reverse their labels (NEWEST
+    // first), so "find the first label ≥ cutoff" always matched index 0
+    // and the range buttons filtered nothing. Descending labels slice
+    // from the last in-window index to the END (the newest tail is
+    // already at the front); ascending labels slice from the first
+    // in-window index to the end, as always.
+    var descending = full.labels.length >= 2 &&
+      String(full.labels[0]) > String(full.labels[full.labels.length - 1]);
+    if (descending) {
+      // newest→oldest: the in-window labels are a PREFIX of the array —
+      // cut at the first label older than the cutoff.
+      start = 0;
+      end = full.labels.length;
+      for (var j = 0; j < full.labels.length; j++) {
+        if (String(full.labels[j]) < iso) { end = j; break; }
+      }
+      if (end < 1) end = 1;   // never an empty chart
+    } else {
+      for (var i = 0; i < full.labels.length; i++) {
+        if (String(full.labels[i]) >= iso) { start = i; break; }
+      }
+      if (start >= full.labels.length) start = Math.max(0, full.labels.length - 1);
     }
-    if (start >= full.labels.length) start = Math.max(0, full.labels.length - 1);
   }
   var chart = cv._chart;
-  chart.data.labels = full.labels.slice(start);
+  var sliceEnd = (typeof end === 'number') ? end : full.labels.length;
+  chart.data.labels = full.labels.slice(start, sliceEnd);
   chart.data.datasets.forEach(function(ds, di) {
-    if (full.data[di]) ds.data = full.data[di].slice(start);
+    if (full.data[di]) ds.data = full.data[di].slice(start, sliceEnd);
   });
   chart.update('none');
   Array.prototype.forEach.call(btn.parentNode.querySelectorAll('.range-btn'), function(b) {
@@ -4791,7 +4835,15 @@ function valSectionHtml(sec) {
           // space between; the tooltip carries the from→to story.
           var dcls = cell.delta.dir === 1 ? 'val-pos' : 'val-neg';
           var dtip = cell.tooltip || '';
-          h += '<td class="val-val"' + (dtip ? ' title="' + valEsc(dtip) + '"' : '') +
+          // [v2.0.10] data-sort-value carries the COUNT (the external
+          // review's 1.6: the delta + count cell text reads
+          // "+3 1.200" and _valSortKey parsed the whole textContent as
+          // 31.200 — the sorted number was fabricated; the attribute
+          // now wins over textContent).
+          var sortv = (cell.text === null || cell.text === undefined)
+            ? '' : String(cell.text);
+          h += '<td class="val-val" data-sort-value="' + valEsc(sortv) + '"' +
+               (dtip ? ' title="' + valEsc(dtip) + '"' : '') +
                '><span class="' + dcls + '">' + valEsc(String(cell.delta.text)) +
                '</span> ' + valNumHtml(cell.text == null ? '—' : String(cell.text)) +
                '</td>';
@@ -5550,13 +5602,18 @@ function initSyncButtons() {
       return;
     }
     // [v1.5 fix1] "Sincronizar tudo" — one POST, stale sources only.
+    // [v2.0.10] data-force rides the "Forçar sincronização" twin — the
+    // same POST with ?force=1 syncs EVERY source regardless of the
+    // freshness window (the user's ask: the 24h limit kept answering
+    // "Tudo atualizado" right after a sync with no way to re-run).
     var allBtn = e.target && e.target.closest ? e.target.closest('.sync-all-btn') : null;
     if (allBtn) {
       if (allBtn.disabled) return;
       allBtn.disabled = true;
       var origAll = allBtn.textContent;
       allBtn.textContent = 'Sincronizando…';
-      fetch('/api/webui/sync/all', { method: 'POST' })
+      var forcedAll = allBtn.getAttribute('data-force') === '1';
+      fetch('/api/webui/sync/all' + (forcedAll ? '?force=1' : ''), { method: 'POST' })
         .then(function(r) { return r.json(); })
         .then(function(res) {
           if (res && res._error) { allBtn.textContent = 'Erro'; return; }
@@ -5986,7 +6043,17 @@ function initSettingsPage() {
       updatePillDirty();
       updateBar();
     }
-    root.querySelectorAll('[data-key]').forEach(function(el) {
+    // [v2.0.10] FIX (the user's "settings save isn't saving"): the
+    // selector used to be '[data-key]' — but the ROW divs also carry
+    // data-key, so input/change listeners landed on them too. Every edit
+    // then ran onEdit TWICE: once on the control (this.value = the typed
+    // value) and once on the row DIV as the event bubbled (a div has no
+    // .value → undefined) — the LAST write won, state.values[key] became
+    // undefined, JSON.stringify() dropped the key and the PUT shipped an
+    // EMPTY {} body → 400 "Corpo inválido" → nothing ever saved. The
+    // selector now matches ONLY the form controls (input/select/textarea
+    // carrying data-key), never the row wrappers.
+    root.querySelectorAll('input[data-key], select[data-key], textarea[data-key]').forEach(function(el) {
       el.addEventListener('input', onEdit);
       el.addEventListener('change', onEdit);
     });
@@ -6429,6 +6496,13 @@ function renderMacroSubtab(panel, data) {
   }
   panel._valChartCfgs = {};
   var html = '';
+  // [v2.0.10] The 🛰️ freshness line rides the MACRO subtabs too (the
+  // review round's minimax 3: the line existed only on the overviews —
+  // click "Selic"/"IPCA" and the same source's staleness warning
+  // vanished; the per-slug payloads carry it since this round).
+  if (data.freshness) {
+    html += '<div class="fin-cache-note fin-freshness">' + esc(data.freshness) + '</div>';
+  }
   if (data.kpis && data.kpis.length) html += valKpisHtml(data.kpis);
   html += valSectionsHtml(data.sections || [], panel);
   panel.innerHTML = html || '<div class="loading">Sem dados</div>';
@@ -8628,12 +8702,17 @@ function initHomeGridsSync() {
 // Benefits every tab that marks a table sortable, not just Opções.
 function _valSortKey(cell) {
   var el = cell.querySelector ? cell : null;
-  // [v1.10] First-column cells carry a tooltip ⓘ marker INSIDE the cell
-  // ("03/11/2026 ⓘ") — strip it, or the anchored date regexes below never
-  // match and dates fall back to lexicographic order (01/12/2026 sorting
-  // before 05/01/2024 — not chronological). Affects every sortable table
-  // whose first column has a tooltip.
-  var text = (el ? el.textContent : String(cell)).replace(/\s*ⓘ/g, '').trim();
+  // [v2.0.10] data-sort-value WINS over textContent (the external
+  // review's 1.6): a cell that renders TWO numbers ("+3 1.200" — the
+  // delta before the count) sorts by the embedded value, not by a
+  // fabricated parse of the whole text. The attribute's text falls
+  // through the SAME parsers below (BR numbers, dates, months — no
+  // second parser to drift).
+  var dsv = (el && el.getAttribute)
+    ? el.getAttribute('data-sort-value') : null;
+  var text = (dsv !== null && String(dsv).trim() !== '')
+    ? String(dsv)
+    : (el ? el.textContent : String(cell)).replace(/\s*ⓘ/g, '').trim();
   if (!text || text === '-' || text === '—') return null;
   // [v2.0.8] Signed + quantified values read as numbers — the external
   // review's finding: a leading '+' ("+1,25%", "+R$ 1.234,56") or a
@@ -9806,12 +9885,20 @@ function initCarteiraPage() {
   function loadCaixa() {
     var box = $('cart-caixa');
     if (!box) return;
+    // [v2.0.10] The flight token (the external review's 1.10): a slow
+    // in-flight response for account A used to land AFTER the switch to
+    // account B and overwrite B's freshly rendered pane — every lazy
+    // view now bumps its own counter and a superseded flight (success
+    // OR rejection) renders nothing.
+    var gen = (st.caixaGen = (st.caixaGen || 0) + 1);
     box.innerHTML = '<span class="loading">⏳ Calculando o caixa…</span>';
     api('GET', '/funds?scope=' + encodeURIComponent(scopeStr()))
       .then(function(res) {
+        if (gen !== st.caixaGen) return;
         renderCaixa(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
       })
       .catch(function(err) {
+        if (gen !== st.caixaGen) return;
         renderCaixa({ _error: 'Erro: ' + err.message });
       });
   }
@@ -9897,6 +9984,9 @@ function initCarteiraPage() {
     $('cart-fund-date').value = f ? isoToBr(f.date) : todayBr();
     setMoney($('cart-fund-amount'), f ? f.raw_amount : null);
     $('cart-fund-note').value = f ? (f.note || '') : '';
+    // [v2.0.10] The 🔁 repeat fields reset every open; edit hides the
+    // block (an existing movement never becomes a rule from here).
+    resetRepeatFields('cart-fund', !!f);
     fieldErrs(m, {});
     $('cart-fund-msg').textContent = '';
     m.showModal();
@@ -9905,6 +9995,13 @@ function initCarteiraPage() {
 
   function saveFund() {
     var m = $('cart-fund-modal');
+    // [v2.0.10] 🔁 monthly branch — a NEW movement with "Todo mês"
+    // becomes a recurrence RULE (nothing booked now; each month's
+    // aporte/retirada lands on its own day).
+    if (!st.editFund && $('cart-fund-repeat-mode')
+        && $('cart-fund-repeat-mode').value === 'monthly') {
+      return saveFundRecurrence(m);
+    }
     var iso = brToIso($('cart-fund-date').value);
     var body = {
       account_id: $('cart-fund-account').value,
@@ -9931,6 +10028,49 @@ function initCarteiraPage() {
     });
   }
 
+  // [v2.0.10] 🔁 The movement recurrence save (the saveFund monthly
+  // branch's body).
+  function saveFundRecurrence(m) {
+    var iso = brToIso($('cart-fund-date').value);
+    if (!iso) {
+      fieldErrs(m, { date: 'Data inválida — use dd/mm/aaaa (a primeira data).' });
+      return;
+    }
+    var amount = parseBr($('cart-fund-amount').value);
+    if (amount === null || amount <= 0) {
+      fieldErrs(m, { amount: 'Informe um valor maior que zero.' });
+      $('cart-fund-msg').textContent = 'Informe o valor do agendamento.';
+      return;
+    }
+    var endIso = parseRepeatEnd(m, 'cart-fund');
+    if (endIso === false) return;
+    api('POST', '/recurrences', {
+      kind: 'fund',
+      account_id: $('cart-fund-account').value,
+      fund_kind: $('cart-fund-kind').value,
+      amount: amount,
+      day_of_month: parseInt($('cart-fund-repeat-day').value, 10) || 0,
+      start_date: iso,
+      end_date: endIso || '',
+      note: $('cart-fund-note').value,
+    }).then(function(res) {
+      if (!res.ok) {
+        fieldErrs(m, res.j);
+        $('cart-fund-msg').textContent = (res.j && res.j._error) || '';
+        return;
+      }
+      m.close();
+      st.pendingNote = { text: '🔁 Agendamento criado — ' +
+        (res.j && res.j.recurrence || '') + '. Acompanhe na aba 📅 Agenda.',
+        until: Date.now() + 15000 };
+      reload();
+      if (st.view === 'caixa') loadCaixa();
+      if (st.view === 'agenda') loadAgenda();
+    }).catch(function() {
+      $('cart-fund-msg').textContent = 'Erro de rede.';
+    });
+  }
+
   function confirmDeleteFund(id) {
     var f = (st.fundRows || {})[id];
     askConfirm('🗑️ Excluir movimentação',
@@ -9940,9 +10080,15 @@ function initCarteiraPage() {
       '<span class="cart-warn-line">ℹ️ O saldo e o Retorno total são ' +
       'recalculados.</span>',
       '🗑️ Excluir', function() {
+        // [v2.0.10] .catch joins (the external review's O4): a network
+        // failure (server restarting, offline) used to be a silent
+        // unhandled rejection — the row stayed and the delete looked
+        // done. saveFund's own catch pattern copied verbatim.
         api('DELETE', '/funds/' + id).then(function(res) {
           if (!res.ok) window.alert((res.j && res.j._error) || 'Erro ao excluir.');
           else reload();
+        }).catch(function() {
+          window.alert('Erro de rede — a movimentação NÃO foi excluída.');
         });
       });
   }
@@ -9951,12 +10097,16 @@ function initCarteiraPage() {
   function loadAgenda() {
     var box = $('cart-agenda');
     if (!box) return;
+    // [v2.0.10] same flight token as loadCaixa (the review's 1.10).
+    var gen = (st.agendaGen = (st.agendaGen || 0) + 1);
     box.innerHTML = '<span class="loading">⏳ Montando a agenda…</span>';
     api('GET', '/agenda?scope=' + encodeURIComponent(scopeStr()))
       .then(function(res) {
+        if (gen !== st.agendaGen) return;
         renderAgenda(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
       })
       .catch(function(err) {
+        if (gen !== st.agendaGen) return;
         renderAgenda({ _error: 'Erro: ' + err.message });
       });
   }
@@ -9968,9 +10118,16 @@ function initCarteiraPage() {
       box.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
       return;
     }
-    if (j.empty === 'no_txs') {
+    // [v2.0.10] The 🔁 agendamentos ride the same payload — an empty
+    // proventos agenda is NOT empty when rules exist (mistral's O3:
+    // the no_txs copy assumed holdings; the Caixa pattern now keys
+    // the empty state on BOTH being absent).
+    var rules = j.recurrences || [];
+    if (j.empty && !rules.length) {
       box.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
-        '<p>Registre transações para ver a agenda de proventos.</p></div>';
+        '<p>' + (j.empty === 'no_users' ? 'Crie um usuário e uma conta para começar.'
+          : j.empty === 'no_accounts' ? 'Crie uma conta para começar.'
+          : 'Registre transações para ver a agenda de proventos.') + '</p></div>';
       return;
     }
     var html = kpiCardsHtml(j.kpis);
@@ -10005,6 +10162,56 @@ function initCarteiraPage() {
         '<p>Nenhuma data de pagamento futura para os tickers que este ' +
         'escopo mantém — a agenda cresce quando as empresas anunciam.</p></div>';
     }
+    // [v2.0.10] 🔁 Agendamentos — the monthly Movimentações/Transações
+    // rules: next date, what lands, market/fixed price, pause/resume,
+    // delete. One block, the same table look.
+    if (rules.length) {
+      st.recRows = {};
+      rules.forEach(function(r) { st.recRows[r.id] = r; });
+      html += '<div class="cart-sec-head"><h3>🔁 Agendamentos automáticos' +
+        '</h3><button class="cart-btn" data-act="tx" ' +
+        'title="Agendar uma transação mensal (➕ Transação → Todo mês)">➕ Transação</button> ' +
+        '<button class="cart-btn" data-act="fund" ' +
+        'title="Agendar um aporte/retirada mensal (➕ Movimentação → Todo mês)">➕ Movimentação</button></div>';
+      html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<th>Próxima</th><th>O que acontece</th><th>Conta</th><th>Preço</th>' +
+        '<th>Até</th><th>Situação</th><th></th></tr></thead><tbody>' +
+        rules.map(function(r) {
+          var what = r.kind === 'fund'
+            ? (r.fund_kind === 'deposit' ? '➕ Aporte' : '➖ Retirada') +
+              ' <b>' + valNumHtml(r.amount_br || r.amount) + '</b>'
+            : (r.tx_type === 'buy' ? '✅ Compra' : '❌ Venda') +
+              ' <b>' + esc(r.quantity_br || r.quantity) + '</b> ' +
+              '<a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+              esc(r.ticker) + '</a>';
+          var price = r.kind !== 'fund'
+            ? (r.price_mode === 'fixed'
+               ? 'fixo ' + valNumHtml(r.price_br || r.price)
+               : 'mercado na data')
+            : '—';
+          return '<tr>' +
+            '<td><b>' + esc(r.next_br) + '</b></td>' +
+            '<td>' + what + ' <span class="muted">(' + esc(r.day_label) + ')</span></td>' +
+            '<td class="cart-name" title="' + esc(r.account) + '">' + esc(r.account) + '</td>' +
+            '<td>' + price + '</td>' +
+            '<td>' + (r.end_date ? esc(r.end_br || r.end_date) : '—') + '</td>' +
+            '<td>' + (r.enabled
+                ? (r.active ? '▶️ Ativo' : '✅ Concluído')
+                : '⏸️ Pausado') + '</td>' +
+            '<td><button class="cart-icon-btn" data-rt="' + esc(r.id) +
+              '" title="' + (r.enabled ? 'Pausar' : 'Retomar') + '">' +
+              (r.enabled ? '⏸️' : '▶️') + '</button> ' +
+              '<button class="cart-icon-btn" data-rd="' + esc(r.id) +
+              '" title="Excluir agendamento">🗑️</button></td></tr>';
+        }).join('') + '</tbody></table></div>' +
+        '<ul class="cart-notes-list"><li>ℹ️ No dia de cada agendamento o ' +
+        'lançamento é registrado automaticamente (a transação pelo preço ' +
+        'do mercado na data, quando "mercado na data"). Se o app estiver ' +
+        'fechado, o lançamento entra na primeira abertura do dia — sempre ' +
+        'datado o dia certo.</li></ul>';
+    } else {
+      st.recRows = {};
+    }
     if ((j.notes || []).length) {
       html += '<ul class="cart-notes-list">' +
         j.notes.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
@@ -10013,16 +10220,61 @@ function initCarteiraPage() {
     box.innerHTML = html;
   }
 
+  // [v2.0.10] 🔁 The agenda rule actions — pause/resume (PUT enabled)
+  // and delete (styled confirm + DELETE).
+  function toggleRecurrence(id) {
+    var r = (st.recRows || {})[id];
+    if (!r) return;
+    api('PUT', '/recurrences/' + encodeURIComponent(id),
+        { enabled: !r.enabled })
+      .then(function(res) {
+        if (!res.ok) window.alert((res.j && res.j._error) || 'Erro ao atualizar.');
+        loadAgenda();
+      })
+      .catch(function() { window.alert('Erro de rede.'); });
+  }
+
+  function confirmDeleteRecurrence(id) {
+    var r = (st.recRows || {})[id];
+    askConfirm('🗑️ Excluir agendamento',
+      'Excluir o agendamento <b>' + (r ? esc(recDescribe(r)) : '') + '</b>?' +
+      '<br><span class="cart-warn-line">ℹ️ Os lançamentos já registrados ' +
+      'ficam; só os próximos deixam de acontecer.</span>',
+      '🗑️ Excluir', function() {
+        api('DELETE', '/recurrences/' + encodeURIComponent(id))
+          .then(function(res) {
+            if (!res.ok) window.alert((res.j && res.j._error) || 'Erro ao excluir.');
+            else loadAgenda();
+          })
+          .catch(function() { window.alert('Erro de rede.'); });
+      });
+  }
+
+  function recDescribe(r) {
+    if (r.kind === 'fund') {
+      return (r.fund_kind === 'deposit' ? 'aporte' : 'retirada') +
+        ' de ' + (r.amount_br || r.amount) + ' · ' + r.account +
+        ' · ' + r.day_label;
+    }
+    return (r.tx_type === 'buy' ? 'compra' : 'venda') + ' de ' +
+      (r.quantity_br || r.quantity) + ' ' + r.ticker + ' · ' + r.account +
+      ' · ' + r.day_label;
+  }
+
   // ── 📈 Evolução: curve + TWR/XIRR vs CDI/IBOV (roadmap 4) ─────────────
   function loadPerf() {
     var box = $('cart-perf');
     if (!box) return;
+    // [v2.0.10] same flight token (the review's 1.10).
+    var gen = (st.perfGen = (st.perfGen || 0) + 1);
     box.innerHTML = '<span class="loading">⏳ Calculando evolução…</span>';
     api('GET', '/performance?scope=' + encodeURIComponent(scopeStr()))
       .then(function(res) {
+        if (gen !== st.perfGen) return;
         renderPerf(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
       })
       .catch(function(err) {
+        if (gen !== st.perfGen) return;
         renderPerf({ _error: 'Erro: ' + err.message });
       });
   }
@@ -10084,7 +10336,14 @@ function initCarteiraPage() {
     if (j.curve.ivvb && j.curve.ivvb.some(function(v) { return v !== null; })) {
       ds.push(mk('S&P 500 (IVVB11)', j.curve.ivvb, '#dc2626', [6, 3]));
     }
-    new Chart(cv, {
+    // [v2.0.10] The leak fix (the external review round's B1): a bare
+    // new Chart() on a canvas whose pane gets re-rendered (scope change,
+    // tx recorded, tab switch) strands the instance — its
+    // ResizeObserver, listeners and datasets live on a detached canvas
+    // forever. The house pattern (canvas._chart + destroyChartsIn, the
+    // waterfall's own lines) now covers BOTH carteira charts.
+    if (cv._chart) { cv._chart.destroy(); cv._chart = null; }
+    cv._chart = new Chart(cv, {
       type: 'line',
       data: { labels: labels, datasets: ds },
       options: {
@@ -10122,12 +10381,16 @@ function initCarteiraPage() {
   function loadAlloc() {
     var box = $('cart-alloc');
     if (!box) return;
+    // [v2.0.10] same flight token (the review's 1.10).
+    var gen = (st.allocGen = (st.allocGen || 0) + 1);
     box.innerHTML = '<span class="loading">⏳ Calculando alocação…</span>';
     api('GET', '/allocation?scope=' + encodeURIComponent(scopeStr()))
       .then(function(res) {
+        if (gen !== st.allocGen) return;
         renderAlloc(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
       })
       .catch(function(err) {
+        if (gen !== st.allocGen) return;
         renderAlloc({ _error: 'Erro: ' + err.message });
       });
   }
@@ -10183,7 +10446,9 @@ function initCarteiraPage() {
     var cv = $('cart-alloc-chart');
     if (cv && (j.chart || {}).labels && typeof Chart !== 'undefined') {
       var th = chartTheme();
-      new Chart(cv, {
+      // [v2.0.10] same leak fix as the Evolução curve above.
+      if (cv._chart) { cv._chart.destroy(); cv._chart = null; }
+      cv._chart = new Chart(cv, {
         type: 'doughnut',
         data: {
           labels: j.chart.labels,
@@ -10851,12 +11116,43 @@ function initCarteiraPage() {
     setMoney($('cart-tx-fees'), tx && tx.type !== 'corp' ? (tx.raw_fees || 0) : null);
     $('cart-tx-note').value = tx ? (tx.note || '') : '';
     toggleCorpFields(isCorp);
+    // [v2.0.10] The 🔁 repeat fields + the price-hint line reset every
+    // open: the block only shows on a NEW buy/sell (edit keeps it
+    // hidden — an existing tx never becomes a rule from here).
+    resetRepeatFields('cart-tx', !!tx || isCorp);
+    var phint = $('cart-tx-price-hint');
+    if (phint) { phint.hidden = true; phint.innerHTML = ''; }
     fieldErrs(m, {});
     $('cart-tx-msg').textContent = '';
     updatePosCtx();
     updateHints();
     m.showModal();
     if (!tx && !prefill.ticker) $('cart-tx-ticker').focus();
+  }
+
+  // [v2.0.10] The 🔁 repeat reset — mode Não, the day defaulting to the
+  // form date's own day, end empty, hint hidden; the whole block hides
+  // on edit (and corp mode hides it via toggleCorpFields).
+  function resetRepeatFields(prefix, hide) {
+    var mode = $(prefix + '-repeat-mode');
+    if (mode) mode.value = '';
+    var day = $(prefix + '-repeat-day');
+    if (day) {
+      var iso = brToIso($(prefix + '-date').value);
+      var dom = iso ? parseInt(iso.slice(8, 10), 10) : 0;
+      day.value = String(dom >= 1 && dom <= 31 ? dom : 1);
+    }
+    var end = $(prefix + '-repeat-end');
+    if (end) end.value = '';
+    ['repeat-day-field', 'repeat-price-field', 'repeat-end-field']
+      .forEach(function(id) {
+        var el = $(prefix + '-' + id);
+        if (el) el.hidden = true;
+      });
+    var hint = $(prefix + '-repeat-hint');
+    if (hint) hint.hidden = true;
+    var block = $(prefix + '-repeat');
+    if (block) block.hidden = !!hide;
   }
 
   // [v1.22.3] corp mode: the action select + factor (with quick
@@ -10904,6 +11200,12 @@ function initCarteiraPage() {
     }
     var corp = $('cart-tx-corp');
     if (corp) corp.hidden = !isCorp;
+    // [v2.0.10] the 🔁 repeat block is a buy/sell thing — corp events
+    // never repeat.
+    var rep = $('cart-tx-repeat');
+    if (rep) rep.hidden = isCorp;
+    var ph = $('cart-tx-price-hint');
+    if (ph && isCorp) ph.hidden = true;
     corpActionFields();
   }
 
@@ -11015,6 +11317,13 @@ function initCarteiraPage() {
 
   function saveTx() {
     var m = $('cart-tx-modal');
+    // [v2.0.10] 🔁 monthly branch — a NEW tx with "Todo mês" becomes a
+    // recurrence RULE (no tx now; the materializer books each month on
+    // its day). The normal one-off flow stays untouched below.
+    if (!st.editTx && $('cart-tx-repeat-mode')
+        && $('cart-tx-repeat-mode').value === 'monthly') {
+      return saveTxRecurrence(m);
+    }
     var iso = brToIso($('cart-tx-date').value);
     if (!iso) {
       fieldErrs(m, { date: 'Data inválida — use dd/mm/aaaa.' });
@@ -11096,6 +11405,79 @@ function initCarteiraPage() {
     }).catch(function() {
       $('cart-tx-msg').textContent = 'Erro de rede.';
     });
+  }
+
+  // [v2.0.10] 🔁 The tx recurrence save — the monthly branch's body
+  // (saveTx routes here when "Todo mês" is picked on a NEW tx).
+  function saveTxRecurrence(m) {
+    var iso = brToIso($('cart-tx-date').value);
+    if (!iso) {
+      fieldErrs(m, { date: 'Data inválida — use dd/mm/aaaa (a primeira data).' });
+      return;
+    }
+    var type = $('cart-tx-type').value;
+    if (type === 'corp') {
+      fieldErrs(m, { type: 'Eventos corporativos não se repetem — registre um por vez.' });
+      return;
+    }
+    var qv = parseBr($('cart-tx-qty').value);
+    if (qv === null || qv <= 0) {
+      fieldErrs(m, { quantity: 'Informe a quantidade.' });
+      $('cart-tx-msg').textContent = 'Informe a quantidade.';
+      return;
+    }
+    var pmode = $('cart-tx-repeat-price')
+      ? $('cart-tx-repeat-price').value : 'market';
+    var pv = parseBr($('cart-tx-price').value);
+    if (pmode === 'fixed' && (pv === null || pv <= 0)) {
+      fieldErrs(m, { price: 'Informe o preço fixo (maior que zero).' });
+      $('cart-tx-msg').textContent = 'Informe o preço fixo do agendamento.';
+      return;
+    }
+    var fv = parseBr($('cart-tx-fees').value);
+    var endIso = parseRepeatEnd(m, 'cart-tx');
+    if (endIso === false) return;
+    api('POST', '/recurrences', {
+      kind: 'tx',
+      account_id: $('cart-tx-account').value,
+      ticker: ($('cart-tx-ticker').value || '').trim().toUpperCase(),
+      tx_type: type,
+      quantity: qv,
+      price_mode: pmode,
+      price: pmode === 'fixed' ? pv : null,
+      fees: fv === null ? 0 : fv,
+      day_of_month: parseInt($('cart-tx-repeat-day').value, 10) || 0,
+      start_date: iso,
+      end_date: endIso || '',
+      note: $('cart-tx-note').value,
+    }).then(function(res) {
+      if (!res.ok) {
+        fieldErrs(m, res.j);
+        $('cart-tx-msg').textContent = (res.j && res.j._error) || '';
+        return;
+      }
+      m.close();
+      st.pendingNote = { text: '🔁 Agendamento criado — ' +
+        (res.j && res.j.recurrence || '') + '. Acompanhe na aba 📅 Agenda.',
+        until: Date.now() + 15000 };
+      reload();
+      if (st.view === 'agenda') loadAgenda();
+    }).catch(function() {
+      $('cart-tx-msg').textContent = 'Erro de rede.';
+    });
+  }
+
+  // The optional "Até" end date — '' when blank, ISO when valid, false
+  // (with the field error set) when malformed.
+  function parseRepeatEnd(m, prefix) {
+    var raw = $(prefix + '-repeat-end') ? $(prefix + '-repeat-end').value : '';
+    if (!raw || !raw.replace(/\D/g, '')) return '';
+    var iso = brToIso(raw);
+    if (!iso) {
+      fieldErrs(m, { repeat_end: 'Data final inválida — use dd/mm/aaaa.' });
+      return false;
+    }
+    return iso;
   }
 
   // ── deletes / watch toggle ─────────────────────────────────────────────
@@ -11781,7 +12163,8 @@ function initCarteiraPage() {
     var el = e.target && e.target.closest ? e.target.closest(
       '[data-act],[data-nav],[data-view],[data-eu],[data-du],[data-aw],' +
       '[data-ea],[data-da],[data-qb],[data-qs],[data-et],[data-dt],[data-un],' +
-      '[data-ef],[data-df],[data-pd],[data-dclose],.cart-ucard') : null;
+      '[data-ef],[data-df],[data-pd],[data-dclose],[data-rt],[data-rd],' +
+      '.cart-ucard') : null;
     if (!el) return;
 
     if (el.hasAttribute('data-act')) {
@@ -11809,9 +12192,17 @@ function initCarteiraPage() {
         p.classList.toggle('is-active', p === el);
       });
       // [v1.22.3] five views — the lazy ones fetch on first open.
+      // [v2.0.10] FIX (the user's "Carteira and Agenda dont display
+      // anything"): the v2.0.9 Caixa/Agenda containers ship `hidden` (the
+      // initial view decides which one starts visible) but the map below
+      // never listed them — the click handler un-hides only the mapped
+      // containers, so clicking 💰 Caixa or 📅 Agenda changed the active
+      // pill and ran the loader, but the selected pane stayed hidden
+      // (openai's review 1.1, the same finding). Both views join the map.
       var views = { positions: 'cart-positions', txs: 'cart-txs',
                     proventos: 'cart-proventos', perf: 'cart-perf',
-                    alloc: 'cart-alloc' };
+                    alloc: 'cart-alloc',
+                    caixa: 'cart-caixa', agenda: 'cart-agenda' };
       Object.keys(views).forEach(function(v) {
         var node = $(views[v]);
         if (node) node.hidden = v !== st.view;
@@ -11839,6 +12230,8 @@ function initCarteiraPage() {
     if (el.hasAttribute('data-dt')) { confirmDeleteTx(el.getAttribute('data-dt')); return; }
     if (el.hasAttribute('data-ef')) { openFundModal(el.getAttribute('data-ef')); return; }
     if (el.hasAttribute('data-df')) { confirmDeleteFund(el.getAttribute('data-df')); return; }
+    if (el.hasAttribute('data-rt')) { toggleRecurrence(el.getAttribute('data-rt')); return; }
+    if (el.hasAttribute('data-rd')) { confirmDeleteRecurrence(el.getAttribute('data-rd')); return; }
     if (el.hasAttribute('data-un')) { confirmUndoNota(el.getAttribute('data-un')); return; }
     if (el.hasAttribute('data-qb')) {
       var q = el.getAttribute('data-qq');
@@ -11940,6 +12333,144 @@ function initCarteiraPage() {
   $('cart-tx-ticker').addEventListener('input', function() {
     updatePosCtx();
     updateHints();
+  });
+
+  // [v2.0.10] 📅 The calendar twin — every .cart-date-btn opens the hidden
+  // native <input type="date"> beside its masked text field (the user's
+  // ask: "for 🗓️ Data, if possible, open calendar to select date"). The
+  // pick writes dd/mm/aaaa back into the text input and fires its input
+  // event, so the mask, the position context and the price autofetch all
+  // react like a typed date. showPicker() throws when unsupported (older
+  // browsers / no user gesture) — the fallback focuses + clicks the input.
+  root.querySelectorAll('.cart-date-btn').forEach(function(btn) {
+    var textId = btn.getAttribute('data-for');
+    var textEl = $(textId);
+    var pick = $(textId + '-pick');
+    if (!textEl || !pick) return;
+    btn.addEventListener('click', function() {
+      pick.value = brToIso(textEl.value) || todayBr().split('/').reverse().join('-');
+      try { pick.showPicker(); }
+      catch (err) { pick.click(); pick.focus(); }
+    });
+    pick.addEventListener('change', function() {
+      if (!pick.value) return;
+      textEl.value = isoToBr(pick.value);
+      // the mask + hints + price autofetch react as if typed
+      textEl.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  });
+
+  // [v2.0.10] 🔁 The repeat toggles — "Todo mês" reveals the day-of-month
+  // (+ price mode, tx only) and the explanatory hint; "Não" hides them.
+  function wireRepeatToggle(prefix, hasPriceMode) {
+    var modeEl = $(prefix + '-repeat-mode');
+    if (!modeEl) return;
+    modeEl.addEventListener('change', function() {
+      var on = modeEl.value === 'monthly';
+      [$(prefix + '-repeat-day-field'),
+       $(prefix + '-repeat-end-field')].forEach(function(el) {
+        if (el) el.hidden = !on;
+      });
+      if (hasPriceMode) {
+        var pe = $(prefix + '-repeat-price-field');
+        if (pe) pe.hidden = !on;
+      }
+      var hint = $(prefix + '-repeat-hint');
+      if (hint) hint.hidden = !on;
+    });
+    brDateMask($(prefix + '-repeat-end'));
+  }
+  wireRepeatToggle('cart-tx', true);
+  wireRepeatToggle('cart-fund', false);
+
+  // [v2.0.10] The ➕ Transação price autofetch — when ticker + date are
+  // both set (and it's a buy/sell), the day's price fills the Preço field
+  // (the user's ask: "after selecting ticker and date, get the price for
+  // that asset for the date, if user wants can input new value"). Only an
+  // EMPTY price is prefilled — a typed value is never clobbered; the hint
+  // link re-fetches on demand.
+  var _priceFetchSeq = 0;
+  function maybeFetchPrice() {
+    var m = $('cart-tx-modal');
+    if (!m || !m.open) return;
+    if ($('cart-tx-type').value === 'corp') return;
+    var tk = ($('cart-tx-ticker').value || '').trim().toUpperCase();
+    var iso = brToIso($('cart-tx-date').value);
+    if (!tk || tk.length < 5 || !iso) return;
+    var hintEl = $('cart-tx-price-hint');
+    if (!hintEl) return;
+    var seq = ++_priceFetchSeq;
+    var priceEl = $('cart-tx-price');
+    var empty = !String(priceEl.value || '').replace(/\D/g, '');
+    var run = function() {
+      api('GET', '/price?ticker=' + encodeURIComponent(tk) +
+          '&date=' + encodeURIComponent(iso))
+        .then(function(res) {
+          if (seq !== _priceFetchSeq || !res.ok || !res.j || !res.j.ok) return;
+          if (!m.open) return;          // modal closed mid-flight
+          if (res.j.price === null || res.j.price === undefined) {
+            hintEl.innerHTML = '🔎 Sem preço de ' + esc(isoToBr(iso)) +
+              ' para ' + esc(tk) + ' no histórico — informe o preço manualmente.';
+            hintEl.hidden = false;
+            return;
+          }
+          setMoney(priceEl, res.j.price);
+          hintEl.innerHTML = '✅ Preço de ' + esc(isoToBr(iso)) + ' (' +
+            esc(res.j.source) + ') carregado — <a href="#" data-price-refetch="' +
+            esc(tk) + '">buscar de novo</a> ou digite outro valor.';
+          hintEl.hidden = false;
+        })
+        .catch(function() { /* offline — the manual field stays */ });
+    };
+    if (empty) {
+      hintEl.innerHTML = '⏳ Buscando o preço de ' + esc(isoToBr(iso)) + '…';
+      hintEl.hidden = false;
+      run();
+    } else {
+      hintEl.innerHTML = '🔄 <a href="#" data-price-refetch="' + esc(tk) +
+        '">Usar o preço de ' + esc(isoToBr(iso)) + '</a> no lugar do digitado.';
+      hintEl.hidden = false;
+    }
+  }
+  ['cart-tx-ticker', 'cart-tx-date'].forEach(function(id) {
+    $(id).addEventListener('input', function() {
+      clearTimeout($(id)._priceT);
+      $(id)._priceT = setTimeout(maybeFetchPrice, 450);
+    });
+  });
+  $('cart-tx-type').addEventListener('change', function() {
+    var hintEl = $('cart-tx-price-hint');
+    if (hintEl && $('cart-tx-type').value === 'corp') hintEl.hidden = true;
+  });
+  root.addEventListener('click', function(e) {
+    var a = e.target && e.target.closest
+      ? e.target.closest('[data-price-refetch]') : null;
+    if (!a) return;
+    e.preventDefault();
+    // a manual re-fetch fills even a typed price
+    var m = $('cart-tx-modal');
+    if (!m || !m.open) return;
+    var tk = ($('cart-tx-ticker').value || '').trim().toUpperCase();
+    var iso = brToIso($('cart-tx-date').value);
+    if (!tk || !iso) return;
+    var seq = ++_priceFetchSeq;
+    var hintEl = $('cart-tx-price-hint');
+    hintEl.innerHTML = '⏳ Buscando…';
+    hintEl.hidden = false;
+    api('GET', '/price?ticker=' + encodeURIComponent(tk) +
+        '&date=' + encodeURIComponent(iso))
+      .then(function(res) {
+        if (seq !== _priceFetchSeq || !res.ok || !res.j || !res.j.ok) return;
+        if (res.j.price === null || res.j.price === undefined) {
+          hintEl.innerHTML = '🔎 Sem preço de ' + esc(isoToBr(iso)) +
+            ' para ' + esc(tk) + ' no histórico.';
+          return;
+        }
+        setMoney($('cart-tx-price'), res.j.price);
+        hintEl.innerHTML = '✅ Preço de ' + esc(isoToBr(iso)) + ' (' +
+          esc(res.j.source) + ') carregado — edite se quiser.';
+      })
+      .catch(function() {});
   });
 
   // [v1.22.2] nota import — the file input and commit button are static

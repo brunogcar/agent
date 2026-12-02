@@ -135,6 +135,7 @@ def proventos_report(scope: str) -> dict[str, Any]:
     monthly: dict[str, float] = {}
     any_db = False
     held_no_events: list[str] = []
+    no_pay_total = 0
     for tk in sorted(tickers):
         ladders: list[tuple[dict, list[dict], list[str]]] = []
         for acc in accounts:
@@ -169,6 +170,7 @@ def proventos_report(scope: str) -> dict[str, Any]:
         received = 0.0
         debited = 0.0
         pending = 0.0
+        no_pay_pending = 0
         tk_events: list[dict[str, Any]] = []
         for ev in events:
             ex = ev.get("ex_date") or ""
@@ -188,13 +190,23 @@ def proventos_report(scope: str) -> dict[str, Any]:
             valor = rate * entitled
             debit = rate * short_qty
             pay = ev.get("pay_date") or ""
-            future = bool(pay and pay > today)
+            # [v2.0.10] PAID = the payment date exists AND has passed
+            # (deepseek's P1, survived two rounds): the old
+            # ``bool(pay and pay > today)`` read a MISSING pay_date as
+            # "already received" — cash that never landed counted in
+            # Recebido, in yield-on-cost and in the monthly chart, while
+            # "A receber" omitted it. No-date events now sit in A receber
+            # until the source publishes the date (the agenda keeps
+            # skipping them — no date to schedule).
+            paid = bool(pay) and pay <= today
+            future = not paid
             if future:
-                pending += valor + debit
+                pending += valor - debit
+                no_pay_pending += (0 if pay else 1)
             else:
                 received += valor
                 debited += debit
-                month = (pay or ex)[:7]
+                month = pay[:7]
                 monthly[month] = monthly.get(month, 0.0) + valor - debit
             tk_events.append({
                 "ex_date": ex, "ex_br": _fmt_date(ex),
@@ -228,6 +240,10 @@ def proventos_report(scope: str) -> dict[str, Any]:
         total_received = math.fsum(e["valor"] for e in tk_events
                                    if not e["future"])
         yoc = total_received / open_cost if open_cost > 1e-9 else None
+        tk_no_pay = sum(1 for e in tk_events
+                        if e["future"] and not e.get("pay_date"))
+        if tk_no_pay:
+            no_pay_total += tk_no_pay
 
         per_ticker[tk] = {
             "ticker": tk,
@@ -260,11 +276,18 @@ def proventos_report(scope: str) -> dict[str, Any]:
     events_out.sort(key=lambda e: e["ex_date"], reverse=True)
     total_received = math.fsum(r["received"] for r in rows)
     total_pending = math.fsum(r["pending"] for r in rows)
-    one_year_ago = date.today().replace(year=date.today().year - 1)
-    one_year_ago_iso = one_year_ago.isoformat()
+    # [v2.0.10] timedelta, not .replace(year=−1) (minimax's P1): Feb 29
+    # raised ValueError ("day is out of range for month") and the WHOLE
+    # Proventos view died with HTTP 500 one day every four years — the
+    # repo already fixed this exact class twice (bcb/sgs fetcher + the
+    # beta engine) with the same one-liner.
+    one_year_ago_iso = (date.today() - timedelta(days=365)).isoformat()
+    # [v2.0.10] The 12m window filters on the PAYMENT date only — the
+    # card's copy says "pagamento" and the paid events all carry one
+    # (the no-pay events sit in A receber, see ``paid`` above).
     received_12m = math.fsum(
         e["valor"] for e in events_out
-        if not e["future"] and (e.get("pay_date") or e["ex_date"])
+        if not e["future"] and (e.get("pay_date") or "")
         >= one_year_ago_iso)
     open_cost_all = math.fsum(r["open_cost"] for r in rows)
     yoc_all = total_received / open_cost_all if open_cost_all > 1e-9 else None
@@ -280,7 +303,9 @@ def proventos_report(scope: str) -> dict[str, Any]:
          "tooltip": "Proventos com pagamento nos últimos 12 meses."},
         {"label": "A receber", "value": _brl(total_pending),
          "tooltip": "Direito já garantido (data com passada), pagamento "
-                    "futuro."},
+                    "futuro — INCLUI eventos ainda SEM data de "
+                    "pagamento publicada (contam aqui até a fonte "
+                    "publicar a data)."},
         {"label": "Yield sobre o custo",
          "value": _pct_br(yoc_all),
          "tooltip": "Total recebido ÷ custo das posições ainda abertas "
@@ -292,8 +317,15 @@ def proventos_report(scope: str) -> dict[str, Any]:
     notes = [
         "Direito ao provento = posição na DATA COM (compras do dia "
         "contam, vendas não) — campo data com (last_date_prior) da B3.",
+        # [v2.0.10] The gross/net link (the external review's O1): the
+        # Proventos tab books JCP GROSS while 💰 Caixa and 📈 Evolução
+        # book it NET (IRRF 15%) — the note now says so at the point of
+        # comparison, instead of the tabs disagreeing by exactly 15% of
+        # every JCP with no explanation.
         "JCP é o valor BRUTO por ação — o IRRF de 15% aparece na nota "
-        "da corretora.",
+        "da corretora. O 💰 Caixa e o 📈 Evolução usam o valor LÍQUIDO "
+        "desta coluna (rate × 0,85): somar JCP aqui e lá conta o mesmo "
+        "provento duas vezes, uma bruta e uma líquida.",
         "Posições vendidas a descoberto PAGAM o provento ao emprestador "
         "(debitado pela B3) — não entram no recebido.",
         "[v1.22.4] Eventos combinam DUAS fontes: B3 (provents) + "
@@ -303,6 +335,11 @@ def proventos_report(scope: str) -> dict[str, Any]:
     if total_debit > 0.009:
         notes.append(f"⚠️ Proventos debitados por shorts no período: "
                      f"{_brl(total_debit)}.")
+    if no_pay_total:
+        notes.append(f"ℹ️ {no_pay_total} evento(s) com data com passada "
+                     "ainda SEM data de pagamento — contam em A receber "
+                     "até a fonte publicar a data (não contam como "
+                     "recebidos).")
     if not any_db:
         notes.insert(0, "Sem eventos de proventos no dividends.db — "
                         "sincronize a fonte dividendos na página "
@@ -394,13 +431,20 @@ def agenda_report(scope: str) -> dict[str, Any]:
                     continue
                 dates = [r["date"] for r in ladder]
                 if future_ex:
-                    qty = max(0.0, _qty_at(ladder, dates, today))
+                    qty = _qty_at(ladder, dates, today)
                     firm = False
                 else:
-                    qty = max(0.0, _qty_at(ladder, dates, ex))
+                    qty = _qty_at(ladder, dates, ex)
                     firm = True
-                if qty < 1e-9:
+                if abs(qty) < 1e-9:
                     continue    # this account holds nothing
+                # [v2.0.10] SIGNED quantity (minimax 6 + openai 1.2): a
+                # short position's distribution is a LIABILITY — the
+                # agenda books it as an "A pagar" row (negative, red in
+                # the table) instead of silently dropping it (the old
+                # max(0, …) clamp made the obligation invisible and "A
+                # receber" understated it).
+                is_short = qty < 0.0
                 gross = rate * qty
                 is_jcp = "jcp" in str(ev.get("type") or "").lower()
                 net = gross * (1.0 - 0.15) if is_jcp else gross
@@ -426,12 +470,20 @@ def agenda_report(scope: str) -> dict[str, Any]:
                     "gross_br": _brl(gross),
                     "net_br": _brl(net),
                     "firm": firm,
-                    "status": ("direito garantido — pagamento pendente"
-                               if firm else "estimado — posição na data com"),
+                    "short": is_short,
+                    "status": (
+                        ("A PAGAR — short na data com (quem vende a "
+                         "descoberto paga o provento)") if is_short else
+                        ("direito garantido — pagamento pendente"
+                         if firm else "estimado — posição na data com")),
                 })
     rows.sort(key=lambda r: (r["pay"], r["ticker"], r["account"]))
 
-    total_net = math.fsum(r["net"] for r in rows)
+    # [v2.0.10] Receivable and payable split — the shorts' obligations
+    # no longer net silently inside "A receber" (openai 1.2's minimal
+    # fix: show receivable and payable totals separately).
+    total_recv = math.fsum(r["net"] for r in rows if not r.get("short"))
+    total_pay = math.fsum(-r["net"] for r in rows if r.get("short"))
     horizon = (date.today() + _AGENDA_HORIZON).isoformat()
     next30_net = math.fsum(r["net"] for r in rows if r["pay"] <= horizon)
     kpis = [
@@ -440,14 +492,22 @@ def agenda_report(scope: str) -> dict[str, Any]:
                     "que este escopo mantém hoje (data com futura OU data "
                     "com passada com pagamento pendente)."},
         {"label": "A receber (líquido)",
-         "value": _brl(total_net) if rows else _brl(0.0),
+         "value": _brl(total_recv) if rows else _brl(0.0),
          "tooltip": "Soma do valor LÍQUIDO estimado dos eventos futuros "
-                    "(JCP já descontando o IRRF de 15%)."},
+                    "(JCP já descontando o IRRF de 15%) — SÓ posições "
+                    "compradas."},
         {"label": "Próximos 30 dias",
          "value": _brl(next30_net) if next30_net else "—",
          "tooltip": "O líquido estimado com pagamento marcado para os "
                     "próximos 30 dias."},
     ]
+    if total_pay > 0.009:
+        kpis.append({"label": "A pagar (shorts, líquido)",
+                     "value": _brl(total_pay),
+                     "tooltip": "Proventos que as posições VENDIDAS A "
+                                "DESCOBERTO deste escopo terão que PAGAR "
+                                "nas datas com futuras (JCP líquido do "
+                                "IRRF) — obrigação, não recebimento."})
 
     notes = [
         "Data com futura ⇒ a quantidade é a posição ATUAL (estimada — o "
@@ -539,7 +599,10 @@ def position_detail(scope: str, ticker: str) -> dict[str, Any]:
             fmt_num(entitled, decimals=2),
             "valor": round(rate * entitled, 2),
             "valor_br": _brl(rate * entitled),
-            "future": bool(ev.get("pay_date") and ev["pay_date"] > today),
+            # [v2.0.10] same no-pay honesty as the report: a missing
+            # payment date is NOT "received" — it stays future (pending).
+            "future": (not ev.get("pay_date")
+                       or ev["pay_date"] > today),
         })
     prov_rows.sort(key=lambda r: r["ex"], reverse=True)
 

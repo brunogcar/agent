@@ -718,4 +718,20 @@ class PoupancaService:
         tbl["collapsed"] = True
         sections.append(tbl)
 
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.0.10] The per-view freshness line (the same line the
+        # overview carries — minimax 3).
+        from webui.services.freshness import freshness_line
+        from skills._freshness import get_freshness
+        out = {"status": "ok", "kpis": kpis, "sections": sections}
+        try:
+            _fr = freshness_line([{"label": "DDM Poupança",
+                                   "sync": "ddm-poupanca",
+                                   "last_obs": (obs[-1].get("ref_date")
+                                                if obs else None),
+                                   "monthly": True}],
+                                  get_freshness())
+            if _fr:
+                out["freshness"] = _fr
+        except Exception:
+            pass
+        return out

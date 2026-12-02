@@ -63,6 +63,10 @@ router = APIRouter(prefix="/api/webui/portfolio", tags=["webui-portfolio"])
 
 _svc = portfolio_service()
 
+# [v2.0.10] The /price lookup's date guard (the service re-validates the
+# ticker against the house B3 pattern).
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
 # Path-param shapes validated at the boundary (the api.py posture —
 # garbage never reaches the store or the engines). ANNOTATED types, the
 # api.py pattern — a SHARED Path(...) default gets its alias mutated per
@@ -492,12 +496,92 @@ def get_performance(scope: str = "all"):
 def get_agenda(scope: str = "all"):
     """[v2.0.9] The 📅 Agenda — upcoming ex-dates + payment dates with
     the estimated gross/net amounts per account and ticker (roadmap's
-    dividend-cashflow-calendar item)."""
+    dividend-cashflow-calendar item).
+    [v2.0.10] The 🔁 agendamentos (recurrences) ride the same payload
+    (filtered by scope) — the Agenda view renders them as one block,
+    one request."""
     bad = _scope_or_400(scope)
     if bad:
         return bad
     from webui.services.portfolio_provents import agenda_report
-    return _report(agenda_report, scope)
+    res = _report(agenda_report, scope)
+    if hasattr(res, "body"):
+        import json as _json
+        try:
+            data = _json.loads(res.body)
+        except Exception:
+            data = {}
+        rules = _svc.recurrences_public()
+        if scope and scope.startswith("account:"):
+            aid = scope.split(":", 1)[1]
+            rules = [r for r in rules if r.get("account_id") == aid]
+        elif scope and scope.startswith("user:"):
+            uid = scope.split(":", 1)[1]
+            accs = {a["id"] for a in _svc.state().get("accounts", [])
+                    if a.get("user_id") == uid}
+            rules = [r for r in rules if r.get("account_id") in accs]
+        data["recurrences"] = rules
+        return JSONResponse(data)
+    return res
+
+
+# ── [v2.0.10] 🔁 recurrences — the monthly Movimentação/Transação rules ──────
+
+@router.get("/recurrences")
+def get_recurrences(scope: str = "all"):
+    """Every 🔁 agendamento (public rows: next date, label, enabled)."""
+    if not _SCOPE_RE.match(scope or ""):
+        return JSONResponse(
+            {"_error": "Escopo inválido — use all, user:<id> ou "
+                       "account:<id>."}, status_code=400)
+    rules = _svc.recurrences_public()
+    if scope.startswith("account:"):
+        aid = scope.split(":", 1)[1]
+        rules = [r for r in rules if r.get("account_id") == aid]
+    elif scope.startswith("user:"):
+        uid = scope.split(":", 1)[1]
+        accs = {a["id"] for a in _svc.state().get("accounts", [])
+                if a.get("user_id") == uid}
+        rules = [r for r in rules if r.get("account_id") in accs]
+    return JSONResponse({"recurrences": rules})
+
+
+@router.post("/recurrences")
+async def create_recurrence(request: Request):
+    body = await _json_body(request)
+    if body is None:
+        return _bad({"_error": "Corpo inválido — esperado um objeto JSON."})
+    res = await run_in_threadpool(_svc.create_recurrence, body)
+    return res if res.get("ok") else _bad(res, status_code=res.get("status", 400))
+
+
+@router.put("/recurrences/{rule_id}")
+async def update_recurrence(request: Request, rule_id: Id):
+    body = await _json_body(request)
+    if body is None:
+        return _bad({"_error": "Corpo inválido — esperado um objeto JSON."})
+    res = await run_in_threadpool(_svc.update_recurrence, rule_id, body)
+    return res if res.get("ok") else _bad(res, status_code=res.get("status", 400))
+
+
+@router.delete("/recurrences/{rule_id}")
+def delete_recurrence(rule_id: Id):
+    res = _svc.delete_recurrence(rule_id)
+    return res if res.get("ok") else _bad(res, status_code=res.get("status", 404))
+
+
+# ── [v2.0.10] the ➕ Transação form's price lookup (ticker + date) ───────────
+
+@router.get("/price")
+def get_price(ticker: str = "", date: str = ""):
+    """Price for ``ticker`` at ``date`` (ISO): the live quote when the
+    date is today, else the last cotahist close on/before the date —
+    the ➕ Transação prefill ("get the price for that asset for the
+    date, if user wants can input new value")."""
+    if not _ISO_DATE_RE.match(date or ""):
+        return _bad({"_error": "Data inválida — use AAAA-MM-DD."})
+    res = _svc.price_for_date(ticker, date)
+    return res if res.get("ok") else _bad(res, status_code=400)
 
 
 @router.get("/allocation")

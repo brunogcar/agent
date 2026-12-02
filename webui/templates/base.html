@@ -18,9 +18,14 @@ options opening tabs" round):
   - Alt+1..9 switch tabs, "/" focuses the search box (SD.Next's
     keyboard-shortcut setting, ported as fixed bindings in app.js).
   - ?v=101 (app.js/app.css — the 2.0.1 URL-contract round).
-  - ?v=107 (app.js/app.css — the v2.0.9 total-return round: the delta
+  - ?v=108 (app.js/app.css — the v2.0.9 total-return round: the delta
     cells + the horizontal composition chart, the accent reload/dropdown,
     the catch-gen guards, the dead-retry fix; the Caixa/Agenda views).
+  - ?v=108 (app.js/app.css — the v2.0.10 round: the SETTINGS-SAVE fix
+    (the row-DIV data-key listeners that nulled every edit), the views
+    map's Caixa/Agenda fix, the 🔁 recurrence UI, the 📅 calendar twins,
+    the ➕ Transação price autofetch, the side-by-side macro tables, the
+    force-sync button, the chart-leak + lazy-race fixes).
 [WebUI v2] Changes:
   - Cache-busting query strings on all static URLs (prevents browser caching stale JS/CSS)
   - Favicon link
@@ -316,7 +321,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=107">
+  <link rel="stylesheet" href="/static/css/app.css?v=108">
 </head>
 <body>
   <div class="app-shell">
@@ -478,6 +483,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=107"></script>
+  <script src="/static/js/app.js?v=108"></script>
 </body>
 </html>

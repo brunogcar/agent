@@ -87,6 +87,8 @@ Data conventions (v1.8 fix1 / v1.9–v1.16 lineage):
 """
 from __future__ import annotations
 
+import math
+
 from datetime import date as _date
 from statistics import mean, median
 from typing import Any
@@ -277,10 +279,21 @@ def _grouped_shares(counts_row: list[int], total: int) -> list[float]:
     """The 16 grouped columns' % of the total for one date — the
     horizontal chart's data row. Computed from the GROUPED counts ÷
     the date's total (not by summing the per-range rounded shares), so
-    the 16 values sum to exactly 100 per date — the axis pins there."""
+    the 16 values sum to exactly 100 per date — the axis pins there.
+    [v2.0.10] Independent 2-decimal rounding never GUARANTEED the
+    exact 100 (the external review's 2.1: three equal groups round to
+    33.33 ×3 = 99.99, leaving a sliver on the pinned axis) — the
+    rounding residual now lands on the LARGEST group (the least
+    relative distortion), so the row sums to exactly 100.00."""
     if not total:
         return [0.0] * len(_GROUP_SPECS)
-    return [round(100.0 * g / total, 2) for g in _grouped_counts(counts_row)]
+    grouped = _grouped_counts(counts_row)
+    shares = [round(100.0 * g / total, 2) for g in grouped]
+    residual = round(100.0 - math.fsum(shares), 2)
+    if abs(residual) >= 0.01 and grouped:
+        biggest = max(range(len(grouped)), key=lambda i: grouped[i])
+        shares[biggest] = round(shares[biggest] + residual, 2)
+    return shares
 
 
 def _delta_cell(value: int, delta: int, prev_date: str, label: str,
@@ -645,6 +658,10 @@ class AcoesService:
                 ),
                 y_max=100,
             ))
+            # [v2.0.10] +50% height (250px → 375px — the user's ask): the
+            # section's chart_height rides to the renderer as the
+            # .chart-container inline height (px).
+            sections[-1]["chart_height"] = 375
         else:
             # <2 snapshots: no one-column chart — the table + note carry it.
             pass
@@ -801,6 +818,9 @@ class AcoesService:
                 ),
             )
             sec["price_range_selector"] = True   # client-side range bar
+            # [v2.0.10] +50% height (250px → 375px) — same ask as the
+            # % do Total twin above.
+            sec["chart_height"] = 375
             sections.append(sec)
 
         return {"status": "ok", "kpis": kpis, "sections": sections}

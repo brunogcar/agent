@@ -134,14 +134,19 @@ def parse_historical_table(html: str) -> list[dict]:
     # are not CONSECUTIVE calendar months carries year_acumulado=None
     # (absence, not a wrong number); an acumulado_12m whose 12-window
     # does not span exactly 12 consecutive months is None too.
-    from data_sources.ddm._parsers import consecutive_months
+    # [v2.0.10] ytd_months/full_12m_window (the external review's 1.8 +
+    # 1.9): the YTD chain must START IN JANUARY (a February start is a
+    # bridged year, not a year-to-date) and the 12m window must carry
+    # EXACTLY 12 consecutive refs (any shorter consecutive run used to
+    # publish as a 12-month acumulado).
+    from data_sources.ddm._parsers import full_12m_window, ytd_months
     refs = [r["ref_date"] for r in rows]
     for i, row in enumerate(rows):
         year = row["ref_date"][:4]
         year_refs = [d for d in refs[:i + 1] if d.startswith(f"{year}-")]
-        if not consecutive_months(year_refs):
+        if not ytd_months(year_refs):
             row["year_acumulado"] = None
-        if i >= 11 and not consecutive_months(refs[i - 11:i + 1]):
+        if i >= 11 and not full_12m_window(refs[i - 11:i + 1]):
             row["acumulado_12m"] = None
     return rows
 

@@ -100,6 +100,7 @@ INVENTORY: dict[str, set[str]] = {
                                                 "webui.services.poupanca"},
     "data_sources.ddm.juros.query_engine": {"webui.services.home",
                                             "webui.services.juros",
+                                            "webui.services.portfolio_perf",
                                             "webui.services.poupanca"},
     "data_sources.ddm.poupanca.query_engine": {"webui.services.home",
                                                 "webui.services.poupanca"},
@@ -110,7 +111,10 @@ INVENTORY: dict[str, set[str]] = {
                      "webui.services.historical",
                      "webui.services.screener",
                      "webui.services.valuation"},
-    "skills._base.sync_guard": {"webui.services.preflight",
+    # [v2.0.10] freshness.py joins (the UTC→local sync stamp reads
+    # _parse_sync_ts from the house parser).
+    "skills._base.sync_guard": {"webui.services.freshness",
+                                "webui.services.preflight",
                                 "webui.services.sync"},
     "skills._colors.divyield": {"webui.services.comparison",
                                "webui.services.historical"},
@@ -192,6 +196,9 @@ INVENTORY: dict[str, set[str]] = {
                              "webui.services.insiders"},
     # [v2.0.9] The freshness round: home + the three DDM families
     # read get_freshness() for the inline 🛰️ lines.
+    # [v2.0.10] freshness.py itself joins (the per-subtab lines read
+    # _parse_sync_ts through skills._base.sync_guard for the UTC→local
+    # stamp conversion).
     "skills._freshness": {"webui.services.historical", "webui.services.home",
                           "webui.services.inflation",
                           "webui.services.juros",
@@ -202,7 +209,10 @@ INVENTORY: dict[str, set[str]] = {
                                 "webui.services.indexes"},
     "skills.b3.options.helpers": {"webui.services.options"},
     "skills.b3.options.modes.dashboard": {"webui.services.options"},
-    "skills.b3.price.engines": {"webui.services.price"},
+    # [v2.0.10] portfolio.py joins (the ➕ Transação price lookup and
+    # the 🔁 recurrence market price read ohlcv_series).
+    "skills.b3.price.engines": {"webui.services.portfolio",
+                                "webui.services.price"},
     "skills.cvm._shared_report.company_header": {"webui.services.company",
                                                  "webui.services.portfolio"},
     "skills.cvm._shared_report.tooltips": {"webui.services.historical",
@@ -263,7 +273,10 @@ INVENTORY: dict[str, set[str]] = {
     "skills.ddm.inflation.helpers": {"webui.services.inflation",
                                      "webui.services.poupanca"},
     "skills.ddm.juros.helpers": {"webui.services.juros"},
-    "skills.ddm.juros.history": {"webui.services.portfolio_perf"},
+    # [v2.0.10] skills.ddm.juros.history is GONE — it never existed (the
+    # CDI fallback's import was a latent v2.0.9 bug this round fixed);
+    # portfolio_perf reads data_sources.ddm.juros.query_engine now (its
+    # inventory row below gains the consumer).
     "skills.ddm.poupanca.helpers": {"webui.services.poupanca"},
 }
 

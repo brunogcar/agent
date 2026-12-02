@@ -56,6 +56,10 @@
   td { padding: 6px 14px; border-top: 1px solid var(--border);
     font-variant-numeric: tabular-nums; }
   td.mlabel { font-weight: 600; }
+  /* [v2.0.10] The 🧮 provenance drilldown rows — quiet, collapsible. */
+  tr.prov-row td { padding: 0 8px 10px 8px; }
+  tr.prov-row details summary { cursor: pointer; color: #6b7280; font-size: 12px; }
+  tr.prov-row p { margin: 6px 0 0; color: #374151; font-size: 12px; line-height: 1.5; }
   td.mrange { color: var(--text-sec); font-size: 12px; }
   tr:nth-child(even) td { background: #fafbfc; }
   footer { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--border);
@@ -109,6 +113,15 @@
         <td>{{ m.value }}</td>
         <td class="mrange">{{ m.chip.range if m.chip and m.chip.range else '—' }}</td>
       </tr>
+      {# [v2.0.10] The 🧮 "Como foi calculado?" drilldown joins the export
+         (minimax 5): the source/window/formula/missing-data line the
+         page shows under each metric — collapsed here, one per metric. #}
+      {% if m.provenance %}
+      <tr class="prov-row">
+        <td colspan="3"><details><summary>🧮 Como foi calculado?</summary>
+          <p>{{ m.provenance }}</p></details></td>
+      </tr>
+      {% endif %}
       {% endfor %}
     </tbody>
   </table>

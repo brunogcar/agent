@@ -422,8 +422,14 @@ def company_export_xlsx(ticker: Ticker):
         ws0.column_dimensions[get_column_letter(col)].width = width
 
     # ── Sheet 2: the ratios table, numeric where the spec allows ──
+    # [v2.0.10] The "Como foi calculado?" column joins (the external
+    # review's minimax 5): the 🧮 drilldown existed only in the browser
+    # — the export shipped just the tooltip and the standalone HTML
+    # only the title. The source/window/formula/missing-data line now
+    # travels with every export.
     ws = wb.create_sheet("Métricas")
-    ws.append(["Grupo", "Métrica", "Valor", "Faixa", "Chave", "Como se lê"])
+    ws.append(["Grupo", "Métrica", "Valor", "Faixa", "Chave",
+               "Como se lê", "Como foi calculado?"])
     for c in ws[1]:
         c.font = head_font
         c.fill = head_fill
@@ -438,6 +444,7 @@ def company_export_xlsx(ticker: Ticker):
                 chip.get("range") or "-",
                 m.get("key", ""),
                 m.get("tooltip", ""),
+                m.get("provenance", ""),
             ]
             ws.append(row)
             # [v2.0.8] Native numeric cell: the RAW value with the
@@ -449,7 +456,8 @@ def company_export_xlsx(ticker: Ticker):
                 cell = ws.cell(row=ws.max_row, column=3)
                 cell.value = float(m["value_num"])
                 cell.number_format = excel_format(spec)
-    for col, width in ((1, 22), (2, 40), (3, 18), (4, 34), (5, 22), (6, 60)):
+    for col, width in ((1, 22), (2, 40), (3, 18), (4, 34), (5, 22), (6, 60),
+                       (7, 70)):
         ws.column_dimensions[get_column_letter(col)].width = width
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions
@@ -471,9 +479,42 @@ def company_export_xlsx(ticker: Ticker):
                 c.font = head_font
                 c.fill = head_fill
             for row in heat["rows"]:
-                cells = [c.get("text", "") if isinstance(c, dict)
-                         else ("" if c is None else str(c)) for c in row]
+                # [v2.0.10] Numeric cells write NUMBERS (minimax 2: the
+                # whole sheet used to ship as TEXT — "8,10" sorted after
+                # "22,94" and nothing could be summed or charted, the
+                # exact defect the v2.0.8 round fixed in Visão Geral
+                # and v2.0.9 reintroduced one sheet later). value_num +
+                # spec ride the heatmap cells (historical.py); text-only
+                # cells (labels, percentile, reading) stay strings.
+                cells: list[Any] = []
+                for c in row:
+                    if isinstance(c, dict) and c.get("value_num") is not None:
+                        cells.append(float(c["value_num"]))
+                    elif isinstance(c, dict):
+                        cells.append(c.get("text", ""))
+                    else:
+                        cells.append("" if c is None else str(c))
                 wh.append(cells)
+            # the numeric columns carry their number format (the metrics
+            # sheet's own excel_format contract) — the spec rides each
+            # heatmap cell; the Atual cell's spec covers its row.
+            for r_i in range(2, wh.max_row + 1):
+                hrow = heat["rows"][r_i - 2]
+                row_spec = None
+                for hc in hrow:
+                    if isinstance(hc, dict) and hc.get("spec"):
+                        row_spec = hc["spec"]
+                        break
+                for col in (2, 3, 4, 5, 6, 7):
+                    cell = wh.cell(row=r_i, column=col)
+                    if isinstance(cell.value, (int, float)):
+                        hc = hrow[col - 1] if col - 1 < len(hrow) else None
+                        spec = (hc.get("spec") if isinstance(hc, dict)
+                                else None) or row_spec
+                        fmt = excel_format(spec) if spec else None
+                        if fmt:
+                            cell.number_format = fmt
+                        cell.alignment = Alignment(horizontal="right")
             for col, width in ((1, 28), (2, 12), (3, 10), (4, 10),
                                (5, 12), (6, 10), (7, 10), (8, 10), (9, 26)):
                 wh.column_dimensions[get_column_letter(col)].width = width

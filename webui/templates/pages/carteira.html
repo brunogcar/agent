@@ -140,8 +140,19 @@
         </label>
         <label class="cart-field">
           <span>🗓️ {{ t("carteira.date") }} (dd/mm/aaaa)</span>
-          <input type="text" id="cart-tx-date" inputmode="numeric"
-                 placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+          {# [v2.0.10] The 📅 calendar twin — a hidden native <input type="date">
+             rides beside the masked text field (the user's ask: "if possible,
+             open calendar to select date"); the button calls showPicker() and
+             the pick writes back dd/mm/aaaa (the mask + validation stay the
+             single path — the calendar is just another way to fill it). #}
+          <span class="cart-date-field">
+            <input type="text" id="cart-tx-date" inputmode="numeric"
+                   placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+            <button type="button" class="cart-icon-btn cart-date-btn"
+                    data-for="cart-tx-date" title="Abrir o calendário">📅</button>
+            <input type="date" id="cart-tx-date-pick" class="cart-date-pick"
+                   aria-hidden="true" tabindex="-1" autocomplete="off">
+          </span>
           <em class="cart-err" data-err="date" hidden></em>
         </label>
         <label class="cart-field">
@@ -163,6 +174,10 @@
           <em class="cart-err" data-err="fees" hidden></em>
         </label>
       </div>
+      {# [v2.0.10] The price autofetch's line — ticker + date set → the
+         day's price loads into the Preço field (editable; the link
+         re-fetches). Hidden until there's something to say. #}
+      <div id="cart-tx-price-hint" class="cart-hints cart-price-hint" hidden></div>
       {# [v1.22.3] Evento corporativo — desdobramento / grupamento /
         bonificação: the factor re-bases quantity and PM (nothing is
         traded; the custo total stays). Shown only when type=corp.
@@ -229,6 +244,56 @@
           você recebeu, registre uma venda da fração.
         </div>
       </div>
+      {# [v2.0.10] 🔁 Agendar — the monthly repetition (the user's ask:
+         "monthly buy or sell assets automaticly ... at some specific or
+         repeat dates at the current price at the time"). CREATE-only (the
+         block hides on edit + corp): Não = the normal one-off tx;
+         "Todo mês" = a recurrence RULE fires on the chosen day each
+         month — the price mode picks between the day's own price
+         (mercado) and the fixed price typed above. #}
+      <div id="cart-tx-repeat" class="cart-repeat">
+        <div class="cart-grid-2">
+          <label class="cart-field">
+            <span>🔁 Repetir</span>
+            <select id="cart-tx-repeat-mode" class="cart-select">
+              <option value="">Não — só desta vez</option>
+              <option value="monthly">Todo mês (agendamento automático)</option>
+            </select>
+            <em class="cart-err" data-err="repeat" hidden></em>
+          </label>
+          <label class="cart-field" id="cart-tx-repeat-day-field" hidden>
+            <span>Dia do mês</span>
+            <select id="cart-tx-repeat-day" class="cart-select">
+              {%- for d in range(1, 29) -%}
+              <option value="{{ d }}">todo dia {{ d }}</option>
+              {%- endfor -%}
+              <option value="29">todo dia 29</option>
+              <option value="30">todo dia 30</option>
+              <option value="31">todo dia 31 (ou o último do mês)</option>
+              <option value="0">no último dia do mês</option>
+            </select>
+          </label>
+          <label class="cart-field" id="cart-tx-repeat-price-field" hidden>
+            <span>Preço de cada mês</span>
+            <select id="cart-tx-repeat-price" class="cart-select">
+              <option value="market">Preço do dia (mercado na data)</option>
+              <option value="fixed">Preço fixo (o informado acima)</option>
+            </select>
+          </label>
+          <label class="cart-field" id="cart-tx-repeat-end-field" hidden>
+            <span>Até (opcional — dd/mm/aaaa)</span>
+            <input type="text" id="cart-tx-repeat-end" inputmode="numeric"
+                   placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+            <em class="cart-err" data-err="repeat_end" hidden></em>
+          </label>
+        </div>
+        <div id="cart-tx-repeat-hint" class="cart-hints" hidden>
+          💡 <b>Agendamento</b> — nada é lançado agora: no dia escolhido de
+          cada mês a transação é registrada automaticamente (com o preço
+          do mercado na data, ou o fixo). A data acima vira a
+          <b>primeira data</b>; acompanhe e edite na aba 📅 Agenda.
+        </div>
+      </div>
       <label class="cart-field">
         <span>{{ t("carteira.note") }}</span>
         <input type="text" id="cart-tx-note" maxlength="200" autocomplete="off">
@@ -267,8 +332,14 @@
         </label>
         <label class="cart-field">
           <span>🗓️ {{ t("carteira.date") }} (dd/mm/aaaa)</span>
-          <input type="text" id="cart-fund-date" inputmode="numeric"
-                 placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+          <span class="cart-date-field">
+            <input type="text" id="cart-fund-date" inputmode="numeric"
+                   placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+            <button type="button" class="cart-icon-btn cart-date-btn"
+                    data-for="cart-fund-date" title="Abrir o calendário">📅</button>
+            <input type="date" id="cart-fund-date-pick" class="cart-date-pick"
+                   aria-hidden="true" tabindex="-1" autocomplete="off">
+          </span>
           <em class="cart-err" data-err="date" hidden></em>
         </label>
         <label class="cart-field">
@@ -277,6 +348,45 @@
                  placeholder="0,00" autocomplete="off">
           <em class="cart-err" data-err="amount" hidden></em>
         </label>
+      </div>
+      {# [v2.0.10] 🔁 The Movimentação's own monthly rule (the user's ask:
+         "monthly add/withdraw funds automaticly with ➕ Movimentação at
+         some specific or repeat dates") — same contract as the tx twin. #}
+      <div id="cart-fund-repeat" class="cart-repeat">
+        <div class="cart-grid-2">
+          <label class="cart-field">
+            <span>🔁 Repetir</span>
+            <select id="cart-fund-repeat-mode" class="cart-select">
+              <option value="">Não — só desta vez</option>
+              <option value="monthly">Todo mês (agendamento automático)</option>
+            </select>
+            <em class="cart-err" data-err="repeat" hidden></em>
+          </label>
+          <label class="cart-field" id="cart-fund-repeat-day-field" hidden>
+            <span>Dia do mês</span>
+            <select id="cart-fund-repeat-day" class="cart-select">
+              {%- for d in range(1, 29) -%}
+              <option value="{{ d }}">todo dia {{ d }}</option>
+              {%- endfor -%}
+              <option value="29">todo dia 29</option>
+              <option value="30">todo dia 30</option>
+              <option value="31">todo dia 31 (ou o último do mês)</option>
+              <option value="0">no último dia do mês</option>
+            </select>
+          </label>
+          <label class="cart-field" id="cart-fund-repeat-end-field" hidden>
+            <span>Até (opcional — dd/mm/aaaa)</span>
+            <input type="text" id="cart-fund-repeat-end" inputmode="numeric"
+                   placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+            <em class="cart-err" data-err="repeat_end" hidden></em>
+          </label>
+        </div>
+        <div id="cart-fund-repeat-hint" class="cart-hints" hidden>
+          💡 <b>Agendamento</b> — nada é lançado agora: no dia escolhido de
+          cada mês o aporte/retirada é registrado automaticamente. A data
+          acima vira a <b>primeira data</b>; acompanhe e edite na aba 📅
+          Agenda.
+        </div>
       </div>
       <label class="cart-field">
         <span>{{ t("carteira.note") }}</span>

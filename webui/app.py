@@ -220,6 +220,36 @@ async def lifespan(app: FastAPI):
         from webui.routes.sync import _sync_service
         _sync_service.start_scheduler()
 
+    # [v2.0.10] 🔁 The recurrence loop — the monthly Movimentação/
+    # Transação agendamentos materialize on their day even when nobody
+    # opens the app (the page-load ticks still cover restarts; this
+    # daemon catches the due days in between). One pass at boot + a
+    # hourly re-check (a date compare per rule when nothing is due).
+    def _recurrence_boot():
+        try:
+            from webui.services.portfolio import portfolio_service
+            made = portfolio_service().run_recurrences()
+            if made:
+                _syslog().log("info", "agendamentos",
+                              f"{made} agendamento(s) materializado(s) no "
+                              "início do dia")
+        except Exception as e:  # never block startup
+            print(f"[webui] recurrence boot failed: {e}", file=sys.stderr)
+
+    _rec_stop = threading.Event()
+
+    def _recurrence_loop():
+        while not _rec_stop.wait(3600.0):    # hourly, event-interruptible
+            try:
+                from webui.services.portfolio import portfolio_service
+                portfolio_service().run_recurrences()
+            except Exception:
+                pass                          # the boot/page ticks retry
+
+    threading.Thread(target=_recurrence_boot, daemon=True).start()
+    threading.Thread(target=_recurrence_loop, daemon=True,
+                     name="portfolio-recurrences").start()
+
     yield
 
     print("[webui] Shutdown", file=sys.stderr)

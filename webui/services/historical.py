@@ -429,6 +429,19 @@ class HistoricalService:
             def _num(v: Any) -> str:
                 return "—" if v is None else self._fmt(v, spec_fmt)
 
+            # [v2.0.10] value_num + spec ride EVERY numeric cell (the
+            # external review's minimax 2: the "Histórico 5A" xlsx sheet
+            # used to ship every number as TEXT — "22,94" sorted after
+            # "8,10" and nothing could be summed/charted; the page's
+            # cells stay the formatted strings, the export writes the
+            # numbers). The {text, value_num, spec} cell shape rides the
+            # heatmap vocabulary like the table's price/pill cells.
+            def _nnum(v: Any) -> Any:
+                if v is None:
+                    return {"text": "—"}
+                return {"text": self._fmt(v, spec_fmt),
+                        "value_num": float(v), "spec": spec_fmt}
+
             pct_txt = ("—" if pct is None
                        else f"{pct:.1f}".replace(".", ",") + "º")
             rows.append([
@@ -436,10 +449,10 @@ class HistoricalService:
                 # branch's {text, tooltip} col-0 shape, honored by the
                 # heatmap renderer since v1.24).
                 {"text": label, "tooltip": _gt(name)},
-                {"text": _num(cur), "bg": bg, "color": fg},
-                _num(q.get("min")), _num(q.get("p25")),
-                _num(q.get("median")), _num(q.get("p75")),
-                _num(q.get("max")),
+                {**_nnum(cur), "bg": bg, "color": fg},
+                _nnum(q.get("min")), _nnum(q.get("p25")),
+                _nnum(q.get("median")), _nnum(q.get("p75")),
+                _nnum(q.get("max")),
                 {"text": pct_txt, "bg": bg, "color": fg,
                  "tooltip": "Posição do valor atual na distribuição "
                             "dos últimos 5 anos (0º = mín, 100º = máx)."},

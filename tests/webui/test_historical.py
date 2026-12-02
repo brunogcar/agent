@@ -256,15 +256,26 @@ def test_overview_payload(mocked):
     # col 0 = {text, tooltip}; quartiles hand-checked (5/6/7/8/10)
     assert pl[0] == {"text": "P/L", "tooltip": pl[0]["tooltip"]}
     assert pl[0]["tooltip"]  # the formula tooltip is present
-    assert pl[1] == {"text": "10,00", "bg": _BAD[0], "color": _BAD[1]}
-    assert [pl[i] for i in (2, 3, 4, 5, 6)] == \
+    # [v2.0.10] the numeric cells carry value_num + spec (the 5A xlsx
+    # sheet writes numbers now — the export's numeric pair rides the
+    # cell; the page keeps reading text/bg/color).
+    assert pl[1] == {"text": "10,00", "bg": _BAD[0], "color": _BAD[1],
+                     "value_num": 10.0, "spec": "num"}
+    # [v2.0.10] the quartile cells carry value_num + spec too (all
+    # numeric cells do — the 5A export writes the numbers).
+    assert [pl[i]["text"] for i in (2, 3, 4, 5, 6)] == \
         ["5,00", "6,00", "7,00", "8,00", "10,00"]
+    assert [pl[i]["value_num"] for i in (2, 3, 4, 5, 6)] == \
+        [5.0, 6.0, 7.0, 8.0, 10.0]
     assert pl[7]["text"] == "80,0º"
     assert pl[8] == {"text": "Cara vs histórico", "bg": _BAD[0],
                      "color": _BAD[1]}
     # DY — pct ×100 once, high direction → GREEN at 90º
     dy = rows["Dividend Yield"]
-    assert dy[1] == {"text": "5,00%", "bg": _GOOD[0], "color": _GOOD[1]}
+    # value_num carries the RAW fraction (0.05) — excel_format("pct")
+    # renders ×100 in the cell (5,00%), the apply_fmt contract.
+    assert dy[1] == {"text": "5,00%", "bg": _GOOD[0], "color": _GOOD[1],
+                     "value_num": 0.05, "spec": "pct"}
     assert dy[8]["text"] == "Acima da faixa"
     # the degraded metric renders dashes, no crash
     inv = rows["Giro Estoque"]
@@ -274,7 +285,8 @@ def test_overview_payload(mocked):
     # pct mock (current 0.10, percentil 50) → neutral "Na faixa"
     assert list(rows).index("ROA") == list(rows).index("ROIC") + 1
     assert rows["ROA"][1] == {"text": "10,00%", "bg": _NEUTRAL[0],
-                              "color": _NEUTRAL[1]}
+                              "color": _NEUTRAL[1],
+                              "value_num": 0.1, "spec": "pct"}
     assert rows["ROA"][8]["text"] == "Na faixa"
 
     # the trend table — COLLAPSED (the v1.23 convention), Δ hand-checked

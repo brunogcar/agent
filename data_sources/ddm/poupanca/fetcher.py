@@ -47,6 +47,8 @@ import re
 from data_sources.ddm._base.fetcher_base import BOT_HEADERS, BaseDDMFetcher
 from data_sources.ddm._parsers import (
     consecutive_months,
+    full_12m_window,
+    ytd_months,
     parse_br_number,
     strip_html,
 )
@@ -258,9 +260,11 @@ def flatten_matrix_to_observations(matrix: dict) -> list[dict]:
             if prev_date.startswith(f"{year_str}-") and prev_val is not None:
                 same_year_vals.append(prev_val)
                 same_year_refs.append(prev_date)
+        # [v2.0.10] ytd_months (the review's 1.8): the year's sum only
+        # exists when the chain starts in JANUARY.
         acumulado_no_ano = (sum(same_year_vals)
                              if same_year_vals
-                             and consecutive_months(same_year_refs) else None)
+                             and ytd_months(same_year_refs) else None)
 
         # acumulado_12m: SUM of the last 12 months INCLUDING current.
         # Slice the flat list to [max(0, i-11), i+1] and sum all non-None.
@@ -274,8 +278,10 @@ def flatten_matrix_to_observations(matrix: dict) -> list[dict]:
             if w_val is not None:
                 window_vals.append(w_val)
                 window_refs.append(flat[j][0])
+        # [v2.0.10] full_12m_window (the review's 1.9): exactly 12
+        # consecutive refs — a partial run is not a 12-month sum.
         acumulado_12m = (sum(window_vals)
-                         if window_vals and consecutive_months(window_refs)
+                         if window_vals and full_12m_window(window_refs)
                          else None)
 
         observations.append({

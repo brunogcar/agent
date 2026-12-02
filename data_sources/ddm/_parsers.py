@@ -230,3 +230,25 @@ def consecutive_months(ref_dates: list) -> bool:
         if m != 1:
             return False
     return True
+
+
+def ytd_months(ref_dates: list) -> bool:
+    """[v2.0.10] A year-to-date window's own contract (the external
+    review's 1.8): the year's available refs must be consecutive AND
+    start in JANUARY — a chain that starts in February (January missing
+    from the source) is not a year-to-date, however consecutive it is.
+    The old check passed Feb+Mar and shipped the site's bridged
+    year_acumulado as if it covered the year."""
+    if not ref_dates:
+        return False
+    refs = [str(d) for d in ref_dates]
+    return refs[0].endswith("-01") and consecutive_months(refs)
+
+
+def full_12m_window(ref_dates: list) -> bool:
+    """[v2.0.10] A 12-month rolling window's own contract (the external
+    review's 1.9): EXACTLY 12 refs AND consecutive — the old check
+    accepted ANY non-empty consecutive run (a single observation is
+    "consecutive"), so a fresh or truncated history published partial
+    runs as media_12m/acumulado_12m."""
+    return len(ref_dates) == 12 and consecutive_months(ref_dates)
