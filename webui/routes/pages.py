@@ -61,7 +61,7 @@ from webui.nav import (
     nav_tabs,
     tool_from_slug,
 )
-from webui.services.settings import settings_service
+from webui.services.settings import UI_ACCENTS, settings_service
 from webui.theme import available_themes, render_all_themes_css
 from webui.templating import templates
 
@@ -89,7 +89,7 @@ def _ctx(request: Request, **extra) -> dict:
     # like ui.theme; base.html ships it as <html data-accent> and app.css's
     # [data-accent] blocks override the brand/accent primitives per theme.
     accent = request.cookies.get("webui_accent", "teal")
-    if accent not in ("teal", "blue", "violet", "orange"):
+    if accent not in UI_ACCENTS:      # [v2.0.8] the shared tuple
         accent = "teal"
     ctx = {
         "request": request,

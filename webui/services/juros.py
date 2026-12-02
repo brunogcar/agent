@@ -110,8 +110,9 @@ from skills.ddm.juros.helpers import (
 # inflation accumulated sheet's edges/verdicts reading RATE LEVELS
 # % a.a. as policy stance: blues the 2020-21 ultra-loose trough,
 # greens the neutral corridor, reds the double-digit restrictive
-# cycles). Chips every surface the numbers touch: KPI cards, the
-# comparison table, the Histórico mensal cells and the matrix cells.
+# cycles). Chips the KPI cards, the comparison table and the Histórico
+# mensal cells. [v2.0.8] The ano×mês MATRIX keeps the generic
+# _heat_color scale (the user's revert ask).
 from skills._colors.juros import juros_range_color as _rate_color
 
 
@@ -128,16 +129,6 @@ def _cell(v: float | None) -> Any:
     if v is None:
         return "-"
     return {"text": _pct(v), "chip": _chip(_rate_color(v))}
-
-
-def _matrix_cell(v: float | None) -> dict:
-    """A heatmap cell {text, bg, color, tooltip} on the ladder; None ->
-    the plain "-" cell (the skill helper's gap convention)."""
-    if v is None:
-        return {"text": "-"}
-    color = _rate_color(v)
-    return {"text": _pct(v), "bg": color["bg"], "color": color["color"],
-            "tooltip": f"Faixa: {color['range']}"}
 
 _ERR = ("Taxas de juros indisponíveis — sincronize a fonte "
         "ddm-juros (DDM — juros) na página "
@@ -242,12 +233,16 @@ def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
 
     Jan–Dez cells = month_value (the effective rate of that month). NO
     final "Ano" cell — juros are daily rates (% a.a.), not acumulados to
-    sum (the skill's convention). [v2.0.7] the cells read the family
-    ladder (skills/_colors/juros.py — the inflation accumulated sheet's
-    edges on rate LEVELS as policy stance) instead of the generic
-    diverging min/max scale: the same rate reads the same color wherever
-    it falls, and the hue says the stance (blue loose / green neutral /
-    red restrictive).
+    sum (the skill's convention). Cells carry the skill's _heat_color
+    dicts: diverging red→white→green with min/max computed from the
+    actual data (no hardcoded values — low rates red, high rates green,
+    midpoint white).
+
+    [v2.0.8] The matrix keeps this GENERIC scale — the user's revert
+    ask ("those matrixes i wanted to remain without color schemes that
+    were created, keep original from before 2.0.7"). The stance
+    ladder lives on the KPI chips, the comparison table and the
+    Histórico mensal cells — not here.
     """
     years: dict[str, dict[str, float]] = {}
     for o in observations:                      # obs are ASC
@@ -261,17 +256,17 @@ def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
     if not years:
         return []
 
-    # [v2.0.7] the cells read the family ladder (rate levels as policy
-    # stance) instead of the generic diverging min/max scale — a
-    # 14,9% Selic month reads "Muito elevada" wherever it falls, a
-    # 2% month reads "Muito baixa", same month same color always.
+    monthly_vals = [v for row in years.values() for v in row.values()]
+    m_min, m_max = (min(monthly_vals), max(monthly_vals)) if monthly_vals \
+        else (0.0, 0.0)
+
     rows: list[list[Any]] = []
     for y in sorted(years, reverse=True):       # newest year first
         row = years[y]
         out: list[Any] = [y]
         for i in range(1, 13):
             mm = f"{i:02d}"
-            out.append(_matrix_cell(row.get(mm)))
+            out.append(_heat_color(row.get(mm), m_min, m_max))
         rows.append(out)
     return rows
 
@@ -376,6 +371,12 @@ class JurosService:
         # every rate for that month (tooltips render on the first
         # column — the v1.8 renderer contract).
         by_slug = {s["slug"]: s for s in series}
+        # [v2.0.8] The columns come from the FULL family list (the
+        # external review's finding — see inflation.py's twin fix): a
+        # missing rate keeps its "-" column and gets named instead of
+        # silently losing its column.
+        missing_rt = [name for slug, name, _s, _c in _RATES
+                      if slug not in by_slug]
         rows = []
         for ym in reversed(all_ym[-_MONTHS_TABLE:]):
             row: list[Any] = [_br_month(ym)]
@@ -395,13 +396,16 @@ class JurosService:
 
         tbl = table_section(
             "Comparativo mensal",
-            ["Mês", *[ _BY_SLUG[s["slug"]][0] for s in series ]],
+            ["Mês", *[ _BY_SLUG[slug][0] for slug, *_ in _RATES ]],
             rows,
             description=(
                 "A taxa efetiva de cada mês, as três taxas lado a lado "
                 f"(mais recentes primeiro — últimos {_MONTHS_TABLE} "
                 "meses). O ⓘ de cada mês carrega a média 12m de cada "
                 "taxa naquela leitura."
+                + ("" if not missing_rt else
+                   " Taxas sem dados (fonte não "
+                   "sincronizada): " + ", ".join(missing_rt) + ".")
             ),
             note=("O histórico completo de cada taxa e a matriz "
                   "ano × mês estão nas subabas Selic, Meta Selic e CDI. "
@@ -497,15 +501,10 @@ class JurosService:
                 ["Ano", *_MONTH_LABELS],
                 matrix,
                 description=(
-                    "Matriz ano × mês da taxa efetiva (% a.a.) na "
-                    "escala de cores de juros (a mesma das faixas da "
-                    "inflação acumulada — leitura de postura: "
-                    "azuis=ultra frouxas, verdes=faixa neutra, "
-                    "vermelhos=restrictivas; passe o mouse para ler a "
-                    "faixa). NÃO há coluna 'Ano' — juros são taxas, não "
-                    "acumulados a somar. Para o poupador o CDI alto é "
-                    "bom rendimento — a cor lê o nível da taxa, não a "
-                    "bondade do mês."
+                    "Matriz ano × mês da taxa efetiva (% a.a.). NÃO há "
+                    "coluna 'Ano' — juros são taxas, não acumulados a "
+                    "somar. Cores: vermelho=taxas baixas, branco=ponto "
+                    "médio do histórico, verde=taxas altas."
                 ),
             ))
 

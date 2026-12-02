@@ -100,9 +100,10 @@ from skills.ddm.inflation.helpers import (
 
 # [v2.0.7] the family's own ladders (skills/_colors/inflation.py — the
 # two uploaded sheets: monthly variation + accumulated 12m, every 12m
-# edge exactly 12x the monthly one) chip EVERY surface the numbers
-# touch ("apply this everywhere to inflation"): KPI cards, the
-# comparison table, the Histórico mensal cells and the matrix cells.
+# edge exactly 12x the monthly one) chip the KPI cards, the comparison
+# table and the Histórico mensal cells ("apply this everywhere to
+# inflation"). [v2.0.8] The ano×mês MATRIX keeps the generic
+# _heat_color scale (the user's revert ask).
 from skills._colors.inflation import (
     inflation_mes_range_color as _mes_color,
     inflation_acum_range_color as _acum_color,
@@ -133,15 +134,6 @@ def _acum_cell(v: float | None, months: int = 12) -> Any:
     """Accumulated cell -> the ladder at the window depth (the 12m sheet
     at 12; the monthly edges x N on a year-to-date)."""
     return _cell(v, _acum_color(v, months) if v is not None else None)
-
-
-def _matrix_cell(v: float | None, color: dict | None) -> dict:
-    """A heatmap cell {text, bg, color, tooltip} on a ladder read; None ->
-    the plain "-" cell (the skill helper's gap convention)."""
-    if v is None:
-        return {"text": "-"}
-    return {"text": _pct(v), "bg": color["bg"], "color": color["color"],
-            "tooltip": f"Faixa: {color['range']}"}
 
 _ERR = ("Índices de preços indisponíveis — sincronize a fonte "
         "ddm-inflation (DDM — índices de preços) "
@@ -243,18 +235,22 @@ def _month_chart(title: str, datasets: list[dict[str, Any]],
 def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
     """Year × month matrix from the DB series (DESC by year, newest first).
 
-    [v2.0.7] Jan–Dez cells = month_value on the MES ladder (the
-    uploaded sheet VERBATIM — salmon deflation, blues low, greens the
-    target pace, yellows→red the extremes); the final "Ano" cell = the
-    year's acumulado on the ACCUMULATED ladder scaled to the year's own
-    depth (every edge × N/12 — the sheets' own math, so a March YTD
-    reads its own pace, never the 12-month edges). This replaces the
-    generic diverging red→white→green (positive-was-green — a wrong
-    read for inflation) and the sequential Ano column.
+    Jan–Dez cells = month_value; the final "Ano" cell = the year's
+    acumulado (year_acumulado of the latest month with data — the same
+    number the DDM page's matrix shows). Cells carry the skill's
+    _heat_color dicts: diverging red→white→green for the months,
+    sequential white→blue for the year column; min/max computed from the
+    actual data (no hardcoded values).
+
+    [v2.0.8] The matrix keeps this GENERIC scale — the user's ask:
+    the ano×mês matrices stay as they were before the v2.0.7 color
+    round ("those matrixes i wanted to remain without color schemes
+    that were created, keep original from before 2.0.7"). The
+    uploaded sheets live on the KPI chips, the comparison table and
+    the Histórico mensal cells — not here.
     """
     years: dict[str, dict[str, float]] = {}
     year_acum: dict[str, float] = {}
-    year_depth: dict[str, int] = {}
     for o in observations:                      # obs are ASC
         ym = o.get("ref_date", "")
         if len(ym) != 7:
@@ -265,22 +261,25 @@ def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
             row[m] = o["month_value"]
         if o.get("year_acumulado") is not None:
             year_acum[y] = o["year_acumulado"]  # last one wins (ASC)
-            year_depth[y] = int(m)              # the YTD's own depth
 
     if not years:
         return []
 
+    monthly_vals = [v for row in years.values() for v in row.values()]
+    annual_vals = list(year_acum.values())
+    m_min, m_max = (min(monthly_vals), max(monthly_vals)) if monthly_vals \
+        else (0.0, 0.0)
+    a_min, a_max = (min(annual_vals), max(annual_vals)) if annual_vals \
+        else (0.0, 0.0)
+
     rows: list[list[Any]] = []
     for y in sorted(years, reverse=True):       # newest year first
         row = years[y]
-        depth = year_depth.get(y) or len(row)
         out: list[Any] = [y]
         for i in range(1, 13):
             mm = f"{i:02d}"
-            v = row.get(mm)
-            out.append(_matrix_cell(v, _mes_color(v) if v is not None else None))
-        a = year_acum.get(y)
-        out.append(_matrix_cell(a, _acum_color(a, depth) if a is not None else None))
+            out.append(_heat_color(row.get(mm), m_min, m_max, "diverging"))
+        out.append(_heat_color(year_acum.get(y), a_min, a_max, "sequential"))
         rows.append(out)
     return rows
 
@@ -385,6 +384,15 @@ class InflationService:
         # every index for that month (tooltips render on the first
         # column — the v1.8 renderer contract).
         by_slug = {s["slug"]: s for s in series}
+        # [v2.0.8] The columns come from the FULL family list — the
+        # external review's finding: the header was built from the
+        # loaded series only, so a missing index silently dropped its
+        # column while the rows (which walk _INDEXES) still carried its
+        # cell — a column/cell mismatch and an unexplained hole in the
+        # "quem subiu mais?" comparison. Missing sources now keep their
+        # "-" column and get named.
+        missing_idx = [name for slug, name, _s, _c in _INDEXES
+                       if slug not in by_slug]
         rows = []
         for ym in reversed(all_ym[-_MONTHS_TABLE:]):
             row: list[Any] = [_br_month(ym)]
@@ -404,13 +412,16 @@ class InflationService:
 
         tbl = table_section(
             "Comparativo mensal",
-            ["Mês", *[ _BY_SLUG[s["slug"]][0] for s in series ]],
+            ["Mês", *[ _BY_SLUG[slug][0] for slug, *_ in _INDEXES ]],
             rows,
             description=(
                 "A variação de cada mês, os três índices lado a lado "
                 f"(mais recentes primeiro — últimos {_MONTHS_TABLE} "
                 "meses). O ⓘ de cada mês carrega o acumulado 12m de "
                 "cada índice naquela leitura."
+                + ("" if not missing_idx else
+                   " Índices sem dados (fonte não "
+                   "sincronizada): " + ", ".join(missing_idx) + ".")
             ),
             note=("O histórico completo de cada índice e a matriz "
                   "ano × mês estão nas subabas IGP-M, IPCA e INPC."),
@@ -503,15 +514,9 @@ class InflationService:
                 ["Ano", *_MONTH_LABELS, "Ano"],
                 matrix,
                 description=(
-                    "Matriz ano × mês na escala de cores dos índices de "
-                    "preços (a planilha do usuário): salmão=deflação, "
-                    "azuis=inflação baixa, verdes=ritmo da meta, "
-                    "amarelos→vermelho=alta — passe o mouse para ler a "
-                    "faixa de cada mês. A coluna final 'Ano' (o "
-                    "acumulado no ano) lê a mesma escala na "
-                    "profundidade do ano (1 mês em jan … 12 em dez) — "
-                    "o acumulado de cada mês é comparado ao que o mesmo "
-                    "número de meses deveria acumular."
+                    "Matriz ano × mês. Coluna final 'Ano' é o acumulado "
+                    "no ano. Cores: vermelho=negativo, branco=zero, "
+                    "verde=positivo (mensal); branco→azul (anual)."
                 ),
             ))
 

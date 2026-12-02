@@ -178,8 +178,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=105" in _BASE
-    assert "app.css?v=105" in _BASE
+    assert "app.js?v=106" in _BASE
+    assert "app.css?v=106" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -242,7 +242,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=105" in base and "app.css?v=105" in base
+    assert "app.js?v=106" in base and "app.css?v=106" in base
     assert "v1.28.6" in base
 
 

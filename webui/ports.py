@@ -29,18 +29,22 @@ from core.atomic_write import atomic_write
 from core.config import cfg
 from tools.report_ops.formats import (
     apply_fmt,
+    excel_format,
     fmt_brl,
     fmt_int,
     fmt_num,
     fmt_pct,
+    is_numeric_spec,
 )
 
 __all__ = [
     "apply_fmt",
     "atomic_write",
     "cfg",
+    "excel_format",
     "fmt_brl",
     "fmt_int",
     "fmt_num",
     "fmt_pct",
+    "is_numeric_spec",
 ]

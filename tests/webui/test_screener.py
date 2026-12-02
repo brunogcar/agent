@@ -569,18 +569,24 @@ def client(memory_root):
 
 
 def test_http_screener_validation(client):
+    # [v2.0.8] validation errors answer HTTP 400 now (the review round's
+    # convention fix — a client error is not a successful screen; the
+    # client reads the JSON body either way).
     r = client.get("/api/webui/tools/screener")
-    assert r.status_code == 200
+    assert r.status_code == 400
     body = r.json()
     assert body["status"] == "error" and "informe o ticker" in body["error"]
 
     r = client.get("/api/webui/tools/screener", params={"ticker": "XX"})
+    assert r.status_code == 400
     assert "ticker inválido" in r.json()["error"]
 
 
 def test_http_screener_no_sector_degrades_in_ptbr(client):
+    # [v2.0.8] every {"status": "error"} answer carries HTTP 400 now
+    # (the canonical payload + the status agree).
     r = client.get("/api/webui/tools/screener", params={"ticker": "TEST4"})
-    assert r.status_code == 200
+    assert r.status_code == 400
     body = r.json()
     assert body["status"] == "error"
     assert "sincronize a Bridge" in body["error"]
@@ -591,7 +597,7 @@ def test_http_screener_full_payload(client):
     resolves (PETR3 folded into PETR4) but the engines degrade (empty
     DFP/ITR in the fixture root) → the PT-BR sincronize hint."""
     r = client.get("/api/webui/tools/screener", params={"ticker": "PETR4"})
-    assert r.status_code == 200
+    assert r.status_code == 400          # [v2.0.8] the error status agrees
     body = r.json()
     assert body["status"] == "error"
     assert "sincronize" in body["error"].lower()

@@ -46,14 +46,23 @@ from webui.services._fmt import brl2 as _brl2, fmt_date as _fmt_date
 # ── price maps (cotahist price_series, cached) ───────────────────────────────
 
 _PX_TTL = 120.0                 # seconds a per-ticker price map stays cached
-_px_cache: dict[str, tuple[float, list[str], list[float]]] = {}
+_px_cache: dict[tuple[str, str, str], tuple[float, list[str], list[float]]] = {}
 _px_lock = threading.Lock()
 
 
 def _price_map(ticker: str, date_from: str, date_to: str
                ) -> tuple[list[str], list[float]]:
-    """(dates ASC, closes) for the ticker; ([], []) when unavailable."""
-    hit = _px_cache.get(ticker)
+    """(dates ASC, closes) for the ticker; ([], []) when unavailable.
+
+    [v2.0.8] The cache key is the FULL (ticker, date_from, date_to)
+    triple — the external review's P1 finding: the key used to be the
+    ticker alone, so a second report whose scope held the SAME ticker
+    with an OLDER first transaction (a wider date range) could reuse
+    the first report's TRUNCATED history within the 120s TTL,
+    corrupting the historical valuations and the TWR/XIRR math.
+    """
+    key = (ticker, date_from, date_to)
+    hit = _px_cache.get(key)
     now = time.monotonic()
     if hit and now - hit[0] < _PX_TTL:
         return hit[1], hit[2]
@@ -65,7 +74,7 @@ def _price_map(ticker: str, date_from: str, date_to: str
     dates = [p["date"] for p in series]
     closes = [float(p["close"]) for p in series]
     with _px_lock:
-        _px_cache[ticker] = (now, dates, closes)
+        _px_cache[key] = (now, dates, closes)
     return dates, closes
 
 
@@ -123,7 +132,14 @@ def _cdi_daily(date_from: str, date_to: str) -> list[tuple[str, float]]:
                 end = date.fromisoformat(date_to)
                 while d <= end:
                     m = monthly.get(d.isoformat()[:7])
-                    if m is not None:
+                    # [v2.0.8] The 252-root daily factor applies on
+                    # BUSINESS days only — the external review's finding:
+                    # stamping it on every CALENDAR day compounded ~30
+                    # factors a month (~21 weekdays) and overstated the
+                    # benchmark. Weekends are skipped; the ~9/year B3
+                    # holidays are accepted as the degraded fallback's
+                    # residual (the primary SGS daily path is exact).
+                    if m is not None and d.weekday() < 5:
                         out.append((d.isoformat(),
                                     (1.0 + m / 100.0) ** (1.0 / 252.0)))
                     d += timedelta(days=1)

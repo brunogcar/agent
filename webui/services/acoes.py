@@ -124,16 +124,28 @@ _ERR = ("Cotações das ações B3 indisponíveis — sincronize a fonte "
         "ddm-acoes (DDM — ações B3) na página "
         "Sincronização.")
 
-# [v2.0.7] The 22 palette ranges grouped into 6 bands for the evolução
-# table — the user's rule: from < R$ 1 (the penny band on its own) up
-# to ≥ R$ 100. Boundaries align with the palette's own (1 | 5 | 15 |
-# 50 | 100). Index ranges over the palette order (lowest first).
+# [v2.0.8] The 22 palette ranges on the evolução table, the user's
+# clarified rule ("you can group just >= 100, create columns for the
+# other ranges"): every palette range below R$ 100 gets its OWN
+# column — < R$ 1 up to 90–100, the palette's own boundaries — and
+# only the ≥ R$ 100 tail (the 7 high-ticket bands) rides ONE grouped
+# column. Index ranges over the palette order (lowest first).
 _GROUP_SPECS: list[tuple[str, range]] = [
     ("< R$ 1",    range(0, 1)),
-    ("R$ 1–5",    range(1, 3)),
-    ("R$ 5–15",   range(3, 5)),
-    ("R$ 15–50",  range(5, 10)),
-    ("R$ 50–100", range(10, 15)),
+    ("R$ 1–2",    range(1, 2)),
+    ("R$ 2–5",    range(2, 3)),
+    ("R$ 5–10",   range(3, 4)),
+    ("R$ 10–15",  range(4, 5)),
+    ("R$ 15–20",  range(5, 6)),
+    ("R$ 20–25",  range(6, 7)),
+    ("R$ 25–30",  range(7, 8)),
+    ("R$ 30–40",  range(8, 9)),
+    ("R$ 40–50",  range(9, 10)),
+    ("R$ 50–60",  range(10, 11)),
+    ("R$ 60–70",  range(11, 12)),
+    ("R$ 70–80",  range(12, 13)),
+    ("R$ 80–90",  range(13, 14)),
+    ("R$ 90–100", range(14, 15)),
     ("≥ R$ 100",  range(15, 22)),
 ]
 
@@ -243,8 +255,10 @@ def _evolution_chart(title: str, datasets: list[dict[str, Any]],
 
 
 def _grouped_counts(counts_row: list[int]) -> list[int]:
-    """Sum the 22 range counts into the 6 table bands (the user's table
-    reads AÇÕES — absolute counts, not % of the total)."""
+    """The 22 range counts mapped onto the table's columns (the user's
+    table reads AÇÕES — absolute counts, not % of the total; one value
+    per palette range below R$ 100, the 7-band tail under one ≥ 100
+    group)."""
     return [sum(counts_row[i] for i in idx) for _name, idx in _GROUP_SPECS]
 
 
@@ -264,10 +278,12 @@ def _top3_ranges(counts_row: list[int], ranges: list[dict[str, Any]],
     return " · ".join(parts)
 
 
-# One band header cell: {box: the palette colors of its ranges (the
+# One column header cell: {box: the palette colors of its ranges (the
 # client renders them as a gradient strip), tooltip: the range (the
 # user's ask — a color box in the header, the range in the tooltip, no
-# verdict words anywhere on this table)}.
+# verdict words anywhere on this table)}. [v2.0.8] Every range below
+# R$ 100 is its own single-color column; only ≥ R$ 100 ships a
+# multi-color strip (the 7-band tail's gradient).
 _GROUPS: list[dict[str, Any]] = [
     {
         "box": [_PALETTE[i][2] for i in idx],
@@ -339,11 +355,12 @@ class AcoesService:
         if counts_row and total_priced:
             top_i = max(range(len(counts_row)), key=lambda i: counts_row[i])
             kpis.append(kpi(
-                "Faixa Mais Comum", snap["ranges"][top_i]["label"],
+                "Faixa Mais Comum",
+                f"R$ {_compact(snap['ranges'][top_i]['label'])}",
                 f"{_int(counts_row[top_i])} ações "
                 f"({_plain_pct(100.0 * counts_row[top_i] / total_priced)} "
                 "do total) negociadas nesta faixa — a moda da distribuição "
-                "de preços."))
+                "de preços (só a faixa, sem os nomes)."))
         if valid:
             kpis.append(kpi(
                 "Preço Mediano", _brl(median(valid)),
@@ -519,8 +536,8 @@ class AcoesService:
         snap = _snapshots(dates, prices_by_date)
         ranges = snap["ranges"]
         n = len(dates)
-        first_counts, last_counts = snap["counts"][0], snap["counts"][-1]
-        first_total, last_total = snap["totals"][0], snap["totals"][-1]
+        last_counts = snap["counts"][-1]
+        last_total = snap["totals"][-1]
         first_shares, last_shares = snap["shares"][0], snap["shares"][-1]
 
         def _share_below_50(shares_row: list[float]) -> float:
@@ -573,13 +590,15 @@ class AcoesService:
                 dates, "% do total", "%",
                 description=(
                     f"A fatia de cada faixa de preço no total de ações, "
-                    f"um ponto por snapshot diário ({_int(n)} snapshots, "
-                    f"{_fmt_data(dates[0])} a {_fmt_data(dates[-1])}) — as "
-                    "faixas somam 100% em cada data (área 100% empilhada, "
-                    "as faixas baixas embaixo: vermelho/rosa → amarelo/"
-                    "verde → azul, a paleta da Visão Geral). Passe o mouse "
-                    "para ler a faixa mais próxima; use a barra de período "
-                    "para filtrar."
+                    f"um ponto por sincronização ({_int(n)} snapshots, "
+                    f"{_fmt_data(dates[0])} a {_fmt_data(dates[-1])} — o "
+                    "eixo é categórico: o espaçamento NÃO é proporcional "
+                    "ao tempo entre sincronizações) — as faixas somam 100% "
+                    "em cada data (área 100% empilhada, as faixas baixas "
+                    "embaixo: vermelho/rosa → amarelo/verde → azul, a "
+                    "paleta da Visão Geral). Passe o mouse para ler a "
+                    "faixa mais próxima; use a barra de período para "
+                    "filtrar."
                 ),
                 y_max=100,
             ))
@@ -587,11 +606,13 @@ class AcoesService:
             # <2 snapshots: no one-column chart — the table + note carry it.
             pass
 
-        # Per-date table — [v2.0.7] the 6 bands from < R$ 1 to ≥ R$ 100,
-        # the band headers rendered as COLOR BOXES (the palette colors of
-        # the band, the range in the tooltip — the user's ask) and the
-        # cells carrying the NUMBER OF AÇÕES in each band (counts, not
-        # % — the % lives in the 100% chart above).
+        # Per-date table — [v2.0.8] the user's clarified columns: every
+        # palette range below R$ 100 in its OWN column (< R$ 1 up to
+        # 90–100), only the ≥ R$ 100 tail grouped; the band headers
+        # rendered as COLOR BOXES (the palette colors of the column, the
+        # range in the tooltip) and the cells carrying the NUMBER OF
+        # AÇÕES in each column (counts, not % — the % lives in the 100%
+        # chart above).
         tbl_rows: list[list[Any]] = []
         for i in reversed(range(n)):
             d = dates[i]
@@ -617,13 +638,13 @@ class AcoesService:
             ],
             tbl_rows,
             description=(
-                "A distribuição de cada snapshot em 6 bandas de preço "
-                "(de < R$ 1 até ≥ R$ 100; as 22 faixas completas estão "
-                "nos gráficos"
+                "A distribuição de cada snapshot, uma coluna por faixa "
+                "da paleta abaixo de R$ 100 — só a cauda ≥ R$ 100 "
+                "agrupada (as 22 faixas completas estão nos gráficos"
                 + ("" if n < 2 else " acima")
-                + "). O cabeçalho de cada banda é a caixa de cores da "
+                + "). O cabeçalho de cada coluna é a caixa de cores da "
                 "faixa — passe o mouse para ler a faixa; as células "
-                "carregam o NÚMERO de ações em cada banda (o % está no "
+                "carregam o NÚMERO de ações em cada faixa (o % está no "
                 "gráfico 100% acima; o ⓘ da data carrega as 3 faixas "
                 "mais comuns do dia). Mais recentes primeiro — clique "
                 "no cabeçalho para ordenar."
@@ -651,7 +672,9 @@ class AcoesService:
                 dates, "Número de ações", " ações",
                 description=(
                     "O número de ações em cada faixa ao longo do tempo "
-                    "(área empilhada) — a visão absoluta do mesmo "
+                    "(área empilhada; um ponto por sincronização — o eixo "
+                    "é categórico, o espaçamento não é proporcional ao "
+                    "tempo entre syncs) — a visão absoluta do mesmo "
                     "histórico: a altura total é o número de ações "
                     "listadas em cada data (deslistagens encolhem o topo)."
                 ),

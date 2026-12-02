@@ -29,7 +29,7 @@ import json
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from webui.services.settings import settings_service
+from webui.services.settings import UI_ACCENTS, settings_service
 from webui.services.syslog import syslog
 
 router = APIRouter(prefix="/api/webui", tags=["webui-system"])
@@ -101,10 +101,16 @@ def get_settings(request: Request):
     last save).
     """
     svc = settings_service()
+    # [v2.0.8] The accent rides the SHARED whitelist (UI_ACCENTS) — the
+    # raw cookie used to pass through, so a stray value rendered an
+    # empty <select> on the settings page (external review's finding).
+    accent = request.cookies.get("webui_accent", "teal")
+    if accent not in UI_ACCENTS:
+        accent = "teal"
     overrides = {
         "ui.theme": request.cookies.get("webui_theme", "dark"),
         "ui.locale": request.cookies.get("webui_locale", "pt-BR"),
-        "ui.accent": request.cookies.get("webui_accent", "teal"),
+        "ui.accent": accent,
     }
     return JSONResponse({
         "sections": svc.as_schema(overrides=overrides),

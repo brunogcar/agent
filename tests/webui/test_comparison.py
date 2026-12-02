@@ -489,9 +489,11 @@ def test_sector_medians_route_registered(memory_root):
     r = client.get("/api/webui/tools/comparison/medians?ticker=XX")
     assert r.status_code == 200
     assert r.json()["status"] == "error"
-    # the screener route stays as it was
+    # the screener's VALIDATION errors answer 400 now — [v2.0.8] the
+    # review round's convention fix (a client error is not a successful
+    # screen; a valid ticker with partial data still answers 200).
     r = client.get("/api/webui/tools/screener?ticker=XX")
-    assert r.status_code == 200
+    assert r.status_code == 400
     assert r.json()["status"] == "error"
 
 
@@ -532,15 +534,19 @@ def client(memory_root):
 
 
 def test_http_comparison_validation(client):
-    # 1 ticker → the canonical error payload (HTTP 200, client renders it)
+    # 1 ticker → the canonical error payload. [v2.0.8] Validation errors
+    # answer HTTP 400 now (the review round's convention fix — a client
+    # error is not a successful comparison; the client reads the JSON
+    # body either way).
     r = client.get("/api/webui/tools/comparison", params={"tickers": "PETR4"})
-    assert r.status_code == 200
+    assert r.status_code == 400
     body = r.json()
     assert body["status"] == "error"
     assert "ao menos 2" in body["error"]
 
     r = client.get("/api/webui/tools/comparison",
                    params={"tickers": "PETR4,VALE3,ITUB4,WEGE3,BBAS3"})
+    assert r.status_code == 400
     assert "máximo de 4" in r.json()["error"]
 
 

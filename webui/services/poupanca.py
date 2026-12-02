@@ -160,15 +160,6 @@ def _i_mes_cell(v: float | None) -> Any:
     """IPCA monthly cell -> the INFLAÇÃO mes ladder (its own scheme)."""
     return _cell(v, _imes_color(v) if v is not None else None)
 
-
-def _matrix_cell(v: float | None, color: dict | None) -> dict:
-    """A heatmap cell {text, bg, color, tooltip} on a ladder read; None ->
-    the plain "-" cell (the skill helper's gap convention)."""
-    if v is None:
-        return {"text": "-"}
-    return {"text": _pct(v), "bg": color["bg"], "color": color["color"],
-            "tooltip": f"Faixa: {color['range']}"}
-
 _ERR = ("Poupança indisponível — sincronize a fonte "
         "ddm-poupanca (DDM — poupança) na página "
         "Sincronização.")
@@ -225,6 +216,17 @@ def _opt_series(history: Any, slug: str) -> dict[str, Any] | None:
     return {"observations": obs} if obs else None
 
 
+def _months_apart(a: str, b: str) -> int | None:
+    """Calendar months between two YYYY-MM keys (1 = adjacent); None on
+    malformed keys (callers treat that as a gap)."""
+    try:
+        ya, ma = int(a[:4]), int(a[5:7])
+        yb, mb = int(b[:4]), int(b[5:7])
+        return (yb * 12 + mb) - (ya * 12 + ma)
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
 def _cdi_12m(observations: list[dict[str, Any]]) -> dict[str, float]:
     """Rolling 12m compounded CDI (%) from the monthly % a.a. series.
 
@@ -235,6 +237,10 @@ def _cdi_12m(observations: list[dict[str, Any]]) -> dict[str, float]:
     media_12m is an average of annual-rate levels and would not belong
     on the same axis. Months with any missing value in their window get
     no reading (honest gap, no silent partial product).
+    [v2.0.8] The window must also be 12 CONSECUTIVE calendar months —
+    a missing month leaves the row out entirely (the external review's
+    continuity finding: 12 available observations spanning 13 calendar
+    months are not a 12-month window).
     """
     vals = [(o.get("ref_date"), o.get("month_value"))
             for o in observations if len(str(o.get("ref_date") or "")) == 7]
@@ -243,9 +249,44 @@ def _cdi_12m(observations: list[dict[str, Any]]) -> dict[str, float]:
         window = vals[i - 11:i + 1]
         if any(v is None for _, v in window):
             continue
+        if any(_months_apart(window[j][0], window[j + 1][0]) != 1
+               for j in range(11)):
+            continue
         prod = 1.0
         for _, v in window:
             prod *= (1.0 + float(v) / 100.0) ** (1.0 / 12.0)
+        out[vals[i][0]] = (prod - 1.0) * 100.0
+    return out
+
+
+def _poup_12m(observations: list[dict[str, Any]]) -> dict[str, float]:
+    """Rolling 12-month COMPOUNDED poupança return from the monthly yields.
+
+    [v2.0.8] The one-basis fix — the external review round's finding
+    (flagged by three of the four reviews): the "Acumulado 12 meses"
+    chart mixed the SOURCE's summed ``acumulado_12m`` (the Google
+    Sheet's SUM formula) with the COMPOUNDED CDI line — a ~0.2-0.3 p.p.
+    method gap near break-even, big enough to flip the "a poupança
+    paga?" read. The chart's poupança line now compounds its own
+    monthly yields (the product of (1 + rendimento/100) over 12
+    consecutive months) — the same basis as the CDI line and the
+    IPCA's official acumulado. The KPI card KEEPS the source's summed
+    field (sheet parity, labeled "Soma dos rendimentos" — honest about
+    its basis). Same 12-consecutive-months rule as the CDI window.
+    """
+    vals = [(o.get("ref_date"), o.get("month_value"))
+            for o in observations if len(str(o.get("ref_date") or "")) == 7]
+    out: dict[str, float] = {}
+    for i in range(11, len(vals)):
+        window = vals[i - 11:i + 1]
+        if any(v is None for _, v in window):
+            continue
+        if any(_months_apart(window[j][0], window[j + 1][0]) != 1
+               for j in range(11)):
+            continue
+        prod = 1.0
+        for _, v in window:
+            prod *= 1.0 + float(v) / 100.0
         out[vals[i][0]] = (prod - 1.0) * 100.0
     return out
 
@@ -323,19 +364,20 @@ def _pp(v: float | None) -> str:
 def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
     """Year × month matrix from the DB series (DESC by year, newest first).
 
-    Jan–Dez cells = month_value (the rendimento of that month) on the
-    poupança's OWN ladder (salmon quase nada → creme baixo → sage
-    normal/bom → blue cheia — yield is income, higher is better, the
-    opposite read of the inflation scales). The final "Ano" cell = the
-    year's acumulado_no_ano on the accumulated ladder scaled to the
-    year's own depth (edges × N/12, the sheets' math — the DB carries
-    what the source page doesn't; poupança accumulates by SUM exactly
-    like the price indices). [v2.0.7] this replaces the generic
-    diverging/sequential scales.
+    Jan–Dez cells = month_value (the rendimento of that month — the
+    poupança helper's diverging red→white→green). The final "Ano" cell =
+    the year's acumulado_no_ano (sequential white→blue, the inflação
+    matrix's convention — poupança accumulates by SUM exactly like the
+    price indices, and the DB carries what the source page doesn't).
+
+    [v2.0.8] The matrix keeps this GENERIC scale — the user's revert
+    ask ("those matrixes i wanted to remain without color schemes that
+    were created, keep original from before 2.0.7"). The family's own
+    ladders live on the KPI chips, the comparison table and the
+    Histórico mensal cells — not here.
     """
     years: dict[str, dict[str, float]] = {}
     year_acum: dict[str, float] = {}
-    year_depth: dict[str, int] = {}
     for o in observations:                      # obs are ASC
         ym = o.get("ref_date", "")
         if len(ym) != 7:
@@ -346,23 +388,25 @@ def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
             row[m] = o["month_value"]
         if o.get("acumulado_no_ano") is not None:
             year_acum[y] = o["acumulado_no_ano"]  # last one wins (ASC)
-            year_depth[y] = int(m)                # the YTD's own depth
 
     if not years:
         return []
 
+    monthly_vals = [v for row in years.values() for v in row.values()]
+    annual_vals = list(year_acum.values())
+    m_min, m_max = (min(monthly_vals), max(monthly_vals)) if monthly_vals \
+        else (0.0, 0.0)
+    a_min, a_max = (min(annual_vals), max(annual_vals)) if annual_vals \
+        else (0.0, 0.0)
+
     rows: list[list[Any]] = []
     for y in sorted(years, reverse=True):       # newest year first
         row = years[y]
-        depth = year_depth.get(y) or len(row)
         out: list[Any] = [y]
         for i in range(1, 13):
             mm = f"{i:02d}"
-            v = row.get(mm)
-            out.append(_matrix_cell(v, _pmes_color(v) if v is not None else None))
-        a = year_acum.get(y)
-        out.append(_matrix_cell(
-            a, _pacum_color(a, depth) if a is not None else None))
+            out.append(_heat_color(row.get(mm), m_min, m_max))
+        out.append(_heat_seq(year_acum.get(y), a_min, a_max, "sequential"))
         rows.append(out)
     return rows
 
@@ -423,6 +467,10 @@ class PoupancaService:
         ipca = _opt_series(_index_history, "ipca")
         cdi = _opt_series(_juros_history, "cdi")
         cdi12 = _cdi_12m(cdi["observations"]) if cdi else {}
+        # [v2.0.8] the one-basis poupança line — compounded from the
+        # monthly yields (the source's summed field stays on the KPI,
+        # labeled as a sum; see _poup_12m).
+        poup12 = _poup_12m(obs)
 
         # ── Chart 1 — monthly: Poupança × IPCA (the real-yield read) ──
         months1 = _union_months(obs, ipca["observations"] if ipca else None)
@@ -446,11 +494,12 @@ class PoupancaService:
                          y_title="% (mês)", description=desc1),
         ]
 
-        # ── Chart 2 — 12m returns: Poupança × IPCA × CDI ──
+        # ── Chart 2 — 12m returns: Poupança × IPCA × CDI (ONE basis:
+        # all three lines compounded — see _poup_12m) ──
         months2 = _union_months(obs, ipca["observations"] if ipca else None,
                                 cdi["observations"] if cdi else None)
         ds2 = [_line_ds("Poupança 12m (%)",
-                        _by_date(obs, "acumulado_12m", months2), _C_POUP)]
+                        [poup12.get(d) for d in months2], _C_POUP)]
         if ipca:
             ds2.append(_line_ds("IPCA 12m (%)",
                                 _by_date(ipca["observations"],
@@ -464,12 +513,14 @@ class PoupancaService:
         if not cdi12:
             missing2.append("ddm-juros (CDI)")
         desc2 = (
-            "O retorno dos últimos 12 meses, janela móvel: a poupança e "
-            "o IPCA somam os rendimentos mês a mês (a convenção das "
-            "fontes); o CDI é composto a partir da taxa a.a. de cada mês "
-            "(1/12 do ano = 21 dos 252 dias úteis). Abaixo do IPCA a "
-            "caderneta perde poder de compra; abaixo do CDI, perde para "
-            "a renda fixa pós-fixada."
+            "O retorno dos últimos 12 meses, janela móvel — as três "
+            "linhas NO MESMO PÉ de comparação, todas compostas: a "
+            "poupança composta dos rendimentos mensais, o IPCA o "
+            "acumulado oficial e o CDI composto da taxa a.a. de cada "
+            "mês (1/12 do ano = 21 dos 252 dias úteis); cada janela "
+            "exige 12 meses consecutivos. Abaixo do IPCA a caderneta "
+            "perde poder de compra; abaixo do CDI, perde para a renda "
+            "fixa pós-fixada."
             + ("" if not missing2 else
                " Sem sincronizar: " + " e ".join(missing2) + ".")
         )
@@ -503,8 +554,14 @@ class PoupancaService:
                 else:
                     row.extend(["-", "-"])
             tips = []
-            if p.get("acumulado_12m") is not None:
-                tips.append(f"Poupança 12m: {_pct(p.get('acumulado_12m'))}")
+            # [v2.0.8] the poupança 12m tip reads the COMPOUNDED figure
+            # (the same one the chart draws — one basis); the source's
+            # summed field stays on the KPI card, labeled as a sum.
+            p12 = poup12.get(ym)
+            if p12 is not None:
+                tips.append(f"Poupança 12m (composta): {_pct(p12)}")
+            elif p.get("acumulado_12m") is not None:
+                tips.append(f"Poupança 12m (soma): {_pct(p.get('acumulado_12m'))}")
             if i and i.get("acumulado_12m") is not None:
                 tips.append(f"IPCA 12m: {_pct(i.get('acumulado_12m'))}")
             if tips:
@@ -598,16 +655,13 @@ class PoupancaService:
                 ["Ano", *_MONTH_LABELS, "Ano"],
                 matrix,
                 description=(
-                    "Matriz ano × mês do rendimento mensal na escala "
-                    "PRÓPRIA da poupança (rendimento é renda: salmão="
-                    "quase nada, cremes=baixo, verdes=normal/bom, azul="
-                    "cheia — passe o mouse para ler a faixa; o oposto "
-                    "das escalas de inflação, onde alto é ruim). A "
-                    "coluna final 'Ano' é o acumulado no ano — calculado "
-                    "do histórico (a página da fonte não traz essa "
-                    "coluna; a poupança acumula por soma exatamente "
-                    "como os índices de preços), lido na profundidade "
-                    "do ano (1 mês em jan … 12 em dez)."
+                    "Matriz ano × mês do rendimento mensal (%). A coluna "
+                    "final 'Ano' é o acumulado no ano — calculado do "
+                    "histórico (a página da fonte não traz essa coluna; "
+                    "a poupança acumula por soma exatamente como os "
+                    "índices de preços). Cores: vermelho=rendimento "
+                    "baixo, branco=ponto médio, verde=alto (mensal); "
+                    "branco→azul (anual)."
                 ),
             ))
 

@@ -320,6 +320,18 @@ def company_report(request: Request, ticker: Ticker):
     header = _company_service.header(tk)
     overview = dispatch("valuation:overview", tk) or {}
     allm = dispatch("valuation:all", tk) or {}
+    # [v2.0.8] No empty report on a valuation error — the external
+    # review's finding: the route used to render the standalone HTML
+    # with default/empty KPIs whenever a builder came back with a
+    # structured _error, so the download looked fine but said nothing.
+    # The XLSX export's discipline (a plain PT-BR error response) now
+    # applies here too.
+    for payload in (overview, allm):
+        if payload.get("_error"):
+            return PlainTextResponse(
+                f"Relatório indisponível: {payload['_error']}",
+                status_code=503,
+            )
     response = templates.TemplateResponse(
         request,
         "reports/company_report.html",
@@ -341,14 +353,24 @@ def company_export_xlsx(ticker: Ticker):
     """[v2.0.7] "Export to Excel — export ratios table to .xlsx" — the
     roadmap's other export item.
 
-    The "Todas as métricas" groups become ONE "Métricas" sheet: Grupo /
-    Métrica / Valor / Faixa (the range the chip paints). Values are the
-    pre-formatted PT-BR strings (the displayed values — parsing them
-    back to floats would be fragile: "R$ 1,87 bi" etc.). openpyxl
-    (requirements.txt) builds the workbook in memory; the response
-    streams it with a Content-Disposition download.
+    The "Todas as métricas" groups become the "Métricas" sheet: Grupo /
+    Métrica / Valor / Faixa / Chave. [v2.0.8] The external review
+    round's rework (minimax + deepseek): (a) the Valor column carries
+    NATIVE numeric cells now — the raw value + the spec's Excel number
+    format via the house report_ops seam (the old export wrote
+    everything as TEXT, so the column sorted "12,34" before "8,00" and
+    couldn't be summed; non-numeric displays fall back to the
+    pre-formatted PT-BR string); (b) the tooltip column carries each
+    metric's formula explanation (the only place it lives besides the
+    page); (c) the Chave column carries the machine name (what you'd
+    type into another tool); (d) a "Visão Geral" sheet opens the
+    workbook with the identity KPIs + the generation date; (e) the
+    filename carries the date (the monthly download files become
+    tellable apart). Faixa keeps the chip's range when the metric wears
+    one, "-" otherwise.
     """
     import io
+    import datetime as _dt
 
     tk = ticker.upper()
     data = dispatch("valuation:all", tk) or {}
@@ -356,30 +378,67 @@ def company_export_xlsx(ticker: Ticker):
         return PlainTextResponse(
             f"Export indisponível: {data['_error']}", status_code=503
         )
+    overview = dispatch("valuation:overview", tk) or {}
+    if overview.get("_error"):
+        return PlainTextResponse(
+            f"Export indisponível: {overview['_error']}", status_code=503
+        )
 
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
+    from webui.ports import excel_format, is_numeric_spec
 
     wb = Workbook()
-    ws = wb.active
-    ws.title = "Métricas"
-    ws.append(["Grupo", "Métrica", "Valor", "Faixa"])
     head_font = Font(bold=True, color="FFFFFF")
     head_fill = PatternFill("solid", fgColor="0D9488")
-    for cell in ws[1]:
-        cell.font = head_font
-        cell.fill = head_fill
+
+    # ── Sheet 1: the overview KPIs + the generation stamp ──
+    ws0 = wb.active
+    ws0.title = "Visão Geral"
+    ws0.append([f"{tk} — métricas de valuation", ""])
+    ws0["A1"].font = Font(bold=True, size=13)
+    ws0.append([])
+    ws0.append(["KPI", "Valor"])
+    for c in ws0[3]:
+        c.font = head_font
+        c.fill = head_fill
+    for k in overview.get("kpis") or []:
+        ws0.append([k.get("label", ""), k.get("value", "")])
+    ws0.append([])
+    ws0.append(["Gerado em", _dt.datetime.now().strftime("%d/%m/%Y %H:%M")])
+    for col, width in ((1, 34), (2, 22)):
+        ws0.column_dimensions[get_column_letter(col)].width = width
+
+    # ── Sheet 2: the ratios table, numeric where the spec allows ──
+    ws = wb.create_sheet("Métricas")
+    ws.append(["Grupo", "Métrica", "Valor", "Faixa", "Chave", "Como se lê"])
+    for c in ws[1]:
+        c.font = head_font
+        c.fill = head_fill
     for g in data.get("groups") or []:
         for m in g.get("metrics") or []:
             chip = m.get("chip") or {}
-            ws.append([
+            spec = m.get("spec")
+            row = [
                 g.get("name", ""),
                 m.get("label", ""),
                 m.get("value", ""),
-                chip.get("range", ""),
-            ])
-    for col, width in ((1, 22), (2, 40), (3, 18), (4, 34)):
+                chip.get("range") or "-",
+                m.get("key", ""),
+                m.get("tooltip", ""),
+            ]
+            ws.append(row)
+            # [v2.0.8] Native numeric cell: the RAW value with the
+            # spec's Excel number format (a pt-BR Excel renders 5,79%
+            # from a "pct" fraction, R$ 1.234,56 from a "num").
+            if is_numeric_spec(spec) and isinstance(
+                    m.get("value_num"), (int, float)) \
+                    and not isinstance(m.get("value_num"), bool):
+                cell = ws.cell(row=ws.max_row, column=3)
+                cell.value = float(m["value_num"])
+                cell.number_format = excel_format(spec)
+    for col, width in ((1, 22), (2, 40), (3, 18), (4, 34), (5, 22), (6, 60)):
         ws.column_dimensions[get_column_letter(col)].width = width
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions
@@ -390,13 +449,15 @@ def company_export_xlsx(ticker: Ticker):
     wb.save(buf)
     buf.seek(0)
     from fastapi.responses import StreamingResponse
+    stamp = _dt.date.today().isoformat()
     return StreamingResponse(
         buf,
         media_type=(
             "application/vnd.openxmlformats-officedocument"
             ".spreadsheetml.sheet"),
         headers={
-            "Content-Disposition": f'attachment; filename="{tk}-metricas.xlsx"',
+            "Content-Disposition":
+                f'attachment; filename="{tk}-metricas-{stamp}.xlsx"',
         },
     )
 
@@ -453,7 +514,12 @@ def tools_comparison(tickers: str = Query("")):
     Validation errors (fewer than 2, more than 4, bad ticker shape)
     return the canonical {"status": "error", "error": …} payload.
     """
-    return JSONResponse(_comparison_service.compare(tickers))
+    # [v2.0.8] A validation error answers HTTP 400 (a client error, not
+    # a successful comparison — the external review's convention
+    # finding; the rest of /api/webui already answers 404/422).
+    data = _comparison_service.compare(tickers)
+    status = 400 if data.get("status") == "error" else 200
+    return JSONResponse(data, status_code=status)
 
 
 @router.get("/tools/comparison/search")
@@ -486,7 +552,10 @@ def tools_screener(ticker: str = Query("")):
     metric inside the sector (pos_rank/pos_of/pos_fmt — "P/L: 12º de
     38").
     """
-    return JSONResponse(_screener_service.screen(ticker))
+    # [v2.0.8] The same convention fix as the comparison endpoint.
+    data = _screener_service.screen(ticker)
+    status = 400 if data.get("status") == "error" else 200
+    return JSONResponse(data, status_code=status)
 
 
 @router.get("/tools/comparison/medians")

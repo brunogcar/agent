@@ -7,11 +7,12 @@ trivially testable without mocking the DB.
 Functions:
   - format_value(value, unit)        - human-readable PT-BR string
   - format_date(iso)                 - "2024-01-03" -> "03/01/2024" (DD/MM/YYYY)
-  - annualize_rate(daily_pct)        - daily % a.d. -> % a.a. (x 252)
+  - annualize_rate(daily_pct)        - daily % a.d. -> % a.a. (compounded, base 252)
   - compute_stats(values)            - min/max/mean/last for a numeric list
   - build_observation_table(observations) - rows for a report table section
-  - accumulate_12m(monthly_values)   - rolling 12-month sum (for IPCA etc.)
+  - accumulate_12m(monthly_values)   - rolling 12-month COMPOUNDED acumulado (IPCA etc.)
   - group_by_month(observations)     - daily obs -> monthly last-value (for Selic table)
+  - months_apart(a, b)               - calendar distance between two YYYY-MM keys
 
 [v2] Added format_date() — converts ISO YYYY-MM-DD to PT-BR DD/MM/YYYY for
 display. build_observation_rows() now returns date cells as dicts with
@@ -91,12 +92,20 @@ def format_date(iso: str) -> str:
 def annualize_rate(daily_pct: float | None) -> float | None:
     """Convert a daily percent rate (% a.d.) to annualized (% a.a.).
 
-    BCB daily rates are base-252 annualized: multiply by 252 to get the
-    annualized rate. Returns None if input is None.
+    BCB daily rates are base-252: the annualized effective rate is the
+    DAILY FACTOR compounded over 252 business days, (1+d/100)^252 - 1
+    — the BCB's own base-252 methodology derives the daily factor via
+    the 252nd root, so the inverse must compound it back (the old
+    simple daily_pct * 252 understated the rate: 0.05%/day reads
+    12.60% simple but ~13.42% compounded). Returns None if input is
+    None.
+    [v2.0.8] The simple multiplication is gone — the external review's
+    P1 finding (it also disagreed with portfolio_perf.py, which already
+    compounded the daily CDI factors).
     """
     if daily_pct is None:
         return None
-    return daily_pct * 252.0
+    return ((1.0 + daily_pct / 100.0) ** 252 - 1.0) * 100.0
 
 
 def compute_stats(values: list[float | None]) -> dict:
@@ -170,22 +179,51 @@ def group_by_month(observations: list[dict]) -> list[dict]:
     return [{"ref_date": k, "value": v} for k, v in sorted(by_month.items())]
 
 
+def months_apart(a: str, b: str) -> int | None:
+    """Calendar months between two YYYY-MM keys (1 = adjacent).
+
+    None when either key is malformed — callers treat that as a gap.
+    """
+    try:
+        ya, ma = int(a[:4]), int(a[5:7])
+        yb, mb = int(b[:4]), int(b[5:7])
+        return (yb * 12 + mb) - (ya * 12 + ma)
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
 def accumulate_12m(monthly_values: list[dict]) -> list[dict]:
-    """Rolling 12-month sum over monthly values (e.g. for IPCA acumulado).
+    """Rolling 12-month COMPOUNDED acumulado over monthly values (IPCA etc.).
 
     Input: list of {"ref_date", "value"} sorted ascending by ref_date.
     Output: same length list with an extra "acum_12m" key per row. The first
-    11 rows have acum_12m=None (not enough history). Row N has the sum of
-    values[N-11..N].
+    11 rows have acum_12m=None (not enough history). Row N carries the
+    product of the monthly factors (1 + v/100) over the window, minus 1 —
+    the BCB's VA12 semantics (twelve months of 0.5% read 6.17% compounded,
+    not the 6.00% a plain sum used to give).
+
+    [v2.0.8] Two fixes from the external review round: (a) the plain SUM
+    became the compounded product (the standard accumulated-inflation
+    calculation); (b) the window must be 12 CONSECUTIVE calendar months —
+    a missing month makes the row's acumulado None (no silent bridging
+    of gaps: twelve AVAILABLE observations spanning 13 calendar months
+    are not a 12-month window).
     """
     out = []
     for i, row in enumerate(monthly_values):
         window = monthly_values[max(0, i - 11): i + 1]
-        if len(window) < 12:
-            acum = None
-        else:
-            nums = [w.get("value") for w in window if w.get("value") is not None]
-            acum = sum(nums) if nums else None
+        acum = None
+        if len(window) == 12 and all(w.get("value") is not None for w in window):
+            consecutive = all(
+                months_apart(window[j].get("ref_date", ""),
+                             window[j + 1].get("ref_date", "")) == 1
+                for j in range(11)
+            )
+            if consecutive:
+                prod = 1.0
+                for w in window:
+                    prod *= 1.0 + float(w["value"]) / 100.0
+                acum = (prod - 1.0) * 100.0
         out.append({"ref_date": row.get("ref_date", ""),
                     "value": row.get("value"),
                     "acum_12m": acum})

@@ -162,9 +162,13 @@ página Sincronização; índices: b3-index (B3 indexProxy).
      related to focus"): the old one-paragraph intro led with Focus and
      squeezed eight families into one 72ch column. Each family now gets
      its own line at equal weight (Focus is FIRST among equals, the
-     dashboards' order), and the .mercado-subtitle-grid renders them in a
-     two-column grid across the full page width (one column on phones —
-     app.css owns the layout). #}
+     dashboards' order). [v2.0.8] THE EIGHT BOXES FIT THE PAGE'S
+     LENGTH — the user's fix ask ("creating 8 boxes for famílias breaks
+     new line making page look strange, make the 8 boxes fit in the
+     page lenght"): the .mercado-subtitle-grid renders all EIGHT
+     families in ONE row of equal boxes across the full page width
+     (app.css owns the layout; narrower screens step down 4 → 2
+     columns). #}
   <div class="macro-header">
     <h1>{{ t("nav.mercado") }}</h1>
     <p class="macro-subtitle">

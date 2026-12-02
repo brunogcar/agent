@@ -947,7 +947,7 @@ class ValuationService:
         label became the honest "Dívida / PL" (it always carried
         dívida bruta).
         """
-        return self._cached_payload("valuation_all_v4", ticker,
+        return self._cached_payload("valuation_all_v5", ticker,
                                     lambda: self._build_all_metrics(ticker))
 
     def _build_all_metrics(self, ticker: str) -> dict[str, Any]:
@@ -981,6 +981,15 @@ class ValuationService:
                         "key": key,
                         "label": self._LABELS.get(key, key),
                         "value": _fmt(val, self._spec_for(key)),
+                        # [v2.0.8] The .xlsx export pair — the RAW numeric
+                        # value + its spec (the minimax review's finding:
+                        # the export wrote every value as an Excel TEXT
+                        # cell, so the column sorted "12,34" before
+                        # "8,00" and could not be summed; the house
+                        # report_ops (excel_format/is_numeric_spec) turns
+                        # these into native numeric cells).
+                        "value_num": val,
+                        "spec": self._spec_for(key),
                         "tooltip": self._tooltip_for(key, meta),
                         # [v1.28.9] ROE/ROA/ROIC + DPA chips;
                         # [WebUI 2.0.3] the multiples-family + growth/CAGR

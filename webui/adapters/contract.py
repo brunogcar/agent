@@ -217,6 +217,37 @@ def validate_section(sec: Any, path: str = "section") -> list[str]:
             issues.append(f"{path}.rows: missing list")
         elif any(not isinstance(r, list) for r in rows):
             issues.append(f"{path}.rows: every row must be a list")
+        else:
+            # [v2.0.8] CELL-SHAPE guard — the external review's finding:
+            # validate_section only checked that rows were lists, so a
+            # typo'd cell key ("chips", "prices") validated fine and
+            # then rendered as plain text (exactly the "minor deviation
+            # degrades silently" this module exists to prevent). A cell
+            # is a string, or a dict carrying `text` whose keys are a
+            # subset of the documented vocabulary (tooltip / price /
+            # pill / dpa / prov / chip / link); anything else is
+            # reported (never fatal — dispatch logs and the payload
+            # carries _contract_violations).
+            _CELL_KEYS = {"text", "tooltip", "price", "pill", "dpa",
+                           "prov", "chip", "link"}
+            for ri, r in enumerate(rows):
+                for ci, cell in enumerate(r):
+                    if isinstance(cell, str) or cell is None:
+                        continue
+                    if not isinstance(cell, dict):
+                        issues.append(
+                            f"{path}.rows[{ri}][{ci}]: cell must be a "
+                            f"string or a {{text, …}} dict")
+                        continue
+                    if "text" not in cell:
+                        issues.append(
+                            f"{path}.rows[{ri}][{ci}]: dict cell needs "
+                            f"a 'text' key")
+                    unknown = set(cell) - _CELL_KEYS
+                    if unknown:
+                        issues.append(
+                            f"{path}.rows[{ri}][{ci}]: unknown cell "
+                            f"keys {sorted(unknown)}")
     elif t == "two_column":
         for side in ("left_rows", "right_rows"):
             if not isinstance(sec.get(side), list):

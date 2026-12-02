@@ -450,7 +450,10 @@ window.toolsFamilyNav = function(fam, after, ev) {
   if (ev && !(ev.ctrlKey || ev.metaKey || ev.shiftKey ||
              ev.button === 1)) ev.preventDefault();
   if (!_toolsNavSilent && location.pathname !== '/webui/tools' + (fam === 'comparacao' ? '' : '/' + fam)) {
-    history.pushState(null, '', '/webui/tools' + (fam === 'comparacao' ? '' : '/' + fam) + location.search);
+    // [v2.0.8] {webuiNav:'self'} — this state belongs to THIS surface's
+    // own popstate handler (toolsPop); the deep-nav catch-all used to
+    // treat the null state as its own and re-fetch the whole page.
+    history.pushState({ webuiNav: 'self' }, '', '/webui/tools' + (fam === 'comparacao' ? '' : '/' + fam) + location.search);
   }
   if (typeof after === 'function') after();
 };
@@ -681,17 +684,27 @@ function deepNavApply(path, push) {
 // fallback: fetch the URL, lift #content out of the full page, swap it
 // in, and re-run the SAME boot an htmx settle runs (the synthetic
 // afterSettle below). The last resort is a plain reload.
+// [v2.0.8] The restore is a TRACKED FLIGHT — the external review's
+// race finding: two rapid Back/Forward steps started two untracked
+// fetches, and the OLDER response could land last, leaving the page
+// showing the previous step's content under the newest URL. Each
+// restore bumps a token; a superseded flight renders nothing, and the
+// render also verifies the URL still matches before swapping #content.
+var _navRestoreGen = 0;
 function navRestorePage(path) {
+  var gen = ++_navRestoreGen;
   fetch(path, { headers: { 'HX-Request': 'true' }, credentials: 'same-origin' })
     .then(function(r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.text();
     })
     .then(function(html) {
+      if (gen !== _navRestoreGen) return;          // superseded restore
+      if (location.pathname !== path) return;        // user moved on
       var doc = new DOMParser().parseFromString(html, 'text/html');
       var fresh = doc.querySelector('#content');
       var cur = document.querySelector('#content');
-      if (!fresh || !cur) { location.replace(path); return; }
+      if (!fresh || !cur) { if (gen === _navRestoreGen) location.replace(path); return; }
       destroyChartsIn(cur);
       closeSyncStreamsIn(cur);
       cur.replaceWith(fresh);
@@ -705,7 +718,9 @@ function navRestorePage(path) {
       document.body.dispatchEvent(
         new CustomEvent('htmx:afterSettle', { bubbles: true }));
     })
-    .catch(function() { location.replace(path); });
+    .catch(function() {
+      if (gen === _navRestoreGen) location.replace(path);
+    });
 }
 
 // The delegated interceptor: left clicks on the deep-nav pills switch
@@ -733,6 +748,10 @@ function initDeepNav() {
   // navRestorePage — the back button can no longer strand the URL.
   window.addEventListener('popstate', function(e) {
     if (e.state && e.state.htmx) return;
+    // [v2.0.8] The tools/carteira OWN states ({webuiNav:'self'}) —
+    // their popstate handlers apply the state client-side; the old
+    // null-state catch-all re-fetched the whole page under them.
+    if (e.state && e.state.webuiNav === 'self') return;
     if (!e.state || e.state.webuiNav) {
       if (!deepNavApply(location.pathname, false)) navRestorePage(location.pathname);
     }
@@ -841,10 +860,25 @@ function paneTickerTick() {
 // not-yet-loaded pane has) with the error + the retry button. The pane
 // is the placeholder's own parent (the tab-* and home-* panes both
 // include _pane_loading.html as a direct child).
+// [v2.0.8] paneOf — #tab-content is NOT a pane: it is the whole
+// company-tab content shell, and the old closest() match could wipe
+// the entire tab when a placeholder sat directly inside it with no
+// pane of its own (the external review's caveat — the fallback is the
+// placeholder's own parent, never the shell).
+function paneOf(node) {
+  if (!node || !node.closest) return null;
+  var pane = node.closest('[id^="tab-"], [id^="home-"]');
+  if (pane && pane.id === 'tab-content') return node.closest('.pane-loading').parentElement;
+  return pane || null;
+}
 function paneStuckCard(el, s) {
   var box = el.closest('.pane-loading');
-  var pane = box ? (box.closest('[id^="tab-"], [id^="home-"]') || box.parentElement) : null;
+  var pane = box ? paneOf(box) : null;
   if (!pane) return;
+  // [v2.0.8] Invalidate the flight the card is giving up on — a late
+  // response must not render into the card (the retry, or any newer
+  // load, bumps the pane's token; see the loaders' gen guards).
+  pane._gen = (pane._gen || 0) + 1;
   var min = Math.floor(s / 60);
   pane.innerHTML =
     '<div class="error pane-stuck" role="alert">' +
@@ -861,10 +895,15 @@ document.body.addEventListener('click', function(e) {
   var btn = e.target && e.target.closest
     ? e.target.closest('[data-pane-retry]') : null;
   if (!btn) return;
-  var pane = btn.closest('[id^="tab-"], [id^="home-"]');
+  var pane = paneOf(btn);
   if (pane) {
     pane._loaded = false;
     pane._loading = false;
+    // [v2.0.8] The retry INVALIDATES the flight it gave up on — the
+    // original fetch is still running server-side and its late
+    // response must not clobber the retried one (the gen guards in
+    // the loaders drop it).
+    pane._gen = (pane._gen || 0) + 1;
   } else {
     return;
   }
@@ -2745,6 +2784,7 @@ window.loadValSubtab = function(sub) {
   var ticker = panel.getAttribute('data-ticker');
   if (!ticker) return;
   panel._loading = true;
+  var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
   // [v1.5] _loaded is set only AFTER a successful render — the old code set
   // it before the fetch, so a failed subtab could never be retried.
   // [v1.7] Fetches through the generic adapter endpoint (/sections/<key>)
@@ -2753,6 +2793,18 @@ window.loadValSubtab = function(sub) {
     .then(function(r) { return r.json(); })
     .then(function(data) {
       panel._loading = false;
+      // [v2.0.8] (a) a superseded request renders nothing — the
+      // watchdog's Tentar novamente (or a newer load on the same
+      // pane) bumps _gen and this flight's token went stale; (b) a
+      // structured _error payload does NOT mark the pane loaded
+      // (the old code set _loaded before rendering, so a failed
+      // source kept the pane 'loaded' forever and the retry was
+      // refused — the external review round's finding).
+      if (gen !== (panel._gen || 0)) return;
+      if (data && data._error) {
+        panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
+        return;
+      }
       panel._loaded = true;
       renderValSubtab(sub, panel, data);
     })
@@ -2793,12 +2845,25 @@ window.loadHistSubtab = function(sub) {
   var ticker = panel.getAttribute('data-ticker');
   if (!ticker) return;
   panel._loading = true;
+  var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
   fetch('/api/webui/company/' + encodeURIComponent(ticker) +
         '/sections/historical:' + encodeURIComponent(sub) + '?_t=' + Date.now())
     .then(function(r) { return r.json(); })
     .then(function(data) {
       panel._loading = false;
-      panel._loaded = true;   // only after a successful render (v1.5 rule)
+      // [v2.0.8] (a) a superseded request renders nothing — the
+      // watchdog's Tentar novamente (or a newer load on the same
+      // pane) bumps _gen and this flight's token went stale; (b) a
+      // structured _error payload does NOT mark the pane loaded
+      // (the old code set _loaded before rendering, so a failed
+      // source kept the pane 'loaded' forever and the retry was
+      // refused — the external review round's finding).
+      if (gen !== (panel._gen || 0)) return;
+      if (data && data._error) {
+        panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
+        return;
+      }
+      panel._loaded = true;
       renderValSubtab(sub, panel, data);
     })
     .catch(function(err) {
@@ -2825,11 +2890,24 @@ window.loadGovSubtab = function(sub) {
   if (!ticker) return;
   if (sub === 'overview') {
     panel._loading = true;
+    var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
     fetch('/api/webui/company/' + encodeURIComponent(ticker) +
           '/sections/governance:overview?_t=' + Date.now())
       .then(function(r) { return r.json(); })
       .then(function(data) {
         panel._loading = false;
+        // [v2.0.8] (a) a superseded request renders nothing — the
+        // watchdog's Tentar novamente (or a newer load on the same
+        // pane) bumps _gen and this flight's token went stale; (b) a
+        // structured _error payload does NOT mark the pane loaded
+        // (the old code set _loaded before rendering, so a failed
+        // source kept the pane 'loaded' forever and the retry was
+        // refused — the external review round's finding).
+        if (gen !== (panel._gen || 0)) return;
+        if (data && data._error) {
+          panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
+          return;
+        }
         panel._loaded = true;
         renderValSubtab('overview', panel, data);
       })
@@ -2846,6 +2924,7 @@ window.loadGovSubtab = function(sub) {
 // .. Práticas (CGVN) — Exercício/Capítulo/Situação selects + busca .....
 function govPracticesLoad(panel) {
   panel._loading = true;
+  var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
   var url = '/api/webui/company/' + encodeURIComponent(govPr.ticker) +
     '/governance/practices?data_ref=' + encodeURIComponent(govPr.dataRef) +
     '&capitulo=' + encodeURIComponent(govPr.capitulo) +
@@ -2855,6 +2934,7 @@ function govPracticesLoad(panel) {
     .then(function(r) { return r.json(); })
     .then(function(data) {
       panel._loading = false;
+      if (gen !== (panel._gen || 0)) return;   // [v2.0.8] superseded flight
       if (data._error) {
         panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
         return;
@@ -3033,6 +3113,7 @@ function _ipeFacetOptions(field, facets, current, emptyLabel) {
 
 function ipeLoad(panel) {
   panel._loading = true;
+  var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
   var url = '/api/webui/company/' + encodeURIComponent(ipeEv.ticker) +
     '/ipe/events?categoria=' + encodeURIComponent(ipeEv.categoria) +
     '&tipo=' + encodeURIComponent(ipeEv.tipo) +
@@ -3044,6 +3125,7 @@ function ipeLoad(panel) {
     .then(function(r) { return r.json(); })
     .then(function(data) {
       panel._loading = false;
+      if (gen !== (panel._gen || 0)) return;   // [v2.0.8] superseded flight
       if (data._error) {
         panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
         return;
@@ -4426,9 +4508,19 @@ window.valChartRange = function(btn) {
   var start = 0;
   if (range !== 'all') {
     var months = { '10y': 120, '5y': 60, '1y': 12, '6m': 6, '3m': 3, '1m': 1 }[range] || 0;
+    // [v2.0.8] Two boundary fixes from the external review round:
+    // (a) land on day 1 BEFORE subtracting the months — setMonth keeps
+    // the day, so Mar 31 minus one month overflowed back into Mar 31
+    // (not February), cutting the boundary month out of the window;
+    // (b) build the ISO date from the LOCAL components — toISOString()
+    // is UTC, and from 21:00 in Brazil (UTC−3) the cutoff silently
+    // moved a day late.
     var cutoff = new Date();
+    cutoff.setDate(1);
     cutoff.setMonth(cutoff.getMonth() - months);
-    var iso = cutoff.toISOString().slice(0, 10);
+    var iso = cutoff.getFullYear() + '-' +
+      ('0' + (cutoff.getMonth() + 1)).slice(-2) + '-' +
+      ('0' + cutoff.getDate()).slice(-2);
     // [v1.15] Monthly YYYY-MM labels (the Inflação family) compare against
     // a YYYY-MM cutoff: "2025-11" is a lexicographic PREFIX of
     // "2025-11-22", so the daily cutoff would wrongly drop the boundary
@@ -4951,12 +5043,25 @@ window.loadProvSubtab = function(sub) {
   var ticker = panel.getAttribute('data-ticker');
   if (!ticker) return;
   panel._loading = true;
+  var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
   // [v1.7] Generic adapter endpoint (/sections/proventos:<sub>) — same
   // payload via the registry dispatch path.
   fetch('/api/webui/company/' + encodeURIComponent(ticker) + '/sections/proventos:' + sub + '?_t=' + Date.now())
     .then(function(r) { return r.json(); })
     .then(function(data) {
       panel._loading = false;
+      // [v2.0.8] (a) a superseded request renders nothing — the
+      // watchdog's Tentar novamente (or a newer load on the same
+      // pane) bumps _gen and this flight's token went stale; (b) a
+      // structured _error payload does NOT mark the pane loaded
+      // (the old code set _loaded before rendering, so a failed
+      // source kept the pane 'loaded' forever and the retry was
+      // refused — the external review round's finding).
+      if (gen !== (panel._gen || 0)) return;
+      if (data && data._error) {
+        panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
+        return;
+      }
       panel._loaded = true;
       renderProvSubtab(sub, panel, data);
     })
@@ -5931,6 +6036,7 @@ window.loadOptSubtab = function(sub, maturity) {
   // click passes maturity explicitly and forces the refetch.
   if (panel._loaded && !maturity) return;
   panel._loading = true;
+  var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
   var url = '/api/webui/company/' + encodeURIComponent(ticker) +
             '/sections/options:' + encodeURIComponent(sub);
   if (maturity) url += '?maturity=' + encodeURIComponent(maturity);
@@ -5938,7 +6044,19 @@ window.loadOptSubtab = function(sub, maturity) {
     .then(function(r) { return r.json(); })
     .then(function(data) {
       panel._loading = false;
-      panel._loaded = true;   // set only after a successful render
+      // [v2.0.8] (a) a superseded request renders nothing — the
+      // watchdog's Tentar novamente (or a newer load on the same
+      // pane) bumps _gen and this flight's token went stale; (b) a
+      // structured _error payload does NOT mark the pane loaded
+      // (the old code set _loaded before rendering, so a failed
+      // source kept the pane 'loaded' forever and the retry was
+      // refused — the external review round's finding).
+      if (gen !== (panel._gen || 0)) return;
+      if (data && data._error) {
+        panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
+        return;
+      }
+      panel._loaded = true;
       renderOptSubtab(sub, panel, data);
     })
     .catch(function(err) {
@@ -6007,11 +6125,24 @@ window.loadShSubtab = function(sub) {
   var ticker = panel.getAttribute('data-ticker');
   if (!ticker) return;
   panel._loading = true;
+  var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
   fetch('/api/webui/company/' + encodeURIComponent(ticker) +
         '/sections/shareholders:' + encodeURIComponent(sub) + '?_t=' + Date.now())
     .then(function(r) { return r.json(); })
     .then(function(data) {
       panel._loading = false;
+      // [v2.0.8] (a) a superseded request renders nothing — the
+      // watchdog's Tentar novamente (or a newer load on the same
+      // pane) bumps _gen and this flight's token went stale; (b) a
+      // structured _error payload does NOT mark the pane loaded
+      // (the old code set _loaded before rendering, so a failed
+      // source kept the pane 'loaded' forever and the retry was
+      // refused — the external review round's finding).
+      if (gen !== (panel._gen || 0)) return;
+      if (data && data._error) {
+        panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
+        return;
+      }
       panel._loaded = true;
       renderShSubtab(panel, data);
     })
@@ -6049,11 +6180,24 @@ window.loadInsSubtab = function(sub) {
   var ticker = panel.getAttribute('data-ticker');
   if (!ticker) return;
   panel._loading = true;
+  var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
   fetch('/api/webui/company/' + encodeURIComponent(ticker) +
         '/sections/insiders:' + encodeURIComponent(sub) + '?_t=' + Date.now())
     .then(function(r) { return r.json(); })
     .then(function(data) {
       panel._loading = false;
+      // [v2.0.8] (a) a superseded request renders nothing — the
+      // watchdog's Tentar novamente (or a newer load on the same
+      // pane) bumps _gen and this flight's token went stale; (b) a
+      // structured _error payload does NOT mark the pane loaded
+      // (the old code set _loaded before rendering, so a failed
+      // source kept the pane 'loaded' forever and the retry was
+      // refused — the external review round's finding).
+      if (gen !== (panel._gen || 0)) return;
+      if (data && data._error) {
+        panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
+        return;
+      }
       panel._loaded = true;
       renderInsSubtab(panel, data);
     })
@@ -6091,11 +6235,24 @@ window.loadMacroSubtab = function(sub) {
   // [v2.0.2] _loading — the in-flight guard (the loadOptSubtab pattern).
   if (!panel || panel._loaded || panel._loading) return;
   panel._loading = true;
+  var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
   fetch('/api/webui/macro/sections/macro:' + encodeURIComponent(sub) +
         '?_t=' + Date.now())
     .then(function(r) { return r.json(); })
     .then(function(data) {
       panel._loading = false;
+      // [v2.0.8] (a) a superseded request renders nothing — the
+      // watchdog's Tentar novamente (or a newer load on the same
+      // pane) bumps _gen and this flight's token went stale; (b) a
+      // structured _error payload does NOT mark the pane loaded
+      // (the old code set _loaded before rendering, so a failed
+      // source kept the pane 'loaded' forever and the retry was
+      // refused — the external review round's finding).
+      if (gen !== (panel._gen || 0)) return;
+      if (data && data._error) {
+        panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
+        return;
+      }
       panel._loaded = true;
       renderMacroSubtab(panel, data);
     })
@@ -6133,11 +6290,24 @@ function mercadoLoader(family) {
     // [v2.0.2] _loading — the in-flight guard (the loadOptSubtab pattern).
     if (!panel || panel._loaded || panel._loading) return;
     panel._loading = true;
+    var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
     fetch('/api/webui/mercado/sections/' + family + ':' +
           encodeURIComponent(sub) + '?_t=' + Date.now())
       .then(function(r) { return r.json(); })
       .then(function(data) {
         panel._loading = false;
+        // [v2.0.8] (a) a superseded request renders nothing — the
+        // watchdog's Tentar novamente (or a newer load on the same
+        // pane) bumps _gen and this flight's token went stale; (b) a
+        // structured _error payload does NOT mark the pane loaded
+        // (the old code set _loaded before rendering, so a failed
+        // source kept the pane 'loaded' forever and the retry was
+        // refused — the external review round's finding).
+        if (gen !== (panel._gen || 0)) return;
+        if (data && data._error) {
+          panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
+          return;
+        }
         panel._loaded = true;
         renderMercadoSubtab(panel, data);
       })
@@ -8288,6 +8458,14 @@ function _valSortKey(cell) {
   // whose first column has a tooltip.
   var text = (el ? el.textContent : String(cell)).replace(/\s*ⓘ/g, '').trim();
   if (!text || text === '-' || text === '—') return null;
+  // [v2.0.8] Signed + quantified values read as numbers — the external
+  // review's finding: a leading '+' ("+1,25%", "+R$ 1.234,56") or a
+  // trailing quantifier (" p.p.", " a.a.", "x", "dias") fell through
+  // to lexicographic order, so the poupança difference column sorted
+  // wrong (and mixed numeric/string pairs made the comparator
+  // intransitive). Strip them before the parsers below.
+  if (text.charAt(0) === '+') text = text.slice(1).trim();
+  text = text.replace(/\s*(?:p\.p\.|a\.a\.|dias)\s*$/i, '').replace(/\s*x$/i, '');
   var m = String(text).match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (m) return {num: Date.parse(m[0]) / 1e13, str: m[0], isNum: true};
   // [v1.10] Month keys — "YYYY-MM" and BR month labels ("jun/2026") —
@@ -8500,7 +8678,9 @@ function initCarteiraPage() {
     // [WebUI 2.0.1] The URL follows the level (a history entry per
     // drill-down/back-to-users — back/forward walks the levels).
     if (!_carteiraSilent && location.pathname !== levelUrl(st.level)) {
-      try { history.pushState(null, '', levelUrl(st.level) + location.search); }
+      // [v2.0.8] {webuiNav:'self'} — same marker as the tools pushes:
+      // carteiraPop owns this state; the deep-nav handler skips it.
+      try { history.pushState({ webuiNav: 'self' }, '', levelUrl(st.level) + location.search); }
       catch (err) { /* noop */ }
     }
     st.view = 'positions';

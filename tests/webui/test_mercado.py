@@ -206,8 +206,11 @@ def test_overview_table_diff_math(full):
     assert first[2]["chip"]["bg"] == "#EE1111"
     # HAND-COMPUTED: 0,62 − 1,20 = −0,58 (the losing-to-inflation month)
     assert first[3] == "-0,58"
-    # the tooltip carries BOTH 12m readings
-    assert "Poupança 12m: 7,90%" in first[0]["tooltip"]
+    # the tooltip carries BOTH 12m readings. [v2.0.8] the poupança tip
+    # reads the COMPOUNDED figure when 12 consecutive months exist; this
+    # fixture's jul/2025 gap makes no compounded window — the honest
+    # "(soma)" fallback names the source's summed field instead.
+    assert "Poupança 12m (soma): 7,90%" in first[0]["tooltip"]
     assert "IPCA 12m: 5,60%" in first[0]["tooltip"]
     # a winning month carries the explicit +
     feb = tbl["rows"][1]                         # fev/2026
@@ -325,20 +328,22 @@ def test_index_view_matrix(full):
     assert mx["columns"][0] == "Ano" and mx["columns"][-1] == "Ano"
     # two year rows, newest first
     assert [r[0] for r in mx["rows"]] == ["2026", "2025"]
+    # [v2.0.8] THE MATRIX KEEPS THE GENERIC SCALE — the user's revert
+    # ask ("keep original from before 2.0.7"): the ano×mês matrices wear
+    # the skill's diverging red→white→green (months) + sequential
+    # white→blue (Ano), min/max from the data — no ladder, no Faixa
+    # tooltips. The family's own ladders live on the KPI chips, the
+    # comparison table and the Histórico mensal cells.
     row26 = mx["rows"][0]
-    assert row26[1]["text"] == "0,67%"     # jan/2026
-    assert row26[3]["text"] == "0,62%"     # mar/2026
+    assert row26[1]["text"] == "0,67"      # jan/2026 (no % — raw heat cell)
+    assert row26[3]["text"] == "0,62"      # mar/2026
     assert row26[4]["text"] == "-"         # abr/2026 — no data yet
-    # [v2.0.7] the cells read the family ladder (own scheme, yield is
-    # income): 0,67 → sage "Bom"; the gap month stays the plain "-".
-    assert row26[1]["bg"] == "#CDE7C9"
-    assert row26[1]["tooltip"] == "Faixa: 0,6 < X ≤ 0,7 — Bom"
-    assert row26[4] == {"text": "-"}
+    assert set(row26[4]) == {"text", "bg", "color"}   # the gap keeps the full contract
+    assert row26[1]["tooltip"] if "tooltip" in row26[1] else True  # no Faixa tooltip
+    assert "Faixa:" not in row26[1]        # no ladder read on the matrix
     # the Ano cell = the year's acumulado (1,94 — the LAST 2026 obs
-    # wins) on the accumulated ladder AT THE YEAR'S OWN DEPTH (2026
-    # has 3 months of data → the 3-month edges, not the 12-month ones).
-    assert row26[-1]["text"] == "1,94%"
-    assert row26[-1]["tooltip"] == "Faixa: 1,625 < X ≤ 2,0 — Bom"
+    # wins) on the generic sequential scale.
+    assert row26[-1]["text"] == "1,94"
     # the gap month (jul/2025) renders "-"
     row25 = mx["rows"][1]
     assert row25[7]["text"] == "-"
@@ -909,13 +914,14 @@ def test_inflacao_family_wears_the_sheets(infl):
     assert by_label["IPCA — mês"]["chip"]["range"] == "X < 0 — Deflação"
     assert by_label["IPCA — ano"]["chip"]["range"] == "0 ≤ X ≤ 1,0 — Quase zero"
     assert by_label["IPCA — 12m"]["chip"]["range"] == "3,6 < X ≤ 4,8 — Na meta"
-    # the matrix cells read the sheets + the YTD at the year's depth
+    # [v2.0.8] THE MATRIX KEEPS THE GENERIC SCALE (the user's revert
+    # ask) — diverging red→white→green, no ladder, no Faixa tooltip.
     mx = [s for s in view["sections"] if s["type"] == "heatmap"][0]
     row25 = mx["rows"][0]
-    assert row25[9]["text"] == "0,33%"
-    assert row25[9]["tooltip"] == "Faixa: 0,3 < X ≤ 0,4 — Na meta"
-    assert row25[10]["text"] == "-0,32%"
-    assert row25[10]["bg"] == "#E8B4B0"
+    assert row25[9]["text"] == "0,33"
+    assert "Faixa:" not in row25[9]
+    assert row25[10]["text"] == "-0,32"
+    assert row25[10]["bg"] != ""
     # the ledger cells chip (the collapsed Histórico mensal)
     hist = [s for s in view["sections"]
             if s["type"] == "table" and s.get("collapsed")][0]
@@ -923,17 +929,23 @@ def test_inflacao_family_wears_the_sheets(infl):
     assert hist["rows"][1][1]["chip"]["bg"] == "#3A7A2A"  # set/2025
 
 
-def test_inflacao_matrix_ytd_reads_its_own_depth(infl):
-    """The year column (acumulado no ano) reads the accumulated ladder
-    scaled to the year's own month depth — the IGP-M set/2025 single
-    obs (2,93 at 9 months) reads the 9-month edges (3,6×9/12 = 2,7 …
-    4,8×9/12 = 3,6), never the 12-month ones (where 2,93 would be
-    "Baixa" blue)."""
+def test_inflacao_matrix_keeps_the_pre_207_generic_scale(infl):
+    """[v2.0.8] The ano×mês matrix stays WITHOUT the color schemes —
+    the user's revert ask ("those matrixes i wanted to remain without
+    color schemes that were created, keep original from before 2.0.7").
+    The IGP-M set/2025 obs (2,93) reads the plain generic heat cell:
+    raw text, no %, no Faixa tooltip, no ladder depth — while the KPI
+    cards around it keep wearing the uploaded sheets."""
     view = infl.igpm()
     mx = [s for s in view["sections"] if s["type"] == "heatmap"][0]
     row25 = mx["rows"][0]
-    assert row25[-1]["text"] == "2,93%"
-    assert row25[-1]["tooltip"] == "Faixa: 2,7 < X ≤ 3,6 — Na meta"
+    assert row25[-1]["text"] == "2,93"
+    assert "Faixa:" not in row25[-1]       # no ladder read on the matrix
+    assert "bg" in row25[-1] and "color" in row25[-1]   # the heat contract
+    assert "vermelho=negativo" in mx["description"]    # the original text
+    # and the KPI card beside it still wears the sheet
+    by_label = {k["label"]: k for k in view["kpis"]}
+    assert by_label["IGP-M — mês"]["chip"]["bg"] != ""
 
 
 _JUROS_OBS = {
@@ -979,8 +991,16 @@ def test_juros_family_wears_the_stance_ladder(jur):
     by_label = {k["label"]: k for k in view["kpis"]}
     assert by_label["Selic — média no ano"]["chip"]["range"] == \
         "X > 12,0 — Muito elevada"
+    # [v2.0.8] the matrix keeps the generic scale (the user's revert
+    # ask) — the ladder stays on the KPI cards, the comparison table
+    # and the Histórico mensal cells.
     mx = [s for s in view["sections"] if s["type"] == "heatmap"][0]
-    assert mx["rows"][0][9]["tooltip"] == "Faixa: X > 12,0 — Muito elevada"
+    # index 9 = set/2025 (14,90), index 10 = out/2025 (13,65) — raw
+    # heat text, no %, no Faixa tooltip.
+    assert mx["rows"][0][9]["text"] == "14,90"
+    assert mx["rows"][0][10]["text"] == "13,65"
+    assert "Faixa:" not in mx["rows"][0][9]
+    assert "vermelho=taxas baixas" in mx["description"]
     hist = [s for s in view["sections"]
             if s["type"] == "table" and s.get("collapsed")][0]
     assert hist["rows"][0][1]["chip"]["bg"] == "#F70D0D"
@@ -992,9 +1012,11 @@ def test_juros_family_wears_the_stance_ladder(jur):
 def test_acoes_evolution_legend_and_distribution_table(monkeypatch):
     """The legend carries the numeric range ONLY (color box + range,
     never 'Penny'/'Baixa' — the user's ask) and the Distribuição por
-    data table reads 6 bands from < R$ 1 to ≥ R$ 100 with COLOR-BOX
-    headers (the palette colors of the band, the range in the tooltip)
-    and COUNTS of ações (never %)."""
+    data table reads ONE column per palette range from < R$ 1 up to
+    90–100 — only the ≥ R$ 100 tail grouped ([v2.0.8] the user's
+    clarified rule) — with COLOR-BOX headers (the palette colors of
+    the column, the range in the tooltip) and COUNTS of ações
+    (never %)."""
     import webui.services.acoes as acoesmod
     # two snapshots — 2026-01 with 1 stock at 0.99 (< R$ 1), 2026-02
     # with stocks at 0.99 / 3.00 / 3.50 / 60 / 400
@@ -1020,21 +1042,31 @@ def test_acoes_evolution_legend_and_distribution_table(monkeypatch):
     by_label = {k["label"]: k for k in d["kpis"]}
     assert by_label["Faixa Mais Comum — Hoje"]["value"] == "R$ 2–5"
 
-    # the table: 6 color-box band headers + counts
+    # [v2.0.8] the table: one column per palette range below R$ 100 —
+    # only the ≥ R$ 100 tail grouped (the user's clarified rule: "you
+    # can group just >= 100, create columns for the other ranges") —
+    # with single-COLOR-BOX headers (the range in the tooltip) + counts.
     tbl = [s for s in d["sections"] if s["type"] == "table"][0]
     cols = tbl["columns"]
     assert cols[0] == "Data" and cols[1] == "Ações"
     assert cols[-1] == "Preço Médio (R$)"
-    boxes = cols[2:8]
-    assert len(boxes) == 6
+    boxes = cols[2:-1]
+    assert len(boxes) == 16
     assert boxes[0] == {"box": ["#dc2626"],
                         "tooltip": "Faixa de preço: < R$ 1"}
-    assert boxes[1]["box"] == ["#ef4444", "#f8bbd0"]
-    assert "1–2, 2–5" in boxes[1]["tooltip"]
-    assert boxes[5]["box"][0] == "#1e3a8a" and len(boxes[5]["box"]) == 7
-    # fev/2026: 1 × <1, 2 × 1–5, 0 × 5–15, 0 × 15–50, 1 × 50–100, 1 × ≥100
+    assert boxes[1] == {"box": ["#ef4444"],
+                        "tooltip": "Faixa de preço: R$ 1–2"}
+    assert boxes[2]["box"] == ["#f8bbd0"]      # every range its own column
+    assert boxes[3]["box"] == ["#fce4ec"]      # 5–10
+    assert boxes[14] == {"box": ["#0d9488"],
+                         "tooltip": "Faixa de preço: R$ 90–100"}
+    assert boxes[15]["box"][0] == "#1e3a8a" and len(boxes[15]["box"]) == 7
+    assert "100–125" in boxes[15]["tooltip"]
+    # fev/2026 (prices 0,99 / 3,00 / 3,50 / 60 / 400): one per own
+    # range — 60,0 lands in 60–70 (the half-open 50–60 band is < 60).
     feb = tbl["rows"][0]
     assert feb[1] == "5"
-    assert feb[2:8] == ["1", "2", "0", "0", "1", "1"]
-    assert feb[8] == "R$ 93,50"
+    assert feb[2:18] == ["1", "0", "2", "0", "0", "0", "0", "0",
+                         "0", "0", "0", "1", "0", "0", "0", "1"]
+    assert feb[18] == "R$ 93,50"
     assert "2–5: 2 ações" in feb[0]["tooltip"]

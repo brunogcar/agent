@@ -294,10 +294,14 @@ _CARD_CATALOG: tuple[tuple[str, str], ...] = (
     ("altas_etf", "Maiores Altas ETF"),
     ("altas_fii", "Maiores Altas FII"),
     ("altas_bdr", "Maiores Altas BDR"),
+    # [v2.0.8] One term for the losers family — the old catalog said
+    # "Baixas" for the native card and "Quedas" for the twins (the
+    # external review's naming finding); "Baixas" is the native card's
+    # own B3 wording, so it wins everywhere.
     ("baixas", "Maiores Baixas"),
-    ("baixas_etf", "Maiores Quedas ETF"),
-    ("baixas_fii", "Maiores Quedas FII"),
-    ("baixas_bdr", "Maiores Quedas BDR"),
+    ("baixas_etf", "Maiores Baixas ETF"),
+    ("baixas_fii", "Maiores Baixas FII"),
+    ("baixas_bdr", "Maiores Baixas BDR"),
 )
 _CARD_TITLES: dict[str, str] = dict(_CARD_CATALOG)
 
@@ -551,18 +555,26 @@ class HomeService:
                 v = _annualize(_sgs_val("selic_aa"))
                 kpis.append(_card("Selic (a.a.)", v,
                     _SGS_DOWN_TIP if v is None else
-                    ("Taxa Selic diária anualizada (base 252) — a taxa "
-                     "básica da economia. "
-                     f"Ref: {_sgs_ref('selic_aa')}."),
+                    ("Taxa Selic diária anualizada (base 252, composta) "
+                     "— a taxa básica da economia. "
+                     f"Ref: {_sgs_ref('selic_aa')}."
+                     " A cor lê a POSTURA da taxa (azul=ultra frouxa, "
+                     "verde=neutra, vermelha=restrictiva) — para o "
+                     "investidor de renda fixa, taxa alta é bom "
+                     "rendimento."),
                     None if v is None else
                     _macro_chip(_juros_color(v))))
             elif k == "cdi_aa":
                 v = _annualize(_sgs_val("cdi_aa"))
                 kpis.append(_card("CDI (a.a.)", v,
                     _SGS_DOWN_TIP if v is None else
-                    ("CDI diário anualizado (base 252) — a taxa do "
-                     "interbank que remunera CDBs e fundos DI. "
-                     f"Ref: {_sgs_ref('cdi_aa')}."),
+                    ("CDI diário anualizado (base 252, composto) — a "
+                     "taxa do interbank que remunera CDBs e fundos DI. "
+                     f"Ref: {_sgs_ref('cdi_aa')}."
+                     " A cor lê a POSTURA da taxa (azul=ultra frouxa, "
+                     "verde=neutra, vermelha=restrictiva) — para o "
+                     "investidor de renda fixa, taxa alta é bom "
+                     "rendimento."),
                     None if v is None else
                     _macro_chip(_juros_color(v))))
             elif k == "meta_selic":
@@ -571,7 +583,11 @@ class HomeService:
                     _SGS_DOWN_TIP if v is None else
                     ("Meta Selic definida pelo Copom — a taxa que orienta "
                      "a política monetária. "
-                     f"Ref: {_sgs_ref('meta_selic')}."),
+                     f"Ref: {_sgs_ref('meta_selic')}."
+                     " A cor lê a POSTURA da taxa (azul=ultra frouxa, "
+                     "verde=neutra, vermelha=restrictiva) — para o "
+                     "investidor de renda fixa, taxa alta é bom "
+                     "rendimento."),
                     None if v is None else
                     _macro_chip(_juros_color(v))))
             elif k == "selic_mercado_mes":

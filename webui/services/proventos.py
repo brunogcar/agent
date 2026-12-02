@@ -323,12 +323,22 @@ class ProventosService:
 
         ISIN convention: the share-class marker sits at NSIN positions 7-8
         (string slice [9:11]): 'PR' = preferencial, 'OR' = ordinária. Ticker
-        suffix even digit → PN (prefer 'PR'); odd → ON (prefer 'OR'); units
-        (11) and anything unmatched → highest rate (the PN minimum-dividend
-        asymmetry makes this the safer display).
-        """
-        digit = ticker[-1] if ticker and ticker[-1].isdigit() else ""
-        want = "PR" if digit in "024568" else ("OR" if digit else None)
+        suffix rule (B3): '3' = ON (prefer 'OR'); '4'–'8' = PN classes A–D
+        (prefer 'PR'); UNITS ('11') and anything unmatched → highest rate
+        (the PN minimum-dividend asymmetry makes this the safer display).
+        [v2.0.8] The old rule read ONLY the final digit and treated every
+        even digit as PN — a '7' ticker (PNC, a preferred class) wrongly
+        picked the ordinary row and an '11' unit wrongly picked ON (the
+        external review's P1 finding)."""
+        want = None
+        if ticker and len(ticker) >= 2 and ticker[-2:] == "11":
+            want = None            # units → highest-rate fallback (above)
+        elif ticker and ticker[-1:].isdigit():
+            digit = ticker[-1]
+            if digit == "3":
+                want = "OR"        # ordinária
+            elif digit in "45678":
+                want = "PR"        # PN classes A–D
         if want:
             for r in rows:
                 if (r.get("isin_code") or "")[9:11] == want:
@@ -614,9 +624,16 @@ class ProventosService:
             _log_err("proventos price_at", e)
 
         # TTM paid (ex-date in the last 365 days) + yield
+        # [v2.0.8] Bounded BOTH ways — the external review's P1 finding:
+        # a future ex-date (an announced dividend whose ex-date hasn't
+        # occurred yet) landed inside the trailing 12M because the filter
+        # had only a lower bound, inflating ttm_total/yield/payout. The
+        # trailing window is now cutoff ≤ event_date ≤ today.
         cutoff = (today_dt - timedelta(days=365)).isoformat()
         ttm_total = sum(e["rate"] for e in events
-                        if e["rate"] is not None and e["event_date"] >= cutoff)
+                        if e["rate"] is not None
+                        and e["event_date"] >= cutoff
+                        and e["event_date"] <= today)
         yield_ttm = (ttm_total / last_price) if (last_price and last_price > 0) else None
 
         # [v1.28.9] Payout (TTM) = proventos por ação (12M) ÷ LPA (12M).
@@ -661,8 +678,10 @@ class ProventosService:
                       "Payout TTM = proventos por ação nos últimos 12 meses ÷ LPA (12M) — "
                       "quanto do lucro virou provento. Acima de 100% paga mais do que lucra.",
                       chip=_payout_chip(payout_ttm)),
-            self._kpi("Pago nos últimos 12M", ttm_total, "brl_full", "BRL",
-                      "Soma dos valores por ação com data-ex nos últimos 365 dias."),
+            self._kpi("Proventos 12M (data-ex)", ttm_total, "brl_full", "BRL",
+                      "Soma dos valores por ação com data-ex nos últimos 365 "
+                      "dias — proventos com ex-data futura já anunciados "
+                      "ficam de fora (estão no Próximo Pagamento)."),
             self._kpi("Média Anual (5A)", avg_5y, "brl_full", "BRL",
                       "Média do total anual por ação nos 5 últimos anos completos."),
             self._kpi("Frequência",
@@ -1104,12 +1123,25 @@ class ProventosService:
         columns = ["Ano", "Eventos", "Dividendos", "JCP", "Rendimento",
                    "Total (R$/ação)", "Δ% ano anterior", "Yield no ano"]
         rows: list[list] = []
-        prev_total: float | None = None
+        # [v2.0.8] The YoY delta now compares each year with its OWN
+        # previous calendar year — the external review's P1 finding: the
+        # old loop walked the years newest-first carrying prev_total
+        # forward, so 2025 compared against 2026 (the NEWER year) and
+        # read −33% where the honest YoY was +100%. A missing previous
+        # calendar year shows "—" (no comparison against a non-adjacent
+        # year).
+        totals_by_year: dict[int, float] = {}
+        events_by_year: dict[int, int] = {}
+        for y in years:
+            t = self._type_totals(events, y)
+            totals_by_year[y] = sum(t.values())
+            events_by_year[y] = sum(1 for e in events if e["year"] == y)
         for y in reversed(years):
             totals = self._type_totals(events, y)
-            total = sum(totals.values())
-            n_events = sum(1 for e in events if e["year"] == y)
-            delta = ((total - prev_total) / prev_total) if prev_total else None
+            total = totals_by_year.get(y, 0.0)
+            n_events = events_by_year.get(y, 0)
+            prev = totals_by_year.get(y - 1)
+            delta = ((total - prev) / prev) if prev else None
             yld = self._year_end_yield(events, dates, closes, y) if closes else None
             rows.append([
                 str(y),
@@ -1121,7 +1153,6 @@ class ProventosService:
                 _fmt(delta, "pct") if delta is not None else "—",
                 _yield_cell(yld),
             ])
-            prev_total = total if total else prev_total
         sections: list[dict] = [{
             "type": "table",
             "title": "Proventos Recebidos por Ano (por data-ex)",

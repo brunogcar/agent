@@ -18,6 +18,9 @@ options opening tabs" round):
   - Alt+1..9 switch tabs, "/" focuses the search box (SD.Next's
     keyboard-shortcut setting, ported as fixed bindings in app.js).
   - ?v=101 (app.js/app.css — the 2.0.1 URL-contract round).
+  - ?v=106 (app.js/app.css — the v2.0.8 review round: the flight-gen
+    guards, the self-state popstates, the sort/+-units parser, the
+    setMonth/UTC chart-range fix; the 8-boxes-one-row overview grid).
 [WebUI v2] Changes:
   - Cache-busting query strings on all static URLs (prevents browser caching stale JS/CSS)
   - Favicon link
@@ -313,7 +316,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=105">
+  <link rel="stylesheet" href="/static/css/app.css?v=106">
 </head>
 <body>
   <div class="app-shell">
@@ -462,6 +465,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=105"></script>
+  <script src="/static/js/app.js?v=106"></script>
 </body>
 </html>

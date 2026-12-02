@@ -145,10 +145,17 @@ def _tri_br(v_milhoes: Any) -> str:
 
 
 def _annualize(daily_pct: float | None) -> float | None:
-    """% a.d. → % a.a. (base 252)."""
+    """% a.d. → % a.a. (base 252, COMPOUNDED).
+
+    [v2.0.8] The old daily_pct * 252 was a simple nominal annualization —
+    the BCB's base-252 methodology compounds the daily factor: a daily
+    0.05% reads 12.60% simple but ~13.42% effective. Same fix as the
+    skill helper (skills/bcb/macro/helpers.py), and now consistent with
+    portfolio_perf.py's compounded daily CDI (the external review's P1
+    finding)."""
     if daily_pct is None:
         return None
-    return daily_pct * 252.0
+    return ((1.0 + daily_pct / 100.0) ** 252 - 1.0) * 100.0
 
 
 def _observations(code: int, rows: int) -> list[dict[str, Any]]:
@@ -242,16 +249,43 @@ def _month_end_series(observations: list[dict[str, Any]]) -> list[dict[str, Any]
     return [{"ref_date": k, "value": v} for k, v in sorted(by_month.items())]
 
 
+def _months_apart(a: str, b: str) -> int | None:
+    """Calendar months between two YYYY-MM keys (1 = adjacent); None on
+    malformed keys (callers treat that as a gap)."""
+    try:
+        ya, ma = int(a[:4]), int(a[5:7])
+        yb, mb = int(b[:4]), int(b[5:7])
+        return (yb * 12 + mb) - (ya * 12 + ma)
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
 def _rolling_12m(monthly: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Monthly obs → same-length list with rolling 12-month sum (skill
-    helpers.accumulate_12m semantics — first 11 rows are None)."""
+    """Monthly obs → same-length list with rolling 12-month COMPOUNDED
+    acumulado (first 11 rows are None).
+
+    [v2.0.8] Two fixes from the external review round: (a) the plain SUM
+    became the product of the monthly factors minus 1 (the BCB's VA12
+    semantics — twelve months of 0.5% read 6.17% compounded, not the
+    6.00% the sum used to give); (b) the window must be 12 CONSECUTIVE
+    calendar months — a missing month makes the row's acumulado None
+    (no silent bridging of gaps)."""
     out = []
     for i, row in enumerate(monthly):
         window = monthly[max(0, i - 11): i + 1]
-        nums = [w.get("value") for w in window if w.get("value") is not None]
+        acum = None
+        if (len(window) == 12
+                and all(w.get("value") is not None for w in window)
+                and all(_months_apart(window[j].get("ref_date", ""),
+                                      window[j + 1].get("ref_date", "")) == 1
+                        for j in range(11))):
+            prod = 1.0
+            for w in window:
+                prod *= 1.0 + float(w["value"]) / 100.0
+            acum = (prod - 1.0) * 100.0
         out.append({"ref_date": row.get("ref_date", ""),
                     "value": row.get("value"),
-                    "acum_12m": sum(nums) if len(nums) >= 12 else None})
+                    "acum_12m": acum})
     return out
 
 
@@ -507,12 +541,12 @@ class MacroService:
                 f"Ref: {_fmt_month(i_last.get('ref_date'))}. "
                 f"Acumulado 12m: {_pct(i_last.get('acum_12m'))}."),
             kpi("IPCA (acumulado 12m)", _pct(i_last.get("acum_12m")),
-                "Soma das variações mensais dos últimos 12 meses."),
+                "Acumulado composto das variações mensais dos últimos 12 meses."),
             kpi("IGP-M (mês)", _pct(g_last.get("value")),
                 f"Ref: {_fmt_month(g_last.get('ref_date'))}. "
                 f"Acumulado 12m: {_pct(g_last.get('acum_12m'))}."),
             kpi("IGP-M (acumulado 12m)", _pct(g_last.get("acum_12m")),
-                "Soma das variações mensais dos últimos 12 meses."),
+                "Acumulado composto das variações mensais dos últimos 12 meses."),
         ]
 
         sections: list[dict[str, Any]] = []
@@ -540,7 +574,7 @@ class MacroService:
                          _C_IGPM),
             ],
             [r["ref_date"] for r in i_enr], y_title="%",
-            description="Soma das variações dos últimos 12 meses (janela "
+            description="Acumulado composto das variações dos últimos 12 meses (janela "
                         "móvel) — a leitura de inflação que o BCB acompanha "
                         "para a meta.",
         ))

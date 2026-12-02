@@ -450,6 +450,13 @@ class SettingsService:
         return sections
 
 
+# [v2.0.8] ONE accent tuple for every consumer — the external review's
+# finding: pages.py whitelisted the cookie (falling back to teal) while
+# system.py passed the raw cookie through, so a stray
+# webui_accent=chartreuse made the settings select render empty while
+# the shell silently wore teal. Both routes read THIS tuple now.
+UI_ACCENTS: tuple[str, ...] = ("teal", "blue", "violet", "orange")
+
 # ── module-level singleton (imported by syslog, sync, home, app, routes) ─────
 _settings_service = SettingsService()
 

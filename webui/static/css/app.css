@@ -1450,22 +1450,46 @@ td[title], .kpi-card[title] { cursor: help; }
 /* [v2.0.7] THE MERCADO OVERVIEW TEXT USES THE PAGE'S FULL LENGTH —
    the user's ask ("doesnt use full length of the page"): the
    72ch cap was tuned for the macro page's one-paragraph prose; the
-   Mercado page's intro describes EIGHT family dashboards, so it
-   renders its own two-column family grid (one line per family, equal
-   weight — the old text led with Focus and read Focus-only) at the
-   full content width. The macro.html page keeps its 72ch prose. */
+   Mercado page's intro describes EIGHT family dashboards, so each
+   family gets its own line at equal weight (Focus is FIRST among
+   equals, the dashboards' order — the old text led with Focus and
+   read Focus-only). The macro.html page keeps its 72ch prose.
+   [v2.0.8] THE EIGHT BOXES FIT THE PAGE'S LENGTH — the user's fix
+   ask ("creating 8 boxes for famílias breaks new line making page
+   look strange, make the 8 boxes fit in the page lenght"): the
+   v2.0.7 grid (auto-fill, minmax(320px, 1fr)) wrapped into a 2 × 4
+   ladder that read as a strange second page. ONE row of EIGHT equal
+   columns now spans the full width — real bordered boxes (one per
+   família, the family name bold on its own line) — stepping down
+   4 → 2 columns only on screens that physically cannot read
+   eight ~180px columns. */
 .page-mercado .macro-subtitle { max-width: none; }
 .mercado-subtitle-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: var(--space-2) var(--space-4);
-  margin-top: var(--space-2);
-  color: var(--color-text-sec); font-size: 13px;
+  grid-template-columns: repeat(8, 1fr);
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  color: var(--color-text-sec); font-size: 12.5px; line-height: 1.45;
 }
 .mercado-subtitle-grid li {
   list-style: none;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-text-sec) 3%, transparent);
 }
-.mercado-subtitle-grid strong { color: var(--color-text); }
+.mercado-subtitle-grid strong {
+  display: block;
+  color: var(--color-text);
+  font-size: 12.5px;
+  margin-bottom: var(--space-1);
+}
+@media (max-width: 1180px) {
+  .mercado-subtitle-grid { grid-template-columns: repeat(4, 1fr); }
+}
+@media (max-width: 640px) {
+  .mercado-subtitle-grid { grid-template-columns: repeat(2, 1fr); font-size: 12px; }
+}
 /* Long subtab rows (8 pills) wrap on narrow screens — .subtab-nav already
    flex-wraps; this just tightens the wrap gap so two rows read as one bar. */
 .macro-subtab-nav { row-gap: var(--space-1); }

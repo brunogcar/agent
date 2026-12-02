@@ -204,9 +204,16 @@ def _scaled(bands: list[Band], months: int) -> list[Band]:
     n = 12 if not isinstance(months, (int, float)) or months <= 0 else months
     if n == 12:
         return bands
+    # [v2.0.8] round(lo * n / 12, 9) — the float-dust fix (the external
+    # review round's finding): the raw product left binary dust
+    # (0.1 * 1 / 12 == 0.09999999999999999), so a value sitting EXACTLY
+    # on a scaled edge (0.1 at months=1) landed one band off — the
+    # monthly ladder gave it a different color than the accumulated
+    # ladder at its own depth. IPCA prints two decimals and hits these
+    # round edges all the time.
     return [
-        (None if lo is None else lo * n / 12.0,
-         None if hi is None else hi * n / 12.0,
+        (None if lo is None else round(lo * n / 12.0, 9),
+         None if hi is None else round(hi * n / 12.0, 9),
          bg, color, verdict)
         for (lo, hi, bg, color, verdict) in bands
     ]

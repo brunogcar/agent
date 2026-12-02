@@ -121,12 +121,23 @@ def _pick_class_row(rows: list[dict], ticker: str) -> dict:
 
     ISIN convention: the share-class marker sits at NSIN positions 7-8
     (string slice [9:11]): 'PR' = preferencial, 'OR' = ordinária. Ticker
-    suffix even digit → PN (prefer 'PR'); odd → ON (prefer 'OR'); units
-    and anything unmatched → highest rate (same heuristic as the
-    Proventos tab).
+    suffix rule (B3): '3' = ON (prefer 'OR'); '4'–'8' = PN classes A–D
+    (prefer 'PR'); units ('11') and anything unmatched → highest rate
+    (same heuristic as the Proventos tab).
+    [v2.0.8] Same fix as the Proventos tab's copy — the old rule read
+    only the final digit and treated every even digit as PN, so a '7'
+    ticker (PNC) wrongly picked ON and an '11' unit wrongly picked ON
+    (the external review's P1 finding).
     """
-    digit = ticker[-1] if ticker and ticker[-1].isdigit() else ""
-    want = "PR" if digit in "024568" else ("OR" if digit else None)
+    want = None
+    if ticker and len(ticker) >= 2 and ticker[-2:] == "11":
+        want = None            # units → highest-rate fallback (above)
+    elif ticker and ticker[-1:].isdigit():
+        digit = ticker[-1]
+        if digit == "3":
+            want = "OR"        # ordinária
+        elif digit in "45678":
+            want = "PR"        # PN classes A–D
     if want:
         for r in rows:
             if (r.get("isin_code") or "")[9:11] == want:
