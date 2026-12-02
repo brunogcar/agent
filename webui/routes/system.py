@@ -104,6 +104,7 @@ def get_settings(request: Request):
     overrides = {
         "ui.theme": request.cookies.get("webui_theme", "dark"),
         "ui.locale": request.cookies.get("webui_locale", "pt-BR"),
+        "ui.accent": request.cookies.get("webui_accent", "teal"),
     }
     return JSONResponse({
         "sections": svc.as_schema(overrides=overrides),
@@ -157,5 +158,10 @@ async def put_settings(request: Request):
                             path="/", max_age=31536000)
     if "ui.locale" in applied:
         response.set_cookie("webui_locale", str(result["values"]["ui.locale"]),
+                            path="/", max_age=31536000)
+    # [v2.0.7] the accent rides the same cookie contract (pages.py reads
+    # it into base.html's data-accent → app.css's [data-accent] blocks).
+    if "ui.accent" in applied:
+        response.set_cookie("webui_accent", str(result["values"]["ui.accent"]),
                             path="/", max_age=31536000)
     return response

@@ -85,10 +85,17 @@ def _ctx(request: Request, **extra) -> dict:
         accept_header=request.headers.get("accept-language", ""),
     )
     theme = request.cookies.get("webui_theme", "dark")
+    # [v2.0.7] The accent (roadmap's "theme accent color") — cookie-backed
+    # like ui.theme; base.html ships it as <html data-accent> and app.css's
+    # [data-accent] blocks override the brand/accent primitives per theme.
+    accent = request.cookies.get("webui_accent", "teal")
+    if accent not in ("teal", "blue", "violet", "orange"):
+        accent = "teal"
     ctx = {
         "request": request,
         "locale": locale,
         "theme": theme,
+        "accent": accent,
         "themes": available_themes(),
         "theme_css": render_all_themes_css(),
         "t": lambda key, **fmt: t(key, locale=locale, **fmt),

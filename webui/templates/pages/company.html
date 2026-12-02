@@ -149,10 +149,19 @@ slug segment). #}
     {# [v1.21 fix 1] ⭐ Watch button — adds/removes this ticker on the
        Painel's Tickers Observados (initCompanyWatch() in app.js owns the
        state + toggle). Lives in the tab bar so it's on EVERY tab,
-       Visão Geral included. #}
+       Visão Geral included.
+       [v2.0.7] ⬇ joins it — the roadmap's "Download report": a
+       standalone self-contained HTML of this company (identity +
+       valuation KPIs + the full ratios table), via
+       /api/webui/company/{t}/report. Plain href + download (middle/
+       ctrl-click unaffected — it's a file, not a page). #}
     <span class="company-watch-slot">
       <button class="company-watch-star" id="company-watch-star"
               data-ticker="{{ ticker }}" aria-label="Ticker observado">☆</button>
+      <a class="company-report-btn icon-btn" id="company-report-btn"
+         href="/api/webui/company/{{ ticker }}/report" download
+         title="Baixar relatório (HTML autônomo)"
+         aria-label="Baixar relatório (HTML)">⬇</a>
     </span>
   </nav>
 

@@ -124,6 +124,26 @@ from typing import Any
 from webui.adapters.contract import kpi
 from webui.adapters.contract import price_pill as _pill
 
+# [v2.0.7] the macro family ladders — the SAME schemes the Mercado
+# pages wear (inflation monthly/accumulated, juros rate levels, the
+# poupança yield's own monotonic-up design), chipped on the Painel
+# macro cards so both surfaces read one way ("apply this everywhere").
+from skills._colors.inflation import (
+    inflation_mes_range_color as _imes_color,
+    inflation_acum_range_color as _iacum_color,
+)
+from skills._colors.juros import juros_range_color as _juros_color
+from skills._colors.poupanca import (
+    poupanca_mes_range_color as _pmes_color,
+    poupanca_acum_range_color as _pacum_color,
+)
+
+
+def _macro_chip(color: dict | None) -> dict | None:
+    """A ladder {bg,color,range} read -> the generic KPI chip payload."""
+    return {"bg": color["bg"], "color": color["color"],
+            "range": color["range"]} if color and color.get("bg") else None
+
 # ── the skill's data layer (single source of truth — same queries the
 #    static dashboards run; no SQL duplication in the WebUI) ─────────────────
 from data_sources.b3.index.query_engine import index as _query_index
@@ -512,29 +532,48 @@ class HomeService:
         _SGS_DOWN_TIP = ("Série indisponível — sincronize a fonte sgs "
                          "(BCB — SGS) na página Sincronização.")
 
+        def _card(label: str, v: Any, tip: str,
+                  chip: dict | None = None) -> dict[str, Any]:
+            """One macro KPI card — value + tooltip + the ladder chip."""
+            card = kpi(label, _pct(v), tip)
+            if chip:
+                card["chip"] = chip
+            return card
+
+        def _months_of(ym: Any) -> int:
+            """The YTD's own month depth (1..12) from a YYYY-MM ref."""
+            ym = str(ym or "")
+            return int(ym[5:7]) if len(ym) == 7 and ym[5:7].isdigit() else 12
+
         kpis: list[dict[str, Any]] = []
         for k in enabled:
             if k == "selic_aa":
                 v = _annualize(_sgs_val("selic_aa"))
-                kpis.append(kpi("Selic (a.a.)", _pct(v),
+                kpis.append(_card("Selic (a.a.)", v,
                     _SGS_DOWN_TIP if v is None else
                     ("Taxa Selic diária anualizada (base 252) — a taxa "
                      "básica da economia. "
-                     f"Ref: {_sgs_ref('selic_aa')}.") ))
+                     f"Ref: {_sgs_ref('selic_aa')}."),
+                    None if v is None else
+                    _macro_chip(_juros_color(v))))
             elif k == "cdi_aa":
                 v = _annualize(_sgs_val("cdi_aa"))
-                kpis.append(kpi("CDI (a.a.)", _pct(v),
+                kpis.append(_card("CDI (a.a.)", v,
                     _SGS_DOWN_TIP if v is None else
                     ("CDI diário anualizado (base 252) — a taxa do "
                      "interbank que remunera CDBs e fundos DI. "
-                     f"Ref: {_sgs_ref('cdi_aa')}.") ))
+                     f"Ref: {_sgs_ref('cdi_aa')}."),
+                    None if v is None else
+                    _macro_chip(_juros_color(v))))
             elif k == "meta_selic":
                 v = _sgs_val("meta_selic")
-                kpis.append(kpi("Meta Selic", _pct(v),
+                kpis.append(_card("Meta Selic", v,
                     _SGS_DOWN_TIP if v is None else
                     ("Meta Selic definida pelo Copom — a taxa que orienta "
                      "a política monetária. "
-                     f"Ref: {_sgs_ref('meta_selic')}.") ))
+                     f"Ref: {_sgs_ref('meta_selic')}."),
+                    None if v is None else
+                    _macro_chip(_juros_color(v))))
             elif k == "selic_mercado_mes":
                 # [v1.28.3] The Juros family's Selic — the DDM
                 # monthly read ("selic from mercado, they are slightly
@@ -542,54 +581,60 @@ class HomeService:
                 j = juros.get("selic") or {}
                 ok = j.get("status") == "ok"
                 v = j.get("month_value") if ok else None
-                kpis.append(kpi("Selic mercado — mês", _pct(v),
+                kpis.append(_card("Selic mercado — mês", v,
                     _JUROS_ERR if not ok else
                     (f"Taxa Selic mensal do mercado (DDM — juros) — a "
                      f"leitura de {_ym_label(j.get('ref_date'))} que a "
                      "página Mercado → Juros mostra; a média no ano: "
-                     f"{_pct(j.get('media_no_ano'))}.")))
+                     f"{_pct(j.get('media_no_ano'))}."),
+                    None if v is None else _macro_chip(_juros_color(v))))
             elif k == "selic_mercado_12m":
                 j = juros.get("selic") or {}
                 ok = j.get("status") == "ok"
                 v = j.get("media_12m") if ok else None
-                kpis.append(kpi("Selic mercado — 12m", _pct(v),
+                kpis.append(_card("Selic mercado — 12m", v,
                     _JUROS_ERR if not ok else
                     ("Média das taxas Selic dos últimos 12 meses "
                      "(DDM — juros) — o nível de juros que suaviza os "
-                     "movimentos do Copom.")))
+                     "movimentos do Copom."),
+                    None if v is None else _macro_chip(_juros_color(v))))
             elif k == "cdi_mercado_mes":
                 j = juros.get("cdi") or {}
                 ok = j.get("status") == "ok"
                 v = j.get("month_value") if ok else None
-                kpis.append(kpi("CDI mercado — mês", _pct(v),
+                kpis.append(_card("CDI mercado — mês", v,
                     _JUROS_ERR if not ok else
                     (f"CDI mensal do mercado interbancário (DDM — juros) "
                      f"— leitura de {_ym_label(j.get('ref_date'))}; a "
-                     f"média no ano: {_pct(j.get('media_no_ano'))}.")))
+                     f"média no ano: {_pct(j.get('media_no_ano'))}."),
+                    None if v is None else _macro_chip(_juros_color(v))))
             elif k == "cdi_mercado_12m":
                 j = juros.get("cdi") or {}
                 ok = j.get("status") == "ok"
                 v = j.get("media_12m") if ok else None
-                kpis.append(kpi("CDI mercado — 12m", _pct(v),
+                kpis.append(_card("CDI mercado — 12m", v,
                     _JUROS_ERR if not ok else
-                    ("Média do CDI dos últimos 12 meses (DDM — juros).")))
+                    ("Média do CDI dos últimos 12 meses (DDM — juros)."),
+                    None if v is None else _macro_chip(_juros_color(v))))
             elif k == "meta_selic_mercado_mes":
                 j = juros.get("meta_selic") or {}
                 ok = j.get("status") == "ok"
                 v = j.get("month_value") if ok else None
-                kpis.append(kpi("Meta Selic mercado — mês", _pct(v),
+                kpis.append(_card("Meta Selic mercado — mês", v,
                     _JUROS_ERR if not ok else
                     (f"Meta Selic mensal do Copom (DDM — juros) — leitura "
                      f"de {_ym_label(j.get('ref_date'))}; a média no ano: "
-                     f"{_pct(j.get('media_no_ano'))}.")))
+                     f"{_pct(j.get('media_no_ano'))}."),
+                    None if v is None else _macro_chip(_juros_color(v))))
             elif k == "meta_selic_mercado_12m":
                 j = juros.get("meta_selic") or {}
                 ok = j.get("status") == "ok"
                 v = j.get("media_12m") if ok else None
-                kpis.append(kpi("Meta Selic mercado — 12m", _pct(v),
+                kpis.append(_card("Meta Selic mercado — 12m", v,
                     _JUROS_ERR if not ok else
                     ("Média da Meta Selic dos últimos 12 meses (DDM — "
-                     "juros).")))
+                     "juros)."),
+                    None if v is None else _macro_chip(_juros_color(v))))
             elif k == "tr":
                 v = _sgs_val("tr")
                 kpis.append(kpi("TR", _pct(v),
@@ -600,10 +645,11 @@ class HomeService:
             elif k == "ipca_mes":
                 last = _mon("ipca")
                 v = last.get("value")
-                kpis.append(kpi("IPCA (mês)", _pct(v),
+                kpis.append(_card("IPCA (mês)", v,
                     _SGS_DOWN_TIP if v is None else
                     ("IPCA — variação do mês (a meta do Copom é 3% a.a.). "
-                     f"Ref: {_fmt_date(last.get('ref_date'))}.") ))
+                     f"Ref: {_fmt_date(last.get('ref_date'))}."),
+                    None if v is None else _macro_chip(_imes_color(v))))
             elif k == "ipca_ano":
                 # [v1.28.3] The Inflação page's "IPCA — ano" — the
                 # year-to-date acumulado from the SAME ddm-inflation
@@ -612,100 +658,115 @@ class HomeService:
                 i = infl.get("ipca") or {}
                 ok = i.get("status") == "ok"
                 v = i.get("year_acumulado") if ok else None
-                kpis.append(kpi("IPCA — ano", _pct(v),
+                kpis.append(_card("IPCA — ano", v,
                     _INFL_ERR if not ok else
                     (f"IPCA acumulado no ano — variação de jan a "
                      f"{_ym_label(i.get('ref_date'))} (IBGE — a mesma "
-                     "leitura da página Mercado → Inflação).")))
+                     "leitura da página Mercado → Inflação)."),
+                    None if v is None else _macro_chip(
+                        _iacum_color(v, _months_of(i.get("ref_date"))))))
             elif k == "ipca_12m":
                 last = _mon("ipca")
                 v = _mon_12m("ipca")
-                kpis.append(kpi("IPCA (12m)", _pct(v),
+                kpis.append(_card("IPCA (12m)", v,
                     _SGS_DOWN_TIP if v is None else
                     ("IPCA acumulado em 12 meses — a leitura do calendário "
                      "de metas do Copom (a meta atual é 3%). "
-                     f"Ref: {_fmt_date(last.get('ref_date'))}.") ))
+                     f"Ref: {_fmt_date(last.get('ref_date'))}."),
+                    None if v is None else _macro_chip(_iacum_color(v))))
             elif k == "igpm_mes":
                 last = _mon("igpm")
                 v = last.get("value")
-                kpis.append(kpi("IGP-M (mês)", _pct(v),
+                kpis.append(_card("IGP-M (mês)", v,
                     _SGS_DOWN_TIP if v is None else
                     ("IGP-M — variação do mês (preços ao produtor). "
-                     f"Ref: {_fmt_date(last.get('ref_date'))}.") ))
+                     f"Ref: {_fmt_date(last.get('ref_date'))}."),
+                    None if v is None else _macro_chip(_imes_color(v))))
             elif k == "igpm_ano":
                 i = infl.get("igpm") or {}
                 ok = i.get("status") == "ok"
                 v = i.get("year_acumulado") if ok else None
-                kpis.append(kpi("IGP-M — ano", _pct(v),
+                kpis.append(_card("IGP-M — ano", v,
                     _INFL_ERR if not ok else
                     (f"IGP-M acumulado no ano — variação de jan a "
                      f"{_ym_label(i.get('ref_date'))} (FGV — o índice "
-                     "que indexa aluguéis e contratos).")))
+                     "que indexa aluguéis e contratos)."),
+                    None if v is None else _macro_chip(
+                        _iacum_color(v, _months_of(i.get("ref_date"))))))
             elif k == "igpm_12m":
                 last = _mon("igpm")
                 v = _mon_12m("igpm")
-                kpis.append(kpi("IGP-M (12m)", _pct(v),
+                kpis.append(_card("IGP-M (12m)", v,
                     _SGS_DOWN_TIP if v is None else
                     ("IGP-M acumulado em 12 meses — o índice de preços ao "
                      "produtor que indexa aluguéis e contratos. "
-                     f"Ref: {_fmt_date(last.get('ref_date'))}.") ))
+                     f"Ref: {_fmt_date(last.get('ref_date'))}."),
+                    None if v is None else _macro_chip(_iacum_color(v))))
             elif k == "inpc_mes":
                 i = infl.get("inpc") or {}
                 ok = i.get("status") == "ok"
                 v = i.get("month_value") if ok else None
-                kpis.append(kpi("INPC (mês)", _pct(v),
+                kpis.append(_card("INPC (mês)", v,
                     _INFL_ERR if not ok else
                     (f"INPC — variação de {_ym_label(i.get('ref_date'))} "
                      "(IBGE — o IPCA é o índice amplo; o INPC cobre as "
                      "famílias com renda de até 5 salários mínimos). "
                      f"Acumulado no ano: "
-                     f"{_pct(i.get('year_acumulado'))}.") ))
+                     f"{_pct(i.get('year_acumulado'))}."),
+                    None if v is None else _macro_chip(_imes_color(v))))
             elif k == "inpc_ano":
                 i = infl.get("inpc") or {}
                 ok = i.get("status") == "ok"
                 v = i.get("year_acumulado") if ok else None
-                kpis.append(kpi("INPC — ano", _pct(v),
+                kpis.append(_card("INPC — ano", v,
                     _INFL_ERR if not ok else
                     (f"INPC acumulado no ano — variação de jan a "
-                     f"{_ym_label(i.get('ref_date'))} (IBGE).")))
+                     f"{_ym_label(i.get('ref_date'))} (IBGE)."),
+                    None if v is None else _macro_chip(
+                        _iacum_color(v, _months_of(i.get("ref_date"))))))
             elif k == "inpc_12m":
                 i = infl.get("inpc") or {}
                 ok = i.get("status") == "ok"
                 v = i.get("acumulado_12m") if ok else None
-                kpis.append(kpi("INPC (12m)", _pct(v),
+                kpis.append(_card("INPC (12m)", v,
                     _INFL_ERR if not ok else
                     ("INPC acumulado em 12 meses (janela móvel) — a "
                      "leitura que acompanha a remuneração de salários e "
-                     "contratos. Fonte: IBGE (DDM Inflação).") ))
+                     "contratos. Fonte: IBGE (DDM Inflação)."),
+                    None if v is None else _macro_chip(_iacum_color(v))))
             elif k == "poupanca_mes":
                 ok = poup is not None and poup.get("status") == "ok"
                 v = poup.get("month_value") if ok else None
-                kpis.append(kpi("Poupança (mês)", _pct(v),
+                kpis.append(_card("Poupança (mês)", v,
                     _POUP_ERR if not ok else
                     (f"Rendimento da caderneta em "
                      f"{_ym_label(poup.get('ref_date'))} — 0,5% a.m. + TR "
                      "quando a Selic está acima de 8,5% a.a.; 70% da "
                      "Selic + TR abaixo. Acumulado no ano: "
-                     f"{_pct(poup.get('acumulado_no_ano'))}.") ))
+                     f"{_pct(poup.get('acumulado_no_ano'))}."),
+                    None if v is None else _macro_chip(_pmes_color(v))))
             elif k == "poupanca_ano":
                 # [v1.28.3] "Poupança — ano" — the year-to-date
                 # acumulado_no_ano from ddm-poupanca (the Poupança
                 # page's own reading).
                 ok = poup is not None and poup.get("status") == "ok"
                 v = poup.get("acumulado_no_ano") if ok else None
-                kpis.append(kpi("Poupança — ano", _pct(v),
+                kpis.append(_card("Poupança — ano", v,
                     _POUP_ERR if not ok else
                     (f"Rendimento da caderneta acumulado de jan a "
                      f"{_ym_label(poup.get('ref_date'))} — o que a "
-                     "poupança pagou neste ano.")))
+                     "poupança pagou neste ano."),
+                    None if v is None else _macro_chip(
+                        _pacum_color(v, _months_of(poup.get("ref_date"))))))
             elif k == "poupanca_12m":
                 ok = poup is not None and poup.get("status") == "ok"
                 v = poup.get("acumulado_12m") if ok else None
-                kpis.append(kpi("Poupança (12m)", _pct(v),
+                kpis.append(_card("Poupança (12m)", v,
                     _POUP_ERR if not ok else
                     ("Poupança acumulada em 12 meses — o que a caderneta "
                      "pagou (a comparação com IPCA e CDI está em Mercado "
-                     "→ Poupança).") ))
+                     "→ Poupança)."),
+                    None if v is None else _macro_chip(_pacum_color(v))))
             elif k == "usd_brl":
                 v = _sgs_val("usd_brl")
                 kpis.append(kpi("USD/BRL (ptax)", _brl4(v),

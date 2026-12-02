@@ -299,6 +299,108 @@ def company_sections(ticker: Ticker, key: str,
     return JSONResponse(data)
 
 
+# ── [v2.0.7] THE EXPORT PAIR (the roadmap's Export items) ──────────────────
+
+@router.get("/company/{ticker}/report")
+def company_report(request: Request, ticker: Ticker):
+    """[v2.0.7] "Download as HTML" on each company page — the roadmap's
+    export item.
+
+    A STANDALONE, self-contained HTML report (templates/reports/
+    company_report.html — no shell, no JS, no external assets): the
+    identity header + the Valuation Visão Geral KPIs + the full ratios
+    table. The payloads are the SAME builders the panes dispatch (no
+    second formatting path — the report can never disagree with the
+    page). Content-Disposition makes the browser download it; the
+    values are pre-formatted PT-BR strings exactly as displayed.
+    """
+    import datetime as _dt
+
+    tk = ticker.upper()
+    header = _company_service.header(tk)
+    overview = dispatch("valuation:overview", tk) or {}
+    allm = dispatch("valuation:all", tk) or {}
+    response = templates.TemplateResponse(
+        request,
+        "reports/company_report.html",
+        {
+            "header": header,
+            "kpis": overview.get("kpis") or [],
+            "groups": allm.get("groups") or [],
+            "generated_at": _dt.datetime.now().strftime("%d/%m/%Y %H:%M"),
+            "t": _tr(request),
+        },
+    )
+    response.headers["Content-Disposition"] = (
+        f'attachment; filename="{tk}-relatorio.html"')
+    return response
+
+
+@router.get("/company/{ticker}/export")
+def company_export_xlsx(ticker: Ticker):
+    """[v2.0.7] "Export to Excel — export ratios table to .xlsx" — the
+    roadmap's other export item.
+
+    The "Todas as métricas" groups become ONE "Métricas" sheet: Grupo /
+    Métrica / Valor / Faixa (the range the chip paints). Values are the
+    pre-formatted PT-BR strings (the displayed values — parsing them
+    back to floats would be fragile: "R$ 1,87 bi" etc.). openpyxl
+    (requirements.txt) builds the workbook in memory; the response
+    streams it with a Content-Disposition download.
+    """
+    import io
+
+    tk = ticker.upper()
+    data = dispatch("valuation:all", tk) or {}
+    if data.get("_error"):
+        return PlainTextResponse(
+            f"Export indisponível: {data['_error']}", status_code=503
+        )
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Métricas"
+    ws.append(["Grupo", "Métrica", "Valor", "Faixa"])
+    head_font = Font(bold=True, color="FFFFFF")
+    head_fill = PatternFill("solid", fgColor="0D9488")
+    for cell in ws[1]:
+        cell.font = head_font
+        cell.fill = head_fill
+    for g in data.get("groups") or []:
+        for m in g.get("metrics") or []:
+            chip = m.get("chip") or {}
+            ws.append([
+                g.get("name", ""),
+                m.get("label", ""),
+                m.get("value", ""),
+                chip.get("range", ""),
+            ])
+    for col, width in ((1, 22), (2, 40), (3, 18), (4, 34)):
+        ws.column_dimensions[get_column_letter(col)].width = width
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    for row in ws.iter_rows(min_row=2):
+        row[2].alignment = Alignment(horizontal="right")
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    from fastapi.responses import StreamingResponse
+    return StreamingResponse(
+        buf,
+        media_type=(
+            "application/vnd.openxmlformats-officedocument"
+            ".spreadsheetml.sheet"),
+        headers={
+            "Content-Disposition": f'attachment; filename="{tk}-metricas.xlsx"',
+        },
+    )
+
+
 @router.get("/macro/sections/{key}")
 def macro_sections(key: str):
     """[v1.11] Generic macro subtab endpoint — ticker-less dispatch.

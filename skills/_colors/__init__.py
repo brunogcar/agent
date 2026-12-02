@@ -165,6 +165,47 @@ except ImportError:  # pragma: no cover -- defensive
     capex_revenue_range_color = None  # type: ignore[assignment]
     efficiency_range_color = efficiency_chip = None  # type: ignore[assignment]
     EFFICIENCY_KEYS = set()  # type: ignore[assignment]
+# [WebUI v2.0.7] Re-export the MACRO family ladders — INFLAÇÃO (skills/
+# _colors/inflation.py — the two uploaded sheets: monthly variation +
+# accumulated 12m, every 12m edge exactly 12x the monthly one, so a
+# YTD at ANY month depth reads its own pace), JUROS (skills/_colors/
+# juros.py — the accumulated sheet's edges reading Selic/Meta Selic/CDI
+# RATE LEVELS as policy stance), POUPANÇA (skills/_colors/poupanca.py
+# — its OWN monotonic-up ladder: yield is income, higher is better —
+# the inflation semantics would read it backwards).
+try:
+    from skills._colors.inflation import (
+        inflation_mes_range_color, inflation_mes_range_label,
+        inflation_mes_distribution,
+        inflation_acum_range_color, inflation_acum_range_label,
+        inflation_acum_distribution,
+    )
+except ImportError:  # pragma: no cover -- defensive
+    inflation_mes_range_color = inflation_mes_range_label = None  # type: ignore[assignment]
+    inflation_mes_distribution = None  # type: ignore[assignment]
+    inflation_acum_range_color = inflation_acum_range_label = None  # type: ignore[assignment]
+    inflation_acum_distribution = None  # type: ignore[assignment]
+
+try:
+    from skills._colors.juros import (
+        juros_range_color, juros_range_label, juros_distribution,
+    )
+except ImportError:  # pragma: no cover -- defensive
+    juros_range_color = juros_range_label = None  # type: ignore[assignment]
+    juros_distribution = None  # type: ignore[assignment]
+
+try:
+    from skills._colors.poupanca import (
+        poupanca_mes_range_color, poupanca_mes_range_label,
+        poupanca_mes_distribution,
+        poupanca_acum_range_color, poupanca_acum_range_label,
+        poupanca_acum_distribution,
+    )
+except ImportError:  # pragma: no cover -- defensive
+    poupanca_mes_range_color = poupanca_mes_range_label = None  # type: ignore[assignment]
+    poupanca_mes_distribution = None  # type: ignore[assignment]
+    poupanca_acum_range_color = poupanca_acum_range_label = None  # type: ignore[assignment]
+    poupanca_acum_distribution = None  # type: ignore[assignment]
 
 
 __all__ = [
@@ -212,4 +253,14 @@ __all__ = [
     "receivables_turnover_range_color", "fixed_asset_turnover_range_color",
     "capex_revenue_range_color",
     "efficiency_range_color", "efficiency_chip", "EFFICIENCY_KEYS",
+    # [WebUI v2.0.7] the macro family ladders (inflação + juros + poupança)
+    "inflation_mes_range_color", "inflation_mes_range_label",
+    "inflation_mes_distribution",
+    "inflation_acum_range_color", "inflation_acum_range_label",
+    "inflation_acum_distribution",
+    "juros_range_color", "juros_range_label", "juros_distribution",
+    "poupanca_mes_range_color", "poupanca_mes_range_label",
+    "poupanca_mes_distribution",
+    "poupanca_acum_range_color", "poupanca_acum_range_label",
+    "poupanca_acum_distribution",
 ]

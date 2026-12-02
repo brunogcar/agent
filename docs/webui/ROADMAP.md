@@ -21,15 +21,15 @@
 ## 🔄 Next Up
 
 ### Polish
-- [ ] **Theme accent color** — user-selectable accent (teal, blue, violet, orange) via CSS variable override; pairs naturally with the v1.20 settings schema.
+- [x] **Theme accent color** — SHIPPED in v2.0.7 (`ui.accent` in Configurações → Aparência: Turquesa/Azul/Violeta/Laranja; cookie-backed like `ui.theme`, `<html data-accent>` + app.css's per-theme `--brand/--accent/--brand-dim` overrides; the charts sample the vars on render).
 - [ ] **Color-scheme expansion (next waves)** — the v1.28.6 registry now holds cargo/tipo/ativo/ticker/ISIN (vocab.py), the proventos pastels (proventos.py), the eventos dark set (eventos.py) and the DPA value ranking (dpa.py), all live on the company page + Mercado. Next: the user's remaining spreadsheet rules — transaction types in the Carteira ledger, FIIs (when the user shares their sheet conventions) — each one a dict + helper in the registry, the client mirrors only what it must.
 - [ ] **i18n honesty pass** — externalize app.js strings via a `window.I18N` dump OR document pt-BR as the content language and keep en-US for the shell.
-- [ ] **Accessibility (the remaining half)** — the v2.0.6 round shipped the tab half (role=tablist/tab + aria-selected on every tab bar, the ←/→/Home/End roving listener). Still open: aria-labels on the charts (canvas has no text for screen readers) and keyboard nav on the search dropdown (the arrow keys only walk the picker's own suggestions today).
-- [ ] **Mobile** — sidebar hamburger (the sidebar renders open and squeezes content on every page at 390px today), `overflow-x` on wide tables, touch pan on charts. (The drag-and-drag Gerenciar rows need a touch fallback — the ⠿ grip is mouse-only, the ▲▼ arrows carry touch.)
+- [x] **Accessibility (the remaining half)** — SHIPPED in v2.0.7: every chart canvas wears role="img" + an aria-label read from its section's title (ONE MutationObserver covers every render path), and the search dropdown answers ↓/↑/Enter/Esc (the walk wraps through the input itself). The v2.0.6 tab half (role=tablist/tab + aria-selected + the ←/→/Home/End roving listener) stays.
+- [x] **Mobile** — SHIPPED in v2.0.7: wide tables scroll within their cards (`.reg-table` joins the `.val-section`/`prov-table-wrap` overflow-x precedent) and the candlestick chart pans on plain drag (the old shift-modifier doesn't exist on touch; pinch zoom + ctrl-wheel stay). The drag-rows' touch fallback was already covered (the ▲▼ arrows carry touch). The old sidebar-hamburger item died with the v2.0 sidebar itself.
 
 ### Export
-- [ ] **Download report** — "Download as HTML" on each company page (reuse `build_dashboard()`).
-- [ ] **Export to Excel** — export ratios table to .xlsx.
+- [x] **Download report** — SHIPPED in v2.0.7: a ⬇ button beside the ⭐ on every company tab bar serves a STANDALONE self-contained HTML (identity header + valuation KPIs + the full ratios table) from `/api/webui/company/{t}/report` — same payload builders the panes dispatch, so the report can never disagree with the page. (Built as a dedicated Jinja report template rather than `build_dashboard()` — the static-report pipeline writes files; the endpoint needed an in-memory render of the SAME payloads.)
+- [x] **Export to Excel** — SHIPPED in v2.0.7: the Todas-as-métricas pane carries an "⬇ Exportar .xlsx" button → `/api/webui/company/{t}/export` streams an openpyxl workbook (Grupo/Métrica/Valor/Faixa, frozen header + autofilter). Values are the displayed PT-BR strings (parsing "R$ 1,87 bi" back to floats would be fragile).
 
 ---
 

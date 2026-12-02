@@ -119,6 +119,56 @@ from skills.ddm.poupanca.helpers import (
 # (pure color math; the poupança helper only carries the diverging one)
 from skills.ddm.inflation.helpers import _heat_color as _heat_seq
 
+# [v2.0.7] the family's OWN ladders (skills/_colors/poupanca.py — its own
+# design: yield is INCOME, higher is better, so the inflation semantics
+# would read it backwards; the house fundamentalist hues salmon→creme→
+# sage→blue, monotonic-up). The IPCA cells on the overview read the
+# INFLAÇÃO mes ladder (its own scheme — "apply this everywhere to
+# inflation").
+from skills._colors.poupanca import (
+    poupanca_mes_range_color as _pmes_color,
+    poupanca_acum_range_color as _pacum_color,
+)
+from skills._colors.inflation import inflation_mes_range_color as _imes_color
+
+
+def _chip(color: dict | None) -> dict | None:
+    """A ladder {bg,color,range} read -> the generic chip payload
+    (valChipHtml's contract: {bg, color, range} + the "Faixa:" tooltip)."""
+    return {"bg": color["bg"], "color": color["color"],
+            "range": color["range"]} if color and color.get("bg") else None
+
+
+def _cell(v: float | None, color: dict | None) -> Any:
+    """A table cell {text, chip} pair; None renders the plain "-"."""
+    if v is None:
+        return "-"
+    return {"text": _pct(v), "chip": _chip(color)}
+
+
+def _p_mes_cell(v: float | None) -> Any:
+    """Poupança monthly-yield cell -> the poupança mes ladder."""
+    return _cell(v, _pmes_color(v) if v is not None else None)
+
+
+def _p_acum_cell(v: float | None, months: int = 12) -> Any:
+    """Poupança accumulated cell -> the ladder at the window depth."""
+    return _cell(v, _pacum_color(v, months) if v is not None else None)
+
+
+def _i_mes_cell(v: float | None) -> Any:
+    """IPCA monthly cell -> the INFLAÇÃO mes ladder (its own scheme)."""
+    return _cell(v, _imes_color(v) if v is not None else None)
+
+
+def _matrix_cell(v: float | None, color: dict | None) -> dict:
+    """A heatmap cell {text, bg, color, tooltip} on a ladder read; None ->
+    the plain "-" cell (the skill helper's gap convention)."""
+    if v is None:
+        return {"text": "-"}
+    return {"text": _pct(v), "bg": color["bg"], "color": color["color"],
+            "tooltip": f"Faixa: {color['range']}"}
+
 _ERR = ("Poupança indisponível — sincronize a fonte "
         "ddm-poupanca (DDM — poupança) na página "
         "Sincronização.")
@@ -273,14 +323,19 @@ def _pp(v: float | None) -> str:
 def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
     """Year × month matrix from the DB series (DESC by year, newest first).
 
-    Jan–Dez cells = month_value (the rendimento of that month — the
-    poupança helper's diverging red→white→green). The final "Ano" cell =
-    the year's acumulado_no_ano (sequential white→blue, the inflação
-    matrix's convention — poupança accumulates by SUM exactly like the
-    price indices, and the DB carries what the source page doesn't).
+    Jan–Dez cells = month_value (the rendimento of that month) on the
+    poupança's OWN ladder (salmon quase nada → creme baixo → sage
+    normal/bom → blue cheia — yield is income, higher is better, the
+    opposite read of the inflation scales). The final "Ano" cell = the
+    year's acumulado_no_ano on the accumulated ladder scaled to the
+    year's own depth (edges × N/12, the sheets' math — the DB carries
+    what the source page doesn't; poupança accumulates by SUM exactly
+    like the price indices). [v2.0.7] this replaces the generic
+    diverging/sequential scales.
     """
     years: dict[str, dict[str, float]] = {}
     year_acum: dict[str, float] = {}
+    year_depth: dict[str, int] = {}
     for o in observations:                      # obs are ASC
         ym = o.get("ref_date", "")
         if len(ym) != 7:
@@ -291,25 +346,23 @@ def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
             row[m] = o["month_value"]
         if o.get("acumulado_no_ano") is not None:
             year_acum[y] = o["acumulado_no_ano"]  # last one wins (ASC)
+            year_depth[y] = int(m)                # the YTD's own depth
 
     if not years:
         return []
 
-    monthly_vals = [v for row in years.values() for v in row.values()]
-    annual_vals = list(year_acum.values())
-    m_min, m_max = (min(monthly_vals), max(monthly_vals)) if monthly_vals \
-        else (0.0, 0.0)
-    a_min, a_max = (min(annual_vals), max(annual_vals)) if annual_vals \
-        else (0.0, 0.0)
-
     rows: list[list[Any]] = []
     for y in sorted(years, reverse=True):       # newest year first
         row = years[y]
+        depth = year_depth.get(y) or len(row)
         out: list[Any] = [y]
         for i in range(1, 13):
             mm = f"{i:02d}"
-            out.append(_heat_color(row.get(mm), m_min, m_max))
-        out.append(_heat_seq(year_acum.get(y), a_min, a_max, "sequential"))
+            v = row.get(mm)
+            out.append(_matrix_cell(v, _pmes_color(v) if v is not None else None))
+        a = year_acum.get(y)
+        out.append(_matrix_cell(
+            a, _pacum_color(a, depth) if a is not None else None))
         rows.append(out)
     return rows
 
@@ -319,23 +372,34 @@ class PoupancaService:
     """Mercado page / Poupança family — 2 subtab payloads (FLAT, no ticker)."""
 
     # ── KPIs (shared shape — the family's single index) ────────────────────
+    # [v2.0.7] the three cards chip through the family's own ladders
+    # (yield is income — higher is better; the "ano" card reads the
+    # accumulated ladder at the YTD's own month depth).
     @staticmethod
     def _kpis(last: dict[str, Any]) -> list[dict[str, Any]]:
-        return [
-            kpi("Poupança — mês", _pct(last.get("month_value")),
-                f"Rendimento de {_br_month(last.get('ref_date'))} · "
-                f"acumulado no ano: {_pct(last.get('acumulado_no_ano'))}. "
-                "A caderneta rende 0,5% ao mês + TR enquanto a Selic "
-                "estiver acima de 8,5% a.a., ou 70% da Selic + TR abaixo "
-                "disso."),
-            kpi("Poupança — ano", _pct(last.get("acumulado_no_ano")),
-                f"Acumulado no ano corrente (jan a "
-                f"{_br_month(last.get('ref_date'))}) — a soma dos "
-                "rendimentos mensais."),
-            kpi("Poupança — 12m", _pct(last.get("acumulado_12m")),
-                "Soma dos rendimentos dos últimos 12 meses (janela "
-                "móvel) — o retorno anualizado simples da caderneta."),
-        ]
+        _ym = last.get("ref_date") or ""
+        depth = int(_ym[5:7]) if len(_ym) == 7 and _ym[5:7].isdigit() else 12
+        k_mes = kpi("Poupança — mês", _pct(last.get("month_value")),
+                    f"Rendimento de {_br_month(last.get('ref_date'))} · "
+                    f"acumulado no ano: {_pct(last.get('acumulado_no_ano'))}. "
+                    "A caderneta rende 0,5% ao mês + TR enquanto a Selic "
+                    "estiver acima de 8,5% a.a., ou 70% da Selic + TR abaixo "
+                    "disso.")
+        if last.get("month_value") is not None:
+            k_mes["chip"] = _chip(_pmes_color(last.get("month_value")))
+        k_ano = kpi("Poupança — ano", _pct(last.get("acumulado_no_ano")),
+                    f"Acumulado no ano corrente (jan a "
+                    f"{_br_month(last.get('ref_date'))}) — a soma dos "
+                    "rendimentos mensais.")
+        if last.get("acumulado_no_ano") is not None:
+            k_ano["chip"] = _chip(_pacum_color(
+                last.get("acumulado_no_ano"), depth))
+        k_12m = kpi("Poupança — 12m", _pct(last.get("acumulado_12m")),
+                    "Soma dos rendimentos dos últimos 12 meses (janela "
+                    "móvel) — o retorno anualizado simples da caderneta.")
+        if last.get("acumulado_12m") is not None:
+            k_12m["chip"] = _chip(_pacum_color(last.get("acumulado_12m")))
+        return [k_mes, k_ano, k_12m]
 
     # ── Visão Geral ─────────────────────────────────────────────────────────
     def overview(self) -> dict[str, Any]:
@@ -423,11 +487,15 @@ class PoupancaService:
             i = ipca_map.get(ym)
             row: list[Any] = [_br_month(ym)]
             # Poupança first (the table's subject)…
-            row.append(_pct(p.get("month_value")))
+            row.append(_p_mes_cell(p.get("month_value")))
             # …then the IPCA + difference columns when the source has it.
+            # [v2.0.7] the IPCA cell chips through the INFLAÇÃO mes
+            # ladder (its own scheme — "apply this everywhere to
+            # inflation"); the difference column keeps the signed red/
+            # green client coloring (a diff, not a level).
             if ipca_map:
                 if i:
-                    row.append(_pct(i.get("month_value")))
+                    row.append(_i_mes_cell(i.get("month_value")))
                     pv, iv = p.get("month_value"), i.get("month_value")
                     row.append(_pp(pv - iv
                                    if pv is not None and iv is not None
@@ -530,26 +598,34 @@ class PoupancaService:
                 ["Ano", *_MONTH_LABELS, "Ano"],
                 matrix,
                 description=(
-                    "Matriz ano × mês do rendimento mensal (%). A coluna "
-                    "final 'Ano' é o acumulado no ano — calculado do "
-                    "histórico (a página da fonte não traz essa coluna; "
-                    "a poupança acumula por soma exatamente como os "
-                    "índices de preços). Cores: vermelho=rendimento "
-                    "baixo, branco=ponto médio, verde=alto (mensal); "
-                    "branco→azul (anual)."
+                    "Matriz ano × mês do rendimento mensal na escala "
+                    "PRÓPRIA da poupança (rendimento é renda: salmão="
+                    "quase nada, cremes=baixo, verdes=normal/bom, azul="
+                    "cheia — passe o mouse para ler a faixa; o oposto "
+                    "das escalas de inflação, onde alto é ruim). A "
+                    "coluna final 'Ano' é o acumulado no ano — calculado "
+                    "do histórico (a página da fonte não traz essa "
+                    "coluna; a poupança acumula por soma exatamente "
+                    "como os índices de preços), lido na profundidade "
+                    "do ano (1 mês em jan … 12 em dez)."
                 ),
             ))
 
         # Full history table — newest first (static convention), sortable,
         # COLLAPSED (v1.23: the matrix above already answers the year
         # reads; the row-by-row ledger opens on demand).
-        rows = [
-            [_br_month(o["ref_date"]),
-             _pct(o.get("month_value")),
-             _pct(o.get("acumulado_no_ano")),
-             _pct(o.get("acumulado_12m"))]
-            for o in reversed(obs)
-        ]
+        # [v2.0.7] the three value cells chip through the family
+        # ladders — each YTD row reads its own month depth.
+        rows = []
+        for o in reversed(obs):
+            ym = o.get("ref_date") or ""
+            d = int(ym[5:7]) if len(ym) == 7 and ym[5:7].isdigit() else 12
+            rows.append([
+                _br_month(ym),
+                _p_mes_cell(o.get("month_value")),
+                _p_acum_cell(o.get("acumulado_no_ano"), d),
+                _p_acum_cell(o.get("acumulado_12m")),
+            ])
         tbl = table_section(
             "Histórico mensal",
             ["Mês", "Rendimento (%)", "Acumulado no ano (%)",

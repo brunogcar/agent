@@ -155,6 +155,24 @@ INVENTORY: dict[str, set[str]] = {
     # all_metrics rows).
     "skills._colors.efficiency": {"webui.services.historical",
                                   "webui.services.valuation"},
+    # [WebUI v2.0.7] The MACRO family ladders — the two uploaded
+    # inflation sheets (mes + acumulado 12m; every 12m edge exactly 12x
+    # the monthly one) on the Inflação family's every surface + the
+    # poupança overview's IPCA cells + the Painel macro cards.
+    "skills._colors.inflation": {"webui.services.home",
+                                 "webui.services.inflation",
+                                 "webui.services.poupanca"},
+    # [WebUI v2.0.7] The juros stance ladder (the accumulated sheet's
+    # edges reading rate levels — blues the 2020-21 trough, greens the
+    # neutral corridor, reds the double-digit cycles) on the Juros
+    # family's every surface + the Painel macro cards.
+    "skills._colors.juros": {"webui.services.home",
+                              "webui.services.juros"},
+    # [WebUI v2.0.7] The poupança own monotonic-up scheme (yield is
+    # income — higher is better, the opposite read of the inflation
+    # scales) on the Poupança family's every surface + the Painel.
+    "skills._colors.poupanca": {"webui.services.home",
+                                "webui.services.poupanca"},
     "skills._colors.payout": {"webui.services.comparison"},
     "skills._colors.price": {"webui.adapters.contract",
                              "webui.services.acoes"},

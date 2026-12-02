@@ -157,26 +157,44 @@ ddm-inflation / ddm-juros / ddm-poupanca / ddm-acoes / ddm-dividends na
 página Sincronização; índices: b3-index (B3 indexProxy).
 #}
 <div class="page-mercado tab-mercado" x-data="{ family: '{{ mercado_family or 'focus' }}', subtab: '{{ mercado_sub or 'overview' }}' }" data-family="{{ mercado_family or 'focus' }}" data-subtab="{{ mercado_sub or 'overview' }}">
+  {# [v2.0.7] THE OVERVIEW TEXT, REBALANCED + FULL WIDTH — the user's
+     ask ("the text doesnt use full length of the page and is mostly
+     related to focus"): the old one-paragraph intro led with Focus and
+     squeezed eight families into one 72ch column. Each family now gets
+     its own line at equal weight (Focus is FIRST among equals, the
+     dashboards' order), and the .mercado-subtitle-grid renders them in a
+     two-column grid across the full page width (one column on phones —
+     app.css owns the layout). #}
   <div class="macro-header">
     <h1>{{ t("nav.mercado") }}</h1>
     <p class="macro-subtitle">
-      Dados de mercado — expectativas semanais do
-      Boletim Focus para inflação, atividade, juros, câmbio e as contas
-      externas e públicas, por ano de referência, o fluxo diário de
-      investimento na B3 por tipo de investidor, a composição dos índices
-      B3 (IBOV, SMLL, BDRX, IFIX e IDIV — todos os constituintes em
-      doughnut e tabela), a trajetória dos índices de preços (IGP-M, IPCA
-      e INPC — variação mensal, acumulados e a matriz ano × mês), as
-      taxas de juros (Selic, Meta Selic e CDI — taxa efetiva, médias e a
-      matriz ano × mês), o rendimento da caderneta de poupança (a
-      caderneta contra o IPCA e o CDI — o rendimento real e o custo de
-      oportunidade — + a matriz ano × mês), as ações listadas na B3 (o
-      snapshot atual por faixa de preço + a evolução da distribuição ao
-      longo do tempo, um snapshot por sincronização) e a agenda de
-      proventos (dividendos e JCP das ações B3 e dos BDRs, agregada por
-      empresa e por data de pagamento). Famílias: Focus, Fluxo, Índices,
-      Inflação, Juros, Poupança, Ações e Proventos.
+      Dados de mercado em oito famílias — cada uma com sua visão geral,
+      sub-abas e histórico próprio, todas navegáveis por URL direta.
     </p>
+    <ul class="mercado-subtitle-grid">
+      <li><strong>Focus</strong> — as expectativas semanais do
+        Boletim Focus (BCB) para inflação, atividade, juros, câmbio e
+        as contas externas e públicas, por ano de referência.</li>
+      <li><strong>Fluxo</strong> — o fluxo diário de investimento na B3
+        por tipo de investidor, com os acumulados por período.</li>
+      <li><strong>Índices</strong> — a composição dos índices B3 (IBOV,
+        SMLL, BDRX, IFIX e IDIV): todos os constituintes, em doughnut e
+        tabela.</li>
+      <li><strong>Inflação</strong> — a trajetória dos índices de preços
+        (IGP-M, IPCA e INPC): variação mensal, acumulados e a matriz
+        ano × mês.</li>
+      <li><strong>Juros</strong> — as taxas de juros (Selic, Meta Selic e
+        CDI): a taxa efetiva, as médias e a matriz ano × mês.</li>
+      <li><strong>Poupança</strong> — o rendimento da caderneta: a
+        caderneta contra o IPCA e o CDI — o rendimento real e o custo de
+        oportunidade — e a matriz ano × mês.</li>
+      <li><strong>Ações</strong> — as ações listadas na B3: o snapshot
+        atual por faixa de preço e a evolução da distribuição ao longo do
+        tempo, um snapshot por sincronização.</li>
+      <li><strong>Proventos</strong> — a agenda de dividendos e JCP das
+        ações B3 e dos BDRs, agregada por empresa e por data de
+        pagamento.</li>
+    </ul>
   </div>
 
   {# ── Family pills (level 1 — one per DDM dashboard family) ── #}

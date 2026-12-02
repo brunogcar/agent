@@ -855,3 +855,61 @@ def test_observados_and_positions_carry_the_pill(tmp_path, monkeypatch):
     pos = s.positions("account:" + acc["id"])["positions"][0]
     assert pos["price_pill"]["pill"] == "#a5d6a7"
     assert "price_pill" not in pos["pm"]
+
+
+def test_macro_cards_wear_the_family_ladders(tmp_path, monkeypatch):
+    """[v2.0.7] The Painel macro cards chip through the SAME ladders the
+    Mercado pages wear ("apply this everywhere"): IPCA/IGP-M/INPC +
+    the ano/12m acumulados -> the inflation sheets; the Selic/CDI/Meta
+    twins -> the juros stance ladder; the poupança cards -> the yield's
+    own monotonic-up scheme. TR and USD/BRL stay plain (no ladder reads
+    a daily rate or an exchange rate)."""
+    _isolated_settings(tmp_path, monkeypatch)
+    import webui.services.home as homemod
+    monkeypatch.setattr(homemod, "_last",
+                        lambda code: {"status": "not_synced"})
+    monkeypatch.setattr(homemod, "_observations", lambda code, rows: [])
+    monkeypatch.setattr(homemod, "_juros_last", lambda slug: {
+        "status": "ok", "ref_date": "2026-10",
+        "month_value": 13.65, "media_no_ano": 14.02, "media_12m": 13.88})
+    monkeypatch.setattr(homemod, "_infl_last", lambda slug: {
+        "status": "ok", "ref_date": "2026-10", "month_value": 0.5,
+        "year_acumulado": 3.98, "acumulado_12m": 4.4})
+    monkeypatch.setattr(homemod, "_poup_last", lambda slug: {
+        "status": "ok", "ref_date": "2026-10", "month_value": 0.62,
+        "acumulado_no_ano": 5.5, "acumulado_12m": 7.94})
+
+    from webui.services.settings import settings_service
+    assert settings_service().update({"home.kpis": [
+        "selic_mercado_mes", "selic_mercado_12m", "ipca_mes", "ipca_ano",
+        "ipca_12m", "inpc_ano", "poupanca_mes", "poupanca_ano",
+        "poupanca_12m", "tr", "usd_brl"]})["ok"]
+
+    from webui.services.home import HomeService
+    kpis, _ = HomeService()._kpis()
+    by_label = {k["label"]: k for k in kpis}
+
+    # the juros stance ladder — 13,65 reads "Muito elevada" (red)
+    assert by_label["Selic mercado — mês"]["chip"] == {
+        "bg": "#F70D0D", "color": "#fff",
+        "range": "X > 12,0 — Muito elevada"}
+    assert by_label["Selic mercado — 12m"]["chip"]["bg"] == "#F70D0D"
+
+    # the inflation ladders — IPCA mocked via SGS: ipca_mes rides
+    # _observations (not_synced) so it degrades; the ANO/12m cards read
+    # the family engine (oct = 10 months deep)
+    assert by_label["IPCA — ano"]["chip"]["range"] == "3,0 < X ≤ 4,0 — Na meta"
+    assert by_label["IPCA (12m)"].get("chip") is None      # SGS down — no chip
+    assert by_label["INPC — ano"]["chip"]["bg"] == "#2E7D1E"  # 3,98 na 10-month edges
+
+    # the poupança own scheme — 0,62 sage "Bom", 5,5 at 10 months sage
+    assert by_label["Poupança (mês)"]["chip"] == {
+        "bg": "#CDE7C9", "color": "#000",
+        "range": "0,6 < X ≤ 0,7 — Bom"}
+    assert by_label["Poupança — ano"]["chip"]["range"] == \
+        "5,417 < X ≤ 6,667 — Bom"
+    assert by_label["Poupança (12m)"]["chip"]["bg"] == "#CDE7C9"
+
+    # no ladder reads a daily rate or an exchange rate — TR/USD stay plain
+    assert "chip" not in by_label["TR"]
+    assert "chip" not in by_label["USD/BRL (ptax)"]

@@ -26,6 +26,8 @@ from __future__ import annotations
 import json
 import re
 
+import pytest
+
 from tests.webui.conftest import APP_JS  # noqa: F401
 
 
@@ -724,3 +726,173 @@ def test_efficiency_scheme_ladders_and_router():
     assert efficiency_chip("capex_revenue", None) is None
     assert efficiency_chip("asset_turnover", float("nan")) is None
     assert efficiency_chip("capex_revenue", True) is None
+
+
+# ── [WebUI v2.0.7] the MACRO family ladders (inflação + juros + poupança) ───
+# upload/mes-igpm_ipca_inpc.png + upload/acumulado_12m-igpm_ipca_inpc.png —
+# the user's two inflation sheets, VERBATIM (12 bands each), plus the
+# juros ladder (the accumulated sheet's edges reading rate levels) and
+# the poupança own scheme (yield is income — its OWN monotonic-up
+# ladder, not the inflation semantics).
+
+def test_inflation_sheets_verbatim():
+    """The two uploaded sheets band-for-band: hexes + verdict words,
+    the boundary convention (lo < X ≤ hi, first match wins)."""
+    from skills._colors.inflation import (
+        _MES, _ACUM, _pt, _label, inflation_mes_range_color,
+        inflation_acum_range_color,
+    )
+    assert len(_MES) == 12 and len(_ACUM) == 12
+    # monthly — the sheet's own hexes (VLM-read verbatim)
+    assert [b[2] for b in _MES] == [
+        "#E8B4B0", "#1F4EBE", "#5B7FDB", "#9FB6EC", "#3A7A2A",
+        "#7CBB6A", "#C7DFC2", "#FFEE00", "#E3B733", "#E7DCA8",
+        "#F2EBCD", "#EE1111",
+    ]
+    # accumulated 12m — the sheet's own hexes
+    assert [b[2] for b in _ACUM] == [
+        "#D9A0A0", "#1148C8", "#5B8BE0", "#CDD2F0", "#2E7D1E",
+        "#7CB96A", "#D6E8D0", "#F5F500", "#B89B0A", "#F7D354",
+        "#FAF0C8", "#F70D0D",
+    ]
+    # the verdict words ride every band
+    assert [b[4] for b in _MES] == [
+        "Deflação", "Quase zero", "Muito baixa", "Baixa", "Na meta",
+        "Saudável", "Normal", "Elevada", "Acima do normal", "Alta",
+        "No limite", "Muito alta",
+    ]
+    # boundary semantics (the sheets' own rule order): X < 0 salmon,
+    # the ZERO itself in band 2 (Google-Sheets "between 0 and 0,1"),
+    # first match wins on the shared edges (0,1 rides band 2)
+    assert inflation_mes_range_color(-0.32)["bg"] == "#E8B4B0"   # deflation
+    assert inflation_mes_range_color(0.0) == {
+        "bg": "#1F4EBE", "color": "#fff", "range": "0 ≤ X ≤ 0,1 — Quase zero"}
+    assert inflation_mes_range_color(0.1)["bg"] == "#1F4EBE"     # 0,1 → band 2
+    assert inflation_mes_range_color(0.33) == {
+        "bg": "#3A7A2A", "color": "#fff",
+        "range": "0,3 < X ≤ 0,4 — Na meta"}                      # target pace
+    assert inflation_mes_range_color(2.73)["bg"] == "#EE1111"    # IGP-M spike
+    assert inflation_acum_range_color(4.63) == {
+        "bg": "#2E7D1E", "color": "#fff",
+        "range": "3,6 < X ≤ 4,8 — Na meta"}
+    assert inflation_acum_range_color(-2.66)["bg"] == "#D9A0A0"
+    assert inflation_mes_range_color(None) == {"bg": "", "color": "", "range": "-"}
+    # the edges format PT-BR (0,1 … 1,0 / 1,2 … 12,0)
+    assert _pt(0.1) == "0,1" and _pt(12.0) == "12,0" and _pt(0.0) == "0"
+    assert _label(_MES[4]) == "0,3 < X ≤ 0,4 — Na meta"
+
+
+def test_inflation_sheets_math_1_to_12_months_match():
+    """THE USER'S CHECK — "the math from 1 to 12 months match": every
+    accumulated edge is exactly 12x the monthly one, so an N-month YTD
+    reads the monthly edges x N (months=12 == the sheet verbatim,
+    months=1 == the monthly edges, the labels rebuilt from the scaled
+    edges — never the 12-month ones)."""
+    from skills._colors.inflation import (
+        _MES, _ACUM, inflation_acum_range_color,
+        inflation_acum_range_label, inflation_mes_range_color,
+    )
+    for m_band, a_band in zip(_MES, _ACUM):
+        if m_band[0] is None:
+            assert a_band[0] is None
+            continue
+        assert a_band[0] == pytest.approx(12.0 * m_band[0], abs=1e-12)
+    for m_band, a_band in zip(_MES, _ACUM):
+        if m_band[1] is None:
+            assert a_band[1] is None
+        else:
+            assert a_band[1] == pytest.approx(12.0 * m_band[1], abs=1e-12)
+    # months=12 is the sheet itself
+    assert inflation_acum_range_color(6.26)["range"] == "6,0 < X ≤ 7,2 — Normal"
+    # a March YTD of 1.92 (0.64/month pace) reads "Elevada" on the
+    # 3-month edges — the SAME verdict a 7.7% 12m would read at 12
+    assert inflation_acum_range_label(1.92, months=3) == "1,8 < X ≤ 2,1 — Elevada"
+    assert inflation_acum_range_label(7.70, months=12) == "7,2 < X ≤ 8,4 — Elevada"
+    # months=1 == the monthly sheet's edges (the two sheets' HUES are
+    # their own — slightly different greens — but the EDGES and verdicts
+    # are the same ladder)
+    assert inflation_acum_range_label(0.33, months=1) == "0,3 < X ≤ 0,4 — Na meta"
+    from skills._colors.inflation import _scaled
+    one = _scaled(_ACUM, 1)
+    for one_band, mes_band in zip(one, _MES):
+        assert one_band[0] == pytest.approx(mes_band[0], abs=1e-9)
+        assert one_band[1] == pytest.approx(mes_band[1], abs=1e-9)
+    # nonsense months clamp to 12 (the sheet's own window)
+    assert inflation_acum_range_label(4.63, months=0) == "3,6 < X ≤ 4,8 — Na meta"
+
+
+def test_juros_ladder_reads_rate_levels_as_stance():
+    """The user's proposal ("i think same color scheme can be applied to
+    juros as selic and cdi as well") — the accumulated sheet's EDGES on
+    rate LEVELS with juros' own stance words; the fairness verdict
+    recorded in the module (blues = the 2020-21 trough, greens = the
+    neutral corridor, reds = the double-digit cycles)."""
+    from skills._colors.juros import (
+        _RANGES, juros_range_color, juros_range_label, juros_distribution,
+    )
+    assert len(_RANGES) == 12
+    # same edges as the inflation accumulated sheet (the same-scheme ask)
+    from skills._colors.inflation import _ACUM
+    assert [b[:2] for b in _RANGES] == [b[:2] for b in _ACUM]
+    # the stance words
+    assert [b[4] for b in _RANGES] == [
+        "Negativa", "Quase zero", "Muito baixa", "Muito baixa", "Baixa",
+        "Baixa", "Neutra", "Moderada", "Moderada", "Elevada", "Elevada",
+        "Muito elevada",
+    ]
+    # the real reads: 2020-21's 2% trough, the neutral corridor, the
+    # current restrictive cycle
+    assert juros_range_color(1.90)["range"] == "1,2 < X ≤ 2,4 — Muito baixa"
+    assert juros_range_color(6.50)["range"] == "6,0 < X ≤ 7,2 — Neutra"
+    assert juros_range_color(13.65) == {
+        "bg": "#F70D0D", "color": "#fff",
+        "range": "X > 12,0 — Muito elevada"}
+    assert juros_range_color(None) == {"bg": "", "color": "", "range": "-"}
+    dist = juros_distribution([1.9, 6.5, 13.65, 13.65])
+    assert sum(d["count"] for d in dist) == 4
+    assert [d["count"] for d in dist] == [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 2]
+    assert juros_range_label(4.50) == "3,6 < X ≤ 4,8 — Baixa"
+
+
+def test_poupanca_own_monotonic_up_scheme():
+    """The user's ask ("not sure if the same can be applied to savings,
+    check and if not create its own color scheme") — CHECKED: no (the
+    inflation semantics read a yield backwards — income is higher =
+    better). Its OWN house-hue monotonic-up ladder: salmon quase nada →
+    creme baixo → sage normal/bom → blue cheia."""
+    from skills._colors.poupanca import (
+        _MES, _ACUM, poupanca_mes_range_color, poupanca_acum_range_color,
+        poupanca_mes_range_label, poupanca_acum_range_label,
+        poupanca_mes_distribution,
+    )
+    # monotonic-up hue order — the last band is the blue "cheia"
+    assert _MES[0][2] == "#F4A7A3" and _MES[-1][2] == "#BFD4F2"
+    assert _ACUM[0][2] == "#F4A7A3" and _ACUM[-1][2] == "#BFD4F2"
+    # the real reads: the 2020-21 floor, the current cycle, the max
+    assert poupanca_mes_range_color(0.12)["range"] == "X ≤ 0,15 — Quase nada"
+    assert poupanca_mes_range_color(0.67) == {
+        "bg": "#CDE7C9", "color": "#000",
+        "range": "0,6 < X ≤ 0,7 — Bom"}
+    assert poupanca_mes_range_color(0.76)["range"] == "X > 0,7 — Cheia"
+    assert poupanca_acum_range_color(7.94)["range"] == "6,5 < X ≤ 8,0 — Bom"
+    assert poupanca_acum_range_color(0.51)["range"] == "X ≤ 1,0 — Quase nada"
+    # the YTD ladder scales by the year's own depth (mar/2026 1.94 →
+    # the 3-month edges, never the 12-month ones)
+    assert poupanca_acum_range_label(1.94, months=3) == "1,625 < X ≤ 2,0 — Bom"
+    assert poupanca_acum_range_label(1.94) == "1,0 < X ≤ 3,0 — Muito baixo"
+    dist = poupanca_mes_distribution([0.12, 0.67, 0.67, None])
+    assert sum(d["count"] for d in dist) == 3
+    assert dist[0]["count"] == 1 and dist[4]["count"] == 2
+
+
+def test_app_js_renders_the_color_box_header():
+    """[v2.0.7] the generic table renderer accepts {box, tooltip, text?}
+    column dicts — the COLOR-BOX header (the Ações Evolução bands): a
+    one-hex or multi-hex `box` (a gradient strip), the range in the
+    tooltip, and its own .th-arrow span so the sort never clobbers it."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "th-color-box" in js
+    assert "linear-gradient(90deg," in js
+    # the sort arrow rides its own span (the legacy textContent rewrite
+    # would clobber the box strip)
+    assert "querySelector('.th-arrow')" in js

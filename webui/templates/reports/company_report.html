@@ -1,0 +1,126 @@
+{# webui/templates/reports/company_report.html — [v2.0.7] the roadmap's
+   "Download report — 'Download as HTML' on each company page".
+
+   A STANDALONE, self-contained HTML file (no base.html shell, no JS, no
+   external assets): open it anywhere, print it, share it. The content is
+   the company's fundamentals snapshot — the identity header (the same
+   payload the identity card renders) + the Valuation Visão Geral KPIs +
+   the full ratios table (the "Todas as métricas" groups, one <section>
+   per group). The values are the SAME pre-formatted PT-BR strings the
+   WebUI renders (the payload builders are reused verbatim — no second
+   formatting path to drift). Light, print-friendly CSS inline; the
+   generated-at stamp closes the page. #}
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ header.ticker }} — Relatório — Agent</title>
+<style>
+  :root {
+    --bg: #ffffff; --bg-sec: #f6f8fa; --text: #1f2328; --text-sec: #656d76;
+    --border: #d8dee4; --brand: #0d9488; --danger: #cf222e;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg); color: var(--text); font-size: 13.5px; line-height: 1.55;
+    padding: 40px clamp(16px, 5vw, 56px); max-width: 1080px; margin: 0 auto;
+  }
+  header.report-head { display: flex; justify-content: space-between; gap: 24px;
+    flex-wrap: wrap; align-items: flex-end; padding-bottom: 20px;
+    border-bottom: 3px solid var(--brand); margin-bottom: 24px; }
+  .id-ticker { font-size: 30px; font-weight: 800; letter-spacing: 0.01em; }
+  .id-name { color: var(--text-sec); margin-top: 4px; }
+  .id-meta { display: flex; gap: 28px; flex-wrap: wrap; }
+  .metric .label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--text-sec); font-weight: 700; }
+  .metric .value { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--brand); margin: 28px 0 10px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px; }
+  .kpi { background: var(--bg-sec); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px; }
+  .kpi .label { font-size: 10.5px; text-transform: uppercase; color: var(--text-sec);
+    font-weight: 700; }
+  .kpi .value { font-size: 16.5px; font-weight: 700; margin-top: 2px;
+    font-variant-numeric: tabular-nums; }
+  section.group { margin-bottom: 14px; border: 1px solid var(--border);
+    border-radius: 8px; overflow: hidden; page-break-inside: avoid; }
+  section.group > .g-title { background: var(--bg-sec); padding: 8px 14px;
+    font-weight: 700; font-size: 13px; border-bottom: 1px solid var(--border); }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 10.5px; text-transform: uppercase;
+    letter-spacing: 0.05em; color: var(--text-sec); padding: 6px 14px; }
+  td { padding: 6px 14px; border-top: 1px solid var(--border);
+    font-variant-numeric: tabular-nums; }
+  td.mlabel { font-weight: 600; }
+  td.mrange { color: var(--text-sec); font-size: 12px; }
+  tr:nth-child(even) td { background: #fafbfc; }
+  footer { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--border);
+    color: var(--text-sec); font-size: 11.5px; }
+  @media print { body { padding: 0; } }
+</style>
+</head>
+<body>
+
+<header class="report-head">
+  <div>
+    <div class="id-ticker">{{ header.ticker }}</div>
+    <div class="id-name">{{ header.name }}{% if header.trade_name and header.trade_name != header.name %} · {{ header.trade_name }}{% endif %}</div>
+  </div>
+  <div class="id-meta">
+    {% if header.last_close_str %}
+    <div class="metric"><div class="label">Último Fechamento</div>
+      <div class="value">R$ {{ header.last_close_str }}</div></div>
+    {% endif %}
+    {% if header.market_cap_str %}
+    <div class="metric"><div class="label">Market Cap</div>
+      <div class="value">{{ header.market_cap_str }}</div></div>
+    {% endif %}
+    {% if header.total_shares_str %}
+    <div class="metric"><div class="label">Total Ações</div>
+      <div class="value">{{ header.total_shares_str }}</div></div>
+    {% endif %}
+  </div>
+</header>
+
+{% if kpis %}
+<h2>Visão Geral — Valuation</h2>
+<div class="kpis">
+  {% for k in kpis %}
+  <div class="kpi"><div class="label">{{ k.label }}</div>
+    <div class="value">{{ k.value }}</div></div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<h2>Todas as métricas</h2>
+{% for g in groups %}
+<section class="group">
+  <div class="g-title">{{ g.name }}</div>
+  <table>
+    <thead><tr><th>Métrica</th><th>Valor</th><th>Faixa</th></tr></thead>
+    <tbody>
+      {% for m in g.metrics %}
+      <tr>
+        <td class="mlabel" title="{{ m.tooltip }}">{{ m.label }}</td>
+        <td>{{ m.value }}</td>
+        <td class="mrange">{{ m.chip.range if m.chip and m.chip.range else '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endfor %}
+
+<footer>
+  Gerado em {{ generated_at }} — Agent · WebUI (relatório autônomo; abra,
+  imprima ou compartilhe este arquivo). Os valores são os mesmos exibidos
+  na página da empresa (fontes: CVM COTAHIST/ITR/DFP/FRE, B3, BCB SGS —
+  sincronizadas na página Sincronização).
+</footer>
+
+</body>
+</html>

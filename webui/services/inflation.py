@@ -95,8 +95,53 @@ from data_sources.ddm.inflation.query_engine import (
 # ── the skill's display helpers (no forked numerics) ────────────────────────
 from skills.ddm.inflation.helpers import (
     format_pct as _pct,              # "4,63%" / "-" for None
-    _heat_color as _heat_color,      # matrix cell {text, bg, color}
+    _heat_color as _heat_color,      # matrix cell {text, bg, color} (the static dashboard's own)
 )
+
+# [v2.0.7] the family's own ladders (skills/_colors/inflation.py — the
+# two uploaded sheets: monthly variation + accumulated 12m, every 12m
+# edge exactly 12x the monthly one) chip EVERY surface the numbers
+# touch ("apply this everywhere to inflation"): KPI cards, the
+# comparison table, the Histórico mensal cells and the matrix cells.
+from skills._colors.inflation import (
+    inflation_mes_range_color as _mes_color,
+    inflation_acum_range_color as _acum_color,
+)
+
+
+def _chip(color: dict | None) -> dict | None:
+    """A ladder {bg,color,range} read -> the generic chip payload
+    (valChipHtml's contract: {bg, color, range} + the "Faixa:" tooltip)."""
+    return {"bg": color["bg"], "color": color["color"],
+            "range": color["range"]} if color and color.get("bg") else None
+
+
+def _cell(v: float | None, color: dict | None) -> Any:
+    """A table cell {text, chip} pair (the generic chip-cell contract);
+    None values render the plain "-" (no chip, no range to read)."""
+    if v is None:
+        return "-"
+    return {"text": _pct(v), "chip": _chip(color)}
+
+
+def _mes_cell(v: float | None) -> Any:
+    """Monthly-variation cell -> the mes ladder."""
+    return _cell(v, _mes_color(v) if v is not None else None)
+
+
+def _acum_cell(v: float | None, months: int = 12) -> Any:
+    """Accumulated cell -> the ladder at the window depth (the 12m sheet
+    at 12; the monthly edges x N on a year-to-date)."""
+    return _cell(v, _acum_color(v, months) if v is not None else None)
+
+
+def _matrix_cell(v: float | None, color: dict | None) -> dict:
+    """A heatmap cell {text, bg, color, tooltip} on a ladder read; None ->
+    the plain "-" cell (the skill helper's gap convention)."""
+    if v is None:
+        return {"text": "-"}
+    return {"text": _pct(v), "bg": color["bg"], "color": color["color"],
+            "tooltip": f"Faixa: {color['range']}"}
 
 _ERR = ("Índices de preços indisponíveis — sincronize a fonte "
         "ddm-inflation (DDM — índices de preços) "
@@ -198,15 +243,18 @@ def _month_chart(title: str, datasets: list[dict[str, Any]],
 def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
     """Year × month matrix from the DB series (DESC by year, newest first).
 
-    Jan–Dez cells = month_value; the final "Ano" cell = the year's
-    acumulado (year_acumulado of the latest month with data — the same
-    number the DDM page's matrix shows). Cells carry the skill's
-    _heat_color dicts: diverging red→white→green for the months,
-    sequential white→blue for the year column; min/max computed from the
-    actual data (no hardcoded values).
+    [v2.0.7] Jan–Dez cells = month_value on the MES ladder (the
+    uploaded sheet VERBATIM — salmon deflation, blues low, greens the
+    target pace, yellows→red the extremes); the final "Ano" cell = the
+    year's acumulado on the ACCUMULATED ladder scaled to the year's own
+    depth (every edge × N/12 — the sheets' own math, so a March YTD
+    reads its own pace, never the 12-month edges). This replaces the
+    generic diverging red→white→green (positive-was-green — a wrong
+    read for inflation) and the sequential Ano column.
     """
     years: dict[str, dict[str, float]] = {}
     year_acum: dict[str, float] = {}
+    year_depth: dict[str, int] = {}
     for o in observations:                      # obs are ASC
         ym = o.get("ref_date", "")
         if len(ym) != 7:
@@ -217,25 +265,22 @@ def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
             row[m] = o["month_value"]
         if o.get("year_acumulado") is not None:
             year_acum[y] = o["year_acumulado"]  # last one wins (ASC)
+            year_depth[y] = int(m)              # the YTD's own depth
 
     if not years:
         return []
 
-    monthly_vals = [v for row in years.values() for v in row.values()]
-    annual_vals = list(year_acum.values())
-    m_min, m_max = (min(monthly_vals), max(monthly_vals)) if monthly_vals \
-        else (0.0, 0.0)
-    a_min, a_max = (min(annual_vals), max(annual_vals)) if annual_vals \
-        else (0.0, 0.0)
-
     rows: list[list[Any]] = []
     for y in sorted(years, reverse=True):       # newest year first
         row = years[y]
+        depth = year_depth.get(y) or len(row)
         out: list[Any] = [y]
         for i in range(1, 13):
             mm = f"{i:02d}"
-            out.append(_heat_color(row.get(mm), m_min, m_max, "diverging"))
-        out.append(_heat_color(year_acum.get(y), a_min, a_max, "sequential"))
+            v = row.get(mm)
+            out.append(_matrix_cell(v, _mes_color(v) if v is not None else None))
+        a = year_acum.get(y)
+        out.append(_matrix_cell(a, _acum_color(a, depth) if a is not None else None))
         rows.append(out)
     return rows
 
@@ -262,20 +307,26 @@ class InflationService:
         for s in series:
             name, _src, _c = _BY_SLUG[s["slug"]]
             last = _last(s["observations"])
-            kpis.append(kpi(
+            card = kpi(
                 f"{name} — mês",
                 _pct(last.get("month_value")),
                 f"Variação de {_br_month(last.get('ref_date'))} · "
                 f"acumulado no ano: {_pct(last.get('year_acumulado'))}. "
                 f"Fonte: {_BY_SLUG[s['slug']][1]}.",
-            ))
-            kpis.append(kpi(
+            )
+            if last.get("month_value") is not None:
+                card["chip"] = _chip(_mes_color(last.get("month_value")))
+            kpis.append(card)
+            card = kpi(
                 f"{name} — 12m",
                 _pct(last.get("acumulado_12m")),
                 "Soma das variações dos últimos 12 meses (janela móvel) "
                 "— a leitura de inflação que o BCB acompanha para a "
                 "meta.",
-            ))
+            )
+            if last.get("acumulado_12m") is not None:
+                card["chip"] = _chip(_acum_color(last.get("acumulado_12m")))
+            kpis.append(card)
 
         # Union of all months (ASC) — one x axis shared by both charts.
         all_ym: list[str] = []
@@ -342,7 +393,7 @@ class InflationService:
                 s = by_slug.get(slug)
                 obs = {o["ref_date"]: o for o in s["observations"]} if s else {}
                 o = obs.get(ym, {})
-                row.append(_pct(o.get("month_value")))
+                row.append(_mes_cell(o.get("month_value")))
                 a12 = o.get("acumulado_12m")
                 if a12 is not None:
                     tips.append(f"{name} 12m: {_pct(a12)}")
@@ -393,17 +444,28 @@ class InflationService:
         first_year = labels[0][:4] if labels else ""
         last_year = labels[-1][:4] if labels else ""
 
-        kpis = [
-            kpi(f"{name} — mês", _pct(last.get("month_value")),
-                f"Variação de {_br_month(last.get('ref_date'))} · "
-                f"acumulado no ano: {_pct(last.get('year_acumulado'))}."),
-            kpi(f"{name} — ano", _pct(last.get("year_acumulado")),
-                f"Acumulado no ano corrente (jan a "
-                f"{_br_month(last.get('ref_date'))})."),
-            kpi(f"{name} — 12m", _pct(last.get("acumulado_12m")),
-                "Soma das variações dos últimos 12 meses (janela móvel). "
-                f"Fonte: {source}."),
-        ]
+        # The YTD's window depth = the last observation's month (the
+        # year_acumulado runs jan→latest month) — the ladder reads it at
+        # its own pace at that depth (the sheets' own math).
+        _ym = last.get("ref_date") or ""
+        depth = int(_ym[5:7]) if len(_ym) == 7 and _ym[5:7].isdigit() else 12
+
+        k_mes = kpi(f"{name} — mês", _pct(last.get("month_value")),
+                    f"Variação de {_br_month(last.get('ref_date'))} · "
+                    f"acumulado no ano: {_pct(last.get('year_acumulado'))}.")
+        if last.get("month_value") is not None:
+            k_mes["chip"] = _chip(_mes_color(last.get("month_value")))
+        k_ano = kpi(f"{name} — ano", _pct(last.get("year_acumulado")),
+                    f"Acumulado no ano corrente (jan a "
+                    f"{_br_month(last.get('ref_date'))}).")
+        if last.get("year_acumulado") is not None:
+            k_ano["chip"] = _chip(_acum_color(last.get("year_acumulado"), depth))
+        k_12m = kpi(f"{name} — 12m", _pct(last.get("acumulado_12m")),
+                    "Soma das variações dos últimos 12 meses (janela móvel). "
+                    f"Fonte: {source}.")
+        if last.get("acumulado_12m") is not None:
+            k_12m["chip"] = _chip(_acum_color(last.get("acumulado_12m")))
+        kpis = [k_mes, k_ano, k_12m]
 
         sections: list[dict[str, Any]] = [
             _month_chart(
@@ -441,22 +503,35 @@ class InflationService:
                 ["Ano", *_MONTH_LABELS, "Ano"],
                 matrix,
                 description=(
-                    "Matriz ano × mês. Coluna final 'Ano' é o acumulado "
-                    "no ano. Cores: vermelho=negativo, branco=zero, "
-                    "verde=positivo (mensal); branco→azul (anual)."
+                    "Matriz ano × mês na escala de cores dos índices de "
+                    "preços (a planilha do usuário): salmão=deflação, "
+                    "azuis=inflação baixa, verdes=ritmo da meta, "
+                    "amarelos→vermelho=alta — passe o mouse para ler a "
+                    "faixa de cada mês. A coluna final 'Ano' (o "
+                    "acumulado no ano) lê a mesma escala na "
+                    "profundidade do ano (1 mês em jan … 12 em dez) — "
+                    "o acumulado de cada mês é comparado ao que o mesmo "
+                    "número de meses deveria acumular."
                 ),
             ))
 
         # Full history table — newest first (static convention), sortable,
         # COLLAPSED (v1.23: the matrix above already answers the year
         # reads; the row-by-row ledger opens on demand).
-        rows = [
-            [_br_month(o["ref_date"]),
-             _pct(o.get("month_value")),
-             _pct(o.get("year_acumulado")),
-             _pct(o.get("acumulado_12m"))]
-            for o in reversed(obs)
-        ]
+        # [v2.0.7] the three value cells chip through the ladders
+        # ("apply this everywhere") — each YTD row reads the ladder at
+        # ITS OWN month depth (jan=1 … dez=12), never the flat
+        # 12-month edges.
+        rows = []
+        for o in reversed(obs):
+            ym = o.get("ref_date") or ""
+            d = int(ym[5:7]) if len(ym) == 7 and ym[5:7].isdigit() else 12
+            rows.append([
+                _br_month(ym),
+                _mes_cell(o.get("month_value")),
+                _acum_cell(o.get("year_acumulado"), d),
+                _acum_cell(o.get("acumulado_12m")),
+            ])
         tbl = table_section(
             "Histórico mensal",
             ["Mês", "Índice do mês (%)", "Acumulado no ano (%)",

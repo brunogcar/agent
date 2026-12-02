@@ -47,6 +47,22 @@
   --sidebar-collapsed: 56px;
 }
 
+/* ── [v2.0.7] THE ACCENT PALETTES (the roadmap's "theme accent color" —
+   ui.accent, cookie-backed like ui.theme, <html data-accent>) ──
+   ONE override per hue × theme: the brand/accent primitives only —
+   the semantic layer above maps them to every role (links, buttons,
+   focus rings, pills, the ⭐ hover) and the charts sample the vars on
+   render. Per-theme hues for contrast (dark themes want the lighter
+   end of each hue), per-theme dim alphas mirroring the base themes
+   (light 0.1, dark 0.15). "teal" (the default) overrides NOTHING —
+   the base themes' own #0d9488 IS the teal accent. ── */
+[data-theme="light"][data-accent="blue"]   { --brand: #0969da; --accent: #0969da; --brand-dim: rgba(9,105,218,0.10); }
+[data-theme="light"][data-accent="violet"] { --brand: #8250df; --accent: #8250df; --brand-dim: rgba(130,80,223,0.10); }
+[data-theme="light"][data-accent="orange"] { --brand: #bc4c00; --accent: #bc4c00; --brand-dim: rgba(188,76,0,0.10); }
+[data-theme="dark"][data-accent="blue"]   { --brand: #4493f8; --accent: #4493f8; --brand-dim: rgba(68,147,248,0.15); }
+[data-theme="dark"][data-accent="violet"] { --brand: #ab7df8; --accent: #ab7df8; --brand-dim: rgba(171,125,248,0.15); }
+[data-theme="dark"][data-accent="orange"] { --brand: #f0883e; --accent: #f0883e; --brand-dim: rgba(240,136,62,0.15); }
+
 /* ── Reset ── */
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body {
@@ -255,6 +271,30 @@ a:hover { text-decoration: underline; }
   color: var(--color-text-sec);
 }
 
+/* ── [v2.0.7] The stuck-pane card (app.js's pane watchdog): a pane whose
+   placeholder survived 180s is declared stuck and gets this honest
+   error + the Tentar novamente button (the old behavior was a spinner
+   counting forever with no way out but F5). ── */
+.pane-stuck {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-4);
+}
+.pane-retry {
+  flex: none;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text);
+  background: var(--color-bg-sec);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.pane-retry:hover { border-color: var(--color-brand); color: var(--color-brand); }
+
 /* ── Shell v2.0 mobile: the topbar wraps (search drops to its own row,
    the brand-title hides) and the tab bar scrolls horizontally. ── */
 @media (max-width: 720px) {
@@ -282,30 +322,41 @@ a:hover { text-decoration: underline; }
 /* KPI row (BCB SGS — Selic/IPCA/IGP-M/USD) + degradation note */
 .home-kpis { margin-bottom: var(--space-5); }
 .home-kpis .kpi-grid { margin-bottom: 0; }
-/* [v2.0.6] The macro KPI row — THE TICKER GRID'S OWN COLUMNS: the user's
-   ask ("make every KPIs macro KPI align with the size of the KPIs de
-   tickers — 14 macro + 7 tickers takes full length of the page"). The
-   same repeat(auto-fill, minmax(300px, 1fr)) + the same gap the
-   .home-tk-grid below wears, so BOTH sets read one aligned grid: the
-   user's 7 ticker cards fill one full row and the 14 macro cards
-   become exactly two full rows of the same 7 columns (the old 140px
-   grid packed ~10 narrow cards per row — the two sets never aligned).
-   The card body grows with the cell: label on top, a bigger value
-   under it, vertically centered — the 140px-crammed look is gone. */
-.home-kpis .kpi-grid {
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+/* [v2.0.7] The macro KPI row — HALF A TICKER CARD, NOT A TWIN: the
+   user's clarified rule ("I didn't say to make them match — extend it
+   so 2 📈 KPIs macro fit the same space as 1 📊 KPIs de tickers"). The
+   v2.0.6 take made BOTH grids wear the same minmax(300px, 1fr) — a
+   1:1 match — which was exactly NOT the ask. The honest layout is a
+   SHARED COLUMN SYSTEM: ONE grid unit per macro card, TWO units per
+   ticker card (the .home-tk-card span below), both grids on the same
+   repeat(var(--home-cols), 1fr) so 2 macro cells + 1 gap = exactly 1
+   ticker cell at EVERY width — the two rows read as one aligned
+   system and both still take the full page width. --home-cols is set
+   by syncHomeGrids() in app.js from the container width (the ticker
+   grid's own 300px floor: K ticker cards per row → 2K columns; 8 on
+   a 1600px screen = 180px macro cards + 376px ticker cards), with 8
+   as the no-JS fallback. */
+.home-kpis .kpi-grid,
+.home-tk-grid {
+  grid-template-columns: repeat(var(--home-cols, 8), 1fr);
+  /* [v2.0.7] THE SAME GAP is part of the contract: 2 macro cells + 1
+     gap must equal exactly 1 ticker cell — a different gap breaks the
+     arithmetic (the plain .kpi-grid's 12px gap drifted 21px by the
+     row's end). Both grids read --space-4, both grids read the same
+     column count, the ticker card spans 2: exact at every width. */
   gap: var(--space-4);
 }
+.home-tk-card { grid-column: span 2; }
 .home-kpis .kpi-card {
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: var(--space-2);
-  min-height: 96px;
-  padding: var(--space-4) var(--space-5);
+  min-height: 88px;
+  padding: var(--space-3) var(--space-4);
 }
-.home-kpis .kpi-label { font-size: 12px; }
-.home-kpis .kpi-value { font-size: 24px; margin-top: 0; }
+.home-kpis .kpi-label { font-size: 11.5px; }
+.home-kpis .kpi-value { font-size: 21px; margin-top: 0; }
 .home-note {
   margin-top: var(--space-2);
   font-size: 12px;
@@ -325,7 +376,9 @@ a:hover { text-decoration: underline; }
    THEMSELVES. */
 .home-tk-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  /* [v2.0.7] columns live on the SHARED rule above (repeat(var(--home-cols), 1fr))
+     — the ticker card spans 2 of them, so 2 macro cards fit in exactly
+     one ticker card's space (the user's clarified rule). */
   gap: var(--space-4);
   align-items: stretch;
   margin-bottom: var(--space-6);
@@ -577,10 +630,13 @@ a:hover { text-decoration: underline; }
 /* Phone — one card per row, tighter columns (the info slot ellipsizes;
    ticker + info + price + variation carry the essentials). The ticker
    KPI card needs NOTHING extra here — its three bands are already a
-   vertical stack with a full-width chart, so it reads at any width. */
+   vertical stack with a full-width chart, so it reads at any width.
+   [v2.0.7] the KPI grids join the shared --home-cols system — 2
+   columns on phones (two macro cards per row, the ticker card spans
+   both: still 2 macro = 1 ticker). */
 @media (max-width: 520px) {
-  .home-grid, .home-tk-grid,
-  .home-kpis .kpi-grid { grid-template-columns: 1fr; }
+  .home-grid { grid-template-columns: 1fr; }
+  .page-dashboard { --home-cols: 2; }
   .ticker-row { grid-template-columns: 48px minmax(0, 1fr) 78px 56px; }
   .home-tk-stack { gap: var(--space-2); padding: var(--space-3); }
   /* [v1.23] the topbar's search box had the input's default min-width
@@ -631,6 +687,10 @@ a:hover { text-decoration: underline; }
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+  /* [v2.0.7] The roadmap's mobile item — wide tables scroll WITHIN the
+     card instead of stretching the page (the .val-section precedent;
+     no-op for the narrow cards that are the .reg-table norm). */
+  overflow-x: auto;
 }
 .reg-title {
   font-size: 11px;
@@ -682,7 +742,7 @@ a:hover { text-decoration: underline; }
 .company-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--color-border); }
 /* [v1.21 fix 1] ⭐ watch slot — pushed to the right end of the tab bar
    (present on every company tab, Visão Geral included). */
-.company-watch-slot { margin-left: auto; display: flex; align-items: center; padding: 0 var(--space-2); }
+.company-watch-slot { margin-left: auto; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2); }
 .company-watch-star {
   background: none; border: 1px solid var(--color-border); border-radius: var(--radius-md);
   width: 34px; height: 30px; cursor: pointer; font-size: 15px; line-height: 1;
@@ -690,6 +750,17 @@ a:hover { text-decoration: underline; }
 }
 .company-watch-star:hover { color: var(--color-text); border-color: var(--color-brand); }
 .company-watch-star.is-on { color: var(--color-brand); border-color: var(--color-brand); }
+/* [v2.0.7] The ⬇ download-report button — the ⭐ button's twin (the
+   roadmap's "Download report" item; the endpoint serves a standalone
+   self-contained HTML with a Content-Disposition download). */
+.company-report-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 30px; font-size: 14px; line-height: 1;
+  color: var(--color-text-sec); border: 1px solid var(--color-border);
+  border-radius: var(--radius-md); text-decoration: none;
+  transition: color 0.15s, border-color 0.15s;
+}
+.company-report-btn:hover { color: var(--color-brand); border-color: var(--color-brand); text-decoration: none; }
 .tab-btn {
   padding: var(--space-2) var(--space-4);
   background: none; border: none; border-bottom: 2px solid transparent;
@@ -1182,6 +1253,16 @@ td[title], .kpi-card[title] { cursor: help; }
   border: 1px solid var(--color-border); border-radius: var(--radius-md);
   margin-bottom: var(--space-3); overflow: hidden;
 }
+/* [v2.0.7] The Todas-as-métricas export row — the .xlsx download of the
+   ratios table (renderValAll's own header button). */
+.val-export-row { display: flex; justify-content: flex-end; margin-bottom: var(--space-3); }
+.val-export-btn {
+  padding: 6px 12px; font-size: 12.5px; font-weight: 600;
+  color: var(--color-text-sec); background: var(--color-bg-sec);
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  text-decoration: none;
+}
+.val-export-btn:hover { color: var(--color-brand); border-color: var(--color-brand); text-decoration: none; }
 .val-cat summary {
   cursor: pointer; padding: var(--space-3); font-weight: 600; font-size: 13px;
   background: color-mix(in srgb, var(--color-text-sec) 6%, transparent);
@@ -1279,6 +1360,22 @@ td[title], .kpi-card[title] { cursor: help; }
 [data-theme="dark"] .prov-chip { color: #4ade80; }
 .prov-future-row td { background: rgba(22, 163, 74, 0.05); }
 
+/* [v2.0.7] THE COLOR-BOX HEADER — the Ações Evolução "Distribuição por
+   data" band columns: the header cell IS the band's palette color
+   (one hex or a left-to-right gradient when the band spans several
+   palette ranges), the range riding the th's own tooltip (the user's
+   ask: "the header with color boxes with the range in tooltip"). The
+   sort arrow lives in its own .th-arrow span (initValTableSort reorders
+   that span only — the legacy textContent rewrite would clobber the
+   strip). */
+.th-color-box {
+  display: inline-block; width: 30px; height: 14px;
+  border-radius: 4px; vertical-align: middle;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+}
+[data-theme="dark"] .th-color-box { border-color: rgba(255, 255, 255, 0.22); }
+.th-arrow { font-size: 9px; margin-left: 2px; white-space: nowrap; }
+
 /* Filters — type pills + year select.
    [v1.6 fix1] Pills are self-contained themed chips now: the old markup
    carried .subtab-btn, whose styles only apply INSIDE .subtab-nav, so
@@ -1350,6 +1447,25 @@ td[title], .kpi-card[title] { cursor: help; }
 .macro-subtitle {
   color: var(--color-text-sec); font-size: 13px; max-width: 72ch;
 }
+/* [v2.0.7] THE MERCADO OVERVIEW TEXT USES THE PAGE'S FULL LENGTH —
+   the user's ask ("doesnt use full length of the page"): the
+   72ch cap was tuned for the macro page's one-paragraph prose; the
+   Mercado page's intro describes EIGHT family dashboards, so it
+   renders its own two-column family grid (one line per family, equal
+   weight — the old text led with Focus and read Focus-only) at the
+   full content width. The macro.html page keeps its 72ch prose. */
+.page-mercado .macro-subtitle { max-width: none; }
+.mercado-subtitle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-2);
+  color: var(--color-text-sec); font-size: 13px;
+}
+.mercado-subtitle-grid li {
+  list-style: none;
+}
+.mercado-subtitle-grid strong { color: var(--color-text); }
 /* Long subtab rows (8 pills) wrap on narrow screens — .subtab-nav already
    flex-wraps; this just tightens the wrap gap so two rows read as one bar. */
 .macro-subtab-nav { row-gap: var(--space-1); }

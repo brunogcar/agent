@@ -132,26 +132,36 @@ def test_pane_loading_http_fragment(client):
 
 # ── 3. The KPI grid alignment ─────────────────────────────────────────────────
 
-def test_macro_kpi_grid_wears_ticker_columns():
-    """.home-kpis .kpi-grid == the ticker grid's columns + gap (the
-    user's 14-macro + 7-ticker full-length alignment); the mobile rule
-    single-columns BOTH; the card grows with the wider cell."""
+def test_macro_kpi_grid_half_a_ticker_card():
+    """[v2.0.7] The user's CLARIFIED rule — "I didn't say to make them
+    match — extend it so 2 📈 KPIs macro fit the same space as 1 📊 KPIs
+    de tickers" (the v2.0.6 1:1 match was wrong): a SHARED column system
+    — both grids on repeat(var(--home-cols), 1fr), the ticker card
+    spanning 2, the SAME --space-4 gap (the arithmetic's other half);
+    syncHomeGrids() in app.js sets --home-cols from the container width;
+    the phone rule 2-columns the pair (ticker spans both = full width)."""
     css = APP_CSS.read_text(encoding="utf-8")
-    grids = re.findall(r"\.home-kpis \.kpi-grid\s*\{[^}]*\}", css)
-    assert any("minmax(300px, 1fr)" in g and "gap: var(--space-4)" in g
-               for g in grids), "the aligned macro-grid rule missing"
-    # the ticker grid wears the same columns (the alignment anchor)
-    tk = re.search(r"\.home-tk-grid\s*\{[^}]*\}", css)
-    assert tk and "minmax(300px, 1fr)" in tk.group(0)
-    # the card body: vertical centering + the bigger value
+    # the SHARED rule: both grids, the same column count + the same gap
+    shared = re.search(
+        r"\.home-kpis \.kpi-grid,\s*\.home-tk-grid\s*\{[^}]*\}", css)
+    assert shared, "the shared home-grids rule missing"
+    assert "repeat(var(--home-cols, 8), 1fr)" in shared.group(0)
+    assert "gap: var(--space-4)" in shared.group(0)
+    # the ticker card spans TWO columns (2 macro + 1 gap = 1 ticker)
+    span = re.search(r"\.home-tk-card\s*\{[^}]*\}", css)
+    assert span and "span 2" in span.group(0)
+    # the JS side: syncHomeGrids derives 2K columns from the 300px floor
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "function syncHomeGrids" in js
+    assert "--home-cols" in js
+    assert "ResizeObserver" in js
+    # the card body: vertical centering (kept from v2.0.6)
     card = re.search(r"\.home-kpis \.kpi-card\s*\{[^}]*\}", css)
     assert card and "justify-content: center" in card.group(0)
-    val = re.search(r"\.home-kpis \.kpi-value\s*\{[^}]*\}", css)
-    assert val and "font-size: 24px" in val.group(0)
-    # the phone rule single-columns all three home grids together
+    # the phone rule: 2 columns (two macro per row, ticker spans both)
     mob = re.search(r"@media \(max-width: 520px\)\s*\{[^@]*", css)
     assert mob, "520px media block missing"
-    assert ".home-kpis .kpi-grid" in mob.group(0)
+    assert "--home-cols: 2" in mob.group(0)
 
 
 # ── 4. The drag-and-drop reorder ─────────────────────────────────────────────
@@ -225,8 +235,8 @@ def test_tablist_keyboard_and_sync(client):
 
 
 def test_static_version_bumped():
-    """The ?v= cache-bust follows the asset round (102 → 103)."""
+    """The ?v= cache-bust follows the asset round (104 → 105)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=103" in base
-    assert "app.js?v=103" in base
+    assert "app.css?v=105" in base
+    assert "app.js?v=105" in base
     assert "?v=102" not in base

@@ -369,6 +369,47 @@ function bootCompanyTabs() {
   });
 }
 
+// ═══ [v2.0.7] THE HONEST #tab-content ATTRS ═══════════════════════════
+// The company tab fragment swaps replace only #tab-content's INNER
+// HTML — its data-active-tab/data-subtab attrs kept their full-load
+// values forever. deepNavApply's "cur" check then LIED (a subtab click
+// on the landed tab read a stale tab id → took the slow fragment path:
+// a needless full re-fetch + re-render of the whole tab, fresh
+// placeholders on every pane — the "pages are slower, calculating
+// everything" report), and initCompanyPage could re-boot the WRONG tab
+// after a race. The landed partial's own ROOT is the source of truth —
+// its class IS the tab id and its data-subtab IS the rendered subtab;
+// this sync runs on every settle (idempotent) and inside
+// applyCompanySub (the client-side switches), so both attrs always
+// describe what is ACTUALLY mounted.
+var _TAB_ROOT_TO_ID = {
+  'tab-preco': 'preco', 'tab-financials': 'financials',
+  'tab-valuation': 'valuation', 'tab-proventos': 'proventos',
+  'tab-options': 'options', 'tab-shareholders': 'shareholders',
+  'tab-insiders': 'insiders', 'tab-governance': 'governance',
+  'tab-historical': 'historical', 'tab-visao-geral': 'visao_geral',
+  'tab-ipe': 'ipe'
+};
+function syncTabContentAttrs() {
+  var tc = document.getElementById('tab-content');
+  if (!tc) return;
+  var root = tc.querySelector('[data-subtab], .tab-visao-geral, .tab-ipe');
+  if (!root) return;
+  var tab = null;
+  var cls = String(root.className || '').split(/\s+/);
+  for (var i = 0; i < cls.length; i++) {
+    if (_TAB_ROOT_TO_ID[cls[i]]) { tab = _TAB_ROOT_TO_ID[cls[i]]; break; }
+  }
+  if (!tab) return;
+  if (tc.getAttribute('data-active-tab') !== tab) {
+    tc.setAttribute('data-active-tab', tab);
+  }
+  var sub = root.getAttribute('data-subtab') || '';
+  if (tc.getAttribute('data-subtab') !== sub) {
+    tc.setAttribute('data-subtab', sub);
+  }
+}
+
 // [WebUI 2.0.1] bootPageTabs — the macro/mercado pages' subtab boot.
 // Same data-driven pattern as bootCompanyTabs: the page root carries
 // data-subtab (macro) or data-family + data-subtab (mercado) from the
@@ -528,6 +569,9 @@ function applyCompanySub(sub) {
   if (!_alpineSet(root, 'subtab', want)) return false;
   root.setAttribute('data-subtab', want);
   _syncSubActive(root, 'data-nav-sub', want);
+  // [v2.0.7] The client-side switch re-syncs #tab-content's own attrs
+  // too (the fragment swaps never touch them — see syncTabContentAttrs).
+  syncTabContentAttrs();
   return true;
 }
 
@@ -562,6 +606,23 @@ function applyMacroState(sub) {
   return true;
 }
 
+// ═══ [v2.0.7] THE FLIGHT ABORT — one helper for every navigation ═══════
+// The v2.0.6 nav lock covered only the htmx CLICKS (a new htmx flight
+// aborts the previous one). The residual race the user kept hitting:
+// a client-side subtab switch (deepNavApply — NO htmx request, so
+// nothing aborted) while a #tab-content fragment flight was still
+// out: the fragment landed LAST, swapped the OLD partial back in and
+// ITS hx-push-url overwrote the deep URL — the page and the URL
+// disagreed until F5. LAST-CLICK-WINS needs the abort on the
+// client-side switches too: every surface (the lock below, deepNavApply,
+// the popstate restore) kills the in-flight flight before applying.
+var _navFlightXhr = null;
+function navAbortFlight() {
+  if (!_navFlightXhr) return;
+  try { _navFlightXhr.abort(); } catch (err) { /* noop */ }
+  _navFlightXhr = null;
+}
+
 // ONE entry: apply a resolved state, push the URL when asked. A company
 // CROSS-TAB switch fetches the fragment with ?sub= (the deep-link boot
 // path — #tab-content's data attrs re-sync so a later client-side
@@ -569,6 +630,11 @@ function applyMacroState(sub) {
 function deepNavApply(path, push) {
   var st = navResolve(path);
   if (!st) return false;
+  // [v2.0.7] LAST-CLICK-WINS, the client-side half: kill any in-flight
+  // #content/#tab-content fragment before switching — a late landing
+  // would clobber the switch and push the wrong URL (the residual
+  // "F5 fixes it" race; see navAbortFlight above).
+  navAbortFlight();
   if (st.page === 'company') {
     var tc = document.getElementById('tab-content');
     if (!tc || !st.ticker) return false;
@@ -607,6 +673,41 @@ function deepNavApply(path, push) {
   return false;
 }
 
+// ═══ [v2.0.7] THE DEAD-BACK FALLBACK ═══════════════════════════════════
+// popstate to a deep URL whose page family ISN'T mounted (a main-tab
+// htmx swap replaced #content — e.g. Mercado → Dashboard → BACK): the
+// old handler did nothing when deepNavApply returned false, leaving the
+// URL on one page and the screen on another — "just F5 fixes". The
+// fallback: fetch the URL, lift #content out of the full page, swap it
+// in, and re-run the SAME boot an htmx settle runs (the synthetic
+// afterSettle below). The last resort is a plain reload.
+function navRestorePage(path) {
+  fetch(path, { headers: { 'HX-Request': 'true' }, credentials: 'same-origin' })
+    .then(function(r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    })
+    .then(function(html) {
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var fresh = doc.querySelector('#content');
+      var cur = document.querySelector('#content');
+      if (!fresh || !cur) { location.replace(path); return; }
+      destroyChartsIn(cur);
+      closeSyncStreamsIn(cur);
+      cur.replaceWith(fresh);
+      // htmx must wire the fresh nodes' hx-* attributes (a manual
+      // replaceWith skips htmx's own processing).
+      if (typeof htmx !== 'undefined' && htmx.process) {
+        try { htmx.process(fresh); } catch (err) { /* noop */ }
+      }
+      // The boot pass an htmx settle would have run (the listener
+      // ignores the event's payload — it just re-boots everything).
+      document.body.dispatchEvent(
+        new CustomEvent('htmx:afterSettle', { bubbles: true }));
+    })
+    .catch(function() { location.replace(path); });
+}
+
 // The delegated interceptor: left clicks on the deep-nav pills switch
 // client-side; modifier/middle clicks fall through to the plain href
 // (open in a new tab — the deep link rides along).
@@ -628,9 +729,13 @@ function initDeepNav() {
   // Back/forward between the deep URLs. htmx's own states ({htmx:true})
   // restore their fragments by themselves — the handler only re-applies
   // OUR states (and best-effort on a null state: the initial entry).
+  // [v2.0.7] A state whose page family isn't mounted anymore falls to
+  // navRestorePage — the back button can no longer strand the URL.
   window.addEventListener('popstate', function(e) {
     if (e.state && e.state.htmx) return;
-    if (!e.state || e.state.webuiNav) deepNavApply(location.pathname, false);
+    if (!e.state || e.state.webuiNav) {
+      if (!deepNavApply(location.pathname, false)) navRestorePage(location.pathname);
+    }
   });
   try { history.replaceState({ webuiNav: 1 }, '', location.href); } catch (err) { /* noop */ }
 }
@@ -701,20 +806,166 @@ function initTabLists() {
 // the engine builds. The placeholder dies with the payload render, so
 // an idle second is one cheap querySelector — and the user watching a
 // slow first build sees WORK, not a dead "Carregando…".
+// [v2.0.7] THE STUCK-WATCHDOG joins the same tick — the user's report
+// ("some pages even after fully loaded still displaying carregando,
+// it disappears only after f5"): a pane whose fetch never resolves
+// (a hung engine build, a dropped promise, a silently no-oped loader)
+// counted forever with no way out but F5. A placeholder that stays
+// LIVE for 180s is declared stuck and replaced by an honest error card
+// with a Tentar novamente button (paneRetryBoot below clears the
+// pane's guards and re-boots its loader). Only VISIBLE placeholders
+// count — a hidden pane's loader hasn't been asked anything yet, and
+// its clock resets when it becomes visible (data-t0 dies with the
+// hiding, so the counter always measures THIS load, not page age).
+var PANE_STUCK_S = 180;
 function paneTickerTick() {
   var els = document.querySelectorAll('.pane-loading-elapsed');
   for (var i = 0; i < els.length; i++) {
     var el = els[i];
+    var box = el.closest ? el.closest('.pane-loading') : null;
+    if (!box || box.offsetParent === null) {
+      // Hidden: not loading for the user — reset the clock so a later
+      // visit counts its own fetch, not the page's age.
+      el.removeAttribute('data-t0');
+      el.textContent = '';
+      el._lastS = -1;
+      continue;
+    }
     if (!el.getAttribute('data-t0')) el.setAttribute('data-t0', String(Date.now()));
     var s = Math.max(0, Math.round((Date.now() - Number(el.getAttribute('data-t0'))) / 1000));
+    if (s >= PANE_STUCK_S) { paneStuckCard(el, s); continue; }
     if (el._lastS !== s) { el._lastS = s; el.textContent = s + 's'; }
   }
 }
+// The stuck card — replaces the whole pane (the placeholder is all a
+// not-yet-loaded pane has) with the error + the retry button. The pane
+// is the placeholder's own parent (the tab-* and home-* panes both
+// include _pane_loading.html as a direct child).
+function paneStuckCard(el, s) {
+  var box = el.closest('.pane-loading');
+  var pane = box ? (box.closest('[id^="tab-"], [id^="home-"]') || box.parentElement) : null;
+  if (!pane) return;
+  var min = Math.floor(s / 60);
+  pane.innerHTML =
+    '<div class="error pane-stuck" role="alert">' +
+    'O carregamento não terminou em ' + (min > 0 ? min + ' min' : s + ' s') +
+    ' — a resposta pode ter se perdido.' +
+    '<button type="button" class="pane-retry" data-pane-retry>⟳ Tentar novamente</button>' +
+    '</div>';
+}
+// The retry: clear the pane's loader guards (the _loaded/_loading flags
+// live on the element) and re-boot the same loaders a fresh settle
+// would (idempotent — only the cleared pane actually re-fetches). The
+// Painel's three panes have their own single-flight guard instead.
+document.body.addEventListener('click', function(e) {
+  var btn = e.target && e.target.closest
+    ? e.target.closest('[data-pane-retry]') : null;
+  if (!btn) return;
+  var pane = btn.closest('[id^="tab-"], [id^="home-"]');
+  if (pane) {
+    pane._loaded = false;
+    pane._loading = false;
+  } else {
+    return;
+  }
+  if (pane.id === 'home-kpis' || pane.id === 'home-tickers' ||
+      pane.id === 'home-cards') {
+    if (typeof _homeReq !== 'undefined') _homeReq = null;   // allow re-entry
+    if (typeof window.loadHomeData === 'function') window.loadHomeData();
+    return;
+  }
+  bootCompanyTabs();
+  bootPageTabs();
+});
 function initPaneTicker() {
   if (window._paneTickerBooted) return;
   window._paneTickerBooted = true;
   paneTickerTick();
   window.setInterval(paneTickerTick, 1000);
+}
+
+// ═══ [v2.0.7] THE SEARCH DROPDOWN'S KEYBOARD HALF (the roadmap's
+// "Accessibility — the remaining half": the arrow keys only walked the
+// picker's own suggestions today) ═════════════════════════════════════
+// ↓/↑ walk the results (wrapping through the input itself), Enter
+// follows the focused result, Esc closes the dropdown. The results are
+// HTMX-swapped <a> rows (partials/search_results.html) — the walk
+// targets them live, so it works against every swap the 300ms debounce
+// brings. The input is shell-level (base.html topbar — never swapped),
+// so ONE listener on it is enough; the keys are delegated from the
+// document (the input itself never re-renders).
+function initSearchKeyboard() {
+  if (window._searchKbBooted) return;
+  window._searchKbBooted = true;
+  document.addEventListener('keydown', function(e) {
+    var inp = document.querySelector('.search-box input');
+    if (!inp) return;
+    // The walk runs from the INPUT and from the focused RESULT rows
+    // alike (the arrows must keep walking after the first ↓ moves
+    // focus off the input — the event's target becomes the link).
+    var inResults = e.target && e.target.closest
+      ? !!e.target.closest('#search-results') : false;
+    if (e.target !== inp && !inResults) return;
+    var box = document.getElementById('search-results');
+    if (!box) return;
+    var links = Array.prototype.slice.call(box.querySelectorAll('a'));
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      box.innerHTML = '';
+      inp.focus();
+      return;
+    }
+    if (!links.length) return;
+    var idx = links.indexOf(document.activeElement);   // -1 = focus on input
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      var n = links.length + 1;                        // +1: the input slot
+      var next = e.key === 'ArrowDown' ? (idx + 1) % n
+                                     : (idx - 1 + n) % n;
+      if (next === links.length) inp.focus();
+      else links[next].focus();
+    } else if (e.key === 'Enter') {
+      if (idx >= 0) { e.preventDefault(); links[idx].click(); }
+    }
+  });
+}
+
+// ═══ [v2.0.7] THE CHART CANVASES' ARIA HALF (the roadmap's other
+// remaining a11y item — "aria-labels on the charts: canvas has no text
+// for screen readers") ════════════════════════════════════════════════
+// Every canvas that appears (a pane render, an HTMX swap, the visão
+// geral chart) gets role="img" + aria-label read from its section's
+// own title (.chart-header .reg-title — every chart section carries
+// one). ONE MutationObserver on #content covers every render path
+// without touching the dozen renderer functions.
+function chartA11yTag(canvas) {
+  if (!canvas || canvas.getAttribute('aria-label')) return;
+  // The SECTION first (the title sits in the section's own header — the
+  // .chart-container is a bare inner wrapper with no title inside it).
+  var section = canvas.closest ? canvas.closest('.chart-section') : null;
+  if (!section && canvas.closest) section = canvas.closest('.chart-container');
+  var title = section ? section.querySelector('.reg-title, .chart-title, .chart-header') : null;
+  var label = (title && title.textContent ? title.textContent : '').trim();
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', label ? ('Gráfico: ' + label) : 'Gráfico de dados');
+}
+function initChartA11y() {
+  if (window._chartA11yBooted) return;
+  window._chartA11yBooted = true;
+  var tagAll = function(root) {
+    if (!root || !root.querySelectorAll) return;
+    if (root.tagName === 'CANVAS') chartA11yTag(root);
+    Array.prototype.forEach.call(root.querySelectorAll('canvas'), chartA11yTag);
+  };
+  tagAll(document.body);
+  if (typeof MutationObserver === 'undefined') return;
+  var mo = new MutationObserver(function(muts) {
+    for (var i = 0; i < muts.length; i++) {
+      var m = muts[i];
+      for (var j = 0; j < m.addedNodes.length; j++) tagAll(m.addedNodes[j]);
+    }
+  });
+  mo.observe(document.body, { childList: true, subtree: true });
 }
 
 // ── Candlestick chart ──
@@ -794,7 +1045,12 @@ function renderCandlestick(canvas, ticker, data) {
           label: function(ctx) { var d = ohlc[ctx.dataIndex]; if (!d) return ''; if (ctx.dataset.type === 'line') return ctx.dataset.label + ': R$ ' + Number(ctx.parsed.y).toFixed(2).replace('.', ','); return ticker + ' | O: ' + fmtBRL(d.o) + ' H: ' + fmtBRL(d.h) + ' L: ' + fmtBRL(d.l) + ' C: ' + fmtBRL(d.c); },
           title: function(i) { return fmtDate(i[0].label); }
         }},
-        zoom: { pan: { enabled: true, mode: 'x', modifierKey: 'shift' }, zoom: { wheel: { enabled: true, speed: 0.1, modifierKey: 'ctrl' }, pinch: { enabled: true }, mode: 'x' } }
+        // [v2.0.7] Pan WITHOUT the shift modifier (the roadmap's mobile
+        // item — "touch pan on charts"): the modifier keys don't exist
+        // on touch, so the old shift-pan was mouse-only. Plain drag pans
+        // horizontally now (mode 'x' keeps the vertical page scroll
+        // free); wheel zoom stays behind ctrl, pinch works on touch.
+        zoom: { pan: { enabled: true, mode: 'x' }, zoom: { wheel: { enabled: true, speed: 0.1, modifierKey: 'ctrl' }, pinch: { enabled: true }, mode: 'x' } }
       }
     },
     plugins: [{ id: 'candleWicks', beforeDatasetsDraw: function(chart) {
@@ -3145,7 +3401,10 @@ function btToolSyncUrl() {
     } else {
       url.searchParams.delete('b');
     }
-    window.history.replaceState('', '', url.pathname + url.search);
+    // [v2.0.7] keep the current entry's history STATE (the tools used to
+    // wipe it to '' — the deep-nav popstate marker died on every picker
+    // change and back/forward fell to the dead path).
+    window.history.replaceState(history.state, '', url.pathname + url.search);
   } catch (e) { /* noop */ }
 }
 
@@ -4288,10 +4547,29 @@ function valSectionHtml(sec) {
     // data made wide tables like Proventos por Ano / DVA read diagonally).
     // [v1.8] Sections carrying `sortable` render click-sortable headers
     // (initValTableSort — the Opções chain/position tables).
+    // [v2.0.7] A column entry can be a {box, tooltip, text?} DICT — the
+    // COLOR-BOX header (the Ações Evolução "Distribuição por data"
+    // bands): `box` is one hex or a LIST of hexes (rendered as a
+    // left-to-right gradient strip, the band's palette colors), the
+    // range rides the tooltip, an optional `text` beside the box. The
+    // sort arrow lives in its OWN span (.th-arrow) so reordering never
+    // clobbers the box (initValTableSort's textContent rewrite would).
     (sec.columns || []).forEach(function(c, ci) {
       var cls = (ci > 0 && !pillCols[ci] ? 'th-num' : '');
       if (sec.sortable) cls += ' val-sortable';
-      h += '<th' + (cls ? ' class="' + cls.trim() + '"' : '') + '>' + valEsc(String(c)) + '</th>';
+      if (c && typeof c === 'object' && (c.box || c.box === '')) {
+        var box = Array.isArray(c.box) ? c.box : [c.box];
+        var grad = (box.length > 1)
+          ? 'linear-gradient(90deg, ' + box.map(function(x) { return safeColor(x); }).join(', ') + ')'
+          : safeColor(box[0]);
+        h += '<th' + (cls ? ' class="' + cls.trim() + '"' : '') +
+             (c.tooltip ? ' title="' + valEsc(c.tooltip) + '"' : '') + '>' +
+             '<span class="th-color-box" style="background:' + grad + '"></span>' +
+             (c.text ? valEsc(String(c.text)) : '') +
+             '<span class="th-arrow"></span></th>';
+      } else {
+        h += '<th' + (cls ? ' class="' + cls.trim() + '"' : '') + '>' + valEsc(String(c)) + '</th>';
+      }
     });
     h += '</tr></thead><tbody>';
     (sec.rows || []).forEach(function(row) {
@@ -4392,6 +4670,16 @@ function renderValAll(panel, data) {
   var html = '';
   if (data.cache_note) {
     html += '<div class="fin-cache-note"><span class="fin-cache-bolt">⚡</span> ' + esc(data.cache_note) + '</div>';
+  }
+  // [v2.0.7] The roadmap's "Export to Excel" — the ratios table THIS
+  // pane renders, as a .xlsx download (Grupo / Métrica / Valor / Faixa
+  // — the same payload, the same strings; the endpoint builds the
+  // workbook with openpyxl).
+  var tk = panel.getAttribute('data-ticker') || '';
+  if (tk) {
+    html += '<div class="val-export-row"><a class="val-export-btn" href="/api/webui/company/' +
+            encodeURIComponent(tk) + '/export" download>' +
+            '⬇ Exportar .xlsx</a></div>';
   }
   (data.groups || []).forEach(function(g) {
     var n = (g.metrics || []).length;
@@ -6191,7 +6479,10 @@ function cmpSyncUrl() {
     } else {
       url.searchParams.delete('t');
     }
-    window.history.replaceState('', '', url.pathname + url.search);
+    // [v2.0.7] keep the current entry's history STATE (the tools used to
+    // wipe it to '' — the deep-nav popstate marker died on every picker
+    // change and back/forward fell to the dead path).
+    window.history.replaceState(history.state, '', url.pathname + url.search);
   } catch (e) { /* noop */ }
 }
 
@@ -6906,7 +7197,10 @@ function scrSyncUrl() {
     } else {
       url.searchParams.delete('s');
     }
-    window.history.replaceState('', '', url.pathname + url.search);
+    // [v2.0.7] keep the current entry's history STATE (the tools used to
+    // wipe it to '' — the deep-nav popstate marker died on every picker
+    // change and back/forward fell to the dead path).
+    window.history.replaceState(history.state, '', url.pathname + url.search);
   } catch (e) { /* noop */ }
 }
 
@@ -7677,6 +7971,9 @@ window.loadHomeData = function() {
   var tickersBox = document.getElementById('home-tickers');
   var cardsBox = document.getElementById('home-cards');
   if (!kpiBox && !tickersBox && !cardsBox) return;
+  // [v2.0.7] The shared column count rides the pane's own boot (the
+  // grids render empty first — the alignment is visible from frame one).
+  syncHomeGrids();
   if (_homeReq && _homeReq.box === kpiBox) return;   // this pane: in flight or done
   var req = { box: kpiBox, done: false };
   _homeReq = req;
@@ -7915,6 +8212,62 @@ function renderHome(kpiBox, tickersBox, cardsBox, data) {
     // (home.cards order), never stretched alongside the ticker cards.
     cardsBox.innerHTML = (data.cards || []).map(homeCard).join('');
   }
+  syncHomeGrids();
+}
+
+// ═══ [v2.0.7] THE SHARED KPI COLUMN SYSTEM ═════════════════════════════
+// The user's clarified Painel rule (the v2.0.6 take was WRONG — it made
+// the macro cards the SAME size as the ticker cards): "I didn't say to
+// make them match — extend it so 2 📈 KPIs macro would fit the same
+// space as 1 📊 KPIs de tickers". The CSS answers with ONE column count
+// both grids share (.home-kpis .kpi-grid + .home-tk-grid, the ticker
+// card spanning 2): 2 macro cells + 1 gap = exactly 1 ticker cell. The
+// count itself must FOLLOW THE WIDTH the old ticker minmax(300px, 1fr)
+// chose, so the ticker cards keep their ~300px+ floor at every size:
+// K = how many 300px ticker cards fit in a row → --home-cols = 2K (8 on
+// a 1600px screen: 180px macro cards, 376px ticker cards; 2 on a phone
+// via the ≤520px media rule). Set on .page-dashboard so both grids read
+// one number; the ResizeObserver re-syncs on every container change
+// (the grids render empty first, so this runs BEFORE any data lands).
+function syncHomeGrids() {
+  var page = document.querySelector('.page-dashboard');
+  var tk = document.getElementById('home-tickers');
+  if (!page || !tk) return;
+  var W = tk.getBoundingClientRect().width;
+  if (!W) return;
+  var g = parseFloat(getComputedStyle(tk).columnGap) || 16;
+  var K = Math.max(1, Math.floor((W + g) / (300 + g)));
+  var cols = Math.min(Math.max(2, 2 * K), 16);
+  page.style.setProperty('--home-cols', String(cols));
+}
+// The attach: one live observer on the CURRENT #home-tickers — a
+// no-reload main-tab arrival replaces the element, so every settle
+// re-ensures (idempotent: skip when the live node is already watched).
+var _homeGridRO = null;
+var _homeGridWatched = null;
+var _homeGridRaf = 0;
+function initHomeGridsSync() {
+  var tk = document.getElementById('home-tickers');
+  if (!tk) return;
+  syncHomeGrids();
+  if (_homeGridWatched === tk) return;
+  if (typeof ResizeObserver !== 'undefined') {
+    if (_homeGridRO) { try { _homeGridRO.disconnect(); } catch (err) { /* noop */ } }
+    _homeGridRO = new ResizeObserver(function() {
+      // rAF-coalesced: the observer fires on every pixel; one write
+      // per frame is all the CSS var needs.
+      if (_homeGridRaf) return;
+      _homeGridRaf = requestAnimationFrame(function() {
+        _homeGridRaf = 0;
+        syncHomeGrids();
+      });
+    });
+    _homeGridRO.observe(tk);
+    _homeGridWatched = tk;
+  } else if (!_homeGridWatched) {
+    _homeGridWatched = tk;
+    window.addEventListener('resize', syncHomeGrids);
+  }
 }
 
 // ── Generic table click-sort [WebUI v1.8] ─────────────────────────────────
@@ -8000,6 +8353,11 @@ function initValTableSort() {
     });
     rows.forEach(function(r) { tbody.appendChild(r); });
     Array.prototype.forEach.call(th.parentNode.children, function(h) {
+      // [v2.0.7] A header with its own .th-arrow span (the color-box
+      // headers) reorders the span only — the legacy textContent rewrite
+      // would clobber the box strip.
+      var arrow = h.querySelector ? h.querySelector('.th-arrow') : null;
+      if (arrow) { arrow.textContent = h === th ? (dir > 0 ? ' ▲' : ' ▼') : ''; return; }
       var base = h.textContent.replace(/\s*[▲▼]\s*$/, '');
       if (h === th) base += dir > 0 ? ' ▲' : ' ▼';
       h.textContent = base;
@@ -11723,7 +12081,9 @@ function initApp() {
   // either surface aborts the previous one BEFORE it can land — the
   // aborted request never swaps and never pushes, so the page and the
   // url can never disagree again.
-  var _navFlightXhr = null;
+  // [v2.0.7] _navFlightXhr/navAbortFlight moved to the file top — the
+  // client-side deep-nav switches (deepNavApply) abort the same flight
+  // too, so a LATE fragment can never clobber a fresh subtab switch.
   var _navBar = null;
   function _navBarToggle(on) {
     if (on) {
@@ -11743,9 +12103,7 @@ function initApp() {
     var tgt = d.target;
     if (!tgt || !tgt.id ||
         (tgt.id !== 'content' && tgt.id !== 'tab-content')) return;
-    if (_navFlightXhr && _navFlightXhr !== d.xhr) {
-      try { _navFlightXhr.abort(); } catch (err) { /* noop */ }
-    }
+    if (_navFlightXhr && _navFlightXhr !== d.xhr) navAbortFlight();
     _navFlightXhr = d.xhr;
     _navBarToggle(true);
     // loadend covers success, abort, error and timeout alike — the bar
@@ -11805,6 +12163,10 @@ function initApp() {
     // (the company tab links swap only #tab-content; the bar's active
     // state follows the URL hx-push-url keeps honest).
     syncCompanyTabs();
+    // [v2.0.7] #tab-content's own attrs re-sync from the LANDED partial
+    // root (the swap replaces only the innerHTML — see
+    // syncTabContentAttrs) BEFORE initCompanyPage reads them below.
+    syncTabContentAttrs();
     // Candlestick (Visão Geral tab)
     var canvas = document.getElementById('price-chart');
     if (canvas && !canvas._initialized) {
@@ -11829,6 +12191,10 @@ function initApp() {
     // [v1.19] Painel — the landing page's KPI row + ticker cards (no-op
     // everywhere else: only /webui carries the panes).
     loadHomeData();
+    // [v2.0.7] Painel — the shared KPI column system (2 macro cards =
+    // 1 ticker card; the ResizeObserver re-attaches to the fresh
+    // #home-tickers a no-reload arrival brings).
+    initHomeGridsSync();
     // [v1.28.3] Painel — the ⚙️ Gerenciar Painel box (ticker KPIs +
     // ranking cards + ⭐ observados; no-op everywhere else).
     initHomeManage();
@@ -11916,6 +12282,11 @@ function initApp() {
   // once-per-process boots here (both idempotent, both body-level).
   initTabLists();
   initPaneTicker();
+  // [v2.0.7] The a11y remaining half — the search dropdown's keyboard
+  // nav + the chart canvases' aria labels (both once-per-process: the
+  // observer + the delegated keys live on the shell).
+  initSearchKeyboard();
+  initChartA11y();
 
   // Full page load with the chart already in the DOM (no HTMX settle).
   var canvas = document.getElementById('price-chart');

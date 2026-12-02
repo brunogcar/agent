@@ -106,7 +106,7 @@ from data_sources.ddm.acoes.query_engine import (
 )
 
 # ── the skill's display + numerics helpers (no forked numerics) ─────────────
-from skills._colors.price import price_range_color
+from skills._colors.price import price_range_color, _RANGES as _PALETTE
 from skills._colors.vocab import ticker_suffix_color, ticker_suffix_label
 # [v1.28.3] The SHARED price-pill payload builder — the same
 # {pill, text, range} shape every surface ships (contract.price_pill;
@@ -124,21 +124,32 @@ _ERR = ("Cotações das ações B3 indisponíveis — sincronize a fonte "
         "ddm-acoes (DDM — ações B3) na página "
         "Sincronização.")
 
-# The 22 palette ranges grouped into 5 readable bands for the evolução
-# table (boundaries align with the palette's own: <5 | 5–15 | 15–50 |
-# 50–100 | ≥100). Index ranges over the palette order (lowest first).
-_GROUPS: list[tuple[str, range]] = [
-    ("< R$ 5",   range(0, 3)),
-    ("R$ 5–15",  range(3, 5)),
-    ("R$ 15–50", range(5, 10)),
+# [v2.0.7] The 22 palette ranges grouped into 6 bands for the evolução
+# table — the user's rule: from < R$ 1 (the penny band on its own) up
+# to ≥ R$ 100. Boundaries align with the palette's own (1 | 5 | 15 |
+# 50 | 100). Index ranges over the palette order (lowest first).
+_GROUP_SPECS: list[tuple[str, range]] = [
+    ("< R$ 1",    range(0, 1)),
+    ("R$ 1–5",    range(1, 3)),
+    ("R$ 5–15",   range(3, 5)),
+    ("R$ 15–50",  range(5, 10)),
     ("R$ 50–100", range(10, 15)),
-    ("≥ R$ 100", range(15, 22)),
+    ("≥ R$ 100",  range(15, 22)),
 ]
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
+def _numeric(label: str) -> str:
+    """'2 ≤ X < 5 — Baixa' → '2 ≤ X < 5' (strip the verdict suffix —
+    the evolução legend carries the range only, per the user: "no need
+    to add to the legend description like penny, baixa, etc")."""
+    return label.split(" — ")[0].strip()
+
+
 def _compact(label: str) -> str:
-    """'2 ≤ X < 5' → '2–5' (the 22 palette labels, compact axis form)."""
+    """'2 ≤ X < 5 — Baixa' → '2–5' (the palette label, numeric-only,
+    compact axis/legend form — color box + range is the whole legend)."""
+    label = _numeric(label)
     return (label.replace(" ≤ X < ", "–")
                  .replace("X < ", "< ")
                  .replace("X ≥ ", "≥ "))
@@ -179,6 +190,9 @@ def _area_datasets(snap: dict[str, Any], series: list[list[Any]],
     by_range = [
         [day[r] for day in series] for r in range(len(snap["ranges"]))
     ]
+    # [v2.0.7] the dataset/legend label is the NUMERIC range only
+    # ('2–5', never '2–5 — Baixa') — the legend is a color box + the
+    # range, nothing else (the user's ask).
     return [
         {
             "label":           _compact(rng["label"]),
@@ -228,22 +242,45 @@ def _evolution_chart(title: str, datasets: list[dict[str, Any]],
     return sec
 
 
-def _grouped_shares(shares_row: list[float]) -> list[float]:
-    """Sum the 22 range shares into the 5 table bands (still ~100)."""
-    return [round(sum(shares_row[i] for i in idx), 1)
-            for _name, idx in _GROUPS]
+def _grouped_counts(counts_row: list[int]) -> list[int]:
+    """Sum the 22 range counts into the 6 table bands (the user's table
+    reads AÇÕES — absolute counts, not % of the total)."""
+    return [sum(counts_row[i] for i in idx) for _name, idx in _GROUP_SPECS]
 
 
 def _top3_ranges(counts_row: list[int], ranges: list[dict[str, Any]],
                  total: int) -> str:
-    """The 3 most populated ranges of one date — the Data cell tooltip."""
+    """The 3 most populated ranges of one date — the Data cell tooltip.
+
+    The range reads the NUMERIC form only ('2–5', never '2 ≤ X < 5 —
+    Baixa') — the verdict words stay off this table, per the user.
+    """
     top = sorted(range(len(counts_row)), key=lambda i: -counts_row[i])[:3]
     parts = [
-        f"{ranges[i]['label']}: {_int(counts_row[i])} ações "
+        f"{_compact(ranges[i]['label'])}: {_int(counts_row[i])} ações "
         f"({_plain_pct(100.0 * counts_row[i] / total) if total else '0%'})"
         for i in top if counts_row[i]
     ]
     return " · ".join(parts)
+
+
+# One band header cell: {box: the palette colors of its ranges (the
+# client renders them as a gradient strip), tooltip: the range (the
+# user's ask — a color box in the header, the range in the tooltip, no
+# verdict words anywhere on this table)}.
+_GROUPS: list[dict[str, Any]] = [
+    {
+        "box": [_PALETTE[i][2] for i in idx],
+        "range": name,
+        "tooltip": (
+            f"Faixa de preço: {name}"
+            + (f" · faixas da paleta: "
+               f"{', '.join(_compact(_PALETTE[i][4]) for i in idx)}"
+               if len(idx) > 1 else "")
+        ),
+    }
+    for name, idx in _GROUP_SPECS
+]
 
 
 # ── service ─────────────────────────────────────────────────────────────────
@@ -516,11 +553,15 @@ class AcoesService:
               + (f" No primeiro ({_fmt_data(dates[0])}): "
                  f"{_plain_pct(first_b50)} — variação de "
                  f"{_pp(last_b50 - first_b50)}." if n > 1 else ""))))
+        # [v2.0.7] the value reads the numeric range ('R$ 2–5'), never
+        # the raw palette expression with the verdict word.
         kpis.append(kpi(
-            "Faixa Mais Comum — Hoje", ranges[top_i]["label"],
+            "Faixa Mais Comum — Hoje",
+            f"R$ {_compact(ranges[top_i]['label'])}",
             f"{_int(last_counts[top_i])} ações "
             f"({_plain_pct(100.0 * last_counts[top_i] / last_total) if last_total else '0%'}) "
-            "no último snapshot — a moda da distribuição."))
+            "no último snapshot — a moda da distribuição (a legenda dos "
+            "gráficos carrega só a faixa, sem os nomes)."))
 
         # ── Sections ────────────────────────────────────────────────────────
         sections: list[dict[str, Any]] = []
@@ -546,7 +587,11 @@ class AcoesService:
             # <2 snapshots: no one-column chart — the table + note carry it.
             pass
 
-        # Per-date table — 5 grouped bands, newest first, sortable.
+        # Per-date table — [v2.0.7] the 6 bands from < R$ 1 to ≥ R$ 100,
+        # the band headers rendered as COLOR BOXES (the palette colors of
+        # the band, the range in the tooltip — the user's ask) and the
+        # cells carrying the NUMBER OF AÇÕES in each band (counts, not
+        # % — the % lives in the 100% chart above).
         tbl_rows: list[list[Any]] = []
         for i in reversed(range(n)):
             d = dates[i]
@@ -559,20 +604,29 @@ class AcoesService:
                 {"text": _fmt_data(d),
                  "tooltip": f"Faixas mais comuns: {tip}." if tip else ""},
                 _int(total),
-                *[_plain_pct(v) for v in _grouped_shares(s_row)],
+                *[_int(v) for v in _grouped_counts(c_row)],
                 _brl(mean(day_prices)) if day_prices else "—",
             ])
         tbl = table_section(
             "Distribuição por data",
-            ["Data", "Ações", *[name for name, _idx in _GROUPS],
-             "Preço Médio (R$)"],
+            [
+                "Data",
+                "Ações",
+                *[{"box": g["box"], "tooltip": g["tooltip"]} for g in _GROUPS],
+                "Preço Médio (R$)",
+            ],
             tbl_rows,
             description=(
-                "A distribuição de cada snapshot agrupada em 5 bandas de "
-                "preço (as 22 faixas completas estão nos gráficos"
+                "A distribuição de cada snapshot em 6 bandas de preço "
+                "(de < R$ 1 até ≥ R$ 100; as 22 faixas completas estão "
+                "nos gráficos"
                 + ("" if n < 2 else " acima")
-                + "; o ⓘ da data carrega as 3 faixas mais comuns do dia). "
-                "Mais recentes primeiro — clique no cabeçalho para ordenar."
+                + "). O cabeçalho de cada banda é a caixa de cores da "
+                "faixa — passe o mouse para ler a faixa; as células "
+                "carregam o NÚMERO de ações em cada banda (o % está no "
+                "gráfico 100% acima; o ⓘ da data carrega as 3 faixas "
+                "mais comuns do dia). Mais recentes primeiro — clique "
+                "no cabeçalho para ordenar."
             ),
             note=(
                 "O histórico cresce um ponto por sincronização da fonte "

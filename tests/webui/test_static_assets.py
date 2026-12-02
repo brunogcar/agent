@@ -178,8 +178,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=103" in _BASE
-    assert "app.css?v=103" in _BASE
+    assert "app.js?v=105" in _BASE
+    assert "app.css?v=105" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -189,13 +189,18 @@ _ROADMAP = (REPO / "docs" / "webui" / "ROADMAP.md").read_text(encoding="utf-8")
 _CHANGELOG = (REPO / "docs" / "webui" / "CHANGELOG.md").read_text(encoding="utf-8")
 
 
-def test_roadmap_is_future_work_only():
-    # no shipped strikethroughs left, no shipped-item essays
+def test_roadmap_honest_state():
+    # no shipped strikethroughs (the v1.28.4 pruned style); the v2.0.7
+    # round marks its shipped items with the one-line "[x] … SHIPPED in
+    # v2.0.7" pattern (checked boxes stay one line — essays still live
+    # in the CHANGELOG).
     assert "~~" not in _ROADMAP
-    assert "SHIPPED" not in _ROADMAP
-    # the open items survive
-    for item in ("Theme accent color", "Agent chat tab", "Download report",
-                 "Deferred / Out of Scope"):
+    # the shipped v2.0.7 items
+    for item in ("Theme accent color", "Download report", "Export to Excel"):
+        assert item in _ROADMAP, f"{item} lost from the roadmap"
+    # the still-open items survive
+    for item in ("Agent chat tab", "Deferred / Out of Scope",
+                 "i18n honesty pass"):
         assert item in _ROADMAP, f"{item} lost from the roadmap"
 
 
@@ -237,7 +242,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=103" in base and "app.css?v=103" in base
+    assert "app.js?v=105" in base and "app.css?v=105" in base
     assert "v1.28.6" in base
 
 

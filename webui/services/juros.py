@@ -103,8 +103,41 @@ from data_sources.ddm.juros.query_engine import (
 # ── the skill's display helpers (no forked numerics) ────────────────────────
 from skills.ddm.juros.helpers import (
     format_pct as _pct,              # "13,65%" / "-" for None
-    _heat_color as _heat_color,      # matrix cell {text, bg, color}
+    _heat_color as _heat_color,      # matrix cell {text, bg, color} (the static dashboard's own)
 )
+
+# [v2.0.7] the family's own ladder (skills/_colors/juros.py — the
+# inflation accumulated sheet's edges/verdicts reading RATE LEVELS
+# % a.a. as policy stance: blues the 2020-21 ultra-loose trough,
+# greens the neutral corridor, reds the double-digit restrictive
+# cycles). Chips every surface the numbers touch: KPI cards, the
+# comparison table, the Histórico mensal cells and the matrix cells.
+from skills._colors.juros import juros_range_color as _rate_color
+
+
+def _chip(color: dict | None) -> dict | None:
+    """A ladder {bg,color,range} read -> the generic chip payload
+    (valChipHtml's contract: {bg, color, range} + the "Faixa:" tooltip)."""
+    return {"bg": color["bg"], "color": color["color"],
+            "range": color["range"]} if color and color.get("bg") else None
+
+
+def _cell(v: float | None) -> Any:
+    """A table cell {text, chip} pair (the generic chip-cell contract);
+    None values render the plain "-" (no chip, no range to read)."""
+    if v is None:
+        return "-"
+    return {"text": _pct(v), "chip": _chip(_rate_color(v))}
+
+
+def _matrix_cell(v: float | None) -> dict:
+    """A heatmap cell {text, bg, color, tooltip} on the ladder; None ->
+    the plain "-" cell (the skill helper's gap convention)."""
+    if v is None:
+        return {"text": "-"}
+    color = _rate_color(v)
+    return {"text": _pct(v), "bg": color["bg"], "color": color["color"],
+            "tooltip": f"Faixa: {color['range']}"}
 
 _ERR = ("Taxas de juros indisponíveis — sincronize a fonte "
         "ddm-juros (DDM — juros) na página "
@@ -209,10 +242,12 @@ def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
 
     Jan–Dez cells = month_value (the effective rate of that month). NO
     final "Ano" cell — juros are daily rates (% a.a.), not acumulados to
-    sum (the skill's convention). Cells carry the skill's _heat_color
-    dicts: diverging red→white→green with min/max computed from the
-    actual data (no hardcoded values — low rates red, high rates green,
-    midpoint white).
+    sum (the skill's convention). [v2.0.7] the cells read the family
+    ladder (skills/_colors/juros.py — the inflation accumulated sheet's
+    edges on rate LEVELS as policy stance) instead of the generic
+    diverging min/max scale: the same rate reads the same color wherever
+    it falls, and the hue says the stance (blue loose / green neutral /
+    red restrictive).
     """
     years: dict[str, dict[str, float]] = {}
     for o in observations:                      # obs are ASC
@@ -226,17 +261,17 @@ def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
     if not years:
         return []
 
-    monthly_vals = [v for row in years.values() for v in row.values()]
-    m_min, m_max = (min(monthly_vals), max(monthly_vals)) if monthly_vals \
-        else (0.0, 0.0)
-
+    # [v2.0.7] the cells read the family ladder (rate levels as policy
+    # stance) instead of the generic diverging min/max scale — a
+    # 14,9% Selic month reads "Muito elevada" wherever it falls, a
+    # 2% month reads "Muito baixa", same month same color always.
     rows: list[list[Any]] = []
     for y in sorted(years, reverse=True):       # newest year first
         row = years[y]
         out: list[Any] = [y]
         for i in range(1, 13):
             mm = f"{i:02d}"
-            out.append(_heat_color(row.get(mm), m_min, m_max))
+            out.append(_matrix_cell(row.get(mm)))
         rows.append(out)
     return rows
 
@@ -263,20 +298,26 @@ class JurosService:
         for s in series:
             name, _src, _c = _BY_SLUG[s["slug"]]
             last = _last(s["observations"])
-            kpis.append(kpi(
+            card = kpi(
                 f"{name} — mês",
                 _pct(last.get("month_value")),
                 f"Taxa de {_br_month(last.get('ref_date'))} · "
                 f"média no ano: {_pct(last.get('media_no_ano'))}. "
                 f"Fonte: {_BY_SLUG[s['slug']][1]}.",
-            ))
-            kpis.append(kpi(
+            )
+            if last.get("month_value") is not None:
+                card["chip"] = _chip(_rate_color(last.get("month_value")))
+            kpis.append(card)
+            card = kpi(
                 f"{name} — 12m",
                 _pct(last.get("media_12m")),
                 "Média das taxas dos últimos 12 meses (janela móvel) — "
                 "a leitura de nível de juros que suaviza os movimentos "
                 "do Copom.",
-            ))
+            )
+            if last.get("media_12m") is not None:
+                card["chip"] = _chip(_rate_color(last.get("media_12m")))
+            kpis.append(card)
 
         # Union of all months (ASC) — one x axis shared by both charts.
         all_ym: list[str] = []
@@ -343,7 +384,7 @@ class JurosService:
                 s = by_slug.get(slug)
                 obs = {o["ref_date"]: o for o in s["observations"]} if s else {}
                 o = obs.get(ym, {})
-                row.append(_pct(o.get("month_value")))
+                row.append(_cell(o.get("month_value")))
                 m12 = o.get("media_12m")
                 if m12 is not None:
                     tips.append(f"{name} 12m: {_pct(m12)}")
@@ -395,17 +436,22 @@ class JurosService:
         first_year = labels[0][:4] if labels else ""
         last_year = labels[-1][:4] if labels else ""
 
-        kpis = [
-            kpi(f"{name} — mês", _pct(last.get("month_value")),
-                f"Taxa de {_br_month(last.get('ref_date'))} · "
-                f"média no ano: {_pct(last.get('media_no_ano'))}."),
-            kpi(f"{name} — média no ano", _pct(last.get("media_no_ano")),
-                f"Média das taxas de jan a "
-                f"{_br_month(last.get('ref_date'))} (o ano em curso)."),
-            kpi(f"{name} — 12m", _pct(last.get("media_12m")),
-                "Média das taxas dos últimos 12 meses (janela móvel). "
-                f"Fonte: {source}."),
-        ]
+        k_mes = kpi(f"{name} — mês", _pct(last.get("month_value")),
+                   f"Taxa de {_br_month(last.get('ref_date'))} · "
+                   f"média no ano: {_pct(last.get('media_no_ano'))}.")
+        if last.get("month_value") is not None:
+            k_mes["chip"] = _chip(_rate_color(last.get("month_value")))
+        k_med = kpi(f"{name} — média no ano", _pct(last.get("media_no_ano")),
+                    f"Média das taxas de jan a "
+                    f"{_br_month(last.get('ref_date'))} (o ano em curso).")
+        if last.get("media_no_ano") is not None:
+            k_med["chip"] = _chip(_rate_color(last.get("media_no_ano")))
+        k_12m = kpi(f"{name} — 12m", _pct(last.get("media_12m")),
+                    "Média das taxas dos últimos 12 meses (janela móvel). "
+                    f"Fonte: {source}.")
+        if last.get("media_12m") is not None:
+            k_12m["chip"] = _chip(_rate_color(last.get("media_12m")))
+        kpis = [k_mes, k_med, k_12m]
 
         # Meta Selic runs one month ahead when the next meta is already
         # announced — say so, or the extra point looks like a glitch.
@@ -451,21 +497,27 @@ class JurosService:
                 ["Ano", *_MONTH_LABELS],
                 matrix,
                 description=(
-                    "Matriz ano × mês da taxa efetiva (% a.a.). NÃO há "
-                    "coluna 'Ano' — juros são taxas, não acumulados a "
-                    "somar. Cores: vermelho=taxas baixas, branco=ponto "
-                    "médio do histórico, verde=taxas altas."
+                    "Matriz ano × mês da taxa efetiva (% a.a.) na "
+                    "escala de cores de juros (a mesma das faixas da "
+                    "inflação acumulada — leitura de postura: "
+                    "azuis=ultra frouxas, verdes=faixa neutra, "
+                    "vermelhos=restrictivas; passe o mouse para ler a "
+                    "faixa). NÃO há coluna 'Ano' — juros são taxas, não "
+                    "acumulados a somar. Para o poupador o CDI alto é "
+                    "bom rendimento — a cor lê o nível da taxa, não a "
+                    "bondade do mês."
                 ),
             ))
 
         # Full history table — newest first (static convention), sortable,
         # COLLAPSED (v1.23: the matrix above already answers the year
         # reads; the row-by-row ledger opens on demand).
+        # [v2.0.7] the three value cells chip through the family ladder.
         rows = [
             [_br_month(o["ref_date"]),
-             _pct(o.get("month_value")),
-             _pct(o.get("media_no_ano")),
-             _pct(o.get("media_12m"))]
+             _cell(o.get("month_value")),
+             _cell(o.get("media_no_ano")),
+             _cell(o.get("media_12m"))]
             for o in reversed(obs)
         ]
         tbl = table_section(

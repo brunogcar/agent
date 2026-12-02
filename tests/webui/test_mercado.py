@@ -194,8 +194,16 @@ def test_overview_table_diff_math(full):
     assert len(tbl["rows"]) == 15
     first = tbl["rows"][0]                       # mar/2026
     assert first[0]["text"] == "mar/2026"
-    assert first[1] == "0,62%"
-    assert first[2] == "1,20%"
+    assert first[1]["text"] == "0,62%"
+    assert first[2]["text"] == "1,20%"
+    # [v2.0.7] the Poupança cell chips through the family's OWN ladder
+    # (yield is income — higher is better) and the IPCA cell through
+    # the INFLAÇÃO mes ladder (0,62 → sage "Bom"; 1,20 → red "Muito
+    # alta": the losing month reads red on both readings).
+    assert first[1]["chip"]["range"] == "0,6 < X ≤ 0,7 — Bom"
+    assert first[1]["chip"]["bg"] == "#CDE7C9"
+    assert first[2]["chip"]["range"] == "X > 1,0 — Muito alta"
+    assert first[2]["chip"]["bg"] == "#EE1111"
     # HAND-COMPUTED: 0,62 − 1,20 = −0,58 (the losing-to-inflation month)
     assert first[3] == "-0,58"
     # the tooltip carries BOTH 12m readings
@@ -203,7 +211,9 @@ def test_overview_table_diff_math(full):
     assert "IPCA 12m: 5,60%" in first[0]["tooltip"]
     # a winning month carries the explicit +
     feb = tbl["rows"][1]                         # fev/2026
-    assert feb[1] == "0,65%" and feb[2] == "0,25%"
+    assert feb[1]["text"] == "0,65%" and feb[2]["text"] == "0,25%"
+    assert feb[1]["chip"]["range"] == "0,6 < X ≤ 0,7 — Bom"
+    assert feb[2]["chip"]["range"] == "0,2 < X ≤ 0,3 — Baixa"
     assert feb[3] == "+0,40"
     # the gap month (jul/2025) renders "-" honestly
     jul = [r for r in tbl["rows"] if
@@ -316,11 +326,19 @@ def test_index_view_matrix(full):
     # two year rows, newest first
     assert [r[0] for r in mx["rows"]] == ["2026", "2025"]
     row26 = mx["rows"][0]
-    assert row26[1]["text"] == "0,67"      # jan/2026
-    assert row26[3]["text"] == "0,62"      # mar/2026
+    assert row26[1]["text"] == "0,67%"     # jan/2026
+    assert row26[3]["text"] == "0,62%"     # mar/2026
     assert row26[4]["text"] == "-"         # abr/2026 — no data yet
-    # the Ano cell = the year's acumulado (1,94 — the LAST 2026 obs wins)
-    assert row26[-1]["text"] == "1,94"
+    # [v2.0.7] the cells read the family ladder (own scheme, yield is
+    # income): 0,67 → sage "Bom"; the gap month stays the plain "-".
+    assert row26[1]["bg"] == "#CDE7C9"
+    assert row26[1]["tooltip"] == "Faixa: 0,6 < X ≤ 0,7 — Bom"
+    assert row26[4] == {"text": "-"}
+    # the Ano cell = the year's acumulado (1,94 — the LAST 2026 obs
+    # wins) on the accumulated ladder AT THE YEAR'S OWN DEPTH (2026
+    # has 3 months of data → the 3-month edges, not the 12-month ones).
+    assert row26[-1]["text"] == "1,94%"
+    assert row26[-1]["tooltip"] == "Faixa: 1,625 < X ≤ 2,0 — Bom"
     # the gap month (jul/2025) renders "-"
     row25 = mx["rows"][1]
     assert row25[7]["text"] == "-"
@@ -332,9 +350,15 @@ def test_index_view_ledger(full):
     assert tbl["columns"] == ["Mês", "Rendimento (%)",
                               "Acumulado no ano (%)",
                               "Acumulado 12m (%)"]
-    # DESC — the newest first
+    # DESC — the newest first. [v2.0.7] the value cells chip through
+    # the family ladders (the YTD cell at its OWN month depth).
     assert tbl["rows"][0][0] == "mar/2026"
-    assert tbl["rows"][0][1] == "0,62%"
+    assert tbl["rows"][0][1]["text"] == "0,62%"
+    assert tbl["rows"][0][1]["chip"]["range"] == "0,6 < X ≤ 0,7 — Bom"
+    assert tbl["rows"][0][2]["text"] == "1,94%"
+    assert tbl["rows"][0][2]["chip"]["range"] == "1,625 < X ≤ 2,0 — Bom"
+    assert tbl["rows"][0][3]["text"] == "7,90%"
+    assert tbl["rows"][0][3]["chip"]["range"] == "6,5 < X ≤ 8,0 — Bom"
     assert len(tbl["rows"]) == 15
     assert "15 observações" in tbl["note"]
 
@@ -824,3 +848,193 @@ def test_fluxo_signline_segment_callback_installed():
         or "d.segment" in js
     # the table-side chip + the proventos yield chip shipped together
     assert "provYieldCell" in js and "cell.chip" in js
+
+
+# ── 12. [v2.0.7] the macro families wear the uploaded ladders ──────────────
+# "apply those color schemes to inflação ... also apply this everywhere
+# to inflation" + the juros viability check + the poupança own scheme.
+
+_INFL_OBS = {
+    "igp-m": [
+        {"ref_date": "2025-09", "month_value": 2.73,
+         "year_acumulado": 2.93, "acumulado_12m": 0.62},
+    ],
+    "ipca": [
+        {"ref_date": "2025-09", "month_value": 0.33,
+         "year_acumulado": 0.33, "acumulado_12m": 4.44},
+        {"ref_date": "2025-10", "month_value": -0.32,
+         "year_acumulado": 0.01, "acumulado_12m": 4.10},
+    ],
+    "inpc": [
+        {"ref_date": "2025-09", "month_value": 0.52,
+         "year_acumulado": 0.52, "acumulado_12m": 5.10},
+    ],
+}
+
+
+@pytest.fixture()
+def infl(monkeypatch):
+    """The inflation engine mocked — one observation per index."""
+    def _hist(slug="", limit=60):
+        return {"status": "ok", "slug": slug,
+                "observations": _INFL_OBS[slug]}
+    monkeypatch.setattr(imod, "_index_history", _hist)
+    from webui.services.inflation import InflationService
+    return InflationService()
+
+
+def test_inflacao_family_wears_the_sheets(infl):
+    """Every surface of the Inflação family chips through the two
+    uploaded sheets: the overview KPI cards (mês -> mes ladder, 12m ->
+    acumulado), the comparison table cells, and the per-index KPIs."""
+    ov = infl.overview()
+    by_label = {k["label"]: k for k in ov["kpis"]}
+    # the LAST observation wins: out/2025 IPCA -0,32 → salmon Deflação
+    assert by_label["IPCA — mês"]["chip"] == {
+        "bg": "#E8B4B0", "color": "#000",
+        "range": "X < 0 — Deflação"}
+    assert by_label["IPCA — 12m"]["chip"]["bg"] == "#2E7D1E"
+    assert by_label["IGP-M — mês"]["chip"]["bg"] == "#EE1111"  # 2,73 red
+    assert by_label["INPC — mês"]["chip"]["bg"] == "#C7DFC2"   # 0,52 normal
+    # the comparison table cells chip too (the columns: IGP-M · IPCA ·
+    # INPC — out/2025 IPCA -0,32 salmon)
+    tbl = [s for s in ov["sections"] if s["type"] == "table"][0]
+    october = tbl["rows"][0]                       # DESC — out first
+    assert october[1] == "-"                       # IGP-M has no out obs
+    assert october[2]["text"] == "-0,32%"
+    assert october[2]["chip"]["bg"] == "#E8B4B0"
+    # the per-index view: mês/ano/12m all chip (ano at its OWN depth)
+    view = infl.ipca()
+    by_label = {k["label"]: k for k in view["kpis"]}
+    assert by_label["IPCA — mês"]["chip"]["range"] == "X < 0 — Deflação"
+    assert by_label["IPCA — ano"]["chip"]["range"] == "0 ≤ X ≤ 1,0 — Quase zero"
+    assert by_label["IPCA — 12m"]["chip"]["range"] == "3,6 < X ≤ 4,8 — Na meta"
+    # the matrix cells read the sheets + the YTD at the year's depth
+    mx = [s for s in view["sections"] if s["type"] == "heatmap"][0]
+    row25 = mx["rows"][0]
+    assert row25[9]["text"] == "0,33%"
+    assert row25[9]["tooltip"] == "Faixa: 0,3 < X ≤ 0,4 — Na meta"
+    assert row25[10]["text"] == "-0,32%"
+    assert row25[10]["bg"] == "#E8B4B0"
+    # the ledger cells chip (the collapsed Histórico mensal)
+    hist = [s for s in view["sections"]
+            if s["type"] == "table" and s.get("collapsed")][0]
+    assert hist["rows"][0][1]["chip"]["bg"] == "#E8B4B0"   # out/2025
+    assert hist["rows"][1][1]["chip"]["bg"] == "#3A7A2A"  # set/2025
+
+
+def test_inflacao_matrix_ytd_reads_its_own_depth(infl):
+    """The year column (acumulado no ano) reads the accumulated ladder
+    scaled to the year's own month depth — the IGP-M set/2025 single
+    obs (2,93 at 9 months) reads the 9-month edges (3,6×9/12 = 2,7 …
+    4,8×9/12 = 3,6), never the 12-month ones (where 2,93 would be
+    "Baixa" blue)."""
+    view = infl.igpm()
+    mx = [s for s in view["sections"] if s["type"] == "heatmap"][0]
+    row25 = mx["rows"][0]
+    assert row25[-1]["text"] == "2,93%"
+    assert row25[-1]["tooltip"] == "Faixa: 2,7 < X ≤ 3,6 — Na meta"
+
+
+_JUROS_OBS = {
+    "selic": [
+        {"ref_date": "2025-09", "month_value": 14.90,
+         "media_no_ano": 14.01, "media_12m": 13.21},
+        {"ref_date": "2025-10", "month_value": 13.65,
+         "media_no_ano": 14.10, "media_12m": 13.57},
+    ],
+    "meta-selic": [
+        {"ref_date": "2025-09", "month_value": 15.00,
+         "media_no_ano": 14.11, "media_12m": 13.31},
+    ],
+    "cdi": [
+        {"ref_date": "2025-09", "month_value": 14.90,
+         "media_no_ano": 14.01, "media_12m": 13.21},
+    ],
+}
+
+
+@pytest.fixture()
+def jur(monkeypatch):
+    def _hist(slug="", limit=60):
+        return {"status": "ok", "slug": slug,
+                "observations": _JUROS_OBS[slug]}
+    monkeypatch.setattr(jmod, "_juros_history", _hist)
+    from webui.services.juros import JurosService
+    return JurosService()
+
+
+def test_juros_family_wears_the_stance_ladder(jur):
+    """Every Juros surface chips through the rate-level ladder (the
+    inflation accumulated sheet's edges with juros' own stance words):
+    KPI cards, comparison cells, matrix and ledger."""
+    ov = jur.overview()
+    by_label = {k["label"]: k for k in ov["kpis"]}
+    assert by_label["Selic — mês"]["chip"]["range"] == "X > 12,0 — Muito elevada"
+    assert by_label["Selic — 12m"]["chip"]["bg"] == "#F70D0D"
+    assert by_label["Meta Selic — mês"]["chip"]["bg"] == "#F70D0D"
+    tbl = [s for s in ov["sections"] if s["type"] == "table"][0]
+    assert tbl["rows"][0][1]["chip"]["bg"] == "#F70D0D"
+    view = jur.selic()
+    by_label = {k["label"]: k for k in view["kpis"]}
+    assert by_label["Selic — média no ano"]["chip"]["range"] == \
+        "X > 12,0 — Muito elevada"
+    mx = [s for s in view["sections"] if s["type"] == "heatmap"][0]
+    assert mx["rows"][0][9]["tooltip"] == "Faixa: X > 12,0 — Muito elevada"
+    hist = [s for s in view["sections"]
+            if s["type"] == "table" and s.get("collapsed")][0]
+    assert hist["rows"][0][1]["chip"]["bg"] == "#F70D0D"
+    assert hist["rows"][0][2]["chip"]["bg"] == "#F70D0D"
+
+
+# ── 13. [v2.0.7] the Ações Evolução legend + distribution table ────────────
+
+def test_acoes_evolution_legend_and_distribution_table(monkeypatch):
+    """The legend carries the numeric range ONLY (color box + range,
+    never 'Penny'/'Baixa' — the user's ask) and the Distribuição por
+    data table reads 6 bands from < R$ 1 to ≥ R$ 100 with COLOR-BOX
+    headers (the palette colors of the band, the range in the tooltip)
+    and COUNTS of ações (never %)."""
+    import webui.services.acoes as acoesmod
+    # two snapshots — 2026-01 with 1 stock at 0.99 (< R$ 1), 2026-02
+    # with stocks at 0.99 / 3.00 / 3.50 / 60 / 400
+    monkeypatch.setattr(acoesmod, "_price_history", lambda: {
+        "status": "ok",
+        "dates": ["2026-01-05", "2026-02-05"],
+        "prices": [[0.99], [0.99, 3.00, 3.50, 60.0, 400.0]],
+        "counts": [1, 5],
+    })
+    svc = acoesmod.AcoesService()
+    d = svc.evolucao()
+
+    # the chart legends: numeric-only labels, verdict words gone
+    charts = [s for s in d["sections"] if s["type"] == "chart"]
+    for ch in charts:
+        labels = [ds["label"] for ds in ch["chart_data"]["data"]["datasets"]]
+        assert "Penny" not in " ".join(labels)
+        assert "Baixa" not in " ".join(labels)
+        assert labels[0] == "< 1" and labels[2] == "2–5"
+        assert labels[-1] == "≥ 300"
+
+    # the KPI reads the numeric form
+    by_label = {k["label"]: k for k in d["kpis"]}
+    assert by_label["Faixa Mais Comum — Hoje"]["value"] == "R$ 2–5"
+
+    # the table: 6 color-box band headers + counts
+    tbl = [s for s in d["sections"] if s["type"] == "table"][0]
+    cols = tbl["columns"]
+    assert cols[0] == "Data" and cols[1] == "Ações"
+    assert cols[-1] == "Preço Médio (R$)"
+    boxes = cols[2:8]
+    assert len(boxes) == 6
+    assert boxes[0] == {"box": ["#dc2626"],
+                        "tooltip": "Faixa de preço: < R$ 1"}
+    assert boxes[1]["box"] == ["#ef4444", "#f8bbd0"]
+    assert "1–2, 2–5" in boxes[1]["tooltip"]
+    assert boxes[5]["box"][0] == "#1e3a8a" and len(boxes[5]["box"]) == 7
+    # fev/2026: 1 × <1, 2 × 1–5, 0 × 5–15, 0 × 15–50, 1 × 50–100, 1 × ≥100
+    feb = tbl["rows"][0]
+    assert feb[1] == "5"
+    assert feb[2:8] == ["1", "2", "0", "0", "1", "1"]
+    assert feb[8] == "R$ 93,50"
+    assert "2–5: 2 ações" in feb[0]["tooltip"]

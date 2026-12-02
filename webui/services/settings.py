@@ -196,6 +196,22 @@ SCHEMA: list[dict[str, Any]] = [
                     {"value": "en-US", "label": "English (US)"}],
         "help": "Traduz o shell da interface (o conteúdo de dados é pt-BR).",
     },
+    # [v2.0.7] The roadmap's "theme accent color" — user-selectable accent
+    # via CSS variable override (app.css's [data-accent] blocks override
+    # --brand/--accent/--brand-dim per theme), cookie-backed exactly like
+    # ui.theme (Set-Cookie on save + reload; the charts sample the vars
+    # on render, so the accent reaches them too).
+    {
+        "key": "ui.accent", "section": "Aparência",
+        "label": "Cor de destaque",
+        "type": "select", "default": "teal",
+        "options": [{"value": "teal", "label": "Turquesa (padrão)"},
+                    {"value": "blue", "label": "Azul"},
+                    {"value": "violet", "label": "Violeta"},
+                    {"value": "orange", "label": "Laranja"}],
+        "help": "A cor de destaque da interface (links, botões, focos, "
+                "charts). Aplica ao salvar.",
+    },
     # ── Logs ──
     {
         "key": "logs.level", "section": "Logs",
