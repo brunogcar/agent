@@ -18,9 +18,9 @@ options opening tabs" round):
   - Alt+1..9 switch tabs, "/" focuses the search box (SD.Next's
     keyboard-shortcut setting, ported as fixed bindings in app.js).
   - ?v=101 (app.js/app.css — the 2.0.1 URL-contract round).
-  - ?v=106 (app.js/app.css — the v2.0.8 review round: the flight-gen
-    guards, the self-state popstates, the sort/+-units parser, the
-    setMonth/UTC chart-range fix; the 8-boxes-one-row overview grid).
+  - ?v=107 (app.js/app.css — the v2.0.9 total-return round: the delta
+    cells + the horizontal composition chart, the accent reload/dropdown,
+    the catch-gen guards, the dead-retry fix; the Caixa/Agenda views).
 [WebUI v2] Changes:
   - Cache-busting query strings on all static URLs (prevents browser caching stale JS/CSS)
   - Favicon link
@@ -316,7 +316,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=106">
+  <link rel="stylesheet" href="/static/css/app.css?v=107">
 </head>
 <body>
   <div class="app-shell">
@@ -351,7 +351,11 @@ options opening tabs" round):
         <div class="topbar-actions">
           {# Theme toggle — button sets the cookie + reloads (charts sample
              colors at render time, so a live switch would leave them with
-             the old palette). [v1.5] was <a href="?theme="> — dead param. #}
+             the old palette). [v1.5] was <a href="?theme="> — dead param.
+             [v2.0.9] The ACCENT entries join the dropdown — the color of
+             the chrome (títulos de seção, abas ativas, links, focos),
+             cookie-backed exactly like the theme (the v2.0.7 feature
+             the user couldn't find: it only lived in Configurações). #}
           <div class="theme-switcher" x-data="{ open: false }">
             <button @click="open = !open" class="icon-btn" aria-label="Trocar tema">🎨</button>
             <div x-show="open" class="dropdown" @click.outside="open = false">
@@ -359,6 +363,15 @@ options opening tabs" round):
               <button class="dropdown-item"
                       onclick="document.cookie='webui_theme={{ th.id }};path=/;max-age=31536000'; location.reload();">
                 {{ th.name }}
+              </button>
+              {% endfor %}
+              <div class="dropdown-sep" role="separator"></div>
+              <div class="dropdown-head">Cor de destaque</div>
+              {% for ac in accents %}
+              <button class="dropdown-item"
+                      {% if ac.id == accent %}style="font-weight:700"{% endif %}
+                      onclick="document.cookie='webui_accent={{ ac.id }};path=/;max-age=31536000'; location.reload();">
+                {{ ac.name }}{% if ac.id == accent %} ✓{% endif %}
               </button>
               {% endfor %}
             </div>
@@ -465,6 +478,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=106"></script>
+  <script src="/static/js/app.js?v=107"></script>
 </body>
 </html>

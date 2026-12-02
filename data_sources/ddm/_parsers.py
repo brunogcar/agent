@@ -202,3 +202,31 @@ def parse_mes_ano(value) -> str:
     if not month_num:
         return ""
     return f"{year}-{month_num}"
+
+
+def months_apart(a: str, b: str) -> int | None:
+    """[v2.0.9] Consecutive-calendar-month distance between two
+    'YYYY-MM' refs: '2026-04' vs '2026-05' -> 1; '2026-04' vs
+    '2026-06' -> 2 (a GAP — the YTD-continuity checks the DDM fetchers
+    ride). None when either key is malformed — callers treat that as
+    a gap (the skills/bcb/macro/helpers.py precedent, shared rule).
+    """
+    try:
+        ya, ma = int(a[:4]), int(a[5:7])
+        yb, mb = int(b[:4]), int(b[5:7])
+        return (yb * 12 + mb) - (ya * 12 + ma)
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
+def consecutive_months(ref_dates: list) -> bool:
+    """[v2.0.9] True when the 'YYYY-MM' refs are EXACTLY consecutive
+    calendar months — a missing month inside the list breaks the chain
+    (the incomplete-acumulado guard: twelve AVAILABLE observations
+    spanning 13 calendar months are not a 12-month window; a year with
+    Jan+Mar but no Feb is not a year-to-date)."""
+    for i in range(len(ref_dates) - 1):
+        m = months_apart(str(ref_dates[i]), str(ref_dates[i + 1]))
+        if m != 1:
+            return False
+    return True

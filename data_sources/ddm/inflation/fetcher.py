@@ -124,6 +124,25 @@ def parse_historical_table(html: str) -> list[dict]:
 
     # DDM rows are DESC (Jul/2026, Jun/2026, ...) - reverse to ASC.
     rows.reverse()
+
+    # [v2.0.9] YTD-CONTINUITY (the external review round's finding —
+    # the SITE's acumulados bridge gaps): DDM computes year_acumulado
+    # and acumulado_12m on its own table, but a month missing from
+    # the parse (a scrape gap mid-year) makes the shipped year-to-date
+    # a BRIDGED number that still looks complete. The fetcher now
+    # validates what it parsed: a year whose months (up to each row)
+    # are not CONSECUTIVE calendar months carries year_acumulado=None
+    # (absence, not a wrong number); an acumulado_12m whose 12-window
+    # does not span exactly 12 consecutive months is None too.
+    from data_sources.ddm._parsers import consecutive_months
+    refs = [r["ref_date"] for r in rows]
+    for i, row in enumerate(rows):
+        year = row["ref_date"][:4]
+        year_refs = [d for d in refs[:i + 1] if d.startswith(f"{year}-")]
+        if not consecutive_months(year_refs):
+            row["year_acumulado"] = None
+        if i >= 11 and not consecutive_months(refs[i - 11:i + 1]):
+            row["acumulado_12m"] = None
     return rows
 
 

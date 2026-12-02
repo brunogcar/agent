@@ -630,10 +630,17 @@ class ProventosService:
         # had only a lower bound, inflating ttm_total/yield/payout. The
         # trailing window is now cutoff ≤ event_date ≤ today.
         cutoff = (today_dt - timedelta(days=365)).isoformat()
+        # [v2.0.9] EX-DATE ONLY (the external review round's P2): the
+        # card reads "Proventos 12M (data-ex)" — an event whose
+        # event_date fell back to a PAYMENT/approval date (no ex-date
+        # shipped) used to enter the trailing window without an
+        # ex-date to belong to it on. The fallback date stays for
+        # display/ordering; the TTM window demands a real ex_date.
         ttm_total = sum(e["rate"] for e in events
                         if e["rate"] is not None
-                        and e["event_date"] >= cutoff
-                        and e["event_date"] <= today)
+                        and e.get("ex_date")
+                        and e["ex_date"] >= cutoff
+                        and e["ex_date"] <= today)
         yield_ttm = (ttm_total / last_price) if (last_price and last_price > 0) else None
 
         # [v1.28.9] Payout (TTM) = proventos por ação (12M) ÷ LPA (12M).
@@ -658,6 +665,11 @@ class ProventosService:
         years = sorted({e["year"] for e in events if e["year"]})
         year_totals = {y: sum(self._type_totals(events, y).values()) for y in years}
         complete_years = [y for y in years if y < today_dt.year]
+        # [v2.0.9] The 5A average is over the EVENT-BEARING years (the
+        # external review round's P2: a no-dividend year is not
+        # distinguishable from a coverage gap, so zero-filling it would
+        # invent precision) — the card LABELS it honestly now and the
+        # tooltip discloses WHICH years the average rode.
         last5 = complete_years[-5:]
         avg_5y = (sum(year_totals[y] for y in last5) / len(last5)) if last5 else None
         freq = (len(events) / len(years)) if years else None
@@ -667,7 +679,13 @@ class ProventosService:
                           key=lambda e: e["pay_date"])
         next_ev = upcoming[0] if upcoming else None
         past = [e for e in events if e["pay_date"] and e["pay_date"] <= today]
-        last_ev = past[-1] if past else None
+        # [v2.0.9] The LAST PAID event by PAYMENT date (the external
+        # review round's P2): the list is sorted by event_date (the
+        # ex-date fallback order), so past[-1] could name an older
+        # payment whose ex-date came later. max() by pay_date reads
+        # "the most recent cash that landed".
+        last_ev = max(past, key=lambda e: e["pay_date"],
+                      default=None) if past else None
 
         next_val = _fmt_rate(next_ev["rate"]) if next_ev else "—"
         kpis = [
@@ -682,8 +700,17 @@ class ProventosService:
                       "Soma dos valores por ação com data-ex nos últimos 365 "
                       "dias — proventos com ex-data futura já anunciados "
                       "ficam de fora (estão no Próximo Pagamento)."),
-            self._kpi("Média Anual (5A)", avg_5y, "brl_full", "BRL",
-                      "Média do total anual por ação nos 5 últimos anos completos."),
+            # [v2.0.9] The honest 5A label (the external review round's
+            # finding): the average rides the EVENT-BEARING years (a
+            # no-dividend year is indistinguishable from a coverage
+            # gap) — the label says so and the tooltip names the years.
+            self._kpi("Média dos Anos com Eventos (5A)", avg_5y, "brl_full", "BRL",
+                      "Média do total anual por ação nos 5 anos COMPLETOS "
+                      "mais recentes QUE TIVERAM eventos ("
+                      + ("; ".join(str(y) for y in last5) if last5 else "sem histórico")
+                      + ") — anos sem distribuição não são zero (não dá "
+                      "para distinguir de lacuna de cobertura), ficam "
+                      "fora da média."),
             self._kpi("Frequência",
                       f"{freq:.1f}".replace(".", ",") + " /ano" if freq else None,
                       "text", "", "Eventos por ano (média de todo o histórico)."),

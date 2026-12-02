@@ -257,6 +257,44 @@ def delete_tx(tx_id: Id):
     return res if res.get("ok") else _bad(res, status_code=res.get("status", 404))
 
 
+# ── fund movements — aportes/retiradas [v2.0.9] ───────────────────────────────
+
+@router.get("/funds")
+def get_funds(scope: str = "all"):
+    """The 💰 Caixa view: movements + the ledger KPIs (saldo, aportes,
+    retiradas, proventos creditados, compras, vendas)."""
+    if not _SCOPE_RE.match(scope or ""):
+        return JSONResponse(
+            {"_error": "Escopo inválido — use all, user:<id> ou "
+                       "account:<id>."}, status_code=400)
+    from webui.services.portfolio_perf import funds_report
+    return JSONResponse(funds_report(scope))
+
+
+@router.post("/funds")
+async def create_fund(request: Request):
+    body = await _json_body(request)
+    if body is None:
+        return _bad({"_error": "Corpo inválido — esperado um objeto JSON."})
+    res = await run_in_threadpool(_svc.create_fund, body)
+    return res if res.get("ok") else _bad(res, status_code=res.get("status", 400))
+
+
+@router.put("/funds/{fund_id}")
+async def update_fund(request: Request, fund_id: Id):
+    body = await _json_body(request)
+    if body is None:
+        return _bad({"_error": "Corpo inválido — esperado um objeto JSON."})
+    res = await run_in_threadpool(_svc.update_fund, fund_id, body)
+    return res if res.get("ok") else _bad(res, status_code=res.get("status", 400))
+
+
+@router.delete("/funds/{fund_id}")
+def delete_fund(fund_id: Id):
+    res = _svc.delete_fund(fund_id)
+    return res if res.get("ok") else _bad(res, status_code=res.get("status", 404))
+
+
 # ── notas de corretagem — import (PDF → preview → commit) [v1.22.2] ──────────
 
 @router.post("/import/nota")
@@ -438,12 +476,28 @@ def get_position_detail(scope: str = "all", ticker: str = ""):
 
 @router.get("/performance")
 def get_performance(scope: str = "all"):
-    """TWR/XIRR vs CDI/IBOV/S&P500 + the patrimônio curve (roadmap 4)."""
+    """TWR/XIRR vs CDI/IBOV/S&P500 + the patrimônio curve (roadmap 4).
+
+    [v2.0.9] The total-return twins (TWR/XIRR + proventos + caixa) ride
+    the same payload; the price cards stay beside them.
+    """
     bad = _scope_or_400(scope)
     if bad:
         return bad
     from webui.services.portfolio_perf import performance_report
     return _report(performance_report, scope)
+
+
+@router.get("/agenda")
+def get_agenda(scope: str = "all"):
+    """[v2.0.9] The 📅 Agenda — upcoming ex-dates + payment dates with
+    the estimated gross/net amounts per account and ticker (roadmap's
+    dividend-cashflow-calendar item)."""
+    bad = _scope_or_400(scope)
+    if bad:
+        return bad
+    from webui.services.portfolio_provents import agenda_report
+    return _report(agenda_report, scope)
 
 
 @router.get("/allocation")

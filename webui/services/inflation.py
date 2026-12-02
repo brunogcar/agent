@@ -429,7 +429,23 @@ class InflationService:
         tbl["sortable"] = True
         sections.append(tbl)
 
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.0.9] The inline freshness line (openai's roadmap
+        # #3): the source, the last observation, the last sync
+        # + the missing-month warning — above the KPIs.
+        from webui.services.freshness import freshness_line
+        from skills._freshness import get_freshness
+        try:
+            _fr = freshness_line([{"label": "DDM Inflação",
+                                   "sync": "ddm-inflation",
+                                   "last_obs": (series[0].get('observations') or [{}])[-1].get('ref_date') if series else None,
+                                   "monthly": True}],
+                                  get_freshness())
+        except Exception:
+            _fr = None
+        out = {"status": "ok", "kpis": kpis, "sections": sections}
+        if _fr:
+            out["freshness"] = _fr
+        return out
 
     # ── Per-index views (IGP-M / IPCA / INPC) ───────────────────────────────
     def _index_view(self, slug: str) -> dict[str, Any]:

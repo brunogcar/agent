@@ -1035,8 +1035,16 @@ def test_acoes_evolution_legend_and_distribution_table(monkeypatch):
         labels = [ds["label"] for ds in ch["chart_data"]["data"]["datasets"]]
         assert "Penny" not in " ".join(labels)
         assert "Baixa" not in " ".join(labels)
-        assert labels[0] == "< 1" and labels[2] == "2–5"
-        assert labels[-1] == "≥ 300"
+        if ch.get("chart_data", {}).get("options", {}).get("indexAxis") == "y":
+            # [v2.0.9] the HORIZONTAL composition chart (the uploaded
+            # evolucao.png style): the 16 GROUPED ranges, the ≥ 100 tail
+            # under one label.
+            assert labels[0] == "< 1" and labels[2] == "2–5"
+            assert labels[-1] == "≥ 100"
+        else:
+            # the vertical % chart keeps the palette's 22 own labels
+            assert labels[0] == "< 1" and labels[2] == "2–5"
+            assert labels[-1] == "≥ 300"
 
     # the KPI reads the numeric form
     by_label = {k["label"]: k for k in d["kpis"]}
@@ -1065,8 +1073,35 @@ def test_acoes_evolution_legend_and_distribution_table(monkeypatch):
     # fev/2026 (prices 0,99 / 3,00 / 3,50 / 60 / 400): one per own
     # range — 60,0 lands in 60–70 (the half-open 50–60 band is < 60).
     feb = tbl["rows"][0]
-    assert feb[1] == "5"
-    assert feb[2:18] == ["1", "0", "2", "0", "0", "0", "0", "0",
-                         "0", "0", "0", "1", "0", "0", "0", "1"]
+    # [v2.0.9] the TOP row (the most recent date) carries the day's
+    # movement per column — "+N" green / "-N" red BEFORE the count
+    # (the user's ask): the total +4 (1 → 5 ações), the < R$ 1 range
+    # +0 (unchanged — plain cell), the 2–5 range +2.
+    assert feb[1] == {"text": "5", "delta": {"text": "+4", "dir": 1},
+                      "tooltip": "Total de ações listadas: 1 → 5 ações vs "
+                                 "o snapshot anterior (05/01/2026) — 4 a "
+                                 "mais."}
+    assert feb[2] == "1"                      # unchanged — no delta rider
+    assert feb[3] == "0"                       # 1–2: 0 → 0, flat too
+    assert feb[4] == {"text": "2", "delta": {"text": "+2", "dir": 1},
+                      "tooltip": "Faixa R$ 2–5: 0 → 2 ações vs o snapshot "
+                                 "anterior (05/01/2026) — 2 a mais."}
+    assert feb[5:13] == ["0", "0", "0", "0", "0", "0", "0", "0"]
+    assert feb[13] == {"text": "1", "delta": {"text": "+1", "dir": 1},
+                       "tooltip": "Faixa R$ 60–70: 0 → 1 ações vs o "
+                                  "snapshot anterior (05/01/2026) — 1 a "
+                                  "mais."}
+    assert feb[14:17] == ["0", "0", "0"]
+    assert feb[17] == {"text": "1", "delta": {"text": "+1", "dir": 1},
+                       "tooltip": "Faixa ≥ R$ 100: 0 → 1 ações vs o "
+                                  "snapshot anterior (05/01/2026) — 1 a "
+                                  "mais."}
     assert feb[18] == "R$ 93,50"
     assert "2–5: 2 ações" in feb[0]["tooltip"]
+    # jan/2026 (the earlier snapshot): NO deltas — only the last date
+    # carries the movement (the user: "just for the last date, top on
+    # the table").
+    jan = tbl["rows"][1]
+    assert jan[1] == "1"
+    assert jan[2:18] == ["1", "0", "0", "0", "0", "0", "0", "0",
+                         "0", "0", "0", "0", "0", "0", "0", "0"]

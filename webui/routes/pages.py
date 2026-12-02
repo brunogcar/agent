@@ -97,6 +97,19 @@ def _ctx(request: Request, **extra) -> dict:
         "theme": theme,
         "accent": accent,
         "themes": available_themes(),
+        # [v2.0.9] The accent's own dropdown entries — the 🎨 switcher
+        # carries them beside the themes (the user looked for the
+        # accent exactly there: "when i change theme…"); base.html's
+        # onclick sets the webui_accent cookie + reloads, the same
+        # pattern the theme entries ride.
+        "accents": [
+            {"id": a, "name": n} for a, n in (
+                ("teal", "Turquesa"),
+                ("blue", "Azul"),
+                ("violet", "Violeta"),
+                ("orange", "Laranja"),
+            ) if a in UI_ACCENTS
+        ],
         "theme_css": render_all_themes_css(),
         "t": lambda key, **fmt: t(key, locale=locale, **fmt),
         "_": lambda key, **fmt: t(key, locale=locale, **fmt),

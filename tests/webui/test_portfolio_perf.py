@@ -41,7 +41,9 @@ def test_twr_single_position_tracks_market(svc, monkeypatch):
     _fake_prices(monkeypatch, {"PETR4": [
         ("2026-01-05", 10.0), ("2026-06-30", 11.0), ("2026-11-01", 12.0)]})
     import webui.services.portfolio_perf as pp
-    monkeypatch.setattr(pp, "_cdi_daily", lambda f, t: [])
+    monkeypatch.setattr(pp, "_cdi_daily",
+                       lambda f, t: ([], {"source": "sgs-diária",
+                                          "coverage": 0.0}))
     rep = pp.performance_report("all")
     # V(01-05)=1000 → final V(today)=1200 (last close ≤ today): +20%
     assert rep["twr_total"] == pytest.approx(0.20, abs=1e-6)
@@ -56,7 +58,9 @@ def test_twr_sell_alpha_case(svc, monkeypatch):
     _fake_prices(monkeypatch, {"PETR4": [
         ("2026-01-05", 10.0), ("2026-03-10", 10.5), ("2026-12-30", 10.5)]})
     import webui.services.portfolio_perf as pp
-    monkeypatch.setattr(pp, "_cdi_daily", lambda f, t: [])
+    monkeypatch.setattr(pp, "_cdi_daily",
+                       lambda f, t: ([], {"source": "sgs-diária",
+                                          "coverage": 0.0}))
     rep = pp.performance_report("all")
     # sub-period 1: V(03-10)=525, CF=−600 → (525+600)/1000 − 1 = +12.5%
     # final leg: V(today)=525 / 525 → 0. Total = +12.5%
@@ -70,7 +74,9 @@ def test_twr_normal_case_unchanged(svc, monkeypatch):
     _fake_prices(monkeypatch, {"PETR4": [
         ("2026-01-05", 10.0), ("2026-06-30", 11.0), ("2026-11-01", 12.0)]})
     import webui.services.portfolio_perf as pp
-    monkeypatch.setattr(pp, "_cdi_daily", lambda f, t: [])
+    monkeypatch.setattr(pp, "_cdi_daily",
+                       lambda f, t: ([], {"source": "sgs-diária",
+                                          "coverage": 0.0}))
     rep = pp.performance_report("all")
     assert rep["twr_total"] == pytest.approx(0.20, abs=1e-6)
     assert rep["twr_annual"] is not None
@@ -94,7 +100,9 @@ def test_twr_sign_flip_is_json_not_500(svc, monkeypatch):
     _fake_prices(monkeypatch, {"PETR4": [
         (d1, 1.0), (d2, 0.50), (today.isoformat(), 0.50)]})  # closed 0,50
     import webui.services.portfolio_perf as pp
-    monkeypatch.setattr(pp, "_cdi_daily", lambda f, t: [])
+    monkeypatch.setattr(pp, "_cdi_daily",
+                       lambda f, t: ([], {"source": "sgs-diária",
+                                          "coverage": 0.0}))
     rep = pp.performance_report("all")
     assert rep["twr_total"] is None          # undefined, not a number
     assert rep["twr_annual"] is None
@@ -121,7 +129,9 @@ def test_xirr_hand_computed(svc, monkeypatch):
     _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
     _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
     import webui.services.portfolio_perf as pp
-    monkeypatch.setattr(pp, "_cdi_daily", lambda f, t: [])
+    monkeypatch.setattr(pp, "_cdi_daily",
+                       lambda f, t: ([], {"source": "sgs-diária",
+                                          "coverage": 0.0}))
     rep = pp.performance_report("all")
     # flows: −1000 (2026-01-05), +1000 (today, flat book). The annual
     # XIRR of a flat round-trip over N days ≈ 0 — the book returned
@@ -137,8 +147,11 @@ def test_cdi_daily_compounds(svc, monkeypatch):
     _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
     import webui.services.portfolio_perf as pp
     # 2 days of 0.05% a.d. → 1.0005² − 1
-    monkeypatch.setattr(pp, "_cdi_daily", lambda f, t: [
-        ("2026-01-05", 1.0005), ("2026-01-06", 1.0005)])
+    monkeypatch.setattr(pp, "_cdi_daily",
+                       lambda f, t: ([("2026-01-05", 1.0005),
+                                      ("2026-01-06", 1.0005)],
+                                     {"source": "sgs-diária",
+                                      "coverage": 1.0}))
     rep = pp.performance_report("all")
     assert rep["cdi_total"] == pytest.approx(1.0005 ** 2 - 1.0, abs=1e-12)
 
@@ -153,7 +166,9 @@ def test_ibov_bova11_proxy(svc, monkeypatch):
         "BOVA11": [("2026-01-05", 100.0), ("2026-11-01", 110.0)],
     })
     import webui.services.portfolio_perf as pp
-    monkeypatch.setattr(pp, "_cdi_daily", lambda f, t: [])
+    monkeypatch.setattr(pp, "_cdi_daily",
+                       lambda f, t: ([], {"source": "sgs-diária",
+                                          "coverage": 0.0}))
     rep = pp.performance_report("all")
     assert rep["ibov_total"] == pytest.approx(0.10, abs=1e-6)
     assert rep["curve"]["ibov"][0] == rep["curve"]["patrimonio"][0]
@@ -167,7 +182,9 @@ def test_ivvb11_proxy_and_curve(svc, monkeypatch):
         "IVVB11": [("2026-01-05", 400.0), ("2026-11-01", 440.0)],
     })
     import webui.services.portfolio_perf as pp
-    monkeypatch.setattr(pp, "_cdi_daily", lambda f, t: [])
+    monkeypatch.setattr(pp, "_cdi_daily",
+                       lambda f, t: ([], {"source": "sgs-diária",
+                                          "coverage": 0.0}))
     rep = pp.performance_report("all")
     assert rep["ivvb_total"] == pytest.approx(0.10, abs=1e-6)
     assert rep["curve"]["ivvb"][0] == rep["curve"]["patrimonio"][0]

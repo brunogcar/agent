@@ -262,6 +262,49 @@ def _grouped_counts(counts_row: list[int]) -> list[int]:
     return [sum(counts_row[i] for i in idx) for _name, idx in _GROUP_SPECS]
 
 
+# [v2.0.9] The 16 grouped columns' chart colors — one color per group
+# for the HORIZONTAL composition chart (the user's uploaded evolucao.png
+# style): every single-range group wears its own palette color; the
+# ≥ R$ 100 tail wears ONE blue from the palette's own high-ticket
+# family (the image's "100 < X" band).
+_GROUP_CHART_COLORS: list[str] = [
+    (_PALETTE[idx[0]][2] if len(idx) == 1 else "#3b82f6")
+    for _name, idx in _GROUP_SPECS
+]
+
+
+def _grouped_shares(counts_row: list[int], total: int) -> list[float]:
+    """The 16 grouped columns' % of the total for one date — the
+    horizontal chart's data row. Computed from the GROUPED counts ÷
+    the date's total (not by summing the per-range rounded shares), so
+    the 16 values sum to exactly 100 per date — the axis pins there."""
+    if not total:
+        return [0.0] * len(_GROUP_SPECS)
+    return [round(100.0 * g / total, 2) for g in _grouped_counts(counts_row)]
+
+
+def _delta_cell(value: int, delta: int, prev_date: str, label: str,
+                ) -> dict[str, Any] | int:
+    """[v2.0.9] One evolução-table cell: the count, prefixed by the
+    day's movement vs the previous snapshot when it moved ("+3" green /
+    "-1" red, a space, then the count — the user's ask: 'add before in
+    each column like +3 (green) or -1 (red) and a space before the
+    quantity'). A flat int rides when nothing moved — plain cell."""
+    if not delta:
+        return _int(value)
+    return {
+        "text": _int(value),
+        "delta": {
+            "text": ("+" if delta > 0 else "-") + _int(abs(delta)),
+            "dir": 1 if delta > 0 else -1,
+        },
+        "tooltip": (f"{label}: {_int(value - delta)} → {_int(value)} ações "
+                    f"vs o snapshot anterior ({_fmt_data(prev_date)}) — "
+                    f"{_int(abs(delta))} a "
+                    f"{'mais' if delta > 0 else 'menos'}."),
+    }
+
+
 def _top3_ranges(counts_row: list[int], ranges: list[dict[str, Any]],
                  total: int) -> str:
     """The 3 most populated ranges of one date — the Data cell tooltip.
@@ -613,6 +656,11 @@ class AcoesService:
         # range in the tooltip) and the cells carrying the NUMBER OF
         # AÇÕES in each column (counts, not % — the % lives in the 100%
         # chart above).
+        # [v2.0.9] The user's delta ask: the TOP row (the most recent
+        # date — the table opens newest-first) carries, in each column,
+        # the day's movement vs the PREVIOUS snapshot — "+3" (green) or
+        # "-1" (red) BEFORE the count, a space between; just the last
+        # date, just the top of the table.
         tbl_rows: list[list[Any]] = []
         for i in reversed(range(n)):
             d = dates[i]
@@ -621,11 +669,27 @@ class AcoesService:
             day_prices = [p for p in (prices_by_date[i] or [])
                           if p is not None]
             tip = _top3_ranges(c_row, ranges, total)
+            # [v2.0.9] the deltas ride ONLY the most recent date — and
+            # only when a previous snapshot exists to diff against.
+            is_last = (i == n - 1)
+            if is_last and n >= 2:
+                g_now = _grouped_counts(c_row)
+                g_prev = _grouped_counts(snap["counts"][i - 1])
+                cells = [_delta_cell(
+                             v, v - p, dates[i - 1],
+                             "Faixa " + _GROUP_SPECS[gi][0])
+                         for gi, (v, p) in enumerate(zip(g_now, g_prev))]
+                total_cell = _delta_cell(
+                    total, total - snap["totals"][i - 1], dates[i - 1],
+                    "Total de ações listadas")
+            else:
+                cells = [_int(v) for v in _grouped_counts(c_row)]
+                total_cell = _int(total)
             tbl_rows.append([
                 {"text": _fmt_data(d),
                  "tooltip": f"Faixas mais comuns: {tip}." if tip else ""},
-                _int(total),
-                *[_int(v) for v in _grouped_counts(c_row)],
+                total_cell,
+                *cells,
                 _brl(mean(day_prices)) if day_prices else "—",
             ])
         tbl = table_section(
@@ -648,6 +712,11 @@ class AcoesService:
                 "gráfico 100% acima; o ⓘ da data carrega as 3 faixas "
                 "mais comuns do dia). Mais recentes primeiro — clique "
                 "no cabeçalho para ordenar."
+                + ("" if n < 2 else " A linha de cima (o snapshot mais "
+                   "recente) abre com o movimento do dia por coluna: "
+                   "+N (verde) entraram na faixa / −N (vermelho) "
+                   "saíram, o total depois do espaço — só na última "
+                   "data, só no topo.")
             ),
             note=(
                 "O histórico cresce um ponto por sincronização da fonte "
@@ -666,18 +735,72 @@ class AcoesService:
         sections.append(tbl)
 
         if n >= 2:
-            sections.append(_evolution_chart(
-                "Evolução — Nº de Ações por Faixa",
-                _area_datasets(snap, snap["counts"]),
-                dates, "Número de ações", " ações",
+            # [v2.0.9] The user's replacement ask: the old ABSOLUTE-counts
+            # chart ("Evolução — Nº de Ações por Faixa") gives way to the
+            # uploaded evolucao.png's style — the HORIZONTAL 100% stacked
+            # composition: one row per date (the most recent ON TOP, like
+            # the image), the 16 grouped faixas stacked left-to-right
+            # (cheap on the left → expensive on the right), the % axis
+            # pinned at 0–100 on the bottom. "With that one is easier to
+            # see the % of each range."
+            h_labels = list(reversed(dates))     # newest first (top)
+            h_data: list[list[float]] = [
+                _grouped_shares(snap["counts"][i], snap["totals"][i])
+                for i in reversed(range(n))
+            ]
+            h_datasets: list[dict[str, Any]] = [
+                {
+                    # the dataset/legend label is the NUMERIC range only,
+                    # compact like the image's legend ("X < 1" … "100 < X"
+                    # → "< 1", "1–2", …, "≥ 100") — the table's own column
+                    # names minus the "R$ " prefix.
+                    "label":           _GROUP_SPECS[gi][0].replace("R$ ", ""),
+                    "data":            [row[gi] for row in h_data],
+                    "backgroundColor": color,
+                    "borderColor":     color,
+                    "borderWidth":     0,
+                    "fill":            True,
+                    "pointRadius":     0,
+                    "tension":         0.2,
+                }
+                for gi, color in enumerate(_GROUP_CHART_COLORS)
+            ]
+            cd = {
+                "type": "line",
+                "data": {"labels": h_labels, "datasets": h_datasets},
+                "options": {
+                    "indexAxis": "y",
+                    "interaction": {"mode": "nearest", "intersect": False},
+                    "scales": {
+                        "x": {"stacked": True, "min": 0, "max": 100,
+                              "title": {"display": True,
+                                        "text": "% do total"}},
+                        "y": {"stacked": True},
+                    },
+                    "plugins": {
+                        "legend": {"display": True, "position": "top"},
+                    },
+                    "tooltipUnit": "%",
+                },
+            }
+            sec = chart_section(
+                "Evolução — % por Faixa",
+                cd,
                 description=(
-                    "O número de ações em cada faixa ao longo do tempo "
-                    "(área empilhada; um ponto por sincronização — o eixo "
-                    "é categórico, o espaçamento não é proporcional ao "
-                    "tempo entre syncs) — a visão absoluta do mesmo "
-                    "histórico: a altura total é o número de ações "
-                    "listadas em cada data (deslistagens encolhem o topo)."
+                    "A COMPOSIÇÃO de cada snapshot nas 16 faixas da tabela "
+                    "(o estilo do gráfico que você enviou): uma linha por "
+                    "data — a mais recente no TOPO —, as faixas empilhadas "
+                    "da esquerda (baratas, vermelho/rosa) para a direita "
+                    "(caras, verde/azul), o eixo de % fixado em 0–100 "
+                    "abaixo (cada linha soma 100%). A espessura horizontal "
+                    "de cada faixa é a FATIA dela no total — mais fácil "
+                    "de ler o % de cada faixa que na contagem absoluta. "
+                    "Passe o mouse para ler a faixa mais próxima; um "
+                    "ponto por sincronização (o espaçamento entre datas "
+                    "não é proporcional ao tempo entre syncs)."
                 ),
-            ))
+            )
+            sec["price_range_selector"] = True   # client-side range bar
+            sections.append(sec)
 
         return {"status": "ok", "kpis": kpis, "sections": sections}

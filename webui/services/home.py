@@ -185,6 +185,11 @@ from webui.services.macro import (
 # (the same daily reads the Selic KPI makes — one source, one cache).
 from data_sources.ddm.inflation.query_engine import last_value as _infl_last
 from data_sources.ddm.poupanca.query_engine import last_value as _poup_last
+# [v2.0.9] The HISTORIES behind the "vs mês anterior" delta chips —
+# 2-observation reads, same engines the last_value() reads ride.
+from data_sources.ddm.inflation.query_engine import index_history as _infl_hist
+from data_sources.ddm.poupanca.query_engine import poupanca_history as _poup_hist
+from data_sources.ddm.juros.query_engine import juros_history as _juros_hist
 # [v1.28.3] The JUROS family engine — the KPI catalog's "Selic
 # mercado" options ("you didnt include some kpics with selic from
 # mercado, they are slightly different"): the DDM monthly Selic reads
@@ -468,6 +473,54 @@ class HomeService:
             if {key + "_mes", key + "_12m"} & need:
                 monthly[key] = _observations(code, 60)
 
+        # ── [v2.0.9] The "vs mês anterior" deltas (claude's roadmap
+        # suggestion): the previous-month read of every point-measure
+        # card (the SGS daily rates vs the last obs of the previous
+        # calendar month; the monthly series vs obs[-2]; the DDM
+        # family cards vs their own history). Window reads (12m/ano)
+        # carry no delta — the window moved, not the rate.
+        sgs_hist: dict[str, list[dict[str, Any]]] = {}
+        for key, code in (("selic_aa", SELIC_DAILY), ("cdi_aa", CDI_DAILY),
+                          ("meta_selic", META_COPOM), ("tr", TR_DAILY)):
+            if key in need:
+                sgs_hist[key] = _observations(code, 45)
+
+        def _prev_daily(key: str) -> Any:
+            """Last observation of the PREVIOUS calendar month (the
+            daily SGS series — Selic/CDI/Meta/TR)."""
+            obs = sgs_hist.get(key) or []
+            if len(obs) < 2:
+                return None
+            last = obs[-1]
+            ym = str(last.get("ref_date") or "")[:7]
+            for o in reversed(obs[:-1]):
+                if str(o.get("ref_date") or "")[:7] != ym:
+                    return o.get("value")
+            return None
+
+        def _prev_monthly(obs: list[dict[str, Any]]) -> Any:
+            return obs[-2].get("value") if len(obs) >= 2 else None
+
+        def _prev_ddm(slug_key: str, field: str = "month_value") -> Any:
+            o = (ddm_hist.get(slug_key) or {}).get("observations") or []
+            return o[-2].get(field) if len(o) >= 2 else None
+
+        def _delta(now: Any, prev: Any) -> dict[str, Any] | None:
+            """The signed percentage-point rider: "+0,25 p.p." green /
+            "−0,12 p.p." red / None when nothing to compare."""
+            if now is None or prev is None:
+                return None
+            try:
+                d = float(now) - float(prev)
+            except (TypeError, ValueError):
+                return None
+            if abs(d) < 5e-3:
+                return None
+            return {"text": (f"{d:+.2f}".replace(".", ",") + " p.p.")
+                              .replace("-", "−"),
+                    "dir": 1 if d > 0 else -1}
+
+
         note = None
         sgs_reads = list(sgs.values())
         if sgs_reads and all(_sgs_unavailable(r) for r in sgs_reads):
@@ -494,6 +547,21 @@ class HomeService:
                 return fetch()
             except Exception:
                 return {"status": "error"}
+
+        # [v2.0.9] The DDM family HISTORIES (2 obs each — the delta's
+        # previous-month read; lazily, only for the enabled cards).
+        ddm_hist: dict[str, dict[str, Any]] = {}
+        if {"inpc_mes", "inpc_ano", "inpc_12m"} & need:
+            ddm_hist["inpc"] = _family(
+                lambda: _infl_hist("inpc", 2))
+        if {"poupanca_mes", "poupanca_ano", "poupanca_12m"} & need:
+            ddm_hist["poupanca"] = _family(
+                lambda: _poup_hist("poupanca", 2))
+        for _rk, _slug in (("selic", "selic"), ("cdi", "cdi"),
+                           ("meta_selic", "meta-selic")):
+            if {_rk + "_mercado_mes", _rk + "_mercado_12m"} & need:
+                ddm_hist[_rk] = _family(
+                    lambda s=_slug: _juros_hist(s, 2))
 
         # [v1.28.3] The families grew per-SLUG: the Inflação
         # engine now serves ipca/igp-m/inpc (the ano KPIs read the SAME
@@ -537,11 +605,15 @@ class HomeService:
                          "(BCB — SGS) na página Sincronização.")
 
         def _card(label: str, v: Any, tip: str,
-                  chip: dict | None = None) -> dict[str, Any]:
-            """One macro KPI card — value + tooltip + the ladder chip."""
+                  chip: dict | None = None,
+                  delta: dict | None = None) -> dict[str, Any]:
+            """One macro KPI card — value + tooltip + the ladder chip +
+            [v2.0.9] the optional "vs mês anterior" delta rider."""
             card = kpi(label, _pct(v), tip)
             if chip:
                 card["chip"] = chip
+            if delta:
+                card["delta"] = delta
             return card
 
         def _months_of(ym: Any) -> int:
@@ -563,7 +635,8 @@ class HomeService:
                      "investidor de renda fixa, taxa alta é bom "
                      "rendimento."),
                     None if v is None else
-                    _macro_chip(_juros_color(v))))
+                    _macro_chip(_juros_color(v)),
+                    delta=_delta(v, _annualize(_prev_daily("selic_aa")))))
             elif k == "cdi_aa":
                 v = _annualize(_sgs_val("cdi_aa"))
                 kpis.append(_card("CDI (a.a.)", v,
@@ -576,7 +649,8 @@ class HomeService:
                      "investidor de renda fixa, taxa alta é bom "
                      "rendimento."),
                     None if v is None else
-                    _macro_chip(_juros_color(v))))
+                    _macro_chip(_juros_color(v)),
+                    delta=_delta(v, _annualize(_prev_daily("cdi_aa")))))
             elif k == "meta_selic":
                 v = _sgs_val("meta_selic")
                 kpis.append(_card("Meta Selic", v,
@@ -603,7 +677,8 @@ class HomeService:
                      f"leitura de {_ym_label(j.get('ref_date'))} que a "
                      "página Mercado → Juros mostra; a média no ano: "
                      f"{_pct(j.get('media_no_ano'))}."),
-                    None if v is None else _macro_chip(_juros_color(v))))
+                    None if v is None else _macro_chip(_juros_color(v)),
+                    delta=_delta(v, _prev_ddm("selic"))))
             elif k == "selic_mercado_12m":
                 j = juros.get("selic") or {}
                 ok = j.get("status") == "ok"
@@ -623,7 +698,8 @@ class HomeService:
                     (f"CDI mensal do mercado interbancário (DDM — juros) "
                      f"— leitura de {_ym_label(j.get('ref_date'))}; a "
                      f"média no ano: {_pct(j.get('media_no_ano'))}."),
-                    None if v is None else _macro_chip(_juros_color(v))))
+                    None if v is None else _macro_chip(_juros_color(v)),
+                    delta=_delta(v, _prev_ddm("cdi"))))
             elif k == "cdi_mercado_12m":
                 j = juros.get("cdi") or {}
                 ok = j.get("status") == "ok"
@@ -641,7 +717,8 @@ class HomeService:
                     (f"Meta Selic mensal do Copom (DDM — juros) — leitura "
                      f"de {_ym_label(j.get('ref_date'))}; a média no ano: "
                      f"{_pct(j.get('media_no_ano'))}."),
-                    None if v is None else _macro_chip(_juros_color(v))))
+                    None if v is None else _macro_chip(_juros_color(v)),
+                    delta=_delta(v, _prev_ddm("meta_selic"))))
             elif k == "meta_selic_mercado_12m":
                 j = juros.get("meta_selic") or {}
                 ok = j.get("status") == "ok"
@@ -658,6 +735,10 @@ class HomeService:
                     ("Taxa Referencial diária — remunera poupança e "
                      "alguns financiamentos. "
                      f"Ref: {_sgs_ref('tr')}.") ))
+                if v is not None:
+                    _d = _delta(v, _prev_daily("tr"))
+                    if _d:
+                        kpis[-1]["delta"] = _d
             elif k == "ipca_mes":
                 last = _mon("ipca")
                 v = last.get("value")
@@ -665,7 +746,8 @@ class HomeService:
                     _SGS_DOWN_TIP if v is None else
                     ("IPCA — variação do mês (a meta do Copom é 3% a.a.). "
                      f"Ref: {_fmt_date(last.get('ref_date'))}."),
-                    None if v is None else _macro_chip(_imes_color(v))))
+                    None if v is None else _macro_chip(_imes_color(v)),
+                    delta=_delta(v, _prev_monthly(monthly.get("ipca") or []))))
             elif k == "ipca_ano":
                 # [v1.28.3] The Inflação page's "IPCA — ano" — the
                 # year-to-date acumulado from the SAME ddm-inflation
@@ -697,7 +779,8 @@ class HomeService:
                     _SGS_DOWN_TIP if v is None else
                     ("IGP-M — variação do mês (preços ao produtor). "
                      f"Ref: {_fmt_date(last.get('ref_date'))}."),
-                    None if v is None else _macro_chip(_imes_color(v))))
+                    None if v is None else _macro_chip(_imes_color(v)),
+                    delta=_delta(v, _prev_monthly(monthly.get("igpm") or []))))
             elif k == "igpm_ano":
                 i = infl.get("igpm") or {}
                 ok = i.get("status") == "ok"
@@ -729,7 +812,8 @@ class HomeService:
                      "famílias com renda de até 5 salários mínimos). "
                      f"Acumulado no ano: "
                      f"{_pct(i.get('year_acumulado'))}."),
-                    None if v is None else _macro_chip(_imes_color(v))))
+                    None if v is None else _macro_chip(_imes_color(v)),
+                    delta=_delta(v, _prev_ddm("inpc"))))
             elif k == "inpc_ano":
                 i = infl.get("inpc") or {}
                 ok = i.get("status") == "ok"
@@ -760,7 +844,8 @@ class HomeService:
                      "quando a Selic está acima de 8,5% a.a.; 70% da "
                      "Selic + TR abaixo. Acumulado no ano: "
                      f"{_pct(poup.get('acumulado_no_ano'))}."),
-                    None if v is None else _macro_chip(_pmes_color(v))))
+                    None if v is None else _macro_chip(_pmes_color(v)),
+                    delta=_delta(v, _prev_ddm("poupanca"))))
             elif k == "poupanca_ano":
                 # [v1.28.3] "Poupança — ano" — the year-to-date
                 # acumulado_no_ano from ddm-poupanca (the Poupança
@@ -789,7 +874,40 @@ class HomeService:
                     _SGS_DOWN_TIP if v is None else
                     ("Dólar venda — taxa ptax de fechamento. "
                      f"Ref: {_sgs_ref('usd_brl')}.") ))
-        return kpis, note
+        # ── [v2.0.9] The freshness line (openai's roadmap #3): the
+        # source, the last observation, the last successful sync and
+        # the missing-month warning — beside the KPIs it describes.
+        parts: list[dict[str, Any]] = []
+        if sgs:
+            _lasts = [str(r.get("ref_date") or "") for r in sgs.values()
+                      if r.get("ref_date")]
+            if _lasts:
+                parts.append({"label": "BCB SGS", "sync": "sgs",
+                              "last_obs": max(_lasts)})
+        for _label, _sync, _src, _keys in (
+                ("DDM Inflação", "ddm-inflation", infl,
+                 ("ipca_ano", "inpc_mes", "inpc_ano", "inpc_12m")),
+                ("DDM Juros", "ddm-juros", juros,
+                 ("selic_mercado_mes", "cdi_mercado_mes",
+                  "meta_selic_mercado_mes")),
+                ("DDM Poupança", "ddm-poupanca", poup,
+                 ("poupanca_mes", "poupanca_ano", "poupanca_12m"))):
+            if not (set(_keys) & need):
+                continue
+            _src = _src or {}
+            _lo = _src.get("ref_date") if _src.get("status") == "ok" else None
+            if _lo:
+                parts.append({"label": _label, "sync": _sync,
+                              "last_obs": str(_lo), "monthly": True})
+        freshness = None
+        if parts:
+            from webui.services.freshness import freshness_line
+            from skills._freshness import get_freshness
+            try:
+                freshness = freshness_line(parts, get_freshness())
+            except Exception:
+                freshness = None
+        return kpis, note, freshness
 
     # ── shared quote map (cotahist) ─────────────────────────────────────────
     @staticmethod
@@ -1100,7 +1218,7 @@ class HomeService:
             return payload
 
     def _compute(self) -> dict[str, Any]:
-        kpis, kpis_note = self._kpis()
+        kpis, kpis_note, kpis_freshness = self._kpis()
         snap = _market_snapshot()          # ONE call — quotes + rankings
         quotes = self._quotes(snap)
         ticker_cards = self._ticker_cards(quotes)
@@ -1128,4 +1246,6 @@ class HomeService:
                                                 for k, t in _CARD_CATALOG]}
         if kpis_note:
             out["kpis_note"] = kpis_note
+        if kpis_freshness:
+            out["kpis_freshness"] = kpis_freshness
         return out

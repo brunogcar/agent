@@ -106,7 +106,13 @@ a:hover { text-decoration: underline; }
   flex-shrink: 0;
 }
 .topbar-brand .logo { font-size: 22px; line-height: 1; }
-.topbar-brand .brand-title { font-weight: 700; font-size: 15px; }
+/* [v2.0.9] The brand title wears the ACCENT — the one always-visible
+   piece of chrome that changes when the Cor de destaque changes (the
+   rest — section titles, active tabs, links, focus rings — already
+   rode --color-brand; the title was the missing billboard). */
+.topbar-brand .brand-title {
+  font-weight: 700; font-size: 15px; color: var(--color-brand);
+}
 .search-box { position: relative; flex: 1; max-width: 400px; }
 .search-box input {
   width: 100%;
@@ -174,6 +180,19 @@ a:hover { text-decoration: underline; }
   background: transparent; border: none; cursor: pointer;
 }
 .dropdown button.dropdown-item:hover { background: var(--color-brand-dim); }
+/* [v2.0.9] The accent section inside the 🎨 dropdown — a hairline
+   separator + a small caps label between the themes and the four
+   accent entries (the v2.0.7 feature made findable where the user
+   looked for it). */
+.dropdown .dropdown-sep {
+  height: 1px; margin: var(--space-1) var(--space-2);
+  background: var(--color-border);
+}
+.dropdown .dropdown-head {
+  padding: var(--space-1) var(--space-3);
+  font-size: 10px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.5px; color: var(--color-text-sec);
+}
 .theme-switcher, .lang-switcher { position: relative; }
 
 /* ── MAIN TAB BAR (the SD.Next tab-nav — the primary navigation) ──
@@ -790,6 +809,21 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 }
 .kpi-label { font-size: 11px; color: var(--color-text-sec); text-transform: uppercase; }
 .kpi-value { font-size: 20px; font-weight: 700; margin-top: var(--space-1); }
+/* [v2.0.9] The "vs mês anterior" delta chip beside a KPI value (the
+   Painel's macro cards): smaller, lighter, green up / red down — the
+   signed percentage points vs the previous month's read. */
+.kpi-delta {
+  font-size: 11px; font-weight: 700; margin-left: 6px;
+  white-space: nowrap; vertical-align: 2px;
+}
+/* [v2.0.9] The 🛰️ freshness line (the roadmap's "inline data
+   freshness + gap indicators"): the compact source · last observation
+   · last sync · missing-month line above the KPIs it describes. */
+.fin-freshness {
+  font-size: 11px; color: var(--color-text-sec);
+  padding: 4px 10px; margin-bottom: var(--space-2);
+  border: 1px dashed var(--color-border); border-radius: var(--radius-sm);
+}
 .ratios-section h3 { font-size: 14px; margin-bottom: var(--space-3); }
 .ratios-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .ratios-table th { text-align: left; padding: var(--space-2); border-bottom: 2px solid var(--color-border); color: var(--color-text-sec); }
@@ -1269,6 +1303,21 @@ td[title], .kpi-card[title] { cursor: help; }
   user-select: none; list-style-position: inside;
 }
 .val-cat[open] summary { border-bottom: 1px solid var(--color-border); }
+/* [v2.0.9] The "🧮 Como foi calculado?" provenance drilldown (the
+   roadmap's openai #4): one small button per metric row in the Todas
+   as métricas list; the hidden row underneath carries the source,
+   the date window, the formula and the missing-data treatment. */
+.val-prov-btn {
+  font-size: 10px; padding: 1px 7px; margin-left: 6px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text-sec); cursor: pointer;
+}
+.val-prov-btn:hover { border-color: var(--color-brand); color: var(--color-brand); }
+tr.val-prov-row td {
+  display: none; padding: 6px 12px 10px 12px;
+  font-size: 11px; line-height: 1.5; color: var(--color-text-sec);
+}
+tr.val-prov-row.is-open td { display: table-cell; }
 .val-cat .val-table { margin: 0; }
 .val-cat .val-table tr:last-child td { border-bottom: none; }
 .val-count { color: var(--color-text-sec); font-weight: 400; font-size: 11px; }

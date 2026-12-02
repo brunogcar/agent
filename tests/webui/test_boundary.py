@@ -190,7 +190,12 @@ INVENTORY: dict[str, set[str]] = {
     "skills._colors.vocab": {"webui.services.acoes",
                              "webui.services.dividendos",
                              "webui.services.insiders"},
-    "skills._freshness": {"webui.services.historical",
+    # [v2.0.9] The freshness round: home + the three DDM families
+    # read get_freshness() for the inline 🛰️ lines.
+    "skills._freshness": {"webui.services.historical", "webui.services.home",
+                          "webui.services.inflation",
+                          "webui.services.juros",
+                          "webui.services.poupanca",
                           "webui.services.preflight",
                           "webui.services.sync"},
     "skills.b3.index.helpers": {"webui.services.home",

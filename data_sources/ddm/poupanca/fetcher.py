@@ -46,6 +46,7 @@ import re
 
 from data_sources.ddm._base.fetcher_base import BOT_HEADERS, BaseDDMFetcher
 from data_sources.ddm._parsers import (
+    consecutive_months,
     parse_br_number,
     strip_html,
 )
@@ -245,22 +246,37 @@ def flatten_matrix_to_observations(matrix: dict) -> list[dict]:
         year_str = ref_date.split("-")[0]
 
         # acumulado_no_ano: SUM of all months in same year UP TO this one.
+        # [v2.0.9] YTD-CONTINUITY (the external review round's finding):
+        # the window must be CONSECUTIVE calendar months — a missing
+        # month inside the year used to sum whatever was available and
+        # still read as a complete year-to-date. A broken chain
+        # publishes None (absence, not an undercounted acumulado).
         same_year_vals: list[float] = []
+        same_year_refs: list[str] = []
         for j in range(i + 1):
             prev_date, prev_val = flat[j]
             if prev_date.startswith(f"{year_str}-") and prev_val is not None:
                 same_year_vals.append(prev_val)
-        acumulado_no_ano = sum(same_year_vals) if same_year_vals else None
+                same_year_refs.append(prev_date)
+        acumulado_no_ano = (sum(same_year_vals)
+                             if same_year_vals
+                             and consecutive_months(same_year_refs) else None)
 
         # acumulado_12m: SUM of the last 12 months INCLUDING current.
         # Slice the flat list to [max(0, i-11), i+1] and sum all non-None.
+        # [v2.0.9] Same continuity rule: 12 AVAILABLE observations
+        # spanning 13+ calendar months are not a 12-month window.
         window_start = max(0, i - 11)
         window_vals: list[float] = []
+        window_refs: list[str] = []
         for j in range(window_start, i + 1):
             _, w_val = flat[j]
             if w_val is not None:
                 window_vals.append(w_val)
-        acumulado_12m = sum(window_vals) if window_vals else None
+                window_refs.append(flat[j][0])
+        acumulado_12m = (sum(window_vals)
+                         if window_vals and consecutive_months(window_refs)
+                         else None)
 
         observations.append({
             "ref_date":          ref_date,

@@ -188,6 +188,60 @@ def _is_kpi(v: Any) -> bool:
     return (isinstance(v, dict) and "label" in v and "value" in v)
 
 
+# [v2.0.9] The CELL/ROW/COLUMN VOCABULARIES — one map per shape the
+# client renderer actually reads. The v2.0.8 cell guard covered table
+# rows only; the external review round's finding: the same typo'd key
+# ("chips" instead of "chip") sailed through two_column / ratio_grid /
+# heatmap / the color-box columns — every shape the generic renderer
+# reads but the guard never walked. Same contract as the table branch:
+# never fatal, dispatch logs + _contract_violations.
+_KPI_KEYS = {"label", "value", "tooltip", "chip", "delta", "provenance"}
+_CELL_KEYS = {"text", "tooltip", "price", "pill", "dpa", "prov",
+              "chip", "link", "delta"}
+_DELTA_KEYS = {"text", "dir"}
+_HEAT_KEYS = {"text", "bg", "color", "tooltip"}
+_COL_KEYS = {"box", "tooltip", "text"}
+
+
+def _cell_issues(cell: Any, path: str, allowed: set[str],
+                 need_text: bool = True) -> list[str]:
+    """One cell/row checked against its vocabulary (see _KPI_KEYS etc.).
+    Strings and None pass untouched (the heatmap label cells and the
+    contract's explicit None cell); dicts need `text` when the shape
+    reads it and must not carry unknown keys."""
+    if isinstance(cell, str) or cell is None:
+        return []
+    if not isinstance(cell, dict):
+        return [f"{path}: must be a string or a dict"]
+    out: list[str] = []
+    if need_text and "text" not in cell:
+        out.append(f"{path}: dict needs a 'text' key")
+    unknown = set(cell) - allowed
+    if unknown:
+        out.append(f"{path}: unknown keys {sorted(unknown)}")
+    return out
+
+
+def _kpi_row_issues(row: Any, path: str) -> list[str]:
+    """A KPI-shaped row (two_column rows, ratio_grid items): label +
+    value required; the chip/delta/provenance riders are optional but
+    their KEYS are checked (the KPI_KEYS vocabulary)."""
+    if not isinstance(row, dict):
+        return [f"{path}: must be a dict"]
+    out = _cell_issues(row, path, _KPI_KEYS, need_text=False)
+    if "label" not in row or "value" not in row:
+        out.append(f"{path}: needs label + value")
+    d = row.get("delta")
+    if d is not None:
+        if not isinstance(d, dict) or "text" not in d:
+            out.append(f"{path}.delta: needs a {{text, dir}} dict")
+        else:
+            unknown = set(d) - _DELTA_KEYS
+            if unknown:
+                out.append(f"{path}.delta: unknown keys {sorted(unknown)}")
+    return out
+
+
 def validate_section(sec: Any, path: str = "section") -> list[str]:
     """Structural validation of ONE section. Returns violation strings
     (empty list = valid). Mirrors what the client renderer actually reads:
@@ -210,8 +264,20 @@ def validate_section(sec: Any, path: str = "section") -> list[str]:
         elif "datasets" not in cd["data"]:
             issues.append(f"{path}.chart_data.data.datasets: missing")
     elif t == "table":
-        if not isinstance(sec.get("columns"), list):
+        cols = sec.get("columns")
+        if not isinstance(cols, list):
             issues.append(f"{path}.columns: missing list")
+        else:
+            # [v2.0.9] The color-box column headers ({box, tooltip,
+            # text?}) join the guard — the v2.0.7 shape the renderer
+            # reads but no check walked (a typo'd "boxes" key rendered
+            # a blank header silently).
+            for ci, c in enumerate(cols):
+                if isinstance(c, str) or c is None:
+                    continue
+                issues.extend(_cell_issues(
+                    c, f"{path}.columns[{ci}]", _COL_KEYS,
+                    need_text=False))
         rows = sec.get("rows")
         if not isinstance(rows, list):
             issues.append(f"{path}.rows: missing list")
@@ -225,43 +291,64 @@ def validate_section(sec: Any, path: str = "section") -> list[str]:
             # degrades silently" this module exists to prevent). A cell
             # is a string, or a dict carrying `text` whose keys are a
             # subset of the documented vocabulary (tooltip / price /
-            # pill / dpa / prov / chip / link); anything else is
-            # reported (never fatal — dispatch logs and the payload
-            # carries _contract_violations).
-            _CELL_KEYS = {"text", "tooltip", "price", "pill", "dpa",
-                           "prov", "chip", "link"}
+            # pill / dpa / prov / chip / link / delta); anything else
+            # is reported (never fatal — dispatch logs and the payload
+            # carries _contract_violations). [v2.0.9] the delta rider's
+            # own {text, dir} shape is checked too.
             for ri, r in enumerate(rows):
                 for ci, cell in enumerate(r):
-                    if isinstance(cell, str) or cell is None:
-                        continue
-                    if not isinstance(cell, dict):
-                        issues.append(
-                            f"{path}.rows[{ri}][{ci}]: cell must be a "
-                            f"string or a {{text, …}} dict")
-                        continue
-                    if "text" not in cell:
-                        issues.append(
-                            f"{path}.rows[{ri}][{ci}]: dict cell needs "
-                            f"a 'text' key")
-                    unknown = set(cell) - _CELL_KEYS
-                    if unknown:
-                        issues.append(
-                            f"{path}.rows[{ri}][{ci}]: unknown cell "
-                            f"keys {sorted(unknown)}")
+                    issues.extend(_cell_issues(
+                        cell, f"{path}.rows[{ri}][{ci}]", _CELL_KEYS))
+                    if isinstance(cell, dict) and "delta" in cell:
+                        d = cell["delta"]
+                        if not isinstance(d, dict) or "text" not in d:
+                            issues.append(
+                                f"{path}.rows[{ri}][{ci}].delta: needs "
+                                f"a {{text, dir}} dict")
+                        else:
+                            unknown = set(d) - _DELTA_KEYS
+                            if unknown:
+                                issues.append(
+                                    f"{path}.rows[{ri}][{ci}].delta: "
+                                    f"unknown keys {sorted(unknown)}")
     elif t == "two_column":
         for side in ("left_rows", "right_rows"):
             if not isinstance(sec.get(side), list):
                 issues.append(f"{path}.{side}: missing list")
+            else:
+                for ri, row in enumerate(sec[side]):
+                    issues.extend(_kpi_row_issues(
+                        row, f"{path}.{side}[{ri}]"))
     elif t == "ratio_grid":
         cats = sec.get("categories")
         if not isinstance(cats, list):
             issues.append(f"{path}.categories: missing list")
-        elif any(not isinstance(c, dict) or not isinstance(c.get("items"), list)
-                 for c in cats):
-            issues.append(f"{path}.categories: every item needs 'items'")
+        else:
+            for gi, c in enumerate(cats):
+                if not isinstance(c, dict) or not isinstance(c.get("items"), list):
+                    issues.append(f"{path}.categories[{gi}]: needs 'items'")
+                    continue
+                for ii, item in enumerate(c["items"]):
+                    issues.extend(_kpi_row_issues(
+                        item, f"{path}.categories[{gi}].items[{ii}]"))
     elif t == "heatmap":
-        if not isinstance(sec.get("rows"), list):
+        rows = sec.get("rows")
+        if not isinstance(rows, list):
             issues.append(f"{path}.rows: missing list")
+        else:
+            # [v2.0.9] The heatmap CELLS join the guard (the v2.0.8
+            # round checked the rows list only): a dict cell needs
+            # `text` and reads {bg, color, tooltip} — the exact shape
+            # the gap cells carry since the matrix revert. Strings
+            # stay valid (the histórico quartile cells are plain
+            # "22,94%" strings by design).
+            for ri, r in enumerate(rows):
+                if not isinstance(r, list):
+                    issues.append(f"{path}.rows[{ri}]: must be a list")
+                    continue
+                for ci, cell in enumerate(r[1:] if len(r) > 1 else r):
+                    issues.extend(_cell_issues(
+                        cell, f"{path}.rows[{ri}][{ci + 1}]", _HEAT_KEYS))
     return issues
 
 

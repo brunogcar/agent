@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from webui.ports import fmt_num
@@ -328,7 +328,150 @@ def proventos_report(scope: str) -> dict[str, Any]:
     }
 
 
-# ── position detail — the PM ladder drawer (roadmap 7) ───────────────────────
+# ── [v2.0.9] THE DIVIDEND CASHFLOW CALENDAR — the roadmap's item 2 ───────────
+#    One agenda of upcoming ex-dates + payment dates with the estimated
+#    gross/net amounts per account and ticker (the external review's #2;
+#    this module's own ladders + events join holds every piece).
+
+_AGENDA_HORIZON = timedelta(days=30)   # the "próximos 30 dias" card's window
+
+def agenda_report(scope: str) -> dict[str, Any]:
+    """The 📅 Agenda view: every event still to COME for the held
+    tickers — future ex-dates (the entitlement is still an ESTIMATE:
+    the position on the ex-date is what will count, today's is the
+    best guess) and past-ex/future-payment dates (the entitlement is
+    FIRM, the cash has a date). Gross = rate × qty; NET = gross minus
+    the 15% IRRF on JCP (the nota's line)."""
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    accounts = _scope_accounts(snap, scope)
+    if not snap["users"]:
+        return {"ok": True, "empty": "no_users"}
+    if not accounts:
+        return {"ok": True, "empty": "no_accounts"}
+    account_ids = {a["id"] for a in accounts}
+    txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
+    if not txs:
+        return {"ok": True, "empty": "no_txs"}
+    today = date.today().isoformat()
+    user_by_id = {u["id"]: u for u in snap["users"]}
+    from webui.ports import fmt_num
+
+    tickers: set[str] = set()
+    for acc in accounts:
+        for t in txs:
+            if t.get("account_id") == acc["id"] and t.get("ticker"):
+                tickers.add(t["ticker"])
+
+    rows: list[dict[str, Any]] = []
+    any_db = False
+    for tk in sorted(tickers):
+        try:
+            events = _events(tk)
+        except Exception:
+            continue
+        if events:
+            any_db = True
+        for ev in events:
+            ex = ev.get("ex_date") or ""
+            pay = ev.get("pay_date") or ""
+            rate = ev.get("rate")
+            if rate is None:
+                continue
+            future_ex = bool(ex and ex > today)
+            future_pay = bool(pay and pay > today)
+            if not (future_ex or future_pay):
+                continue        # already ex and already paid
+            if not pay:
+                continue        # no cash date to schedule — not a calendar row
+            for acc in accounts:
+                acc_txs = [t for t in txs
+                           if t.get("account_id") == acc["id"]]
+                if not acc_txs:
+                    continue
+                ladder = svc._ticker_ladder(acc_txs, tk)
+                if not ladder:
+                    continue
+                dates = [r["date"] for r in ladder]
+                if future_ex:
+                    qty = max(0.0, _qty_at(ladder, dates, today))
+                    firm = False
+                else:
+                    qty = max(0.0, _qty_at(ladder, dates, ex))
+                    firm = True
+                if qty < 1e-9:
+                    continue    # this account holds nothing
+                gross = rate * qty
+                is_jcp = "jcp" in str(ev.get("type") or "").lower()
+                net = gross * (1.0 - 0.15) if is_jcp else gross
+                user = user_by_id.get(acc.get("user_id"))
+                label = " · ".join(x for x in (
+                    user["name"] if user else None, acc.get("name")) if x)
+                rows.append({
+                    "ticker": tk,
+                    "name": (snap["tickers"].get(tk) or {}).get("name") or tk,
+                    "account": label,
+                    "ex_br": _fmt_date(ex) if ex else "—",
+                    "pay_br": _fmt_date(pay),
+                    "pay": pay,
+                    "ex": ex,
+                    "type": ev.get("type") or "—",
+                    "source": ev.get("source") or "b3",
+                    "qty": qty,
+                    "qty_br": fmt_num(qty, decimals=0)
+                    if float(qty).is_integer() else
+                    fmt_num(qty, decimals=2),
+                    "rate_br": fmt_num(rate, decimals=4 if rate < 1 else 2),
+                    "net": round(net, 2),
+                    "gross_br": _brl(gross),
+                    "net_br": _brl(net),
+                    "firm": firm,
+                    "status": ("direito garantido — pagamento pendente"
+                               if firm else "estimado — posição na data com"),
+                })
+    rows.sort(key=lambda r: (r["pay"], r["ticker"], r["account"]))
+
+    total_net = math.fsum(r["net"] for r in rows)
+    horizon = (date.today() + _AGENDA_HORIZON).isoformat()
+    next30_net = math.fsum(r["net"] for r in rows if r["pay"] <= horizon)
+    kpis = [
+        {"label": "Eventos futuros", "value": str(len(rows)),
+         "tooltip": "Eventos com data de pagamento futura para os tickers "
+                    "que este escopo mantém hoje (data com futura OU data "
+                    "com passada com pagamento pendente)."},
+        {"label": "A receber (líquido)",
+         "value": _brl(total_net) if rows else _brl(0.0),
+         "tooltip": "Soma do valor LÍQUIDO estimado dos eventos futuros "
+                    "(JCP já descontando o IRRF de 15%)."},
+        {"label": "Próximos 30 dias",
+         "value": _brl(next30_net) if next30_net else "—",
+         "tooltip": "O líquido estimado com pagamento marcado para os "
+                    "próximos 30 dias."},
+    ]
+
+    notes = [
+        "Data com futura ⇒ a quantidade é a posição ATUAL (estimada — o "
+        "que conta é a posição na data com); data com passada ⇒ a "
+        "quantidade é a posição NA data com (direito garantido).",
+        "JCP: o líquido desconta o IRRF de 15%; dividendo já é líquido.",
+        "Agenda = eventos com DATA DE PAGAMENTO conhecida; valores "
+        "anunciados sem data entram quando o pagador publicar.",
+    ]
+    if not any_db:
+        notes.insert(0, "Sem eventos no dividends.db — sincronize a fonte "
+                        "dividendos (B3) e a ddm-dividends (agenda) na "
+                        "página Sincronização.")
+
+    return {
+        "ok": True,
+        "empty": None if rows else "no_rows",
+        "scope_label": _scope_label(snap, scope),
+        "kpis": kpis,
+        "rows": rows[:200],
+        "rows_total": len(rows),
+        "notes": notes,
+    }
+
 
 def position_detail(scope: str, ticker: str) -> dict[str, Any]:
     """One ticker's full story in the scope: per-account PM ladder +

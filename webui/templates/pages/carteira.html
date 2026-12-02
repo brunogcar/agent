@@ -245,6 +245,61 @@
     </form>
   </dialog>
 
+  {# ── [v2.0.9] Movimentação de caixa — aporte/retirada (the total-return
+        round's cash leg: money that ENTERS/LEAVES the account from
+        outside; buys/sells and proventos are internal). ── #}
+  <dialog id="cart-fund-modal" class="cart-modal" aria-labelledby="cart-fund-title">
+    <form method="dialog" novalidate>
+      <h3 id="cart-fund-title">➕ Nova movimentação de caixa</h3>
+      <label class="cart-field">
+        <span>{{ t("carteira.account") }}</span>
+        <select id="cart-fund-account" class="cart-select"></select>
+        <em class="cart-err" data-err="account_id" hidden></em>
+      </label>
+      <div class="cart-grid-2">
+        <label class="cart-field">
+          <span>Tipo</span>
+          <select id="cart-fund-kind" class="cart-select">
+            <option value="deposit">➕ Aporte (dinheiro entrou)</option>
+            <option value="withdraw">➖ Retirada (dinheiro saiu)</option>
+          </select>
+          <em class="cart-err" data-err="kind" hidden></em>
+        </label>
+        <label class="cart-field">
+          <span>🗓️ {{ t("carteira.date") }} (dd/mm/aaaa)</span>
+          <input type="text" id="cart-fund-date" inputmode="numeric"
+                 placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+          <em class="cart-err" data-err="date" hidden></em>
+        </label>
+        <label class="cart-field">
+          <span>Valor (R$)</span>
+          <input type="text" id="cart-fund-amount" inputmode="decimal"
+                 placeholder="0,00" autocomplete="off">
+          <em class="cart-err" data-err="amount" hidden></em>
+        </label>
+      </div>
+      <label class="cart-field">
+        <span>{{ t("carteira.note") }}</span>
+        <input type="text" id="cart-fund-note" maxlength="120" autocomplete="off">
+        <em class="cart-err" data-err="note" hidden></em>
+      </label>
+      <div class="cart-hints">
+        💡 Aporte = transferência que <b>entrou</b> na corretora;
+        retirada = o que <b>saiu</b>. Compras e vendas NÃO vão aqui (são
+        internas — o caixa desconta sozinho). Compra sem saldo vira
+        aporte implícito na própria data — o Retorno total continua
+        certo mesmo sem registro.
+      </div>
+      <div class="cart-modal-actions">
+        <span class="cart-modal-msg" id="cart-fund-msg"></span>
+        <button type="button" value="cancel" class="cart-btn"
+                data-close>{{ t("common.cancel") }}</button>
+        <button type="button" value="save" class="cart-btn primary"
+                data-save>💾 {{ t("common.save") }}</button>
+      </div>
+    </form>
+  </dialog>
+
   {# ── Gerenciar — reorganized: ⭐ observados + 📇 cadastro (users and
         accounts are managed on their own cards now). [fix 2] the body
         is the ONE scroller (title + actions pinned — no more nested

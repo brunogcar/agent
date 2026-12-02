@@ -403,8 +403,19 @@ def company_export_xlsx(ticker: Ticker):
     for c in ws0[3]:
         c.font = head_font
         c.fill = head_fill
+    # [v2.0.9] The review round's finding: the workbook's FIRST sheet
+    # was all text (the pre-formatted PT-BR strings) while the
+    # Métricas sheet had gone numeric in v2.0.8. The overview KPIs now
+    # carry value_num + spec (valuation_overview_v5) and this sheet
+    # writes NATIVE numeric cells with the spec's Excel format.
     for k in overview.get("kpis") or []:
         ws0.append([k.get("label", ""), k.get("value", "")])
+        if is_numeric_spec(k.get("spec")) and isinstance(
+                k.get("value_num"), (int, float)) \
+                and not isinstance(k.get("value_num"), bool):
+            cell = ws0.cell(row=ws0.max_row, column=2)
+            cell.value = float(k["value_num"])
+            cell.number_format = excel_format(k["spec"])
     ws0.append([])
     ws0.append(["Gerado em", _dt.datetime.now().strftime("%d/%m/%Y %H:%M")])
     for col, width in ((1, 34), (2, 22)):
@@ -444,6 +455,31 @@ def company_export_xlsx(ticker: Ticker):
     ws.auto_filter.ref = ws.dimensions
     for row in ws.iter_rows(min_row=2):
         row[2].alignment = Alignment(horizontal="right")
+
+    # ── Sheet 3: the Histórico 5A percentis (the review round's ranked
+    # suggestion — "is it cheap vs its OWN history?", the one table
+    # the workbook didn't carry) ──
+    try:
+        hist = dispatch("historical:overview", tk) or {}
+        heat = next((s for s in (hist.get("sections") or [])
+                     if s.get("type") == "heatmap" and s.get("rows")), None)
+        if heat:
+            wh = wb.create_sheet("Histórico 5A")
+            wh.append(["Métrica", "Atual", "Mín 5A", "25º", "Mediana 5A",
+                       "75º", "Máx 5A", "Percentil", "Leitura"])
+            for c in wh[1]:
+                c.font = head_font
+                c.fill = head_fill
+            for row in heat["rows"]:
+                cells = [c.get("text", "") if isinstance(c, dict)
+                         else ("" if c is None else str(c)) for c in row]
+                wh.append(cells)
+            for col, width in ((1, 28), (2, 12), (3, 10), (4, 10),
+                               (5, 12), (6, 10), (7, 10), (8, 10), (9, 26)):
+                wh.column_dimensions[get_column_letter(col)].width = width
+            wh.freeze_panes = "A2"
+    except Exception:
+        pass    # the export never dies on the optional third sheet
 
     buf = io.BytesIO()
     wb.save(buf)

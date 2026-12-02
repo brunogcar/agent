@@ -868,7 +868,15 @@ function paneTickerTick() {
 function paneOf(node) {
   if (!node || !node.closest) return null;
   var pane = node.closest('[id^="tab-"], [id^="home-"]');
-  if (pane && pane.id === 'tab-content') return node.closest('.pane-loading').parentElement;
+  if (pane && pane.id === 'tab-content') {
+    // [v2.0.9] The external review round's dead-retry finding: the
+    // stuck card REPLACES the .pane-loading element, so the old
+    // closest('.pane-loading') read NULL on the retry click (a
+    // TypeError killed the handler before it did anything). The
+    // .pane-stuck card carries the same parent lookup now.
+    var box = node.closest('.pane-loading') || node.closest('.pane-stuck');
+    return box ? box.parentElement : null;
+  }
   return pane || null;
 }
 function paneStuckCard(el, s) {
@@ -911,6 +919,26 @@ document.body.addEventListener('click', function(e) {
       pane.id === 'home-cards') {
     if (typeof _homeReq !== 'undefined') _homeReq = null;   // allow re-entry
     if (typeof window.loadHomeData === 'function') window.loadHomeData();
+    return;
+  }
+  // [v2.0.9] The external review round's second half: when the stuck
+  // thing was the COMPANY TAB SHELL itself (the htmx fragment that
+  // fills #tab-content never landed), booting the panes boots NOTHING
+  // — there are no panes yet. Re-request the fragment instead (the
+  // shell's own data attrs rebuild the URL); the honest fallback is
+  // the full reload.
+  if (pane.id === 'tab-content') {
+    var tkk = pane.getAttribute('data-ticker');
+    var tb = pane.getAttribute('data-active-tab');
+    var sb = pane.getAttribute('data-subtab');
+    if (tkk && tb && window.htmx && htmx.ajax) {
+      var fragUrl = '/api/webui/company/' + encodeURIComponent(tkk) +
+                    '/tab/' + encodeURIComponent(tb) +
+                    (sb ? '?sub=' + encodeURIComponent(sb) : '');
+      htmx.ajax('GET', fragUrl, {target: '#tab-content', swap: 'innerHTML'});
+      return;
+    }
+    location.reload();
     return;
   }
   bootCompanyTabs();
@@ -2809,6 +2837,11 @@ window.loadValSubtab = function(sub) {
       renderValSubtab(sub, panel, data);
     })
     .catch(function(err) {
+      // [v2.0.9] The flight token guards the REJECTION path too
+      // (the external review round's P1: the v2.0.8 guard covered
+      // success only — a superseded flight's late error could wipe
+      // the newer render and re-freeze the pane state).
+      if (gen !== (panel._gen || 0)) return;
       panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
@@ -2823,7 +2856,13 @@ function renderValSubtab(sub, panel, data) {
   if (sub === 'all') { renderValAll(panel, data); return; }
   // overview / intrinsic → optional KPIs + generic sections
   // [v1.28.9] The ⚡ payload-cache provenance note (the financials look).
+  // [v2.0.9] The 🛰️ payload freshness line (the roadmap's "inline data
+  // freshness + gap indicators": source · last observation · last sync
+  // · the missing-month warning — above the KPIs it describes).
   var html = '';
+  if (data.freshness) {
+    html += '<div class="fin-cache-note fin-freshness">' + esc(data.freshness) + '</div>';
+  }
   if (data.cache_note) {
     html += '<div class="fin-cache-note"><span class="fin-cache-bolt">⚡</span> ' + esc(data.cache_note) + '</div>';
   }
@@ -2867,6 +2906,11 @@ window.loadHistSubtab = function(sub) {
       renderValSubtab(sub, panel, data);
     })
     .catch(function(err) {
+      // [v2.0.9] The flight token guards the REJECTION path too
+      // (the external review round's P1: the v2.0.8 guard covered
+      // success only — a superseded flight's late error could wipe
+      // the newer render and re-freeze the pane state).
+      if (gen !== (panel._gen || 0)) return;
       panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
@@ -2912,6 +2956,11 @@ window.loadGovSubtab = function(sub) {
         renderValSubtab('overview', panel, data);
       })
       .catch(function(err) {
+        // [v2.0.9] The flight token guards the REJECTION path too
+        // (the external review round's P1: the v2.0.8 guard covered
+        // success only — a superseded flight's late error could wipe
+        // the newer render and re-freeze the pane state).
+        if (gen !== (panel._gen || 0)) return;
         panel._loading = false;
         panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
       });
@@ -2944,6 +2993,11 @@ function govPracticesLoad(panel) {
       renderGovPractices(panel, data);
     })
     .catch(function(err) {
+      // [v2.0.9] The flight token guards the REJECTION path too
+      // (the external review round's P1: the v2.0.8 guard covered
+      // success only — a superseded flight's late error could wipe
+      // the newer render and re-freeze the pane state).
+      if (gen !== (panel._gen || 0)) return;
       panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
@@ -3136,6 +3190,11 @@ function ipeLoad(panel) {
       renderIpeEvents(panel, data);
     })
     .catch(function(err) {
+      // [v2.0.9] The flight token guards the REJECTION path too
+      // (the external review round's P1: the v2.0.8 guard covered
+      // success only — a superseded flight's late error could wipe
+      // the newer render and re-freeze the pane state).
+      if (gen !== (panel._gen || 0)) return;
       panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
@@ -4426,7 +4485,16 @@ function valKpisHtml(kpis) {
     h += '<div class="kpi-card"' + (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
          '<div class="kpi-label">' + valEsc(k.label) +
          (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
-         '<div class="kpi-value">' + valChipHtml(k.chip, k.value) + '</div></div>';
+         '<div class="kpi-value">' + valChipHtml(k.chip, k.value) +
+         // [v2.0.9] The "vs mês anterior" delta chip (claude's roadmap
+         // suggestion): the signed percentage-point rider beside the
+         // value — green up, red down (the Painel's macro cards).
+         (k.delta && k.delta.text
+            ? ' <span class="kpi-delta ' +
+              (k.delta.dir === 1 ? 'val-pos' : 'val-neg') + '" ' +
+              'title="vs mês anterior">' + valEsc(String(k.delta.text)) + '</span>'
+            : '') +
+         '</div></div>';
   });
   return h + '</div>';
 }
@@ -4715,6 +4783,18 @@ function valSectionHtml(sec) {
                ';color:' + safeColor(cell.pill) + ';background:' + safeColor(cell.pill) + '14"' +
                (ptip ? ' title="' + valEsc(ptip) + '"' : '') + '>' +
                valEsc(cell.text || '—') + '</span></td>';
+        } else if (cell && typeof cell === 'object' &&
+                   cell.delta && cell.delta.text) {
+          // [v2.0.9] DELTA cells — the Ações Evolução table's LAST-DATE
+          // row (the user's ask): the day's movement vs the previous
+          // snapshot, "+3" green / "-1" red, BEFORE the count with a
+          // space between; the tooltip carries the from→to story.
+          var dcls = cell.delta.dir === 1 ? 'val-pos' : 'val-neg';
+          var dtip = cell.tooltip || '';
+          h += '<td class="val-val"' + (dtip ? ' title="' + valEsc(dtip) + '"' : '') +
+               '><span class="' + dcls + '">' + valEsc(String(cell.delta.text)) +
+               '</span> ' + valNumHtml(cell.text == null ? '—' : String(cell.text)) +
+               '</td>';
         } else if (cell && typeof cell === 'object') {
           var tip = cell.tooltip || '';
           // [v1.26.1] Optional link cell (the Proventos IPE announcements
@@ -4729,7 +4809,11 @@ function valSectionHtml(sec) {
                inner +
                (ci === 0 && tip ? ' <span class="val-info">ⓘ</span>' : '') + '</td>';
         } else {
-          h += '<td' + (ci > 0 ? ' class="val-val"' : '') + '>' + valNumHtml(String(cell)) + '</td>';
+          // [v2.0.9] Null cells render "—" (the external review round's
+          // finding: the contract ACCEPTS None as a cell, but String(null)
+          // became the literal text "null" — valNumHtml can't fix that).
+          h += '<td' + (ci > 0 ? ' class="val-val"' : '') + '>' +
+               valNumHtml(cell == null ? '—' : String(cell)) + '</td>';
         }
       });
       h += '</tr>';
@@ -4780,9 +4864,26 @@ function renderValAll(panel, data) {
     html += '<table class="val-table"><tbody>';
     (g.metrics || []).forEach(function(m) {
       var tip = m.tooltip || '';
+      // [v2.0.9] The "🧮 Como foi calculado?" drilldown (the roadmap's
+      // openai #4): a compact provenance line under the row — the
+      // source, the date window, the formula and the missing-data
+      // treatment. The button toggles the hidden row (inline onclick,
+      // the valChartRange pattern).
+      var provBtn = m.provenance
+        ? ' <button type="button" class="val-prov-btn" onclick="' +
+          'var x = this.closest(\'tr\').nextElementSibling;' +
+          'if (x && x.className.indexOf(\'val-prov-row\') >= 0)' +
+          ' x.classList.toggle(\'is-open\');' +
+          'return false;">🧮 Como foi calculado?</button>'
+        : '';
       html += '<tr><td' + (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' + valEsc(m.label) +
              (tip ? ' <span class="val-info">ⓘ</span>' : '') +
+             provBtn +
              '</td><td class="val-val">' + valChipHtml(m.chip, m.value) + '</td></tr>';
+      if (m.provenance) {
+        html += '<tr class="val-prov-row"><td colspan="2">' +
+                valEsc(m.provenance) + '</td></tr>';
+      }
     });
     html += '</tbody></table></details>';
   });
@@ -4887,17 +4988,29 @@ function renderValChart(canvas, cd) {
       } }
     };
   } else {
+    // [v2.0.9] HORIZONTAL charts (the user's uploaded evolucao.png style):
+    // a server `indexAxis: 'y'` flips the chart — the VALUE axis is x
+    // (stacked + min/max + title read from the server's x config as
+    // before), the CATEGORY axis (the labels) is y, and the date-label
+    // formatting follows the CATEGORY axis.
+    var srvIndex = ((cd.options || {}).indexAxis) === 'y' ? 'y' : 'x';
     var yScale = { grid: { color: th.grid }, ticks: { color: th.text } };
     if (srvY.beginAtZero) yScale.beginAtZero = true;
     if (srvY.stacked) yScale.stacked = true;
     // [v1.17] y.max too — the Ações 100% stacked area sums to exactly
     // 100.00 per date, but float dust (8.87 + 9.14 + … = 100.00000000000001)
     // makes the auto-nice axis jump to 120 and leave dead space on top;
-    // the server pins it.
+    // the server pins it. [v2.0.9] y.min rides the same opt-in (the
+    // horizontal composition chart pins 0–100 on the value axis).
     if (typeof srvY.max === 'number') yScale.max = srvY.max;
+    if (typeof srvY.min === 'number') yScale.min = srvY.min;
     if (srvY.title && srvY.title.text) yScale.title = { display: true, text: srvY.title.text };
     var xScale = { grid: { color: th.grid }, ticks: { color: th.text, maxTicksLimit: 14 } };
     if (srvX.stacked) xScale.stacked = true;
+    // [v2.0.9] The horizontal twin's own pins (x is the VALUE axis when
+    // indexAxis is 'y' — srvX.min joins the honored set).
+    if (typeof srvX.max === 'number') xScale.max = srvX.max;
+    if (typeof srvX.min === 'number') xScale.min = srvX.min;
     // [v1.7.2] x-axis title too (the history charts label it "Data").
     if (srvX.title && srvX.title.text) xScale.title = { display: true, text: srvX.title.text };
     // [v1.8 fix1] Date axes render in BR format: when EVERY x label is an
@@ -4910,10 +5023,13 @@ function renderValChart(canvas, cd) {
     // [v1.15] Monthly axes: YYYY-MM labels (the Inflação family ships
     // 322-month series) format as "jul/2026" — the same short PT-BR
     // month form the tables use, instead of the raw "2026-07".
+    // [v2.0.9] indexAxis 'y': the LABELS live on the y axis — the date
+    // formatting follows them there.
     var dateAxis = _isoDateLabels(cd.data.labels);
     var _axisFmt = dateAxis === 'month' ? fmtMonth : fmtDate;
     if (dateAxis) {
-      xScale.ticks.callback = function(v) { return _axisFmt(this.getLabelForValue(v)); };
+      (srvIndex === 'y' ? yScale : xScale).ticks.callback =
+        function(v) { return _axisFmt(this.getLabelForValue(v)); };
     }
     var plugins = { legend: { display: true, position: 'top', labels: { color: th.text } } };
     if (dateAxis) {
@@ -4962,12 +5078,20 @@ function renderValChart(canvas, cd) {
     // composition doughnuts ship "%"; the raw Chart.js tooltip would
     // show "VALE3: 10.886" with an EN dot and no unit). Values format
     // through toLocaleString('pt-BR') — same numerics as every table.
+    // [v2.0.9] Horizontal charts (indexAxis 'y') hand the tooltip an
+    // OBJECT {x, y} — the value is .x there; pick the axis's own value
+    // before formatting.
     var tUnit = (cd.options || {}).tooltipUnit;
     if (tUnit && typeof tUnit === 'string') {
       plugins.tooltip = plugins.tooltip || {};
       plugins.tooltip.callbacks = plugins.tooltip.callbacks || {};
       plugins.tooltip.callbacks.label = function(ctx) {
         var v = ctx.parsed !== undefined ? ctx.parsed : ctx.raw;
+        if (v && typeof v === 'object') {
+          v = srvIndex === 'y'
+            ? (v.x !== undefined ? v.x : ctx.raw)
+            : (v.y !== undefined ? v.y : ctx.raw);
+        }
         var num = (typeof v === 'number' && isFinite(v))
           ? v.toLocaleString('pt-BR', { maximumFractionDigits: 3 }) : v;
         return (ctx.label ? ctx.label + ': ' : '') + num + tUnit;
@@ -4982,6 +5106,9 @@ function renderValChart(canvas, cd) {
         y: yScale
       }
     };
+    // [v2.0.9] indexAxis 'y' — the horizontal layout (the server's
+    // option rides through; every other chart keeps the default 'x').
+    if (srvIndex === 'y') options.indexAxis = 'y';
     // [v1.17] Honor the server's interaction (mode/intersect) — same
     // opt-in pattern as beginAtZero (v1.5) / stacked (v1.6 fix1) /
     // legend + tooltipUnit (v1.14). The Ações evolution charts ship
@@ -5066,6 +5193,11 @@ window.loadProvSubtab = function(sub) {
       renderProvSubtab(sub, panel, data);
     })
     .catch(function(err) {
+      // [v2.0.9] The flight token guards the REJECTION path too
+      // (the external review round's P1: the v2.0.8 guard covered
+      // success only — a superseded flight's late error could wipe
+      // the newer render and re-freeze the pane state).
+      if (gen !== (panel._gen || 0)) return;
       panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
@@ -5921,7 +6053,15 @@ function initSettingsPage() {
         // [WebUI 2.0] the saved rows/pills clear their dirty marks with
         // the bar (no re-render — the edit-in-place state survives).
         clearDirtyMarks();
-        if (applied.indexOf('ui.theme') >= 0 || applied.indexOf('ui.locale') >= 0) {
+        // [v2.0.9] ui.accent joins the reload set — the user's report:
+        // "when i change theme i dont see any change in the page". The
+        // accent rides base.html's <html data-accent> (rendered from
+        // the cookie server-side), so WITHOUT a reload the cookie was
+        // set but the page kept rendering the old accent — nothing
+        // changed on screen. The reload applies it like ui.theme.
+        if (applied.indexOf('ui.theme') >= 0 ||
+            applied.indexOf('ui.locale') >= 0 ||
+            applied.indexOf('ui.accent') >= 0) {
           save.textContent = 'Aplicando…';
           location.reload();
           return;
@@ -6060,6 +6200,11 @@ window.loadOptSubtab = function(sub, maturity) {
       renderOptSubtab(sub, panel, data);
     })
     .catch(function(err) {
+      // [v2.0.9] The flight token guards the REJECTION path too
+      // (the external review round's P1: the v2.0.8 guard covered
+      // success only — a superseded flight's late error could wipe
+      // the newer render and re-freeze the pane state).
+      if (gen !== (panel._gen || 0)) return;
       panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
@@ -6147,6 +6292,11 @@ window.loadShSubtab = function(sub) {
       renderShSubtab(panel, data);
     })
     .catch(function(err) {
+      // [v2.0.9] The flight token guards the REJECTION path too
+      // (the external review round's P1: the v2.0.8 guard covered
+      // success only — a superseded flight's late error could wipe
+      // the newer render and re-freeze the pane state).
+      if (gen !== (panel._gen || 0)) return;
       panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
@@ -6202,6 +6352,11 @@ window.loadInsSubtab = function(sub) {
       renderInsSubtab(panel, data);
     })
     .catch(function(err) {
+      // [v2.0.9] The flight token guards the REJECTION path too
+      // (the external review round's P1: the v2.0.8 guard covered
+      // success only — a superseded flight's late error could wipe
+      // the newer render and re-freeze the pane state).
+      if (gen !== (panel._gen || 0)) return;
       panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
@@ -6257,6 +6412,11 @@ window.loadMacroSubtab = function(sub) {
       renderMacroSubtab(panel, data);
     })
     .catch(function(err) {
+      // [v2.0.9] The flight token guards the REJECTION path too
+      // (the external review round's P1: the v2.0.8 guard covered
+      // success only — a superseded flight's late error could wipe
+      // the newer render and re-freeze the pane state).
+      if (gen !== (panel._gen || 0)) return;
       panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
@@ -6312,6 +6472,11 @@ function mercadoLoader(family) {
         renderMercadoSubtab(panel, data);
       })
       .catch(function(err) {
+        // [v2.0.9] The flight token guards the REJECTION path too
+        // (the external review round's P1: the v2.0.8 guard covered
+        // success only — a superseded flight's late error could wipe
+        // the newer render and re-freeze the pane state).
+        if (gen !== (panel._gen || 0)) return;
         panel._loading = false;
         panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
       });
@@ -6325,6 +6490,12 @@ function renderMercadoSubtab(panel, data) {
   }
   panel._valChartCfgs = {};
   var html = '';
+  // [v2.0.9] The 🛰️ freshness line (the roadmap's "inline data
+  // freshness + gap indicators"): source · last observation · last
+  // sync · missing-month warning — above the KPIs it describes.
+  if (data.freshness) {
+    html += '<div class="fin-cache-note fin-freshness">' + esc(data.freshness) + '</div>';
+  }
   if (data.kpis && data.kpis.length) html += valKpisHtml(data.kpis);
   html += valSectionsHtml(data.sections || [], panel);
   panel.innerHTML = html || '<div class="loading">Sem dados</div>';
@@ -8365,7 +8536,13 @@ function renderHome(kpiBox, tickersBox, cardsBox, data) {
   if (kpiBox) {
     // [v1.28.3] The FIRST set — the macro KPI cards (home.kpis
     // order; small boxes, as they always were).
+    // [v2.0.9] The 🛰️ freshness line rides the set (the roadmap's
+    // "inline data freshness + gap indicators": source · last
+    // observation · last sync · missing-month warning).
     kpiBox.innerHTML =
+      (data.kpis_freshness
+        ? '<div class="home-note fin-freshness">' + valEsc(data.kpis_freshness) + '</div>'
+        : '') +
       (data.kpis && data.kpis.length ? valKpisHtml(data.kpis) : '') +
       (data.kpis_note
         ? '<div class="home-note">' + valEsc(data.kpis_note) + '</div>'
@@ -8590,7 +8767,8 @@ function initCarteiraPage() {
     // positions payload ships only page-1 + the count.
     txRows: null, txPage: 1, txPages: 1, txTotal: 0,
     txFilters: { ticker: '', type: '', from: '', to: '', q: '' },
-    editUser: null, editAccount: null, editTx: null,
+    editUser: null, editAccount: null, editTx: null, editFund: null,
+    fundRows: null,        // [v2.0.9] id → movement row (the edit modal)
     storeError: null,   // [v1.22] degraded-store banner (corrupt file)
     pendingNote: null,  // [v1.22] {text, until} — post-mutation warnings
     undoTimer: null,    // [v1.22.3] the undo toast's expiry timer
@@ -9134,13 +9312,19 @@ function initCarteiraPage() {
     html += '<div id="cart-alert-banner"></div>';
     // [v1.22.3] FIVE views now: Posições · Transações · Proventos ·
     // Evolução · Alocação — each lazy (loaded on first open).
+    // [v2.0.9] TWO more: 💰 Caixa (aportes/retiradas CRUD + the saldo)
+    // and 📅 Agenda (the upcoming ex/payment calendar).
     html += '<div class="cart-viewbar"><div class="cart-pills" role="group" aria-label="Visão">' +
       '<button class="cart-pill' + (st.view === 'positions' ? ' is-active' : '') +
         '" data-view="positions">Posições</button>' +
       '<button class="cart-pill' + (st.view === 'txs' ? ' is-active' : '') +
         '" data-view="txs">Transações</button>' +
+      '<button class="cart-pill' + (st.view === 'caixa' ? ' is-active' : '') +
+        '" data-view="caixa" title="Movimentações de caixa: aportes e retiradas">💰 Caixa</button>' +
       '<button class="cart-pill' + (st.view === 'proventos' ? ' is-active' : '') +
         '" data-view="proventos">🪙 Proventos</button>' +
+      '<button class="cart-pill' + (st.view === 'agenda' ? ' is-active' : '') +
+        '" data-view="agenda" title="Datas com e pagamentos futuros com o valor estimado">📅 Agenda</button>' +
       '<button class="cart-pill' + (st.view === 'perf' ? ' is-active' : '') +
         '" data-view="perf">📈 Evolução</button>' +
       '<button class="cart-pill' + (st.view === 'alloc' ? ' is-active' : '') +
@@ -9149,6 +9333,8 @@ function initCarteiraPage() {
       '<span class="cart-toolbar-spacer"></span>' +
       '<button class="cart-btn" data-act="sim" ' +
         'title="Simular vendas/compras sem gravar nada">🧪 Simular</button>' +
+      '<button class="cart-btn" data-act="fund" ' +
+        'title="Registrar aporte ou retirada de caixa nesta conta">➕ Movimentação</button>' +
       '<button class="cart-btn primary" data-act="tx" ' +
         'title="Registrar transação ou evento corporativo nesta conta">➕ Transação</button>' +
       '<button class="cart-btn" data-act="import" ' +
@@ -9159,9 +9345,13 @@ function initCarteiraPage() {
       (st.view === 'positions' ? '' : ' hidden') + '></div>';
     html += '<div id="cart-txs" class="cart-view"' +
       (st.view === 'txs' ? '' : ' hidden') + '></div>';
-    // [v1.22.3] the three lazy views — filled on demand.
+    // [v1.22.3] the lazy views — filled on demand.
+    html += '<div id="cart-caixa" class="cart-view"' +
+      (st.view === 'caixa' ? '' : ' hidden') + '></div>';
     html += '<div id="cart-proventos" class="cart-view"' +
       (st.view === 'proventos' ? '' : ' hidden') + '></div>';
+    html += '<div id="cart-agenda" class="cart-view"' +
+      (st.view === 'agenda' ? '' : ' hidden') + '></div>';
     html += '<div id="cart-perf" class="cart-view"' +
       (st.view === 'perf' ? '' : ' hidden') + '></div>';
     html += '<div id="cart-alloc" class="cart-view"' +
@@ -9178,7 +9368,9 @@ function initCarteiraPage() {
     st.txTotal = d.tx_total || st.txRows.length;
     st.txPages = Math.max(1, Math.ceil(st.txTotal / 50));
     renderTxsTable();
+    if (st.view === 'caixa') loadCaixa();
     if (st.view === 'proventos') loadProventos();
+    if (st.view === 'agenda') loadAgenda();
     if (st.view === 'perf') loadPerf();
     if (st.view === 'alloc') loadAlloc();
     loadAlertBanner();
@@ -9610,6 +9802,217 @@ function initCarteiraPage() {
     box.innerHTML = html;
   }
 
+  // ── 💰 Caixa: aportes/retiradas + o saldo [v2.0.9] ──────────────────────
+  function loadCaixa() {
+    var box = $('cart-caixa');
+    if (!box) return;
+    box.innerHTML = '<span class="loading">⏳ Calculando o caixa…</span>';
+    api('GET', '/funds?scope=' + encodeURIComponent(scopeStr()))
+      .then(function(res) {
+        renderCaixa(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
+      })
+      .catch(function(err) {
+        renderCaixa({ _error: 'Erro: ' + err.message });
+      });
+  }
+
+  function renderCaixa(j) {
+    var box = $('cart-caixa');
+    if (!box) return;
+    if (j._error) {
+      box.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+      return;
+    }
+    if (j.empty) {
+      box.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
+        '<p>Registre transações para ver o caixa da conta.</p></div>';
+      return;
+    }
+    var html = kpiCardsHtml(j.kpis);
+    // Stash the rows for the edit modal (id → row).
+    st.fundRows = {};
+    (j.movements || []).forEach(function(m) { st.fundRows[m.id] = m; });
+    html += '<div class="cart-sec-head"><h3>💳 Movimentações de caixa</h3>' +
+      '<button class="cart-btn" data-act="fund" ' +
+      'title="Registrar aporte ou retirada nesta conta">➕ Movimentação</button></div>';
+    if ((j.movements || []).length) {
+      html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<th>Data</th><th>Tipo</th><th class="th-num">Valor</th><th>Nota</th><th></th></tr></thead><tbody>' +
+        j.movements.map(function(m) {
+          var cls = m.kind === 'aporte' ? 'val-pos' : 'val-neg';
+          var sign = m.kind === 'aporte' ? '+' : '−';
+          return '<tr>' +
+            '<td>' + esc(m.date_br) + '</td>' +
+            '<td>' + (m.kind === 'aporte' ? '➕ Aporte' : '➖ Retirada') + '</td>' +
+            '<td class="val-val"><span class="' + cls + '">' + sign + ' ' +
+              valNumHtml(m.amount_br) + '</span></td>' +
+            '<td class="cart-name">' + esc(m.note || '—') + '</td>' +
+            '<td><button class="cart-icon-btn" data-ef="' + esc(m.id) +
+              '" title="Editar movimentação">✏️</button> ' +
+              '<button class="cart-icon-btn" data-df="' + esc(m.id) +
+              '" title="Excluir movimentação">🗑️</button></td></tr>';
+        }).join('') + '</tbody></table></div>';
+    } else {
+      html += '<div class="cart-empty"><h3>Sem movimentações registradas</h3>' +
+        '<p>Nenhum aporte ou retirada nesta conta — as compras são cobertas ' +
+        'por <b>aportes implícitos</b> na própria data (o Retorno total ' +
+        'continua certo). Registre aportes para separar o que entrou de ' +
+        'fora do que o caixa rendeu.</p></div>';
+    }
+    if ((j.notes || []).length) {
+      html += '<ul class="cart-notes-list">' +
+        j.notes.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+        '</ul>';
+    }
+    box.innerHTML = html;
+  }
+
+  // The aporte/retirada modal — the tx modal's own pattern (account
+  // select, BR date mask, cents-fill money, field errors, undo toast).
+  function openFundModal(fundId) {
+    st.editFund = fundId || null;
+    var m = $('cart-fund-modal');
+    if (!m) return;
+    var f = null;
+    if (fundId) f = (st.fundRows || {})[fundId];
+    m.querySelector('#cart-fund-title').textContent =
+      f ? '✏️ Editar movimentação' : '➕ Nova movimentação de caixa';
+    // Account options — same scoping rule as the tx modal.
+    var accs = st.accounts || [];
+    if (st.level.kind === 'account') {
+      accs = accs.filter(function(a) { return a.id === st.level.id; });
+    } else if (st.level.kind === 'user') {
+      accs = accs.filter(function(a) { return a.user_id === st.level.id; });
+    }
+    var accSel = $('cart-fund-account');
+    accSel.innerHTML = accs.length
+      ? accs.map(function(a) {
+          return '<option value="' + esc(a.id) + '">' +
+            esc(a.name + (a.broker ? ' · ' + a.broker : '')) + '</option>';
+        }).join('')
+      : '<option value="">— crie uma conta primeiro —</option>';
+    if (f) accSel.value = f.account_id;
+    else if (st.level.kind === 'account') accSel.value = st.level.id;
+    $('cart-fund-kind').value = f ? f.kind : 'deposit';
+    $('cart-fund-date').value = f ? isoToBr(f.date) : todayBr();
+    setMoney($('cart-fund-amount'), f ? f.raw_amount : null);
+    $('cart-fund-note').value = f ? (f.note || '') : '';
+    fieldErrs(m, {});
+    $('cart-fund-msg').textContent = '';
+    m.showModal();
+    if (!f) $('cart-fund-amount').focus();
+  }
+
+  function saveFund() {
+    var m = $('cart-fund-modal');
+    var iso = brToIso($('cart-fund-date').value);
+    var body = {
+      account_id: $('cart-fund-account').value,
+      kind: $('cart-fund-kind').value,
+      date: iso,
+      amount: parseBr($('cart-fund-amount').value),
+      note: $('cart-fund-note').value,
+    };
+    if (body.amount === null) body.amount = $('cart-fund-amount').value;
+    var call = st.editFund
+      ? api('PUT', '/funds/' + st.editFund, body)
+      : api('POST', '/funds', body);
+    call.then(function(res) {
+      if (!res.ok) {
+        fieldErrs(m, res.j);
+        $('cart-fund-msg').textContent = (res.j && res.j._error) || '';
+        return;
+      }
+      m.close();
+      showUndoToast(res.j && res.j.undo_label, res.j && res.j.undo_token);
+      reload();
+    }).catch(function() {
+      $('cart-fund-msg').textContent = 'Erro de rede.';
+    });
+  }
+
+  function confirmDeleteFund(id) {
+    var f = (st.fundRows || {})[id];
+    askConfirm('🗑️ Excluir movimentação',
+      'Excluir a movimentação de <b>' + (f ? esc(f.kind) : 'caixa') +
+      ' de ' + (f ? esc(f.amount_br) : '—') + '</b>' +
+      ' (' + (f ? esc(f.date_br) : '—') + ')?<br>' +
+      '<span class="cart-warn-line">ℹ️ O saldo e o Retorno total são ' +
+      'recalculados.</span>',
+      '🗑️ Excluir', function() {
+        api('DELETE', '/funds/' + id).then(function(res) {
+          if (!res.ok) window.alert((res.j && res.j._error) || 'Erro ao excluir.');
+          else reload();
+        });
+      });
+  }
+
+  // ── 📅 Agenda: upcoming ex-dates + payments [v2.0.9] ──────────────────
+  function loadAgenda() {
+    var box = $('cart-agenda');
+    if (!box) return;
+    box.innerHTML = '<span class="loading">⏳ Montando a agenda…</span>';
+    api('GET', '/agenda?scope=' + encodeURIComponent(scopeStr()))
+      .then(function(res) {
+        renderAgenda(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
+      })
+      .catch(function(err) {
+        renderAgenda({ _error: 'Erro: ' + err.message });
+      });
+  }
+
+  function renderAgenda(j) {
+    var box = $('cart-agenda');
+    if (!box) return;
+    if (j._error) {
+      box.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+      return;
+    }
+    if (j.empty === 'no_txs') {
+      box.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
+        '<p>Registre transações para ver a agenda de proventos.</p></div>';
+      return;
+    }
+    var html = kpiCardsHtml(j.kpis);
+    if ((j.rows || []).length) {
+      html += '<div class="cart-sec-head"><h3>📅 Próximas datas com e pagamentos' +
+        (j.rows_total > j.rows.length
+          ? ' <span class="muted">(mostrando ' + j.rows.length + ' de ' +
+            j.rows_total + ')</span>' : '') + '</h3></div>' +
+        '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<th>Data com</th><th>Pagamento</th><th>Ticker</th><th>Conta</th>' +
+        '<th>Tipo</th><th class="th-num">Qtd</th><th class="th-num">R$/ação</th>' +
+        '<th class="th-num">Líquido</th><th>Situação</th></tr></thead><tbody>' +
+        j.rows.map(function(r) {
+          return '<tr>' +
+            '<td>' + esc(r.ex_br) + '</td>' +
+            '<td><b>' + esc(r.pay_br) + '</b></td>' +
+            '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+              esc(r.ticker) + '</a></td>' +
+            '<td class="cart-name" title="' + esc(r.account) + '">' + esc(r.account) + '</td>' +
+            '<td>' + esc(r.type) +
+              (r.source === 'ddm' ? ' <span class="cart-flag" title="Evento da agenda Dados de Mercado">🅓</span>' : '') + '</td>' +
+            '<td class="val-val">' + esc(r.qty_br) + '</td>' +
+            '<td class="val-val">' + esc(r.rate_br) + '</td>' +
+            '<td class="val-val">' + valNumHtml(r.net_br) +
+              (r.gross_br !== r.net_br
+                ? ' <span class="cart-flag" title="Bruto ' + esc(r.gross_br) + ' — JCP desconta o IRRF de 15%">ℹ️</span>' : '') + '</td>' +
+            '<td title="' + esc(r.status) + '">' +
+              (r.firm ? '✅ Garantido' : '🔵 Estimado') + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    } else {
+      html += '<div class="cart-empty"><h3>Sem eventos futuros</h3>' +
+        '<p>Nenhuma data de pagamento futura para os tickers que este ' +
+        'escopo mantém — a agenda cresce quando as empresas anunciam.</p></div>';
+    }
+    if ((j.notes || []).length) {
+      html += '<ul class="cart-notes-list">' +
+        j.notes.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+        '</ul>';
+    }
+    box.innerHTML = html;
+  }
+
   // ── 📈 Evolução: curve + TWR/XIRR vs CDI/IBOV (roadmap 4) ─────────────
   function loadPerf() {
     var box = $('cart-perf');
@@ -9662,7 +10065,16 @@ function initCarteiraPage() {
                pointHoverRadius: 4, tension: 0.25, fill: false,
                borderDash: dash || [] };
     };
-    var ds = [mk('Patrimônio', j.curve.patrimonio, cssVar('--color-primary') || '#0d9488')];
+    var ds = [mk('Ações (preço)', j.curve.patrimonio, cssVar('--color-primary') || '#0d9488')];
+    // [v2.0.9] The TOTAL patrimônio line — stocks + caixa (aportes +
+    // proventos pagos + vendas − compras − retiradas): the gap between
+    // the two lines is the cash the price line never showed.
+    if (j.curve.total && j.curve.total.some(function(v, i) {
+          return v !== null && v !== j.curve.patrimonio[i];
+        })) {
+      ds.push(mk('Patrimônio total (com caixa)', j.curve.total,
+                 '#10b981'));
+    }
     if (j.curve.cdi && j.curve.cdi.some(function(v) { return v !== null; })) {
       ds.push(mk('CDI', j.curve.cdi, '#f59e0b', [5, 3]));
     }
@@ -11369,7 +11781,7 @@ function initCarteiraPage() {
     var el = e.target && e.target.closest ? e.target.closest(
       '[data-act],[data-nav],[data-view],[data-eu],[data-du],[data-aw],' +
       '[data-ea],[data-da],[data-qb],[data-qs],[data-et],[data-dt],[data-un],' +
-      '[data-pd],[data-dclose],.cart-ucard') : null;
+      '[data-ef],[data-df],[data-pd],[data-dclose],.cart-ucard') : null;
     if (!el) return;
 
     if (el.hasAttribute('data-act')) {
@@ -11377,6 +11789,7 @@ function initCarteiraPage() {
       if (act === 'user') openUserModal();
       else if (act === 'account') openAccountModal();
       else if (act === 'tx') openTxModal();
+      else if (act === 'fund') openFundModal();   // [v2.0.9] aporte/retirada
       else if (act === 'import') openImportModal();
       else if (act === 'sim') openSimModal();   // [v1.22.3] what-if
       else if (act === 'manage') {
@@ -11408,7 +11821,9 @@ function initCarteiraPage() {
       if (notas) notas.hidden = st.view !== 'txs';
       if (st.view === 'txs' && st.txRows === null) loadTxs();
       if (st.view === 'txs') loadNotas();
+      if (st.view === 'caixa') loadCaixa();
       if (st.view === 'proventos') loadProventos();
+      if (st.view === 'agenda') loadAgenda();
       if (st.view === 'perf') loadPerf();
       if (st.view === 'alloc') loadAlloc();
       return;
@@ -11422,6 +11837,8 @@ function initCarteiraPage() {
     if (el.hasAttribute('data-da')) { confirmDeleteAccount(el.getAttribute('data-da')); return; }
     if (el.hasAttribute('data-et')) { openTxModal(el.getAttribute('data-et')); return; }
     if (el.hasAttribute('data-dt')) { confirmDeleteTx(el.getAttribute('data-dt')); return; }
+    if (el.hasAttribute('data-ef')) { openFundModal(el.getAttribute('data-ef')); return; }
+    if (el.hasAttribute('data-df')) { confirmDeleteFund(el.getAttribute('data-df')); return; }
     if (el.hasAttribute('data-un')) { confirmUndoNota(el.getAttribute('data-un')); return; }
     if (el.hasAttribute('data-qb')) {
       var q = el.getAttribute('data-qq');
@@ -11473,6 +11890,8 @@ function initCarteiraPage() {
   $('cart-user-modal').querySelector('[data-save]').addEventListener('click', saveUser);
   $('cart-account-modal').querySelector('[data-save]').addEventListener('click', saveAccount);
   $('cart-tx-modal').querySelector('[data-save]').addEventListener('click', saveTx);
+  // [v2.0.9] the aporte/retirada modal rides the same wiring.
+  $('cart-fund-modal').querySelector('[data-save]').addEventListener('click', saveFund);
   // [fix 2] the 🗑️ confirmation's OK runs the stored action
   $('cart-confirm-ok').addEventListener('click', function() {
     var cb = confirmAction;
@@ -11489,6 +11908,9 @@ function initCarteiraPage() {
   brQtyMask($('cart-tx-qty'));
   brCents($('cart-tx-price'));
   brCents($('cart-tx-fees'));
+  // [v2.0.9] the caixa modal's own pair.
+  brDateMask($('cart-fund-date'));
+  brCents($('cart-fund-amount'));
   ['cart-tx-ticker', 'cart-tx-account'].forEach(function(id) {
     $(id).addEventListener('input', function() { updatePosCtx(); });
   });

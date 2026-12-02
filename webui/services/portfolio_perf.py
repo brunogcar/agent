@@ -25,10 +25,35 @@ beating CDI?") and the picture behind them:
     names it and shows CDI only). Both annualized on the window's day
     count, same as TWR/XIRR.
 
+[v2.0.9] THE TOTAL-RETURN LEDGER (the external review round's #1
+impact finding): the report above measures PRICE performance only —
+buys/sells are the cashflows, held quantity × close is the value, and
+the dividends/JCP a real investor receives into the brokerage cash
+were invisible (a dividend-heavy book read as underperforming its
+actual investor return). The ledger joins THREE legs:
+
+  - PROVENTOS as CASH on PAYMENT dates (the ex-date stays the
+    entitlement join key — the cash lands when B3 pays); JCP credits
+    NET of the 15% IRRF (the nota's line); dividends already net.
+  - FUND MOVEMENTS (aportes/retiradas — the Carteira's new 💰 Caixa
+    CRUD): external in/out, the TWR-neutral flows.
+  - IMPLICIT DEPOSITS: a buy with no covering aporte/retirada/saldo
+    is funded by an implicit deposit ON THE BUY'S DATE (a legacy book
+    with no cash records behaves exactly as before — every buy is
+    externally funded at its date, the price model's own convention).
+
+  V_total(t) = stocks(t) + cash(t), and the TOTAL return = the same
+  TWR/XIRR math over the EXTERNAL flows only (deposits + implicit −
+  retiradas; buys/sells/proventos are internal). The price cards stay
+  beside the total cards — "Retorno de preço (TWR)" vs "Retorno total
+  (TWR + proventos)" — so both readings live on one screen.
+
 Honesty notes shipped with the payload: shorts make the numbers
 approximate (a negative book has no IRR meaning); the curve marks
 partial months when a ticker has no quote before a grid date; CDI from
-monthly fallback is a (1+r/100)^(1/252)-per-day derivation.
+monthly fallback is a (1+r/100)^(1/252)-per-day derivation — [v2.0.9]
+the payload now NAMES the CDI source actually used and refuses a
+PARTIAL daily SGS series that would silently understate the benchmark.
 """
 from __future__ import annotations
 
@@ -96,20 +121,48 @@ def _last_close_le(dates: list[str], closes: list[float],
 # ── CDI — sgs.db daily (code 12), juros.db monthly fallback ──────────────────
 
 _cdi_lock = threading.Lock()
-_cdi_cache: dict[str, tuple[float, list[tuple[str, float]]]] = {}
+_cdi_cache: dict[str, tuple[float, list[tuple[str, float]], dict]] = {}
 
 
-def _cdi_daily(date_from: str, date_to: str) -> list[tuple[str, float]]:
-    """[(date, daily factor)] ASC — the compounding factors per day.
+def _business_days(d0: date, d1: date) -> int:
+    """Mon–Fri day count between two dates (the ~9/year B3 holidays are
+    the accepted residual of this weekday approximation)."""
+    if d1 < d0:
+        return 0
+    days = (d1 - d0).days + 1
+    full_weeks, rem = divmod(days, 7)
+    n = full_weeks * 5
+    wd = d0.weekday()
+    for i in range(rem):
+        if (wd + i) % 7 < 5:
+            n += 1
+    return n
+
+
+def _cdi_daily(date_from: str, date_to: str
+               ) -> tuple[list[tuple[str, float]], dict[str, Any]]:
+    """([(date, daily factor)] ASC, provenance) — the compounding factors.
 
     Primary: sgs.db series 12 (CDI diária, % a.d. — factor =
     1 + value/100 per day). Fallback: juros.db monthly CDI →
-    (1 + r/100)^(1/252) per calendar day of the month.
+    (1 + r/100)^(1/252) per business day of the month.
+
+    [v2.0.9] The external review round's TWO CDI findings, both fixed
+    here: (a) PARTIAL COVERAGE — a non-empty but incomplete daily
+    series (an SGS sync gap) used to compound as if complete, silently
+    understating the benchmark with no warning; the daily series now
+    needs ≥ 98% of the window's business days or the fallback takes
+    over (and the payload names it); (b) PROVENANCE — the KPI tooltip
+    always claimed "BCB SGS série 12, taxa diária" even when the
+    monthly-derived fallback produced the number; the returned
+    provenance dict says which source actually ran
+    (``sgs-diária`` / ``ddm-mensal (estimada)``) + the observed
+    coverage.
     """
     key = f"{date_from}|{date_to}"
     hit = _cdi_cache.get(key)
     if hit and time.monotonic() - hit[0] < _PX_TTL:
-        return hit[1]
+        return hit[1], hit[2]
     out: list[tuple[str, float]] = []
     try:
         from data_sources.bcb.sgs.query_engine import series as sgs_series
@@ -119,7 +172,17 @@ def _cdi_daily(date_from: str, date_to: str) -> list[tuple[str, float]]:
                    for o in res.get("observations", []) if o.get("ref_date")]
     except Exception:
         out = []
-    if not out:
+    # [v2.0.9] The coverage guard: SGS série 12 publishes every
+    # business day — a series materially shorter than the window's
+    # weekday count has a GAP (an incomplete sync), and compounding
+    # the available factors alone would read as a REAL low CDI.
+    expected = _business_days(date.fromisoformat(date_from),
+                              date.fromisoformat(date_to))
+    coverage = (len(out) / expected) if expected else 0.0
+    prov: dict[str, Any] = {"source": "sgs-diária",
+                            "coverage": round(coverage, 3)}
+    if not out or coverage < 0.98:
+        out = []
         try:
             from skills.ddm.juros.history import juros_history
             res = juros_history(slug="cdi", limit=0)
@@ -145,9 +208,19 @@ def _cdi_daily(date_from: str, date_to: str) -> list[tuple[str, float]]:
                     d += timedelta(days=1)
         except Exception:
             out = []
+        if out:
+            # [v2.0.9] An honest source label: the number a partial SGS
+            # forced onto the monthly derivation reads "estimada" (the
+            # fallback REASON distinguishes a partial daily series from
+            # an empty one). An empty fallback stays "CDI indisponível"
+            # — no estimate to flag.
+            prov["source"] = "ddm-mensal (estimada)"
+            prov["degraded_daily"] = True
+            prov["fallback_reason"] = (
+                "série diária incompleta" if expected else "sgs vazia")
     with _cdi_lock:
-        _cdi_cache[key] = (time.monotonic(), out)
-    return out
+        _cdi_cache[key] = (time.monotonic(), out, prov)
+    return out, prov
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -229,6 +302,244 @@ def _xirr(flows: list[tuple[str, float]], end_date: str) -> float | None:
         else:
             lo, f_lo = mid, f_mid
     return (lo + hi) / 2.0
+
+
+# ── [v2.0.9] THE CASH LEDGER — proventos (payment-dated, net) + fund  ───────
+#    movements + buys/sells, with implicit deposits filling uncovered buys.
+
+_JCP_IRRF = 0.15        # the withholding on JCP credits (net on the nota)
+
+
+def _net_rate(rate: float, ev_type: str) -> float:
+    """The NET per-share cash: JCP credits land NET of the 15% IRRF
+    (the nota's own line); dividends are already net."""
+    if "jcp" in str(ev_type or "").lower():
+        return rate * (1.0 - _JCP_IRRF)
+    return rate
+
+
+def _qty_at(rows: list[dict], dates: list[str], when: str) -> float:
+    """Position after every ladder step dated ≤ ``when`` (0 when
+    nothing yet) — the same entitlement bisect portfolio_provents
+    rides, local for the perf module's import-light path."""
+    i = _bisect_right_str(dates, when)
+    if i == 0:
+        return 0.0
+    return float(rows[i - 1]["run_qty"])
+
+
+def _dividend_cashflows(accounts: list[dict], txs: list[dict],
+                        today: str) -> tuple[list[tuple[str, float]], dict]:
+    """[(payment_date, net_cash)] — every provento this scope was
+    ENTITLED to (ex-date join) and has been PAID (payment-date cash),
+    JCP net of the IRRF. Events without a payment date fall back to
+    the ex-date + a counter in the meta (the payload's note names
+    them) — the cash exists, the date is the honest approximation."""
+    from webui.services.portfolio_provents import _events as _prov_events
+    out: list[tuple[str, float]] = []
+    meta = {"events": 0, "no_pay_date": 0, "net_total": 0.0}
+    tickers = sorted({t.get("ticker", "") for t in txs if t.get("ticker")})
+    for tk in tickers:
+        ladders: list[tuple[list[dict], list[str]]] = []
+        for acc in accounts:
+            acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
+            if not acc_txs:
+                continue
+            from webui.services.portfolio import portfolio_service as _psvc
+            rows = _psvc()._ticker_ladder(acc_txs, tk)
+            if rows:
+                ladders.append((rows, [r["date"] for r in rows]))
+        if not ladders:
+            continue
+        try:
+            events = _prov_events(tk)
+        except Exception:
+            continue
+        for ev in events:
+            ex = ev.get("ex_date") or ""
+            rate = ev.get("rate")
+            if not ex or ex > today or rate is None:
+                continue
+            pay = ev.get("pay_date") or ""
+            if pay and pay > today:
+                continue            # announced, cash still to come
+            qty = math.fsum(
+                max(0.0, _qty_at(rows, dates, ex))
+                for rows, dates in ladders)
+            if qty < 1e-9:
+                continue            # not held at the cum-date
+            if not pay:
+                pay = ex
+                meta["no_pay_date"] += 1
+            cash = _net_rate(float(rate), ev.get("type") or "") * qty
+            if abs(cash) < 1e-9:
+                continue
+            out.append((pay, cash))
+            meta["events"] += 1
+            meta["net_total"] += cash
+    return out, meta
+
+
+# The within-date processing order for the implicit-deposit walk:
+# aportes land first (they fund the day's trades), then dividends
+# (credited before the session), sells (their proceeds can fund a
+# same-day buy — the broker's own netting), buys, retiradas last.
+_MOV_ORDER = {"deposit": 0, "dividend": 1, "sell": 2, "buy": 3,
+              "withdraw": 4}
+
+
+def cash_ledger(scope: str) -> dict[str, Any]:
+    """The caixa: ONE chronological walk over aportes/retiradas +
+    proventos (payment-dated, net) + buys/sells, with IMPLICIT DEPOSITS
+    filling every uncovered buy (the money must come from somewhere —
+    a legacy book with no cash records is fully implicitly funded at
+    each buy's own date, exactly the price model's old convention).
+
+    Returns the movements (funds only, newest first — the 💰 Caixa
+    view's table), the running balance curve points, the totals the
+    KPI cards read, and the implicit-deposit detail the performance
+    report's total-return math consumes (external flows = deposits +
+    implicit − retiradas).
+    """
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    accounts = _scope_accounts(snap, scope)
+    account_ids = {a["id"] for a in accounts}
+    txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
+    funds = [f for f in (snap.get("funds") or [])
+             if f.get("account_id") in account_ids]
+    today = date.today().isoformat()
+
+    movs: list[tuple[str, float, str]] = []
+    for f in funds:
+        signed = f["amount"] if f.get("kind") == "deposit" else -f["amount"]
+        movs.append((f["date"], signed, f["kind"]))
+    for t in txs:
+        if t.get("type") not in ("buy", "sell"):
+            continue
+        q = float(t.get("quantity") or 0.0)
+        p = float(t.get("price") or 0.0)
+        fees = float(t.get("fees") or 0.0)
+        if t.get("type") == "buy":
+            movs.append((t.get("date") or today, -(q * p + fees), "buy"))
+        else:
+            movs.append((t.get("date") or today, q * p - fees, "sell"))
+    divs, div_meta = _dividend_cashflows(accounts, txs, today)
+    for d, cash in divs:
+        movs.append((d, cash, "dividend"))
+    movs.sort(key=lambda m: (m[0], _MOV_ORDER.get(m[2], 9)))
+
+    # The implicit-deposit walk: cash may never go negative on a buy —
+    # the shortfall is an external deposit ON that date.
+    cash = 0.0
+    implicit: dict[str, float] = {}
+    balance_points: list[tuple[str, float]] = []
+    totals = {"deposits": 0.0, "withdraws": 0.0, "dividends": 0.0,
+              "buys": 0.0, "sells": 0.0}
+    for d, amt, kind in movs:
+        if amt < 0 and kind == "buy" and cash + amt < 0.0:
+            fill = -(cash + amt)
+            implicit[d] = implicit.get(d, 0.0) + fill
+            cash += fill
+        cash += amt
+        if kind == "deposit":
+            totals["deposits"] += amt
+        elif kind == "withdraw":
+            totals["withdraws"] += -amt
+        elif kind == "dividend":
+            totals["dividends"] += amt
+        elif kind == "buy":
+            totals["buys"] += -amt
+        elif kind == "sell":
+            totals["sells"] += amt
+        balance_points.append((d, round(cash, 2)))
+
+    balance_dates = [d for d, _ in balance_points]
+    balance_vals = [v for _, v in balance_points]
+
+    def balance_at(when: str) -> float:
+        i = _bisect_right_str(balance_dates, when)
+        return balance_vals[i - 1] if i > 0 else 0.0
+
+    funds_out = sorted(funds, key=lambda f: f["date"], reverse=True)
+    return {
+        "ok": True,
+        "movements": funds_out,
+        "balance_today": round(cash, 2),
+        "balance_at": balance_at,
+        "totals": {k: round(v, 2) for k, v in totals.items()},
+        "implicit": {d: round(v, 2) for d, v in sorted(implicit.items())},
+        "implicit_total": round(sum(implicit.values()), 2),
+        "dividends_meta": div_meta,
+        "first_date": movs[0][0] if movs else None,
+    }
+
+
+def funds_report(scope: str) -> dict[str, Any]:
+    """The 💰 Caixa view's payload: the movements CRUD table (aportes /
+    retiradas, newest first) + the ledger KPIs (what the 💰 Caixa view
+    renders) + the notes that make the balance's basis readable."""
+    led = cash_ledger(scope)
+    if not led["first_date"] and not led["movements"]:
+        return {"ok": True, "empty": "no_txs"}
+    t = led["totals"]
+    movs = []
+    for f in led["movements"]:
+        movs.append({
+            "id": f["id"],
+            "account_id": f["account_id"],
+            "date": f["date"],
+            "date_br": _fmt_date(f["date"]),
+            "kind": "aporte" if f.get("kind") == "deposit" else "retirada",
+            "raw_amount": f["amount"],
+            "amount_br": _brl2(f["amount"]),
+            "note": f.get("note") or "",
+        })
+    kpis = [
+        {"label": "Saldo de caixa", "value": _brl2(led["balance_today"]),
+         "tooltip": "Aportes − retiradas + proventos creditados (data de "
+                    "pagamento, JCP líquido do IRRF) − compras + vendas. "
+                    "Compras sem saldo viram aporte implícito na própria "
+                    "data — carteira sem registros de caixa lê saldo = "
+                    "proventos + vendas."},
+        {"label": "Aportes", "value": _brl2(t["deposits"]),
+         "tooltip": "Total de dinheiro que entrou (a movimentações de "
+                    "aporte registradas nesta conta)."},
+        {"label": "Retiradas", "value": _brl2(t["withdraws"]),
+         "tooltip": "Total de dinheiro que saiu (as retiradas)."},
+        {"label": "Proventos creditados", "value": _brl2(t["dividends"]),
+         "tooltip": "Dividendos + JCP (líquido do IRRF de 15%) creditados "
+                    "na data de PAGAMENTO dos eventos cujo direito a "
+                    "posição deste escopo tinha na data com."},
+        {"label": "Compras", "value": _brl2(t["buys"]),
+         "tooltip": "O custo total das compras (incluindo taxas)."},
+        {"label": "Vendas", "value": _brl2(t["sells"]),
+         "tooltip": "O produto total das vendas (já líquido de taxas)."},
+    ]
+    notes = [
+        "O caixa alimenta o Retorno total (TWR + proventos) da aba 📈 "
+        "Evolução: aportes/retiradas são fluxos externos, proventos e "
+        "operações são internos.",
+        "Compra sem saldo cobre com um APORTE IMPLÍCITO na própria data "
+        "(a carteira sem registros de caixa continua lendo certo — "
+        "compras 100% implicitamente financiadas).",
+    ]
+    dmeta = led["dividends_meta"]
+    if dmeta.get("no_pay_date"):
+        notes.append(f"⚠️ {dmeta['no_pay_date']} evento(s) de provento sem "
+                     "data de pagamento — creditados na data com "
+                     "(aproximação).")
+    if led["balance_today"] < 0:
+        notes.append("⚠️ Saldo NEGATIVO — há retirada maior que o caixa; "
+                     "confira as movimentações.")
+    return {
+        "ok": True,
+        "empty": None,
+        "kpis": kpis,
+        "movements": movs,
+        "implicit_total_br": _brl2(led["implicit_total"]),
+        "notes": notes,
+    }
 
 
 # ── the report ───────────────────────────────────────────────────────────────
@@ -383,8 +694,74 @@ def performance_report(scope: str) -> dict[str, Any]:
         flows.append((today, final_value))
         xirr = _xirr(flows, today)
 
+    # ── [v2.0.9] THE TOTAL-RETURN LEDGER — proventos + caixa + aportes ──
+    # V_total(t) = stocks(t) + cash(t); EXTERNAL flows only break the
+    # TWR chain (aportes + implicit deposits − retiradas) — buys, sells
+    # and the proventos credited are internal. A legacy book with no
+    # cash records degenerates to the price model + dividends kept as
+    # cash (every buy implicitly funded at its own date).
+    ledger = cash_ledger(scope)
+    div_net = ledger["totals"]["dividends"]
+    ext_by_date: dict[str, float] = {}
+    for d, v in ledger["implicit"].items():
+        ext_by_date[d] = ext_by_date.get(d, 0.0) + v
+    for f in ledger["movements"]:
+        signed = f["amount"] if f.get("kind") == "deposit" \
+            else -f["amount"]
+        ext_by_date[f["date"]] = ext_by_date.get(f["date"], 0.0) + signed
+    ext_dates = sorted(ext_by_date)
+    balance_at = ledger["balance_at"]
+
+    def value_total_at(when: str) -> tuple[float, bool]:
+        stocks, comp = value_at(when)
+        return stocks + balance_at(when), comp
+
+    twr_total_return: float | None = None
+    twr_annual_return: float | None = None
+    twrt_sign_flip = False
+    if ext_dates:
+        chain = 1.0
+        prev_v: float | None = None
+        for i, d in enumerate(ext_dates):
+            v, comp = value_total_at(d)
+            if not comp:
+                partial = True
+            if i == 0 or prev_v is None or abs(prev_v) < 1e-9:
+                prev_v = v
+                continue
+            numer = v - ext_by_date[d]
+            if abs(prev_v) > 1e-9:
+                ratio = numer / prev_v
+                if ratio < 0:
+                    twrt_sign_flip = True
+                chain *= ratio
+            prev_v = v
+        if ext_dates[-1] < today:
+            v_end, comp = value_total_at(today)
+            if not comp:
+                partial = True
+            if prev_v is not None and abs(prev_v) > 1e-9:
+                ratio = v_end / prev_v
+                if ratio < 0:
+                    twrt_sign_flip = True
+                chain *= ratio
+        if twrt_sign_flip:
+            twr_total_return = None
+        elif chain > 0:
+            twr_total_return = chain - 1.0
+            twr_annual_return = _annualize(twr_total_return, days)
+
+    v_total_final, comp_total_final = value_total_at(today)
+    if not comp_total_final:
+        partial = True
+    xirr_total_return: float | None = None
+    flows_total = [(d, -ext_by_date[d]) for d in ext_dates]
+    if flows_total and v_total_final != 0.0:
+        flows_total.append((today, v_total_final))
+        xirr_total_return = _xirr(flows_total, today)
+
     # ── benchmarks over the same window ──
-    cdi = _cdi_daily(first_date, today)
+    cdi, cdi_prov = _cdi_daily(first_date, today)
     cdi_total = None
     if cdi:
         cdi_total = 1.0
@@ -432,6 +809,7 @@ def performance_report(scope: str) -> dict[str, Any]:
 
     curve_labels: list[str] = []
     curve_pat: list[float] = []
+    curve_total: list[float] = []
     curve_cdi: list[float | None] = []
     curve_ibov: list[float | None] = []
     curve_ivvb: list[float | None] = []
@@ -446,6 +824,11 @@ def performance_report(scope: str) -> dict[str, Any]:
             continue
         curve_labels.append(g)
         curve_pat.append(round(v, 2))
+        # [v2.0.9] The TOTAL patrimônio line — stocks + the cash ledger
+        # (aportes + proventos pagos + vendas − compras − retiradas):
+        # the distance between the two lines IS the cash the book paid
+        # the investor that the price line never showed.
+        curve_total.append(round(v + balance_at(g), 2))
         if cdi:
             # CDI accumulated from the curve's first point
             acc = 1.0
@@ -481,24 +864,49 @@ def performance_report(scope: str) -> dict[str, Any]:
         abs(l["rows"][-1]["run_qty"]) > 1e-9 and l["rows"][-1]["run_qty"] < 0
         for l in ladders if l["rows"])
 
+    # [v2.0.9] PRICE vs TOTAL — the review round's #1 ask: the same
+    # screen reads both numbers, so a dividend-heavy book no longer
+    # looks like it underperforms. The annualized card rides the TOTAL
+    # (the investor's real rate); the price cards keep their own rows.
     kpis = [
-        {"label": "Retorno total (TWR)", "value": _pct(twr_total),
+        {"label": "Retorno de preço (TWR)", "value": _pct(twr_total),
          "tooltip": "Retorno ponderado pelo tempo — encadeia os retornos "
-                    "entre cada movimentação; imune ao timing dos aportes."},
-        {"label": "TWR anualizado", "value": _pct(twr_annual),
-         "tooltip": "O retorno total anualizado pelo período em dias."},
-        {"label": "XIRR (dinheiro)", "value": _pct(xirr),
+                    "entre cada movimentação; imune ao timing dos aportes. "
+                    "SÓ O PREÇO das posições (compras/vendas como "
+                    "fluxos) — os proventos ficam de fora."},
+        {"label": "Retorno total (TWR + proventos)",
+         "value": _pct(twr_total_return),
+         "tooltip": "O TWR da carteira COM caixa: patrimônio = posições "
+                    "+ caixa (aportes, proventos CREDITADOS na data de "
+                    "pagamento — JCP líquido do IRRF —, vendas); fluxos "
+                    "externos = aportes e retiradas. A diferença para o "
+                    "de preço é o que o caixa rendeu."},
+        {"label": "TWR anualizado — total", "value": _pct(twr_annual_return),
+         "tooltip": "O retorno total (com proventos) anualizado pelo "
+                    "período em dias."},
+        {"label": "XIRR — preço", "value": _pct(xirr),
          "tooltip": "Retorno ponderado pelo dinheiro — a taxa que zera o "
                     "valor presente dos fluxos (compras negativas, vendas "
-                    "e o valor atual positivo)."},
+                    "e o valor atual positivo). Só o preço das posições."},
+        {"label": "XIRR — total (proventos)",
+         "value": _pct(xirr_total_return),
+         "tooltip": "O XIRR com o caixa na conta: proventos creditados "
+                    "entram como fluxo interno (na data de pagamento, "
+                    "JCP líquido), o patrimônio terminal inclui o saldo "
+                    "de caixa."},
         {"label": "CDI no período",
          "value": _pct(cdi_total),
-         "tooltip": "CDI acumulado no mesmo intervalo (fonte: BCB SGS "
-                    "série 12, taxa diária)."},
+         "tooltip": ("CDI acumulado no mesmo intervalo. Fonte: "
+                     + cdi_prov["source"] + "."
+                     + (" Estimativa: a série diária do SGS veio "
+                        "incompleta (" + f"{cdi_prov.get('coverage', 0):.0%}"
+                        + " do período) — o número vem da taxa mensal "
+                        "do DDM derivada em base diária (252)."
+                        if cdi_prov.get("degraded_daily") else ""))},
         {"label": "CDI anualizado", "value": _pct(cdi_annual), "tooltip":
          "O acumulado do CDI anualizado pelo período em dias."},
         {"label": "IBOV (via BOVA11)", "value": _pct(ibov_total),
-         "tooltip": "Provento do BOVA11 (ETF que replica o Ibovespa) no "
+         "tooltip": "Retorno do BOVA11 (ETF que replica o Ibovespa) no "
                     "mesmo intervalo — proxy do índice."},
     ]
     if ibov_total is not None:
@@ -506,7 +914,7 @@ def performance_report(scope: str) -> dict[str, Any]:
                      "tooltip": "O retorno do BOVA11 anualizado."})
     if ivvb_total is not None:
         kpis.append({"label": "S&P 500 (via IVVB11)", "value": _pct(ivvb_total),
-                     "tooltip": "Provento do IVVB11 (ETF B3 que replica o "
+                     "tooltip": "Retorno do IVVB11 (ETF B3 que replica o "
                                 "S&P 500, em R$) no mesmo intervalo — "
                                 "inclui o câmbio."})
         kpis.append({"label": "S&P 500 anualizado", "value": _pct(ivvb_annual),
@@ -515,13 +923,26 @@ def performance_report(scope: str) -> dict[str, Any]:
     notes = [
         "Janela: " + _fmt_date(first_date) + " → " + _fmt_date(today)
         + f" ({days} dias).",
-        "XIRR usa os fluxos das transações + o valor atual da carteira; "
-        "TWR encadeia os retornos entre movimentações (cashflow no fim "
-        "do dia).",
+        "XIRR — preço usa os fluxos das transações + o valor atual da "
+        "carteira; TWR encadeia os retornos entre movimentações "
+        "(cashflow no fim do dia).",
+        "[v2.0.9] As cartas TOTAL: proventos creditados na DATA DE "
+        "PAGAMENTO (a data com é só o direito; JCP líquido do IRRF de "
+        "15%), aportes/retiradas como fluxos externos (aba 💰 Caixa), e "
+        "compra sem saldo cobre com um aporte implícito na própria data "
+        "— carteira sem registros de caixa lê igual ao modelo antigo.",
         "IBOV aproximado pelo BOVA11 e S&P 500 pelo IVVB11 (ETFs B3 em "
         "R$) — os índices em si não têm série no cotahist.",
     ]
-    if twr_sign_flip:
+    if div_net:
+        notes.append(f"Proventos creditados no período (líquido): "
+                     f"{_brl(div_net)} — a diferença entre o retorno "
+                     f"total e o de preço.")
+    dmeta = ledger["dividends_meta"]
+    if dmeta.get("no_pay_date"):
+        notes.append(f"⚠️ {dmeta['no_pay_date']} evento(s) sem data de "
+                     "pagamento — creditados na data com (aproximação).")
+    if twr_sign_flip or twrt_sign_flip:
         notes.append("⚠️ O patrimônio trocou de sinal entre "
                      "movimentações (short ou compra muito acima do "
                      "fechamento) — o TWR ficaria sem sentido; só a "
@@ -541,6 +962,11 @@ def performance_report(scope: str) -> dict[str, Any]:
     if not cdi:
         notes.append("CDI indisponível — sincronize a fonte sgs (BCB) na "
                      "página Sincronização.")
+    elif cdi_prov.get("degraded_daily"):
+        notes.append("⚠️ CDI estimado: a série diária do SGS veio "
+                     f"incompleta ({cdi_prov.get('coverage', 0):.0%} do "
+                     "período) — derivado da taxa mensal do DDM "
+                     "(base 252).")
 
     return {
         "ok": True,
@@ -552,6 +978,13 @@ def performance_report(scope: str) -> dict[str, Any]:
         "xirr": xirr,
         "twr_total": twr_total,
         "twr_annual": twr_annual,
+        # [v2.0.9] the TOTAL twins (proventos + caixa) + the CDI source
+        "xirr_total": xirr_total_return,
+        "twr_total_return": twr_total_return,
+        "twr_annual_return": twr_annual_return,
+        "cdi_source": cdi_prov["source"],
+        "dividends_net": round(div_net, 2),
+        "cash_balance": ledger["balance_today"],
         "cdi_total": cdi_total,
         "cdi_annual": cdi_annual,
         "ibov_total": ibov_total,
@@ -561,11 +994,13 @@ def performance_report(scope: str) -> dict[str, Any]:
         "curve": {
             "labels": curve_labels,
             "patrimonio": curve_pat,
+            "total": curve_total,
             "cdi": curve_cdi,
             "ibov": curve_ibov,
             "ivvb": curve_ivvb,
         },
         "final_value_br": _brl(final_value),
+        "final_value_total_br": _brl(v_total_final),
         "notes": notes,
     }
 

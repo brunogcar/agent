@@ -153,7 +153,11 @@ class ValuationService:
         # [WebUI 2.0.4] Bumped again (_v3 → _v4): the Dividend Yield KPI
         # card + the Per-share RPA row gained their chips (the yield
         # ladder + the new RPA ladder).
-        return self._cached_payload("valuation_overview_v4", ticker,
+        # [v2.0.9] Bumped again (_v4 → _v5): value_num + spec on the
+        # KPI cards (the .xlsx export's Visão Geral sheet writes NATIVE
+        # numeric cells now, the review round's finding — the workbook
+        # opened all-text).
+        return self._cached_payload("valuation_overview_v5", ticker,
                                     lambda: self._build_overview(ticker))
 
     def _build_overview(self, ticker: str) -> dict[str, Any]:
@@ -178,6 +182,23 @@ class ValuationService:
                 heatmap = build_valuation_heatmap(r)
         except Exception as e:
             return {"ticker": tk, "_error": str(e)}
+
+        # [v2.0.9] The .xlsx export pair on the overview KPI cards —
+        # the same value_num + spec the all-metrics rows ride (the
+        # Visão Geral sheet of the workbook goes numeric).
+        _OVERVIEW_NUM = {"P/L": ("p_l", "num"), "P/VPA": ("p_vpa", "num"),
+                         "EV/EBITDA": ("ev_ebitda", "num"),
+                         "Dividend Yield": ("dividend_yield", "pct"),
+                         "Market Cap": ("market_cap", "brl"),
+                         "ROE": ("roe", "pct")}
+        for k in kpis:
+            pair = _OVERVIEW_NUM.get(k.get("label", ""))
+            if not pair:
+                continue
+            raw = r.get(pair[0])
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                k["value_num"] = raw
+                k["spec"] = pair[1]
 
         # [WebUI v1.4 fix1] Tooltips on KPI cards (hover → formula).
         for k in kpis:
@@ -946,8 +967,14 @@ class ValuationService:
         efficiency rows gained their family chips + the debt_equity
         label became the honest "Dívida / PL" (it always carried
         dívida bruta).
+        [v2.0.8] Bumped again (_v4 → _v5): value_num + spec on every
+        row (the .xlsx export's native numeric cells).
+        [v2.0.9] Bumped again (_v5 → _v6): provenance on every row
+        (the "Como foi calculado?" drilldown — the roadmap's openai #4:
+        the source, the date window, the formula and the missing-data
+        treatment, completing the tooltip's formula half).
         """
-        return self._cached_payload("valuation_all_v5", ticker,
+        return self._cached_payload("valuation_all_v6", ticker,
                                     lambda: self._build_all_metrics(ticker))
 
     def _build_all_metrics(self, ticker: str) -> dict[str, Any]:
@@ -1005,6 +1032,22 @@ class ValuationService:
                                 or self._liq_chip_for(key, val)
                                 or self._multiples_chip_for(key, val)
                                 or self._family_chip_for(key, val),
+                        # [v2.0.9] The "Como foi calculado?" drilldown
+                        # (the roadmap's openai #4): the source, the
+                        # date window, the formula (the tooltip's own
+                        # text) and the missing-data treatment — one
+                        # compact provenance line per metric.
+                        "provenance": (
+                            "Fonte: demonstrações da CVM (DFP anual + ITR "
+                            "trimestral) + cotação de fechamento B3 "
+                            "(cotahist). Janela: os últimos exercícios "
+                            "disponíveis da companhia. Cálculo: "
+                            + (self._tooltip_for(key, meta)
+                               or "razão contábil do registro")
+                            + ". Dados faltantes: a métrica fica vazia "
+                            "(—) quando as demonstrações de origem não "
+                            "existem — ausência, nunca zero."
+                        ),
                     })
         except Exception as e:
             return {"ticker": tk, "_error": str(e)}

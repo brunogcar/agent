@@ -153,7 +153,7 @@ def _portfolio_path() -> Path:
 def _empty_store() -> dict[str, Any]:
     return {"users": [], "accounts": [], "txs": [],
             "watchlist": [], "tickers": {}, "notas": [],
-            "alerts": []}
+            "alerts": [], "funds": []}
 
 
 class PortfolioStoreError(RuntimeError):
@@ -205,8 +205,18 @@ def _parse_store(data: Any) -> dict[str, Any]:
                 not isinstance(x, dict) for x in data["alerts"]):
             raise ValueError("'alerts' deve ser uma lista de objetos")
         store["alerts"] = data["alerts"]
+    # [v2.0.9] Fund movements (aportes/retiradas — the total-return
+    # round). Optional like 'notas'/'alerts'; pre-v2.0.9 stores simply
+    # have no cash movements yet.
+    if "funds" in data:
+        if not isinstance(data["funds"], list) or any(
+                not isinstance(x, dict) for x in data["funds"]):
+            raise ValueError("'funds' deve ser uma lista de objetos")
+        store["funds"] = data["funds"]
     for t in store["txs"]:
         _reconcile_tx(t)
+    for f in store["funds"]:
+        _reconcile_fund(f)
     _ensure_seq(store)
     return store
 
@@ -296,6 +306,23 @@ def _reconcile_tx(t: dict) -> None:
     if fees < 0:
         raise ValueError(f"taxas inválidas: {fees!r}")
     t["fees"] = fees
+
+
+# [v2.0.9] One fund movement normalized + range-checked IN PLACE — the
+# same store-boundary discipline _reconcile_tx rides (a hand-edited
+# file must never smuggle NaN/inf into the cash ledger). kind: deposit
+# (aporte — money in from outside) / withdraw (retirada — money out).
+def _reconcile_fund(f: dict) -> None:
+    if f.get("kind") not in ("deposit", "withdraw"):
+        raise ValueError(f"tipo de movimentação inválido: {f.get('kind')!r}")
+    amount = _reconcile_num(f.get("amount"), 1e12, "amount")
+    if amount <= 0:
+        raise ValueError(f"valor da movimentação inválido: {amount!r}")
+    f["amount"] = amount
+    d = str(f.get("date") or "")
+    if not _ISO_DATE_RE.match(d):
+        raise ValueError(f"data da movimentação inválida: {d!r}")
+    f["date"] = d
 
 
 def _ensure_seq(store: dict) -> None:
@@ -629,6 +656,8 @@ class PortfolioService:
                 "tickers": {k: dict(v) for k, v in self._store["tickers"].items()},
                 "notas": [dict(n) for n in self._store.get("notas") or []],
                 "alerts": [dict(x) for x in self._store.get("alerts") or []],
+                # [v2.0.9] The cash ledger's own leg (aportes/retiradas).
+                "funds": [dict(f) for f in self._store.get("funds") or []],
                 "rev": self._rev,       # [v1.22.3] memoization key carrier
             }
 
@@ -870,6 +899,9 @@ class PortfolioService:
             before = len(self._store["txs"])
             self._store["txs"] = [t for t in self._store["txs"]
                                   if t.get("account_id") not in acc_ids]
+            # [v2.0.9] The user's fund movements follow its accounts out.
+            self._store["funds"] = [f for f in self._store["funds"]
+                                    if f.get("account_id") not in acc_ids]
             self._store["users"] = [u for u in self._store["users"]
                                     if u.get("id") != user_id]
             self._save()
@@ -965,6 +997,9 @@ class PortfolioService:
             before = len(self._store["txs"])
             self._store["txs"] = [t for t in self._store["txs"]
                                   if t.get("account_id") != account_id]
+            # [v2.0.9] The account's fund movements follow its txs out.
+            self._store["funds"] = [f for f in self._store["funds"]
+                                    if f.get("account_id") != account_id]
             self._store["accounts"] = [a for a in self._store["accounts"]
                                        if a.get("id") != account_id]
             self._save()
@@ -1278,6 +1313,11 @@ class PortfolioService:
                                 "Transação não encontrada — nada a desfazer.",
                                 "status": 404}
                     self._save()
+                # [v2.0.9] The fund-movement trio rides the same undo
+                # (aportes/retiradas get the same seconds-long toast).
+                elif entry["kind"] in ("create_fund", "update_fund",
+                                       "delete_fund"):
+                    self.undo_mutation_fund(entry["kind"], data)
                 else:
                     return {"ok": False, "_error": "Ação não desfazível.",
                             "status": 400}
@@ -1469,6 +1509,140 @@ class PortfolioService:
         if warnings:
             out["warnings"] = warnings
         return out
+
+    # ════════════════════════════════════════════════════════════════════════
+    # [v2.0.9] Fund movements — aportes/retiradas per account (the
+    # total-return round's cash leg). The tx CRUD's own pattern:
+    # validation under the lock, one atomic _save, undo toast + syslog.
+    # A movement = {id, seq, created_at, account_id, date, kind:
+    # deposit|withdraw, amount > 0, note?} — the cash ledger
+    # (portfolio_perf.cash_ledger) joins them with buys/sells and the
+    # payment-dated proventos into the Saldo de caixa + TWR/XIRR total.
+    # ════════════════════════════════════════════════════════════════════════
+
+    @staticmethod
+    def _fund_label(f: dict) -> str:
+        """[v2.0.9] Short PT-BR label for the undo toast + syslog."""
+        verb = "aporte" if f.get("kind") == "deposit" else "retirada"
+        return f"{verb} de {_brl_auto(f.get('amount'))} ({_fmt_date(f.get('date'))})"
+
+    def _validate_fund(self, store: dict, body: dict
+                       ) -> tuple[dict, dict[str, str]]:
+        """Fields + errors for one fund movement (the _validate_tx
+        pattern: everything PT-BR, account must exist, amount > 0)."""
+        errs: dict[str, str] = {}
+        account_id = str(body.get("account_id") or "").strip()
+        account = self._account(store, account_id)
+        if account is None:
+            errs["account_id"] = "Conta não encontrada."
+        d = str(body.get("date") or "").strip()
+        if not _ISO_DATE_RE.match(d):
+            errs["date"] = "Data inválida (use AAAA-MM-DD)."
+        elif d > _now_iso()[:10]:
+            errs["date"] = "A data não pode ser futura."
+        kind = body.get("kind")
+        if kind not in ("deposit", "withdraw"):
+            errs["kind"] = "Tipo inválido (aporte ou retirada)."
+        amount = _num(body.get("amount"))
+        if amount is None or not math.isfinite(amount) or amount <= 0:
+            errs["amount"] = "Informe um valor maior que zero."
+        elif amount > 1e12:
+            errs["amount"] = "Valor fora dos limites."
+        note = str(body.get("note") or "").strip()[:120]
+        fields = {"account_id": account_id, "date": d,
+                  "kind": kind, "amount": float(amount or 0.0),
+                  "note": note}
+        return fields, errs
+
+    def create_fund(self, body: dict) -> dict:
+        with self._lock:
+            guard = self._write_guard()
+            if guard:
+                return guard
+            self._maybe_reload()
+            guard = self._write_guard()
+            if guard:
+                return guard
+            fields, errs = self._validate_fund(self._store, body)
+            if errs:
+                return {"ok": False, "errors": errs}
+            fund = {"id": _new_id(), "seq": self._next_seq(self._store),
+                    "created_at": date.today().isoformat()
+                    + "T" + time.strftime("%H:%M:%S"), **fields}
+            self._store["funds"].append(fund)
+            self._save()
+            label = self._fund_label(fund)
+            token = self._push_undo("create_fund", label, {"id": fund["id"]})
+        self._syslog("info", f"movimentação registrada: {label}")
+        return {"ok": True, "fund": fund, "undo_token": token,
+                "undo_label": label}
+
+    def update_fund(self, fund_id: str, body: dict) -> dict:
+        with self._lock:
+            guard = self._write_guard()
+            if guard:
+                return guard
+            self._maybe_reload()
+            guard = self._write_guard()
+            if guard:
+                return guard
+            fund = next((f for f in self._store["funds"]
+                         if f.get("id") == fund_id), None)
+            if fund is None:
+                return {"ok": False, "_error": "Movimentação não encontrada."}
+            before = dict(fund)
+            merged = dict(fund)
+            merged.update({k: v for k, v in body.items()
+                           if k in ("account_id", "date", "kind",
+                                    "amount", "note")})
+            fields, errs = self._validate_fund(self._store, merged)
+            if errs:
+                return {"ok": False, "errors": errs}
+            fund.update(fields)
+            self._save()
+            label = self._fund_label(fund)
+            token = self._push_undo("update_fund", label, {"fund": before})
+        self._syslog("info", f"movimentação editada: {label}")
+        return {"ok": True, "fund": fund, "undo_token": token,
+                "undo_label": label}
+
+    def delete_fund(self, fund_id: str) -> dict:
+        with self._lock:
+            guard = self._write_guard()
+            if guard:
+                return guard
+            self._maybe_reload()
+            guard = self._write_guard()
+            if guard:
+                return guard
+            fund = next((f for f in self._store["funds"]
+                         if f.get("id") == fund_id), None)
+            if fund is None:
+                return {"ok": False, "_error": "Movimentação não encontrada."}
+            self._store["funds"] = [f for f in self._store["funds"]
+                                    if f.get("id") != fund_id]
+            self._save()
+            label = self._fund_label(fund)
+            token = self._push_undo("delete_fund", label, {"fund": dict(fund)})
+        self._syslog("info", f"movimentação excluída: {label}")
+        return {"ok": True, "undo_token": token, "undo_label": label}
+
+    def undo_mutation_fund(self, kind: str, restore: dict) -> None:
+        """[v2.0.9] The undo RESTORE body for fund mutations — called
+        BY undo_mutation with the lock already held (the same
+        discipline the tx branches ride inline; never re-lock a plain
+        Lock)."""
+        if kind == "create_fund":
+            self._store["funds"] = [f for f in self._store["funds"]
+                                    if f.get("id") != restore.get("id")]
+        elif kind == "delete_fund":
+            self._store["funds"].append(dict(restore.get("fund") or {}))
+        elif kind == "update_fund":
+            for f in self._store["funds"]:
+                if f.get("id") == (restore.get("fund") or {}).get("id"):
+                    f.update(restore["fund"])
+                    break
+        self._save()
 
     # ════════════════════════════════════════════════════════════════════════
     # Notas de Corretagem — import (bulk, dedup, single save) / undo

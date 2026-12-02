@@ -341,7 +341,7 @@ def test_cards_setting_selects_and_orders(tmp_path, monkeypatch):
 
     from webui.services.home import HomeService
     svc = HomeService()
-    svc._kpis = lambda: ([], None)          # no SGS reads in this test
+    svc._kpis = lambda: ([], None, None)          # no SGS reads in this test
     payload = svc._compute()
     assert [c["key"] for c in payload["cards"]] == ["baixas_bdr", "ibov"]
     assert payload["cards"][0]["title"] == "Maiores Quedas BDR"
@@ -367,7 +367,7 @@ def test_empty_cards_setting_renders_no_boxes(tmp_path, monkeypatch):
 
     from webui.services.home import HomeService
     svc = HomeService()
-    svc._kpis = lambda: ([], None)
+    svc._kpis = lambda: ([], None, None)
     payload = svc._compute()
     assert payload["cards"] == []
     assert len(payload["ticker_cards"]) == 3        # the default trio
@@ -397,7 +397,7 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
     assert res["ok"], res.get("errors")
 
     from webui.services.home import HomeService
-    kpis, note = HomeService()._kpis()
+    kpis, note, _fr = HomeService()._kpis()
     # order preserved; the unknown key dropped
     assert [k["label"] for k in kpis] == [
         "USD/BRL (ptax)", "INPC (12m)", "Selic (a.a.)"]
@@ -424,7 +424,7 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
     monkeypatch.setattr(homemod, "_query_index",
                         lambda code: {"status": "error"})
     svc = HomeService()
-    svc._kpis = lambda: ([], None)
+    svc._kpis = lambda: ([], None, None)
     payload = svc._compute()
     assert [c["key"] for c in payload["kpi_catalog"]] == [
         "selic_aa", "selic_mercado_mes", "selic_mercado_12m",
@@ -467,7 +467,7 @@ def test_kpi_degradation_is_per_kpi_and_families_lazy(tmp_path, monkeypatch):
         {"home.kpis": ["selic_aa", "inpc_mes", "poupanca_12m"]})["ok"]
 
     from webui.services.home import HomeService
-    kpis, note = HomeService()._kpis()
+    kpis, note, _fr = HomeService()._kpis()
     by_label = {k["label"]: k for k in kpis}
     # SGS down → the card degrades to '-' + the visible note (v1.19 role)
     assert by_label["Selic (a.a.)"]["value"] == "-"
@@ -517,7 +517,7 @@ def test_mercado_juros_and_ano_kpis(tmp_path, monkeypatch):
         "poupanca_ano"]})["ok"]
 
     from webui.services.home import HomeService
-    kpis, _ = HomeService()._kpis()
+    kpis, _, _fr = HomeService()._kpis()
     by_label = {k["label"]: k for k in kpis}
     # the Juros mercado twins — the DDM monthly reads
     assert by_label["Selic mercado — mês"]["value"] == "13,65%"
@@ -546,7 +546,7 @@ def test_mercado_kpis_degrade_naming_their_source(tmp_path, monkeypatch):
         "selic_mercado_mes", "ipca_ano", "poupanca_ano"]})["ok"]
 
     from webui.services.home import HomeService
-    kpis, _ = HomeService()._kpis()
+    kpis, _, _fr = HomeService()._kpis()
     assert all(k["value"] == "-" for k in kpis)
     assert "ddm-juros" in kpis[0]["tooltip"]
     assert "ddm-inflation" in kpis[1]["tooltip"]
@@ -673,7 +673,7 @@ def test_overview_memo_busts_on_a_settings_change(tmp_path, monkeypatch):
 
     from webui.services.home import HomeService
     svc = HomeService()
-    svc._kpis = lambda: ([], None)
+    svc._kpis = lambda: ([], None, None)
     first = svc.overview()
     assert len(first["cards"]) == 18                # the schema default
 
@@ -886,7 +886,7 @@ def test_macro_cards_wear_the_family_ladders(tmp_path, monkeypatch):
         "poupanca_12m", "tr", "usd_brl"]})["ok"]
 
     from webui.services.home import HomeService
-    kpis, _ = HomeService()._kpis()
+    kpis, _, _fr = HomeService()._kpis()
     by_label = {k["label"]: k for k in kpis}
 
     # the juros stance ladder — 13,65 reads "Muito elevada" (red)
