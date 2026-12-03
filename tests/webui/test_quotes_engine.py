@@ -166,3 +166,34 @@ class TestSeries52w:
         assert by_tk["PETR4"]["points"] == [39.0]      # not the 90.0 print
         assert by_tk["BOVA11"]["points"] == [129.0]
         assert "ZZZZ99" not in by_tk
+
+
+# ── 5. [v2.0.18] quotes_for() ships the session OPEN ────────────────────────
+
+def test_open_rides_the_quote(cotahist_db):
+    """The ⭐ observados' Abertura column — the own session's first
+    traded price, riding the same quotes_for() row (NULL open degrades
+    to None → "—", never a fake 0.0)."""
+    import sqlite3 as s3
+    conn = s3.connect(str(cotahist_db))
+    for ref, close, opn in (("2026-11-19", 40.38, 40.00),
+                            ("2026-11-20", 39.00, 39.90)):
+        conn.execute(
+            "INSERT INTO cotahist (refdate, symbol, corp_name, bdi_code,"
+            " market_type, close, high, low, open, volume, trade_count,"
+            " _ingested_at) VALUES (?, 'PETR4', 'X', 2, 10, ?, 40.20,"
+            " 38.10, ?, 1000, 100, 'x')", (ref, close, opn))
+    conn.commit()
+    conn.close()
+    row = quotes_for(["PETR4"])["symbols"][0]
+    assert row["open"] == 39.90                    # the OWN session's open
+    assert row["close"] == 39.00
+    assert row["prev_close"] == 40.38
+    # NULL open degrades to None (the client renders "—")
+    conn = s3.connect(str(cotahist_db))
+    conn.execute(
+        "UPDATE cotahist SET open = NULL WHERE refdate = '2026-11-20'")
+    conn.commit()
+    conn.close()
+    row = quotes_for(["PETR4"])["symbols"][0]
+    assert row["open"] is None

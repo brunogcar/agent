@@ -499,3 +499,86 @@ def test_v2016_announcement_card_names_earliest_com_date(svc, monkeypatch):
     next_kpi = next(k for k in rep["kpis"]
                     if k["label"] == "Próximo pagamento")
     assert next_kpi["value"].startswith("a anunciar · VIVA3 · com ")
+
+
+# ── [v2.0.18] the review-round additions ──────────────────────────────────
+
+def test_future_short_pending_is_gross_long_not_negative(svc, monkeypatch):
+    """[v2.0.18] deepseek P1 (the v2.0.17 review): the old
+    ``pending += valor - debit`` netted a short's obligation into the
+    receivable — a future short event read a NEGATIVE "A receber" under
+    a tooltip that says "Direito já garantido". The bucket SPLIT: the
+    card reads the gross LONG; the shorts' payable rides its own
+    disclosure."""
+    import webui.services.portfolio_provents as pp
+    from datetime import date as _date, timedelta as _td
+    _, aid = _seed(svc)
+    # short 100 PETR4 before the cum-date; the JCP pays in the FUTURE
+    _tx(svc, aid, type="sell", quantity=100, price=10.0, date="2026-01-05")
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": "2026-05-10",
+         "pay_date": (_date.today() + _td(days=30)).isoformat(),
+         "rate": 0.50, "type": "JCP"},
+    ]})
+    rep = pp.proventos_report("all")
+    kpi = next(k for k in rep["kpis"] if k["label"] == "A receber")
+    # gross LONG only → zero, never −50
+    assert kpi["value"] == "R$ 0,00"
+    # the shorts' payable is its own disclosure
+    assert any("A PAGAR por posições vendidas" in n for n in rep["notes"])
+    row = next(r for r in rep["by_ticker"] if r["ticker"] == "PETR4")
+    assert row["pending_pay"] == pytest.approx(50.0)
+    assert row["pending"] == pytest.approx(0.0)
+
+
+def test_paid_shares_the_agenda_grace_window(svc, monkeypatch):
+    """[v2.0.18] deepseek P2: a payment inside the last 30 days stays
+    "pendente" in Proventos TOO (the Agenda's "(pendente desde dd/mm)"
+    said pending while Proventos said Recebido about the same cash) —
+    one window, one truth, both surfaces."""
+    import webui.services.portfolio_provents as pp
+    from datetime import date as _date, timedelta as _td
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    pay_10d_ago = (_date.today() - _td(days=10)).isoformat()
+    ex = (_date.today() - _td(days=40)).isoformat()
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": ex, "pay_date": pay_10d_ago, "rate": 1.0,
+         "type": "Dividendo"},
+    ]})
+    rep = pp.proventos_report("all")
+    kpi = next(k for k in rep["kpis"] if k["label"] == "A receber")
+    # inside the grace window the cash is still "a receber"…
+    assert kpi["value"] == "R$ 100,00"
+    assert rep["heatmap"]["cells"] == {}     # …not received, not in the heat
+    received = next(k for k in rep["kpis"]
+                    if k["label"] == "Recebido no período")
+    assert received["value"] == "R$ 0,00"
+
+
+def test_proventos_heatmap_year_by_month(svc, monkeypatch):
+    """[v2.0.18] The ano × mês heatmap (mistral #3 + openai
+    #1-adjacent): one row per year, twelve columns, RECEIVED per month
+    (payment dates) — the "which months pay me" question."""
+    import webui.services.portfolio_provents as pp
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2024-01-05")
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": "2025-02-10", "pay_date": "2025-03-01", "rate": 1.0,
+         "type": "Dividendo"},                     # +100 in mar/2025
+        {"ex_date": "2025-08-10", "pay_date": "2025-09-01", "rate": 2.0,
+         "type": "Dividendo"},                     # +200 in set/2025
+        {"ex_date": "2026-08-10", "pay_date": "2026-09-01", "rate": 0.5,
+         "type": "Dividendo"},                     # +50 in set/2026
+        # a FUTURE payment never counts (and a no-pay event neither)
+        {"ex_date": "2026-08-10", "pay_date": "", "rate": 3.0,
+         "type": "Dividendo"},
+    ]})
+    rep = pp.proventos_report("all")
+    hm = rep["heatmap"]
+    assert hm["years"] == ["2026", "2025"]
+    assert hm["cells"]["2025"][2] == pytest.approx(100.0)   # março
+    assert hm["cells"]["2025"][8] == pytest.approx(200.0)   # setembro
+    assert hm["cells"]["2026"][8] == pytest.approx(50.0)
+    assert hm["cells"]["2025"][0] is None                   # janeiro
+    assert hm["max"] == pytest.approx(200.0)

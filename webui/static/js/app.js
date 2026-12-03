@@ -8729,7 +8729,11 @@ function homeTickerRow(item) {
 }
 
 function homeCard(card) {
-  var h = '<div class="home-card">';
+  var h = '<div class="home-card" data-painel-key="' + esc(String(card.key != null ? card.key : '')) + '">';
+  // [v2.0.18] The ⠿ grip — the Painel's direct drag-and-drop (the
+  // card is the identity; the grip is the draggable element so the
+  // card's own link-drag stays the browser's native "drag this URL").
+  h += painelDragHandle();
   h += '<div class="home-card-head"><div class="home-card-title">' +
        valEsc(card.title) + '</div>';
   if (card.subtitle) {
@@ -8794,6 +8798,17 @@ function homeSparkHtml(spark, price) {
     '</svg></div>';
 }
 
+// [v2.0.18] The ⠿ grip HTML — the draggable handle every Painel card
+// wears (revealed on hover; touch keeps it visible). The grip carries
+// the drag; the CARD carries data-painel-key (the identity the save
+// reads — grid-groundwork: the future free-grid layout keeps the same
+// identity per box).
+function painelDragHandle() {
+  return '<span class="painel-drag" draggable="true" ' +
+    'title="⠿ Arraste para reordenar no Painel" ' +
+    'aria-label="Arraste para reordenar no Painel">⠿</span>';
+}
+
 function homeTickerCard(tc) {
   // [v1.28.3] The ticker KPI card reads in THREE HORIZONTAL BANDS
   // (the user's mockup, top → bottom): the HEADER — ticker + badge +
@@ -8824,8 +8839,11 @@ function homeTickerCard(tc) {
     barHtml = '<div class="home-tk-bar is-empty" title="Range de 52 semanas indisponível">' +
       '</div>';
   }
-  return '<a class="home-card home-tk-card" href="/webui/company/' +
+  return '<a class="home-card home-tk-card" data-painel-key="' +
+    esc(tc.ticker) +
+    '" href="/webui/company/' +
     encodeURIComponent(tc.ticker) + '" title="' + valEsc(tc.tooltip || '') + '">' +
+    painelDragHandle() +
     '<div class="home-tk-stack">' +
       '<div class="home-tk-head">' +
         '<div class="home-tk-head-id">' +
@@ -8877,6 +8895,9 @@ function renderHome(kpiBox, tickersBox, cardsBox, data) {
     // [v2.0.9] The 🛰️ freshness line rides the set (the roadmap's
     // "inline data freshness + gap indicators": source · last
     // observation · last sync · missing-month warning).
+    // [v2.0.18] The live chain's own degradation line (the indices/
+    // crypto cards name their missing keys when the whole chain is
+    // down — Yahoo/Stooq/brapi).
     kpiBox.innerHTML =
       (data.kpis_freshness
         ? '<div class="home-note fin-freshness">' + valEsc(data.kpis_freshness) + '</div>'
@@ -8884,7 +8905,21 @@ function renderHome(kpiBox, tickersBox, cardsBox, data) {
       (data.kpis && data.kpis.length ? valKpisHtml(data.kpis) : '') +
       (data.kpis_note
         ? '<div class="home-note">' + valEsc(data.kpis_note) + '</div>'
+        : '') +
+      (data.kpis_live_note
+        ? '<div class="home-note">🛰️ ' + valEsc(data.kpis_live_note) + '</div>'
         : '');
+    // [v2.0.18] The macro cards' own drag grips + identity keys — the
+    // kpis list is 1:1 with the enabled keys (the server stamps
+    // `key` on every card; valKpisHtml renders it wherever it runs,
+    // the grips are painel-only so they're injected here).
+    var kc = kpiBox.querySelectorAll('.kpi-grid > .kpi-card');
+    (data.kpis || []).forEach(function(k, i) {
+      if (kc[i] && k.key) {
+        kc[i].setAttribute('data-painel-key', k.key);
+        kc[i].insertAdjacentHTML('beforeend', painelDragHandle());
+      }
+    });
   }
   if (tickersBox) {
     // [v1.28.3] The SECOND set — the ticker KPI cards in their
@@ -8898,6 +8933,10 @@ function renderHome(kpiBox, tickersBox, cardsBox, data) {
     cardsBox.innerHTML = (data.cards || []).map(homeCard).join('');
   }
   syncHomeGrids();
+  // [v2.0.18] The height ratios follow every render (the ranking
+  // cards' own height is the reference — it can change with
+  // home.card_rows / syncs).
+  syncPainelHeights();
 }
 
 // ═══ [v2.0.7] THE SHARED KPI COLUMN SYSTEM ═════════════════════════════
@@ -8925,6 +8964,164 @@ function syncHomeGrids() {
   var cols = Math.min(Math.max(2, 2 * K), 16);
   page.style.setProperty('--home-cols', String(cols));
 }
+
+// ═══ [v2.0.18] THE PAINEL HEIGHT RATIOS (the user's sizes.png) ═══════════
+// The user's edited mockup, in their own words: "i want 📈 KPIs macro
+// height 1/3 📊 KPIs de tickers, mind the space between them" and "i want
+// 📊 KPIs de height tickers 1/2 🃏 Cards de ranking, mind the space
+// between them". The RANKING card is the reference (its own natural,
+// content-driven height): a ticker card = (ranking − 1 gap) ÷ 2 — two
+// stacked ticker cards + the gap between them = exactly one ranking
+// card — and a macro card = (ticker − 2 gaps) ÷ 3. The results land as
+// --home-tk-h / --home-kpi-h CSS vars the cards wear (app.css); the
+// floors (250px / 72px) keep the content honest when the rankings are
+// hidden (the vars are removed and the cards fall back to their
+// natural heights) or unusually short.
+function syncPainelHeights() {
+  var page = document.querySelector('.page-dashboard');
+  if (!page) return;
+  var cards = document.querySelectorAll('#home-cards .home-card');
+  var rankH = 0;
+  for (var i = 0; i < cards.length; i++) {
+    var h = cards[i].getBoundingClientRect().height;
+    if (h > rankH) rankH = h;
+  }
+  if (!rankH) {
+    page.style.removeProperty('--home-tk-h');
+    page.style.removeProperty('--home-kpi-h');
+    return;
+  }
+  var gap = 16;
+  var probe = document.getElementById('home-kpis') || page;
+  var raw = parseFloat(getComputedStyle(probe).getPropertyValue('--space-4'));
+  if (isFinite(raw) && raw > 0) gap = raw;
+  var tkH = Math.max(250, Math.round((rankH - gap) / 2));
+  var kpiH = Math.max(72, Math.round((tkH - 2 * gap) / 3));
+  page.style.setProperty('--home-tk-h', tkH + 'px');
+  page.style.setProperty('--home-kpi-h', kpiH + 'px');
+}
+
+// ═══ [v2.0.18] THE PAINEL'S DIRECT DRAG-AND-DROP (the user's ask: "we
+// added to ⚙️ Gerenciar painel, option to drag and drop to organize the
+// order, now i want to drag the boxes horizontally to organize the order
+// of the boxes from the painel") ═══════════════════════════════════════
+// Every Painel card (macro KPI, ticker KPI, ranking) wears a ⠿ grip; a
+// drag reorders the card INSIDE its own section (before/after by the
+// cursor's X midpoint — horizontal first, but it also handles the
+// wrapped rows) and the drop commits: the DOM order becomes the
+// section's settings list (home.kpis / home.ticker_kpis / home.cards —
+// the same lists the ⚙️ box manages) via ONE immediate save. The
+// identity key rides data-painel-key — GRID GROUNDWORK (the user's
+// future plan: "reorganize all the boxes in a grid, where we will be
+// able to move boxes around and organize them on the grid").
+var _pnlDrag = null;   // { card, section }
+var _PNL_SECTION_KEY = {
+  'home-kpis': 'home.kpis',
+  'home-tickers': 'home.ticker_kpis',
+  'home-cards': 'home.cards',
+};
+
+function painelOrderMsg(text) {
+  var el = document.getElementById('painel-order-msg');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'painel-order-msg';
+    el.className = 'painel-order-msg';
+    el.setAttribute('role', 'status');
+    document.body.appendChild(el);
+  }
+  el.textContent = text;
+  el.classList.add('is-on');
+  clearTimeout(el._t);
+  el._t = setTimeout(function() {
+    el.classList.remove('is-on');
+  }, 1800);
+}
+
+function painelDragCommit() {
+  if (!_pnlDrag) return;
+  var card = _pnlDrag.card;
+  var section = _pnlDrag.section;
+  _pnlDrag = null;
+  card.classList.remove('painel-src');
+  if (!section || !section.isConnected) return;
+  var key = _PNL_SECTION_KEY[section.id];
+  if (!key) return;
+  var order = [];
+  var nodes = section.querySelectorAll('[data-painel-key]');
+  for (var i = 0; i < nodes.length; i++) {
+    var k = nodes[i].getAttribute('data-painel-key');
+    if (k) order.push(k);
+  }
+  if (!order.length) return;
+  var patch = {};
+  patch[key] = order;
+  fetch('/api/webui/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch)
+  })
+    .then(function(r) { return r.json(); })
+    .then(function(j) {
+      painelOrderMsg(j && j.ok ? '✅ Ordem salva' : '⚠️ Não foi possível salvar a ordem');
+    })
+    .catch(function() { painelOrderMsg('⚠️ Erro de rede ao salvar a ordem'); });
+}
+
+function initPainelDrag() {
+  if (document.body._pnlDragBooted) return;
+  document.body._pnlDragBooted = true;
+
+  document.body.addEventListener('dragstart', function(e) {
+    var grip = e.target && e.target.closest
+      ? e.target.closest('.painel-drag') : null;
+    if (!grip) return;
+    var card = grip.closest('[data-painel-key]');
+    var section = card && card.closest('#home-kpis, #home-tickers, #home-cards');
+    if (!card || !section) { e.preventDefault(); return; }
+    _pnlDrag = { card: card, section: section };
+    card.classList.add('painel-src');
+    try {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain',
+                             card.getAttribute('data-painel-key') || '');
+    } catch (err) { /* IE-era guard */ }
+  });
+
+  document.body.addEventListener('dragover', function(e) {
+    if (!_pnlDrag) return;
+    e.preventDefault();                    // allow the drop
+    var section = _pnlDrag.section;
+    var over = e.target && e.target.closest
+      ? e.target.closest('[data-painel-key]') : null;
+    if (!over || over === _pnlDrag.card) return;
+    if (over.closest('#home-kpis, #home-tickers, #home-cards') !== section) {
+      return;                              // same section only (today)
+    }
+    var rect = over.getBoundingClientRect();
+    var after = (e.clientX - rect.left) > rect.width / 2;
+    var parent = over.parentNode;
+    parent.insertBefore(_pnlDrag.card,
+                        after ? over.nextSibling : over);
+  });
+
+  document.body.addEventListener('drop', function(e) {
+    if (!_pnlDrag) return;
+    e.preventDefault();
+    painelDragCommit();
+  });
+  document.body.addEventListener('dragend', function() {
+    painelDragCommit();
+  });
+  // A grip CLICK never opens the card's link (the grip is inside the
+  // anchor — only the drag starts here).
+  document.body.addEventListener('click', function(e) {
+    var grip = e.target && e.target.closest
+      ? e.target.closest('.painel-drag') : null;
+    if (grip) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+}
+
 // The attach: one live observer on the CURRENT #home-tickers — a
 // no-reload main-tab arrival replaces the element, so every settle
 // re-ensures (idempotent: skip when the live node is already watched).
@@ -8935,6 +9132,9 @@ function initHomeGridsSync() {
   var tk = document.getElementById('home-tickers');
   if (!tk) return;
   syncHomeGrids();
+  // [v2.0.18] the Painel's own drag-and-drop boots with the grids
+  // (one listener set per process, delegated on the body).
+  initPainelDrag();
   if (_homeGridWatched === tk) return;
   if (typeof ResizeObserver !== 'undefined') {
     if (_homeGridRO) { try { _homeGridRO.disconnect(); } catch (err) { /* noop */ } }
@@ -8945,6 +9145,9 @@ function initHomeGridsSync() {
       _homeGridRaf = requestAnimationFrame(function() {
         _homeGridRaf = 0;
         syncHomeGrids();
+        // [v2.0.18] the height ratios re-derive with the same frame
+        // (a width change re-flows the ranking cards' natural height)
+        syncPainelHeights();
       });
     });
     _homeGridRO.observe(tk);
@@ -10089,6 +10292,26 @@ function initCarteiraPage() {
   }
 
   // ── 🪙 Proventos per position / yield-on-cost (roadmap 2) ─────────────
+
+  // [v2.0.18] The heatmap's own formatters — the full BRL for the
+  // tooltip and the COMPACT read for the 12-column cell (1.234,5 →
+  // "1,2k"; 567.8 → "568"; decimals floor to integers, anything under
+  // 1000 keeps its natural read).
+  function provHeatBRL(v) {
+    var neg = v < 0;
+    var a = Math.abs(v);
+    var parts = a.toFixed(2).split('.');
+    var int = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return (neg ? '-R$ ' : 'R$ ') + int + ',' + parts[1];
+  }
+
+  function provHeatShort(v) {
+    if (Math.abs(v) >= 1000) {
+      return (v / 1000).toFixed(1).replace('.', ',') + 'k';
+    }
+    return String(Math.round(v));
+  }
+
   function loadProventos() {
     var box = $('cart-proventos');
     if (!box) return;
@@ -10152,6 +10375,44 @@ function initCarteiraPage() {
         'encontrou posição nas datas com dos seus tickers — sincronize ' +
         'as fontes <b>dividendos</b> e <b>ddm-dividends</b> na página ' +
         'Sincronização se faltar histórico.</p></div>';
+    }
+    // [v2.0.18] THE ANO × MÊS HEATMAP (mistral #3 + openai #1-adjacent —
+    // the user green-lit it this round): one row per year, twelve
+    // columns, proventos RECEIVED per month (payment dates — the same
+    // gross-long convention the "Recebido" card reads). The "which
+    // months pay me" cash-flow question the Histórico table answers
+    // only by mental arithmetic. Intensity = value / the year set's
+    // max (color-mix over the theme's own success color); the compact
+    // cell text keeps 12 columns readable, the full BRL rides the
+    // tooltip.
+    if (j.heatmap && j.heatmap.years && j.heatmap.years.length) {
+      var hm = j.heatmap;
+      var mx = hm.max || 0;
+      var cells = hm.cells || {};
+      var MO = ['jan','fev','mar','abr','mai','jun',
+                'jul','ago','set','out','nov','dez'];
+      html += '<div class="cart-sec-head"><h3>🔥 Recebido por mês</h3></div>' +
+        '<div class="cart-table-wrap"><table class="val-table prov-heat"><thead><tr>' +
+        '<th>Ano</th>' +
+        MO.map(function(m) { return '<th class="th-num">' + m + '</th>'; }).join('') +
+        '<th class="th-num">Total</th></tr></thead><tbody>' +
+        hm.years.map(function(y) {
+          var row = cells[y] || [];
+          var yearTotal = 0;
+          var tds = row.map(function(v, mi) {
+            if (!v) return '<td class="prov-heat-cell is-empty" title="' +
+              y + ' · ' + MO[mi] + ': sem provento recebido">·</td>';
+            yearTotal += v;
+            var pct = mx > 0
+              ? Math.round(14 + 62 * Math.min(1, v / mx)) : 30;
+            return '<td class="prov-heat-cell" style="background:color-mix(' +
+              'in srgb, var(--color-success) ' + pct + '%, transparent)"' +
+              ' title="' + y + ' · ' + MO[mi] + ': ' + provHeatBRL(v) + '">' +
+              provHeatShort(v) + '</td>';
+          }).join('');
+          return '<tr><td class="cart-name"><b>' + esc(String(y)) + '</b></td>' +
+            tds + '<td class="val-val"><b>' + provHeatBRL(yearTotal) + '</b></td></tr>';
+        }).join('') + '</tbody></table></div>';
     }
     if ((j.events || []).length) {
       html += '<div class="cart-sec-head"><h3>📋 Eventos recebidos' +
@@ -10527,7 +10788,13 @@ function initCarteiraPage() {
       st.recRows = {};
       rules.forEach(function(r) { st.recRows[r.id] = r; });
       html += '<div class="cart-sec-head"><h3>🔁 Agendamentos automáticos' +
-        '</h3><button class="cart-btn" data-act="tx" ' +
+        '</h3>' +
+        // [v2.0.18] The 🔁 dry-run preview (openai #2 + deepseek F1 —
+        // the user green-lit it): the next N occurrences, READ-ONLY,
+        // with the projected cash + underfunded warnings.
+        '<button class="cart-btn" data-rp="1" ' +
+        'title="Ver as próximas execuções (nada é lançado — simulação)">🔍 Pré-visualizar</button> ' +
+        '<button class="cart-btn" data-act="tx" ' +
         'title="Agendar uma transação mensal (➕ Transação → Todo mês)">➕ Transação</button> ' +
         '<button class="cart-btn" data-act="fund" ' +
         'title="Agendar um aporte/retirada mensal (➕ Movimentação → Todo mês)">➕ Movimentação</button></div>';
@@ -10693,6 +10960,68 @@ function initCarteiraPage() {
     return (r.tx_type === 'buy' ? 'compra' : 'venda') + ' de ' +
       (r.quantity_br || r.quantity) + ' ' + r.ticker + ' · ' + r.account +
       ' · ' + r.day_label;
+  }
+
+  // [v2.0.18] 🔍 THE RECURRENCE DRY-RUN PREVIEW (openai #2 + deepseek F1
+  // — both reviewers ranked it first; the user green-lit it this
+  // round): the next N materializations, READ-ONLY — the SAME
+  // occurrence-generation + ordering logic the materializer runs,
+  // replayed without booking anything. Each row: the date, what lands,
+  // the account, the cash impact, the projected balance after it,
+  // and the ⚠️ underfunded-buy warning (a same-day buy that would take
+  // the account below zero — the warning names the missing aporte,
+  // exactly what the cash ledger's implicit deposit would invent).
+  function openRecPreview() {
+    var dlg = $('cart-recpreview-modal');
+    if (!dlg || typeof dlg.showModal !== 'function') return;
+    var body = $('cart-recpreview-body');
+    var msg = $('cart-recpreview-msg');
+    if (msg) msg.textContent = '';
+    if (body) body.innerHTML = '<span class="loading">⏳ Simulando as próximas execuções…</span>';
+    dlg.showModal();
+    fetch('/api/webui/portfolio/recurrences/preview?n=10&_t=' + Date.now())
+      .then(function(r) { return r.json(); })
+      .then(function(j) {
+        if (!body) return;
+        if (!j || j._error) {
+          body.innerHTML = '<div class="error">' +
+            esc((j && j._error) || 'Erro ao simular.') + '</div>';
+          return;
+        }
+        var rows = j.rows || [];
+        if (!rows.length) {
+          body.innerHTML = '<div class="cart-empty"><h3>Nada à frente</h3>' +
+            '<p>Nenhum agendamento ativo com ocorrências futuras.</p></div>';
+          return;
+        }
+        body.innerHTML =
+          '<p class="cart-muted">💡 As próximas ' + rows.length +
+          ' execuções na ordem em que acontecem (aporte → venda → compra → ' +
+          'retirada dentro do mesmo dia) — <b>simulação</b>: nada é lançado, ' +
+          'nada muda. "Preço mercado" usa a última cotação como estimativa.</p>' +
+          '<div class="cart-table-wrap cart-scroll-y"><table class="val-table cart-table"><thead><tr>' +
+          '<th>Data</th><th>O que acontece</th><th>Conta</th>' +
+          '<th class="th-num">Impacto caixa</th>' +
+          '<th class="th-num">Caixa depois</th></tr></thead><tbody>' +
+          rows.map(function(r) {
+            var warn = r.warning
+              ? '<br><span class="cart-warn-line">' + esc(r.warning) + '</span>'
+              : '';
+            return '<tr' + (r.warning ? ' class="cart-row-warn"' : '') + '>' +
+              '<td><b>' + esc(r.date_br || r.date) + '</b></td>' +
+              '<td>' + esc(r.what || '—') + warn + '</td>' +
+              '<td class="cart-name" title="' + esc(r.account || '') + '">' +
+                esc(r.account || '—') + '</td>' +
+              '<td class="val-val">' + (r.amount_br ? valNumHtml(r.amount_br)
+                : '<span class="muted">—</span>') + '</td>' +
+              '<td class="val-val">' + (r.cash_after_br ? valNumHtml(r.cash_after_br)
+                : '<span class="muted">—</span>') + '</td></tr>';
+          }).join('') + '</tbody></table></div>';
+      })
+      .catch(function() {
+        if (body) body.innerHTML =
+          '<div class="error">Erro de rede ao simular.</div>';
+      });
   }
 
   // ── 📈 Evolução: curve + TWR/XIRR vs CDI/IBOV (roadmap 4) ─────────────
@@ -10902,7 +11231,11 @@ function initCarteiraPage() {
         '<div class="cart-alloc-chart"><canvas id="cart-alloc-ticker-chart" height="200"></canvas></div>' +
         '<div class="cart-table-wrap cart-scroll-y"><table class="val-table cart-table"><thead><tr>' +
         '<th>Ticker</th><th>Setor</th><th class="th-num">Valor</th>' +
-        '<th class="th-num">Peso</th><th class="th-num">Lucro</th></tr></thead><tbody>' +
+        // [v2.0.18] mistral I-S1 — the Peso column explains its own
+        // "—" on shorts at the header (a negative book carries no
+        // weight: the doughnut math is long-only).
+        '<th class="th-num" title="Peso: só posições compradas (positivas) entram nos pesos — um ticker só vendido a descoberto lê «—»">Peso ⓘ</th>' +
+        '<th class="th-num">Lucro</th></tr></thead><tbody>' +
         j.by_ticker.map(function(r) {
           return '<tr>' +
             '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
@@ -12929,7 +13262,7 @@ function initCarteiraPage() {
     var el = e.target && e.target.closest ? e.target.closest(
       '[data-act],[data-nav],[data-view],[data-eu],[data-du],[data-aw],' +
       '[data-ea],[data-da],[data-qb],[data-qs],[data-et],[data-dt],[data-un],' +
-      '[data-ef],[data-df],[data-pd],[data-dclose],[data-rt],[data-rd],[data-re],' +
+      '[data-ef],[data-df],[data-pd],[data-dclose],[data-rt],[data-rd],[data-re],[data-rp],' +
       '.cart-ucard') : null;
     if (!el) return;
 
@@ -12998,6 +13331,8 @@ function initCarteiraPage() {
     if (el.hasAttribute('data-ef')) { openFundModal(el.getAttribute('data-ef')); return; }
     if (el.hasAttribute('data-df')) { confirmDeleteFund(el.getAttribute('data-df')); return; }
     if (el.hasAttribute('data-rt')) { toggleRecurrence(el.getAttribute('data-rt')); return; }
+    // [v2.0.18] the 🔁 dry-run preview (the modal fetches read-only)
+    if (el.hasAttribute('data-rp')) { openRecPreview(); return; }
     if (el.hasAttribute('data-rd')) { confirmDeleteRecurrence(el.getAttribute('data-rd')); return; }
     // [v2.0.11] ✏️ edit a 🔁 agendamento — the same modal, pre-filled
     // with the RULE (start date, day, price mode, end, note), saving via
@@ -13310,6 +13645,60 @@ function initCarteiraPage() {
 // first — it is NOT part of Minhas Carteiras) then 💼 Minhas Carteiras
 // (contas observadas grouped by user, per-user subtotals — never across
 // users). The old single "Minhas Carteiras" box mixed both. ─────────────
+// [v2.0.18] THE ⭐ WATCH-TABLE COLUMN CATALOG — one client home for the
+// column renderer + the title (the ⚙️ Gerenciar ⭐ section's column
+// manager renders from the SAME list; the SERVER's _WATCH_COLUMNS
+// validates + orders the persisted list, this map only paints cells).
+var WATCH_COLUMNS = {
+  ticker:   { title: 'Ticker',          num: false },
+  name:     { title: 'Nome',            num: false },
+  sector:   { title: 'Setor',           num: false },
+  price:    { title: 'Preço',           num: true },
+  prev_close: { title: 'Fech. Anterior', num: true },
+  open:     { title: 'Abertura',        num: true },
+  low_day:  { title: 'Mín (dia)',       num: true },
+  high_day: { title: 'Máx (dia)',       num: true },
+  variation: { title: 'Var. (dia)',     num: true },
+  low_52:   { title: 'Mín (52)',        num: true },
+  high_52:  { title: 'Máx (52)',        num: true },
+  var_52:   { title: 'Var. (52)',       num: true },
+};
+
+// One ⭐ row's cell for a column key — '—' for the missing values, the
+// Preço keeps the band pill (the main-price-only rule), the Var. pair
+// keeps the sign coloring.
+function watchCellHtml(t, col) {
+  if (col === 'ticker') {
+    return '<td class="cart-tk"><a href="/webui/company/' +
+      encodeURIComponent(t.ticker) + '">' + tkPillHtml(t.ticker) + '</a></td>';
+  }
+  if (col === 'name') {
+    return '<td class="cart-name" title="' + esc(t.name) + '">' + esc(t.name) + '</td>';
+  }
+  if (col === 'sector') {
+    return t.sector
+      ? '<td class="cart-sector" title="' + esc(t.sector) + '">' + esc(t.sector) + '</td>'
+      : '<td class="cart-sector"><span class="muted">—</span></td>';
+  }
+  if (col === 'price') {
+    return '<td class="val-val">' + (t.price_pill
+      ? homePricePill(t.price_pill, t.price)
+      : valNumHtml(t.price)) + '</td>';
+  }
+  if (col === 'variation' || col === 'var_52') {
+    var v = col === 'variation' ? t.variation : t.var_52;
+    var cls = v && v.charAt(0) === '-' ? 'val-neg'
+            : (v && v.charAt(0) === '+' ? 'val-pos' : 'val-zero');
+    return '<td class="val-val">' + (v
+      ? '<span class="' + cls + '">' + esc(v) + '</span>'
+      : '<span class="muted">—</span>') + '</td>';
+  }
+  // the plain numeric columns — Fech. Anterior, Abertura, Mín/Máx (dia/52)
+  var val = t[col];
+  return '<td class="val-val">' + (val ? valNumHtml(val)
+    : '<span class="muted">—</span>') + '</td>';
+}
+
 function loadPortfolioWidget(force) {
   var box = document.getElementById('home-portfolio');
   if (!box || (box._booted && !force)) return;
@@ -13318,6 +13707,13 @@ function loadPortfolioWidget(force) {
     .then(function(r) { return r.json(); })
     .then(function(d) {
       if (!d || d._error || !d.has_data) { box.innerHTML = ''; return; }
+      // [v2.0.18] The resolved COLUMN order (home.watch_columns — the
+      // ⚙️ Gerenciar ⭐ section owns it); the payload's own catalog
+      // wins when the server speaks, the client map is the fallback.
+      var cols = d.watch_columns
+        ? d.watch_columns.filter(function(c) { return WATCH_COLUMNS[c]; })
+        : Object.keys(WATCH_COLUMNS);
+      if (!cols.length) cols = Object.keys(WATCH_COLUMNS);
       var html = '';
 
       // ⭐ Tickers observados — own box, FIRST.
@@ -13327,52 +13723,26 @@ function loadPortfolioWidget(force) {
       // section) — the old link detoured through /webui/carteira
       // ("clicking from painel Gerenciar goes to …/carteira / it should
       // open a management box to do it in painel, not in carteira").
-      // The row read: SETOR after the name; each pair closed by its
-      // variation — Mín (dia) · Máx (dia) · Var. (dia), then Mín (52) ·
-      // Máx (52) · Var. (52) (the 52s Mín-first, wearing parentheses).
-      // Every min/max stays PLAIN (the main-price-only rule — only the
-      // Preço wears the band pill).
+      // [v2.0.18] The table renders from the home.watch_columns order
+      // — "add after the column Preço, Fechamento Anterior (display
+      // Fech. Anterior) and Abertura" + "also make ⚙️ Gerenciar ⭐
+      // management of only this box, to add, remove and organize the
+      // columns". Every min/max stays PLAIN (the main-price-only
+      // rule — only the Preço wears the band pill).
       if (d.tickers && d.tickers.length) {
         html += '<div class="cart-widget"><div class="cart-widget-head"><h2>⭐ Tickers Observados' +
           (d.session_date ? ' <span class="cart-widget-sub">· pregão ' + esc(d.session_date) + '</span>' : '') +
           '</h2><button type="button" class="cart-widget-link hm-open-btn" data-hm-open="watch">⚙️ Gerenciar ⭐</button></div>';
         if (d.quotes_note) html += '<div class="home-note">' + esc(d.quotes_note) + '</div>';
-        html += '<div class="cart-table-wrap"><table class="val-table"><thead><tr><th>Ticker</th><th>Nome</th><th>Setor</th>' +
-          '<th class="th-num">Preço</th>' +
-          '<th class="th-num">Mín (dia)</th><th class="th-num">Máx (dia)</th><th class="th-num">Var. (dia)</th>' +
-          '<th class="th-num">Mín (52)</th><th class="th-num">Máx (52)</th><th class="th-num">Var. (52)</th></tr></thead><tbody>' +
+        html += '<div class="cart-table-wrap"><table class="val-table"><thead><tr>' +
+          cols.map(function(c) {
+            return '<th' + (WATCH_COLUMNS[c].num ? ' class="th-num"' : '') + '>' +
+              esc(WATCH_COLUMNS[c].title) + '</th>';
+          }).join('') + '</tr></thead><tbody>' +
           d.tickers.map(function(t) {
-            var v = t.variation;
-            var cls = v && v.charAt(0) === '-' ? 'val-neg'
-                    : (v && v.charAt(0) === '+' ? 'val-pos' : 'val-zero');
-            // The Preço (the row's MAIN price) wears the band pill —
-            // Máx/Mín (dia/52) stay plain ("if it has multiple prices
-            // like min, max… just apply to main price").
-            var priceCell = t.price_pill
-              ? homePricePill(t.price_pill, t.price)
-              : valNumHtml(t.price);
-            // Setor — the CVM/FCA sector cached in the cadastro
-            // (ellipsized at 170px, the full text on hover); the day's
-            // Mín/Máx ride the quote's OWN session high/low.
-            var setorCell = t.sector
-              ? '<td class="cart-sector" title="' + esc(t.sector) + '">' + esc(t.sector) + '</td>'
-              : '<td class="cart-sector"><span class="muted">—</span></td>';
-            // Var. (52) — the 52-week variation (the window's first
-            // close vs the last), colored like the day one.
-            var v52 = t.var_52;
-            var cls52 = v52 && v52.charAt(0) === '-' ? 'val-neg'
-                      : (v52 && v52.charAt(0) === '+' ? 'val-pos' : 'val-zero');
-            return '<tr><td class="cart-tk"><a href="/webui/company/' +
-              encodeURIComponent(t.ticker) + '">' + tkPillHtml(t.ticker) + '</a></td>' +
-              '<td class="cart-name" title="' + esc(t.name) + '">' + esc(t.name) + '</td>' +
-              setorCell +
-              '<td class="val-val">' + priceCell + '</td>' +
-              '<td class="val-val">' + (t.low_day ? valNumHtml(t.low_day) : '<span class="muted">—</span>') + '</td>' +
-              '<td class="val-val">' + (t.high_day ? valNumHtml(t.high_day) : '<span class="muted">—</span>') + '</td>' +
-              '<td class="val-val"><span class="' + cls + '">' + esc(v || '—') + '</span></td>' +
-              '<td class="val-val">' + (t.low_52 ? valNumHtml(t.low_52) : '<span class="muted">—</span>') + '</td>' +
-              '<td class="val-val">' + (t.high_52 ? valNumHtml(t.high_52) : '<span class="muted">—</span>') + '</td>' +
-              '<td class="val-val">' + (v52 ? '<span class="' + cls52 + '">' + esc(v52) + '</span>' : '<span class="muted">—</span>') + '</td></tr>';
+            return '<tr>' + cols.map(function(c) {
+              return watchCellHtml(t, c);
+            }).join('') + '</tr>';
           }).join('') + '</tbody></table></div></div>';
       }
 
@@ -13391,22 +13761,33 @@ function loadPortfolioWidget(force) {
             var pct = a.profit_pct;
             var cls = pct && pct.charAt(0) === '-' ? 'val-neg'
                     : (pct && pct.charAt(0) === '+' ? 'val-pos' : 'val-zero');
+            // [v2.0.18] The blank-account fix's honest tail: an account
+            // whose value is legitimately incomplete (a held ticker
+            // the synced cotahist doesn't cover yet — e.g. a brand-new
+            // code from an inplit before the next sync) reads a muted
+            // "—" with the sync hint, NEVER a blank cell (the user's
+            // report: "data on painel for this account is blank").
+            var missVal = '<span class="muted" title="' +
+              'Sem cotação para um dos ativos — sincronize a fonte cotahist' +
+              '">—</span>';
             html += '<tr class="cart-wrow" data-acc="' + esc(a.id) + '" ' +
               'title="Abrir esta conta na Carteira">' +
               '<td class="cart-name" title="' + esc(a.label) + '">' + esc(a.label) + '</td>' +
-              '<td class="val-val">' + valNumHtml(a.value) + '</td>' +
-              '<td class="val-val">' + valNumHtml(a.profit) + '</td>' +
-              '<td class="val-val"><span class="' + cls + '">' + esc(pct || '—') + '</span></td></tr>';
+              '<td class="val-val">' + (a.value ? valNumHtml(a.value) : missVal) + '</td>' +
+              '<td class="val-val">' + (a.profit ? valNumHtml(a.profit) : missVal) + '</td>' +
+              '<td class="val-val">' + (pct ? '<span class="' + cls + '">' + esc(pct) + '</span>' : missVal) + '</td></tr>';
           });
           if (g.subtotal) {
             var s = g.subtotal;
             var scls = s.profit_pct && s.profit_pct.charAt(0) === '-' ? 'val-neg'
                      : (s.profit_pct && s.profit_pct.charAt(0) === '+' ? 'val-pos' : 'val-zero');
+            // [v2.0.18] the same honest "—" on an incomplete subtotal
+            var sMiss = '<span class="muted">—</span>';
             html += '<tr class="cart-subrow">' +
               '<td class="cart-name">Σ ' + esc(s.label) + '</td>' +
-              '<td class="val-val">' + valNumHtml(s.value) + '</td>' +
-              '<td class="val-val">' + valNumHtml(s.profit) + '</td>' +
-              '<td class="val-val"><span class="' + scls + '">' + esc(s.profit_pct || '—') + '</span></td></tr>';
+              '<td class="val-val">' + (s.value ? valNumHtml(s.value) : sMiss) + '</td>' +
+              '<td class="val-val">' + (s.profit ? valNumHtml(s.profit) : sMiss) + '</td>' +
+              '<td class="val-val">' + (s.profit_pct ? '<span class="' + scls + '">' + esc(s.profit_pct) + '</span>' : sMiss) + '</td></tr>';
           }
           html += '</tbody></table></div>';
         });
@@ -13465,7 +13846,7 @@ function initHomeManage() {
   dlg._booted = true;
 
   var st = { kpiKeys: [], kpiCatalog: [], kpis: [], cards: [], catalog: [],
-             watch: [], loaded: false, loadError: false };
+             watch: [], watchCols: [], loaded: false, loadError: false };
 
   function msg(text) {
     var el = document.getElementById('home-manage-msg');
@@ -13487,6 +13868,7 @@ function initHomeManage() {
         'home.kpis': st.kpiKeys,
         'home.ticker_kpis': st.kpis,
         'home.cards': st.cards,
+        'home.watch_columns': st.watchCols,
       }),
     })
       .then(function(r) { return r.json(); })
@@ -13494,7 +13876,7 @@ function initHomeManage() {
         if (!j || !j.ok) {
           msg((j && j.errors &&
                (j.errors['home.kpis'] || j.errors['home.ticker_kpis'] ||
-                j.errors['home.cards'])) ||
+                j.errors['home.cards'] || j.errors['home.watch_columns'])) ||
               'Erro ao salvar.');
           return;
         }
@@ -13632,6 +14014,11 @@ function initHomeManage() {
     h += '</section>';
 
     // ⭐ Tickers Observados — the watchlist, IN the Painel
+    // [v2.0.18] …and its COLUMN MANAGER (the user's ask: "also make
+    // ⚙️ Gerenciar ⭐ management of only this box, to add, remove and
+    // organize the columns") — which columns the table shows and in
+    // what order (home.watch_columns; the same manage flow as the
+    // three card sets: ☑ + ▲▼ + ⠿ drag, immediate save).
     h += '<section class="cart-manage-sec" data-hm-sec="watch"><h4>⭐ Tickers Observados</h4>' +
       '<p class="cart-muted">💡 Os tickers acompanhados no Painel — com ' +
       'cotação, variação do dia e máx/mín de 52 semanas.</p>' +
@@ -13648,7 +14035,35 @@ function initHomeManage() {
         }).join('') + '</ul>'
       : '<p class="cart-muted">💡 Nenhum ticker observado — adicione acima ' +
         'ou pela ⭐ na página da empresa.</p>';
-    h += '</section>';
+    var colsAll = Object.keys(WATCH_COLUMNS);
+    var hiddenCols = colsAll.filter(function(c) {
+      return st.watchCols.indexOf(c) < 0;
+    });
+    h += '<div class="hm-cols-block"><h5 class="hm-cols-title">🧱 Colunas da tabela</h5>' +
+      '<p class="cart-muted">💡 Quais colunas a tabela ⭐ mostra e em que ordem ' +
+      '— desmarque para ocultar, ordene com ▲▼ ou arrastando pelo ⠿.</p>';
+    h += st.watchCols.length
+      ? '<ul class="cart-manage-list" data-hm-list="watchcols">' +
+          st.watchCols.map(function(c, i) {
+            return '<li data-hm-key="' + esc(c) + '">' + dragHandle() +
+              '<label class="hm-card-label">' +
+              '<input type="checkbox" checked data-hm-col="' + esc(c) + '">' +
+              '<span class="cart-mname">' + esc(WATCH_COLUMNS[c].title) +
+              '</span></label>' +
+              '<span class="cart-actions">' + moveBtns(st.watchCols, i, 'w') +
+              '<button class="cart-icon-btn" data-hm-del-wcol="' + i +
+              '" title="🗑️ Ocultar coluna">🗑️</button></span></li>';
+          }).join('') + '</ul>'
+      : '<p class="cart-muted">Nenhuma coluna marcada — o Painel usa o ' +
+        'catálogo padrão.</p>';
+    if (hiddenCols.length) {
+      h += '<div class="hm-hidden-row"><span class="hm-hidden-title">Ocultas:</span>' +
+        hiddenCols.map(function(c) {
+          return '<button class="cart-btn hm-enable" data-hm-showcol="' + esc(c) +
+            '" title="Mostrar na tabela">+ ' + esc(WATCH_COLUMNS[c].title) + '</button>';
+        }).join('') + '</div>';
+    }
+    h += '</div></section>';
 
     body.innerHTML = h;
   }
@@ -13669,6 +14084,10 @@ function initHomeManage() {
         st.kpiKeys = (vals['home.kpis'] || []).map(String);
         st.kpis = (vals['home.ticker_kpis'] || []).map(String);
         st.cards = (vals['home.cards'] || []).map(String);
+        // [v2.0.18] the ⭐ table's column order (home.watch_columns)
+        st.watchCols = (vals['home.watch_columns'] || []).map(String)
+          .filter(function(c) { return WATCH_COLUMNS[c]; });
+        if (!st.watchCols.length) st.watchCols = Object.keys(WATCH_COLUMNS);
         done();
       })
       .catch(function() { st.loadError = true; done(); });
@@ -13750,11 +14169,14 @@ function initHomeManage() {
         .catch(function() { msg('Erro ao adicionar.'); });
       return;
     } else if (t.hasAttribute('data-hm-up') || t.hasAttribute('data-hm-down')) {
-      // attr value: 'k<idx>' (kpis), 'c<idx>' (cards) or 'm<idx>' (macro)
+      // attr value: 'k<idx>' (kpis), 'c<idx>' (cards), 'm<idx>' (macro)
+      // or 'w<idx>' (the ⭐ table's columns — [v2.0.18])
       var down = t.hasAttribute('data-hm-down');
       var attr = t.getAttribute('data-hm-up') !== null ? 'data-hm-up' : 'data-hm-down';
       var prefix = t.getAttribute(attr).charAt(0);
-      var list = prefix === 'k' ? st.kpis : (prefix === 'm' ? st.kpiKeys : st.cards);
+      var list = prefix === 'k' ? st.kpis
+        : (prefix === 'm' ? st.kpiKeys
+           : (prefix === 'w' ? st.watchCols : st.cards));
       var idx = parseInt(t.getAttribute(attr).slice(1), 10);
       var to = down ? idx + 1 : idx - 1;
       if (to < 0 || to >= list.length) return;
@@ -13780,6 +14202,15 @@ function initHomeManage() {
     } else if (t.hasAttribute('data-hm-show')) {
       k = t.getAttribute('data-hm-show');
       if (st.cards.indexOf(k) < 0) { st.cards.push(k); touched = true; }
+    } else if (t.hasAttribute('data-hm-del-wcol')) {
+      // [v2.0.18] hide a ⭐ table column
+      i = parseInt(t.getAttribute('data-hm-del-wcol'), 10);
+      st.watchCols.splice(i, 1);
+      touched = true;
+    } else if (t.hasAttribute('data-hm-showcol')) {
+      // [v2.0.18] re-enable a hidden ⭐ table column
+      k = t.getAttribute('data-hm-showcol');
+      if (st.watchCols.indexOf(k) < 0) { st.watchCols.push(k); touched = true; }
     } else if (t.hasAttribute('data-hm-del-w')) {
       var wt = t.getAttribute('data-hm-del-w');
       fetch('/api/webui/portfolio/watchlist/' + encodeURIComponent(wt),
@@ -13807,6 +14238,18 @@ function initHomeManage() {
         if (mi >= 0) st.kpiKeys.splice(mi, 1);
       } else if (st.kpiKeys.indexOf(mk) < 0) {
         st.kpiKeys.push(mk);
+      }
+      msg(''); render(); saveLayout();
+      return;
+    }
+    // [v2.0.18] the ⭐ table's COLUMN checkboxes share the flow
+    if (cb.hasAttribute('data-hm-col')) {
+      var wck = cb.getAttribute('data-hm-col');
+      if (!cb.checked) {
+        var wci = st.watchCols.indexOf(wck);
+        if (wci >= 0) st.watchCols.splice(wci, 1);
+      } else if (st.watchCols.indexOf(wck) < 0) {
+        st.watchCols.push(wck);
       }
       msg(''); render(); saveLayout();
       return;
@@ -13841,6 +14284,7 @@ function initHomeManage() {
     var which = ul.getAttribute('data-hm-list');
     var arr = which === 'macro' ? st.kpiKeys
       : which === 'kpis' ? st.kpis
+      : which === 'watchcols' ? st.watchCols
       : which === 'cards' ? st.cards : null;
     if (!arr) return;
     var order = [];

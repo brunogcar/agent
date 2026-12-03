@@ -338,8 +338,16 @@ a:hover { text-decoration: underline; }
 .home-manage-btn { font-size: 17px; padding: 7px 11px; line-height: 1; }
 .home-manage-btn:hover { border-color: var(--color-brand); }
 
-/* KPI row (BCB SGS — Selic/IPCA/IGP-M/USD) + degradation note */
-.home-kpis { margin-bottom: var(--space-5); }
+/* KPI row (BCB SGS — Selic/IPCA/IGP-M/USD) + degradation note
+   [v2.0.18] THE PAINEL GAP RULE (the user's ask: "the vertical space
+   between those KPIs vertically is bigger than horizontally, make
+   vertical space same as horizontal; also make spaces between the
+   other modules constant as well, each seems to have its own space"):
+   ONE var — --painel-gap (= the grids' own horizontal --space-4) —
+   owns EVERY vertical gap between the Painel's sections; the old
+   per-section margins (space-5 here, space-6 there) are gone. */
+.home-kpis { margin-bottom: var(--painel-gap, var(--space-4)); }
+.kpi-grid { gap: var(--space-4); }
 .home-kpis .kpi-grid { margin-bottom: 0; }
 /* [v2.0.7] The macro KPI row — HALF A TICKER CARD, NOT A TWIN: the
    user's clarified rule ("I didn't say to make them match — extend it
@@ -371,9 +379,18 @@ a:hover { text-decoration: underline; }
   flex-direction: column;
   justify-content: center;
   gap: var(--space-2);
-  min-height: 88px;
+  /* [v2.0.18] THE HEIGHT RATIO (the user's edited sizes.png): a macro
+     card = 1/3 of a ticker card. syncPainelHeights() (app.js) measures
+     the ranking card and sets --home-kpi-h/--home-tk-h on the page —
+     "2 macro cards + the gap between them = 1 ticker card" (the JS
+     subtracts the gaps); until it runs (or when the rankings are all
+     hidden) the min-height keeps the card readable. */
+  min-height: 0;
+  height: var(--home-kpi-h, 88px);
+  overflow: hidden;
   padding: var(--space-3) var(--space-4);
 }
+.home-kpis .kpi-card .kpi-value { line-height: 1.2; }
 .home-kpis .kpi-label { font-size: 11.5px; }
 .home-kpis .kpi-value { font-size: 21px; margin-top: 0; }
 .home-note {
@@ -400,8 +417,15 @@ a:hover { text-decoration: underline; }
      one ticker card's space (the user's clarified rule). */
   gap: var(--space-4);
   align-items: stretch;
-  margin-bottom: var(--space-6);
+  /* [v2.0.18] the painel gap rule — same vertical spacing between
+     sections as the horizontal card gap (see .home-kpis). */
+  margin-bottom: var(--painel-gap, var(--space-4));
 }
+/* [v2.0.18] THE HEIGHT RATIO (sizes.png): a ticker card = 1/2 of a
+   ranking card — syncPainelHeights() sets --home-tk-h (the ranking
+   card's height minus one gap, halved); the stack flexes and the
+   sparkline's min-height keeps the chart honest on the floor. */
+.home-tk-card { height: var(--home-tk-h, auto); }
 .home-tk-card { text-decoration: none; color: var(--color-text); }
 .home-tk-card:hover { border-color: var(--color-brand); text-decoration: none; }
 .home-tk-stack {
@@ -410,6 +434,9 @@ a:hover { text-decoration: underline; }
   gap: var(--space-3);
   flex: 1;
   min-width: 0;
+  /* [v2.0.18] the fixed --home-tk-h can sit below the natural stack —
+     the card clips instead of spilling over its border. */
+  overflow: hidden;
 }
 /* The top band — identity left, quote right. */
 .home-tk-head {
@@ -507,6 +534,61 @@ a:hover { text-decoration: underline; }
   letter-spacing: normal;
 }
 
+/* [v2.0.18] THE PAINEL DRAG HANDLE (the user's ask: "now i want to
+   drag the boxes horizontally to organize the order of the boxes from
+   the painel") — a ⠿ grip on each Painel card, revealed on hover,
+   that reorders the card INSIDE its section and saves the new order
+   (the same home.kpis / home.ticker_kpis / home.cards lists the ⚙️
+   box manages). Grid-groundwork: the handle reads data-painel-key so
+   the future free-grid layout keeps the same identity per box. */
+.painel-drag {
+  position: absolute;
+  top: 6px; right: 6px;
+  z-index: 3;
+  display: flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px;
+  border-radius: 6px;
+  font-size: 13px; line-height: 1;
+  color: var(--color-text-sec);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  cursor: grab;
+  opacity: 0;
+  transition: opacity .12s ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.kpi-card, .home-card { position: relative; }
+.kpi-card:hover .painel-drag,
+.home-card:hover .painel-drag { opacity: .85; }
+.painel-drag:hover { border-color: var(--color-brand); color: var(--color-text); }
+.painel-drag:active { cursor: grabbing; }
+.painel-dragging { outline: 2px dashed var(--color-brand); outline-offset: 2px; opacity: .6; }
+/* the cards the drag replays */
+.kpi-card.painel-src, .home-card.painel-src { opacity: .45; }
+/* [v2.0.18] The order-saved toast — a small transient confirmation
+   near the manage button (the immediate-save contract the ⚙️ box
+   already follows; the painel itself has no msg slot). */
+.painel-order-msg {
+  position: fixed;
+  top: 62px; right: 16px;
+  z-index: 60;
+  padding: 7px 12px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-card);
+  color: var(--color-text);
+  font-size: 12.5px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.18);
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+  transition: opacity .18s ease, transform .18s ease;
+}
+.painel-order-msg.is-on { opacity: 1; transform: translateY(0); }
+/* the cards the drag replays */
+.kpi-card.painel-src, .home-card.painel-src { opacity: .45; }
+
 /* [v1.28.3] The price pill — the Ações family's 22-range palette
    ("use color scheme from mercado - Ações for the range of prices") in
    the Insiders cargo/tipo pill shape (rounded chip, bold, mono, the
@@ -532,7 +614,8 @@ a:hover { text-decoration: underline; }
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: var(--space-4);
   align-items: stretch;
-  margin-bottom: var(--space-6);
+  /* [v2.0.18] the painel gap rule (see .home-kpis). */
+  margin-bottom: var(--painel-gap, var(--space-4));
 }
 .home-card {
   background: var(--color-bg-card);
@@ -615,7 +698,7 @@ a:hover { text-decoration: underline; }
 
 /* Compact sync status box — the Painel's VERY BOTTOM slot (collapsed
    <details>: summary carries the overall count, the table lives inside). */
-.sync-box-slot { margin-top: var(--space-5); }
+.sync-box-slot { margin-top: var(--painel-gap, var(--space-4)); }
 .sync-box {
   background: var(--color-bg-card);
   border: 1px solid var(--color-border);
@@ -658,6 +741,9 @@ a:hover { text-decoration: underline; }
   .page-dashboard { --home-cols: 2; }
   .ticker-row { grid-template-columns: 48px minmax(0, 1fr) 78px 56px; }
   .home-tk-stack { gap: var(--space-2); padding: var(--space-3); }
+  /* [v2.0.18] the Painel drag grips stay VISIBLE on touch (no hover
+     to reveal them) and grow to a 26px touch target. */
+  .painel-drag { opacity: .85; width: 26px; height: 26px; }
   /* [v1.23] the topbar's search box had the input's default min-width
      (~170px) — logo + search + the 3 icon buttons overflowed 390px
      screens by 13px (every page, since v1.20). Let it shrink. */
@@ -1143,7 +1229,7 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 }
 
 /* Dashboard banner — one line, links to the Sync panel */
-.preflight-banner-slot { margin: var(--space-3) 0; }
+.preflight-banner-slot { margin: var(--painel-gap, var(--space-4)) 0; }
 .preflight-banner {
   display: flex; align-items: center; gap: var(--space-3);
   padding: var(--space-2) var(--space-3);
@@ -2148,11 +2234,12 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
 .cart-watch-add input:focus { outline: none; border-color: var(--color-brand); }
 
 /* ── Painel widget (⭐ Tickers Observados box + Minhas Carteiras box) ── */
-.home-portfolio-slot:not(:empty) { margin-top: var(--space-5); }
+.home-portfolio-slot:not(:empty) { margin-top: var(--painel-gap, var(--space-4)); }
 .cart-widget {
   border: 1px solid var(--color-border); border-radius: var(--radius-lg);
   background: var(--color-bg-card); padding: var(--space-4);
-  margin-bottom: var(--space-5);
+  /* [v2.0.18] the painel gap rule — same as every module */
+  margin-bottom: var(--painel-gap, var(--space-4));
 }
 .cart-widget:last-child { margin-bottom: 0; }
 .cart-widget-head {
@@ -3301,6 +3388,43 @@ button.cart-widget-link:hover { text-decoration: underline; }
 }
 .hm-hidden-title { font-size: 12px; color: var(--color-text-sec); }
 .hm-enable { font-size: 12px; padding: 4px 10px; }
+
+/* [v2.0.18] The ⚙️ box's ⭐ COLUMN MANAGER block — a titled sub-section
+   inside the watch section (the tickers list above, the table's own
+   columns below). */
+.hm-cols-block {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px dashed var(--color-border);
+}
+.hm-cols-title {
+  font-size: 13px; font-weight: 700;
+  margin-bottom: var(--space-2);
+}
+
+/* [v2.0.18] The 🔥 Proventos ANO × MÊS HEATMAP — one row per year,
+   twelve month columns + the year total; intensity rides color-mix over
+   the theme's own success color (14%–76%), the compact cell text keeps
+   the columns readable, the full BRL rides the tooltip. */
+.prov-heat th, .prov-heat td { text-align: center; }
+.prov-heat td:first-child, .prov-heat td:last-child { text-align: left; }
+/* the generic .val-table td:last-child right-align rides AFTER the
+   first-child/last-child rule above (same specificity, later wins) —
+   pin the heatmap cells center/left explicitly. */
+.prov-heat td.prov-heat-cell { text-align: center; }
+.prov-heat tbody td.prov-heat-cell.is-empty { text-align: center; }
+.prov-heat-cell {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+  min-width: 44px;
+}
+.prov-heat-cell.is-empty { color: var(--color-text-sec); opacity: .5; }
+
+/* [v2.0.18] The 🔁 preview's underfunded rows — the ⚠️ warning rides
+   the row (the same warn-line treatment the confirmation dialogs use). */
+.cart-row-warn td { border-top: 1px solid var(--color-warning); }
 
 /* ── [v2.0.6] The DRAG HANDLE (⠿) — the Gerenciar Painel's ordered rows
    gained grab-and-drag alongside the ▲▼ arrows ("add an option to grab

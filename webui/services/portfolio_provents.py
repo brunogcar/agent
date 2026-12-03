@@ -39,6 +39,11 @@ from typing import Any
 from webui.ports import fmt_num
 
 from webui.services.portfolio import portfolio_service
+# [v2.0.18] mistral I-O2 (the v2.0.17 review round) — the SIGNED
+# twins (a positive YOC riding signedHtml reads warning-yellow when
+# the server ships it unsigned; the helpers already live in portfolio.py).
+from webui.services.portfolio import _signed_brl as _p_signed_brl
+from webui.services.portfolio import _signed_pct as _p_signed_pct
 
 # [v1.22.3] Formatting: the portfolio.py house style (macro.py owns
 # the PT-BR numerics — no forks).
@@ -180,8 +185,17 @@ def proventos_report(scope: str) -> dict[str, Any]:
         if events:
             any_db = True
         received = 0.0
-        debited = 0.0
-        pending = 0.0
+        # [v2.0.18] deepseek 1 (the v2.0.17 review) — the pending bucket
+        # SPLIT: gross LONG still to come vs gross SHORT debit still to
+        # come. The old ``pending += valor - debit`` netted a short's
+        # obligation into the receivable — a future short JCP read a
+        # NEGATIVE "A receber" under a tooltip that says "Direito já
+        # garantido", and a mixed book hid both gross numbers behind
+        # one net. The card now reads the gross LONG; the shorts'
+        # payable rides its own disclosure (the notes line), exactly
+        # the split agenda_report already makes.
+        pending_recv = 0.0
+        pending_pay = 0.0
         no_pay_pending = 0
         tk_events: list[dict[str, Any]] = []
         for ev in events:
@@ -210,14 +224,22 @@ def proventos_report(scope: str) -> dict[str, Any]:
             # "A receber" omitted it. No-date events now sit in A receber
             # until the source publishes the date (the agenda keeps
             # skipping them — no date to schedule).
-            paid = bool(pay) and pay <= today
+            # [v2.0.18] deepseek 2 — the paid flag SHARES the Agenda's
+            # grace window: a payment inside the last 30 days stays
+            # "pendente" HERE too (there is no received-check anywhere
+            # in the app — the Agenda's "(pendente desde dd/mm)" was
+            # saying pending while Proventos said Recebido about the
+            # same cash). One window, one truth, both surfaces.
+            _grace_cutoff = (date.today()
+                             - _PAST_DUE_GRACE).isoformat()
+            paid = bool(pay) and pay < _grace_cutoff
             future = not paid
             if future:
-                pending += valor - debit
+                pending_recv += valor
+                pending_pay += debit
                 no_pay_pending += (0 if pay else 1)
             else:
                 received += valor
-                debited += debit
                 month = pay[:7]
                 # [v2.0.11] The monthly bars are GROSS LONG (valor only,
                 # deepseek's finding): the old ``valor − debit`` netted
@@ -273,10 +295,20 @@ def proventos_report(scope: str) -> dict[str, Any]:
             "events": len(tk_events),
             "received": round(total_received, 2),
             "received_br": _brl(total_received),
-            "pending": round(pending, 2),
-            "pending_br": _brl(pending) if abs(pending) > 1e-9 else None,
+            # [v2.0.18] deepseek 1 — gross LONG receivable; the shorts'
+            # payable rides pending_pay (the notes disclose the total).
+            "pending": round(pending_recv, 2),
+            "pending_br": _brl(pending_recv)
+                if pending_recv > 1e-9 else None,
+            "pending_pay": round(pending_pay, 2),
+            "pending_pay_br": _brl(pending_pay)
+                if pending_pay > 1e-9 else None,
             "yoc": yoc,
-            "yoc_br": _pct_br(yoc),
+            # [v2.0.18] mistral I-O2 — the SIGNED format (a positive YOC
+            # reads green, a negative red — the client's signedHtml keys
+            # the color off the leading sign; an unsigned positive fell
+            # into the warning-yellow else branch).
+            "yoc_br": _p_signed_pct(yoc),
             "qty": qty,
             "qty_br": fmt_num(qty, decimals=0)
             if float(qty).is_integer() else fmt_num(qty, decimals=2),
@@ -297,6 +329,7 @@ def proventos_report(scope: str) -> dict[str, Any]:
     events_out.sort(key=lambda e: e["ex_date"], reverse=True)
     total_received = math.fsum(r["received"] for r in rows)
     total_pending = math.fsum(r["pending"] for r in rows)
+    total_pending_pay = math.fsum(r["pending_pay"] for r in rows)
     # [v2.0.10] timedelta, not .replace(year=−1) (minimax's P1): Feb 29
     # raised ValueError ("day is out of range for month") and the WHOLE
     # Proventos view died with HTTP 500 one day every four years — the
@@ -324,9 +357,12 @@ def proventos_report(scope: str) -> dict[str, Any]:
          "tooltip": "Proventos com pagamento nos últimos 12 meses."},
         {"label": "A receber", "value": _brl(total_pending),
          "tooltip": "Direito já garantido (data com passada), pagamento "
-                    "futuro — INCLUI eventos ainda SEM data de "
-                    "pagamento publicada (contam aqui até a fonte "
-                    "publicar a data)."},
+                    "futuro — BRUTO das posições compradas (débitos de "
+                    "shorts ficam à parte, na nota abaixo). INCLUI "
+                    "eventos ainda SEM data de pagamento publicada "
+                    "(contam aqui até a fonte publicar a data) e "
+                    "pagamentos dos últimos 30 dias ainda não "
+                    "confirmados (a mesma janela da 📅 Agenda)."},
         {"label": "Yield sobre o custo",
          "value": _pct_br(yoc_all),
          "tooltip": "Total recebido ÷ custo das posições ainda abertas "
@@ -356,6 +392,13 @@ def proventos_report(scope: str) -> dict[str, Any]:
     if total_debit > 0.009:
         notes.append(f"⚠️ Proventos debitados por shorts no período: "
                      f"{_brl(total_debit)}.")
+    # [v2.0.18] deepseek 1 — the shorts' PAYABLE is its own disclosure
+    # (the gross split's other half; a pending short debit used to net
+    # into "A receber" and could read it NEGATIVE).
+    if total_pending_pay > 0.009:
+        notes.append(f"⚠️ A PAGAR por posições vendidas a descoberto "
+                     f"(ainda a debitar): {_brl(total_pending_pay)} — "
+                     f"não entram no A receber.")
     if no_pay_total:
         notes.append(f"ℹ️ {no_pay_total} evento(s) com data com passada "
                      "ainda SEM data de pagamento — contam em A receber "
@@ -373,6 +416,34 @@ def proventos_report(scope: str) -> dict[str, Any]:
                        "ddm-dividends (agenda) na página Sincronização "
                        "para cobrir esses papéis.")
 
+    # [v2.0.18] THE ANO × MÊS HEATMAP (mistral #3 + openai #1-adjacent —
+    # the user green-lit it this round): one row per year, twelve
+    # columns, proventos RECEIVED per month (payment dates — the same
+    # gross-long convention the monthly bars and the "Recebido" card
+    # read). The "which months pay me" cash-flow question the monthly
+    # table answers only by mental arithmetic.
+    heat: dict[str, list[float | None]] = {}
+    heat_max = 0.0
+    for e in events_out:
+        if e["future"] or not e.get("pay_date"):
+            continue
+        pay = str(e["pay_date"])
+        if len(pay) < 7 or not pay[:4].isdigit():
+            continue
+        mi = int(pay[5:7]) - 1
+        if not 0 <= mi < 12:
+            continue
+        row = heat.setdefault(pay[:4], [None] * 12)
+        row[mi] = (row[mi] or 0.0) + e["valor"]
+        if row[mi] and row[mi] > heat_max:
+            heat_max = row[mi]
+    heatmap = {
+        # years newest first (the Anual tables' own order)
+        "years": sorted(heat.keys(), reverse=True),
+        "cells": heat,
+        "max": round(heat_max, 2) if heat_max > 0 else None,
+    }
+
     return {
         "ok": True,
         "empty": None,
@@ -382,6 +453,7 @@ def proventos_report(scope: str) -> dict[str, Any]:
         "events": events_out[:_MAX_EVENT_ROWS],
         "events_total": len(events_out),
         "monthly": month_rows[:24],
+        "heatmap": heatmap,
         # [v2.0.11] the Tipo badge palette (the events table's Tipo
         # column badges like the company tab's — the user's ask).
         "type_colors": _prov_palette(),

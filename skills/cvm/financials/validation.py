@@ -35,25 +35,20 @@ _TOLERANCE = 0.05
 # helpers keep the numbers PT-BR too (dot thousands, comma decimals) —
 # the old EN "497,549,000,000 ... 37.5% off" mixed formats in one
 # sentence.
+# [v2.0.18] mistral I-O1 (the v2.0.17 review round) — this block was
+# pasted TWICE back-to-back (an identical second def silently won; a
+# future edit to the first one would change nothing). One copy now.
 def _fmt_int(n: float) -> str:
-    """497549000000.0 → '497.549.000.000' (− U+2212 on negatives)."""
-    return (f"{n:,.0f}".replace(",", ".")
-            .replace("-", "\u2212"))
+    """497549000000.0 → '497.549.000.000' (− U+2212 on negatives).
 
-
-def _fmt_pct(x: float) -> str:
-    """37.53 → '37,5' (one decimal, comma separator)."""
-    return f"{x:.1f}".replace(".", ",")
-
-
-# [v2.0.17] mistral H-S1 — the warning strings ride the WebUI's Red
-# Flags financeiro subtab VERBATIM (the Detalhe column), and the app's
-# non-negotiable is PT-BR copy on every user-facing surface. These two
-# helpers keep the numbers PT-BR too (dot thousands, comma decimals) —
-# the old EN "497,549,000,000 ... 37.5% off" mixed formats in one
-# sentence.
-def _fmt_int(n: float) -> str:
-    """497549000000.0 → '497.549.000.000' (− U+2212 on negatives)."""
+    [v2.0.18] deepseek 7 — sub-1 values keep ONE decimal (the old
+    ``:,.0f`` rounded 0.5 → '0': a 0,5% divergence read "0% de
+    divergência" — a real divergence that looked like none). The
+    decimal reads PT-BR (comma), like every number here.
+    """
+    if abs(n) < 1.0:
+        return (f"{n:.1f}".replace(".", ",")
+                .replace("-", "\u2212"))
     return (f"{n:,.0f}".replace(",", ".")
             .replace("-", "\u2212"))
 
@@ -183,15 +178,23 @@ def _check_dre(period: dict, date_key: str) -> list[str]:
         # that the check tested the two conventions, not just the
         # classic identity — the signed read already lives in the
         # Red Flags detail lines; the summary now says it too).
+        # [v2.0.18] deepseek 6 — a NEGATIVE cogs no longer double-signs
+        # the classic line: the classic identity reads |COGS| (an
+        # expectation of "497,5 bi − −260,5 bi" printed a subtraction
+        # followed by a negative) and the signed line parenthesizes
+        # the negative addend.
+        classic_cogs = abs(cogs) if cogs < 0 else cogs
+        classic_expected = revenue - classic_cogs
         msg = (
             f"DRE {date_key}: Resultado Bruto 3.03={_fmt_int(gross_profit)} "
             f"diverge de Receita 3.01 \u2212 COGS 3.02 = "
-            f"{_fmt_int(revenue)} \u2212 {_fmt_int(cogs)} = "
-            f"{_fmt_int(expected)} "
+            f"{_fmt_int(revenue)} \u2212 {_fmt_int(classic_cogs)} = "
+            f"{_fmt_int(classic_expected)} "
             f"({_fmt_pct(diff_classic * 100)}% de divergência)"
         )
         if cogs < 0:
             msg += (f" (na convenção com sinal, 3.01 + 3.02 = "
+                    f"{_fmt_int(revenue)} + ({_fmt_int(cogs)}) = "
                     f"{_fmt_int(signed_expected)}, "
                     f"{_fmt_pct(diff_signed * 100)}% de divergência)")
         warnings.append(msg)
@@ -232,12 +235,13 @@ def _check_bpa(period: dict, date_key: str) -> list[str]:
 
 
 def _check_bpp(period: dict, date_key: str) -> list[str]:
-    """BPP: 2 ≈ 2.01 + 2.02 + 2.03 (total ≈ current + non-current + equity).
+    """BPP: 2 ≈ 2.01 + 2.02 + {2.03|2.08} (total ≈ current + non-current + PL).
 
-    NOTE: For NEW-chart filers, 2.03 = amortized-cost debt (NOT equity) and
-    PL moves to 2.08. This check uses 2.03 (the engine's canonical PL code);
-    for NEW-chart filers the check will flag a mismatch (callers can fall
-    back to 2.08 manually).
+    For NEW-chart filers 2.03 is amortized-cost debt (NOT equity) and
+    the PL lives at 2.08 — the check PREFERS 2.08 when it exists and
+    the warning names the code it actually used ([v2.0.18] openai 2:
+    the identity string always said "2.03" even when the value came
+    from 2.08, pointing an investigator at the wrong account).
     """
     accounts = period.get("accounts", {})
     warnings: list[str] = []
@@ -245,12 +249,16 @@ def _check_bpp(period: dict, date_key: str) -> list[str]:
     total = _get_valor(accounts, "2")
     current = _get_valor(accounts, "2.01")
     non_current = _get_valor(accounts, "2.02")
-    equity = _get_valor(accounts, "2.03")
+    # [v2.0.18] openai 2 — the selected CODE rides with the selected
+    # VALUE (the warning names what it computed with).
+    equity_code = "2.03"
+    equity = _get_valor(accounts, equity_code)
     equity_new = _get_valor(accounts, "2.08")
 
     # For NEW-chart filers, prefer 2.08 over 2.03 (mirrors the pl engine).
     if equity_new is not None:
         equity = equity_new
+        equity_code = "2.08"
 
     if total is None or current is None or non_current is None or equity is None:
         return warnings
@@ -259,7 +267,7 @@ def _check_bpp(period: dict, date_key: str) -> list[str]:
     if _pct_diff(total, expected) > _TOLERANCE:
         warnings.append(
             f"BPP {date_key}: Passivo Total 2={_fmt_int(total)} diverge de "
-            f"2.01 + 2.02 + 2.03 = {_fmt_int(current)} + "
+            f"2.01 + 2.02 + {equity_code} = {_fmt_int(current)} + "
             f"{_fmt_int(non_current)} + {_fmt_int(equity)} = "
             f"{_fmt_int(expected)} "
             f"({_fmt_pct(_pct_diff(total, expected) * 100)}% de divergência)"

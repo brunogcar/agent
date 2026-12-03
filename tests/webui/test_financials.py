@@ -636,3 +636,70 @@ def test_v2016_valuation_red_flags_kpis_sum_and_altman_wears_no_times(
                  if r[0] == "Altman Z-Score")
     assert z_row[1] == "1,50"
     assert "×" not in str(z_row[1])
+
+
+# ── [v2.0.18] the review-round additions (openai 2 + deepseek 6/7) ───────
+
+def test_bpp_warning_names_the_equity_code_used():
+    """[v2.0.18] openai 2 (the v2.0.17 review): the BPP identity string
+    always said "2.03" even when the VALUE came from 2.08 (the
+    new-chart PL) — pointing an investigator at the wrong account. The
+    selected code rides with the selected value."""
+    from skills.cvm.financials.validation import (
+        validate_statement_consistency,
+    )
+    period = {"accounts": {
+        "2": {"valor_brl": 300.0},
+        "2.01": {"valor_brl": 100.0},
+        "2.02": {"valor_brl": 100.0},
+        # the OLD chart's 2.03 is NOT equity here (amortized debt)…
+        "2.03": {"valor_brl": 50.0},
+        # …the NEW chart's 2.08 is the PL the check must prefer
+        "2.08": {"valor_brl": 150.0},
+    }}
+    warnings = validate_statement_consistency(
+        [{"data_fim_exerc": "2025-12-31", **period}], "bpp")
+    bpp = [w for w in warnings if w.startswith("BPP")]
+    assert bpp, "expected a BPP divergence warning"
+    # the identity names 2.08 (the code the value came from)
+    assert "2.01 + 2.02 + 2.08" in bpp[0]
+    assert "2.01 + 2.02 + 2.03" not in bpp[0]
+
+
+def test_fmt_int_keeps_decimals_below_one():
+    """[v2.0.18] deepseek 7: ``_fmt_int(0.5)`` used to round to "0" — a
+    0,5% divergence read "0% de divergência" (a real divergence that
+    looked like none). Sub-1 values keep ONE decimal, comma separator."""
+    from skills.cvm.financials.validation import _fmt_int
+    assert _fmt_int(0.5) == "0,5"
+    assert _fmt_int(-0.4) == "\u22120,4"
+    assert _fmt_int(497549000000.0) == "497.549.000.000"
+    # the duplicated block is gone (mistral I-O1): ONE def each
+    import inspect
+    import skills.cvm.financials.validation as val
+    src = inspect.getsource(val)
+    assert src.count("def _fmt_int(") == 1
+    assert src.count("def _fmt_pct(") == 1
+
+
+def test_negative_cogs_warning_has_no_double_sign(monkeypatch):
+    """[v2.0.18] deepseek 6: a NEGATIVE cost double-signed the classic
+    line ("497,5 bi − −260,5 bi"). The classic identity reads |COGS|;
+    the signed line parenthesizes the negative addend."""
+    from skills.cvm.financials.validation import (
+        validate_statement_consistency,
+    )
+    period = {"accounts": {
+        "3.01": {"valor_brl": 497_549_000_000.0},
+        "3.02": {"valor_brl": -260_551_000_000.0},   # signed cost
+        "3.03": {"valor_brl": 300_000_000_000.0},    # diverges from both
+    }}
+    warnings = validate_statement_consistency(
+        [{"data_fim_exerc": "2025-12-31", **period}], "dre")
+    dre = [w for w in warnings if w.startswith("DRE")]
+    assert dre
+    # the classic line: |COGS|, no "− −"
+    assert "\u2212 \u2212" not in dre[0]
+    assert "497.549.000.000 \u2212 260.551.000.000" in dre[0]
+    # the signed line: the negative addend in parentheses
+    assert "(260.551.000.000)" in dre[0] or "\u2212260.551.000.000" in dre[0]

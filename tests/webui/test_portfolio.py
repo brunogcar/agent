@@ -849,3 +849,82 @@ def test_funds_crud_roundtrip(svc):
     from webui.services.portfolio_perf import funds_report
     rep = funds_report("all")
     assert rep["ok"] and rep["movements"] == []
+
+
+# ── [v2.0.18] the review-round additions ──────────────────────────────────
+
+def test_overview_warms_inplit_destination_quotes(svc):
+    """[v2.0.18] THE USER'S BUG REPORT: "i added funds and insplit from
+    RAIZ4 into RAIZ55 to one of my ⭐ Exibir esta conta no Painel —
+    eversince, data on painel for this account is blank". The replayed
+    positions live on the NEW code (RAIZ55) but the overview warmer read
+    only the tx ``ticker`` field (RAIZ4) — the new code's quote was
+    never fetched, ``complete`` went False and the account's cells
+    rendered blank. The destination codes join the warm set."""
+    uid, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ4", quantity=1_000_000, price=0.30,
+        date="2026-01-05")
+    assert svc.create_tx({"account_id": aid, "ticker": "RAIZ4",
+                          "type": "corp", "action": "inplit",
+                          "factor": 0.01, "new_ticker": "RAIZ55",
+                          "date": "2026-02-01"})["ok"]
+    # the account on the Painel (⭐ Exibir esta conta)
+    a = svc.update_account(aid, {"watch": True})
+    assert a["ok"], a
+    # the quote the OLD warmer never fetched: RAIZ55 @ 3,00
+    svc._test_quotes.update({"RAIZ55": 3.00})
+    svc._test_refdates["RAIZ55"] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    rep = svc.overview()
+    assert rep["has_data"]
+    acc = rep["groups"][0]["accounts"][0]
+    # 10.000 RAIZ55 × 3,00 = R$ 30.000,00 — NO blank cells
+    assert acc["value"] == "R$ 30.000,00"
+    assert acc["profit"] is not None
+    assert acc["profit_pct"] is not None
+
+
+def test_overview_watch_columns_payload(svc, monkeypatch):
+    """[v2.0.18] The ⭐ COLUMN manager: the payload carries the resolved
+    home.watch_columns order + the catalog, every row carries the NEW
+    Fech. Anterior / Abertura fields, and a stored subset reorders the
+    table (the client renders from the list)."""
+    import webui.services.portfolio as pfmod
+    uid, aid = _seed(svc)
+    assert svc.add_watch({"ticker": "PETR4"})["ok"]
+    # the quotes_for fake with prev_close/open (the ⭐ columns' data)
+    def _fake(tickers):
+        return {"status": "ok", "session_date": "2026-11-21",
+                "symbols": [
+                    {"ticker": t, "close": 40.87, "prev_close": 40.38,
+                     "open": 40.50, "variation_pct": 1.21,
+                     "name": "PETROBRAS", "bdi_code": 2,
+                     "day_high": 41.00, "day_low": 40.20}
+                    for t in tickers if t == "PETR4"]}
+    monkeypatch.setattr(pfmod, "_quotes_for", _fake)
+    svc._quotes = None
+    svc._quotes_seen = set()
+    rep = svc.overview()
+    # the default order — Fech. Anterior + Abertura ride right after Preço
+    assert rep["watch_columns"] == [
+        "ticker", "name", "sector", "price", "prev_close", "open",
+        "low_day", "high_day", "variation", "low_52", "high_52", "var_52"]
+    titles = [c["title"] for c in rep["watch_column_catalog"]]
+    assert titles[4] == "Fech. Anterior" and titles[5] == "Abertura"
+    row = next(r for r in rep["tickers"] if r["ticker"] == "PETR4")
+    assert row["prev_close"] == "R$ 40,38"
+    assert row["open"] == "R$ 40,50"
+    # a stored subset reorders + drops columns (the ⚙️ box's flow)
+    from webui.services.settings import settings_service
+    assert settings_service().update({"home.watch_columns": [
+        "ticker", "open", "price"]})["ok"]
+    rep2 = svc.overview()
+    assert rep2["watch_columns"] == ["ticker", "open", "price"]
+    # an unknown key drops at read; the empty list falls back to the
+    # catalog's own order (the table always renders)
+    assert settings_service().update({"home.watch_columns": [
+        "nope", "price"]})["ok"]
+    assert svc.overview()["watch_columns"] == ["price"]
+    assert settings_service().update({"home.watch_columns": []})["ok"]
+    assert svc.overview()["watch_columns"][0] == "ticker"

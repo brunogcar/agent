@@ -430,6 +430,26 @@
     </div>
   </dialog>
 
+  {# ── [v2.0.18] 🔍 Pré-visualizar próximas execuções — the 🔁
+        agendamentos' dry-run preview (READ-ONLY: the occurrence
+        generation + ordering logic replayed without booking anything
+        — dates, amounts, accounts, projected cash, underfunded-buy
+        warnings). ── #}
+  <dialog id="cart-recpreview-modal" class="cart-modal cart-modal-wide"
+          aria-labelledby="cart-recpreview-title">
+    <div class="cart-modal-col">
+      <h3 id="cart-recpreview-title">🔍 Pré-visualizar próximas execuções</h3>
+      <div id="cart-recpreview-body" class="cart-manage-body">
+        <span class="loading">{{ t("common.loading") }}</span>
+      </div>
+      <div class="cart-modal-actions">
+        <span class="cart-modal-msg" id="cart-recpreview-msg"></span>
+        <button type="button" value="close" class="cart-btn"
+                data-close>{{ t("common.close") }}</button>
+      </div>
+    </div>
+  </dialog>
+
   {# ── [v1.22.2] Importar Nota de Corretagem (PDF → dry-run → commit).
         XP / modelo B3 / BTG layouts; specs sem ticker (modelo B3) are
         mapped by hand ONCE per import; the same nota in two layouts is

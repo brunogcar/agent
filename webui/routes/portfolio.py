@@ -591,6 +591,15 @@ async def create_recurrence(request: Request):
     return res if res.get("ok") else _bad(res, status_code=res.get("status", 400))
 
 
+# [v2.0.18] The 🔁 dry-run preview — READ-ONLY (the occurrence-generation +
+# ordering logic replayed without booking anything): the next N
+# materialization dates, amounts, accounts and projected cash, with ⚠️
+# warnings for underfunded same-day buys (openai #2 + deepseek F1).
+@router.get("/recurrences/preview")
+def get_recurrence_preview(n: int = 10):
+    return JSONResponse(_svc.recurrence_preview(n))
+
+
 @router.put("/recurrences/{rule_id}")
 async def update_recurrence(request: Request, rule_id: Id):
     body = await _json_body(request)

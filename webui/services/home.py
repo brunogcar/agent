@@ -232,6 +232,14 @@ _MIN_TRADES = 100    # liquidity gate for the gainers/losers ranking
 # carries — IPCA/IGP-M/INPC — ano [ddm-inflation, year_acumulado];
 # (c) Poupança — ano [ddm-poupanca, acumulado_no_ano]. The default
 # stays the v1.21 seven — everything new is an OPTION in the ⚙️ box.
+# [v2.0.18] The LIVE index/crypto options (the user's ask: "i want to
+# add those 3 to 📈 KPIs macro … also Bitcoin and Ethereun") — the REAL
+# indices/crypto, not the ETF proxies the 📊 ticker cards track. The
+# card reads the data_sources/quotes LIVE engine (Yahoo first,
+# Stooq/brapi fallback — intraday-fresh on the user's machine; a
+# network-blocked environment degrades the card to the honest note).
+from data_sources.quotes.live import quotes as _live_quotes
+
 _KPI_CATALOG: tuple[tuple[str, str], ...] = (
     ("selic_aa", "Selic (a.a.)"),
     ("selic_mercado_mes", "Selic mercado — mês"),
@@ -256,14 +264,25 @@ _KPI_CATALOG: tuple[tuple[str, str], ...] = (
     ("poupanca_ano", "Poupança — ano"),
     ("poupanca_12m", "Poupança (12m)"),
     ("usd_brl", "USD/BRL (ptax)"),
+    # [v2.0.18] The indices/crypto row — live quotes (points/US$).
+    ("ibov", "IBOV"),
+    ("sp500", "S&P 500"),
+    ("nasdaq", "NASDAQ"),
+    ("btc", "Bitcoin (US$)"),
+    ("eth", "Ethereum (US$)"),
 )
 _KPI_TITLES: dict[str, str] = dict(_KPI_CATALOG)
-# The v1.21 row — rates (Selic, TR), inflation mês → 12m, then FX — the
-# default so the page opens exactly as it did before the catalog.
+# The v1.21 row — rates (Selic, TR), inflation mês → 12m, then FX —
+# [v2.0.18] closed by the LIVE indices/crypto block (the user's ask:
+# the five join the DEFAULT row, not only the ⚙️ catalog).
 _KPI_DEFAULT: tuple[str, ...] = (
     "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes", "igpm_12m",
-    "usd_brl",
+    "usd_brl", "ibov", "sp500", "nasdaq", "btc", "eth",
 )
+
+# [v2.0.18] The live-keys set — which catalog entries read the LIVE
+# engine (the occurrence check below rides it).
+_LIVE_KEYS = frozenset({"ibov", "sp500", "nasdaq", "btc", "eth"})
 
 _BR_MONTHS = ("jan", "fev", "mar", "abr", "mai", "jun",
               "jul", "ago", "set", "out", "nov", "dez")
@@ -467,6 +486,21 @@ class HomeService:
         enabled = _kpis_setting()
         need = set(enabled)
 
+        # ── [v2.0.18] The LIVE index/crypto reads — ONE chain call for
+        # every enabled live key (the engine's own TTL cache bounds the
+        # network; a fully-down chain degrades per-key, the house rule).
+        _live: dict[str, dict[str, Any]] = {}
+        _live_missing: list[str] = []
+        kpis_note_live: str | None = None
+        live_need = sorted(_LIVE_KEYS & need)
+        if live_need:
+            try:
+                res = _live_quotes(live_need)
+                _live = {q["key"]: q for q in res.get("quotes", [])}
+                _live_missing = list(res.get("missing", []))
+            except Exception:
+                _live, _live_missing = {}, live_need
+
         # ── SGS reads — one per series the ENABLED kpis need ──────────
         sgs: dict[str, dict[str, Any]] = {}
         for key, code in (("selic_aa", SELIC_DAILY), ("cdi_aa", CDI_DAILY),
@@ -535,8 +569,9 @@ class HomeService:
             −0,0024 p.p., and the shared 5e-3 gate + the 2-decimal
             text swallowed every real TR move (the chip only rendered
             when the move crossed ±0,005, and then read "+0,01 p.p."
-            — noise). The TR call now rides decimals=4 and a 5e-5
-            gate; every other card keeps the 2-decimal look.
+            — noise). The TR call now rides decimals=4; the GATE lives
+            at the call site (the v2.0.16 rounded-pair display-change
+            compare — round(now,4) != round(prev,4)), not here.
             """
             if now is None or prev is None:
                 return None
@@ -551,6 +586,9 @@ class HomeService:
                     "dir": 1 if d > 0 else -1}
 
 
+        # [v2.0.18] The live-source note rides the freshness/notes
+        # line — a degraded live card names its missing keys without
+        # blanking the row.
         note = None
         sgs_reads = list(sgs.values())
         if sgs_reads and all(_sgs_unavailable(r) for r in sgs_reads):
@@ -653,6 +691,40 @@ class HomeService:
 
         kpis: list[dict[str, Any]] = []
         for k in enabled:
+            # [v2.0.18] The LIVE index/crypto cards (the user's ask): a
+            # REAL index level, not an ETF proxy — points for IBOV/S&P/
+            # NASDAQ, US$ for BTC/ETH, the vs-previous-close % as the
+            # SIGN-BASED delta rider (up green / down red, the stock
+            # deltas' own convention), the live source + as-of time in
+            # the tooltip. Per-key degradation (the house rule): a key
+            # the whole chain misses renders "—" + the honest note —
+            # the row never blanks wholesale.
+            if k in _LIVE_KEYS:
+                row = _live.get(k) or {}
+                v = row.get("value")
+                prev = row.get("prev_close")
+                label = _KPI_TITLES.get(k, k)
+                # indices read POINTS (IBOV, S&P 500, NASDAQ); the
+                # crypto pair reads US$ (BTC/ETH).
+                is_index = k in ("ibov", "sp500", "nasdaq")
+                value_text = None
+                if v is not None:
+                    body = fmt_num(v, decimals=2 if v < 10000 else 0)
+                    value_text = (f"US$ {body}" if not is_index
+                                  else f"{body} pts")
+                src = row.get("source") or "—"
+                as_of = row.get("as_of")
+                tip = (f"{label} — cotação ao vivo ({src}); variação "
+                       f"vs fechamento anterior."
+                       + (f" Atualizado {as_of}." if as_of else ""))
+                kpis.append(kpi(label, value_text or "—", tip))
+                if v is not None and prev is not None and prev:
+                    pct = (v / prev - 1.0) * 100.0
+                    kpis[-1]["delta"] = {
+                        "text": _signed_pct(pct),
+                        "dir": 1 if pct > 0 else -1,
+                    }
+                continue
             if k == "selic_aa":
                 v = _annualize(_sgs_val("selic_aa"))
                 kpis.append(_card("Selic (a.a.)", v,
@@ -948,6 +1020,19 @@ class HomeService:
                     _SGS_DOWN_TIP if v is None else
                     ("Dólar venda — taxa ptax de fechamento. "
                      f"Ref: {_sgs_ref('usd_brl')}.") ))
+        # [v2.0.18] Every card carries its catalog KEY — the Painel's
+        # direct drag-and-drop reads data-painel-key to persist the new
+        # order into home.kpis (the kpis list is 1:1 with `enabled`:
+        # every branch above appends exactly one card, unknown keys
+        # never reach the loop — filtered at read).
+        for _card_row, _k in zip(kpis, enabled):
+            _card_row["key"] = _k
+        if _live_missing:
+            kpis_note_live = (
+                "Cotação ao vivo indisponível para "
+                + ", ".join(_KPI_TITLES.get(k, k) for k in _live_missing)
+                + " — nenhuma fonte respondeu (Yahoo/Stooq/brapi). "
+                "O card recupera sozinho na próxima atualização.")
         # ── [v2.0.9] The freshness line (openai's roadmap #3): the
         # source, the last observation, the last successful sync and
         # the missing-month warning — beside the KPIs it describes.
@@ -990,7 +1075,8 @@ class HomeService:
                 freshness = freshness_line(parts, get_freshness())
             except Exception:
                 freshness = None
-        return kpis, note, freshness
+        live_note = (kpis_note_live if _live_missing else None)
+        return kpis, note, freshness, live_note
 
     # ── shared quote map (cotahist) ─────────────────────────────────────────
     @staticmethod
@@ -1301,7 +1387,7 @@ class HomeService:
             return payload
 
     def _compute(self) -> dict[str, Any]:
-        kpis, kpis_note, kpis_freshness = self._kpis()
+        kpis, kpis_note, kpis_freshness, kpis_live_note = self._kpis()
         snap = _market_snapshot()          # ONE call — quotes + rankings
         quotes = self._quotes(snap)
         ticker_cards = self._ticker_cards(quotes)
@@ -1331,4 +1417,9 @@ class HomeService:
             out["kpis_note"] = kpis_note
         if kpis_freshness:
             out["kpis_freshness"] = kpis_freshness
+        if kpis_live_note:
+            # [v2.0.18] the live chain's own degradation line (rides
+            # beside kpis_note — one names the SYNC sources, this one
+            # the LIVE chain)
+            out["kpis_live_note"] = kpis_live_note
         return out

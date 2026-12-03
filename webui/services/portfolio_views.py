@@ -26,6 +26,11 @@ from typing import Any
 from webui.ports import fmt_num
 
 from webui.services.portfolio import portfolio_service
+# [v2.0.18] mistral I-O2 (the v2.0.17 review round) — the SIGNED
+# formatter (a positive Lucro riding the client's signedHtml reads
+# warning-yellow when the server ships it unsigned — "+R$ 4.000,00"
+# reads green; the helper already lives in portfolio.py).
+from webui.services.portfolio import _signed_brl as _p_signed_brl
 from webui.services._fmt import brl2 as _brl2
 
 
@@ -171,7 +176,12 @@ def allocation_report(scope: str) -> dict[str, Any]:
             "weight": w,
             "weight_br": _pct_br(w),
             "cost_br": _brl(merged[tk]["cost"]) if pure_leg else None,
-            "profit_br": _brl(v - merged[tk]["cost"]) if pure_leg else None,
+            # [v2.0.18] mistral I-O2 — the SIGNED Lucro (positive green /
+            # negative red; the unsigned positive used to fall into the
+            # client's warning-yellow else branch, and a LOSING short
+            # read red while a WINNING one read yellow).
+            "profit_br": (_p_signed_brl(v - merged[tk]["cost"])
+                           if pure_leg else None),
         })
 
     # HHI over the long weights (Σ w², w as 0-1 fractions → ×10.000

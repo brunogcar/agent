@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=117" in _BASE
-    assert "app.css?v=117" in _BASE
+    assert "app.js?v=118" in _BASE
+    assert "app.css?v=118" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -191,28 +191,45 @@ _CHANGELOG = (REPO / "docs" / "webui" / "CHANGELOG.md").read_text(encoding="utf-
 
 
 def test_roadmap_honest_state():
-    # no shipped strikethroughs (the v1.28.4 pruned style); the v2.0.7
-    # round marks its shipped items with the one-line "[x] … SHIPPED in
-    # v2.0.7" pattern (checked boxes stay one line — essays still live
-    # in the CHANGELOG).
+    # [v2.0.18] the prune round (the user's ask: "prune ROADMAP.md of
+    # what was already implemented and organize better the items TODO,
+    # no need to say from suggestions from x"): SHIPPED items are GONE
+    # (they live in the CHANGELOG), the open work stays, the grid-painel
+    # plan owns its own section.
     assert "~~" not in _ROADMAP
-    # the shipped v2.0.7 items
-    for item in ("Theme accent color", "Download report", "Export to Excel"):
-        assert item in _ROADMAP, f"{item} lost from the roadmap"
+    # the SHIPPED items left with the prune — no "[x]" boxes either
+    assert "[x]" not in _ROADMAP
+    for gone in ("Theme accent color", "Download report",
+                 "Export to Excel", "SHIPPED in"):
+        assert gone not in _ROADMAP, f"{gone} should live in the CHANGELOG"
     # the still-open items survive
     for item in ("Agent chat tab", "Deferred / Out of Scope",
                  "i18n honesty pass"):
         assert item in _ROADMAP, f"{item} lost from the roadmap"
+    # the grid-painel future plan + the per-reviewer attributions gone
+    assert "Grid Painel" in _ROADMAP
+    assert "roadmap candidates" not in _ROADMAP.lower()
 
 
 def test_changelog_condensed():
     # the "In Progress / Next Up" section is gone (the ROADMAP owns it)
     assert "In Progress" not in _CHANGELOG
-    # the v1.28.4 row exists and carries the round's headlines
+    # the v1.28.4 row exists and carries the round's headline
     assert "v1.28.4" in _CHANGELOG
-    for marker in ("Posição", "Mediana do Setor", "copiar resumo",
-                   "range filters", "Cancelar"):
-        assert marker in _CHANGELOG, f"{marker} missing from the v1.28.4 row"
+    assert "Posição" in _CHANGELOG
+    # [v2.0.18] THE CONDENSED CONTRACT (the user's ask: "CHANGELOG.md got
+    # too big again with detailed descriptions since | **v1.28.3** taking
+    # multiple lines to describe what changed, simplify and shorten to
+    # what is important"): every row since v1.28.3 stays ONE SHORT line —
+    # the per-version essays live in the commits.
+    def _ver(row):
+        import re as _re
+        m = _re.match(r"\| \*\*(v[\d.]+)\*\*", row)
+        return tuple(int(x) for x in m.group(1)[1:].split(".")) if m else (9,)
+    long_rows = [ln.split("|")[1].strip() for ln in _CHANGELOG.splitlines()
+                 if ln.startswith("| **v")
+                 and _ver(ln) >= (1, 28, 3) and len(ln) > 500]
+    assert not long_rows, f"rows over 500 chars (essays, not an index): {long_rows}"
 
 
 # ── 3. The v1.28.6 pill surface ──────────────────────────────────────────────
@@ -248,7 +265,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=117" in base and "app.css?v=117" in base
+    assert "app.js?v=118" in base and "app.css?v=118" in base
     assert "v1.28.6" in base
 
 
@@ -591,7 +608,7 @@ def test_v2016_client_fixes_present():
     """[v2.0.16] The round's client contracts: (1) the Visão Geral's
     "Ver Red Flags completas" link rides data-nav-sub (mistral F-B1 —
     the deep-nav interceptor only catches a.subtab-btn[data-nav-sub],
-    so the link did a FULL page reload on every click); (2) the ?v=117
+    so the link did a FULL page reload on every click); (2) the ?v=118
     cache-bust."""
     src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
         encoding="utf-8")
@@ -600,5 +617,5 @@ def test_v2016_client_fixes_present():
     # (1) the link rides the interceptor's own selector
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
-    # (2) the ?v=117 pin
-    assert "app.js?v=117" in base and "app.css?v=117" in base
+    # (2) the ?v=118 pin
+    assert "app.js?v=118" in base and "app.css?v=118" in base

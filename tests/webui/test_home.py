@@ -341,7 +341,7 @@ def test_cards_setting_selects_and_orders(tmp_path, monkeypatch):
 
     from webui.services.home import HomeService
     svc = HomeService()
-    svc._kpis = lambda: ([], None, None)          # no SGS reads in this test
+    svc._kpis = lambda: ([], None, None, None)    # no SGS/live reads here
     payload = svc._compute()
     assert [c["key"] for c in payload["cards"]] == ["baixas_bdr", "ibov"]
     assert payload["cards"][0]["title"] == "Maiores Quedas BDR"
@@ -367,7 +367,7 @@ def test_empty_cards_setting_renders_no_boxes(tmp_path, monkeypatch):
 
     from webui.services.home import HomeService
     svc = HomeService()
-    svc._kpis = lambda: ([], None, None)
+    svc._kpis = lambda: ([], None, None, None)
     payload = svc._compute()
     assert payload["cards"] == []
     assert len(payload["ticker_cards"]) == 3        # the default trio
@@ -378,7 +378,8 @@ def test_empty_cards_setting_renders_no_boxes(tmp_path, monkeypatch):
 def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
     """home.kpis owns the macro KPI row: order preserved, unknown keys
     dropped, the 13-key catalog rides the payload; the schema default
-    is the v1.21 seven (the page opens exactly as it did)."""
+    is the v2.0.18 twelve — the v1.21 seven closed by the LIVE
+    indices/crypto block."""
     homemod = _isolated_settings(tmp_path, monkeypatch)
     monkeypatch.setattr(homemod, "_last",
                         lambda code: {"status": "ok", "value": 0.05,
@@ -397,7 +398,7 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
     assert res["ok"], res.get("errors")
 
     from webui.services.home import HomeService
-    kpis, note, _fr = HomeService()._kpis()
+    kpis, note, _fr, _live = HomeService()._kpis()
     # order preserved; the unknown key dropped
     assert [k["label"] for k in kpis] == [
         "USD/BRL (ptax)", "INPC (12m)", "Selic (a.a.)"]
@@ -405,26 +406,28 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
     # the INPC option reads the ddm-inflation engine (the Mercado family)
     assert kpis[1]["value"] == "3,90%"
 
-    # the schema default = the v1.21 seven (the page opens as it did)
+    # the schema default — [v2.0.18] the v1.21 seven CLOSED by the LIVE
+    # indices/crypto block (IBOV, S&P 500, NASDAQ, Bitcoin, Ethereum)
     from webui.services.settings import SCHEMA
     by_key = {s["key"]: s for s in SCHEMA}
     assert by_key["home.kpis"]["default"] == [
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes", "igpm_12m",
-        "usd_brl"]
+        "usd_brl", "ibov", "sp500", "nasdaq", "btc", "eth"]
     assert settings_service().update(
         {"home.kpis": by_key["home.kpis"]["default"]})["ok"]
     from webui.services.home import _kpis_setting
     assert _kpis_setting() == ["selic_aa", "tr", "ipca_mes", "ipca_12m",
-                               "igpm_mes", "igpm_12m", "usd_brl"]
+                               "igpm_mes", "igpm_12m", "usd_brl",
+                               "ibov", "sp500", "nasdaq", "btc", "eth"]
 
-    # the catalog rides the payload — [v1.28.3] all 23, canonical
-    # order (the families complete: the juros mercado twins + the ano
-    # acumulados join their SGS/monthly siblings)
+    # the catalog rides the payload — [v1.28.3] all 23 + [v2.0.18] the
+    # five LIVE keys (28), canonical order (the families complete: the
+    # juros mercado twins + the ano acumulados + the indices/crypto)
     monkeypatch.setattr(homemod, "_market_snapshot", _snap_fixture)
     monkeypatch.setattr(homemod, "_query_index",
                         lambda code: {"status": "error"})
     svc = HomeService()
-    svc._kpis = lambda: ([], None, None)
+    svc._kpis = lambda: ([], None, None, None)
     payload = svc._compute()
     assert [c["key"] for c in payload["kpi_catalog"]] == [
         "selic_aa", "selic_mercado_mes", "selic_mercado_12m",
@@ -434,10 +437,14 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
         "igpm_mes", "igpm_ano", "igpm_12m",
         "inpc_mes", "inpc_ano", "inpc_12m",
         "poupanca_mes", "poupanca_ano", "poupanca_12m",
-        "usd_brl"]
+        "usd_brl",
+        # [v2.0.18] the LIVE indices/crypto block closes the catalog
+        "ibov", "sp500", "nasdaq", "btc", "eth"]
     assert payload["kpi_catalog"][1]["title"] == "Selic mercado — mês"
     assert payload["kpi_catalog"][11]["title"] == "IPCA — ano"
     assert payload["kpi_catalog"][20]["title"] == "Poupança — ano"
+    assert payload["kpi_catalog"][23]["title"] == "IBOV"
+    assert payload["kpi_catalog"][27]["title"] == "Ethereum (US$)"
 
 
 def test_kpi_degradation_is_per_kpi_and_families_lazy(tmp_path, monkeypatch):
@@ -467,7 +474,7 @@ def test_kpi_degradation_is_per_kpi_and_families_lazy(tmp_path, monkeypatch):
         {"home.kpis": ["selic_aa", "inpc_mes", "poupanca_12m"]})["ok"]
 
     from webui.services.home import HomeService
-    kpis, note, _fr = HomeService()._kpis()
+    kpis, note, _fr, _live = HomeService()._kpis()
     by_label = {k["label"]: k for k in kpis}
     # SGS down → the card degrades to '-' + the visible note (v1.19 role)
     assert by_label["Selic (a.a.)"]["value"] == "-"
@@ -517,7 +524,7 @@ def test_mercado_juros_and_ano_kpis(tmp_path, monkeypatch):
         "poupanca_ano"]})["ok"]
 
     from webui.services.home import HomeService
-    kpis, _, _fr = HomeService()._kpis()
+    kpis, _, _fr, _live = HomeService()._kpis()
     by_label = {k["label"]: k for k in kpis}
     # the Juros mercado twins — the DDM monthly reads
     assert by_label["Selic mercado — mês"]["value"] == "13,65%"
@@ -546,7 +553,7 @@ def test_mercado_kpis_degrade_naming_their_source(tmp_path, monkeypatch):
         "selic_mercado_mes", "ipca_ano", "poupanca_ano"]})["ok"]
 
     from webui.services.home import HomeService
-    kpis, _, _fr = HomeService()._kpis()
+    kpis, _, _fr, _live = HomeService()._kpis()
     assert all(k["value"] == "-" for k in kpis)
     assert "ddm-juros" in kpis[0]["tooltip"]
     assert "ddm-inflation" in kpis[1]["tooltip"]
@@ -673,7 +680,7 @@ def test_overview_memo_busts_on_a_settings_change(tmp_path, monkeypatch):
 
     from webui.services.home import HomeService
     svc = HomeService()
-    svc._kpis = lambda: ([], None, None)
+    svc._kpis = lambda: ([], None, None, None)
     first = svc.overview()
     assert len(first["cards"]) == 18                # the schema default
 
@@ -898,7 +905,7 @@ def test_macro_cards_wear_the_family_ladders(tmp_path, monkeypatch):
         "poupanca_12m", "tr", "usd_brl"]})["ok"]
 
     from webui.services.home import HomeService
-    kpis, _, _fr = HomeService()._kpis()
+    kpis, _, _fr, _live = HomeService()._kpis()
     by_label = {k["label"]: k for k in kpis}
 
     # the juros stance ladder — 13,65 reads "Muito elevada" (red)
@@ -948,7 +955,7 @@ def test_tr_card_reads_4_decimals_and_its_own_ladder(tmp_path, monkeypatch):
     assert settings_service().update({"home.kpis": ["tr"]})["ok"]
 
     from webui.services.home import HomeService
-    kpis, note, _fr = HomeService()._kpis()
+    kpis, note, _fr, _live = HomeService()._kpis()
     (tr,) = kpis
     # FOUR decimals — the series' own precision, not the rounded 0,17
     assert tr["label"] == "TR"
@@ -993,7 +1000,7 @@ def test_monthly_kpi_deltas_color_by_sign(tmp_path, monkeypatch):
         {"home.kpis": ["tr", "ipca_mes"]})["ok"]
 
     from webui.services.home import HomeService
-    kpis, _note, _fr = HomeService()._kpis()
+    kpis, _note, _fr, _live = HomeService()._kpis()
     by_label = {k["label"]: k for k in kpis}
     # the TR FELL — the chip reads the fall (red), the sign it shows
     tr_d = by_label["TR"]["delta"]
@@ -1038,7 +1045,7 @@ def test_delta_threshold_and_decimal_gates(tmp_path, monkeypatch):
     from webui.services.settings import settings_service
     assert settings_service().update({"home.kpis": ["tr"]})["ok"]
     from webui.services.home import HomeService
-    kpis, _note, _fr = HomeService()._kpis()
+    kpis, _note, _fr, _live = HomeService()._kpis()
     (tr,) = kpis
     d = tr["delta"]
     # 4 decimals, the U+2212/＋ signs, dir by SIGN
@@ -1056,7 +1063,7 @@ def test_delta_threshold_and_decimal_gates(tmp_path, monkeypatch):
         [{"ref_date": "2026-11-28", "value": 0.1718},
          {"ref_date": "2026-12-01", "value": 0.1712}]
         if code == 226 else []))
-    kpis2, _n, _f = HomeService()._kpis()
+    kpis2, _n, _f, _live2 = HomeService()._kpis()
     d2 = kpis2[0]["delta"]
     assert d2["text"] == "−0,0006 p.p."      # the U+2212 glyph
     assert "−" in d2["text"] and "-" not in d2["text"]
@@ -1074,7 +1081,7 @@ def test_delta_threshold_and_decimal_gates(tmp_path, monkeypatch):
         [{"ref_date": "2026-11-28", "value": 0.17206},
          {"ref_date": "2026-12-01", "value": 0.17238}]
         if code == 226 else []))
-    kpis3, _n3, _f3 = HomeService()._kpis()
+    kpis3, _n3, _f3, _live3 = HomeService()._kpis()
     d3 = kpis3[0]["delta"]
     assert d3["text"] == "+0,0003 p.p." and d3["dir"] == 1
 
@@ -1087,7 +1094,7 @@ def test_delta_threshold_and_decimal_gates(tmp_path, monkeypatch):
         [{"ref_date": "2026-11-28", "value": 0.17206},
          {"ref_date": "2026-12-01", "value": 0.17212}]
         if code == 226 else []))
-    kpis4, _n4, _f4 = HomeService()._kpis()
+    kpis4, _n4, _f4, _live4 = HomeService()._kpis()
     assert kpis4[0].get("delta") is None    # same displayed read: no chip
 
     # [v2.0.17] deepseek 7 — the chip reads the ROUNDED pair the card
@@ -1103,7 +1110,7 @@ def test_delta_threshold_and_decimal_gates(tmp_path, monkeypatch):
         [{"ref_date": "2026-11-28", "value": 0.17134},
          {"ref_date": "2026-12-01", "value": 0.17155}]
         if code == 226 else []))
-    kpis5, _n5, _f5 = HomeService()._kpis()
+    kpis5, _n5, _f5, _live5 = HomeService()._kpis()
     d5 = kpis5[0]["delta"]
     # 0,17134 → 0,17155 displays 0,1713 → 0,1716 (+0,0003 in the card's
     # own numbers) — the raw 0,00021 read "+0,0002" before the fix
@@ -1201,3 +1208,49 @@ def test_macro_page_kpis_wear_the_family_ladders(monkeypatch):
     assert by4["Selic nominal (a.a.)"]["chip"]["bg"] == "#F70D0D"
     assert by4["IPCA acumulado 12m"]["chip"]
     assert "chip" not in by4["Retorno real (Fisher)"]
+
+
+# ── 12. [v2.0.18] The LIVE index/crypto cards ─────────────────────────────
+
+def test_live_index_kpi_cards(tmp_path, monkeypatch):
+    """The 📈 indices/crypto block (the user's ask): IBOV/S&P/NASDAQ in
+    points, BTC/ETH in US$, the vs-previous-close % as the sign-based
+    delta rider, per-key degradation (a dead chain renders "—" + the
+    honest note, never blanks), and every card stamped with its catalog
+    key (the Painel drag's identity)."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+
+    def fake_live(keys):
+        rows = {
+            "ibov": {"key": "ibov", "label": "IBOV", "currency": "BRL",
+                     "value": 138432.15, "prev_close": 137100.0,
+                     "variation_pct": 0.97, "source": "yahoo",
+                     "as_of": "2026-12-04T11:30:00-03:00"},
+            "sp500": {"key": "sp500", "label": "S&P 500", "currency": "USD",
+                      "value": 5987.23, "prev_close": 5920.11,
+                      "variation_pct": 1.13, "source": "yahoo",
+                      "as_of": None},
+        }
+        have = [rows[k] for k in keys if k in rows]
+        return {"status": "ok", "quotes": have,
+                "missing": [k for k in keys if k not in rows]}
+
+    monkeypatch.setattr(homemod, "_live_quotes", fake_live)
+    from webui.services.settings import settings_service
+    assert settings_service().update(
+        {"home.kpis": ["ibov", "sp500", "btc"]})["ok"]
+    from webui.services.home import HomeService
+    kpis, _note, _fr, live_note = HomeService()._kpis()
+    by_key = {k["key"]: k for k in kpis}
+    # IBOV: points, 0 decimals at ≥ 10.000
+    assert by_key["ibov"]["value"] == "138.432 pts"
+    assert by_key["ibov"]["delta"]["dir"] == 1
+    assert by_key["ibov"]["delta"]["text"] == "+0,97%"
+    assert "yahoo" in by_key["ibov"]["tooltip"]
+    # S&P: 2 decimals under 10.000
+    assert by_key["sp500"]["value"] == "5.987,23 pts"
+    # BTC: the chain missed it — "—" + the note names it (per-key
+    # degradation; the row never blanks)
+    assert by_key["btc"]["value"] == "—"
+    assert by_key["btc"].get("delta") is None
+    assert live_note and "Bitcoin" in live_note

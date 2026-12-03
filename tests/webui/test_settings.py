@@ -31,11 +31,17 @@ def test_schema_carries_the_painel_settings():
         "baixas", "baixas_etf", "baixas_fii", "baixas_bdr"]
     assert by_key["home.ticker_kpis"]["type"] == "list"
     assert by_key["home.cards"]["type"] == "list"
-    # [v1.28.3] home.kpis — the macro row, default = the v1.21 seven
+    # [v1.28.3] home.kpis — the macro row, default = the v1.21 seven…
+    # [v2.0.18] …closed by the LIVE indices/crypto block (the user's
+    # ask — IBOV, S&P 500, NASDAQ, Bitcoin, Ethereum on the row).
     assert by_key["home.kpis"]["type"] == "list"
     assert by_key["home.kpis"]["default"] == [
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes", "igpm_12m",
-        "usd_brl"]
+        "usd_brl", "ibov", "sp500", "nasdaq", "btc", "eth"]
+    # [v2.0.18] home.watch_columns — the ⭐ column manager
+    assert by_key["home.watch_columns"]["type"] == "list"
+    assert by_key["home.watch_columns"]["default"][:6] == [
+        "ticker", "name", "sector", "price", "prev_close", "open"]
 
 
 def test_startup_sync_default_on():

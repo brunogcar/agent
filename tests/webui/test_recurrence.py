@@ -411,3 +411,80 @@ def test_stalled_buy_does_not_block_other_rules(svc, monkeypatch):
     rule = [r for r in snap["recurrences"]
             if r["kind"] == "tx"][0]
     assert rule["last_done"] == ""         # the buy retries next run
+
+
+# ── [v2.0.18] the review-round additions ──────────────────────────────────
+
+def test_run_recurrences_saves_inside_the_lock(svc, monkeypatch):
+    """[v2.0.18] openai P1 (the v2.0.17 review round): the persistence
+    must run INSIDE the same critical section as the materialization —
+    the old placement exited the lock before ``_save()``, so the hourly
+    daemon could serialize an OLDER snapshot over a concurrent user
+    write (atomic_write protects a half-written file, not a stale one
+    winning the race). Structural pin: the ``self._save()`` call inside
+    run_recurrences is a descendant of the ``with self._lock:`` block."""
+    import ast
+    import inspect
+    import textwrap
+
+    import webui.services.portfolio as pfmod
+
+    src = textwrap.dedent(
+        inspect.getsource(pfmod.PortfolioService.run_recurrences))
+    tree = ast.parse(src)
+    withs = [n for n in ast.walk(tree) if isinstance(n, ast.With)]
+    assert withs, "run_recurrences lost its with self._lock:"
+    saves = [n for n in ast.walk(withs[0])
+             if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "_save"]
+    assert saves, ("the _save() call left the with self._lock: block "
+                   "(openai P1 — a concurrent writer can lose the race)")
+
+
+def test_recurrence_preview_next_n_occurrences(svc, monkeypatch):
+    """[v2.0.18] The 🔍 dry-run preview (openai #2 + deepseek F1 — the
+    user green-lit it): the next N materializations READ-ONLY — same
+    occurrence generation + ordering (the aporte books BEFORE the
+    same-day buy), the cash impact per account, and the ⚠️ underfunded
+    warning (a buy with no covering cash). Nothing is booked, nothing
+    moves (no tx, no fund, no last_done)."""
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
+                        lambda self, t, d: (37.0, "cotação"))
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, amount=1000.0, day_of_month=5,
+                     start_date="2026-12-01")["ok"]
+    assert _rec_tx(svc, aid, quantity=10, price=38.0,
+                   day_of_month=5, start_date="2026-12-01")["ok"]
+    # a second monthly buy, day 10 — underfunded: cash after the 5th is
+    # 1000 − 380 = 620, and 20 × 38 + 50 of fees = 810 > 620 → the ⚠️
+    assert _rec_tx(svc, aid, ticker="VALE3", quantity=20, price=38.0,
+                   fees=50.0, day_of_month=10,
+                   start_date="2026-12-01")["ok"]
+    before = svc._snapshot()
+    n_txs = len(before["txs"])
+    n_funds = len(before["funds"])
+
+    rep = svc.recurrence_preview(6)
+    assert rep["ok"]
+    rows = rep["rows"]
+    assert len(rows) == 6
+    # the same-day order: aporte BEFORE the buy (the materializer's own
+    # sweep order — deposit → buy)
+    assert rows[0]["kind"] == "deposit"
+    assert rows[0]["amount"] == 1000.0
+    assert rows[0]["account"] == "Ana · Principal"
+    assert rows[1]["kind"] == "buy"
+    assert rows[1]["amount"] == -380.0          # 10 × 38 fixed
+    assert rows[1]["cash_after_br"]            # the projected balance
+    assert rows[1]["warning"] is None           # the aporte covered it
+    # the day-10 buy: no cash record → 620 − 430 < 0 → the warning
+    day10 = next(r for r in rows if r["kind"] == "buy"
+                 and "VALE3" in r["what"])
+    assert day10["warning"] and "excede o caixa" in day10["warning"]
+    # READ-ONLY: nothing booked, no last_done advanced
+    after = svc._snapshot()
+    assert len(after["txs"]) == n_txs
+    assert len(after["funds"]) == n_funds
+    assert all(r.get("last_done", "") == "" for r in after["recurrences"])

@@ -1100,5 +1100,8 @@ def test_v2017_collision_409_names_every_key(svc):
     for tk in ("PETR4", "VALE3", "ITUB4", "BBDC4"):
         assert tk in r2["_error"], f"collision key {tk} not named"
     assert "outra(s)" not in r2["_error"]
+    # [v2.0.18] mistral I-S2 — a one-line COUNT rides above the list
+    # (ten keys make a wall of "; " a reader must count)
+    assert "4 chaves em conflito" in r2["_error"]
     # the per-key booked pair rides each entry (all pairs, one per key)
     assert r2["_error"].count("livro tem 100 @ 10") == 4

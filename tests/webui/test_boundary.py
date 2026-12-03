@@ -104,6 +104,9 @@ INVENTORY: dict[str, set[str]] = {
                                             "webui.services.poupanca"},
     "data_sources.ddm.poupanca.query_engine": {"webui.services.home",
                                                 "webui.services.poupanca"},
+    # [v2.0.18] the LIVE index/crypto chain (Yahoo → Stooq → brapi) —
+    # the 📈 KPIs macro indices row reads it on every home payload.
+    "data_sources.quotes.live": {"webui.services.home"},
     # skills — ported wholesale at the cut
     "skills._base": {"webui.services.backtest", "webui.services.company",
                      "webui.services.comparison",

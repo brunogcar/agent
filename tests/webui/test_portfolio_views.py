@@ -64,6 +64,10 @@ def test_allocation_weights_hhi_short_line(svc):
     assert "6.000" in short_row["cost_br"]
     assert short_row["profit_br"] is not None
     assert "4.000" in short_row["profit_br"]
+    # [v2.0.18] mistral I-O2 — the SIGNED Lucro (a positive reads
+    # "+R$ …" green, a negative "−R$ …" red; the unsigned positive used
+    # to fall into the client's warning-yellow else branch)
+    assert short_row["profit_br"].startswith("+R$")
     # the longs sort BEFORE the short (signed value desc order);
     # the ring stays long-only — ITUB4 paints no slice
     assert [r["ticker"] for r in rep["by_ticker"]] == \

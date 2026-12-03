@@ -149,12 +149,15 @@ SCHEMA: list[dict[str, Any]] = [
         "label": "KPIs macro",
         "type": "list",
         "default": ["selic_aa", "tr", "ipca_mes", "ipca_12m",
-                    "igpm_mes", "igpm_12m", "usd_brl"],
+                    "igpm_mes", "igpm_12m", "usd_brl",
+                    "ibov", "sp500", "nasdaq", "btc", "eth"],
         "help": "Os KPIs do topo do Painel, em ordem — as opções vêm das "
                 "famílias do Mercado: Selic/CDI/Meta Selic mercado e "
                 "CDI/Meta Selic (Juros), IPCA/IGP-M/INPC — ano (Inflação) "
-                "e Poupança. Gerencie pelo ⚙️ no canto superior direito "
-                "do Painel.",
+                "e Poupança; os índices e criptos (IBOV, S&P 500, NASDAQ, "
+                "Bitcoin, Ethereum) são cotações AO VIVO (Yahoo com "
+                "Stooq/brapi como reserva). Gerencie pelo ⚙️ no canto "
+                "superior direito do Painel.",
     },
     {
         "key": "home.ticker_kpis", "section": "Painel",
@@ -178,6 +181,24 @@ SCHEMA: list[dict[str, Any]] = [
                 "ordem (chaves do catálogo — cada ranking também existe "
                 "nas versões ETF, FII e BDR). Gerencie pelo ⚙️ no canto "
                 "superior direito do Painel.",
+    },
+    # [v2.0.18] The ⭐ Tickers Observados COLUMN manager (the user's
+    # ask: "also make ⚙️ Gerenciar ⭐ management of only this box, to
+    # add, remove and organize the columns") — which columns the
+    # Painel's watchlist table shows and in what order. The ⚙️ box's ⭐
+    # section owns the list; unknown keys drop at read.
+    {
+        "key": "home.watch_columns", "section": "Painel",
+        "label": "Colunas dos ⭐ Observados",
+        "type": "list",
+        "default": ["ticker", "name", "sector", "price", "prev_close",
+                    "open", "low_day", "high_day", "variation",
+                    "low_52", "high_52", "var_52"],
+        "help": "Quais colunas a tabela ⭐ Tickers Observados do Painel "
+                "mostra e em que ordem (chaves do catálogo: ticker, "
+                "nome, setor, preço, fech. anterior, abertura, mín/máx "
+                "do dia, variação do dia, mín/máx/var de 52 semanas). "
+                "Gerencie pelo ⚙️ no canto superior direito do Painel.",
     },
     # ── Aparência (cookie-backed — o cookie continua a fonte da verdade) ──
     {
@@ -250,6 +271,13 @@ _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
     "home.cards": [[
         "ibov", "smll", "negocios", "volumes", "altas", "baixas",
         "altas_bdr", "baixas_bdr"]],
+    # [v2.0.18] The v1.21/v2.0.17 home.kpis default (the seven) grew
+    # the LIVE indices/crypto block — a stored copy of the OLD default
+    # upgrades to the CURRENT one (a custom list is served verbatim,
+    # same rule as home.cards).
+    "home.kpis": [[
+        "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
+        "igpm_12m", "usd_brl"]],
 }
 
 

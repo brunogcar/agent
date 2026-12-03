@@ -453,7 +453,15 @@ def _snap_fixture() -> dict:
 
 def _isolated_settings(tmp_path, monkeypatch):
     """A fresh settings store (no file → schema defaults) + the home
-    engines stubbed so no real DB is ever touched."""
+    engines stubbed so no real DB is ever touched.
+
+    [v2.0.18] ``_live_quotes`` joins the stubs: the default home.kpis
+    now carries the LIVE indices/crypto block, and a live-chain call
+    inside a test would hit the network (rate-limited sandboxes make
+    the suite slow/flaky). The deterministic fake returns every
+    requested key as MISSING — the honest degraded shape — so the
+    per-key degradation path is what the suite exercises; the one
+    dedicated live-card test patches its own fake."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
     import webui.services.home as homemod
@@ -463,6 +471,10 @@ def _isolated_settings(tmp_path, monkeypatch):
                         lambda s: {"status": "not_synced"})
     monkeypatch.setattr(homemod, "_series_52w",
                         lambda s, max_points=40: {"status": "not_synced"})
+    monkeypatch.setattr(
+        homemod, "_live_quotes",
+        lambda keys: {"status": "ok", "quotes": [],
+                      "missing": list(keys)})
     return homemod
 
 

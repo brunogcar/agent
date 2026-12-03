@@ -287,10 +287,15 @@ def quotes_for(symbols: list[str]) -> dict:
          "symbols": [{"ticker": "POMO4", "name": "MARCOPOLO",
                       "bdi_code": 2,
                       "close": 2.44, "prev_close": 2.40,
+                      "open": 2.41,
                       "variation_pct": 1.67,
                       "volume": 1.2e5, "trade_count": 340,
                       "day_high": 2.50, "day_low": 2.38}],
          "session_date": "2026-11-20"}    # latest refdate among the returns
+
+    [v2.0.18] ``open`` joins the row (the ⭐ Tickers Observados
+    "Abertura" column — the user's ask); NULL open degrades to None →
+    "—" like the other quote fields.
 
     "not_synced" when cotahist.db is missing. Symbols with no rows are
     simply absent from ``symbols`` (the caller degrades per-ticker).
@@ -317,7 +322,7 @@ def quotes_for(symbols: list[str]) -> dict:
                 f"""
                 WITH scoped AS (
                   SELECT symbol, corp_name, refdate, bdi_code, close, high, low,
-                         volume, trade_count
+                         open, volume, trade_count
                   FROM cotahist
                   WHERE market_type = 10 AND bdi_code IN {_BDI_IN}
                     AND close IS NOT NULL AND close > 0
@@ -325,7 +330,7 @@ def quotes_for(symbols: list[str]) -> dict:
                 ),
                 deduped AS (
                   SELECT symbol, corp_name, refdate, bdi_code, close, high, low,
-                         volume, trade_count,
+                         open, volume, trade_count,
                          ROW_NUMBER() OVER (
                            PARTITION BY symbol, refdate
                            ORDER BY volume DESC, trade_count DESC) AS d,
@@ -336,6 +341,7 @@ def quotes_for(symbols: list[str]) -> dict:
                 SELECT r1.symbol, r1.corp_name, r1.refdate, r1.bdi_code,
                        r1.close, r1.volume, r1.trade_count,
                        r1.high AS day_high, r1.low AS day_low,
+                       r1.open AS open,
                        r2.close AS prev_close
                 FROM deduped r1
                 LEFT JOIN deduped r2
@@ -365,6 +371,9 @@ def quotes_for(symbols: list[str]) -> dict:
                     # → "—" on the row.
                     "day_high": float(r["day_high"]) if r["day_high"] else None,
                     "day_low": float(r["day_low"]) if r["day_low"] else None,
+                    # [v2.0.18] The OWN session's OPEN — the ⭐ table's
+                    # "Abertura" column (same NULL-degrades-to-None rule).
+                    "open": float(r["open"]) if r["open"] else None,
                 })
     finally:
         conn.close()

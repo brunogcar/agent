@@ -152,6 +152,38 @@ _COTAHIST_ERR = ("Cotações do pregão indisponíveis — sincronize a fonte "
                  "cotahist (B3 — COTAHIST) na página Sincronização para "
                  "ver Valor Hoje e Lucro.")
 
+# [v2.0.18] The ⭐ Tickers Observados COLUMN catalog — which columns the
+# Painel's watchlist table can show, in canonical order (the row payload
+# keys). home.watch_columns (the ⚙️ Gerenciar Painel box's ⭐ section)
+# selects the subset AND the order; unknown keys drop at read.
+_WATCH_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("ticker", "Ticker"),
+    ("name", "Nome"),
+    ("sector", "Setor"),
+    ("price", "Preço"),
+    ("prev_close", "Fech. Anterior"),
+    ("open", "Abertura"),
+    ("low_day", "Mín (dia)"),
+    ("high_day", "Máx (dia)"),
+    ("variation", "Var. (dia)"),
+    ("low_52", "Mín (52)"),
+    ("high_52", "Máx (52)"),
+    ("var_52", "Var. (52)"),
+)
+_WATCH_TITLES: dict[str, str] = dict(_WATCH_COLUMNS)
+
+
+def _watch_columns_setting() -> list[str]:
+    """[v2.0.18] home.watch_columns — WHICH ⭐ columns show and in what
+    ORDER (the enabled subset of the catalog, unknown keys dropped; the
+    ⚙️ Gerenciar Painel box's ⭐ section owns the list)."""
+    from webui.services.settings import settings_service
+    raw = settings_service().get("home.watch_columns") or []
+    cols = [c for c in raw if c in _WATCH_TITLES]
+    # A fully-empty/invalid list falls back to the catalog's own order —
+    # the table always renders at least its identity column.
+    return cols or [c for c, _ in _WATCH_COLUMNS]
+
 
 # ── storage path (the ONE catalog chain — v1.28.14) ──────────────────────────
 def _portfolio_path() -> Path:
@@ -2236,9 +2268,176 @@ class PortfolioService:
                 rule["last_done"] = occ.isoformat()
                 # end_date reached with nothing more due → fine, the
                 # public row answers active=False.
-        if made:
-            self._save()
+            # [v2.0.18] openai 1 (the v2.0.17 review round) — the _save()
+            # stays INSIDE the lock: the old placement exited the
+            # critical section before persisting, so the hourly daemon
+            # could serialize an OLDER snapshot over a concurrent user
+            # write (atomic_write protects against a HALF-WRITTEN file,
+            # not against a stale one winning the race). Every other
+            # mutation method already saves under the lock — this was
+            # the one that didn't.
+            if made:
+                self._save()
         return made
+
+    # [v2.0.18] The 🔁 dry-run preview (openai #2 + deepseek F1, both
+    # reviewers ranked it first; the user green-lit it this round): a
+    # READ-ONLY look at the next N materializations — the SAME
+    # occurrence-generation + ordering logic the materializer runs
+    # (the global sweep: (date, kind order, rule idx)), nothing new
+    # invented, nothing booked, last_done untouched. For each
+    # occurrence: the date, what lands, the account, the estimated
+    # cash impact, the projected account balance AFTER it, and a
+    # ⚠️ warning when a same-day BUY would take the account below
+    # zero (the cash walk's own implicit-deposit convention means a
+    # legacy book with no cash records reads 0.00 and warns on every
+    # buy — honest: the warning says the aporte is missing, exactly
+    # what the ledger's implicit deposit would invent).
+    _PREVIEW_HORIZON = timedelta(days=370)
+
+    def recurrence_preview(self, n: int = 10) -> dict:
+        """[v2.0.18] The next ``n`` occurrences, read-only (nothing
+        booked, no store mutation, no syslog noise)."""
+        try:
+            n = max(1, min(24, int(n)))
+        except (TypeError, ValueError):
+            n = 10
+        today = date.today()
+        with self._lock:
+            self._maybe_reload()
+            rules = [dict(r) for r in self._store.get("recurrences", [])
+                     if r.get("enabled", True)]
+            accounts = {a["id"]: dict(a) for a in self._store["accounts"]}
+            user_by_id = {u["id"]: dict(u) for u in self._store["users"]}
+
+        # 1) COLLECT — the same (occ, kind order, rule idx) sweep, one
+        # occurrence after max(today, last_done) per rule, horizon-bound.
+        sweep: list[tuple[date, int, int, dict]] = []
+        for ri, rule in enumerate(rules):
+            try:
+                after = (date.fromisoformat(rule["last_done"])
+                         if rule.get("last_done") else
+                         date.fromisoformat(rule["start_date"])
+                         - timedelta(days=1))
+            except ValueError:
+                continue               # hand-edited bad dates — skip
+            try:
+                end = (date.fromisoformat(rule["end_date"])
+                       if rule.get("end_date") else None)
+            except ValueError:
+                continue
+            if after < today:
+                after = today - timedelta(days=1)
+            horizon = today + self._PREVIEW_HORIZON
+            for _ in range(400):
+                occ = self._next_occurrence(rule, after)
+                if occ is None or occ > horizon:
+                    break
+                if end is not None and occ > end:
+                    break
+                kind = ((rule.get("fund_kind") or "")
+                        if rule.get("kind") == "fund"
+                        else (rule.get("tx_type") or ""))
+                sweep.append((occ, self._REC_KORDER.get(kind, 9), ri, rule))
+                after = occ
+        # 2) ONE chronological sweep — the materializer's own order.
+        sweep.sort(key=lambda s: (s[0], s[1], s[2]))
+
+        # 3) The per-account starting cash — the 💰 Caixa ledger's own
+        # balance (the same walk the Caixa view shows; account-isolated).
+        acc_cash: dict[str, float] = {}
+        from webui.services.portfolio_perf import cash_ledger as _cash_ledger
+        for aid in {r.get("account_id") for r in rules
+                    if r.get("account_id")}:
+            try:
+                acc_cash[aid] = float(
+                    _cash_ledger("account:" + str(aid)).get("balance_today")
+                    or 0.0)
+            except Exception:
+                acc_cash[aid] = 0.0
+
+        def _acc_label(aid: str) -> str:
+            acc = accounts.get(aid) or {}
+            user = user_by_id.get(acc.get("user_id") or "")
+            return " · ".join(x for x in (user["name"] if user else None,
+                                         acc.get("name")) if x) or "—"
+
+        rows: list[dict[str, Any]] = []
+        for occ, _ko, ri, rule in sweep:
+            if len(rows) >= n:
+                break
+            aid = rule.get("account_id") or ""
+            if aid not in accounts:
+                rows.append({"date": occ.isoformat(),
+                             "date_br": _fmt_date(occ.isoformat()),
+                             "warning": "⚠️ conta não existe mais — o "
+                                        "agendamento para até ela voltar."})
+                continue
+            cash = acc_cash.get(aid, 0.0)
+            if rule.get("kind") == "fund":
+                amt = float(rule.get("amount") or 0.0)
+                if rule.get("fund_kind") == "withdraw":
+                    amt = -amt
+                cash += amt
+                rows.append({
+                    "date": occ.isoformat(), "date_br":
+                    _fmt_date(occ.isoformat()),
+                    "kind": rule.get("fund_kind") or "deposit",
+                    "what": ("➕ Aporte" if amt >= 0 else "➖ Retirada")
+                           + f" de {_brl2(abs(amt))}",
+                    "account": _acc_label(aid),
+                    "amount": round(amt, 2),
+                    "amount_br": _signed_brl(amt),
+                    "cash_after_br": _brl2(cash), "warning": None,
+                })
+            else:
+                qty = float(rule.get("quantity") or 0.0)
+                fees = float(rule.get("fees") or 0.0)
+                price = rule.get("price")
+                price_note = "preço fixo"
+                if rule.get("price_mode") != "fixed":
+                    # FUTURE dates have no close yet — the last known
+                    # price is the ESTIMATE (live quote today, else the
+                    # last cotahist close; disclosed in the row's note).
+                    hit = self._price_at(rule.get("ticker") or "",
+                                         occ.isoformat())
+                    if hit:
+                        price, price_note = hit[0], "estimado (últ. cotação)"
+                    else:
+                        price = None
+                        price_note = "sem cotação ainda"
+                gross = qty * float(price or 0.0)
+                if rule.get("tx_type") == "sell":
+                    amt = gross - fees
+                else:
+                    amt = -(gross + fees)
+                warning = None
+                if rule.get("tx_type") != "sell" and price is not None \
+                        and cash + amt < -1e-9:
+                    warning = (f"⚠️ compra excede o caixa projetado "
+                               f"({_brl2(cash)}) — faltam "
+                               f"{_brl2(-(cash + amt))} (um aporte implícito "
+                               f"cobriria, como o 💰 Caixa faz).")
+                cash += amt
+                rows.append({
+                    "date": occ.isoformat(),
+                    "date_br": _fmt_date(occ.isoformat()),
+                    "kind": rule.get("tx_type") or "buy",
+                    "what": (("✅ Compra" if rule.get("tx_type") != "sell"
+                              else "❌ Venda")
+                             + f" de {_qty(qty)} "
+                             + (rule.get("ticker") or "")
+                             + (f" @ {_px(price)} ({price_note})"
+                                if price is not None
+                                else f" — {price_note}")),
+                    "account": _acc_label(aid),
+                    "amount": round(amt, 2),
+                    "amount_br": _signed_brl(amt),
+                    "cash_after_br": _brl2(cash),
+                    "warning": warning,
+                })
+            acc_cash[aid] = cash
+        return {"ok": True, "count": len(rows), "rows": rows}
 
     def _recurrence_tick(self) -> None:
         """Fire-and-forget materialization on the read paths (page
@@ -2608,7 +2807,13 @@ class PortfolioService:
                     # refusal (the user decides rename-vs-split from
                     # it; the per-key booked pairs already all ride it
                     # since v2.0.16).
-                    shown = "; ".join(collisions)
+                    # [v2.0.18] mistral I-S2 — a one-line COUNT rides
+                    # above the list: with no cap, ten keys make a wall
+                    # of "; " a reader must count; the count keeps it
+                    # scannable without hiding a single key.
+                    shown = ("; ".join(collisions)
+                             + (f" ({len(collisions)} chaves em conflito)"
+                                if len(collisions) > 1 else ""))
                     return {"ok": False, "status": 409,
                             "_error": "Esta planilha já foi importada "
                             f"({prior.get('nota')} · conta "
@@ -3745,6 +3950,24 @@ class PortfolioService:
 
     # ── the Painel widget payload ────────────────────────────────────────────
 
+    @staticmethod
+    def _held_tickers(snap: dict) -> set[str]:
+        """[v2.0.18] Every ticker the book's QUOTES need warmed: the tx
+        tickers PLUS the inplit DESTINATION codes — the user's bug
+        report ("i added funds and insplit from RAIZ4 into RAIZ55 to one
+        of my ⭐ Exibir esta conta no Painel — eversince, data on painel
+        for this account is blank"): the replayed positions live on the
+        NEW code (RAIZ55), but the overview/directory warmers read only
+        the tx ``ticker`` field (RAIZ4), so the new code's quote was
+        never fetched, ``complete`` went False and the account's
+        Patrimônio/Lucro cells rendered blank. The corp-replay
+        positions are keyed by destination — the warmer follows."""
+        held = {t.get("ticker") for t in snap["txs"] if t.get("ticker")}
+        held |= {t.get("new_ticker") for t in snap["txs"]
+                 if t.get("type") == "corp" and t.get("action") == "inplit"
+                 and t.get("new_ticker")}
+        return held
+
     def overview(self) -> dict:
         """[v1.21] Watched accounts + watchlist tickers for the Painel.
 
@@ -3765,7 +3988,9 @@ class PortfolioService:
             return {"status": "ok", "has_data": False}
 
         user_by_id = {u["id"]: u for u in snap["users"]}
-        held_tickers = {t.get("ticker") for t in snap["txs"]}
+        # [v2.0.18] _held_tickers — the inplit DESTINATION joins the
+        # warm set (the RAIZ4→RAIZ55 blank-account bug; see the helper).
+        held_tickers = self._held_tickers(snap)
         needed = set(watch_tickers) | (held_tickers if watched else set())
         self._refresh_quotes(needed)
         quotes_ok = bool(self._quotes_ok)
@@ -3909,6 +4134,16 @@ class PortfolioService:
                 # lands → the client renders "—").
                 "sector": (meta.get("sector") or "").strip() or None,
                 "price": _px(q.get("close")) if q else None,
+                # [v2.0.18] Fech. Anterior + Abertura — the columns the
+                # user asked after Preço ("add after the column Preço,
+                # Fechamento Anterior (display Fech. Anterior) and
+                # Abertura") — the quote's OWN previous close + the
+                # session's first trade, plain like the other min/max
+                # (the main-price-only pill rule stays).
+                "prev_close": _brl2(q.get("prev_close"))
+                    if q and q.get("prev_close") is not None else None,
+                "open": _brl2(q.get("open"))
+                    if q and q.get("open") is not None else None,
                 # the MAIN price's band pill — Máx/Mín (dia/52) stay
                 # plain (the user's main-price-only rule).
                 "price_pill": (_pill(q.get("close"))
@@ -3930,6 +4165,12 @@ class PortfolioService:
             })
         tk_rows = [r for r in tk_rows if r["ticker"]]
 
+        # [v2.0.18] The ⭐ COLUMN manager payload (the user's ask): the
+        # resolved home.watch_columns order rides the payload (the
+        # client renders THE TABLE from it), with the catalog for the
+        # ⚙️ box's ⭐ section (add/remove/reorder — the same manage flow
+        # as the three card sets).
+        watch_columns = _watch_columns_setting()
         payload: dict[str, Any] = {
             "status": "ok",
             "has_data": True,
@@ -3937,6 +4178,9 @@ class PortfolioService:
             if quotes_ok and self._session_date else None,
             "groups": [groups[uid] for uid in order],
             "tickers": tk_rows,
+            "watch_columns": watch_columns,
+            "watch_column_catalog": [
+                {"key": k, "title": t} for k, t in _WATCH_COLUMNS],
         }
         if not quotes_ok:
             payload["quotes_note"] = _COTAHIST_ERR
@@ -3956,7 +4200,7 @@ class PortfolioService:
         if not snap["users"]:
             return {"status": "ok", "empty": "no_users", "users": []}
 
-        held = {t.get("ticker") for t in snap["txs"] if t.get("ticker")}
+        held = self._held_tickers(snap)
         if held:
             self._refresh_quotes(held)
         quotes_ok = bool(self._quotes_ok)
