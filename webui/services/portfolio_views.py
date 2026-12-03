@@ -94,7 +94,15 @@ def allocation_report(scope: str) -> dict[str, Any]:
     quotes_ok = bool(svc._quotes_ok)
 
     # LONG market values drive the weights; shorts sum separately.
+    # [v2.0.17] openai 1 — a SIGNED per-ticker market value rides the
+    # TABLE too: the long-only ``values`` dict fed ticker_rows, so a
+    # PURE SHORT (qty < 0, no long leg) never reached the pure_leg
+    # cost/Lucro logic below — the KPI said "Exposição short R$ …"
+    # while the table had no row for the shorted ticker. The table now
+    # shows every held ticker (signed value; weight only for longs);
+    # the donuts and the weights stay long-only.
     values: dict[str, float] = {}
+    market: dict[str, float] = {}
     missing: list[str] = []
     short_value = 0.0
     for tk in sorted(held):
@@ -104,6 +112,7 @@ def allocation_report(scope: str) -> dict[str, Any]:
             missing.append(tk)
             continue
         v = px * merged[tk]["qty"]
+        market[tk] = v
         if v > 0:
             values[tk] = v
         elif v < 0:
@@ -132,9 +141,15 @@ def allocation_report(scope: str) -> dict[str, Any]:
         })
 
     ticker_rows = []
-    for tk, v in sorted(values.items(), key=lambda kv: -kv[1]):
+    # [v2.0.17] openai 1 — the table walks the SIGNED market map (all
+    # held tickers), longs first (value desc) then shorts (exposure
+    # desc); the weight stays a LONG-only read (a short reads "—" —
+    # the weights don't net a negative book into the donut math).
+    for tk, v in sorted(market.items(),
+                        key=lambda kv: (kv[1] <= 0, -abs(kv[1]))):
         meta = snap["tickers"].get(tk) or {}
-        w = v / total_long if total_long > 1e-9 else None
+        w = (v / total_long
+             if v > 0 and total_long > 1e-9 else None)
         q = svc._quote(tk)
         # [v2.0.13] The mixed-leg rule (see the merge above): cost and
         # Lucro read "—" when the consolidated book holds the ticker
@@ -209,9 +224,14 @@ def allocation_report(scope: str) -> dict[str, Any]:
     # rainbow nobody reads, so the ring caps at the 15 biggest tickers
     # and aggregates the tail into ONE "Outros (N)" slice.
     _MAX_SLICES = 15
-    top_rows = ticker_rows[:_MAX_SLICES]
-    if len(ticker_rows) > _MAX_SLICES:
-        rest = ticker_rows[_MAX_SLICES:]
+    # [v2.0.17] the ring stays LONG-only (openai 1): the table's new
+    # short rows never paint a slice — a doughnut of negative values
+    # paints nothing; the short exposure reads in its own KPI line
+    # (and in the table's signed Valor column).
+    long_rows = [r for r in ticker_rows if r["value"] > 0]
+    top_rows = long_rows[:_MAX_SLICES]
+    if len(long_rows) > _MAX_SLICES:
+        rest = long_rows[_MAX_SLICES:]
         top_labels = ([r["ticker"] for r in top_rows]
                       + [f"Outros ({len(rest)})"])
         top_data = ([round(r["value"], 2) for r in top_rows]
@@ -254,11 +274,15 @@ def allocation_report(scope: str) -> dict[str, Any]:
     # ``held`` is non-empty (the short qty ≠ 0 passes the gate) but
     # ``values`` is long-only — the KPIs say "Exposição short R$ …"
     # while the two donuts stay blank with no word. The note names
-    # the reason (the section tables read "no rows" anyway).
+    # the reason ([v2.0.17] the by-ativo table DOES show the short
+    # rows now — signed Valor, no weight — the rings are what stay
+    # empty).
     if total_long <= 1e-9 and short_value > 0:
-        payload["short_note"] = ("Sem posições compradas — os donuts ficam "
-                                 "vazios (o book é só short; a exposição "
-                                 "vendida está na linha de KPI acima).")
+        payload["short_note"] = ("Sem posições compradas — os donuts "
+                                 "ficam vazios (o book é só short; a "
+                                 "exposição vendida lê no KPI acima e "
+                                 "nas linhas de Valor negativo da "
+                                 "tabela 🎯 Por ativo).")
     if not quotes_ok:
         payload["quotes_note"] = ("Cotações indisponíveis — sincronize a "
                                   "fonte cotahist na página Sincronização.")

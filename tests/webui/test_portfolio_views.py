@@ -47,9 +47,28 @@ def test_allocation_weights_hhi_short_line(svc):
     hhi = next(k for k in rep["kpis"] if k["label"] == "HHI")
     assert float(hhi["value"].replace(".", "").replace(",", ".")) == \
         pytest.approx((4 / 9 + 1 / 9) * 10_000, abs=1.0)
-    # the short book has its own exposure line (not in the weights)
+    # [v2.0.17] openai 1 — the PURE SHORT reads its own TABLE row now
+    # (the old long-only ``values`` dict fed ticker_rows: the KPI said
+    # "Exposição short R$ …" while ITUB4 had NO row at all): signed
+    # value, NO weight (the weights stay long-only), cost and Lucro
+    # via the pure-leg rule (value − cost is the per-leg profit either
+    # way — the Positions table's own contract).
     tickers = {r["ticker"] for r in rep["by_ticker"]}
-    assert "ITUB4" not in tickers
+    assert "ITUB4" in tickers
+    short_row = next(r for r in rep["by_ticker"]
+                     if r["ticker"] == "ITUB4")
+    assert short_row["value"] == -2000.0          # −200 × 10
+    assert short_row["weight"] is None             # longs drive weights
+    # short opens at 30 (cost −6000) → Lucro = −2000 − (−6000) = +4000
+    assert short_row["cost_br"] is not None
+    assert "6.000" in short_row["cost_br"]
+    assert short_row["profit_br"] is not None
+    assert "4.000" in short_row["profit_br"]
+    # the longs sort BEFORE the short (signed value desc order);
+    # the ring stays long-only — ITUB4 paints no slice
+    assert [r["ticker"] for r in rep["by_ticker"]] == \
+        ["PETR4", "VALE3", "ITUB4"]
+    assert "ITUB4" not in rep["chart_ticker"]["labels"]
     short_kpi = next(k for k in rep["kpis"] if k["label"] == "Exposição short")
     assert short_kpi["value"] == "R$ 2.000,00"
 
@@ -150,7 +169,12 @@ def test_allocation_short_only_book_names_the_empty_rings(svc):
     """[v2.0.13] deepseek 1: a short-only book passed the ``not held``
     gate (the short qty ≠ 0), left ``values`` empty (long-only) and
     painted TWO blank donuts beside the "Exposição short R$ …" KPIs —
-    with no word. The payload now names the reason (short_note)."""
+    with no word. The payload now names the reason (short_note).
+
+    [v2.0.17] openai 1 — the short-only book now reads its OWN row in
+    the by-ativo table (the short_note's own text points at it): the
+    signed Valor, no weight, and the pure-leg cost/Lucro the old
+    table never carried."""
     _, aid = _seed(svc)
     _tx(svc, aid, ticker="ITUB4", type="sell", quantity=200, price=30.0,
         date="2026-01-07")
@@ -170,6 +194,15 @@ def test_allocation_short_only_book_names_the_empty_rings(svc):
     assert rep["chart_ticker"]["labels"] == []
     assert "short" in rep["short_note"]
     assert "donuts" in rep["short_note"]
+    # [v2.0.17] the table DOES carry the pure-short row: signed value,
+    # weight "—", cost −6000 / Lucro +4000 (the pure-leg rule)
+    assert len(rep["by_ticker"]) == 1
+    row = rep["by_ticker"][0]
+    assert row["ticker"] == "ITUB4"
+    assert row["value"] == -2000.0
+    assert row["weight"] is None
+    assert "6.000" in row["cost_br"]
+    assert "4.000" in row["profit_br"]
 
 
 def test_allocation_mixed_leg_ticker_reads_dashes(svc):

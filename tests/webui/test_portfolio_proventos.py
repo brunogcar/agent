@@ -425,6 +425,45 @@ def test_v2016_agenda_keeps_past_due_within_grace(svc, monkeypatch):
                     if k["label"] == "Próximo pagamento")
     assert "(pendente desde" in next_kpi["value"]
     assert rep["kpis"][2]["value"] == "R$ 100,00"   # A receber keeps it
+    # [v2.0.17] openai 2 + mistral H-O1 — the FORWARD card does NOT:
+    # a payment 5 days past is not "marcado para os próximos 30 dias"
+    n30 = next(k for k in rep["kpis"]
+               if k["label"] == "Próximos 30 dias")
+    assert n30["value"] == "—"                    # only the past-due row
+
+
+def test_v2017_next30_counts_only_from_today(svc, monkeypatch):
+    """[v2.0.17] openai 2 + mistral H-O1 — the grace window's one
+    unexamined ripple: past-due rows stay inside ``dated`` (A receber
+    keeps them, the próximo-pagamento card names them "(pendente
+    desde …)"), and the old upper-bound-only read leaked them into the
+    "Próximos 30 dias" KPI — overdue money dressed as future money.
+    The card counts ONLY payments from TODAY to the horizon."""
+    from tests.webui.conftest import _fake_events
+    from webui.services.portfolio_provents import agenda_report
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    past_due = (date.today() - timedelta(days=5)).isoformat()
+    in_10 = (date.today() + timedelta(days=10)).isoformat()
+    past_ex = (date.today() - timedelta(days=25)).isoformat()
+    _fake_events(monkeypatch, {"PETR4": [
+        # the past-due receivable (rate 2.0 → R$ 200 líquido)
+        {"ex_date": past_ex, "pay_date": past_due,
+         "event_date": past_ex, "type": "Dividendo",
+         "type_key": "div", "rate": 2.0, "future": False, "source": "b3"},
+        # a genuinely future payment (rate 1.0 → R$ 100 líquido)
+        {"ex_date": in_10, "pay_date": in_10,
+         "event_date": in_10, "type": "Dividendo",
+         "type_key": "div", "rate": 1.0, "future": False, "source": "b3"},
+    ]})
+    rep = agenda_report("all")
+    # A receber: BOTH (the past-due stays within the grace)
+    assert rep["kpis"][2]["value"] == "R$ 300,00"
+    # Próximos 30 dias: ONLY the future one
+    n30 = next(k for k in rep["kpis"]
+               if k["label"] == "Próximos 30 dias")
+    assert n30["value"] == "R$ 100,00"
 
 
 def test_v2016_announcement_card_names_earliest_com_date(svc, monkeypatch):

@@ -1090,6 +1090,26 @@ def test_delta_threshold_and_decimal_gates(tmp_path, monkeypatch):
     kpis4, _n4, _f4 = HomeService()._kpis()
     assert kpis4[0].get("delta") is None    # same displayed read: no chip
 
+    # [v2.0.17] deepseek 7 — the chip reads the ROUNDED pair the card
+    # displays, not the raw difference: a 0,00021 move that crosses TWO
+    # display steps (0,1713 → 0,1716) used to read "+0,0002 p.p." (the
+    # raw 0.00021 at 4 decimals) while the card itself moved 0,0003 —
+    # the gate compares the rounded pair, the text now reads the same
+    # pair, so the chip and the card can never disagree.
+    monkeypatch.setattr(homemod, "_last", lambda code: (
+        {"status": "ok", "value": 0.17155, "ref_date": "2026-12-01"}
+        if code == 226 else {"status": "not_synced"}))
+    monkeypatch.setattr(homemod, "_observations", lambda code, rows: (
+        [{"ref_date": "2026-11-28", "value": 0.17134},
+         {"ref_date": "2026-12-01", "value": 0.17155}]
+        if code == 226 else []))
+    kpis5, _n5, _f5 = HomeService()._kpis()
+    d5 = kpis5[0]["delta"]
+    # 0,17134 → 0,17155 displays 0,1713 → 0,1716 (+0,0003 in the card's
+    # own numbers) — the raw 0,00021 read "+0,0002" before the fix
+    assert d5["text"] == "+0,0003 p.p."
+    assert d5["dir"] == 1
+
 
 def test_macro_page_kpis_wear_the_family_ladders(monkeypatch):
     """[v2.0.14] The user's ask ("most of the KPIs on that page and

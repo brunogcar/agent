@@ -2600,9 +2600,15 @@ class PortfolioService:
                                 f"planilha traz "
                                 f"{new_fp[0]:g} @ {new_fp[1]:g}")
                 if collisions:
-                    shown = "; ".join(collisions[:3])
-                    more = (f" (+{len(collisions) - 3} outra(s))"
-                            if len(collisions) > 3 else "")
+                    # [v2.0.17] openai 4 — EVERY collision key rides the
+                    # message: the old [:3] cap named three keys and
+                    # lumped the rest into "(+N outra(s))" — a corrected
+                    # file with 5 conflicting keys left 2 tickers
+                    # unnamed, and this message IS the UX of the
+                    # refusal (the user decides rename-vs-split from
+                    # it; the per-key booked pairs already all ride it
+                    # since v2.0.16).
+                    shown = "; ".join(collisions)
                     return {"ok": False, "status": 409,
                             "_error": "Esta planilha já foi importada "
                             f"({prior.get('nota')} · conta "
@@ -2610,7 +2616,7 @@ class PortfolioService:
                             "e traz linha(s) com MESMO ticker, operação e "
                             "data, mas quantidade/valor DIFERENTES do que "
                             "está no livro — parece CORREÇÃO de linha já "
-                            f"importada: {shown}{more}. Se for correção, "
+                            f"importada: {shown}. Se for correção, "
                             "use ↩️ Desfazer na nota anterior e importe a "
                             "planilha corrigida; se for uma nova compra do "
                             "mesmo dia, salve o arquivo com outro nome "

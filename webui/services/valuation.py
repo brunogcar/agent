@@ -1091,7 +1091,14 @@ class ValuationService:
         [v2.0.14] Payload-cached (webui_payloads, the financials
         pattern) — see _cached_payload.
         """
-        return self._cached_payload("valuation_red_flags_v1", ticker,
+        # [v2.0.17] openai 3 — the namespace bumps with the payload's
+        # SHAPE, never with its readers: the v2.0.16 round added the
+        # fourth "Sem dado" KPI and the Altman Z score (no "×"), but a
+        # daily user with an UNCHANGED CVM/quote fingerprint would
+        # keep serving the old three-card payload forever (the
+        # fingerprint tracks source data, not code). Same pattern as
+        # the financials twin (financials_red_flags_v2).
+        return self._cached_payload("valuation_red_flags_v2", ticker,
                                     lambda: self._build_red_flags(ticker))
 
     def _build_red_flags(self, ticker: str) -> dict[str, Any]:
@@ -1364,6 +1371,12 @@ class ValuationService:
         # OK short of Verificações (14 / 3 / 8 with 3 missing read as a
         # bug). The fourth card names the missing reads; it only
         # renders when there are any.
+        # [v2.0.17] deepseek 4/11 — the "Sem dado" bucket is the
+        # REMAINDER by construction, so the trio can never undercount:
+        # a future check that adds a status outside {OK, ⚠, —} falls
+        # here automatically (exactly the normalize-unknown→"Sem dado"
+        # contract the review asked for). No assertion needed — the
+        # arithmetic is the invariant.
         n_nodata = len(rows) - n_warn - n_ok
         kpis = [
             {"label": "Verificações", "value": str(len(rows)),

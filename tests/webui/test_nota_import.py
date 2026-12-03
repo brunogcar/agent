@@ -1073,3 +1073,32 @@ def test_v2016_collision_409_lists_every_booked_pair(svc):
     # [v2.0.16] mistral G-S1 — the honest-path hint carries the rename
     # example
     assert "transacoes-tarde.csv" in r2["_error"]
+
+
+def test_v2017_collision_409_names_every_key(svc):
+    """[v2.0.17] openai 4 — the 409 message names EVERY conflicting
+    (ticker, type, date) key: the old [:3] cap lumped the rest into
+    "(+N outra(s))" — a corrected file with 4 conflicting keys left the
+    4th ticker unnamed, and this message IS the UX of the refusal (the
+    user decides rename-vs-split from it)."""
+    _, aid = _seed(svc)
+    op_day = "2026-01-05"
+    rows = [{"ticker": tk, "type": "buy", "quantity": 100,
+             "price": 10.0, "fees": 0, "date": op_day}
+            for tk in ("PETR4", "VALE3", "ITUB4", "BBDC4")]
+    r = svc.import_spreadsheet({"account_id": aid, "file_name": "d.csv",
+                                "rows": rows})
+    assert r["ok"], r
+    # the corrected re-send: same 4 keys, ALL quantities different
+    r2 = svc.import_spreadsheet({
+        "account_id": aid, "file_name": "d.csv",
+        "rows": [{"ticker": tk, "type": "buy", "quantity": 150,
+                  "price": 10.0, "fees": 0, "date": op_day}
+                 for tk in ("PETR4", "VALE3", "ITUB4", "BBDC4")]})
+    assert r2.get("status") == 409
+    # EVERY key named — no "(+N outra(s))" truncation
+    for tk in ("PETR4", "VALE3", "ITUB4", "BBDC4"):
+        assert tk in r2["_error"], f"collision key {tk} not named"
+    assert "outra(s)" not in r2["_error"]
+    # the per-key booked pair rides each entry (all pairs, one per key)
+    assert r2["_error"].count("livro tem 100 @ 10") == 4

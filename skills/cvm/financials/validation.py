@@ -29,6 +29,40 @@ from __future__ import annotations
 _TOLERANCE = 0.05
 
 
+# [v2.0.17] mistral H-S1 — the warning strings ride the WebUI's Red
+# Flags financeiro subtab VERBATIM (the Detalhe column), and the app's
+# non-negotiable is PT-BR copy on every user-facing surface. These two
+# helpers keep the numbers PT-BR too (dot thousands, comma decimals) —
+# the old EN "497,549,000,000 ... 37.5% off" mixed formats in one
+# sentence.
+def _fmt_int(n: float) -> str:
+    """497549000000.0 → '497.549.000.000' (− U+2212 on negatives)."""
+    return (f"{n:,.0f}".replace(",", ".")
+            .replace("-", "\u2212"))
+
+
+def _fmt_pct(x: float) -> str:
+    """37.53 → '37,5' (one decimal, comma separator)."""
+    return f"{x:.1f}".replace(".", ",")
+
+
+# [v2.0.17] mistral H-S1 — the warning strings ride the WebUI's Red
+# Flags financeiro subtab VERBATIM (the Detalhe column), and the app's
+# non-negotiable is PT-BR copy on every user-facing surface. These two
+# helpers keep the numbers PT-BR too (dot thousands, comma decimals) —
+# the old EN "497,549,000,000 ... 37.5% off" mixed formats in one
+# sentence.
+def _fmt_int(n: float) -> str:
+    """497549000000.0 → '497.549.000.000' (− U+2212 on negatives)."""
+    return (f"{n:,.0f}".replace(",", ".")
+            .replace("-", "\u2212"))
+
+
+def _fmt_pct(x: float) -> str:
+    """37.53 → '37,5' (one decimal, comma separator)."""
+    return f"{x:.1f}".replace(".", ",")
+
+
 def _get_valor(accounts: dict, codigo: str) -> float | None:
     """Extract the ``valor_brl`` for a given codigo from a period's accounts.
 
@@ -101,9 +135,10 @@ def _check_dva(period: dict, date_key: str) -> list[str]:
     expected = sum(components)
     if _pct_diff(total, expected) > _TOLERANCE:
         warnings.append(
-            f"DVA {date_key}: total {total_label}={total:,.0f} diverges from "
-            f"sum of distribution lines ({len(components)} componentes)={expected:,.0f} "
-            f"({_pct_diff(total, expected) * 100:.1f}% off)"
+            f"DVA {date_key}: o total {total_label}={_fmt_int(total)} diverge "
+            f"da soma das linhas de distribuição ({len(components)} "
+            f"componentes)={_fmt_int(expected)} "
+            f"({_fmt_pct(_pct_diff(total, expected) * 100)}% de divergência)"
         )
     return warnings
 
@@ -149,13 +184,16 @@ def _check_dre(period: dict, date_key: str) -> list[str]:
         # classic identity — the signed read already lives in the
         # Red Flags detail lines; the summary now says it too).
         msg = (
-            f"DRE {date_key}: Resultado Bruto 3.03={gross_profit:,.0f} diverges "
-            f"from Receita 3.01 - COGS 3.02 = {revenue:,.0f} - {cogs:,.0f} = "
-            f"{expected:,.0f} ({diff_classic * 100:.1f}% off)"
+            f"DRE {date_key}: Resultado Bruto 3.03={_fmt_int(gross_profit)} "
+            f"diverge de Receita 3.01 \u2212 COGS 3.02 = "
+            f"{_fmt_int(revenue)} \u2212 {_fmt_int(cogs)} = "
+            f"{_fmt_int(expected)} "
+            f"({_fmt_pct(diff_classic * 100)}% de divergência)"
         )
         if cogs < 0:
             msg += (f" (na convenção com sinal, 3.01 + 3.02 = "
-                    f"{signed_expected:,.0f}, {diff_signed * 100:.1f}% off)")
+                    f"{_fmt_int(signed_expected)}, "
+                    f"{_fmt_pct(diff_signed * 100)}% de divergência)")
         warnings.append(msg)
     return warnings
 
@@ -183,10 +221,12 @@ def _check_bpa(period: dict, date_key: str) -> list[str]:
     expected = current + non_current
     if _pct_diff(total, expected) > _TOLERANCE:
         warnings.append(
-            f"BPA {date_key}: Ativo Total 1={total:,.0f} diverges from "
-            f"1.01 + 1.02 = {current:,.0f} + {non_current:,.0f} = {expected:,.0f} "
-            f"({_pct_diff(total, expected) * 100:.1f}% off) — may indicate "
-            f"NEW-chart filer where 1.01/1.02 are sub-lines, not totals"
+            f"BPA {date_key}: Ativo Total 1={_fmt_int(total)} diverge de "
+            f"1.01 + 1.02 = {_fmt_int(current)} + {_fmt_int(non_current)} = "
+            f"{_fmt_int(expected)} "
+            f"({_fmt_pct(_pct_diff(total, expected) * 100)}% de divergência) "
+            f"— pode indicar preenchimento no plano NOVO, onde 1.01/1.02 "
+            f"são sublinhas, não totais"
         )
     return warnings
 
@@ -218,9 +258,11 @@ def _check_bpp(period: dict, date_key: str) -> list[str]:
     expected = current + non_current + equity
     if _pct_diff(total, expected) > _TOLERANCE:
         warnings.append(
-            f"BPP {date_key}: Passivo Total 2={total:,.0f} diverges from "
-            f"2.01 + 2.02 + 2.03 = {current:,.0f} + {non_current:,.0f} + "
-            f"{equity:,.0f} = {expected:,.0f} ({_pct_diff(total, expected) * 100:.1f}% off)"
+            f"BPP {date_key}: Passivo Total 2={_fmt_int(total)} diverge de "
+            f"2.01 + 2.02 + 2.03 = {_fmt_int(current)} + "
+            f"{_fmt_int(non_current)} + {_fmt_int(equity)} = "
+            f"{_fmt_int(expected)} "
+            f"({_fmt_pct(_pct_diff(total, expected) * 100)}% de divergência)"
         )
     return warnings
 
@@ -263,8 +305,8 @@ def validate_statement_consistency(
 
     if checker is None:
         return [
-            f"Unknown statement_type '{statement_type}'. "
-            f"Supported: dva, dre, bpa, bpp."
+            f"statement_type desconhecido '{statement_type}'. "
+            f"Suportados: dva, dre, bpa, bpp."
         ]
 
     warnings: list[str] = []

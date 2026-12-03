@@ -620,9 +620,16 @@ def agenda_report(scope: str) -> dict[str, Any]:
     total_recv = math.fsum(r["net"] for r in dated if not r.get("short"))
     total_pay = math.fsum(-r["net"] for r in dated if r.get("short"))
     horizon = (date.today() + _AGENDA_HORIZON).isoformat()
+    # [v2.0.17] openai 2 + mistral H-O1 — the grace window keeps
+    # past-due rows inside ``dated`` (they belong in A receber and in
+    # the próximo-pagamento card with the "(pendente desde dd/mm)"
+    # suffix), but a FORWARD-looking card counts them only from
+    # TODAY: a payment 20 days past is not money "marcado para os
+    # próximos 30 dias" — the old upper-bound-only read leaked the
+    # overdue chunk into the 30-day total.
     next30_net = math.fsum(r["net"] for r in dated
                           if not r.get("no_pay_date")
-                          and r["pay"] <= horizon)
+                          and today <= r["pay"] <= horizon)
     # [v2.0.13] The "próximo pagamento" card (minimax's old suggestion,
     # re-ranked by this round): the table's first row — date + ticker +
     # líquido of the NEXT payment — is the one-glance answer a daily

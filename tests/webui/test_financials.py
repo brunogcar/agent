@@ -362,6 +362,69 @@ def test_valuation_red_flags_view_reads_the_ratios(tmp_path, monkeypatch):
     assert int(by_label2["Com atenção"]["value"]) >= 8
 
 
+def test_v2017_valuation_red_flags_cache_namespace_bumped(tmp_path,
+                                                          monkeypatch):
+    """[v2.0.17] openai 3 — the v2.0.16 round changed the payload's SHAPE
+    (the fourth "Sem dado" KPI + the Altman Z score without "×") but
+    kept the _v1 cache namespace: a daily user with an UNCHANGED
+    CVM/quote fingerprint kept serving the old three-card payload
+    after upgrading (the fingerprint tracks source data, not code).
+    A pre-existing _v1 entry must NOT satisfy a _v2 request — the
+    namespace bumps with the payload's shape, never with its readers
+    (the financials twin's own financials_red_flags_v2 pattern)."""
+    from webui.services.valuation import ValuationService
+
+    svc = ValuationService()
+    # a fixed fingerprint: v1 and v2 rows share it
+    monkeypatch.setattr(ValuationService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-v2017"))
+    # the builder: a minimal fresh shape (the 4-KPI read)
+    monkeypatch.setattr(
+        ValuationService, "_build_red_flags",
+        staticmethod(lambda tk: {"ticker": tk, "status": "ok",
+                                 "kpis": [{"label": "Verificações",
+                                           "value": "14"}],
+                                 "sections": []}))
+    # a fake webui_payloads store seeded with a STALE v1 row
+    store: dict = {("valuation_red_flags_v1", "PETR4"): {
+        "ticker": "PETR4", "status": "ok",
+        "kpis": [{"label": "Verificações", "value": "3-cartas-antigas"}],
+        "sections": []}}
+    reads: list = []
+    writes: list = []
+
+    def _fake_get(namespace, key, fingerprint):
+        reads.append(namespace)
+        row = store.get((namespace, key))
+        if row is None:
+            return None
+        return dict(row, _cached_at="2026-12-01T00:00:00")
+
+    def _fake_set(namespace, key, fingerprint, payload):
+        writes.append(namespace)
+        store[(namespace, key)] = dict(payload)
+        return "2026-12-02T00:00:00"
+
+    import data_sources._cache as _dc
+    monkeypatch.setattr(_dc, "get_webui_payload", _fake_get)
+    monkeypatch.setattr(_dc, "set_webui_payload", _fake_set)
+
+    out = svc.red_flags("PETR4")
+    # the read probed the _v2 namespace (NOT the stale v1 row)
+    assert reads == ["valuation_red_flags_v2"]
+    assert out["kpis"][0]["value"] == "14"      # the fresh build served
+    assert "3-cartas-antigas" not in str(out)
+    # the write stored under _v2 (never back into v1)
+    assert writes == ["valuation_red_flags_v2"]
+    assert ("valuation_red_flags_v1", "PETR4") in store  # v1 untouched
+    # a second call now READS the stored v2 payload (no second write)
+    reads.clear(); writes.clear()
+    out2 = svc.red_flags("PETR4")
+    assert reads == ["valuation_red_flags_v2"]
+    assert not writes
+    assert out2["kpis"][0]["value"] == "14"
+
+
 # ── [v2.0.15] the Red Flags PRESENTATION round: the structured detail
 # cells (per-year lines + the computed analysis), the DRE both-sign-
 # conventions check, the _RF_EXPLAIN coverage and the zero-ratio read ──
@@ -386,7 +449,49 @@ def test_v2015_dre_check_understands_both_sign_conventions():
         "3.03": {"label": "g", "valor_brl": 50.0},
     }}]
     w = validate_statement_consistency(bad, "dre")
-    assert len(w) == 1 and "37.5% off" in w[0]
+    assert len(w) == 1 and "37,5% de divergência" in w[0]
+
+
+def test_v2017_validation_warnings_are_pt_br(monkeypatch):
+    """[v2.0.17] mistral H-S1 — the warning strings ride the Red Flags
+    financeiro subtab's Detalhe column VERBATIM, and the app's
+    non-negotiable is PT-BR on every user-facing surface: the old
+    strings mixed EN copy ("diverges from … % off") with the PT-BR
+    signed-convention suffix in ONE sentence. The numbers read PT-BR
+    too (dot thousands, comma decimals — "497.549.000.000", not the
+    EN "497,549,000,000")."""
+    from skills.cvm.financials.validation import validate_statement_consistency
+    # DRE with EN-formatted-scale numbers and NEITHER convention closing
+    bad = [{"data_fim_exerc": "2024-12-31", "accounts": {
+        "3.01": {"label": "r", "valor_brl": 497_549_000_000.0},
+        "3.02": {"label": "c", "valor_brl": 260_551_000_000.0},
+        "3.03": {"label": "g", "valor_brl": 50_000_000_000.0},
+    }}]
+    w = validate_statement_consistency(bad, "dre")
+    assert len(w) == 1
+    msg = w[0]
+    assert "diverge de" in msg
+    assert "diverges" not in msg and "% off" not in msg
+    # the numbers read PT-BR (dot thousands), not EN commas
+    assert "497.549.000.000" in msg
+    assert "497,549,000,000" not in msg
+    assert "% de divergência" in msg
+    # the negative-cost suffix reads the same PT-BR format
+    signed_bad = [{"data_fim_exerc": "2024-12-31", "accounts": {
+        "3.01": {"label": "r", "valor_brl": 100.0},
+        "3.02": {"label": "c", "valor_brl": -20.0},
+        "3.03": {"label": "g", "valor_brl": 50.0},
+    }}]
+    w2 = validate_statement_consistency(signed_bad, "dre")
+    assert len(w2) == 1
+    assert "convenção com sinal" in w2[0]
+    assert "% de divergência" in w2[0]
+    assert "% off" not in w2[0]
+    # the unknown-type refusal speaks PT-BR too
+    w3 = validate_statement_consistency(bad, "xyz")
+    assert len(w3) == 1
+    assert "desconhecido" in w3[0] and "Suportados" in w3[0]
+    assert "Unknown" not in w3[0]
 
 
 def test_v2015_red_flags_view_detail_lines_and_analysis(tmp_path,

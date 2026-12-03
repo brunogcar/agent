@@ -795,10 +795,20 @@ class HomeService:
                     _pv = _prev_daily("tr")
                     _d = None
                     try:
-                        if (_pv is not None
-                                and round(float(v), 4)
-                                != round(float(_pv), 4)):
-                            _d = _delta(v, _pv, decimals=4, threshold=0.0)
+                        # [v2.0.17] deepseek 7 — the chip reads the
+                        # ROUNDED pair the card displays, not the raw
+                        # difference: a 0,00021 move that crosses TWO
+                        # display steps (0,1713 → 0,1716) used to read
+                        # "+0,0002 p.p." while the card itself moved
+                        # 0,0003 — the gate compares the rounded pair,
+                        # the text now reads the same pair, so the chip
+                        # and the card can never disagree.
+                        _rv = round(float(v), 4)
+                        _rp = (round(float(_pv), 4)
+                               if _pv is not None else None)
+                        if _rp is not None and _rv != _rp:
+                            _d = _delta(_rv, _rp, decimals=4,
+                                        threshold=0.0)
                     except (TypeError, ValueError):
                         _d = None
                     if _d:
