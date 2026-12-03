@@ -1935,24 +1935,33 @@ function renderFinVisaoGeral(tab, ticker, data) {
   html += '</table></div>';
   html += '</div>';
 
-  // ── Section 5: Red Flags (server-side consistency checks) ──
-  // [v1.5] rf.error = the check itself failed (distinct from "no rows") —
-  // the UI now says "verificação indisponível" instead of a false all-clear.
+  // ── Section 5: Red Flags — the compact POINTER [v2.0.14] ──
+  // The user's ask: the Red Flags Contábeis table "lets split into new
+  // sub tab". The full table (with untruncated detail + per-check
+  // explanations) now lives on the financeiro → Red Flags subtab; the
+  // Visão Geral keeps the one-line verdict + the link. rf.error = the
+  // check itself failed (distinct from "no rows").
   var rf = data.red_flags;
   html += '<div class="reg-table"><div class="reg-title">Red Flags Contábeis' +
           (rf && rf.error ? '' : (rf && rf.has_warnings ? ' — \u26a0 atenção' : (rf ? ' — OK' : ''))) + '</div>';
   if (rf && rf.error) {
     html += '<div class="error" style="margin:0;">' + esc(rf.error) + '</div>';
   } else if (rf && rf.rows && rf.rows.length > 0) {
-    html += '<div style="overflow-x: auto;"><table class="price-table fin-wide-table"><thead><tr><th>Verificação</th><th>Status</th><th style="text-align:left;">Detalhe</th></tr></thead><tbody>';
-    rf.rows.forEach(function(row) {
-      var warn = String(row[1] || '').indexOf('\u26a0') >= 0;
-      html += '<tr><td>' + esc(row[0] || '') + '</td>';
-      html += '<td class="val" style="color:' + (warn ? 'var(--color-danger)' : 'var(--color-success)') + ';font-weight:600;">' + esc(row[1] || '') + '</td>';
-      html += '<td class="muted" style="text-align:left;">' + esc(row[2] && row[2] !== '—' ? row[2] : '—') + '</td></tr>';
+    var rfWarn = 0;
+    (rf.rows || []).forEach(function(row) {
+      if (String(row[1] || '').indexOf('\u26a0') >= 0) rfWarn++;
     });
-    html += '</tbody></table></div>';
-    html += '<div class="muted" style="font-size:11px;margin-top:var(--space-2);">Cada verificação compara identidades contábeis (ex.: Ativo = Circulante + Não Circulante) com tolerância de 5%.</div>';
+    html += '<div style="display:flex;align-items:center;gap:var(--space-3);' +
+            'flex-wrap:wrap;">' +
+      '<span class="' + (rfWarn ? 'val-neg' : 'val-pos') + '" style="font-weight:600;">' +
+      (rfWarn ? '\u26a0 ' + rfWarn + ' verifica\u00e7\u00e3o(\u00f5es) com aten\u00e7\u00e3o' :
+               '\u2713 ' + rf.rows.length + ' verifica\u00e7\u00f5es OK') +
+      '</span>' +
+      '<span class="muted" style="font-size:11px;">' + rf.rows.length +
+      ' identidades cont\u00e1beis checadas (toler\u00e2ncia 5%)</span>' +
+      '<a class="subtab-btn" href="/webui/company/' + encodeURIComponent(tab.getAttribute('data-ticker') || '') +
+      '/financeiro/red-flags" style="margin-left:auto;">' +
+      '\u26a0 Ver Red Flags completas \u2192</a></div>';
   } else {
     html += '<div class="loading">Nenhum dado contábil disponível para validação.</div>';
   }
@@ -5611,6 +5620,47 @@ window.loadPrecoSubtab = function(sub) {
 };
 
 window.loadFinSubtab = function(sub) {
+  // [v2.0.14] THREE subtabs — visao_geral/demonstracoes (custom
+  // renderers) + red_flags (the generic /sections/ adapter — the
+  // user's ask: the Red Flags Contábeis table split into its own tab).
+  if (sub === 'red_flags') {
+    var rfPanel = document.getElementById('tab-fin-red-flags');
+    if (!rfPanel || rfPanel._loaded || rfPanel._loading) return;
+    var rfTicker = rfPanel.getAttribute('data-ticker');
+    if (!rfTicker) return;
+    rfPanel._loading = true;
+    var rfGen = (rfPanel._gen = (rfPanel._gen || 0) + 1);
+    fetch('/api/webui/company/' + encodeURIComponent(rfTicker) +
+          '/sections/financials:red_flags?_t=' + Date.now())
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        rfPanel._loading = false;
+        if (rfGen !== (rfPanel._gen || 0)) return;
+        if (data && data._error) {
+          rfPanel.innerHTML = '<div class="error">Erro: ' +
+            esc(data._error) + '</div>';
+          return;
+        }
+        rfPanel._loaded = true;
+        // The generic renderer — the loadProvSubtab generic shape
+        // (KPI cards + sections + charts) with the 🛰️ cache-note line.
+        rfPanel._valChartCfgs = {};
+        var html = '';
+        if (data.cache_note) html += '<div class="payload-note">⚡ ' +
+          esc(data.cache_note) + '</div>';
+        if (data.kpis && data.kpis.length) html += valKpisHtml(data.kpis);
+        html += valSectionsHtml(data.sections || [], rfPanel);
+        rfPanel.innerHTML = html || '<div class="loading">Sem dados</div>';
+        mountValCharts(rfPanel);
+      })
+      .catch(function(err) {
+        if (rfGen !== (rfPanel._gen || 0)) return;
+        rfPanel._loading = false;
+        rfPanel.innerHTML = '<div class="error">Erro: ' +
+          esc(err.message) + '</div>';
+      });
+    return;
+  }
   var el = document.getElementById(sub === 'visao_geral' ? 'tab-fin-visao-geral' : 'tab-fin-demonstracoes');
   if (!el || el._loaded) return;
   var t = el.getAttribute('data-ticker');
@@ -9246,18 +9296,13 @@ function initCarteiraPage() {
       html += '<button class="cart-btn" data-act="account" ' +
               'title="Nova conta para este usuário">🏦 Nova conta</button>';
     }
-    if (st.level.kind === 'account') {
-      html += '<button class="cart-btn primary" data-act="tx" ' +
-              'title="Registrar transação nesta conta">➕ Transação</button>';
-      // [v1.22.2] the onboarding killer feature at arm's reach: import
-      // the broker PDF instead of typing each trade.
-      html += '<button class="cart-btn" data-act="import" ' +
-              'title="Importar nota de corretagem (PDF) nesta conta">📥 Importar nota</button>';
-      // [v2.0.11 fix 1] the planilha twin (the user's ask: import the
-      // Transaçoes.csv/xlsx buys BESIDES the nota PDF).
-      html += '<button class="cart-btn" data-act="import-sheet" ' +
-              'title="Importar planilha CSV/XLSX de transações (ex.: Ticket, Data Compra, Quantidade, Valor Compra)">📊 Importar planilha</button>';
-    }
+    // [v2.0.14] The account level's ➕ Transação / 📥 Importar nota /
+    // 📊 Importar planilha moved OUT of the header (the user's ask:
+    // "many of the buttons on top are duplicated ... organize better")
+    // — they live ONLY in the view bar now, beside the pills they act
+    // on. The header keeps navigation + global ops; the user/users
+    // levels keep the import twin here (no view bar there, and the
+    // modal picks the destination account itself).
     if (st.level.kind === 'user' || st.level.kind === 'users') {
       // [v2.0.11 fix 1] available everywhere — the modal picks the
       // destination account itself.
@@ -9579,9 +9624,7 @@ function initCarteiraPage() {
       '<button class="cart-btn" data-act="import" ' +
         'title="Importar nota de corretagem (PDF) nesta conta">📥 Importar nota</button>' +
       '<button class="cart-btn" data-act="import-sheet" ' +
-        'title="Importar planilha CSV/XLSX (Ticket, Data Compra, Quantidade, Valor Compra)">📊 Importar planilha</button>' +
-      '<button class="cart-btn ghost" data-act="reload" aria-label="Recarregar" ' +
-        'title="Recarregar dados">🔄</button></div>';
+        'title="Importar planilha CSV/XLSX (Ticket, Data Compra, Quantidade, Valor Compra)">📊 Importar planilha</button></div>';
     html += '<div id="cart-positions" class="cart-view"' +
       (st.view === 'positions' ? '' : ' hidden') + '></div>';
     html += '<div id="cart-txs" class="cart-view"' +
@@ -10591,6 +10634,12 @@ function initCarteiraPage() {
   function loadPerf() {
     var box = $('cart-perf');
     if (!box) return;
+    // [v2.0.14] THE REAL LEAK FIX (mistral E-B1 — the same class as
+    // loadAlloc): destroy the old curve BEFORE the loading swap
+    // detaches its canvas (the in-renderer cv._chart check always
+    // read the FRESH canvas — undefined — so every re-render leaked
+    // the previous instance).
+    destroyChartsIn(box);
     // [v2.0.10] same flight token (the review's 1.10).
     var gen = (st.perfGen = (st.perfGen || 0) + 1);
     box.innerHTML = '<span class="loading">⏳ Calculando evolução…</span>';
@@ -10715,6 +10764,14 @@ function initCarteiraPage() {
   function loadAlloc() {
     var box = $('cart-alloc');
     if (!box) return;
+    // [v2.0.14] THE REAL LEAK FIX (openai 2 + claude 3 + mistral E-B1,
+    // all three right): destroy the old charts BEFORE the loading swap
+    // detaches their canvases — the v2.0.13 destroy-by-id block lived
+    // in renderAlloc, but this loader's own innerHTML swap (two lines
+    // below) had already detached the old canvases by then, so
+    // getElementById found nothing and the block never fired. The
+    // house walker kills them while they're still attached.
+    destroyChartsIn(box);
     // [v2.0.10] same flight token (the review's 1.10).
     var gen = (st.allocGen = (st.allocGen || 0) + 1);
     box.innerHTML = '<span class="loading">⏳ Calculando alocação…</span>';
@@ -10741,22 +10798,12 @@ function initCarteiraPage() {
         '<p>Registre transações para ver a alocação por setor.</p></div>';
       return;
     }
-    // [v2.0.13] Destroy the OLD charts BEFORE the DOM swap (openai 2.2):
-    // the canvases below are destroyed by the innerHTML assignment — a
-    // Chart.js instance bound to a detached canvas is NOT garbage the
-    // engine collects on its own (it keeps the instances + their
-    // resize-observer listeners registered). The v2.0.12 destroy rode
-    // INSIDE mountAllocDonut on the FRESH canvas' own _chart — always
-    // undefined — so every re-render leaked the previous two rings
-    // (scope switches, refreshes). Kill them here, while they're still
-    // reachable by id.
-    ['cart-alloc-sector-chart', 'cart-alloc-ticker-chart'].forEach(function(id) {
-      var old = document.getElementById(id);
-      if (old && old._chart) {
-        try { old._chart.destroy(); } catch (e) { /* already gone */ }
-        old._chart = null;
-      }
-    });
+    // [v2.0.14] The v2.0.13 destroy-by-id block here was DEAD CODE in
+    // the real flow (openai 2 + claude 3 + mistral E-B1): loadAlloc's
+    // own loading swap had already detached the old canvases by the
+    // time renderAlloc ran, so getElementById never found them. The
+    // REAL fix rides the LOADER (destroyChartsIn as its first
+    // statement — before the swap), and this block is retired.
     var html = kpiCardsHtml(j.kpis);
     if (j.quotes_note) html += '<div class="home-note">' + esc(j.quotes_note) + '</div>';
     // [v2.0.13] the short-only book's honest line (deepseek 1): the
@@ -10820,12 +10867,23 @@ function initCarteiraPage() {
         typeof Chart === 'undefined') return;
     var th = chartTheme();
     if (cv._chart) { cv._chart.destroy(); cv._chart = null; }
+    // [v2.0.14] The Outros slice wears its OWN neutral gray (claude 4):
+    // the palette wraps at 15, and a 16-slice ring (15 tickers + the
+    // aggregated tail) painted Outros with the FIRST palette color —
+    // the same the biggest slice wears, on the two ADJACENT ring
+    // positions (last slice touches first). A fixed slate gray keeps
+    // the tail visually apart from every ranked slice.
+    var sliceColors = _pieColors(chart.labels.length);
+    var lastLabel = chart.labels[chart.labels.length - 1] || '';
+    if (/^Outros/.test(String(lastLabel)) && sliceColors.length) {
+      sliceColors[sliceColors.length - 1] = '#94a3b8';
+    }
     cv._chart = new Chart(cv, {
       type: 'doughnut',
       data: {
         labels: chart.labels,
         datasets: [{ data: chart.data,
-                     backgroundColor: _pieColors(chart.labels.length),
+                     backgroundColor: sliceColors,
                      borderWidth: 1 }],
       },
       options: {
@@ -12330,7 +12388,11 @@ function initCarteiraPage() {
       importCell('Tickers', (s.tickers || []).join(', ')) +
       importCell('Período', (s.date_min_br || '—') + ' → ' +
         (s.date_max_br || '—')) +
-      importCell('Total', s.total_br) +
+      // [v2.0.14] deepseek 11 — the summary's Total INCLUDES the fees
+      // while the row Totals don't (qty × price): the label says it,
+      // and the Taxas cell carries the difference.
+      importCell('Total (com taxas)', s.total_br) +
+      importCell('Taxas', s.fees_br || 'R$ 0,00') +
       importCell('Destino', acc ? '🏦 ' + acc.name +
         ' (usuário ' + (user.name || '—') + ')' : '—') +
       '</div>';
@@ -12347,6 +12409,9 @@ function initCarteiraPage() {
     html += '<div class="cart-table-wrap"><table class="val-table cart-table">' +
       '<thead><tr><th>Linha</th><th>Ticker</th><th>Data</th><th>Tipo</th>' +
       '<th class="th-num">Qtd</th><th class="th-num">Valor</th>' +
+      // [v2.0.14] deepseek 11 — the Taxas column explains the row Total
+      // (qty × price, SEM taxas) vs the summary's Total (com taxas).
+      '<th class="th-num">Taxas</th>' +
       '<th class="th-num">Total</th><th>Observação</th></tr></thead><tbody>' +
       (p.rows || []).map(function(r) {
         return '<tr>' +
@@ -12357,7 +12422,13 @@ function initCarteiraPage() {
             (r.type === 'buy' ? 'is-buy' : 'is-sell') + '">' +
             (r.type === 'buy' ? '✅ Compra' : '❌ Venda') + '</span></td>' +
           '<td class="val-val">' + esc(r.qty_br) + '</td>' +
-          '<td class="val-val">' + valNumHtml(r.price_br) + '</td>' +
+          // [v2.0.14] deepseek 4 — a DERIVED price (Valor Total ÷ Qtd)
+          // carries its own tooltip so the 4-decimal read explains itself.
+          '<td class="val-val"' + (r.derived_price ?
+            ' title="Preço derivado: Valor Total ÷ Quantidade"' : '') + '>' +
+            valNumHtml(r.price_br) + '</td>' +
+          '<td class="val-val">' + (r.fees_br && r.fees_br !== '—' ?
+            esc(r.fees_br) : '<span class="muted">—</span>') + '</td>' +
           '<td class="val-val">' + valNumHtml(r.total_br) + '</td>' +
           '<td>' + (r.error ? '<span class="val-neg">' + esc(r.error) +
             '</span>' : '<span class="muted">—</span>') + '</td>' +
@@ -12420,9 +12491,17 @@ function initCarteiraPage() {
         return;
       }
       $('cart-sheet-modal').close();
+      // [v2.0.14] The per-row dedup's own line (claude 1 + openai 1's
+      // rework): a corrected/growing re-send imports only the NEW rows —
+      // the banner says how many were already in the book so the
+      // "3 imported" on a 4-row file doesn't read as a miss.
       st.pendingNote = {
-        text: 'Planilha importada: ' + j.created + ' transação(ões) em ' +
-              acc.name + '.',
+        text: 'Planilha importada: ' + j.created +
+              ' transação(ões) em ' + acc.name + '.' +
+              (j.skipped_already
+                 ? ' (' + j.skipped_already + ' já estavam no livro — ' +
+                   'linhas repetidas ficaram de fora.)'
+                 : ''),
         until: Date.now() + 15000,
       };
       reload();

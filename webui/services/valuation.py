@@ -34,6 +34,23 @@ from datetime import date
 from typing import Any
 
 
+# ── [v2.0.14] the red-flags subtab's formatters (module-level — the
+# _build_red_flags walk reads them without a self) ──────────────────────────
+def _rf_brl(v: float) -> str:
+    return f"R$ {v:,.2f}".replace(",", "@@").replace(".", ",") \
+                          .replace("@@", ".")
+
+
+def _rf_x(v: float) -> str:
+    return f"{v:,.2f}\u00d7".replace(",", "@@").replace(".", ",") \
+                          .replace("@@", ".")
+
+
+def _rf_pct(v: float) -> str:
+    return f"{v * 100:,.2f}%".replace(",", "@@").replace(".", ",") \
+                             .replace("@@", ".")
+
+
 class ValuationService:
     """Valuation data service — wraps valuation modes + report builders."""
 
@@ -1057,3 +1074,306 @@ class ValuationService:
         if not payload:
             return {"ticker": tk, "_error": "sem métricas disponíveis"}
         return {"ticker": tk, "status": "ok", "groups": payload}
+
+    # ── [v2.0.14] subtab 6: Red Flags ─────────────────────────────────────
+    # The user's ask ("possibly create a valuation red flag subtab as well"):
+    # the Financeiro tab's Red Flags read the ACCOUNTING identities; this
+    # one reads the VALUATION + risk identities the ratios dict already
+    # carries — losses, negative equity/EBITDA, leverage, liquidity,
+    # payout sustainability, growth and the price-vs-DCF gap. Each row:
+    # Verificação | Leitura (with the family ladder chip where one reads
+    # the value) | Status (✓ OK / ⚠ atenção / — sem dado) | O que
+    # significa.
+
+    def red_flags(self, ticker: str) -> dict[str, Any]:
+        """Valuation red flags — one row per check, chipped + explained.
+
+        [v2.0.14] Payload-cached (webui_payloads, the financials
+        pattern) — see _cached_payload.
+        """
+        return self._cached_payload("valuation_red_flags_v1", ticker,
+                                    lambda: self._build_red_flags(ticker))
+
+    def _build_red_flags(self, ticker: str) -> dict[str, Any]:
+        tk = ticker.upper()
+        try:
+            from skills._base import engine_cache_scope
+            with engine_cache_scope():
+                r = self._ratios(tk)
+                if "_error" in r:
+                    return {"ticker": tk, "_error": r["_error"]}
+        except Exception as e:
+            return {"ticker": tk, "_error": str(e)}
+
+        def _num(k: str) -> float | None:
+            v = r.get(k)
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                return None
+            return float(v)
+
+        def _chip(key: str, val: Any) -> dict | None:
+            """The family ladder chip for a ratios key (the all-metrics
+            router — multiples/leverage/liquidity/profitability)."""
+            return (self._prof_chip_for(key, val)
+                    or self._dpa_chip_for(key, val)
+                    or self._liq_chip_for(key, val)
+                    or self._multiples_chip_for(key, val)
+                    or self._family_chip_for(key, val))
+
+        OK, WARN, NODATA = "✓ OK", "⚠ Atenção", "— Sem dado"
+
+        def _row(label: str, key: str, raw: Any, value: Any, status: str,
+                 detail: str) -> list[Any]:
+            """One check row — the chip paints ``raw`` (the ladder
+            reads the number), the cell shows ``value`` (the formatted
+            read)."""
+            cell = value
+            if raw is not None and value != "—":
+                c = _chip(key, raw)
+                if c:
+                    cell = {"text": value, "chip": c}
+            return [label, cell, status, detail]
+
+        rows: list[list[Any]] = []
+
+        # ── 1. Lucro por ação (the root read every multiple hangs on) ──
+        lpa = _num("lpa")
+        rows.append(_row(
+            "Lucro por ação (LPA)", "lpa", lpa,
+            None if lpa is None else _rf_brl(lpa),
+            NODATA if lpa is None else
+            (WARN if lpa <= 0 else OK),
+            "A raiz de todo múltiplo: com LPA negativo (prejuízo), o P/L "
+            "perde o sentido — preço ÷ prejuízo não diz nada, e o P/VPA e "
+            "os demais passam a carregar a leitura sozinhos."
+            if lpa is not None and lpa <= 0 else
+            "Com LPA positivo, o P/L pode ser lido como preço ÷ lucro. "
+            "O LPA negativo é o alerta de prejuízo em si."
+            if lpa is not None else "Sem lucro por ação disponível."))
+
+        # ── 2. P/L ──
+        pl = _num("p_l")
+        if lpa is not None and lpa <= 0:
+            rows.append(_row("P/L", "p_l", None, "—", "— Sem sentido",
+                             "Com prejuízo, o P/L sai da leitura (números "
+                             "negativos ou absurdos) — as casas de análise "
+                             "o publicam como 'NM' (não significativo)."))
+        else:
+            rows.append(_row(
+                "P/L", "p_l", pl,
+                None if pl is None else _rf_x(pl),
+                NODATA if pl is None else
+                (WARN if pl > 50 else OK),
+                "O P/L carrega o risco do crescimento: acima de 50, o preço "
+                "paga meio século de lucro ATUAL — só se sustenta com "
+                "crescimento forte e duradouro."
+                if pl is not None and pl > 50 else
+                "Preço em múltiplos do lucro atual."
+                if pl is not None else "Sem P/L disponível."))
+
+        # ── 3. P/VPA (equity) ──
+        pvpa = _num("p_vpa")
+        rows.append(_row(
+            "P/VPA", "p_vpa", pvpa,
+            None if pvpa is None else _rf_x(pvpa),
+            NODATA if pvpa is None else
+            ("⚠ Patrimônio negativo" if pvpa < 0 else OK),
+            "P/VPA negativo = patrimônio líquido negativo (passivo maior "
+            "que ativo — reservas consumidas, prejuízos acumulados ou "
+            "recompras acima do PL). O ROE perde o sentido junto."
+            if pvpa is not None and pvpa < 0 else
+            "Preço sobre o valor patrimonial por ação."
+            if pvpa is not None else "Sem P/VPA disponível."))
+
+        # ── 4. EV/EBITDA (operational) ──
+        ev_ebitda = _num("ev_ebitda")
+        ebitda = _num("ebitda")
+        rows.append(_row(
+            "EV/EBITDA", "ev_ebitda", ev_ebitda,
+            None if ev_ebitda is None else _rf_x(ev_ebitda),
+            NODATA if ev_ebitda is None else
+            ("⚠ EBITDA negativo" if ebitda is not None and ebitda < 0
+             else OK),
+            "EBITDA negativo = a operação em si queima caixa antes de "
+            "juros, impostos e depreciação — o EV/EBITDA sai da leitura e "
+            "a dívida passa a ser medida contra receita e caixa."
+            if ebitda is not None and ebitda < 0 else
+            "O valor da firma em múltiplos do resultado operacional."
+            if ev_ebitda is not None else "Sem EV/EBITDA disponível."))
+
+        # ── 5. Dívida líquida / EBITDA ──
+        dl = _num("divida_liquida_ebitda")
+        rows.append(_row(
+            "Dívida líquida / EBITDA", "divida_liquida_ebitda", dl,
+            None if dl is None else _rf_x(dl),
+            NODATA if dl is None else
+            (WARN if dl > 3.0 else OK),
+            "Acima de 3×, anos inteiros de resultado operacional pagam a "
+            "dívida — o caixa vira refém dos credores antes dos "
+            "acionistas (a régua usual do mercado: >3 pesada, >4 grave)."
+            if dl is not None and dl > 3.0 else
+            "Dívida líquida em anos de EBITDA."
+            if dl is not None else "Sem dívida líquida/EBITDA disponível."))
+
+        # ── 6. Cobertura de juros ──
+        cov = _num("interest_coverage")
+        rows.append(_row(
+            "Cobertura de juros", "interest_coverage", cov,
+            None if cov is None else _rf_x(cov),
+            NODATA if cov is None else
+            (WARN if cov < 2.0 else OK),
+            "EBIT/juros abaixo de 2×: o resultado operacional mal cobre "
+            "os juros — qualquer queda na margem engole o lucro (abaixo "
+            "de 1×, a operação não paga nem os juros)."
+            if cov is not None and cov < 2.0 else
+            "Quantas vezes o resultado operacional paga os juros."
+            if cov is not None else "Sem cobertura de juros disponível."))
+
+        # ── 7. Liquidez corrente ──
+        liq = _num("liquidez_corrente") or _num("current_ratio")
+        rows.append(_row(
+            "Liquidez corrente", "liquidez_corrente", liq,
+            None if liq is None else _rf_x(liq),
+            NODATA if liq is None else
+            (WARN if liq < 1.0 else OK),
+            "Ativo circulante < passivo circulante: obrigações de curto "
+            "prazo sem lastro no curto prazo — depende de rolagem de "
+            "dívida ou de capital de giro novo."
+            if liq is not None and liq < 1.0 else
+            "Lastro do curto prazo sobre o curto prazo."
+            if liq is not None else "Sem liquidez corrente disponível."))
+
+        # ── 8. Altman Z ──
+        z = _num("altman_z")
+        rows.append(_row(
+            "Altman Z-Score", "altman_z", z,
+            None if z is None else _rf_x(z),
+            NODATA if z is None else
+            ("⚠ Distress" if z < 1.81 else
+             "⚠ Zona cinzenta" if z < 2.99 else OK),
+            "Z < 1,81 é a zona de risco de crédito/distress clássica; "
+            "1,81–2,99 é a zona cinzenta; ≥ 3 lê-se segura."
+            if z is not None else "Sem Altman Z disponível."))
+
+        # ── 9. ROE ──
+        roe = _num("roe")
+        rows.append(_row(
+            "ROE", "roe", roe,
+            None if roe is None else _rf_pct(roe),
+            NODATA if roe is None else
+            (WARN if roe < 0 else OK),
+            "Retorno negativo sobre o patrimônio — o PL encolhe ano a ano "
+            "na taxa do ROE."
+            if roe is not None and roe < 0 else
+            "O retorno que o patrimônio gera."
+            if roe is not None else "Sem ROE disponível."))
+
+        # ── 10. Margem líquida ──
+        nm = _num("net_margin") or _num("margem_liquida")
+        rows.append(_row(
+            "Margem líquida", "net_margin", nm,
+            None if nm is None else _rf_pct(nm),
+            NODATA if nm is None else
+            (WARN if nm < 0 else OK),
+            "Margem negativa: cada real vendido destrói valor — a "
+            "escala só piora o buraco."
+            if nm is not None and nm < 0 else
+            "Quanto de cada real vendido vira lucro."
+            if nm is not None else "Sem margem líquida disponível."))
+
+        # ── 11. Payout (DPA ÷ LPA) ──
+        dpa, lpa_pos = _num("dpa"), (lpa if lpa is not None and lpa > 0
+                                      else None)
+        payout = (dpa / lpa_pos) if (dpa is not None and lpa_pos) else None
+        rows.append(_row(
+            "Payout (DPA/LPA)", "payout", payout,
+            None if payout is None else _rf_pct(payout),
+            NODATA if payout is None else
+            (WARN if payout > 1.0 else OK),
+            "Distribui mais do que lucra — o dividendo sustenta-se em "
+            "caixa patrimonial ou endividamento, não no resultado; sem "
+            "corte, o pagamento come a força de crescimento (ou a "
+            "própria manutenção)."
+            if payout is not None and payout > 1.0 else
+            "A parte do lucro que vira provento."
+            if payout is not None else
+            "Sem payout legível (DPA ou LPA indisponível)."))
+
+        # ── 12. Crescimento da receita ──
+        g1 = _num("revenue_growth_1y")
+        rows.append(_row(
+            "Crescimento da receita (1 ano)", "revenue_growth_1y", g1,
+            None if g1 is None else _rf_pct(g1),
+            NODATA if g1 is None else
+            (WARN if g1 < 0 else OK),
+            "Receita caindo no último ano — múltiplos de crescimento "
+            "perdem a base e o P/L alto vira fragilidade."
+            if g1 is not None and g1 < 0 else
+            "A variação da receita no último ano."
+            if g1 is not None else "Sem crescimento de receita disponível."))
+
+        # ── 13. FCF ──
+        fcf = _num("fcf")
+        rows.append(_row(
+            "Fluxo de caixa livre", "fcf", fcf,
+            None if fcf is None else _rf_brl(fcf),
+            NODATA if fcf is None else
+            (WARN if fcf < 0 else OK),
+            "FCF negativo: após capex, sobra caixa negativo — dividendos "
+            "e recompras passam a vir de dívida ou de saldo."
+            if fcf is not None and fcf < 0 else
+            "O caixa que sobra após o investimento."
+            if fcf is not None else "Sem FCF disponível."))
+
+        # ── 14. Preço vs valor intrínseco (DCF) ──
+        mos = _num("dcf_margin_of_safety")
+        rows.append(_row(
+            "Preço vs valor intrínseco (DCF)", "dcf_margin_of_safety",
+            mos, None if mos is None else _rf_pct(mos),
+            NODATA if mos is None else
+            (WARN if mos < 0 else OK),
+            "Margem de segurança negativa: o preço está ACIMA do valor "
+            "intrínseco do DCF — o mercado já embute crescimento (ou o "
+            "WACC caído) além do que o modelo calcula."
+            if mos is not None and mos < 0 else
+            "A margem de segurança do DCF (quanto o preço está abaixo "
+            "do valor intrínseco)."
+            if mos is not None else
+            "Sem DCF disponível para este ticker."))
+
+        n_warn = sum(1 for row in rows if str(row[2]).startswith("⚠"))
+        n_ok = sum(1 for row in rows if row[2] == OK)
+
+        kpis = [
+            {"label": "Verificações", "value": str(len(rows)),
+             "tooltip": "Checagens de valuation e risco sobre os "
+                        "indicadores calculados da companhia."},
+            {"label": "Com atenção", "value": str(n_warn),
+             "tooltip": "Verificações que apontaram alerta — a tabela "
+                        "abaixo explica cada uma (passe o mouse na "
+                        "leitura e no status)."},
+            {"label": "OK", "value": str(n_ok),
+             "tooltip": "Verificações sem alerta."},
+        ]
+
+        return {"ticker": tk, "status": "ok", "kpis": kpis, "sections": [{
+            "type": "table",
+            "title": "Red Flags de Valuation e Risco",
+            "description": (
+                "Leituras de valuation, alavancagem, liquidez e "
+                "sustentabilidade sobre os mesmos indicadores das outras "
+                "abas. ⚠ = atenção (o detalhe explica o porquê); "
+                "— = sem dado para a leitura. Os chips pintam a faixa "
+                "da mesma família que pinta o valor nas outras abas — "
+                "o ⚠ diz quando a faixa em si é um problema."
+            ),
+            "columns": ["Verificação", "Leitura", "Status",
+                        "O que significa"],
+            "rows": rows,
+            "formats": {},
+            "note": "Leituras calculadas sobre o último exercício/fechamento "
+                    "disponíveis — sincronize CVM (DFP/ITR) e cotações para "
+                    "renovar.",
+        }]}
+
+

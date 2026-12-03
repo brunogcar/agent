@@ -78,9 +78,27 @@ _TYPE_COLS = ["operacao", "tipo", "cv", "lado", "sentido", "tipodeoperacao",
               "compravenda"]
 _FEES_COLS = ["taxas", "custos", "custostotais", "taxasecustos",
               "taxasdecusto", "custosoperacionais"]
+# [v2.0.14] The TOTAL column (deepseek 4): a "Ticket, Data, Quantidade,
+# Valor Total" export (no unit price) is a COMMON sheet shape — the
+# docstring always promised "a derivable total" that the code never
+# derived. "Valor Total" rides its own synonyms (exact, normalized —
+# it can never collide with the unit-price "valor").
+_TOTAL_COLS = ["valortotal", "valortotaldavenda", "valortotaldacompra",
+               "valordoperacao", "valortotaloperacao", "montante"]
 
-_BUY_WORDS = {"compra", "comprar", "c", "cv", "buy", "b"}
-_SELL_WORDS = {"venda", "vender", "v", "sell", "s"}
+# [v2.0.14] THE OPERAÇÃO RULES (claude 2 — reproduced: "Estorno de
+# compra" booked a BUY): "cv" leaves the VALUE word set (it stays a
+# HEADER synonym — as a value it says "compra E venda", neither side;
+# "C/V" normalizes to "cv" and now reads a row error), "compras"/
+# "vendas" join the exact sets, and any value carrying estorno/
+# cancel/devolução/reversão (or "não"/"nao" — "Não houve compra") is a
+# REVERSAL/NEGATION, never a trade — the exact-words + the unambiguous
+# containment read below send it to the row error ("operação inválida").
+_BUY_WORDS = {"compra", "comprar", "compras", "c", "buy", "b"}
+_SELL_WORDS = {"venda", "vender", "vendas", "v", "sell", "s"}
+_REJECT_SUBSTRINGS = ("estorno", "cancel", "devolu", "revert",
+                      "revers", "nao", "naohouve")
+# _norm strips accents first — the "não"/"nao" pair above covers both.
 
 
 def _clean_num(raw: Any) -> float | None:
@@ -124,6 +142,48 @@ def _clean_int(raw: Any) -> float | None:
     return v
 
 
+def _clean_price(raw: Any) -> float | None:
+    """[v2.0.14] A PRICE/TOTAL read (deepseek 5) — role-aware lone-dot:
+
+    Decimal UNLESS it is exactly the PT-BR thousands form (one dot,
+    3 digits after it, integer part ≥ 1):
+      "1.234"  → 1234.0    (thousands — a R$ 1.234 stock price)
+      "1.23"   → 1.23      (a 2-decimal price)
+      "1.2345" → 1.2345    (a 4-decimal fund/ETF unit price)
+      "0.123"  → 0.123     (integer part < 1 — always decimal)
+
+    The qty rule's ``len(tail) > 2 → strip the dot`` reads "1.2345" as
+    12345 — right for quantities, thousandfold-wrong for a unit price.
+    "R$" prefixes, pt-BR "1.234,56" and EN "1,234.56" pass through the
+    same as _clean_num.
+    """
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    s = re.sub(r"(?i)^(r\$|us\$|brl|usd)\s*", "", str(raw).strip()).strip()
+    s = s.replace(" ", "").replace("\u00a0", "")
+    s = re.sub(r"[^0-9.,\-]", "", s)
+    if not s or not re.search(r"\d", s):
+        return None
+    neg = s.startswith("-")
+    s = s.lstrip("-")
+    if "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    elif s.count(".") > 1:
+        s = s.replace(".", "")
+    elif s.count(".") == 1:
+        head, _, tail = s.partition(".")
+        if head.isdigit() and len(tail) == 3 and int(head) >= 1:
+            s = head + tail       # the 3-digit thousands form
+        # else: keep the dot — a genuine decimal read
+    try:
+        v = float(s)
+    except ValueError:
+        return None
+    return -v if neg else v
+
+
 def _clean_date(raw: Any) -> str | None:
     """dd/mm/yyyy | dd-mm-yyyy | yyyy-mm-dd | datetime → ISO."""
     if raw is None:
@@ -164,17 +224,31 @@ def _clean_ticker(raw: Any) -> str:
 
 
 def _clean_type(raw: Any) -> str | None:
-    """Operação column value → "buy"/"sell" (None keeps the default)."""
+    """Operação column value → "buy"/"sell" (None = row error).
+
+    [v2.0.14] The claude-2 rework (he reproduced "Estorno de compra"
+    booking a BUY — the v2.0.13 integrity rule's own class of
+    corruption, one layer down): the exact sets lost "cv" (as a VALUE
+    it names both sides — the column HEADER keeps it), gained the
+    plurals; any value carrying a reversal/negation word is rejected
+    (None → the row error); the containment fallback survives ONLY
+    for unambiguous phrasal values ("compra à vista" → buy, "venda à
+    vista" → sell) — both words present ("venda e compra") reads the
+    row error (a day-trade row cannot be one book row).
+    """
     t = _norm(raw)
     if not t:
         return None
+    if any(w in t for w in _REJECT_SUBSTRINGS):
+        return None         # estorno/cancelamento/devolução — never a trade
     if t in _BUY_WORDS:
         return "buy"
     if t in _SELL_WORDS:
         return "sell"
-    if "compra" in t:
+    has_buy, has_sell = "compra" in t, "venda" in t
+    if has_buy and not has_sell:
         return "buy"
-    if "venda" in t:
+    if has_sell and not has_buy:
         return "sell"
     return None
 
@@ -221,7 +295,9 @@ def _read_xlsx(data: bytes) -> list[list[Any]]:
 
 def _find_header(rows: list[list[Any]]) -> tuple[int, dict[str, int]] | None:
     """The first row (within the first 25) that maps ticker + date +
-    qty (+ price or a derivable total) — column indexes by role."""
+    qty (+ price, or a TOTAL column the preview derives a price from —
+    [v2.0.14] deepseek 4: the docstring always promised "a derivable
+    total" that the code never derived) — column indexes by role."""
     for i, row in enumerate(rows[:25]):
         cols: dict[str, int] = {}
         for ci, cell in enumerate(row):
@@ -236,11 +312,14 @@ def _find_header(rows: list[list[Any]]) -> tuple[int, dict[str, int]] | None:
                 cols["qty"] = ci
             elif "price" not in cols and n in _PRICE_COLS:
                 cols["price"] = ci
+            elif "total" not in cols and n in _TOTAL_COLS:
+                cols["total"] = ci
             elif "type" not in cols and n in _TYPE_COLS:
                 cols["type"] = ci
             elif "fees" not in cols and n in _FEES_COLS:
                 cols["fees"] = ci
-        if "ticker" in cols and "date" in cols and "qty" in cols:
+        if "ticker" in cols and "date" in cols and "qty" in cols and \
+                ("price" in cols or "total" in cols):
             return i, cols
     return None
 
@@ -301,11 +380,13 @@ def preview_spreadsheet(file_b64: str, filename: str) -> dict[str, Any]:
                           "Quantidade (ex.: Ticket, Data Compra, "
                           "Quantidade, Valor Compra)."}
     hidx, cols = found
-    if "price" not in cols:
+    if "price" not in cols and "total" not in cols:
         return {"ok": False,
                 "_error": "Coluna de valor/preço não encontrada — use "
                           "\"Valor Compra\", \"Valor\", \"Preço\" ou "
-                          "\"Valor Unitário\"."}
+                          "\"Valor Unitário\" — ou uma coluna \"Valor "
+                          "Total\" (o preço por ação é derivado: total "
+                          "÷ quantidade)."}
 
     # [v2.0.13] NO SILENT TRUNCATION (the external review round's
     # openai 1.3 / mistral D-O2): the old slice kept the first 5.000
@@ -333,12 +414,30 @@ def preview_spreadsheet(file_b64: str, filename: str) -> dict[str, Any]:
     tickers: set[str] = set()
     dates: list[str] = []
     total = 0.0
+    total_fees = 0.0          # [v2.0.14] deepseek 11 — the summary's own
     for i, row in enumerate(data_rows):
         line = hidx + 2 + i       # 1-based sheet line (header included)
         tk = _clean_ticker(row[cols["ticker"]] if len(row) > cols["ticker"] else "")
         dt = _clean_date(row[cols["date"]] if len(row) > cols["date"] else None)
         qty = _clean_int(row[cols["qty"]] if len(row) > cols["qty"] else None)
-        price = _clean_num(row[cols["price"]] if len(row) > cols["price"] else None)
+        # [v2.0.14] THE PRICE READ (deepseek 5): role-aware — a lone dot
+        # reads DECIMAL unless it is the 3-digit thousands form
+        # ("1.2345" is a 4-decimal unit price, not 12345). The TOTAL
+        # column uses the same read.
+        price = (_clean_price(row[cols["price"]])
+                 if "price" in cols and len(row) > cols["price"]
+                 else None)
+        # [v2.0.14] The TOTAL column (deepseek 4): no unit price → the
+        # per-share price is DERIVED (total ÷ qty) — the docstring's
+        # always-promised "derivable total" now real. A unit price
+        # column, when present, always wins.
+        derived_from_total = False
+        if price is None and "total" in cols and len(row) > cols["total"] \
+                and qty is not None and qty > 0:
+            row_total = _clean_price(row[cols["total"]])
+            if row_total is not None and row_total >= 0:
+                price = round(row_total / qty, 6)
+                derived_from_total = True
         # [v2.0.13] An INVALID non-empty Operação is a row ERROR, not
         # a silent buy (openai 1.1: a typo "Vneda" imported as a
         # PURCHASE — corrupting quantity, PM and every later read).
@@ -400,22 +499,43 @@ def preview_spreadsheet(file_b64: str, filename: str) -> dict[str, Any]:
             tickers.add(tk)
             dates.append(dt)
             total += qty * price + fees        # type: ignore[operator]
+            total_fees += fees                # [v2.0.14] deepseek 11
         entry["total_br"] = _brl2(row_total)
         entry["price_br"] = _brl2(price) if price is not None else "—"
         entry["date_br"] = _fmt_date(dt) if dt else "—"
-        # [v2.0.13] The Qtd column renders what will actually be
-        # BOOKED (mistral D-O3: the old ":,.0f" rounded 10,5 to "10"
-        # while the commit booked 10,5 — the preview lied about its
-        # own payload). Integral quantities keep the thousands dot
-        # ("1.000"); fractions show their own decimals ("10,5").
+        # [v2.0.14] The fees column (deepseek 11): the preview's row Total
+        # is qty × price (SEM taxas) while the summary's Total includes
+        # them — a user cross-checking the rows against the summary
+        # found them short by the fees with no column explaining why.
+        # The Taxas column + the summary's "(com taxas)" label close the
+        # gap. The DERIVED read (total ÷ qty) also rides the tooltip.
+        entry["fees_br"] = (f"{fees:,.2f}"
+                            .replace(",", "@@").replace(".", ",")
+                            .replace("@@", ".")) if fees else "—"
+        # [v2.0.14] The Qtd column renders what will actually be BOOKED
+        # (mistral D-O3 v2 + claude 8 + mistral E-O2 — the completion):
+        # up to FOUR decimals now (10,001 previews as "10,001" — the old
+        # 2-decimal clip rounded it to "10"), and the "0" trap is gone
+        # (a stray 0,001 cell rendered "0" after the zero-trim — the
+        # fallback keeps the untrimmed form while the value is > 0).
         if qty is None:
             entry["qty_br"] = "—"
         elif float(qty).is_integer():
             entry["qty_br"] = f"{int(qty):,}".replace(",", ".")
         else:
-            entry["qty_br"] = (f"{qty:,.2f}"
-                               .replace(",", "@@").replace(".", ",")
-                               .replace("@@", ".").rstrip("0").rstrip(","))
+            def _q4(v: float) -> str:
+                s = (f"{v:,.4f}"
+                     .replace(",", "@@").replace(".", ",")
+                     .replace("@@", "."))
+                s = s.rstrip("0").rstrip(",")
+                if s in ("", "0") and v > 0:
+                    s = (f"{v:,.4f}"
+                         .replace(",", "@@").replace(".", ",")
+                         .replace("@@", "."))
+                return s
+            entry["qty_br"] = _q4(qty)
+        if derived_from_total:
+            entry["derived_price"] = True
         out_rows.append(entry)
 
     summary: dict[str, Any] = {
@@ -427,6 +547,10 @@ def preview_spreadsheet(file_b64: str, filename: str) -> dict[str, Any]:
         "date_min_br": _fmt_date(min(dates)) if dates else "",
         "date_max_br": _fmt_date(max(dates)) if dates else "",
         "total_br": _brl2(total),
+        # [v2.0.14] The fees sum (deepseek 11) — the summary's Total
+        # includes the fees; the separate sum explains the difference
+        # against the row totals (qty × price).
+        "fees_br": _brl2(round(total_fees, 2)),
     }
     return {"ok": True, "rows": out_rows, "errors": errors,
             "summary": summary}

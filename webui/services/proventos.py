@@ -1129,7 +1129,13 @@ class ProventosService:
             _log_err("proventos.anual price map", e)
             dates, closes = [], []
 
-        # ── table: per-year aggregation (newest first) ──
+        # ── table: per-year aggregation ──
+        # [v2.0.14] OLDEST-FIRST (the user's ask: "table i ordered from
+        # newest to older, i want older to newer"): the DVA table
+        # below was already ASC (the chart's own need), and both year
+        # tables now read the same direction — the timeline reads
+        # top-down with the Δ% column (each year vs its own previous
+        # calendar year, computed order-independently).
         # [v1.28.6 fix 1] Per-type + Total cells ride the DPA range palette
         # (the {text, dpa} cell contract — the client paints the chip).
         # [v1.28.10] Yield no ano wears the DIVIDEND-YIELD ladder chip
@@ -1163,7 +1169,7 @@ class ProventosService:
             t = self._type_totals(events, y)
             totals_by_year[y] = sum(t.values())
             events_by_year[y] = sum(1 for e in events if e["year"] == y)
-        for y in reversed(years):
+        for y in years:          # [v2.0.14] ASC — oldest → newest
             totals = self._type_totals(events, y)
             total = totals_by_year.get(y, 0.0)
             n_events = events_by_year.get(y, 0)

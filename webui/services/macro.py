@@ -129,6 +129,19 @@ _C_REAL = "#0d9488"    # teal    — retorno real
 # scheme "here and other places with TR") — the poupança family's
 # monotonic-UP reading (TR is the poupança formula's own base).
 from skills._colors.tr import tr_range_color as _tr_color
+# [v2.0.14] THE MACRO PAGE'S OWN CHIPS (the user's ask: "most of the
+# KPIs on that page and subtabs didnt get the color scheme applied
+# that we created"): the same ladders the Painel cards + the Mercado
+# pages wear — the juros stance ladder for every rate LEVEL (% a.a.),
+# the inflation monthly/accumulated ladders for IPCA/IGP-M — now chip
+# the macro page's own KPI cards (the overview, juros, inflação,
+# retorno real, focus and curva subtabs). Câmbio/atividade stay plain
+# (no family ladder reads an FX level, a PIB level or a salário).
+from skills._colors.inflation import (
+    inflation_mes_range_color as _imes_color,
+    inflation_acum_range_color as _iacum_color,
+)
+from skills._colors.juros import juros_range_color as _juros_color
 
 # [v1.28.11] the shared cell formatters moved to their ONE home
 # (webui/services/_fmt.py — the spin-off prep round; the aliases keep
@@ -147,6 +160,28 @@ def _tri_br(v_milhoes: Any) -> str:
     if v_milhoes is None:
         return "-"
     return fmt_brl(float(v_milhoes) * 1_000_000.0, suffix=True)
+
+
+def _chip(color: dict | None) -> dict | None:
+    """[v2.0.14] A ladder {bg,color,range} read → the KPI chip payload
+    (the home.py _macro_chip twin — one contract on every surface)."""
+    return ({"bg": color["bg"], "color": color["color"],
+             "range": color["range"]}
+            if color and color.get("bg") else None)
+
+
+def _kpi_chip(label: str, value: Any, tooltip: str,
+              color: dict | None) -> dict[str, Any]:
+    """[v2.0.14] kpi() + the chip when the ladder reads the value.
+
+    The macro-family twin of home.py's _card: the chip paints the
+    LEVEL story (which regime the number sits in); None-valued reads
+    stay plain (no ladder reads a missing number)."""
+    card = kpi(label, value, tooltip)
+    c = _chip(color)
+    if c and value is not None:
+        card["chip"] = c
+    return card
 
 
 def _tr_cell(v: Any) -> Any:
@@ -359,31 +394,56 @@ class MacroService:
         if _sgs_unavailable(selic) and _sgs_unavailable(ipca):
             return _sgs_error_payload()
 
+        # [v2.0.14] The chips ride the SAME ladders the Painel cards
+        # wear (the user's ask: the macro page's KPIs never got the
+        # schemes) — Selic/CDI anualizadas + the IPCA (mês) wear the
+        # juros/inflation level reads. USD/BRL stays plain (no family
+        # ladder reads an FX level).
         kpis: list[dict[str, Any]] = [
-            kpi("Selic (anualizada)", _pct(_annualize(selic.get("value"))),
+            _kpi_chip("Selic (anualizada)", _pct(_annualize(selic.get("value"))),
                 "Taxa Selic diária anualizada (base 252). "
-                f"Ref: {_fmt_date(selic.get('ref_date'))}."),
-            kpi("CDI (anualizada)", _pct(_annualize(cdi.get("value"))),
+                f"Ref: {_fmt_date(selic.get('ref_date'))}.",
+                _juros_color(_annualize(selic.get("value")))),
+            _kpi_chip("CDI (anualizada)", _pct(_annualize(cdi.get("value"))),
                 "CDI diário anualizado (base 252) — taxa das operações "
                 "interbancárias DI. "
-                f"Ref: {_fmt_date(cdi.get('ref_date'))}."),
-            kpi("IPCA (mês)", _pct(ipca.get("value")),
+                f"Ref: {_fmt_date(cdi.get('ref_date'))}.",
+                _juros_color(_annualize(cdi.get("value")))),
+            _kpi_chip("IPCA (mês)", _pct(ipca.get("value")),
                 "Variação mensal do IPCA. "
                 f"Acumulado 12m: {_pct(ipca_12m)}. "
-                f"Ref: {_fmt_date(ipca.get('ref_date'))}."),
+                f"Ref: {_fmt_date(ipca.get('ref_date'))}.",
+                _imes_color(ipca.get("value"))),
             kpi("USD/BRL (ptax)", _brl4(fx.get("value")),
                 "Dólar venda — taxa ptax. "
                 f"Ref: {_fmt_date(fx.get('ref_date'))}."),
         ]
 
+        # [v2.0.14] The Indicadores Atuais table rides the same chips
+        # where a family ladder reads the row: the rate levels (% a.a.)
+        # wear the juros stance ladder, the monthly/12m inflation reads
+        # wear the inflation ladders, the TR keeps its own. A {text,
+        # chip} cell (the generic chip-cell contract — the TR row's own
+        # shape) paints it.
+        def _chip_cell(text: str, color: dict | None) -> Any:
+            c = _chip(color)
+            return {"text": text, "chip": c} if c else text
+
+        def _jcell(v: Any) -> Any:
+            """A % a.a. level read → the juros ladder cell."""
+            return _chip_cell(_pct(v), _juros_color(v))
+
         rows: list[list[Any]] = []
         for label, res, fmt in [
-            ("Selic (anualizada)", selic, lambda v: _pct(_annualize(v))),
+            ("Selic (anualizada)", selic,
+             lambda v: _jcell(_annualize(v))),
             ("Selic diária", selic, lambda v: _pct(v, 6)),
-            ("CDI (anualizada)", cdi, lambda v: _pct(_annualize(v))),
+            ("CDI (anualizada)", cdi,
+             lambda v: _jcell(_annualize(v))),
             ("CDI diária", cdi, lambda v: _pct(v, 6)),
-            ("Meta Selic (Copom)", meta, lambda v: _pct(v)),
-            ("IPCA (mês)", ipca, lambda v: _pct(v)),
+            ("Meta Selic (Copom)", meta, _jcell),
+            ("IPCA (mês)", ipca,
+             lambda v: _chip_cell(_pct(v), _imes_color(v))),
             # Synthetic rows for the computed acumulado 12m values —
             # "status": "ok" is REQUIRED (the loop's ok-check is what
             # decides value vs "-"; the None check below still degrades
@@ -391,12 +451,13 @@ class MacroService:
             ("IPCA (acumulado 12m)", {"status": "ok",
                                       "value": ipca_12m,
                                       "ref_date": ipca.get("ref_date")},
-             lambda v: _pct(v)),
-            ("IGP-M (mês)", _last(IGPM_MENSAL), lambda v: _pct(v)),
+             lambda v: _chip_cell(_pct(v), _iacum_color(v))),
+            ("IGP-M (mês)", _last(IGPM_MENSAL),
+             lambda v: _chip_cell(_pct(v), _imes_color(v))),
             ("IGP-M (acumulado 12m)", {"status": "ok",
                                        "value": igpm_12m,
                                        "ref_date": _last(IGPM_MENSAL).get("ref_date")},
-             lambda v: _pct(v)),
+             lambda v: _chip_cell(_pct(v), _iacum_color(v))),
             ("USD/BRL (ptax)", fx, _brl4),
             # [v2.0.13] The TR cell carries the TR's own ladder chip (the
             # user's ask — apply the TR scheme everywhere the TR shows):
@@ -462,21 +523,28 @@ class MacroService:
                 tr_kpi["chip"] = {"bg": _c["bg"], "color": _c["color"],
                                   "range": _c["range"]}
         kpis = [
-            kpi("Selic (a.a.)", _pct(_annualize(s_last.get("value"))),
+            # [v2.0.14] The rate levels wear the juros stance ladder
+            # (the same chips the Painel cards + the Mercado Juros pages
+            # wear — the user's ask).
+            _kpi_chip("Selic (a.a.)", _pct(_annualize(s_last.get("value"))),
                 "Selic diária anualizada (base 252). "
                 f"Diária: {_pct(s_last.get('value'), 6)} · "
-                f"ref: {_fmt_date(s_last.get('ref_date'))}."),
-            kpi("CDI (a.a.)", _pct(_annualize(c_last.get("value"))),
+                f"ref: {_fmt_date(s_last.get('ref_date'))}.",
+                _juros_color(_annualize(s_last.get("value")))),
+            _kpi_chip("CDI (a.a.)", _pct(_annualize(c_last.get("value"))),
                 "CDI diário anualizado (base 252). "
-                f"Ref: {_fmt_date(c_last.get('ref_date'))}."),
-            kpi("Meta Selic (Copom)", _pct(m_last.get("value")),
+                f"Ref: {_fmt_date(c_last.get('ref_date'))}.",
+                _juros_color(_annualize(c_last.get("value")))),
+            _kpi_chip("Meta Selic (Copom)", _pct(m_last.get("value")),
                 "Meta definida pelo Copom. "
-                f"Ref: {_fmt_date(m_last.get('ref_date'))}."),
+                f"Ref: {_fmt_date(m_last.get('ref_date'))}.",
+                _juros_color(m_last.get("value"))),
             tr_kpi,
-            kpi("Selic acumulada no mês (base 252)",
+            _kpi_chip("Selic acumulada no mês (base 252)",
                 _pct(a_last.get("value")),
                 "Selic acumulada no mês, anualizada. "
-                f"Ref: {_fmt_date(a_last.get('ref_date'))}."),
+                f"Ref: {_fmt_date(a_last.get('ref_date'))}.",
+                _juros_color(a_last.get("value"))),
         ]
 
         sections: list[dict[str, Any]] = []
@@ -572,17 +640,25 @@ class MacroService:
         i_last = i_enr[-1] if i_enr else {}
         g_last = g_enr[-1] if g_enr else {}
 
+        # [v2.0.14] The inflation reads wear the inflation ladders —
+        # the monthly ladder reads (mês), the accumulated ladder reads
+        # (12m) — the same chips the Painel cards + the Mercado
+        # Inflação pages wear (the user's ask).
         kpis = [
-            kpi("IPCA (mês)", _pct(i_last.get("value")),
+            _kpi_chip("IPCA (mês)", _pct(i_last.get("value")),
                 f"Ref: {_fmt_month(i_last.get('ref_date'))}. "
-                f"Acumulado 12m: {_pct(i_last.get('acum_12m'))}."),
-            kpi("IPCA (acumulado 12m)", _pct(i_last.get("acum_12m")),
-                "Acumulado composto das variações mensais dos últimos 12 meses."),
-            kpi("IGP-M (mês)", _pct(g_last.get("value")),
+                f"Acumulado 12m: {_pct(i_last.get('acum_12m'))}.",
+                _imes_color(i_last.get("value"))),
+            _kpi_chip("IPCA (acumulado 12m)", _pct(i_last.get("acum_12m")),
+                "Acumulado composto das variações mensais dos últimos 12 meses.",
+                _iacum_color(i_last.get("acum_12m"))),
+            _kpi_chip("IGP-M (mês)", _pct(g_last.get("value")),
                 f"Ref: {_fmt_month(g_last.get('ref_date'))}. "
-                f"Acumulado 12m: {_pct(g_last.get('acum_12m'))}."),
-            kpi("IGP-M (acumulado 12m)", _pct(g_last.get("acum_12m")),
-                "Acumulado composto das variações mensais dos últimos 12 meses."),
+                f"Acumulado 12m: {_pct(g_last.get('acum_12m'))}.",
+                _imes_color(g_last.get("value"))),
+            _kpi_chip("IGP-M (acumulado 12m)", _pct(g_last.get("acum_12m")),
+                "Acumulado composto das variações mensais dos últimos 12 meses.",
+                _iacum_color(g_last.get("acum_12m"))),
         ]
 
         sections: list[dict[str, Any]] = []
@@ -800,11 +876,18 @@ class MacroService:
         infl = i_last.get("acum_12m")
         real = _fisher(nominal, infl)
 
+        # [v2.0.14] The Selic nominal + the IPCA 12m wear their own
+        # ladders (the same chips the Painel cards wear); the Fisher
+        # REAL rate stays plain — the juros ladder reads a NOMINAL
+        # stance, and painting a real rate with it would misread (a 5%
+        # real rate is high, not "Baixa").
         kpis = [
-            kpi("Selic nominal (a.a.)", _pct(nominal),
-                f"Ref: {_fmt_date(s_last.get('ref_date'))}."),
-            kpi("IPCA acumulado 12m", _pct(infl),
-                f"Ref: {_fmt_month(i_last.get('ref_date'))}."),
+            _kpi_chip("Selic nominal (a.a.)", _pct(nominal),
+                f"Ref: {_fmt_date(s_last.get('ref_date'))}.",
+                _juros_color(nominal)),
+            _kpi_chip("IPCA acumulado 12m", _pct(infl),
+                f"Ref: {_fmt_month(i_last.get('ref_date'))}.",
+                _iacum_color(infl)),
             kpi("Retorno real (Fisher)", _pct(real),
                 "(1 + Selic) / (1 + IPCA 12m) − 1. Positivo = o dinheiro "
                 "rende acima da inflação; negativo = o poder de compra é "
@@ -887,13 +970,22 @@ class MacroService:
                 continue
 
             latest = obs[0]     # sorted DESC by survey date
-            kpis.append(kpi(
+            # [v2.0.14] The median KPIs wear the family ladders where one
+            # reads the value: the IPCA expectations are 12-month-ahead
+            # accumulated reads → the inflation accumulated ladder; the
+            # Selic expectations are % a.a. levels → the juros ladder.
+            # The Câmbio median stays plain (no ladder reads FX).
+            mediana = latest.get("mediana")
+            _med_color = (
+                _iacum_color(mediana) if indicador == "IPCA" else
+                _juros_color(mediana) if indicador == "Selic" else None)
+            kpis.append(_kpi_chip(
                 f"{indicador} (mediana)",
                 _fmt_focus(latest.get("mediana"), unit),
                 f"Ref: {latest.get('data_referencia', '-')} · "
                 f"{latest.get('numero_respondentes', '-')} respondentes · "
                 f"pesquisa de {_fmt_date(latest.get('data'))}.",
-            ))
+                _med_color))
 
             asc = sorted([o for o in obs if o.get("data")],
                          key=lambda o: o["data"])
@@ -955,8 +1047,12 @@ class MacroService:
             # Partial: SGS ok + Focus missing → KPI atual + nota.
             return {
                 "status": "ok",
-                "kpis": [kpi("Selic atual (Meta Copom)", _pct(current),
-                             f"Ref: {_fmt_date(meta.get('ref_date'))}.")],
+                # [v2.0.14] The Meta Copom level wears the juros ladder
+                # (the same chip the juros subtab's card wears).
+                "kpis": [_kpi_chip(
+                    "Selic atual (Meta Copom)", _pct(current),
+                    f"Ref: {_fmt_date(meta.get('ref_date'))}.",
+                    _juros_color(current))],
                 "sections": [_err_note(
                     "Curva de Juros",
                     "expectativas Focus indisponíveis — sincronize a fonte "
@@ -977,28 +1073,34 @@ class MacroService:
             return _focus_error_payload()
 
         points = [latest_by_year[y] for y in years]
+        # [v2.0.14] The curve's rate levels (% a.a.) wear the juros
+        # ladder — atual, esperada e longo prazo read the same stance
+        # chips every other rate card wears (the user's ask: the color
+        # schemes reach this page's KPIs).
         kpis = [
-            kpi("Selic atual (Meta Copom)", _pct(current),
-                f"Ref: {_fmt_date(meta.get('ref_date'))}."),
+            _kpi_chip("Selic atual (Meta Copom)", _pct(current),
+                f"Ref: {_fmt_date(meta.get('ref_date'))}.",
+                _juros_color(current)),
         ]
         next_year = str(_dt.now().year + 1)
         p_next = next((p for p in points if p.get("data_referencia") ==
                        next_year), None)
-        kpis.append(kpi(
+        kpis.append(_kpi_chip(
             f"Selic esperada {next_year}",
             _pct(p_next.get("mediana")) if p_next else "-",
             f"Mediana Focus. Ref: {next_year}."
             + (f" Pesquisa de {_fmt_date(p_next.get('data'))}."
-               if p_next else "")))
+               if p_next else ""),
+            _juros_color(p_next.get("mediana") if p_next else None)))
         long_year = str(_dt.now().year + 5)
         p_long = next((p for p in points if p.get("data_referencia") ==
                        long_year), None) or points[-1]
-        kpis.append(kpi(
+        kpis.append(_kpi_chip(
             f"Selic longo prazo ({p_long.get('data_referencia')})",
             _pct(p_long.get("mediana")),
             f"Mediana Focus. Ref: {p_long.get('data_referencia')}. "
             f"Pesquisa de {_fmt_date(p_long.get('data'))}.",
-        ))
+            _juros_color(p_long.get("mediana"))))
 
         # Chart — years on x (NOT a date axis; no range selector: this is a
         # forward-looking curve, not a historical range).

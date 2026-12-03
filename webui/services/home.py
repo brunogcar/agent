@@ -511,7 +511,8 @@ class HomeService:
             o = (ddm_hist.get(slug_key) or {}).get("observations") or []
             return o[-2].get(field) if len(o) >= 2 else None
 
-        def _delta(now: Any, prev: Any) -> dict[str, Any] | None:
+        def _delta(now: Any, prev: Any, decimals: int = 2,
+                   threshold: float = 5e-3) -> dict[str, Any] | None:
             """The signed percentage-point rider: "+0,25 p.p." green /
             "−0,12 p.p." red / None when nothing to compare.
 
@@ -526,17 +527,27 @@ class HomeService:
             sign-based. The chips now color by the SIGN everywhere —
             the inflation LEVEL story stays told by the faixa chip
             right beside (the ladder that paints high inflation red
-            still reads the level)."""
+            still reads the level).
+
+            [v2.0.14] ``decimals``/``threshold`` (claude 5 + mistral
+            E-S3, both right): the TR moves hundredths of a
+            percentage point month to month — 0,1715 → 0,1691 is
+            −0,0024 p.p., and the shared 5e-3 gate + the 2-decimal
+            text swallowed every real TR move (the chip only rendered
+            when the move crossed ±0,005, and then read "+0,01 p.p."
+            — noise). The TR call now rides decimals=4 and a 5e-5
+            gate; every other card keeps the 2-decimal look.
+            """
             if now is None or prev is None:
                 return None
             try:
                 d = float(now) - float(prev)
             except (TypeError, ValueError):
                 return None
-            if abs(d) < 5e-3:
+            if abs(d) < threshold:
                 return None
-            return {"text": (f"{d:+.2f}".replace(".", ",") + " p.p.")
-                              .replace("-", "−"),
+            return {"text": (f"{d:+.{decimals}f}".replace(".", ",") +
+                             " p.p.").replace("-", "−"),
                     "dir": 1 if d > 0 else -1}
 
 
@@ -765,7 +776,12 @@ class HomeService:
                      f"Ref: {_sgs_ref('tr')}.") ))
                 if v is not None:
                     kpis[-1]["chip"] = _macro_chip(_tr_color(v))
-                    _d = _delta(v, _prev_daily("tr"))
+                    # [v2.0.14] FOUR decimals + the TR-sized threshold
+                    # (claude 5 + mistral E-S3): the TR moves ±0,003 a
+                    # month — the shared 2-decimal/5e-3 gate suppressed
+                    # every real move.
+                    _d = _delta(v, _prev_daily("tr"), decimals=4,
+                                threshold=5e-5)
                     if _d:
                         kpis[-1]["delta"] = _d
             elif k == "ipca_mes":

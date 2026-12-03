@@ -19,7 +19,12 @@ partial re-renders with the right initial subtab) + hx-push-url the page
 URL. The Alpine x-data keeps only the INITIAL pane visibility (the
 server renders the right subtab context — no client switching anymore).
 The root's data-subtab drives bootCompanyTabs() (app.js) — the ACTIVE
-pane loads, not always the old hardcoded first. #}
+pane loads, not always the old hardcoded first.
+
+[v2.0.14] THIRD subtab: Red Flags — the user's ask (the table that
+lived crammed at the bottom of the Visão Geral becomes its own tab,
+with FULL untruncated detail + per-check explanations). Renders
+through the generic /sections/financials:red_flags adapter. #}
 <div class="tab-financials" x-data="{ subtab: '{{ subtab or 'visao_geral' }}' }" data-subtab="{{ subtab or 'visao_geral' }}">
   <nav class="subtab-nav">
     <a class="subtab-btn{{ ' active' if (subtab or 'visao_geral') == 'visao_geral' else '' }}"
@@ -28,6 +33,9 @@ pane loads, not always the old hardcoded first. #}
     <a class="subtab-btn{{ ' active' if subtab == 'demonstracoes' else '' }}"
        data-nav-sub="demonstracoes"
        href="/webui/company/{{ ticker }}/financeiro/demonstracoes">Demonstrações</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'red_flags' else '' }}"
+       data-nav-sub="red_flags"
+       href="/webui/company/{{ ticker }}/financeiro/red-flags">Red Flags</a>
   </nav>
 
   {# ── Visão Geral subtab ── #}
@@ -37,6 +45,11 @@ pane loads, not always the old hardcoded first. #}
 
   {# ── Demonstrações subtab ── #}
   <div x-show="subtab === 'demonstracoes'"{{ ' style="display: none;"' if (subtab or 'visao_geral') != 'demonstracoes' else '' }} id="tab-fin-demonstracoes" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── [v2.0.14] Red Flags subtab ── #}
+  <div x-show="subtab === 'red_flags'"{{ ' style="display: none;"' if (subtab or 'visao_geral') != 'red_flags' else '' }} id="tab-fin-red-flags" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
 </div>

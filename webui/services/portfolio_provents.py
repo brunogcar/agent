@@ -444,7 +444,67 @@ def agenda_report(scope: str) -> dict[str, Any]:
             if not (future_ex or future_pay):
                 continue        # already ex and already paid
             if not pay:
-                continue        # no cash date to schedule — not a calendar row
+                # [v2.0.14] deepseek 6 — an ANNOUNCED event with a future
+                # ex-date but no published payment date used to vanish
+                # from the Agenda entirely (the "what is coming?" view —
+                # the one surface where it belongs), while the Proventos
+                # KPI correctly showed it as "A receber / a anunciar".
+                # The row now stays, sorted AFTER every dated row (the
+                # "9999" sort key), its pay cell reading "—" with the
+                # own status explaining it. The cash totals still
+                # exclude it (no date to schedule money).
+                if not future_ex or rate is None:
+                    continue    # past-ex with no pay date AND no future
+                                # entitlement — nothing coming
+                for acc in accounts:
+                    acc_txs = [t for t in txs
+                               if t.get("account_id") == acc["id"]]
+                    if not acc_txs:
+                        continue
+                    ladder = svc._ticker_ladder(acc_txs, tk)
+                    if not ladder:
+                        continue
+                    dates_l = [r["date"] for r in ladder]
+                    qty = _qty_at(ladder, dates_l, today)
+                    if abs(qty) < 1e-9:
+                        continue
+                    is_short = qty < 0.0
+                    gross = rate * qty
+                    is_jcp = "jcp" in str(ev.get("type") or "").lower()
+                    net = gross * (1.0 - 0.15) if is_jcp else gross
+                    user = user_by_id.get(acc.get("user_id"))
+                    label = " · ".join(x for x in (
+                        user["name"] if user else None,
+                        acc.get("name")) if x)
+                    rows.append({
+                        "ticker": tk,
+                        "name": (snap["tickers"].get(tk)
+                                 or {}).get("name") or tk,
+                        "account": label,
+                        "ex_br": _fmt_date(ex) if ex else "—",
+                        "pay_br": "—",
+                        "pay": "9999-12-31",   # sorts after dated rows
+                        "ex": ex,
+                        "type": ev.get("type") or "—",
+                        "type_key": ev.get("type_key") or "",
+                        "source": ev.get("source") or "b3",
+                        "qty": qty,
+                        "qty_br": fmt_num(qty, decimals=0)
+                        if float(qty).is_integer() else
+                        fmt_num(qty, decimals=2),
+                        "rate_br": fmt_num(rate,
+                                           decimals=4 if rate < 1 else 2),
+                        "net": round(net, 2),
+                        "gross_br": _brl(gross),
+                        "net_br": _brl(net),
+                        "firm": False,
+                        "short": is_short,
+                        "no_pay_date": True,
+                        "status": (
+                            "anunciado — data de pagamento a definir; a "
+                            "posição na data com é o que valerá"),
+                    })
+                continue
             for acc in accounts:
                 acc_txs = [t for t in txs
                            if t.get("account_id") == acc["id"]]
@@ -504,31 +564,67 @@ def agenda_report(scope: str) -> dict[str, Any]:
                 })
     rows.sort(key=lambda r: (r["pay"], r["ticker"], r["account"]))
 
+    # [v2.0.14] The no-pay-date rows (deepseek 6) sit AFTER every dated
+    # row (their "9999" key) but do NOT enter the cash totals — the
+    # receivable/payable sums stay a schedule-of-money read; the
+    # no-date rows are announcements, and the Proventos view already
+    # counts them in "A receber".
+    dated = [r for r in rows if not r.get("no_pay_date")]
+
     # [v2.0.10] Receivable and payable split — the shorts' obligations
     # no longer net silently inside "A receber" (openai 1.2's minimal
     # fix: show receivable and payable totals separately).
-    total_recv = math.fsum(r["net"] for r in rows if not r.get("short"))
-    total_pay = math.fsum(-r["net"] for r in rows if r.get("short"))
+    total_recv = math.fsum(r["net"] for r in dated if not r.get("short"))
+    total_pay = math.fsum(-r["net"] for r in dated if r.get("short"))
     horizon = (date.today() + _AGENDA_HORIZON).isoformat()
-    next30_net = math.fsum(r["net"] for r in rows if r["pay"] <= horizon)
+    next30_net = math.fsum(r["net"] for r in dated
+                          if not r.get("no_pay_date")
+                          and r["pay"] <= horizon)
     # [v2.0.13] The "próximo pagamento" card (minimax's old suggestion,
     # re-ranked by this round): the table's first row — date + ticker +
     # líquido of the NEXT payment — is the one-glance answer a daily
     # investor wants; the aggregate cards never named it.
-    next_row = next((r for r in rows if not r.get("short")), None)
+    # [v2.0.14] claude 6 — the card now aggregates EVERY row that shares
+    # the first (pay, ticker): the same distribution held in two accounts
+    # (or a user-wide scope spanning them) used to show only the first
+    # account's líquido, understating the headline; the card shows the
+    # summed líquido + the account count rides the tooltip. And mistral
+    # E-S2 — a past-due pending payment (pay < today) reads its own
+    # "(pendente desde dd/mm)" suffix, so an overdue receivable doesn't
+    # dress as a future one.
+    next_group = [r for r in dated if not r.get("short")][:1]
+    next_row = next_group[0] if next_group else None
+    next_value: str = "—"
+    next_tip = ("Nenhum pagamento a receber agendado (shorts pagam — "
+                "veja A pagar).")
+    if next_row:
+        group = [r for r in dated
+                 if not r.get("short")
+                 and r["pay"] == next_row["pay"]
+                 and r["ticker"] == next_row["ticker"]]
+        net_sum = math.fsum(r["net"] for r in group)
+        next_value = f"{_brl(net_sum)} · {next_row['ticker']} · {next_row['pay_br']}"
+        past_due = next_row["pay"] < today
+        if past_due:
+            next_value += (f" (pendente desde "
+                           f"{next_row['pay_br']})")
+        next_tip = ("O próximo pagamento a RECEBER (líquido estimado "
+                    "somado nas contas do escopo, ticker e data)"
+                    + (f" — {len(group)} conta(s)"
+                       if len(group) > 1 else "")
+                    + (" — a data já passou sem o crédito; o valor "
+                       "permanece em A receber até o pagamento."
+                       if past_due else "")
+                    + ".")
     kpis = [
         {"label": "Eventos futuros", "value": str(len(rows)),
          "tooltip": "Eventos com data de pagamento futura para os tickers "
                     "que este escopo mantém hoje (data com futura OU data "
-                    "com passada com pagamento pendente)."},
+                    "com passada com pagamento pendente) — inclui os "
+                    "anunciados sem data de pagamento (últimas linhas)."},
         {"label": "Próximo pagamento",
-         "value": (f"{next_row['net_br']} · {next_row['ticker']} · "
-                   f"{next_row['pay_br']}") if next_row else "—",
-         "tooltip": "O próximo pagamento a RECEBER (líquido estimado, "
-                    "ticker e data) — a primeira linha da tabela abaixo "
-                    "em um cartão." if next_row else
-                    "Nenhum pagamento a receber agendado (shorts pagam — "
-                    "veja A pagar)."},
+         "value": next_value,
+         "tooltip": next_tip},
         {"label": "A receber (líquido)",
          "value": _brl(total_recv) if rows else _brl(0.0),
          "tooltip": "Soma do valor LÍQUIDO estimado dos eventos futuros "
@@ -552,8 +648,10 @@ def agenda_report(scope: str) -> dict[str, Any]:
         "que conta é a posição na data com); data com passada ⇒ a "
         "quantidade é a posição NA data com (direito garantido).",
         "JCP: o líquido desconta o IRRF de 15%; dividendo já é líquido.",
-        "Agenda = eventos com DATA DE PAGAMENTO conhecida; valores "
-        "anunciados sem data entram quando o pagador publicar.",
+        # [v2.0.14] deepseek 6 — the no-date rows ARE on the Agenda now.
+        "Linhas com pagamento em \"—\": eventos anunciados (data com "
+        "futura) cuja data de pagamento o pagador ainda não publicou — "
+        "entram nos totais quando a data sair.",
     ]
     if not any_db:
         notes.insert(0, "Sem eventos no dividends.db — sincronize a fonte "

@@ -2468,32 +2468,96 @@ class PortfolioService:
                         "(limite 5.000 linhas)."}
 
             fname = str(body.get("file_name") or "planilha").strip()[:80]
-            # [v2.0.13] The dedup key is CONTENT-AWARE (mistral D-B1): the
-            # old key was filename-only ("PLANILHA", fname, ""), so the
-            # preview's own promise — "corrija a planilha e reenvie para
-            # importá-las" — was dead: the corrected file hit the 409 and
-            # only a rename (or a full undo) could get it in. The hash
-            # rides the nota row's content_hash field (the display fields
-            # stay clean — nota=fname, pregao="" — the Pregão column
-            # still renders "—"); same content → same hash → still
-            # refused; corrected content → new hash → accepted.
+            # [v2.0.14] THE PER-ROW DEDUP REWORK (claude 1's reproduced
+            # double-booking + openai 1's legacy hole, both real):
+            #
+            # - v2.0.13's hash gate compared the WHOLE posted payload:
+            #   the client posts only the preview's OK rows, so a file
+            #   with one bad row imported 3 of 4 rows; the corrected
+            #   re-send carried a different hash → the gate waved it in
+            #   → all 4 rows booked → the 3 good ones TWICE (PETR4 qty
+            #   200 instead of 100 — claude reproduced it end to end).
+            # - The same gate, on legacy notes (no content_hash —
+            #   v2.0.11/12 never wrote one), returned the 409 for EVERY
+            #   replacement (openai 1): ``None not in (None, hash)`` is
+            #   False, so the legacy same-name row fell through to the
+            #   refusal even for corrected content.
+            #
+            # The rework — the 409 survives ONLY for genuinely identical
+            # content (same hash anywhere, or a re-send where every row
+            # is already booked); otherwise the fix-and-resend /
+            # growing-export path per-row DEDUPs against the rows the
+            # same-name note already booked ((account, ticker, type,
+            # qty, price, date) fingerprints): repeated rows skip as
+            # "já importadas", only genuinely NEW rows book, and the
+            # prior note gains them (one file = one nota row = one
+            # ↩️ Desfazer).
             rows_hash = hashlib.sha1(
                 json.dumps(rows, sort_keys=True,
                            ensure_ascii=False).encode("utf-8")
             ).hexdigest()[:10]
             key = self._nota_key("PLANILHA", fname, "")
-            for n in store.get("notas") or []:
+
+            same_key_notes = [
+                n for n in store.get("notas") or []
                 if self._nota_key(n.get("broker_cnpj"), n.get("nota"),
-                                  n.get("pregao")) == key:
-                    if n.get("content_hash") not in (None, rows_hash):
-                        continue    # same file name, FIXED content — the
-                                    # promised fix-and-resend path
+                                  n.get("pregao")) == key
+            ]
+            # Identical content anywhere (same trades) → the 409, as
+            # always. A different-ACCOUNT note with the same content is
+            # the same trades too — importing the same file twice into
+            # two accounts double-books by construction.
+            for n in same_key_notes:
+                if n.get("content_hash") == rows_hash:
                     return {"ok": False, "status": 409,
                             "_error": "Esta planilha já foi importada "
                             f"({n.get('nota')} · conta "
                             f"{(self._account(store, n.get('account_id')) or {}).get('name', '—')})"
                             " — use ↩️ Desfazer na lista de notas se "
                             "quiser refazer."}
+
+            prior = next((n for n in same_key_notes
+                          if n.get("account_id") == account["id"]), None)
+            skipped_already = 0
+            if prior is not None:
+                # The fix-and-resend / growing-export path: fingerprints
+                # of every row THIS note already booked.
+                prior_ids = set(prior.get("tx_ids") or [])
+                tx_by_id = {t.get("id"): t for t in store.get("txs") or []
+                            if t.get("id") in prior_ids}
+
+                def _fp(t: dict) -> tuple:
+                    return (str(t.get("account_id") or ""),
+                            str(t.get("ticker") or "").upper(),
+                            str(t.get("type") or ""),
+                            round(float(t.get("quantity") or 0.0), 6),
+                            round(float(t.get("price") or 0.0), 6),
+                            str(t.get("date") or ""))
+
+                booked = {_fp(t) for t in tx_by_id.values()}
+                kept_rows: list[dict] = []
+                for t in rows:
+                    if not isinstance(t, dict):
+                        continue
+                    incoming = (account["id"],
+                                str(t.get("ticker") or "").upper(),
+                                str(t.get("type") or "buy"),
+                                round(float(t.get("quantity") or 0.0), 6),
+                                round(float(t.get("price") or 0.0), 6),
+                                str(t.get("date") or ""))
+                    if incoming in booked:
+                        skipped_already += 1
+                    else:
+                        kept_rows.append(t)
+                if not kept_rows:
+                    return {"ok": False, "status": 409,
+                            "_error": "Nenhuma linha nova — todas as linhas "
+                            "desta planilha já estão no livro "
+                            f"({prior.get('nota')} · conta "
+                            f"{(self._account(store, prior.get('account_id')) or {}).get('name', '—')})"
+                            " — use ↩️ Desfazer na lista de notas se "
+                            "quiser refazer."}
+                rows = kept_rows
 
             # Validate every row BEFORE writing anything (all-or-nothing).
             fields_rows: list[dict] = []
@@ -2520,7 +2584,6 @@ class PortfolioService:
             if errs:
                 return {"ok": False, "errors": {"rows": errs}}
 
-            nota_id = _new_id()
             tx_ids: list[str] = []
             seq = self._next_seq(store)
             stamp = date.today().isoformat() + "T" + \
@@ -2534,30 +2597,50 @@ class PortfolioService:
                 seq += 1
                 store["txs"].append(tx)
                 self._ensure_ticker_meta(store, tx["ticker"])
-            store.setdefault("notas", []).append({
-                "id": nota_id,
-                "broker": "Planilha (CSV/XLSX)",
-                "broker_cnpj": key[0],
-                "nota": key[1], "pregao": key[2],
-                # [v2.0.13] the content hash (the dedup key's third leg —
-                # see the 409 gate above): "PLANILHA" + fname + hash.
-                "content_hash": rows_hash,
-                "client_name": "",
-                "account_id": account["id"],
-                "tx_ids": tx_ids, "trade_count": len(tx_ids),
-                # [v2.0.13] the REAL taxas sum (mistral D-O1): the old
-                # hardcoded 0.0 read "R$ 0,00" in the Notas list for
-                # every import that DID carry fees (the nota path sums
-                # its own fees — the house precedent).
-                "fees_total": round(math.fsum(
-                    f.get("fees") or 0.0 for f in fields_rows), 2),
-                "irrf": None,
-                "imported_at": stamp,
-            })
+            fees_sum = round(math.fsum(
+                f.get("fees") or 0.0 for f in fields_rows), 2)
+            if prior is not None:
+                # [v2.0.14] One file = ONE nota row: the fix-and-resend
+                # path GROWS the prior note (the new tx_ids join it, so
+                # one ↩️ Desfazer removes the whole file's booking), the
+                # content hash advances to the newest payload, and the
+                # counters stay honest.
+                prior["tx_ids"] = list(prior.get("tx_ids") or []) + tx_ids
+                prior["content_hash"] = rows_hash
+                prior["trade_count"] = len(prior["tx_ids"])
+                prior["fees_total"] = round(
+                    (prior.get("fees_total") or 0.0) + fees_sum, 2)
+                prior["imported_at"] = stamp
+                nota_id = prior["id"]
+            else:
+                nota_id = _new_id()
+                store.setdefault("notas", []).append({
+                    "id": nota_id,
+                    "broker": "Planilha (CSV/XLSX)",
+                    "broker_cnpj": key[0],
+                    "nota": key[1], "pregao": key[2],
+                    # [v2.0.13] the content hash (the dedup key's third
+                    # leg — see the 409 gate above): "PLANILHA" + fname
+                    # + hash.
+                    "content_hash": rows_hash,
+                    "client_name": "",
+                    "account_id": account["id"],
+                    "tx_ids": tx_ids, "trade_count": len(tx_ids),
+                    # [v2.0.13] the REAL taxas sum (mistral D-O1): the
+                    # old hardcoded 0.0 read "R$ 0,00" in the Notas list
+                    # for every import that DID carry fees (the nota
+                    # path sums its own fees — the house precedent).
+                    "fees_total": fees_sum,
+                    "irrf": None,
+                    "imported_at": stamp,
+                })
             self._save()
         self._syslog("info", f"planilha {fname} importada: "
-                             f"{len(tx_ids)} transações")
-        return {"ok": True, "created": len(tx_ids), "nota_id": nota_id}
+                             f"{len(tx_ids)} transações"
+                             + (f" ({skipped_already} já no livro)"
+                                if skipped_already else ""))
+        return {"ok": True, "created": len(tx_ids), "nota_id": nota_id,
+                "skipped_already": skipped_already}
 
 
     # ════════════════════════════════════════════════════════════════════════

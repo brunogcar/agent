@@ -261,6 +261,12 @@ def _register_builtins() -> None:
              family="valuation", label="Valuation — Fundamentos")
     register("valuation:all", _bind(ValuationService, "all_metrics"),
              family="valuation", label="Valuation — Todas as métricas")
+    # [v2.0.14] The user's ask ("possibly create a valuation red flag
+    # subtab as well") — the valuation/risk reads over the same ratios
+    # dict (losses, negative equity/EBITDA, leverage, liquidity, payout,
+    # growth, price-vs-DCF), chipped with the family ladders.
+    register("valuation:red_flags", _bind(ValuationService, "red_flags"),
+             family="valuation", label="Valuation — Red Flags")
 
     # Proventos — overview/anual are generic; histórico has a custom
     # client renderer (pills, filters, sortable columns).
@@ -295,6 +301,13 @@ def _register_builtins() -> None:
              _bind(FinancialsService, "statements"),
              family="financials", label="Financeiro — Demonstrações",
              generic=False)
+    # [v2.0.14] The user's ask: the Red Flags Contábeis table split out
+    # of the financeiro Visão Geral into its own subtab (full untruncated
+    # detail + per-check explanations). Generic renderer (kpis +
+    # sections — the FLAT contract).
+    register("financials:red_flags",
+             _bind(FinancialsService, "red_flags_view"),
+             family="financials", label="Financeiro — Red Flags")
 
     # [v1.8] Opções — the reorganized options dashboard (reference:
     # skills/b3/options static report + PETR4_options_dashboard.html).

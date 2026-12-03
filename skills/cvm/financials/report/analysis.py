@@ -27,6 +27,7 @@ def build_red_flags_section(
     dfc_result: dict,
     dva_result: dict,
     annual_periods: list[dict],
+    full_detail: bool = False,
 ) -> dict:
     """[new commit] F14 — Accounting red flags (appended to Overview tab).
 
@@ -44,6 +45,11 @@ def build_red_flags_section(
         bpa_result, bpp_result, dre_result, dfc_result, dva_result:
             statement-mode results (each with ``periods`` list).
         annual_periods: list of annual period dicts (for FCO trend check).
+        full_detail: [v2.0.14] the WebUI Red Flags subtab's ask ("explain
+            eventual warnings") — the summary column keeps every warning
+            UNTRUNCATED (the Overview's compact box keeps the 220-char
+            clip for its one-line read; the dedicated subtab is where
+            the full text lives).
 
     Returns:
         A ``type: "table"`` section with one row per check (pass/fail).
@@ -61,7 +67,7 @@ def build_red_flags_section(
             # Truncate to first warning for compactness (full text in
             # collapsible below if needed).
             summary = "; ".join(warnings)
-            if len(summary) > 220:
+            if not full_detail and len(summary) > 220:
                 summary = summary[:217] + "..."
             rows.append([label, "⚠ Divergência", summary])
 

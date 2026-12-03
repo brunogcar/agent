@@ -165,13 +165,19 @@ INVENTORY: dict[str, set[str]] = {
     # poupança overview's IPCA cells + the Painel macro cards.
     "skills._colors.inflation": {"webui.services.home",
                                  "webui.services.inflation",
+                                 # [v2.0.14] the macro page's own KPIs
+                                 # (the user's ask: the schemes reached
+                                 # the Macro page + its subtabs).
+                                 "webui.services.macro",
                                  "webui.services.poupanca"},
     # [WebUI v2.0.7] The juros stance ladder (the accumulated sheet's
     # edges reading rate levels — blues the 2020-21 trough, greens the
     # neutral corridor, reds the double-digit cycles) on the Juros
     # family's every surface + the Painel macro cards.
     "skills._colors.juros": {"webui.services.home",
-                              "webui.services.juros"},
+                              # [v2.0.14] the macro page's own KPIs.
+                              "webui.services.juros",
+                              "webui.services.macro"},
     # [WebUI v2.0.7] The poupança own monotonic-up scheme (yield is
     # income — higher is better, the opposite read of the inflation
     # scales) on the Poupança family's every surface + the Painel.

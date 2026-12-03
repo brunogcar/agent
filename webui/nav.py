@@ -118,6 +118,10 @@ COMPANY_TABS: list[dict] = [
      "subs": [
          {"id": "visao_geral", "slug": "visao-geral", "label": "Visão Geral"},
          {"id": "demonstracoes", "slug": "demonstracoes", "label": "Demonstrações"},
+         # [v2.0.14] The user's ask: the Red Flags Contábeis table that
+         # lived crammed at the bottom of the financeiro Visão Geral
+         # becomes its own subtab (with full detail + explanations).
+         {"id": "red_flags", "slug": "red-flags", "label": "Red Flags"},
      ]},
     {"id": "valuation", "slug": "valuation", "label": "Valuation",
      "subs": [
@@ -126,6 +130,10 @@ COMPANY_TABS: list[dict] = [
          {"id": "intrinsic", "slug": "valor-intrinseco", "label": "Valor Intrínseco"},
          {"id": "fundamentals", "slug": "fundamentos", "label": "Fundamentos"},
          {"id": "all", "slug": "todas-as-metricas", "label": "Todas as métricas"},
+         # [v2.0.14] The user's ask ("possibly create a valuation red
+         # flag subtab as well") — the Financeiro's Red Flags read the
+         # accounting identities; this one reads valuation/risk.
+         {"id": "red_flags", "slug": "red-flags", "label": "Red Flags"},
      ]},
     {"id": "historical", "slug": "historico", "label": "Histórico",
      "subs": [

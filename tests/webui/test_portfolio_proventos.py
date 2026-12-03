@@ -267,3 +267,88 @@ def test_agenda_payload_carries_recurrences(svc, monkeypatch):
     assert rows[0]["next_br"] == "15/12/2026"
     st = svc.state()
     assert len(st["recurrences"]) == 1
+
+
+def test_agenda_keeps_announced_events_without_a_pay_date(svc, monkeypatch):
+    """[v2.0.14] deepseek 6: an announced event with a FUTURE ex-date but
+    no published payment date used to vanish from the Agenda entirely
+    (``if not pay: continue``) — the one surface whose question is
+    "what is coming?". The row now stays, sorted AFTER every dated row,
+    its pay cell reading "—", and it does NOT enter the cash totals
+    (no date to schedule money — the Proventos view counts it in A
+    receber)."""
+    from tests.webui.conftest import _fake_events, _fake_prices
+    from webui.services.portfolio_provents import agenda_report
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    today = date.today().isoformat()
+    future_ex = (date.today() + timedelta(days=10)).isoformat()
+    future_pay = (date.today() + timedelta(days=40)).isoformat()
+    _fake_events(monkeypatch, {"PETR4": [
+        # announced, no pay date yet — the coming event the agenda
+        # used to drop
+        {"ex_date": future_ex, "pay_date": "",
+         "event_date": future_ex, "type": "Dividendo",
+         "type_key": "div", "rate": 0.8, "future": True, "source": "b3"},
+        # a dated one (the comparison row)
+        {"ex_date": today, "pay_date": future_pay,
+         "event_date": today, "type": "Dividendo",
+         "type_key": "div", "rate": 1.0, "future": True, "source": "b3"},
+    ]})
+    rep = agenda_report("all")
+    assert rep["ok"] and rep["rows_total"] == 2
+    rows = rep["rows"]
+    assert rows[0]["pay_br"] != "—"            # the dated row first
+    nd = next(r for r in rows if r.get("no_pay_date"))
+    assert nd["pay_br"] == "—"
+    assert "9999" not in str(nd["pay_br"])    # the sort key never shows
+    assert nd["no_pay_date"] is True
+    assert "anunciado" in nd["status"]
+    assert nd["net_br"] == "R$ 80,00"         # 100 × 0,80, dividend net
+    # the no-date row does NOT enter the receivable total (the dated
+    # row's R$ 100 is the whole schedule)
+    recv = next(k for k in rep["kpis"] if k["label"] == "A receber (líquido)")
+    assert recv["value"] == "R$ 100,00"
+    # the note explains the "—" rows
+    assert any("data de pagamento" in n for n in rep["notes"])
+
+
+def test_proximo_pagamento_card_aggregates_the_accounts(svc, monkeypatch):
+    """[v2.0.14] claude 6: the card used to show ONE account's slice —
+    the same distribution held in two accounts read the first account's
+    líquido and understated the headline. The card now sums every row
+    sharing the first (pay, ticker) and the account count rides the
+    tooltip. And mistral E-S2: a PAST-DUE pending payment reads its
+    own "(pendente desde dd/mm)" suffix."""
+    from tests.webui.conftest import _fake_events, _fake_prices
+    from webui.services.portfolio_provents import agenda_report
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    # a SECOND account under the same user holding the same ticker
+    uid = next(u["id"] for u in svc._snapshot()["users"])
+    r2 = svc.create_account({"user_id": uid, "name": "C2"})
+    assert r2["ok"], r2
+    a2 = r2["account"]["id"]
+    _tx(svc, a2, quantity=50, price=10.0, date="2026-01-06")
+    # a FUTURE ex-date whose announced payment date already PASSED (the
+    # pay-before-ex shape some sources publish): the row rides the
+    # agenda (the entitlement is still coming), and its payment reads
+    # the honest past-due suffix — not a future event's read
+    past_pay = (date.today() - timedelta(days=5)).isoformat()
+    future_ex = (date.today() + timedelta(days=15)).isoformat()
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": future_ex, "pay_date": past_pay,
+         "event_date": future_ex, "type": "Dividendo", "type_key": "div",
+         "rate": 1.0, "future": True, "source": "b3"},
+    ]})
+    rep = agenda_report("all")
+    card = next(k for k in rep["kpis"]
+                if k["label"] == "Próximo pagamento")
+    # 100 + 50 shares × 1,00 = R$ 150 — BOTH accounts, not 100
+    assert "R$ 150,00" in card["value"]
+    assert "PETR4" in card["value"]
+    # the past-due suffix (mistral E-S2)
+    assert "pendente desde" in card["value"]
+    assert "2 conta(s)" in card["tooltip"]

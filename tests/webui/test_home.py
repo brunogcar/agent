@@ -862,12 +862,24 @@ def test_macro_cards_wear_the_family_ladders(tmp_path, monkeypatch):
     Mercado pages wear ("apply this everywhere"): IPCA/IGP-M/INPC +
     the ano/12m acumulados -> the inflation sheets; the Selic/CDI/Meta
     twins -> the juros stance ladder; the poupança cards -> the yield's
-    own monotonic-up scheme. TR and USD/BRL stay plain (no ladder reads
-    a daily rate or an exchange rate)."""
+    own monotonic-up scheme. [v2.0.13+] TR wears its own 8-band yield
+    ladder (the user's ask); USD/BRL stays plain (no ladder reads an
+    exchange rate).
+
+    [v2.0.14] mistral E-O1: the old "chip not in TR" assertion was
+    VACUOUS — the shared _last mock returned not_synced for EVERY code,
+    so the TR card degraded to None and the assertion could never catch
+    a regression in either direction. The TR now returns a real value
+    (0,1715 → the sage "Normal" chip) and the assertion reads the
+    chip itself."""
     _isolated_settings(tmp_path, monkeypatch)
     import webui.services.home as homemod
+    # TR (SGS 226) answers; every other SGS code stays not_synced.
     monkeypatch.setattr(homemod, "_last",
-                        lambda code: {"status": "not_synced"})
+                        lambda code: (
+                            {"status": "ok", "value": 0.1715,
+                             "ref_date": "2026-12-01"}
+                            if code == 226 else {"status": "not_synced"}))
     monkeypatch.setattr(homemod, "_observations", lambda code, rows: [])
     monkeypatch.setattr(homemod, "_juros_last", lambda slug: {
         "status": "ok", "ref_date": "2026-10",
@@ -910,8 +922,13 @@ def test_macro_cards_wear_the_family_ladders(tmp_path, monkeypatch):
         "5,417 < X ≤ 6,667 — Bom"
     assert by_label["Poupança (12m)"]["chip"]["bg"] == "#CDE7C9"
 
-    # no ladder reads a daily rate or an exchange rate — TR/USD stay plain
-    assert "chip" not in by_label["TR"]
+    # [v2.0.13] the TR wears its OWN 8-band yield ladder (0,1715 reads
+    # the classic 0,5% + TR rule's sage "Normal" zone — [v2.0.14] the
+    # band's own deeper sage step); USD stays plain (no ladder reads an
+    # exchange rate).
+    assert by_label["TR"]["chip"] == {
+        "bg": "#BDDDB6", "color": "#000",
+        "range": "0,15 < X ≤ 0,18 — Normal"}
     assert "chip" not in by_label["USD/BRL (ptax)"]
 
 
@@ -937,8 +954,9 @@ def test_tr_card_reads_4_decimals_and_its_own_ladder(tmp_path, monkeypatch):
     assert tr["label"] == "TR"
     assert tr["value"] == "0,1715%"
     # the chip reads the 0,15-0,18 sage "Normal" band (the classic
-    # 0,5% + TR rule's zone)
-    assert tr["chip"] == {"bg": "#CDE7C9", "color": "#000",
+    # 0,5% + TR rule's zone) — [v2.0.14] the band's own DEEPER sage
+    # step (the pairs read two lightness steps now, deepseek 9/claude 7)
+    assert tr["chip"] == {"bg": "#BDDDB6", "color": "#000",
                           "range": "0,15 < X ≤ 0,18 — Normal"}
     # no second SGS observation → no delta (nothing to compare)
     assert "delta" not in tr
@@ -979,10 +997,154 @@ def test_monthly_kpi_deltas_color_by_sign(tmp_path, monkeypatch):
     by_label = {k["label"]: k for k in kpis}
     # the TR FELL — the chip reads the fall (red), the sign it shows
     tr_d = by_label["TR"]["delta"]
-    assert tr_d["text"] == "−0,01 p.p."      # 0,1715 − 0,1720 < 0
+    # [v2.0.14] FOUR decimals (claude 5 + mistral E-S3): the TR moves
+    # hundredths of a p.p. — the shared 2-decimal/5e-3 gate swallowed
+    # every real move; the TR now reads its own 4-decimal/5e-5 gate.
+    assert tr_d["text"] == "−0,0065 p.p."    # 0,1715 − 0,1780 < 0
     assert tr_d["dir"] == -1
     # the IPCA FELL 0,23 — the sign-based read is RED now (the
     # v2.0.10 good_when_down painted this exact chip green)
     ipca_d = by_label["IPCA (mês)"]["delta"]
     assert ipca_d["text"] == "−0,23 p.p."
     assert ipca_d["dir"] == -1
+
+
+def test_delta_threshold_and_decimal_gates(tmp_path, monkeypatch):
+    """[v2.0.14] The _delta gates, pinned (deepseek 3's ask + claude 5 /
+    mistral E-S3's fix): the 5e-3 threshold suppresses sub-noise moves,
+    the "−" is the U+2212 glyph, dir maps the SIGN, and the TR call
+    rides its own 4-decimal/5e-5 gate (a 0,0003 move renders; the
+    2-decimal cards' own 5e-3 gate would have swallowed it)."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    # Série 226 (TR): 0,1715 → 0,1718 (a +0,0003 move — sub-noise for
+    # the 2-decimal gate, real for the TR's own gate)
+    def _fake_last(code):
+        if code == 226:
+            return {"status": "ok", "value": 0.1718,
+                    "ref_date": "2026-12-01"}
+        return {"status": "not_synced"}
+    def _fake_obs(code, rows):
+        if code == 226:
+            return [{"ref_date": "2026-11-28", "value": 0.1715},
+                    {"ref_date": "2026-12-01", "value": 0.1718}]
+        return []
+    monkeypatch.setattr(homemod, "_last", _fake_last)
+    monkeypatch.setattr(homemod, "_observations", _fake_obs)
+    from webui.services.settings import settings_service
+    assert settings_service().update({"home.kpis": ["tr"]})["ok"]
+    from webui.services.home import HomeService
+    kpis, _note, _fr = HomeService()._kpis()
+    (tr,) = kpis
+    d = tr["delta"]
+    # 4 decimals, the U+2212/＋ signs, dir by SIGN
+    assert d["text"] == "+0,0003 p.p."
+    assert "−" not in d["text"]       # rising reads +
+    assert d["dir"] == 1
+
+    # the 5e-3 gate on the 2-decimal cards: a 0,004 move renders nothing
+    # (sub-noise at 2 decimals); the TR's own 5e-5 gate renders it — and
+    # the "−" is the U+2212 glyph (not the ASCII hyphen)
+    monkeypatch.setattr(homemod, "_last", lambda code: (
+        {"status": "ok", "value": 0.1714, "ref_date": "2026-12-01"}
+        if code == 226 else {"status": "not_synced"}))
+    monkeypatch.setattr(homemod, "_observations", lambda code, rows: (
+        [{"ref_date": "2026-11-28", "value": 0.1718},
+         {"ref_date": "2026-12-01", "value": 0.1714}]
+        if code == 226 else []))
+    kpis2, _n, _f = HomeService()._kpis()
+    d2 = kpis2[0]["delta"]
+    assert d2["text"] == "−0,0004 p.p."      # the U+2212 glyph
+    assert "−" in d2["text"] and "-" not in d2["text"]
+    assert d2["dir"] == -1
+
+
+def test_macro_page_kpis_wear_the_family_ladders(monkeypatch):
+    """[v2.0.14] The user's ask ("most of the KPIs on that page and
+    subtabs didnt get the color scheme applied that we created"): the
+    macro page's own KPI cards now chip through the SAME ladders the
+    Painel cards + the Mercado pages wear — the juros stance ladder
+    for the rate levels (% a.a.), the inflation monthly/accumulated
+    ladders for IPCA/IGP-M. The Fisher real rate stays plain (the
+    nominal ladder would misread a real rate). Hermetic: every SGS
+    read is faked with hand values."""
+    import webui.services.macro as mm
+
+    SELIC, CDI, META, TR = 11, 12, 432, 226
+    IPCA, IGPM, USD, PIB, SAL = 433, 189, 1, 4380, 1619
+
+    def _obs(code, base=13.0):
+        """Two observations (previous month + this month) for a code."""
+        return [{"ref_date": "2026-10-20", "value": base},
+                {"ref_date": "2026-11-20", "value": base}]
+
+    # Selic/CDI diária 0,05% a.d. → ~13,42% a.a. ("Muito elevada", red)
+    # TR 0,1715 (the sage "Normal" zone — the deeper v2.0.14 step).
+    # IPCA (mês) 0,14 (the "Muito baixa" blue) · IGP-M 1,47 ("Muito alta").
+    def _fake_last(code):
+        val = {SELIC: 0.05, CDI: 0.05, META: 13.75, TR: 0.1715,
+               IPCA: 0.14, IGPM: 1.47, USD: 5.8889, PIB: 2987123.0,
+               SAL: 1621.0}.get(code)
+        return {"status": "ok", "value": val,
+                "ref_date": "2026-11-20"} if val is not None \
+            else {"status": "not_synced"}
+
+    def _fake_series(code, days=3650):
+        base = {SELIC: 0.05, CDI: 0.05, META: 13.75, TR: 0.1715,
+                4389: 13.42, USD: 5.8889, PIB: 2987123.0,
+                SAL: 1621.0}.get(code)
+        if base is not None:
+            return {"status": "ok",
+                    "observations": [
+                        {"ref_date": "2026-10-20", "value": base},
+                        {"ref_date": "2026-11-20", "value": base}]}
+        # the monthly indices need 13 CONSECUTIVE months for the
+        # rolling-12m read (the continuity rule — test_ddm_series)
+        if code in (IPCA, IGPM):
+            monthly = {IPCA: 0.14, IGPM: 1.47}[code]
+            obs = [{"ref_date": f"2026-{m:02d}-01", "value": monthly}
+                   for m in range(1, 13)]      # jan..dez/2026, consecutive
+            return {"status": "ok", "observations": obs}
+        return {"status": "not_synced"}
+
+    monkeypatch.setattr(mm, "_last", _fake_last)
+    monkeypatch.setattr(mm, "_sgs_series", _fake_series)
+
+    svc = mm.MacroService()
+
+    # ── overview: the rate levels + the IPCA (mês) wear theirs; USD stays
+    rep = svc.overview()
+    by_label = {k["label"]: k for k in rep["kpis"]}
+    assert by_label["Selic (anualizada)"]["chip"]["bg"] == "#F70D0D"
+    assert by_label["CDI (anualizada)"]["chip"]["bg"] == "#F70D0D"
+    assert by_label["IPCA (mês)"]["chip"]["bg"] == "#5B7FDB"
+    assert "chip" not in by_label["USD/BRL (ptax)"]
+    # the Indicadores Atuais table: the TR row keeps its own ladder cell
+    tbl = rep["sections"][0]
+    tr_row = next(r for r in tbl["rows"] if "TR" in str(r[0]))
+    assert isinstance(tr_row[1], dict) and tr_row[1]["chip"]["bg"] == "#BDDDB6"
+
+    # ── juros: the three rate levels + the acumulada + the TR ladder
+    rep3 = svc.juros()
+    by3 = {k["label"]: k for k in rep3["kpis"]}
+    assert by3["Selic (a.a.)"]["chip"]["bg"] == "#F70D0D"
+    assert by3["CDI (a.a.)"]["chip"]["bg"] == "#F70D0D"
+    assert by3["Meta Selic (Copom)"]["chip"]["bg"] == "#F70D0D"
+    assert by3["TR"]["chip"]["bg"] == "#BDDDB6"
+    assert by3["Selic acumulada no mês (base 252)"]["chip"]["bg"] == "#F70D0D"
+
+    # ── inflação: (mês) → the monthly ladder; (12m) → the accumulated one
+    rep2 = svc.inflacao()
+    by2 = {k["label"]: k for k in rep2["kpis"]}
+    assert by2["IPCA (mês)"]["chip"]["bg"] == "#5B7FDB"
+    assert by2["IPCA (acumulado 12m)"]["chip"]      # 1,68% reads a band
+    assert by2["IGP-M (mês)"]["chip"]               # 1,47 > 1,0 — red
+    assert by2["IGP-M (mês)"]["chip"]["bg"] == "#EE1111"
+    assert by2["IGP-M (acumulado 12m)"]["chip"]
+
+    # ── retorno real: nominal + inflation wear theirs; the Fisher REAL
+    # rate stays plain (a nominal stance ladder would misread a real rate)
+    rep4 = svc.retorno_real()
+    by4 = {k["label"]: k for k in rep4["kpis"]}
+    assert by4["Selic nominal (a.a.)"]["chip"]["bg"] == "#F70D0D"
+    assert by4["IPCA acumulado 12m"]["chip"]
+    assert "chip" not in by4["Retorno real (Fisher)"]

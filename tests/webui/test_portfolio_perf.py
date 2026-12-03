@@ -642,11 +642,15 @@ def test_benchmark_line_rides_when_the_window_predates_the_etf(svc, monkeypatch)
     curve = rep["curve"]
     # the pure-window KPI reads None (no close at/before perf_start)
     assert rep["ibov_total"] is None or curve["ibov"][-1] is not None
-    # the LINE exists from the first grid point that has a close — the
-    # January point honestly reads None, February's a number (the old
-    # gate left the WHOLE line None)
+    # the LINE exists from the first grid point that has a close —
+    # the January points honestly read None, February's a number (the
+    # old gate left the WHOLE line None). [v2.0.14] the aporte's own
+    # date (2026-01-02) is a grid point now (openai 3: the movement
+    # dates join the month ends) — BOTH January points read None, the
+    # first February point (index 2) carries the line.
     assert curve["ibov"][0] is None
-    assert curve["ibov"][1] is not None
+    assert curve["ibov"][1] is None
+    assert curve["ibov"][2] is not None
     # hand: 500 aporte × (110 / the earliest close we know — 100) = 550
     assert curve["ibov"][-1] == pytest.approx(550.0, abs=1.0)
 
@@ -718,3 +722,133 @@ def test_bench_cdi_grows_prefseries_flows_from_the_series_start(svc, monkeypatch
     assert cdi_vals, "the CDI line exists despite the prefund flow"
     assert cdi_vals[-1] == pytest.approx(
         500.0 * 1.001 ** 3 / 1.001, abs=0.5)
+
+
+def test_cdi_gate_and_monthly_fallback_end_to_end(monkeypatch):
+    """[v2.0.14] deepseek 1's ask: the CDI coverage gate (0.90) and the
+    monthly-derived fallback were NEVER exercised end to end — every
+    performance_report test mocked _cdi_daily outright, so the sgs
+    coverage branch, the juros_history fallback and its month_value
+    key had no guard (a future engine rename would read "CDI
+    indisponível" with the suite green). Three scenarios, patched at
+    the real modules' seams."""
+    import data_sources.bcb.sgs.query_engine as sgs_engine
+    import data_sources.ddm.juros.query_engine as juros_engine
+    import webui.services.portfolio_perf as pp
+    from datetime import date, timedelta
+
+    def _fake_sgs(complete):
+        def _series(code, start=None, end=None, **kw):
+            assert code == 12, "the gate reads SGS série 12 (CDI diária)"
+            if not complete:
+                return {"status": "ok", "observations": []}
+            # a full business-day ladder for the window
+            d0, d1 = date.fromisoformat(start), date.fromisoformat(end)
+            obs, d = [], d0
+            while d <= d1:
+                if d.weekday() < 5:
+                    obs.append({"ref_date": d.isoformat(), "value": 0.05})
+                d += timedelta(days=1)
+            return {"status": "ok", "observations": obs}
+        return _series
+
+    # (a) a COMPLETE series → the primary sgs-diária path
+    pp._cdi_cache.clear()
+    monkeypatch.setattr(sgs_engine, "series", _fake_sgs(True))
+    out, prov = pp._cdi_daily("2026-01-05", "2026-02-06")
+    assert out and prov["source"] == "sgs-diária"
+    assert prov["coverage"] >= 0.90
+
+    # (b) a PARTIAL/empty series (a sync gap) → the 0.90 gate trips and
+    # the DDM monthly fallback takes over, reading month_value
+    def _fake_juros(slug, limit=0):
+        assert slug == "cdi"
+        return {"status": "ok", "observations": [
+            {"ref_date": "2026-01", "month_value": 13.0},
+            {"ref_date": "2026-02", "month_value": 13.0},
+        ]}
+
+    pp._cdi_cache.clear()
+    monkeypatch.setattr(sgs_engine, "series", _fake_sgs(False))
+    monkeypatch.setattr(juros_engine, "juros_history", _fake_juros)
+    out2, prov2 = pp._cdi_daily("2026-01-05", "2026-02-06")
+    assert out2, "the fallback produced factors"
+    assert prov2["source"].startswith("ddm-mensal")
+    assert prov2.get("degraded_daily")
+    # the monthly factor: (1 + 13/100)^(1/252) on business days only
+    d0, d1 = date(2026, 1, 5), date(2026, 2, 6)
+    n_weekdays = sum(1 for i in range((d1 - d0).days + 1)
+                     if (d0 + timedelta(days=i)).weekday() < 5)
+    assert len(out2) == n_weekdays
+    assert all(abs(f - (1.13) ** (1.0 / 252.0)) < 1e-9 for _, f in out2)
+
+    # (c) BOTH down → CDI indisponível (no fake factors)
+    pp._cdi_cache.clear()
+    monkeypatch.setattr(juros_engine, "juros_history",
+                        lambda slug, limit=0: {"status": "not_synced"})
+    out3, prov3 = pp._cdi_daily("2026-01-05", "2026-02-06")
+    assert out3 == []
+    assert prov3["source"] == "indisponível"
+
+
+def test_cash_only_full_withdrawal_between_month_ends_still_curves(
+        svc, monkeypatch):
+    """[v2.0.14] openai 3: the curve grid carried only month ends +
+    today, so a cash-only book whose deposit AND full withdrawal both
+    fell between sampled dates rendered every point zero — the report
+    was non-empty but curve_labels/curve_total stayed EMPTY (no TOTAL
+    line showed the money was ever there). The movement dates join the
+    grid now: the deposit's point and the withdrawal's point both ride
+    the curve."""
+    _, aid = _seed(svc)
+    # deposit AND full withdrawal INSIDE February (between the Jan/Fev
+    # month-end samples — the old grid never sampled these dates)
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-02-03", "amount": 1000.0})["ok"]
+    assert svc.create_fund({"account_id": aid, "kind": "withdraw",
+                            "date": "2026-02-18", "amount": 1000.0})["ok"]
+    import webui.services.portfolio_perf as pp
+    monkeypatch.setattr(pp, "_cdi_daily",
+                        lambda f, t: ([], {"source": "sgs-diária",
+                                           "coverage": 0.0}))
+    rep = pp.performance_report("all")
+    assert "empty" not in rep or rep["empty"] is None
+    curve = rep.get("curve") or {}
+    # the money's round trip shows: a point with the 1000 in, a point
+    # with 0 after the withdrawal (the old grid: EVERY point 0/empty)
+    assert curve.get("labels") and len(curve["labels"]) >= 2
+    totals = curve.get("total") or []
+    assert any(abs(t - 1000.0) < 1e-6 for t in totals), totals
+    assert totals[-1] == 0.0
+
+
+def test_dividend_meta_counts_events_not_positions(svc, monkeypatch):
+    """[v2.0.14] deepseek 8: meta["events"] counted one per ACCOUNT
+    (one distribution held in two accounts = "2 events"). events counts
+    EVENTS once; positions counts the per-account cashflows."""
+    from tests.webui.conftest import _fake_events
+    from webui.services.portfolio import portfolio_service
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    _fake_events(monkeypatch, {"PETR4": [{
+        "ex_date": "2026-06-01", "pay_date": "2026-06-30",
+        "event_date": "2026-06-01", "type": "Dividendo",
+        "rate": 1.0, "future": False, "source": "b3"}]})
+    # a SECOND account under the same user, holding the same ticker (on
+    # the FIXTURE's own store — the singleton points elsewhere)
+    snap = svc._snapshot()
+    uid = next(u["id"] for u in snap["users"])
+    r2 = svc.create_account({"user_id": uid, "name": "C2"})
+    assert r2["ok"], r2
+    a2 = r2["account"]["id"]
+    _tx(svc, a2, quantity=50, price=10.0, date="2026-01-06")
+
+    import webui.services.portfolio_perf as pp
+    snap = svc._snapshot()
+    accounts = [a for a in snap["accounts"] if a["id"] in (aid, a2)]
+    txs = [t for t in snap["txs"]
+           if t.get("account_id") in (aid, a2)]
+    _out, meta = pp._dividend_cashflows(accounts, txs, today="2026-12-01")
+    assert meta["events"] == 1          # ONE event (was 2 — per account)
+    assert meta["positions"] == 2       # two accounts' cashflows

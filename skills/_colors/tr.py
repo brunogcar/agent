@@ -32,16 +32,25 @@ rounded everything the series does to "0,17"):
   - The 90s (out of any synced window) were double-digit monthly.
 
 MONTHLY-EQUIVALENT YIELD -- 8 bands (own design, anchored on those
-regimes):
+regimes). [v2.0.14] Each pair of adjacent bands in the same HUE family
+now reads two LIGHTNESS steps (deepseek 9 + claude 7, both right: the
+v2.0.13 ladder painted "Zerada" and "Quase nada" the same salmon,
+"Muito baixa" and "Baixa" the same creme, "Normal" and "Generosa" the
+same sage, so only Alta/Muito alta were distinguishable and the zero
+regime -- the literal 0,0000 floor era -- was invisible): the LOWER
+band of each pair is one step DEEPER (the more meager read within the
+family zone), the hue walk salmon -> creme -> sage -> blue keeps
+telling the monotonic-UP story, and the zero floor's own band is now
+the darkest salmon on the ladder:
 
-    X <= 0.01         -> #F4A7A3 (salmon)  text: black  "Zerada"
-    0.01 < X <= 0.05  -> #F4A7A3 (salmon)  text: black  "Quase nada"
-    0.05 < X <= 0.10  -> #FCE8B2 (creme)   text: black  "Muito baixa"
-    0.10 < X <= 0.15  -> #FCE8B2 (creme)   text: black  "Baixa"
-    0.15 < X <= 0.18  -> #CDE7C9 (sage)    text: black  "Normal"
-    0.18 < X <= 0.22  -> #CDE7C9 (sage)    text: black  "Generosa"
-    0.22 < X <= 0.30  -> #BFD4F2 (blue)    text: black  "Alta"
-    X > 0.30          -> #A9C6EA (deep blue) text: black  "Muito alta"
+    X <= 0.01         -> #E08E8A (deep salmon) text: black  "Zerada"
+    0.01 < X <= 0.05  -> #F4A7A3 (salmon)     text: black  "Quase nada"
+    0.05 < X <= 0.10  -> #FADC90 (deep creme) text: black  "Muito baixa"
+    0.10 < X <= 0.15  -> #FCE8B2 (creme)      text: black  "Baixa"
+    0.15 < X <= 0.18  -> #BDDDB6 (deep sage)  text: black  "Normal"
+    0.18 < X <= 0.22  -> #CDE7C9 (sage)       text: black  "Generosa"
+    0.22 < X <= 0.30  -> #BFD4F2 (blue)       text: black  "Alta"
+    X > 0.30          -> #A9C6EA (deep blue)   text: black  "Muito alta"
 
 Boundaries follow the poupanca.py convention: half-open
 (lo < X <= hi], first match wins. Values are PERCENT numbers in the
@@ -66,11 +75,11 @@ from typing import Optional
 Band = tuple[Optional[float], Optional[float], str, str, str]
 
 _RANGES: list[Band] = [
-    (None,  0.01,  "#F4A7A3", "#000", "Zerada"),
+    (None,  0.01,  "#E08E8A", "#000", "Zerada"),
     (0.01,  0.05,  "#F4A7A3", "#000", "Quase nada"),
-    (0.05,  0.10,  "#FCE8B2", "#000", "Muito baixa"),
+    (0.05,  0.10,  "#FADC90", "#000", "Muito baixa"),
     (0.10,  0.15,  "#FCE8B2", "#000", "Baixa"),
-    (0.15,  0.18,  "#CDE7C9", "#000", "Normal"),
+    (0.15,  0.18,  "#BDDDB6", "#000", "Normal"),
     (0.18,  0.22,  "#CDE7C9", "#000", "Generosa"),
     (0.22,  0.30,  "#BFD4F2", "#000", "Alta"),
     (0.30,  None,  "#A9C6EA", "#000", "Muito alta"),

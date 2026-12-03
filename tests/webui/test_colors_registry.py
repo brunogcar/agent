@@ -984,21 +984,30 @@ def test_tr_scheme_monotonic_up_yield_ladder():
         ALL_RANGES, _RANGES, tr_distribution, tr_range_color,
         tr_range_label)
     assert len(_RANGES) == 8 and len(ALL_RANGES) == 8
-    # the zero floor + the modern regimes
+    # the zero floor + the modern regimes. [v2.0.14] Each hue-family
+    # pair reads TWO lightness steps (deepseek 9 + claude 7: the
+    # v2.0.13 pairs shared one bg, so "Zerada" and "Quase nada" painted
+    # identical salmon and only the label differed) — the LOWER band of
+    # each pair is one step deeper, the hue walk keeps its story.
     assert tr_range_color(0.0) == {
-        "bg": "#F4A7A3", "color": "#000",
+        "bg": "#E08E8A", "color": "#000",
         "range": "X ≤ 0,01 — Zerada"}
     assert tr_range_color(0.03)["bg"] == "#F4A7A3"      # Quase nada
-    assert tr_range_color(0.07)["bg"] == "#FCE8B2"      # Muito baixa
+    assert tr_range_color(0.07)["bg"] == "#FADC90"      # Muito baixa
     assert tr_range_color(0.12)["bg"] == "#FCE8B2"      # Baixa
     assert tr_range_color(0.17) == {                    # the classic
-        "bg": "#CDE7C9", "color": "#000",               # 0,5% + TR zone
+        "bg": "#BDDDB6", "color": "#000",               # 0,5% + TR zone
         "range": "0,15 < X ≤ 0,18 — Normal"}
     assert tr_range_color(0.19)["bg"] == "#CDE7C9"      # Generosa
     assert tr_range_color(0.26)["bg"] == "#BFD4F2"      # the 2011-12 tail
     assert tr_range_color(2.5) == {                    # the 90s
         "bg": "#A9C6EA", "color": "#000",
         "range": "X > 0,30 — Muito alta"}
+    # [v2.0.14] the pairs are DISTINGUISHABLE — no two adjacent bands
+    # share a bg (the deepseek 9 / claude 7 finding), and the 8 bgs are
+    # all distinct.
+    bgs = [b[2] for b in _RANGES]
+    assert len(set(bgs)) == 8
     # boundaries are half-open (lo < X <= hi) — 0.05 rides the SECOND
     # band's inclusive hi; 0.06 is the first "Muito baixa"
     assert tr_range_label(0.05) == "0,01 < X ≤ 0,05 — Quase nada"
@@ -1007,8 +1016,10 @@ def test_tr_scheme_monotonic_up_yield_ladder():
     # the hue sequence is monotonic-UP (the yield direction, the
     # poupança family's own salmon→creme→sage→blue walk)
     bgs = [b[2] for b in _RANGES]
-    assert bgs == ["#F4A7A3", "#F4A7A3", "#FCE8B2", "#FCE8B2",
-                   "#CDE7C9", "#CDE7C9", "#BFD4F2", "#A9C6EA"]
+    # [v2.0.14] the pairs read two lightness steps — the deeper first
+    # band of each hue family (deepseek 9 + claude 7's rework).
+    assert bgs == ["#E08E8A", "#F4A7A3", "#FADC90", "#FCE8B2",
+                   "#BDDDB6", "#CDE7C9", "#BFD4F2", "#A9C6EA"]
     # the distribution carries all 8 bands, count=0 kept
     d = tr_distribution([0.17, 0.19, None])
     assert len(d) == 8

@@ -41,6 +41,12 @@ the root's data-subtab drives bootCompanyTabs() (app.js). #}
     <a class="subtab-btn{{ ' active' if subtab == 'all' else '' }}"
        data-nav-sub="all"
        href="/webui/company/{{ ticker }}/valuation/todas-as-metricas">Todas as métricas</a>
+    {# [v2.0.14] The user's ask: the valuation red-flag subtab (the
+    Financeiro's Red Flags read the accounting identities; this one
+    reads valuation/risk over the same ratios). #}
+    <a class="subtab-btn{{ ' active' if subtab == 'red_flags' else '' }}"
+       data-nav-sub="red_flags"
+       href="/webui/company/{{ ticker }}/valuation/red-flags">Red Flags</a>
   </nav>
 
   {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}
@@ -65,6 +71,11 @@ the root's data-subtab drives bootCompanyTabs() (app.js). #}
 
   {# ── Todas as métricas subtab ── #}
   <div x-show="subtab === 'all'"{{ ' style="display: none;"' if (subtab or 'overview') != 'all' else '' }} id="tab-val-all" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── [v2.0.14] Red Flags subtab ── #}
+  <div x-show="subtab === 'red_flags'"{{ ' style="display: none;"' if (subtab or 'overview') != 'red_flags' else '' }} id="tab-val-red-flags" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
 </div>

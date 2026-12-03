@@ -232,6 +232,12 @@ def _cdi_daily(date_from: str, date_to: str
             prov["degraded_daily"] = True
             prov["fallback_reason"] = (
                 "série diária incompleta" if expected else "sgs vazia")
+        else:
+            # [v2.0.14] BOTH down → the honest label (deepseek 1's test
+            # round caught it): the empty result kept claiming
+            # "sgs-diária" — a provenance line that names a source that
+            # produced nothing reads as data that exists somewhere.
+            prov["source"] = "indisponível"
     with _cdi_lock:
         _cdi_cache[key] = (time.monotonic(), out, prov)
     return out, prov
@@ -404,6 +410,7 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
             # credits/debits); the walk already handles negative movements
             # (a short's debit lands as a negative dividend cashflow on
             # the payment date).
+            event_paid = False
             for rows, dates, acc_id in ladders:
                 qty = _qty_at(rows, dates, ex)
                 if abs(qty) < 1e-9:
@@ -412,8 +419,15 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
                 if abs(cash) < 1e-9:
                     continue
                 out.append((pay, cash, acc_id))
-                meta["events"] += 1
+                # [v2.0.14] deepseek 8 — positions counts the PER-ACCOUNT
+                # cashflows (one distribution held in three accounts =
+                # three positions); events counts the EVENT once.
+                meta.setdefault("positions", 0)
+                meta["positions"] += 1
                 meta["net_total"] += cash
+                event_paid = True
+            if event_paid:
+                meta["events"] += 1
     return out, meta
 
 
@@ -685,8 +699,12 @@ def performance_report(scope: str) -> dict[str, Any]:
     # B3): an aporte before the first buy is part of the book's window —
     # the curve, the benchmarks and the notes start there (not at the
     # first trade only).
-    fund_dates = [f.get("date") for f in (svc._snapshot().get("funds") or [])
-                  if f.get("account_id") in account_ids and f.get("date")]
+    # [v2.0.14] deepseek 7 — the SECOND _snapshot() call is gone:
+    # fund_dates_all (the first snapshot's read) IS this list; the
+    # mtime-cached duplicate made perf_start and fund_dates disagree
+    # whenever the background metadata thread wrote between the two
+    # calls (rare, but the pattern was one extra snapshot per report).
+    fund_dates = fund_dates_all
     perf_start = min([first_date, *fund_dates]) if fund_dates else first_date
     total_days = (date.fromisoformat(today) -
                   date.fromisoformat(perf_start)).days
@@ -931,6 +949,14 @@ def performance_report(scope: str) -> dict[str, Any]:
     # ── the curve grid: month ends + today ──
     # [v2.0.10] from perf_start (the aporte-first book's window — the
     # total line starts there, not at the first trade).
+    # [v2.0.14] THE MOVEMENT DATES JOIN THE GRID (openai 3): the grid
+    # carried only month ends + today, so a cash-only book whose deposit
+    # AND full withdrawal both fell between sampled dates rendered every
+    # point zero — the report was non-empty (valid movements existed) but
+    # curve_labels/curve_total stayed EMPTY: no TOTAL line showed the
+    # money was ever there. Every external-flow date now rides the grid
+    # alongside the month ends, so the curve shows the money's whole
+    # round trip (deposit → withdrawal) even inside one month.
     grid: list[str] = []
     d0 = date.fromisoformat(perf_start)
     cur = d0
@@ -943,7 +969,9 @@ def performance_report(scope: str) -> dict[str, Any]:
         if cur > date.today():
             break
     grid.append(today)
-    grid = sorted(set(g for g in grid if perf_start <= g <= today))
+    grid_set = {g for g in grid if perf_start <= g <= today}
+    grid_set.update(d for d in ext_dates if perf_start <= d <= today)
+    grid = sorted(grid_set)
 
     curve_labels: list[str] = []
     curve_pat: list[float] = []
@@ -1027,8 +1055,19 @@ def performance_report(scope: str) -> dict[str, Any]:
         v, comp = value_at(g)
         if not comp:
             partial = True
+        # [v2.0.14] The TOTAL line anchors on its OWN first non-zero
+        # point (openai 3's completion): the old anchor read only the
+        # STOCK value, so a cash-only book that withdrew everything
+        # after the deposit anchored NOTHING — every later point read
+        # "nothing at all yet" and the whole round trip (1000 in → 0
+        # out) vanished. g_total anchors the cash-first book; once
+        # anchored, the zero points after a full withdrawal append
+        # honestly (the money was there, then it left).
+        g_total_early = v + balance_at(g)
         if pat0 is None and abs(v) > 1e-9:
             pat0 = v
+        elif pat0 is None and abs(g_total_early) > 1e-9:
+            pat0 = g_total_early
         # [v2.0.10] A grid point before the first BUY (an aporte-only
         # month) still counts: the total line starts at the aporte (100%
         # caixa) and the price line reads an honest 0 — the old

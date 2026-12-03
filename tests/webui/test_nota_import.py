@@ -709,12 +709,19 @@ def test_sheet_parse_fractional_qty_previews_what_books():
 def test_sheet_commit_corrected_file_same_name_is_accepted(svc):
     """[v2.0.13] The dedup key is CONTENT-AWARE (mistral D-B1): the
     preview's own banner says "corrija a planilha e reenvie para
-    importá-las" — the old filename-only key refused that exact path
-    (the corrected file hit the 409; only a rename or a full undo got
-    it in). Same content → still refused; corrected content → the
-    promise holds. The nota row also carries the real Taxas sum
-    (mistral D-O1: every planilha import read "R$ 0,00" in the Notas
-    list) and the content_hash it deduped on."""
+    importá-las" — the old filename-only key refused that exact path.
+    Same content → still refused.
+
+    [v2.0.14] THE PER-ROW DEDUP (claude 1's reproduced double-booking +
+    openai 1's legacy-note hole): the v2.0.13 hash gate compared the
+    WHOLE posted payload, so the corrected re-send booked every already
+    imported row AGAIN (PETR4 qty 200 instead of 100) — and legacy notes
+    (no content_hash) hit the 409 for every replacement. Now the
+    fix-and-resend path per-row dedups on (account, ticker, type, qty,
+    price, date): repeated rows skip as "já importadas" (the response
+    counts them), only genuinely NEW rows book, and the prior nota row
+    GAINS them (one file = one ↩️ Desfazer). A fee-only "correction"
+    keeps the fingerprint → not a new trade → "nenhuma linha nova"."""
     _, aid = _seed(svc)
     rows = [
         {"ticker": "PETR4", "type": "buy", "quantity": 10,
@@ -725,6 +732,7 @@ def test_sheet_commit_corrected_file_same_name_is_accepted(svc):
     r = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
                                 "rows": rows})
     assert r["ok"], r
+    assert r["skipped_already"] == 0
     # the nota registry row: the REAL fees sum (1,5 + 2,3 = 3,80) +
     # the content hash the 409 gate reads
     nota = next(n for n in svc._snapshot()["notas"]
@@ -736,13 +744,187 @@ def test_sheet_commit_corrected_file_same_name_is_accepted(svc):
     r2 = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
                                  "rows": rows})
     assert r2.get("status") == 409
-    # the CORRECTED file (one fee fixed) under the SAME name → IN
-    rows_fixed = [dict(rows[0], fees=1.55), rows[1]]
+    # a FEE-ONLY change is not a new trade — same fingerprint, every
+    # row already booked → the honest 409 (undo to redo it)
+    rows_fee_fix = [dict(rows[0], fees=1.55), rows[1]]
     r3 = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
-                                 "rows": rows_fixed})
-    assert r3["ok"], r3
-    assert len(svc._snapshot()["txs"]) == 4    # 2 + the 2 corrected
-    # and the corrected set is now refused on ITS OWN content
+                                 "rows": rows_fee_fix})
+    assert r3.get("status") == 409
+    assert "Nenhuma linha nova" in r3["_error"]
+    assert len(svc._snapshot()["txs"]) == 2
+    # the CORRECTED file that adds the FIXED ROW (the preview's error
+    # row, now valid — claude 1's scenario: 3 good + 1 fixed): the 2
+    # repeats skip, the new row books, qty stays HONEST (no 200)
+    fixed_row = {"ticker": "VALE3", "type": "buy", "quantity": 20,
+                 "price": 60.0, "fees": 0.9, "date": "2026-01-06"}
+    rows_fixed = rows + [fixed_row]
     r4 = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
                                  "rows": rows_fixed})
-    assert r4.get("status") == 409
+    assert r4["ok"], r4
+    assert r4["created"] == 1                  # only the fixed row
+    assert r4["skipped_already"] == 2           # the 2 repeats skipped
+    snap = svc._snapshot()
+    assert len(snap["txs"]) == 3                # NOT 5 — no double-booking
+    petr_qty = [t for t in snap["txs"] if t["ticker"] == "PETR4"]
+    assert len(petr_qty) == 1 and petr_qty[0]["quantity"] == 10
+    # ONE nota row for the file — it GAINED the fixed row (one undo)
+    notas = [n for n in snap["notas"] if n["nota"] == "f.csv"]
+    assert len(notas) == 1
+    assert len(notas[0]["tx_ids"]) == 3
+    assert notas[0]["trade_count"] == 3
+    assert notas[0]["fees_total"] == round(3.8 + 0.9, 2)
+    # and the same corrected payload again → 409 (all rows booked)
+    r5 = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+                                 "rows": rows_fixed})
+    assert r5.get("status") == 409
+
+    # openai 1's LEGACY hole: a nota with NO content_hash (a v2.0.11/
+    # 2.0.12 import) used to 409 every replacement. Per-row dedup reads
+    # its tx_ids — the repeats skip, a genuinely new row books.
+    snap = svc._snapshot()
+    legacy_nota = next(n for n in snap["notas"] if n["nota"] == "f.csv")
+    # (direct store edit through the service's own lock)
+    with svc._lock:
+        st = svc._store
+        for n in st["notas"]:
+            if n["id"] == legacy_nota["id"]:
+                n["content_hash"] = None
+        svc._save()
+    rows_grown = rows_fixed + [
+        {"ticker": "PRIO3", "type": "buy", "quantity": 30,
+         "price": 45.0, "fees": 0.5, "date": "2026-01-07"}]
+    r6 = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+                                 "rows": rows_grown})
+    assert r6["ok"], r6                 # legacy hash ≠ eternal 409
+    assert r6["created"] == 1
+    assert r6["skipped_already"] == 3
+
+
+def test_sheet_parse_total_column_derives_the_price():
+    """[v2.0.14] deepseek 4: a "Ticket, Data, Quantidade, Valor Total"
+    export (no unit price) is a COMMON sheet shape — the docstring
+    always promised "a derivable total" that the code never derived
+    (the preview refused it). The per-share price is now derived
+    (total ÷ qty), flagged on the row for the client tooltip."""
+    from webui.services.sheet_import import preview_spreadsheet
+    csv_txt = (
+        "Ticket,Data,Quantidade,Valor Total\n"
+        "PETR4,05/01/2026,100,3850.00\n"
+        "BOVA11,05/01/2026,50,\"1.234,50\"\n"
+    )
+    out = preview_spreadsheet(_b64(csv_txt.encode("utf-8")), "t.csv")
+    assert out["ok"], out
+    assert out["summary"]["n_ok"] == 2
+    rows = [r for r in out["rows"] if "error" not in r]
+    assert rows[0]["price"] == 38.5            # 3850 ÷ 100
+    assert rows[0]["derived_price"] is True
+    assert rows[1]["price"] == 24.69           # 1234,50 ÷ 50
+    # the unit-price column, when present, always wins
+    csv_txt2 = (
+        "Ticket,Data,Quantidade,Valor Total,Preço\n"
+        "PETR4,05/01/2026,100,9999.00,38.50\n"
+    )
+    out2 = preview_spreadsheet(_b64(csv_txt2.encode("utf-8")), "t2.csv")
+    rows2 = [r for r in out2["rows"] if "error" not in r]
+    assert rows2[0]["price"] == 38.5
+    assert "derived_price" not in rows2[0]
+
+
+def test_sheet_price_reads_three_and_four_decimals():
+    """[v2.0.14] deepseek 5: the lone-dot rule is ROLE-AWARE for prices
+    — "1.2345" is a 4-decimal fund/ETF unit price (not 12345), "0.123"
+    is a 3-decimal fraction (not 123), and "1.234" keeps reading as the
+    PT-BR thousands form (a R$ 1.234 stock price)."""
+    from webui.services.sheet_import import _clean_price
+    assert _clean_price("1.2345") == 1.2345
+    assert _clean_price("0.123") == 0.123
+    assert _clean_price("1.234") == 1234.0
+    assert _clean_price("1.23") == 1.23
+    assert _clean_price("R$ 1.234,56") == 1234.56
+    # (the EN comma-thousands form "1,234.56" stays out of contract —
+    # _clean_num's own documented forms: pt-BR comma-decimal or EN
+    # dot-decimal)
+
+
+def test_sheet_operacao_rejections_and_exact_words():
+    """[v2.0.14] claude 2 (reproduced): "Estorno de compra" booked a
+    BUY — the substring fallback matched "compra" inside a REVERSAL
+    label. The exact-word sets lost "cv" (it names BOTH sides — as a
+    value it is the row error now; the column HEADER synonym stays),
+    gained the plurals, and any reversal/negation word (estorno,
+    cancel, devolução, não) rejects the row."""
+    from webui.services.sheet_import import _clean_type
+    # the exact words
+    assert _clean_type("Compra") == "buy"
+    assert _clean_type("compras") == "buy"
+    assert _clean_type("C") == "buy"
+    assert _clean_type("Venda") == "sell"
+    assert _clean_type("vendas") == "sell"
+    # the unambiguous phrasal reads survive
+    assert _clean_type("Compra à vista") == "buy"
+    assert _clean_type("venda a vista") == "sell"
+    # the reversals/negations reject (None → the row error)
+    assert _clean_type("Estorno de compra") is None
+    assert _clean_type("Compra cancelada") is None
+    assert _clean_type("Não houve compra") is None
+    assert _clean_type("Estorno de venda") is None
+    # both sides present / the ambiguous "cv" value reject
+    assert _clean_type("Venda e compra") is None
+    assert _clean_type("C/V") is None
+    assert _clean_type("cv") is None
+    # the preview maps the rejection to the row error
+    from webui.services.sheet_import import preview_spreadsheet
+    csv_txt = (
+        "Ticket,Data,Quantidade,Valor,Operação\n"
+        "PETR4,05/01/2026,100,38.50,Estorno de compra\n"
+        "VALE3,06/01/2026,50,60.00,Venda\n"
+    )
+    out = preview_spreadsheet(_b64(csv_txt.encode("utf-8")), "o.csv")
+    errs = {e["line"]: e["error"] for e in out["errors"]}
+    assert "operação inválida" in errs[2]
+    assert out["summary"]["n_ok"] == 1
+
+
+def test_sheet_qty_renders_four_decimals_and_never_a_bare_zero():
+    """[v2.0.14] claude 8 + mistral E-O2: the Qtd column renders what
+    books — up to FOUR decimals (a 10,001 fraction read "10" at the
+    2-decimal clip), and a sub-centesimal fraction never renders a
+    bare "0" (0,001 read "0" after the zero-trim while the commit
+    booked it)."""
+    from webui.services.sheet_import import preview_spreadsheet
+    csv_txt = (
+        "Ticker;Data;Qtd;Preço\n"
+        "PETR4;05/01/2026;10,5;38.50\n"
+        "BOVA11;05/01/2026;0,001;120.00\n"
+        "SMAL11;05/01/2026;0,0001;11.00\n"
+    )
+    out = preview_spreadsheet(_b64(csv_txt.encode("latin-1")), "q.csv")
+    assert out["ok"], out
+    by_tk = {r["ticker"]: r for r in out["rows"] if "error" not in r}
+    assert by_tk["PETR4"]["qty_br"] == "10,5"
+    assert by_tk["BOVA11"]["qty_br"] == "0,001"    # never a bare "0"
+    assert by_tk["SMAL11"]["qty_br"] == "0,0001"
+    # the per-row fees field rides every entry (deepseek 11)
+    assert "fees_br" in by_tk["PETR4"]
+
+
+def test_sheet_preview_carries_the_fees_column_and_sum():
+    """[v2.0.14] deepseek 11: the row Total is qty × price (SEM taxas)
+    while the summary's Total includes them — the preview now says so:
+    a per-row Taxas field + the summary's own fees sum + the client's
+    "(com taxas)" label (checked in the static-assets test)."""
+    from webui.services.sheet_import import preview_spreadsheet
+    csv_txt = (
+        "Ticket,Data,Quantidade,Valor Compra,Taxas\n"
+        "PETR4,05/01/2026,100,38.50,1.50\n"
+        "VALE3,06/01/2026,50,60.00,0.50\n"
+    )
+    out = preview_spreadsheet(_b64(csv_txt.encode("utf-8")), "f.csv")
+    assert out["ok"], out
+    s = out["summary"]
+    # 100×38,50 + 1,50 = 3851,50; 50×60 + 0,50 = 3000,50 → 6852,00
+    assert s["total_br"] == "R$ 6.852,00"
+    assert s["fees_br"] == "R$ 2,00"
+    rows = [r for r in out["rows"] if "error" not in r]
+    assert rows[0]["fees_br"] == "1,50"
+    assert rows[0]["total_br"] == "R$ 3.850,00"   # sem taxas

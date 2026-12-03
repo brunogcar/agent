@@ -80,6 +80,10 @@ class FinancialsService:
     # fixes round).
     _NS_OVERVIEW = "financials_overview_v2"
     _NS_STATEMENTS = "financials_statements"
+    # [v2.0.14] The Red Flags subtab's own namespace (the full-detail
+    # payload — its own cache so the subtab never recomputes the
+    # 1-SQL-pass after the first visit).
+    _NS_RED_FLAGS = "financials_red_flags_v1"
 
     @staticmethod
     def _fingerprint(tk: str) -> str | None:
@@ -307,12 +311,18 @@ class FinancialsService:
             return {}
 
     @staticmethod
-    def _red_flags(ticker: str, annual_result: dict | None) -> dict | None:
+    def _red_flags(ticker: str, annual_result: dict | None,
+                    full_detail: bool = False) -> dict | None:
         """Accounting red flags via build_red_flags_section.
 
         [WebUI v1.5] Returns {"error": …} on failure (distinct from None =
         nothing to check) so the UI can render "verificação indisponível"
         instead of a false "no red flags" all-clear.
+
+        [v2.0.14] ``full_detail`` — the Red Flags SUBTAB's read (the
+        user's ask: "explain eventual warnings"): the summary column
+        keeps every warning UNTRUNCATED instead of the 220-char clip
+        the Visão Geral compact box rides.
 
         Fetches the 5 statements in ONE SQL pass (annual, 5 years), reshapes
         them to the dict-keyed accounts shape validate_statement_consistency
@@ -348,6 +358,7 @@ class FinancialsService:
                 _keyed("BPA"), _keyed("BPP"), _keyed("DRE"),
                 _keyed("DFC_MI"), _keyed("DVA"),
                 (annual_result or {}).get("periods") or [],
+                full_detail=full_detail,
             )
             rows: list[list[str]] = []
             for sub in section.get("sections") or []:
@@ -362,6 +373,196 @@ class FinancialsService:
             print(f"[webui] red_flags({ticker}) failed: {e}\n"
                   f"{traceback.format_exc()}", file=sys.stderr)
             return {"error": "verificação indisponível"}
+
+    # ── [v2.0.14] the Red Flags SUBTAB (the user's ask: split the Red
+    # Flags Contábeis table out of the Visão Geral + "explain eventual
+    # warnings") ────────────────────────────────────────────────────────────
+
+    # Per-check explanations — the "explain eventual warnings" half of
+    # the ask. One entry per check label build_red_flags_section emits;
+    # the DETALHE column's text itself already carries the numbers —
+    # this column carries what the check MEANS and why it can fire.
+    _RF_EXPLAIN: tuple[tuple[str, str, str], ...] = (
+        ("BPA: 1 = 1.01 + 1.02",
+         "O Ativo Total (conta 1) precisa fechar com a soma do Ativo "
+         "Circulante (1.01) + Ativo Não Circulante (1.02) — a identidade "
+         "estrutural do balanço patrimonial.",
+         "Divergência aqui costuma vir de arredondamento de escala "
+         "(mil/milhões), reclassificação entre circulante e não "
+         "circulante, ou conta sem código na taxonomia da CVM "
+         "(2012+). Divergências grandes em geral indicam conta "
+         "ausente no exercício — confira o período citado na aba "
+         "Demonstrações."),
+        ("BPP: 2 = 2.01 + 2.02 + 2.03",
+         "O Passivo Total (conta 2) precisa fechar com a soma do "
+         "Circulante (2.01) + Não Circulante (2.02) + Resultados de "
+         "Exercícios Futuros (2.03).",
+         "Mesmas causas do BPA: arredondamento, reclassificação ou "
+         "conta sem código. Se o Passivo é maior que a soma, pode "
+         "haver subconta nova que a extração ainda não mapeia."),
+        ("DRE: 3.03 = 3.01 − 3.02",
+         "O Resultado Bruto (3.03) precisa fechar com Receita de "
+         "Venda de Bens e Serviços (3.01) menos o Custos (3.02).",
+         "A causa mais comum é a RECEITA sinalizada: quando os "
+         "abatimentos/deduções são reportados como valores NEGATIVOS "
+         "na conta 3.01, a subtração do custo vira soma e a checagem "
+         "aponta divergência alta (50%+) — o número da DRE publicada "
+         "está correto; a convenção de sinal é que difere. Confira o "
+         "sinal da receita no período citado."),
+        ("DVA: 7.08 = Σ(7.08.01-04)",
+         "A Remuneração de Capitais Próprios da DVA (conta 7.08) "
+         "precisa fechar com a soma das subcontas: JCP (7.08.04.01), "
+         "Dividendos (7.08.04.02), Lucros Retidos (7.08.04.03).",
+         "Empresas que não distribuem provento em algum exercício "
+         "deixam a conta total zerada ou com valor residual — a soma "
+         "das subcontas não fecha. Divergência pequena = "
+         "arredondamento; grande = exercício sem distribuição com "
+         "reserva de lucros lançada apenas na conta total."),
+        ("ROE: PL positivo (3 últimos anos)",
+         "O ROE só tem sentido com Patrimônio Líquido positivo — "
+         "PL negativo (passivo a maior) torna o retorno sobre o PL "
+         "matematicamente sem interpretação.",
+         "PL negativo é o próprio alerta: a empresa consumiu suas "
+         "reservas e acumula prejuízos (ou fez recompras acima do "
+         "PL). Verifique a trajetória do PL na aba Demonstrações → "
+         "BPP e o histórico de lucros na Visão Geral."),
+        ("FCO: tendência 3 anos (não-declínio)",
+         "O Fluxo de Caixa Operacional (FCO) dos últimos 3 "
+         "exercícios precisa não cair ano a ano — lucro contábil "
+         "com caixa operacional encolhendo é o clássico alerta de "
+         "qualidade dos lucros (receitas reconhecidas sem caixa "
+         "correspondente).",
+         "FCO caindo 3 anos seguidos pode ser ciclo (setor "
+         "descapitalizado), crescimento de estoques/receivables, ou "
+         "reconhecimento de receita sem entrada de caixa. Cruze com "
+         "a variação do capital de giro na DFC completa antes de "
+         "concluir."),
+    )
+
+    def red_flags_view(self, ticker: str) -> dict[str, Any]:
+        """The Financeiro → Red Flags subtab (the user's ask: the table
+        that lived crammed at the bottom of the Visão Geral becomes its
+        own tab, with FULL (untruncated) detail + per-check
+        explanations — "explain eventual warnings").
+
+        FLAT contract payload (kpis + sections) rendered by the generic
+        renderer — the same shape every other subtab rides.
+        """
+        tk = ticker.upper()
+
+        # ── payload cache (the overview pattern — the checks ride the
+        # same 1-SQL-pass + annual metrics) ──
+        fp = self._fingerprint(tk)
+        if fp:
+            try:
+                from data_sources import _cache as _dc
+                cached = _dc.get_webui_payload(self._NS_RED_FLAGS, tk, fp)
+            except Exception:
+                cached = None
+            if cached is not None:
+                note = self._cache_note(cached.pop("_cached_at", None))
+                if note:
+                    cached["cache_note"] = note
+                return cached
+
+        result = self._build_red_flags_view(tk)
+        if fp and "_error" not in result:
+            try:
+                from data_sources import _cache as _dc
+                _dc.set_webui_payload(self._NS_RED_FLAGS, tk, fp, result)
+            except Exception:
+                pass
+        return result
+
+    def _build_red_flags_view(self, tk: str) -> dict[str, Any]:
+        # The annual metrics feed the ROE/FCO checks (the same fetch the
+        # overview's checks ride — one SQL pass, no second source).
+        try:
+            from skills.cvm.financials.modes.annual import annual
+            annual_data = annual(company=tk, periods=5)
+            annual_ok = annual_data if annual_data.get("status") == "ok" else None
+        except Exception:
+            annual_ok = None
+
+        rf = self._red_flags(tk, annual_ok, full_detail=True)
+
+        if rf is None or rf.get("error"):
+            return {"status": "ok", "kpis": [], "sections": [{
+                "type": "table",
+                "title": "Red Flags Contábeis",
+                "description": "Verificação indisponível.",
+                "columns": ["Verificação", "Status", "Detalhe"],
+                "rows": [["—", "—",
+                          "Nenhum dado contábil disponível para validação — "
+                          "sincronize a fonte CVM (DFP/ITR) e volte."]],
+                "formats": {},
+            }]}
+
+        rows: list[list[str]] = rf.get("rows") or []
+        n_warn = sum(1 for r in rows if len(r) > 1 and "⚠" in str(r[1]))
+        n_ok = len(rows) - n_warn
+
+        kpis: list[dict[str, Any]] = [
+            {"label": "Verificações", "value": str(len(rows)),
+             "tooltip": "Identidades contábeis checadas contra as 5 "
+                        "demonstrações dos últimos exercícios (DFP)."},
+            {"label": "Com atenção", "value": str(n_warn),
+             "tooltip": "Verificações que apontaram divergência acima da "
+                        "tolerância de 5% — a tabela abaixo explica cada "
+                        "uma."},
+            {"label": "OK", "value": str(n_ok),
+             "tooltip": "Verificações que fecharam dentro da tolerância "
+                        "de 5%."},
+        ]
+
+        # The main table — FULL detail (the Visão Geral's compact box
+        # clips at 220 chars; here every period's divergence reads in
+        # full) + the per-check explanation column ("explain eventual
+        # warnings").
+        explain = {lbl: (what, why) for lbl, what, why in self._RF_EXPLAIN}
+        tbl_rows: list[list[Any]] = []
+        for r in rows:
+            label, status, detail = (r + ["—"])[:3]
+            what, why = explain.get(label, ("", ""))
+            tbl_rows.append([
+                {"text": label, "tooltip": what} if what else label,
+                status,
+                {"text": detail, "tooltip": why} if why else detail,
+            ])
+        sections: list[dict[str, Any]] = [{
+            "type": "table",
+            "title": "Verificações de Consistência Contábil",
+            "description": (
+                "Cada verificação compara identidades contábeis (e.g., "
+                "Ativo = Circulante + Não Circulante) entre as contas das "
+                "demonstrações (DFP, últimos 5 exercícios), com tolerância "
+                "de 5%. Passe o mouse sobre a verificação e sobre o detalhe "
+                "para ler o que a checagem significa e as causas mais "
+                "comuns de uma divergência."
+            ),
+            "columns": ["Verificação", "Status", "Detalhe (completo)"],
+            "rows": tbl_rows,
+            "formats": {},
+        }]
+
+        # The explanations table — the ask's "explain" made explicit in
+        # one place (tooltips carry the same text inline).
+        sections.append({
+            "type": "table",
+            "title": "O que cada verificação significa",
+            "description": (
+                "O raciocínio por trás de cada checagem e as causas mais "
+                "comuns de uma divergência — a maior parte dos alertas "
+                "vem de convenção de sinal, reclassificação ou conta sem "
+                "código na taxonomia, não de erro contábil."
+            ),
+            "columns": ["Verificação", "O que confere", "Por que pode divergir"],
+            "rows": [[lbl, what, why] for lbl, what, why in self._RF_EXPLAIN],
+            "formats": {},
+            "collapsed": True,
+        })
+
+        return {"status": "ok", "kpis": kpis, "sections": sections}
 
     # ── statements ──────────────────────────────────────────────────────────
 

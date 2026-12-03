@@ -223,3 +223,140 @@ def test_payload_cache_generation_stamp():
     # the engine tag prefixes every fingerprint the cache writes/compares
     src = (REPO / "data_sources" / "_cache.py").read_text(encoding="utf-8")
     assert 'return f"{_ENGINE_GEN}|{fp}"' in src
+
+
+# ── [v2.0.14] the two Red Flags subtabs (the user's asks) ───────────────────
+
+def test_red_flags_subtabs_registered_and_routed():
+    """[v2.0.14] The user's asks: "lets split Red Flags Contábeis into new
+    sub tab" (financeiro) + "possibly create a valuation red flag subtab
+    as well". Both subtabs registered in nav (the deep-link slug
+    resolves), both adapters dispatchable, both templates carrying the
+    pane."""
+    from webui.nav import company_sub_from_slug
+
+    # nav: the deep links resolve to the red_flags sub on both tabs
+    fin = company_sub_from_slug("financials", "red-flags")
+    assert fin and fin["id"] == "red_flags" and fin["label"] == "Red Flags"
+    val = company_sub_from_slug("valuation", "red-flags")
+    assert val and val["id"] == "red_flags"
+
+    # the adapters: both keys dispatch (the registry's own gate)
+    from webui.adapters import adapter_keys
+    assert "financials:red_flags" in adapter_keys()
+    assert "valuation:red_flags" in adapter_keys()
+
+    # the templates carry the panes + the nav buttons
+    fin_tpl = (REPO / "webui" / "templates" / "partials" /
+               "tab_financials.html").read_text(encoding="utf-8")
+    assert 'id="tab-fin-red-flags"' in fin_tpl
+    assert "/financeiro/red-flags" in fin_tpl
+    val_tpl = (REPO / "webui" / "templates" / "partials" /
+               "tab_valuation.html").read_text(encoding="utf-8")
+    assert 'id="tab-val-red-flags"' in val_tpl
+    assert "/valuation/red-flags" in val_tpl
+
+    # the client loads the financeiro pane through the generic endpoint
+    app_js = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+        encoding="utf-8")
+    assert "/sections/financials:red_flags" in app_js
+
+
+def test_financials_red_flags_view_full_detail_and_explanations(tmp_path,
+                                                                 monkeypatch):
+    """[v2.0.14] The financeiro Red Flags subtab: FULL untruncated detail
+    (the Visão Geral's compact box clips at 220 chars), the per-check
+    explanation column ("explain eventual warnings" — the user's ask),
+    and the KPI trio counts the checks."""
+    import webui.services.financials as fm
+    # a hand-built check payload with a LONG divergence detail
+    long_detail = "DRE 2025-12-31: " + ("x" * 400)
+    rows = [
+        ["BPA: 1 = 1.01 + 1.02", "✓ OK", "—"],
+        ["DRE: 3.03 = 3.01 − 3.02", "⚠ Divergência", long_detail],
+        ["FCO: tendência 3 anos (não-declínio)", "⚠ Divergência",
+         "FCO caiu 3 anos consecutivos: 1 → 2 → 3."],
+    ]
+    monkeypatch.setattr(
+        fm.FinancialsService, "_red_flags",
+        staticmethod(lambda ticker, annual, full_detail=False: {
+            "rows": rows, "has_warnings": True}))
+
+    out = fm.FinancialsService().red_flags_view("PETR4")
+    assert out["status"] == "ok"
+    by_label = {k["label"]: k for k in out["kpis"]}
+    assert by_label["Verificações"]["value"] == "3"
+    assert by_label["Com atenção"]["value"] == "2"
+    assert by_label["OK"]["value"] == "1"
+    main = out["sections"][0]
+    assert main["type"] == "table"
+    # FULL detail — the 400-char divergence rides UNTRUNCATED
+    dre = next(r for r in main["rows"] if "DRE" in str(r[0]))
+    detail = dre[2]
+    detail_text = detail["text"] if isinstance(detail, dict) else detail
+    assert len(str(detail_text)) > 400
+    # the per-check explanation rides the row tooltips + the collapsed
+    # explanations table ("explain eventual warnings")
+    assert isinstance(dre[0], dict) and dre[0]["tooltip"]
+    expl = out["sections"][1]
+    assert expl["collapsed"] is True
+    assert any("FCO" in str(r[0]) for r in expl["rows"])
+    assert all(len(r) == 3 for r in expl["rows"])
+
+
+def test_valuation_red_flags_view_reads_the_ratios(tmp_path, monkeypatch):
+    """[v2.0.14] The valuation Red Flags subtab (the user's ask): the
+    valuation/risk reads over the ratios dict — each row carries the
+    check, the chipped Leitura (the family ladder where one reads the
+    value), the ✓/⚠/— status and the explanation. A healthy PETR4-style
+    book reads all-OK; the chip contract rides the Leitura cell."""
+    from webui.services.valuation import ValuationService
+
+    svc = ValuationService()
+
+    def _fake_ratios(self, ticker):
+        return {
+            "lpa": 13.40, "p_l": 2.88, "p_vpa": 0.66, "ev_ebitda": 2.57,
+            "divida_liquida_ebitda": 0.5, "interest_coverage": 22.7,
+            "liquidez_corrente": 1.7, "altman_z": 3.5, "roe": 0.2294,
+            "net_margin": 0.2123, "dpa": 3.0, "revenue_growth_1y": 0.05,
+            "fcf": 50000.0, "dcf_margin_of_safety": 0.31,
+        }
+
+    monkeypatch.setattr(ValuationService, "_ratios", _fake_ratios)
+    # the payload cache would serve the first build forever — skip it
+    monkeypatch.setattr(ValuationService, "_fingerprint",
+                        staticmethod(lambda tk: None))
+    out = svc.red_flags("PETR4")
+    assert out["status"] == "ok"
+    rows = out["sections"][0]["rows"]
+    by_check = {r[0]: r for r in rows}
+    # a healthy book: no ⚠ anywhere, every read has a value
+    assert not any(str(r[2]).startswith("⚠") for r in rows), \
+        [r[0] for r in rows if str(r[2]).startswith("⚠")]
+    pl = by_check["P/L"]
+    assert pl[2] == "✓ OK"
+    assert isinstance(pl[1], dict) and pl[1]["chip"]["range"]  # chipped
+    mos = by_check["Preço vs valor intrínseco (DCF)"]
+    assert mos[2] == "✓ OK"
+    # the distressed book: flip the inputs, the ⚠s read
+    def _bad_ratios(self, ticker):
+        r = _fake_ratios(self, ticker)
+        r.update({"lpa": -1.5, "p_vpa": -0.4, "ev_ebitda": -3.2,
+                  "divida_liquida_ebitda": 4.1, "interest_coverage": 1.2,
+                  "liquidez_corrente": 0.8, "altman_z": 1.2, "roe": -0.05,
+                  "net_margin": -0.1, "dpa": 3.0,
+                  "revenue_growth_1y": -0.02, "fcf": -1000.0,
+                  "dcf_margin_of_safety": -0.2})
+        return r
+    monkeypatch.setattr(ValuationService, "_ratios", _bad_ratios)
+    out2 = svc.red_flags("PETR4")
+    rows2 = out2["sections"][0]["rows"]
+    warned = [str(r[0]) for r in rows2 if str(r[2]).startswith("⚠")]
+    assert len(warned) >= 8, warned
+    # the P/L with a negative LPA reads the honest "sem sentido" (NM)
+    pl2 = next(r for r in rows2 if r[0] == "P/L")
+    assert pl2[2] == "— Sem sentido"
+    assert pl2[1] == "—"
+    by_label2 = {k["label"]: k for k in out2["kpis"]}
+    assert int(by_label2["Com atenção"]["value"]) >= 8

@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=113" in _BASE
-    assert "app.css?v=113" in _BASE
+    assert "app.js?v=114" in _BASE
+    assert "app.css?v=114" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -248,7 +248,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=113" in base and "app.css?v=113" in base
+    assert "app.js?v=114" in base and "app.css?v=114" in base
     assert "v1.28.6" in base
 
 
@@ -457,11 +457,14 @@ def test_v213_client_fixes_present():
     """[v2.0.13] The client-side round: (1) the three pickers abort the
     in-flight search ON INPUT (the v2.0.12 abort only fired inside
     *DropSearch — clearing the input let the stale response re-open
-    the dropdown); (2) renderAlloc destroys the OLD Chart.js rings
-    BEFORE the innerHTML swap (the v2.0.12 destroy rode on the FRESH
-    canvas — always undefined — and every re-render leaked the pair);
-    (3) the commit error names the SHEET line (the preview rows carry
-    their own .line — the old "index + 1" pointed at the wrong row)."""
+    the dropdown); (2) the commit error names the SHEET line (the
+    preview rows carry their own .line — the old "index + 1" pointed
+    at the wrong row); (3) the Outros slice tooltip names its tickers.
+    The v2.0.13 renderAlloc destroy-by-id block was RETIRED at v2.0.14
+    — three reviewers (openai 2, claude 3, mistral E-B1) proved it was
+    dead code in the real flow (loadAlloc's own loading swap detached
+    the canvases before renderAlloc ran) — its replacement is the
+    v2.0.14 loader guard (see test_v214_client_fixes_present)."""
     src = (REPO / "webui" / "static" / "js" / "app.js").read_text(encoding="utf-8")
     # (1) the input handlers abort before the empty-query check — one
     # per picker (bt/cmp/scr)
@@ -469,16 +472,77 @@ def test_v213_client_fixes_present():
         "if (drop._searchAbort) { try { drop._searchAbort.abort(); } "
         "catch (e) {} }\n    var q = input.value.trim();")
     assert n_abort_on_input == 3
-    # (2) the pre-swap destroy looks the old canvases up by id while
-    # they are still reachable
-    assert "cart-alloc-sector-chart', 'cart-alloc-ticker-chart'" in src
-    assert "old._chart.destroy()" in src
-    # (3) the commit error maps the OK-rows index back to the sheet line
+    # (2) the commit error maps the OK-rows index back to the sheet line
     assert "var okRows = (p.rows || []).filter(function(r) { return !r.error; });" in src
     assert "row && row.line ? row.line : (Number(first) + 1)" in src
-    # (4) the Outros slice tooltip names its tickers
+    # (3) the Outros slice tooltip names its tickers
     assert "otherTickers.join(', ')" in src
     # (5) the short-only note renders (the server's short_note payload)
     assert "if (j.short_note) html +=" in src
     # (6) the preview banner names the first error's line
     assert "(primeira na linha ' + firstErr + ') '" in src
+
+
+def test_v214_client_fixes_present():
+    """[v2.0.14] The client-side round: (1) the REAL chart-leak fix —
+    destroyChartsIn as the FIRST statement of loadAlloc/loadPerf (the
+    v2.0.13 destroy-by-id block lived in renderAlloc, but the loader's
+    own loading swap had already detached the old canvases — openai 2 +
+    claude 3 + mistral E-B1, all three right); (2) the Outros slice
+    wears its own neutral gray (claude 4 — the wrapped palette reused
+    the biggest slice's color on the ring's ADJACENT positions); (3)
+    the planilha banner carries the per-row dedup's skipped count
+    (claude 1 + openai 1); (4) the preview's Taxas column + the
+    summary's "(com taxas)" label (deepseek 11) + the derived-price
+    tooltip (deepseek 4); (5) the carteira top buttons de-duplicated
+    (the user's ask — the account-scoped actions live ONLY in the view
+    bar); (6) the compact Red Flags pointer on the financeiro Visão
+    Geral links the new subtab."""
+    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(encoding="utf-8")
+    # (1) the loader guards — destroyChartsIn BEFORE each loading swap
+    assert ("function loadAlloc() {\n"
+            "    var box = $('cart-alloc');\n"
+            "    if (!box) return;\n"
+            "    // [v2.0.14] THE REAL LEAK FIX") in src
+    alloc_body = src[src.index("function loadAlloc() {"):
+                     src.index("function renderAlloc(")]
+    di = alloc_body.index("destroyChartsIn(box);")
+    swap = alloc_body.index("box.innerHTML =")
+    assert di < swap, "the destroy must precede the loading swap"
+    perf_body = src[src.index("function loadPerf() {"):
+                    src.index("function renderPerf(")]
+    di2 = perf_body.index("destroyChartsIn(box);")
+    swap2 = perf_body.index("box.innerHTML =")
+    assert di2 < swap2
+    # the v2.0.13 dead block is retired
+    assert "['cart-alloc-sector-chart', 'cart-alloc-ticker-chart']" not in src
+    # (2) the Outros slice gray
+    assert "sliceColors[sliceColors.length - 1] = '#94a3b8';" in src
+    assert "/^Outros/.test(String(lastLabel))" in src
+    # (3) the per-row dedup banner
+    assert "j.skipped_already" in src
+    assert "já estavam no livro" in src
+    # (4) the Taxas column + the label + the derived tooltip
+    assert "importCell('Total (com taxas)', s.total_br)" in src
+    assert "importCell('Taxas', s.fees_br || 'R$ 0,00')" in src
+    assert "<th class=\"th-num\">Taxas</th>" in src
+    assert "Preço derivado: Valor Total ÷ Quantidade" in src
+    # (5) the de-duplicated carteira buttons: the header's account-level
+    # block is gone (only the user/users import twin stays)
+    actions = src[src.index("function renderActions() {"):
+                  src.index("function renderCrumbs() {")]
+    assert "data-act=\"tx\"" not in actions
+    assert "data-act=\"import\"" not in actions
+    assert actions.count("data-act=\"import-sheet\"") == 1
+    # the view bar keeps the account-scoped set + NO reload twin
+    viewbar = src[src.index("function renderAccountPage() {"):
+                  src.index("function renderPositionsTable(")]
+    assert "data-act=\"tx\"" in viewbar
+    assert "data-act=\"import\"" in viewbar
+    assert "data-act=\"import-sheet\"" in viewbar
+    assert "data-act=\"sim\"" in viewbar
+    assert "data-act=\"fund\"" in viewbar
+    assert "data-act=\"reload\"" not in viewbar
+    # (6) the compact Red Flags pointer links the subtab
+    assert "/financeiro/red-flags" in src
+    assert "Ver Red Flags completas" in src

@@ -533,3 +533,21 @@ def test_last_paid_event_is_chosen_by_payment_date():
         (today - timedelta(days=40)).isoformat()[5:7], \
         (today - timedelta(days=40)).isoformat()[:4]
     assert pay_row["value"] == f"{dd}/{mm}/{yy}"
+
+def test_anual_tables_read_oldest_to_newest():
+    """[v2.0.14] The user's ask ("table i ordered from newest to older, i
+    want older to newer"): the per-year table reads OLDEST-FIRST now
+    (the DVA table below it was always ASC — the chart's own need — and
+    the two year tables now read the same direction)."""
+    from webui.services.proventos import ProventosService
+    import time as _t
+    svc = ProventosService()
+    year = date.today().year + 1
+    events = [_prov_event(f"{y}-06-01", f"{y}-06-30", float(yi))
+              for yi, y in enumerate((year - 2, year - 1, year), 1)]
+    svc._events_cache["TEST4"] = (_t.monotonic(), events)
+    svc._price_map = lambda *a, **k: ([], [])
+    res = svc.anual("TEST4")
+    tbl = res["sections"][0]
+    years_read = [r[0] for r in tbl["rows"]]
+    assert years_read == sorted(years_read), years_read   # oldest → newest
