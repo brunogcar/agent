@@ -432,6 +432,35 @@ def test_txs_filters(svc):
     assert svc.txs_page("all", 1, 50, query="nc 1")["total"] == 1
 
 
+def test_txs_price_column_wears_the_band_pill(svc):
+    """[v2.0.12] the user's ask: "apply color scheme to table Preço on
+    that page" — every priced row ships the shared price-band pill
+    ({pill, text, range} — contract.price_pill); a R$ 0,00 bonificação
+    and the corp rows carry NO pill (no band for a zero / no price)."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=1, price=38.0,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="MELI34", quantity=1, price=800.0,
+        date="2026-01-06")
+    svc.create_tx({"account_id": aid, "ticker":"PETR4", "type": "buy",
+                   "quantity": 2, "price": 0.0, "fees": 0.0,
+                   "date": "2026-01-07"})
+    rows = {r["id"]: r for r in svc.txs_page("all", 1, 50)["rows"]}
+    by_px = {r["price"]: r for r in rows.values()}
+    # the R$ 38 band (30-40 Alta) and the BDR overflow violet (500-1000)
+    assert by_px["38,00"]["price_pill"]["pill"] == "#c8e6c9"
+    assert by_px["38,00"]["price_pill"]["range"] == "30 ≤ X < 40 — Alta"
+    assert by_px["800,00"]["price_pill"]["pill"] == "#6d28d9"
+    # the R$ 0,00 bonificação: no pill to color
+    zero = next(r for r in rows.values() if r["zero"])
+    assert zero["price_pill"] is None
+    # corp rows ride the same None contract
+    svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
+                   "action": "split", "factor": 2.0, "date": "2026-03-01"})
+    corp = next(r for r in svc.txs_page("all", 1, 50, ttype="corp")["rows"])
+    assert corp["price_pill"] is None
+
+
 def test_positions_ships_page1_and_total(svc):
     _, aid = _seed(svc)
     for i in range(60):

@@ -182,6 +182,23 @@ def allocation_report(scope: str) -> dict[str, Any]:
          "tooltip": "Peso somado dos 3 maiores ativos."},
     ]
 
+    # [v2.0.12] The 🎯 Por ativo doughnut (the user's ask: "🏭 Por setor
+    # nas its donut chart — create similar to 🎯 Por ativo"): EVERY
+    # section now owns a labeled ring. A wide book paints a hair-thin
+    # rainbow nobody reads, so the ring caps at the 15 biggest tickers
+    # and aggregates the tail into ONE "Outros (N)" slice.
+    _MAX_SLICES = 15
+    top_rows = ticker_rows[:_MAX_SLICES]
+    if len(ticker_rows) > _MAX_SLICES:
+        rest = ticker_rows[_MAX_SLICES:]
+        top_labels = ([r["ticker"] for r in top_rows]
+                      + [f"Outros ({len(rest)})"])
+        top_data = ([round(r["value"], 2) for r in top_rows]
+                    + [round(sum(r["value"] for r in rest), 2)])
+    else:
+        top_labels = [r["ticker"] for r in top_rows]
+        top_data = [round(r["value"], 2) for r in top_rows]
+
     payload: dict[str, Any] = {
         "ok": True,
         "empty": None,
@@ -195,6 +212,12 @@ def allocation_report(scope: str) -> dict[str, Any]:
             # composition rings).
             "labels": [r["sector"] for r in sector_rows],
             "data": [round(r["value"], 2) for r in sector_rows],
+        },
+        "chart_ticker": {
+            # [v2.0.12] the per-ticker twin — the same doughnut shape
+            # over the asset weights (top 15 + the "Outros" tail).
+            "labels": top_labels,
+            "data": top_data,
         },
     }
     if not quotes_ok:

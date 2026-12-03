@@ -47,7 +47,7 @@ answers "where does Brazil stand?" in one glance:
                    the ranking boxes, sized to carry the extra info.
   price scheme   → [v1.28.3] the MAIN PRICES on the Painel (the
                    ticker cards + every ranking row's price) render as
-                   colored pills wearing the Ações family's 22-range
+                   colored pills wearing the Ações family's 26-range
                    price palette (skills/_colors/price.py — "use color
                    scheme from mercado - Ações for the range of prices")
                    in the Insiders cargo/tipo pill display (rounded
@@ -960,7 +960,7 @@ class HomeService:
 
         [v1.28.3] The card gained the extras the MEDIUM size buys
         ("in length a bit bigger to display more info"): the price pill
-        (the Ações 22-range palette) and the 52-week POSITION bar
+        (the Ações 26-range palette) and the 52-week POSITION bar
         (pos_52 — where the close sits between low and high, painted
         with the same band color) over the Volume (dia) row.
 

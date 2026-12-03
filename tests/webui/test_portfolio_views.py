@@ -54,6 +54,62 @@ def test_allocation_weights_hhi_short_line(svc):
     assert short_kpi["value"] == "R$ 2.000,00"
 
 
+def test_allocation_ships_both_donuts(svc):
+    """[v2.0.12] the user's ask — EVERY section owns a labeled ring:
+    the payload carries the sector doughnut (chart) AND the per-ticker
+    twin (chart_ticker); a wide book caps the ticker ring at the 15
+    biggest + ONE aggregated "Outros (N)" tail slice."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="VALE3", quantity=50, price=60.0,
+        date="2026-01-06")
+    svc._test_quotes.update({"PETR4": 10.0, "VALE3": 10.0})
+    for tk in ("PETR4", "VALE3"):
+        svc._test_refdates[tk] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    from webui.services.portfolio_views import allocation_report
+    rep = allocation_report("all")
+    # the sector ring: one sector (no meta synced → "Sem setor"),
+    # the two tickers' sum
+    assert rep["chart"]["labels"] == ["Sem setor"]
+    assert rep["chart"]["data"] == [1500.0]
+    # the ticker twin: same values, one slice per asset
+    assert rep["chart_ticker"]["labels"] == ["PETR4", "VALE3"]
+    assert rep["chart_ticker"]["data"] == [1000.0, 500.0]
+
+
+def test_allocation_ticker_donut_caps_at_15_plus_outros(svc,
+                                                         monkeypatch):
+    """[v2.0.12] the cap: a 20-ticker book paints the 15 biggest + ONE
+    "Outros (5)" slice (a hair-thin rainbow helps nobody)."""
+    _, aid = _seed(svc)
+    import webui.services.portfolio_views as vmod
+    # bypass the replay entirely: patch allocation_report's internals
+    # via a tiny 20-row by_ticker-like source — the cap reads the
+    # payload rows, so build the rows through the real service with
+    # 20 tickers at R$ 10 each.
+    tickers = [f"T{i:03d}4" for i in range(20)]
+    for i, tk in enumerate(tickers):
+        svc.create_tx({"account_id": aid, "ticker": tk, "type": "buy",
+                       "quantity": 20 - i, "price": 10.0, "fees": 0.0,
+                       "date": "2026-01-05"})
+    svc._test_quotes.update({tk: 10.0 for tk in tickers})
+    for tk in tickers:
+        svc._test_refdates[tk] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    rep = vmod.allocation_report("all")
+    labels = rep["chart_ticker"]["labels"]
+    data = rep["chart_ticker"]["data"]
+    assert len(labels) == 16 and len(data) == 16
+    assert labels[-1] == "Outros (5)"
+    # the tail slice carries the 5 smallest values (50+40+30+20+10 = 150)
+    assert data[-1] == 150.0
+    assert labels[0] == "T0004" and data[0] == 200.0
+
+
 # ── 2. What-If — the simulated sell (nothing written) ────────────────────────
 
 def test_simulate_sell_nothing_written(svc):

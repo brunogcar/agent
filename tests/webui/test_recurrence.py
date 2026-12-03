@@ -275,3 +275,139 @@ def test_price_for_date_reads_the_last_close_beyond_12_days(svc,
         "skills.b3.price.engines.last_close_on_or_before", _last_close)
     got = svc._price_at("SUSP4", "2026-12-01")
     assert got == (33.33, "cotahist")
+
+
+def _rec_tx(svc, aid, **kw):
+    body = {"kind": "tx", "account_id": aid, "ticker": "PETR4",
+            "tx_type": "buy", "quantity": 10, "price_mode": "fixed",
+            "price": 38.0, "day_of_month": 5, "start_date": "2026-12-01"}
+    body.update(kw)
+    return svc.create_recurrence(body)
+
+
+def test_same_day_scheduled_aporte_books_before_the_buy(svc):
+    """[v2.0.12] The user's ask: "before doing this operation, adding
+    scheduled funds should be first on the order" — a same-day aporte +
+    buy (the buy rule CREATED FIRST, store order buy → aporte) books
+    the aporte FIRST: its seq is lower, and the cash walk funds the buy
+    with the day's own aporte (NO phantom implicit deposit)."""
+    _, aid = _seed(svc)
+    # store order: the BUY rule first, the aporte second — the sweep
+    # must reorder them within the day (deposit → sell → buy).
+    assert _rec_tx(svc, aid, day_of_month=10, quantity=10,
+                   price=38.0, start_date="2026-12-01")["ok"]
+    assert _rec_fund(svc, aid, day_of_month=10, amount=500.0,
+                     start_date="2026-12-01")["ok"]
+    made = svc.run_recurrences(today=date(2026, 12, 10))
+    assert made == 2
+    snap = svc._snapshot()
+    fund = [f for f in snap["funds"]
+            if f["date"] == "2026-12-10"][0]
+    tx = [t for t in snap["txs"]
+          if t["date"] == "2026-12-10"][0]
+    assert fund["kind"] == "deposit" and tx["type"] == "buy"
+    # the cash walk agrees: the day's buy is funded by the day's own
+    # aporte — no implicit deposit invented
+    from webui.services.portfolio_perf import cash_ledger
+    led = cash_ledger("all")
+    assert led["implicit_total"] == 0.0
+    assert led["balance_today"] == 500.0 - 10 * 38.0
+
+
+def test_same_day_scheduled_sell_books_before_the_buy(svc):
+    """[v2.0.12] Same sweep, the sell/buy pair: a same-day scheduled
+    venda's proceeds land before the same-day compra (the broker's own
+    netting — _MOV_ORDER's sell < buy), regardless of rule order."""
+    _, aid = _seed(svc)
+    assert _rec_tx(svc, aid, tx_type="buy", quantity=5, price=38.0,
+                   day_of_month=10, start_date="2026-12-01")["ok"]
+    assert _rec_tx(svc, aid, tx_type="sell", quantity=5, price=38.0,
+                   day_of_month=10, start_date="2026-12-01")["ok"]
+    made = svc.run_recurrences(today=date(2026, 12, 10))
+    assert made == 2
+    txs = [t for t in svc._snapshot()["txs"]
+           if (t.get("note") or "").startswith("🔁")]
+    sell = next(t for t in txs if t["type"] == "sell")
+    buy = next(t for t in txs if t["type"] == "buy")
+    assert sell["seq"] < buy["seq"]
+
+
+def test_same_day_aporte_books_before_the_retirada(svc):
+    """[v2.0.12] The funds list order too: a same-day aporte + retirada
+    (retirada rule created FIRST) books the aporte first — the
+    Movimentações table reads deposit → retirada within the day, and
+    the walk's withdraw lands after the day's aporte."""
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, fund_kind="withdraw", amount=200.0,
+                     day_of_month=10, start_date="2026-12-01")["ok"]
+    assert _rec_fund(svc, aid, fund_kind="deposit", amount=500.0,
+                     day_of_month=10, start_date="2026-12-01")["ok"]
+    made = svc.run_recurrences(today=date(2026, 12, 10))
+    assert made == 2
+    funds = [f for f in svc._snapshot()["funds"]
+             if f["date"] == "2026-12-10"]
+    assert [f["kind"] for f in funds] == ["deposit", "withdraw"]
+    from webui.services.portfolio_perf import cash_ledger
+    led = cash_ledger("all")
+    assert led["implicit_total"] == 0.0
+    assert led["balance_today"] == 300.0
+
+
+def test_recurrence_backfills_missed_days_in_sweep_order(svc):
+    """[v2.0.12] The webui was NOT run on the days the events occurred
+    (the user's ask: "if i dont run the webui on the day those events
+    occur, check previous days if some event was missing"): one late
+    open walks EVERY missed occurrence — each booked at its OWN date,
+    in (date, aporte-first) order across the whole gap."""
+    _, aid = _seed(svc)
+    # a buy due Dec 3 + an aporte due Dec 5 (buy rule created FIRST —
+    # the sweep still books the aporte first WITHIN its own day, and
+    # the days in date order)
+    assert _rec_tx(svc, aid, day_of_month=3, quantity=10,
+                   price=38.0, start_date="2026-12-01")["ok"]
+    assert _rec_fund(svc, aid, day_of_month=5, amount=500.0,
+                     start_date="2026-12-01")["ok"]
+    # the webui only opens on Dec 21 — every missed day is still due
+    made = svc.run_recurrences(today=date(2026, 12, 21))
+    assert made == 2
+    snap = svc._snapshot()
+    fund = [f for f in snap["funds"]
+            if f["date"] == "2026-12-05"][0]
+    tx = [t for t in snap["txs"]
+          if t["date"] == "2026-12-03"][0]
+    # the next month's pair materializes on the next late open
+    assert svc.run_recurrences(today=date(2027, 1, 12)) == 2
+    snap = svc._snapshot()
+    assert [f["date"] for f in snap["funds"]] == [
+        "2026-12-05", "2027-01-05"]
+    assert [t["date"] for t in snap["txs"]] == [
+        "2026-12-03", "2027-01-03"]
+
+
+def test_stalled_buy_does_not_block_other_rules(svc, monkeypatch):
+    """[v2.0.12] the sweep's per-rule stall: a market buy with no price
+    retries later WITHOUT holding back the day's other rules (the
+    aporte still books; the buy's last_done stays put)."""
+    _, aid = _seed(svc)
+    import webui.services.portfolio as pfmod
+
+    calls = []
+
+    def _price(self, t, d):
+        calls.append((t, d))
+        return None                       # the close never came
+
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at", _price)
+    assert _rec_tx(svc, aid, price_mode="market", day_of_month=10,
+                   start_date="2026-12-01")["ok"]
+    assert _rec_fund(svc, aid, day_of_month=10, amount=500.0,
+                     start_date="2026-12-01")["ok"]
+    made = svc.run_recurrences(today=date(2026, 12, 10))
+    assert made == 1                       # only the aporte
+    snap = svc._snapshot()
+    assert [f["date"] for f in snap["funds"]] == ["2026-12-10"]
+    assert not [t for t in snap["txs"]
+                if t["date"] == "2026-12-10"]
+    rule = [r for r in snap["recurrences"]
+            if r["kind"] == "tx"][0]
+    assert rule["last_done"] == ""         # the buy retries next run

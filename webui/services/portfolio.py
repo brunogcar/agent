@@ -2096,16 +2096,38 @@ class PortfolioService:
         return {"ok": True, "ticker": ticker, "date": day_iso,
                 "price": hit[0], "source": hit[1]}
 
+    # [v2.0.12] The within-day booking order — mirrors _MOV_ORDER in
+    # portfolio_perf.cash_ledger (deposit → sell → buy → withdraw): the
+    # day's APORTE lands before the trades it funds, a sell's proceeds
+    # land before a same-day buy, the retirada lands after the day's
+    # buys. The ledger walk already reorders the CASH math; this makes
+    # the STORE's seq order agree with it (the user's ask: "before
+    # doing this operation, adding scheduled funds should be first on
+    # the order" — a same-day scheduled aporte books BEFORE the
+    # same-day scheduled buy it funds, in both seq and cash).
+    _REC_KORDER = {"deposit": 0, "sell": 1, "buy": 2, "withdraw": 3}
+
     def run_recurrences(self, today: date | None = None) -> int:
         """Materialize every due occurrence (idempotent — one per day).
 
         Called from the portfolio reads (page loads), app boot and the
         hourly daemon. For each enabled rule, every occurrence from
         (last_done, today] becomes a real tx/fund row dated its own
-        day; the rule's last_done advances so a second run in the same
-        day is a no-op. A 'market' occurrence with no price available
-        retries on the next run (last_done stays put for that day).
-        Returns the number of rows materialized.
+        day (the missed-days backfill: the webui need not run on the
+        day itself — a late open walks every unbooked occurrence and
+        books each at its OWN date); the rule's last_done advances so
+        a second run in the same day is a no-op. A 'market' occurrence
+        with no price available retries on the next run (last_done
+        stays put for that day). Returns the number of rows
+        materialized.
+
+        [v2.0.12] THE GLOBAL SWEEP (the user's ask): the occurrences
+        of ALL rules are collected first, then materialized in ONE
+        chronological sweep — (date, kind order) — so a same-day
+        aporte lands BEFORE the same-day buy it funds (the walk in
+        _MOV_ORDER already reorders the cash math; the seq order now
+        agrees with it, and the Transações/Movimentações tables read
+        deposit → sell → buy → retirada within every day).
         """
         today = today or date.today()
         made = 0
@@ -2115,12 +2137,12 @@ class PortfolioService:
                 return 0
             rules = [r for r in self._store.get("recurrences", [])
                      if r.get("enabled", True)]
-            for rule in rules:
-                # [v2.0.11] PER-RULE isolation (openai 1.6): every date
-                # the materializer parses rides the try — a hand-edited
-                # end_date like "2026-02-31" used to raise OUTSIDE the
-                # guard and kill the WHOLE tick (the valid rules after it
-                # never ran). One malformed rule now costs only itself.
+            # 1) COLLECT every due occurrence per rule. [v2.0.11]
+            # PER-RULE isolation (openai 1.6): every date the
+            # materializer parses rides the try — a hand-edited
+            # end_date like "2026-02-31" costs only its own rule.
+            sweep: list[tuple[date, int, int, dict]] = []
+            for ri, rule in enumerate(rules):
                 try:
                     after = (date.fromisoformat(rule["last_done"])
                              if rule.get("last_done") else
@@ -2133,65 +2155,84 @@ class PortfolioService:
                            if rule.get("end_date") else None)
                 except ValueError:
                     continue               # bad end_date — this rule only
-                # Walk every due occurrence (a late open books each month
-                # at its OWN date, not today's).
                 for _ in range(400):       # bounded: ~33 years of months
                     occ = self._next_occurrence(rule, after)
                     if occ is None or occ > today:
                         break
-                    account = self._account(self._store,
-                                            rule.get("account_id") or "")
-                    if account is None:
-                        break              # account deleted — rule stops
-                    note = (rule.get("note") or "").strip()
-                    if rule.get("kind") == "fund":
-                        fund = {"id": _new_id(),
-                                "seq": self._next_seq(self._store),
-                                "created_at": _now_iso(),
-                                "account_id": rule["account_id"],
-                                "date": occ.isoformat(),
-                                "kind": rule.get("fund_kind"),
-                                "amount": float(rule.get("amount") or 0.0),
-                                "note": note or "🔁 agendamento"}
-                        self._store["funds"].append(fund)
-                        _reconcile_fund(fund)
-                        made += 1
-                        self._syslog("info",
-                                     "movimentação agendada registrada: "
-                                     + self._fund_label(fund))
-                    else:
-                        price = rule.get("price")
-                        source = "preço fixo"
-                        if rule.get("price_mode") != "fixed":
-                            hit = self._price_at(rule["ticker"],
-                                                 occ.isoformat())
-                            if not hit:
-                                # No price yet (market closed / not synced)
-                                # — stop HERE; this day retries next run.
-                                break
-                            price, source = hit[0], hit[1]
-                        tx = {"id": _new_id(),
-                              "seq": self._next_seq(self._store),
-                              "created_at": _now_iso(),
-                              "account_id": rule["account_id"],
-                              "ticker": rule.get("ticker") or "",
-                              "type": rule.get("tx_type") or "buy",
-                              "date": occ.isoformat(),
-                              "quantity": float(rule.get("quantity") or 0.0),
-                              "price": float(price),
-                              "fees": float(rule.get("fees") or 0.0),
-                              "note": (note or "🔁 agendamento")
-                                      + (f" ({source})" if rule.get(
-                                          "price_mode") != "fixed" else "")}
-                        self._store["txs"].append(tx)
-                        _reconcile_tx(tx)
-                        self._ensure_ticker_meta(self._store, tx["ticker"])
-                        made += 1
-                        self._syslog("info",
-                                     "transação agendada registrada: "
-                                     + self._tx_log(tx, "automática"))
+                    # [v2.0.12] (occ, kind order, rule idx, rule): the
+                    # sort below reads date + kind order; the rule idx
+                    # keeps a stable per-rule order inside a day.
+                    kind = ((rule.get("fund_kind") or "")
+                            if rule.get("kind") == "fund"
+                            else (rule.get("tx_type") or ""))
+                    sweep.append((occ, self._REC_KORDER.get(kind, 9),
+                                  ri, rule))
                     after = occ
-                    rule["last_done"] = occ.isoformat()
+            # 2) ONE chronological sweep — date, then the within-day
+            # kind order (aporte → venda → compra → retirada).
+            sweep.sort(key=lambda s: (s[0], s[1], s[2]))
+            # 3) BOOK in sweep order. A rule that stalls (account
+            # deleted / market price not out yet) stops for THIS run
+            # and retries on the next one — its later sweep entries
+            # are skipped, last_done stays at its last booked day.
+            stalled: set[int] = set()
+            for occ, _kind_order, ri, rule in sweep:
+                if ri in stalled:
+                    continue
+                account = self._account(self._store,
+                                        rule.get("account_id") or "")
+                if account is None:
+                    stalled.add(ri)        # account deleted — rule stops
+                    continue
+                note = (rule.get("note") or "").strip()
+                if rule.get("kind") == "fund":
+                    fund = {"id": _new_id(),
+                            "seq": self._next_seq(self._store),
+                            "created_at": _now_iso(),
+                            "account_id": rule["account_id"],
+                            "date": occ.isoformat(),
+                            "kind": rule.get("fund_kind"),
+                            "amount": float(rule.get("amount") or 0.0),
+                            "note": note or "🔁 agendamento"}
+                    self._store["funds"].append(fund)
+                    _reconcile_fund(fund)
+                    made += 1
+                    self._syslog("info",
+                                 "movimentação agendada registrada: "
+                                 + self._fund_label(fund))
+                else:
+                    price = rule.get("price")
+                    source = "preço fixo"
+                    if rule.get("price_mode") != "fixed":
+                        hit = self._price_at(rule["ticker"],
+                                             occ.isoformat())
+                        if not hit:
+                            # No price yet (market closed / not synced)
+                            # — stop HERE; this day retries next run.
+                            stalled.add(ri)
+                            continue
+                        price, source = hit[0], hit[1]
+                    tx = {"id": _new_id(),
+                          "seq": self._next_seq(self._store),
+                          "created_at": _now_iso(),
+                          "account_id": rule["account_id"],
+                          "ticker": rule.get("ticker") or "",
+                          "type": rule.get("tx_type") or "buy",
+                          "date": occ.isoformat(),
+                          "quantity": float(rule.get("quantity") or 0.0),
+                          "price": float(price),
+                          "fees": float(rule.get("fees") or 0.0),
+                          "note": (note or "🔁 agendamento")
+                                  + (f" ({source})" if rule.get(
+                                      "price_mode") != "fixed" else "")}
+                    self._store["txs"].append(tx)
+                    _reconcile_tx(tx)
+                    self._ensure_ticker_meta(self._store, tx["ticker"])
+                    made += 1
+                    self._syslog("info",
+                                 "transação agendada registrada: "
+                                 + self._tx_log(tx, "automática"))
+                rule["last_done"] = occ.isoformat()
                 # end_date reached with nothing more due → fine, the
                 # public row answers active=False.
         if made:
@@ -3466,6 +3507,10 @@ class PortfolioService:
                     "quantity": float(t.get("quantity") or 0.0),
                     "price": None,
                     "raw_price": None,
+                    # [v2.0.12] corp rows carry NO price to color (the
+                    # factor IS the cell — the Preço column paints
+                    # plain —; the pill key rides for contract parity).
+                    "price_pill": None,
                     "zero": False,
                     "short": t.get("id") in short_ids,
                     "fees": "—",
@@ -3494,6 +3539,14 @@ class PortfolioService:
                 "quantity": t["quantity"],
                 "price": _px(t["price"]),
                 "raw_price": t["price"],
+                # [v2.0.12] the user's ask: the Preço column applies the
+                # Ações price-band palette (the same {pill, text, range}
+                # every main price wears — contract.price_pill). A
+                # R$ 0,00 bonificação carries NO pill (there is no band
+                # for a zero — the ⚠️ zero flag on the date cell already
+                # tells the story).
+                "price_pill": _pill(t["price"]) if t.get("price")
+                else None,
                 "zero": not t.get("price"),
                 "short": t.get("id") in short_ids,
                 "fees": _brl2(t["fees"]) if t.get("fees") else "—",

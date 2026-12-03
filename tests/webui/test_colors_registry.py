@@ -930,3 +930,43 @@ def test_scaled_edges_match_the_monthly_ladder_at_one_month():
         a = poupanca_acum_range_color(edge, 1)["range"]
         assert m.split(" — ")[-1] == verdict, (edge, m)
         assert a.split(" — ")[-1] == verdict, (edge, a)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [v2.0.12] THE BDR OVERFLOW BINS (qwen's roadmap item — the price palette's
+# own section in the registry's topical home)
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+def test_price_palette_bdr_overflow_bins():
+    """[v2.0.12] "BDRs trade far above the native palette's top band
+    (MELI34 reads the same color as a R$ 100 stock)": the old X ≥ 300
+    tail was ONE pale-ice bin — every BDR painted identically no
+    matter the price. The tail is now 5 explicit bins (300–500 keeps
+    the pale ice, then a VIOLET gradient — a different hue than the
+    blue family, so a BDR never masquerades as a native high ticket)."""
+    from skills._colors.price import (
+        ALL_RANGES, _RANGES, price_distribution, price_range_color)
+    assert len(_RANGES) == 26 and len(ALL_RANGES) == 26
+    # the native bands are unchanged (PETR4-style prices read as before)
+    assert price_range_color(38.0)["bg"] == "#c8e6c9"
+    assert price_range_color(400.0)["bg"] == "#dbeafe"
+    # the BDR ladder — violet, graduated, a DIFFERENT hue than #dbeafe
+    assert price_range_color(800.0) == {          # MELI34-ish
+        "bg": "#6d28d9", "color": "#fff",
+        "range": "500 ≤ X < 1.000 — BDR"}
+    assert price_range_color(1500.0)["bg"] == "#8b5cf6"
+    assert price_range_color(3000.0)["bg"] == "#c4b5fd"
+    assert price_range_color(8000.0) == {
+        "bg": "#ede9fe", "color": "#000",
+        "range": "X ≥ 5.000 — BDR extrema"}
+    # no BDR bin ever shares a color with the native blue family
+    native = {c for c in ("#1e3a8a", "#2563eb", "#3b82f6", "#60a5fa",
+                          "#93c5fd", "#bfdbfe", "#dbeafe")}
+    bdr = {"#6d28d9", "#8b5cf6", "#c4b5fd", "#ede9fe"}
+    assert not (native & bdr)
+    # the distribution carries all 26 bins, BDR tail included
+    d = price_distribution([800.0, 3000.0])
+    assert len(d) == 26
+    assert [b["range"] for b in d if b["count"]] == [
+        "500 ≤ X < 1.000 — BDR", "2.500 ≤ X < 5.000 — BDR muito alta"]

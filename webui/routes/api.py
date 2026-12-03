@@ -230,7 +230,7 @@ def home_overview():
     (``ticker_cards`` — one per home.ticker_kpis entry, ANY
     share-like instrument: ações, FIIs, ETFs, BDRs; close + signed
     day % + the 52-week range + the 52-week position + the day
-    volume; the price wears the Ações 22-range palette pill) + the
+    volume; the price wears the Ações 26-range palette pill) + the
     managed ranking cards (``cards`` — home.cards selects which
     boxes show and in what order; every row price pill'd) + the two
     catalogs (``kpi_catalog`` + ``card_catalog`` — the ⚙️ manage

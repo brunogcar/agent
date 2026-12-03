@@ -16,7 +16,7 @@ The home page's every moving part, one section per surface:
      families complete (the juros "mercado" twins + the ano
      acumulados) and their degradation names each sync source.
   4. THE PRICE PILL — every price on the Painel wears the Ações
-     22-range palette (the shared contract.price_pill builder).
+     26-range palette (the shared contract.price_pill builder).
   5. THE MEMO + THE PAGES — the 60s payload memo busts on a settings
      save, the ⚙️ manage button renders, and /webui/tools carries all
      three family pills (Comparação + Screener + Backtest).
@@ -598,7 +598,7 @@ def test_family_reads_stay_lazy(tmp_path, monkeypatch):
 # ── 4. The price pill — the Ações palette on every Painel price ──────────────
 
 def test_price_pills_wear_the_acoes_palette(tmp_path, monkeypatch):
-    """Every PRICE on the Painel carries the Ações 22-range palette
+    """Every PRICE on the Painel carries the Ações 26-range palette
     fields {pill, text, range} — the ticker cards' main price and every
     ranking row's value; the volumes card's main value is a financial
     VOLUME (no pill) — its cotação extra carries it."""

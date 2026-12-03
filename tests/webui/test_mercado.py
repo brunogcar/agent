@@ -1042,9 +1042,13 @@ def test_acoes_evolution_legend_and_distribution_table(monkeypatch):
             assert labels[0] == "< 1" and labels[2] == "2–5"
             assert labels[-1] == "≥ 100"
         else:
-            # the vertical % chart keeps the palette's 22 own labels
+            # the vertical % chart keeps the palette's own labels
+            # ([v2.0.12] the BDR-overflow round grew the tail — the
+            # last band is now the violet X ≥ 5.000 BDR extrema)
             assert labels[0] == "< 1" and labels[2] == "2–5"
-            assert labels[-1] == "≥ 300"
+            assert labels[-1] == "≥ 5.000"
+            assert labels[-2] == "2.500–5.000"
+            assert labels[-3] == "1.000–2.500"
 
     # the KPI reads the numeric form
     by_label = {k["label"]: k for k in d["kpis"]}
@@ -1068,8 +1072,11 @@ def test_acoes_evolution_legend_and_distribution_table(monkeypatch):
     assert boxes[3]["box"] == ["#fce4ec"]      # 5–10
     assert boxes[14] == {"box": ["#0d9488"],
                          "tooltip": "Faixa de preço: R$ 90–100"}
-    assert boxes[15]["box"][0] == "#1e3a8a" and len(boxes[15]["box"]) == 7
+    # [v2.0.12] the grouped ≥ R$ 100 column now carries the 4 violet
+    # BDR-overflow colors too (11 bands: 100 up to ≥ 5.000)
+    assert boxes[15]["box"][0] == "#1e3a8a" and len(boxes[15]["box"]) == 11
     assert "100–125" in boxes[15]["tooltip"]
+    assert "#6d28d9" in boxes[15]["box"] and "#ede9fe" in boxes[15]["box"]
     # fev/2026 (prices 0,99 / 3,00 / 3,50 / 60 / 400): one per own
     # range — 60,0 lands in 60–70 (the half-open 50–60 band is < 60).
     feb = tbl["rows"][0]
@@ -1163,13 +1170,13 @@ def test_grouped_shares_sum_to_exactly_100():
     """[v2.0.10] openai 2.1: three equal groups read 99.99 without the
     exact-100 residual."""
     from webui.services.acoes import _grouped_shares
-    counts = [0] * 22
+    counts = [0] * 26
     total = 3
     counts[0] = counts[5] = counts[10] = 1
     shares = _grouped_shares(counts, total)
     assert sum(shares) == pytest.approx(100.0, abs=1e-9)
     # a real-ish spread also lands exactly
-    counts = [(i * 7) % 23 + 1 for i in range(22)]
+    counts = [(i * 7) % 23 + 1 for i in range(26)]
     shares = _grouped_shares(counts, sum(counts))
     assert abs(sum(shares) - 100.0) < 1e-9
 

@@ -2407,13 +2407,17 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
   background: var(--color-bg);
 }
 
-/* ── 🥧 Alocação: doughnut + tables side by side ── */
-.cart-alloc-grid {
-  display: grid; grid-template-columns: minmax(260px, 1fr) 2fr;
+/* ── 🥧 Alocação: one doughnut + its table per section ──
+   [v2.0.12] the user's ask — each section (🏭 Por setor / 🎯 Por
+   ativo) owns a labeled ring beside its own table (the old single
+   untitled ring read as "the Por ativo chart" on a one-sector book). */
+.cart-alloc-row {
+  display: grid; grid-template-columns: minmax(240px, 5fr) 7fr;
   gap: var(--space-4); align-items: start;
+  margin-bottom: var(--space-4);
 }
 .cart-alloc-chart {
-  position: relative; min-height: 260px;
+  position: relative; min-height: 240px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md); padding: var(--space-3);
   background: var(--color-bg);
@@ -2493,7 +2497,7 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
 
 /* ── Mobile: the new blocks stack ── */
 @media (max-width: 720px) {
-  .cart-alloc-grid { grid-template-columns: 1fr; }
+  .cart-alloc-row { grid-template-columns: 1fr; }
   .cart-chart-box { height: 240px; }
   .cart-drawer { width: 100vw; }
   .cart-filterbar input, .cart-filterbar select { font-size: 12px; }

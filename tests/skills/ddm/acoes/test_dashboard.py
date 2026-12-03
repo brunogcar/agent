@@ -237,11 +237,14 @@ def test_dashboard_history_note_when_no_snapshots(monkeypatch):
     assert len(note_secs) == 1           # the history note
 
 
-def test_distribution_chart_has_22_bars(monkeypatch):
-    """Distribution chart has 22 bars (one per price-range bucket).
+def test_distribution_chart_has_26_bars(monkeypatch):
+    """Distribution chart has 26 bars (one per price-range bucket).
 
     The price palette was extended from 16 to 22 ranges in the
-    skills/_colors/price.py refactor (added 7 bands for the 100-300+ tail).
+    skills/_colors/price.py refactor (added 7 bands for the 100-300+
+    tail), then 22 → 26 in the [v2.0.12] BDR-overflow round (the
+    X ≥ 300 tail split into 300-500 + 4 violet BDR bins — MELI34 no
+    longer reads the same color as a R$ 300 stock).
     """
     _patch_query(monkeypatch)
     from skills.ddm.acoes.modes import dashboard
@@ -250,9 +253,9 @@ def test_distribution_chart_has_22_bars(monkeypatch):
     labels = cs["chart_data"]["data"]["labels"]
     counts = cs["chart_data"]["data"]["datasets"][0]["data"]
     bg_colors = cs["chart_data"]["data"]["datasets"][0]["backgroundColor"]
-    assert len(labels) == 22
-    assert len(counts) == 22
-    assert len(bg_colors) == 22
+    assert len(labels) == 26
+    assert len(counts) == 26
+    assert len(bg_colors) == 26
 
 
 def test_distribution_chart_counts_match_input(monkeypatch):

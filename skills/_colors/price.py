@@ -4,7 +4,8 @@ A reusable module for price-range coloring. Used by DDM acoes + any future
 skill that displays stock prices. Migrated from the legacy skills/_price_colors.py
 module (now deleted) into the modular skills/_colors/ package.
 
-22 price ranges (red -> pink -> yellow -> green -> teal -> blue gradient):
+26 price ranges (red -> pink -> yellow -> green -> teal -> blue -> violet
+gradient):
     X < 1          -> #dc2626 (red)             text: white
     1 <= X < 2     -> #ef4444 (light red)       text: white
     2 <= X < 5     -> #f8bbd0 (light pink)      text: black
@@ -26,18 +27,25 @@ module (now deleted) into the modular skills/_colors/ package.
     175 <= X < 200 -> #60a5fa (cornflower)      text: black
     200 <= X < 250 -> #93c5fd (light blue)      text: black
     250 <= X < 300 -> #bfdbfe (very light blue) text: black
-    X >= 300       -> #dbeafe (pale ice blue)   text: black
+    300 <= X < 500 -> #dbeafe (pale ice blue)   text: black
+    500 <= X < 1000  -> #6d28d9 (dark violet)   text: white
+    1000 <= X < 2500 -> #8b5cf6 (violet)        text: white
+    2500 <= X < 5000 -> #c4b5fd (light violet)  text: black
+    X >= 5000      -> #ede9fe (pale violet)     text: black
 
 Functions:
   - price_range_color(price)      -> {"bg", "color", "range"}
-  - price_range_label(price)      -> "X < 1" / "1 <= X < 2" / ... / "X >= 300"
+  - price_range_label(price)      -> "X < 1" / "1 <= X < 2" / ... / "X >= 5.000"
   - price_distribution(prices)    -> [{"range", "count", "color", "text_color"}, ...]
 
-The 22-range palette is stored in a single constant (ALL_RANGES source:
+The 26-range palette is stored in a single constant (ALL_RANGES source:
 _RANGES) so adding / reordering ranges only edits one place. The "neon teal"
 at 90-100 is a deliberate outlier (matches the reference chart's visual
-signature). The 100+ bands use a graduated blue gradient (dark -> pale ice)
-so the very-high-price tail still reads as a continuous visual band.
+signature). The 100-300 bands use a graduated blue gradient (dark -> pale
+ice) and the [v2.0.12] 500+ tail a VIOLET gradient (the BDR overflow bins
+-- a different hue than the blue family, so a BDR never reads as a native
+high ticket; MELI34 at ~R$ 800 paints dark violet, not the pale ice a
+R$ 300 stock wears).
 """
 from __future__ import annotations
 
@@ -80,7 +88,20 @@ _RANGES: list[tuple[float, Optional[float], str, str, str]] = [
     (175.0,  200.0,  "#60a5fa", "#000", "175 \u2264 X < 200 \u2014 Muito alta"),
     (200.0,  250.0,  "#93c5fd", "#000", "200 \u2264 X < 250 \u2014 Muito alta"),
     (250.0,  300.0,  "#bfdbfe", "#000", "250 \u2264 X < 300 \u2014 Muito alta"),
-    (300.0,  None,   "#dbeafe", "#000", "X \u2265 300 \u2014 Extrema"),
+    # [v2.0.12] THE BDR OVERFLOW BINS (qwen's roadmap item — "BDRs
+    # trade far above the native palette's top band: MELI34 reads the
+    # same color as a R$ 100 stock"): the old X \u2265 300 tail was ONE
+    # pale-ice bin, so every BDR read identically no matter how far
+    # above R$ 300 it traded. The tail is now an explicit violet
+    # gradient (a DIFFERENT hue than the blue family below it — a BDR
+    # can never masquerade as a native high ticket): 300-500 keeps
+    # the pale ice, then dark violet \u2192 pale violet as the price
+    # climbs, same dark-\u2192-pale convention every family follows.
+    (300.0,  500.0,  "#dbeafe", "#000", "300 \u2264 X < 500 \u2014 Extrema"),
+    (500.0,  1000.0, "#6d28d9", "#fff", "500 \u2264 X < 1.000 \u2014 BDR"),
+    (1000.0, 2500.0, "#8b5cf6", "#fff", "1.000 \u2264 X < 2.500 \u2014 BDR alta"),
+    (2500.0, 5000.0, "#c4b5fd", "#000", "2.500 \u2264 X < 5.000 \u2014 BDR muito alta"),
+    (5000.0, None,   "#ede9fe", "#000", "X \u2265 5.000 \u2014 BDR extrema"),
 ]
 
 
@@ -112,13 +133,13 @@ def price_range_color(price: float | None) -> dict:
         elif lo <= p < hi:
             return {"bg": bg, "color": color, "range": label}
 
-    # Fallback (should be unreachable -- the last range covers X >= 300).
+    # Fallback (should be unreachable -- the last range covers X >= 5.000).
     return {"bg": "", "color": "", "range": "-"}
 
 
 def price_range_label(price: float | None) -> str:
     """Get the range label: 'X < 1', '1 <= X < 2', '2 <= X < 5', ...,
-    'X >= 300'.
+    'X >= 5.000'.
 
     Returns "-" for None / unparseable prices.
     """
@@ -126,14 +147,14 @@ def price_range_label(price: float | None) -> str:
 
 
 def price_distribution(prices: list[float | None]) -> list[dict]:
-    """Compute the distribution of prices across the 22 ranges.
+    """Compute the distribution of prices across the 26 ranges.
 
     Returns: [{"range": "X < 1", "count": 12, "color": "#dc2626",
                "text_color": "#fff"}, ...]
-    Includes ALL 22 ranges (even if count=0). Order matches the palette
+    Includes ALL 26 ranges (even if count=0). Order matches the palette
     (lowest price band first, highest last).
     """
-    # Initialize all 22 ranges with count=0.
+    # Initialize all 26 ranges with count=0.
     buckets: list[dict] = [
         {"range": label, "count": 0, "color": bg, "text_color": color}
         for (_, _, bg, color, label) in _RANGES
@@ -161,7 +182,7 @@ def price_distribution(prices: list[float | None]) -> list[dict]:
     return buckets
 
 
-# Convenience: list of all 22 ranges as (label, bg, text_color) tuples.
+# Convenience: list of all 26 ranges as (label, bg, text_color) tuples.
 # Useful for building legends / distribution tables without re-deriving.
 ALL_RANGES: list[tuple[str, str, str]] = [
     (label, bg, color) for (_, _, bg, color, label) in _RANGES

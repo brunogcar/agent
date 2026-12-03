@@ -103,8 +103,9 @@ def price_pill(price: float | int | None) -> dict[str, str] | None:
 
     THE shared payload builder for the price color scheme everywhere
     ("the price color scheme, everywhere — but just to main price"): the
-    22-range palette lives in skills/_colors/price.py (the acoes.py
-    import precedent — ONE definition, no forked colors) and every
+    26-range palette lives in skills/_colors/price.py (the acoes.py
+    import precedent — ONE definition, no forked colors; the 500+ violet
+    BDR-overflow tail rides since v2.0.12) and every
     surface that shows a MAIN price ships this dict for the client's
     pill rendering — the Painel ticker/ranking cards (home.py), the
     Ações table's Última column (generic table cells), the Tickers

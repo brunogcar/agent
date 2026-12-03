@@ -3474,7 +3474,13 @@ function initBacktestTool() {
 }
 
 function btToolDropSearch(drop, q) {
-  fetch('/api/webui/tools/comparison/search?q=' + encodeURIComponent(q))
+  // [v2.0.12] same abort guard as the comparison/screener pickers
+  // (qwen's roadmap item) — the third picker gets it too.
+  if (drop._searchAbort) { try { drop._searchAbort.abort(); } catch (e) {} }
+  drop._searchAbort = (typeof AbortController !== 'undefined')
+    ? new AbortController() : null;
+  fetch('/api/webui/tools/comparison/search?q=' + encodeURIComponent(q),
+        drop._searchAbort ? { signal: drop._searchAbort.signal } : {})
     .then(function(r) { return r.json(); })
     .then(function(d) {
       var items = (d && d.results) || [];
@@ -3487,7 +3493,10 @@ function btToolDropSearch(drop, q) {
       btState.activeIdx = -1;
       btToolDropRender(drop);
     })
-    .catch(function() { btToolDropHide(drop); });
+    .catch(function(err) {
+      if (err && err.name === 'AbortError') return;
+      btToolDropHide(drop);
+    });
 }
 
 function btToolDropRender(drop) {
@@ -5416,10 +5425,46 @@ function provYearOptions(data, current) {
   return h;
 }
 
+// [v2.0.12] The Histórico sort state across pane re-renders (qwen's
+// roadmap item): the panel element is FRESH on every re-render, so
+// _provState (sort key/direction) reset to the ex_date default each
+// time — a re-opened pane lost the user's sort. The key/direction now
+// ride sessionStorage KEYED BY TICKER (only the SORT: the type/year
+// filters are one-off queries, the sort is the reading preference).
+function provSortStore(panel) {
+  return 'webui:provHistSort:' +
+    (panel.getAttribute('data-ticker') || '');
+}
+function provLoadSort(panel) {
+  try {
+    var raw = sessionStorage.getItem(provSortStore(panel));
+    if (!raw) return null;
+    var s = JSON.parse(raw);
+    if (s && typeof s.sortKey === 'string'
+        && PROV_COLS.some(function(c) { return c.key === s.sortKey; })
+        && (s.sortDir === 1 || s.sortDir === -1)) {
+      return { sortKey: s.sortKey, sortDir: s.sortDir };
+    }
+  } catch (e) { /* private mode / quota — the default still applies */ }
+  return null;
+}
+function provSaveSort(panel, st) {
+  try {
+    sessionStorage.setItem(provSortStore(panel),
+      JSON.stringify({ sortKey: st.sortKey, sortDir: st.sortDir }));
+  } catch (e) { /* never break the render for a storage miss */ }
+}
+
 function renderProvHistorico(panel, data) {
   panel._provData = data;
   if (!panel._provState) {
-    panel._provState = { type: 'all', year: 'all', sortKey: 'ex_date', sortDir: -1 };
+    // [v2.0.12] a saved sort (keyed by ticker) survives the pane
+    // re-render — the default only applies when none was saved.
+    var saved = provLoadSort(panel);
+    panel._provState = saved
+      ? { type: 'all', year: 'all', sortKey: saved.sortKey,
+          sortDir: saved.sortDir }
+      : { type: 'all', year: 'all', sortKey: 'ex_date', sortDir: -1 };
   }
   var st = panel._provState;
   var evs = data.events || [];
@@ -5523,6 +5568,8 @@ function initProvHistoricoControls(panel) {
       var st = panel._provState;
       if (st.sortKey === k) { st.sortDir = -st.sortDir; }
       else { st.sortKey = k; st.sortDir = -1; }
+      // [v2.0.12] the sort ride survives the pane re-render.
+      provSaveSort(panel, st);
       renderProvHistorico(panel, panel._provData);
     }
   });
@@ -6852,7 +6899,16 @@ function initToolsPage() {
 }
 
 function cmpDropSearch(drop, q) {
-  fetch('/api/webui/tools/comparison/search?q=' + encodeURIComponent(q))
+  // [v2.0.12] qwen's roadmap item — the 250ms debounce was already
+  // here; the ABORT now rides too: a slow earlier search can no
+  // longer land AFTER a newer one and render stale results over the
+  // fresh dropdown (the controller lives on the drop node, so a
+  // re-rendered pane gets a fresh one automatically).
+  if (drop._searchAbort) { try { drop._searchAbort.abort(); } catch (e) {} }
+  drop._searchAbort = (typeof AbortController !== 'undefined')
+    ? new AbortController() : null;
+  fetch('/api/webui/tools/comparison/search?q=' + encodeURIComponent(q),
+        drop._searchAbort ? { signal: drop._searchAbort.signal } : {})
     .then(function(r) { return r.json(); })
     .then(function(d) {
       var items = (d && d.results) || [];
@@ -6865,7 +6921,10 @@ function cmpDropSearch(drop, q) {
       cmpState.activeIdx = -1;
       cmpDropRender(drop);
     })
-    .catch(function() { cmpDropHide(drop); });
+    .catch(function(err) {
+      if (err && err.name === 'AbortError') return;  // superseded — the newer flight owns the drop
+      cmpDropHide(drop);
+    });
 }
 
 function cmpDropRender(drop) {
@@ -7602,7 +7661,14 @@ function initScreener() {
 // ── the picker dropdown (same search endpoint as the comparison) ──
 
 function scrDropSearch(drop, q) {
-  fetch('/api/webui/tools/comparison/search?q=' + encodeURIComponent(q))
+  // [v2.0.12] same abort guard as the comparison picker (qwen's
+  // roadmap item): a superseded flight's late response is dropped at
+  // the network, not painted over the newer one.
+  if (drop._searchAbort) { try { drop._searchAbort.abort(); } catch (e) {} }
+  drop._searchAbort = (typeof AbortController !== 'undefined')
+    ? new AbortController() : null;
+  fetch('/api/webui/tools/comparison/search?q=' + encodeURIComponent(q),
+        drop._searchAbort ? { signal: drop._searchAbort.signal } : {})
     .then(function(r) { return r.json(); })
     .then(function(d) {
       var items = (d && d.results) || [];
@@ -7615,7 +7681,10 @@ function scrDropSearch(drop, q) {
       scrState.activeIdx = -1;
       scrDropRender(drop);
     })
-    .catch(function() { scrDropHide(drop); });
+    .catch(function(err) {
+      if (err && err.name === 'AbortError') return;
+      scrDropHide(drop);
+    });
 }
 
 function scrDropRender(drop) {
@@ -9718,6 +9787,18 @@ function initCarteiraPage() {
       '</div>';
   }
 
+  // [v2.0.12] The Transações Preço cell — the user's ask: "apply color
+  // scheme to table Preço on that page". The row's price wears the
+  // shared Ações price-band pill (the server ships {pill, text, range}
+  // via contract.price_pill — the same palette every main price wears;
+  // a zero-price bonificação keeps the plain text: no band for a zero).
+  function txPriceCell(t) {
+    if (t.price_pill && t.price_pill.pill) {
+      return homePricePill(t.price_pill, t.price, ' home-price-pill-xs');
+    }
+    return valNumHtml(t.price);
+  }
+
   function loadTxs() {
     var box = $('cart-txs');
     if (!box) return;
@@ -9801,7 +9882,7 @@ function initCarteiraPage() {
         '<td>' + typeCell + '</td>' +
         '<td class="val-val">' + esc(corp ? (t.factor_br || '—') : t.qty) + '</td>' +
         '<td class="val-val">' + (corp ? '<span class="muted">—</span>'
-                                        : valNumHtml(t.price)) + '</td>' +
+                                        : txPriceCell(t)) + '</td>' +
         '<td class="val-val">' + (corp ? '<span class="muted">—</span>'
                                         : valNumHtml(t.fees)) + '</td>' +
         '<td class="val-val">' + (corp ? '<span class="muted">—</span>'
@@ -10647,11 +10728,16 @@ function initCarteiraPage() {
     }
     var html = kpiCardsHtml(j.kpis);
     if (j.quotes_note) html += '<div class="home-note">' + esc(j.quotes_note) + '</div>';
-    html += '<div class="cart-alloc-grid">' +
-      '<div class="cart-alloc-chart"><canvas id="cart-alloc-chart" height="180"></canvas></div>' +
-      '<div class="cart-alloc-tables">';
+    // [v2.0.12] The user's ask: "🏭 Por setor nas its donut chart —
+    // create similar to 🎯 Por ativo" — BOTH sections own a LABELED
+    // doughnut now (one ring + one table per section, the same pair
+    // shape): the sector ring was untitled before, so on a one-sector
+    // book it read as "the Por ativo chart". Each section reads
+    // donut + table side by side.
     if ((j.by_sector || []).length) {
       html += '<div class="cart-sec-head"><h3>🏭 Por setor</h3></div>' +
+        '<div class="cart-alloc-row">' +
+        '<div class="cart-alloc-chart"><canvas id="cart-alloc-sector-chart" height="200"></canvas></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
         '<th>Setor</th><th class="th-num">Valor</th><th class="th-num">Peso</th>' +
         '<th class="th-num">Ativos</th></tr></thead><tbody>' +
@@ -10661,10 +10747,12 @@ function initCarteiraPage() {
             '<td class="val-val">' + valNumHtml(s.value_br) + '</td>' +
             '<td class="val-val">' + esc(s.weight_br || '—') + '</td>' +
             '<td class="val-val">' + esc(String(s.count)) + '</td></tr>';
-        }).join('') + '</tbody></table></div>';
+        }).join('') + '</tbody></table></div></div>';
     }
     if ((j.by_ticker || []).length) {
       html += '<div class="cart-sec-head"><h3>🎯 Por ativo</h3></div>' +
+        '<div class="cart-alloc-row">' +
+        '<div class="cart-alloc-chart"><canvas id="cart-alloc-ticker-chart" height="200"></canvas></div>' +
         '<div class="cart-table-wrap cart-scroll-y"><table class="val-table cart-table"><thead><tr>' +
         '<th>Ticker</th><th>Setor</th><th class="th-num">Valor</th>' +
         '<th class="th-num">Peso</th><th class="th-num">Lucro</th></tr></thead><tbody>' +
@@ -10676,36 +10764,43 @@ function initCarteiraPage() {
             '<td class="val-val">' + valNumHtml(r.value_br) + '</td>' +
             '<td class="val-val">' + esc(r.weight_br || '—') + '</td>' +
             '<td class="val-val">' + (r.profit_br ? signedHtml(r.profit_br) : '<span class="muted">—</span>') + '</td></tr>';
-        }).join('') + '</tbody></table></div>';
+        }).join('') + '</tbody></table></div></div>';
     }
-    html += '</div></div>';
     box.innerHTML = html;
 
-    var cv = $('cart-alloc-chart');
-    if (cv && (j.chart || {}).labels && typeof Chart !== 'undefined') {
-      var th = chartTheme();
-      // [v2.0.10] same leak fix as the Evolução curve above.
-      if (cv._chart) { cv._chart.destroy(); cv._chart = null; }
-      cv._chart = new Chart(cv, {
-        type: 'doughnut',
-        data: {
-          labels: j.chart.labels,
-          datasets: [{ data: j.chart.data,
-                       backgroundColor: _pieColors(j.chart.labels.length),
-                       borderWidth: 1 }],
+    // [v2.0.12] both rings mount through ONE helper (the leak-fix
+    // house pattern — canvas._chart + destroy — per canvas).
+    mountAllocDonut('cart-alloc-sector-chart', j.chart);
+    mountAllocDonut('cart-alloc-ticker-chart', j.chart_ticker);
+  }
+
+  // [v2.0.12] One doughnut per canvas (the v2.0.10 leak fix rides —
+  // destroy the previous instance before a fresh mount).
+  function mountAllocDonut(id, chart) {
+    var cv = $(id);
+    if (!cv || !chart || !chart.labels || !chart.labels.length ||
+        typeof Chart === 'undefined') return;
+    var th = chartTheme();
+    if (cv._chart) { cv._chart.destroy(); cv._chart = null; }
+    cv._chart = new Chart(cv, {
+      type: 'doughnut',
+      data: {
+        labels: chart.labels,
+        datasets: [{ data: chart.data,
+                     backgroundColor: _pieColors(chart.labels.length),
+                     borderWidth: 1 }],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, cutout: '45%',
+        plugins: {
+          legend: { position: 'bottom', labels: { color: th.text,
+                                                  boxWidth: 12 } },
+          tooltip: { callbacks: { label: function(item) {
+            return item.label + ': ' + fmtBRL(item.parsed);
+          } } },
         },
-        options: {
-          responsive: true, maintainAspectRatio: false, cutout: '45%',
-          plugins: {
-            legend: { position: 'bottom', labels: { color: th.text,
-                                                    boxWidth: 12 } },
-            tooltip: { callbacks: { label: function(item) {
-              return item.label + ': ' + fmtBRL(item.parsed);
-            } } },
-          },
-        },
-      });
-    }
+      },
+    });
   }
 
   // The pages' pie palette (indexes.py's _pie_colors recipe, client side).

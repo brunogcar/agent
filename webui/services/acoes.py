@@ -2,7 +2,7 @@
 
 [v1.17] The Ações family of the ``/webui/mercado`` page — a reorganized
 take on the static ``acoes_dashboard.html`` reference (built by
-skills/ddm/acoes/modes/dashboard.py: 1 flat tab — 4 KPIs + the 22-range
+skills/ddm/acoes/modes/dashboard.py: 1 flat tab — 4 KPIs + the 26-range
 price-distribution bar chart + the sortable stocks table). Sixth family
 of the Mercado page (focus v1.12, fluxo v1.13, índices v1.14, inflação
 v1.15, juros v1.16) — the B3 listed stocks scraped from
@@ -24,7 +24,7 @@ not copied:
 
   overview → "onde estão os preços?"            (os 4 KPIs do estático
               + 2 novos que a distribuição pede — Faixa Mais Comum e
-              Preço Mediano; a distribuição de preços em barras (as 22
+              Preço Mediano; a distribuição de preços em barras (as 26
               faixas da paleta) + o Top 10 Mais Negociadas — quem
               domina o pregão, inédito — + a tabela completa ordenável)
   evolucao → "como a distribuição se move?"     (inédita: o estático
@@ -41,14 +41,14 @@ Improvements over the static dashboard:
     domina o volume?" only by scrolling its table).
   - The overview KPI set grows from 4 to 6 with Faixa Mais Comum and
     Preço Mediano (the two single-glance reads of the distribution).
-  - The evolução table groups the 22 ranges into 5 readable bands
-    (< R$ 5 / 5–15 / 15–50 / 50–100 / ≥ 100) — the 22-range detail
+  - The evolução table groups the 26 ranges into 5 readable bands
+    (< R$ 5 / 5–15 / 15–50 / 50–100 / ≥ 100) — the 26-range detail
     lives in the charts; the ⓘ of each date carries its top-3 faixas.
   - Skill-side fixes shipped together (skill v2): PT-BR accents in
     every user-facing string ("Ações", "Negócios", "Distribuição de
     Preços"… — the juros/inflation statics always had them), the stale
-    "16 colored bars" → 22 ranges, and the evolution sections in the
-    static dashboard itself.
+    "16 colored bars" → 22 ranges (26 since the [v2.0.12] BDR-overflow
+    round), and the evolution sections in the static dashboard itself.
 
 Every method returns the v1.7 FLAT contract payload
 (``{"status": "ok", "kpis"?, "sections"}``) and takes NO ticker — the
@@ -66,7 +66,7 @@ Data layer = the SAME query engine the skill's static dashboard runs
 
 Numerics = the skill's shared helpers (``skills/ddm/acoes/helpers.py``):
   ``distribution_snapshots`` buckets every snapshot into the shared
-  22-range palette (counts + shares that sum to EXACTLY 100 per date)
+  26-range palette (counts + shares that sum to EXACTLY 100 per date)
   — the same function the static dashboard uses; ``format_brl`` /
   ``format_int`` / ``format_pct`` / ``_format_data`` for the PT-BR
   display strings. No forked numerics.
@@ -78,8 +78,8 @@ Data conventions (v1.8 fix1 / v1.9–v1.16 lineage):
     the ISO strings lexicographically (the fluxo daily-chart contract).
   - Every number is a PRE-FORMATTED PT-BR string — the client only
     colorizes (negative red, % green).
-  - The 22-band charts ship ``interaction: {mode: 'nearest'}`` (honored
-    client-side since v1.17) — an index tooltip would be a wall of 22
+  - The 26-band charts ship ``interaction: {mode: 'nearest'}`` (honored
+    client-side since v1.17) — an index tooltip would be a wall of 26
     rows; the table below carries the full per-date breakdown.
   - Degradation: missing/empty acoes.db → PT-BR ``_error`` naming the
     ``ddm-acoes`` source exactly as the Sincronização page lists it
@@ -126,7 +126,7 @@ _ERR = ("Cotações das ações B3 indisponíveis — sincronize a fonte "
         "ddm-acoes (DDM — ações B3) na página "
         "Sincronização.")
 
-# [v2.0.8] The 22 palette ranges on the evolução table, the user's
+# [v2.0.8] The 26 palette ranges on the evolução table, the user's
 # clarified rule ("you can group just >= 100, create columns for the
 # other ranges"): every palette range below R$ 100 gets its OWN
 # column — < R$ 1 up to 90–100, the palette's own boundaries — and
@@ -148,7 +148,10 @@ _GROUP_SPECS: list[tuple[str, range]] = [
     ("R$ 70–80",  range(12, 13)),
     ("R$ 80–90",  range(13, 14)),
     ("R$ 90–100", range(14, 15)),
-    ("≥ R$ 100",  range(15, 22)),
+    # [v2.0.12] the grouped ≥ R$ 100 tail spans the 11 high-ticket +
+    # BDR-overflow bands (100 up to ≥ 5.000 — the palette grew the
+    # violet BDR bins).
+    ("≥ R$ 100",  range(15, 26)),
 ]
 
 
@@ -257,7 +260,7 @@ def _evolution_chart(title: str, datasets: list[dict[str, Any]],
 
 
 def _grouped_counts(counts_row: list[int]) -> list[int]:
-    """The 22 range counts mapped onto the table's columns (the user's
+    """The 26 range counts mapped onto the table's columns (the user's
     table reads AÇÕES — absolute counts, not % of the total; one value
     per palette range below R$ 100, the 7-band tail under one ≥ 100
     group)."""
@@ -366,7 +369,7 @@ class AcoesService:
         Landing subtab: the static's whole 1-tab content reorganized —
         the KPIs grow from 4 to 6 (Faixa Mais Comum + Preço Mediano,
         the two single-glance reads of the distribution), the
-        distribution chart keeps the 22-range palette, and the Top 10
+        distribution chart keeps the 26-range palette, and the Top 10
         Mais Negociadas is NEW. The time dimension lives in Evolução.
         """
         stocks = _stocks()
@@ -452,7 +455,7 @@ class AcoesService:
                     },
                 },
                 description=(
-                    "A distribuição das ações B3 pelas 22 faixas de preço "
+                    "A distribuição das ações B3 pelas 26 faixas de preço "
                     "da paleta (vermelho/rosa = preços baixos, amarelo/"
                     "verde = médios, azul = acima de R$ 100) — o mesmo "
                     "gráfico do estático"
@@ -511,7 +514,7 @@ class AcoesService:
             price_cell: dict[str, Any] = {
                 "text": _brl(s.get("last_price")),
                 "tooltip": f"Faixa de preço (Ações): {faixa} — a paleta "
-                           "de 22 faixas do Mercado → Ações (o mesmo "
+                           "de 26 faixas do Mercado → Ações (o mesmo "
                            "esquema do Painel).",
             }
             pill = _pill(s.get("last_price"))
@@ -556,7 +559,7 @@ class AcoesService:
         quote table), so the data source accumulates one snapshot per
         sync in stocks_history. This subtab charts that evolution — the
         100% stacked area (bands summing to exactly 100% per date) +
-        the absolute counts + a per-date table with the 22 ranges
+        the absolute counts + a per-date table with the 26 ranges
         grouped into 5 bands. Fewer than 2 snapshots degrade to the
         table + a note (the empty case falls back to the CURRENT
         snapshot — exactly what the next sync preserves).
@@ -725,7 +728,7 @@ class AcoesService:
             description=(
                 "A distribuição de cada snapshot, uma coluna por faixa "
                 "da paleta abaixo de R$ 100 — só a cauda ≥ R$ 100 "
-                "agrupada (as 22 faixas completas estão nos gráficos"
+                "agrupada (as 26 faixas completas estão nos gráficos"
                 + ("" if n < 2 else " acima")
                 + "). O cabeçalho de cada coluna é a caixa de cores da "
                 "faixa — passe o mouse para ler a faixa; as células "

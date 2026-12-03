@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=111" in _BASE
-    assert "app.css?v=111" in _BASE
+    assert "app.js?v=112" in _BASE
+    assert "app.css?v=112" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -238,12 +238,14 @@ def test_js_pill_alignment_and_pill_builder():
 def test_css_vpill_shape_exists():
     """The .v-pill shape-only class (the .ins-pill twin) + the
     identity-card size variant exist in app.css; the cache-bust bump
-    (?v=111 — [v2.0.11 fix 1] bumped it) shipped the round."""
+    (?v=112 — [v2.0.12] bumped it: the recurrence sweep, the two
+    Alocação donuts, the Preço pills, the Histórico sort persistence,
+    the picker aborts, the BDR overflow palette) shipped the round."""
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(encoding="utf-8")
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=111" in base and "app.css?v=111" in base
+    assert "app.js?v=112" in base and "app.css?v=112" in base
     assert "v1.28.6" in base
 
 
