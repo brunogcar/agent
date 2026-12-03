@@ -2281,6 +2281,15 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
   background: color-mix(in srgb, var(--color-warning, #b45309) 8%, transparent);
   border-color: var(--color-warning, #b45309);
 }
+/* [v2.0.13] The planilha preview's table scrolls INSIDE the modal
+   (mistral D-S3): a big sheet rendered every row into the dialog and
+   the modal grew past the viewport — the wrap now caps at ~56% of the
+   viewport height and scrolls (the banner above names the first
+   error's line). */
+#cart-sheet-preview .cart-table-wrap {
+  max-height: 56vh;
+  overflow-y: auto;
+}
 .cart-import-map { display: grid; gap: var(--space-2); }
 .cart-import-map h4 { font-size: 13px; }
 .cart-import-maprow {

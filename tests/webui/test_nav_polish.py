@@ -235,9 +235,10 @@ def test_tablist_keyboard_and_sync(client):
 
 
 def test_static_version_bumped():
-    """The ?v= cache-bust follows the asset round (111 → 112 — the
-    [v2.0.12] sweep/donut/pill/abort/BDR-palette round)."""
+    """The ?v= cache-bust follows the asset round (112 → 113 — the
+    [v2.0.13] TR-ladder/sign-chips/planilha-integrity/picker-race
+    round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=112" in base
-    assert "app.js?v=112" in base
+    assert "app.css?v=113" in base
+    assert "app.js?v=113" in base
     assert "?v=102" not in base

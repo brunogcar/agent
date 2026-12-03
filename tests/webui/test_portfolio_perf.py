@@ -618,3 +618,103 @@ def test_price_map_cache_keys_on_the_full_range(monkeypatch):
     pp._price_map("PETR4", "2020-01-01", "2026-01-01")
     assert calls == [("PETR4", "2020-01-01", "2026-01-01"),
                      ("PETR4", "2024-01-01", "2026-01-01")]
+
+
+def test_benchmark_line_rides_when_the_window_predates_the_etf(svc, monkeypatch):
+    """[v2.0.13] openai 1.4: the old gate disabled the ETF benchmark
+    LINE whenever the pure-window KPI (ibov_total) was None — a book
+    whose perf_start PREDATES the ETF's first bar never got the line,
+    even though _bench_px's own earliest-close fallback was built for
+    exactly that case. The line now rides whenever prices exist (the
+    KPI stays responsible for its own card)."""
+    _, aid = _seed(svc)
+    # the book starts in January… but BOVA11 only has prices from
+    # February on (perf_start's own month is blind)
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-01-02", "amount": 500.0})["ok"]
+    _tx(svc, aid, quantity=50, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {
+        "PETR4": [("2026-01-05", 10.0)],
+        "BOVA11": [("2026-02-02", 100.0), ("2026-02-27", 100.0),
+                   ("2026-03-05", 110.0), ("2026-03-30", 110.0)]})
+    from webui.services.portfolio_perf import performance_report
+    rep = performance_report("all")
+    curve = rep["curve"]
+    # the pure-window KPI reads None (no close at/before perf_start)
+    assert rep["ibov_total"] is None or curve["ibov"][-1] is not None
+    # the LINE exists from the first grid point that has a close — the
+    # January point honestly reads None, February's a number (the old
+    # gate left the WHOLE line None)
+    assert curve["ibov"][0] is None
+    assert curve["ibov"][1] is not None
+    # hand: 500 aporte × (110 / the earliest close we know — 100) = 550
+    assert curve["ibov"][-1] == pytest.approx(550.0, abs=1.0)
+
+
+def test_cash_only_book_reports_the_total_line(svc, monkeypatch):
+    """[v2.0.13] openai 1.5: an aporte-only book (money in the caixa,
+    no buys yet) used to answer ``no_txs`` — the Evolução view blanked
+    while the Caixa view showed the money, and the flow-adjusted
+    benchmarks were exactly the question the cash-only investor asks.
+    The report now walks the aporte-first window: the price line reads
+    an honest flat 0, the TOTAL line reads the cash."""
+    _, aid = _seed(svc)
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-01-02", "amount": 1000.0})["ok"]
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    from webui.services.portfolio_perf import performance_report
+    rep = performance_report("all")
+    assert rep.get("empty") is None            # the old no_txs exit is gone
+    curve = rep["curve"]
+    assert curve["labels"]                     # the grid rides
+    assert all(p == 0.0 for p in curve["patrimonio"])   # honest 0
+    assert curve["total"][0] == pytest.approx(1000.0, abs=0.01)
+    assert curve["total"][-1] == pytest.approx(1000.0, abs=0.01)
+    # the window starts at the aporte, not "today"
+    assert rep["from"] == "2026-01-02"
+    # a book with NEITHER txs NOR movements still reads no_txs
+    _seed(svc, user="Bia", account="Vazia")
+    from webui.services.portfolio import portfolio_service
+    snap = portfolio_service()._snapshot()
+    empty_acc = next(a for a in snap["accounts"] if a["name"] == "Vazia")
+    rep2 = performance_report("account:" + empty_acc["id"])
+    assert rep2.get("empty") == "no_txs"
+
+
+def test_bench_cdi_grows_prefseries_flows_from_the_series_start(svc, monkeypatch):
+    """[v2.0.13] mistral D-O4: a flow dated before the CDI series'
+    first observation used to ``continue`` — its PRINCIPAL vanished
+    from the CDI line forever (the benchmark understated by the full
+    grown amount). The flow now grows from the series' own start
+    (cdi_cums[0] — the mirror of _bench_px's px_closes[0] fallback)."""
+    import webui.services.portfolio_perf as pp
+
+    _, aid = _seed(svc)
+    # the aporte (the book's window opener — the gates need it)
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-01-02", "amount": 500.0})["ok"]
+    # a CDI series that starts AFTER the aporte's date
+    fake_cdi = [("2026-03-02", 1.001), ("2026-03-03", 1.001),
+                ("2026-03-04", 1.001)]
+    monkeypatch.setattr(pp, "_cdi_daily",
+                        lambda s, e: (fake_cdi, {"source": "sgs-diária"}))
+    # the ledger the benchmark math reads: the SAME Jan 2 aporte —
+    # BEFORE the CDI series' first day (Mar 2)
+    monkeypatch.setattr(
+        pp, "cash_ledger",
+        lambda scope: {"implicit": {}, "movements": [
+            {"date": "2026-01-02", "amount": 500.0, "kind": "deposit"}],
+            "balance_at": lambda d: 500.0,
+            "balance_today": 500.0,
+            "totals": {"dividends": 0.0},
+            "dividends_meta": {}})
+    out = pp.performance_report("all")
+    # the CDI curve point rides the aporte grown from the series' start
+    # — hand: 500 × cum(3 days)/cum(first day) = 500 × 1.001³/1.001
+    # (the flow "buys" the CDI at the series' first day, the exact
+    # mirror of _bench_px's px_closes[0] fallback); the old code left
+    # the line absent forever.
+    cdi_vals = [v for v in out["curve"]["cdi"] if v is not None]
+    assert cdi_vals, "the CDI line exists despite the prefund flow"
+    assert cdi_vals[-1] == pytest.approx(
+        500.0 * 1.001 ** 3 / 1.001, abs=0.5)

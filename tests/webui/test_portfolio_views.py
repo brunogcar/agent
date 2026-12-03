@@ -144,3 +144,86 @@ def test_simulate_invalid_trade_rejected(svc):
     res = simulate("all", [{"ticker": "PETR4", "type": "sell",
                             "quantity": 0, "price": 5.0}])
     assert not res["ok"]
+
+
+def test_allocation_short_only_book_names_the_empty_rings(svc):
+    """[v2.0.13] deepseek 1: a short-only book passed the ``not held``
+    gate (the short qty ≠ 0), left ``values`` empty (long-only) and
+    painted TWO blank donuts beside the "Exposição short R$ …" KPIs —
+    with no word. The payload now names the reason (short_note)."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="ITUB4", type="sell", quantity=200, price=30.0,
+        date="2026-01-07")
+    svc._test_quotes.update({"ITUB4": 10.0})
+    svc._test_refdates["ITUB4"] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    from webui.services.portfolio_views import allocation_report
+    rep = allocation_report("all")
+    assert rep.get("empty") is None            # NOT the no_txs empty state
+    # the short exposure KPI still reads
+    short_kpi = next(k for k in rep["kpis"]
+                     if k["label"] == "Exposição short")
+    assert short_kpi["value"] == "R$ 2.000,00"
+    # the rings are empty — and the note says WHY
+    assert rep["chart"]["labels"] == []
+    assert rep["chart_ticker"]["labels"] == []
+    assert "short" in rep["short_note"]
+    assert "donuts" in rep["short_note"]
+
+
+def test_allocation_mixed_leg_ticker_reads_dashes(svc):
+    """[v2.0.13] deepseek 2: PETR4 long in account A + short in account
+    B merged into a NET cost (1000 − 600 = 400) and showed a net Lucro
+    the Positions table refuses to show (its own documented rule:
+    mixed legs read PM/Lucro as "—"). The rule now reaches this table
+    too; the value/weight rows stay (the net book value is honest)."""
+    u = svc.create_user({"name": "Ana"})
+    assert u["ok"]
+    a1 = svc.create_account({"user_id": u["user"]["id"], "name": "A",
+                             "broker": "XP"})["account"]["id"]
+    a2 = svc.create_account({"user_id": u["user"]["id"], "name": "B",
+                             "broker": "XP"})["account"]["id"]
+    _tx(svc, a1, ticker="PETR4", quantity=100, price=10.0,
+        date="2026-01-05")                      # long 100 @ 10 = 1000
+    _tx(svc, a2, ticker="PETR4", type="sell", quantity=50, price=12.0,
+        date="2026-01-06")                      # short 50 @ 12 = 600
+    svc._test_quotes.update({"PETR4": 10.0})
+    svc._test_refdates["PETR4"] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    from webui.services.portfolio_views import allocation_report
+    rep = allocation_report("all")
+    row = next(r for r in rep["by_ticker"] if r["ticker"] == "PETR4")
+    # net qty 50 long → the row exists, the value reads the net book
+    assert row["value"] == 500.0                # 50 net × 10
+    # but cost and Lucro read "—": the net numbers the Positions table
+    # refuses to show (the old cost read R$ 400,00 = 1000 − 600)
+    assert row["cost_br"] is None
+    assert row["profit_br"] is None
+
+
+def test_allocation_outros_slice_names_its_tickers(svc):
+    """[v2.0.13] mistral D-S2: the aggregated "Outros (N)" slice carries
+    its own tickers (the ring's tooltip names its contents — the table
+    beside it already lists them; the tooltip saves the
+    cross-reference)."""
+    _, aid = _seed(svc)
+    tickers = [f"T{i:03d}4" for i in range(20)]
+    for i, tk in enumerate(tickers):
+        svc.create_tx({"account_id": aid, "ticker": tk, "type": "buy",
+                       "quantity": 20 - i, "price": 10.0, "fees": 0.0,
+                       "date": "2026-01-05"})
+    svc._test_quotes.update({tk: 10.0 for tk in tickers})
+    for tk in tickers:
+        svc._test_refdates[tk] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    from webui.services.portfolio_views import allocation_report
+    rep = allocation_report("all")
+    # the tail rides the payload in the rows' own (weight-descending)
+    # order: T0154 (50) → T0194 (10) — the 5 smallest books
+    assert rep["chart_ticker"]["other_tickers"] == \
+        ["T0154", "T0164", "T0174", "T0184", "T0194"]
+    # a book under the cap ships the EMPTY list (no Outros slice)
+    assert len(rep["chart_ticker"]["labels"]) == 16

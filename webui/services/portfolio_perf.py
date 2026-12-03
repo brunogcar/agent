@@ -651,11 +651,25 @@ def performance_report(scope: str) -> dict[str, Any]:
         return {"ok": True, "empty": "no_accounts"}
     account_ids = {a["id"] for a in accounts}
     txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
-    if not txs:
+    # [v2.0.13] A CASH-ONLY book still reports (openai 1.5): the old
+    # ``if not txs: no_txs`` exit hid a legitimate aporte-only book
+    # (money in the caixa, no buys yet) — the Evolução view blanked
+    # while the Caixa view showed the money, and the flow-adjusted
+    # benchmarks ("what would the same R$ have earned") were exactly
+    # the question the cash-only investor asks. no_txs now requires
+    # no transactions AND no cash movements; a fund-only book walks
+    # the same aporte-first window the aporte-before-buy book already
+    # rides ([v2.0.10] mistral B3).
+    fund_dates_all = [f.get("date") for f in (snap.get("funds") or [])
+                      if f.get("account_id") in account_ids and f.get("date")]
+    if not txs and not fund_dates_all:
         return {"ok": True, "empty": "no_txs"}
 
     today = date.today().isoformat()
-    first_date = min(t.get("date") or today for t in txs)
+    # [v2.0.13] no trades → the window starts at the first fund date
+    # (the cash-only book above); with trades it stays the first tx.
+    first_date = (min(t.get("date") or today for t in txs)
+                  if txs else min(fund_dates_all))
     # [v2.0.10] The days counter starts HERE, before either TWR branch
     # (the external review round's P1, openai 1.4): ``days`` used to be
     # assigned only inside the price-TWR branch — a book with ONLY corp
@@ -977,7 +991,13 @@ def performance_report(scope: str) -> dict[str, Any]:
                 break
             cd = _cdi_cum_at(d)
             if cd is None or cd <= 0:
-                continue
+                # [v2.0.13] A flow before the CDI series' first day
+                # grows FROM THE SERIES' START (mistral D-O4 — mirror
+                # of _bench_px's px_closes[0] fallback): the old
+                # ``continue`` dropped the flow's PRINCIPAL from the
+                # CDI line forever, understating the benchmark by the
+                # full grown amount with no note.
+                cd = cdi_cums[0]
             total += amt * (cg / cd)
         return total
 
@@ -1028,12 +1048,19 @@ def performance_report(scope: str) -> dict[str, Any]:
         # series or the flows are missing keeps the line honest.
         bc = _bench_cdi(g)
         curve_cdi.append(round(bc, 2) if bc is not None else None)
-        bb = (_bench_px(g, ibov_dates, ibov_closes)
-              if (ibov_dates and ibov_total is not None) else None)
+        # [v2.0.13] The price benchmarks ride whenever the PRICE SERIES
+        # exists (openai 1.4): the old gate also required a valid
+        # start close AT perf_start (``ibov_total is not None``), so a
+        # book that starts before the ETF's first bar never got the
+        # line at all — even though _bench_px's own earliest-close
+        # fallback ("buy at the first bar we know") was built exactly
+        # for that case and the gate made it unreachable. The pure-window
+        # KPI (ibov_total/ivvb_total) stays responsible for its own
+        # card; the LINE only needs prices + flows.
+        bb = _bench_px(g, ibov_dates, ibov_closes) if ibov_dates else None
         curve_ibov.append(round(bb, 2) if bb is not None else None)
         # [v1.22.4] the S&P 500 (BRL) line — IVVB11 over the same grid.
-        bi = (_bench_px(g, ivvb_dates, ivvb_closes)
-              if (ivvb_dates and ivvb_total is not None) else None)
+        bi = _bench_px(g, ivvb_dates, ivvb_closes) if ivvb_dates else None
         curve_ivvb.append(round(bi, 2) if bi is not None else None)
 
     has_short = any(

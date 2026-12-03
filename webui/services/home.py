@@ -137,6 +137,12 @@ from skills._colors.poupanca import (
     poupanca_mes_range_color as _pmes_color,
     poupanca_acum_range_color as _pacum_color,
 )
+# [v2.0.13] The TR's own ladder (the user's ask: "i dont remember if we
+# created a color scheme to TR, if not analise how it behaves ... and
+# create color scheme to it and aply here and other places with TR"):
+# the TR is a YIELD (the poupança formula's own base), so it wears the
+# poupança family's monotonic-UP reading — higher = more generous.
+from skills._colors.tr import tr_range_color as _tr_color
 
 
 def _macro_chip(color: dict | None) -> dict | None:
@@ -505,17 +511,22 @@ class HomeService:
             o = (ddm_hist.get(slug_key) or {}).get("observations") or []
             return o[-2].get(field) if len(o) >= 2 else None
 
-        def _delta(now: Any, prev: Any,
-                   good_when_down: bool = False) -> dict[str, Any] | None:
+        def _delta(now: Any, prev: Any) -> dict[str, Any] | None:
             """The signed percentage-point rider: "+0,25 p.p." green /
             "−0,12 p.p." red / None when nothing to compare.
 
-            [v2.0.10] ``good_when_down`` (the external review's O2): the
-            INFLATION cards pass True — a RISING IPCA/IGP-M/INPC is BAD
-            news (their own faixa ladders paint high inflation red), so
-            the chip colors by the NEWS, not the number's sign. The
-            rate cards keep the number-sign reading (a cut or a hike
-            has no universal good side)."""
+            [v2.0.13] The sign-based revert (the user's ask: the IPCA /
+            IGP-M / INPC (mês) chips "have like −0,23 p.p. or +0,05
+            p.p., they are all green, i think the negative ones should
+            be red and positive ones green"): the v2.0.10 round had
+            painted the inflation chips by the NEWS (``good_when_down``
+            — a falling IPCA read green), but a chip whose COLOR
+            contradicts its SIGN reads as a bug, and every other delta
+            in the app (the rate cards, the stock deltas) is
+            sign-based. The chips now color by the SIGN everywhere —
+            the inflation LEVEL story stays told by the faixa chip
+            right beside (the ladder that paints high inflation red
+            still reads the level)."""
             if now is None or prev is None:
                 return None
             try:
@@ -524,10 +535,9 @@ class HomeService:
                 return None
             if abs(d) < 5e-3:
                 return None
-            up_is_good = (d > 0) != good_when_down
             return {"text": (f"{d:+.2f}".replace(".", ",") + " p.p.")
                               .replace("-", "−"),
-                    "dir": 1 if up_is_good else -1}
+                    "dir": 1 if d > 0 else -1}
 
 
         note = None
@@ -739,12 +749,22 @@ class HomeService:
                     None if v is None else _macro_chip(_juros_color(v))))
             elif k == "tr":
                 v = _sgs_val("tr")
-                kpis.append(kpi("TR", _pct(v),
+                # [v2.0.13] FOUR decimals + the TR's own ladder chip
+                # (the user's ask): SGS série 226 publishes the
+                # monthly-equivalent TR with 4 decimal places (0,1715
+                # — the ptax convention) and 2 decimals rounded every
+                # regime move onto the same "0,17". The chip reads the
+                # yield's generosity (the poupança family's
+                # monotonic-UP ladder — TR is the poupança formula's
+                # own base).
+                kpis.append(kpi("TR", _pct(v, 4),
                     _SGS_DOWN_TIP if v is None else
-                    ("Taxa Referencial diária — remunera poupança e "
-                     "alguns financiamentos. "
+                    ("Taxa Referencial — base da poupança (0,5% a.m. "
+                     "+ TR acima de Selic 8,5% a.a.) e de contratos "
+                     "indexados. "
                      f"Ref: {_sgs_ref('tr')}.") ))
                 if v is not None:
+                    kpis[-1]["chip"] = _macro_chip(_tr_color(v))
                     _d = _delta(v, _prev_daily("tr"))
                     if _d:
                         kpis[-1]["delta"] = _d
@@ -756,8 +776,7 @@ class HomeService:
                     ("IPCA — variação do mês (a meta do Copom é 3% a.a.). "
                      f"Ref: {_fmt_date(last.get('ref_date'))}."),
                     None if v is None else _macro_chip(_imes_color(v)),
-                    delta=_delta(v, _prev_monthly(monthly.get("ipca") or []),
-                                 good_when_down=True)))
+                    delta=_delta(v, _prev_monthly(monthly.get("ipca") or []))))
             elif k == "ipca_ano":
                 # [v1.28.3] The Inflação page's "IPCA — ano" — the
                 # year-to-date acumulado from the SAME ddm-inflation
@@ -790,8 +809,7 @@ class HomeService:
                     ("IGP-M — variação do mês (preços ao produtor). "
                      f"Ref: {_fmt_date(last.get('ref_date'))}."),
                     None if v is None else _macro_chip(_imes_color(v)),
-                    delta=_delta(v, _prev_monthly(monthly.get("igpm") or []),
-                                 good_when_down=True)))
+                    delta=_delta(v, _prev_monthly(monthly.get("igpm") or []))))
             elif k == "igpm_ano":
                 i = infl.get("igpm") or {}
                 ok = i.get("status") == "ok"
@@ -824,8 +842,7 @@ class HomeService:
                      f"Acumulado no ano: "
                      f"{_pct(i.get('year_acumulado'))}."),
                     None if v is None else _macro_chip(_imes_color(v)),
-                    delta=_delta(v, _prev_ddm("inpc"),
-                                 good_when_down=True)))
+                    delta=_delta(v, _prev_ddm("inpc"))))
             elif k == "inpc_ano":
                 i = infl.get("inpc") or {}
                 ok = i.get("status") == "ok"

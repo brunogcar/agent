@@ -177,6 +177,12 @@ INVENTORY: dict[str, set[str]] = {
     # scales) on the Poupança family's every surface + the Painel.
     "skills._colors.poupanca": {"webui.services.home",
                                 "webui.services.poupanca"},
+    # [WebUI v2.0.13] The TR own yield ladder (the user's ask: a color
+    # scheme for the TR + 4 decimals — it is the poupança formula's own
+    # base, so it wears the same monotonic-up reading) on the Painel's
+    # TR card + the Macro page's Indicadores Atuais row + the Juros tab.
+    "skills._colors.tr": {"webui.services.home",
+                          "webui.services.macro"},
     "skills._colors.payout": {"webui.services.comparison"},
     "skills._colors.price": {"webui.adapters.contract",
                              "webui.services.acoes"},

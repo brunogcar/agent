@@ -556,7 +556,13 @@ class IndexesService:
         # [v2.0.11] The Ticker column wears the suffix PILL (the user's
         # color-scheme ask) and a Δ column rides beside Rank when the
         # rank history has a previous snapshot to diff against.
-        has_delta = bool(delta_by_ticker)
+        # [v2.0.13] ``has_delta`` keyed on prev_date, NOT on whether
+        # anything moved (openai 2.3): two consecutive snapshots with
+        # EXACTLY the same ranks left delta_by_ticker empty — the Δ
+        # column vanished although the history was rich enough to say
+        # "0". The column now rides whenever a previous snapshot
+        # exists; every-unchanged books read a clean column of "—".
+        has_delta = bool(prev_date)
         rows = []
         for c in constituents:
             tk = c["ticker"]

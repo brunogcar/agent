@@ -231,3 +231,33 @@ def test_view_with_one_snapshot_stays_plain(tmp_path, monkeypatch):
     assert all("pill" in r[1] and r[1]["pill"] for r in tbl["rows"])
     # the matrix's own ticker cells wear pills too
     assert all("pill" in row[0] and row[0]["pill"] for row in m["rows"])
+
+
+def test_view_delta_column_survives_identical_ranks(tmp_path, monkeypatch):
+    """[v2.0.13] openai 2.3: two consecutive snapshots with EXACTLY the
+    same ranks left delta_by_ticker empty — the Δ column VANISHED
+    although the history was rich enough to say "0 movement". The
+    column now rides whenever a previous snapshot exists; an
+    unchanged book reads a clean column of "—"."""
+    from data_sources.b3.index import catalog
+    # BOTH days carry _CONS_D2 verbatim — identical ranks
+    _tmp_index_db(tmp_path, snapshots=(("2026-12-01", _CONS_D2),
+                                       ("2026-12-02", _CONS_D2)))
+    monkeypatch.setattr(catalog, "db_path",
+                        lambda: tmp_path / "index.db")
+    import webui.services.indexes as ixmod
+    monkeypatch.setattr(ixmod, "_index_data", lambda code: {
+        "status": "ok", "name": "Ibovespa", "description": "d",
+        "ref_date": "2026-12-02", "constituents": _CONS_D2})
+    out = ixmod.IndexesService()._view("IBOV")
+    tbl = [s for s in out["sections"]
+           if s["title"].startswith("Todos os constituintes")][0]
+    # the Δ column RIDES (prev_date exists)…
+    cols = [c if isinstance(c, str) else c.get("text")
+            for c in tbl["columns"]]
+    assert cols[:3] == ["Rank", "Δ", "Ticker"]
+    # …and every row reads "—" (no one moved)
+    assert all(r[1] == "—" for r in tbl["rows"])
+    # the movers chart stays hidden (nobody moved)
+    assert not [s for s in out["sections"]
+                if "maiores movimentos" in s["title"]]

@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=112" in _BASE
-    assert "app.css?v=112" in _BASE
+    assert "app.js?v=113" in _BASE
+    assert "app.css?v=113" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -238,14 +238,17 @@ def test_js_pill_alignment_and_pill_builder():
 def test_css_vpill_shape_exists():
     """The .v-pill shape-only class (the .ins-pill twin) + the
     identity-card size variant exist in app.css; the cache-bust bump
-    (?v=112 — [v2.0.12] bumped it: the recurrence sweep, the two
-    Alocação donuts, the Preço pills, the Histórico sort persistence,
-    the picker aborts, the BDR overflow palette) shipped the round."""
+    (?v=113 — [v2.0.13] bumped it: the TR ladder chip + the sign-based
+    p.p. chips, the planilha integrity rules + the corrected-file
+    dedup + the preview scroll cap, the picker abort race fix, the
+    Alocação chart-lifecycle + short-only note + mixed-leg "—" + the
+    Outros tooltip, the cash-only Evolução, the Δ-column fix) shipped
+    the round."""
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(encoding="utf-8")
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=112" in base and "app.css?v=112" in base
+    assert "app.js?v=113" in base and "app.css?v=113" in base
     assert "v1.28.6" in base
 
 
@@ -448,3 +451,34 @@ def test_perf_chart_total_line_is_a_bright_blue():
     assert "'#3b82f6'" in src
     assert "'CDI (aportes aplicados)'" in src
     assert "'IBOV — BOVA11 (aportes aplicados)'" in src
+
+
+def test_v213_client_fixes_present():
+    """[v2.0.13] The client-side round: (1) the three pickers abort the
+    in-flight search ON INPUT (the v2.0.12 abort only fired inside
+    *DropSearch — clearing the input let the stale response re-open
+    the dropdown); (2) renderAlloc destroys the OLD Chart.js rings
+    BEFORE the innerHTML swap (the v2.0.12 destroy rode on the FRESH
+    canvas — always undefined — and every re-render leaked the pair);
+    (3) the commit error names the SHEET line (the preview rows carry
+    their own .line — the old "index + 1" pointed at the wrong row)."""
+    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(encoding="utf-8")
+    # (1) the input handlers abort before the empty-query check — one
+    # per picker (bt/cmp/scr)
+    n_abort_on_input = src.count(
+        "if (drop._searchAbort) { try { drop._searchAbort.abort(); } "
+        "catch (e) {} }\n    var q = input.value.trim();")
+    assert n_abort_on_input == 3
+    # (2) the pre-swap destroy looks the old canvases up by id while
+    # they are still reachable
+    assert "cart-alloc-sector-chart', 'cart-alloc-ticker-chart'" in src
+    assert "old._chart.destroy()" in src
+    # (3) the commit error maps the OK-rows index back to the sheet line
+    assert "var okRows = (p.rows || []).filter(function(r) { return !r.error; });" in src
+    assert "row && row.line ? row.line : (Number(first) + 1)" in src
+    # (4) the Outros slice tooltip names its tickers
+    assert "otherTickers.join(', ')" in src
+    # (5) the short-only note renders (the server's short_note payload)
+    assert "if (j.short_note) html +=" in src
+    # (6) the preview banner names the first error's line
+    assert "(primeira na linha ' + firstErr + ') '" in src

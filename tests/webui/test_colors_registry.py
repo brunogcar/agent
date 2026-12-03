@@ -970,3 +970,48 @@ def test_price_palette_bdr_overflow_bins():
     assert len(d) == 26
     assert [b["range"] for b in d if b["count"]] == [
         "500 ≤ X < 1.000 — BDR", "2.500 ≤ X < 5.000 — BDR muito alta"]
+
+
+def test_tr_scheme_monotonic_up_yield_ladder():
+    """[v2.0.13] The TR's own 8-band ladder (the user's ask: a color
+    scheme for the TR, analyzed on how the series behaves): it is a
+    YIELD (the poupança formula's own base), so it reads the poupança
+    family's monotonic-UP direction — the zero floor era (the
+    max(0,·) formula parked the TR at 0,0000 in the ultra-loose
+    2020-21) salmon, the low-Selic creme, the 0,5+TR rule's sage
+    zone, the 2011-12 tail + the 90s blues."""
+    from skills._colors.tr import (
+        ALL_RANGES, _RANGES, tr_distribution, tr_range_color,
+        tr_range_label)
+    assert len(_RANGES) == 8 and len(ALL_RANGES) == 8
+    # the zero floor + the modern regimes
+    assert tr_range_color(0.0) == {
+        "bg": "#F4A7A3", "color": "#000",
+        "range": "X ≤ 0,01 — Zerada"}
+    assert tr_range_color(0.03)["bg"] == "#F4A7A3"      # Quase nada
+    assert tr_range_color(0.07)["bg"] == "#FCE8B2"      # Muito baixa
+    assert tr_range_color(0.12)["bg"] == "#FCE8B2"      # Baixa
+    assert tr_range_color(0.17) == {                    # the classic
+        "bg": "#CDE7C9", "color": "#000",               # 0,5% + TR zone
+        "range": "0,15 < X ≤ 0,18 — Normal"}
+    assert tr_range_color(0.19)["bg"] == "#CDE7C9"      # Generosa
+    assert tr_range_color(0.26)["bg"] == "#BFD4F2"      # the 2011-12 tail
+    assert tr_range_color(2.5) == {                    # the 90s
+        "bg": "#A9C6EA", "color": "#000",
+        "range": "X > 0,30 — Muito alta"}
+    # boundaries are half-open (lo < X <= hi) — 0.05 rides the SECOND
+    # band's inclusive hi; 0.06 is the first "Muito baixa"
+    assert tr_range_label(0.05) == "0,01 < X ≤ 0,05 — Quase nada"
+    assert tr_range_label(0.06) == "0,05 < X ≤ 0,10 — Muito baixa"
+    assert tr_range_label(0.18) == "0,15 < X ≤ 0,18 — Normal"
+    # the hue sequence is monotonic-UP (the yield direction, the
+    # poupança family's own salmon→creme→sage→blue walk)
+    bgs = [b[2] for b in _RANGES]
+    assert bgs == ["#F4A7A3", "#F4A7A3", "#FCE8B2", "#FCE8B2",
+                   "#CDE7C9", "#CDE7C9", "#BFD4F2", "#A9C6EA"]
+    # the distribution carries all 8 bands, count=0 kept
+    d = tr_distribution([0.17, 0.19, None])
+    assert len(d) == 8
+    assert [b["range"] for b in d if b["count"]] == [
+        "0,15 < X ≤ 0,18 — Normal", "0,18 < X ≤ 0,22 — Generosa"]
+    assert tr_range_color(None) == {"bg": "", "color": "", "range": "-"}

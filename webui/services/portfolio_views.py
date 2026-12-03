@@ -63,16 +63,29 @@ def allocation_report(scope: str) -> dict[str, Any]:
     if not txs:
         return {"ok": True, "empty": "no_txs"}
 
-    merged: dict[str, dict[str, float]] = {}
+    merged: dict[str, dict[str, Any]] = {}
     for acc in accounts:
         acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
         if not acc_txs:
             continue
         raw = svc._replay_for(acc["id"], acc_txs)[0]
         for tk, p in raw.items():
-            m = merged.setdefault(tk, {"qty": 0.0, "cost": 0.0})
+            # [v2.0.13] has_long/has_short per ticker (deepseek 2): a
+            # consolidated ticker held LONG in one account and SHORT in
+            # another has no honest net PM — the positions table's own
+            # documented rule ("consolidated scopes with a long AND a
+            # short leg show PM/Lucro % as '—'") now reaches this
+            # derived table too (the old cost merge summed the short's
+            # NEGATIVE cost into the long base and showed a net Lucro
+            # the Positions table refused to show).
+            m = merged.setdefault(tk, {"qty": 0.0, "cost": 0.0,
+                                       "has_long": False, "has_short": False})
             m["qty"] += p["qty"]
             m["cost"] += p["qty"] * p["pm"]
+            if p["qty"] > 1e-9:
+                m["has_long"] = True
+            elif p["qty"] < -1e-9:
+                m["has_short"] = True
     held = [tk for tk, m in merged.items() if abs(m["qty"]) > 1e-9]
     if not held:
         return {"ok": True, "empty": "no_txs"}
@@ -97,7 +110,6 @@ def allocation_report(scope: str) -> dict[str, Any]:
             short_value += -v
     total_long = math.fsum(values.values())
     complete = quotes_ok and not missing
-
     by_sector: dict[str, dict[str, Any]] = {}
     for tk, v in values.items():
         meta = snap["tickers"].get(tk) or {}
@@ -124,6 +136,11 @@ def allocation_report(scope: str) -> dict[str, Any]:
         meta = snap["tickers"].get(tk) or {}
         w = v / total_long if total_long > 1e-9 else None
         q = svc._quote(tk)
+        # [v2.0.13] The mixed-leg rule (see the merge above): cost and
+        # Lucro read "—" when the consolidated book holds the ticker
+        # BOTH long and short across accounts (the Positions table's
+        # own rule — one decision, both surfaces).
+        mixed_leg = merged[tk]["has_long"] and merged[tk]["has_short"]
         ticker_rows.append({
             "ticker": tk,
             "name": meta.get("name") or (q.get("name") if q else "") or tk,
@@ -132,10 +149,10 @@ def allocation_report(scope: str) -> dict[str, Any]:
             "value_br": _brl(v),
             "weight": w,
             "weight_br": _pct_br(w),
-            "cost_br": _brl(merged[tk]["cost"]) if merged[tk]["qty"] > 0
-            else None,
+            "cost_br": _brl(merged[tk]["cost"])
+                if merged[tk]["qty"] > 0 and not mixed_leg else None,
             "profit_br": _brl(v - merged[tk]["cost"])
-            if merged[tk]["qty"] > 0 else None,
+                if merged[tk]["qty"] > 0 and not mixed_leg else None,
         })
 
     # HHI over the long weights (Σ w², w as 0-1 fractions → ×10.000
@@ -195,9 +212,16 @@ def allocation_report(scope: str) -> dict[str, Any]:
                       + [f"Outros ({len(rest)})"])
         top_data = ([round(r["value"], 2) for r in top_rows]
                     + [round(sum(r["value"] for r in rest), 2)])
+        # [v2.0.13] the Outros slice's own tooltip (mistral D-S2): the
+        # aggregated tail tickers ride the payload so the ring names
+        # its own contents (the by-ticker table beside it already
+        # lists them — the tooltip saves the cross-reference on a
+        # wide book).
+        outros_tickers = [r["ticker"] for r in rest]
     else:
         top_labels = [r["ticker"] for r in top_rows]
         top_data = [round(r["value"], 2) for r in top_rows]
+        outros_tickers = []
 
     payload: dict[str, Any] = {
         "ok": True,
@@ -218,8 +242,19 @@ def allocation_report(scope: str) -> dict[str, Any]:
             # over the asset weights (top 15 + the "Outros" tail).
             "labels": top_labels,
             "data": top_data,
+            # [v2.0.13] the tail's tickers (the Outros tooltip).
+            "other_tickers": outros_tickers,
         },
     }
+    # [v2.0.13] A short-only book paints two EMPTY rings (deepseek 1):
+    # ``held`` is non-empty (the short qty ≠ 0 passes the gate) but
+    # ``values`` is long-only — the KPIs say "Exposição short R$ …"
+    # while the two donuts stay blank with no word. The note names
+    # the reason (the section tables read "no rows" anyway).
+    if total_long <= 1e-9 and short_value > 0:
+        payload["short_note"] = ("Sem posições compradas — os donuts ficam "
+                                 "vazios (o book é só short; a exposição "
+                                 "vendida está na linha de KPI acima).")
     if not quotes_ok:
         payload["quotes_note"] = ("Cotações indisponíveis — sincronize a "
                                   "fonte cotahist na página Sincronização.")

@@ -23,6 +23,9 @@ options opening tabs" round):
     the catch-gen guards, the dead-retry fix; the Caixa/Agenda views).
   - ?v=108 (app.js/app.css — the v2.0.10 round: the SETTINGS-SAVE fix
     (the row-DIV data-key listeners that nulled every edit), the views
+    map's Caixa/Agenda fix, the 🔁 recurrence UI, the 📅 calendar twins,
+    the ➕ Transação price autofetch, the side-by-side macro tables, the
+    force-sync button, the chart-leak + lazy-race fixes).
   - ?v=110 (app.js/app.css — the v2.0.11 round: the rank-evolution
     y.reverse + the flight tokens + the settings in-flight preservation
     + the price autofetch guards + the recurrence EDIT modal).
@@ -30,9 +33,13 @@ options opening tabs" round):
     SWEEP, the Alocação's two labeled donuts, the Transações Preço
     pills, the Proventos Histórico sort persistence, the picker
     aborts, the BDR overflow palette).
-    map's Caixa/Agenda fix, the 🔁 recurrence UI, the 📅 calendar twins,
-    the ➕ Transação price autofetch, the side-by-side macro tables, the
-    force-sync button, the chart-leak + lazy-race fixes).
+  - ?v=113 (app.js/app.css — the v2.0.13 round: the TR ladder chip +
+    the sign-based p.p. chips on the Painel, the planilha integrity
+    rules + the corrected-file dedup + the preview scroll cap, the
+    picker abort race fix, the Alocação chart-lifecycle + short-only
+    note + mixed-leg "—" + the Outros tooltip, the cash-only Evolução,
+    the ETF benchmark gate, the CDI prefund backstop, the Δ-column
+    fix, the Agenda's próximo-pagamento card).
 [WebUI v2] Changes:
   - Cache-busting query strings on all static URLs (prevents browser caching stale JS/CSS)
   - Favicon link
@@ -328,7 +335,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=112">
+  <link rel="stylesheet" href="/static/css/app.css?v=113">
 </head>
 <body>
   <div class="app-shell">
@@ -490,6 +497,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=112"></script>
+  <script src="/static/js/app.js?v=113"></script>
 </body>
 </html>

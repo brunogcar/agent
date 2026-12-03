@@ -624,3 +624,125 @@ def test_sheet_commit_sell_side_books_a_short(svc):
     txs = svc._snapshot()["txs"]
     assert len(txs) == 1 and txs[0]["type"] == "sell"
     assert txs[0]["ticker"] == "PETR4" and txs[0]["price"] == 38.5
+
+
+def test_sheet_parse_invalid_op_and_fees_are_row_errors():
+    """[v2.0.13] Data integrity (openai 1.1 + 1.2): an INVALID non-empty
+    Operação is a row ERROR, not a silent buy (a typo "Vneda" imported
+    as a purchase — corrupting qty, PM and every later read); an
+    INVALID non-empty Taxas is a row ERROR, not a silent 0 ("abc" or
+    −5 imported as taxas 0 — the commit could no longer see the
+    original value). EMPTY cells keep the defaults (a buys-only sheet
+    with a half-filled Operação column still works)."""
+    from webui.services.sheet_import import preview_spreadsheet
+    csv_txt = (
+        "Ticket,Data Compra,Quantidade,Valor Compra,Operação,Taxas\n"
+        "PETR4,05/01/2026,100,38.50,Compra,\n"
+        "PETR4,05/02/2026,100,40.00,Vneda,\n"        # typo'd operation
+        "VALE3,05/03/2026,100,60.00,,abc\n"          # unparseable fees
+        "BOVA11,05/04/2026,10,100.00,Venda,-5\n"    # negative fees
+        "SMAL11,05/05/2026,5,92.15,,12.50\n"        # EN-decimal fees OK
+    )
+    out = preview_spreadsheet(_b64(csv_txt.encode("utf-8")), "ops.csv")
+    assert out["ok"], out
+    s = out["summary"]
+    assert s["n_rows"] == 5 and s["n_ok"] == 2 and s["n_error"] == 3
+    errs = {e["line"]: e["error"] for e in out["errors"]}
+    assert "operação inválida" in errs[3]
+    assert "Vneda" in errs[3]
+    assert "taxas inválidas" in errs[4]
+    assert "taxas inválidas" in errs[5]
+    # the OK rows: the recognized op + the EMPTY op defaults to buy;
+    # valid fees ride the payload (the commit books them)
+    by_line = {r["line"]: r for r in out["rows"]}
+    assert by_line[2]["type"] == "buy" and by_line[2]["fees"] == 0.0
+    assert by_line[6]["type"] == "buy"               # empty op → buy
+    assert by_line[6]["fees"] == 12.5                  # "12.50"
+
+
+def test_sheet_parse_refuses_over_5000_rows():
+    """[v2.0.13] No silent truncation (openai 1.3 + mistral D-O2): the
+    old slice kept the first 5.000 and THREW the rest away — the
+    commit registered the filename and the remaining rows were locked
+    out. The preview now REFUSES with a clear message (the user splits
+    the file in two)."""
+    from webui.services.sheet_import import preview_spreadsheet, _MAX_ROWS
+    rows = ["Ticket,Data Compra,Quantidade,Valor Compra"]
+    rows += [f"PETR4,05/01/2026,1,{i}.00" for i in range(_MAX_ROWS + 120)]
+    out = preview_spreadsheet(
+        _b64("\n".join(rows).encode("utf-8")), "big.csv")
+    assert out["ok"] is False
+    assert "5.120" in out["_error"] and "5.000" in out["_error"]
+    assert "Divida" in out["_error"]
+    # exactly AT the cap still imports (the cap is inclusive)
+    rows = ["Ticket,Data Compra,Quantidade,Valor Compra"]
+    rows += [f"PETR4,05/01/2026,1,{i}.00" for i in range(_MAX_ROWS)]
+    out = preview_spreadsheet(
+        _b64("\n".join(rows).encode("utf-8")), "at-cap.csv")
+    assert out["ok"], out
+    assert out["summary"]["n_rows"] == _MAX_ROWS
+
+
+def test_sheet_parse_fractional_qty_previews_what_books():
+    """[v2.0.13] The Qtd column renders what will be BOOKED (mistral
+    D-O3): the old ":,.0f" rounded 10,5 to "10" while the commit
+    booked 10,5 — the preview lied about its own payload. Integral
+    quantities keep the thousands dot."""
+    from webui.services.sheet_import import preview_spreadsheet
+    csv_txt = (
+        "Ticket,Data Compra,Quantidade,Valor Compra\n"
+        "PETR4,05/01/2026,10.5,38.50\n"
+        "BOVA11,05/01/2026,1000,100.00\n"
+        "SMAL11,05/01/2026,10.25,92.15\n"
+    )
+    out = preview_spreadsheet(_b64(csv_txt.encode("utf-8")), "q.csv")
+    assert out["ok"], out
+    by_tk = {r["ticker"]: r for r in out["rows"]}
+    assert by_tk["PETR4"]["quantity"] == 10.5
+    assert by_tk["PETR4"]["qty_br"] == "10,5"
+    assert by_tk["BOVA11"]["quantity"] == 1000.0
+    assert by_tk["BOVA11"]["qty_br"] == "1.000"
+    assert by_tk["SMAL11"]["quantity"] == 10.25
+    assert by_tk["SMAL11"]["qty_br"] == "10,25"
+
+
+def test_sheet_commit_corrected_file_same_name_is_accepted(svc):
+    """[v2.0.13] The dedup key is CONTENT-AWARE (mistral D-B1): the
+    preview's own banner says "corrija a planilha e reenvie para
+    importá-las" — the old filename-only key refused that exact path
+    (the corrected file hit the 409; only a rename or a full undo got
+    it in). Same content → still refused; corrected content → the
+    promise holds. The nota row also carries the real Taxas sum
+    (mistral D-O1: every planilha import read "R$ 0,00" in the Notas
+    list) and the content_hash it deduped on."""
+    _, aid = _seed(svc)
+    rows = [
+        {"ticker": "PETR4", "type": "buy", "quantity": 10,
+         "price": 38.5, "fees": 1.5, "date": "2026-01-05"},
+        {"ticker": "BOVA11", "type": "buy", "quantity": 5,
+         "price": 100.0, "fees": 2.3, "date": "2026-02-05"},
+    ]
+    r = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+                                "rows": rows})
+    assert r["ok"], r
+    # the nota registry row: the REAL fees sum (1,5 + 2,3 = 3,80) +
+    # the content hash the 409 gate reads
+    nota = next(n for n in svc._snapshot()["notas"]
+                if n["nota"] == "f.csv")
+    assert nota["fees_total"] == 3.8
+    assert nota["content_hash"] and len(nota["content_hash"]) == 10
+    assert nota["pregao"] == ""            # the Pregão column stays "—"
+    # the SAME content again → 409, nothing added
+    r2 = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+                                 "rows": rows})
+    assert r2.get("status") == 409
+    # the CORRECTED file (one fee fixed) under the SAME name → IN
+    rows_fixed = [dict(rows[0], fees=1.55), rows[1]]
+    r3 = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+                                 "rows": rows_fixed})
+    assert r3["ok"], r3
+    assert len(svc._snapshot()["txs"]) == 4    # 2 + the 2 corrected
+    # and the corrected set is now refused on ITS OWN content
+    r4 = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+                                 "rows": rows_fixed})
+    assert r4.get("status") == 409

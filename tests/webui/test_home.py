@@ -913,3 +913,76 @@ def test_macro_cards_wear_the_family_ladders(tmp_path, monkeypatch):
     # no ladder reads a daily rate or an exchange rate — TR/USD stay plain
     assert "chip" not in by_label["TR"]
     assert "chip" not in by_label["USD/BRL (ptax)"]
+
+
+def test_tr_card_reads_4_decimals_and_its_own_ladder(tmp_path, monkeypatch):
+    """[v2.0.13] The user's TR ask: the Painel card reads FOUR decimals
+    (SGS série 226 publishes 0,1715 — 2 decimals rounded every regime
+    onto the same "0,17") + the TR's own yield ladder chip (the
+    poupança formula's own base wears the poupança family's
+    monotonic-UP reading)."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(homemod, "_last", lambda code: {
+        "status": "ok", "value": 0.1715, "ref_date": "2026-12-01"
+        } if code == 226 else {"status": "not_synced"})
+    monkeypatch.setattr(homemod, "_observations",
+                        lambda code, rows: [])
+    from webui.services.settings import settings_service
+    assert settings_service().update({"home.kpis": ["tr"]})["ok"]
+
+    from webui.services.home import HomeService
+    kpis, note, _fr = HomeService()._kpis()
+    (tr,) = kpis
+    # FOUR decimals — the series' own precision, not the rounded 0,17
+    assert tr["label"] == "TR"
+    assert tr["value"] == "0,1715%"
+    # the chip reads the 0,15-0,18 sage "Normal" band (the classic
+    # 0,5% + TR rule's zone)
+    assert tr["chip"] == {"bg": "#CDE7C9", "color": "#000",
+                          "range": "0,15 < X ≤ 0,18 — Normal"}
+    # no second SGS observation → no delta (nothing to compare)
+    assert "delta" not in tr
+
+
+def test_monthly_kpi_deltas_color_by_sign(tmp_path, monkeypatch):
+    """[v2.0.13] The sign-based revert (the user's ask: "the negative
+    ones should be red and positive ones green"): the v2.0.10 round
+    painted the INFLATION chips by the news (a falling IPCA read
+    green via good_when_down) — a chip whose color contradicts its
+    sign reads as a bug. Every monthly KPI chip now colors by the
+    SIGN: falling reads red (dir −1), rising reads green (dir +1).
+    """
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    # SGS série 226 (TR) + série 433 (IPCA mensal): the TR FELL
+    # 0,0065 on the month; the IPCA FELL 0,23 p.p.
+    def _fake_last(code):
+        if code == 226:
+            return {"status": "ok", "value": 0.1715,
+                    "ref_date": "2026-12-01"}
+        return {"status": "not_synced"}
+    def _fake_obs(code, rows):
+        if code == 226:
+            return [{"ref_date": "2026-11-28", "value": 0.1780},
+                    {"ref_date": "2026-12-01", "value": 0.1715}]
+        if code == 433:
+            return [{"ref_date": "2026-11-01", "value": 0.50},
+                    {"ref_date": "2026-12-01", "value": 0.27}]
+        return []
+    monkeypatch.setattr(homemod, "_last", _fake_last)
+    monkeypatch.setattr(homemod, "_observations", _fake_obs)
+    from webui.services.settings import settings_service
+    assert settings_service().update(
+        {"home.kpis": ["tr", "ipca_mes"]})["ok"]
+
+    from webui.services.home import HomeService
+    kpis, _note, _fr = HomeService()._kpis()
+    by_label = {k["label"]: k for k in kpis}
+    # the TR FELL — the chip reads the fall (red), the sign it shows
+    tr_d = by_label["TR"]["delta"]
+    assert tr_d["text"] == "−0,01 p.p."      # 0,1715 − 0,1720 < 0
+    assert tr_d["dir"] == -1
+    # the IPCA FELL 0,23 — the sign-based read is RED now (the
+    # v2.0.10 good_when_down painted this exact chip green)
+    ipca_d = by_label["IPCA (mês)"]["delta"]
+    assert ipca_d["text"] == "−0,23 p.p."
+    assert ipca_d["dir"] == -1

@@ -3435,6 +3435,15 @@ function initBacktestTool() {
   var debounce = null;
   input.addEventListener('input', function() {
     clearTimeout(debounce);
+    // [v2.0.13] Abort the in-flight search FIRST (openai 2.1): the
+    // v2.0.12 abort only fired inside *DropSearch — i.e. only when a
+    // NEW search started. Clearing the input hid the dropdown but let
+    // the old response land and RE-OPEN it with stale results; typing
+    // through the 250ms window left the earlier request racing the
+    // newer one. Killing it here covers both (an aborted request's
+    // AbortError is swallowed inside the search — only real errors
+    // hide the dropdown).
+    if (drop._searchAbort) { try { drop._searchAbort.abort(); } catch (e) {} }
     var q = input.value.trim();
     if (!q) { btToolDropHide(drop); return; }
     debounce = setTimeout(function() { btToolDropSearch(drop, q); }, 250);
@@ -6857,6 +6866,9 @@ function initToolsPage() {
   var debounce = null;
   input.addEventListener('input', function() {
     clearTimeout(debounce);
+    // [v2.0.13] abort the in-flight search on EVERY input change (the
+    // same openai 2.1 fix — see the backtest picker's comment).
+    if (drop._searchAbort) { try { drop._searchAbort.abort(); } catch (e) {} }
     var q = input.value.trim();
     if (!q) { cmpDropHide(drop); return; }
     debounce = setTimeout(function() { cmpDropSearch(drop, q); }, 250);
@@ -7606,6 +7618,9 @@ function initScreener() {
   var debounce = null;
   input.addEventListener('input', function() {
     clearTimeout(debounce);
+    // [v2.0.13] abort the in-flight search on EVERY input change (the
+    // same openai 2.1 fix — see the backtest picker's comment).
+    if (drop._searchAbort) { try { drop._searchAbort.abort(); } catch (e) {} }
     var q = input.value.trim();
     if (!q) { scrDropHide(drop); return; }
     debounce = setTimeout(function() { scrDropSearch(drop, q); }, 250);
@@ -10726,8 +10741,28 @@ function initCarteiraPage() {
         '<p>Registre transações para ver a alocação por setor.</p></div>';
       return;
     }
+    // [v2.0.13] Destroy the OLD charts BEFORE the DOM swap (openai 2.2):
+    // the canvases below are destroyed by the innerHTML assignment — a
+    // Chart.js instance bound to a detached canvas is NOT garbage the
+    // engine collects on its own (it keeps the instances + their
+    // resize-observer listeners registered). The v2.0.12 destroy rode
+    // INSIDE mountAllocDonut on the FRESH canvas' own _chart — always
+    // undefined — so every re-render leaked the previous two rings
+    // (scope switches, refreshes). Kill them here, while they're still
+    // reachable by id.
+    ['cart-alloc-sector-chart', 'cart-alloc-ticker-chart'].forEach(function(id) {
+      var old = document.getElementById(id);
+      if (old && old._chart) {
+        try { old._chart.destroy(); } catch (e) { /* already gone */ }
+        old._chart = null;
+      }
+    });
     var html = kpiCardsHtml(j.kpis);
     if (j.quotes_note) html += '<div class="home-note">' + esc(j.quotes_note) + '</div>';
+    // [v2.0.13] the short-only book's honest line (deepseek 1): the
+    // KPIs show the short exposure while both rings stay empty — the
+    // note names the reason.
+    if (j.short_note) html += '<div class="home-note">' + esc(j.short_note) + '</div>';
     // [v2.0.12] The user's ask: "🏭 Por setor nas its donut chart —
     // create similar to 🎯 Por ativo" — BOTH sections own a LABELED
     // doughnut now (one ring + one table per section, the same pair
@@ -10771,12 +10806,15 @@ function initCarteiraPage() {
     // [v2.0.12] both rings mount through ONE helper (the leak-fix
     // house pattern — canvas._chart + destroy — per canvas).
     mountAllocDonut('cart-alloc-sector-chart', j.chart);
-    mountAllocDonut('cart-alloc-ticker-chart', j.chart_ticker);
+    // [v2.0.13] the ativo ring names its Outros slice's contents (the
+    // other_tickers tooltip — mistral D-S2).
+    mountAllocDonut('cart-alloc-ticker-chart', j.chart_ticker,
+                    (j.chart_ticker || {}).other_tickers || []);
   }
 
   // [v2.0.12] One doughnut per canvas (the v2.0.10 leak fix rides —
   // destroy the previous instance before a fresh mount).
-  function mountAllocDonut(id, chart) {
+  function mountAllocDonut(id, chart, otherTickers) {
     var cv = $(id);
     if (!cv || !chart || !chart.labels || !chart.labels.length ||
         typeof Chart === 'undefined') return;
@@ -10796,7 +10834,14 @@ function initCarteiraPage() {
           legend: { position: 'bottom', labels: { color: th.text,
                                                   boxWidth: 12 } },
           tooltip: { callbacks: { label: function(item) {
-            return item.label + ': ' + fmtBRL(item.parsed);
+            // [v2.0.13] the "Outros (N)" slice lists its own contents
+            // (the aggregated tail tickers ride the payload).
+            var extra = '';
+            if (otherTickers && otherTickers.length &&
+                /^Outros \(\d+\)$/.test(item.label || '')) {
+              extra = ' — ' + otherTickers.join(', ');
+            }
+            return item.label + ': ' + fmtBRL(item.parsed) + extra;
           } } },
         },
       },
@@ -12290,8 +12335,13 @@ function initCarteiraPage() {
         ' (usuário ' + (user.name || '—') + ')' : '—') +
       '</div>';
     if (s.n_error) {
+      // [v2.0.13] the banner points at the FIRST error's line (mistral
+      // D-S3's fix-and-resend loop: a 5.000-row preview scrolls the
+      // first error out of view — the line number is the pointer).
+      var firstErr = ((p.errors || [])[0] || {}).line;
       html += '<div class="cart-import-banner is-warn">⚠️ ' +
         s.n_error + ' linha(s) com erro ficam DE FORA da importação ' +
+        (firstErr ? '(primeira na linha ' + firstErr + ') ' : '') +
         '(corrija a planilha e reenvie para importá-las).</div>';
     }
     html += '<div class="cart-table-wrap"><table class="val-table cart-table">' +
@@ -12353,7 +12403,17 @@ function initCarteiraPage() {
           var first = Object.keys(j.errors.rows)[0];
           var fe = j.errors.rows[first];
           var fld = Object.keys(fe)[0];
-          sheetMsg('Linha ' + (Number(first) + 1) + ': ' + fe[fld], true);
+          // [v2.0.13] the error names the SHEET line (mistral D-B2): the
+          // server keys commit errors by the index within the OK-rows
+          // payload — the old "index + 1" pointed at a row of the
+          // ORIGINAL file that might not even be the offending one
+          // (the preview's Linha column counts header + error rows).
+          // The preview rows carry their own sheet line — map the index
+          // back to the preview row and say what the preview says.
+          var okRows = (p.rows || []).filter(function(r) { return !r.error; });
+          var row = okRows[Number(first)];
+          var lineNo = row && row.line ? row.line : (Number(first) + 1);
+          sheetMsg('Linha ' + lineNo + ': ' + fe[fld], true);
         } else {
           sheetMsg(j._error || 'Erro ao importar.', true);
         }

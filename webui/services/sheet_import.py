@@ -226,7 +226,7 @@ def _find_header(rows: list[list[Any]]) -> tuple[int, dict[str, int]] | None:
         cols: dict[str, int] = {}
         for ci, cell in enumerate(row):
             n = _norm(cell)
-            if not n or n in (v for v in cols.values()):
+            if not n:
                 continue
             if "ticker" not in cols and n in _TICKER_COLS:
                 cols["ticker"] = ci
@@ -307,10 +307,25 @@ def preview_spreadsheet(file_b64: str, filename: str) -> dict[str, Any]:
                           "\"Valor Compra\", \"Valor\", \"Preço\" ou "
                           "\"Valor Unitário\"."}
 
-    data_rows = rows[hidx + 1:][:_MAX_ROWS]
+    # [v2.0.13] NO SILENT TRUNCATION (the external review round's
+    # openai 1.3 / mistral D-O2): the old slice kept the first 5.000
+    # rows and THREW the rest away with no warning — a 6.200-row
+    # export imported 5.000, the commit REGISTERED the filename (the
+    # dedup key), and the remaining 1.200 rows were locked out
+    # unless the whole import was undone. Refusing the preview is the
+    # honest read: the user splits the file in two (two names, two
+    # imports) instead of silently losing a fifth of the history.
+    data_rows = rows[hidx + 1:]
     if not data_rows:
         return {"ok": False, "_error": "Nenhuma linha de dados após o "
                                         "cabeçalho."}
+    if len(data_rows) > _MAX_ROWS:
+        _br_int = lambda n: f"{n:,}".replace(",", ".")  # noqa: E731
+        return {"ok": False,
+                "_error": f"Planilha com {_br_int(len(data_rows))} linhas "
+                          f"de dados — o limite é {_br_int(_MAX_ROWS)}. "
+                          "Divida o arquivo em partes (dois arquivos com "
+                          "nomes diferentes) e importe cada parte."}
 
     out_rows: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
@@ -324,22 +339,50 @@ def preview_spreadsheet(file_b64: str, filename: str) -> dict[str, Any]:
         dt = _clean_date(row[cols["date"]] if len(row) > cols["date"] else None)
         qty = _clean_int(row[cols["qty"]] if len(row) > cols["qty"] else None)
         price = _clean_num(row[cols["price"]] if len(row) > cols["price"] else None)
+        # [v2.0.13] An INVALID non-empty Operação is a row ERROR, not
+        # a silent buy (openai 1.1: a typo "Vneda" imported as a
+        # PURCHASE — corrupting quantity, PM and every later read).
+        # An EMPTY cell keeps the buy default (a buys-only sheet with
+        # a half-filled Operação column still works).
         ttype = "buy"
-        if "type" in cols and len(row) > cols["type"]:
-            t = _clean_type(row[cols["type"]])
-            if t:
+        raw_type = (row[cols["type"]] if "type" in cols
+                    and len(row) > cols["type"] else None)
+        type_problem = ""
+        if raw_type is not None and str(raw_type).strip():
+            t = _clean_type(raw_type)
+            if t is None:
+                type_problem = ("operação inválida (" +
+                                str(raw_type).strip()[:20] +
+                                " — use Compra ou Venda)")
+            else:
                 ttype = t
+        # [v2.0.13] An INVALID non-empty Taxas is a row ERROR, not a
+        # silent zero (openai 1.2: "abc" or −5 imported with taxas 0
+        # — the commit could no longer see the original invalid
+        # value). An EMPTY cell keeps fees 0.
         fees = 0.0
-        if "fees" in cols and len(row) > cols["fees"]:
-            f = _clean_num(row[cols["fees"]])
-            fees = f if (f is not None and f >= 0) else 0.0
+        raw_fees = (row[cols["fees"]] if "fees" in cols
+                    and len(row) > cols["fees"] else None)
+        fees_problem = ""
+        if raw_fees is not None and str(raw_fees).strip():
+            f = _clean_num(raw_fees)
+            if f is None or f < 0:
+                fees_problem = ("taxas inválidas (" +
+                                str(raw_fees).strip()[:20] +
+                                " — número ≥ 0 ou vazio)")
+            else:
+                fees = f
         row_total = round((qty or 0.0) * (price or 0.0), 2)
         entry: dict[str, Any] = {
             "line": line, "ticker": tk, "type": ttype, "fees": fees,
             "quantity": qty, "price": price, "date": dt,
         }
         problem = ""
-        if not _TICKER_RE.match(tk):
+        if type_problem:
+            problem = type_problem
+        elif fees_problem:
+            problem = fees_problem
+        elif not _TICKER_RE.match(tk):
             problem = "ticker inválido (padrão B3, ex: PETR4, BOVA11)"
         elif not dt:
             problem = "data inválida (use dd/mm/aaaa)"
@@ -360,8 +403,19 @@ def preview_spreadsheet(file_b64: str, filename: str) -> dict[str, Any]:
         entry["total_br"] = _brl2(row_total)
         entry["price_br"] = _brl2(price) if price is not None else "—"
         entry["date_br"] = _fmt_date(dt) if dt else "—"
-        entry["qty_br"] = (f"{qty:,.0f}".replace(",", ".")
-                           if qty is not None else "—")
+        # [v2.0.13] The Qtd column renders what will actually be
+        # BOOKED (mistral D-O3: the old ":,.0f" rounded 10,5 to "10"
+        # while the commit booked 10,5 — the preview lied about its
+        # own payload). Integral quantities keep the thousands dot
+        # ("1.000"); fractions show their own decimals ("10,5").
+        if qty is None:
+            entry["qty_br"] = "—"
+        elif float(qty).is_integer():
+            entry["qty_br"] = f"{int(qty):,}".replace(",", ".")
+        else:
+            entry["qty_br"] = (f"{qty:,.2f}"
+                               .replace(",", "@@").replace(".", ",")
+                               .replace("@@", ".").rstrip("0").rstrip(","))
         out_rows.append(entry)
 
     summary: dict[str, Any] = {

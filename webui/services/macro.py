@@ -125,6 +125,11 @@ _C_PIB = "#0d9488"     # teal    — atividade
 _C_SAL = "#3b82f6"     # blue    — salário
 _C_REAL = "#0d9488"    # teal    — retorno real
 
+# [v2.0.13] The TR's own ladder (the user's ask: apply the TR color
+# scheme "here and other places with TR") — the poupança family's
+# monotonic-UP reading (TR is the poupança formula's own base).
+from skills._colors.tr import tr_range_color as _tr_color
+
 # [v1.28.11] the shared cell formatters moved to their ONE home
 # (webui/services/_fmt.py — the spin-off prep round; the aliases keep
 # every call site below unchanged):
@@ -142,6 +147,19 @@ def _tri_br(v_milhoes: Any) -> str:
     if v_milhoes is None:
         return "-"
     return fmt_brl(float(v_milhoes) * 1_000_000.0, suffix=True)
+
+
+def _tr_cell(v: Any) -> Any:
+    """[v2.0.13] The TR table cell: 4-decimal text + the TR ladder chip
+    (the {text, chip} generic chip-cell contract — the Painel card and
+    the Juros tab read the same ladder)."""
+    c = _tr_color(v if isinstance(v, (int, float)) else None)
+    chip = ({"bg": c["bg"], "color": c["color"], "range": c["range"]}
+            if c.get("bg") else None)
+    out: dict[str, Any] = {"text": _pct(v, 4)}
+    if chip:
+        out["chip"] = chip
+    return out
 
 
 def _annualize(daily_pct: float | None) -> float | None:
@@ -380,7 +398,11 @@ class MacroService:
                                        "ref_date": _last(IGPM_MENSAL).get("ref_date")},
              lambda v: _pct(v)),
             ("USD/BRL (ptax)", fx, _brl4),
-            ("TR (Taxa Referencial)", _last(TR_DAILY), lambda v: _pct(v, 4)),
+            # [v2.0.13] The TR cell carries the TR's own ladder chip (the
+            # user's ask — apply the TR scheme everywhere the TR shows):
+            # a {text, chip} cell (the generic chip-cell contract), the
+            # range riding the chip's own "Faixa" tooltip.
+            ("TR (Taxa Referencial)", _last(TR_DAILY), _tr_cell),
             ("Salário mínimo", _last(SALARIO_MIN), _brl2),
         ]:
             if res.get("status") == "ok" and res.get("value") is not None:
@@ -428,6 +450,17 @@ class MacroService:
         m_last = (meta.get("observations") or [{}])[-1]
         t_last = (tr.get("observations") or [{}])[-1]
         a_last = (acum.get("observations") or [{}])[-1]
+        # [v2.0.13] the TR kpi carries the TR ladder chip (the user's
+        # ask — apply the scheme "here and other places with TR"; the
+        # Painel card and this tab read the same ladder).
+        tr_kpi = kpi("TR", _pct(t_last.get("value"), 4),
+                     "Taxa Referencial — base da poupança e de contratos. "
+                     f"Ref: {_fmt_date(t_last.get('ref_date'))}.")
+        if t_last.get("value") is not None:
+            _c = _tr_color(t_last["value"])
+            if _c.get("bg"):
+                tr_kpi["chip"] = {"bg": _c["bg"], "color": _c["color"],
+                                  "range": _c["range"]}
         kpis = [
             kpi("Selic (a.a.)", _pct(_annualize(s_last.get("value"))),
                 "Selic diária anualizada (base 252). "
@@ -439,9 +472,7 @@ class MacroService:
             kpi("Meta Selic (Copom)", _pct(m_last.get("value")),
                 "Meta definida pelo Copom. "
                 f"Ref: {_fmt_date(m_last.get('ref_date'))}."),
-            kpi("TR", _pct(t_last.get("value"), 4),
-                "Taxa Referencial — base da poupança e de contratos. "
-                f"Ref: {_fmt_date(t_last.get('ref_date'))}."),
+            tr_kpi,
             kpi("Selic acumulada no mês (base 252)",
                 _pct(a_last.get("value")),
                 "Selic acumulada no mês, anualizada. "

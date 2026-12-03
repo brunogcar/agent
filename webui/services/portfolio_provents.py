@@ -511,11 +511,24 @@ def agenda_report(scope: str) -> dict[str, Any]:
     total_pay = math.fsum(-r["net"] for r in rows if r.get("short"))
     horizon = (date.today() + _AGENDA_HORIZON).isoformat()
     next30_net = math.fsum(r["net"] for r in rows if r["pay"] <= horizon)
+    # [v2.0.13] The "próximo pagamento" card (minimax's old suggestion,
+    # re-ranked by this round): the table's first row — date + ticker +
+    # líquido of the NEXT payment — is the one-glance answer a daily
+    # investor wants; the aggregate cards never named it.
+    next_row = next((r for r in rows if not r.get("short")), None)
     kpis = [
         {"label": "Eventos futuros", "value": str(len(rows)),
          "tooltip": "Eventos com data de pagamento futura para os tickers "
                     "que este escopo mantém hoje (data com futura OU data "
                     "com passada com pagamento pendente)."},
+        {"label": "Próximo pagamento",
+         "value": (f"{next_row['net_br']} · {next_row['ticker']} · "
+                   f"{next_row['pay_br']}") if next_row else "—",
+         "tooltip": "O próximo pagamento a RECEBER (líquido estimado, "
+                    "ticker e data) — a primeira linha da tabela abaixo "
+                    "em um cartão." if next_row else
+                    "Nenhum pagamento a receber agendado (shorts pagam — "
+                    "veja A pagar)."},
         {"label": "A receber (líquido)",
          "value": _brl(total_recv) if rows else _brl(0.0),
          "tooltip": "Soma do valor LÍQUIDO estimado dos eventos futuros "

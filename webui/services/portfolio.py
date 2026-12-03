@@ -89,6 +89,7 @@ refused.
 from __future__ import annotations
 
 import calendar
+import hashlib
 import json
 import math
 import re
@@ -2467,10 +2468,26 @@ class PortfolioService:
                         "(limite 5.000 linhas)."}
 
             fname = str(body.get("file_name") or "planilha").strip()[:80]
+            # [v2.0.13] The dedup key is CONTENT-AWARE (mistral D-B1): the
+            # old key was filename-only ("PLANILHA", fname, ""), so the
+            # preview's own promise — "corrija a planilha e reenvie para
+            # importá-las" — was dead: the corrected file hit the 409 and
+            # only a rename (or a full undo) could get it in. The hash
+            # rides the nota row's content_hash field (the display fields
+            # stay clean — nota=fname, pregao="" — the Pregão column
+            # still renders "—"); same content → same hash → still
+            # refused; corrected content → new hash → accepted.
+            rows_hash = hashlib.sha1(
+                json.dumps(rows, sort_keys=True,
+                           ensure_ascii=False).encode("utf-8")
+            ).hexdigest()[:10]
             key = self._nota_key("PLANILHA", fname, "")
             for n in store.get("notas") or []:
                 if self._nota_key(n.get("broker_cnpj"), n.get("nota"),
                                   n.get("pregao")) == key:
+                    if n.get("content_hash") not in (None, rows_hash):
+                        continue    # same file name, FIXED content — the
+                                    # promised fix-and-resend path
                     return {"ok": False, "status": 409,
                             "_error": "Esta planilha já foi importada "
                             f"({n.get('nota')} · conta "
@@ -2522,10 +2539,18 @@ class PortfolioService:
                 "broker": "Planilha (CSV/XLSX)",
                 "broker_cnpj": key[0],
                 "nota": key[1], "pregao": key[2],
+                # [v2.0.13] the content hash (the dedup key's third leg —
+                # see the 409 gate above): "PLANILHA" + fname + hash.
+                "content_hash": rows_hash,
                 "client_name": "",
                 "account_id": account["id"],
                 "tx_ids": tx_ids, "trade_count": len(tx_ids),
-                "fees_total": 0.0,
+                # [v2.0.13] the REAL taxas sum (mistral D-O1): the old
+                # hardcoded 0.0 read "R$ 0,00" in the Notas list for
+                # every import that DID carry fees (the nota path sums
+                # its own fees — the house precedent).
+                "fees_total": round(math.fsum(
+                    f.get("fees") or 0.0 for f in fields_rows), 2),
                 "irrf": None,
                 "imported_at": stamp,
             })
