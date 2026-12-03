@@ -928,3 +928,88 @@ def test_sheet_preview_carries_the_fees_column_and_sum():
     rows = [r for r in out["rows"] if "error" not in r]
     assert rows[0]["fees_br"] == "1,50"
     assert rows[0]["total_br"] == "R$ 3.850,00"   # sem taxas
+
+
+# ── [v2.0.15] the corrected-re-import collision + the commit-error
+# sheet line + the sub-unit decimal guard ─────────────────────────────────
+
+def test_v2015_corrected_reimport_same_key_refused(svc):
+    """[v2.0.15] deepseek 1 — the CORRECTED-RE-IMPORT double-book: the
+    per-row fingerprint keys qty+price, so a broker-fixed row (same
+    ticker/type/DATE, different qty or price) read as NEW and booked
+    BESIDE the stale one (buy 100 → re-import with 150 → position 250).
+    Within the SAME note, a kept row that collides on (ticker, type,
+    date) with a booked row but differs on qty/price is now REFUSED
+    with the prior nota named — the position stays honest until the
+    user ↩️ Desfaz or renames the file."""
+    _, aid = _seed(svc)
+    rows = [{"ticker": "PETR4", "type": "buy", "quantity": 100,
+             "price": 38.5, "fees": 1.0, "date": "2026-01-05"}]
+    r = svc.import_spreadsheet({"account_id": aid, "file_name": "jan.csv",
+                                "rows": rows})
+    assert r["ok"], r
+    # the broker re-sends the SAME file with the qty FIXED (100 → 150):
+    # same key (PETR4, buy, 2026-01-05), different fingerprint → refused
+    corrected = [{"ticker": "PETR4", "type": "buy", "quantity": 150,
+                  "price": 38.5, "fees": 1.0, "date": "2026-01-05"}]
+    r2 = svc.import_spreadsheet({"account_id": aid,
+                                 "file_name": "jan.csv",
+                                 "rows": corrected})
+    assert r2.get("status") == 409
+    assert "CORREÇÃO" in r2["_error"] or "correção" in r2["_error"]
+    assert "jan.csv" in r2["_error"]
+    # the book is UNTOUCHED (no 250 double-book)
+    txs = svc._snapshot()["txs"]
+    assert len(txs) == 1
+    assert txs[0]["quantity"] == 100
+    # a genuinely NEW same-day buy under ANOTHER filename books fine
+    # (cross-file same-day buys were never the dedup's business)
+    r3 = svc.import_spreadsheet({"account_id": aid,
+                                 "file_name": "tarde.csv",
+                                 "rows": corrected})
+    assert r3["ok"], r3
+    assert len(svc._snapshot()["txs"]) == 2
+
+
+def test_v2015_commit_error_carries_its_sheet_line(svc):
+    """[v2.0.15] openai 2 — the commit error NAMES the real sheet line:
+    the commit's index space is the FILTERED payload (post-dedup), so
+    index math against the preview's unfiltered OK rows pointed at the
+    wrong row. The error now carries "_sheet_line" (the preview row's
+    own 1-based line)."""
+    _, aid = _seed(svc)
+    # book one buy so the dedup filters the FIRST row of a 2-row re-send
+    svc.import_spreadsheet({"account_id": aid, "file_name": "a.csv", "rows": [
+        {"ticker": "PETR4", "type": "buy", "quantity": 10,
+         "price": 38.5, "fees": 0, "date": "2026-01-05"}]})
+    # re-send: row A (already booked → deduped away) + row B (a negative
+    # price — fails the commit's own re-validation, the client is never
+    # trusted) carrying sheet line 4
+    r = svc.import_spreadsheet({
+        "account_id": aid, "file_name": "a.csv", "rows": [
+            {"ticker": "PETR4", "type": "buy", "quantity": 10,
+             "price": 38.5, "fees": 0, "date": "2026-01-05", "line": 2},
+            {"ticker": "VALE3", "type": "buy", "quantity": 5,
+             "price": -5.0, "fees": 0, "date": "2026-01-06", "line": 4},
+        ]})
+    assert not r["ok"]
+    first = next(iter(r["errors"]["rows"].values()))
+    # the offending row's OWN line rides the error — not the filtered
+    # index (0) the old client would have mapped to the preview's first
+    # (already-booked) row
+    assert first["_sheet_line"] == 4
+
+
+def test_v2015_sub_unit_decimal_never_reads_thousands():
+    """[v2.0.15] deepseek 2 — "0.500" is a sub-unit decimal (0.5 — a
+    fractional quantity or a 2-decimal price), never a thousands form
+    (500 would be written "500"): the lone-dot branch now requires an
+    integer part >= 1 to strip the dot (the same guard _clean_price
+    already carried)."""
+    from webui.services.sheet_import import _clean_num, _clean_price
+    assert _clean_num("0.500") == 0.5
+    assert _clean_num("1.500") == 1500.0
+    assert _clean_num("12.500") == 12500.0
+    assert _clean_num(".500") == 0.5
+    assert _clean_price("0.500") == 0.5
+    assert _clean_price("1.500") == 1500.0

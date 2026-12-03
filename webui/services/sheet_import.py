@@ -125,7 +125,12 @@ def _clean_num(raw: Any) -> float | None:
     # a lone dot: decimal only when 1–2 digits follow (else thousands)
     elif "." in s:
         head, _, tail = s.partition(".")
-        if len(tail) > 2:
+        # [v2.0.15] deepseek 2 — the same >= 1 guard _clean_price already
+        # carries: "0.500" is a sub-unit decimal (0.5 — a fractional
+        # quantity or a 2-decimal price), never a thousands form (500
+        # would be written "500"); only integer parts >= 1 can be
+        # thousands ("1.500" → 1500).
+        if len(tail) > 2 and head.isdigit() and int(head) >= 1:
             s = head + tail
     try:
         v = float(s)

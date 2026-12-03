@@ -352,3 +352,39 @@ def test_proximo_pagamento_card_aggregates_the_accounts(svc, monkeypatch):
     # the past-due suffix (mistral E-S2)
     assert "pendente desde" in card["value"]
     assert "2 conta(s)" in card["tooltip"]
+
+
+def test_v2015_agenda_keeps_past_ex_no_pay_events(svc, monkeypatch):
+    """[v2.0.15] openai 4 — a PAST ex-date with no published payment
+    date stays on the Agenda as a FIRM entitlement (the position at the
+    ex-date is what counts; Proventos' own pending test reads this case
+    as "A receber"). The old `not future_ex` drop made the row vanish
+    while the money is still coming."""
+    from tests.webui.conftest import _fake_events
+    from webui.services.portfolio_provents import agenda_report
+    _, aid = _seed(svc)
+    # 100 shares bought BEFORE the ex-date → the position at the
+    # ex-date is the full 100
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    past_ex = (date.today() - timedelta(days=10)).isoformat()
+    _fake_events(monkeypatch, {"PETR4": [
+        # past ex + NO pay date + rate → the kept row
+        {"ex_date": past_ex, "pay_date": "",
+         "event_date": past_ex, "type": "Dividendo", "type_key": "div",
+         "rate": 1.0, "future": False, "source": "b3"},
+    ]})
+    rep = agenda_report("all")
+    assert rep["ok"] and rep["rows_total"] == 1
+    row = rep["rows"][0]
+    assert row["no_pay_date"] is True
+    assert row["firm"] is True                    # the entitlement is firm
+    assert row["qty"] == 100                      # the position AT the ex-date
+    assert row["net_br"] == "R$ 100,00"
+    assert "garantido" in row["status"]
+    # the cash totals still exclude it (no date to schedule money)
+    assert rep["kpis"][2]["value"] == "R$ 0,00"   # A receber (líquido)
+    # the próximo pagamento card names the ANNOUNCEMENT instead of the
+    # empty "Nenhum…" (deepseek 3)
+    next_kpi = next(k for k in rep["kpis"] if k["label"] == "Próximo pagamento")
+    assert next_kpi["value"].startswith("a anunciar · PETR4 · com ")

@@ -239,6 +239,6 @@ def test_static_version_bumped():
     [v2.0.13] TR-ladder/sign-chips/planilha-integrity/picker-race
     round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=114" in base
-    assert "app.js?v=114" in base
+    assert "app.css?v=115" in base
+    assert "app.js?v=115" in base
     assert "?v=102" not in base

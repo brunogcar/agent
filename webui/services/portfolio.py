@@ -2557,6 +2557,57 @@ class PortfolioService:
                             f"{(self._account(store, prior.get('account_id')) or {}).get('name', '—')})"
                             " — use ↩️ Desfazer na lista de notas se "
                             "quiser refazer."}
+                # [v2.0.15] deepseek 1 — the CORRECTED-RE-IMPORT double-book:
+                # the fingerprint keys qty+price, so a broker-fixed row
+                # (same ticker/type/DATE, different qty or price) reads as
+                # NEW and used to book BESIDE the stale one (buy 100 →
+                # re-import with 150 → position 250, silent corruption).
+                # Within the SAME note (same filename), a kept row that
+                # collides on (ticker, type, date) with a row that note
+                # already booked but DIFFERS on qty/price is a correction
+                # of that row — refuse with the prior nota named; the two
+                # honest paths are explicit: ↩️ Desfazer and re-import (a
+                # correction), or another filename (a genuinely NEW
+                # same-day buy — cross-file same-day buys stay free).
+                axis: dict[tuple[str, str, str], set[tuple]] = {}
+                for t in tx_by_id.values():
+                    k = (str(t.get("ticker") or "").upper(),
+                         str(t.get("type") or ""),
+                         str(t.get("date") or ""))
+                    axis.setdefault(k, set()).add(
+                        (round(float(t.get("quantity") or 0.0), 6),
+                         round(float(t.get("price") or 0.0), 6)))
+                collisions: list[str] = []
+                for t in kept_rows:
+                    if not isinstance(t, dict):
+                        continue
+                    k = (str(t.get("ticker") or "").upper(),
+                         str(t.get("type") or "buy"),
+                         str(t.get("date") or ""))
+                    if k in axis:
+                        new_fp = (round(float(t.get("quantity") or 0.0), 6),
+                                  round(float(t.get("price") or 0.0), 6))
+                        if new_fp not in axis[k]:
+                            old = sorted(axis[k])[0]
+                            collisions.append(
+                                f"{k[0]} {k[2]}: livro tem "
+                                f"{old[0]:g} @ {old[1]:g} · planilha traz "
+                                f"{new_fp[0]:g} @ {new_fp[1]:g}")
+                if collisions:
+                    shown = "; ".join(collisions[:3])
+                    more = (f" (+{len(collisions) - 3} outra(s))"
+                            if len(collisions) > 3 else "")
+                    return {"ok": False, "status": 409,
+                            "_error": "Esta planilha já foi importada "
+                            f"({prior.get('nota')} · conta "
+                            f"{(self._account(store, prior.get('account_id')) or {}).get('name', '—')}) "
+                            "e traz linha(s) com MESMO ticker, operação e "
+                            "data, mas quantidade/valor DIFERENTES do que "
+                            "está no livro — parece CORREÇÃO de linha já "
+                            f"importada: {shown}{more}. Se for correção, "
+                            "use ↩️ Desfazer na nota anterior e importe a "
+                            "planilha corrigida; se for uma nova compra do "
+                            "mesmo dia, importe com outro nome de arquivo."}
                 rows = kept_rows
 
             # Validate every row BEFORE writing anything (all-or-nothing).
@@ -2578,7 +2629,22 @@ class PortfolioService:
                     "note": "",
                 })
                 if e:
-                    errs[str(i)] = e
+                    # [v2.0.15] The error CARRIES its sheet line (the
+                    # openai review's P2): the keys index the FILTERED
+                    # payload (after the per-row dedup above removed
+                    # already-booked rows), but the client used to read
+                    # them against the UNFILTERED preview rows — a
+                    # commit error pointed at the wrong spreadsheet
+                    # line whenever the dedup had skipped rows before
+                    # the offender. "_sheet_line" (the preview row's
+                    # own 1-based sheet line, passed through by the
+                    # client) says the line directly; the client
+                    # prefers it over any index math.
+                    ee = dict(e)
+                    line_no = t.get("line")
+                    if isinstance(line_no, int):
+                        ee["_sheet_line"] = line_no
+                    errs[str(i)] = ee
                 else:
                     fields_rows.append(fields)
             if errs:

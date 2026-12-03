@@ -83,7 +83,10 @@ class FinancialsService:
     # [v2.0.14] The Red Flags subtab's own namespace (the full-detail
     # payload — its own cache so the subtab never recomputes the
     # 1-SQL-pass after the first visit).
-    _NS_RED_FLAGS = "financials_red_flags_v1"
+    # [v2.0.15] v2 — the payload SHAPE changed (the structured
+    # {text, lines, analysis} detail cells + the per-year Divergência
+    # breakdown); v1 payloads would render without the detail lines.
+    _NS_RED_FLAGS = "financials_red_flags_v2"
 
     @staticmethod
     def _fingerprint(tk: str) -> str | None:
@@ -324,6 +327,12 @@ class FinancialsService:
         keeps every warning UNTRUNCATED instead of the 220-char clip
         the Visão Geral compact box rides.
 
+        [v2.0.15] The return also carries ``keyed`` — the SAME
+        dict-keyed statements the checks read (BPA/BPP/DRE/DVA) — so
+        the Red Flags view can build its per-year Divergência
+        breakdown from one pass (the Visão Geral compact box ignores
+        the extra key; the rows shape is untouched).
+
         Fetches the 5 statements in ONE SQL pass (annual, 5 years), reshapes
         them to the dict-keyed accounts shape validate_statement_consistency
         expects, and extracts the check rows for the UI.
@@ -354,9 +363,10 @@ class FinancialsService:
                     })
                 return {"status": src.get("status", "ok"), "periods": out_periods}
 
+            keyed = {g: _keyed(g) for g in ("BPA", "BPP", "DRE", "DVA")}
             section = build_red_flags_section(
-                _keyed("BPA"), _keyed("BPP"), _keyed("DRE"),
-                _keyed("DFC_MI"), _keyed("DVA"),
+                keyed["BPA"], keyed["BPP"], keyed["DRE"],
+                _keyed("DFC_MI"), keyed["DVA"],
                 (annual_result or {}).get("periods") or [],
                 full_detail=full_detail,
             )
@@ -368,6 +378,7 @@ class FinancialsService:
             return {
                 "rows": rows,
                 "has_warnings": any("⚠" in str(r[1]) for r in rows if len(r) > 1),
+                "keyed": keyed,
             }
         except Exception as e:
             print(f"[webui] red_flags({ticker}) failed: {e}\n"
@@ -403,21 +414,28 @@ class FinancialsService:
         ("DRE: 3.03 = 3.01 − 3.02",
          "O Resultado Bruto (3.03) precisa fechar com Receita de "
          "Venda de Bens e Serviços (3.01) menos o Custos (3.02).",
-         "A causa mais comum é a RECEITA sinalizada: quando os "
-         "abatimentos/deduções são reportados como valores NEGATIVOS "
-         "na conta 3.01, a subtração do custo vira soma e a checagem "
-         "aponta divergência alta (50%+) — o número da DRE publicada "
-         "está correto; a convenção de sinal é que difere. Confira o "
-         "sinal da receita no período citado."),
+         "[v2.0.15] A checagem entende as DUAS convenções de sinal: "
+         "custo POSITIVO (3.03 = 3.01 − 3.02) e custo NEGATIVO — o "
+         "dedutivo da CVM (3.03 = 3.01 + 3.02). Só aponta divergência "
+         "quando NENHUMA das duas fecha. Uma diferença estável de "
+         "50–70% em TODOS os exercícios, com o custo negativo, é a "
+         "assinatura clássica da convenção dedutiva — não é erro "
+         "contábil. Divergências que variam ano a ano pedem conferência "
+         "no período citado (receita/deduções fora de 3.01/3.02)."),
         ("DVA: 7.08 = Σ(7.08.01-04)",
-         "A Remuneração de Capitais Próprios da DVA (conta 7.08) "
-         "precisa fechar com a soma das subcontas: JCP (7.08.04.01), "
-         "Dividendos (7.08.04.02), Lucros Retidos (7.08.04.03).",
-         "Empresas que não distribuem provento em algum exercício "
-         "deixam a conta total zerada ou com valor residual — a soma "
-         "das subcontas não fecha. Divergência pequena = "
-         "arredondamento; grande = exercício sem distribuição com "
-         "reserva de lucros lançada apenas na conta total."),
+         "A Distribuição da Riqueza Adicionada (conta 7.08 do plano "
+         "antigo; 7.10 no novo) precisa fechar com a soma das quatro "
+         "formas de distribuição: Pessoal (7.08.01) + Impostos, Taxas e "
+         "Contribuições (7.08.02) + Remuneração de Capitais de "
+         "Terceiros (7.08.03) + Remuneração de Capitais Próprios "
+         "(7.08.04).",
+         "Divergência aqui costuma vir de linha de distribuição AUSENTE "
+         "no exercício (uma das quatro formas sem valor lançado deixa "
+         "a soma menor que o total) ou de conta sem código na "
+         "taxonomia. Dentro do 7.08.04 (só a remuneração do capital "
+         "próprio) é que moram JCP (7.08.04.01), Dividendos "
+         "(7.08.04.02) e Lucros Retidos (7.08.04.03) — a tabela "
+         "Proventos por Exercício lê essas subcontas."),
         ("ROE: PL positivo (3 últimos anos)",
          "O ROE só tem sentido com Patrimônio Líquido positivo — "
          "PL negativo (passivo a maior) torna o retorno sobre o PL "
@@ -474,6 +492,260 @@ class FinancialsService:
                 pass
         return result
 
+    # ── [v2.0.15] the Divergência ANALYSIS builders ────────────────────────
+    # The user's ask ("i also wanted to expand and provide detailes
+    # analisys in case like that with Divergência"): per-period numeric
+    # LINES + a computed diagnosis paragraph, read from the SAME keyed
+    # statements the checks validated. Each builder returns a
+    # structured detail CELL — {"lines": [...], "analysis": "..."} —
+    # which the client renders as one wrapped line per period (no more
+    # single-line horizontal scroll) plus the highlighted analysis
+    # block. None = "nothing worth expanding" (the row keeps its plain
+    # detail).
+
+    @staticmethod
+    def _rf_n(v: Any) -> float | None:
+        """valor_brl as float (None-safe)."""
+        try:
+            if v is None:
+                return None
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    @classmethod
+    def _rf_dre_analysis(cls, dre: dict) -> dict | None:
+        """DRE — per-year 3.01/3.02/3.03 read + the sign-convention
+        diagnosis (the user's PETR4 case: negative COGS that closes
+        EXACTLY under 3.03 = 3.01 + 3.02)."""
+        from webui.ports import fmt_num
+        lines: list[str] = []
+        pcts: list[float] = []
+        n_neg = n_classic = n_signed = n_div = 0
+        for p in dre.get("periods") or []:
+            acc = p.get("accounts") or {}
+            rev = cls._rf_n((acc.get("3.01") or {}).get("valor_brl"))
+            cogs = cls._rf_n((acc.get("3.02") or {}).get("valor_brl"))
+            gp = cls._rf_n((acc.get("3.03") or {}).get("valor_brl"))
+            if rev is None or cogs is None or gp is None:
+                continue
+            classic = rev - cogs
+            signed = rev + cogs
+            dc = abs(gp - classic) / max(abs(classic), 1.0) * 100
+            ds = abs(gp - signed) / max(abs(signed), 1.0) * 100
+            if cogs < 0:
+                n_neg += 1
+            if dc <= 5.0:
+                n_classic += 1
+                tag = "fecha: 3.03 = 3.01 − 3.02"
+            elif ds <= 5.0:
+                n_signed += 1
+                tag = "fecha na convenção com sinal: 3.03 = 3.01 + 3.02 (custo negativo)"
+            else:
+                n_div += 1
+                pcts.append(dc)
+                tag = (f"DIVERGE {dc:.1f}% — 3.01 − 3.02 = "
+                       f"{fmt_num(classic)} (na convenção com sinal: {ds:.1f}%)")
+            lines.append(f"{(p.get('data_fim_exerc') or '')[:4]}: "
+                         f"3.01 = {fmt_num(rev, 0)} · 3.02 = {fmt_num(cogs, 0)} "
+                         f"· 3.03 = {fmt_num(gp, 0)} → {tag}")
+        if not lines:
+            return None
+        if n_div:
+            span = (f"{min(pcts):.1f}% a {max(pcts):.1f}%" if len(pcts) > 1
+                    else f"{pcts[0]:.1f}%")
+            stable = len(pcts) > 1 and (max(pcts) - min(pcts)) < 10.0
+            analysis = (f"Análise: divergência em {n_div} de {len(lines)} "
+                        f"exercícios ({span}). ")
+            analysis += (
+                "A diferença estável entre os exercícios sugere "
+                "convenção de apresentação (sinal de custo/receita) "
+                "ou linha fora das contas 3.01/3.02 — não um erro "
+                "pontual. Confira o sinal das contas no período e se "
+                "há deduções/outras receitas lançadas fora da linha "
+                "principal. "
+                if stable else
+                "A diferença VARIA entre os exercícios — mais "
+                "compatível com reclassificação ou conta específica "
+                "de um período; abra o exercício citado na aba "
+                "Demonstrações → DRE. ")
+            if n_neg:
+                analysis += (f"Obs.: o custo (3.02) vem NEGATIVO em "
+                             f"{n_neg} exercício(s) — nesses períodos a "
+                             "identidade dedutiva lê-se 3.03 = 3.01 + "
+                             "3.02; a checagem entende as duas "
+                             "convenções.")
+            return {"lines": lines, "analysis": analysis.strip()}
+        # OK rows — expand only when the SIGNED convention was
+        # involved (the PETR4 read: explain WHY it closes).
+        if n_signed:
+            return {
+                "lines": lines,
+                "analysis": (
+                    f"Análise: o custo (3.02) é reportado com sinal "
+                    f"NEGATIVO (convenção dedutiva da CVM) e a "
+                    "identidade fecha como 3.03 = 3.01 + 3.02 em "
+                    f"{n_signed} de {len(lines)} exercícios — a "
+                    "checagem entende as duas convenções, então isso "
+                    "NÃO é divergência contábil (a leitura clássica "
+                    "3.01 − 3.02 só fecha com custo positivo)."),
+            }
+        return None
+
+    @classmethod
+    def _rf_bpa_analysis(cls, bpa: dict) -> dict | None:
+        """BPA — per-year 1 vs 1.01+1.02 read + the new-chart note."""
+        from webui.ports import fmt_num
+        lines, pcts = [], []
+        for p in bpa.get("periods") or []:
+            acc = p.get("accounts") or {}
+            total = cls._rf_n((acc.get("1") or {}).get("valor_brl"))
+            cur = cls._rf_n((acc.get("1.01") or {}).get("valor_brl"))
+            noncur = cls._rf_n((acc.get("1.02") or {}).get("valor_brl"))
+            if total is None or cur is None or noncur is None:
+                continue
+            s = cur + noncur
+            pct = abs(total - s) / max(abs(s), 1.0) * 100
+            tag = "fecha" if pct <= 5.0 else f"DIVERGE {pct:.1f}%"
+            if pct > 5.0:
+                pcts.append(pct)
+            lines.append(f"{(p.get('data_fim_exerc') or '')[:4]}: "
+                         f"1 = {fmt_num(total, 0)} · 1.01 + 1.02 = "
+                         f"{fmt_num(cur, 0)} + {fmt_num(noncur, 0)} = "
+                         f"{fmt_num(s, 0)} → {tag}")
+        if not pcts:
+            return None
+        span = (f"{min(pcts):.1f}% a {max(pcts):.1f}%" if len(pcts) > 1
+                else f"{pcts[0]:.1f}%")
+        return {"lines": lines, "analysis": (
+            f"Análise: divergência em {len(pcts)} de {len(lines)} "
+            f"exercícios ({span}). No novo plano de contas da DFP "
+            "(2023+) as contas 1.01/1.02 podem ser SUBLINHAS (Caixa e "
+            "Aplicações Financeiras), não os subtotais Circulante/Não "
+            "Circulante — nesses arquivos a identidade clássica não "
+            "fecha por construção. Diferenças pequenas e variáveis "
+            "pedem conferência no período citado na aba "
+            "Demonstrações → BPA.")}
+
+    @classmethod
+    def _rf_bpp_analysis(cls, bpp: dict) -> dict | None:
+        """BPP — per-year 2 vs 2.01+2.02+PL read + reclass note."""
+        from webui.ports import fmt_num
+        lines, pcts = [], []
+        for p in bpp.get("periods") or []:
+            acc = p.get("accounts") or {}
+            total = cls._rf_n((acc.get("2") or {}).get("valor_brl"))
+            cur = cls._rf_n((acc.get("2.01") or {}).get("valor_brl"))
+            noncur = cls._rf_n((acc.get("2.02") or {}).get("valor_brl"))
+            eq = cls._rf_n((acc.get("2.08") or acc.get("2.03") or {})
+                            .get("valor_brl"))
+            if total is None or cur is None or noncur is None or eq is None:
+                continue
+            s = cur + noncur + eq
+            pct = abs(total - s) / max(abs(s), 1.0) * 100
+            tag = "fecha" if pct <= 5.0 else f"DIVERGE {pct:.1f}%"
+            if pct > 5.0:
+                pcts.append(pct)
+            lines.append(f"{(p.get('data_fim_exerc') or '')[:4]}: "
+                         f"2 = {fmt_num(total, 0)} · 2.01 + 2.02 + PL = "
+                         f"{fmt_num(cur, 0)} + {fmt_num(noncur, 0)} + "
+                         f"{fmt_num(eq, 0)} = {fmt_num(s, 0)} → {tag}")
+        if not pcts:
+            return None
+        span = (f"{min(pcts):.1f}% a {max(pcts):.1f}%" if len(pcts) > 1
+                else f"{pcts[0]:.1f}%")
+        return {"lines": lines, "analysis": (
+            f"Análise: divergência em {len(pcts)} de {len(lines)} "
+            f"exercícios ({span}). As causas usuais: reclassificação "
+            "entre circulante/não circulante, o PL em código fora do "
+            "2.03 no plano antigo (a checagem já prefere o 2.08 do "
+            "novo plano quando existe) ou subconta nova que a "
+            "extração ainda não mapeia. Confira o período citado na "
+            "aba Demonstrações → BPP.")}
+
+    @classmethod
+    def _rf_dva_analysis(cls, dva: dict) -> dict | None:
+        """DVA — per-year total vs Σ distribution lines (the
+        validation.py fallback codes included)."""
+        from webui.ports import fmt_num
+        lines, pcts = [], []
+        for p in dva.get("periods") or []:
+            acc = p.get("accounts") or {}
+            total = cls._rf_n((acc.get("7.08") or acc.get("7.10") or {})
+                              .get("valor_brl"))
+            parts = []
+            for old, new in (("7.08.01", "7.11.01"), ("7.08.02", "7.11.02"),
+                             ("7.08.03", "7.11.03"), ("7.08.04", "7.11.04")):
+                v = cls._rf_n((acc.get(old) or acc.get(new) or {})
+                              .get("valor_brl"))
+                if v is not None:
+                    parts.append(v)
+            if total is None or not parts:
+                continue
+            s = sum(parts)
+            pct = abs(total - s) / max(abs(s), 1.0) * 100
+            tag = "fecha" if pct <= 5.0 else f"DIVERGE {pct:.1f}%"
+            if pct > 5.0:
+                pcts.append(pct)
+            lines.append(
+                f"{(p.get('data_fim_exerc') or '')[:4]}: total = "
+                f"{fmt_num(total, 0)} · Σ distribuições "
+                f"({len(parts)} de 4) = {fmt_num(s, 0)} → {tag}")
+        if not pcts:
+            return None
+        span = (f"{min(pcts):.1f}% a {max(pcts):.1f}%" if len(pcts) > 1
+                else f"{pcts[0]:.1f}%")
+        return {"lines": lines, "analysis": (
+            f"Análise: divergência em {len(pcts)} de {len(lines)} "
+            f"exercícios ({span}). A causa típica é uma das quatro "
+            "linhas de distribuição AUSENTE no exercício (Pessoal, "
+            "Impostos, Capitais de Terceiros ou Capitais Próprios "
+            "sem valor lançado — a soma fica menor que o total), ou "
+            "conta sem código na taxonomia. Confira o DVA completo "
+            "na aba Demonstrações.")}
+
+    @classmethod
+    def _rf_roe_analysis(cls, annual: list) -> dict | None:
+        """ROE — the PL-negativo check: per-year PL lines."""
+        from webui.ports import fmt_num
+        lines: list[str] = []
+        for p in (annual or [])[:3]:
+            pl = cls._rf_n((p.get("metrics") or {}).get("patrimonio_liquido"))
+            if pl is not None and pl < 0:
+                lines.append(f"{p.get('period', '?')}: PL = "
+                             f"{fmt_num(pl, 0)} — negativo")
+        if not lines:
+            return None
+        return {"lines": lines, "analysis": (
+            "Análise: PL negativo = passivo maior que ativo — as "
+            "reservas foram consumidas por prejuízos acumulados "
+            "(ou recompras acima do PL). Nesses períodos o ROE "
+            "não tem leitura matemática; verifique a trajetória "
+            "do PL na aba Demonstrações → BPP.")}
+
+    @classmethod
+    def _rf_fco_analysis(cls, annual: list) -> dict | None:
+        """FCO — the 3-year decline check: the per-year series."""
+        from webui.ports import fmt_num
+        sp = sorted([p for p in (annual or []) if p.get("period")],
+                    key=lambda p: str(p.get("period")))
+        vals: list[tuple[Any, float | None]] = [
+            (p.get("period"), cls._rf_n((p.get("metrics") or {}).get("fco")))
+            for p in sp[-3:]]
+        if len(vals) == 3 and all(v is not None for _, v in vals):
+            f0, f1, f2 = (v for _, v in vals)
+            if f0 > f1 > f2:
+                lines = [f"{y}: FCO = {fmt_num(v, 0)}" for y, v in vals]
+                return {"lines": lines, "analysis": (
+                    f"Análise: FCO caindo 3 anos consecutivos — queda de "
+                    f"{fmt_num(f0 - f1, 0)} e depois {fmt_num(f1 - f2, 0)}. "
+                    "Lucro contábil com caixa operacional encolhendo é o "
+                    "clássico alerta de QUALIDADE DOS LUCROS (receita "
+                    "reconhecida sem entrada de caixa): cruze com a "
+                    "variação do capital de giro na DFC antes de "
+                    "concluir.")}
+        return None
+
     def _build_red_flags_view(self, tk: str) -> dict[str, Any]:
         # The annual metrics feed the ROE/FCO checks (the same fetch the
         # overview's checks ride — one SQL pass, no second source).
@@ -499,6 +771,8 @@ class FinancialsService:
             }]}
 
         rows: list[list[str]] = rf.get("rows") or []
+        keyed = rf.get("keyed") or {}
+        annual_periods = (annual_ok or {}).get("periods") or []
         n_warn = sum(1 for r in rows if len(r) > 1 and "⚠" in str(r[1]))
         n_ok = len(rows) - n_warn
 
@@ -508,26 +782,63 @@ class FinancialsService:
                         "demonstrações dos últimos exercícios (DFP)."},
             {"label": "Com atenção", "value": str(n_warn),
              "tooltip": "Verificações que apontaram divergência acima da "
-                        "tolerância de 5% — a tabela abaixo explica cada "
-                        "uma."},
+                        "tolerância de 5% — a tabela abaixo traz a "
+                        "quebra por exercício e a análise de cada uma."},
             {"label": "OK", "value": str(n_ok),
              "tooltip": "Verificações que fecharam dentro da tolerância "
                         "de 5%."},
         ]
 
-        # The main table — FULL detail (the Visão Geral's compact box
-        # clips at 220 chars; here every period's divergence reads in
-        # full) + the per-check explanation column ("explain eventual
-        # warnings").
+        # [v2.0.15] The per-check ANALYSIS builders (the user's ask:
+        # "expand and provide detailes analisys in case like that with
+        # Divergência") — one per check label, keyed off the SAME
+        # keyed statements the checks validated.
+        builders: dict[str, Any] = {}
+        if isinstance(keyed.get("DRE"), dict):
+            builders["DRE: 3.03 = 3.01 − 3.02"] = self._rf_dre_analysis(
+                keyed["DRE"])
+        if isinstance(keyed.get("BPA"), dict):
+            builders["BPA: 1 = 1.01 + 1.02"] = self._rf_bpa_analysis(
+                keyed["BPA"])
+        if isinstance(keyed.get("BPP"), dict):
+            builders["BPP: 2 = 2.01 + 2.02 + 2.03"] = self._rf_bpp_analysis(
+                keyed["BPP"])
+        if isinstance(keyed.get("DVA"), dict):
+            builders["DVA: 7.08 = Σ(7.08.01-04)"] = self._rf_dva_analysis(
+                keyed["DVA"])
+        builders["ROE: PL positivo (3 últimos anos)"] = self._rf_roe_analysis(
+            annual_periods)
+        builders["FCO: tendência 3 anos (não-declínio)"] = self._rf_fco_analysis(
+            annual_periods)
+
+        # The main table — [v2.0.15] the detail column is now a
+        # STRUCTURED cell: each period's warning/breakdown on its own
+        # wrapped line + the computed analysis paragraph under it (the
+        # 2.0.14 single-string column read as one long horizontal-
+        # scrolling line, and the ⚠/✓ glyphs arrived uncolored).
         explain = {lbl: (what, why) for lbl, what, why in self._RF_EXPLAIN}
         tbl_rows: list[list[Any]] = []
         for r in rows:
             label, status, detail = (r + ["—"])[:3]
             what, why = explain.get(label, ("", ""))
+            analysis = builders.get(label)
+            if isinstance(analysis, dict) and (analysis.get("lines")
+                                               or analysis.get("analysis")):
+                cell: Any = dict(analysis)
+                if why:
+                    cell["tooltip"] = why
+            elif detail and detail != "—":
+                # Fallback (no keyed statements / plain rows): the full
+                # text still rides — as a wrapped detail cell now.
+                cell = {"text": detail}
+                if why:
+                    cell["tooltip"] = why
+            else:
+                cell = "—"
             tbl_rows.append([
                 {"text": label, "tooltip": what} if what else label,
                 status,
-                {"text": detail, "tooltip": why} if why else detail,
+                cell,
             ])
         sections: list[dict[str, Any]] = [{
             "type": "table",
@@ -536,11 +847,13 @@ class FinancialsService:
                 "Cada verificação compara identidades contábeis (e.g., "
                 "Ativo = Circulante + Não Circulante) entre as contas das "
                 "demonstrações (DFP, últimos 5 exercícios), com tolerância "
-                "de 5%. Passe o mouse sobre a verificação e sobre o detalhe "
-                "para ler o que a checagem significa e as causas mais "
-                "comuns de uma divergência."
+                "de 5%. Nas verificações com ⚠, a coluna de detalhe traz "
+                "a quebra ANO A ANO e uma análise do padrão (convenção de "
+                "sinal, plano de contas, conta ausente); passe o mouse "
+                "sobre a verificação e sobre o detalhe para o que a "
+                "checagem significa."
             ),
-            "columns": ["Verificação", "Status", "Detalhe (completo)"],
+            "columns": ["Verificação", "Status", "Detalhe e análise"],
             "rows": tbl_rows,
             "formats": {},
         }]

@@ -1013,20 +1013,25 @@ def test_delta_threshold_and_decimal_gates(tmp_path, monkeypatch):
     """[v2.0.14] The _delta gates, pinned (deepseek 3's ask + claude 5 /
     mistral E-S3's fix): the 5e-3 threshold suppresses sub-noise moves,
     the "−" is the U+2212 glyph, dir maps the SIGN, and the TR call
-    rides its own 4-decimal/5e-5 gate (a 0,0003 move renders; the
-    2-decimal cards' own 5e-3 gate would have swallowed it)."""
+    rides its own 4-decimal gate.
+
+    [v2.0.15] deepseek 6 — the TR gate is the DISPLAY STEP (5e-4):
+    the v2.0.14 5e-5 gate was tighter than the card's 4-decimal round,
+    so a +0,0003 move chipped while both months still read the same
+    "0,1718". The chip now only fires when the move is VISIBLE in the
+    card (a 0,0006 move renders; a 0,0003 move doesn't)."""
     homemod = _isolated_settings(tmp_path, monkeypatch)
-    # Série 226 (TR): 0,1715 → 0,1718 (a +0,0003 move — sub-noise for
-    # the 2-decimal gate, real for the TR's own gate)
+    # Série 226 (TR): 0,1718 → 0,1724 (a +0,0006 move — VISIBLE at the
+    # card's 4 decimals, above the 5e-4 display-step gate)
     def _fake_last(code):
         if code == 226:
-            return {"status": "ok", "value": 0.1718,
+            return {"status": "ok", "value": 0.1724,
                     "ref_date": "2026-12-01"}
         return {"status": "not_synced"}
     def _fake_obs(code, rows):
         if code == 226:
-            return [{"ref_date": "2026-11-28", "value": 0.1715},
-                    {"ref_date": "2026-12-01", "value": 0.1718}]
+            return [{"ref_date": "2026-11-28", "value": 0.1718},
+                    {"ref_date": "2026-12-01", "value": 0.1724}]
         return []
     monkeypatch.setattr(homemod, "_last", _fake_last)
     monkeypatch.setattr(homemod, "_observations", _fake_obs)
@@ -1037,25 +1042,39 @@ def test_delta_threshold_and_decimal_gates(tmp_path, monkeypatch):
     (tr,) = kpis
     d = tr["delta"]
     # 4 decimals, the U+2212/＋ signs, dir by SIGN
-    assert d["text"] == "+0,0003 p.p."
+    assert d["text"] == "+0,0006 p.p."
     assert "−" not in d["text"]       # rising reads +
     assert d["dir"] == 1
 
     # the 5e-3 gate on the 2-decimal cards: a 0,004 move renders nothing
-    # (sub-noise at 2 decimals); the TR's own 5e-5 gate renders it — and
-    # the "−" is the U+2212 glyph (not the ASCII hyphen)
+    # (sub-noise at 2 decimals); the TR's own display-step gate renders
+    # it — and the "−" is the U+2212 glyph (not the ASCII hyphen)
     monkeypatch.setattr(homemod, "_last", lambda code: (
-        {"status": "ok", "value": 0.1714, "ref_date": "2026-12-01"}
+        {"status": "ok", "value": 0.1712, "ref_date": "2026-12-01"}
         if code == 226 else {"status": "not_synced"}))
     monkeypatch.setattr(homemod, "_observations", lambda code, rows: (
         [{"ref_date": "2026-11-28", "value": 0.1718},
-         {"ref_date": "2026-12-01", "value": 0.1714}]
+         {"ref_date": "2026-12-01", "value": 0.1712}]
         if code == 226 else []))
     kpis2, _n, _f = HomeService()._kpis()
     d2 = kpis2[0]["delta"]
-    assert d2["text"] == "−0,0004 p.p."      # the U+2212 glyph
+    assert d2["text"] == "−0,0006 p.p."      # the U+2212 glyph
     assert "−" in d2["text"] and "-" not in d2["text"]
     assert d2["dir"] == -1
+
+    # [v2.0.15] deepseek 6 — a SUB-DISPLAY move chips NOTHING: the
+    # pair 0.17206 → 0.17238 moves +0.00032 (below the 5e-4 display
+    # step) and both months round to the same 4-decimal read "0,1721"
+    # — a chip there would say "moved" while the card says "didn't".
+    monkeypatch.setattr(homemod, "_last", lambda code: (
+        {"status": "ok", "value": 0.17238, "ref_date": "2026-12-01"}
+        if code == 226 else {"status": "not_synced"}))
+    monkeypatch.setattr(homemod, "_observations", lambda code, rows: (
+        [{"ref_date": "2026-11-28", "value": 0.17206},
+         {"ref_date": "2026-12-01", "value": 0.17238}]
+        if code == 226 else []))
+    kpis3, _n3, _f3 = HomeService()._kpis()
+    assert kpis3[0].get("delta") is None    # sub-display: no chip
 
 
 def test_macro_page_kpis_wear_the_family_ladders(monkeypatch):

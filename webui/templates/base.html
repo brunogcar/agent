@@ -33,6 +33,12 @@ options opening tabs" round):
     SWEEP, the Alocação's two labeled donuts, the Transações Preço
     pills, the Proventos Histórico sort persistence, the picker
     aborts, the BDR overflow palette).
+  - ?v=115 (app.js/app.css — the v2.0.15 round: the valuation Red
+    Flags panel-ID fix (tab-val-red_flags → tab-val-red-flags — the
+    subtab that never loaded), the Red Flags presentation (✓/⚠
+    status coloring, wrapped multi-line divergence detail, the
+    per-year Divergência breakdown) + the planilha commit-error row
+    mapping).
   - ?v=114 (app.js/app.css — the v2.0.14 round: the Red Flags SUBTABS
     (financeiro + valuation) + the compact Visão Geral pointer, the
     macro page's KPI chips (juros/inflation ladders on every subtab),
@@ -41,8 +47,8 @@ options opening tabs" round):
     (destroyChartsIn at the loader), the Outros slice gray, the Agenda
     no-date rows + the aggregated próximo pagamento, the de-duplicated
     carteira buttons, the proventos anual oldest-first tables, the TR
-    delta's 4-decimal gate, the 8-band TR ladder's distinct pairs). The earlier bumps:
-    (app.js/app.css — the v2.0.13 round: the TR ladder chip +
+    delta's 4-decimal gate, the 8-band TR ladder's distinct pairs).
+  - ?v=113 (app.js/app.css — the v2.0.13 round: the TR ladder chip +
     the sign-based p.p. chips on the Painel, the planilha integrity
     rules + the corrected-file dedup + the preview scroll cap, the
     picker abort race fix, the Alocação chart-lifecycle + short-only
@@ -344,7 +350,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=114">
+  <link rel="stylesheet" href="/static/css/app.css?v=115">
 </head>
 <body>
   <div class="app-shell">
@@ -506,6 +512,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=114"></script>
+  <script src="/static/js/app.js?v=115"></script>
 </body>
 </html>

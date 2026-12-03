@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=114" in _BASE
-    assert "app.css?v=114" in _BASE
+    assert "app.js?v=115" in _BASE
+    assert "app.css?v=115" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -248,7 +248,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=114" in base and "app.css?v=114" in base
+    assert "app.js?v=115" in base and "app.css?v=115" in base
     assert "v1.28.6" in base
 
 
@@ -474,7 +474,10 @@ def test_v213_client_fixes_present():
     assert n_abort_on_input == 3
     # (2) the commit error maps the OK-rows index back to the sheet line
     assert "var okRows = (p.rows || []).filter(function(r) { return !r.error; });" in src
-    assert "row && row.line ? row.line : (Number(first) + 1)" in src
+    # [v2.0.15] _sheet_line wins (the openai P2: the commit's index
+    # space is the FILTERED post-dedup payload — the server echoes the
+    # offending row's own sheet line through it)
+    assert "typeof fe._sheet_line === 'number'" in src
     # (3) the Outros slice tooltip names its tickers
     assert "otherTickers.join(', ')" in src
     # (5) the short-only note renders (the server's short_note payload)
@@ -546,3 +549,39 @@ def test_v214_client_fixes_present():
     # (6) the compact Red Flags pointer links the subtab
     assert "/financeiro/red-flags" in src
     assert "Ver Red Flags completas" in src
+
+
+def test_v2015_client_fixes_present():
+    """[v2.0.15] The Red Flags presentation round's client contracts:
+    (1) the valuation loader resolves the hyphenated panel (the P1 —
+    the subtab NEVER loaded: 'tab-val-' + 'red_flags' looked for
+    tab-val-red_flags while the template renders tab-val-red-flags);
+    (2) the ✓/⚠ status glyphs color green/red in valNumHtml; (3) the
+    structured detail cells render one wrapped line per exercício + the
+    analysis block (no single-line horizontal scroll); (4) the CSS
+    override of the td:last-child nowrap rule (THE root cause of the
+    single-line/right-aligned detail column); (5) the detail columns
+    carry their tooltips (the old branch dropped them on ci > 0)."""
+    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+        encoding="utf-8")
+    css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
+        encoding="utf-8")
+    # (1) the valuation loader's panel-ID normalization
+    assert ("sub === 'red_flags' ? 'tab-val-red-flags' : 'tab-val-' + sub"
+            in src)
+    # (2) the status-glyph coloring
+    assert "if (t.indexOf('✓') === 0) return '<span class=\"val-pos\">'" in src
+    assert "if (t.indexOf('⚠') === 0) return '<span class=\"val-neg\">'" in src
+    # (3) the structured detail cells: one div per line + the analysis
+    assert "rf-lines-cell" in src and "rf-line" in src and "rf-analysis" in src
+    assert "'<div class=\"rf-line\">' + valEsc(String(ln)) + '</div>'" in src
+    # (4) THE ROOT CAUSE — the .val-table td:last-child rule's
+    # `white-space: nowrap` + right-align needed a same-specificity
+    # LATER override for detail cells
+    assert ".val-table td.rf-lines-cell" in css
+    assert "overflow-wrap: anywhere" in css
+    override = css[css.index(".val-table td.rf-lines-cell"):]
+    assert "white-space: normal" in override[:200]
+    assert "text-align: left" in override[:200]
+    # (5) the detail columns' tooltips render (ci > 0)
+    assert "if (ci > 0 && tip) {" in src

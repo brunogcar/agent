@@ -1282,8 +1282,22 @@ class ProventosService:
             _log_err("proventos DVA annual", e)
             dva = {}
         if dva.get("status") == "ok":
-            # periods come DESC (newest first) → chart needs ASC.
-            dva_periods = list(reversed(dva.get("periods", [])))
+            # [v2.0.15] EXPLICIT oldest-first — the user reported the DVA
+            # table "still newest first at the top" AGAIN (the 2.0.14
+            # round had verified it oldest-first both in code and in a
+            # live render, and could not reproduce the newest-first read).
+            # The v1.6-era assembly relied on an UPSTREAM ordering
+            # promise (the mode returns DESC → `reversed` → ASC): if the
+            # mode ever returns ASC, the reversal silently flips the
+            # table to newest-first. The order no longer depends on any
+            # upstream promise — it is SORTED by data_fim_exerc right
+            # here, deterministic on every data shape (chart labels and
+            # table rows share the same sorted list). If a server
+            # process still runs pre-2.0.14 code in memory, restart it.
+            dva_periods = sorted(
+                dva.get("periods", []),
+                key=lambda p: (p.get("data_fim_exerc") or ""),
+            )
             dva_labels = [(p.get("data_fim_exerc") or "")[:4] for p in dva_periods]
             dva_div: list[float] = []
             dva_jcp: list[float] = []

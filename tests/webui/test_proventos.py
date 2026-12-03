@@ -551,3 +551,53 @@ def test_anual_tables_read_oldest_to_newest():
     tbl = res["sections"][0]
     years_read = [r[0] for r in tbl["rows"]]
     assert years_read == sorted(years_read), years_read   # oldest → newest
+
+
+def test_v2015_dva_table_order_is_explicitly_oldest_first(monkeypatch):
+    """[v2.0.15] The user reported the DVA table "still newest first at
+    the top" a SECOND time (2.0.14 had verified it oldest-first in code
+    and in a live render). The v1.6-era assembly relied on an UPSTREAM
+    ordering promise (the mode returns DESC → `reversed` → ASC): if the
+    mode ever returns ASC, the reversal silently flipped the table to
+    newest-first. The order no longer depends on ANY upstream promise —
+    the periods are SORTED by data_fim_exerc right here, deterministic
+    on every input order (both the DVA table AND the first table)."""
+    import skills.cvm.dividends.modes.annual as annual_mode
+    from webui.services.proventos import ProventosService
+
+    def _mk(order):
+        periods = [
+            {"data_fim_exerc": f"{y}-12-31", "accounts": {
+                "7.08.04.02": {"valor_brl": 10.0 * y},
+                "7.08.04.01": {"valor_brl": 1.0 * y},
+                "7.08.04": {"valor_brl": 11.0 * y},
+            }} for y in range(2018, 2026)]
+        return {"status": "ok",
+                "periods": periods if order == "asc" else
+                           list(reversed(periods))}
+
+    for order in ("desc", "asc"):
+        # the mode's own order varies; the VIEW's order must not
+        monkeypatch.setattr(annual_mode, "annual",
+                            lambda company, periods: _mk(order))
+        svc = ProventosService()
+        svc._events = lambda tk: [
+            _chip_ev(rate=1.13, yield_ex=0.113),
+            _chip_ev(rate=0.87, ex_date="2025-06-01",
+                     event_date="2025-06-01", pay_date="2025-06-20",
+                     year=2025),
+        ]
+        svc._price_map = staticmethod(
+            lambda tk, a, b: (["2025-12-31", "2026-12-31"], [20.0, 10.0]))
+        r = svc.anual("PETR4")
+        assert r["status"] == "ok"
+        dva = next(s for s in r["sections"]
+                   if s.get("type") == "table"
+                   and s["title"].startswith("Proventos Declarados na DVA"))
+        years = [str(row[0]) for row in dva["rows"]]
+        assert years == sorted(years), f"{order}: {years}"
+        assert years[0] == "2018" and years[-1] == "2025"
+        # the FIRST table reads the same direction (oldest at top)
+        first = r["sections"][0]
+        fy = [str(row[0]) for row in first["rows"]]
+        assert fy == sorted(fy), f"{order}: {fy}"

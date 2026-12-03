@@ -360,3 +360,119 @@ def test_valuation_red_flags_view_reads_the_ratios(tmp_path, monkeypatch):
     assert pl2[1] == "—"
     by_label2 = {k["label"]: k for k in out2["kpis"]}
     assert int(by_label2["Com atenção"]["value"]) >= 8
+
+
+# ── [v2.0.15] the Red Flags PRESENTATION round: the structured detail
+# cells (per-year lines + the computed analysis), the DRE both-sign-
+# conventions check, the _RF_EXPLAIN coverage and the zero-ratio read ──
+
+def test_v2015_dre_check_understands_both_sign_conventions():
+    """[v2.0.15] The user's PETR4 case: filers that report the cost
+    line (3.02) NEGATIVE close EXACTLY under 3.03 = 3.01 + 3.02 (the
+    signed-deduction convention) — the old classic-only check flagged a
+    stable 64-69% "divergence" on every year of a consistent statement.
+    The check warns only when NEITHER convention closes."""
+    from skills.cvm.financials.validation import validate_statement_consistency
+    signed = [{"data_fim_exerc": f"{y}-12-31", "accounts": {
+        "3.01": {"label": "r", "valor_brl": 497_549_000_000.0},
+        "3.02": {"label": "c", "valor_brl": -260_551_000_000.0},
+        "3.03": {"label": "g", "valor_brl": 236_998_000_000.0},
+    }} for y in (2021, 2022, 2023, 2024, 2025)]
+    assert validate_statement_consistency(signed, "dre") == []
+    # a genuine divergence (neither convention closes) still warns
+    bad = [{"data_fim_exerc": "2025-12-31", "accounts": {
+        "3.01": {"label": "r", "valor_brl": 100.0},
+        "3.02": {"label": "c", "valor_brl": 20.0},
+        "3.03": {"label": "g", "valor_brl": 50.0},
+    }}]
+    w = validate_statement_consistency(bad, "dre")
+    assert len(w) == 1 and "37.5% off" in w[0]
+
+
+def test_v2015_red_flags_view_detail_lines_and_analysis(tmp_path,
+                                                         monkeypatch):
+    """[v2.0.15] The Red Flags subtab's presentation rework (the
+    user's asks: ✓/⚠ colored, no single-line horizontal scroll, the
+    Divergência DETAIL expanded): every check's detail cell now carries
+    per-year LINES + a computed ANALYSIS paragraph; the DRE builder
+    diagnoses the sign convention; the fallback keeps the full text."""
+    import webui.services.financials as fm
+    from webui.services.financials import FinancialsService as FS
+
+    dre = {"status": "ok", "periods": [
+        {"data_fim_exerc": f"{y}-12-31", "accounts": {
+            "3.01": {"label": "r", "valor_brl": 100.0},
+            "3.02": {"label": "c", "valor_brl": -40.0},
+            "3.03": {"label": "g", "valor_brl": 60.0},
+        }} for y in (2023, 2024, 2025)]}
+    rows = [
+        ["BPA: 1 = 1.01 + 1.02", "✓ OK", "—"],
+        ["DRE: 3.03 = 3.01 − 3.02", "✓ OK", "—"],
+        ["FCO: tendência 3 anos (não-declínio)", "⚠ Divergência",
+         "FCO caiu 3 anos consecutivos: 1 → 2 → 3."],
+    ]
+    monkeypatch.setattr(
+        FS, "_red_flags",
+        staticmethod(lambda ticker, annual, full_detail=False: {
+            "rows": rows, "has_warnings": True,
+            "keyed": {"DRE": dre}}))
+    monkeypatch.setattr(FS, "_fingerprint", staticmethod(lambda tk: None))
+    out = FS().red_flags_view("PETR4")
+    main = out["sections"][0]
+    assert main["columns"][2] == "Detalhe e análise"
+    # the DRE row (signed COGS closing exactly): per-year LINES + the
+    # convention analysis (not the 2.0.14 single-string column)
+    dre_row = next(r for r in main["rows"] if "DRE" in str(r[0]))
+    cell = dre_row[2]
+    assert isinstance(cell, dict) and len(cell["lines"]) == 3
+    assert all("3.01 =" in ln for ln in cell["lines"])
+    assert "NEGATIVO" in cell["analysis"] and "3.01 + 3.02" in cell["analysis"]
+    # a divergent row without a keyed statement falls back to the FULL
+    # text as a wrapped detail cell
+    fco_row = next(r for r in main["rows"] if "FCO" in str(r[0]))
+    assert fco_row[2] == {"text": "FCO caiu 3 anos consecutivos: 1 → 2 → 3.",
+                          "tooltip": fco_row[2]["tooltip"]}
+
+
+def test_v2015_rf_explain_covers_every_emitted_check(tmp_path,
+                                                      monkeypatch):
+    """[v2.0.15] deepseek 5 — the explanations map can never lag the
+    engine: every check label the real rows carry must have an
+    _RF_EXPLAIN entry (a new check name without an explanation cell
+    renders a blank row)."""
+    from webui.services.financials import FinancialsService as FS
+    # the REAL rows from the local DFP (or the unavailable fallback) —
+    # either way, build the view and inspect the main table's labels
+    monkeypatch.setattr(FS, "_fingerprint", staticmethod(lambda tk: None))
+    out = FS().red_flags_view("PETR4")
+    explain_labels = {lbl for lbl, _w, _y in FS._RF_EXPLAIN}
+    emitted = []
+    for r in out["sections"][0]["rows"]:
+        lbl = r[0]["text"] if isinstance(r[0], dict) else r[0]
+        emitted.append(lbl)
+    missing = [l for l in emitted if l not in explain_labels]
+    assert not missing, f"checks without explanation: {missing}"
+
+
+def test_v2015_valuation_zero_ratio_is_a_value_not_a_gap(tmp_path,
+                                                         monkeypatch):
+    """[v2.0.15] openai 5 — a ZERO current ratio (zero current assets —
+    the worst liquidity) is a VALUE: the old `or` fallback twin read
+    0.0 as missing and rendered "— Sem dado" instead of the ⚠ warning.
+    Same for a genuine zero net margin."""
+    from webui.services.valuation import ValuationService
+
+    svc = ValuationService()
+
+    def _zero_ratios(self, ticker):
+        return {"liquidez_corrente": 0.0, "net_margin": 0.0}
+
+    monkeypatch.setattr(ValuationService, "_ratios", _zero_ratios)
+    monkeypatch.setattr(ValuationService, "_fingerprint",
+                        staticmethod(lambda tk: None))
+    out = svc.red_flags("PETR4")
+    by_check = {r[0]: r for r in out["sections"][0]["rows"]}
+    liq = by_check["Liquidez corrente"]
+    assert liq[2] == "⚠ Atenção"          # 0.0 < 1.0 — the warning fires
+    nm = by_check["Margem líquida"]
+    assert nm[2] == "✓ OK"               # 0.0 is NOT negative — OK reads

@@ -1259,6 +1259,33 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .val-table td.val-val, .val-table td:last-child {
   text-align: right; font-family: var(--font-mono); white-space: nowrap;
 }
+/* ── [v2.0.15] Red-Flags DETAIL cells — one wrapped line per exercício
+   + the computed analysis block. THE ROOT CAUSE of the user's
+   "single long string with horizontal scrolling" + "pushed to the far
+   right" complaints on the 2.0.14 subtab: the rule above
+   (`.val-table td:last-child` — the DETAIL column is the last one)
+   applies `white-space: nowrap` + `text-align: right` to every
+   table's last column, and the 2.0.14 single-string detail cell had
+   no counter-rule. This block overrides it — same (0,2,1)
+   specificity, declared LATER so it wins the cascade; left-aligned,
+   wrapped at ANY character (the numbers carry unbreakable thousand
+   separators), min-width keeps the three-column read readable. */
+.val-table td.rf-lines-cell {
+  text-align: left; vertical-align: top;
+  font-family: inherit; white-space: normal;
+  overflow-wrap: anywhere; word-break: break-word;
+  min-width: 240px;
+}
+.val-table td.rf-lines-cell .rf-lead { font-weight: 600; margin-bottom: 2px; }
+.val-table td.rf-lines-cell .rf-line { padding: 1px 0; }
+.val-table td.rf-lines-cell .rf-analysis {
+  margin-top: 6px; padding: 8px 10px;
+  border-left: 3px solid var(--color-accent);
+  background: var(--color-bg-sec);
+  border-radius: 6px; overflow-wrap: anywhere;
+  color: var(--color-text);
+  text-align: left; font-family: inherit;
+}
 /* [v1.6 fix1] Header alignment matches data: numeric columns (val-val,
    right-aligned mono) get right-aligned headers, centered columns get
    centered headers — all-left headers over right-aligned data made the

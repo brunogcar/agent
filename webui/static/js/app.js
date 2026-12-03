@@ -2811,7 +2811,18 @@ function renderFinStmtChartDef(canvas, def, labels) {
 // all groups collapsed by default.
 
 window.loadValSubtab = function(sub) {
-  var panel = document.getElementById('tab-val-' + sub);
+  // [v2.0.15] Panel-ID normalization (the openai review's P1 + the user's
+  // "O carregamento não terminou em 3 min" report): the nav/subtab id is
+  // `red_flags` (underscore — nav.py's entry id, what pages.py passes as
+  // active_sub and Alpine's x-show compares), but the template panel is
+  // `tab-val-red-flags` (hyphen). v2.0.14 built 'tab-val-' + sub =
+  // 'tab-val-red_flags', found nothing, and returned SILENTLY — the
+  // subtab stayed on its loading placeholder forever (no fetch, no error,
+  // no watchdog — the pane was simply never wired). Same explicit
+  // resolution the financeiro loader (loadFinSubtab's red_flags branch)
+  // already does for its hyphenated panel.
+  var panel = document.getElementById(
+    sub === 'red_flags' ? 'tab-val-red-flags' : 'tab-val-' + sub);
   // [v2.0.2] _loading — the in-flight guard (the loadOptSubtab pattern): a
   // second call while the fetch is out must never start a DUPLICATE engine
   // computation (the 2.0.1 double-fetch class: bootCompanyTabs fired on
@@ -4471,6 +4482,15 @@ function valNumHtml(s) {
   if (t === '▲') return '<span class="val-pos">▲</span>';
   if (t === '▼') return '<span class="val-neg">▼</span>';
   if (t === '=') return '<span class="val-zero">=</span>';
+  // [v2.0.15] STATUS-GLYPH cells — "✓ OK" green / "⚠ Divergência" red
+  // (the user's ask on the Red Flags subtabs: the ✓/⚠ statuses rendered
+  // as plain uncolored text in 2.0.14). Prefix-based, so every status
+  // vocabulary reads colored — financeiro's "✓ OK"/"⚠ Divergência",
+  // valuation's "✓ OK"/"⚠ Atenção"/"⚠ Distress"/"⚠ Zona cinzenta"/
+  // "⚠ Patrimônio negativo"/"⚠ EBITDA negativo"; the neutral "— Sem
+  // dado"/"— Sem sentido" stays plain.
+  if (t.indexOf('✓') === 0) return '<span class="val-pos">' + valEsc(t) + '</span>';
+  if (t.indexOf('⚠') === 0) return '<span class="val-neg">' + valEsc(t) + '</span>';
   // Must look numeric: optional sign, optional R$, optional sign, digit.
   if (!/^-?\s*R?\$?\s*-?\s*\d/.test(t)) return valEsc(t);
   var isPct = t.indexOf('%') >= 0;
@@ -4856,6 +4876,33 @@ function valSectionHtml(sec) {
           h += '<td><span class="prov-badge prov-badge-inline" style="background:' +
             safeColor(cell.prov.bg) + ';color:' + safeColor(cell.prov.color) + '">' +
             valEsc(cell.text || '—') + '</span></td>';
+        } else if (cell && typeof cell === 'object' &&
+                   (cell.lines || cell.analysis)) {
+          // [v2.0.15] RED-FLAGS DETAIL cells — the user's ask ("expand
+          // and provide detailes analisys in case like that with
+          // Divergência" + the single-line/horizontal-scroll complaint):
+          // each period's number line renders as its OWN wrapped row,
+          // the computed analysis paragraph as the highlighted block
+          // under it, LEFT-aligned (the old val-val right-align read
+          // like the text was "pushed to the far right"), and the
+          // tooltip rides the cell with its ⓘ marker (the generic
+          // object branch renders tooltips on column 0 ONLY — the
+          // 2.0.14 {text, tooltip} detail cells silently dropped the
+          // "why it diverges" tooltip entirely).
+          var rfTip = cell.tooltip || '';
+          var rfH = '<td class="rf-lines-cell"' +
+                   (rfTip ? ' title="' + valEsc(rfTip) + '"' : '') + '>';
+          if (cell.text) {
+            rfH += '<div class="rf-lead">' + valEsc(cell.text) +
+                   (rfTip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>';
+          }
+          (cell.lines || []).forEach(function(ln) {
+            rfH += '<div class="rf-line">' + valEsc(String(ln)) + '</div>';
+          });
+          if (cell.analysis) {
+            rfH += '<div class="rf-analysis">' + valEsc(cell.analysis) + '</div>';
+          }
+          h += rfH + '</td>';
         } else if (cell && typeof cell === 'object' && cell.pill) {
           // [v1.26.1] Colored pill cells — the Insiders cargo/tipo
           // vocabulary (each value its own color, stable across the
@@ -4897,9 +4944,22 @@ function valSectionHtml(sec) {
               /^https?:\/\//i.test(cell.link)) {
             inner = '<a href="' + valEsc(cell.link) + '" target="_blank" rel="noopener">' + inner + ' ↗</a>';
           }
-          h += '<td' + (ci === 0 && tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
-               inner +
-               (ci === 0 && tip ? ' <span class="val-info">ⓘ</span>' : '') + '</td>';
+          // [v2.0.15] DETAIL columns (ci > 0) get the Red-Flags detail
+          // treatment: the old branch rendered {text, tooltip} cells
+          // with the tooltip DROPPED (title/ⓘ applied to column 0 only)
+          // and, as the table's LAST column, under the td:last-child
+          // rule's `white-space: nowrap` + right-align — a long detail
+          // text became a single horizontal-scrolling line pushed to
+          // the far right (the user's exact 2.0.14 complaint). Detail
+          // cells now wrap, left-align and CARRY their tooltip.
+          if (ci > 0 && tip) {
+            h += '<td class="rf-lines-cell" title="' + valEsc(tip) + '">' +
+                 inner + ' <span class="val-info">ⓘ</span></td>';
+          } else {
+            h += '<td' + (ci === 0 && tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
+                 inner +
+                 (ci === 0 && tip ? ' <span class="val-info">ⓘ</span>' : '') + '</td>';
+          }
         } else {
           // [v2.0.9] Null cells render "—" (the external review round's
           // finding: the contract ACCEPTS None as a cell, but String(null)
@@ -12452,8 +12512,14 @@ function initCarteiraPage() {
     }
     var rows = (p.rows || []).filter(function(r) { return !r.error; })
       .map(function(r) {
+        // [v2.0.15] `line` rides the payload too (the commit error's
+        // sheet line): the server echoes it back as _sheet_line on the
+        // offending row's error so the banner points at the REAL line
+        // even after the per-row dedup removed earlier rows from the
+        // commit's index space.
         return { ticker: r.ticker, type: r.type, quantity: r.quantity,
-                price: r.price, fees: r.fees || 0, date: r.date };
+                price: r.price, fees: r.fees || 0, date: r.date,
+                line: r.line };
       });
     if (!rows.length) {
       sheetMsg('Nenhuma linha válida para importar.', true);
@@ -12473,7 +12539,11 @@ function initCarteiraPage() {
         if (j.errors && j.errors.rows) {
           var first = Object.keys(j.errors.rows)[0];
           var fe = j.errors.rows[first];
-          var fld = Object.keys(fe)[0];
+          // [v2.0.15] The field error key skips the "_"-prefixed
+          // metadata keys (_sheet_line).
+          var fld = Object.keys(fe).filter(function(k) {
+            return k.charAt(0) !== '_';
+          })[0];
           // [v2.0.13] the error names the SHEET line (mistral D-B2): the
           // server keys commit errors by the index within the OK-rows
           // payload — the old "index + 1" pointed at a row of the
@@ -12481,9 +12551,21 @@ function initCarteiraPage() {
           // (the preview's Linha column counts header + error rows).
           // The preview rows carry their own sheet line — map the index
           // back to the preview row and say what the preview says.
+          // [v2.0.15] _sheet_line WINS when present (the openai
+          // review's P2): the commit's index space is the FILTERED
+          // payload (post-dedup), so index math alone points at the
+          // wrong preview row whenever earlier rows were skipped as
+          // already booked — the server now echoes the offending row's
+          // own sheet line.
           var okRows = (p.rows || []).filter(function(r) { return !r.error; });
-          var row = okRows[Number(first)];
-          var lineNo = row && row.line ? row.line : (Number(first) + 1);
+          var sentRow = rows[Number(first)];
+          var lineNo = (typeof fe._sheet_line === 'number')
+            ? fe._sheet_line
+            : (sentRow && sentRow.line)
+              ? sentRow.line
+              : (okRows[Number(first)] || {}).line
+                ? okRows[Number(first)].line
+                : (Number(first) + 1);
           sheetMsg('Linha ' + lineNo + ': ' + fe[fld], true);
         } else {
           sheetMsg(j._error || 'Erro ao importar.', true);

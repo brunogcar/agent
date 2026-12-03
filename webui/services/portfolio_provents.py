@@ -442,7 +442,14 @@ def agenda_report(scope: str) -> dict[str, Any]:
             future_ex = bool(ex and ex > today)
             future_pay = bool(pay and pay > today)
             if not (future_ex or future_pay):
-                continue        # already ex and already paid
+                # [v2.0.15] openai 4 — the drop is now scoped to the
+                # fully-past event (ex passed AND pay passed): a PAST
+                # ex-date with NO published pay date falls through to
+                # the no-pay branch below (the entitlement is already
+                # firm — the money is coming, the date just isn't out
+                # yet). Undated events (no ex) still drop.
+                if pay or not ex:
+                    continue    # already ex and already paid (or undated)
             if not pay:
                 # [v2.0.14] deepseek 6 — an ANNOUNCED event with a future
                 # ex-date but no published payment date used to vanish
@@ -453,9 +460,15 @@ def agenda_report(scope: str) -> dict[str, Any]:
                 # "9999" sort key), its pay cell reading "—" with the
                 # own status explaining it. The cash totals still
                 # exclude it (no date to schedule money).
-                if not future_ex or rate is None:
-                    continue    # past-ex with no pay date AND no future
-                                # entitlement — nothing coming
+                # [v2.0.15] openai 4 — a PAST ex-date with no published
+                # payment date stays too (the entitlement is already
+                # FIRM — the position on the ex-date; Proventos' own
+                # test_proventos_no_pay_date_is_pending_not_received
+                # reads this case as "A receber", and the Agenda used
+                # to drop it instead). Future-ex keeps the estimated
+                # read (today's position is the best guess).
+                if rate is None:
+                    continue    # no rate, no entitlement to show
                 for acc in accounts:
                     acc_txs = [t for t in txs
                                if t.get("account_id") == acc["id"]]
@@ -465,7 +478,12 @@ def agenda_report(scope: str) -> dict[str, Any]:
                     if not ladder:
                         continue
                     dates_l = [r["date"] for r in ladder]
-                    qty = _qty_at(ladder, dates_l, today)
+                    if future_ex:
+                        qty = _qty_at(ladder, dates_l, today)
+                        firm = False
+                    else:
+                        qty = _qty_at(ladder, dates_l, ex)
+                        firm = True
                     if abs(qty) < 1e-9:
                         continue
                     is_short = qty < 0.0
@@ -497,10 +515,14 @@ def agenda_report(scope: str) -> dict[str, Any]:
                         "net": round(net, 2),
                         "gross_br": _brl(gross),
                         "net_br": _brl(net),
-                        "firm": False,
+                        "firm": firm,
                         "short": is_short,
                         "no_pay_date": True,
                         "status": (
+                            "direito garantido — pagamento a anunciar "
+                            "(a data com já passou; a posição da data "
+                            "com é o que vale)"
+                            if firm else
                             "anunciado — data de pagamento a definir; a "
                             "posição na data com é o que valerá"),
                     })
@@ -616,6 +638,25 @@ def agenda_report(scope: str) -> dict[str, Any]:
                        "permanece em A receber até o pagamento."
                        if past_due else "")
                     + ".")
+    else:
+        # [v2.0.15] deepseek 3 — a book whose only coming events are
+        # ANNOUNCEMENTS (no published payment date) used to read the
+        # empty card ("Nenhum…") while the table right below showed the
+        # event — the card now names the first announcement instead.
+        ann = [r for r in rows if r.get("no_pay_date")
+               and not r.get("short")]
+        if ann:
+            a = ann[0]
+            n_ann = len(ann)
+            next_value = (f"a anunciar · {a['ticker']} · com "
+                          f"{a['ex_br']}")
+            next_tip = ("Nenhum pagamento com data publicada — o próximo "
+                        "evento é um anúncio sem data de pagamento "
+                        "(ex " + a["ex_br"] + "); "
+                        + (f"{n_ann} evento(s) nesse caso; "
+                           if n_ann > 1 else "")
+                        + "o valor entra em A receber quando a data "
+                          "for publicada.")
     kpis = [
         {"label": "Eventos futuros", "value": str(len(rows)),
          "tooltip": "Eventos com data de pagamento futura para os tickers "

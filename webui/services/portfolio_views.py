@@ -140,7 +140,13 @@ def allocation_report(scope: str) -> dict[str, Any]:
         # Lucro read "—" when the consolidated book holds the ticker
         # BOTH long and short across accounts (the Positions table's
         # own rule — one decision, both surfaces).
+        # [v2.0.15] qwen 3 — a PURE SHORT (qty < 0, no long leg) reads
+        # its cost/Lucro now too: the old `qty > 0` twin blanked the
+        # short-only book while the Positions table showed the same
+        # numbers (value − cost is the per-leg profit either way);
+        # only the genuinely MIXED leg stays "—".
         mixed_leg = merged[tk]["has_long"] and merged[tk]["has_short"]
+        pure_leg = (abs(merged[tk]["qty"]) > 1e-9) and not mixed_leg
         ticker_rows.append({
             "ticker": tk,
             "name": meta.get("name") or (q.get("name") if q else "") or tk,
@@ -149,10 +155,8 @@ def allocation_report(scope: str) -> dict[str, Any]:
             "value_br": _brl(v),
             "weight": w,
             "weight_br": _pct_br(w),
-            "cost_br": _brl(merged[tk]["cost"])
-                if merged[tk]["qty"] > 0 and not mixed_leg else None,
-            "profit_br": _brl(v - merged[tk]["cost"])
-                if merged[tk]["qty"] > 0 and not mixed_leg else None,
+            "cost_br": _brl(merged[tk]["cost"]) if pure_leg else None,
+            "profit_br": _brl(v - merged[tk]["cost"]) if pure_leg else None,
         })
 
     # HHI over the long weights (Σ w², w as 0-1 fractions → ×10.000

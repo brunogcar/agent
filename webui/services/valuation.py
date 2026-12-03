@@ -1230,7 +1230,13 @@ class ValuationService:
             if cov is not None else "Sem cobertura de juros disponível."))
 
         # ── 7. Liquidez corrente ──
-        liq = _num("liquidez_corrente") or _num("current_ratio")
+        # [v2.0.15] Explicit None fallback (the openai review's P2): the
+        # `or` twin treated a LEGITIMATE 0.0 (zero current assets — the
+        # worst possible liquidity) as missing and rendered "— Sem dado"
+        # instead of flagging the < 1.0 warning.
+        liq = _num("liquidez_corrente")
+        if liq is None:
+            liq = _num("current_ratio")
         rows.append(_row(
             "Liquidez corrente", "liquidez_corrente", liq,
             None if liq is None else _rf_x(liq),
@@ -1269,7 +1275,11 @@ class ValuationService:
             if roe is not None else "Sem ROE disponível."))
 
         # ── 10. Margem líquida ──
-        nm = _num("net_margin") or _num("margem_liquida")
+        # [v2.0.15] Explicit None fallback (same class as the liquidez
+        # fix): a genuine 0.0 net margin is a VALUE, not "no data".
+        nm = _num("net_margin")
+        if nm is None:
+            nm = _num("margem_liquida")
         rows.append(_row(
             "Margem líquida", "net_margin", nm,
             None if nm is None else _rf_pct(nm),

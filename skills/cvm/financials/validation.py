@@ -109,7 +109,21 @@ def _check_dva(period: dict, date_key: str) -> list[str]:
 
 
 def _check_dre(period: dict, date_key: str) -> list[str]:
-    """DRE: 3.01 - 3.02 ≈ 3.03 (revenue - costs ≈ gross profit)."""
+    """DRE: 3.01 - 3.02 ≈ 3.03 (revenue - costs ≈ gross profit).
+
+    [v2.0.15] BOTH SIGN CONVENTIONS — the user's PETR4 report exposed a
+    false-alarm class: CVM filers that report the cost line (3.02) as a
+    NEGATIVE value (the signed-deduction convention). Under that
+    convention the gross-profit identity is ``3.03 = 3.01 + 3.02`` (a
+    negative cost ADDED), and the classic ``3.01 - 3.02`` expectation
+    overshoots by exactly ``2 × |3.02|`` — the check then flagged a
+    stable 50-70% "divergence" on every year of a perfectly consistent
+    statement (PETR4: 3.01=497,549,000,000, 3.02=-260,551,000,000 →
+    classic expectation 758,100,000,000 vs 3.03=236,998,000,000, while
+    the signed identity closes at EXACTLY 236,998,000,000). The check
+    now tries BOTH expectations and warns only when NEITHER closes
+    within the tolerance.
+    """
     accounts = period.get("accounts", {})
     warnings: list[str] = []
 
@@ -120,12 +134,19 @@ def _check_dre(period: dict, date_key: str) -> list[str]:
     if revenue is None or cogs is None or gross_profit is None:
         return warnings  # Need all three to check
 
+    # Classic convention: cost reported POSITIVE, 3.03 = 3.01 - 3.02.
     expected = revenue - cogs
-    if _pct_diff(gross_profit, expected) > _TOLERANCE:
+    # Signed convention: cost reported NEGATIVE, 3.03 = 3.01 + 3.02.
+    signed_expected = revenue + cogs
+
+    diff_classic = _pct_diff(gross_profit, expected)
+    diff_signed = _pct_diff(gross_profit, signed_expected)
+
+    if diff_classic > _TOLERANCE and diff_signed > _TOLERANCE:
         warnings.append(
             f"DRE {date_key}: Resultado Bruto 3.03={gross_profit:,.0f} diverges "
             f"from Receita 3.01 - COGS 3.02 = {revenue:,.0f} - {cogs:,.0f} = "
-            f"{expected:,.0f} ({_pct_diff(gross_profit, expected) * 100:.1f}% off)"
+            f"{expected:,.0f} ({diff_classic * 100:.1f}% off)"
         )
     return warnings
 
