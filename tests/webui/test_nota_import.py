@@ -1005,11 +1005,71 @@ def test_v2015_sub_unit_decimal_never_reads_thousands():
     fractional quantity or a 2-decimal price), never a thousands form
     (500 would be written "500"): the lone-dot branch now requires an
     integer part >= 1 to strip the dot (the same guard _clean_price
-    already carried)."""
-    from webui.services.sheet_import import _clean_num, _clean_price
+    already carried).
+
+    [v2.0.16] openai 1 + mistral G-O3 — the tail must be EXACTLY 3
+    digits: the v2.0.15 `> 2` twin still read a 4-decimal unit-scale
+    quantity ("1.2345" cotas) as 12345 — a 10.000× position. A
+    thousands separator always carries exactly 3 digits."""
+    from webui.services.sheet_import import _clean_num, _clean_price, _clean_int
     assert _clean_num("0.500") == 0.5
     assert _clean_num("1.500") == 1500.0
     assert _clean_num("12.500") == 12500.0
     assert _clean_num(".500") == 0.5
+    # the 4-decimal boundary (openai's vectors)
+    assert _clean_num("1.2345") == 1.2345
+    assert _clean_num("12.3456") == 12.3456
+    assert _clean_int("1.2345") == 1.2345
+    assert _clean_int("1.234") == 1234.0
+    assert _clean_int("0.500") == 0.5
     assert _clean_price("0.500") == 0.5
     assert _clean_price("1.500") == 1500.0
+    assert _clean_price("1.2345") == 1.2345
+
+
+def test_v2016_both_separators_rightmost_is_decimal():
+    """[v2.0.16] deepseek 2 — EN "1,234.56" misread 1000×: the comma
+    branch ran first (replace dots, comma→dot) and produced 1.23456.
+    With BOTH separators present the RIGHTMOST one is the decimal —
+    EN "1,234.56" and pt-BR "1.234,56" both read right now, in BOTH
+    the quantity and the price parsers."""
+    from webui.services.sheet_import import _clean_num, _clean_price
+    assert _clean_num("1,234.56") == 1234.56
+    assert _clean_price("1,234.56") == 1234.56
+    assert _clean_num("1.234,56") == 1234.56
+    assert _clean_price("1.234,56") == 1234.56
+    # the big mixed forms too
+    assert _clean_num("1,000,000.50") == 1000000.5
+    assert _clean_num("1.000.000,50") == 1000000.5
+    assert _clean_price("12,345.67") == 12345.67
+    assert _clean_price("12.345,67") == 12345.67
+
+
+def test_v2016_collision_409_lists_every_booked_pair(svc):
+    """[v2.0.16] mistral G-O2 — a real nota can hold TWO same-day buys
+    of the same ticker at different prices; the corrected-re-import 409
+    used to name only sorted(...)[0] ("livro tem 100 @ 10,5") while the
+    book also holds 200 @ 10,8. ALL the key's booked pairs ride the
+    message now."""
+    _, aid = _seed(svc)
+    rows = [
+        {"ticker": "PETR4", "type": "buy", "quantity": 100,
+         "price": 10.5, "fees": 0, "date": "2026-01-05"},
+        {"ticker": "PETR4", "type": "buy", "quantity": 200,
+         "price": 10.8, "fees": 0, "date": "2026-01-05"},
+    ]
+    r = svc.import_spreadsheet({"account_id": aid, "file_name": "d.csv",
+                                "rows": rows})
+    assert r["ok"], r
+    # the corrected re-send (same key, different qty/price) → the 409
+    # names BOTH booked pairs
+    r2 = svc.import_spreadsheet({"account_id": aid, "file_name": "d.csv",
+                                 "rows": [
+        {"ticker": "PETR4", "type": "buy", "quantity": 150,
+         "price": 10.5, "fees": 0, "date": "2026-01-05"}]})
+    assert r2.get("status") == 409
+    assert "100 @ 10.5" in r2["_error"]
+    assert "200 @ 10.8" in r2["_error"]
+    # [v2.0.16] mistral G-S1 — the honest-path hint carries the rename
+    # example
+    assert "transacoes-tarde.csv" in r2["_error"]

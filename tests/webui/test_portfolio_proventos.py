@@ -388,3 +388,75 @@ def test_v2015_agenda_keeps_past_ex_no_pay_events(svc, monkeypatch):
     # empty "Nenhum…" (deepseek 3)
     next_kpi = next(k for k in rep["kpis"] if k["label"] == "Próximo pagamento")
     assert next_kpi["value"].startswith("a anunciar · PETR4 · com ")
+
+
+def test_v2016_agenda_keeps_past_due_within_grace(svc, monkeypatch):
+    """[v2.0.16] deepseek 1 — a past-DUE receivable (ex and pay both
+    passed, no received-check in the app) stays on the Agenda for a
+    30-day GRACE window reading "(pendente desde dd/mm)" — the v2.0.13
+    suffix was UNREACHABLE (every past-pay row was dropped before the
+    card could see it). Past the window it reads as received and
+    leaves."""
+    from tests.webui.conftest import _fake_events
+    from webui.services.portfolio_provents import agenda_report
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    recent_pay = (date.today() - timedelta(days=5)).isoformat()
+    old_pay = (date.today() - timedelta(days=45)).isoformat()
+    past_ex_recent = (date.today() - timedelta(days=25)).isoformat()
+    past_ex_old = (date.today() - timedelta(days=70)).isoformat()
+    _fake_events(monkeypatch, {"PETR4": [
+        # ex passed, pay passed 5 days ago — within the grace: KEPT
+        {"ex_date": past_ex_recent, "pay_date": recent_pay,
+         "event_date": past_ex_recent, "type": "Dividendo",
+         "type_key": "div", "rate": 1.0, "future": False, "source": "b3"},
+        # ex passed, pay passed 45 days ago — beyond the grace: DROPPED
+        {"ex_date": past_ex_old, "pay_date": old_pay,
+         "event_date": past_ex_old, "type": "Dividendo",
+         "type_key": "div", "rate": 2.0, "future": False, "source": "b3"},
+    ]})
+    rep = agenda_report("all")
+    assert rep["ok"] and rep["rows_total"] == 1
+    row = rep["rows"][0]
+    assert row["pay"] == recent_pay and row["firm"] is True
+    # the card reads the "(pendente desde dd/mm)" suffix — reachable now
+    next_kpi = next(k for k in rep["kpis"]
+                    if k["label"] == "Próximo pagamento")
+    assert "(pendente desde" in next_kpi["value"]
+    assert rep["kpis"][2]["value"] == "R$ 100,00"   # A receber keeps it
+
+
+def test_v2016_announcement_card_names_earliest_com_date(svc, monkeypatch):
+    """[v2.0.16] mistral G-O1 — every no-pay row shares the "9999-12-31"
+    sort key, so ann[0] was the alphabetically-first ticker, not the
+    earliest com-date (a book holding ABCA4 com 05/12 and VIVA3 com
+    15/10 named ABCA4 as "o próximo evento"). The card picks the
+    EARLIEST com-date now."""
+    from tests.webui.conftest import _fake_events
+    from webui.services.portfolio_provents import agenda_report
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _tx(svc, aid, ticker="ABCA4", quantity=100, price=10.0,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="VIVA3", quantity=100, price=10.0,
+        date="2026-01-05")
+    _fake_prices(monkeypatch, {"ABCA4": [("2026-01-05", 10.0)],
+                               "VIVA3": [("2026-01-05", 10.0)]})
+    # ABCA4: future ex 2027-03-05 (no pay) — alphabetically first, but
+    # the LATER com-date; VIVA3: future ex 2026-12-15 (no pay) — sooner.
+    _fake_events(monkeypatch, {
+        "ABCA4": [{"ex_date": "2027-03-05", "pay_date": "",
+                   "event_date": "2027-03-05", "type": "Dividendo",
+                   "type_key": "div", "rate": 1.0, "future": True,
+                   "source": "b3"}],
+        "VIVA3": [{"ex_date": "2026-12-15", "pay_date": "",
+                   "event_date": "2026-12-15", "type": "Dividendo",
+                   "type_key": "div", "rate": 2.0, "future": True,
+                   "source": "b3"}],
+    })
+    rep = agenda_report("all")
+    assert rep["ok"] and rep["rows_total"] == 2
+    next_kpi = next(k for k in rep["kpis"]
+                    if k["label"] == "Próximo pagamento")
+    assert next_kpi["value"].startswith("a anunciar · VIVA3 · com ")

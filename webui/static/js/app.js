@@ -1959,7 +1959,12 @@ function renderFinVisaoGeral(tab, ticker, data) {
       '</span>' +
       '<span class="muted" style="font-size:11px;">' + rf.rows.length +
       ' identidades cont\u00e1beis checadas (toler\u00e2ncia 5%)</span>' +
-      '<a class="subtab-btn" href="/webui/company/' + encodeURIComponent(tab.getAttribute('data-ticker') || '') +
+      // [v2.0.16] mistral F-B1 (carried from Round F) — data-nav-sub
+      // rides the link: the deep-nav interceptor only catches
+      // a.subtab-btn[data-nav-sub], so this link did a FULL page
+      // reload on every click (the one remaining v2.0.14 regression-
+      // class interaction break — one attribute).
+      '<a class="subtab-btn" data-nav-sub="red_flags" href="/webui/company/' + encodeURIComponent(tab.getAttribute('data-ticker') || '') +
       '/financeiro/red-flags" style="margin-left:auto;">' +
       '\u26a0 Ver Red Flags completas \u2192</a></div>';
   } else {

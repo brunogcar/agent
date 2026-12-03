@@ -1282,26 +1282,32 @@ class ProventosService:
             _log_err("proventos DVA annual", e)
             dva = {}
         if dva.get("status") == "ok":
-            # [v2.0.15] EXPLICIT oldest-first — the user reported the DVA
-            # table "still newest first at the top" AGAIN (the 2.0.14
-            # round had verified it oldest-first both in code and in a
-            # live render, and could not reproduce the newest-first read).
-            # The v1.6-era assembly relied on an UPSTREAM ordering
-            # promise (the mode returns DESC → `reversed` → ASC): if the
-            # mode ever returns ASC, the reversal silently flips the
-            # table to newest-first. The order no longer depends on any
-            # upstream promise — it is SORTED by data_fim_exerc right
-            # here, deterministic on every data shape (chart labels and
-            # table rows share the same sorted list). If a server
-            # process still runs pre-2.0.14 code in memory, restart it.
+            # [v2.0.16] NEWEST-FIRST TABLE — the user's third report on
+            # this table, this time with the exact state named and
+            # tested "with many companies": "at the top we have 2011, at
+            # the end still 2025" — still not the read they want. The
+            # 15-exercise history reads BANK-STATEMENT style: the most
+            # recent exercise at the TOP (what a daily reader looks
+            # for), the oldest at the end. The CHART keeps the
+            # time-series direction (oldest → newest, left → right) —
+            # a chart's x-axis is time; a table's top row is "what am I
+            # looking for". (The v2.0.15 round had read the 2.0.14/15
+            # "older to newer" words as table direction and delivered
+            # oldest-at-top — the wrong parse of the intent; this round
+            # honors the tested, unambiguous state.)
+            # The order stays EXPLICIT (no upstream promise — the v2.0.15
+            # lesson): sorted by data_fim_exerc right here, descending
+            # for the table, ascending for the chart.
             dva_periods = sorted(
                 dva.get("periods", []),
                 key=lambda p: (p.get("data_fim_exerc") or ""),
+                reverse=True,
             )
-            dva_labels = [(p.get("data_fim_exerc") or "")[:4] for p in dva_periods]
+            dva_chart = list(reversed(dva_periods))
+            dva_labels = [(p.get("data_fim_exerc") or "")[:4] for p in dva_chart]
             dva_div: list[float] = []
             dva_jcp: list[float] = []
-            for p in dva_periods:
+            for p in dva_chart:
                 acc = p.get("accounts") or {}
                 dva_div.append((acc.get("7.08.04.02") or {}).get("valor_brl") or 0.0)
                 dva_jcp.append((acc.get("7.08.04.01") or {}).get("valor_brl") or 0.0)

@@ -97,7 +97,11 @@ _TOTAL_COLS = ["valortotal", "valortotaldavenda", "valortotaldacompra",
 _BUY_WORDS = {"compra", "comprar", "compras", "c", "buy", "b"}
 _SELL_WORDS = {"venda", "vender", "vendas", "v", "sell", "s"}
 _REJECT_SUBSTRINGS = ("estorno", "cancel", "devolu", "revert",
-                      "revers", "nao", "naohouve")
+                      "revers", "nao")
+# [v2.0.16] mistral's Round-F micro — the dead "naohouve" twin is gone:
+# _norm strips accents, so "nao" already covers "não houve compra"
+# (any string containing "naohouve" contains "nao" — the entry could
+# never match anything its shorter twin had not already caught).
 # _norm strips accents first — the "não"/"nao" pair above covers both.
 
 
@@ -118,7 +122,16 @@ def _clean_num(raw: Any) -> float | None:
         return None
     neg = s.startswith("-")
     s = s.lstrip("-")
-    if "," in s:
+    if "," in s and "." in s:
+        # [v2.0.16] deepseek 2 — BOTH separators present: the RIGHTMOST
+        # one is the decimal. EN "1,234.56" and pt-BR "1.234,56" both
+        # read right; the old comma-first branch read EN "1,234.56" as
+        # 1.23456 — a 1000× corruption on EN-formatted XLSX sheets.
+        if s.rfind(",") > s.rfind("."):
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    elif "," in s:
         s = s.replace(".", "").replace(",", ".")
     elif s.count(".") > 1:
         s = s.replace(".", "")
@@ -130,7 +143,14 @@ def _clean_num(raw: Any) -> float | None:
         # quantity or a 2-decimal price), never a thousands form (500
         # would be written "500"); only integer parts >= 1 can be
         # thousands ("1.500" → 1500).
-        if len(tail) > 2 and head.isdigit() and int(head) >= 1:
+        # [v2.0.16] openai 1 + mistral G-O3 — the tail must be EXACTLY
+        # three digits: the v2.0.15 `> 2` twin still read a 4-decimal
+        # unit-scale quantity ("1.2345" cotas — the FI/fund fractional
+        # form the preview's own 4-decimal Qtd renders) as 12345, a
+        # 10.000× position. A thousands separator always carries
+        # EXACTLY 3 digits ("1.500" = 1500; "12.345" = 12345); a
+        # 4-digit tail is a decimal. Mirrors _clean_price's own rule.
+        if (len(tail) == 3 and head.isdigit() and int(head) >= 1):
             s = head + tail
     try:
         v = float(s)
@@ -173,7 +193,15 @@ def _clean_price(raw: Any) -> float | None:
         return None
     neg = s.startswith("-")
     s = s.lstrip("-")
-    if "," in s:
+    if "," in s and "." in s:
+        # [v2.0.16] deepseek 2 — BOTH separators: the RIGHTMOST one is
+        # the decimal (the same rightmost rule as _clean_num; the old
+        # comma-first branch read EN "1,234.56" as 1.23456 — 1000× off).
+        if s.rfind(",") > s.rfind("."):
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    elif "," in s:
         s = s.replace(".", "").replace(",", ".")
     elif s.count(".") > 1:
         s = s.replace(".", "")

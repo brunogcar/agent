@@ -780,16 +780,27 @@ class HomeService:
                     # (claude 5 + mistral E-S3): the TR moves ±0,003 a
                     # month — the shared 2-decimal/5e-3 gate suppressed
                     # every real move.
-                    # [v2.0.15] deepseek 6 — the gate now equals the
-                    # DISPLAY step (5e-4): the old 5e-5 gate was tighter
-                    # than the card's 4-decimal round, so a 6e-5 move
-                    # chipped "+0,0001 p.p." while both months still
-                    # read the same "0,0501" — the chip said "moved",
-                    # the numbers said "didn't". At the display step the
-                    # chip only fires when the move is VISIBLE in the
-                    # card (real TR moves, ~±0,003, fire either way).
-                    _d = _delta(v, _prev_daily("tr"), decimals=4,
-                                threshold=5e-4)
+                    # [v2.0.15] deepseek 6 — the gate moved to the display
+                    # step (5e-4).
+                    # [v2.0.16] openai 2 + deepseek 3 — the gate is the
+                    # DISPLAY CHANGE itself: the chip fires exactly when
+                    # the card's 4-decimal read actually changes
+                    # (round(now, 4) != round(prev, 4)). The fixed 5e-4
+                    # step had two edge classes: a 0,00032 move that
+                    # CROSSED a rounding boundary (0,17206 → 0,17238
+                    # displays 0,1721 → 0,1724) was suppressed while the
+                    # card visibly changed; deepseek's own test vector
+                    # (0,17154 → 0,17160) showed the same hole. The
+                    # chip and the card can no longer disagree.
+                    _pv = _prev_daily("tr")
+                    _d = None
+                    try:
+                        if (_pv is not None
+                                and round(float(v), 4)
+                                != round(float(_pv), 4)):
+                            _d = _delta(v, _pv, decimals=4, threshold=0.0)
+                    except (TypeError, ValueError):
+                        _d = None
                     if _d:
                         kpis[-1]["delta"] = _d
             elif k == "ipca_mes":

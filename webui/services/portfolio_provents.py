@@ -395,6 +395,11 @@ def proventos_report(scope: str) -> dict[str, Any]:
 #    this module's own ladders + events join holds every piece).
 
 _AGENDA_HORIZON = timedelta(days=30)   # the "próximos 30 dias" card's window
+# [v2.0.16] deepseek 1 — a past-due payment (pay date passed, no
+# received-check anywhere in the app) stays on the Agenda for ONE
+# statement cycle reading "(pendente desde dd/mm)"; past the window it
+# reads as received (the overwhelming case) and leaves the view.
+_PAST_DUE_GRACE = timedelta(days=30)
 
 def agenda_report(scope: str) -> dict[str, Any]:
     """The 📅 Agenda view: every event still to COME for the held
@@ -415,6 +420,8 @@ def agenda_report(scope: str) -> dict[str, Any]:
     if not txs:
         return {"ok": True, "empty": "no_txs"}
     today = date.today().isoformat()
+    # [v2.0.16] the past-due grace cutoff (deepseek 1 — see the constant)
+    _past_due_cutoff = (date.today() - _PAST_DUE_GRACE).isoformat()
     user_by_id = {u["id"]: u for u in snap["users"]}
     from webui.ports import fmt_num
 
@@ -442,14 +449,28 @@ def agenda_report(scope: str) -> dict[str, Any]:
             future_ex = bool(ex and ex > today)
             future_pay = bool(pay and pay > today)
             if not (future_ex or future_pay):
-                # [v2.0.15] openai 4 — the drop is now scoped to the
+                # [v2.0.15] openai 4 — the drop is scoped to the
                 # fully-past event (ex passed AND pay passed): a PAST
                 # ex-date with NO published pay date falls through to
                 # the no-pay branch below (the entitlement is already
                 # firm — the money is coming, the date just isn't out
                 # yet). Undated events (no ex) still drop.
-                if pay or not ex:
-                    continue    # already ex and already paid (or undated)
+                # [v2.0.16] deepseek 1 — a fully-past DATED event is no
+                # longer an unconditional drop: the v2.0.13
+                # "(pendente desde dd/mm)" card suffix was UNREACHABLE
+                # (every past-pay row was dropped before the card could
+                # see it — a late payment was invisible on the one
+                # screen that exists to catch it). A past-pay row now
+                # stays for a 30-day GRACE window (the "pendente"
+                # read — the app has no received-check, so a late
+                # credit stays visible for a statement cycle); past the
+                # grace window it reads as received (the overwhelming
+                # case) and leaves the Agenda.
+                if pay:
+                    if (not ex or pay < _past_due_cutoff):
+                        continue    # credited long ago (or undated) — off
+                elif not ex:
+                    continue        # undated announcement — nothing to show
             if not pay:
                 # [v2.0.14] deepseek 6 — an ANNOUNCED event with a future
                 # ex-date but no published payment date used to vanish
@@ -643,10 +664,15 @@ def agenda_report(scope: str) -> dict[str, Any]:
         # ANNOUNCEMENTS (no published payment date) used to read the
         # empty card ("Nenhum…") while the table right below showed the
         # event — the card now names the first announcement instead.
+        # [v2.0.16] mistral G-O1 — "first" means the EARLIEST com-date,
+        # not ann[0]: every no-pay row shares the "9999-12-31" sort key,
+        # so the table's own order (ticker, account) made the card name
+        # the alphabetically-first ticker while a genuinely sooner
+        # com-date from another ticker read as later.
         ann = [r for r in rows if r.get("no_pay_date")
                and not r.get("short")]
         if ann:
-            a = ann[0]
+            a = min(ann, key=lambda r: r.get("ex") or "")
             n_ann = len(ann)
             next_value = (f"a anunciar · {a['ticker']} · com "
                           f"{a['ex_br']}")

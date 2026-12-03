@@ -1062,10 +1062,11 @@ def test_delta_threshold_and_decimal_gates(tmp_path, monkeypatch):
     assert "−" in d2["text"] and "-" not in d2["text"]
     assert d2["dir"] == -1
 
-    # [v2.0.15] deepseek 6 — a SUB-DISPLAY move chips NOTHING: the
-    # pair 0.17206 → 0.17238 moves +0.00032 (below the 5e-4 display
-    # step) and both months round to the same 4-decimal read "0,1721"
-    # — a chip there would say "moved" while the card says "didn't".
+    # [v2.0.16] openai 2 — a move that CROSSES a display boundary but is
+    # smaller than the old 5e-4 gate: 0.17206 → 0.17238 displays
+    # "0,1721" → "0,1724" (the card visibly changes) — the chip fires
+    # with the honest "+0,0003 p.p." (the v2.0.15 fixed-step gate
+    # wrongly suppressed it; the gate is now the display change itself).
     monkeypatch.setattr(homemod, "_last", lambda code: (
         {"status": "ok", "value": 0.17238, "ref_date": "2026-12-01"}
         if code == 226 else {"status": "not_synced"}))
@@ -1074,7 +1075,20 @@ def test_delta_threshold_and_decimal_gates(tmp_path, monkeypatch):
          {"ref_date": "2026-12-01", "value": 0.17238}]
         if code == 226 else []))
     kpis3, _n3, _f3 = HomeService()._kpis()
-    assert kpis3[0].get("delta") is None    # sub-display: no chip
+    d3 = kpis3[0]["delta"]
+    assert d3["text"] == "+0,0003 p.p." and d3["dir"] == 1
+
+    # the true same-display pair: 0.17206 → 0.17212 both round to
+    # "0,1721" (the card does not change) — no chip
+    monkeypatch.setattr(homemod, "_last", lambda code: (
+        {"status": "ok", "value": 0.17212, "ref_date": "2026-12-01"}
+        if code == 226 else {"status": "not_synced"}))
+    monkeypatch.setattr(homemod, "_observations", lambda code, rows: (
+        [{"ref_date": "2026-11-28", "value": 0.17206},
+         {"ref_date": "2026-12-01", "value": 0.17212}]
+        if code == 226 else []))
+    kpis4, _n4, _f4 = HomeService()._kpis()
+    assert kpis4[0].get("delta") is None    # same displayed read: no chip
 
 
 def test_macro_page_kpis_wear_the_family_ladders(monkeypatch):

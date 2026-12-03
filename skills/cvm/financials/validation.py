@@ -143,11 +143,20 @@ def _check_dre(period: dict, date_key: str) -> list[str]:
     diff_signed = _pct_diff(gross_profit, signed_expected)
 
     if diff_classic > _TOLERANCE and diff_signed > _TOLERANCE:
-        warnings.append(
+        # [v2.0.16] deepseek 5 — the warning names BOTH expectations
+        # when the cost is signed (the reader of the summary table sees
+        # that the check tested the two conventions, not just the
+        # classic identity — the signed read already lives in the
+        # Red Flags detail lines; the summary now says it too).
+        msg = (
             f"DRE {date_key}: Resultado Bruto 3.03={gross_profit:,.0f} diverges "
             f"from Receita 3.01 - COGS 3.02 = {revenue:,.0f} - {cogs:,.0f} = "
             f"{expected:,.0f} ({diff_classic * 100:.1f}% off)"
         )
+        if cogs < 0:
+            msg += (f" (na convenção com sinal, 3.01 + 3.02 = "
+                    f"{signed_expected:,.0f}, {diff_signed * 100:.1f}% off)")
+        warnings.append(msg)
     return warnings
 
 

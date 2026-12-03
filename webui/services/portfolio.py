@@ -2588,10 +2588,16 @@ class PortfolioService:
                         new_fp = (round(float(t.get("quantity") or 0.0), 6),
                                   round(float(t.get("price") or 0.0), 6))
                         if new_fp not in axis[k]:
-                            old = sorted(axis[k])[0]
+                            # [v2.0.16] mistral G-O2 — a real nota can hold
+                            # TWO same-day buys of the same ticker at
+                            # different prices; naming only sorted(...)[0]
+                            # under-reported what the book has. ALL the
+                            # key's booked pairs ride the message.
+                            olds = "; ".join(
+                                f"{q:g} @ {p:g}" for q, p in sorted(axis[k]))
                             collisions.append(
-                                f"{k[0]} {k[2]}: livro tem "
-                                f"{old[0]:g} @ {old[1]:g} · planilha traz "
+                                f"{k[0]} {k[2]}: livro tem {olds} · "
+                                f"planilha traz "
                                 f"{new_fp[0]:g} @ {new_fp[1]:g}")
                 if collisions:
                     shown = "; ".join(collisions[:3])
@@ -2607,7 +2613,8 @@ class PortfolioService:
                             f"importada: {shown}{more}. Se for correção, "
                             "use ↩️ Desfazer na nota anterior e importe a "
                             "planilha corrigida; se for uma nova compra do "
-                            "mesmo dia, importe com outro nome de arquivo."}
+                            "mesmo dia, salve o arquivo com outro nome "
+                            "(ex.: \"transacoes-tarde.csv\") e importe."}
                 rows = kept_rows
 
             # Validate every row BEFORE writing anything (all-or-nothing).

@@ -439,17 +439,38 @@ def test_v2015_rf_explain_covers_every_emitted_check(tmp_path,
     """[v2.0.15] deepseek 5 — the explanations map can never lag the
     engine: every check label the real rows carry must have an
     _RF_EXPLAIN entry (a new check name without an explanation cell
-    renders a blank row)."""
+    renders a blank row).
+
+    [v2.0.16] mistral G-B1 — the v2.0.15 twin called the REAL fetcher:
+    on any machine without memory_db/cvm/dfp.db (a clean clone, CI, or
+    the app before its first CVM sync) the build hits the unavailable
+    fallback whose placeholder row's label is "—" — the test then
+    failed deterministically while its own docstring promised the
+    fallback was tolerated. The unavailable placeholder is now skipped
+    (its "—" is not a check label); every REAL check label — the
+    engine's emitted names AND every label the analysis builders key
+    on — is asserted covered, DB or no DB."""
     from webui.services.financials import FinancialsService as FS
-    # the REAL rows from the local DFP (or the unavailable fallback) —
-    # either way, build the view and inspect the main table's labels
+    # The REAL rows from the local DFP (or the unavailable fallback —
+    # tolerated). The labels the builders key on are asserted TOO, so
+    # the guarantee holds even without the DB.
     monkeypatch.setattr(FS, "_fingerprint", staticmethod(lambda tk: None))
     out = FS().red_flags_view("PETR4")
     explain_labels = {lbl for lbl, _w, _y in FS._RF_EXPLAIN}
     emitted = []
     for r in out["sections"][0]["rows"]:
         lbl = r[0]["text"] if isinstance(r[0], dict) else r[0]
+        if lbl == "—":
+            continue    # the unavailable placeholder — not a check
         emitted.append(lbl)
+    # the analysis builders' keys are part of the emitted contract
+    for lbl in ("DRE: 3.03 = 3.01 − 3.02", "BPA: 1 = 1.01 + 1.02",
+                "BPP: 2 = 2.01 + 2.02 + 2.03",
+                "DVA: 7.08 = Σ(7.08.01-04)",
+                "ROE: PL positivo (3 últimos anos)",
+                "FCO: tendência 3 anos (não-declínio)"):
+        if lbl not in emitted:
+            emitted.append(lbl)
     missing = [l for l in emitted if l not in explain_labels]
     assert not missing, f"checks without explanation: {missing}"
 
@@ -476,3 +497,37 @@ def test_v2015_valuation_zero_ratio_is_a_value_not_a_gap(tmp_path,
     assert liq[2] == "⚠ Atenção"          # 0.0 < 1.0 — the warning fires
     nm = by_check["Margem líquida"]
     assert nm[2] == "✓ OK"               # 0.0 is NOT negative — OK reads
+
+
+def test_v2016_valuation_red_flags_kpis_sum_and_altman_wears_no_times(
+        tmp_path, monkeypatch):
+    """[v2.0.16] mistral F-O2 + F-O3 (carried from Round F): the KPI
+    trio did not sum (— Sem dado/— Sem sentido rows left Com atenção +
+    OK short of Verificações); the fourth "Sem dado" card completes the
+    read. And the Altman Z is a SCORE, not a multiple — it never wore
+    the "×" suffix."""
+    from webui.services.valuation import ValuationService
+
+    svc = ValuationService()
+
+    def _mixed_ratios(self, ticker):
+        return {"lpa": -1.5, "p_l": 2.0, "liquidez_corrente": 1.7,
+                "altman_z": 1.5}
+
+    monkeypatch.setattr(ValuationService, "_ratios", _mixed_ratios)
+    monkeypatch.setattr(ValuationService, "_fingerprint",
+                        staticmethod(lambda tk: None))
+    out = svc.red_flags("PETR4")
+    by_label = {k["label"]: k for k in out["kpis"]}
+    n = int(by_label["Verificações"]["value"])
+    warn = int(by_label["Com atenção"]["value"])
+    ok = int(by_label["OK"]["value"])
+    assert n == len(out["sections"][0]["rows"])
+    nodata_card = by_label.get("Sem dado")
+    assert nodata_card is not None
+    assert warn + ok + int(nodata_card["value"]) == n
+    # the Altman Z row reads "1,50" — the score, not "1,50×"
+    z_row = next(r for r in out["sections"][0]["rows"]
+                 if r[0] == "Altman Z-Score")
+    assert z_row[1] == "1,50"
+    assert "×" not in str(z_row[1])

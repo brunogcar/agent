@@ -554,14 +554,14 @@ def test_anual_tables_read_oldest_to_newest():
 
 
 def test_v2015_dva_table_order_is_explicitly_oldest_first(monkeypatch):
-    """[v2.0.15] The user reported the DVA table "still newest first at
-    the top" a SECOND time (2.0.14 had verified it oldest-first in code
-    and in a live render). The v1.6-era assembly relied on an UPSTREAM
-    ordering promise (the mode returns DESC → `reversed` → ASC): if the
-    mode ever returns ASC, the reversal silently flipped the table to
-    newest-first. The order no longer depends on ANY upstream promise —
-    the periods are SORTED by data_fim_exerc right here, deterministic
-    on every input order (both the DVA table AND the first table)."""
+    """[v2.0.15→v2.0.16 RENAMED INTENT] The user reported the DVA table
+    direction THREE times — the third report named the exact live state
+    ("at the top we have 2011, at the end still 2025" — tested "with
+    many companies"): the 15-exercise history reads BANK-STATEMENT
+    style, the most recent exercise at the TOP. The order stays EXPLICIT
+    (no upstream promise — sorted by data_fim_exerc right here):
+    DESCENDING for the table, ASCENDING for the chart labels (a chart's
+    x-axis is time, oldest → newest, left → right)."""
     import skills.cvm.dividends.modes.annual as annual_mode
     from webui.services.proventos import ProventosService
 
@@ -595,9 +595,19 @@ def test_v2015_dva_table_order_is_explicitly_oldest_first(monkeypatch):
                    if s.get("type") == "table"
                    and s["title"].startswith("Proventos Declarados na DVA"))
         years = [str(row[0]) for row in dva["rows"]]
-        assert years == sorted(years), f"{order}: {years}"
-        assert years[0] == "2018" and years[-1] == "2025"
-        # the FIRST table reads the same direction (oldest at top)
+        # [v2.0.16] the TABLE reads NEWEST-FIRST (2025 at the top, the
+        # oldest at the end — bank-statement style)
+        assert years == sorted(years, reverse=True), f"{order}: {years}"
+        assert years[0] == "2025" and years[-1] == "2018"
+        # the CHART reads the time-series direction (oldest → newest,
+        # left → right)
+        chart = next(s for s in r["sections"]
+                     if s.get("type") == "chart"
+                     and "DVA por Exercício" in s["title"])
+        labels = chart["chart_data"]["data"]["labels"]
+        assert labels == sorted(labels), f"{order}: {labels}"
+        # the FIRST table keeps its own oldest-first read (the timeline
+        # with the Δ% column — untouched by this round)
         first = r["sections"][0]
         fy = [str(row[0]) for row in first["rows"]]
         assert fy == sorted(fy), f"{order}: {fy}"

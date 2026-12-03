@@ -1251,9 +1251,14 @@ class ValuationService:
 
         # ── 8. Altman Z ──
         z = _num("altman_z")
+        # [v2.0.16] mistral F-O3 (carried from Round F) — the Altman Z is
+        # a SCORE, not a multiple: it never wore "×" (the _rf_x multiple
+        # form reads "2,61×"; the score reads "2,61").
         rows.append(_row(
             "Altman Z-Score", "altman_z", z,
-            None if z is None else _rf_x(z),
+            None if z is None else
+            f"{z:,.2f}".replace(",", "@@").replace(".", ",")
+                           .replace("@@", "."),
             NODATA if z is None else
             ("⚠ Distress" if z < 1.81 else
              "⚠ Zona cinzenta" if z < 2.99 else OK),
@@ -1354,6 +1359,12 @@ class ValuationService:
         n_warn = sum(1 for row in rows if str(row[2]).startswith("⚠"))
         n_ok = sum(1 for row in rows if row[2] == OK)
 
+        # [v2.0.16] mistral F-O2 (carried from Round F) — the trio did
+        # not sum: "— Sem dado"/"— Sem sentido" rows left Com atenção +
+        # OK short of Verificações (14 / 3 / 8 with 3 missing read as a
+        # bug). The fourth card names the missing reads; it only
+        # renders when there are any.
+        n_nodata = len(rows) - n_warn - n_ok
         kpis = [
             {"label": "Verificações", "value": str(len(rows)),
              "tooltip": "Checagens de valuation e risco sobre os "
@@ -1365,6 +1376,14 @@ class ValuationService:
             {"label": "OK", "value": str(n_ok),
              "tooltip": "Verificações sem alerta."},
         ]
+        if n_nodata:
+            kpis.append({
+                "label": "Sem dado", "value": str(n_nodata),
+                "tooltip": "Verificações que não puderam ser lidas — o "
+                           "indicador não existe para esta companhia "
+                           "(ou é '— Sem sentido', como o P/L com "
+                           "prejuízo). Sincronize CVM (DFP/ITR) para "
+                           "renovar os dados."})
 
         return {"ticker": tk, "status": "ok", "kpis": kpis, "sections": [{
             "type": "table",

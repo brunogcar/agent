@@ -1063,16 +1063,18 @@ def performance_report(scope: str) -> dict[str, Any]:
         # out) vanished. g_total anchors the cash-first book; once
         # anchored, the zero points after a full withdrawal append
         # honestly (the money was there, then it left).
-        g_total_early = v + balance_at(g)
+        # [v2.0.16] mistral's Round-F micro — computed ONCE now (the
+        # g_total_early twin duplicated v + balance_at(g) per grid
+        # point; the balance walk runs one time per date).
+        g_total = v + balance_at(g)
         if pat0 is None and abs(v) > 1e-9:
             pat0 = v
-        elif pat0 is None and abs(g_total_early) > 1e-9:
-            pat0 = g_total_early
+        elif pat0 is None and abs(g_total) > 1e-9:
+            pat0 = g_total
         # [v2.0.10] A grid point before the first BUY (an aporte-only
         # month) still counts: the total line starts at the aporte (100%
         # caixa) and the price line reads an honest 0 — the old
         # pat0-gate skipped the cash-only prefix an early aporte creates.
-        g_total = v + balance_at(g)
         if pat0 is None and abs(g_total) < 1e-9:
             continue            # nothing at all yet (no stock, no cash)
         curve_labels.append(g)
