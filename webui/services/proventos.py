@@ -572,6 +572,47 @@ class ProventosService:
             return None
         return total / px
 
+    def _event_value(self, tk: str, ev: dict) -> float | None:
+        """[v2.1.2] The event's estimated R$ TOTAL — rate × total de
+        ações na data de data-ex (``ex_date``, event_date the fallback).
+
+        The trio's third chart reads the VALUE of the proventos (the
+        user's ask — the Anual's own DVA chart is the template: "the
+        value of provents with stacked bar for types"), and the per-share
+        events only carry the rate; the shares engine (FRE history + the
+        B3 company_info fallback) supplies the count. The fallback
+        applies the CURRENT count backwards when FRE lacks the company,
+        so the SEASONALITY SHAPE holds while old absolute values ride a
+        named approximation (the chart description says so). None when
+        the rate or the share count is missing — the callers keep an
+        honest gap (or the R$/ação fallback) instead of a fake zero.
+        """
+        rate = ev.get("rate")
+        if rate is None:
+            return None
+        ref = ev.get("ex_date") or ev.get("event_date") or ""
+        if not ref:
+            return None
+        try:
+            from skills.cvm.calculations.engines.shares import shares_at
+            sh = shares_at(tk, ref)
+        except Exception as e:                    # pragma: no cover - engine guard
+            _log_err("proventos shares_at", e)
+            return None
+        if not sh or sh <= 0:
+            return None
+        return float(rate) * float(sh)
+
+    @staticmethod
+    def _value_unit(peak: float) -> tuple[float, str, int]:
+        """[v2.1.2] The dynamic R$ unit (the DVA chart's own
+        convention): R$ bilhões (3 dec) · R$ milhões (1 dec) · R$ (0)."""
+        if peak >= 1e9:
+            return 1e9, "R$ bilhões", 3
+        if peak >= 1e6:
+            return 1e6, "R$ milhões", 1
+        return 1.0, "R$", 0
+
     @staticmethod
     def _kpi(label: str, value: Any, spec: str, unit: str = "",
              tooltip: str = "", chip: dict | None = None) -> dict:
@@ -869,30 +910,111 @@ class ProventosService:
         # in the wrong month, against the house rule "cash credits on
         # the payment date"). pay_date first, event_date the fallback
         # (a no-date event never invents a payment month).
-        month_totals = [0.0] * 12
+        # [v2.1.2] THE $ VALUE + SIDE BY SIDE (the user's ask — the
+        # Anual IS the template: "has 3 charts side by side… Proventos
+        # Declarados na DVA por Exercício (R$ bilhões) — the value of
+        # provents with stacked bar for types… the Sazonalidade isnt
+        # side by side with the other 2 and isnt the $ value but
+        # R$/ação"): the full_row flag is GONE (the trio rides ONE
+        # fin-charts-grid, side by side like the Anual) and the chart
+        # reads the VALUE of the proventos in R$ — rate × total de
+        # ações na data-ex, stacked by type (the DVA chart's own
+        # presentation). The R$/ação read stays only as the FALLBACK
+        # when NO share count exists at all (never a fake zero).
+        month_vals = {k: [0.0] * 12 for k in
+                      ("div", "jcp", "rend", "at_monetaria", "rest", "outros")}
+        month_rates = [0.0] * 12
+        have_shares = False
         for e in events:
             if e["rate"] is None:
                 continue
             bucket_date = e.get("pay_date") or e.get("event_date")
-            if bucket_date and len(bucket_date) >= 7:
-                m = bucket_date[5:7]
-                if m.isdigit() and 1 <= int(m) <= 12:
-                    month_totals[int(m) - 1] += e["rate"]
-        if any(v > 0 for v in month_totals):
+            if not (bucket_date and len(bucket_date) >= 7):
+                continue
+            m = bucket_date[5:7]
+            if not (m.isdigit() and 1 <= int(m) <= 12):
+                continue
+            mi = int(m) - 1
+            month_rates[mi] += e["rate"]
+            val = self._event_value(tk, e)
+            if val is None:
+                continue
+            have_shares = True
+            key = e.get("type_key") or "outros"
+            if key not in month_vals:
+                key = "outros"
+            month_vals[key][mi] += val
+        month_tot = [sum(month_vals[k][i] for k in month_vals)
+                     for i in range(12)]
+        if have_shares and any(v > 0 for v in month_tot):
+            div_, unit, decimals = self._value_unit(max(month_tot))
             sections.append({
                 "type": "chart",
-                # [v2.1.1 · the trio rework] full_row — the generic
-                # renderer flushes the pair grid and gives this chart
-                # its own full-width row BELOW the pair (the DVA's own
-                # position on the Anual page — the anual template).
-                "full_row": True,
+                "title": f"Sazonalidade dos Pagamentos ({unit})",
+                "description": "VALOR TOTAL estimado pago em cada mês do "
+                               "ano, somando todo o histórico gravado e "
+                               "AGRUPADO PELA DATA DE PAGAMENTO (a data-ex "
+                               "só serve de fallback) — estimativa = valor "
+                               "por ação × total de ações na data-ex, "
+                               "empilhado por tipo como o gráfico da DVA na "
+                               "aba Anual (quando só há a contagem ATUAL de "
+                               "ações, ela é aplicada para trás: o ritmo "
+                               "mensal é fiel, os valores antigos são "
+                               "aproximados). Mostra quando a empresa "
+                               "concentra os pagamentos.",
+                "chart_data": {
+                    "type": "bar",
+                    "data": {
+                        "labels": ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
+                                   "Jul", "Ago", "Set", "Out", "Nov", "Dez"],
+                        "datasets": [
+                            {"label": "Dividendo",
+                             "data": [round(v / div_, decimals)
+                                      for v in month_vals["div"]],
+                             "backgroundColor": _C_DIVIDENDO, "borderWidth": 0},
+                            {"label": "JCP",
+                             "data": [round(v / div_, decimals)
+                                      for v in month_vals["jcp"]],
+                             "backgroundColor": _C_JCP, "borderWidth": 0},
+                            {"label": "Rendimento",
+                             "data": [round(v / div_, decimals)
+                                      for v in month_vals["rend"]],
+                             "backgroundColor": _C_RENDIMENTO, "borderWidth": 0},
+                            {"label": "Atual. Monetária",
+                             "data": [round(v / div_, decimals)
+                                      for v in month_vals["at_monetaria"]],
+                             "backgroundColor": _C_ATM, "borderWidth": 0},
+                            {"label": "Restituição",
+                             "data": [round(v / div_, decimals)
+                                      for v in month_vals["rest"]],
+                             "backgroundColor": _C_REST, "borderWidth": 0},
+                            {"label": "Outros",
+                             "data": [round(v / div_, decimals)
+                                      for v in month_vals["outros"]],
+                             "backgroundColor": _C_OUTROS, "borderWidth": 0},
+                        ],
+                    },
+                    "options": {"scales": {
+                        "x": {"stacked": True},
+                        "y": {"stacked": True, "beginAtZero": True,
+                              "title": {"text": unit}},
+                    }},
+                },
+            })
+        elif any(v > 0 for v in month_rates):
+            # the R$/ação fallback — no share count at all (the honest
+            # per-share read beats losing the seasonality)
+            sections.append({
+                "type": "chart",
                 "title": "Sazonalidade dos Pagamentos (R$/ação)",
                 "description": "Total distribuído por ação em cada mês do "
                                "ano, somando todo o histórico gravado e "
                                "AGRUPADO PELA DATA DE PAGAMENTO (a data-ex "
                                " só serve de fallback quando o pagamento "
                                "ainda não tem data) — mostra quando a "
-                               "empresa concentra os pagamentos.",
+                               "empresa concentra os pagamentos. (Sem "
+                               "contagem de ações disponível para estimar "
+                               "o valor total em R$.)",
                 "chart_data": {
                     "type": "bar",
                     "data": {
@@ -900,7 +1022,7 @@ class ProventosService:
                                    "Jul", "Ago", "Set", "Out", "Nov", "Dez"],
                         "datasets": [{
                             "label": "R$/ação por mês",
-                            "data": [round(v, 6) for v in month_totals],
+                            "data": [round(v, 6) for v in month_rates],
                             "backgroundColor": _C_JCP, "borderWidth": 0,
                         }],
                     },
@@ -1561,10 +1683,19 @@ class ProventosService:
         # months WITHOUT events stay off the axis (the gaps read the
         # cadence — the 12-month zero-floor axis above is the SELECTED
         # year's own reading).
+        # [v2.1.2] THE $ VALUE TWIN rides the payload (the user's ask:
+        # the third chart "isnt the $ value but R$/ação" — the Anual's
+        # DVA chart is the template): rate × total de ações na data-ex
+        # per event, the SAME months, ready-rendered in the dynamic R$
+        # unit (None months = no share count — honest gaps, not zeros).
         hist_labels: list[str] = []
         hist_div: list[float] = []
         hist_jcp: list[float] = []
         hist_rend: list[float] = []
+        hist_val_div: list[float | None] = []
+        hist_val_jcp: list[float | None] = []
+        hist_val_rend: list[float | None] = []
+        hist_val_any = False
         for y in years:
             for m in range(1, 13):
                 evs = [e for e in events
@@ -1580,10 +1711,52 @@ class ProventosService:
                                if (e.get("type_key") or "") == "rend")
                 if not any((dv, jc, rd)):
                     continue
+                vdv = vjc = vrd = 0.0
+                val_seen = False
+                for e in evs:
+                    val = self._event_value(tk, e)
+                    if val is None:
+                        continue
+                    val_seen = True
+                    tk_key = e.get("type_key") or ""
+                    if tk_key == "div":
+                        vdv += val
+                    elif tk_key == "jcp":
+                        vjc += val
+                    elif tk_key == "rend":
+                        vrd += val
                 hist_labels.append(f"{m:02d}/{y}")
                 hist_div.append(round(dv, 6))
                 hist_jcp.append(round(jc, 6))
                 hist_rend.append(round(rd, 6))
+                if val_seen:
+                    hist_val_any = True
+                    hist_val_div.append(round(vdv, 2))
+                    hist_val_jcp.append(round(vjc, 2))
+                    hist_val_rend.append(round(vrd, 2))
+                else:
+                    hist_val_div.append(None)
+                    hist_val_jcp.append(None)
+                    hist_val_rend.append(None)
+        # the R$ twin's dynamic unit (only when at least one month has
+        # a value) — server-side divided, client-render ready
+        hist_unit = ""
+        hist_divisor = 1.0
+        if hist_val_any:
+            peak = max(
+                (d or 0.0) + (j or 0.0) + (r or 0.0)
+                for d, j, r in zip(hist_val_div, hist_val_jcp,
+                                   hist_val_rend))
+            hist_divisor, hist_unit, hist_dec = self._value_unit(peak)
+            hist_val_div = [None if v is None else round(v / hist_divisor,
+                                                         hist_dec)
+                            for v in hist_val_div]
+            hist_val_jcp = [None if v is None else round(v / hist_divisor,
+                                                         hist_dec)
+                            for v in hist_val_jcp]
+            hist_val_rend = [None if v is None else round(v / hist_divisor,
+                                                         hist_dec)
+                             for v in hist_val_rend]
         return {
             "ticker": tk,
             "status": "ok",
@@ -1595,6 +1768,15 @@ class ProventosService:
                         "rend": _C_RENDIMENTO, "outros": _C_OUTROS},
             # [v2.1.1] the history composition — the stacked-by-type
             # monthly cut of the WHOLE recorded history (chart 3's data).
+            # [v2.1.2] the value twin — the same months in R$
+            # (estimativa rate × ações; None = gap), already divided
+            # into `value_unit`; `value` present only when any month
+            # has a share count (the client renders the R$/ação series
+            # as the fallback).
             "history": {"labels": hist_labels,
-                        "div": hist_div, "jcp": hist_jcp, "rend": hist_rend},
+                        "div": hist_div, "jcp": hist_jcp, "rend": hist_rend,
+                        "value": ({"div": hist_val_div, "jcp": hist_val_jcp,
+                                   "rend": hist_val_rend}
+                                  if hist_val_any else None),
+                        "value_unit": hist_unit},
         }

@@ -5435,13 +5435,40 @@ function renderProvSubtab(sub, panel, data) {
 // (stacked by type, renamed "Composição Mensal por Tipo" to pair
 // 1:1 with the Anual's own) and (2) the yield line, SIDE BY SIDE in
 // one fin-charts-grid (the Anual's own pair layout), then (3) the
-// whole-history MONTHLY composition below (the Anual's "Composição
-// Anual por Tipo" with monthly data instead — every event-bearing
-// month, MM/AAAA), full width like the Anual's DVA.
+// whole-history MONTHLY composition (the Anual's "Composição Anual
+// por Tipo" with monthly data instead — every event-bearing month,
+// MM/AAAA).
+// [v2.1.2] ALL THREE SIDE BY SIDE, ONE GRID (the user's ask — the
+// Anual IS the template: "has 3 charts side by side"): the histórico
+// card JOINS the pair's own fin-charts-grid (its own grid row is
+// GONE), AND it reads the VALUE of the proventos in R$ (the payload's
+// history.value twin — rate × total de ações, the DVA chart's own
+// presentation) with the R$/ação series as the fallback when no
+// share count exists. The yield line keeps its gaps honest but the
+// LINE SHOWS (spanGaps) — "even if its not continuos, show line".
 function renderProvMensal(panel, data) {
   panel._provMensal = data;
   var years = data.years || [];
   var year = data.year || (years[0] || '');
+  var hist = data.history || {};
+  var histVal = hist.value || null;
+  var histUnit = hist.value_unit || '';
+  // the chart-3 title reads the VALUE mode when the twin exists (the
+  // same title contract the Anual's DVA chart carries).
+  var histTitle = histVal
+    ? 'Composição Mensal por Tipo — Histórico (' + valEsc(histUnit) + ')'
+    : 'Composição Mensal por Tipo — Histórico (R$/ação)';
+  var histDesc = histVal
+    ? 'Todo o histórico gravado, um mês por barra (MM/AAAA) — o VALOR ' +
+      'TOTAL estimado distribuído por mês (valor por ação × total de ' +
+      'ações na data-ex, empilhado por tipo — o gráfico da DVA da aba ' +
+      'Anual, com dados mensais). Meses sem contagem de ações ficam ' +
+      'SEM barra (dado ausente não é zero); meses sem provento ficam ' +
+      'fora do eixo (o vão entre as barras É o ritmo).'
+    : 'Todo o histórico gravado, um mês por barra ' +
+      '(MM/AAAA, empilhado por tipo) — a Composição Anual por Tipo da aba ' +
+      'Anual, com dados mensais: os meses sem provento ficam fora do eixo ' +
+      '(o vão entre as barras É o ritmo).';
   var h = '<div class="cart-ir-bar">' +
     '<label class="cart-year-picker">Ano ' +
     '<select id="prov-mensal-sel">' +
@@ -5453,9 +5480,8 @@ function renderProvMensal(panel, data) {
     'tudo se adapta.</span></div>' +
     '<div id="prov-mensal-body">' +
     provMensalBodyHtml(data, year) + '</div>' +
-    // [v2.1.1] The charts 1+2 ride ONE fin-charts-grid — side by side,
-    // the Anual subtab's own pair layout ("make those charts side by
-    // side as on anual").
+    // [v2.1.2] The TRIO rides ONE fin-charts-grid — all three side by
+    // side, the Anual template's own layout.
     '<div class="fin-charts-grid val-charts">' +
     '<div class="chart-section fin-chart-card"><div class="chart-header">' +
     '<div class="reg-title" id="prov-mensal-c-title">Composição Mensal por Tipo (R$/ação) — ' +
@@ -5469,23 +5495,13 @@ function renderProvMensal(panel, data) {
     valEsc(year) + '</div>' +
     '<div class="val-desc">Total do mês ÷ último fechamento do mês (o ' +
     'yield da tabela, agora em linha — os meses sem preço ficam SEM ' +
-    'ponto: dado ausente não é zero).</div></div>' +
+    'ponto e a linha liga os que existem: dado ausente não é zero).</div></div>' +
     '<div class="chart-container"><canvas id="prov-mensal-yield"></canvas>' +
     '</div></div>' +
-    '</div>' +
-    // [v2.1.1] Chart 3 — the Anual composition's monthly twin: the
-    // WHOLE recorded history, one stacked bar per event-bearing month
-    // (the same data the Anual subtab aggregates by year, re-cut
-    // month by month). Full width, the DVA's own position below the
-    // side-by-side pair.
-    '<div class="fin-charts-grid val-charts">' +
     '<div class="chart-section fin-chart-card"><div class="chart-header">' +
-    '<div class="reg-title">Composição Mensal por Tipo — Histórico (R$/ação)</div>' +
-    '<div class="val-desc">Todo o histórico gravado, um mês por barra ' +
-    '(MM/AAAA, empilhado por tipo) — a Composição Anual por Tipo da aba ' +
-    'Anual, com dados mensais: os meses sem provento ficam fora do eixo ' +
-    '(o vão entre as barras É o ritmo).</div></div>' +
-    '<div class="chart-container" style="height: 300px;"><canvas id="prov-mensal-hist"></canvas>' +
+    '<div class="reg-title" id="prov-mensal-h-title">' + histTitle + '</div>' +
+    '<div class="val-desc">' + histDesc + '</div></div>' +
+    '<div class="chart-container"><canvas id="prov-mensal-hist"></canvas>' +
     '</div></div>' +
     '</div>';
   panel.innerHTML = h;
@@ -5629,8 +5645,25 @@ function provMensalChart(panel, year) {
   }
   // [v2.1.0] The yield line — the Anual subtab's "Yield de cada ano",
   // cut per month for the selected year.
+  // [v2.1.2] TWO contract fixes: (1) spanGaps — the user's ask ("even
+  // if its not continuos, show line"): the months without a closing
+  // price stay null (a gap is honest — dado ausente não é zero) but
+  // the LINE CONNECTS the points that exist; (2) openai 1.3 — the
+  // two-point minimum: fewer than 2 valid observations is not a
+  // time-series, the canvas renders the PT-BR empty state IN PLACE
+  // (the trio's layout position preserved, no chart manufactured).
+  var validYieldPoints = yldS.filter(function(v) {
+    return v !== null && v !== undefined && isFinite(v);
+  }).length;
   var yldCanvas = panel.querySelector('#prov-mensal-yield');
-  if (yldCanvas && typeof Chart !== 'undefined') {
+  if (yldCanvas && validYieldPoints < 2) {
+    var yldBox = yldCanvas.closest('.chart-container');
+    if (yldBox) {
+      yldBox.innerHTML = '<div class="prov-chart-empty">💡 Sem preços de ' +
+        'fechamento suficientes para desenhar o yield do mês — o gráfico ' +
+        'precisa de pelo menos 2 meses com fechamento.</div>';
+    }
+  } else if (yldCanvas && typeof Chart !== 'undefined') {
     if (yldCanvas._chart) yldCanvas._chart.destroy();
     yldCanvas._chart = new Chart(yldCanvas.getContext('2d'), {
       type: 'line',
@@ -5640,7 +5673,7 @@ function provMensalChart(panel, year) {
           label: 'Yield no mês (%)', data: yldS,
           borderColor: '#16a34a', tension: 0.25,
           backgroundColor: 'rgba(22, 163, 74, 0.12)', fill: true,
-          spanGaps: false,
+          spanGaps: true,
         }],
       },
       options: {
@@ -5657,20 +5690,30 @@ function provMensalChart(panel, year) {
   // [v2.1.1] Chart 3 — the whole-history monthly composition (the
   // Anual composition's monthly twin; static per payload, mounted
   // once — the year selector doesn't touch it).
+  // [v2.1.2] THE $ VALUE MODE: when the payload's history.value twin
+  // exists (rate × total de ações, the DVA chart's own presentation),
+  // the bars read the VALUE in R$ — None months (no share count) stay
+  // SEM barra (Chart.js gaps, honest) — the R$/ação series is the
+  // fallback only when no value exists at all.
   var hist = data.history || {};
+  var histVal = hist.value || null;
   var histCanvas = panel.querySelector('#prov-mensal-hist');
   if (histCanvas && typeof Chart !== 'undefined' && (hist.labels || []).length) {
     if (histCanvas._chart) histCanvas._chart.destroy();
+    var histData = histVal
+      ? { div: histVal.div || [], jcp: histVal.jcp || [],
+          rend: histVal.rend || [] }
+      : { div: hist.div || [], jcp: hist.jcp || [], rend: hist.rend || [] };
     histCanvas._chart = new Chart(histCanvas.getContext('2d'), {
       type: 'bar',
       data: {
         labels: hist.labels,
         datasets: [
-          { label: 'Dividendo', data: hist.div || [],
+          { label: 'Dividendo', data: histData.div,
             backgroundColor: pal.div || '#F9CEA2', borderWidth: 0 },
-          { label: 'JCP', data: hist.jcp || [],
+          { label: 'JCP', data: histData.jcp,
             backgroundColor: pal.jcp || '#ECA6A6', borderWidth: 0 },
-          { label: 'Rendimento', data: hist.rend || [],
+          { label: 'Rendimento', data: histData.rend,
             backgroundColor: pal.rend || '#DCB1C4', borderWidth: 0 },
         ],
       },
@@ -9482,6 +9525,16 @@ function painelSpanFor(e, cols) {
 }
 
 function packPainelLayout(entries, cols, keepPositions) {
+  // [v2.1.2] openai 1.5 — NO INPUT MUTATION (the Python _pack_layout's
+  // own contract, mirrored): the entries are cloned at the boundary, so
+  // a caller that passes its live layout (a preview, a what-if) never
+  // has its coordinates/flags written by the packer. The two current
+  // callers already protected themselves (applyPainelLayout clones;
+  // syncLayoutFromLists builds fresh entries) — the helper itself now
+  // owns the contract.
+  entries = (entries || []).map(function(e) {
+    return Object.assign({}, e);
+  });
   cols = Math.max(2, parseInt(cols, 10) || 8);
   var occ = {};                       // row -> {col: true}
   function free(row, col, span, rspan) {
@@ -9545,10 +9598,11 @@ function packPainelLayout(entries, cols, keepPositions) {
   return entries;
 }
 
-// The first free cell AT OR AFTER a target (row, col) — the drag's
-// placement resolution: a drop lands exactly where you release it when
-// that spot is free, or at the NEXT free spot to the right/below
-// (row-major from the target) when it is not. Predictable, physical.
+// The first free cell AT OR AFTER a target (row, col) — the placement
+// resolution the eviction flow reuses: a spot lands exactly where you
+// release it when that spot is free, or at the NEXT free spot to the
+// right/below (row-major from the target) when it is not. Predictable,
+// physical.
 function painelFirstFreeFrom(others, cols, span, rspan, target) {
   var occ = {};
   others.forEach(function(e) {
@@ -9575,6 +9629,54 @@ function painelFirstFreeFrom(others, cols, span, rspan, target) {
   }
 }
 
+// [v2.1.2] THE EVICT-AND-PLACE DROP — the user's report ("its hard to
+// move around, specially the bigger widgets"): the v2.1.1 flow placed
+// the dragged card at the FIRST FREE footprint at/after the pointer,
+// and a big footprint (the 4,5-row ranking card) is rarely free — the
+// card flew far from the pointer, the live preview jumped, and the
+// drop landed somewhere you never pointed at. The drop now lands the
+// card AT the pointer's cell (the footprint clamped to the live
+// columns — a 3-wide card pointed at the right edge reads flush
+// right): the widgets its footprint COVERS get EVICTED — each to the
+// first free spot at/after its OWN position (row-major reading order,
+// deterministic) — and everything else stays exactly where it is.
+// Physical: you put the card where you point, the covered ones make
+// room. The drop below the occupied band still appends (row clamp —
+// no victims there).
+function painelPlaceAt(layout, me, target, cols) {
+  var span = painelSpanFor(me, cols);
+  var rspan = painelTracks(me);
+  var col = Math.max(1, Math.min(target.col, cols - span + 1));
+  if (span >= cols) col = 1;            // full-width owns the whole row
+  var row = Math.max(1, target.row);
+  // the victims — every other widget whose footprint intersects mine
+  var victims = [];
+  (layout || []).forEach(function(x) {
+    if (!x || x === me || x.id === me.id) return;
+    var s = painelSpanFor(x, cols), rs = painelTracks(x);
+    var xr = x.row || 1, xc = x.col || 1;
+    if (xr < row + rspan && xr + rs > row &&
+        xc < col + span && xc + s > col) victims.push(x);
+  });
+  me.row = row; me.col = col;
+  // evict in reading order — each victim flows to the first free spot
+  // from its own position; the dragged card and the earlier victims
+  // already count as placed.
+  victims.sort(function(a, b) {
+    return (a.row || 1) - (b.row || 1) ||
+      (a.col || 1) - (b.col || 1) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  });
+  victims.forEach(function(v) {
+    var s = painelSpanFor(v, cols), rs = painelTracks(v);
+    var others = (layout || []).filter(function(x) { return x !== v; });
+    var spot = painelFirstFreeFrom(others, cols, s, rs,
+                                   { row: v.row || 1, col: v.col || 1 });
+    v.row = spot.row; v.col = spot.col;
+  });
+  return layout;
+}
+
 // Apply the layout to the rendered cards (grid-row / grid-column inline
 // styles — the mobile breakpoint overrides them via !important, the
 // coordinates stay desktop-only). [v2.1.1] The SAVED positions are the
@@ -9594,14 +9696,20 @@ function applyPainelLayout() {
     for (var k in x) c[k] = x[k];
     return c;
   });
-  packPainelLayout(work, cols, true);
-  window._pnlApplied = work;
+  // [v2.1.2] openai 1.5's own catch: the packer NO LONGER mutates its
+  // input (it clones at the boundary and returns the packed copies) —
+  // the RESOLVED layout is the RETURN VALUE (the v2.1.1 code read
+  // `work` back and every card collapsed to (1,1) the moment the
+  // no-mutation contract landed; the browser E2E caught it).
+  window._pnlApplied = packPainelLayout(work, cols, true);
   var nodes = grid.querySelectorAll('[data-painel-id]');
   var byId = {};
   for (var i = 0; i < nodes.length; i++) {
     byId[nodes[i].getAttribute('data-painel-id')] = nodes[i];
   }
-  work.forEach(function(e) {
+  // the RESOLVED set drives the styles (the return value — never the
+  // unplaced `work` twin; the E2E-caught regression's second half).
+  window._pnlApplied.forEach(function(e) {
     var el = byId[e.id];
     if (!el) return;
     var span = painelSpanFor(e, cols);
@@ -9730,7 +9838,23 @@ function painelDragCommit() {
   fetch('/api/webui/settings', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ 'painel.layout': layout })
+    // [v2.1.2] mistral L-O5 — the legacy slices ride the drag commit's
+    // own PUT (derived from the flat order's section prefixes): a user
+    // who arranges EXCLUSIVELY by dragging leaves the seed fresh too —
+    // delete painel.layout = reset to what you SEE, never to a
+    // months-old order.
+    body: JSON.stringify({
+      'painel.layout': layout,
+      'home.kpis': layout.filter(function(e) {
+        return e.id.indexOf('macro:') === 0;
+      }).map(function(e) { return e.id.slice(6); }),
+      'home.ticker_kpis': layout.filter(function(e) {
+        return e.id.indexOf('ticker:') === 0;
+      }).map(function(e) { return e.id.slice(7); }),
+      'home.cards': layout.filter(function(e) {
+        return e.id.indexOf('ranking:') === 0;
+      }).map(function(e) { return e.id.slice(8); }),
+    })
   })
     .then(function(r) { return r.json(); })
     .then(function(j) {
@@ -9782,17 +9906,16 @@ function initPainelDrag() {
     e.preventDefault();                    // allow the drop
     var layout = (window._homeData && window._homeData.layout) || [];
     var me = null;
-    var others = [];
     layout.forEach(function(x) {
-      if (x.id === _pnlDrag.entryId) me = x; else others.push(x);
+      if (x.id === _pnlDrag.entryId) me = x;
     });
     if (!me) return;
     var cols = homeGridCols();
     var target = painelCellFromPointer(e);
-    var spot = painelFirstFreeFrom(others, cols,
-                                   painelSpanFor(me, cols),
-                                   painelTracks(me), target);
-    me.row = spot.row; me.col = spot.col;
+    // [v2.1.2] the evict-and-place preview: the card snaps AT the
+    // pointer's cell (never a far-off first-free flight) and the
+    // covered widgets flow live — the drop commits exactly this.
+    painelPlaceAt(layout, me, target, cols);
     applyPainelLayout();
   });
 
@@ -15176,7 +15299,7 @@ function watchSortedRows(rows, cols) {
 // The icon in the Painel's TOP-RIGHT corner ("make management box with
 // icon in the top right corner to settle painel settings") opens a modal
 // with the three managed things:
-//   📊 KPIs de tickers   home.ticker_kpis — arrange (▲▼) / add / remove,
+//   📊 KPIs de tickers   home.ticker_kpis — arrange (⠿) / add / remove,
 //                        ANY share-like instrument (ações, FIIs, ETFs,
 //                        BDRs) — the quote cards render in their OWN
 //                        medium-sized grid between the macro KPIs and
@@ -15187,8 +15310,12 @@ function watchSortedRows(rows, cols) {
 //                        to add) — the Mercado families' new KPIs live
 //                        there (CDI, Meta Selic, INPC, Poupança).
 //   🃏 Cards de ranking  home.cards — which boxes show (☑) and in what
-//                        ORDER (▲▼); the hidden ones wait below with a
-//                        + to come back (at the end of the row).
+//                        ORDER; the hidden ones wait below with a
+//                        + to come back.
+//   [v2.1.2] THE ▲▼ ARE GONE from the four widget sections (the grid
+//                        owns the positions — drag the cards there);
+//                        the ⭐ TABLE's columns keep their own arrows
+//                        (a table column IS a 1-D order).
 //   ⭐ Tickers Observados the watchlist — managed IN the Painel now (the
 //                        old "Gerenciar" link detoured through Carteira).
 // Every mutation saves IMMEDIATELY (the carteira manage-modal precedent
@@ -15298,13 +15425,23 @@ function initHomeManage() {
   //   (macro → ticker → ranking → alert), so the next ⚙️ save silently
   //   destroyed any cross-section drag arrangement. Now: walk the
   //   SAVED flat order; every SECTION SLOT refills with the section's
-  //   next member in the list's CURRENT order — a ▲▼/🗑️/＋ reorder
+  //   next member in the list's CURRENT order — a 🗑️/＋/⠿ reorder
   //   applies IN PLACE, the cross-section arrangement preserved.
-  // · the E2E catch — the slot refill is also what makes ▲▼ VISIBLE on
-  //   the grid (the mutation used to write only the legacy slice; the
-  //   flat layout kept the old order and the Painel never moved).
+  // · the E2E catch — the slot refill is also what makes a ⚙️ reorder
+  //   VISIBLE on the grid (the mutation used to write only the legacy
+  //   slice; the flat layout kept the old order and the Painel never
+  //   moved).
   // Newly added ids (the Ocultos + buttons, the add input) ride at the
   // END of the flat order; removed ids never emit.
+  // [v2.1.2] THE RESET BUG (the user's report: "every time i add new
+  // widget, the entire grid resets, so i have to rearrange everything
+  // again"): the old rebuild zeroed EVERY entry's row/col and packed
+  // first-fit — one ➕ and the whole hand-built arrangement was gone.
+  // The rebuild now PRESERVES each id's SAVED position (posOf below)
+  // and packs with keepPositions — placed widgets keep their spots,
+  // the NEW id rides unplaced (row/col 0) and flows into the FIRST
+  // FREE cell. A removed widget leaves its hole behind (nothing else
+  // moves); a re-added one comes back at the first free slot.
   function syncLayoutFromLists() {
     var queues = {
       'macro': st.kpiKeys.map(function(k) { return 'macro:' + k; }),
@@ -15316,16 +15453,23 @@ function initHomeManage() {
     Object.keys(queues).forEach(function(sec) {
       queues[sec].forEach(function(id) { want[id] = true; });
     });
+    // the saved positions per id — the WHOLE point of this round: an
+    // add/remove/reorder in the ⚙️ box must never move a placed card.
+    var posOf = {};
+    (st.layout || []).forEach(function(e) {
+      if (e && e.id) posOf[e.id] = { row: e.row || 0, col: e.col || 0 };
+    });
     var next = { macro: 0, ticker: 0, ranking: 0, alert: 0 };
     var entries = [];
     var seen = {};
     function pushEntry(id) {
       if (seen[id]) return;
       seen[id] = true;
+      var pos = posOf[id] || { row: 0, col: 0 };
       entries.push({
         id: id,
         section: (id.split(':', 2)[0]) || 'macro',
-        row: 0, col: 0,
+        row: pos.row, col: pos.col,
         width: widthFor(id),
         height: heightFor(id),
       });
@@ -15345,7 +15489,7 @@ function initHomeManage() {
     Object.keys(queues).forEach(function(sec) {
       queues[sec].forEach(function(id) { pushEntry(id); });
     });
-    st.layout = packPainelLayout(entries, homeGridCols());
+    st.layout = packPainelLayout(entries, homeGridCols(), true);
   }
 
   // [v2.1.0] saveLayout PUTs the flat painel.layout (the widget truth)
@@ -15417,6 +15561,13 @@ function initHomeManage() {
     return key;
   }
 
+  // [v2.1.2] THE ARROWS LEFT THE GRID WIDGETS (the user's call: "▲▼ i
+  // dont think those arrows are usefull anymore, since its a grid now"):
+  // the four widget sections (macro/ticker/ranking/alert) position by
+  // DRAGGING on the grid itself — the ▲▼ there reordered a reading
+  // order nobody could see, so they are GONE. The ⭐ TABLE's column
+  // rows keep theirs (a table column IS a 1-D order — the arrows still
+  // mean exactly what they say there).
   function moveBtns(list, i, attr) {
     return '<button class="cart-icon-btn" data-hm-up="' + attr + i + '"' +
         (i === 0 ? ' disabled' : '') + ' title="▲ Mover para cima">▲</button>' +
@@ -15505,13 +15656,15 @@ function initHomeManage() {
       .map(function(c) { return c.key; })
       .filter(function(k) { return st.kpiKeys.indexOf(k) < 0; });
     h += '<section class="cart-manage-sec" data-hm-sec="macro"><h4>📈 KPIs macro</h4>' +
-      '<p class="cart-muted">💡 Os KPIs do Painel, em ordem — ▲▼ ou ' +
-      'arrastando pelo ⠿ (as opções novas vêm das famílias do Mercado: ' +
-      'CDI e Meta Selic (Juros), INPC (Inflação) e Poupança). Largura e ' +
-      'altura do grid: S/M/L/Full colunas × 1,0–9,0 linhas em passos de ' +
-      '0,5 (o padrão macro é 1 linha — 3 📈 empilham ao lado de 1 📊 ' +
-      'ticker; o padrão do 🃏 ranking é 4,5 — 1,5 📊 — os 10 itens ' +
-      'cabem sem sobra).</p>';
+      '<p class="cart-muted">💡 Os KPIs do Painel — a ORDEM aqui é a de ' +
+      'leitura (a pilha do celular e o empilhamento de reserva); no ' +
+      'desktop a POSIÇÃO é a do grid: arraste o card no próprio Painel ' +
+      '(as opções novas vêm das famílias do Mercado: CDI e Meta Selic ' +
+      '(Juros), INPC (Inflação) e Poupança). Largura e altura do grid: ' +
+      'S/M/L/Full colunas × 1,0–9,0 linhas em passos de 0,5 (o padrão ' +
+      'macro é 1 linha — 3 📈 empilham ao lado de 1 📊 ticker; o padrão ' +
+      'do 🃏 ranking é 4,5 — 1,5 📊 — os 10 itens cabem sem sobra). ' +
+      'Adicionar/ocultar aqui NUNCA mexe nas posições do grid.</p>';
     h += st.kpiKeys.length
       ? '<ul class="cart-manage-list" data-hm-list="macro">' + st.kpiKeys.map(function(k, i) {
           return '<li data-hm-key="' + esc(k) + '">' + dragHandle() +
@@ -15519,7 +15672,6 @@ function initHomeManage() {
             '<input type="checkbox" checked data-hm-macro="' + esc(k) + '">' +
             '<span class="cart-mname">' + esc(kpiTitle(k)) + '</span></label>' +
             '<span class="cart-actions">' + sizeControls('macro:' + k) +
-            moveBtns(st.kpiKeys, i, 'm') +
             '<button class="cart-icon-btn" data-hm-del-m="' + i +
             '" title="🗑️ Ocultar KPI">🗑️</button></span></li>';
         }).join('') + '</ul>'
@@ -15548,7 +15700,6 @@ function initHomeManage() {
           return '<li data-hm-key="' + esc(tk) + '">' + dragHandle() +
             '<span class="cart-mname cart-tk">' + esc(tk) + '</span>' +
             '<span class="cart-actions">' + sizeControls('ticker:' + tk) +
-            moveBtns(st.kpis, i, 'k') +
             '<button class="cart-icon-btn" data-hm-del-k="' + i +
             '" title="🗑️ Remover KPI">🗑️</button></span></li>';
         }).join('') + '</ul>'
@@ -15561,8 +15712,9 @@ function initHomeManage() {
       .map(function(c) { return c.key; })
       .filter(function(k) { return st.cards.indexOf(k) < 0; });
     h += '<section class="cart-manage-sec" data-hm-sec="cards"><h4>🃏 Cards de ranking</h4>' +
-      '<p class="cart-muted">💡 Marque as caixas que aparecem no Painel e ' +
-      'ordene com ▲▼ ou arrastando pelo ⠿ — cada mudança salva na hora.</p>';
+      '<p class="cart-muted">💡 Marque as caixas que aparecem no Painel ' +
+      'e ordene com ⠿ (a ordem de leitura) — a posição no grid é a do ' +
+      'próprio Painel (arraste o card). Cada mudança salva na hora.</p>';
     h += st.cards.length
       ? '<ul class="cart-manage-list" data-hm-list="cards">' + st.cards.map(function(k, i) {
           return '<li data-hm-key="' + esc(k) + '">' + dragHandle() +
@@ -15570,7 +15722,6 @@ function initHomeManage() {
             '<input type="checkbox" checked data-hm-card="' + esc(k) + '">' +
             '<span class="cart-mname">' + esc(title(k)) + '</span></label>' +
             '<span class="cart-actions">' + sizeControls('ranking:' + k) +
-            moveBtns(st.cards, i, 'c') +
             '<button class="cart-icon-btn" data-hm-del-c="' + i +
             '" title="🗑️ Ocultar card">🗑️</button></span></li>';
         }).join('') + '</ul>'
@@ -15609,7 +15760,6 @@ function initHomeManage() {
             '<input type="checkbox" checked data-hm-alert="' + esc(k) + '">' +
             '<span class="cart-mname">' + esc(alertTitle(k)) + '</span></label>' +
             '<span class="cart-actions">' + sizeControls('alert:' + k) +
-            moveBtns(st.alerts, i, 'a') +
             '<button class="cart-icon-btn" data-hm-del-a="' + i +
             '" title="🗑️ Ocultar aviso">🗑️</button></span></li>';
         }).join('') + '</ul>'
@@ -15805,8 +15955,8 @@ function initHomeManage() {
         .catch(function() { msg('Erro ao adicionar.'); });
       return;
     } else if (t.hasAttribute('data-hm-up') || t.hasAttribute('data-hm-down')) {
-      // attr value: 'k<idx>' (kpis), 'c<idx>' (cards), 'm<idx>' (macro),
-      // 'a<idx>' (avisos) or 'w<idx>' (the ⭐ table's columns — [v2.0.18])
+      // [v2.1.2] ONLY the ⭐ table's columns carry the arrows now (the
+      // widget sections reorder by ⠿/grid-drag — attr value: 'w<idx>').
       var down = t.hasAttribute('data-hm-down');
       var attr = t.getAttribute('data-hm-up') !== null ? 'data-hm-up' : 'data-hm-down';
       var prefix = t.getAttribute(attr).charAt(0);
@@ -15881,6 +16031,12 @@ function initHomeManage() {
     // by id through every other mutation too).
     // [v2.1.1] the HEIGHT SELECT (row units 1–8) shares the flow.
     if (cb.hasAttribute('data-hm-size')) {
+      // [v2.1.2] openai 1.2 — A FRESH GRID initializes FIRST (the
+      // height select's own contract, mirrored): the old flow looked
+      // st.layout up before the rebuild, so the FIRST width change on
+      // a fresh grid found nothing to write and the choice was lost
+      // (putLayout's rebuild happened only afterward).
+      if (!(st.layout && st.layout.length)) syncLayoutFromLists();
       var sid = cb.getAttribute('data-hm-size');
       for (var si = 0; si < st.layout.length; si++) {
         if (st.layout[si] && st.layout[si].id === sid) {

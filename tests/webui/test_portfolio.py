@@ -1094,3 +1094,65 @@ def test_v211_darf_paid_registry_roundtrip(client):
     m3 = next(m for u in ir3["users"] for m in u["months"]
               if m["month"] == month["month"])
     assert m3["darf_paid"] is False
+
+
+# ═══ [v2.1.2] THE REGISTRY SURVIVES THE RELOAD (openai 1.1 + mistral L-O1) ══
+
+def test_v212_darf_registry_survives_the_store_reload(tmp_path, monkeypatch):
+    """[v2.1.2] Both v2.1.1 reviews PROVED this one: the registry's only
+    writer stores the user id as the STRING uuid hex the whole app keys
+    on (routes coerce str; set_darf_paid appends it verbatim), but
+    _parse_store's guard demanded an INT — every real payment record
+    was discarded at the next parse (app restart, any _maybe_reload
+    re-read), the ✓ pago mark evaporated and the ⚠️ card re-alarmed on
+    paid months. The persistence contract is pinned HERE: mark →
+    serialize → re-parse → the payment is still there (the in-memory
+    roundtrip test above never re-parses — that is exactly the gap the
+    reviews named)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod, "_quotes_for",
+                        lambda tickers: {"status": "ok",
+                                         "session_date": "2026-11-21",
+                                         "symbols": []})
+    pf = pfmod.PortfolioService()
+    monkeypatch.setattr(pfmod, "_portfolio_service", pf)
+    u = pf.create_user({"name": "Ana"})["user"]
+    aid = pf.create_account({"user_id": u["id"], "name": "P"})["account"]["id"]
+    for body in (
+        {"account_id": aid, "ticker": "PETR4", "type": "buy",
+         "quantity": 1000, "price": 20.0, "fees": 0.0, "date": "2026-01-05"},
+        {"account_id": aid, "ticker": "PETR4", "type": "sell",
+         "quantity": 1000, "price": 25.0, "fees": 0.0, "date": "2026-02-10"},
+    ):
+        assert pf.create_tx(body)["ok"]
+
+    from webui.services.ir_helper import ir_report
+    rep = ir_report("all")
+    month = next(m["month"] for mu in rep["users"] if mu["user_id"] == u["id"]
+                 for m in mu["months"] if m.get("darfs"))
+    assert pf.set_darf_paid(u["id"], month, True)["ok"]
+
+    # the stored entry carries the STRING id the writer actually writes
+    snap = pf._snapshot()
+    paid = [p for p in snap["ir_darfs_paid"] if p.get("month") == month]
+    assert paid and paid[0]["user"] == u["id"]
+    assert isinstance(paid[0]["user"], str)
+
+    # THE RESTART CONTRACT — serialize → re-parse → still there
+    reloaded = pfmod._parse_store(snap)
+    assert (u["id"], month) in {
+        (p["user"], p["month"]) for p in reloaded["ir_darfs_paid"]}
+
+    # the guard's own edges: a bool is never an int id; the empty string
+    # is never a str id; a bad month drops; a legacy int stays readable
+    reloaded2 = pfmod._parse_store({
+        **snap,
+        "ir_darfs_paid": [
+            {"user": True, "month": "2026-02"},
+            {"user": "", "month": "2026-02"},
+            {"user": u["id"], "month": "26-02"},      # not YYYY-MM
+            {"user": 7, "month": "2026-02"},          # legacy int
+        ]})
+    assert reloaded2["ir_darfs_paid"] == [{"user": 7, "month": "2026-02"}]

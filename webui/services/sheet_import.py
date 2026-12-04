@@ -134,6 +134,14 @@ def _clean_num(raw: Any) -> float | None:
     elif "," in s:
         s = s.replace(".", "").replace(",", ".")
     elif s.count(".") > 1:
+        # [v2.1.2] qwen 2 — multi-dot WITHOUT a comma is only the STRICT
+        # pt-BR thousands form (1-3 digits, then groups of exactly 3:
+        # "1.234.567" = 1234567). Anything else ("1.234.56", "1.2345.6",
+        # a PDF-paste fragment) FAILS CLOSED (None → the row error the
+        # field's own missing-value path raises) — silently stripping
+        # every dot booked a 1000× position.
+        if not re.fullmatch(r"\d{1,3}(\.\d{3})+", s):
+            return None
         s = s.replace(".", "")
     # a lone dot: decimal only when 1–2 digits follow (else thousands)
     elif "." in s:
@@ -204,6 +212,12 @@ def _clean_price(raw: Any) -> float | None:
     elif "," in s:
         s = s.replace(".", "").replace(",", ".")
     elif s.count(".") > 1:
+        # [v2.1.2] qwen 2 — the SAME fail-closed rule _clean_num carries:
+        # multi-dot without a comma must be the strict pt-BR thousands
+        # form ("1.234.567"); anything else fails closed instead of
+        # booking a 1000× price/total.
+        if not re.fullmatch(r"\d{1,3}(\.\d{3})+", s):
+            return None
         s = s.replace(".", "")
     elif s.count(".") == 1:
         head, _, tail = s.partition(".")

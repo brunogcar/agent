@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=123" in _BASE
-    assert "app.css?v=123" in _BASE
+    assert "app.js?v=124" in _BASE
+    assert "app.css?v=124" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -265,7 +265,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=123" in base and "app.css?v=123" in base
+    assert "app.js?v=124" in base and "app.css?v=124" in base
     assert "v1.28.6" in base
 
 
@@ -609,7 +609,7 @@ def test_v2016_client_fixes_present():
     "Ver Red Flags completas" link rides data-nav-sub (mistral F-B1 —
     the deep-nav interceptor only catches a.subtab-btn[data-nav-sub],
     so the link did a FULL page reload on every click); (2) the
-    asset cache-bust pin (rides the CURRENT version — ?v=123 since
+    asset cache-bust pin (rides the CURRENT version — ?v=124 since
     v2.1.1)."""
     src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
         encoding="utf-8")
@@ -619,7 +619,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=123" in base and "app.css?v=123" in base
+    assert "app.js?v=124" in base and "app.css?v=124" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -774,3 +774,58 @@ def test_v211_client_contracts_present():
     assert "container-type: inline-size" in css
     assert "@container (max-width: 269px)" in css
     assert "@container (max-width: 209px)" in css
+
+
+def test_v212_client_contracts_present():
+    """[v2.1.2] The round's client contracts: (1) THE TRIO UNIFIED —
+    the mensal's third chart joins the pair's own grid (all three side
+    by side, the Anual template) and reads the R$ VALUE twin; (2) the
+    yield line SPANS its gaps ("even if its not continuos, show line")
+    + the two-point minimum (openai 1.3 — the in-place PT-BR empty
+    state); (3) THE GRID MADE EASY — the evict-and-place drag
+    (painelPlaceAt: a drop lands AT the pointer, the covered widgets
+    flow), the ⚙️ add/hide never resets the grid (positions preserved
+    through the slot refill), the ▲▼ arrows retired from the four
+    widget sections (the ⭐ table's columns keep theirs); (4) openai
+    1.2/1.5 — the width select initializes a fresh grid, the packer
+    clones its input; (5) mistral L-O5 — the grid drag's own commit
+    PUTs the legacy seed slices."""
+    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+        encoding="utf-8")
+    css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
+        encoding="utf-8")
+    # (1) the trio — the history card rides the SAME grid as the pair
+    assert "var histTitle = histVal" in src
+    assert "Composição Mensal por Tipo — Histórico (R$/ação)" in src
+    assert "hist.value_unit" in src or "value_unit" in src
+    assert "histVal.div" in src
+    # (2) the yield line spans its gaps + the two-point minimum
+    assert "spanGaps: true" in src
+    assert "validYieldPoints" in src
+    assert "prov-chart-empty" in src and "prov-chart-empty" in css
+    # (3) the evict-and-place drag
+    assert "function painelPlaceAt(layout, me, target, cols)" in src
+    assert "painelPlaceAt(layout, me, target, cols);" in src
+    # the ⚙️ box preserves the saved positions through the rebuild
+    assert "var posOf = {};" in src
+    assert "packPainelLayout(entries, homeGridCols(), true)" in src
+    # the arrows left the four widget sections (the ⭐ columns keep them)
+    assert "moveBtns(st.kpiKeys, i, 'm')" not in src
+    assert "moveBtns(st.kpis, i, 'k')" not in src
+    assert "moveBtns(st.cards, i, 'c')" not in src
+    assert "moveBtns(st.alerts, i, 'a')" not in src
+    assert "moveBtns(st.watchCols, i, 'w')" in src
+    # (4) openai 1.2 — BOTH size selects initialize a fresh grid first
+    # (two sites: the width handler + the height handler)
+    assert src.count(
+        "if (!(st.layout && st.layout.length)) syncLayoutFromLists();"
+    ) == 2
+    # openai 1.5 — the packer clones its input (no mutation contract)
+    assert "entries = (entries || []).map(function(e) {" in src
+    assert "return Object.assign({}, e);" in src
+    # …and the RESOLVED layout is the RETURN VALUE (applyPainelLayout
+    # must not read the unplaced `work` back — the E2E-caught regression)
+    assert "window._pnlApplied = packPainelLayout(work, cols, true);" in src
+    # (5) mistral L-O5 — the drag commit PUTs the legacy seed slices
+    assert "'home.cards': layout.filter" in src
+    assert "'home.ticker_kpis': layout.filter" in src

@@ -449,6 +449,25 @@ def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
         (e.get("short_qty", 0.0) * e["rate"]) for e in events_out
         if not e["future"])
 
+    # [v2.1.2] qwen 4 — the A receber card's own NET rider: the card
+    # reads the GROSS LONG (the v2.0.18 split — a short's debit never
+    # nets it), and a pending short debit hides the cash that will
+    # LEAVE. The tooltip now names the estimated NET beside the gross
+    # (the exact pending debit amount rides the ⚠️ note below too).
+    a_receber_tip = ("Direito já garantido (data com passada), pagamento "
+                     "futuro — BRUTO das posições compradas (débitos de "
+                     "shorts ficam à parte, na nota abaixo). INCLUI "
+                     "eventos ainda SEM data de pagamento publicada "
+                     "(contam aqui até a fonte publicar a data). "
+                     "[v2.0.19] Pagamentos já creditados (data passada) "
+                     "contam em Recebido — a 📅 Agenda os mantém \"pendente\" "
+                     "por 30 dias até a confirmação (a mesma janela vira "
+                     "uma nota abaixo, não um número aqui).")
+    if total_pending_pay > 0.009:
+        a_receber_tip += (f" Líquido estimado após os débitos a pagar de "
+                          f"posições vendidas: "
+                          f"{_brl(max(0.0, total_pending - total_pending_pay))}.")
+
     kpis = [
         {"label": "Recebido no período", "value": _brl(total_received),
          "tooltip": "Dividendos + JCP creditados conforme a posição de "
@@ -456,15 +475,7 @@ def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
         {"label": "Últimos 12 meses", "value": _brl(received_12m),
          "tooltip": "Proventos com pagamento nos últimos 12 meses."},
         {"label": "A receber", "value": _brl(total_pending),
-         "tooltip": "Direito já garantido (data com passada), pagamento "
-                    "futuro — BRUTO das posições compradas (débitos de "
-                    "shorts ficam à parte, na nota abaixo). INCLUI "
-                    "eventos ainda SEM data de pagamento publicada "
-                    "(contam aqui até a fonte publicar a data). "
-                    "[v2.0.19] Pagamentos já creditados (data passada) "
-                    "contam em Recebido — a 📅 Agenda os mantém \"pendente\" "
-                    "por 30 dias até a confirmação (a mesma janela vira "
-                    "uma nota abaixo, não um número aqui)."},
+         "tooltip": a_receber_tip},
         {"label": "Yield sobre o custo",
          "value": _pct_br(yoc_all),
          "tooltip": "Total recebido ÷ custo das posições ainda abertas "

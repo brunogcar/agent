@@ -1335,6 +1335,15 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .range-btn.active { background: var(--color-brand-dim); color: var(--color-brand); border-color: var(--color-brand); }
 .chart-container { height: 300px; position: relative; }
 
+/* [v2.1.2] The in-place chart empty state (the mensal yield's two-point
+ * minimum — openai 1.3): the trio's layout position is preserved, the
+ * PT-BR note explains instead of manufacturing a one-point chart. */
+.prov-chart-empty {
+  height: 100%; display: flex; align-items: center; justify-content: center;
+  text-align: center; padding: var(--space-4); font-size: 13px;
+  color: var(--color-text-sec);
+}
+
 /* ── Sync page ── */
 .page-sync h1 { font-size: 24px; margin-bottom: var(--space-5); }
 .sync-log-section { margin-top: var(--space-5); }

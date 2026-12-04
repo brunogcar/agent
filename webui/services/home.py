@@ -1741,12 +1741,18 @@ class HomeService:
         items.sort(key=lambda x: x["sort"])
         # cap at 5 — the dropped ones name themselves (the honest
         # overflow, not a silent cut).
+        # [v2.1.2] mistral L-O4 — the overflow copy is NEUTRAL: the sort
+        # reads ⏳/⏰ first, so the hidden tail is 🚨 only when ≥5
+        # in-progress items filled the card — "+N em atraso" mislabeled
+        # ⏳ months as overdue. The line names them what they are: open
+        # DARFs of any flag.
         shown = items[:5]
         if len(items) > 5:
             overdue_extra = len(items) - 5
         card = _empty_card(shown)
         if overdue_extra:
-            card["extra_br"] = f"+{overdue_extra} em atraso — marque os pagos no 🧾 IR"
+            card["extra_br"] = (f"+{overdue_extra} outros DARFs em aberto "
+                                f"— marque os pagos no 🧾 IR")
         return [card]
 
     # ── the landing payload ─────────────────────────────────────────────────

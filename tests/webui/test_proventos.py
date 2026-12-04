@@ -749,14 +749,16 @@ def test_v211_overview_chart_order_and_the_pay_date_seasonality():
     # sazonalidade LAST (the Anual trio's own order — DVA's position)
     # [v2.1.1 · the trio rework] the ANUAL is the template: the pair
     # reads the Anual's own two charts (the composition + the
-    # year-end yield — the TTM quarterly series is OUT), and the
-    # sazonalidade rides BELOW them with full_row (the DVA's own
-    # position on Anual).
+    # year-end yield — the TTM quarterly series is OUT).
+    # [v2.1.2 · the trio UNIFIED] the full_row flag is GONE — all
+    # three ride ONE fin-charts-grid SIDE BY SIDE (the user's ask:
+    # "the anual is the exemple, has 3 charts side by side"). No
+    # shares count for TEST10 → the R$/ação fallback title.
     assert titles == ["Composição Anual por Tipo (R$/ação)",
                       "Yield de cada ano (%)",
                       "Sazonalidade dos Pagamentos (R$/ação)"]
     assert [s.get("full_row") for s in ov["sections"]
-            if s.get("type") == "chart"] == [None, None, True]
+            if s.get("type") == "chart"] == [None, None, None]
     # the seasonality buckets by the PAYMENT month (abril, not fevereiro)
     saz = next(s for s in ov["sections"]
                if s.get("title") == "Sazonalidade dos Pagamentos (R$/ação)")
@@ -764,6 +766,115 @@ def test_v211_overview_chart_order_and_the_pay_date_seasonality():
     assert data[3] == 2.0          # abr — the payment month
     assert data[1] == 0.0         # fev — the ex month stays empty
     assert data[7] == 5.0          # ago — the two same-month events (1,0 + 4,0)
+
+
+# ═══ [v2.1.2] THE $ VALUE TRIO — the third charts read the VALUE ═════════════
+
+
+def test_v212_overview_seasonality_reads_the_r_value(monkeypatch):
+    """[v2.1.2] The user's ask — "Sazonalidade dos Pagamentos… isnt the
+    $ value but R$/ação": the trio's third chart reads the VALUE of the
+    proventos in R$ (rate × total de ações na data-ex, stacked by type
+    — the DVA chart's own presentation) whenever a share count exists;
+    the R$/ação read is the FALLBACK only when none does."""
+    import time as _t
+    from webui.services.proventos import ProventosService
+    from datetime import date as _d
+    y = _d.today().year
+    svc = ProventosService()
+    events = [
+        _prov_event(f"{y}-02-10", f"{y}-04-15", 2.0, "JCP"),
+        _prov_event(f"{y}-08-10", f"{y}-08-20", 1.0),
+        _prov_event(f"{y-1}-08-10", f"{y-1}-08-20", 4.0),
+    ]
+    svc._events_cache["TEST12"] = (_t.monotonic(), events)
+    svc._price_map = lambda *a, **k: (
+        [f"{y-1}-12-31", f"{y}-03-31", f"{y}-06-30", f"{y}-09-30"],
+        [100.0, 100.0, 100.0, 100.0])
+    # the shares engine answers 1.000.000 actions for every date
+    monkeypatch.setattr(
+        "skills.cvm.calculations.engines.shares.shares_at",
+        lambda tk, ref: 1_000_000)
+
+    ov = svc.overview("TEST12")
+    charts = [s for s in ov["sections"] if s.get("type") == "chart"]
+    saz = charts[2]
+    # the VALUE title (the dynamic unit — peak 5.000.000 → R$ milhões)
+    # + the stacked-by-type datasets (the DVA presentation)
+    assert saz["title"] == "Sazonalidade dos Pagamentos (R$ milhões)"
+    assert [d["label"] for d in saz["chart_data"]["data"]["datasets"]] == [
+        "Dividendo", "JCP", "Rendimento", "Atual. Monetária",
+        "Restituição", "Outros"]
+    by_label = {d["label"]: d["data"] for d in
+                saz["chart_data"]["data"]["datasets"]}
+    # abr: the JCP 2,0 × 1.000.000 ações = 2.000.000 → 2,0 (em R$ mi)
+    assert by_label["JCP"][3] == 2.0
+    assert by_label["JCP"][1] == 0.0
+    # ago: the two same-month dividends (1,0 + 4,0) × 1.000.000 → 5,0
+    assert by_label["Dividendo"][7] == 5.0
+    # the y-axis names the unit; NO full_row (side by side with the pair)
+    assert saz["chart_data"]["options"]["scales"]["y"]["title"]["text"] \
+        == "R$ milhões"
+    assert saz.get("full_row") is None
+    # the payment-month bucketing survives the value rework (abr, ago)
+    assert sum(by_label["JCP"]) == 2.0
+    assert sum(by_label["Dividendo"]) == 5.0
+
+
+def test_v212_mensal_history_value_twin(monkeypatch):
+    """[v2.1.2] The Mensal's third chart reads the VALUE — the payload's
+    history.value twin (rate × total de ações, divided into the dynamic
+    unit server-side; None months = honest gaps) with the R$/ação
+    series as the fallback when no share count exists."""
+    import time as _t
+    from webui.services.proventos import ProventosService
+    from datetime import date as _d
+    y = _d.today().year
+    svc = ProventosService()
+    events = [
+        _prov_event(f"{y}-02-10", f"{y}-02-20", 1.0),
+        _prov_event(f"{y}-08-10", f"{y}-08-20", 2.0, "JCP"),
+        _prov_event(f"{y-1}-05-10", f"{y-1}-05-20", 3.0),
+    ]
+    svc._events_cache["TEST13"] = (_t.monotonic(), events)
+    svc._price_map = lambda *a, **k: ([], [])
+    # 2.000.000 ações on every date EXCEPT the oldest month's ex-date
+    # (that month rides a None — an honest gap, never a fake zero)
+    real = {"count": 2_000_000}
+
+    def _shares(tk, ref):
+        return real["count"] if ref and ref >= f"{y}-01-01" else None
+    monkeypatch.setattr(
+        "skills.cvm.calculations.engines.shares.shares_at", _shares)
+
+    res = svc.mensal("TEST13")
+    hist = res["history"]
+    # the per-share series stays exactly as it was
+    assert hist["labels"] == [f"05/{y-1}", f"02/{y}", f"08/{y}"]
+    assert hist["div"] == [3.0, 1.0, 0.0]
+    assert hist["jcp"] == [0.0, 0.0, 2.0]
+    # the VALUE twin: R$ milhões (peak 4.000.000 → ÷1e6), the oldest
+    # month None (no share count there), the others the rate × ações
+    assert hist["value_unit"] == "R$ milhões"
+    assert hist["value"]["div"] == [None, 2.0, 0.0]
+    assert hist["value"]["jcp"] == [None, 0.0, 4.0]
+
+
+def test_v212_mensal_history_value_fallback_without_shares():
+    """No share count at all → history.value is None (the client renders
+    the R$/ação series as the fallback — the chart never disappears)."""
+    import time as _t
+    from webui.services.proventos import ProventosService
+    from datetime import date as _d
+    y = _d.today().year
+    svc = ProventosService()
+    svc._events_cache["TEST14"] = (_t.monotonic(), [
+        _prov_event(f"{y}-02-10", f"{y}-02-20", 1.0),
+    ])
+    svc._price_map = lambda *a, **k: ([], [])
+    res = svc.mensal("TEST14")
+    assert res["history"]["value"] is None
+    assert res["history"]["value_unit"] == ""
 
 
 def test_v211_mensal_history_payload():

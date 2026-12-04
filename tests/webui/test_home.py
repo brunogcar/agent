@@ -1669,6 +1669,12 @@ def test_v211_darf_card_skips_paid_months(tmp_path, monkeypatch):
     assert len(card["items"]) == 5
     assert card["extra_br"].startswith("+")
     assert "🚨" in flags or "⏳" in flags
+    # [v2.1.2] mistral L-O4 — the overflow copy is NEUTRAL ("outros
+    # DARFs em aberto"): the sort reads ⏳/⏰ first, so the hidden tail
+    # is 🚨 only when ≥5 in-progress items filled the card — the old
+    # "+N em atraso" mislabeled ⏳ months as overdue.
+    assert "outros DARFs em aberto" in card["extra_br"]
+    assert "em atraso" not in card["extra_br"]
 
     # mark the OLDEST overdue months paid → they leave the card (the
     # newest, most actionable overdue ones survive the cap)

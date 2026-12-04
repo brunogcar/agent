@@ -332,10 +332,19 @@ def _parse_store(data: Any) -> dict[str, Any]:
         store["recurrences"] = kept
     # [v2.1.1] IR DARF payment registry (the "DARF liquidado" toggle —
     # the user's ask: the app could only say 🚨 about the past forever).
-    # Optional like the others; entries are {user, month, paid_at} with
-    # the month the YYYY-MM the IR month table keys on. The registry
-    # only ever GROWS through the toggle — a bad entry drops at load
-    # (never costs the book).
+    # Optional like the others; entries are {user, month} with the
+    # month the YYYY-MM the IR month table keys on. The registry only
+    # ever GROWS through the toggle — a bad entry drops at load (never
+    # costs the book).
+    # [v2.1.2] THE PERSISTENCE FIX (openai 1.1 + mistral L-O1, both
+    # reviews of v2.1.1, both proven): the writer stores the user id as
+    # the STRING uuid hex the whole app keys on (routes coerce str,
+    # set_darf_paid appends it verbatim), but this guard demanded an
+    # INT — every real payment record was discarded on the next
+    # parse (app restart, any _maybe_reload re-read), the ✓ pago mark
+    # evaporated and the ⚠️ card re-alarmed on paid months. The guard
+    # now accepts the ids the writer actually produces (non-empty
+    # strings; a legacy int stays readable too — bools never pass).
     if "ir_darfs_paid" in data:
         if not isinstance(data["ir_darfs_paid"], list) or any(
                 not isinstance(x, dict) for x in data["ir_darfs_paid"]):
@@ -344,12 +353,14 @@ def _parse_store(data: Any) -> dict[str, Any]:
         seen_paid: set[tuple[Any, str]] = set()
         for p in data["ir_darfs_paid"]:
             month = str(p.get("month") or "")
-            if (isinstance(p.get("user"), int)
-                    and not isinstance(p.get("user"), bool)
-                    and _ISO_YM_RE.match(month)
-                    and (p.get("user"), month) not in seen_paid):
-                seen_paid.add((p.get("user"), month))
-                kept_paid.append({"user": p["user"], "month": month})
+            uid = p.get("user")
+            uid_ok = ((isinstance(uid, str) and uid.strip())
+                     or (isinstance(uid, int)
+                         and not isinstance(uid, bool)))
+            if (uid_ok and _ISO_YM_RE.match(month)
+                    and (uid, month) not in seen_paid):
+                seen_paid.add((uid, month))
+                kept_paid.append({"user": uid, "month": month})
         store["ir_darfs_paid"] = kept_paid
     for t in store["txs"]:
         _reconcile_tx(t)

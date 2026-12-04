@@ -214,13 +214,19 @@ SCHEMA: list[dict[str, Any]] = [
     # (keeping the user's order); the first drag/⚙️ save persists it
     # and the legacy lists sunset.
     # [v2.1.1] THE HEIGHT JOINS — every entry also carries `height`
-    # (the ROW UNITS it spans, 1–8): the rows are a fixed unit so a
-    # card's height never auto-resizes when neighbors move (the
-    # user's ratio chain: 3 📈 macro = 1 📊 ticker; 2 📊 tickers = 1
-    # 🃏 ranking). A 5-field line still reads (the height falls back
-    # to the family default: macro 1 · ticker 3 · ranking 6 · alert 3).
-    # The row/col coordinates are ADVISORY — every render re-packs from
-    # the flat ORDER at the live column count.
+    # (the ROW UNITS it spans, 1–9 in 0,5 steps): the rows are a fixed
+    # unit so a card's height never auto-resizes when neighbors move
+    # (the user's ratio chain: 3 📈 macro = 1 📊 ticker; 1,5 📊 tickers
+    # = 1 🃏 ranking). A 5-field line still reads (the height falls
+    # back to the family default: macro 1 · ticker 3 · ranking 4,5 ·
+    # alert 2).
+    # [v2.1.2] mistral L-O2 — the help copy teaches the SHIPPED
+    # contract (the four contradictions are gone): range 1,0–9,0 (a
+    # coerce validates 1–9), the family defaults 4,5/2 (the shipped
+    # ones), and the POSITIONS ARE SAVED — the keepPositions pass
+    # honors them when they fit at the live column count (the drag's
+    # hand-built arrangement survives reloads; what doesn't fit flows
+    # by the reading order).
     {
         "key": "painel.layout", "section": "Painel",
         "label": "Layout do grid",
@@ -230,15 +236,16 @@ SCHEMA: list[dict[str, Any]] = [
                 "formato id,seção,linha,coluna,tamanho[,altura] (ex.: "
                 "macro:selic_aa,macro,1,1,small,1 · ticker:PETR4,"
                 "ticker,2,1,medium,3 · ranking:ibov,ranking,4,1,"
-                "medium,6 · alert:darfs,alert,5,1,medium,3). Tamanhos: "
+                "medium,4,5 · alert:darfs,alert,5,1,medium,2). Tamanhos: "
                 "small (1 coluna) · medium (2) · large (3) · full "
-                "(linha inteira); altura = linhas do grid (1–8). A "
-                "altura é opcional (o padrão por família: macro 1 · "
-                "ticker 3 · ranking 6 · alert 3). Vazio = o Painel "
-                "migra as listas antigas na primeira carga; arraste os "
-                "cards no próprio Painel (ou use o ⚙️) para salvar o "
-                "grid. A posição (linha/coluna) é recalculada na "
-                "carga — o que fica salvo é a ORDEM e os tamanhos.",
+                "(linha inteira); altura = linhas do grid (1,0–9,0 em "
+                "passos de 0,5 — o padrão por família: macro 1 · "
+                "ticker 3 · ranking 4,5 · alert 2). Vazio = o Painel "
+                "migra as listas antigas na primeira carga. As "
+                "POSIÇÕES salvas (linha/coluna) são respeitadas quando "
+                "cabem na largura atual — o que não cabe reflui pela "
+                "ordem de leitura; arraste os cards no próprio Painel "
+                "(ou use o ⚙️) para organizar o grid.",
     },
     # [v2.0.18] The ⭐ Tickers Observados COLUMN manager (the user's
     # ask: "also make ⚙️ Gerenciar ⭐ management of only this box, to

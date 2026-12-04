@@ -7,6 +7,24 @@
 > [CHANGELOG](CHANGELOG.md); the architecture lives in
 > [ARCHITECTURE.md](ARCHITECTURE.md)).
 >
+> **[v2.1.2] — THE ACCOUNTING, UPDATED** (the user's rule: every
+> round states what landed and what stays open). What LANDED with
+> **v2.1.2**: the proventos trio UNIFIED on the Anual template (the
+> third charts read the VALUE in R$ — rate × total de ações, stacked
+> by type — and all three ride ONE grid side by side; the mensal yield
+> line spans its gaps); the GRID MADE EASY (the evict-and-place drag —
+> a drop lands AT the pointer and the covered widgets flow; the ⚙️
+> add/hide/reorder preserves every placed position; the ▲▼ arrows
+> retired from the widget rows); the DARF registry now SURVIVES the
+> store reload (the string-id parse fix — openai 1.1 + mistral L-O1,
+> both proven); the ⚠️ overflow copy, the settings help copy, the
+> fresh-grid width init, the packer's no-mutation contract, the
+> grid-drag legacy-slice refresh, the multi-dot fail-closed import
+> and the A receber net tooltip. The openai/qwen/mistral feature
+> proposals were triaged into the sections below; a Financeiro LLM
+> review (the user's ask) found ZERO real defects (every candidate
+> was already shipped or by-design) and its suggestions ride the
+> company-pages block under Planned.
 > **[v2.1.1] — THE ACCOUNTING THE LAST TWO ROUNDS OWED** (the user's
 > report: "you didnt disclose all that was implemented… i dont know if
 > you implemented them all, yet you didnt state clearly what you
@@ -15,8 +33,8 @@
 > responsive collapse, the ⚙️/settings editors) + mistral's two
 > ~100%-reuse suggestions (the ⚠️ DARF card + the IR prejuízos strip)
 > + the scoped 🔍 preview + the mensal 12-month pair + the Visão
-> Geral charts back. What landed in **v2.1.1** (this round — the
-> previous round's gaps, closed): the ⚙️ box's ▲▼🗑️+ dead-mutation
+> Geral charts back. What landed in **v2.1.1** (the previous round's
+> gaps, closed): the ⚙️ box's ▲▼🗑️+ dead-mutation
 > bug, the width AND height buckets (the row-unit grid — the user's
 > ratio chain), the placement drag, the DARF-liquidado toggle, the
 > proventos trio order, the openai/mistral/minimax/claude/qwen review
@@ -28,35 +46,27 @@
 > the card, the per-widget options (opts), the layouts por breakpoint,
 > the market-threshold alerts, the DARF in-progress forecast — each
 > still listed below with its data-reuse estimate.
-> The app today, in one breath: **Painel** (THE GRID, MADE FREE — every
-> widget macro/ticker/ranking/alert placed freely on the row-unit
-> grid, width + height buckets, the placement drag, ⭐ observados
-> with fundamentals columns, 💼 carteiras, the ⚠️ DARFs em aberto
-> reading the paid registry) · **Carteira** (notas PDF/planilha, IR
-> mês a mês + the prejuízos strip + the DARF-liquidado ✓ + export,
+> The app today, in one breath: **Painel** (THE GRID, MADE EASY —
+> every widget macro/ticker/ranking/alert placed freely on the
+> row-unit grid, width + height buckets, the evict-and-place drag, ⭐
+> observados with fundamentals columns, 💼 carteiras, the ⚠️ DARFs em
+> aberto reading the paid registry) · **Carteira** (notas PDF/planilha,
+> IR mês a mês + the prejuízos strip + the DARF-liquidado ✓ + export,
 > proventos + heatmap + DY 12m, agenda + recorrências + the scoped
 > preview, evolução com YOC 12m, alocação, caixa) · **company pages**
-> (12 tabs, the proventos trio in one order) · **Macro** ·
-> **Mercado** (8 families) · **Ferramentas** (Comparação · Screener ·
-> Backtest) · **Sincronização** · **Configurações**.
-> The app today, in one breath: **Painel** (THE GRID — every widget
-> macro/ticker/ranking/alert on one flat layout, drag anywhere, size
-> buckets, ⭐ observados with fundamentals columns, 💼 carteiras) ·
-> **Carteira** (notas PDF/planilha, IR mês a mês + the prejuízos strip
-> + export, proventos + heatmap + DY 12m, agenda + recorrências + the
-> scoped preview, evolução com YOC 12m, alocação, caixa) · **company
-> pages** (12 tabs) · **Macro** · **Mercado** (8 families) ·
-> **Ferramentas** (Comparação · Screener · Backtest) ·
-> **Sincronização** · **Configurações**.
+> (12 tabs, the proventos trio in one order + the R$ value charts) ·
+> **Macro** · **Mercado** (8 families) · **Ferramentas** (Comparação ·
+> Screener · Backtest) · **Sincronização** · **Configurações**.
 
 ## 🖥️ Painel
 
 - [ ] **Grid Painel polish** — the follow-ups the grid rounds left:
-  touch drag (the HTML5 drag events do not fire on touch — the ⚙️
-  box's ▲▼ covers it today), a per-widget resize handle ON the card
-  (beside the ⠿ grip — the ⚙️ box's width+height selects shipped in
-  v2.1.1; the on-card handle is the same write one gesture away), a
-  "restaurar padrão" button in the ⚙️ box (clears painel.layout back
+  touch drag (the HTML5 drag events do not fire on touch — since
+  v2.1.2 the ⚙️ box's ⠿ covers only the reading order and the grid
+  drag itself stays mouse-only), a per-widget resize handle ON the
+  card (beside the ⠿ grip — the ⚙️ box's width+height selects shipped
+  in v2.1.1; the on-card handle is the same write one gesture away),
+  a "restaurar padrão" button in the ⚙️ box (clears painel.layout back
   to the seed — the seed itself stays fresh since v2.1.1's derived
   slices), and the layout undo/clipboard (the drag-level
   cancel-restore shipped; the ⚙️-level "↩️ Desfazer a última
@@ -242,6 +252,41 @@
 
 ## 🔮 Planned (later)
 
+- [ ] **Company > Financeiro — the Red Flags detections the LLM review
+  picked** (the v2.1.2 Financeiro review — zero real defects found,
+  these are the NEW detections it proposed): receivables growing
+  faster than revenue (BPA 1.01.03 vs DRE 3.01, ~85% reuse),
+  inventory build-up vs COGS (BPA 1.01.04 vs DRE 3.02, ~85%), and a
+  sudden-margin-jump check (|Δ margem líquida| > 500bps YoY, ~90%).
+  Auditor changes and related-party transactions need data the
+  cache does not carry yet — deferred.
+- [ ] **Company > Financeiro — the tab improvements the LLM review
+  picked** (same review): a ratio trend chart under the Trajetória
+  Anual (ROE/ROIC, D/E, giro — 100% reuse), a FCO − FCI = FCL
+  capital-allocation card (100%), a competitor benchmark column on
+  Margens/Ratios (~80%), and a WACC what-if calculator (~60%).
+  (Also from the v2.1.1 reviews, still open: the FCO-vs-Lucro quality
+  chart and the DVA per-exercício payout table — ~80–90% reuse each.)
+- [ ] **Atribuição de rentabilidade por ativo** (openai's v2.1.1 pick,
+  ~85% reuse) — Carteira → Performance: each ticker's contribution to
+  the portfolio return (price ± , proventos, contribuição em R$/%).
+- [ ] **Matriz de correlação ativos × macro** (openai, ~90% reuse) —
+  Mercado: PETR4×IBOV, IVVB11×USD/BRL, FIIs×Selic over selectable
+  windows (COTAHIST + the macro series).
+- [ ] **Qualidade e consistência dos proventos** (openai, ~95% reuse)
+  — Proventos → Consistência: CAGR 3/5A, anos consecutivos,
+  volatilidade, mix Dividendo×JCP, a classification
+  (crescimento consistente · estável · irregular · redução).
+- [ ] **Ranking de DY 12m da carteira** (mistral, ~80% reuse) — one
+  table (and/or a `ranking:` widget) with every held ticker's DY 12m
+  ladder side by side.
+- [ ] **Payback de proventos** (mistral, ~85% reuse) — a Posições
+  "custo coberto" column: proventos acumulados ÷ custo (the
+  years-to-payback tooltip).
+- [ ] **Card do Painel: Proventos ano×mês** (mistral, ~70% reuse) —
+  the 🔥 heatmap as a grid-native `ranking:` card.
+- [ ] **Meta de renda passiva** (mistral, ~90% reuse) — one settings
+  key + the renda passiva progress read ("R$ 812 de R$ 1.000 · 81%").
 - [ ] **Carteira templates** (qwen's declined round, riding the
   backlog) — per-account/portfolio templates (preset column sets,
   a "quality" preset, an income preset) one click away.
