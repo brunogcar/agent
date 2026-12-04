@@ -208,13 +208,26 @@ def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
         # Current position (scope-merged, weighted PM — same math as
         # positions()) — computed BEFORE the events loop so the
         # "held ticker with zero events" note can use it.
+        # [v2.0.20] openai 4 — the MIXED flag: long in one account and
+        # short in another. The receipts below are GROSS-LONG while
+        # qty/pm_cost/market value are NETTED across accounts, so the
+        # YOC/DY denominators would read a different exposure basis
+        # than the numerators (a 100-long + 50-short book yields a
+        # doubled YOC). The mixed rows suppress PM/YOC/DY — the same
+        # honest handling the Posições view already gives a mixed PM.
         qty = pm_cost = realized = 0.0
+        long_seen = short_seen = False
         for acc in accounts:
             p = raw_by_acc.get(acc["id"], {}).get(tk)
             if p:
                 qty += p["qty"]
                 pm_cost += p["qty"] * p["pm"]
                 realized += p["realized"]
+                if p["qty"] > 1e-9:
+                    long_seen = True
+                elif p["qty"] < -1e-9:
+                    short_seen = True
+        mixed = long_seen and short_seen
 
         events = _events(tk)
         if events:
@@ -327,7 +340,17 @@ def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
         open_cost = pm_cost if qty > 1e-9 else 0.0
         total_received = math.fsum(e["valor"] for e in tk_events
                                    if not e["future"])
-        yoc = total_received / open_cost if open_cost > 1e-9 else None
+        # [v2.0.20] openai 4 — a MIXED book (long + short across
+        # accounts) suppresses PM/YOC/DY: the receipts are gross-long
+        # while the cost/market-value denominators read the NETTED
+        # book — a different exposure basis (a 100-long + 50-short
+        # book would show a doubled YOC). Same handling as the
+        # Posições view's mixed PM.
+        if mixed:
+            pm = None
+            yoc = None
+        else:
+            yoc = total_received / open_cost if open_cost > 1e-9 else None
         # [v2.0.19] The DY 12m column (the roadmap's ask, the user's
         # green light): the SAME 12m window the "Últimos 12 meses"
         # card reads, per TICKER, ÷ the CURRENT price — the
@@ -345,6 +368,8 @@ def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
         # Fundamentalista DY row makes; NOT total ÷ per-share price).
         _mv = px * qty if (px and qty and qty > 1e-9) else None
         dy_12m = (recv_12m / _mv if _mv and _mv > 0 else None)
+        if mixed:
+            dy_12m = None
         tk_no_pay = sum(1 for e in tk_events
                         if e["future"] and not e.get("pay_date"))
         if tk_no_pay:
@@ -487,8 +512,13 @@ def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
     # still holds them "pendente" for one statement cycle, so the
     # numbers here lead the Agenda's by up to 30 days.
     if recent_paid_total > 0.009:
+        # [v2.0.20] deepseek 4 — "conforme a data de pagamento ATUAL":
+        # the window recomputes at every render (a corrected pay date
+        # moves the event in/out of it — the note's set is the reader's
+        # of the moment, not a stored one).
         notes.append(f"ℹ️ Pagamentos creditados nos últimos 30 dias "
-                     f"(ainda \"pendente\" na 📅 Agenda): "
+                     f"(ainda \"pendente\" na 📅 Agenda, conforme a "
+                     f"data de pagamento atual): "
                      f"{_brl(recent_paid_total)} — já contam no Recebido.")
     if not any_db:
         notes.insert(0, "Sem eventos de proventos no dividends.db — "
@@ -886,14 +916,16 @@ def agenda_report(scope: str) -> dict[str, Any]:
                  and r["pay"] == next_row["pay"]
                  and r["ticker"] == next_row["ticker"]]
         net_sum = math.fsum(r["net"] for r in group)
-        next_value = f"{_brl(net_sum)} · {next_row['ticker']} · {next_row['pay_br']}"
+        # [v2.0.20] the user's ask — "make it display just the date of
+        # next provento": the value reads the DATE only (the value and
+        # the ticker ride the tooltip; the table below already carries
+        # the full line).
         past_due = next_row["pay"] < today
-        if past_due:
-            next_value += (f" (pendente desde "
-                           f"{next_row['pay_br']})")
-        next_tip = ("O próximo pagamento a RECEBER (líquido estimado "
-                    "somado nas contas do escopo, ticker e data)"
-                    + (f" — {len(group)} conta(s)"
+        next_value = next_row["pay_br"] + (" (pendente)" if past_due else "")
+        next_tip = (f"Próximo pagamento a RECEBER: {next_row['pay_br']} — "
+                    f"líquido estimado {_brl(net_sum)} de "
+                    f"{next_row['ticker']}"
+                    + (f", {len(group)} conta(s)"
                        if len(group) > 1 else "")
                     + (" — a data já passou sem o crédito; o valor "
                        "permanece em A receber até o pagamento."

@@ -4476,6 +4476,28 @@ function renderValGrouped(panel, data) {
 // yellow (zero). Non-numeric strings (labels, interpretations, "—") pass
 // through untouched. Handles every apply_fmt shape: "-5,67%", "R$ -0,06",
 // "-R$ 3,50", "12,34%", "R$ 12,35 mi".
+// [v2.0.20] The SIGNED money cell — the shared renderer for the
+// columns that read green-positive / red-negative / default-zero (the
+// user's asks on Minhas Carteiras' Lucro $ and the IR result columns):
+// the leading '+' is STRIPPED ("no need to have + to positive
+// values"), a missing value stays the muted em-dash.
+function valSignedCellHtml(s) {
+  if (s === null || s === undefined || s === '') {
+    return '<span class="muted">—</span>';
+  }
+  var t = String(s).trim();
+  var cls = 'val-zero';
+  if (t.charAt(0) === '-') cls = 'val-neg';
+  else if (t.charAt(0) === '+') cls = 'val-pos';
+  else {
+    var n = parseFloat(t.replace(/[^\d,-]/g, '').replace(/\./g, '')
+      .replace(',', '.'));
+    if (!isNaN(n) && n > 0) cls = 'val-pos';
+  }
+  var body = (t.charAt(0) === '+' || t.charAt(0) === '-') ? t.slice(1) : t;
+  return '<span class="' + cls + '">' + valEsc(body) + '</span>';
+}
+
 function valNumHtml(s) {
   var t = String(s === null || s === undefined ? '' : s).trim();
   if (!t || t === '—') return valEsc(t);
@@ -5380,6 +5402,9 @@ window.loadProvSubtab = function(sub) {
 function renderProvSubtab(sub, panel, data) {
   if (data._error) { panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>'; return; }
   if (sub === 'historico') { renderProvHistorico(panel, data); return; }
+  // [v2.0.20] Mensal — the custom per-month renderer (the year selector
+  // switches table + chart + KPIs from the one all-years payload).
+  if (sub === 'mensal') { renderProvMensal(panel, data); return; }
   // overview / anual → KPI cards + generic sections (valuation renderer)
   panel._valChartCfgs = {};
   var html = '';
@@ -5392,6 +5417,159 @@ function renderProvSubtab(sub, panel, data) {
 // Per-share BRL with 6 decimals — [v1.28.6 fix 1] the user's ask: one
 // fixed form (R$ 1,130000 · R$ 0,994671) so every table compares at a
 // glance. The old 2-4 decimals mixed forms row to row.
+// [v2.0.20] MENSAL — the per-month subtab's renderer (the custom path
+// the histόrico precedent set): the ONE payload carries every year's
+// 12-month rows; the year SELECTOR (default = the server's current
+// year) re-renders table + chart + the year KPIs client-side — "when
+// you change that year, all the data adapts" with zero refetch.
+function renderProvMensal(panel, data) {
+  panel._provMensal = data;
+  var years = data.years || [];
+  var year = data.year || (years[0] || '');
+  var h = '<div class="cart-ir-bar">' +
+    '<label class="cart-year-picker">Ano ' +
+    '<select id="prov-mensal-sel">' +
+    years.map(function(y) {
+      return '<option value="' + valEsc(y) + '"' +
+        (y === year ? ' selected' : '') + '>' + valEsc(y) + '</option>';
+    }).join('') + '</select></label>' +
+    '<span class="muted">Agregação mensal por data-ex — troque o ano, ' +
+    'tudo se adapta.</span></div>' +
+    '<div id="prov-mensal-body">' +
+    provMensalBodyHtml(data, year) + '</div>' +
+    // the year's chart — stacked by type per month (the canvas the
+    // selector's change handler re-mounts)
+    '<div class="chart-section fin-chart-card"><div class="chart-header">' +
+    '<div class="reg-title">Proventos Mensais por Tipo (R$/ação) — ' +
+    valEsc(year) + '</div></div>' +
+    '<div class="chart-container"><canvas id="prov-mensal-canvas"></canvas>' +
+    '</div></div>';
+  panel.innerHTML = h;
+  var sel = panel.querySelector('#prov-mensal-sel');
+  if (sel) {
+    sel.addEventListener('change', function() {
+      var y = sel.value || year;
+      var body = panel.querySelector('#prov-mensal-body');
+      if (body) body.innerHTML = provMensalBodyHtml(data, y);
+      var title = panel.querySelector('.reg-title');
+      if (title) {
+        title.textContent = 'Proventos Mensais por Tipo (R$/ação) — ' + y;
+      }
+      provMensalChart(panel, y);
+    });
+  }
+  provMensalChart(panel, year);
+}
+
+// The mensal body: the year's KPI row + the 12-month table.
+function provMensalBodyHtml(data, year) {
+  var rows = (data.months || {})[year] || [];
+  var ys = ((data.year_summary || {})[year]) || {};
+  var h = '<div class="kpi-grid">';
+  function kpi(label, val, tip) {
+    h += '<div class="kpi-card"' + (tip ? ' title="' + valEsc(tip) + '"' : '') +
+      '><div class="kpi-label">' + valEsc(label) + '</div>' +
+      '<div class="kpi-value">' + val + '</div></div>';
+  }
+  kpi('Total no ano', valEsc(ys.total_br || '—'),
+      'Total distribuído por ação no ano (por data-ex).');
+  kpi('Eventos', valEsc(String(ys.events != null ? ys.events : '—')),
+      'Eventos com valor por ação no ano.');
+  kpi('Melhor mês',
+     (ys.best_month ? valEsc(ys.best_month.label + ' · ' + ys.best_month.br)
+       : '<span class="muted">—</span>'),
+     'O mês que mais distribuiu no ano.');
+  h += '<div class="kpi-card" title="Yield no ano = total ÷ fechamento de 31/12.">' +
+    '<div class="kpi-label">Yield no ano</div><div class="kpi-value">' +
+    (ys.yield && ys.yield.text
+      ? valChipHtml(ys.yield.chip, ys.yield.text)
+      : '<span class="muted">—</span>') + '</div></div>';
+  h += '</div>';
+  if (!rows.length) {
+    h += '<div class="cart-empty"><h3>💡 Sem eventos em ' + valEsc(year) +
+      '</h3><p>Nenhum provento com data-ex neste ano.</p></div>';
+    return h;
+  }
+  h += '<div class="cart-table-wrap"><table class="val-table cart-table">' +
+    '<thead><tr><th>Mês</th><th class="th-num">Eventos</th>' +
+    '<th class="th-num">Dividendos</th><th class="th-num">JCP</th>' +
+    '<th class="th-num">Rendimento</th><th class="th-num">Total</th>' +
+    '<th class="th-num" title="Total do mês ÷ total do mês anterior COM eventos">Δ% mês anterior</th>' +
+    '<th class="th-num" title="Total do mês ÷ último fechamento do mês">Yield no mês</th>' +
+    '</tr></thead><tbody>';
+  rows.forEach(function(r) {
+    function cell(c) {
+      if (!c || c === '—') return '<span class="muted">—</span>';
+      if (c.dpa) {
+        return '<span class="dpa-chip" style="background:' + safeColor(c.dpa.bg) +
+          ';color:' + safeColor(c.dpa.color) + '" title="Faixa de valor (DPA): ' +
+          valEsc(c.dpa.range || '') + '">' + valEsc(String(c.text)) + '</span>';
+      }
+      if (c.chip) return valChipHtml(c.chip, c.text);
+      return valEsc(String(c.text));
+    }
+    h += '<tr><td><b>' + esc(r.label) + '</b></td>' +
+      '<td class="val-val">' + esc(String(r.events)) + '</td>' +
+      '<td class="val-val">' + cell(r.div) + '</td>' +
+      '<td class="val-val">' + cell(r.jcp) + '</td>' +
+      '<td class="val-val">' + cell(r.rend) + '</td>' +
+      '<td class="val-val">' + cell(r.total) + '</td>' +
+      '<td class="val-val">' + (r.delta_br === '—'
+        ? '<span class="muted">—</span>'
+        : valNumHtml(r.delta_br)) + '</td>' +
+      '<td class="val-val">' + cell(r.yield) + '</td></tr>';
+  });
+  h += '</tbody></table></div>';
+  return h;
+}
+
+// The mensal chart: the year's months stacked by type (Div/JCP/Rend).
+function provMensalChart(panel, year) {
+  var canvas = panel.querySelector('#prov-mensal-canvas');
+  if (!canvas || typeof Chart === 'undefined') return;
+  var data = panel._provMensal || {};
+  var rows = (data.months || {})[year] || [];
+  var pal = data.palette || {};
+  var labels = rows.map(function(r) { return r.label; });
+  function series(txt) {
+    return rows.map(function(r) {
+      var c = r[txt];
+      if (!c || c === '—') return 0;
+      var n = parseFloat(String(c.text).replace(/[^\d,-]/g, '')
+        .replace(/\./g, '').replace(',', '.'));
+      return isNaN(n) ? 0 : n;
+    });
+  }
+  if (canvas._chart) canvas._chart.destroy();
+  var th = chartTheme();
+  canvas._chart = new Chart(canvas.getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: labels,
+      datasets: [
+        { label: 'Dividendo', data: series('div'),
+          backgroundColor: pal.div || '#F9CEA2', borderWidth: 0 },
+        { label: 'JCP', data: series('jcp'),
+          backgroundColor: pal.jcp || '#ECA6A6', borderWidth: 0 },
+        { label: 'Rendimento', data: series('rend'),
+          backgroundColor: pal.rend || '#DCB1C4', borderWidth: 0 },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: th.text } } },
+      scales: {
+        x: { stacked: true, grid: { color: th.grid },
+             ticks: { color: th.text } },
+        y: { stacked: true, beginAtZero: true, grid: { color: th.grid },
+             ticks: { color: th.text } },
+      },
+    },
+  });
+}
+
+// Reuse the pane's own chart-theme helper (chartTheme, top of file)
+// for the mensal chart.
 var _provRateFmt = null;
 function provFmtRate(v) {
   if (v === null || v === undefined) return '<span class="muted">—</span>';
@@ -8901,15 +9079,26 @@ function homeTickerCard(tc) {
         barHtml +
       '</div>' +
       '<div class="home-tk-meta">' +
+        // [v2.0.20] The bottom band reads as a 2×2 GRID (the user's
+        // ask — "i want it to have 2 columns"), label left / value
+        // right inside each cell, columns = [min/max 52 | volume/
+        // negócios]: the reorganization frees the vertical space the
+        // 52-week position bar above needs (the "from 3 rows" gain
+        // the user called out).
         '<div class="home-tk-meta-row"><span>Mín 52 sem</span>' +
           '<span class="home-tk-rval">' +
           (tc.low_52 ? valEsc(tc.low_52) : '—') + '</span></div>' +
-        '<div class="home-tk-meta-row"><span>Máx 52 sem</span>' +
-          '<span class="home-tk-rval">' +
-          (tc.high_52 ? valEsc(tc.high_52) : '—') + '</span></div>' +
         '<div class="home-tk-meta-row"><span>Volume (dia)</span>' +
           '<span class="home-tk-rval">' +
           (tc.volume ? valEsc(tc.volume) : '—') + '</span></div>' +
+        '<div class="home-tk-meta-row"><span>Máx 52 sem</span>' +
+          '<span class="home-tk-rval">' +
+          (tc.high_52 ? valEsc(tc.high_52) : '—') + '</span></div>' +
+        // [v2.0.20] Negócios (dia) — the day's trade count (the
+        // user's ask: the 2×2's fourth cell).
+        '<div class="home-tk-meta-row"><span>Negócios (dia)</span>' +
+          '<span class="home-tk-rval">' +
+          (tc.trades ? valEsc(tc.trades) : '—') + '</span></div>' +
       '</div>' +
     '</div></a>';
 }
@@ -9034,6 +9223,7 @@ function syncPainelHeights() {
   if (!rankH) {
     page.style.removeProperty('--home-tk-h');
     page.style.removeProperty('--home-kpi-h');
+    page.style.removeProperty('--home-rank-h');
     return;
   }
   // [v2.0.19] claude 6 — the JS reads --painel-gap (with the --space-4
@@ -9046,10 +9236,19 @@ function syncPainelHeights() {
   var raw = parseFloat(cs.getPropertyValue('--painel-gap')) ||
             parseFloat(cs.getPropertyValue('--space-4'));
   if (isFinite(raw) && raw > 0) gap = raw;
-  var tkH = Math.max(250, Math.round((rankH - gap) / 2));
+  // [v2.0.20] The 52-week position bar got squeezed to 0 height at the
+  // old 250px floor (the card's content needs the chart band's slack —
+  // the user's report: "the bar below the price chart isn't displaying
+  // anymore"). The floor is 300px now (a taller ticker card was the
+  // ask anyway) and the RANKING cards stretch to keep the user's
+  // ratios EXACT — ranking = 2×ticker + gap — via --home-rank-h (the
+  // .home-card min-height), so the three sections still read as one
+  // arithmetic system for the future grid.
+  var tkH = Math.max(300, Math.round((rankH - gap) / 2));
   var kpiH = Math.max(72, Math.round((tkH - 2 * gap) / 3));
   page.style.setProperty('--home-tk-h', tkH + 'px');
   page.style.setProperty('--home-kpi-h', kpiH + 'px');
+  page.style.setProperty('--home-rank-h', (2 * tkH + gap) + 'px');
 }
 
 // ═══ [v2.0.18] THE PAINEL'S DIRECT DRAG-AND-DROP (the user's ask: "we
@@ -9803,13 +10002,21 @@ function initCarteiraPage() {
     // [v2.0.19] The year selector — every distinct month-year across
     // the users (desc), "Tudo" first (the same selector pattern the 🪙
     // Proventos events table got this round).
-    var yearSet = {};
-    (j.users || []).forEach(function(u) {
-      (u.months || []).forEach(function(m) {
-        yearSet[m.month.slice(0, 4)] = true;
-      });
-    });
-    var years = Object.keys(yearSet).sort().reverse();
+    // [v2.0.20] openai 7 — the years come from the payload's
+    // available_years (computed BEFORE the filter): the old code
+    // derived them from the already-filtered months, so picking one
+    // year dropped every other year from the dropdown.
+    var years = (j.available_years && j.available_years.length)
+      ? j.available_years.slice()
+      : (function() {
+          var yearSet = {};
+          (j.users || []).forEach(function(u) {
+            (u.months || []).forEach(function(m) {
+              yearSet[m.month.slice(0, 4)] = true;
+            });
+          });
+          return Object.keys(yearSet).sort().reverse();
+        })();
     var curYear = j.year || '';
     html += '<div class="cart-ir-bar">' +
       '<label class="cart-year-picker">Ano ' +
@@ -9837,8 +10044,8 @@ function initCarteiraPage() {
         html += '<div class="cart-table-wrap"><table class="val-table cart-table cart-ir-years">' +
           '<thead><tr><th>Ano</th>' +
           '<th class="th-num" title="Total de vendas swing no ano">Vendas swing</th>' +
-          '<th class="th-num" title="Vendas em meses isentos (vendas ≤ R$ 20 mil) — o teto da isenção">Em meses isentos</th>' +
-          '<th class="th-num" title="Resultado swing POSITIVO nos meses isentos — o que a isenção poupou">Resultado isento</th>' +
+          '<th class="th-num" title="Vendas de AÇÕES nos meses isentos (ações ≤ R$ 20 mil) — o teto da isenção">Em meses isentos</th>' +
+          '<th class="th-num" title="Resultado swing POSITIVO das AÇÕES nos meses isentos — o que a isenção poupou">Resultado isento</th>' +
           '<th class="th-num" title="Resultado swing tributável (após compensar prejuízos)">Tributável swing</th>' +
           '<th class="th-num" title="Resultado day trade tributável">Tributável day</th>' +
           '<th class="th-num" title="IR a pagar no ano (após IRRF)">IR a pagar</th>' +
@@ -9858,35 +10065,29 @@ function initCarteiraPage() {
           }).join('') + '</tbody></table></div>';
       }
 
-      // [v2.0.19] The per-class year summary (the roadmap's "gains by
-      // month AND asset class" — aggregated per year so the reading is
-      // "where did my taxable result come from").
-      var classAgg = {};
-      u.months.forEach(function(m) {
-        Object.keys(m.by_class || {}).forEach(function(cls) {
-          var row = classAgg[cls] = classAgg[cls] || {
-            swing_res: 0, day_res: 0, swing_vol: 0, day_vol: 0 };
-          row.swing_res += parseFloat(String(m.by_class[cls].swing_res_br).replace(/\./g, '').replace(',', '.')) || 0;
-          row.day_res += parseFloat(String(m.by_class[cls].day_res_br).replace(/\./g, '').replace(',', '.')) || 0;
-          row.swing_vol += parseFloat(String(m.by_class[cls].swing_vol_br).replace(/\./g, '').replace(',', '.')) || 0;
-          row.day_vol += parseFloat(String(m.by_class[cls].day_vol_br).replace(/\./g, '').replace(',', '.')) || 0;
-        });
-      });
-      var classKeys = Object.keys(classAgg);
+      // [v2.0.20] The per-class summary now reads the SERVER's
+      // class_years block (mistral K-S1 + K-B1 — the client used to
+      // re-parse the PT-BR strings and re-sum month roundings, and the
+      // unsigned positives rendered neutral): the selected year's
+      // block, or "total" (the whole history) on Tudo.
+      var classBlock = (u.class_years
+        ? ((j.year && u.class_years[j.year]) || u.class_years.total || {})
+        : {});
+      var classKeys = Object.keys(classBlock);
       if (classKeys.length > 1) {
         html += '<div class="cart-table-wrap"><table class="val-table cart-table cart-ir-classes">' +
-          '<thead><tr><th>Classe (visível)</th>' +
+          '<thead><tr><th>Classe (visível) — ' + esc(j.year || 'todo o histórico') + '</th>' +
           '<th class="th-num">Vendas swing</th>' +
           '<th class="th-num">Result. swing</th>' +
           '<th class="th-num">Vendas day</th>' +
           '<th class="th-num">Result. day</th></tr></thead><tbody>' +
           classKeys.map(function(cls) {
-            var c = classAgg[cls];
+            var c = classBlock[cls];
             return '<tr><td>' + esc(cls) + '</td>' +
-              '<td class="val-val">' + valNumHtml(fmtBRL(c.swing_vol)) + '</td>' +
-              '<td class="val-val">' + signedHtml(fmtBRL(c.swing_res)) + '</td>' +
-              '<td class="val-val">' + valNumHtml(fmtBRL(c.day_vol)) + '</td>' +
-              '<td class="val-val">' + signedHtml(fmtBRL(c.day_res)) + '</td></tr>';
+              '<td class="val-val">' + valNumHtml(c.swing_vol_br) + '</td>' +
+              '<td class="val-val">' + signedHtml(c.swing_res_br) + '</td>' +
+              '<td class="val-val">' + valNumHtml(c.day_vol_br) + '</td>' +
+              '<td class="val-val">' + signedHtml(c.day_res_br) + '</td></tr>';
           }).join('') + '</tbody></table></div>';
       }
 
@@ -9924,8 +10125,10 @@ function initCarteiraPage() {
             att + '</td>' +
           '<td class="val-val">' + valNumHtml(m.buy_vol_br) + '</td>' +
           '<td class="val-val">' + valNumHtml(m.swing_vol_br) +
-            (m.exempt && m.swing_vol > 0
-              ? ' ' + flagHtml('🛡️', 'Vendas swing até R$ 20 mil — isento (Lei 11.033)')
+            (m.exempt && m.acao_vol > 0
+              ? ' ' + flagHtml('🛡️', 'Vendas swing de AÇÕES até R$ 20 mil ('
+                + (m.acao_vol_br || 'R$ 0,00') + ') — isentas (Lei '
+                + '11.033); FII/ETF/BDR seguem tributados no swing')
               : '') +
             (m.by_class && Object.keys(m.by_class).length
               ? ' <span class="muted" title="' + valEsc(Object.keys(m.by_class).map(function(cls) {
@@ -10179,10 +10382,17 @@ function initCarteiraPage() {
   // {bg, color, range} payload from the server's divyield ladder
   // renders as the pastel pill (the ins-pill pattern); no chip → the
   // plain signed value.
+  // [v2.0.20] The FONT reads the BAND COLOR (the pill's own border
+  // color — the user's ask: "column DY 12m has font set to black making
+  // it really hard to read with dark theme, set it as same color as
+  // the border of that color scheme"): the ladder's text color is the
+  // Google-Sheets black-text-on-pastel convention, but this pill's
+  // background is the 12%-opacity tint — black text on it vanished in
+  // dark theme.
   function fundChipHtml(chip, text) {
     if (!chip || !chip.bg) return signedHtml(text);
     return '<span class="ins-pill" style="border-color:' + safeColor(chip.bg) +
-      ';color:' + safeColor(chip.color || chip.bg) + ';background:' +
+      ';color:' + safeColor(chip.bg) + ';background:' +
       safeColor(chip.bg) + '1f" title="' + valEsc(chip.range || '') + '">' +
       valEsc(text) + '</span>';
   }
@@ -13938,7 +14148,8 @@ function initCarteiraPage() {
 // lives at module scope — the carteira page's `st` is not ours): the
 // stashed overview payload (the fundamentals re-render) + the lazy
 // fundamentals map.
-var WATCH_WIDGET = { ovData: null, fund: null, fundLoading: false };
+var WATCH_WIDGET = { ovData: null, fund: null, fundLoading: false,
+                      fundError: false, sortKey: '', sortDir: 0 };
 
 var WATCH_COLUMNS = {
   ticker:   { title: 'Ticker',          num: false },
@@ -13975,8 +14186,11 @@ var WATCH_COLUMNS = {
   dl_ebitda:{ title: 'DL/EBITDA',       num: true,  fund: true },
 };
 
-// The ⭐ fundamentals lazy map — {ticker: {col: formatted}} from
-// /watch_fundamentals; st.watchFundData null until it lands.
+// The ⭐ fundamentals lazy map — the cell objects {text, raw, chip}
+// per (ticker, column) from /watch_fundamentals; null until it lands.
+// [v2.0.20] each cell also carries the Google-Sheets LADDER chip (the
+// user's own conditional-formatting schemes — the same ones the
+// Comparação grid wears) applied server-side per column family.
 function watchFundCellHtml(t, col) {
   var fmap = (WATCH_WIDGET.fund && WATCH_WIDGET.fund.tickers) || {};
   var f = fmap[t.ticker];
@@ -13988,9 +14202,17 @@ function watchFundCellHtml(t, col) {
     return '<td class="val-val" title="' + valEsc(f._error) + '">' +
       '<span class="muted">—</span></td>';
   }
-  var v = f[col];
+  var cell = f[col];
+  if (!cell) {
+    return '<td class="val-val" title="' + valEsc(_WATCH_FUND_TIPS[col] || '') + '">' +
+      '<span class="muted">—</span></td>';
+  }
+  // the ladder chip (solid .dpa-chip, the range in the tooltip); the
+  // plain signed text when the scheme has no band for the value.
   return '<td class="val-val" title="' + valEsc(_WATCH_FUND_TIPS[col] || '') + '">' +
-    (v ? valNumHtml(v) : '<span class="muted">—</span>') + '</td>';
+    (cell.chip && cell.chip.bg
+      ? valChipHtml(cell.chip, cell.text)
+      : valNumHtml(cell.text)) + '</td>';
 }
 
 var _WATCH_FUND_TIPS = {
@@ -14010,22 +14232,47 @@ var _WATCH_FUND_TIPS = {
   dl_ebitda: 'Dívida Líquida ÷ EBITDA (TTM).',
 };
 
-// Fetch the fundamentals map once per Painel session (or when the
-// watchlist changes), then re-render the ⭐ table from the stashed
-// overview payload (no refetch, no flicker).
+// Fetch the fundamentals map (once per Painel session, when the
+// watchlist changes, or after the server's own 15-min memo), then
+// re-render the ⭐ table from the stashed overview payload (no
+// refetch, no flicker).
+// [v2.0.20] openai 5 + mistral K-B2 — the v2.0.19 cache lived FOREVER:
+// a ticker added via ⚙️ Gerenciar ⭐ kept its "…" placeholder until a
+// full reload (and the 15-min server memo expiry never re-triggered a
+// fetch). The map now carries its SIGNATURE (the sorted watchlist) —
+// the next render refetches when the signature or the age moved — and
+// a top-level error is a FAILED load (ok:false → the honest degraded
+// note + retry on the next render), never a successful empty map.
+var _FUND_TTL_MS = 15 * 60 * 1000;
 function ensureWatchFundamentals(needsFund) {
-  if (!needsFund || WATCH_WIDGET.fundLoading || WATCH_WIDGET.fund) return;
+  if (!needsFund) return;
+  var sig = (WATCH_WIDGET.ovData && WATCH_WIDGET.ovData.tickers
+    ? WATCH_WIDGET.ovData.tickers.map(function(t) { return t.ticker; })
+      .sort().join(',') : '');
+  var stale = !WATCH_WIDGET.fund
+    || (WATCH_WIDGET.fund.sig || '') !== sig
+    || (Date.now() - (WATCH_WIDGET.fundAt || 0)) > _FUND_TTL_MS;
+  if (WATCH_WIDGET.fundLoading || !stale) return;
   WATCH_WIDGET.fundLoading = true;
   fetch('/api/webui/portfolio/watch_fundamentals?_t=' + Date.now())
     .then(function(r) { return r.json(); })
     .then(function(d) {
       WATCH_WIDGET.fundLoading = false;
       if (d && d.ok) {
-        WATCH_WIDGET.fund = d;
-        if (WATCH_WIDGET.ovData) renderPortfolioWidget(WATCH_WIDGET.ovData);
+        WATCH_WIDGET.fund = { tickers: d.tickers || {}, sig: sig };
+        WATCH_WIDGET.fundAt = Date.now();
+        WATCH_WIDGET.fundError = false;
+      } else {
+        WATCH_WIDGET.fund = null;
+        WATCH_WIDGET.fundError = true;
       }
+      if (WATCH_WIDGET.ovData) renderPortfolioWidget(WATCH_WIDGET.ovData);
     })
-    .catch(function() { WATCH_WIDGET.fundLoading = false; });
+    .catch(function() {
+      WATCH_WIDGET.fundLoading = false;
+      WATCH_WIDGET.fund = null;
+      WATCH_WIDGET.fundError = true;
+    });
 }
 
 // One ⭐ row's cell for a column key — '—' for the missing values, the
@@ -14114,12 +14361,37 @@ function renderPortfolioWidget(d) {
           (d.session_date ? ' <span class="cart-widget-sub">· pregão ' + esc(d.session_date) + '</span>' : '') +
           '</h2><button type="button" class="cart-widget-link hm-open-btn" data-hm-open="watch">⚙️ Gerenciar ⭐</button></div>';
         if (d.quotes_note) html += '<div class="home-note">' + esc(d.quotes_note) + '</div>';
-        html += '<div class="cart-table-wrap"><table class="val-table"><thead><tr>' +
+        // [v2.0.20] The honest degraded note when the lazy fundamentals
+        // map FAILED (openai 5 — a failed load is not an empty map):
+        // the retry rides the next render (the ⚙️ save or a refresh).
+        if (WATCH_WIDGET.fundError) {
+          html += '<div class="home-note">⚠️ Fundamentos indisponíveis ' +
+            'agora — as colunas de fundamentos tentam de novo na ' +
+            'próxima atualização.</div>';
+        }
+        // [v2.0.20] EVERY column is CLICK-SORTABLE (the user's ask —
+        // "make all the columns sortable") and the header is
+        // DRAGGABLE to reorder (the user's ask — "make columns able
+        // to grab and drag columns to organize columns as well"):
+        // click = sort (numeric via the raw values — the PT-BR string
+        // sort was the transações bug's exact class), drag = the
+        // column order (home.watch_columns — the same list the ⚙️ box
+        // owns, one immediate save).
+        var sortKey = WATCH_WIDGET.sortKey;
+        var sortDir = WATCH_WIDGET.sortDir;
+        html += '<div class="cart-table-wrap"><table class="val-table cart-watch-table"><thead><tr>' +
           cols.map(function(c) {
-            return '<th' + (WATCH_COLUMNS[c].num ? ' class="th-num"' : '') + '>' +
-              esc(WATCH_COLUMNS[c].title) + '</th>';
+            var arrow = '';
+            if (sortKey === c) {
+              arrow = sortDir > 0 ? ' <span class="wsort-arrow">▲</span>'
+                                 : ' <span class="wsort-arrow">▼</span>';
+            }
+            return '<th' + (WATCH_COLUMNS[c].num ? ' class="th-num"' : '') +
+              ' data-wcol="' + esc(c) + '" draggable="true"' +
+              ' title="Clique = ordenar · arraste = mover a coluna"' +
+              '>' + esc(WATCH_COLUMNS[c].title) + arrow + '</th>';
           }).join('') + '</tr></thead><tbody>' +
-          d.tickers.map(function(t) {
+          watchSortedRows(d.tickers, cols).map(function(t) {
             return '<tr>' + cols.map(function(c) {
               return watchCellHtml(t, c);
             }).join('') + '</tr>';
@@ -14154,7 +14426,11 @@ function renderPortfolioWidget(d) {
               'title="Abrir esta conta na Carteira">' +
               '<td class="cart-name" title="' + esc(a.label) + '">' + esc(a.label) + '</td>' +
               '<td class="val-val">' + (a.value ? valNumHtml(a.value) : missVal) + '</td>' +
-              '<td class="val-val">' + (a.profit ? valNumHtml(a.profit) : missVal) + '</td>' +
+              // [v2.0.20] Lucro $ reads the signed colors (the user's ask:
+              // "negative values red, make positive value green as well
+              // and no need to have + to positive values") — the '+' the
+              // server signed for the color test is stripped here.
+              '<td class="val-val">' + (a.profit ? valSignedCellHtml(a.profit) : missVal) + '</td>' +
               '<td class="val-val">' + (pct ? '<span class="' + cls + '">' + esc(pct) + '</span>' : missVal) + '</td></tr>';
           });
           if (g.subtotal) {
@@ -14166,7 +14442,7 @@ function renderPortfolioWidget(d) {
             html += '<tr class="cart-subrow">' +
               '<td class="cart-name">Σ ' + esc(s.label) + '</td>' +
               '<td class="val-val">' + (s.value ? valNumHtml(s.value) : sMiss) + '</td>' +
-              '<td class="val-val">' + (s.profit ? valNumHtml(s.profit) : sMiss) + '</td>' +
+              '<td class="val-val">' + (s.profit ? valSignedCellHtml(s.profit) : sMiss) + '</td>' +
               '<td class="val-val">' + (s.profit_pct ? '<span class="' + scls + '">' + esc(s.profit_pct) + '</span>' : sMiss) + '</td></tr>';
           }
           html += '</tbody></table></div>';
@@ -14188,6 +14464,77 @@ function renderPortfolioWidget(d) {
           window.location.href = '/webui/carteira';
         });
       });
+      // [v2.0.20] The ⭐ header wiring — CLICK sorts (numeric by the
+      // raw values; the arrow rides the th), DRAG reorders the columns
+      // (live during the dragover, one immediate save on the drop —
+      // the same home.watch_columns list the ⚙️ box owns).
+      var watchTable = box.querySelector('.cart-watch-table');
+      if (watchTable) {
+        watchTable.querySelectorAll('th[data-wcol]').forEach(function(th) {
+          th.addEventListener('click', function() {
+            var c = th.getAttribute('data-wcol');
+            if (!c) return;
+            if (WATCH_WIDGET.sortKey === c) {
+              WATCH_WIDGET.sortDir = -WATCH_WIDGET.sortDir;
+            } else {
+              WATCH_WIDGET.sortKey = c;
+              WATCH_WIDGET.sortDir = -1;   // newest/highest first
+            }
+            renderPortfolioWidget(WATCH_WIDGET.ovData);
+          });
+          th.addEventListener('dragstart', function(e) {
+            _wcolDrag = th;
+            try {
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain',
+                th.getAttribute('data-wcol') || '');
+            } catch (err) { /* IE-era guard */ }
+          });
+          th.addEventListener('dragend', function() { _wcolDrag = null; });
+          th.addEventListener('dragover', function(e) {
+            if (!_wcolDrag || _wcolDrag === th) return;
+            e.preventDefault();
+            // live reorder: the dragged header previews the drop
+            var r = th.getBoundingClientRect();
+            var after = (e.clientX - r.left) > r.width / 2;
+            if (after && th.nextElementSibling !== _wcolDrag) {
+              th.parentNode.insertBefore(_wcolDrag, th.nextElementSibling);
+            } else if (!after && th.previousElementSibling !== _wcolDrag) {
+              th.parentNode.insertBefore(_wcolDrag, th);
+            }
+          });
+          th.addEventListener('drop', function(e) {
+            if (!_wcolDrag) return;
+            e.preventDefault();
+            var order = [];
+            watchTable.querySelectorAll('th[data-wcol]').forEach(function(h) {
+              var k = h.getAttribute('data-wcol');
+              if (k) order.push(k);
+            });
+            _wcolDrag = null;
+            if (order.length) {
+              // the DOM order becomes the saved column order (the
+              // stashed payload carries it for the re-render)
+              WATCH_WIDGET.ovData.watch_columns = order;
+              fetch('/api/webui/settings', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 'home.watch_columns': order })
+              })
+                .then(function(r) { return r.json(); })
+                .then(function(j) {
+                  painelOrderMsg(j && j.ok
+                    ? '✅ Ordem das colunas salva'
+                    : '⚠️ Não foi possível salvar a ordem das colunas');
+                })
+                .catch(function() {
+                  painelOrderMsg('⚠️ Erro de rede ao salvar a ordem');
+                });
+              renderPortfolioWidget(WATCH_WIDGET.ovData);
+            }
+          });
+        });
+      }
       // [v2.0.19] The ⭐ fundamentals lazy fetch — only when a
       // fundamentals column is actually enabled; the re-render rides
       // the stashed payload when the map lands.
@@ -14195,6 +14542,43 @@ function renderPortfolioWidget(d) {
         return WATCH_COLUMNS[c] && WATCH_COLUMNS[c].fund;
       }));
   }
+}
+
+// [v2.0.20] The ⭐ column-drag state (module scope — the header's
+// dragstart sets it, the drop commits).
+var _wcolDrag = null;
+
+// [v2.0.20] The ⭐ rows in the SORTED order — numeric sorts read the
+// RAW values the payload ships (never the PT-BR strings: "9,90" above
+// "10,05" was the transações bug's exact class); the text columns
+// (Ticker/Nome/Setor) sort locale-aware; nulls always LAST in both
+// directions (a missing cell is not "smaller", it is absent).
+function watchSortedRows(rows, cols) {
+  var key = WATCH_WIDGET.sortKey;
+  var dir = WATCH_WIDGET.sortDir;
+  if (!key || !dir || !WATCH_COLUMNS[key]) return rows;
+  var fmap = (WATCH_WIDGET.fund && WATCH_WIDGET.fund.tickers) || {};
+  var isFund = !!WATCH_COLUMNS[key].fund;
+  var isText = !WATCH_COLUMNS[key].num;
+  function val(t) {
+    if (isFund) {
+      var cell = (fmap[t.ticker] || {})[key];
+      return cell ? (typeof cell.raw === 'number' ? cell.raw : null) : null;
+    }
+    if (isText) return String(t[key] || '');
+    return typeof t[key + '_raw'] === 'number' ? t[key + '_raw'] : null;
+  }
+  var out = rows.slice().sort(function(a, b) {
+    var va = val(a), vb = val(b);
+    if (isText) {
+      return dir * va.localeCompare(vb, 'pt-BR', { sensitivity: 'base' });
+    }
+    if (va === null && vb === null) return 0;
+    if (va === null) return 1;      // nulls LAST, always
+    if (vb === null) return -1;
+    return dir * (va - vb);
+  });
+  return out;
 }
 
 // ═════════════════════════════════════════════════════════════════════════

@@ -88,6 +88,22 @@ def test_ticker_cards_carry_the_52_week_range(tmp_path, monkeypatch):
     assert by_tk["SMAL11"]["low_52"] is None
 
 
+def test_ticker_cards_carry_negocios_do_dia(tmp_path, monkeypatch):
+    """[v2.0.20] The 2×2 bottom grid's fourth cell — Negócios (dia), the
+    session's trade count (COTAHIST's own TOTNEG, the same quote row the
+    Volume reads; the user's ask for the two-column bottom layout)."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    from webui.services.settings import settings_service
+    assert settings_service().update(
+        {"home.ticker_kpis": ["PETR4", "BOVA11"]})["ok"]
+    from webui.services.home import HomeService
+    cards = HomeService()._ticker_cards(HomeService._quotes(_snap_fixture()))
+    by_tk = {c["ticker"]: c for c in cards}
+    # the snapshot fixture: PETR4 88.000 negócios, BOVA11 9.000
+    assert by_tk["PETR4"]["trades"] == "88.000"
+    assert by_tk["BOVA11"]["trades"] == "9.000"
+
+
 def test_ticker_cards_carry_the_spark(tmp_path, monkeypatch):
     """_ticker_cards ships the 52-week series per card; a symbol the
     window missed renders spark-less (the middle third's empty state)."""

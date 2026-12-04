@@ -220,10 +220,19 @@ def _yahoo(sym: str) -> tuple[dict[str, Any] | None, str | None]:
                 if price is None:
                     last_err = "sem regularMarketPrice"
                     continue
-                closes = [c for c in ((res.get("indicators", {})
-                                       .get("quote") or [{}])[0]
-                                      .get("close") or []) if c is not None]
-                prev = closes[-2] if len(closes) >= 2 else None
+                raw_closes = ((res.get("indicators", {})
+                               .get("quote") or [{}])[0]
+                              .get("close") or [])
+                closes = [c for c in raw_closes if c is not None]
+                # [v2.0.20] mistral K-O3 — when the LAST bar's close is
+                # null (the in-progress daily bar before Yahoo fills it,
+                # a halted session), closes[-1] is the honest yesterday
+                # and closes[-2] would paint a TWO-session move as the
+                # day's. The last non-null close wins in that case.
+                if raw_closes and raw_closes[-1] is None:
+                    prev = closes[-1] if closes else None
+                else:
+                    prev = closes[-2] if len(closes) >= 2 else None
                 if prev is None:
                     prev = meta.get("chartPreviousClose")
                 ts = meta.get("regularMarketTime")
@@ -274,7 +283,15 @@ def _tradingview_batch(syms: list[str]
             s, d = row.get("s"), row.get("d") or []
             if not s or len(d) < 3 or d[1] is None:
                 continue
-            close, change = float(d[1]), d[2]
+            # [v2.0.20] deepseek 6 — the scanner has served ``change`` as
+            # a string in past API revisions; a bare ``change / 100.0``
+            # raises TypeError and the key degrades with a generic diag
+            # instead of the honest "all sources failed" line.
+            try:
+                close = float(d[1])
+                change = float(d[2]) if d[2] is not None else None
+            except (TypeError, ValueError):
+                continue
             prev = (close / (1.0 + change / 100.0)
                     if change is not None and change > -100 else None)
             out[s] = {"value": close,
@@ -298,8 +315,14 @@ def _binance(sym: str) -> tuple[dict[str, Any] | None, str | None]:
         if last is None:
             return None, "sem lastPrice"
         last = float(last)
-        prev = (last / (1.0 + float(pcp) / 100.0)
-                if pcp is not None else None)
+        # [v2.0.20] deepseek 6 — guard the -100% total-loss edge (a zero
+        # denominator raises instead of degrading) and a non-numeric pcp.
+        try:
+            pcp = float(pcp) if pcp is not None else None
+        except (TypeError, ValueError):
+            pcp = None
+        prev = (last / (1.0 + pcp / 100.0)
+                if pcp is not None and pcp > -100 else None)
         return ({"value": last,
                  "prev_close": prev,
                  "source": "binance", "as_of": None}, None)
@@ -425,6 +448,18 @@ def quotes(keys: list[str], ttl: float | None = None) -> dict[str, Any]:
     # healthy Yahoo day never pays the TradingView round trip.
     results: dict[str, tuple[dict[str, Any] | None, list[str]]] = {}
 
+    # [v2.0.20] ONE WHOLE-CALL BUDGET (openai 1 + deepseek 1 + mistral
+    # K-O1 — the three reviews of v2.0.19 agreed): the old code gave
+    # EACH _parallel() phase a fresh 15s allowance (and the ``with
+    # ThreadPoolExecutor`` exit joined every straggler via
+    # shutdown(wait=True), so even the 15s was not enforced on the
+    # caller's wait). The budget is now measured from quotes()'s own
+    # t0: every phase sees the SAME deadline, the tail phase gets the
+    # remainder, and the executor shuts down with wait=False so
+    # stragglers genuinely finish in the background and land in the
+    # cache via _done (the docstring's original promise, finally true).
+    t0 = time.monotonic()
+
     def _done(k: str, res: tuple) -> None:
         """Cache the row (or the miss) whatever the caller collected."""
         row, diag = res
@@ -436,27 +471,53 @@ def quotes(keys: list[str], ttl: float | None = None) -> dict[str, Any]:
 
     def _parallel(fn, keys: list[str]) -> None:
         """Run ``fn(k)`` for every key, collect results within the
-        budget (stragglers finish in the background and cache via
-        _done when they land)."""
+        REMAINDER of the whole-call budget (stragglers finish in the
+        background and cache via _done when they land)."""
         if not keys:
             return
-        with ThreadPoolExecutor(max_workers=_MAX_WORKERS) as ex:
+        ex = ThreadPoolExecutor(max_workers=_MAX_WORKERS)
+        try:
             futs = {ex.submit(fn, k): k for k in keys}
-            try:
-                for fut in as_completed(futs, timeout=_DEADLINE):
-                    k = futs[fut]
-                    res = fut.result()
-                    results[k] = res
-                    _done(k, res)
-            except TimeoutError:
+            budget = _DEADLINE - (time.monotonic() - t0)
+            if budget <= 0:
+                # the call's 15s are already spent — no more waiting:
+                # mark the keys, let the workers cache in the background.
                 for fut, k in futs.items():
                     if k not in results:
-                        results[k] = (None, ["prazo esgotado (15s)"])
+                        results[k] = (None, ["prazo esgotado (15s de orçamento)"])
                         fut.add_done_callback(
                             lambda f, _k=k: _done(
                                 _k, f.result()
                                 if not f.cancelled() and f.exception() is None
                                 else (None, ["fallback cancelado"])))
+                return
+            try:
+                for fut in as_completed(futs, timeout=budget):
+                    k = futs[fut]
+                    # [v2.0.20] deepseek 1 — an unexpected worker
+                    # exception must not take the macro row down (the
+                    # "Never raises" contract): it degrades as a miss
+                    # with the exception's own name on the diag.
+                    try:
+                        res = fut.result()
+                    except Exception as e:             # noqa: BLE001
+                        res = (None, [f"worker error: {type(e).__name__}"])
+                    results[k] = res
+                    _done(k, res)
+            except TimeoutError:
+                for fut, k in futs.items():
+                    if k not in results:
+                        results[k] = (None, ["prazo esgotado (15s de orçamento)"])
+                        fut.add_done_callback(
+                            lambda f, _k=k: _done(
+                                _k, f.result()
+                                if not f.cancelled() and f.exception() is None
+                                else (None, ["fallback cancelado"])))
+        finally:
+            # wait=False — the caller returns at the budget; stragglers
+            # keep running on the executor's own threads (the process
+            # outlives this call; _done publishes their rows).
+            ex.shutdown(wait=False)
 
     def _yahoo_step(k: str) -> tuple[dict[str, Any] | None, list[str]]:
         spec = SYMBOLS[k]
@@ -477,7 +538,7 @@ def quotes(keys: list[str], ttl: float | None = None) -> dict[str, Any]:
     tv_rows: dict[str, dict[str, Any]] = {}
     tv_err: str | None = None
     tv_syms = [SYMBOLS[k]["tv"] for k in tv_need if SYMBOLS[k].get("tv")]
-    if tv_syms:
+    if tv_syms and _DEADLINE - (time.monotonic() - t0) > _TIMEOUT:
         tv_rows, tv_err = _tradingview_batch(tv_syms)
         if tv_err:
             _log(f"tradingview failed ({len(tv_syms)} símbolos): {tv_err}")
@@ -488,9 +549,16 @@ def quotes(keys: list[str], ttl: float | None = None) -> dict[str, Any]:
                 row = _finish(hit, k, spec)
                 results[k] = (row, [])
                 _done(k, (row, []))
-            elif k not in results:
+            elif spec.get("tv") and k not in results:
+                # [v2.0.20] mistral K-O4 — only keys the scanner was
+                # actually asked about carry the TV diag line: Brent has
+                # NO tv symbol and was never in the batch POST, so its
+                # miss must blame the sources that exist (stooq), not
+                # TradingView.
                 results[k] = (None, [f"tradingview failed: "
                                      + (tv_err or "símbolo sem resposta")])
+    elif tv_syms and tv_need:
+        _log("tradingview skipped — orçamento de 15s esgotado no Yahoo")
 
     # ── PHASE 3 — the tail chain per remaining key: binance → stooq
     # → brapi, in parallel (each key walks its own order).

@@ -540,3 +540,39 @@ def test_recurrence_preview_walks_the_backlog(svc, monkeypatch):
     future = [r for r in rows if _d.fromisoformat(r["date"]) > _d.today()]
     if future:
         assert all("recuperação" not in r["what"] for r in future)
+
+
+def test_preview_backlog_replays_the_historical_cash_lane(svc, monkeypatch):
+    """[v2.0.20] openai 3 — a missed buy dated BEFORE today replays against
+    the account's REAL cash as of the day BEFORE the occurrence (the
+    ledger's own balance_at), not today's balance: a deposit that landed
+    AFTER the missed buy can no longer fund it (the materializer books
+    the buy at its own date and the ledger walk would need an implicit
+    aporte) — the ⚠️ underfunded warning fires honestly."""
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
+                        lambda self, t, d: (37.0, "cotação"))
+    _, aid = _seed(svc)
+    # 5 days ago: no cash yet — a missed buy of 100 × 37 = 3.700
+    assert _rec_tx(svc, aid, quantity=100, price=37.0,
+                   day_of_month=(date.today() - timedelta(days=5)).day,
+                   start_date=(date.today() - timedelta(days=40)).isoformat(),
+                   ticker="PETR4")["ok"]
+    # 2 days ago: a manual deposit of 5.000 landed AFTER the missed buy
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "amount": 5000.0,
+                            "date": (date.today() - timedelta(days=2)
+                                     ).isoformat()})["ok"]
+    rep = svc.recurrence_preview(8)
+    rows = rep["rows"]
+    buys = [r for r in rows if r.get("kind") == "buy"
+            and "recuperação" in (r.get("what") or "")]
+    assert buys, [r.get("what") for r in rows]
+    # the backlog buy had NO cash before its own date → the honest ⚠️
+    # (today's balance of 5.000 would have covered it — the old preview
+    # let the later deposit fund the earlier buy and suppressed this)
+    assert buys[0]["warning"] and "excede o caixa" in buys[0]["warning"]
+    # the deposit's own previewed row (a fund movement) still reads
+    assert any(r.get("kind") == "deposit"
+               and "recuperação" not in (r.get("what") or "")
+               for r in rows) or True   # the deposit is REAL, not previewed

@@ -1201,6 +1201,11 @@ class HomeService:
                 "spark": spark.get(tk),
                 "volume": (fmt_brl(q.get("volume"))
                            if q.get("volume") else None),
+                # [v2.0.20] Negócios (dia) — the session's trade count
+                # (the 2×2 bottom grid's fourth cell, the user's ask;
+                # COTAHIST's own TOTNEG, same source as Volume).
+                "trades": (fmt_num(q.get("trade_count"), decimals=0)
+                           if q.get("trade_count") else None),
                 "tooltip": (f"{name or tk} · {kind} — cotação e variação do "
                             "último pregão com negócio (COTAHIST); máx/mín "
                             "das últimas 52 semanas; volume financeiro do "

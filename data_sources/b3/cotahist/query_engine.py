@@ -45,6 +45,15 @@ def _symbol_ok(t: str) -> bool:
 # IVVB11 KPI row, and would have hidden the BDR rows too).
 _BDI_IN = "(" + ",".join(str(c) for c in sorted(BDI_SHARE_LIKE)) + ")"
 
+# [v2.0.20] DIR/REC (direitos e recibos de subscrição) ride the SAME
+# symbol as the share in COTAHIST but are NOT the instrument — a
+# stub-priced right row (R$ 0,40–0,60 on a share that trades at R$ 38)
+# owned the 52-week MIN (the Painel's "Mín 52 sem R$ 0,40" on PETR4)
+# and dented the sparkline series. Every share-like universe query
+# below excludes them; the spec_code spelling is B3's own ('DIR/REC').
+_NOT_DIRREC = ("AND (spec_code IS NULL OR "
+                "UPPER(TRIM(spec_code)) NOT LIKE 'DIR/REC%')")
+
 
 def query(
     ticker: str = "",
@@ -202,6 +211,7 @@ def market_snapshot() -> dict:
               WHERE market_type = 10 AND bdi_code IN {_BDI_IN}
                 AND close IS NOT NULL AND close > 0
                 AND refdate >= ?
+                {_NOT_DIRREC}
             ),
             deduped AS (
               SELECT symbol, corp_name, refdate, bdi_code, close, volume, trade_count,
@@ -327,6 +337,7 @@ def quotes_for(symbols: list[str]) -> dict:
                   WHERE market_type = 10 AND bdi_code IN {_BDI_IN}
                     AND close IS NOT NULL AND close > 0
                     AND symbol IN ({marks})
+                    {_NOT_DIRREC}
                 ),
                 deduped AS (
                   SELECT symbol, corp_name, refdate, bdi_code, close, high, low,
@@ -425,6 +436,7 @@ def range_52w(symbols: list[str]) -> dict:
         row = conn.execute(
             "SELECT MAX(refdate) AS latest FROM cotahist "
             "WHERE market_type = 10 AND bdi_code IN " + _BDI_IN
+            + " " + _NOT_DIRREC + " "
         ).fetchone()
         latest = (row["latest"] if row else None) or ""
         if not latest:
@@ -448,6 +460,7 @@ def range_52w(symbols: list[str]) -> dict:
                   AND high IS NOT NULL AND high > 0
                   AND low IS NOT NULL AND low > 0
                   AND refdate >= ? AND symbol IN ({marks})
+                  {_NOT_DIRREC}
                 GROUP BY symbol
                 """,
                 [cutoff, *chunk],
@@ -524,6 +537,7 @@ def series_52w(symbols: list[str],
         row = conn.execute(
             "SELECT MAX(refdate) AS latest FROM cotahist "
             "WHERE market_type = 10 AND bdi_code IN " + _BDI_IN
+            + " " + _NOT_DIRREC + " "
         ).fetchone()
         latest = (row["latest"] if row else None) or ""
         if not latest:
@@ -544,6 +558,7 @@ def series_52w(symbols: list[str],
                 WHERE market_type = 10 AND bdi_code IN {_BDI_IN}
                   AND close IS NOT NULL AND close > 0
                   AND refdate >= ? AND symbol IN ({marks})
+                  {_NOT_DIRREC}
                 ORDER BY symbol, refdate
                 """,
                 [cutoff, *chunk],

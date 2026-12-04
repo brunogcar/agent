@@ -77,7 +77,15 @@ def _asset_class(ticker: str) -> str:
         except Exception:
             cls = ""
     if not cls:
-        cls = "Ação"
+        # [v2.0.20] openai 6 + mistral K-O2 — the fallback is NOT
+        # memoized: _quote() is a pure cache read and the quote map
+        # refreshes on its own TTL, so a ticker first classified while
+        # its cotahist row was absent (an ETF/FII imported before the
+        # sync landed) would keep the "Ação" fallback for the PROCESS
+        # LIFETIME. Only a RESOLVED class (a known BDI or the BDR
+        # suffix) persists; the fallback re-consults the map every
+        # time until it resolves.
+        return "Ação"
     _class_memo[tk] = cls
     return cls
 
@@ -274,6 +282,15 @@ def _brl(v: float) -> str:
     return fmt_num(v, decimals=2)
 
 
+def _brl_signed(v: float) -> str:
+    """[v2.0.20] '+1.234,56' / '-500,00' / '0,00' — the signed form the
+    client's signedHtml reads (positive → green, negative → red, zero →
+    the default text color; the openai 2 + mistral K-B1 contract).
+    """
+    sign = "+" if v > 1e-9 else ("-" if v < -1e-9 else "")
+    return f"{sign}{fmt_num(abs(v), decimals=2)}"
+
+
 def _user_rows(user: dict, accounts: list[dict],
                txs: list[dict]) -> dict[str, Any]:
     """One user's month rows (CPF-level: all their accounts summed)."""
@@ -305,26 +322,50 @@ def _user_rows(user: dict, accounts: list[dict],
     carry_d = 0.0
     today = date.today()
     rows: list[dict[str, Any]] = []
+    # [v2.0.20] the RAW per-class buckets keyed by month (the year
+    # summaries + class_years aggregate from the raw floats — never the
+    # rounded BR strings; keyed, so rows.reverse() can't misalign it).
+    raw_by_month: dict[str, dict[str, dict[str, float]]] = {}
     for month in sorted(buckets):
         b = buckets[month]
         swing_vol = b["swing_vol"]
         swing_res = b["swing_res"]
         day_res = b["day_res"]
-        exempt = swing_vol <= EXEMPT_LIMIT + 1e-9
+        # [v2.0.20] openai 2 — the R$ 20k/month exemption (Lei 11.033)
+        # is AÇÕES-ONLY: the old month-wide swing_vol let FII/ETF/BDR
+        # sales ride the exemption meant for the à-vista equity
+        # market. The exempt slice reads the AÇÃO sub-bucket's own
+        # volume; the other classes keep their own rules (their swing
+        # results are taxed at 15% — the notes disclose the estimate).
+        acao = (b.get("by_class") or {}).get("Ação") or {}
+        acao_vol = acao.get("swing_vol", 0.0)
+        acao_res = acao.get("swing_res", 0.0)
+        exempt = acao_vol <= EXEMPT_LIMIT + 1e-9
 
         swing_taxable = 0.0
         swing_tax = 0.0
         carry_used_s = 0.0
         if exempt:
-            if swing_res < 0:
-                carry_s += -swing_res
+            # The AÇÃO loss stays compensable even in an exempt month
+            # (the exemption forgives gains ≤ R$ 20k of sales, never
+            # the loss); the non-Ação slice reads its own base: its
+            # loss feeds the pool, its gain is taxed.
+            carry_s += max(0.0, -acao_res)
+            other_res = swing_res - acao_res
+            if other_res < 0:
+                carry_s += -other_res
+            elif other_res > 0:
+                carry_used_s = min(carry_s, other_res)
+                carry_s -= carry_used_s
+                swing_taxable = other_res - carry_used_s
+                swing_tax = SWING_RATE * swing_taxable
+        elif swing_res < 0:
+            carry_s += -swing_res
         elif swing_res > 0:
             carry_used_s = min(carry_s, swing_res)
             carry_s -= carry_used_s
             swing_taxable = swing_res - carry_used_s
             swing_tax = SWING_RATE * swing_taxable
-        else:
-            carry_s += -swing_res
 
         day_taxable = 0.0
         day_tax = 0.0
@@ -373,14 +414,18 @@ def _user_rows(user: dict, accounts: list[dict],
 
         # [v2.0.19] The per-class sub-buckets (the roadmap's "gains by
         # month and asset class") — rounded, BR-formatted, the same
-        # four counters the month totals read.
+        # four counters the month totals read. [v2.0.20] the RESULT
+        # cells are SIGNED (the client's signedHtml reads green/red/
+        # default off the leading sign — the positive used to fall
+        # into the neutral else-branch of the color test).
         by_class = {
             cls: {"swing_vol_br": _brl(cb["swing_vol"]),
-                  "swing_res_br": _brl(cb["swing_res"]),
+                  "swing_res_br": _brl_signed(cb["swing_res"]),
                   "day_vol_br": _brl(cb["day_vol"]),
-                  "day_res_br": _brl(cb["day_res"])}
+                  "day_res_br": _brl_signed(cb["day_res"])}
             for cls, cb in sorted((b.get("by_class") or {}).items())
         }
+        raw_by_month[month] = b.get("by_class") or {}
 
         rows.append({
             "darf_attention": darf_attention,
@@ -391,8 +436,13 @@ def _user_rows(user: dict, accounts: list[dict],
             "buy_vol_br": _brl(b["buy_vol"]),
             "swing_vol": round(swing_vol, 2),
             "swing_vol_br": _brl(swing_vol),
+            # [v2.0.20] the AÇÃO slice rides the row: the exempt flag
+            # is Ações-only and the client discloses it (the 🛡️ flag
+            # tooltip names the R$ 20k of AÇÃO sales).
+            "acao_vol": round(acao_vol, 2),
+            "acao_vol_br": _brl(acao_vol),
             "swing_res": round(swing_res, 2),
-            "swing_res_br": _brl(swing_res),
+            "swing_res_br": _brl_signed(swing_res),
             "exempt": exempt,
             "swing_taxable": round(swing_taxable, 2),
             "swing_tax": round(swing_tax, 2),
@@ -401,7 +451,7 @@ def _user_rows(user: dict, accounts: list[dict],
             "day_vol": round(b["day_vol"], 2),
             "day_vol_br": _brl(b["day_vol"]),
             "day_res": round(day_res, 2),
-            "day_res_br": _brl(day_res),
+            "day_res_br": _brl_signed(day_res),
             "day_tax": round(day_tax, 2),
             # [v2.0.19] the taxable BASE rides the row too (the year
             # summary reads it).
@@ -435,6 +485,10 @@ def _user_rows(user: dict, accounts: list[dict],
     # swing, how much landed in EXEMPT months (vendas <= R$ 20k) with
     # their RESULT (the money the exemption kept tax-free), the taxed
     # result, IR+day a pagar and the pending DARFs. ESTIMATES.
+    # [v2.0.20] the exemption is AÇÕES-ONLY (see the month loop): the
+    # exempt buckets read the AÇÃO slice — exempt_vol is the year's
+    # Ação sales inside exempt months and exempt_res the positive AÇÃO
+    # results the exemption kept tax-free.
     years: dict[str, dict[str, float]] = {}
     for m in rows:
         y = str(m["month"])[:4]
@@ -449,9 +503,13 @@ def _user_rows(user: dict, accounts: list[dict],
         y_["swing_vol"] += m["swing_vol"]
         if m["exempt"]:
             y_["exempt_months"] += 1
-            y_["exempt_vol"] += m["swing_vol"]
-            if m["swing_res"] > 0:
-                y_["exempt_res"] += m["swing_res"]
+            y_["exempt_vol"] += m["acao_vol"]
+            # the AÇÃO slice's own positive result — the money the
+            # R$ 20k exemption kept tax-free (the non-Ação slice is
+            # taxed even in an exempt month).
+            acao_res_y = (raw_by_month.get(m["month"], {})
+                          .get("Ação") or {}).get("swing_res", 0.0)
+            y_["exempt_res"] += max(0.0, acao_res_y)
         y_["swing_taxable"] += m["swing_taxable"]
         y_["day_taxable"] += m["day_taxable"]
         y_["due_total"] += m["due_total"]
@@ -466,14 +524,45 @@ def _user_rows(user: dict, accounts: list[dict],
             "year": y,
             "swing_vol_br": _brl(y_["swing_vol"]),
             "exempt_vol_br": _brl(y_["exempt_vol"]),
-            "exempt_res_br": _brl(y_["exempt_res"]),
+            "exempt_res_br": _brl_signed(y_["exempt_res"]),
             "swing_taxable_br": _brl(y_["swing_taxable"]),
             "day_taxable_br": _brl(y_["day_taxable"]),
             "due_total_br": _brl(y_["due_total"]),
             "irrf_br": _brl(y_["irrf"]),
         })
+
+    # [v2.0.20] mistral K-S1 + K-B1 — the per-class YEAR aggregates,
+    # pre-formatted and SIGNED server-side (the client used to re-parse
+    # the PT-BR strings and re-sum month-by-month roundings, and the
+    # unsigned positives rendered neutral). One entry per calendar year
+    # PLUS a "total" (the whole-history aggregate the Tudo view reads):
+    # the client never does math — it picks the selected year's block.
+    class_years: dict[str, dict[str, dict[str, float]]] = {"total": {}}
+    for m in rows:
+        y = str(m["month"])[:4]
+        class_years.setdefault(y, {})
+        for cls, cb in (raw_by_month.get(m["month"]) or {}).items():
+            slots = (class_years[y].setdefault(
+                cls, {"swing_vol": 0.0, "swing_res": 0.0,
+                      "day_vol": 0.0, "day_res": 0.0}),
+                     class_years["total"].setdefault(
+                cls, {"swing_vol": 0.0, "swing_res": 0.0,
+                      "day_vol": 0.0, "day_res": 0.0}))
+            for slot in slots:
+                for k in ("swing_vol", "swing_res", "day_vol", "day_res"):
+                    slot[k] += cb.get(k, 0.0)
+    class_out: dict[str, dict[str, dict[str, Any]]] = {
+        y: {cls: {"swing_vol_br": _brl(s["swing_vol"]),
+                  "swing_res_br": _brl_signed(s["swing_res"]),
+                  "day_vol_br": _brl(s["day_vol"]),
+                  "day_res_br": _brl_signed(s["day_res"])}
+            for cls, s in sorted(clss.items())}
+        for y, clss in class_years.items()}
+    available_years = sorted(years, reverse=True)
     return {"user_id": user.get("id"), "user_name": user.get("name"),
-            "months": rows, "years": year_rows}
+            "months": rows, "years": year_rows,
+            "class_years": class_out,
+            "available_years": available_years}
 
 
 def ir_report(scope: str, year: str = "") -> dict[str, Any]:
@@ -484,6 +573,12 @@ def ir_report(scope: str, year: str = "") -> dict[str, Any]:
     selector the 🪙 Proventos events table got); the year summaries
     always ride the payload (they cover the filtered set when a year
     is picked, the whole history when not).
+
+    [v2.0.20] openai 7 — ``available_years`` rides the payload computed
+    from the UNFILTERED months: the selector used to derive its years
+    from the already-filtered rows, so picking 2026 dropped every
+    other year from the dropdown (the Proventos selector's known-good
+    pattern, mirrored here).
     """
     from webui.services.portfolio import portfolio_service
     snap = portfolio_service()._snapshot()          # same-package read
@@ -511,6 +606,10 @@ def ir_report(scope: str, year: str = "") -> dict[str, Any]:
     users = [u for u in snap["users"] if u.get("id") in user_ids]
 
     out_users = [_user_rows(u, accounts, snap["txs"]) for u in users]
+    # [v2.0.20] the dropdown's years — computed BEFORE the filter.
+    available_years = sorted({y for u in out_users
+                              for y in (u.get("available_years") or [])},
+                             reverse=True)
     year = (year or "").strip()
     if year.isdigit() and len(year) == 4:
         out_users = [{
@@ -519,6 +618,9 @@ def ir_report(scope: str, year: str = "") -> dict[str, Any]:
                        if str(m["month"]).startswith(year)],
             "years": [y for y in (u.get("years") or [])
                       if str(y.get("year")) == year],
+            # the FILTERED class block (the Tudo view reads "total")
+            "class_years": {"total": (u.get("class_years") or {})
+                            .get("total", {})},
         } for u in out_users]
     out_users = [u for u in out_users if u["months"]]
     return {
@@ -527,20 +629,24 @@ def ir_report(scope: str, year: str = "") -> dict[str, Any]:
         "year": year if (year.isdigit() and len(year) == 4) else "",
         "partial_account": partial,
         "users": out_users,
+        "available_years": available_years,
         "notes": [
-            "Estimativas para AÇÕES (mercado à vista + fracionário) — "
-            "FII, ETF e BDR têm regras próprias de isenção/alíquota "
-            "(a quebra por classe mostra o que é o quê; as regras são "
-            "suas de conferir).",
-            "Isenção: vendas swing até R$ 20.000,00/mês com resultado "
-            "POSITIVO (perdas continuam compensáveis).",
+            "Estimativas — a isenção e a alíquota aplicam-se às AÇÕES "
+            "(mercado à vista + fracionário); FII, ETF e BDR têm regras "
+            "próprias (a quebra por classe mostra o que é o quê; as "
+            "regras são suas de conferir).",
+            "Isenção (AÇÕES): vendas swing de ações até R$ 20.000,00/mês "
+            "— o resultado swing positivo das ações fica isento "
+            "(perdas continuam compensáveis); as OUTRAS classes seguem "
+            "tributadas em 15% no swing (estimativa).",
             "IRRF swing estimado em 0,005% das vendas (retido a partir "
             "de R$ 1,00/mês); IRRF day trade em 1% do resultado day "
             "positivo por conta — confira os extratos.",
             "Prejuízos swing e day trade são compensáveis só dentro da "
             "mesma categoria (pools separados, mês a mês).",
-            "Vencimento: último dia útil do mês seguinte (feriados não "
-            "considerados). DARF 6015 = swing · 6120 = day trade.",
+            "Vencimento: último dia útil do mês seguinte (ESTIMADO — "
+            "feriados não considerados, confira o calendário). DARF "
+            "6015 = swing · 6120 = day trade.",
             "Vendas a descoberto com short ainda aberto não geram "
             "resultado realizado aqui (cobertura futura).",
         ],

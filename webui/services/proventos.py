@@ -48,6 +48,7 @@ valKpisHtml + valSectionsHtml + mountValCharts unchanged.
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 import time
@@ -755,83 +756,15 @@ class ProventosService:
             "right_rows": _ev_rows(next_ev),
         }]
 
-        # ── chart 1: Proventos por Ano (stacked) ──
-        # [v1.6 fix1] B3's provents API returns only a recent window of
-        # events (~18-30 rows ≈ 2 anos). The sync engine now MERGES (out-of-
-        # window events are preserved), so this chart's coverage grows with
-        # each re-sync; the multi-year DECLARED history (DVA, CVM) lives in
-        # the Anual subtab. The description says so.
-        by_type = {k: [] for k in ("div", "jcp", "rend", "at_monetaria", "rest", "outros")}
-        for y in years:
-            totals = self._type_totals(events, y)
-            for k in by_type:
-                by_type[k].append(round(totals.get(k, 0.0), 6))
-        sections.append({
-            "type": "chart",
-            "title": "Proventos por Ano (R$/ação)",
-            "description": "Total distribuído por ação em cada ano, agrupado "
-                           "por data-ex e empilhado por tipo (Dividendo, JCP, "
-                           "Rendimento). A API da B3 entrega apenas a janela "
-                           "recente de eventos (~2 anos); a partir desta "
-                           "versão o histórico acumula a cada re-sincronização, "
-                           "e a visão declarada por exercício (mais anos) está "
-                           "na aba Anual.",
-            "chart_data": {
-                "type": "bar",
-                "data": {
-                    "labels": [str(y) for y in years],
-                    "datasets": [
-                        {"label": "Dividendo", "data": by_type["div"],
-                         "backgroundColor": _C_DIVIDENDO, "borderWidth": 0},
-                        {"label": "JCP", "data": by_type["jcp"],
-                         "backgroundColor": _C_JCP, "borderWidth": 0},
-                        {"label": "Rendimento", "data": by_type["rend"],
-                         "backgroundColor": _C_RENDIMENTO, "borderWidth": 0},
-                        {"label": "Atual. Monetária", "data": by_type["at_monetaria"],
-                         "backgroundColor": _C_ATM, "borderWidth": 0},
-                        {"label": "Restituição", "data": by_type["rest"],
-                         "backgroundColor": _C_REST, "borderWidth": 0},
-                        {"label": "Outros", "data": by_type["outros"],
-                         "backgroundColor": _C_OUTROS, "borderWidth": 0},
-                    ],
-                },
-                "options": {"scales": {
-                    "x": {"stacked": True},
-                    "y": {"stacked": True, "beginAtZero": True},
-                }},
-            },
-        })
+        # ── [v2.0.20] THE AGGREGATION CHARTS MOVED OUT (the user's ask:
+        # "with that we can remove charts from …/proventos that displays
+        # for current year") — the per-year/per-month aggregations now
+        # live in their OWN subtabs (Anual: per-year + composition;
+        # Mensal: per-month for the selected year). The Visão Geral
+        # keeps the KPI cards, the two_column and the Yield TTM series
+        # (the one chart Mensal does NOT cover).
 
-        # ── chart 2: Sazonalidade mensal ──
-        month_totals = [0.0] * 12
-        for e in events:
-            if e["event_date"] and len(e["event_date"]) >= 7 and e["rate"] is not None:
-                m = e["event_date"][5:7]
-                if m.isdigit() and 1 <= int(m) <= 12:
-                    month_totals[int(m) - 1] += e["rate"]
-        if any(v > 0 for v in month_totals):
-            sections.append({
-                "type": "chart",
-                "title": "Sazonalidade dos Pagamentos (R$/ação)",
-                "description": "Total distribuído por ação em cada mês do ano, "
-                               "somando todo o histórico — mostra quando a "
-                               "empresa concentra seus pagamentos.",
-                "chart_data": {
-                    "type": "bar",
-                    "data": {
-                        "labels": ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
-                                   "Jul", "Ago", "Set", "Out", "Nov", "Dez"],
-                        "datasets": [{
-                            "label": "R$/ação por mês",
-                            "data": [round(v, 6) for v in month_totals],
-                            "backgroundColor": _C_JCP, "borderWidth": 0,
-                        }],
-                    },
-                    "options": {"scales": {"y": {"beginAtZero": True}}},
-                },
-            })
-
-        # ── chart 3: Yield TTM histórico (needs price) ──
+        # ── chart: Yield TTM histórico (needs price) ──
         try:
             dates, closes = self._price_map(
                 tk, (today_dt - timedelta(days=3650)).isoformat(), today)
@@ -1186,6 +1119,12 @@ class ProventosService:
                 _fmt(delta, "pct") if delta is not None else "—",
                 _yield_cell(yld),
             ])
+        # [v2.0.20] NEWEST FIRST (the user's ask: "is sorted by asc 2025
+        # then 2026, i want newest first") — the table rows read the
+        # latest year on top; the YoY stays order-independent (each
+        # year vs its own previous calendar year) and the charts below
+        # keep their own chronological (ASC) axis.
+        rows.reverse()
         sections: list[dict] = [{
             "type": "table",
             "title": "Proventos Recebidos por Ano (por data-ex)",
@@ -1374,3 +1313,159 @@ class ProventosService:
                 })
 
         return {"ticker": tk, "status": "ok", "sections": sections}
+
+    # ── [v2.0.20] MENSAL — the per-month counterpart of anual() ──────────────
+
+    _MONTH_LABELS = ["jan", "fev", "mar", "abr", "mai", "jun",
+                      "jul", "ago", "set", "out", "nov", "dez"]
+
+    def mensal(self, ticker: str) -> dict[str, Any]:
+        """The per-MONTH aggregation — every year's 12-month breakdown in
+        ONE payload.
+
+        [v2.0.20] The user's ask ("create a subtab like anual but for
+        months, with period selector of years — when you change that
+        year, all the data adapts, default is current year"): the
+        service ships the monthly rows for EVERY year + the per-year
+        summary, so the client's year selector switches instantly (no
+        refetch, no flicker); ``year`` names the DEFAULT (the current
+        calendar year when it has events, else the newest year).
+
+        Same event universe and type buckets as anual(); the delta
+        reads the SAME year's previous month (January has none);
+        "Yield no mês" = the month's total ÷ the last close of the
+        month (graceful "—" without a price).
+        """
+        tk = ticker.upper()
+        try:
+            events = self._events(tk)
+        except FileNotFoundError:
+            return self._error(tk, None,
+                "Sem dados de proventos — sincronize a fonte b3_dividends.")
+        except Exception as e:
+            return self._error(tk, e, "Falha ao consultar proventos.")
+
+        if not events:
+            return self._error(tk, None, "Nenhum provento encontrado para este ticker.")
+
+        today = date.today().isoformat()
+        years = sorted({e["year"] for e in events if e["year"]})
+        try:
+            dates, closes = self._price_map(tk, f"{years[0]}-01-01", today)
+        except Exception as e:
+            _log_err("proventos.mensal price map", e)
+            dates, closes = [], []
+
+        def _last_close_le(iso: str) -> float | None:
+            if not dates:
+                return None
+            i = 0
+            for j, d in enumerate(dates):
+                if d <= iso:
+                    i = j + 1
+                else:
+                    break
+            return closes[i - 1] if i > 0 else None
+
+        def _dpa_cell(value: float | None):
+            if value is None:
+                return "—"
+            return {"text": _fmt_rate(value), "dpa": _dpa_color(value)}
+
+        def _yield_cell(value: float | None):
+            if value is None:
+                return "—"
+            return {"text": _fmt(value, "pct"), "chip": _divyield_chip(value)}
+
+        months_out: dict[str, list[dict[str, Any]]] = {}
+        year_summary: dict[str, dict[str, Any]] = {}
+        for y in years:
+            rows: list[dict[str, Any]] = []
+            best = None
+            for m in range(1, 13):
+                evs = [e for e in events
+                       if e["year"] == y and (e.get("event_date") or "")[5:7]
+                       == f"{m:02d}" and e.get("rate") is not None]
+                if not evs:
+                    continue
+                totals = {"div": 0.0, "jcp": 0.0, "rend": 0.0,
+                          "at_monetaria": 0.0, "rest": 0.0, "outros": 0.0}
+                for e in evs:
+                    key = e.get("type_key") or "outros"
+                    if key not in totals:
+                        key = "outros"
+                    totals[key] += float(e["rate"] or 0.0)
+                total = sum(totals.values())
+                # Δ% vs the SAME year's previous month (with events).
+                prev = None
+                for pm in range(m - 1, 0, -1):
+                    if any(e["year"] == y
+                           and (e.get("event_date") or "")[5:7] == f"{pm:02d}"
+                           and e.get("rate") is not None for e in events):
+                        prev = pm
+                        break
+                if prev is not None:
+                    prev_total = math.fsum(
+                        float(e["rate"] or 0.0) for e in events
+                        if e["year"] == y
+                        and (e.get("event_date") or "")[5:7] == f"{prev:02d}"
+                        and e.get("rate") is not None)
+                    delta = ((total - prev_total) / prev_total
+                             if prev_total else None)
+                else:
+                    delta = None
+                # Yield no mês: the month's total ÷ the last close of
+                # the month (the reading "what the month paid over the
+                # price at its end").
+                last_day = date(y, m, 1)
+                if m == 12:
+                    nxt = date(y + 1, 1, 1)
+                else:
+                    nxt = date(y, m + 1, 1)
+                me_iso = (nxt - timedelta(days=1)).isoformat()
+                px = _last_close_le(me_iso) if me_iso <= today else None
+                yld = (total / px) if (px and px > 0) else None
+                rows.append({
+                    "m": m,
+                    "label": self._MONTH_LABELS[m - 1],
+                    "events": len(evs),
+                    "div": _dpa_cell(totals["div"]),
+                    "jcp": _dpa_cell(totals["jcp"]),
+                    "rend": _dpa_cell(totals["rend"]),
+                    "total": _dpa_cell(total),
+                    "delta_br": (_fmt(delta, "pct")
+                                 if delta is not None else "—"),
+                    "yield": _yield_cell(yld),
+                })
+                if best is None or total > best[1]:
+                    best = (self._MONTH_LABELS[m - 1], total)
+            months_out[str(y)] = rows
+            n_ev = sum(1 for e in events if e["year"] == y)
+            y_total = math.fsum(
+                float(e["rate"] or 0.0) for e in events
+                if e["year"] == y and e.get("rate") is not None)
+            y_yld = (self._year_end_yield(events, dates, closes, y)
+                     if closes else None)
+            year_summary[str(y)] = {
+                "year": str(y),
+                "events": n_ev,
+                "total_br": _fmt(y_total, "brl"),
+                "best_month": ({"label": best[0],
+                                "br": _fmt_rate(best[1])}
+                               if best else None),
+                "yield": _yield_cell(y_yld),
+            }
+
+        default_year = (str(date.today().year)
+                        if str(date.today().year) in months_out
+                        else str(years[-1]) if years else "")
+        return {
+            "ticker": tk,
+            "status": "ok",
+            "years": [str(y) for y in reversed(years)],
+            "year": default_year,
+            "months": months_out,
+            "year_summary": year_summary,
+            "palette": {"div": _C_DIVIDENDO, "jcp": _C_JCP,
+                        "rend": _C_RENDIMENTO, "outros": _C_OUTROS},
+        }

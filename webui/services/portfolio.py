@@ -2397,17 +2397,52 @@ class PortfolioService:
         sweep.sort(key=lambda s: (s[0], s[1], s[2]))
 
         # 3) The per-account starting cash — the 💰 Caixa ledger's own
-        # balance (the same walk the Caixa view shows; account-isolated).
-        acc_cash: dict[str, float] = {}
+        #    balance (the same walk the Caixa view shows; account-isolated).
+        #    [v2.0.20] openai 3 — the BACKLOG lane: a missed occurrence
+        #    dated BEFORE today replays against the account's REAL cash
+        #    as of the day BEFORE the occurrence (the ledger's own
+        #    balance_at), not today's balance — a deposit that arrived
+        #    AFTER the missed buy can no longer fund it (the materializer
+        #    books the buy at its own date and the ledger walk would need
+        #    an implicit aporte to cover it). The previewed backlog net
+        #    rides the lane forward; a FUTURE occurrence picks the chain
+        #    back up from today's balance + the backlog net.
+        acc_cash: dict[str, float | None] = {}
+        acc_backlog_net: dict[str, float | None] = {}
+        acc_backlog: dict[str, bool] = {}
+        acc_ledger: dict[str, Any] = {}
         from webui.services.portfolio_perf import cash_ledger as _cash_ledger
         for aid in {r.get("account_id") for r in rules
                     if r.get("account_id")}:
             try:
-                acc_cash[aid] = float(
-                    _cash_ledger("account:" + str(aid)).get("balance_today")
-                    or 0.0)
+                led = _cash_ledger("account:" + str(aid))
+                acc_cash[aid] = float(led.get("balance_today") or 0.0)
+                acc_ledger[aid] = led
             except Exception:
                 acc_cash[aid] = 0.0
+            acc_backlog_net[aid] = 0.0
+            acc_backlog[aid] = any(
+                occ <= today and rule.get("account_id") == aid
+                for occ, _ko, _ri, rule in sweep)
+
+        def _backlog_cash_before(aid: str, occ: date) -> float | None:
+            """The account's projected cash JUST BEFORE a backlog
+            occurrence: the REAL ledger balance at the day before the
+            occurrence + the previewed backlog net so far (None once
+            the lane is poisoned — an unpriced earlier occurrence)."""
+            net = acc_backlog_net.get(aid)
+            if net is None:
+                return None
+            led = acc_ledger.get(aid) or {}
+            bal_at = led.get("balance_at")
+            real = 0.0
+            try:
+                if callable(bal_at):
+                    real = float(bal_at(
+                        (occ - timedelta(days=1)).isoformat()) or 0.0)
+            except Exception:
+                real = 0.0
+            return real + net
 
         def _acc_label(aid: str) -> str:
             acc = accounts.get(aid) or {}
@@ -2427,6 +2462,10 @@ class PortfolioService:
             return (" (recuperação)" if occ <= today else "")
 
         rows: list[dict[str, Any]] = []
+        # [v2.0.20] the one-time rebase set: the account's first FUTURE
+        # row after a backlog chain picks the chain up from today's
+        # real balance + the previewed backlog net (see step 3).
+        rebased: set[str] = set()
         for occ, _ko, ri, rule in sweep:
             if len(rows) >= n:
                 break
@@ -2437,7 +2476,18 @@ class PortfolioService:
                              "warning": "⚠️ conta não existe mais — o "
                                         "agendamento para até ela voltar."})
                 continue
-            cash = acc_cash.get(aid, 0.0)
+            backlog_row = occ <= today and acc_backlog.get(aid)
+            if backlog_row:
+                cash = _backlog_cash_before(aid, occ)
+            else:
+                if acc_backlog.get(aid) and aid not in rebased:
+                    # first future row after the backlog chain: today's
+                    # real balance carries the previewed backlog net.
+                    net = acc_backlog_net.get(aid)
+                    acc_cash[aid] = ((acc_cash.get(aid) or 0.0) + net
+                                     if net is not None else None)
+                    rebased.add(aid)
+                cash = acc_cash.get(aid, 0.0)
             backfill = _backfill_tag(occ)
             if rule.get("kind") == "fund":
                 amt = float(rule.get("amount") or 0.0)
@@ -2498,7 +2548,12 @@ class PortfolioService:
                                     "0,00). O caixa projetado desta conta "
                                     "fica indeterminado DAQUI em diante."),
                     })
-                    acc_cash[aid] = None
+                    # [v2.0.20] poison the RIGHT lane (the backlog net
+                    # for a backlog row, the running chain otherwise).
+                    if backlog_row:
+                        acc_backlog_net[aid] = None
+                    else:
+                        acc_cash[aid] = None
                     continue
                 gross = qty * float(price or 0.0)
                 if rule.get("tx_type") == "sell":
@@ -2532,7 +2587,15 @@ class PortfolioService:
                     else None,
                     "warning": warning,
                 })
-            acc_cash[aid] = cash
+            # [v2.0.20] the backlog rows advance the BACKLOG NET lane
+            # (their cash is recomputed from the ledger at each own
+            # date); the future rows advance the normal chain.
+            if backlog_row:
+                net = acc_backlog_net.get(aid)
+                acc_backlog_net[aid] = (
+                    None if net is None or cash is None else net + amt)
+            else:
+                acc_cash[aid] = cash
         return {"ok": True, "count": len(rows), "rows": rows}
 
     def _recurrence_tick(self) -> None:
@@ -4262,7 +4325,11 @@ class PortfolioService:
                 # the cadastro ("" until the background meta refresh
                 # lands → the client renders "—").
                 "sector": (meta.get("sector") or "").strip() or None,
-                "price": _px(q.get("close")) if q else None,
+                # [v2.0.20] the currency rides the Preço (the user's ask:
+                # "to Preço column add currency like R$, atm its just
+                # value") — adaptive decimals kept (penny stocks carry 4).
+                "price": (("R$ " + _px(q.get("close")))
+                          if q and q.get("close") is not None else None),
                 # [v2.0.18] Fech. Anterior + Abertura — the columns the
                 # user asked after Preço ("add after the column Preço,
                 # Fechamento Anterior (display Fech. Anterior) and
@@ -4291,6 +4358,22 @@ class PortfolioService:
                 "high_52": _brl2(rng["high_52"])
                     if rng.get("high_52") is not None else None,
                 "var_52": _signed_pct(var_52) if var_52 is not None else None,
+                # [v2.0.20] The RAW values ride every row — the ⭐
+                # table's click-sort needs numbers (the v2.0.19 columns
+                # were PT-BR strings; string-sorting "9,90" above
+                # "10,05" is exactly the transações bug the user just
+                # had fixed). One raw per sortable column.
+                "price_raw": q.get("close") if q else None,
+                "prev_close_raw": (q.get("prev_close")
+                                    if q else None),
+                "open_raw": q.get("open") if q else None,
+                "low_day_raw": q.get("day_low") if q else None,
+                "high_day_raw": q.get("day_high") if q else None,
+                "low_52_raw": rng.get("low_52"),
+                "high_52_raw": rng.get("high_52"),
+                "variation_raw": (q.get("variation_pct")
+                                  if q else None),
+                "var_52_raw": var_52 * 100.0 if var_52 is not None else None,
             })
         tk_rows = [r for r in tk_rows if r["ticker"]]
 
@@ -4321,6 +4404,11 @@ class PortfolioService:
     #    page renders), memoized in-process 15 min: the ratios walk is
     #    heavier than the quote read and must not hold the Painel's
     #    first paint — the client fetches this AFTER the table renders.
+    #    [v2.0.20] every cell also ships its RAW value (the ⭐ table's
+    #    click-sort reads numbers — the Google-Sheets-ladder chips below
+    #    read them too) and its COLOR chip: the user's own conditional-
+    #    formatting ladders (skills/_colors/* — the same schemes the
+    #    Comparação grid wears), applied per column family.
 
     # (ratios key, column key, format) — the format drives the cell:
     # "num" 2 decimals, "brl" R$ per-share, "pct" a percentage.
@@ -4341,19 +4429,65 @@ class PortfolioService:
         ("net_debt_ebitda", "dl_ebitda", "num"),
     )
 
+    # [v2.0.20] the color ladder per ratios key — the user's own
+    # Google-Sheets schemes (one import per ladder; never raises — a
+    # broken import just leaves the cell chip-less plain).
+    @staticmethod
+    def _fund_chip(rkey: str, v: float | None) -> dict | None:
+        try:
+            if rkey in ("p_l",):
+                from skills._colors.multiples import pl_psr_range_color
+                return pl_psr_range_color(v)
+            if rkey in ("p_vpa",):
+                from skills._colors.multiples import pvp_range_color
+                return pvp_range_color(v)
+            if rkey in ("vpa",):
+                from skills._colors.multiples import ebit_ebitda_range_color
+                return ebit_ebitda_range_color(v)
+            if rkey in ("net_debt_ebitda",):
+                from skills._colors.multiples import dl_ebitda_range_color
+                return dl_ebitda_range_color(v)
+            if rkey == "lpa":
+                from skills._colors.multiples import lpa_range_color
+                return lpa_range_color(v)
+            if rkey in ("roe", "roa", "roic"):
+                from skills._colors.profitability import (
+                    profitability_range_color)
+                return profitability_range_color(v)
+            if rkey in ("net_margin", "ebitda_margin"):
+                from skills._colors.margins import margins_range_color
+                return margins_range_color(v)
+            if rkey == "dividend_yield":
+                from skills._colors.divyield import divyield_range_color
+                return divyield_range_color(v)
+            if rkey == "dpa":
+                from skills._colors.dpa import dpa_range_color
+                return dpa_range_color(v)
+            if rkey in ("current_ratio", "cash_ratio"):
+                from skills._colors.liquidity import liquidity_range_color
+                return liquidity_range_color(v)
+        except Exception:
+            return None
+        return None
+
     def watch_fundamentals(self) -> dict:
-        """The ⭐ fundamentals map — {ticker: {column: formatted value}}.
+        """The ⭐ fundamentals map — {ticker: {column: {text, raw, chip}}}.
 
         Per-key degradation: a ticker the ratios walk can't serve
         (no price, no statements, a fund) rides the map with an
         ``_error`` the client renders as "—" cells with the honest
-        tooltip. Never raises.
+        tooltip. Never raises. [v2.0.20] the map carries each cell's
+        RAW value + the ladder chip beside the formatted text, and the
+        payload rides a ``signature`` (the sorted watchlist) so the
+        browser cache can invalidate when the list changes — an import
+        failure is ``ok: False`` (the client retries on the next
+        render), never a successful empty map.
         """
         snap = self._snapshot()
         watch = sorted({w.get("ticker") for w in snap.get("watchlist", [])
                         if w.get("ticker")})
         now = time.monotonic()
-        hit = _FUND_MEMO.get(watch and tuple(watch) or ())
+        hit = _FUND_MEMO.get(tuple(watch))
         if hit and now - hit[0] < _FUND_TTL:
             return hit[1]
         from webui.services._fmt import brl2 as _fbrl2, pct as _fpct
@@ -4374,19 +4508,29 @@ class PortfolioService:
                         v = r.get(rkey)
                         if v is None or isinstance(v, bool):
                             row[ckey] = None
-                        elif fmt == "num":
-                            row[ckey] = fmt_num(float(v), decimals=2)
-                        elif fmt == "brl":
-                            row[ckey] = _fbrl2(float(v))
-                        else:
-                            row[ckey] = _fpct(float(v) * 100.0)
+                            continue
+                        f = float(v)
+                        text = (_fbrl2(f) if fmt == "brl"
+                                else _fpct(f * 100.0) if fmt == "pct"
+                                else fmt_num(f, decimals=2))
+                        # [v2.0.20] the RAW + the ladder chip ride the
+                        # cell object (text + raw + chip — the client
+                        # renders the chip, sorts by the raw).
+                        row[ckey] = {"text": text, "raw": f,
+                                     "chip": self._fund_chip(rkey, f)}
                     row["_price_date"] = str(r.get("price_date") or "")
                     out[tk] = row
                 except Exception as e:
                     out[tk] = {"_error": type(e).__name__}
         except Exception as e:            # the import itself — never raise
-            return {"ok": True, "tickers": {}, "error": str(e)[:120]}
-        payload = {"ok": True, "tickers": out}
+            # [v2.0.20] openai 5 — an import failure is a FAILED load,
+            # not a successful empty map: the client shows the honest
+            # degraded state and retries on the next render (the old
+            # ``ok: True`` froze the "…" placeholder forever).
+            return {"ok": False, "tickers": {}, "error": str(e)[:120],
+                    "signature": ",".join(watch)}
+        payload = {"ok": True, "tickers": out,
+                   "signature": ",".join(watch)}
         _FUND_MEMO[tuple(watch)] = (time.monotonic(), payload)
         return payload
 

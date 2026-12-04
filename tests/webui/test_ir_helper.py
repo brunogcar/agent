@@ -431,3 +431,98 @@ def test_darf_attention_flags(svc):
     assert flagged, rows
     # a ~45-day-old month's DARF vence ~15 days ago → overdue
     assert all(m["darf_attention"] == "overdue" for m in flagged)
+
+
+# ── [v2.0.20] the Ação-only exemption + available_years + class_years ─────────
+
+def test_exemption_is_acao_only_fii_stays_taxed(svc, monkeypatch):
+    """openai 2 — the R$ 20k/month exemption (Lei 11.033) applies to
+    AÇÃO sales only: a month with a small Ação sale (exempt) plus a
+    profitable FII sale keeps the FII result TAXED at 15% (the old
+    month-wide swing_vol let the FII ride the equity exemption)."""
+    # classify HGBS11 as FII (bdi 12) via the quote map
+    ps = pfmod._portfolio_service
+    ps._quotes = {"HGBS11": {"close": 110.0, "bdi_code": 12}}
+    ps._quotes_seen = {"HGBS11"}
+    ps._quotes_at = __import__("time").monotonic()
+    import webui.services.ir_helper as irh
+    irh._class_memo.clear()
+
+    uid, acc = _ir_seed(svc)
+    aid = acc()
+    # Ação: buy 400@30 + sell 400@35 → volume 14.000 (≤ 20k), gain 2.000
+    _ir_tx(svc, aid, quantity=400, price=30.0, date="2026-01-05")
+    _ir_tx(svc, aid, type="sell", quantity=400, price=35.0,
+           date="2026-02-10")
+    # FII: buy 50@100 + sell 50@110 → volume 5.500, gain 500 — taxed
+    _ir_tx(svc, aid, ticker="HGBS11", quantity=50, price=100.0,
+           date="2026-01-06")
+    _ir_tx(svc, aid, ticker="HGBS11", type="sell", quantity=50,
+           price=110.0, date="2026-02-10")
+    try:
+        rows = _rows(svc, uid)
+        m = rows["2026-02"]
+        # exempt reads the AÇÃO slice only
+        assert m["acao_vol"] == 14000.0
+        assert m["swing_vol"] == 19500.0
+        assert m["exempt"] is True
+        # the Ação gain is exempt; the FII gain pays 15%
+        assert m["swing_res_br"] == "+2.500,00"
+        assert m["due_s_br"] == "75,00"          # 15% × 500
+        # the by_class cells are SIGNED now (green/red/default)
+        assert m["by_class"]["Ação"]["swing_res_br"] == "+2.000,00"
+        assert m["by_class"]["FII"]["swing_res_br"] == "+500,00"
+        # the year summary's exempt buckets read the AÇÃO slice
+        out = ir_report(f"user:{uid}")
+        y = out["users"][0]["years"][0]
+        assert y["exempt_vol"] == 14000.0
+        assert y["exempt_res_br"] == "+2.000,00"
+        # class_years: pre-aggregated per year + total, signed
+        cy = out["users"][0]["class_years"]
+        assert cy["total"]["FII"]["swing_res_br"] == "+500,00"
+        assert cy["2026"]["Ação"]["swing_vol_br"] == "14.000,00"
+        irh._class_memo.clear()
+    finally:
+        ps._quotes = {}
+        ps._quotes_seen = set()
+
+
+def test_available_years_survive_the_year_filter(svc):
+    """openai 7 — the year selector's years come from the payload's
+    available_years (computed BEFORE the filter): picking one year keeps
+    every other year reachable in the dropdown."""
+    uid, acc = _ir_seed(svc)
+    aid = acc()
+    _ir_tx(svc, aid, quantity=100, price=10.0, date="2024-03-05")
+    _ir_tx(svc, aid, ticker="VALE3", type="sell", quantity=50,
+           price=12.0, date="2024-03-10")
+    _ir_tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _ir_tx(svc, aid, type="sell", quantity=100, price=11.0,
+           date="2026-02-10")
+    out = ir_report(f"user:{uid}", year="2026")
+    assert sorted(out["available_years"]) == ["2024", "2026"]
+    # the filtered months stay filtered (the summary reads 2026 only)
+    assert [m["month"] for m in out["users"][0]["months"]] == [
+        "2026-02", "2026-01"]
+    # the class block on a filtered read is the TOTAL (Tudo's own read)
+    assert "total" in (out["users"][0].get("class_years") or {})
+
+
+def test_asset_class_fallback_never_memoizes(svc, monkeypatch):
+    """mistral K-O2 + openai 6 — an unresolved classification (no BDR
+    suffix, no quote row) is NOT memoized: once the quote map resolves
+    (bdi 14 = ETF), the next read classifies the ticker correctly —
+    the v2.0.19 cache froze the "Ação" fallback for the process life."""
+    import webui.services.ir_helper as irh
+    irh._class_memo.clear()
+    ps = pfmod._portfolio_service
+    ps._quotes, ps._quotes_seen, ps._quotes_at = {}, set(), 0
+    assert irh._asset_class("BOVA11") == "Ação"     # the honest fallback
+    assert "BOVA11" not in irh._class_memo          # NOT cached
+    ps._quotes = {"BOVA11": {"close": 129.0, "bdi_code": 14}}
+    ps._quotes_seen = {"BOVA11"}
+    ps._quotes_at = __import__("time").monotonic()
+    assert irh._asset_class("BOVA11") == "ETF"      # resolved now
+    assert irh._class_memo["BOVA11"] == "ETF"       # resolved IS cached
+    irh._class_memo.clear()
+    ps._quotes = {}

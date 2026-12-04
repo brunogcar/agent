@@ -461,6 +461,47 @@ def test_ttm_demands_a_real_ex_date():
 
 # ── the annual YoY compares with the PREVIOUS calendar year ─────────────────
 
+def test_mensal_year_selector_payload():
+    """[v2.0.20] The Mensal subtab: every year's 12-month breakdown in
+    ONE payload + the year selector's list + the per-year summary; the
+    DEFAULT year is the current calendar year when it has events (the
+    user's ask — "period selector of years, default is current year")."""
+    from datetime import date as _d
+    import time as _t
+    from webui.services.proventos import ProventosService
+    svc = ProventosService()
+    y = _d.today().year
+    events = [
+        _prov_event(f"{y}-02-10", f"{y}-02-20", 1.0),
+        _prov_event(f"{y}-02-25", f"{y}-03-05", 0.5),
+        _prov_event(f"{y}-08-10", f"{y}-08-20", 2.0, "JCP"),
+        _prov_event(f"{y-1}-05-10", f"{y-1}-05-20", 3.0),
+    ]
+    svc._events_cache["TEST9"] = (_t.monotonic(), events)
+    svc._price_map = lambda *a, **k: ([], [])
+    res = svc.mensal("TEST9")
+    assert res["status"] == "ok"
+    # the years list rides NEWEST-first; the default is the current year
+    assert res["years"] == [str(y), str(y - 1)]
+    assert res["year"] == str(y)
+    # the current year's rows: fev (2 events, total 1,50) + ago (JCP 2,00)
+    rows = res["months"][str(y)]
+    assert [r["label"] for r in rows] == ["fev", "ago"]
+    fev = rows[0]
+    assert fev["events"] == 2
+    assert fev["total"]["text"] == "R$ 1,500000"
+    # Δ% vs the previous month WITH events: ago 2,00 vs fev 1,50 → +33,33%
+    ago = rows[1]
+    assert ago["delta_br"] == "33,33%"
+    assert ago["jcp"]["text"] == "R$ 2,000000"
+    # the year summary: 3 events, total 3,50, best month ago
+    ys = res["year_summary"][str(y)]
+    assert ys["events"] == 3
+    assert ys["best_month"]["label"] == "ago"
+    # the previous year's own block rides the same payload (no refetch)
+    assert res["months"][str(y - 1)][0]["label"] == "mai"
+
+
 def test_anual_yoy_compares_with_the_previous_calendar_year():
     """2025 (2,00) vs 2024 (1,00) → +100% — the old code compared 2025
     with the NEWER 2026 and printed -33%."""
@@ -534,11 +575,13 @@ def test_last_paid_event_is_chosen_by_payment_date():
         (today - timedelta(days=40)).isoformat()[:4]
     assert pay_row["value"] == f"{dd}/{mm}/{yy}"
 
-def test_anual_tables_read_oldest_to_newest():
-    """[v2.0.14] The user's ask ("table i ordered from newest to older, i
-    want older to newer"): the per-year table reads OLDEST-FIRST now
-    (the DVA table below it was always ASC — the chart's own need — and
-    the two year tables now read the same direction)."""
+def test_anual_tables_read_newest_first():
+    """[v2.0.14→v2.0.20 REVERSED AGAIN] The user's ask this round ("is
+    sorted by asc 2025 then 2026, i want newest first"): the per-year
+    events table reads NEWEST-FIRST (bank-statement style, like the
+    DVA table and the month-ledger tables); the charts keep their own
+    chronological axis and the YoY stays order-independent (each year vs
+    its own previous calendar year)."""
     from webui.services.proventos import ProventosService
     import time as _t
     svc = ProventosService()
@@ -550,7 +593,7 @@ def test_anual_tables_read_oldest_to_newest():
     res = svc.anual("TEST4")
     tbl = res["sections"][0]
     years_read = [r[0] for r in tbl["rows"]]
-    assert years_read == sorted(years_read), years_read   # oldest → newest
+    assert years_read == sorted(years_read, reverse=True), years_read
 
 
 def test_v2015_dva_table_order_is_explicitly_oldest_first(monkeypatch):
@@ -606,8 +649,9 @@ def test_v2015_dva_table_order_is_explicitly_oldest_first(monkeypatch):
                      and "DVA por Exercício" in s["title"])
         labels = chart["chart_data"]["data"]["labels"]
         assert labels == sorted(labels), f"{order}: {labels}"
-        # the FIRST table keeps its own oldest-first read (the timeline
-        # with the Δ% column — untouched by this round)
+        # [v2.0.20] the FIRST table reads NEWEST-FIRST (the user's ask
+        # this round — "i want newest first"; the charts keep their
+        # chronological axis)
         first = r["sections"][0]
         fy = [str(row[0]) for row in first["rows"]]
-        assert fy == sorted(fy), f"{order}: {fy}"
+        assert fy == sorted(fy, reverse=True), f"{order}: {fy}"

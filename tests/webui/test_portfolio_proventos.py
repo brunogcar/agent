@@ -346,11 +346,14 @@ def test_proximo_pagamento_card_aggregates_the_accounts(svc, monkeypatch):
     rep = agenda_report("all")
     card = next(k for k in rep["kpis"]
                 if k["label"] == "Próximo pagamento")
+    # [v2.0.20] the card reads the DATE only (the user's ask: "make it
+    # display just the date of next provento") — the VALUE and the
+    # ticker ride the tooltip (the table carries the full line).
+    assert card["value"].startswith("29/11/2026")
+    assert "(pendente)" in card["value"]
     # 100 + 50 shares × 1,00 = R$ 150 — BOTH accounts, not 100
-    assert "R$ 150,00" in card["value"]
-    assert "PETR4" in card["value"]
-    # the past-due suffix (mistral E-S2)
-    assert "pendente desde" in card["value"]
+    assert "R$ 150,00" in card["tooltip"]
+    assert "PETR4" in card["tooltip"]
     assert "2 conta(s)" in card["tooltip"]
 
 
@@ -420,10 +423,11 @@ def test_v2016_agenda_keeps_past_due_within_grace(svc, monkeypatch):
     assert rep["ok"] and rep["rows_total"] == 1
     row = rep["rows"][0]
     assert row["pay"] == recent_pay and row["firm"] is True
-    # the card reads the "(pendente desde dd/mm)" suffix — reachable now
+    # [v2.0.20] the card reads the DATE only — "(pendente)" when the
+    # pay date passed without the credit
     next_kpi = next(k for k in rep["kpis"]
                     if k["label"] == "Próximo pagamento")
-    assert "(pendente desde" in next_kpi["value"]
+    assert "(pendente)" in next_kpi["value"]
     assert rep["kpis"][2]["value"] == "R$ 100,00"   # A receber keeps it
     # [v2.0.17] openai 2 + mistral H-O1 — the FORWARD card does NOT:
     # a payment 5 days past is not "marcado para os próximos 30 dias"
@@ -650,3 +654,45 @@ def test_proventos_dy_12m_and_events_year_filter(svc, monkeypatch):
     assert len(rep_y["events"]) < len(
         [e for e in rep["events"]]) or len(rep["events"]) == len(
         rep_y["events"])
+
+
+def test_mixed_book_suppresses_yoc_and_dy(svc, monkeypatch):
+    """[v2.0.20] openai 4 — a consolidated ticker that is LONG in one
+    account and SHORT in another suppresses PM/YOC/DY (the receipts are
+    GROSS-LONG while the consolidated cost/market-value denominators
+    read the NETTED book — a doubled-YOC class of wrong). Same honest
+    handling the Posições view already gives a mixed PM."""
+    import webui.services.portfolio_provents as pp
+    from datetime import date as _d, timedelta as _td
+    uid, a1 = _seed(svc)
+    a2 = svc.create_account({"user_id": uid, "name": "Outra",
+                             "broker": "XP"})
+    assert a2["ok"]
+    a2 = a2["account"]["id"]
+    # account 1: long 100 PETR4 @ 10 (cost 1.000)
+    _tx(svc, a1, quantity=100, price=10.0, date="2024-01-05")
+    # account 2: short 50 PETR4 @ 12
+    _tx(svc, a2, type="sell", quantity=50, price=12.0, date="2024-06-05")
+    recent = (_d.today() - _td(days=10)).isoformat()
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": recent, "pay_date": recent, "rate": 1.0,
+         "type": "Dividendo"},
+    ]})
+    svc._test_quotes["PETR4"] = 33.0
+    pp._RECV12_CACHE.clear()
+    import webui.services.portfolio as pfmod
+    _sing = pfmod.portfolio_service()
+    _sing._quotes = None
+    _sing._quotes_seen = set()
+    _sing._quotes_at = 0.0
+    rep = pp.proventos_report("all")
+    row = next(r for r in rep["by_ticker"] if r["ticker"] == "PETR4")
+    # the netted book is 50 shares — but the receipts came from the
+    # gross-long leg; the yields read None (honest), not a doubled YOC
+    assert row["qty"] == 50
+    assert row["pm_br"] is None
+    assert row["yoc_br"] is None and row["yoc"] is None
+    assert row["dy_12m"] is None and row["dy_12m_br"] is None
+    assert row["dy_12m_chip"] is None
+    # the receipts themselves still read (the cash truth is gross-long)
+    assert row["received_12m"] == pytest.approx(100.0)

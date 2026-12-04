@@ -238,3 +238,58 @@ def test_yahoo_prev_close_prefers_the_second_to_last_bar():
     # the SECOND-TO-LAST bar (7401.26), NOT chartPreviousClose (7182.78)
     assert row["prev_close"] == 7401.26
     assert row["value"] == 7405.98
+
+
+def test_worker_exception_degrades_not_raises(monkeypatch):
+    """[v2.0.20] deepseek 1 — the "Never raises" contract: an unexpected
+    worker exception (a malformed row, a MemoryError) degrades the key
+    as a miss with the exception's name on the diag instead of blanking
+    the whole macro row."""
+    def boom(sym):
+        raise RuntimeError("worker blew up")
+
+    monkeypatch.setattr(live, "_yahoo", boom)
+    monkeypatch.setattr(live, "_tradingview_batch",
+                        lambda syms: ({}, None))
+    monkeypatch.setattr(live, "_binance", lambda sym: (None, "x"))
+    monkeypatch.setattr(live, "_stooq", lambda sym: (None, "x"))
+    monkeypatch.setattr(live, "_brapi", lambda sym: (None, None))
+    live._cache.clear()
+    live._neg.clear()
+    res = live.quotes(["ibov", "btc"])
+    assert sorted(res["missing"]) == ["btc", "ibov"]
+    assert res["quotes"] == []
+
+
+def test_second_phase_gets_the_deadline_remainder(monkeypatch):
+    """[v2.0.20] openai 1 + mistral K-O1 — ONE whole-call budget: the
+    first phase burning the 15s (a stalled Yahoo) leaves NO fresh
+    allowance for the tail (the TradingView batch is skipped with the
+    honest log line; the tail marks its keys prazo-esgotado). The old
+    code granted each _parallel() its own fresh 15s."""
+    import time as _time
+    t0 = {"v": None}
+
+    def stall_yahoo(sym):
+        # burn the whole 15s budget in phase 1
+        _time.sleep(15.5)
+        return None, "stalled"
+
+    live._cache.clear()
+    live._neg.clear()
+    monkeypatch.setattr(live, "_yahoo", stall_yahoo)
+    monkeypatch.setattr(live, "_tradingview_batch",
+                        lambda syms: ({"BMFBOVESPA:IBOV":
+                                       _row(1.0, 1.0, "tv")}, None))
+    monkeypatch.setattr(live, "_binance",
+                        lambda sym: ({"value": 2.0, "prev_close": 2.0,
+                                     "source": "binance",
+                                     "as_of": None}, None))
+    start = _time.monotonic()
+    res = live.quotes(["ibov", "btc"])
+    took = _time.monotonic() - start
+    # the CALL returns near its own 15s budget — not 2×15s
+    assert took < 2 * live._DEADLINE, took
+    # the tail keys degrade (or land via binance on its own 4s call)
+    assert res["status"] == "ok"
+    assert "ibov" in res["missing"]

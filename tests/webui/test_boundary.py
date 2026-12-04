@@ -131,6 +131,9 @@ INVENTORY: dict[str, set[str]] = {
                                "webui.services.portfolio_provents"},
     "skills._colors.dpa": {"webui.services.comparison",
                            "webui.services.dividendos",
+                           # [v2.0.20] the ⭐ fundamentals DPA column's
+                           # ladder chip (portfolio._fund_chip).
+                           "webui.services.portfolio",
                            "webui.services.proventos",
                            "webui.services.valuation"},
     "skills._colors.eventos": {"webui.services.proventos"},
@@ -142,7 +145,9 @@ INVENTORY: dict[str, set[str]] = {
     # Atual cells (margens + crescimento rows).
     "skills._colors.margins": {"webui.services.comparison",
                                 "webui.services.financials",
-                                "webui.services.historical"},
+                                "webui.services.historical",
+                                # [v2.0.20] the ⭐ Marg. Líq./EBITDA chips.
+                                "webui.services.portfolio"},
     # [WebUI 2.0.3] The multiples family ladders (the five uploaded
     # sheets: pl-psr · p_vp family · vpa+EBIT/EBITDA family ·
     # dl_ebit-dl_ebitda · lpa): the comparison grid's P/L · PSR · P/VPA ·
@@ -154,11 +159,15 @@ INVENTORY: dict[str, set[str]] = {
     # crescimento rows).
     "skills._colors.multiples": {"webui.services.comparison",
                                   "webui.services.historical",
+                                  # [v2.0.20] the ⭐ P/L · P/VP · VPA ·
+                                  # DL/EBITDA · LPA chips.
+                                  "webui.services.portfolio",
                                   "webui.services.valuation"},
     # [WebUI 2.0.4] The liquidity ladder (upload/liquidez corrente-
     # liquide imediata.png — the 4-band sheet covering Corrente +
     # Seca + Imediata): the all-metrics Liquidez rows ride it directly.
-    "skills._colors.liquidity": {"webui.services.valuation"},
+    "skills._colors.liquidity": {"webui.services.portfolio",
+                                  "webui.services.valuation"},
     # [WebUI 2.0.5] The leverage + market-risk family (Dívida/PL ·
     # FCO/Dívida · Multiplicador · Cobertura de Juros + COE · Beta —
     # the fundamentos Alavancagem round + the histórico Tendência/
@@ -211,6 +220,8 @@ INVENTORY: dict[str, set[str]] = {
     "skills._colors.profitability": {"webui.services.comparison",
                                      "webui.services.financials",
                                      "webui.services.historical",
+                                     # [v2.0.20] the ⭐ ROE/ROA/ROIC chips.
+                                     "webui.services.portfolio",
                                      "webui.services.valuation"},
     "skills._colors.proventos": {"webui.services.dividendos",
                                  "webui.services.portfolio_provents",

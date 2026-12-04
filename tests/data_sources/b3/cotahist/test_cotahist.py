@@ -347,16 +347,19 @@ class TestRange52w:
     (the Painel's Tickers Observados "Máx/Mín 52 sem" columns)."""
 
     def _seed(self, db, rows):
-        """rows: (refdate, symbol, bdi, high, low, close[, market_type])"""
+        """rows: (refdate, symbol, bdi, high, low, close[, market_type[,
+        spec_code]])"""
         import sqlite3 as s3
         conn = s3.connect(str(db))
         for r in rows:
             mt = r[6] if len(r) > 6 else 10
+            spec = r[7] if len(r) > 7 else None
             conn.execute(
                 "INSERT INTO cotahist (refdate, symbol, corp_name, bdi_code,"
-                " market_type, high, low, close, volume, trade_count,"
-                " _ingested_at) VALUES (?, ?, 'X', ?, ?, ?, ?, ?, 1000, 100,"
-                " 'x')", (r[0], r[1], r[2], mt, r[3], r[4], r[5]))
+                " market_type, spec_code, high, low, close, volume,"
+                " trade_count, _ingested_at)"
+                " VALUES (?, ?, 'X', ?, ?, ?, ?, ?, ?, 1000, 100, 'x')",
+                (r[0], r[1], r[2], mt, spec, r[3], r[4], r[5]))
         conn.commit()
         conn.close()
 
@@ -378,6 +381,41 @@ class TestRange52w:
         assert row["ticker"] == "PETR4"
         assert row["high_52"] == 40.10          # the 99.00 print is outside
         assert row["low_52"] == 30.15           # the 25.00 print is outside
+
+    def test_dirrec_rights_never_own_the_range_or_series(self, cotahist_db):
+        """[v2.0.20] DIR/REC (subscription rights/receipts) ride the SAME
+        symbol + a share-like BDI as the share itself, but are NOT the
+        instrument: a stub-priced right row used to own the 52-week MIN
+        (the live "Mín 52 sem R$ 0,40" on a R$ 38 share) and dented the
+        sparkline series. Every share-like universe query excludes them.
+        """
+        self._seed(cotahist_db, [
+            # the real share sessions
+            ("2026-11-20", "PETR4", 2, 40.10, 38.00, 39.00, 10, "PN      N2"),
+            ("2026-10-15", "PETR4", 2, 36.00, 30.15, 31.00, 10, "PN  ATZ N2"),
+            # the rights stubs — bdi 14 (the ETF code DIR/REC rows also
+            # carry on real files) and bdi 96, both market 10
+            ("2026-11-01", "PETR4", 14, 0.60, 0.40, 0.50, 10, "DIR/REC"),
+            ("2026-11-02", "PETR4", 96, 0.70, 0.45, 0.55, 10, "DIR/REC"),
+            # an ETF on the same days (the CI spec must stay quotable)
+            ("2026-11-20", "BOVA11", 14, 130.00, 125.00, 129.00, 10, "CI"),
+        ])
+        from data_sources.b3.cotahist.query_engine import (
+            range_52w, series_52w, quotes_for)
+        res = range_52w(["PETR4"])
+        row = res["symbols"][0]
+        # the rights never own the MIN — the share's own low does
+        assert row["low_52"] == 30.15 and row["high_52"] == 40.10
+        s = series_52w(["PETR4"])
+        pts = s["symbols"][0]["points"]
+        assert 0.40 not in pts and 0.50 not in pts   # no stub in the spark
+        # the quote read: a rights-only latest session must not shadow
+        # the share's own last close (dedup by volume already handles
+        # same-day; the DIR/REC row is simply out of the universe)
+        q = quotes_for(["PETR4", "BOVA11"])
+        by_tk = {r["ticker"]: r for r in q["symbols"]}
+        assert by_tk["PETR4"]["close"] == 39.00
+        assert by_tk["BOVA11"]["close"] == 129.00
 
     def test_universe_and_zero_print_guards(self, cotahist_db):
         """Fractional duplicates stay out; a spurious zero LOW never owns

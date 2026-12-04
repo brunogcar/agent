@@ -32,6 +32,10 @@ retired — panes load on click):
 - Anual: per-ex-year aggregation (Eventos, Dividendos, JCP, Rendimento,
   Total, Δ% YoY, Yield no ano) + stacked composition chart + yield
   per year + DVA-declared table (DFP 7.08.04.*)
+- Mensal ([v2.0.20] the user's ask — "like anual but for months, with
+  period selector of years"): every year's 12-month breakdown in ONE
+  payload — the year selector (default = the current year) switches
+  table + charts + the year KPIs instantly, no refetch
 
 Data: ProventosService — ISIN-deduped events from dividends.db with
 cotahist yield enrichment (graceful when price data is missing).
@@ -50,6 +54,11 @@ Histórico has a custom renderer (badges, filters, sorting).
     <a class="subtab-btn{{ ' active' if subtab == 'anual' else '' }}"
        data-nav-sub="anual"
        href="/webui/company/{{ ticker }}/proventos/anual">Anual</a>
+    {# [v2.0.20] Mensal — the per-month counterpart (the user's ask),
+       with the year period selector (default = current year). #}
+    <a class="subtab-btn{{ ' active' if subtab == 'mensal' else '' }}"
+       data-nav-sub="mensal"
+       href="/webui/company/{{ ticker }}/proventos/mensal">Mensal</a>
   </nav>
 
   {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}
@@ -64,6 +73,11 @@ Histórico has a custom renderer (badges, filters, sorting).
 
   {# ── Anual subtab ── #}
   <div x-show="subtab === 'anual'"{{ ' style="display: none;"' if (subtab or 'overview') != 'anual' else '' }} id="tab-prov-anual" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── [v2.0.20] Mensal subtab (per-month, year selector) ── #}
+  <div x-show="subtab === 'mensal'"{{ ' style="display: none;"' if (subtab or 'overview') != 'mensal' else '' }} id="tab-prov-mensal" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
 </div>

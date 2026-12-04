@@ -401,7 +401,13 @@ a:hover { text-decoration: underline; }
 }
 .home-kpis .kpi-card .kpi-value { line-height: 1.2; }
 .home-kpis .kpi-label { font-size: 11.5px; }
-.home-kpis .kpi-value { font-size: 21px; margin-top: 0; }
+/* [v2.0.20] The VALUE font shrank (21px bold → 15.5px/600): the LIVE
+   cards' values ("Bitcoin US$ 53.126,57", "USD/BRL R$ 5,8889") were
+   too big for their boxes — the header clipped and the row wrapped
+   (the user's report: "the font of the value makes the box not showing
+   header, etc too big — decrease the size of the font, and i think it
+   is bolded as well, not needed"). */
+.home-kpis .kpi-value { font-size: 15.5px; font-weight: 600; margin-top: 0; }
 .home-note {
   margin-top: var(--space-2);
   font-size: 12px;
@@ -523,24 +529,32 @@ a:hover { text-decoration: underline; }
 }
 .home-tk-bar-fill { height: 100%; border-radius: 999px; }
 .home-tk-bar.is-empty { opacity: 0.4; }
-/* The bottom band — Mín 52 sem (FIRST), Máx 52 sem, Volume (dia),
-   label left / value right across the full width; the dashed rule
-   divides it from the chart. */
+/* The bottom band — [v2.0.20] a 2×2 GRID (the user's ask: "i want it
+   to have 2 columns" — min/max 52 sem in the first, volume/negócios
+   in the second), label left / value right inside each cell; the
+   dashed rule divides it from the chart. The smaller label/rval
+   sizes make the four cells fit the card's width (the user's note:
+   "might need to adjust font or size to make it fit, dont make widget
+   width bigger"). */
 .home-tk-meta {
-  display: flex; flex-direction: column; gap: 6px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px var(--space-4);
   border-top: 1px dashed var(--color-border);
   padding-top: var(--space-3);
 }
 .home-tk-meta-row {
   display: flex; justify-content: space-between; align-items: baseline;
-  gap: var(--space-3);
-  font-size: 10px; color: var(--color-text-sec);
+  gap: var(--space-2);
+  font-size: 9.5px; color: var(--color-text-sec);
   text-transform: uppercase; letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 .home-tk-rval {
   font-family: var(--font-mono); font-variant-numeric: tabular-nums;
-  font-size: 11.5px; font-weight: 600; color: var(--color-text);
+  font-size: 10.5px; font-weight: 600; color: var(--color-text);
   letter-spacing: normal;
+  overflow: hidden; text-overflow: ellipsis;
 }
 
 /* [v2.0.18] THE PAINEL DRAG HANDLE (the user's ask: "now i want to
@@ -634,6 +648,14 @@ a:hover { text-decoration: underline; }
   display: flex;
   flex-direction: column;
 }
+/* [v2.0.20] THE RANKING RATIO FLOOR — the ranking cards stretch so the
+   user's Painel ratio reads EXACT (ranking = 2×ticker + gap): a ranking
+   card shorter than the ratio (few rows / short lists) grows to the
+   ticker card's double, keeping the three sections one arithmetic
+   system for the future grid (syncPainelHeights sets --home-rank-h
+   from the SAME tkH the ticker cards wear). Scoped to the ranking
+   section — the ticker cards keep their own --home-tk-h height. */
+#home-cards .home-card { min-height: var(--home-rank-h, auto); }
 .home-card-head {
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--color-border);
@@ -906,9 +928,11 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .kpi-value { font-size: 20px; font-weight: 700; margin-top: var(--space-1); }
 /* [v2.0.9] The "vs mês anterior" delta chip beside a KPI value (the
    Painel's macro cards): smaller, lighter, green up / red down — the
-   signed percentage points vs the previous month's read. */
+   signed percentage points vs the previous month's read.
+   [v2.0.20] −1px (the user's ask: "also decrease the size of the info
+   like +0,0015 p.p., etc by 1 px"). */
 .kpi-delta {
-  font-size: 11px; font-weight: 700; margin-left: 6px;
+  font-size: 10px; font-weight: 700; margin-left: 6px;
   white-space: nowrap; vertical-align: 2px;
 }
 /* [v2.0.9] The 🛰️ freshness line (the roadmap's "inline data
@@ -1342,6 +1366,15 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .val-table th.val-sortable { cursor: pointer; user-select: none; }
 .val-table th.val-sortable:hover { color: var(--color-accent); }
 
+/* [v2.0.20] The ⭐ Tickers Observados header — click sorts, drag
+   reorders (the user's asks: "make all the columns sortable" +
+   "make columns able to grab and drag to organize"); the little sort
+   arrow rides the active column's th. */
+.cart-watch-table th[data-wcol] { cursor: pointer; user-select: none; }
+.cart-watch-table th[data-wcol]:hover { color: var(--color-accent); }
+.cart-watch-table th[data-wcol]:active { cursor: grabbing; }
+.wsort-arrow { font-size: 9px; vertical-align: 1px; }
+
 /* Generic valuation table (also used inside collapsible category groups) */
 .val-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .val-table th {
@@ -1416,7 +1449,11 @@ td[title], .kpi-card[title] { cursor: help; }
    % green (+) / red (−) / yellow (0). Applied by valNumHtml in app.js. */
 .val-pos { color: var(--color-success); font-weight: 600; }
 .val-neg { color: var(--color-danger); font-weight: 600; }
-.val-zero { color: var(--color-warning); font-weight: 600; }
+/* [v2.0.20] A zero reads the DEFAULT text color (the user's ask:
+   "no need to 0,00 to be yellow — make it default white for dark
+   theme and black for light as all the other values in those
+   tables"); the amber attention color moved out. */
+.val-zero { color: var(--color-text); font-weight: 600; }
 
 /* [v1.4 fix2] Nested subtabs — Múltiplos (Preço | EBIT/EBITDA | EV |
    Menos Comuns) and Fundamentos (Rentabilidade → Retornos | Margens …).

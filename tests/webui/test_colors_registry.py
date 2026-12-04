@@ -351,7 +351,8 @@ def test_app_js_renders_range_chips():
 
 def test_app_js_colors_direction_glyphs():
     """[v1.28.9] Every table's direction glyphs wear the app's own
-    semantics: ▲ val-pos (green), ▼ val-neg (red), = val-zero (yellow) —
+    semantics: ▲ val-pos (green), ▼ val-neg (red), = val-zero (the default text
+color since v2.0.20 — the amber moved out) —
     exact-glyph cells only (the Focus Comp. columns), inside valNumHtml
     so every table/two_column/ratio_grid value path gets it."""
     js = APP_JS.read_text(encoding="utf-8")
@@ -362,7 +363,10 @@ def test_app_js_colors_direction_glyphs():
         read_text(encoding="utf-8")
     assert ".val-pos { color: var(--color-success)" in css
     assert ".val-neg { color: var(--color-danger)" in css
-    assert ".val-zero { color: var(--color-warning)" in css
+    # [v2.0.20] a zero reads the DEFAULT text color (the user's ask —
+    # "no need to 0,00 to be yellow"), not the amber warning.
+    assert ".val-zero { color: var(--color-text)" in css
+    assert ".val-zero { color: var(--color-warning)" not in css
 
 
 # ── 6. [WebUI v2.0.3] the multiples family (the five uploaded sheets:

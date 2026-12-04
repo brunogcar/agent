@@ -967,6 +967,39 @@ def test_positions_yoc_12m_column(svc, monkeypatch):
     assert row["qty"] == "3.300"
 
 
+def test_overview_watch_rows_carry_raws_and_currency(svc, monkeypatch):
+    """[v2.0.20] The ⭐ rows ship a RAW numeric per sortable column (the
+    click-sort reads numbers — sorting the PT-BR strings was the
+    transações bug's exact class) and the Preço carries the currency
+    ("R$ 40,87", the user's ask — adaptive decimals kept)."""
+    import webui.services.portfolio as pfmod
+    uid, aid = _seed(svc)
+    assert svc.add_watch({"ticker": "PETR4"})["ok"]
+    def _fake(tickers):
+        return {"status": "ok", "session_date": "2026-11-21",
+                "symbols": [
+                    {"ticker": t, "close": 40.87, "prev_close": 40.38,
+                     "open": 40.50, "variation_pct": 1.21,
+                     "name": "PETROBRAS", "bdi_code": 2,
+                     "day_high": 41.00, "day_low": 40.20,
+                     "trade_count": 88000}
+                    for t in tickers if t == "PETR4"]}
+    monkeypatch.setattr(pfmod, "_quotes_for", _fake)
+    svc._quotes = None
+    svc._quotes_seen = set()
+    rep = svc.overview()
+    row = next(r for r in rep["tickers"] if r["ticker"] == "PETR4")
+    # the currency rides the Preço
+    assert row["price"] == "R$ 40,87"
+    # the raws the click-sort reads (numbers, not PT-BR strings)
+    assert row["price_raw"] == 40.87
+    assert row["prev_close_raw"] == 40.38
+    assert row["open_raw"] == 40.50
+    assert row["low_day_raw"] == 40.20
+    assert row["high_day_raw"] == 41.00
+    assert row["variation_raw"] == 1.21
+
+
 def test_watch_fundamentals_lazy_map(svc, monkeypatch):
     """The ⭐ fundamentals map: 14 formatted ratios per watchlist
     ticker, memoized; a ticker the ratios walk can't serve rides its
@@ -992,14 +1025,18 @@ def test_watch_fundamentals_lazy_map(svc, monkeypatch):
     out = svc.watch_fundamentals()
     assert out["ok"]
     petr = out["tickers"]["PETR4"]
-    assert petr["pl"] == "8,50"
-    assert petr["lpa"] == "R$ 2,31"
-    assert petr["p_vp"] == "1,90"
-    assert petr["roe"] == "21,00%"
-    assert petr["m_liq"] == "17,00%"
-    assert petr["dy"] == "7,50%"
-    assert petr["liq_corr"] == "1,80"
-    assert petr["dl_ebitda"] == "0,40"
+    # [v2.0.20] the cells are {text, raw, chip} objects now — the raw
+    # feeds the ⭐ table's click-sort, the chip is the user's own
+    # Google-Sheets ladder (the same schemes the Comparação grid wears).
+    assert petr["pl"]["text"] == "8,50" and petr["pl"]["raw"] == 8.5
+    assert petr["pl"]["chip"]["bg"]
+    assert petr["lpa"]["text"] == "R$ 2,31"
+    assert petr["p_vp"]["text"] == "1,90"
+    assert petr["roe"]["text"] == "21,00%" and petr["roe"]["raw"] == 0.21
+    assert petr["m_liq"]["text"] == "17,00%"
+    assert petr["dy"]["text"] == "7,50%" and petr["dy"]["chip"]["bg"]
+    assert petr["liq_corr"]["text"] == "1,80" and petr["liq_corr"]["raw"] == 1.8
+    assert petr["dl_ebitda"]["text"] == "0,40" and petr["dl_ebitda"]["raw"] == 0.4
     vale = out["tickers"]["VALE3"]
     assert "_error" in vale
     assert vale.get("pl") is None

@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=119" in _BASE
-    assert "app.css?v=119" in _BASE
+    assert "app.js?v=120" in _BASE
+    assert "app.css?v=120" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -265,7 +265,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=119" in base and "app.css?v=119" in base
+    assert "app.js?v=120" in base and "app.css?v=120" in base
     assert "v1.28.6" in base
 
 
@@ -608,7 +608,7 @@ def test_v2016_client_fixes_present():
     """[v2.0.16] The round's client contracts: (1) the Visão Geral's
     "Ver Red Flags completas" link rides data-nav-sub (mistral F-B1 —
     the deep-nav interceptor only catches a.subtab-btn[data-nav-sub],
-    so the link did a FULL page reload on every click); (2) the ?v=119
+    so the link did a FULL page reload on every click); (2) the ?v=120
     cache-bust."""
     src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
         encoding="utf-8")
@@ -617,5 +617,38 @@ def test_v2016_client_fixes_present():
     # (1) the link rides the interceptor's own selector
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
-    # (2) the ?v=119 pin
-    assert "app.js?v=119" in base and "app.css?v=119" in base
+    # (2) the ?v=120 pin
+    assert "app.js?v=120" in base and "app.css?v=120" in base
+
+def test_v2020_client_contracts_present():
+    """[v2.0.20] The round's client contracts: (1) the ⭐ table's
+    sortable/draggable headers (data-wcol + the sort/drag wiring); (2)
+    the ticker cards' 2×2 bottom grid (Mín 52 | Volume / Máx 52 |
+    Negócios); (3) the ranking ratio floor (--home-rank-h); (4) the
+    IR signed cells + the class_years block; (5) the DY chip's font
+    reads the band color; (6) the 💾 download glyph."""
+    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+        encoding="utf-8")
+    css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
+        encoding="utf-8")
+    company = (REPO / "webui" / "templates" / "pages" / "company.html"
+               ).read_text(encoding="utf-8")
+    # (1) the ⭐ headers: data-wcol + draggable + the sort + the drop save
+    assert ' data-wcol="' in src and "draggable=" in src
+    assert "th[data-wcol]" in src
+    assert "WATCH_WIDGET.sortDir" in src
+    assert "watchSortedRows" in src
+    assert "'home.watch_columns': order" in src
+    # (2) the 2×2 bottom grid + the Negócios cell
+    assert "Negócios (dia)" in src
+    assert "grid-template-columns: 1fr 1fr" in css
+    assert ".home-tk-meta {" in css
+    # (3) the ranking ratio floor
+    assert "var(--home-rank-h" in css and "--home-rank-h" in src
+    # (4) the signed IR cells + the server's class_years block
+    assert "u.class_years[j.year]" in src
+    assert "valSignedCellHtml" in src
+    # (5) the DY chip font reads the band color (not chip.color)
+    assert "';color:' + safeColor(chip.bg) + ';background:'" in src
+    # (6) the 💾 glyph on Baixar relatório
+    assert ">💾</a>" in company

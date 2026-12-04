@@ -277,6 +277,12 @@ def _register_builtins() -> None:
              generic=False)
     register("proventos:anual", _bind(ProventosService, "anual"),
              family="proventos", label="Proventos — Anual")
+    # [v2.0.20] Mensal — the per-month counterpart of Anual (the
+    # user's ask): every year's monthly rows in one payload, the
+    # client's year selector switches instantly (custom renderer).
+    register("proventos:mensal", _bind(ProventosService, "mensal"),
+             family="proventos", label="Proventos — Mensal",
+             generic=False)
 
     # Preço — custom client renderers (snapshot tables, indicator charts,
     # Bollinger, volume, Fibonacci). Registered so future tabs/scripts

@@ -149,6 +149,9 @@ COMPANY_TABS: list[dict] = [
          {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
          {"id": "historico", "slug": "historico", "label": "Histórico"},
          {"id": "anual", "slug": "anual", "label": "Anual"},
+         # [v2.0.20] the per-month counterpart (the user's ask) — the
+         # deep link /webui/company/{tk}/proventos/mensal is a real URL.
+         {"id": "mensal", "slug": "mensal", "label": "Mensal"},
      ]},
     {"id": "options", "slug": "opcoes", "label": "Opções",
      "subs": [

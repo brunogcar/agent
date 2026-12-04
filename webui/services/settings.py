@@ -281,9 +281,15 @@ _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
     # [v2.0.19] The v2.0.18 default (the twelve) grows the
     # commodities/FX block (Ouro, Prata, Brent, DXY) — and deepseek 2
     # (the P1 of this round's review): the upgrade now also catches a
-    # PERMUTATION or SUBSET of an old default — the Painel's own
+    # PERMUTATION of an old default — the Painel's own
     # drag-to-reorder persists exactly that, and the old exact-match
     # rule left those users without the new keys, silently.
+    # [v2.0.20] deepseek 2 — wording fixed: a permutation ONLY (the
+    # set-equality below). A SUBSET (a deliberately trimmed list)
+    # must NOT match — the house rule two lines down keeps trimmed
+    # lists verbatim, and the old "PERMUTATION or SUBSET" comment
+    # invited a future editor to "fix" that and silently re-add the
+    # keys the user removed.
     "home.kpis": [[
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
         "igpm_12m", "usd_brl"], [

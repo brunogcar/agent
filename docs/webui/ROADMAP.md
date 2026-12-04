@@ -7,10 +7,13 @@
 > [CHANGELOG](CHANGELOG.md); the architecture lives in
 > [ARCHITECTURE.md](ARCHITECTURE.md)).
 >
-> **[v2.0.19]** — the shipped items moved to the CHANGELOG again (the
-> IR center, the YOC/DY 12m columns, the events/IR year selectors); the
-> grid section now names the identity contract the v2.0.19 groundwork
-> stamped.
+> **[v2.0.20]** — the shipped items moved to the CHANGELOG (the ⭐
+> table's sort/drag/chips, the IR colors + the Ação-only exemption, the
+> Mensal subtab, the ratio chain, the DIR/REC universe fix); the grid
+> section now also names the ⭐ table's column-drag precedent (the
+> in-table drag + immediate-save flow the widget grid will reuse) and
+> the exact ratio chain (ranking = 2×ticker+gap, macro = 1/3 ticker —
+> --home-rank-h keeps it true today, the buckets retire it).
 > The app today, in one breath: **Painel** (the landing — macro KPIs
 > incl. LIVE indices/crypto/commodities, ticker KPI cards, ranking
 > cards, ⭐ observados with fundamentals columns, 💼 carteiras) ·
@@ -37,7 +40,12 @@ identity) and a GLOBALLY UNIQUE `data-painel-id` (`macro:ibov`,
 cannot key on the section-local one, because the live macro `ibov`
 and the ranking `ibov` collide), the direct drag-to-reorder persists
 through the same three settings lists, and `--painel-gap` is defined
-once. What the full grid still needs (consulted with four external
+once. [v2.0.20] Two more precedents landed: the ⭐ table's headers
+drag-reorder IN the table with one immediate PUT (the widget grid's
+own interaction), and the height chain is now EXACT — the ranking
+cards stretch via `--home-rank-h` so ranking = 2×ticker + gap and
+macro = (ticker − 2 gaps) ÷ 3 hold at every size (the size buckets
+that replace the px math inherit the same three ratios). What the full grid still needs (consulted with four external
 reviews; adapted to this app's conventions — the settings file stays
 the source of truth, no localStorage):
 
