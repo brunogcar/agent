@@ -107,6 +107,13 @@ def _build_summary_codes():
     codes["2.02.01"]    = ("BPP", "Empréstimos e Financiamentos (Não Circulante)")
     codes["6.01.01.02"] = ("DFC_MI", "Depreciação e Amortização (Método Indireto)")
     codes["7.08.04"]    = ("DVA", "Remuneração de Capitais Próprios (total)")
+    # [v2.1.3 · openai 1/3] THE TAXONOMY TWIN PAIRS — 2.08 (the newer
+    # BPP chart's Patrimônio Líquido; the old chart's Lucros Acumulados
+    # subset — the description decides, see _extract_metrics) and 7.11.04
+    # (the newer DVA chart's distribution-of-earnings line, the 7.08.04
+    # payout twin).
+    codes["2.08"]       = ("BPP", "Patrimônio Líquido (plano novo) / Lucros Acumulados (plano antigo)")
+    codes["7.11.04"]   = ("DVA", "Remuneração de Capitais Próprios (plano novo)")
     # [v1.2] DFC_MD (direct method) D&A fallback code — some filers use direct
     # method where D&A is in a different sub-account. We fetch both; the query
     # engine returns whichever exists for a given company.
@@ -134,7 +141,11 @@ KEY_CODES_BY_GRUPO = {
     "BPA":    ["1", "1.01", "1.01.01", "1.01.02", "1.01.03", "1.02", "1.02.01"],
     "BPP":    ["2", "2.01", "2.01.01", "2.01.04", "2.02", "2.02.01", "2.03", "2.03.01", "2.03.02"],
     "DRE":    ["3.01", "3.02", "3.03", "3.04", "3.04.02", "3.05", "3.06", "3.09", "3.09.01", "3.09.02", "3.11"],
-    "DFC_MI": ["6.01", "6.01.01", "6.01.01.02", "6.02", "6.03"],
+    "DFC_MI": ["6.01", "6.01.01", "6.01.01.02", "6.02", "6.03",
+               # [v2.1.3 · mistral F1] the two lines the DFC consistency
+               # check (6.05 ≈ 6.01 + 6.02 + 6.03 + 6.04) reads — the
+               # DFC.md v1.11 contract, finally wired.
+               "6.04", "6.05"],
     "DVA":    [
         # Generation side (v1.12 — completes the DVA statement)
         "7.01", "7.03", "7.04", "7.05", "7.06", "7.07", "7.08",

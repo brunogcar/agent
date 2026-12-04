@@ -864,9 +864,16 @@ class ProventosService:
         # point per recorded year over the WHOLE history. The old TTM
         # quarterly series is OUT (the odd one out of the pair — the
         # pages now read the same two charts, different granularities).
+        # [v2.1.3] THE WHOLE RECORDED WINDOW (the user's ask: "Yield de
+        # cada ano (%) this chart originally want for year, but for
+        # ALL the provents recorded — visão geral is for everything,
+        # for specifics we have anual and mensal"): the price map now
+        # rides the SAME full window the Anual uses (years[0]-01-01),
+        # not the 10-year slice — every recorded year with a year-end
+        # close gets its point, exactly like the Anual's own chart.
         try:
-            dates, closes = self._price_map(
-                tk, (today_dt - timedelta(days=3650)).isoformat(), today)
+            _pmap_from = f"{years[0]}-01-01" if years else today
+            dates, closes = self._price_map(tk, _pmap_from, today)
         except Exception as e:
             _log_err("proventos yield chart", e)
             dates, closes = [], []
@@ -884,8 +891,9 @@ class ProventosService:
                     "title": "Yield de cada ano (%)",
                     "description": "Total distribuído no ano ÷ preço de "
                                    "fechamento de 31/12 (quando disponível) "
-                                   "— TODO o histórico gravado, o mesmo "
-                                   "yield da tabela e do par da aba Anual.",
+                                   "— TODO o histórico gravado (um ponto "
+                                   "por ano, a mesma conta do gráfico da "
+                                   "aba Anual).",
                     "chart_data": {
                         "type": "line",
                         "data": {
@@ -896,6 +904,7 @@ class ProventosService:
                                 "borderColor": _C_YIELD,
                                 "backgroundColor": "rgba(22, 163, 74, 0.12)",
                                 "fill": True, "tension": 0.25,
+                                "spanGaps": True,
                             }],
                         },
                         "options": {"scales": {"y": {"beginAtZero": True}}},
@@ -925,6 +934,11 @@ class ProventosService:
                       ("div", "jcp", "rend", "at_monetaria", "rest", "outros")}
         month_rates = [0.0] * 12
         have_shares = False
+        # [v2.1.3 · openai 6] PARTIAL MONTHS ARE GAPS, NOT ZERO/PARTIAL
+        # TOTALS: a month whose events could not ALL be valued (share
+        # count missing on some ex-date) renders None in the R$ chart
+        # — an honest gap beats a partial sum wearing the month's total.
+        month_unvalued = [False] * 12
         for e in events:
             if e["rate"] is None:
                 continue
@@ -938,6 +952,7 @@ class ProventosService:
             month_rates[mi] += e["rate"]
             val = self._event_value(tk, e)
             if val is None:
+                month_unvalued[mi] = True
                 continue
             have_shares = True
             key = e.get("type_key") or "outros"
@@ -960,8 +975,11 @@ class ProventosService:
                                "aba Anual (quando só há a contagem ATUAL de "
                                "ações, ela é aplicada para trás: o ritmo "
                                "mensal é fiel, os valores antigos são "
-                               "aproximados). Mostra quando a empresa "
-                               "concentra os pagamentos.",
+                               "aproximados). Meses cujos eventos NÃO puderam "
+                               "ser todos avaliados (sem contagem de ações na "
+                               "data-ex) aparecem como lacuna, não como zero. "
+                               "Mostra quando a empresa concentra os "
+                               "pagamentos.",
                 "chart_data": {
                     "type": "bar",
                     "data": {
@@ -969,28 +987,40 @@ class ProventosService:
                                    "Jul", "Ago", "Set", "Out", "Nov", "Dez"],
                         "datasets": [
                             {"label": "Dividendo",
-                             "data": [round(v / div_, decimals)
-                                      for v in month_vals["div"]],
+                             "data": [None if month_unvalued[i]
+                                      else round(month_vals["div"][i] / div_,
+                                                 decimals)
+                                      for i in range(12)],
                              "backgroundColor": _C_DIVIDENDO, "borderWidth": 0},
                             {"label": "JCP",
-                             "data": [round(v / div_, decimals)
-                                      for v in month_vals["jcp"]],
+                             "data": [None if month_unvalued[i]
+                                      else round(month_vals["jcp"][i] / div_,
+                                                 decimals)
+                                      for i in range(12)],
                              "backgroundColor": _C_JCP, "borderWidth": 0},
                             {"label": "Rendimento",
-                             "data": [round(v / div_, decimals)
-                                      for v in month_vals["rend"]],
+                             "data": [None if month_unvalued[i]
+                                      else round(month_vals["rend"][i] / div_,
+                                                 decimals)
+                                      for i in range(12)],
                              "backgroundColor": _C_RENDIMENTO, "borderWidth": 0},
                             {"label": "Atual. Monetária",
-                             "data": [round(v / div_, decimals)
-                                      for v in month_vals["at_monetaria"]],
+                             "data": [None if month_unvalued[i]
+                                      else round(month_vals["at_monetaria"][i] / div_,
+                                                 decimals)
+                                      for i in range(12)],
                              "backgroundColor": _C_ATM, "borderWidth": 0},
                             {"label": "Restituição",
-                             "data": [round(v / div_, decimals)
-                                      for v in month_vals["rest"]],
+                             "data": [None if month_unvalued[i]
+                                      else round(month_vals["rest"][i] / div_,
+                                                 decimals)
+                                      for i in range(12)],
                              "backgroundColor": _C_REST, "borderWidth": 0},
                             {"label": "Outros",
-                             "data": [round(v / div_, decimals)
-                                      for v in month_vals["outros"]],
+                             "data": [None if month_unvalued[i]
+                                      else round(month_vals["outros"][i] / div_,
+                                                 decimals)
+                                      for i in range(12)],
                              "backgroundColor": _C_OUTROS, "borderWidth": 0},
                         ],
                     },
@@ -1713,9 +1743,16 @@ class ProventosService:
                     continue
                 vdv = vjc = vrd = 0.0
                 val_seen = False
+                # [v2.1.3 · openai 6] a PARTIAL month is a gap too: when
+                # any event of the month cannot be valued, the month's
+                # value twins read None — a partial sum must never wear
+                # the month's total (the per-share series above keeps
+                # showing the full rate).
+                val_missing = False
                 for e in evs:
                     val = self._event_value(tk, e)
                     if val is None:
+                        val_missing = True
                         continue
                     val_seen = True
                     tk_key = e.get("type_key") or ""
@@ -1729,7 +1766,7 @@ class ProventosService:
                 hist_div.append(round(dv, 6))
                 hist_jcp.append(round(jc, 6))
                 hist_rend.append(round(rd, 6))
-                if val_seen:
+                if val_seen and not val_missing:
                     hist_val_any = True
                     hist_val_div.append(round(vdv, 2))
                     hist_val_jcp.append(round(vjc, 2))

@@ -1086,7 +1086,10 @@ class ValuationService:
         # keep serving the old three-card payload forever (the
         # fingerprint tracks source data, not code). Same pattern as
         # the financials twin (financials_red_flags_v2).
-        return self._cached_payload("valuation_red_flags_v2", ticker,
+        # [v2.1.3] v3 — the Red Flags round changed the rows' shape (the
+        # tri-state ℹ Não aplicável/Não verificável statuses, the DFC row,
+        # the BPP relabel): same pattern as the financials twin.
+        return self._cached_payload("valuation_red_flags_v3", ticker,
                                     lambda: self._build_red_flags(ticker))
 
     def _build_red_flags(self, ticker: str) -> dict[str, Any]:

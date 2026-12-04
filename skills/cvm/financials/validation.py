@@ -201,15 +201,48 @@ def _check_dre(period: dict, date_key: str) -> list[str]:
     return warnings
 
 
+def _norm_desc(s: str | None) -> str:
+    """[v2.1.3] Lowercased, accent-stripped descricao — the tolerant compare."""
+    import unicodedata
+    return (unicodedata.normalize("NFKD", s or "")
+            .encode("ascii", "ignore").decode().lower())
+
+
+def _label_of(accounts: dict, codigo: str) -> str:
+    """The account's label (descricao), normalized — '' when absent."""
+    try:
+        return _norm_desc((accounts.get(codigo) or {}).get("label"))
+    except Exception:
+        return ""
+
+
+def is_new_chart_bpa(accounts: dict) -> bool:
+    """[v2.1.3 · deepseek 3 / openai 4] The NEW-chart BPA signature — the
+    newer CVM plan reuses 1.01 for "Caixa e Equivalentes" and 1.02 for
+    "Aplicações Financeiras" (sub-lines, NOT the Circulante/Não
+    Circulante totals), so the ``1 = 1.01 + 1.02`` identity does not
+    hold BY DESIGN there. Detected from the rows' own labels — the
+    check that cannot run must not paint a ⚠ divergence."""
+    l101 = _label_of(accounts, "1.01")
+    l102 = _label_of(accounts, "1.02")
+    if "caixa" in l101:
+        return True
+    if "aplicac" in l102:
+        return True
+    return False
+
+
 def _check_bpa(period: dict, date_key: str) -> list[str]:
     """BPA: 1 ≈ 1.01 + 1.02 (total assets ≈ current + non-current).
 
     NOTE: Multiple labels per code (CVM chart drift). OLD chart: 1.01 =
     "Ativo Circulante", 1.02 = "Ativo Não Circulante". NEW chart: 1.01 =
     "Caixa e Equivalentes", 1.02 = "Aplicações Financeiras" (subsets of
-    current assets, NOT the full current-asset total). This check is most
-    reliable for OLD-chart filers; for NEW-chart filers the mismatch is
-    expected and will surface as a warning (callers can ignore).
+    current assets, NOT the full current-asset total).
+    [v2.1.3 · deepseek 3 / openai 4] The new-chart signature returns NO
+    warning — a KNOWN structural mismatch is not an accounting red flag;
+    the caller (build_red_flags_section) paints it "Não aplicável (plano
+    novo)" via is_new_chart_bpa().
     """
     accounts = period.get("accounts", {})
     warnings: list[str] = []
@@ -220,6 +253,8 @@ def _check_bpa(period: dict, date_key: str) -> list[str]:
 
     if total is None or current is None or non_current is None:
         return warnings
+    if is_new_chart_bpa(accounts):
+        return warnings      # the identity does not apply — no false ⚠
 
     expected = current + non_current
     if _pct_diff(total, expected) > _TOLERANCE:
@@ -242,6 +277,13 @@ def _check_bpp(period: dict, date_key: str) -> list[str]:
     the warning names the code it actually used ([v2.0.18] openai 2:
     the identity string always said "2.03" even when the value came
     from 2.08, pointing an investigator at the wrong account).
+    [v2.1.3 · the reviews' taxonomy round] The preference is
+    DESCRIPTION-AWARE: an old-chart filer's 2.08 is "Lucros ou
+    Prejuízos Acumulados" (a PL SUBSET, not the total) — preferring
+    it over 2.03 reads the wrong equity. 2.08 wins when its label
+    names the PL (the new chart) or when no label is judgeable
+    (synthetic/legacy rows — the v2.0.18 behavior); 2.03 wins when
+    2.08's label names a subset or nothing PL-like.
     """
     accounts = period.get("accounts", {})
     warnings: list[str] = []
@@ -255,10 +297,16 @@ def _check_bpp(period: dict, date_key: str) -> list[str]:
     equity = _get_valor(accounts, equity_code)
     equity_new = _get_valor(accounts, "2.08")
 
-    # For NEW-chart filers, prefer 2.08 over 2.03 (mirrors the pl engine).
+    # For NEW-chart filers, prefer 2.08 over 2.03 (mirrors the pl engine) —
+    # [v2.1.3] unless its own label says it is the old chart's retained-
+    # earnings SUBSET ("lucros/prejuízos acumulados"), where 2.03 is the
+    # total and 2.08 would understate the equity.
     if equity_new is not None:
-        equity = equity_new
-        equity_code = "2.08"
+        l208 = _label_of(accounts, "2.08")
+        prefer_208 = ("patrimonio liquido" in l208) or (not l208)
+        if prefer_208:
+            equity = equity_new
+            equity_code = "2.08"
 
     if total is None or current is None or non_current is None or equity is None:
         return warnings
@@ -273,6 +321,77 @@ def _check_bpp(period: dict, date_key: str) -> list[str]:
             f"({_fmt_pct(_pct_diff(total, expected) * 100)}% de divergência)"
         )
     return warnings
+
+
+def _check_dfc(period: dict, date_key: str) -> list[str]:
+    """[v2.1.3 · mistral F1] DFC: 6.05 ≈ 6.01 + 6.02 + 6.03 (+ 6.04) —
+    the net cash change the statement itself declares closes with the
+    three flows (the FX-adjustment line 6.04 rides along when the
+    filer populates it; the two cheapest accounting identities the
+    dead ``dfc_result`` parameter should always have owned)."""
+    accounts = period.get("accounts", {})
+    warnings: list[str] = []
+
+    fco = _get_valor(accounts, "6.01")
+    fci = _get_valor(accounts, "6.02")
+    fcf = _get_valor(accounts, "6.03")
+    total = _get_valor(accounts, "6.05")
+    if total is None or fco is None or fci is None or fcf is None:
+        return warnings
+
+    fx = _get_valor(accounts, "6.04") or 0.0
+    expected = fco + fci + fcf + fx
+    if _pct_diff(total, expected) > _TOLERANCE:
+        warnings.append(
+            f"DFC {date_key}: o Aumento/Redução de Caixa 6.05="
+            f"{_fmt_int(total)} diverge de FCO 6.01 + FCI 6.02 + FCF 6.03 "
+            f"(+ 6.04) = {_fmt_int(fco)} + {_fmt_int(fci)} + "
+            f"{_fmt_int(fcf)} + {_fmt_int(fx)} = {_fmt_int(expected)} "
+            f"({_fmt_pct(_pct_diff(total, expected) * 100)}% de divergência)"
+        )
+    return warnings
+
+
+# The codes each statement check NEEDS to run — the coverage reader the
+# Red Flags tri-state rides ([v2.1.3 · openai 2]: "clean" and "could not
+# run" must never read the same).
+_CHECK_REQUIRED_CODES: dict[str, list[str]] = {
+    "bpa": ["1", "1.01", "1.02"],
+    "bpp": ["2", "2.01", "2.02"],
+    "dre": ["3.01", "3.02", "3.03"],
+    "dva": [],      # total (7.08|7.10) + any component — special-cased
+    "dfc": ["6.01", "6.02", "6.03", "6.05"],
+}
+
+
+def statement_check_coverage(periods: list[dict],
+                              statement_type: str) -> int:
+    """[v2.1.3 · openai 2] How many periods carried EVERY code the check
+    needs — 0 means "Não verificável" (missing data), never "OK": an
+    empty warning list on an unchecked statement is not a clean result.
+    DVA reads a total (7.08|7.10) + at least one distribution line."""
+    statement_type = (statement_type or "").lower().strip()
+    need = _CHECK_REQUIRED_CODES.get(statement_type)
+    if need is None:
+        return 0
+    n = 0
+    for p in periods or []:
+        if not isinstance(p, dict):
+            continue
+        acc = p.get("accounts") or {}
+        if statement_type == "dva":
+            has_total = (_get_valor(acc, "7.08") is not None
+                         or _get_valor(acc, "7.10") is not None)
+            has_comp = any(
+                _get_valor(acc, c) is not None
+                for c in ("7.08.01", "7.08.02", "7.08.03", "7.08.04",
+                          "7.11.01", "7.11.02", "7.11.03", "7.11.04"))
+            if has_total and has_comp:
+                n += 1
+        else:
+            if all(_get_valor(acc, c) is not None for c in need):
+                n += 1
+    return n
 
 
 def validate_statement_consistency(
@@ -309,12 +428,13 @@ def validate_statement_consistency(
         "dre": _check_dre,
         "bpa": _check_bpa,
         "bpp": _check_bpp,
+        "dfc": _check_dfc,
     }.get(statement_type)
 
     if checker is None:
         return [
             f"statement_type desconhecido '{statement_type}'. "
-            f"Suportados: dva, dre, bpa, bpp."
+            f"Suportados: dva, dre, bpa, bpp, dfc."
         ]
 
     warnings: list[str] = []

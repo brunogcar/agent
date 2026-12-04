@@ -80,9 +80,14 @@ INVENTORY: dict[str, set[str]] = {
                                             "webui.services.macro"},
     "data_sources.bcb.sgs.query_engine": {"webui.services.macro",
                                           "webui.services.portfolio_perf"},
-    "data_sources.cvm._bridge": {"webui.services.proventos"},
+    # [v2.1.3] the 📅 demonstrações alert card — the ticker → empresa
+    # resolution + the last filed period per DB (the home render
+    # reads the ITR/DFP DBs read-only; auto_sync OFF).
+    "data_sources.cvm._bridge": {"webui.services.home",
+                                  "webui.services.proventos"},
     "data_sources.cvm._db": {"webui.services.company",
                              "webui.services.comparison",
+                             "webui.services.home",
                              "webui.services.proventos",
                              "webui.services.screener"},
     "data_sources.cvm.cgvn": {"webui.services.governance"},
@@ -281,7 +286,8 @@ INVENTORY: dict[str, set[str]] = {
     "skills.cvm.financials.modes.quarterly": {"webui.services.comparison",
                                              "webui.services.financials"},
     "skills.cvm.financials.modes.summary": {"webui.services.comparison"},
-    "skills.cvm.financials.modes.ttm": {"webui.services.financials"},
+    "skills.cvm.financials.modes.ttm": {"webui.services.financials",
+                                            "webui.services.portfolio"},
     "skills.cvm.financials.report.analysis": {"webui.services.financials"},
     "skills.cvm.historical.helpers": {"webui.services.historical"},
     "skills.cvm.historical.modes.summary": {"webui.services.historical"},

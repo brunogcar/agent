@@ -95,19 +95,26 @@ def _build_annual_summary(company: str, periods: int, consolidado: int) -> dict:
 
         # Group by year
         by_year: dict[str, dict] = {}
+        # [v2.1.3 · openai 1] the 2.03/2.08 descriptions ride their own
+        # per-year map (the taxonomy resolver in _extract_metrics reads
+        # them — the newer BPP chart carries the equity at 2.08).
+        descs_by_year: dict[str, dict] = {}
         for r in rows:
             year_key = r["data_fim_exerc"][:4]  # "2023-12-31" → "2023"
             if year_key not in by_year:
                 by_year[year_key] = {}
+                descs_by_year[year_key] = {}
             escala = parse_escala(r["escala"])
             valor = float(r["valor"] or 0) * escala
             by_year[year_key][r["codigo"]] = valor
+            if r["codigo"] in ("2.03", "2.08"):
+                descs_by_year[year_key][r["codigo"]] = r["descricao"] or ""
 
         # Build metrics + ratios per year
         result_periods = []
         for year_key in sorted(by_year.keys(), reverse=True):
             vals = by_year[year_key]
-            metrics = _extract_metrics(vals)
+            metrics = _extract_metrics(vals, descs_by_year.get(year_key))
             # [v1.0.1] compute_ebitda returns (value, method) tuple
             metrics["ebitda"], metrics["ebitda_method"] = compute_ebitda(
                 metrics.get("ebit"), metrics.get("da"))
@@ -455,7 +462,14 @@ def _get_prev_cumulative(code, year, q_num, itr_data, dfp_data):
     return None
 
 
-def _extract_metrics(vals: dict) -> dict:
+def _norm_desc(s: str | None) -> str:
+    """[v2.1.3 · openai 1] Lowercased, accent-stripped descricao."""
+    import unicodedata
+    return (unicodedata.normalize("NFKD", s or "")
+            .encode("ascii", "ignore").decode().lower())
+
+
+def _extract_metrics(vals: dict, descs: dict | None = None) -> dict:
     """Extract named metrics from a {codigo: valor} dict.
 
     [v1.2] D&A fallback: try DFC_MI (6.01.01.02) first, then DFC_MD code
@@ -468,6 +482,15 @@ def _extract_metrics(vals: dict) -> dict:
     Using it as a D&A fallback incorrectly inflated EBITDA for filers that
     reported FX variations but no D&A in their indirect-method DFC. The
     6.01.04 value is now exposed as the dedicated `variacao_cambial` key.
+
+    [v2.1.3 · openai 1/3] THE TAXONOMY-AWARE PL + PAYOUT:
+    ``descs`` (a {codigo: descricao} map the ANNUAL summary now carries
+    for the 2.03/2.08 pair) decides the PL — the newer BPP chart moved
+    Patrimônio Líquido to 2.08 and turned 2.03 into amortised-cost
+    FINANCIAL DEBT, so a bare `_f(vals, "2.03")` reads debt as equity
+    for new-chart filers. Without ``descs`` (the quarterly/TTM paths)
+    the legacy 2.03 read stands. The DVA payout tries the newer
+    7.11.04 distribution line when the old 7.08.04 is absent.
     """
     divida_bruta = None
     d_circ = _f(vals, "2.01.04")
@@ -481,10 +504,26 @@ def _extract_metrics(vals: dict) -> dict:
     if da is None:
         da = _f(vals, "6.02.01.02")  # DFC_MD direct method
 
+    # [v2.1.3 · openai 1] the description-aware equity read.
+    d = descs or {}
+    d203 = _norm_desc(d.get("2.03"))
+    d208 = _norm_desc(d.get("2.08"))
+    if "patrimonio liquido" in d208:
+        pl = _f(vals, "2.08")            # the NEW chart's total equity
+    elif d203 and "passivo" in d203:
+        pl = None                        # the NEW chart's 2.03 is debt
+    else:
+        pl = _f(vals, "2.03")            # the old chart / desc-less rows
+
+    # [v2.1.3 · openai 3] the payout's new-chart twin.
+    proventos = _f(vals, "7.08.04")
+    if proventos is None:
+        proventos = _f(vals, "7.11.04")
+
     return {
         "ativo_total":          _f(vals, "1"),
         "caixa":                _f(vals, "1.01.01"),
-        "patrimonio_liquido":   _f(vals, "2.03"),
+        "patrimonio_liquido":   pl,
         "divida_bruta":         divida_bruta,
         "receita_liquida":      _f(vals, "3.01"),
         "lucro_bruto":          _f(vals, "3.03"),
@@ -496,7 +535,7 @@ def _extract_metrics(vals: dict) -> dict:
         "fcf":                  _f(vals, "6.03"),
         "da":                   da,
         "variacao_cambial":     _f(vals, "6.01.04"),
-        "proventos":            _f(vals, "7.08.04"),
+        "proventos":            proventos,
     }
 
 

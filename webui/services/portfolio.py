@@ -4612,6 +4612,35 @@ class PortfolioService:
             return hit[1]
         from webui.services._fmt import brl2 as _fbrl2, pct as _fpct
         out: dict[str, dict[str, Any]] = {}
+
+        # [v2.1.3] THE FINANCEIRO TTM FALLBACK — the user's report
+        # ("its not displaying info for ROE, ROA, Margem liq but it does
+        # have those datas computed on …/financeiro"): the ⭐ path rides
+        # the valuation ratios walk (which needs a price + prior-year DFP
+        # and blanks earnings-negative/PL-guarded pairs whole), while the
+        # Financeiro tab computes the SAME concepts from the statement
+        # data (compute_ttm_with_engines + compute_ratios). A None cell
+        # in the fallback-mapped columns now reads the Financeiro tab's
+        # own number instead of "—" — same page, same ticker, same data.
+        _FIN_FALLBACK: dict[str, str] = {
+            "roe": "roe", "roa": "roa",
+            "net_margin": "marg_liquida",
+            "ebitda_margin": "marg_ebitda",
+        }
+
+        def _fin_ttm_ratios(tk: str) -> dict[str, Any]:
+            try:
+                from skills.cvm.financials.modes.ttm import ttm as _ttm_mode
+                from skills._base import engine_cache_scope as _ecs
+                with _ecs():
+                    data = _ttm_mode(company=tk, periods=1)
+                if data.get("status") != "ok":
+                    return {}
+                periods = data.get("periods") or []
+                return (periods[-1].get("ratios") or {}) if periods else {}
+            except Exception:
+                return {}
+
         try:
             from webui.services.valuation import ValuationService
             from skills._base import engine_cache_scope
@@ -4620,12 +4649,28 @@ class PortfolioService:
                 try:
                     with engine_cache_scope():
                         r = vs._ratios(tk)
-                    if "_error" in r:
-                        out[tk] = {"_error": str(r["_error"])[:140]}
-                        continue
+                    had_error = "_error" in r
+                    err_txt = str(r.get("_error") or "sem dados")[:140]
+                    if had_error:
+                        # the price gate is not a wall: the Financeiro
+                        # TTM computes from statements alone, so the
+                        # mapped cells still get their shot before the
+                        # row concedes to the honest error.
+                        r = {}
                     row: dict[str, Any] = {}
+                    fin_cache: dict[str, Any] = {}
+                    fallback_hit = False
                     for rkey, ckey, fmt in self._FUND_COLUMNS:
                         v = r.get(rkey)
+                        if v is None or isinstance(v, bool):
+                            fk = _FIN_FALLBACK.get(rkey)
+                            if fk:
+                                if not fin_cache:
+                                    fin_cache = _fin_ttm_ratios(tk)
+                                fv = fin_cache.get(fk)
+                                if fv is not None and not isinstance(fv, bool):
+                                    v = float(fv)
+                                    fallback_hit = True
                         if v is None or isinstance(v, bool):
                             row[ckey] = None
                             continue
@@ -4639,6 +4684,11 @@ class PortfolioService:
                         row[ckey] = {"text": text, "raw": f,
                                      "chip": self._fund_chip(rkey, f)}
                     row["_price_date"] = str(r.get("price_date") or "")
+                    if had_error and not fallback_hit:
+                        # nothing the statements could serve either — the
+                        # honest degraded row (the old behavior).
+                        out[tk] = {"_error": err_txt or "sem dados"}
+                        continue
                     out[tk] = row
                 except Exception as e:
                     out[tk] = {"_error": type(e).__name__}

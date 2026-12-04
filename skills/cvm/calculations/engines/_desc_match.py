@@ -57,6 +57,19 @@ def strip_accents(s: str) -> str:
     return "".join(out)
 
 
+def desc_matches(descricao: str | None, *stems: str) -> bool:
+    """[v2.1.3 · openai 3] Case/accent-tolerant CONTAINMENT check for a
+    single row's descricao — the code-anchored engines' taxonomy guard
+    (the newer CVM chart reuses codes 1.01/1.02/2.01/2.02 for OTHER
+    accounts, so an engine reading a bare code must verify the row's
+    own description before trusting it). Empty descricao → False (the
+    caller decides what a judge-less row means)."""
+    if not descricao:
+        return False
+    d = strip_accents(descricao).lower()
+    return any(strip_accents(s).lower() in d for s in stems)
+
+
 def stem_variants(stem: str) -> tuple[str, ...]:
     """The LIKE variants for one stem: accented + unaccented (deduped).
 

@@ -1821,7 +1821,16 @@ function renderFinVisaoGeral(tab, ticker, data) {
   html += finRowDelta('Receita Líquida', m.receita_liquida, prevM.receita_liquida);
   html += finRowDelta('Lucro Bruto', m.lucro_bruto, prevM.lucro_bruto);
   html += finRowDelta('EBIT', m.ebit, prevM.ebit);
-  html += finRowDelta('EBITDA', m.ebitda, prevM.ebitda);
+  // [v2.1.3 · openai 7] the EBITDA row NAMES its method when D&A is
+  // unavailable: the payload's ebitda_method "ebit_only" means the
+  // number is really EBIT wearing the EBITDA label (a silently
+  // relabeled proxy taught the user to trust a number that wasn't
+  // one) — the row says what it is.
+  html += finRowDelta(
+    m.ebitda_method === 'ebit_only'
+      ? 'EBITDA (≈ EBIT — D&A indisponível)'
+      : 'EBITDA',
+    m.ebitda, prevM.ebitda);
   html += finRowDelta('Lucro Líquido', m.lucro_liquido, prevM.lucro_liquido);
   html += '</table></div>';
   // [v1.7.1 fix1] Margens: single-column rows — the trailing Δ column was
@@ -5656,36 +5665,54 @@ function provMensalChart(panel, year) {
     return v !== null && v !== undefined && isFinite(v);
   }).length;
   var yldCanvas = panel.querySelector('#prov-mensal-yield');
-  if (yldCanvas && validYieldPoints < 2) {
+  // [v2.1.3 · mistral 1] THE CANVAS SURVIVES THE EMPTY STATE (the
+  // empty year no longer kills the chart for the session): the old
+  // branch replaced the chart container's innerHTML, DESTROYING the
+  // #prov-mensal-yield canvas — the year selector re-calls only this
+  // function, so every later year found yldCanvas === null and
+  // neither branch ran (a dead chart + the stale "Sem preços…"
+  // message while the table showed a full year). Now the canvas is
+  // just HIDDEN behind a toggled sibling message, and the mount
+  // branch removes the sibling and restores the canvas first.
+  if (yldCanvas) {
     var yldBox = yldCanvas.closest('.chart-container');
-    if (yldBox) {
-      yldBox.innerHTML = '<div class="prov-chart-empty">💡 Sem preços de ' +
-        'fechamento suficientes para desenhar o yield do mês — o gráfico ' +
-        'precisa de pelo menos 2 meses com fechamento.</div>';
-    }
-  } else if (yldCanvas && typeof Chart !== 'undefined') {
-    if (yldCanvas._chart) yldCanvas._chart.destroy();
-    yldCanvas._chart = new Chart(yldCanvas.getContext('2d'), {
-      type: 'line',
-      data: {
-        labels: labels,
-        datasets: [{
-          label: 'Yield no mês (%)', data: yldS,
-          borderColor: '#16a34a', tension: 0.25,
-          backgroundColor: 'rgba(22, 163, 74, 0.12)', fill: true,
-          spanGaps: true,
-        }],
-      },
-      options: {
-        responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { labels: { color: th.text } } },
-        scales: {
-          x: { grid: { color: th.grid }, ticks: { color: th.text } },
-          y: { beginAtZero: true, grid: { color: th.grid },
-               ticks: { color: th.text } },
+    var yldEmpty = yldBox ? yldBox.querySelector('.prov-chart-empty') : null;
+    if (validYieldPoints < 2) {
+      yldCanvas.style.display = 'none';
+      if (yldBox && !yldEmpty) {
+        yldBox.insertAdjacentHTML('beforeend',
+          '<div class="prov-chart-empty">💡 Sem preços de ' +
+          'fechamento suficientes para desenhar o yield do mês — o gráfico ' +
+          'precisa de pelo menos 2 meses com fechamento.</div>');
+      }
+    } else if (typeof Chart !== 'undefined') {
+      yldCanvas.style.display = '';
+      if (yldEmpty && yldEmpty.parentNode) {
+        yldEmpty.parentNode.removeChild(yldEmpty);
+      }
+      if (yldCanvas._chart) yldCanvas._chart.destroy();
+      yldCanvas._chart = new Chart(yldCanvas.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: labels,
+          datasets: [{
+            label: 'Yield no mês (%)', data: yldS,
+            borderColor: '#16a34a', tension: 0.25,
+            backgroundColor: 'rgba(22, 163, 74, 0.12)', fill: true,
+            spanGaps: true,
+          }],
         },
-      },
-    });
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: th.text } } },
+          scales: {
+            x: { grid: { color: th.grid }, ticks: { color: th.text } },
+            y: { beginAtZero: true, grid: { color: th.grid },
+                 ticks: { color: th.text } },
+          },
+        },
+      });
+    }
   }
   // [v2.1.1] Chart 3 — the whole-history monthly composition (the
   // Anual composition's monthly twin; static per payload, mounted
@@ -9125,6 +9152,8 @@ function homeCard(card, width) {
   // card is the identity; the grip is the draggable element so the
   // card's own link-drag stays the browser's native "drag this URL").
   h += painelDragHandle();
+  // [v2.1.3] the ◢ resize grip — the bottom-right corner's own handle.
+  h += painelResizeHandle();
   h += '<div class="home-card-head"><div class="home-card-title">' +
        valEsc(card.title) + '</div>';
   if (card.subtitle) {
@@ -9203,6 +9232,19 @@ function painelDragHandle() {
     'aria-label="Arraste para reordenar no Painel">⠿</span>';
 }
 
+// [v2.1.3] THE RESIZE GRIP — the user's ask ("as we can grab top right
+// corner to move widget, i want to ass so right botton corver we
+// rezise the widget"): the ⠿ grip up top MOVES the card; this ◢ grip
+// on the BOTTOM-RIGHT corner RESIZES it — the pointer drags the card's
+// width (columns) and height (row units) live, the drop commits the
+// same painel.layout the drag writes. Pointer events, not HTML5 DnD
+// (resize needs the pointer's continuous position, not a cell drop).
+function painelResizeHandle() {
+  return '<span class="painel-resize" ' +
+    'title="◢ Arraste para redimensionar o widget" ' +
+    'aria-label="Redimensionar o widget">◢</span>';
+}
+
 function homeTickerCard(tc, width) {
   // [v1.28.3] The ticker KPI card reads in THREE HORIZONTAL BANDS
   // (the user's mockup, top → bottom): the HEADER — ticker + badge +
@@ -9246,6 +9288,7 @@ function homeTickerCard(tc, width) {
     '" href="/webui/company/' +
     encodeURIComponent(tc.ticker) + '" title="' + valEsc(tc.tooltip || '') + '">' +
     painelDragHandle() +
+    painelResizeHandle() +
     '<div class="home-tk-stack">' +
       '<div class="home-tk-head">' +
         '<div class="home-tk-head-id">' +
@@ -9302,6 +9345,7 @@ function homeMacroCard(k, width) {
     ' data-painel-id="macro:' + esc(String(k.key != null ? k.key : '')) + '"' +
     (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
     painelDragHandle() +
+    painelResizeHandle() +
     '<div class="kpi-label">' + valEsc(k.label) +
     (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
     '<div class="kpi-value">' + valChipHtml(k.chip, k.value) +
@@ -9326,6 +9370,7 @@ function homeAlertCard(card, width) {
     '" data-painel-id="alert:' + esc(String(card.key != null ? card.key : '')) +
     '"' + (card.tooltip ? ' title="' + valEsc(card.tooltip) + '"' : '') + '>' +
     painelDragHandle() +
+    painelResizeHandle() +
     '<div class="home-card-head"><div class="home-card-title">' +
     valEsc(card.title || '') + '</div>';
   if (card.subtitle) {
@@ -9343,9 +9388,19 @@ function homeAlertCard(card, width) {
       var due = 'vence ' + valEsc(it.due_br || '—') +
         (it.show_user ? ' · ' + valEsc(it.user || '') : '');
       // [v2.1.1 · the ratio rework] THE ✓ MARCAR PAGO BUTTON rides
-      // every line — the user's report ("i dont see… no place to
+      // every DARF line — the user's report ("i dont see… no place to
       // manage that"): the management is right where the alarm is,
       // the same POST /ir/darf_paid the IR table's button makes.
+      // [v2.1.3] the 📅 cards (próximos proventos / demonstrações)
+      // ride the same renderer — the button shows ONLY on the DARF
+      // rows (the month+user pair the POST needs; the 📅 rows have
+      // nothing to mark as paid).
+      var payBtn = (it.month && it.user_id != null)
+        ? ('<button class="home-alert-pay" data-pay-user="' +
+            valEsc(String(it.user_id != null ? it.user_id : '')) +
+            '" data-pay-month="' + valEsc(String(it.month || '')) +
+            '" title="Marcar o mês como PAGO — o DARF sai do alerta">✓ pago</button>')
+        : '';
       return '<div class="home-alert-row">' +
         '<a class="home-alert-item" href="' +
         (card.href || '/webui/carteira') + '" title="' +
@@ -9356,10 +9411,7 @@ function homeAlertCard(card, width) {
         '<span class="alert-val">' + valEsc(it.value_br || '—') + '</span>' +
         '<span class="alert-due">' + due + '</span>' +
         '</a>' +
-        '<button class="home-alert-pay" data-pay-user="' +
-          valEsc(String(it.user_id != null ? it.user_id : '')) +
-          '" data-pay-month="' + valEsc(String(it.month || '')) +
-          '" title="Marcar o mês como PAGO — o DARF sai do alerta">✓ pago</button>' +
+        payBtn +
         '</div>';
     }).join('') + '</div>';
     // [v2.1.1] The honest overflow — the card is capped at 5 items and
@@ -9520,8 +9572,14 @@ function painelTracks(e) {
 }
 
 function painelSpanFor(e, cols) {
-  return e.width === 'full' ? cols :
-    (e.width === 'small' ? 1 : (e.width === 'large' ? 3 : 2));
+  // [v2.1.3] A NUMERIC width is a FREE COLUMN COUNT (1..cols — the
+  // resize grip writes it; the server's _width_span mirrors this):
+  // the buckets stay the ⚙️ language, the number is the grip's own.
+  if (e.width === 'full') return cols;
+  if (typeof e.width === 'number' && isFinite(e.width)) {
+    return Math.max(1, Math.min(Math.round(e.width), cols));
+  }
+  return e.width === 'small' ? 1 : (e.width === 'large' ? 3 : 2);
 }
 
 function packPainelLayout(entries, cols, keepPositions) {
@@ -9904,7 +9962,21 @@ function initPainelDrag() {
       ? e.target.closest('#home-grid') : null;
     if (!overGrid) return;
     e.preventDefault();                    // allow the drop
-    var layout = (window._homeData && window._homeData.layout) || [];
+    // [v2.1.3 · openai 5] THE PREVIEW REBUILDS FROM THE SNAPSHOT: the
+    // old flow ran painelPlaceAt on the LIVE window._homeData.layout —
+    // already mutated by the previous dragover — so the evictions
+    // accumulated along the pointer's TRAIL (drag a big card over a
+    // second one, move away, drop: the second one stayed evicted even
+    // though the final footprint never touched it). Each dragover now
+    // starts from a FRESH clone of the drag-start snapshot, so the
+    // preview (and the drop) depend only on the start and the pointer
+    // cell — path-independent, deterministic.
+    var layout = (_pnlDrag.snapshot || []).map(function(x) {
+      var c = {};
+      for (var k in x) c[k] = x[k];
+      return c;
+    });
+    window._homeData.layout = layout;     // the drop commits THIS preview
     var me = null;
     layout.forEach(function(x) {
       if (x.id === _pnlDrag.entryId) me = x;
@@ -9991,6 +10063,154 @@ function initPainelDrag() {
   });
 }
 
+// ═══ [v2.1.3] THE GRID PAINEL'S RESIZE GRIP — POINTER-BASED ═══════════════
+// The user's ask ("as we can grab top right corner to move widget, i
+// want to ass so right botton corver we rezise the widget"): the ◢
+// grip on the bottom-right corner drags the card's SIZE — the width
+// follows the column under the pointer (1..cols, clamped to the
+// grid's right edge), the height follows the pixel delta in row
+// units (0,5 steps, 1–9 — the ⚙️ select's own language). The card
+// claims its cell FIRST in the pack while resizing (an overlapped
+// earlier-in-order neighbor must not evict the card being resized);
+// the overlapped widgets flow live through the packer's own
+// keep-positions pass. Release commits through painelDragCommit's
+// own order+PUT flow; Esc / pointercancel restores the snapshot and
+// saves NOTHING (the drag's own contract, mirrored).
+var _pnlResize = null;   // { card, entryId, snapshot, startY, startH,
+                         //   cellW, gap, unitPx, cols, moved }
+
+function _pnlResizeLayout() {
+  return (window._homeData && window._homeData.layout) || [];
+}
+
+function _pnlResizeFind(id) {
+  var me = null;
+  _pnlResizeLayout().forEach(function(x) {
+    if (x && x.id === id) me = x;
+  });
+  return me;
+}
+
+function initPainelResize() {
+  if (document.body._pnlResizeBooted) return;
+  document.body._pnlResizeBooted = true;
+
+  document.body.addEventListener('pointerdown', function(e) {
+    var grip = e.target && e.target.closest
+      ? e.target.closest('.painel-resize') : null;
+    if (!grip) return;
+    if (e.button !== 0) return;          // the primary pointer only
+    var card = grip.closest('[data-painel-id]');
+    var grid = card && card.closest('#home-grid');
+    if (!card || !grid) return;
+    var me = _pnlResizeFind(card.getAttribute('data-painel-id') || '');
+    if (!me) return;
+    e.preventDefault();
+    // the geometry the pointer math needs (the grid's own computed
+    // style — the 38px half-unit track and the gap; the row unit is
+    // 2 tracks + 2 gaps, the 0,5 step is 1 track + 1 gap).
+    var rect = grid.getBoundingClientRect();
+    var cs = getComputedStyle(grid);
+    var gap = parseFloat(cs.columnGap) || 16;
+    var trackH = parseFloat(cs.gridAutoRows) || 38;
+    var cols = homeGridCols();
+    var cellW = (rect.width - (cols - 1) * gap) / cols;
+    var snapshot = _pnlResizeLayout().map(function(x) {
+      var c = {};
+      for (var k in x) c[k] = x[k];
+      return c;
+    });
+    _pnlResize = { card: card, entryId: me.id, snapshot: snapshot,
+                   startY: e.clientY, startH: painelHeightFor(me),
+                   cellW: cellW, gap: gap,
+                   unitPx: 2 * trackH + 2 * gap,
+                   cols: cols, moved: false };
+    card.classList.add('painel-resizing');
+    try { grip.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+  });
+
+  document.body.addEventListener('pointermove', function(e) {
+    if (!_pnlResize) return;
+    var r = _pnlResize;
+    var me = _pnlResizeFind(r.entryId);
+    if (!me) return;
+    // WIDTH — the column count under the pointer, measured from the
+    // card's own left edge (the right edge follows the pointer,
+    // snapping to the nearest column edge).
+    var cardRect = r.card.getBoundingClientRect();
+    var dx = Math.max(0, e.clientX - cardRect.left);
+    var span = Math.round((dx + r.gap / 2) / (r.cellW + r.gap));
+    var colStart = (me.col || 1);
+    var maxSpan = r.cols - colStart + 1;
+    span = Math.max(1, Math.min(span, maxSpan));
+    // HEIGHT — the pixel delta in row units (0,5 steps), 1–9.
+    var dy = e.clientY - r.startY;
+    var h = r.startH + Math.round((dy / r.unitPx) * 2) / 2;
+    h = Math.max(1, Math.min(9, h));
+    var w = (span >= r.cols) ? 'full' : span;
+    if (me.width !== w || me.height !== h) {
+      me.width = w;
+      me.height = h;
+      r.moved = true;
+      // the resized card claims its cell FIRST (an overlapped
+      // EARLIER-in-order neighbor must not evict the card being
+      // resized — the packer keeps positions in flat order, so the
+      // resized entry rides the head while the preview is live).
+      window._homeData.layout = [me].concat(
+        _pnlResizeLayout().filter(function(x) { return x !== me; }));
+      applyPainelLayout();
+    }
+  });
+
+  function _pnlResizeEnd(commit) {
+    if (!_pnlResize) return;
+    var r = _pnlResize;
+    _pnlResize = null;
+    r.card.classList.remove('painel-resizing');
+    if (!commit || !r.moved) {
+      // Esc / cancel (or a no-op press) — restore the pre-resize
+      // arrangement, save NOTHING (the drag's own contract).
+      var byId = {};
+      r.snapshot.forEach(function(e) { byId[e.id] = e; });
+      _pnlResizeLayout().forEach(function(e) {
+        var snap = byId[e.id];
+        if (snap) {
+          e.row = snap.row; e.col = snap.col;
+          e.width = snap.width; e.height = snap.height;
+        }
+      });
+      applyPainelLayout();
+      if (!commit) painelOrderMsg('↩️ Redimensionamento cancelado — nada salvo');
+      return;
+    }
+    // the release commits the drag's own flow (the row-major order +
+    // the PUT + the toast) — the packer already resolved the overlaps
+    // live, so the commit is exactly what the screen shows.
+    _pnlDrag = { card: r.card, entryId: r.entryId,
+                 snapshot: r.snapshot, dropped: true };
+    painelDragCommit();
+    painelOrderMsg('✅ Tamanho salvo');
+  }
+
+  document.body.addEventListener('pointerup', function() {
+    if (_pnlResize) _pnlResizeEnd(true);
+  });
+  document.body.addEventListener('pointercancel', function() {
+    if (_pnlResize) _pnlResizeEnd(false);
+  });
+  document.body.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape' && _pnlResize) _pnlResizeEnd(false);
+  });
+
+  // A resize-grip CLICK never opens the card's link (the grip is
+  // inside the anchor — only the resize starts here).
+  document.body.addEventListener('click', function(e) {
+    var grip = e.target && e.target.closest
+      ? e.target.closest('.painel-resize') : null;
+    if (grip) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+}
+
 // The attach: one live observer on the CURRENT #home-grid — a
 // no-reload main-tab arrival replaces the element, so every settle
 // re-ensures (idempotent: skip when the live node is already watched).
@@ -10004,6 +10224,9 @@ function initHomeGridsSync() {
   // [v2.0.18] the Painel's own drag-and-drop boots with the grids
   // (one listener set per process, delegated on the body).
   initPainelDrag();
+  // [v2.1.3] the resize grip's pointer system boots with it (same
+  // one-listener-set-per-process contract).
+  initPainelResize();
   if (_homeGridWatched === grid) return;
   if (typeof ResizeObserver !== 'undefined') {
     if (_homeGridRO) { try { _homeGridRO.disconnect(); } catch (err) { /* noop */ } }
@@ -12294,32 +12517,37 @@ function initCarteiraPage() {
                pointHoverRadius: 4, tension: 0.25, fill: false,
                borderDash: dash || [] };
     };
-    var ds = [mk('Ações (preço)', j.curve.patrimonio, cssVar('--color-primary') || '#0d9488')];
-    // [v2.0.9] The TOTAL patrimônio line — stocks + caixa (aportes +
-    // proventos pagos + vendas − compras − retiradas): the gap between
-    // the two lines is the cash the price line never showed.
-    // [v2.0.11] The line is now a BRIGHT BLUE (the user's ask: ações
-    // (teal) and patrimônio (emerald) read almost the same color on
-    // the chart — the total line moves to a blue far from both).
+    // [v2.1.3] THE TRIO SLIMMED (the user's ask: "i guess there is no
+    // need to have both ações e patrimonio, we can remove ações, make
+    // patrimonio green and IBOV - BOVA11 blue… no need to have in the
+    // legends (aportes aplicados)"): the AÇÕES (preço) line is OUT (the
+    // total patrimônio line tells the whole story — stocks + caixa) and
+    // PATRIMÔNIO wears GREEN (#16a34a, the yield charts' own green).
+    // When total and patrimonio are the same everywhere (an account
+    // with no cash), the single line is "Patrimônio" — the green line
+    // never disappears with the ações twin gone.
+    var ds = [];
     if (j.curve.total && j.curve.total.some(function(v, i) {
           return v !== null && v !== j.curve.patrimonio[i];
         })) {
-      ds.push(mk('Patrimônio total (com caixa)', j.curve.total,
-                 '#3b82f6'));
+      ds.push(mk('Patrimônio total (com caixa)', j.curve.total, '#16a34a'));
+    } else if (j.curve.patrimonio) {
+      ds.push(mk('Patrimônio', j.curve.patrimonio, '#16a34a'));
     }
-    // [v2.0.11] The benchmark labels say what they now are (the user's
-    // ask): the lines apply the SAME aportes/retiradas of the book —
-    // "aportes aplicados" — so the growth follows the money invested
-    // and reads against Patrimônio total, not against a passive
-    // first-point scaling.
+    // [v2.0.11] The benchmark lines apply the SAME aportes/retiradas
+    // of the book (the growth follows the money invested and reads
+    // against Patrimônio total, not against a passive first-point
+    // scaling). [v2.1.3] The "(aportes aplicados)" suffix is out of
+    // the legends (the user's ask) and IBOV — BOVA11 takes the BLUE
+    // the patrimônio line gave up (#3b82f6).
     if (j.curve.cdi && j.curve.cdi.some(function(v) { return v !== null; })) {
-      ds.push(mk('CDI (aportes aplicados)', j.curve.cdi, '#f59e0b', [5, 3]));
+      ds.push(mk('CDI', j.curve.cdi, '#f59e0b', [5, 3]));
     }
     if (j.curve.ibov && j.curve.ibov.some(function(v) { return v !== null; })) {
-      ds.push(mk('IBOV — BOVA11 (aportes aplicados)', j.curve.ibov, '#94a3b8', [2, 3]));
+      ds.push(mk('IBOV — BOVA11', j.curve.ibov, '#3b82f6', [2, 3]));
     }
     if (j.curve.ivvb && j.curve.ivvb.some(function(v) { return v !== null; })) {
-      ds.push(mk('S&P 500 — IVVB11 (aportes aplicados)', j.curve.ivvb, '#dc2626', [6, 3]));
+      ds.push(mk('S&P 500 — IVVB11', j.curve.ivvb, '#dc2626', [6, 3]));
     }
     // [v2.0.10] The leak fix (the external review round's B1): a bare
     // new Chart() on a canvas whose pane gets re-rendered (scope change,
@@ -15600,8 +15828,17 @@ function initHomeManage() {
   // with no dead space).
   function sizeSelect(id) {
     var cur = widthFor(id);
-    var opts = [['small', 'S · 1 col'], ['medium', 'M · 2 cols'],
-                ['large', 'L · 3 cols'], ['full', 'Full · linha']]
+    var opts = '';
+    // [v2.1.3] the resize grip writes NUMERIC widths (1..cols columns)
+    // — the select shows the live count as its own selected option
+    // ("N cols (grip)"); picking a bucket replaces it (the grip is the
+    // free path, the select the quick path).
+    if (typeof cur === 'number' && isFinite(cur)) {
+      opts += '<option value="' + cur + '" selected>' + cur +
+        (cur === 1 ? ' col' : ' cols') + ' (grip)</option>';
+    }
+    opts += [['small', 'S · 1 col'], ['medium', 'M · 2 cols'],
+             ['large', 'L · 3 cols'], ['full', 'Full · linha']]
       .map(function(o) {
         return '<option value="' + o[0] + '"' +
           (o[0] === cur ? ' selected' : '') + '>' + o[1] + '</option>';
@@ -15853,14 +16090,23 @@ function initHomeManage() {
         // the three legacy lists are the SEED fallback (the server
         // resolves them when painel.layout is unset — the resolved
         // layout rides the home payload below).
-        st.savedLayout = vals['painel.layout'] || [];
-        st.kpiKeys = (vals['home.kpis'] || []).map(String);
-        st.kpis = (vals['home.ticker_kpis'] || []).map(String);
-        st.cards = (vals['home.cards'] || []).map(String);
+        // [v2.1.3 · openai 8] A hand-edited settings file can carry a
+        // NON-ARRAY in any of these keys (the old code crashed on
+        // "home.kpis": "PETR4" — .map is not a function and the whole
+        // box died): every list read goes through the array guard and
+        // degrades to [] instead.
+        function _arr(v) {
+          return Array.isArray(v) ? v : [];
+        }
+        st.savedLayout = Array.isArray(vals['painel.layout'])
+          ? vals['painel.layout'] : [];
+        st.kpiKeys = _arr(vals['home.kpis']).map(String);
+        st.kpis = _arr(vals['home.ticker_kpis']).map(String);
+        st.cards = _arr(vals['home.cards']).map(String);
         st.layout = (st.savedLayout && st.savedLayout.length)
           ? st.savedLayout : [];
         // [v2.0.18] the ⭐ table's column order (home.watch_columns)
-        st.watchCols = (vals['home.watch_columns'] || []).map(String)
+        st.watchCols = _arr(vals['home.watch_columns']).map(String)
           .filter(function(c) { return WATCH_COLUMNS[c]; });
         if (!st.watchCols.length) st.watchCols = Object.keys(WATCH_COLUMNS);
         done();

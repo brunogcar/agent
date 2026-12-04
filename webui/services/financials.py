@@ -78,7 +78,7 @@ class FinancialsService:
     # every pre-2.0.1 cached row is stale by shape (a hit would render
     # the new rows chip-less — the exact complaint that started 2.0.1's
     # fixes round).
-    _NS_OVERVIEW = "financials_overview_v2"
+    _NS_OVERVIEW = "financials_overview_v3"
     _NS_STATEMENTS = "financials_statements"
     # [v2.0.14] The Red Flags subtab's own namespace (the full-detail
     # payload — its own cache so the subtab never recomputes the
@@ -86,7 +86,7 @@ class FinancialsService:
     # [v2.0.15] v2 — the payload SHAPE changed (the structured
     # {text, lines, analysis} detail cells + the per-year Divergência
     # breakdown); v1 payloads would render without the detail lines.
-    _NS_RED_FLAGS = "financials_red_flags_v2"
+    _NS_RED_FLAGS = "financials_red_flags_v3"
 
     @staticmethod
     def _fingerprint(tk: str) -> str | None:
@@ -375,11 +375,18 @@ class FinancialsService:
                 rows.extend(sub.get("rows") or [])
             if not rows:
                 return None
-            return {
+            out: dict[str, Any] = {
                 "rows": rows,
                 "has_warnings": any("⚠" in str(r[1]) for r in rows if len(r) > 1),
-                "keyed": keyed,
             }
+            # [v2.1.3 · deepseek 2] ``keyed`` rides ONLY the subtab's
+            # full-detail read — the Visão Geral compact box never reads
+            # it (the comment always said so), and it carries the full
+            # 5-statement account maps (several times the rest of the
+            # payload) into the overview's cache row for nothing.
+            if full_detail:
+                out["keyed"] = keyed
+            return out
         except Exception as e:
             print(f"[webui] red_flags({ticker}) failed: {e}\n"
                   f"{traceback.format_exc()}", file=sys.stderr)
@@ -404,10 +411,12 @@ class FinancialsService:
          "(2012+). Divergências grandes em geral indicam conta "
          "ausente no exercício — confira o período citado na aba "
          "Demonstrações."),
-        ("BPP: 2 = 2.01 + 2.02 + 2.03",
+        ("BPP: 2 = 2.01 + 2.02 + PL (2.03|2.08)",
          "O Passivo Total (conta 2) precisa fechar com a soma do "
-         "Circulante (2.01) + Não Circulante (2.02) + Resultados de "
-         "Exercícios Futuros (2.03).",
+         "Circulante (2.01) + Não Circulante (2.02) + Patrimônio "
+         "Líquido — na conta 2.03 no plano antigo da CVM ou na 2.08 no "
+         "plano NOVO (onde a 2.03 virou passivo financeiro; a checagem "
+         "prefere a 2.08 quando é o PL daquele plano).",
          "Mesmas causas do BPA: arredondamento, reclassificação ou "
          "conta sem código. Se o Passivo é maior que a soma, pode "
          "haver subconta nova que a extração ainda não mapeia."),
@@ -436,6 +445,16 @@ class FinancialsService:
          "próprio) é que moram JCP (7.08.04.01), Dividendos "
          "(7.08.04.02) e Lucros Retidos (7.08.04.03) — a tabela "
          "Proventos por Exercício lê essas subcontas."),
+        ("DFC: 6.05 = 6.01 + 6.02 + 6.03 (+ 6.04)",
+         "O Aumento/Redução de Caixa e Equivalentes (conta 6.05 do DFC) "
+         "precisa fechar com a soma dos três fluxos: Operacional "
+         "(6.01) + Investimento (6.02) + Financiamento (6.03), mais a "
+         "variação cambial sobre caixa (6.04) quando houver.",
+         "[v2.1.3] A identidade de caixa mais barata da contabilidade — "
+         "se o ΔCaixa que a própria DFC declara não fecha com os fluxos, "
+         "há linha ausente ou extração incorreta no período citado. "
+         "Sem as contas 6.05/6.04 no exercício, a linha lê “Não "
+         "verificável” (sem dado não é aprovação)."),
         ("ROE: PL positivo (3 últimos anos)",
          "O ROE só tem sentido com Patrimônio Líquido positivo — "
          "PL negativo (passivo a maior) torna o retorno sobre o PL "
@@ -529,18 +548,38 @@ class FinancialsService:
             gp = cls._rf_n((acc.get("3.03") or {}).get("valor_brl"))
             if rev is None or cogs is None or gp is None:
                 continue
-            classic = rev - cogs
+            # [v2.1.3 · deepseek 1] the classic identity reads |COGS| —
+            # the validation.py:94 twin: with a NEGATIVE cost, the old
+            # ``rev - cogs`` was the SIGNED identity in disguise, dc
+            # equaled ds, and the classic branch fired first (mislabeled
+            # years + the signed analysis path never ran — the exact
+            # double-sign class v2.0.18 closed in validation.py). A
+            # NEGATIVE cost is the signed convention's own signature —
+            # its identity is checked FIRST, so the year wears the
+            # convention it actually closes under.
+            classic_cogs = abs(cogs) if cogs < 0 else cogs
+            classic = rev - classic_cogs
             signed = rev + cogs
             dc = abs(gp - classic) / max(abs(classic), 1.0) * 100
             ds = abs(gp - signed) / max(abs(signed), 1.0) * 100
             if cogs < 0:
                 n_neg += 1
-            if dc <= 5.0:
-                n_classic += 1
-                tag = "fecha: 3.03 = 3.01 − 3.02"
-            elif ds <= 5.0:
-                n_signed += 1
-                tag = "fecha na convenção com sinal: 3.03 = 3.01 + 3.02 (custo negativo)"
+            if (ds <= 5.0 if cogs < 0 else dc <= 5.0):
+                if cogs < 0:
+                    n_signed += 1
+                    tag = ("fecha na convenção com sinal: "
+                           "3.03 = 3.01 + 3.02 (custo negativo)")
+                else:
+                    n_classic += 1
+                    tag = "fecha: 3.03 = 3.01 − 3.02"
+            elif (dc <= 5.0 if cogs < 0 else ds <= 5.0):
+                if cogs < 0:
+                    n_classic += 1
+                    tag = "fecha: 3.03 = 3.01 − 3.02"
+                else:
+                    n_signed += 1
+                    tag = ("fecha na convenção com sinal: "
+                           "3.03 = 3.01 + 3.02 (custo negativo)")
             else:
                 n_div += 1
                 pcts.append(dc)
@@ -637,8 +676,13 @@ class FinancialsService:
             total = cls._rf_n((acc.get("2") or {}).get("valor_brl"))
             cur = cls._rf_n((acc.get("2.01") or {}).get("valor_brl"))
             noncur = cls._rf_n((acc.get("2.02") or {}).get("valor_brl"))
-            eq = cls._rf_n((acc.get("2.08") or acc.get("2.03") or {})
-                            .get("valor_brl"))
+            # [v2.1.3 · deepseek 5] the 2.08 preference falls through a
+            # NULL valor (a {"valor_brl": None} row is truthy, so the old
+            # ``or``-chain picked it and the period silently dropped
+            # while the summary check validated it).
+            v208 = cls._rf_n((acc.get("2.08") or {}).get("valor_brl"))
+            v203 = cls._rf_n((acc.get("2.03") or {}).get("valor_brl"))
+            eq = v208 if v208 is not None else v203
             if total is None or cur is None or noncur is None or eq is None:
                 continue
             s = cur + noncur + eq

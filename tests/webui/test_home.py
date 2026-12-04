@@ -430,13 +430,13 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
     by_key = {s["key"]: s for s in SCHEMA}
     assert by_key["home.kpis"]["default"] == [
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes", "igpm_12m",
-        "usd_brl", "ibov", "sp500", "nasdaq", "btc", "eth",
+        "usd_brl", "eur_brl", "ibov", "sp500", "nasdaq", "btc", "eth",
         "gold", "silver", "brent", "dxy"]
     assert settings_service().update(
         {"home.kpis": by_key["home.kpis"]["default"]})["ok"]
     from webui.services.home import _kpis_setting
     assert _kpis_setting() == ["selic_aa", "tr", "ipca_mes", "ipca_12m",
-                               "igpm_mes", "igpm_12m", "usd_brl",
+                               "igpm_mes", "igpm_12m", "usd_brl", "eur_brl",
                                "ibov", "sp500", "nasdaq", "btc", "eth",
                                "gold", "silver", "brent", "dxy"]
 
@@ -458,7 +458,7 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
         "igpm_mes", "igpm_ano", "igpm_12m",
         "inpc_mes", "inpc_ano", "inpc_12m",
         "poupanca_mes", "poupanca_ano", "poupanca_12m",
-        "usd_brl",
+        "usd_brl", "eur_brl",
         # [v2.0.18] the LIVE indices/crypto block closes the catalog;
         # [v2.0.19] the ndx twin + the commodities/FX block follow
         "ibov", "sp500", "nasdaq", "ndx", "btc", "eth",
@@ -466,11 +466,12 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
     assert payload["kpi_catalog"][1]["title"] == "Selic mercado — mês"
     assert payload["kpi_catalog"][11]["title"] == "IPCA — ano"
     assert payload["kpi_catalog"][20]["title"] == "Poupança — ano"
-    assert payload["kpi_catalog"][23]["title"] == "IBOV"
-    assert payload["kpi_catalog"][27]["title"] == "Bitcoin (US$)"
-    assert payload["kpi_catalog"][28]["title"] == "Ethereum (US$)"
-    assert payload["kpi_catalog"][29]["title"] == "Ouro (US$)"
-    assert payload["kpi_catalog"][32]["title"] == "DXY"
+    assert payload["kpi_catalog"][23]["title"] == "EUR/BRL (ptax)"
+    assert payload["kpi_catalog"][24]["title"] == "IBOV"
+    assert payload["kpi_catalog"][28]["title"] == "Bitcoin (US$)"
+    assert payload["kpi_catalog"][29]["title"] == "Ethereum (US$)"
+    assert payload["kpi_catalog"][30]["title"] == "Ouro (US$)"
+    assert payload["kpi_catalog"][33]["title"] == "DXY"
 
 
 def test_kpi_degradation_is_per_kpi_and_families_lazy(tmp_path, monkeypatch):
@@ -1342,6 +1343,8 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
         ("ranking:ibov", "ranking", "medium"),
         ("ranking:baixas", "ranking", "medium"),
         ("alert:darfs", "alert", "medium"),
+        ("alert:prov", "alert", "medium"),
+        ("alert:dfp", "alert", "medium"),
     ]
     # [v2.1.1 · the ratio rework] the seed rides UNPLACED (row/col 0 =
     # never placed): the client flows the flat order at the LIVE column
@@ -1349,12 +1352,19 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     # (the 8-column packed band with its dead right strip is gone); the
     # heights ride the user's ratio sheet (macro 1 · ticker 3 · ranking
     # 4,5 · alert 2 — human units, 1 linha = 92px).
+    # [v2.1.3] the seed's alert band carries the three 📅 cards (the
+    # DARF + the two new ones — the prov/dfp cards render their empty
+    # states in this isolated fixture).
     assert [(e["row"], e["col"]) for e in lay] == [
-        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]
-    assert [e["height"] for e in lay] == [1, 1, 3, 4.5, 4.5, 2]
-    # the alert family rides the payload (the ⚠️ DARF card) + the catalog
-    assert [c["key"] for c in out["alert_cards"]] == ["darfs"]
-    assert out["alert_catalog"] == [{"key": "darfs", "title": "⚠️ DARFs a pagar"}]
+        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
+        (0, 0), (0, 0)]
+    assert [e["height"] for e in lay] == [1, 1, 3, 4.5, 4.5, 2, 2, 2]
+    # the alert family rides the payload (the ⚠️ DARF + 📅 cards) + catalog
+    assert [c["key"] for c in out["alert_cards"]] == ["darfs", "prov", "dfp"]
+    assert out["alert_catalog"] == [
+        {"key": "darfs", "title": "⚠️ DARFs a pagar"},
+        {"key": "prov", "title": "📅 Próximos proventos"},
+        {"key": "dfp", "title": "📅 Próximas demonstrações"}]
     # the sync-stamp line is GONE (the live-chain note stays None-safe)
     assert "kpis_freshness" not in out
 
@@ -1473,7 +1483,7 @@ def test_v210_darf_card_lists_the_attention_months(tmp_path, monkeypatch):
     monkeypatch.setattr(pfmod, "_portfolio_service", pf)
 
     from webui.services.home import HomeService
-    card = HomeService._alert_cards()[0]
+    card = HomeService._alert_cards({"darfs"})[0]
     assert card["key"] == "darfs"
     assert card["items"] == []           # nothing yet — the quiet card
     assert card["empty"]
@@ -1490,7 +1500,7 @@ def test_v210_darf_card_lists_the_attention_months(tmp_path, monkeypatch):
     ):
         assert pf.create_tx(body)["ok"], body
 
-    card = HomeService._alert_cards()[0]
+    card = HomeService._alert_cards({"darfs"})[0]
     assert len(card["items"]) == 1
     it = card["items"][0]
     assert it["code"] == "6015"
@@ -1662,7 +1672,7 @@ def test_v211_darf_card_skips_paid_months(tmp_path, monkeypatch):
             assert pf.create_tx(body)["ok"], body
 
     from webui.services.home import HomeService
-    card = HomeService._alert_cards()[0]
+    card = HomeService._alert_cards({"darfs"})[0]
     flags = [it["flag"] for it in card["items"]]
     # before any payment: 5 overdue (capped) + the in-progress ⏳ — the
     # overflow names itself
@@ -1687,7 +1697,7 @@ def test_v211_darf_card_skips_paid_months(tmp_path, monkeypatch):
     assert len(two_oldest) == 2
     for month in two_oldest:
         assert pf.set_darf_paid(u["id"], month, True)["ok"]
-    card2 = HomeService._alert_cards()[0]
+    card2 = HomeService._alert_cards({"darfs"})[0]
     by_br = {m["month_br"]: m["month"] for m in months}
     months_now = {it["month_br"] for it in card2["items"]}
     # the paid months never ride the card
@@ -1696,7 +1706,7 @@ def test_v211_darf_card_skips_paid_months(tmp_path, monkeypatch):
     # the unmark restores it (the toggle is its own undo)
     assert pf.set_darf_paid(u["id"], two_oldest[0], False)["ok"]
     assert two_oldest[0] not in pf.ir_darfs_paid().get(u["id"], set())
-    card3 = HomeService._alert_cards()[0]
+    card3 = HomeService._alert_cards({"darfs"})[0]
     assert two_oldest[0] in {by_br[it["month_br"]] for it in card3["items"]}
 
 
@@ -1714,7 +1724,7 @@ def test_v211_darf_card_error_state_never_reads_empty(tmp_path, monkeypatch):
     # source module the import reads
     import webui.services.ir_helper as irmod
     monkeypatch.setattr(irmod, "ir_report", _boom, raising=False)
-    card = homemod.HomeService._alert_cards()[0]
+    card = homemod.HomeService._alert_cards({"darfs"})[0]
     assert card["items"] == []
     assert "Não foi possível consultar" in card["error"]
 

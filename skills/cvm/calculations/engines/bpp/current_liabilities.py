@@ -40,6 +40,7 @@ from core.br_validator import parse_escala
 from data_sources.cvm._db import connect_dfp, connect_itr
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
+from skills.cvm.calculations.engines._desc_match import desc_matches
 
 
 # CVM account code for Passivo Circulante Consolidado (BPP group)
@@ -60,7 +61,7 @@ def _get_dfp_current_liabilities(company: str) -> dict[str, dict]:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
         rows = conn.execute(
-            f"""SELECT c.valor, c.escala, c.data_fim_exerc, e.ano
+            f"""SELECT c.valor, c.escala, c.descricao, c.data_fim_exerc, e.ano
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
@@ -72,6 +73,16 @@ def _get_dfp_current_liabilities(company: str) -> dict[str, dict]:
 
         result = {}
         for r in rows:
+            # [v2.1.3 · openai 3] THE TAXONOMY GUARD — the newer CVM BPP
+            # chart reuses 2.01 for "Passivos Financeiros para Negociação"
+            # (and 2.02 for "Outros Passivos Financeiros"): a bare-code
+            # read would divide current assets by a FINANCIAL-DEBT slice
+            # as "current liabilities". A row whose descricao names
+            # another account is DROPPED (fail closed); a desc-less row
+            # keeps the legacy read.
+            if r["descricao"] and not desc_matches(
+                    r["descricao"], "Passivo Circulante"):
+                continue
             escala = parse_escala(r["escala"])
             valor = float(r["valor"] or 0) * escala
             result[r["data_fim_exerc"]] = {
@@ -97,7 +108,8 @@ def _get_itr_current_liabilities(company: str) -> dict[str, dict]:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
         rows = conn.execute(
-            f"""SELECT c.valor, c.escala, c.data_fim_exerc, c.meses, e.ano
+            f"""SELECT c.valor, c.escala, c.descricao,
+                      c.data_fim_exerc, c.meses, e.ano
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
@@ -109,6 +121,11 @@ def _get_itr_current_liabilities(company: str) -> dict[str, dict]:
 
         result = {}
         for r in rows:
+            # [v2.1.3 · openai 3] the taxonomy guard (same as the DFP
+            # twin — see _get_dfp_current_liabilities).
+            if r["descricao"] and not desc_matches(
+                    r["descricao"], "Passivo Circulante"):
+                continue
             escala = parse_escala(r["escala"])
             valor = float(r["valor"] or 0) * escala
             result[r["data_fim_exerc"]] = {

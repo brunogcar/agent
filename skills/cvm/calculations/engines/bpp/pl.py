@@ -77,11 +77,29 @@ RETAINED_EARNINGS_CODE = "2.08"
 
 # Descricao substrings that identify the retained-earnings account.  The
 # description check prevents false matches on unrelated 2.08.xx codes.
-_RETAINED_EARNINGS_DESC_TOKENS = ("lucro", "prejuízo", "prejuizo")
+# [v2.1.3 · openai 1] accent-tolerant via _norm_desc (checked on the
+# normalized form — "prejuizo" matches "Prejuízo").
+_RETAINED_EARNINGS_DESC_TOKENS = ("lucro", "prejuizo")
 
 # [v1.28.6 fix 1] Description fallback stems (financial-template
 # filers) — accent-tolerant via desc_snapshots().
 _PL_DESC_STEMS = ("Patrimônio Líquido", "Total do Patrimônio Líquido")
+
+# [v2.1.3 · openai 1] THE TAXONOMY-AWARE PL RESOLUTION — the CVM's newer
+# BPP chart moved Patrimônio Líquido from 2.03 to 2.08 (2.03 became
+# "Passivos Financeiros ao Custo Amortizado" — a DEBT line): a filer on
+# the new chart would hand the equity-denominator metrics a debt value.
+# The resolver now reads the row's own descricao — the account whose
+# description says "patrimônio líquido" IS the equity, regardless of
+# code; a 2.03 whose description names a liability is never equity.
+_PL_TOTAL_DESC_TOKEN = "patrimonio liquido"
+
+
+def _norm_desc(s: str | None) -> str:
+    """Lowercased, accent-stripped descricao — the tolerant compare."""
+    import unicodedata
+    return (unicodedata.normalize("NFKD", s or "")
+            .encode("ascii", "ignore").decode().lower())
 
 
 def _pick_pl_value(candidates: list[dict]) -> tuple[float | None, str | None]:
@@ -91,13 +109,21 @@ def _pick_pl_value(candidates: list[dict]) -> tuple[float | None, str | None]:
     "descricao": str}`` (escala already parsed by the caller is fine, OR
     raw — see note below).  Returns ``(value_in_brl, source_code)``.
 
-    Selection order (the "zero-value trap" fix):
+    Selection order ([v2.1.3 · openai 1] the taxonomy-aware ladder):
 
-      1. The 2.03 candidate with ``valor != 0`` (and not None).  Escala
-         is applied.
-      2. The 2.08 candidate with ``descricao`` containing "Lucro" or
-         "Prejuízo" (case-insensitive) AND ``valor != 0``.  Escala applied.
-      3. ``(None, None)`` if neither qualifies — the date is dropped.
+      1. DESCRIPTION-FIRST EQUITY: the candidate (2.03 or 2.08) whose
+         ``descricao`` contains "patrimônio líquido" and ``valor != 0``
+         — the old chart carries it at 2.03, the NEW chart at 2.08; the
+         description is the one truth that survives the taxonomy
+         migration (2.03 preferred when both claim it).  A 2.03 whose
+         description names a LIABILITY ("passivo…") is never equity
+         (the new chart's 2.03 is amortised-cost financial debt).
+      2. The 2.03 candidate with ``valor != 0`` and no judgeable
+         description (the legacy no-descricao rows — the old fallback).
+      3. The 2.08 candidate with ``descricao`` containing "lucro" or
+         "prejuízo" (case-insensitive) AND ``valor != 0`` — the
+         retained-earnings subset (old-chart) when 2.03 is missing/zero.
+      4. ``(None, None)`` if neither qualifies — the date is dropped.
 
     Args:
         candidates: list of row dicts for the SAME data_fim_exerc.  May
@@ -107,6 +133,8 @@ def _pick_pl_value(candidates: list[dict]) -> tuple[float | None, str | None]:
         ``(value_brl_or_none, source_code_or_none)`` where source_code is
         "2.03" or "2.08" (or None if nothing qualified).
     """
+    pl_desc_203: float | None = None
+    pl_desc_208: float | None = None
     val_203: float | None = None
     val_208: float | None = None
 
@@ -119,17 +147,35 @@ def _pick_pl_value(candidates: list[dict]) -> tuple[float | None, str | None]:
         raw = c.get("valor")
         valor = float(raw) * escala if raw is not None else 0.0
 
+        desc = _norm_desc(c.get("descricao"))
+        is_pl_total = _PL_TOTAL_DESC_TOKEN in desc
+        is_re = any(tok in desc for tok in _RETAINED_EARNINGS_DESC_TOKENS)
+        is_liability = "passivo" in desc
+
         if codigo == PATRIMONIO_LIQUIDO_CODE:
-            # [zero-value trap fix] Only accept non-zero 2.03.
             if valor != 0:
-                val_203 = valor
+                if is_pl_total:
+                    pl_desc_203 = valor
+                elif is_liability:
+                    # [v2.1.3 · openai 1] the NEW chart's 2.03 — a debt
+                    # line wearing the old equity's code. NEVER equity.
+                    continue
+                else:
+                    # [zero-value trap fix] legacy no-descricao 2.03.
+                    val_203 = valor
         elif codigo == RETAINED_EARNINGS_CODE:
-            # Description check: must look like retained earnings.
-            desc = (c.get("descricao") or "").lower()
-            if any(tok in desc for tok in _RETAINED_EARNINGS_DESC_TOKENS):
-                if valor != 0:
+            if valor != 0:
+                if is_pl_total:
+                    # the NEW chart's total equity (2.08).
+                    pl_desc_208 = valor
+                elif is_re:
+                    # Description check: must look like retained earnings.
                     val_208 = valor
 
+    if pl_desc_203 is not None:
+        return pl_desc_203, PATRIMONIO_LIQUIDO_CODE
+    if pl_desc_208 is not None:
+        return pl_desc_208, RETAINED_EARNINGS_CODE
     if val_203 is not None:
         return val_203, PATRIMONIO_LIQUIDO_CODE
     if val_208 is not None:

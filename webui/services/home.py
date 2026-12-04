@@ -118,8 +118,10 @@ is a launcher).
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import time
+from datetime import date, timedelta
 from typing import Any
 
 from webui.adapters.contract import kpi
@@ -169,6 +171,7 @@ from data_sources.b3.cotahist.query_engine import series_52w as _series_52w
 #    Selic annualization, PT-BR percent/BRL formatting, 12m rolling sum) ─────
 from webui.services.macro import (
     CDI_DAILY,
+    EUR_BRL,
     IGPM_MENSAL,
     IPCA_MENSAL,
     META_COPOM,
@@ -265,6 +268,9 @@ _KPI_CATALOG: tuple[tuple[str, str], ...] = (
     ("poupanca_ano", "Poupança — ano"),
     ("poupanca_12m", "Poupança (12m)"),
     ("usd_brl", "USD/BRL (ptax)"),
+    # [v2.1.3] the euro twin (the user's ask: "as there is USD/BRL
+    # (ptax) lets add EUR/BRL") — the same SGS Cambio family (21620).
+    ("eur_brl", "EUR/BRL (ptax)"),
     # [v2.0.18] The indices/crypto row — live quotes (points/US$).
     # [v2.0.19] The four the user asked to add (GOLD, SILVER, BRN1!
     # Brent, DXY) + the NDX twin (the catalog-only option — the user
@@ -287,7 +293,7 @@ _KPI_TITLES: dict[str, str] = dict(_KPI_CATALOG)
 # ask; NDX stays catalog-only).
 _KPI_DEFAULT: tuple[str, ...] = (
     "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes", "igpm_12m",
-    "usd_brl", "ibov", "sp500", "nasdaq", "btc", "eth",
+    "usd_brl", "eur_brl", "ibov", "sp500", "nasdaq", "btc", "eth",
     "gold", "silver", "brent", "dxy",
 )
 
@@ -455,10 +461,54 @@ _BUCKET_SPAN = {"small": 1, "medium": 2, "large": 3}
 # keeps its own — the ⚙️ box's height select writes it.
 _ROW_HEIGHT = {"macro": 1, "ticker": 3, "ranking": 4.5, "alert": 2}
 
+
+def _valid_width(width: Any) -> Any:
+    """[v2.1.3] A layout width the grid speaks — a BUCKET (small /
+    medium / large / full — the ⚙️ select's language) or a NUMERIC
+    column count 1..16 (the resize grip writes it; the client's
+    painelSpanFor mirrors this). Anything else is invalid (None)."""
+    if isinstance(width, bool):
+        return None
+    if isinstance(width, (int, float)):
+        try:
+            n = int(width)
+        except (TypeError, ValueError):
+            return None
+        return n if 1 <= n <= 16 else None
+    w = str(width or "").strip()
+    if w in ("small", "medium", "large", "full"):
+        return w
+    if w.isdigit() and 1 <= int(w) <= 16:
+        return int(w)
+    return None
+
+
+def _width_span(width: Any, cols: int) -> int:
+    """[v2.1.3] The width's column SPAN at the live column count —
+    `full` owns the row, a bucket reads its bucket span, a NUMERIC
+    width IS the span (clamped to the live columns — the client's
+    painelSpanFor mirrors this); anything else reads medium."""
+    if width == "full":
+        return cols
+    if isinstance(width, bool):
+        return 2
+    if isinstance(width, (int, float)):
+        try:
+            return max(1, min(int(width), cols))
+        except (TypeError, ValueError):
+            return 2
+    return _BUCKET_SPAN.get(str(width or "medium"), 2)
+
 # The alert-cards catalog (the fourth widget family — the Painel's own
 # attention surface; ids ride as alert:<key>).
+# [v2.1.3] the two 📅 cards (the user's ask: "i want to create a widget
+# to upcoming proventos and upcoming financial statements (demonstrações
+# financeiras)") — the Agenda's own proventos walk + the statutory ITR/DFP
+# deadlines of the held tickers.
 _ALERT_CATALOG: list[tuple[str, str]] = [
     ("darfs", "⚠️ DARFs a pagar"),
+    ("prov", "📅 Próximos proventos"),
+    ("dfp", "📅 Próximas demonstrações"),
 ]
 
 
@@ -511,10 +561,10 @@ def _layout_setting() -> list[dict[str, Any]]:
             continue
         wid = str(e.get("id") or "").strip()
         sec = str(e.get("section") or "").strip()
-        width = str(e.get("width") or "").strip()
+        width = _valid_width(e.get("width"))
         if (not wid or wid in seen
                 or sec not in ("macro", "ticker", "ranking", "alert")
-                or width not in ("small", "medium", "large", "full")):
+                or width is None):
             continue
         try:
             row = max(0, min(400, int(e.get("row") or 0)))
@@ -562,8 +612,7 @@ def _pack_layout(entries: list[dict[str, Any]],
 
     out: list[dict[str, Any]] = []
     for e in entries:
-        span = cols if e.get("width") == "full" else \
-            _BUCKET_SPAN.get(e.get("width") or "medium", 2)
+        span = _width_span(e.get("width"), cols)
         rspan = max(1, int(round(_height_units(e) * 2)))   # tracks
         ent = dict(e)
         if span >= cols:                     # full — the first all-free row
@@ -753,7 +802,7 @@ class HomeService:
         sgs: dict[str, dict[str, Any]] = {}
         for key, code in (("selic_aa", SELIC_DAILY), ("cdi_aa", CDI_DAILY),
                           ("meta_selic", META_COPOM), ("tr", TR_DAILY),
-                          ("usd_brl", USD_BRL)):
+                          ("usd_brl", USD_BRL), ("eur_brl", EUR_BRL)):
             if key in need:
                 sgs[key] = _last(code)
         monthly: dict[str, list[dict[str, Any]]] = {}
@@ -1279,6 +1328,14 @@ class HomeService:
                     _SGS_DOWN_TIP if v is None else
                     ("Dólar venda — taxa ptax de fechamento. "
                      f"Ref: {_sgs_ref('usd_brl')}.") ))
+            elif k == "eur_brl":
+                # [v2.1.3] the euro twin — the same SGS read, its own
+                # ref date; the down-tip teaches the sync (série 21620).
+                v = _sgs_val("eur_brl")
+                kpis.append(kpi("EUR/BRL (ptax)", _brl4(v),
+                    _SGS_DOWN_TIP if v is None else
+                    ("Euro venda — taxa de câmbio de fechamento "
+                     f"(SGS série 21620). Ref: {_sgs_ref('eur_brl')}.") ))
         # [v2.0.18] Every card carries its catalog KEY — the Painel's
         # direct drag-and-drop reads data-painel-key to persist the new
         # order into home.kpis (the kpis list is 1:1 with `enabled`:
@@ -1650,7 +1707,7 @@ class HomeService:
     # IR" overflow line. And a FAILED IR walk renders a DEGRADED card
     # (openai 1.1) — never "nenhum DARF a pagar" over a broken store.
     @staticmethod
-    def _alert_cards() -> list[dict[str, Any]]:
+    def _alert_cards(keys: set[str]) -> list[dict[str, Any]]:
         def _empty_card(items: list[dict[str, Any]],
                         error: str | None = None) -> dict[str, Any]:
             card: dict[str, Any] = {
@@ -1673,6 +1730,17 @@ class HomeService:
             if error:
                 card["error"] = error
             return card
+        cards: list[dict[str, Any]] = []
+        if "darfs" in keys:
+            cards.append(HomeService._darf_alert_card(_empty_card))
+        if "prov" in keys:
+            cards.append(HomeService._prov_alert_card())
+        if "dfp" in keys:
+            cards.append(HomeService._dfp_alert_card())
+        return cards
+
+    @staticmethod
+    def _darf_alert_card(_empty_card) -> dict[str, Any]:
         try:
             from webui.services.ir_helper import ir_report
             rep = ir_report("all")
@@ -1681,9 +1749,9 @@ class HomeService:
             # DARFs" (openai 1.1 — a calculation failure is not a
             # successful empty calculation): the degraded card asks the
             # user to check the IR.
-            return [_empty_card([], error="Não foi possível consultar "
-                                          "os DARFs — verifique o 🧾 IR "
-                                          "na Carteira.")]
+            return _empty_card([], error="Não foi possível consultar "
+                                        "os DARFs — verifique o 🧾 IR "
+                                        "na Carteira.")
         # the paid registry (user_id → paid month set) — the same
         # key the IR table's toggle writes.
         paid_by_user: dict[Any, set[str]] = {}
@@ -1753,7 +1821,226 @@ class HomeService:
         if overdue_extra:
             card["extra_br"] = (f"+{overdue_extra} outros DARFs em aberto "
                                 f"— marque os pagos no 🧾 IR")
-        return [card]
+        return card
+
+    # ── [v2.1.3] 📅 PRÓXIMOS PROVENTOS — the Agenda's own walk, one ─────
+    #    compact card (the user's ask: "i want to create a widget to
+    #    upcoming proventos"): every HELD ticker's announced event with a
+    #    future payment date — rate × posição, JCP líquido do IRRF —
+    #    soonest first, capped at 5 with the honest overflow line.
+    @staticmethod
+    def _prov_alert_card() -> dict[str, Any]:
+        card: dict[str, Any] = {
+            "key": "prov", "title": "📅 Próximos proventos",
+            "subtitle": "Anunciados com data de pagamento — posição atual",
+            "href": "/webui/carteira",
+            "items": [],
+            "empty": "Nenhum pagamento de provento agendado para os "
+                     "tickers da carteira. Os eventos anunciados com "
+                     "data de pagamento futura aparecem aqui (e os sem "
+                     "data, na 📅 Agenda da Carteira).",
+            "tooltip": "Os próximos proventos dos tickers QUE A CARTEIRA "
+                       "MANTÉM (a 📅 Agenda da Carteira, resumida): valor "
+                       "líquido estimado = valor por ação × posição atual "
+                       "(JCP já descontando o IRRF de 15%; posições "
+                       "vendidas a descoberto pagam — linhas 🔻). Clique "
+                       "para abrir a Carteira → 📅 Agenda."}
+        try:
+            from webui.services.portfolio_provents import agenda_report
+            rep = agenda_report("all")
+        except Exception:
+            card["error"] = ("Não foi possível consultar os próximos "
+                             "proventos — verifique a 📅 Agenda na "
+                             "Carteira.")
+            return card
+        today = date.today().isoformat()
+        _short_type = {"div": "DIV", "jcp": "JCP", "rend": "REND",
+                       "at_monetaria": "ATM", "rest": "REST"}
+        items: list[dict[str, Any]] = []
+        for r in (rep.get("rows") or []):
+            pay = str(r.get("pay") or "")
+            if not pay or pay < today or pay > "9999":
+                continue          # only dated, still-to-come payments
+            tk = str(r.get("ticker") or "")
+            tkey = _short_type.get(str(r.get("type_key") or ""),
+                                   str(r.get("type") or "—")[:7].upper())
+            items.append({
+                "flag": "🔻" if r.get("short") else "💰",
+                "code": f"{tk} · {tkey}",
+                "value_br": str(r.get("net_br") or r.get("gross_br")
+                                or "—"),
+                "due_br": f"paga {r.get('pay_br')}",
+                "sort": (pay, tk, str(r.get("account") or "")),
+            })
+        items.sort(key=lambda x: x["sort"])
+        shown = items[:5]
+        card["items"] = [{"flag": i["flag"], "code": i["code"],
+                          "value_br": i["value_br"], "due_br": i["due_br"]}
+                         for i in shown]
+        if len(items) > 5:
+            card["extra_br"] = (f"+{len(items) - 5} outros pagamentos "
+                                f"agendados — veja a 📅 Agenda")
+        return card
+
+    # ── [v2.1.3] 📅 PRÓXIMAS DEMONSTRAÇÕES — the statutory ITR/DFP ──────
+    #    deadlines of the held tickers (the user's ask: "upcoming
+    #    financial statements (demonstrações financeiras)"): ITR até 45
+    #    dias após o trimestre · DFP até 90 dias após o exercício — the
+    #    PRAZO REGULAMENTAR (a previsão legal, not a company-confirmed
+    #    date), one line per held company, nearest first. The last filed
+    #    period per DB decides which deadline is the NEXT one.
+    @staticmethod
+    def _dfp_alert_card() -> dict[str, Any]:
+        card: dict[str, Any] = {
+            "key": "dfp", "title": "📅 Próximas demonstrações",
+            "subtitle": "Prazos regulamentares (CVM) — ITR 45d · DFP 90d",
+            "href": "/webui/carteira",
+            "items": [],
+            "empty": "Nenhuma empresa da carteira com demonstrações no "
+                     "radar — os prazos regulamentares (ITR até 45 dias "
+                     "após o trimestre; DFP até 90 dias após o exercício) "
+                     "aparecem aqui para cada ticker com dados CVM.",
+            "tooltip": "Os PRAZOS REGULAMENTARES (previsão legal CVM, "
+                       "não datas confirmadas pela empresa) da próxima "
+                       "demonstração de cada empresa que a carteira "
+                       "mantém: ITR até 45 dias após o fim do trimestre "
+                       "(1T/2T/3T) · DFP até 90 dias após 31/12. A "
+                       "última entrega gravada decide qual é a próxima "
+                       "(uma entrega já feita não vira alerta). FIIs, "
+                       "ETFs e BDRs não entregam ITR/DFP e ficam de "
+                       "fora."}
+        try:
+            from webui.services.portfolio import portfolio_service
+            snap = portfolio_service()._snapshot()
+            tickers = sorted({t.get("ticker") for t in snap.get("txs", [])
+                              if t.get("ticker")})
+        except Exception:
+            tickers = []
+        if not tickers:
+            return card
+        # the ticker → empresa resolution + the last filed period per DB
+        # (auto_sync OFF — the home render never pays a bridge network
+        # fetch; a ticker the bridge doesn't know stays out).
+        from data_sources.cvm._db import connect_dfp, connect_itr
+        from data_sources.cvm._bridge import resolve_company
+        try:
+            itr_conn = connect_itr(read_only=True)
+        except Exception:
+            itr_conn = None
+        try:
+            dfp_conn = connect_dfp(read_only=True)
+        except Exception:
+            dfp_conn = None
+        if not itr_conn or not dfp_conn:
+            return card
+        try:
+            items = HomeService._dfp_alert_walk(
+                itr_conn, dfp_conn, tickers, date.today())
+        finally:
+            try:
+                itr_conn.close()
+            except Exception:
+                pass
+            try:
+                dfp_conn.close()
+            except Exception:
+                pass
+        items.sort(key=lambda x: x["sort"])
+        shown = items[:5]
+        card["items"] = [{"flag": i["flag"], "code": i["code"],
+                          "value_br": i["value_br"], "due_br": i["due_br"]}
+                         for i in shown]
+        if len(items) > 5:
+            card["extra_br"] = (f"+{len(items) - 5} outras empresas — "
+                                f"os prazos seguem por empresa")
+        return card
+
+    @staticmethod
+    def _dfp_alert_walk(itr_conn, dfp_conn, tickers: list[str],
+                        today: date) -> list[dict[str, Any]]:
+        """[v2.1.3] The deadline walk the 📅 demonstrações card rides —
+        one next statutory deadline per held company (see
+        _dfp_alert_card)."""
+        from data_sources.cvm._bridge import resolve_company
+
+        def _last_end(conn, ticker: str) -> str:
+            try:
+                ids, _name = resolve_company(conn, ticker, auto_sync=False)
+                if not ids:
+                    return ""
+                marks = ",".join("?" for _ in ids)
+                row = conn.execute(
+                    f"SELECT MAX(data_fim_exerc) FROM contas "
+                    f"WHERE id_empresa IN ({marks})", tuple(ids)).fetchone()
+                return str(row[0] or "") if row else ""
+            except Exception:
+                return ""
+
+        def _has_itr(ticker: str) -> bool:
+            try:
+                ids, _name = resolve_company(itr_conn, ticker,
+                                             auto_sync=False)
+                if not ids:
+                    return False
+                marks = ",".join("?" for _ in ids)
+                row = itr_conn.execute(
+                    f"SELECT 1 FROM contas WHERE id_empresa IN ({marks}) "
+                    f"LIMIT 1", tuple(ids)).fetchone()
+                return bool(row)
+            except Exception:
+                return False
+
+        # the statutory candidates (doc · label · period-end · deadline),
+        # this year and the next: ITR Q1/Q2/Q3 (45d) + DFP (90d after
+        # Dec-31).
+        y = today.year
+        cands: list[tuple[str, str, date, date]] = []
+        for qe in (date(y, 3, 31), date(y, 6, 30), date(y, 9, 30),
+                   date(y + 1, 3, 31), date(y + 1, 6, 30),
+                   date(y + 1, 9, 30)):
+            cands.append(("ITR", f"{qe.month // 3}T{qe.year}", qe,
+                          qe + timedelta(days=45)))
+        for ye in (date(y - 1, 12, 31), date(y, 12, 31)):
+            cands.append(("DFP", f"DFP {ye.year}", ye,
+                          ye + timedelta(days=90)))
+
+        items: list[dict[str, Any]] = []
+        for tk in tickers:
+            last_itr = _last_end(itr_conn, tk)
+            last_dfp = _last_end(dfp_conn, tk)
+            if not last_dfp and not last_itr:
+                continue        # no CVM data at all — not an equities filer
+            files_itr = _has_itr(tk)
+            best: tuple[date, str, str] | None = None
+            for doc, label, period_end, deadline in cands:
+                if deadline < today:
+                    continue
+                if doc == "ITR" and not files_itr:
+                    continue
+                # already filed (period ≤ the last recorded one) → skip
+                if doc == "ITR" and last_itr and \
+                        period_end.isoformat() <= last_itr:
+                    continue
+                if doc == "DFP" and last_dfp and \
+                        period_end.isoformat() <= last_dfp:
+                    continue
+                if best is None or deadline < best[0]:
+                    best = (deadline, doc, label)
+            if best is None:
+                continue
+            deadline, doc, label = best
+            days = (deadline - today).days
+            iso = deadline.isoformat()
+            due_br = (f"até {iso[8:10]}/{iso[5:7]}/{iso[:4]} · "
+                      + (f"{days}d" if days > 0 else "hoje"))
+            items.append({
+                "flag": "🧾" if doc == "DFP" else "📊",
+                "code": f"{tk} · {label}",
+                "value_br": "—",
+                "due_br": due_br,
+                "sort": (iso, tk),
+            })
+        return items
 
     # ── the landing payload ─────────────────────────────────────────────────
     def __init__(self) -> None:
@@ -1882,7 +2169,7 @@ class HomeService:
         # [v2.1.1] claude 4 — the IR walk replays EVERY user's whole
         # history; it never runs when no alert widget is in the layout
         # (the filter-by-keys happened after the walk before).
-        alert_all = self._alert_cards() if alert_keys else []
+        alert_all = self._alert_cards(set(alert_keys)) if alert_keys else []
         alert_cards = [c for c in alert_all if c["key"] in alert_keys]
 
         out: dict[str, Any] = {"status": "ok", "kpis": kpis,

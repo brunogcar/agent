@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=124" in _BASE
-    assert "app.css?v=124" in _BASE
+    assert "app.js?v=125" in _BASE
+    assert "app.css?v=125" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -265,7 +265,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=124" in base and "app.css?v=124" in base
+    assert "app.js?v=125" in base and "app.css?v=125" in base
     assert "v1.28.6" in base
 
 
@@ -461,13 +461,20 @@ def test_agenda_tipo_badges_ride_the_palette():
 
 
 def test_perf_chart_total_line_is_a_bright_blue():
-    """[v2.0.11] the user's ask: ações (teal) and patrimônio (emerald)
-    read almost the same — the total line is a bright blue now, and the
-    benchmark labels say what the lines are (aportes aplicados)."""
+    """[v2.0.11] the total line was a bright blue + the benchmark
+    labels said "(aportes aplicados)". [v2.1.3] The user's ask retired
+    BOTH: "no need to have both ações e patrimonio, we can remove
+    ações, make patrimonio green and IBOV - BOVA11 blue… no need to
+    have in the legends (aportes aplicados)" — the pin now guards the
+    NEW contract: the Ações line is gone, Patrimônio is GREEN, IBOV
+    wears the blue, and no legend carries the aportes suffix."""
     src = APP_JS.read_text(encoding="utf-8")
-    assert "'#3b82f6'" in src
-    assert "'CDI (aportes aplicados)'" in src
-    assert "'IBOV — BOVA11 (aportes aplicados)'" in src
+    assert "'Ações (preço)'" not in src
+    assert "(aportes aplicados)'" not in src
+    assert "mk('Patrimônio total (com caixa)', j.curve.total, '#16a34a')" in src
+    assert "mk('Patrimônio', j.curve.patrimonio, '#16a34a')" in src
+    assert "mk('IBOV — BOVA11', j.curve.ibov, '#3b82f6', [2, 3])" in src
+    assert "mk('CDI', j.curve.cdi, '#f59e0b', [5, 3])" in src
 
 
 def test_v213_client_fixes_present():
@@ -609,7 +616,7 @@ def test_v2016_client_fixes_present():
     "Ver Red Flags completas" link rides data-nav-sub (mistral F-B1 —
     the deep-nav interceptor only catches a.subtab-btn[data-nav-sub],
     so the link did a FULL page reload on every click); (2) the
-    asset cache-bust pin (rides the CURRENT version — ?v=124 since
+    asset cache-bust pin (rides the CURRENT version — ?v=125 since
     v2.1.1)."""
     src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
         encoding="utf-8")
@@ -619,7 +626,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=124" in base and "app.css?v=124" in base
+    assert "app.js?v=125" in base and "app.css?v=125" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's

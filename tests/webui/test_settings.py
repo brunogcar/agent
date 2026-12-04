@@ -39,7 +39,7 @@ def test_schema_carries_the_painel_settings():
     # DXY — the user's ask; NDX stays catalog-only).
     assert by_key["home.kpis"]["default"] == [
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes", "igpm_12m",
-        "usd_brl", "ibov", "sp500", "nasdaq", "btc", "eth",
+        "usd_brl", "eur_brl", "ibov", "sp500", "nasdaq", "btc", "eth",
         "gold", "silver", "brent", "dxy"]
     # [v2.0.18] home.watch_columns — the ⭐ column manager
     assert by_key["home.watch_columns"]["type"] == "list"

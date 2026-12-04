@@ -627,6 +627,37 @@ a:hover { text-decoration: underline; }
 .home-card:hover .painel-drag { opacity: .85; }
 .painel-drag:hover { border-color: var(--color-brand); color: var(--color-text); }
 .painel-drag:active { cursor: grabbing; }
+/* [v2.1.3] THE RESIZE GRIP — the bottom-right corner's own handle
+   (the ⠿ up top MOVES the card; this ◢ RESIZES it): the same grip
+   language mirrored to the opposite corner, with the resize cursor
+   and the pointer-events' touch-action lock (the pointer math needs
+   the continuous pointer position — no scroll hijack mid-resize). */
+.painel-resize {
+  position: absolute;
+  bottom: 6px; right: 6px;
+  z-index: 3;
+  display: flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px;
+  border-radius: 6px;
+  font-size: 11px; line-height: 1;
+  color: var(--color-text-sec);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  cursor: nwse-resize;
+  opacity: 0;
+  transition: opacity .12s ease;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.kpi-card:hover .painel-resize,
+.home-card:hover .painel-resize { opacity: .85; }
+.painel-resize:hover { border-color: var(--color-brand); color: var(--color-text); }
+.painel-resize:active { cursor: nwse-resize; }
+/* the card the resize is dragging (the drag-src's own outline) */
+.kpi-card.painel-resizing, .home-card.painel-resizing {
+  outline: 2px dashed var(--color-brand); outline-offset: 2px;
+}
 .painel-dragging { outline: 2px dashed var(--color-brand); outline-offset: 2px; opacity: .6; }
 /* the cards the drag replays */
 .kpi-card.painel-src, .home-card.painel-src { opacity: .45; }
@@ -939,8 +970,12 @@ a:hover { text-decoration: underline; }
   .ticker-row { grid-template-columns: 48px minmax(0, 1fr) 78px 56px; }
   .home-tk-stack { gap: var(--space-2); padding: var(--space-3); }
   /* [v2.0.18] the Painel drag grips stay VISIBLE on touch (no hover
-     to reveal them) and grow to a 26px touch target. */
+     to reveal them) and grow to a 26px touch target.
+     [v2.1.3] the RESIZE grip is hidden here — the collapsed one-
+     column stack sizes every card by its own content (grid-row auto,
+     full width), so there is nothing to resize on a phone. */
   .painel-drag { opacity: .85; width: 26px; height: 26px; }
+  .painel-resize { display: none; }
   /* [v1.23] the topbar's search box had the input's default min-width
      (~170px) — logo + search + the 3 icon buttons overflowed 390px
      screens by 13px (every page, since v1.20). Let it shrink. */

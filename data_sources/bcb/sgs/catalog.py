@@ -48,6 +48,11 @@ SERIES_CATALOG: dict[int, tuple[str, str, str, str, str]] = {
     # Cambio (Exchange rates)
     1:     ("USD/BRL ptax venda",           "daily",    "R$",      "Cambio",
             "Dolar americano venda - taxa ptax. Serie diaria usada tambem para calcular medias mensais."),
+    # [v2.1.3] The euro twin (the user's ask: "as there is USD/BRL
+    # (ptax) lets add EUR/BRL") — serie 21620 = Euro venda, the same
+    # SGS Cambio family series 1 comes from.
+    21620: ("EUR/BRL ptax venda",           "daily",    "R$",      "Cambio",
+            "Euro venda - taxa de cambio. Serie diaria, a mesma familia do dolar (serie 1)."),
     # Atividade (Economic activity)
     4380:  ("PIB nominal trimestral",       "quarterly","R$ milhões", "Atividade",
             "Produto Interno Bruto nominal - trimestral"),

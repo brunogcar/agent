@@ -33,15 +33,21 @@ options opening tabs" round):
     SWEEP, the Alocação's two labeled donuts, the Transações Preço
     pills, the Proventos Histórico sort persistence, the picker
     aborts, the BDR overflow palette).
-  - ?v=124 (app.js/app.css — the v2.1.2 round: THE TRIO UNIFIED ON
-    THE ANUAL TEMPLATE — the third charts read the VALUE of the
-    proventos in R$ (rate × total de ações, stacked by type) and all
-    three ride ONE grid side by side, the mensal yield line spans its
-    gaps; THE GRID MADE EASY — the evict-and-place drag (a drop lands
-    AT the pointer, the covered widgets flow), the ⚙️ add/hide never
-    resets the grid (positions preserved), the ▲▼ arrows retired from
-    the widget rows; the DARF registry survives a reload (the string-id
-    parse fix). Ctrl+F5 after the upgrade.)
+  - ?v=125 (app.js/app.css — the v2.1.3 round: THE RESIZE GRIP — every
+    widget gains the ◢ bottom-right corner (width in columns + height
+    in row units, live preview, Esc cancels, save on release); THE
+    PATH-INDEPENDENT DRAG (every dragover rebuilds the preview from
+    the drag-start snapshot); EUR/BRL (ptax) on 📈 KPIs macro + the
+    Câmbio page; the 📅 Avisos widgets (próximos proventos +
+    demonstrações financeiras with the statutory CVM deadlines); the
+    ⭐ fallback (ROE/ROA/Marg. Líq. lêem o TTM do Financeiro quando o
+    walk valuation falha — o caso RAPT4); the evolução chart trio
+    (Ações out, Patrimônio verde, IBOV azul, legendas sem "(aportes
+    aplicados)"); the mensal yield canvas survives the empty year; the
+    overview yield covers TODOS os anos gravados; the taxonomy-aware
+    PL (2.03|2.08 por descrição) + the Red Flags tri-state (ℹ Não
+    aplicável / Não verificável) + a checagem do DFC. Ctrl+F5 after
+    the upgrade.)
   - ?v=123 (app.js/app.css — the v2.1.1 round: THE GRID MADE FREE — the
     height buckets join the width buckets (the row-unit grid), the 2D
     occupancy packer, the DARF-liquidado registry + the ⚠️ card reading
@@ -379,7 +385,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=124">
+  <link rel="stylesheet" href="/static/css/app.css?v=125">
 </head>
 <body>
   <div class="app-shell">
@@ -541,6 +547,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=124"></script>
+  <script src="/static/js/app.js?v=125"></script>
 </body>
 </html>

@@ -102,6 +102,7 @@ SELIC_ACUM = 4389    # % a.a. (acumulada no mês, base 252)
 IPCA_MENSAL = 433    # % mensal
 IGPM_MENSAL = 189    # % mensal
 USD_BRL = 1          # R$ (ptax venda)
+EUR_BRL = 21620      # R$ (venda) — [v2.1.3] the euro twin (SGS Cambio)
 PIB_NOMINAL = 4380   # R$ milhões (trimestral — IBGE/BCB; unit fix, see catalog)
 SALARIO_MIN = 1619   # R$ (mensal)
 
@@ -714,10 +715,17 @@ class MacroService:
 
     # ── Câmbio ──────────────────────────────────────────────────────────────
     def cambio(self) -> dict[str, Any]:
-        """Onde está o câmbio — USD/BRL ptax diária + média mensal."""
+        """Onde está o câmbio — USD/BRL + EUR/BRL ptax diária + média mensal."""
         fx = _sgs_series(code=USD_BRL, days=_DAYS)
         if _sgs_unavailable(fx):
             return _sgs_error_payload()
+        # [v2.1.3] the euro twin rides the same page (the user's ask:
+        # "as there is USD/BRL (ptax) lets add EUR/BRL") — one more
+        # KPI card + one more line on the daily chart; it degrades to
+        # absent when the series is not synced yet (never blocks USD).
+        eur = _sgs_series(code=EUR_BRL, days=_DAYS)
+        eur_obs = [] if _sgs_unavailable(eur) else eur.get("observations", [])
+        eur_last = eur_obs[-1] if eur_obs else {}
 
         obs = fx.get("observations", [])
         last = obs[-1] if obs else {}
@@ -735,6 +743,9 @@ class MacroService:
             kpi("USD/BRL (ptax)", _brl4(last.get("value")),
                 "Dólar venda — taxa ptax. "
                 f"Ref: {_fmt_date(last.get('ref_date'))}."),
+            kpi("EUR/BRL (ptax)", _brl4(eur_last.get("value")),
+                "Euro venda — taxa de câmbio (SGS série 21620). "
+                f"Ref: {_fmt_date(eur_last.get('ref_date'))}."),
             kpi("Média do último mês", _brl4(m_last.get("value")),
                 f"Média diária de {_fmt_month(m_last.get('ref_date'))}."),
             kpi("Máxima 12m", _brl4(max(vals_12m) if vals_12m else None),
@@ -743,12 +754,18 @@ class MacroService:
                 "Menor ptax dos últimos 12 meses."),
         ]
 
+        fx_datasets = [_line_ds("USD/BRL", [o.get("value") for o in obs],
+                                _C_FX)]
+        if eur_obs:
+            fx_datasets.append(_line_ds(
+                "EUR/BRL", [o.get("value") for o in eur_obs], "#a855f7"))
         sections = [
             _history_chart(
-                "USD/BRL ptax — diária (R$)",
-                [_line_ds("USD/BRL", [o.get("value") for o in obs], _C_FX)],
+                "Câmbio ptax — diária (R$)",
+                fx_datasets,
                 [o["ref_date"] for o in obs], y_title="R$",
-                description="Taxa ptax de venda, cotação diária.",
+                description="Taxa ptax de venda, cotação diária "
+                            "(USD/BRL; EUR/BRL quando sincronizada).",
             ),
         ]
         if monthly:

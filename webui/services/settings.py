@@ -155,7 +155,7 @@ SCHEMA: list[dict[str, Any]] = [
         "label": "KPIs macro (semente do grid)",
         "type": "list",
         "default": ["selic_aa", "tr", "ipca_mes", "ipca_12m",
-                    "igpm_mes", "igpm_12m", "usd_brl",
+                    "igpm_mes", "igpm_12m", "usd_brl", "eur_brl",
                     "ibov", "sp500", "nasdaq", "btc", "eth",
                     "gold", "silver", "brent", "dxy"],
         "help": "Os KPIs do topo do Painel, em ordem — as opções vêm das "
@@ -352,12 +352,18 @@ _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
     # lists verbatim, and the old "PERMUTATION or SUBSET" comment
     # invited a future editor to "fix" that and silently re-add the
     # keys the user removed.
+    # [v2.1.3] the euro twin (eur_brl) joins the default — a stored
+    # copy of the v2.0.19 default upgrades to it (the virtual-migration
+    # rule: what the user never decided about gets appended).
     "home.kpis": [[
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
         "igpm_12m", "usd_brl"], [
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
         "igpm_12m", "usd_brl", "ibov", "sp500", "nasdaq",
-        "btc", "eth"]],
+        "btc", "eth"], [
+        "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
+        "igpm_12m", "usd_brl", "ibov", "sp500", "nasdaq",
+        "btc", "eth", "gold", "silver", "brent", "dxy"]],
 }
 
 
@@ -658,9 +664,18 @@ class SettingsService:
                     continue          # a malformed line drops (named)
                 n_input += 1
                 wid, sec, row_s, col_s, width, height_s = parts[:6]
+                # [v2.1.3] the width speaks BUCKETS or a NUMERIC column
+                # count 1..16 (the resize grip writes the number — the
+                # home._valid_width contract, mirrored here without the
+                # import cycle).
+                width_v: Any = None
+                if width in ("small", "medium", "large", "full"):
+                    width_v = width
+                elif width.isdigit() and 1 <= int(width) <= 16:
+                    width_v = int(width)
                 if (not wid or wid in seen_ids
                         or sec not in ("macro", "ticker", "ranking", "alert")
-                        or width not in ("small", "medium", "large", "full")):
+                        or width_v is None):
                     continue
                 # an invalid height falls back to the FAMILY DEFAULT (a
                 # typo in the height column never costs the whole widget
@@ -681,7 +696,7 @@ class SettingsService:
                     continue
                 seen_ids.add(wid)
                 out_l.append({"id": wid[:40], "section": sec,
-                              "row": row, "col": col, "width": width,
+                              "row": row, "col": col, "width": width_v,
                               "height": height})
             if n_input and not out_l:
                 return False, ("Nenhuma linha válida no layout — nada "

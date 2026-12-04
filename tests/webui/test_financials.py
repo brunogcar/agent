@@ -216,8 +216,8 @@ def test_payload_cache_generation_stamp():
     by shape. The engine tag stays g2 (the ENGINE computations did
     not change)."""
     from data_sources import _cache as dc
-    assert dc._PAYLOAD_GEN == "gen4"
-    assert dc._ENGINE_GEN == "g2"
+    assert dc._PAYLOAD_GEN == "gen5"
+    assert dc._ENGINE_GEN == "g3"
     assert dc.webui_fingerprint.__doc__ is not None
     assert "GENERATION" in dc.webui_fingerprint.__doc__
     # the engine tag prefixes every fingerprint the cache writes/compares
@@ -369,9 +369,10 @@ def test_v2017_valuation_red_flags_cache_namespace_bumped(tmp_path,
     kept the _v1 cache namespace: a daily user with an UNCHANGED
     CVM/quote fingerprint kept serving the old three-card payload
     after upgrading (the fingerprint tracks source data, not code).
-    A pre-existing _v1 entry must NOT satisfy a _v2 request — the
-    namespace bumps with the payload's shape, never with its readers
-    (the financials twin's own financials_red_flags_v2 pattern)."""
+    A pre-existing older entry must NOT satisfy the new namespace's
+    request — the namespace bumps with the payload's shape, never with
+    its readers. [v2.1.3] bumped v2 → v3 (the Red Flags tri-state round:
+    ℹ statuses + the DFC row + the BPP relabel)."""
     from webui.services.valuation import ValuationService
 
     svc = ValuationService()
@@ -386,7 +387,7 @@ def test_v2017_valuation_red_flags_cache_namespace_bumped(tmp_path,
                                            "value": "14"}],
                                  "sections": []}))
     # a fake webui_payloads store seeded with a STALE v1 row
-    store: dict = {("valuation_red_flags_v1", "PETR4"): {
+    store: dict = {("valuation_red_flags_v2", "PETR4"): {
         "ticker": "PETR4", "status": "ok",
         "kpis": [{"label": "Verificações", "value": "3-cartas-antigas"}],
         "sections": []}}
@@ -411,16 +412,16 @@ def test_v2017_valuation_red_flags_cache_namespace_bumped(tmp_path,
 
     out = svc.red_flags("PETR4")
     # the read probed the _v2 namespace (NOT the stale v1 row)
-    assert reads == ["valuation_red_flags_v2"]
+    assert reads == ["valuation_red_flags_v3"]
     assert out["kpis"][0]["value"] == "14"      # the fresh build served
     assert "3-cartas-antigas" not in str(out)
     # the write stored under _v2 (never back into v1)
-    assert writes == ["valuation_red_flags_v2"]
-    assert ("valuation_red_flags_v1", "PETR4") in store  # v1 untouched
+    assert writes == ["valuation_red_flags_v3"]
+    assert ("valuation_red_flags_v2", "PETR4") in store  # the old ns untouched
     # a second call now READS the stored v2 payload (no second write)
     reads.clear(); writes.clear()
     out2 = svc.red_flags("PETR4")
-    assert reads == ["valuation_red_flags_v2"]
+    assert reads == ["valuation_red_flags_v3"]
     assert not writes
     assert out2["kpis"][0]["value"] == "14"
 
@@ -578,8 +579,9 @@ def test_v2015_rf_explain_covers_every_emitted_check(tmp_path,
         emitted.append(lbl)
     # the analysis builders' keys are part of the emitted contract
     for lbl in ("DRE: 3.03 = 3.01 − 3.02", "BPA: 1 = 1.01 + 1.02",
-                "BPP: 2 = 2.01 + 2.02 + 2.03",
+                "BPP: 2 = 2.01 + 2.02 + PL (2.03|2.08)",
                 "DVA: 7.08 = Σ(7.08.01-04)",
+                "DFC: 6.05 = 6.01 + 6.02 + 6.03 (+ 6.04)",
                 "ROE: PL positivo (3 últimos anos)",
                 "FCO: tendência 3 anos (não-declínio)"):
         if lbl not in emitted:

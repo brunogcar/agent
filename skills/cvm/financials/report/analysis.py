@@ -56,13 +56,29 @@ def build_red_flags_section(
     """
     from skills.cvm.financials.validation import (
         validate_statement_consistency,
+        statement_check_coverage,
+        is_new_chart_bpa,
     )
 
     rows: list[list[str]] = []
 
-    def _add_check(label: str, warnings: list[str]) -> None:
+    def _add_check(label: str, warnings: list[str],
+                   status: str | None = None,
+                   detail: str = "—") -> None:
+        """[v2.1.3 · openai 2] THE TRI-STATE CHECK — "no divergence
+        found" and "not enough data to test" are no longer the same
+        ✓: ``status="na"`` paints ℹ Não aplicável (the check does not
+        apply — e.g. the new CVM chart), ``status="nv"`` paints
+        ℹ Não verificável (the required lines/periods are missing).
+        Only a check that RAN and found nothing wears the ✓."""
+        if status == "na":
+            rows.append([label, "ℹ Não aplicável", detail])
+            return
+        if status == "nv":
+            rows.append([label, "ℹ Não verificável", detail])
+            return
         if not warnings:
-            rows.append([label, "✓ OK", "—"])
+            rows.append([label, "✓ OK", detail])
         else:
             # Truncate to first warning for compactness (full text in
             # collapsible below if needed).
@@ -72,10 +88,16 @@ def build_red_flags_section(
             rows.append([label, "⚠ Divergência", summary])
 
     # Statement consistency checks (validation.py).
+    # [v2.1.3 · the reviews] the BPP label names the PL SLOT (the check
+    # prefers 2.08 when the filer's chart carries the equity there) and
+    # the DFC identity joins the table (mistral F1 — the two cheapest
+    # red flags in accounting, riding the data the dead parameter
+    # already carried).
     for stmt_result, stmt_type, label in [
         (bpa_result, "bpa", "BPA: 1 = 1.01 + 1.02"),
-        (bpp_result, "bpp", "BPP: 2 = 2.01 + 2.02 + 2.03"),
+        (bpp_result, "bpp", "BPP: 2 = 2.01 + 2.02 + PL (2.03|2.08)"),
         (dre_result, "dre", "DRE: 3.03 = 3.01 − 3.02"),
+        (dfc_result, "dfc", "DFC: 6.05 = 6.01 + 6.02 + 6.03 (+ 6.04)"),
         (dva_result, "dva", "DVA: 7.08 = Σ(7.08.01-04)"),
     ]:
         if not isinstance(stmt_result, dict):
@@ -84,23 +106,53 @@ def build_red_flags_section(
             continue
         periods = stmt_result.get("periods") or []
         warnings = validate_statement_consistency(periods, stmt_type)
+        covered = statement_check_coverage(periods, stmt_type)
+        if covered == 0:
+            _add_check(label, [], status="nv",
+                       detail="Sem as linhas/contas necessárias para rodar "
+                              "a verificação neste exercício.")
+            continue
+        if stmt_type == "bpa" and any(
+                is_new_chart_bpa(p.get("accounts") or {})
+                for p in periods):
+            # [v2.1.3 · deepseek 3 / openai 4] a KNOWN structural
+            # mismatch is not an accounting warning — the new plan's
+            # 1.01/1.02 are sub-lines, not totals.
+            _add_check(label, [], status="na",
+                       detail="Preenchimento no plano NOVO da CVM — 1.01/1.02 "
+                              "são sublinhas (Caixa/Aplicações), não os "
+                              "totais: a identidade não se aplica.")
+            continue
         _add_check(label, warnings)
 
     # Extra check 1: ROE with negative PL.
     pl_warnings: list[str] = []
+    pl_seen = 0
     if annual_periods:
         for p in annual_periods[:3]:  # latest 3 annual periods
             m = p.get("metrics") or {}
             pl = _num_or_none(m.get("patrimonio_liquido"))
-            if pl is not None and pl < 0:
+            if pl is None:
+                continue
+            pl_seen += 1
+            if pl < 0:
                 pl_warnings.append(
                     f"{p.get('period', '?')}: PL negativo "
                     f"({pl:,.0f}) — ROE não é significativo."
                 )
-    _add_check("ROE: PL positivo (3 últimos anos)", pl_warnings)
+    if pl_seen == 0:
+        _add_check("ROE: PL positivo (3 últimos anos)", [], status="nv",
+                   detail="Sem PL informado nos últimos exercícios anuais.")
+    else:
+        _add_check("ROE: PL positivo (3 últimos anos)", pl_warnings)
 
     # Extra check 2: FCO declining 3Y (earnings-quality red flag).
+    # [v2.1.3 · mistral F3 + deepseek F2] THE ACCRUAL SIGNAL joins the
+    # monotonic decline: a year with PROFIT and NEGATIVE FCO (lucro sem
+    # caixa — the classic accrual build-up) fires even when the trend
+    # is not strictly falling.
     fco_warnings: list[str] = []
+    fco_nodata = True
     sorted_periods = sorted(
         [p for p in annual_periods if p.get("period")],
         key=lambda p: str(p.get("period")),
@@ -113,6 +165,7 @@ def build_red_flags_section(
             m = p.get("metrics") or {}
             fco_vals.append(_num_or_none(m.get("fco")))
         if all(v is not None for v in fco_vals):
+            fco_nodata = False
             # Flag if FCO strictly declined across all 3 periods.
             if fco_vals[0] > fco_vals[1] > fco_vals[2]:
                 fco_warnings.append(
@@ -120,7 +173,24 @@ def build_red_flags_section(
                     f"{fco_vals[0]:,.0f} → {fco_vals[1]:,.0f} → "
                     f"{fco_vals[2]:,.0f}. Red flag de qualidade dos lucros."
                 )
-    _add_check("FCO: tendência 3 anos (não-declínio)", fco_warnings)
+            # Lucro positivo com FCO negativo (o sinal de accruals).
+            for p, fco in zip(last3, fco_vals):
+                m = p.get("metrics") or {}
+                lucro = _num_or_none(m.get("lucro_liquido"))
+                if lucro is not None and lucro > 0 and fco < 0:
+                    fco_warnings.append(
+                        f"{p.get('period', '?')}: lucro positivo "
+                        f"({_fmt(lucro, 'brl')}) com FCO negativo "
+                        f"({_fmt(fco, 'brl')}) — lucro sem caixa "
+                        f"(acumulação de accruals)."
+                    )
+    if fco_nodata:
+        _add_check("FCO: tendência 3 anos (não-declínio)", [],
+                   status="nv",
+                   detail="FCO ausente em algum dos 3 últimos "
+                          "exercícios anuais.")
+    else:
+        _add_check("FCO: tendência 3 anos (não-declínio)", fco_warnings)
 
     # If no checks ran at all (all statements failed), show empty message.
     if not rows:
@@ -164,15 +234,9 @@ def build_dupont_section(ratios_payload: dict) -> dict | None:
     """
     from skills.cvm.calculations._registry import METRICS
 
-    # dupont_at returns the ROE float; we need the decomposition components.
-    # Call dupont_history for the latest entry to get all 4 components.
-    try:
-        from skills.cvm.calculations.metrics.dupont import dupont_history
-        from datetime import date
-        today = date.today().isoformat()
-        hist = dupont_history("__PLACEHOLDER__", today, today)  # company passed separately
-    except Exception:
-        hist = []
+    # [v2.1.3 · mistral F2] the DEAD dupont_history("__PLACEHOLDER__", …)
+    # call is gone — it ran a bogus company id on every DuPont render and
+    # never used the result (the components below read ratios_payload).
 
     # Actually, dupont_history needs the company. Let's use ratios_payload.
     # The compute_all_ratios call returns dupont_roe (the headline float).
@@ -376,6 +440,10 @@ def build_wacc_section(
                  _fmt(roic, "pct")])
 
     # Value creation assessment
+    # [v2.1.3 · mistral F4] ROIC drives the verdict when ROE is absent
+    # (exactly where ROE is meaningless — negative-PL companies whose
+    # ROE red flag already fired — the section's own description
+    # promises "Se ROE/ROIC > WACC").
     if roe is not None and wacc is not None:
         spread = roe - wacc
         if spread > 0:
@@ -384,6 +452,17 @@ def build_wacc_section(
             assessment = f"Destruindo valor (ROE - WACC = {spread*100:.1f}%)"
         rows.append([
             _label("Avaliação", "Se ROE > WACC, a empresa cria valor"),
+            assessment,
+        ])
+    elif roic is not None and wacc is not None:
+        spread = roic - wacc
+        if spread > 0:
+            assessment = f"Criando valor (ROIC - WACC = +{spread*100:.1f}%)"
+        else:
+            assessment = f"Destruindo valor (ROIC - WACC = {spread*100:.1f}%)"
+        rows.append([
+            _label("Avaliação", "ROE indisponível — leitura pelo ROIC: "
+                                "se ROIC > WACC, a empresa cria valor"),
             assessment,
         ])
 

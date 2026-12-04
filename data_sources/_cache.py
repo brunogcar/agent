@@ -762,7 +762,7 @@ def set_cached_periods(engine_name: str, company: str, periods: list | dict,
 # comparison grid's Marg. rows, the screener's my/med cells) — every
 # cached chip row is stale by shape, so the generation moves once and
 # every payload rebuilds with the verdict-bearing labels.
-_PAYLOAD_GEN = "gen4"
+_PAYLOAD_GEN = "gen5"
 
 # [v1.28.7] ENGINE CODE GENERATION. Same rationale as _PAYLOAD_GEN, but
 # for the per-engine DB cache (engine_cache / engine_periods validated
@@ -774,7 +774,7 @@ _PAYLOAD_GEN = "gen4"
 # (set_cached / set_cached_periods), so old untagged rows invalidate
 # exactly once and are rewritten tagged. Bump on every release that
 # changes engine math.
-_ENGINE_GEN = "g2"
+_ENGINE_GEN = "g3"
 
 
 def webui_fingerprint(ticker: str) -> str | None:
