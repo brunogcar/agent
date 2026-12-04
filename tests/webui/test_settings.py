@@ -125,10 +125,83 @@ def test_settings_route_rejects_stray_accent_cookies(memory_root):
     import webui.app as m
     from fastapi.testclient import TestClient
     client = TestClient(m.create_app(), base_url="http://127.0.0.1:8000")
-    r = client.get("/api/webui/settings",
-                   cookies={"webui_accent": "chartreuse"})
+    # [v2.1.0] starlette deprecated per-request cookies= — the cookie
+    # rides the CLIENT instance (set() overwrites between the two reads).
+    client.cookies.set("webui_accent", "chartreuse")
+    r = client.get("/api/webui/settings")
     assert r.status_code == 200
     assert r.json()["values"]["ui.accent"] == "teal"
     # and the valid accents pass through
-    r = client.get("/api/webui/settings", cookies={"webui_accent": "violet"})
+    client.cookies.set("webui_accent", "violet")
+    r = client.get("/api/webui/settings")
     assert r.json()["values"]["ui.accent"] == "violet"
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [v2.1.0] THE GRID PAINEL — painel.layout (the flat widget layout key)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+def test_v210_painel_layout_coerce(tmp_path, monkeypatch):
+    """The `layout` type accepts the REAL list (the grid drag / the ⚙️
+    box) AND the settings page's multi-line fallback string (one
+    "id,seção,linha,coluna,tamanho" per line); malformed lines and bad
+    fields drop SILENTLY (one bad row never fails the whole save); ids
+    dedupe; the sections and buckets validate against the families."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.settings import settings_service
+    svc = settings_service()
+    layout = [
+        {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
+         "width": "small"},
+        {"id": "ticker:PETR4", "section": "ticker", "row": 1, "col": 2,
+         "width": "large"},
+    ]
+    res = svc.update({"painel.layout": layout})
+    assert res["ok"], res.get("errors")
+    assert res["values"]["painel.layout"] == layout
+
+    # the settings page's fallback: the multi-line STRING
+    res = svc.update({"painel.layout":
+                      "macro:tr,macro,1,1,small\n"
+                      "ranking:ibov,ranking,2,1,medium\n"
+                      "alert:darfs,alert,3,1,full"})
+    assert res["ok"], res.get("errors")
+    assert res["values"]["painel.layout"] == [
+        {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
+         "width": "small"},
+        {"id": "ranking:ibov", "section": "ranking", "row": 2, "col": 1,
+         "width": "medium"},
+        {"id": "alert:darfs", "section": "alert", "row": 3, "col": 1,
+         "width": "full"},
+    ]
+
+    # the silent drops: a bad line, an unknown family, a bad bucket, a
+    # bad number, a dup id — the GOOD rows survive
+    res = svc.update({"painel.layout": [
+        {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
+         "width": "small"},
+        "macro:tr,macro,1,1,small",            # a bare string line — ok
+        {"id": "macro:tr", "section": "macro", "row": 2, "col": 1,
+         "width": "small"},                    # dup id — drops
+        {"id": "x:y", "section": "nope", "row": 1, "col": 1,
+         "width": "small"},                    # unknown family — drops
+        {"id": "macro:tr2", "section": "macro", "row": 1, "col": 1,
+         "width": "giant"},                    # bad bucket — drops
+        {"id": "macro:tr3", "section": "macro", "row": "x", "col": 1,
+         "width": "small"},                    # bad number — drops
+        {"id": "macro:tr4,macro,1", "section": "macro", "row": 1, "col": 1,
+         "width": "small"},                    # malformed line — drops
+    ]})
+    assert res["ok"], res.get("errors")
+    ids = [e["id"] for e in res["values"]["painel.layout"]]
+    # the string form parses; the dup id (in EITHER form) drops
+    assert ids == ["macro:tr"]
+
+    # an explicitly EMPTY layout is the RESET (the seed path returns)
+    res = svc.update({"painel.layout": []})
+    assert res["ok"] and res["values"]["painel.layout"] == []
+    # and a non-list/non-string value is refused
+    res = svc.update({"painel.layout": 42})
+    assert not res["ok"] and "painel.layout" in res["errors"]

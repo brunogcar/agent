@@ -620,21 +620,30 @@ def test_http_historical_tab_and_page(client):
 
 
 def test_export_5a_sheet_writes_numbers():
-    """The Histórico 5A sheet ships native numbers + the 'Como foi
-    calculado?' column rides the Métricas sheet (minimax 2 + 5). The
-    live export needs the full CVM DBs the test env does not carry —
-    the numeric pair is pinned at the CELL level (the value_num/spec
-    assertions) and the writer at the source level (the half-ticker
-    round's own pattern)."""
+    """The Histórico 5A sheet ships native numbers. The live export needs
+    the full CVM DBs the test env does not carry — the numeric pair is
+    pinned at the CELL level (the value_num/spec assertions) and the
+    writer at the source level (the half-ticker round's own pattern).
+
+    [v2.1.0] the "🧮 Como foi calculado?" drilldown is GONE everywhere
+    (the user's call — the ⓘ tooltip/"Como se lê" column already
+    carries the formula; the drilldown was its duplicate): the export,
+    the standalone HTML and the payload all dropped it.
+    """
     api = open("webui/routes/api.py", encoding="utf-8").read()
     # the 5A sheet writes NUMBERS when the cell carries value_num
     assert 'float(c["value_num"])' in api
     # ...and formats them through the spec's Excel format
     assert 'excel_format(spec) if spec else None' in api
-    # the Métricas sheet carries the provenance column
-    assert '"Como foi calculado?"' in api
-    # the standalone HTML report carries the drilldown
+    # the Métricas sheet does NOT carry the duplicate column anymore
+    # (the "Como se lê" column keeps the formula tooltip)
+    assert '"Como foi calculado?"' not in api
+    assert 'm.get("provenance", "")' not in api
+    # the standalone HTML report dropped the drilldown too
     tpl = open("webui/templates/reports/company_report.html",
                encoding="utf-8").read()
-    assert "🧮 Como foi calculado?" in tpl
-    assert "{% if m.provenance %}" in tpl
+    assert "🧮 Como foi calculado?" not in tpl
+    assert "{% if m.provenance %}" not in tpl
+    # ...and so did the payload builder
+    val = open("webui/services/valuation.py", encoding="utf-8").read()
+    assert '"provenance":' not in val

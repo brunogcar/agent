@@ -7,72 +7,32 @@
 > [CHANGELOG](CHANGELOG.md); the architecture lives in
 > [ARCHITECTURE.md](ARCHITECTURE.md)).
 >
-> **[v2.0.20]** — the shipped items moved to the CHANGELOG (the ⭐
-> table's sort/drag/chips, the IR colors + the Ação-only exemption, the
-> Mensal subtab, the ratio chain, the DIR/REC universe fix); the grid
-> section now also names the ⭐ table's column-drag precedent (the
-> in-table drag + immediate-save flow the widget grid will reuse) and
-> the exact ratio chain (ranking = 2×ticker+gap, macro = 1/3 ticker —
-> --home-rank-h keeps it true today, the buckets retire it).
-> The app today, in one breath: **Painel** (the landing — macro KPIs
-> incl. LIVE indices/crypto/commodities, ticker KPI cards, ranking
-> cards, ⭐ observados with fundamentals columns, 💼 carteiras) ·
-> **Carteira** (notas PDF/planilha, IR mês a mês + export, proventos +
-> heatmap + DY 12m, agenda + recorrências + preview, evolução com YOC
-> 12m, alocação, caixa) · **company pages** (12 tabs) · **Macro** ·
-> **Mercado** (8 families) · **Ferramentas** (Comparação · Screener ·
-> Backtest) · **Sincronização** · **Configurações**.
-
----
-
-## 🎛️ The Grid Painel (the user's stated next direction)
-
-> The plan, as the user put it: "in the near future i want to be able
-> to reorganize all the boxes in a grid, some of the changes we are
-> doing now is to get ready for this, but you will probably have to
-> change lots of the structure of how you save things, even on
-> ⚙️Configurações."
-
-The groundwork already shipped: every Painel card carries BOTH a
-section-local `data-painel-key` (the current three-list editor's
-identity) and a GLOBALLY UNIQUE `data-painel-id` (`macro:ibov`,
-`ranking:ibov`, `ticker:PETR4` — the v2.0.19 stamp; a flat layout
-cannot key on the section-local one, because the live macro `ibov`
-and the ranking `ibov` collide), the direct drag-to-reorder persists
-through the same three settings lists, and `--painel-gap` is defined
-once. [v2.0.20] Two more precedents landed: the ⭐ table's headers
-drag-reorder IN the table with one immediate PUT (the widget grid's
-own interaction), and the height chain is now EXACT — the ranking
-cards stretch via `--home-rank-h` so ranking = 2×ticker + gap and
-macro = (ticker − 2 gaps) ÷ 3 hold at every size (the size buckets
-that replace the px math inherit the same three ratios). What the full grid still needs (consulted with four external
-reviews; adapted to this app's conventions — the settings file stays
-the source of truth, no localStorage):
-
-- [ ] **The flat widget layout** — one settings key
-  (`painel.layout`) holding a flat list of
-  `{id, section, row, col, width}` instead of the three per-section
-  ordered lists. The `id` is the STABLE global identity
-  (`data-painel-id`, already stamped), `section` is placement — an
-  id must survive moving across sections. 3–4 normalized size buckets
-  (small/medium/large/full) replace the px-var height ratios (the
-  sibling-derived `--home-tk-h`/`--home-kpi-h` math retires with
-  them); the migration reads the old per-section lists ONCE, keeps
-  the user's order, and seeds default grid positions (the old format
-  stays readable until the first grid save, then sunsets).
-- [ ] **Cross-section dragging** — the drag commits `{section, row,
-  col}` per widget instead of an in-section order; same immediate
-  save, same ⚙️ box as the fallback editor.
-- [ ] **The server payload follows** — one flat widget list per
-  section key (the home payload already builds every widget type).
-- [ ] **Responsive collapse** — the mobile breakpoint stacks the
-  widgets in the saved order (CSS grid → single column), the grid
-  coordinates stay desktop-only.
-- [ ] **Configurações migration UI** — the settings page's fallback
-  editors grow the grid layout key when the migration lands.
+> **[v2.1.0]** — THE GRID PAINEL LANDED (the user's stated next
+> direction): one flat `painel.layout` ({id, section, row, col, width})
+> keyed on the global data-painel-id, the cross-section drag with live
+> reflow + immediate save, the size buckets replacing the px-var height
+> ratios, the responsive collapse, the ⚙️ box + settings-page editors —
+> the whole grid section moved to the CHANGELOG. The mistral pair
+> shipped with it (the ⚠️ DARF card on the Painel + the IR
+> "Prejuízos a compensar" saldo-hoje strip), and the deepseek "grid
+> adapter" suggestion is moot (the renderer owns the layout now).
+> The app today, in one breath: **Painel** (THE GRID — every widget
+> macro/ticker/ranking/alert on one flat layout, drag anywhere, size
+> buckets, ⭐ observados with fundamentals columns, 💼 carteiras) ·
+> **Carteira** (notas PDF/planilha, IR mês a mês + the prejuízos strip
+> + export, proventos + heatmap + DY 12m, agenda + recorrências + the
+> scoped preview, evolução com YOC 12m, alocação, caixa) · **company
+> pages** (12 tabs) · **Macro** · **Mercado** (8 families) ·
+> **Ferramentas** (Comparação · Screener · Backtest) ·
+> **Sincronização** · **Configurações**.
 
 ## 🖥️ Painel
 
+- [ ] **Grid Painel polish** — the follow-ups the first grid round left:
+  touch drag (the HTML5 drag events do not fire on touch — the ⚙️
+  box's ▲▼ covers it today), a per-widget resize handle ON the card
+  (beside the ⠿ grip), and a "restaurar padrão" button in the ⚙️ box
+  (clears painel.layout back to the seed).
 - [ ] **Intraday quotes for BR tickers** — the `data_sources/quotes`
   LIVE chain (Yahoo → TradingView → Binance → Stooq → brapi, with the
   cookie bootstrap, the parallel phases and the negative cache)
@@ -85,6 +45,26 @@ the source of truth, no localStorage):
 
 ## 📊 Carteira
 
+- [ ] **IR memória de cálculo por venda** (openai's review pick,
+  ~90–95% data reuse) — a drill-down from each IR month to EVERY
+  sale (ticker, BDI class, day/swing, qty, avg cost, proceeds, fees,
+  realized, IRRF, loss carry) + a CSV export — reconcile the
+  estimate against the broker notes. The transaction ledger + the IR
+  walk already hold nearly all the inputs.
+- [ ] **IR → Controle de DARFs** (openai, ~70–80% reuse) — persist
+  each generated DARF's code, amount, due date, payment status and
+  receipt; the ⚠️ DARF card's flags would read the real payment
+  instead of "confira se já pagou" (a register closes the loop).
+- [ ] **Alocação → Liquidez / prazo de saída** (openai, ~85–90%
+  reuse) — each position's value as a % of the 20/60-day average
+  traded value, with estimated liquidation days at 5/10/20%
+  participation — the thin-B3-name exit risk the weights never show
+  (positions + COTAHIST daily volume).
+- [ ] **Simulador de venda isenta** (mistral, ~95% reuse) — in the
+  position drawer: "venda de N ações hoje = R$ V — com as vendas
+  swing de ações deste mês (R$ M) você fica isento / passa o teto de
+  R$ 20 mil em R$ X, IR estimado R$ Y" — the app computes both
+  halves today, never joins them at decision time.
 - [ ] **Target allocation + rebalance planner** — target % per ticker
   or sector, current vs target deviation in p.p., estimated R$ to
   rebalance, a proposed buy/sell list through the existing what-if
@@ -177,6 +157,21 @@ the source of truth, no localStorage):
   occurrences, the price source and the failure reason.
 
 ## 🔮 Planned (later)
+
+- [ ] **Carteira templates** (qwen's declined round, riding the
+  backlog) — per-account/portfolio templates (preset column sets,
+  a "quality" preset, an income preset) one click away.
+- [ ] **Stress-test lab** (qwen) — the book vs. historical shocks
+  (IPCA/Selic/IBOV drawdowns replayed on the current positions).
+- [ ] **DRIP simulator** (qwen) — every provento reinvested in the
+  same ticker at the pay-date close (the replay engine + the price
+  lookup already exist — deepseek's reinvestment what-if's little
+  brother).
+- [ ] **Tax-loss harvesting helper** (qwen) — the swing loss pool
+  (now one glance away on the IR strip) matched against the
+  harvestable gains + the wash-sale window warning.
+- [ ] **Benchmark customizer** (qwen) — the Desempenho benchmarks
+  beyond CDI/IBOV (any ticker or a custom mix).
 
 ### Agent integration
 - [ ] **Agent chat tab** — embedded chat using the existing `/chat` + `/ws` endpoints.

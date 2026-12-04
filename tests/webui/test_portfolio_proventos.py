@@ -349,7 +349,11 @@ def test_proximo_pagamento_card_aggregates_the_accounts(svc, monkeypatch):
     # [v2.0.20] the card reads the DATE only (the user's ask: "make it
     # display just the date of next provento") — the VALUE and the
     # ticker ride the tooltip (the table carries the full line).
-    assert card["value"].startswith("29/11/2026")
+    # [v2.1.0] the expected date rides past_pay itself — the v2.0.20
+    # hardcode ("29/11/2026") only held on the day the test was written
+    # and failed everywhere else.
+    past_pay_br = (date.today() - timedelta(days=5)).strftime("%d/%m/%Y")
+    assert card["value"].startswith(past_pay_br)
     assert "(pendente)" in card["value"]
     # 100 + 50 shares × 1,00 = R$ 150 — BOTH accounts, not 100
     assert "R$ 150,00" in card["tooltip"]

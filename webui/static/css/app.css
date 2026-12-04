@@ -355,92 +355,82 @@ a:hover { text-decoration: underline; }
    (macro:*, ranking:*, ticker:* — the flat layout's future identity). */
 .page-dashboard { --painel-gap: var(--space-4); }
 
-.home-kpis { margin-bottom: var(--painel-gap, var(--space-4)); }
-.kpi-grid { gap: var(--painel-gap, var(--space-4)); }
-.home-kpis .kpi-grid { margin-bottom: 0; }
-/* [v2.0.7] The macro KPI row — HALF A TICKER CARD, NOT A TWIN: the
-   user's clarified rule ("I didn't say to make them match — extend it
-   so 2 📈 KPIs macro fit the same space as 1 📊 KPIs de tickers"). The
-   v2.0.6 take made BOTH grids wear the same minmax(300px, 1fr) — a
-   1:1 match — which was exactly NOT the ask. The honest layout is a
-   SHARED COLUMN SYSTEM: ONE grid unit per macro card, TWO units per
-   ticker card (the .home-tk-card span below), both grids on the same
-   repeat(var(--home-cols), 1fr) so 2 macro cells + 1 gap = exactly 1
-   ticker cell at EVERY width — the two rows read as one aligned
-   system and both still take the full page width. --home-cols is set
-   by syncHomeGrids() in app.js from the container width (the ticker
-   grid's own 300px floor: K ticker cards per row → 2K columns; 8 on
-   a 1600px screen = 180px macro cards + 376px ticker cards), with 8
-   as the no-JS fallback. */
-.home-kpis .kpi-grid,
-.home-tk-grid {
+/* [v2.1.0] THE GRID PAINEL — one grid, every widget (macro · ticker ·
+   ranking · alert) placed by the flat `painel.layout`
+   ({id, section, row, col, width}). The shared column system survives
+   (--home-cols = 2K from syncHomeGrids; 2 macro cells + 1 gap = exactly
+   1 ticker cell, the v2.0.7 rule); the three per-section grids and the
+   sibling-derived height math (the three retired --home-* height
+   vars) RETIRE with them:
+   — the size BUCKETS own the width (small = 1 col · medium = 2 ·
+     large = 3 · full = the whole row — .painel-w-* below);
+   — the heights are per-TYPE constants: the macro card reads compact
+     (min-height 92px, stretches with its row-mates — the flex-centered
+     content), the ticker card keeps the v2.0.20 300px floor (the 52-week
+     bar + the 2×2 meta fit), and the ranking/alert cards read their OWN
+     content height (the v2.0.20 ranking-stretch that made them
+     "way too big — more space than needed for header + 10 items" is
+     gone);
+   — the mobile breakpoint collapses to ONE column stacked in the SAVED
+     order (the !important pair overrides the renderer's inline
+     grid-row/grid-column — the coordinates stay desktop-only). */
+.home-painel-grid {
+  display: grid;
   grid-template-columns: repeat(var(--home-cols, 8), 1fr);
-  /* [v2.0.7] THE SAME GAP is part of the contract: 2 macro cells + 1
-     gap must equal exactly 1 ticker cell — a different gap breaks the
-     arithmetic (the plain .kpi-grid's 12px gap drifted 21px by the
-     row's end). Both grids read --space-4, both grids read the same
-     column count, the ticker card spans 2: exact at every width. */
-  gap: var(--space-4);
+  gap: var(--painel-gap, var(--space-4));
+  align-items: stretch;
+  margin-bottom: var(--painel-gap, var(--space-4));
 }
-.home-tk-card { grid-column: span 2; }
-.home-kpis .kpi-card {
+/* The size buckets — the `width` field of every layout entry. */
+.painel-w-small  { grid-column: span 1; }
+.painel-w-medium { grid-column: span 2; }
+.painel-w-large  { grid-column: span 3; }
+.painel-w-full   { grid-column: 1 / -1; }
+/* The per-type heights (the buckets own the width; the card's own kind
+   owns the height — a macro card reads compact at ANY width). */
+#home-grid .kpi-card {
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: var(--space-2);
-  /* [v2.0.18] THE HEIGHT RATIO (the user's edited sizes.png): a macro
-     card = 1/3 of a ticker card. syncPainelHeights() (app.js) measures
-     the ranking card and sets --home-kpi-h/--home-tk-h on the page —
-     "2 macro cards + the gap between them = 1 ticker card" (the JS
-     subtracts the gaps); until it runs (or when the rankings are all
-     hidden) the min-height keeps the card readable. */
-  min-height: 0;
-  height: var(--home-kpi-h, 88px);
+  min-height: 92px;
   overflow: hidden;
   padding: var(--space-3) var(--space-4);
 }
-.home-kpis .kpi-card .kpi-value { line-height: 1.2; }
-.home-kpis .kpi-label { font-size: 11.5px; }
+#home-grid .kpi-card .kpi-value { line-height: 1.2; }
+#home-grid .kpi-label { font-size: 11.5px; }
 /* [v2.0.20] The VALUE font shrank (21px bold → 15.5px/600): the LIVE
    cards' values ("Bitcoin US$ 53.126,57", "USD/BRL R$ 5,8889") were
    too big for their boxes — the header clipped and the row wrapped
    (the user's report: "the font of the value makes the box not showing
    header, etc too big — decrease the size of the font, and i think it
    is bolded as well, not needed"). */
-.home-kpis .kpi-value { font-size: 15.5px; font-weight: 600; margin-top: 0; }
+#home-grid .kpi-value { font-size: 15.5px; font-weight: 600; margin-top: 0; }
 .home-note {
   margin-top: var(--space-2);
   font-size: 12px;
   color: var(--color-warning);
 }
+.home-note-line {
+  grid-column: 1 / -1;
+  display: block;
+  margin: 0;
+}
 
-/* [v1.28.3] The ticker KPI cards — the SECOND set, their OWN grid
-   between the macro KPIs and the rankings: ranking-card WIDTH (the
-   same minmax columns as .home-grid). The card body reads in THREE
+/* [v1.28.3] The ticker KPI cards — the card body reads in THREE
    HORIZONTAL BANDS (the user's mockup, top → bottom): the HEADER —
    ticker + badge + name on the left, the price pill + the day %
    right-aligned · the CHART — the green 52-week line across the FULL
    card width with a soft fill under it and the value's DASHED
    reference line, the 52-week position bar under it · the STATS — Mín
    52 sem (first), Máx 52 sem, Volume (dia), label left / value right.
-   align-items: stretch keeps the row's cards equal height AMONG
-   THEMSELVES. */
-.home-tk-grid {
-  display: grid;
-  /* [v2.0.7] columns live on the SHARED rule above (repeat(var(--home-cols), 1fr))
-     — the ticker card spans 2 of them, so 2 macro cards fit in exactly
-     one ticker card's space (the user's clarified rule). */
-  gap: var(--space-4);
-  align-items: stretch;
-  /* [v2.0.18] the painel gap rule — same vertical spacing between
-     sections as the horizontal card gap (see .home-kpis). */
-  margin-bottom: var(--painel-gap, var(--space-4));
-}
-/* [v2.0.18] THE HEIGHT RATIO (sizes.png): a ticker card = 1/2 of a
-   ranking card — syncPainelHeights() sets --home-tk-h (the ranking
-   card's height minus one gap, halved); the stack flexes and the
-   sparkline's min-height keeps the chart honest on the floor. */
-.home-tk-card { height: var(--home-tk-h, auto); }
+   ANY share-like instrument (ações, FIIs, ETFs, BDRs). The whole
+   card links to the company page — the landing page is a launcher.
+   [v2.1.0] the card is a GRID citizen now (the .painel-w-* bucket
+   owns its width — medium by default); the height keeps the v2.0.20
+   fixed 300px floor (the 52-week bar + the 2×2 meta fit — the old
+   sibling height math retired). */
+.home-tk-card { height: 300px; }
 .home-tk-card { text-decoration: none; color: var(--color-text); }
 .home-tk-card:hover { border-color: var(--color-brand); text-decoration: none; }
 .home-tk-stack {
@@ -449,8 +439,8 @@ a:hover { text-decoration: underline; }
   gap: var(--space-3);
   flex: 1;
   min-width: 0;
-  /* [v2.0.18] the fixed --home-tk-h can sit below the natural stack —
-     the card clips instead of spilling over its border. */
+  /* the fixed 300px can sit below the natural stack — the card clips
+     instead of spilling over its border. */
   overflow: hidden;
 }
 /* The top band — identity left, quote right. */
@@ -631,15 +621,12 @@ a:hover { text-decoration: underline; }
 .home-price-pill-xs { padding: 1px 5px; font-size: 10px; }
 
 /* 5 ranked ticker cards — the landing page is a launcher: every row is a
-   link into the company page (ticker · name · value · variação · extra). */
-.home-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: var(--space-4);
-  align-items: stretch;
-  /* [v2.0.18] the painel gap rule (see .home-kpis). */
-  margin-bottom: var(--painel-gap, var(--space-4));
-}
+   link into the company page (ticker · name · value · variação · extra).
+   [v2.1.0] the ranking card is a GRID citizen now (the .painel-w-*
+   bucket owns its width — medium by default, the v2.0.x look): its
+   height is its OWN content (header + home.card_rows items, exactly —
+   the v2.0.20 ranking-stretch that made the cards "way too big,
+   more space than needed for header + 10 items" is GONE). */
 .home-card {
   background: var(--color-bg-card);
   border: 1px solid var(--color-border);
@@ -648,14 +635,6 @@ a:hover { text-decoration: underline; }
   display: flex;
   flex-direction: column;
 }
-/* [v2.0.20] THE RANKING RATIO FLOOR — the ranking cards stretch so the
-   user's Painel ratio reads EXACT (ranking = 2×ticker + gap): a ranking
-   card shorter than the ratio (few rows / short lists) grows to the
-   ticker card's double, keeping the three sections one arithmetic
-   system for the future grid (syncPainelHeights sets --home-rank-h
-   from the SAME tkH the ticker cards wear). Scoped to the ranking
-   section — the ticker cards keep their own --home-tk-h height. */
-#home-cards .home-card { min-height: var(--home-rank-h, auto); }
 .home-card-head {
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--color-border);
@@ -672,6 +651,39 @@ a:hover { text-decoration: underline; }
   color: var(--color-warning);
 }
 .home-card-empty { padding: var(--space-4); font-size: 12px; }
+
+/* [v2.1.0] THE ALERT CARDS — the grid's fourth family (the ⚠️ DARF
+   card): the ranking card's own shape, one compact line per item —
+   flag · código · valor · vencimento · usuário. The muted empty state
+   keeps the card a quiet citizen when there is nothing to pay. */
+.home-alert-item {
+  display: grid;
+  grid-template-columns: 22px 52px minmax(0, 1fr) 96px;
+  gap: var(--space-2);
+  align-items: center;
+  padding: 7px var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text);
+  text-decoration: none;
+}
+.home-alert-item:last-child { border-bottom: none; }
+.home-alert-item:hover { background: var(--color-bg-sec); text-decoration: none; }
+.home-alert-item .alert-code {
+  font-family: var(--font-mono); font-weight: 700; font-size: 12.5px;
+}
+.home-alert-item .alert-val {
+  font-family: var(--font-mono); font-size: 12.5px; text-align: right;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.home-alert-item .alert-due {
+  font-size: 11.5px; color: var(--color-text-sec); text-align: right;
+  white-space: nowrap;
+}
+.home-alert-empty {
+  padding: var(--space-4);
+  font-size: 12px;
+  color: var(--color-text-sec);
+}
 
 /* One ticker row — the [v1.28.3] STANDARD: ticker · info · price
    · variação. The info slot carries the card's context (peso, negócios,
@@ -768,7 +780,15 @@ a:hover { text-decoration: underline; }
    columns on phones (two macro cards per row, the ticker card spans
    both: still 2 macro = 1 ticker). */
 @media (max-width: 520px) {
-  .home-grid { grid-template-columns: 1fr; }
+  /* [v2.1.0] THE GRID COLLAPSE — the mobile breakpoint stacks every
+     widget in the SAVED order (the flat layout's order): ONE column,
+     the coordinates stay desktop-only (the !important pair overrides
+     the renderer's inline grid-row/grid-column placements). */
+  .home-painel-grid { grid-template-columns: 1fr !important; }
+  .home-painel-grid > * {
+    grid-column: 1 / -1 !important;
+    grid-row: auto !important;
+  }
   .page-dashboard { --home-cols: 2; }
   .ticker-row { grid-template-columns: 48px minmax(0, 1fr) 78px 56px; }
   .home-tk-stack { gap: var(--space-2); padding: var(--space-3); }
@@ -1483,21 +1503,9 @@ td[title], .kpi-card[title] { cursor: help; }
   user-select: none; list-style-position: inside;
 }
 .val-cat[open] summary { border-bottom: 1px solid var(--color-border); }
-/* [v2.0.9] The "🧮 Como foi calculado?" provenance drilldown (the
-   roadmap's openai #4): one small button per metric row in the Todas
-   as métricas list; the hidden row underneath carries the source,
-   the date window, the formula and the missing-data treatment. */
-.val-prov-btn {
-  font-size: 10px; padding: 1px 7px; margin-left: 6px;
-  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
-  background: transparent; color: var(--color-text-sec); cursor: pointer;
-}
-.val-prov-btn:hover { border-color: var(--color-brand); color: var(--color-brand); }
-tr.val-prov-row td {
-  display: none; padding: 6px 12px 10px 12px;
-  font-size: 11px; line-height: 1.5; color: var(--color-text-sec);
-}
-tr.val-prov-row.is-open td { display: table-cell; }
+/* [v2.1.0] the .val-prov-* rules are GONE with the 🧮 drilldown (the
+   user's call — the ⓘ tooltip already carries the formula; the
+   duplicate came out of valuation.py/app.js/company_report.html). */
 .val-cat .val-table { margin: 0; }
 .val-cat .val-table tr:last-child td { border-bottom: none; }
 .val-count { color: var(--color-text-sec); font-weight: 400; font-size: 11px; }
@@ -1860,6 +1868,24 @@ tr.val-prov-row.is-open td { display: table-cell; }
 .cart-ir-years { margin-bottom: var(--space-3); }
 .cart-ir-classes { margin-bottom: var(--space-3); }
 .cart-ir-bar .muted { font-size: 12px; }
+
+/* [v2.1.0] mistral — the "Prejuízos a compensar" saldo HOJE strip
+   (above the IR month table): the walk's final swing/day pools, the
+   one-glance number the scattered carry_after cells never gave. */
+.cart-ir-carry {
+  display: flex; align-items: baseline; gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-danger, #b91c1c);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-sec);
+  font-size: 12.5px;
+}
+.cart-ir-carry-label { font-weight: 700; font-size: 12.5px; }
+.cart-ir-carry .val-neg { font-size: 12.5px; }
+.cart-ir-carry .muted { font-size: 11.5px; }
 
 .syslog-list[data-filter="warning"] .log-line.log-info { display: none; }
 .syslog-list[data-filter="error"] .log-line.log-info,
@@ -3520,6 +3546,34 @@ ul.cart-manage-list > li.hm-dragging {
   outline: 1px dashed var(--color-brand);
   outline-offset: -1px;
   background: var(--color-brand-dim);
+}
+
+/* [v2.1.0] The SIZE SELECT — every widget row in the ⚙️ Gerenciar Painel
+   box carries its grid bucket (S · 1 col · M · 2 · L · 3 · Full · a
+   linha — the painel.layout entry's `width`, the same buckets the grid
+   wears). A compact mono select beside the ▲▼ arrows. */
+.hm-size-sel {
+  flex: none;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  padding: 2px 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-sec);
+  color: var(--color-text);
+  cursor: pointer;
+}
+.hm-size-sel:hover { border-color: var(--color-brand); }
+
+/* [v2.1.0] The settings page's grid-layout fallback editor — one line
+   per widget ("id,seção,linha,coluna,tamanho"), a mono textarea. */
+.set-layout-input {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  min-height: 72px;
+  resize: vertical;
+  white-space: pre;
 }
 
 /* ── [v1.28.1→v1.28.3] the ETF row is GONE — its three wide strips became

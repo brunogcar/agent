@@ -2343,9 +2343,15 @@ class PortfolioService:
     # what the ledger's implicit deposit would invent).
     _PREVIEW_HORIZON = timedelta(days=370)
 
-    def recurrence_preview(self, n: int = 10) -> dict:
+    def recurrence_preview(self, n: int = 10, scope: str = "all") -> dict:
         """[v2.0.18] The next ``n`` occurrences, read-only (nothing
-        booked, no store mutation, no syslog noise)."""
+        booked, no store mutation, no syslog noise).
+
+        [v2.1.0] ``scope`` — the preview is SCOPED like the rest of the
+        Agenda (the user's report: "🔍 Pré-visualizar isnt displaying
+        correctly per account" — it used to read the WHOLE store on
+        every account/user view). ``all`` keeps the store-wide read.
+        """
         try:
             n = max(1, min(24, int(n)))
         except (TypeError, ValueError):
@@ -2357,6 +2363,19 @@ class PortfolioService:
                      if r.get("enabled", True)]
             accounts = {a["id"]: dict(a) for a in self._store["accounts"]}
             user_by_id = {u["id"]: dict(u) for u in self._store["users"]}
+
+        # [v2.1.0] The scope gate — the same read the /agenda route
+        # makes for its own 🔁 table (account → that account's rules;
+        # user → that user's accounts' rules; all → everything).
+        scope = (scope or "all").strip()
+        if scope.startswith("account:"):
+            aid = scope.split(":", 1)[1]
+            rules = [r for r in rules if r.get("account_id") == aid]
+        elif scope.startswith("user:"):
+            uid = scope.split(":", 1)[1]
+            accs = {aid_ for aid_, a in accounts.items()
+                    if a.get("user_id") == uid}
+            rules = [r for r in rules if r.get("account_id") in accs]
 
         # 1) COLLECT — the same (occ, kind order, rule idx) sweep, one
         # occurrence after max(today, last_done) per rule, horizon-bound.

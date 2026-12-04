@@ -113,15 +113,9 @@
         <td>{{ m.value }}</td>
         <td class="mrange">{{ m.chip.range if m.chip and m.chip.range else '—' }}</td>
       </tr>
-      {# [v2.0.10] The 🧮 "Como foi calculado?" drilldown joins the export
-         (minimax 5): the source/window/formula/missing-data line the
-         page shows under each metric — collapsed here, one per metric. #}
-      {% if m.provenance %}
-      <tr class="prov-row">
-        <td colspan="3"><details><summary>🧮 Como foi calculado?</summary>
-          <p>{{ m.provenance }}</p></details></td>
-      </tr>
-      {% endif %}
+      {# [v2.1.0] the 🧮 "Como foi calculado?" drilldown is GONE (the
+         user's call — the mlabel title tooltip already carries the
+         formula; the drilldown was its duplicate). #}
       {% endfor %}
     </tbody>
   </table>

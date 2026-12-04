@@ -526,3 +526,70 @@ def test_asset_class_fallback_never_memoizes(svc, monkeypatch):
     assert irh._class_memo["BOVA11"] == "ETF"       # resolved IS cached
     irh._class_memo.clear()
     ps._quotes = {}
+
+
+# ── [v2.1.0] the "Prejuízos a compensar" saldo-hoje strip (mistral) ────────────
+
+def test_v210_carry_now_reads_the_final_pools(svc):
+    """mistral's strip: the pools are the engine's most valuable state
+    and today only appear scattered as carry_after cells — the payload
+    now carries the FINAL swing/day pool balances (the saldo hoje), and
+    the year filter NEVER touches it (a pool spans years)."""
+    uid, acc = _ir_seed(svc)
+    aid = acc()
+    # jan: a loss over R$ 20k of sales (a taxed-volume month's loss
+    # builds the swing pool); fev: a gain over R$ 20k EATS part of it
+    # (an exempt month's gain never touches the pool — the engine's own
+    # scenario 7)
+    _ir_tx(svc, aid, quantity=1000, price=20.0, date="2026-01-05")
+    _ir_tx(svc, aid, type="sell", quantity=1000, price=15.0,
+           date="2026-01-10")
+    _ir_tx(svc, aid, quantity=2000, price=15.0, date="2026-02-02")
+    _ir_tx(svc, aid, type="sell", quantity=2000, price=16.0,
+           date="2026-02-20")
+    out = ir_report(f"user:{uid}")
+    u = out["users"][0]
+    cn = u["carry_now"]
+    # jan: −5.000 (the pool); fev: +2.000 over 30k of sales eats → 3.000
+    assert cn["swing"] == 3000.0
+    assert cn["swing_br"] == "3.000,00"
+    assert cn["day"] == 0.0 and cn["day_br"] == "0,00"
+    assert cn["total"] == 3000.0
+    assert cn["any"] is True
+    # the year filter never touches the saldo (the pools span years)
+    out26 = ir_report(f"user:{uid}", year="2026")
+    assert out26["users"][0]["carry_now"] == cn
+
+
+# ── [v2.1.0] the scoped recurrence preview (the Agenda fix) ──────────────────
+
+def test_v210_preview_is_scoped_like_the_agenda(svc):
+    """The 🔍 Pré-visualizar used to read the WHOLE store on every
+    account/user view (the user's report: "isnt displaying correctly
+    per account"); the preview now scopes like the rest of the Agenda —
+    account → that account's rules, user → that user's, all →
+    everything."""
+    uid = svc.create_user({"name": "Ana"})["user"]["id"]
+    a1 = svc.create_account({"user_id": uid, "name": "AutoBuy"})["account"]["id"]
+    a2 = svc.create_account({"user_id": uid, "name": "Other"})["account"]["id"]
+    for body in (
+        {"kind": "fund", "account_id": a1, "fund_kind": "deposit",
+         "amount": 100.0, "start_date": "2026-11-05", "day_of_month": 5,
+         "end_date": "2026-12-31"},
+        {"kind": "tx", "account_id": a2, "ticker": "PETR4", "tx_type": "buy",
+         "quantity": 10, "price_mode": "market", "start_date": "2026-11-10",
+         "day_of_month": 10, "end_date": "2026-12-31"},
+    ):
+        assert svc.create_recurrence(body)["ok"], body
+    # short rules (2 occurrences each) so the n=10 cap never bites
+    all_rows = svc.recurrence_preview(10, "all")["rows"]
+    a1_rows = svc.recurrence_preview(10, f"account:{a1}")["rows"]
+    a2_rows = svc.recurrence_preview(10, f"account:{a2}")["rows"]
+    u_rows = svc.recurrence_preview(10, f"user:{uid}")["rows"]
+    assert all_rows and a1_rows and a2_rows and u_rows
+    # the scoped reads see ONLY their own accounts' occurrences
+    assert all("AutoBuy" in r["account"] for r in a1_rows)
+    assert all("Other" in r["account"] for r in a2_rows)
+    assert {r["account"].split(" · ")[-1] for r in u_rows} == {"AutoBuy", "Other"}
+    # and the union of the account scopes is the whole store
+    assert len(a1_rows) + len(a2_rows) == len(all_rows)

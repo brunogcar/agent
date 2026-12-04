@@ -614,9 +614,17 @@ async def create_recurrence(request: Request):
 # ordering logic replayed without booking anything): the next N
 # materialization dates, amounts, accounts and projected cash, with ⚠️
 # warnings for underfunded same-day buys (openai #2 + deepseek F1).
+# [v2.1.0] ``scope`` — the preview is SCOPED like the rest of the
+# Agenda (the user's report: it used to read the whole store on every
+# account/user view; the account's own rules never had a private
+# preview). ``all`` keeps the store-wide read.
 @router.get("/recurrences/preview")
-def get_recurrence_preview(n: int = 10):
-    return JSONResponse(_svc.recurrence_preview(n))
+def get_recurrence_preview(n: int = 10, scope: str = "all"):
+    if not _SCOPE_RE.match(scope or ""):
+        return JSONResponse(
+            {"_error": "Escopo inválido — use all, user:<id> ou "
+                       "account:<id>."}, status_code=400)
+    return JSONResponse(_svc.recurrence_preview(n, scope))
 
 
 @router.put("/recurrences/{rule_id}")

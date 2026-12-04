@@ -522,6 +522,14 @@ def test_v2015_red_flags_view_detail_lines_and_analysis(tmp_path,
             "rows": rows, "has_warnings": True,
             "keyed": {"DRE": dre}}))
     monkeypatch.setattr(FS, "_fingerprint", staticmethod(lambda tk: None))
+    # [v2.1.0] determinism — the FCO/ROE analysis builders read the REAL
+    # annual walk (skills.cvm...annual), so a machine with synced DFPs
+    # (the user's) builds a real FCO analysis and the fallback below never
+    # runs. The fallback contract needs a machine with NO annual periods:
+    # patch the fetch (same shape the v2.0.16 twin below already pins).
+    monkeypatch.setattr(
+        "skills.cvm.financials.modes.annual.annual",
+        lambda **kw: {"status": "ok", "periods": []})
     out = FS().red_flags_view("PETR4")
     main = out["sections"][0]
     assert main["columns"][2] == "Detalhe e análise"

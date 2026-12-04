@@ -185,6 +185,35 @@ SCHEMA: list[dict[str, Any]] = [
                 "nas versões ETF, FII e BDR). Gerencie pelo ⚙️ no canto "
                 "superior direito do Painel.",
     },
+    # [v2.1.0] THE GRID PAINEL — the flat widget layout (the user's
+    # stated next direction, now landed): one settings key holding a
+    # flat list of {id, section, row, col, width} instead of the three
+    # per-section ordered lists above. The `id` is the STABLE GLOBAL
+    # identity (the data-painel-id every card already carries —
+    # macro:ibov vs ranking:ibov never collide), `section` is
+    # placement (macro/ticker/ranking/alert — an id survives moving
+    # anywhere on the grid), `row`/`col` are the desktop grid
+    # coordinates (mobile collapses to the saved order), and `width`
+    # is the size bucket: small = 1 coluna · medium = 2 · large = 3 ·
+    # full = a linha inteira. Until the first grid save this key reads
+    # empty and the Painel seeds itself from the three legacy lists
+    # (keeping the user's order); the first drag/⚙️ save persists it
+    # and the legacy lists sunset.
+    {
+        "key": "painel.layout", "section": "Painel",
+        "label": "Layout do grid",
+        "type": "layout",
+        "default": [],
+        "help": "O layout plano do Painel — uma linha por widget no "
+                "formato id,seção,linha,coluna,tamanho (ex.: "
+                "macro:selic_aa,macro,1,1,small · ticker:PETR4,ticker,"
+                "2,1,medium · ranking:ibov,ranking,4,1,medium · "
+                "alert:darfs,alert,5,1,medium). Tamanhos: small (1 "
+                "coluna) · medium (2) · large (3) · full (linha "
+                "inteira). Vazio = o Painel migra as listas antigas "
+                "na primeira carga; arraste os cards no próprio "
+                "Painel (ou use o ⚙️) para salvar o grid.",
+    },
     # [v2.0.18] The ⭐ Tickers Observados COLUMN manager (the user's
     # ask: "also make ⚙️ Gerenciar ⭐ management of only this box, to
     # add, remove and organize the columns") — which columns the
@@ -494,6 +523,52 @@ class SettingsService:
             if len(out) > 40:
                 return False, "Máximo de 40 itens."
             return True, out
+        if t == "layout":
+            # [v2.1.0] THE GRID PAINEL — the flat widget layout. Accepts
+            # a real list of {id, section, row, col, width} dicts (the
+            # Painel's own drag / the ⚙️ box) or the settings page's
+            # multi-line fallback string (one "id,section,row,col,width"
+            # per line — commas or pipes). Invalid lines/fields are
+            # dropped (never fail the whole save on one bad row); the
+            # ids are validated against the WIDGET UNIVERSE at render
+            # time (home.py), not here.
+            rows_raw: list[str] = []
+            if isinstance(value, list):
+                for x in value:
+                    if isinstance(x, dict):
+                        rows_raw.append("|".join(str(x.get(k) or "")
+                                                 for k in
+                                                 ("id", "section", "row",
+                                                  "col", "width")))
+                    elif isinstance(x, str):
+                        rows_raw.append(x)
+            elif isinstance(value, str):
+                rows_raw = re.split(r"[\r\n]+", value)
+            else:
+                return False, "Esperado o layout do grid (lista ou linhas)."
+            out_l: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for line in rows_raw:
+                parts = [p.strip() for p in re.split(r"[,|;]", line)
+                         if p.strip()]
+                if len(parts) != 5:
+                    continue           # a malformed line drops silently
+                wid, sec, row_s, col_s, width = parts
+                if (not wid or wid in seen_ids
+                        or sec not in ("macro", "ticker", "ranking", "alert")
+                        or width not in ("small", "medium", "large", "full")):
+                    continue
+                try:
+                    row = max(1, min(40, int(row_s)))
+                    col = max(1, min(24, int(col_s)))
+                except (TypeError, ValueError):
+                    continue
+                seen_ids.add(wid)
+                out_l.append({"id": wid[:40], "section": sec,
+                              "row": row, "col": col, "width": width})
+            if len(out_l) > 80:
+                return False, "Máximo de 80 widgets."
+            return True, out_l
         return False, "Tipo não suportado."
 
     # ── rendering ────────────────────────────────────────────────────────────

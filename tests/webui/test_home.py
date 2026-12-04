@@ -357,7 +357,7 @@ def test_cards_setting_selects_and_orders(tmp_path, monkeypatch):
 
     from webui.services.home import HomeService
     svc = HomeService()
-    svc._kpis = lambda: ([], None, None, None)    # no SGS/live reads here
+    svc._kpis = lambda keys=None: ([], None, None, None)    # no SGS/live reads here
     payload = svc._compute()
     assert [c["key"] for c in payload["cards"]] == ["baixas_bdr", "ibov"]
     assert payload["cards"][0]["title"] == "Maiores Quedas BDR"
@@ -383,7 +383,7 @@ def test_empty_cards_setting_renders_no_boxes(tmp_path, monkeypatch):
 
     from webui.services.home import HomeService
     svc = HomeService()
-    svc._kpis = lambda: ([], None, None, None)
+    svc._kpis = lambda keys=None: ([], None, None, None)
     payload = svc._compute()
     assert payload["cards"] == []
     assert len(payload["ticker_cards"]) == 3        # the default trio
@@ -448,7 +448,7 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
     monkeypatch.setattr(homemod, "_query_index",
                         lambda code: {"status": "error"})
     svc = HomeService()
-    svc._kpis = lambda: ([], None, None, None)
+    svc._kpis = lambda keys=None: ([], None, None, None)
     payload = svc._compute()
     assert [c["key"] for c in payload["kpi_catalog"]] == [
         "selic_aa", "selic_mercado_mes", "selic_mercado_12m",
@@ -706,7 +706,7 @@ def test_overview_memo_busts_on_a_settings_change(tmp_path, monkeypatch):
 
     from webui.services.home import HomeService
     svc = HomeService()
-    svc._kpis = lambda: ([], None, None, None)
+    svc._kpis = lambda keys=None: ([], None, None, None)
     first = svc.overview()
     assert len(first["cards"]) == 18                # the schema default
 
@@ -724,18 +724,20 @@ def test_overview_memo_busts_on_a_settings_change(tmp_path, monkeypatch):
 
 def test_the_painel_page_renders_the_manage_button(client):
     """dashboard.html carries the ⚙️ top-right button + the modal shell +
-    the THREE separate sets' slots (macro KPIs / tickers / rankings)."""
+    THE GRID slot ([v2.1.0] the three separate sets' slots became ONE
+    #home-grid — the flat painel.layout renderer's container)."""
     r = client.get("/webui")
     assert r.status_code == 200
     html = r.text
     assert 'id="home-manage-btn"' in html
     assert 'id="home-manage-modal"' in html
     assert "home-head-row" in html
-    # [v1.28.3] the three sets — separate slots, own grids
-    assert 'id="home-kpis"' in html
-    assert 'id="home-tickers"' in html
-    assert 'id="home-cards"' in html
-    assert "home-tk-grid" in html
+    # [v2.1.0] ONE grid — the three legacy slots are gone
+    assert 'id="home-grid"' in html
+    assert 'class="home-painel-grid"' in html
+    assert 'id="home-kpis"' not in html
+    assert 'id="home-tickers"' not in html
+    assert 'id="home-cards"' not in html
 
 
 def test_tools_page_renders_all_families(client):
@@ -1299,3 +1301,192 @@ def test_live_index_kpi_cards(tmp_path, monkeypatch):
     assert by_key["btc"]["value"] == "—"
     assert by_key["btc"].get("delta") is None
     assert live_note and "Bitcoin" in live_note
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [v2.1.0] THE GRID PAINEL — the flat layout (painel.layout) suite
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
+    """The ONE-TIME MIGRATION: with NO saved painel.layout the payload
+    seeds itself from the three legacy lists (the user's order kept) —
+    macro cards small, ticker cards medium, ranking cards medium (the
+    v2.0.x look), the alert cards appended at the end — packed at 8
+    columns by the same row-major first-fit the client speaks; the
+    legacy lists stay readable (the seed path) until the first save.
+    The BCB/DDM sync-stamp line is GONE from the payload (the user's
+    report: "no need for that here")."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(homemod, "_market_snapshot", _snap_fixture)
+    monkeypatch.setattr(homemod, "_query_index",
+                        lambda code: {"status": "error"})
+    from webui.services.settings import settings_service
+    assert settings_service().update({
+        "home.kpis": ["usd_brl", "tr"],
+        "home.ticker_kpis": ["BOVA11"],
+        "home.cards": ["ibov", "baixas"],
+    })["ok"]
+
+    from webui.services.home import HomeService
+    svc = HomeService()
+    svc._kpis = lambda keys=None: (
+        [{"key": k, "label": k, "value": "1"} for k in keys], None, None, None)
+    out = svc._compute()
+    lay = out["layout"]
+    # the seed keeps the user's order + the family defaults
+    assert [(e["id"], e["section"], e["width"]) for e in lay] == [
+        ("macro:usd_brl", "macro", "small"),
+        ("macro:tr", "macro", "small"),
+        ("ticker:BOVA11", "ticker", "medium"),
+        ("ranking:ibov", "ranking", "medium"),
+        ("ranking:baixas", "ranking", "medium"),
+        ("alert:darfs", "alert", "medium"),
+    ]
+    # packed at 8 columns: macro 1+1 → the ticker card wraps (1+2-1>2
+    # no — 1+2-1=2 ≤ 8: same row), the rankings wrap when they don't fit
+    assert [(e["row"], e["col"]) for e in lay] == [
+        (1, 1), (1, 2), (1, 3), (1, 5), (1, 7), (2, 1)]
+    # the alert family rides the payload (the ⚠️ DARF card) + the catalog
+    assert [c["key"] for c in out["alert_cards"]] == ["darfs"]
+    assert out["alert_catalog"] == [{"key": "darfs", "title": "⚠️ DARFs a pagar"}]
+    # the sync-stamp line is GONE (the live-chain note stays None-safe)
+    assert "kpis_freshness" not in out
+
+
+def test_v210_grid_packing_the_row_major_first_fit():
+    """The ONE placement algorithm (mirrored client-side in app.js):
+    widgets fill left→right, a widget that doesn't fit wraps, and a
+    `full` widget always owns its own row."""
+    from webui.services.home import _pack_layout
+
+    def _e(wid, width):
+        return {"id": wid, "section": "macro", "row": 0, "col": 0,
+                "width": width}
+
+    packed = _pack_layout([_e("a", "small"), _e("b", "medium"),
+                           _e("c", "small"), _e("d", "full"),
+                           _e("e", "large")], 4)
+    assert [(e["id"], e["row"], e["col"]) for e in packed] == [
+        ("a", 1, 1), ("b", 1, 2), ("c", 1, 4), ("d", 2, 1), ("e", 3, 1)]
+    # a wide widget that doesn't fit in the remaining columns wraps
+    packed2 = _pack_layout([_e("a", "medium"), _e("b", "medium"),
+                           _e("c", "medium")], 4)
+    assert [(e["row"], e["col"]) for e in packed2] == [
+        (1, 1), (1, 3), (2, 1)]
+
+
+def test_v210_saved_layout_drives_the_widgets(tmp_path, monkeypatch):
+    """The flat layout is the widget truth when saved: the per-section
+    slices (in flat order) drive WHICH cards build; unknown ids drop at
+    resolve; the ⚙️ box's catalogs keep riding the payload."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(homemod, "_market_snapshot", _snap_fixture)
+    monkeypatch.setattr(homemod, "_query_index",
+                        lambda code: {"status": "error"})
+    from webui.services.settings import settings_service
+    res = settings_service().update({"painel.layout": [
+        {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
+         "width": "small"},
+        {"id": "ticker:PETR4", "section": "ticker", "row": 1, "col": 2,
+         "width": "large"},
+        {"id": "ranking:ibov", "section": "ranking", "row": 2, "col": 1,
+         "width": "medium"},
+        {"id": "alert:darfs", "section": "alert", "row": 3, "col": 1,
+         "width": "full"},
+        {"id": "macro:nope", "section": "macro", "row": 9, "col": 9,
+         "width": "small"},          # unknown — drops at resolve
+        {"id": "bogus:xyz", "section": "macro", "row": 9, "col": 9,
+         "width": "small"},          # unknown family — drops too
+    ]})
+    assert res["ok"], res.get("errors")
+
+    from webui.services.home import HomeService
+    svc = HomeService()
+    got = {}
+
+    def _fake_kpis(keys=None):
+        got["macro"] = list(keys)
+        return ([{"key": k, "label": k, "value": "1"} for k in keys],
+                None, None, None)
+    svc._kpis = _fake_kpis
+    out = svc._compute()
+    # the macro slice drives the KPI build (the unknown key dropped)
+    assert got["macro"] == ["tr"]
+    # the layout keeps the saved entries (widths + coordinates), the
+    # unknown ids gone
+    assert [(e["id"], e["width"], e["row"], e["col"]) for e in out["layout"]] == [
+        ("macro:tr", "small", 1, 1),
+        ("ticker:PETR4", "large", 1, 2),
+        ("ranking:ibov", "medium", 2, 1),
+        ("alert:darfs", "full", 3, 1),
+    ]
+    # the widgets follow their slices
+    assert [t["ticker"] for t in out["ticker_cards"]] == ["PETR4"]
+    assert [c["key"] for c in out["cards"]] == ["ibov"]
+    assert [c["key"] for c in out["alert_cards"]] == ["darfs"]
+
+
+def test_v210_layout_change_busts_the_memo(tmp_path, monkeypatch):
+    """A painel.layout save busts the payload memo immediately (the
+    grid drag / the ⚙️ box must read back — not after the TTL)."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(homemod, "_market_snapshot", _snap_fixture)
+    monkeypatch.setattr(homemod, "_query_index",
+                        lambda code: {"status": "error"})
+    from webui.services.settings import settings_service
+    from webui.services.home import HomeService
+    svc = HomeService()
+    svc._kpis = lambda keys=None: ([], None, None, None)
+    first = svc.overview()
+    assert settings_service().update({"painel.layout": [
+        {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
+         "width": "small"}]})["ok"]
+    second = svc.overview()
+    assert second is not first       # recomputed, not the cached object
+    assert [e["id"] for e in second["layout"]] == ["macro:tr"]
+
+
+def test_v210_darf_card_lists_the_attention_months(tmp_path, monkeypatch):
+    """mistral's ⚠️ DARF card (~100% reuse of the IR payload): a taxed
+    month's DARF rides the card with its 🚨/⏰/⏳ flag + code + value +
+    vencimento (the user name when more than one user); an old,
+    unflagged, concluded month's DARF is noise and stays out; a store
+    without any IR data renders the honest empty card."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod, "_quotes_for",
+                        lambda tickers: {"status": "ok",
+                                         "session_date": "2026-11-21",
+                                         "symbols": []})
+    pf = pfmod.PortfolioService()
+    monkeypatch.setattr(pfmod, "_portfolio_service", pf)
+
+    from webui.services.home import HomeService
+    card = HomeService._alert_cards()[0]
+    assert card["key"] == "darfs"
+    assert card["items"] == []           # nothing yet — the quiet card
+    assert card["empty"]
+
+    # a taxed month: buy 1000@20 + sell 1000@25 (fev/2026) → DARF 6015
+    u = pf.create_user({"name": "Ana"})
+    assert u["ok"]
+    aid = pf.create_account({"user_id": u["user"]["id"], "name": "P"})["account"]["id"]
+    for body in (
+        {"account_id": aid, "ticker": "PETR4", "type": "buy",
+         "quantity": 1000, "price": 20.0, "fees": 0.0, "date": "2026-01-05"},
+        {"account_id": aid, "ticker": "PETR4", "type": "sell",
+         "quantity": 1000, "price": 25.0, "fees": 0.0, "date": "2026-02-10"},
+    ):
+        assert pf.create_tx(body)["ok"], body
+
+    card = HomeService._alert_cards()[0]
+    assert len(card["items"]) == 1
+    it = card["items"][0]
+    assert it["code"] == "6015"
+    assert it["value_br"] == "748,75"
+    assert it["due_br"]                  # the vencimento, BR-formatted
+    assert it["flag"] in ("🚨", "⏰", "⏳")   # overdue / soon / in progress
+    assert it["user"] == "Ana"
+    assert it["show_user"] is False      # one user — names stay out

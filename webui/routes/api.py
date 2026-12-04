@@ -422,14 +422,12 @@ def company_export_xlsx(ticker: Ticker):
         ws0.column_dimensions[get_column_letter(col)].width = width
 
     # ── Sheet 2: the ratios table, numeric where the spec allows ──
-    # [v2.0.10] The "Como foi calculado?" column joins (the external
-    # review's minimax 5): the 🧮 drilldown existed only in the browser
-    # — the export shipped just the tooltip and the standalone HTML
-    # only the title. The source/window/formula/missing-data line now
-    # travels with every export.
+    # [v2.1.0] the 🧮-drilldown column is GONE (the user's call: the
+    # Como-se-lê column already carries the same formula tooltip — the
+    # drilldown was its duplicate; the export keeps one column).
     ws = wb.create_sheet("Métricas")
     ws.append(["Grupo", "Métrica", "Valor", "Faixa", "Chave",
-               "Como se lê", "Como foi calculado?"])
+               "Como se lê"])
     for c in ws[1]:
         c.font = head_font
         c.fill = head_fill
@@ -444,7 +442,6 @@ def company_export_xlsx(ticker: Ticker):
                 chip.get("range") or "-",
                 m.get("key", ""),
                 m.get("tooltip", ""),
-                m.get("provenance", ""),
             ]
             ws.append(row)
             # [v2.0.8] Native numeric cell: the RAW value with the
@@ -456,8 +453,7 @@ def company_export_xlsx(ticker: Ticker):
                 cell = ws.cell(row=ws.max_row, column=3)
                 cell.value = float(m["value_num"])
                 cell.number_format = excel_format(spec)
-    for col, width in ((1, 22), (2, 40), (3, 18), (4, 34), (5, 22), (6, 60),
-                       (7, 70)):
+    for col, width in ((1, 22), (2, 40), (3, 18), (4, 34), (5, 22), (6, 60)):
         ws.column_dimensions[get_column_letter(col)].width = width
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions

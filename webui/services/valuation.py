@@ -987,11 +987,12 @@ class ValuationService:
         [v2.0.8] Bumped again (_v4 → _v5): value_num + spec on every
         row (the .xlsx export's native numeric cells).
         [v2.0.9] Bumped again (_v5 → _v6): provenance on every row
-        (the "Como foi calculado?" drilldown — the roadmap's openai #4:
-        the source, the date window, the formula and the missing-data
-        treatment, completing the tooltip's formula half).
+        (the "Como foi calculado?" drilldown).
+        [v2.1.0] Bumped again (_v6 → _v7): the provenance field is
+        GONE (the user's call — the ⓘ tooltip already carries the
+        formula; the drilldown was its duplicate).
         """
-        return self._cached_payload("valuation_all_v6", ticker,
+        return self._cached_payload("valuation_all_v7", ticker,
                                     lambda: self._build_all_metrics(ticker))
 
     def _build_all_metrics(self, ticker: str) -> dict[str, Any]:
@@ -1049,22 +1050,9 @@ class ValuationService:
                                 or self._liq_chip_for(key, val)
                                 or self._multiples_chip_for(key, val)
                                 or self._family_chip_for(key, val),
-                        # [v2.0.9] The "Como foi calculado?" drilldown
-                        # (the roadmap's openai #4): the source, the
-                        # date window, the formula (the tooltip's own
-                        # text) and the missing-data treatment — one
-                        # compact provenance line per metric.
-                        "provenance": (
-                            "Fonte: demonstrações da CVM (DFP anual + ITR "
-                            "trimestral) + cotação de fechamento B3 "
-                            "(cotahist). Janela: os últimos exercícios "
-                            "disponíveis da companhia. Cálculo: "
-                            + (self._tooltip_for(key, meta)
-                               or "razão contábil do registro")
-                            + ". Dados faltantes: a métrica fica vazia "
-                            "(—) quando as demonstrações de origem não "
-                            "existem — ausência, nunca zero."
-                        ),
+                        # [v2.0.9→v2.1.0] the "provenance" drilldown came
+                        # and went: the ⓘ tooltip carries the formula —
+                        # the duplicate is gone (the user's call).
                     })
         except Exception as e:
             return {"ticker": tk, "_error": str(e)}

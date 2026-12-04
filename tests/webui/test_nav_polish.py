@@ -135,33 +135,51 @@ def test_pane_loading_http_fragment(client):
 def test_macro_kpi_grid_half_a_ticker_card():
     """[v2.0.7] The user's CLARIFIED rule — "I didn't say to make them
     match — extend it so 2 📈 KPIs macro fit the same space as 1 📊 KPIs
-    de tickers" (the v2.0.6 1:1 match was wrong): a SHARED column system
-    — both grids on repeat(var(--home-cols), 1fr), the ticker card
-    spanning 2, the SAME --space-4 gap (the arithmetic's other half);
-    syncHomeGrids() in app.js sets --home-cols from the container width;
-    the phone rule 2-columns the pair (ticker spans both = full width)."""
+    de tickers" (the v2.0.6 1:1 match was wrong): a SHARED column system —
+    [v2.1.0] THE GRID PAINEL: the three grids are ONE grid
+    (.home-painel-grid) on repeat(var(--home-cols), 1fr); the macro card
+    spans 1 column (the small bucket), the ticker card 2 (medium) — 2
+    macro + 1 gap = 1 ticker, the arithmetic kept; syncHomeGrids() in
+    app.js sets --home-cols from the container width; the phone rule
+    collapses to ONE column stacked in the saved order (the coordinates
+    are desktop-only)."""
     css = APP_CSS.read_text(encoding="utf-8")
-    # the SHARED rule: both grids, the same column count + the same gap
-    shared = re.search(
-        r"\.home-kpis \.kpi-grid,\s*\.home-tk-grid\s*\{[^}]*\}", css)
-    assert shared, "the shared home-grids rule missing"
-    assert "repeat(var(--home-cols, 8), 1fr)" in shared.group(0)
-    assert "gap: var(--space-4)" in shared.group(0)
-    # the ticker card spans TWO columns (2 macro + 1 gap = 1 ticker)
-    span = re.search(r"\.home-tk-card\s*\{[^}]*\}", css)
-    assert span and "span 2" in span.group(0)
+    # THE GRID rule: one grid, the shared column count
+    grid = re.search(r"\.home-painel-grid\s*\{[^}]*\}", css)
+    assert grid, "the home-painel-grid rule missing"
+    assert "repeat(var(--home-cols, 8), 1fr)" in grid.group(0)
+    # the size BUCKETS: small = 1 col, medium = 2 (2 macro + 1 gap = 1
+    # ticker — the arithmetic's other half), large = 3, full = the row
+    assert re.search(r"\.painel-w-small\s*\{[^}]*span 1[^}]*\}", css)
+    assert re.search(r"\.painel-w-medium\s*\{[^}]*span 2[^}]*\}", css)
+    assert re.search(r"\.painel-w-large\s*\{[^}]*span 3[^}]*\}", css)
+    assert re.search(r"\.painel-w-full\s*\{[^}]*1 / -1[^}]*\}", css)
+    # the sibling-derived height math RETIRED (the buckets own the sizes)
+    assert "--home-tk-h" not in css
+    assert "--home-kpi-h" not in css
+    assert "--home-rank-h" not in css
+    # the per-type heights: the macro card compact (vertical centering
+    # kept from v2.0.6), the ticker card the fixed 300px floor (the
+    # 52-week bar + the 2×2 meta), the ranking card auto (no stretch)
+    card = re.search(r"#home-grid \.kpi-card\s*\{[^}]*\}", css)
+    assert card and "justify-content: center" in card.group(0)
+    assert "min-height: 92px" in card.group(0)
+    tk = re.search(r"\.home-tk-card\s*\{[^}]*\}", css)
+    assert tk and "height: 300px" in tk.group(0)
     # the JS side: syncHomeGrids derives 2K columns from the 300px floor
     js = APP_JS.read_text(encoding="utf-8")
     assert "function syncHomeGrids" in js
     assert "--home-cols" in js
     assert "ResizeObserver" in js
-    # the card body: vertical centering (kept from v2.0.6)
-    card = re.search(r"\.home-kpis \.kpi-card\s*\{[^}]*\}", css)
-    assert card and "justify-content: center" in card.group(0)
-    # the phone rule: 2 columns (two macro per row, ticker spans both)
+    assert "function packPainelLayout" in js
+    assert "function applyPainelLayout" in js
+    # the phone rule: the grid COLLAPSES to one column in the saved
+    # order (the !important pair overrides the inline coordinates)
     mob = re.search(r"@media \(max-width: 520px\)\s*\{[^@]*", css)
     assert mob, "520px media block missing"
     assert "--home-cols: 2" in mob.group(0)
+    assert "grid-column: 1 / -1 !important" in mob.group(0)
+    assert "grid-row: auto !important" in mob.group(0)
 
 
 # ── 4. The drag-and-drop reorder ─────────────────────────────────────────────
@@ -239,6 +257,6 @@ def test_static_version_bumped():
     [v2.0.17] external-review round: pure-short Alocação rows, the
     Agenda's 30-day lower bound, the PT-BR validation strings)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=120" in base
-    assert "app.js?v=120" in base
+    assert "app.css?v=121" in base
+    assert "app.js?v=121" in base
     assert "?v=102" not in base

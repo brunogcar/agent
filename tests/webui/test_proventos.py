@@ -655,3 +655,58 @@ def test_v2015_dva_table_order_is_explicitly_oldest_first(monkeypatch):
         first = r["sections"][0]
         fy = [str(row[0]) for row in first["rows"]]
         assert fy == sorted(fy, reverse=True), f"{order}: {fy}"
+
+
+# ── [v2.1.0] the mensal charts' raw fields + the restored overview charts ──────
+
+def test_v210_mensal_raw_fields_and_the_restored_overview_charts():
+    """[v2.1.0] (1) The Mensal rows carry the RAW numbers the charts read
+    (div/jcp/rend/total in R$/ação + yield as the raw fraction — the
+    client used to re-parse the PT-BR chip strings; the 12-month axis
+    needs them). (2) The Visão Geral's aggregation charts are BACK (the
+    user's call: "restore charts to visao geral, as they are ment to
+    ALL period recorded") — Proventos por Ano (stacked, every recorded
+    year) + Sazonalidade dos Pagamentos (12 months over the whole
+    history)."""
+    import time as _t
+    from webui.services.proventos import ProventosService
+    svc = ProventosService()
+    from datetime import date as _d
+    y = _d.today().year
+    events = [
+        _prov_event(f"{y}-02-10", f"{y}-02-20", 1.0),
+        _prov_event(f"{y}-08-10", f"{y}-08-20", 2.0, "JCP"),
+        _prov_event(f"{y-1}-05-10", f"{y-1}-05-20", 3.0),
+    ]
+    svc._events_cache["TEST9"] = (_t.monotonic(), events)
+    svc._price_map = lambda *a, **k: ([], [])
+
+    res = svc.mensal("TEST9")
+    rows = res["months"][str(y)]
+    fev = next(r for r in rows if r["label"] == "fev")
+    # the raw numbers: div 1,00 · jcp 0 · total 1,00 · yield None (no
+    # price map → no yield_raw, never an invented 0)
+    assert fev["div_raw"] == 1.0 and fev["jcp_raw"] == 0.0
+    assert fev["rend_raw"] == 0.0 and fev["total_raw"] == 1.0
+    assert fev["yield_raw"] is None
+    ago = next(r for r in rows if r["label"] == "ago")
+    assert ago["jcp_raw"] == 2.0 and ago["total_raw"] == 2.0
+
+    # (2) the overview charts are BACK — every recorded year stacked +
+    # the 12-month seasonality over the whole history
+    ov = svc.overview("TEST9")
+    charts = {s.get("title"): s for s in ov["sections"]
+              if s.get("type") == "chart"}
+    by_year = charts["Proventos por Ano (R$/ação)"]
+    assert [str(yy) for yy in (y - 1, y)] == by_year["chart_data"]["data"]["labels"]
+    ds = {d["label"]: d["data"] for d in
+          by_year["chart_data"]["data"]["datasets"]}
+    assert ds["Dividendo"] == [3.0, 1.0]
+    assert ds["JCP"] == [0.0, 2.0]
+    saz = charts["Sazonalidade dos Pagamentos (R$/ação)"]
+    data = saz["chart_data"]["data"]["datasets"][0]["data"]
+    assert len(data) == 12
+    assert data[1] == 1.0          # fev (current year)
+    assert data[4] == 3.0          # mai (last year)
+    assert data[7] == 2.0          # ago
+    assert sum(data) == 6.0

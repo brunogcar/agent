@@ -21,35 +21,20 @@
   {# [v1.19] THE LANDING REDESIGN — the sync table that used to open this
      page is GONE (the full panel lives on the Sincronização page; a
      compact collapsed box now sits at the VERY BOTTOM), and so are the
-     three hardcoded company suggestions. The page answers "where does
-     Brazil stand?" instead — [v1.28.3] THREE separate sets, per
-     the user's review:
-       (1) KPIs macro — the small boxes (home.kpis order; the ⚙️ box
-           organizes/hides/adds; the catalog adds the Mercado families'
-           options: CDI, Meta Selic, INPC, Poupança), painted by
-           loadHomeData() from GET /api/webui/home.
-       (2) KPIs de tickers — #home-tickers below, its OWN medium grid.
-       (3) Cards de ranking — #home-cards, full size. #}
-  <div id="home-kpis" class="home-kpis">
-    {% include "partials/_pane_loading.html" %}
-  </div>
-
-  {# [v1.28.3] The SECOND set — the ticker KPI cards (ETFs, BDRs,
-     ações, FIIs; home.ticker_kpis order) in their OWN grid: ranking-card
-     width, MEDIUM length ("in length a bit bigger to display more info,
-     bigger than before, smaller than now") — the price pill (the Ações
-     22-range palette), the 52-week position bar, Máx/Mín 52 sem and the
-     day's volume. Never stretched alongside the ranking boxes. #}
-  <div id="home-tickers" class="home-tk-grid">
-    {% include "partials/_pane_loading.html" %}
-  </div>
-
-  {# [v1.28.3] The THIRD set — the ranking boxes at FULL size
-     (home.cards order — Top 10 IBOV/SMLL by weight; Mais Negócios,
-     Maiores Volumes, Maiores Altas/Baixas, the BDR altas/QUEDAS slices
-     from the latest cotahist session). Every price wears the palette
-     pill. Same payload, same loader. #}
-  <div id="home-cards" class="home-grid">
+     three hardcoded company suggestions.
+     [v1.28.3] THREE separate sets, per the user's review: (1) KPIs
+     macro (small boxes), (2) KPIs de tickers (medium), (3) Cards de
+     ranking (full size) — painted by loadHomeData() from GET
+     /api/webui/home.
+     [v2.1.0] THE GRID PAINEL — the three sections are ONE GRID now
+     (the user's stated next direction, landed): every widget (macro ·
+     ticker · ranking · alert) places on ONE flat layout
+     (``painel.layout`` — {id, section, row, col, width}), rendered by
+     loadHomeData() into #home-grid; the ⠿ drag moves any card anywhere
+     (cross-section included), the size buckets (small/medium/large/
+     full) replace the old per-section height math, and the mobile
+     breakpoint stacks everything in the saved order. #}
+  <div id="home-grid" class="home-painel-grid">
     {% include "partials/_pane_loading.html" %}
   </div>
 

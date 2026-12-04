@@ -117,6 +117,7 @@ is a launcher).
 """
 from __future__ import annotations
 
+import json
 import threading
 import time
 from typing import Any
@@ -396,6 +397,115 @@ def _cards_setting() -> list[str]:
     return [k for k in raw if k in _CARD_TITLES]
 
 
+# ── [v2.1.0] THE GRID PAINEL — the flat widget layout ───────────────────────
+# The user's stated next direction, landed: ONE settings key (painel.layout)
+# holding a flat list of {id, section, row, col, width} instead of the three
+# per-section ordered lists. The `id` is the STABLE GLOBAL identity every
+# card already carries (data-painel-id — macro:ibov vs ranking:ibov never
+# collide), `section` is placement (macro/ticker/ranking/alert — an id
+# survives moving anywhere on the grid), `row`/`col` are the DESKTOP grid
+# coordinates (mobile collapses to the saved order; the client re-packs at
+# the live column count when the saved coordinates overflow), and `width`
+# is the size bucket replacing the sibling-derived px-var height math
+# (--home-tk-h/--home-kpi-h/--home-rank-h retire with it):
+#   small  = 1 column  · the macro cards' size (compact height)
+#   medium = 2 columns · the ticker cards' size (~300px height)
+#   large  = 3 columns · a wide read
+#   full   = the whole row
+# Until the first grid save the key reads EMPTY and the seed below migrates
+# the three legacy lists ONCE (keeping the user's order); after the first
+# drag/⚙️ save the flat layout is the truth and the legacy lists sunset.
+_BUCKET_SPAN = {"small": 1, "medium": 2, "large": 3}
+
+# The alert-cards catalog (the fourth widget family — the Painel's own
+# attention surface; ids ride as alert:<key>).
+_ALERT_CATALOG: list[tuple[str, str]] = [
+    ("darfs", "⚠️ DARFs a pagar"),
+]
+
+
+def _layout_setting() -> list[dict[str, Any]]:
+    """The stored painel.layout — validated entries, [] when unset."""
+    raw = settings_service().get("painel.layout") or []
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for e in raw:
+        if not isinstance(e, dict):
+            continue
+        wid = str(e.get("id") or "").strip()
+        sec = str(e.get("section") or "").strip()
+        width = str(e.get("width") or "").strip()
+        if (not wid or wid in seen
+                or sec not in ("macro", "ticker", "ranking", "alert")
+                or width not in ("small", "medium", "large", "full")):
+            continue
+        try:
+            row = max(1, min(40, int(e.get("row") or 1)))
+            col = max(1, min(24, int(e.get("col") or 1)))
+        except (TypeError, ValueError):
+            continue
+        seen.add(wid)
+        out.append({"id": wid, "section": sec, "row": row,
+                    "col": col, "width": width})
+    return out
+
+
+def _pack_layout(entries: list[dict[str, Any]],
+                 cols: int = 8) -> list[dict[str, Any]]:
+    """Row-major first-fit packing — the ONE placement algorithm both the
+    seed and the client's drag reflow speak: widgets fill left→right, a
+    widget that doesn't fit in the remaining columns wraps to the next
+    row, a `full` widget always owns its own row. The order of the list
+    IS the order of the grid (and the mobile stack)."""
+    cols = max(2, int(cols or 8))
+    row, col = 1, 1
+    for e in entries:
+        span = cols if e.get("width") == "full" else \
+            _BUCKET_SPAN.get(e.get("width") or "medium", 2)
+        if span >= cols:                       # full (or a wider-than-grid)
+            if col > 1:
+                row += 1
+            e["row"], e["col"] = row, 1
+            row += 1
+            col = 1
+            continue
+        if col + span - 1 > cols:
+            row += 1
+            col = 1
+        e["row"], e["col"] = row, col
+        col += span
+    return entries
+
+
+def _seed_layout() -> list[dict[str, Any]]:
+    """The one-time MIGRATION — reads the three legacy lists (the
+    _DEFAULT_UPGRADES-evolved values the v2.0.x Painel served), keeps the
+    user's order, and seeds default grid positions: the macro cards first
+    (small — the compact row), the ticker cards next (medium), the ranking
+    cards after (medium — the v2.0.x look, one ranking card ≈ one ticker
+    card wide), and the alert cards at the end (medium). Packed at the 8
+    columns of a typical desktop; the client re-packs at the live count
+    when the window is narrower. The legacy lists stay READABLE (delete
+    painel.layout and the Painel re-seeds from them) — but the first grid
+    save makes the flat layout the truth."""
+    entries: list[dict[str, Any]] = []
+    for k in _kpis_setting():
+        entries.append({"id": f"macro:{k}", "section": "macro",
+                        "row": 0, "col": 0, "width": "small"})
+    for tk in _ticker_kpis():
+        entries.append({"id": f"ticker:{tk}", "section": "ticker",
+                        "row": 0, "col": 0, "width": "medium"})
+    for k in _cards_setting():
+        entries.append({"id": f"ranking:{k}", "section": "ranking",
+                        "row": 0, "col": 0, "width": "medium"})
+    for k, _t in _ALERT_CATALOG:
+        entries.append({"id": f"alert:{k}", "section": "alert",
+                        "row": 0, "col": 0, "width": "medium"})
+    return _pack_layout(entries)
+
+
 def _card_rows() -> int:
     """[v1.20] Rows per ranking card — the home.card_rows SETTING
     (default 10; clamped to the schema's 5-25 range)."""
@@ -478,8 +588,10 @@ class HomeService:
     ranking-card set (FLAT, no ticker)."""
 
     # ── KPI row (BCB SGS + the DDM families — the home.kpis catalog) ────────
-    def _kpis(self) -> tuple[list[dict[str, Any]], str | None]:
-        """(kpis, degradation-note-or-None).
+    def _kpis(self, keys: list[str] | None = None
+              ) -> tuple[list[dict[str, Any]], str | None,
+                         str | None, str | None]:
+        """(kpis, note, freshness, live-note).
 
         [v1.28.3] home.kpis owns WHICH cards render and in WHAT
         ORDER (the ⚙️ Gerenciar Painel box); the seven v1.21 entries keep
@@ -495,8 +607,12 @@ class HomeService:
         longer hides the INPC/Poupança cards that don't depend on it.
         The kpis_note keeps its v1.19 role: the visible line under the
         row when the SGS block is fully down.
+
+        [v2.1.0] ``keys`` — the GRID's macro order (the layout's
+        macro:* ids, in flat order). None reads the legacy list (the
+        seed path).
         """
-        enabled = _kpis_setting()
+        enabled = list(keys) if keys is not None else _kpis_setting()
         need = set(enabled)
 
         # ── [v2.0.18] The LIVE index/crypto reads — ONE chain call for
@@ -1130,7 +1246,8 @@ class HomeService:
             return _KIND_BY_BDI[bdi_code]
         return "BDR" if _is_bdr(ticker) else "Ativo"
 
-    def _ticker_cards(self, quotes: dict | None) -> list[dict[str, Any]]:
+    def _ticker_cards(self, quotes: dict | None,
+                       tickers: list[str] | None = None) -> list[dict[str, Any]]:
         """One quote card per home.ticker_kpis entry — close + signed
         day % + the 52-week range + the day volume, ANY share-like
         instrument (ações, FIIs, ETFs, BDRs).
@@ -1148,8 +1265,18 @@ class HomeService:
         degraded card with "—" cells (per-card degradation, the house
         rule). The 52-week range rides ONE range_52w() call for the
         whole list.
+
+        [v2.1.0] ``tickers`` — the GRID's ticker order (the layout's
+        ticker:* ids, in flat order). None reads the legacy list (the
+        seed path).
         """
-        tickers = _ticker_kpis()
+        if tickers is None:
+            tickers = _ticker_kpis()
+        else:
+            # the same shape guard the legacy read applies (typos drop)
+            seen: set[str] = set()
+            tickers = [t for t in (str(x).strip().upper() for x in tickers)
+                       if _TICKER_RE.match(t) and not (t in seen or seen.add(t))]
         if not tickers:
             return []
 
@@ -1382,6 +1509,71 @@ class HomeService:
                 + [pair[0] for pair in mover_pairs]
                 + [pair[1] for pair in mover_pairs])
 
+    # ── [v2.1.0] THE ALERT CARDS — the grid's fourth widget family ──────────
+    # mistral's review suggestion (~100% reuse of the IR payload): "a
+    # Painel card listing open DARFs (code · valor · vencimento) with the
+    # 🚨/⏰ flags, linking to the IR subtab — a DARF due in 5 days should
+    # not require opening Carteira → IR". The first cross-family citizen
+    # of the flat layout (alert:darfs), seeded at the END of the grid so
+    # the macro row still opens the page; drag it wherever it belongs.
+    @staticmethod
+    def _alert_cards() -> list[dict[str, Any]]:
+        def _empty_card(items: list[dict[str, Any]]) -> dict[str, Any]:
+            return {"key": "darfs", "title": "⚠️ DARFs a pagar",
+                    "subtitle": "Estimativa — o app não acompanha recibo",
+                    "href": "/webui/carteira",
+                    "items": items,
+                    "empty": "Nenhum DARF a pagar — nada vencido ou a "
+                             "vencer. Os DARFs estimados de cada mês "
+                             "aparecem aqui quando o vencimento chega.",
+                    "tooltip": "Os DARFs estimados do 🧾 IR (mês a mês) "
+                               "que pedem atenção: 🚨 vencimento já "
+                               "passou (confira se já pagou) · ⏰ vence "
+                               "nos próximos 10 dias · ⏳ o mês em curso "
+                               "ainda se move. Clique para abrir a "
+                               "Carteira → 👤 usuário → 🧾 IR."}
+        try:
+            from webui.services.ir_helper import ir_report
+            rep = ir_report("all")
+        except Exception:
+            # a store-less / broken IR walk never blanks the Painel —
+            # the empty card renders (per-card degradation, house rule)
+            return [_empty_card([])]
+        items: list[dict[str, Any]] = []
+        multi = len(rep.get("users") or []) > 1
+        for u in rep.get("users") or []:
+            for m in u.get("months") or []:
+                if not m.get("darfs"):
+                    continue
+                # only the months that ASK for attention: overdue 🚨 /
+                # soon ⏰ (the flags the IR table itself wears) + the
+                # month still in progress ⏳ — an old unflagged month's
+                # unpaid DARF would be noise forever (the app has no
+                # payment registry).
+                att = m.get("darf_attention")
+                if att not in ("overdue", "soon") and not m.get("in_progress"):
+                    continue
+                flag = ("🚨" if att == "overdue"
+                        else "⏰" if att == "soon" else "⏳")
+                due_iso = str(m.get("due_date") or "")
+                due_br = (f"{due_iso[8:10]}/{due_iso[5:7]}/{due_iso[:4]}"
+                          if len(due_iso) >= 10 else due_iso)
+                for d in m.get("darfs") or []:
+                    items.append({
+                        "flag": flag,
+                        "code": str(d.get("code") or ""),
+                        "value_br": str(d.get("value_br") or ""),
+                        "due_br": due_br,
+                        "month_br": str(m.get("month_br") or ""),
+                        "user": str(u.get("user_name") or ""),
+                        "show_user": multi,
+                        "sort": (due_iso, str(d.get("code") or "")),
+                    })
+        # soonest due first, capped at 5 (the card is a glance, not a
+        # ledger — the IR table is the ledger)
+        items.sort(key=lambda x: x["sort"])
+        return [_empty_card(items[:5])]
+
     # ── the landing payload ─────────────────────────────────────────────────
     def __init__(self) -> None:
         # [v1.19 fix 1] TTL memoization state — see _cache_ttl().
@@ -1396,8 +1588,9 @@ class HomeService:
         self._cache_settings: tuple[Any, ...] | None = None
 
     def overview(self) -> dict[str, Any]:
-        """One call, one screen: macro KPIs + ticker cards + the managed
-        ranking-card set.
+        """One call, one screen: THE GRID — every widget on one flat
+        layout (macro KPIs + ticker cards + ranking cards + alert
+        cards), placed by ``painel.layout``.
 
         [v1.19 fix 1] Memoized for home.cache_seconds (the v1.20 setting;
         60s default) under a lock (single-flight): concurrent loads
@@ -1405,11 +1598,15 @@ class HomeService:
         payload only changes on sync. [v1.20] A settings change (rows /
         TTL) invalidates the memo immediately. [v1.28.3] …and so does
         any ticker_kpis/cards change (the Gerenciar box's saves).
+        [v2.1.0] …and so does any painel.layout change (the grid drag /
+        the ⚙️ box — the flat layout is the widget truth now).
         """
         with self._lock:
             current = (_card_rows(), _cache_ttl(),
                        tuple(_ticker_kpis()), tuple(_cards_setting()),
-                       tuple(_kpis_setting()))
+                       tuple(_kpis_setting()),
+                       json.dumps(_layout_setting(),
+                                  sort_keys=True, ensure_ascii=False))
             if (self._cache is not None
                     and current == self._cache_settings
                     and time.monotonic() - self._cached_at < current[1]):
@@ -1421,16 +1618,67 @@ class HomeService:
             return payload
 
     def _compute(self) -> dict[str, Any]:
-        kpis, kpis_note, kpis_freshness, kpis_live_note = self._kpis()
+        # ── [v2.1.0] THE GRID RESOLUTION ──────────────────────────────────
+        # The flat layout is the widget truth when saved: its ids drive
+        # WHICH cards build and their order (the per-section slices of the
+        # flat list, in flat order). Unset/empty → the ONE-TIME MIGRATION
+        # seeds from the three legacy lists (the user's order kept) +
+        # the alert cards appended — the seed the renderer re-packs at
+        # the live column count when the window is narrower than the
+        # packed 8. Unknown ids in a saved layout drop at resolve (a
+        # removed ticker / a renamed card never breaks the grid).
+        layout_stored = _layout_setting()
+        if layout_stored:
+            macro_keys = [e["id"][len("macro:"):]
+                         for e in layout_stored
+                         if e["id"].startswith("macro:")
+                         and e["id"][len("macro:"):] in _KPI_TITLES]
+            ticker_ids = [e["id"][len("ticker:"):]
+                         for e in layout_stored
+                         if e["id"].startswith("ticker:")]
+            card_keys = [e["id"][len("ranking:"):]
+                         for e in layout_stored
+                         if e["id"].startswith("ranking:")
+                         and e["id"][len("ranking:"):] in _CARD_TITLES]
+            alert_keys = [e["id"][len("alert:"):]
+                          for e in layout_stored
+                          if e["id"].startswith("alert:")
+                          and any(e["id"][len("alert:"):] == k
+                                  for k, _t in _ALERT_CATALOG)]
+            known = ({f"macro:{k}" for k in macro_keys}
+                     | {f"ticker:{t}" for t in ticker_ids}
+                     | {f"ranking:{k}" for k in card_keys}
+                     | {f"alert:{k}" for k in alert_keys})
+            layout = [dict(e) for e in layout_stored if e["id"] in known]
+        else:
+            # the seed — the legacy lists (order kept) + the alerts
+            layout = _seed_layout()
+            macro_keys = [e["id"][len("macro:"):] for e in layout
+                          if e["id"].startswith("macro:")]
+            ticker_ids = [e["id"][len("ticker:"):] for e in layout
+                          if e["id"].startswith("ticker:")]
+            card_keys = [e["id"][len("ranking:"):] for e in layout
+                         if e["id"].startswith("ranking:")]
+            alert_keys = [e["id"][len("alert:"):] for e in layout
+                          if e["id"].startswith("alert:")]
+
+        # [v2.1.0] the BCB/DDM sync-stamp line is GONE from the Painel
+        # (the user's report: "no need for that here") — the freshness
+        # reads live on the Sincronização page + the sync box at the
+        # bottom; the live chain's own degradation note stays.
+        kpis, kpis_note, _kpis_freshness, kpis_live_note = self._kpis(
+            macro_keys)
         snap = _market_snapshot()          # ONE call — quotes + rankings
         quotes = self._quotes(snap)
-        ticker_cards = self._ticker_cards(quotes)
+        ticker_cards = self._ticker_cards(quotes, ticker_ids)
 
         # [v1.28.3] home.cards owns WHICH ranking boxes render and in
         # what ORDER (the ⚙️ Gerenciar Painel box; unknown keys dropped
         # at read). The two b3-index cards build on demand; the six
         # cotahist cards come from the one _ranking_cards() pass — both
         # wrapped as zero-arg callables so the loop below is uniform.
+        # [v2.1.0] the card_keys order is the GRID's ranking order (the
+        # layout's ranking:* slice) when a layout is saved.
         rank = {c["key"]: (lambda c=c: c)
                 for c in self._ranking_cards(snap)}
         builders: dict[str, Any] = {
@@ -1438,7 +1686,12 @@ class HomeService:
             "smll": lambda: self._index_card("SMLL", "SMLL · Top 10", quotes),
             **rank,
         }
-        cards = [builders[k]() for k in _cards_setting() if k in builders]
+        cards = [builders[k]() for k in card_keys if k in builders]
+
+        # [v2.1.0] the alert cards (the grid's fourth family — the ⚠️
+        # DARF card first); the layout's alert slice picks which show.
+        alert_all = self._alert_cards()
+        alert_cards = [c for c in alert_all if c["key"] in alert_keys]
 
         out: dict[str, Any] = {"status": "ok", "kpis": kpis,
                                "kpi_catalog": [{"key": k, "title": t}
@@ -1446,11 +1699,16 @@ class HomeService:
                                "ticker_cards": ticker_cards,
                                "cards": cards,
                                "card_catalog": [{"key": k, "title": t}
-                                                for k, t in _CARD_CATALOG]}
+                                                for k, t in _CARD_CATALOG],
+                               # [v2.1.0] THE GRID — the resolved flat
+                               # layout + the alert family's cards +
+                               # the catalog (the ⚙️ box's ⚠️ section).
+                               "layout": layout,
+                               "alert_cards": alert_cards,
+                               "alert_catalog": [{"key": k, "title": t}
+                                                  for k, t in _ALERT_CATALOG]}
         if kpis_note:
             out["kpis_note"] = kpis_note
-        if kpis_freshness:
-            out["kpis_freshness"] = kpis_freshness
         if kpis_live_note:
             # [v2.0.18] the live chain's own degradation line (rides
             # beside kpis_note — one names the SYNC sources, this one

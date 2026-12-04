@@ -559,8 +559,23 @@ def _user_rows(user: dict, accounts: list[dict],
             for cls, s in sorted(clss.items())}
         for y, clss in class_years.items()}
     available_years = sorted(years, reverse=True)
+    # [v2.1.0] mistral — the "Prejuízos a compensar" saldo HOJE strip:
+    # the pools are the engine's most valuable state and today only
+    # appear scattered as carry_after cells. The FINAL carry_s/carry_d
+    # (the pools after the last month walked — computed BEFORE the
+    # year filter in ir_report, so a filtered view still reads the
+    # true balance) are the one-glance answer.
     return {"user_id": user.get("id"), "user_name": user.get("name"),
             "months": rows, "years": year_rows,
+            "carry_now": {
+                "swing": round(carry_s, 2),
+                "day": round(carry_d, 2),
+                "total": round(carry_s + carry_d, 2),
+                "swing_br": _brl(carry_s),
+                "day_br": _brl(carry_d),
+                "total_br": _brl(carry_s + carry_d),
+                "any": bool(carry_s > 0.005 or carry_d > 0.005),
+            },
             "class_years": class_out,
             "available_years": available_years}
 

@@ -756,13 +756,82 @@ class ProventosService:
             "right_rows": _ev_rows(next_ev),
         }]
 
-        # ── [v2.0.20] THE AGGREGATION CHARTS MOVED OUT (the user's ask:
-        # "with that we can remove charts from …/proventos that displays
-        # for current year") — the per-year/per-month aggregations now
-        # live in their OWN subtabs (Anual: per-year + composition;
-        # Mensal: per-month for the selected year). The Visão Geral
-        # keeps the KPI cards, the two_column and the Yield TTM series
-        # (the one chart Mensal does NOT cover).
+        # ── [v2.1.0] THE AGGREGATION CHARTS ARE BACK on the Visão Geral
+        # (the user's call: "also you can restore charts to visao geral,
+        # as they are ment to ALL period recorded") — the per-year and
+        # the 12-month aggregations ride BOTH surfaces: here they read
+        # the WHOLE recorded history (the point of this tab), while the
+        # Mensal subtab re-cuts the selected year month by month.
+
+        # ── chart: Proventos por Ano (stacked) — the whole history ──
+        by_type = {k: [] for k in ("div", "jcp", "rend", "at_monetaria", "rest", "outros")}
+        for y in years:
+            totals = self._type_totals(events, y)
+            for k in by_type:
+                by_type[k].append(round(totals.get(k, 0.0), 6))
+        sections.append({
+            "type": "chart",
+            "title": "Proventos por Ano (R$/ação)",
+            "description": "Total distribuído por ação em cada ano, agrupado "
+                           "por data-ex e empilhado por tipo (Dividendo, JCP, "
+                           "Rendimento) — TODO o histórico gravado (a API da "
+                           "B3 entrega a janela recente; o sync acumula as "
+                           "janelas passadas, e a visão declarada por "
+                           "exercício está na aba Anual).",
+            "chart_data": {
+                "type": "bar",
+                "data": {
+                    "labels": [str(y) for y in years],
+                    "datasets": [
+                        {"label": "Dividendo", "data": by_type["div"],
+                         "backgroundColor": _C_DIVIDENDO, "borderWidth": 0},
+                        {"label": "JCP", "data": by_type["jcp"],
+                         "backgroundColor": _C_JCP, "borderWidth": 0},
+                        {"label": "Rendimento", "data": by_type["rend"],
+                         "backgroundColor": _C_RENDIMENTO, "borderWidth": 0},
+                        {"label": "Atual. Monetária", "data": by_type["at_monetaria"],
+                         "backgroundColor": _C_ATM, "borderWidth": 0},
+                        {"label": "Restituição", "data": by_type["rest"],
+                         "backgroundColor": _C_REST, "borderWidth": 0},
+                        {"label": "Outros", "data": by_type["outros"],
+                         "backgroundColor": _C_OUTROS, "borderWidth": 0},
+                    ],
+                },
+                "options": {"scales": {
+                    "x": {"stacked": True},
+                    "y": {"stacked": True, "beginAtZero": True},
+                }},
+            },
+        })
+
+        # ── chart: Sazonalidade mensal — the whole history ──
+        month_totals = [0.0] * 12
+        for e in events:
+            if e["event_date"] and len(e["event_date"]) >= 7 and e["rate"] is not None:
+                m = e["event_date"][5:7]
+                if m.isdigit() and 1 <= int(m) <= 12:
+                    month_totals[int(m) - 1] += e["rate"]
+        if any(v > 0 for v in month_totals):
+            sections.append({
+                "type": "chart",
+                "title": "Sazonalidade dos Pagamentos (R$/ação)",
+                "description": "Total distribuído por ação em cada mês do ano, "
+                               "somando todo o histórico gravado — mostra "
+                               "quando a empresa concentra seus pagamentos.",
+                "chart_data": {
+                    "type": "bar",
+                    "data": {
+                        "labels": ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
+                                   "Jul", "Ago", "Set", "Out", "Nov", "Dez"],
+                        "datasets": [{
+                            "label": "R$/ação por mês",
+                            "data": [round(v, 6) for v in month_totals],
+                            "backgroundColor": _C_JCP, "borderWidth": 0,
+                        }],
+                    },
+                    "options": {"scales": {"y": {"beginAtZero": True}}},
+                },
+            })
 
         # ── chart: Yield TTM histórico (needs price) ──
         try:
@@ -1436,6 +1505,16 @@ class ProventosService:
                     "delta_br": (_fmt(delta, "pct")
                                  if delta is not None else "—"),
                     "yield": _yield_cell(yld),
+                    # [v2.1.0] The RAW numbers for the charts (the client
+                    # used to re-parse the PT-BR chip strings — and the
+                    # 12-month axis needs the zero months the rows don't
+                    # carry): div/jcp/rend/total in R$/ação, yield as the
+                    # raw fraction (0.0053 = 0,53%).
+                    "div_raw": round(totals["div"], 6),
+                    "jcp_raw": round(totals["jcp"], 6),
+                    "rend_raw": round(totals["rend"], 6),
+                    "total_raw": round(total, 6),
+                    "yield_raw": (round(yld, 6) if yld is not None else None),
                 })
                 if best is None or total > best[1]:
                     best = (self._MONTH_LABELS[m - 1], total)

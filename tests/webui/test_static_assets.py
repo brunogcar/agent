@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=120" in _BASE
-    assert "app.css?v=120" in _BASE
+    assert "app.js?v=121" in _BASE
+    assert "app.css?v=121" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -265,7 +265,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=120" in base and "app.css?v=120" in base
+    assert "app.js?v=121" in base and "app.css?v=121" in base
     assert "v1.28.6" in base
 
 
@@ -608,7 +608,7 @@ def test_v2016_client_fixes_present():
     """[v2.0.16] The round's client contracts: (1) the Visão Geral's
     "Ver Red Flags completas" link rides data-nav-sub (mistral F-B1 —
     the deep-nav interceptor only catches a.subtab-btn[data-nav-sub],
-    so the link did a FULL page reload on every click); (2) the ?v=120
+    so the link did a FULL page reload on every click); (2) the ?v=121
     cache-bust."""
     src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
         encoding="utf-8")
@@ -617,8 +617,8 @@ def test_v2016_client_fixes_present():
     # (1) the link rides the interceptor's own selector
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
-    # (2) the ?v=120 pin
-    assert "app.js?v=120" in base and "app.css?v=120" in base
+    # (2) the ?v=121 pin
+    assert "app.js?v=121" in base and "app.css?v=121" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -643,8 +643,10 @@ def test_v2020_client_contracts_present():
     assert "Negócios (dia)" in src
     assert "grid-template-columns: 1fr 1fr" in css
     assert ".home-tk-meta {" in css
-    # (3) the ranking ratio floor
-    assert "var(--home-rank-h" in css and "--home-rank-h" in src
+    # (3) the ranking ratio floor RETIRED with the [v2.1.0] grid (the
+    # buckets own the sizes; the ranking card reads its own content —
+    # the "way too big" stretch is gone)
+    assert "--home-rank-h" not in css and "--home-rank-h" not in src
     # (4) the signed IR cells + the server's class_years block
     assert "u.class_years[j.year]" in src
     assert "valSignedCellHtml" in src
@@ -652,3 +654,51 @@ def test_v2020_client_contracts_present():
     assert "';color:' + safeColor(chip.bg) + ';background:'" in src
     # (6) the 💾 glyph on Baixar relatório
     assert ">💾</a>" in company
+
+
+def test_v210_client_contracts_present():
+    """[v2.1.0] The round's client contracts: (1) THE GRID renderer (one
+    #home-grid, the flat layout, the packer/apply pair, the cross-section
+    drag committing painel.layout); (2) the ⚙️ box on the flat layout (the
+    ⚠️ Avisos section + the size selects); (3) the settings page's
+    layout-type textarea; (4) the scoped 🔍 preview; (5) the IR carry
+    strip; (6) the mensal 12-month charts."""
+    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+        encoding="utf-8")
+    css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
+        encoding="utf-8")
+    # (1) THE GRID — one renderer, the packer, the live reflow, the save
+    assert "function renderHome(grid, data)" in src
+    assert "function packPainelLayout(entries, cols)" in src
+    assert "function applyPainelLayout()" in src
+    assert "function homeGridCols()" in src
+    assert "function homeMacroCard(k, width)" in src
+    assert "function homeAlertCard(card, width)" in src
+    assert "data-painel-id" in src
+    assert "packPainelLayout(painelLayoutFromDom(), homeGridCols())" in src
+    assert "'painel.layout': layout" in src
+    # the retired height math is GONE (the buckets own the sizes)
+    assert "function syncPainelHeights" not in src
+    # (2) the ⚙️ box: the flat-layout state + the ⚠️ Avisos + the sizes
+    assert "function syncLayoutFromLists()" in src
+    assert 'data-hm-list="alerts"' in src
+    assert "data-hm-size=" in src
+    assert "data-hm-showa=" in src
+    # (3) the settings page's layout textarea
+    assert "s.type === 'layout'" in src
+    assert "set-layout-input" in src
+    # (4) the scoped 🔍 preview (the Agenda fix)
+    assert "recurrences/preview?n=10&scope=" in src
+    # (5) the IR carry strip
+    assert "cart-ir-carry" in src and "u.carry_now" in src
+    # (6) the mensal 12-month chart pair
+    assert "prov-mensal-yield" in src and "prov-mensal-canvas" in src
+    assert "Yield de cada mês (%)" in src
+    assert "yield_raw" in src
+    # the CSS grid + buckets + the mobile collapse
+    assert ".home-painel-grid" in css
+    assert ".painel-w-small" in css and ".painel-w-medium" in css
+    assert ".painel-w-large" in css and ".painel-w-full" in css
+    assert ".hm-size-sel" in css
+    assert ".home-alert-item" in css
+    assert "grid-column: 1 / -1 !important" in css
