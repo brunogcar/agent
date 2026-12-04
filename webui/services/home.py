@@ -405,17 +405,55 @@ def _cards_setting() -> list[str]:
 # collide), `section` is placement (macro/ticker/ranking/alert — an id
 # survives moving anywhere on the grid), `row`/`col` are the DESKTOP grid
 # coordinates (mobile collapses to the saved order; the client re-packs at
-# the live column count when the saved coordinates overflow), and `width`
-# is the size bucket replacing the sibling-derived px-var height math
-# (--home-tk-h/--home-kpi-h/--home-rank-h retire with it):
+# the live column count), and `width` is the size bucket replacing the
+# sibling-derived px-var height math (--home-tk-h/--home-kpi-h/--home-rank-h
+# retired with it):
 #   small  = 1 column  · the macro cards' size (compact height)
 #   medium = 2 columns · the ticker cards' size (~300px height)
 #   large  = 3 columns · a wide read
 #   full   = the whole row
-# Until the first grid save the key reads EMPTY and the seed below migrates
-# the three legacy lists ONCE (keeping the user's order); after the first
-# drag/⚙️ save the flat layout is the truth and the legacy lists sunset.
+#
+# [v2.1.1] THE HEIGHTS JOIN THE GRID — the user's ask ("on ⚙️ Gerenciar
+# Painel there is a way to manage the size in height, but not width… my
+# goal with those widgets and grid is to freely organize them, dont auto
+# resize them, if i need i do it manually"): every entry also carries
+# `height` — the ROW UNITS it spans on the same 8-column grid. The rows
+# are a FIXED unit, so a card's height is exactly its bucket and NEVER
+# auto-resizes when a taller card shares the row (the v2.1.0
+# align-items:stretch "moving widgets make KPIs macro get height
+# resized" is gone).
+#
+# [v2.1.1 · the same commit's ratio rework] THE USER'S RATIO SHEET (the uploaded edited-grid example
+# + the reports: "📊 KPIs de tickers is supposed to have 3x heigh and 2x
+# width of 📈 KPIs macro — that is correct" + the ranking's old 6-unit
+# bucket rejected BOTH ways — "5x of 📈… that is not correct", "2x of 📊…
+# that is not correct" — and the "extra space for top 10" report): the
+# measured target is 🃏 ranking = 1,5 📊 ticker = 4,5 📈 macro. To
+# express the HALF unit on the grid, the CSS row became the HALF-UNIT
+# TRACK (--painel-row, 38px in app.css): 2 tracks + 1 gap = exactly the
+# old 92px row, so every height below stays in the HUMAN unit language
+# (1 linha = 92px, 0,5 steps) while the CSS rows and the packer speak
+# TRACKS (units × 2). The ratio chain that ships as defaults:
+#   macro   = 1,0 unit   (the compact card, 92px)
+#   ticker  = 3,0 units  (308px — 3 📈 macro stack beside 1 📊 ticker)
+#   ranking = 4,5 units  (470px — the header + the 10 ranking rows fit
+#                         SNUGLY: 1 🃏 = 1,5 📊 = 9 📈 in volume, the
+#                         "extra space for top 10" gone)
+#   alert   = 2,0 units  (200px — a compact attention strip)
+# The packer below is the 2D OCCUPANCY first-fit (the row-major cursor
+# could not stack widgets BESIDE taller ones — the whole point of the
+# ratio chain); the client's packPainelLayout mirrors it line-for-line
+# (the one-algorithm rule). Saved row/col are ADVISORY — every render
+# re-packs from the flat ORDER at the live column count (a save on a
+# narrow window never narrows a wider screen); row/col 0 = NEVER PLACED
+# (the seed rides it — the client flows an unplaced layout at the LIVE
+# column count, so a fresh grid fills the whole width instead of
+# keeping the 8-column seed band with the dead right strip).
 _BUCKET_SPAN = {"small": 1, "medium": 2, "large": 3}
+# Default row units per family, in the HUMAN unit (1 linha = 92px, 0,5
+# steps — the packer multiplies by 2 for the track spans). A saved entry
+# keeps its own — the ⚙️ box's height select writes it.
+_ROW_HEIGHT = {"macro": 1, "ticker": 3, "ranking": 4.5, "alert": 2}
 
 # The alert-cards catalog (the fourth widget family — the Painel's own
 # attention surface; ids ride as alert:<key>).
@@ -424,8 +462,45 @@ _ALERT_CATALOG: list[tuple[str, str]] = [
 ]
 
 
+def _date_desc_key(iso: str) -> str:
+    """[v2.1.1] The DESCENDING sort twin of an ISO date string — the
+    9999/12/31 complement ("2026-03-31" → "7973-09-00"): sorting the
+    complements ascending reads the dates newest-first (the overdue
+    DARFs — the most recent one is the actionable one)."""
+    try:
+        y, m, d = int(iso[:4]), int(iso[5:7]), int(iso[8:10])
+        return f"{9999 - y:04d}-{12 - m:02d}-{31 - d:02d}"
+    except (ValueError, IndexError):
+        return iso
+
+
+def _height_units(e: dict[str, Any]) -> float:
+    """[v2.1.1] The entry's row units in the HUMAN scale (1 linha =
+    92px, 0,5 steps — 1,0 a 9,0) — a saved value kept, the family
+    default by section otherwise (macro 1 · ticker 3 · ranking 4,5 ·
+    alert 2 — the user's ratio sheet)."""
+    raw = e.get("height")
+    if isinstance(raw, bool):
+        raw = None
+    if isinstance(raw, str):
+        raw = raw.strip().replace(",", ".")
+    try:
+        h = float(raw) if raw not in (None, "") else None
+    except (TypeError, ValueError):
+        h = None
+    if h is not None and 1 <= h <= 9:
+        return round(h * 2) / 2      # snap to the 0,5 step
+    return _ROW_HEIGHT.get(str(e.get("section") or ""), 3)
+
+
 def _layout_setting() -> list[dict[str, Any]]:
-    """The stored painel.layout — validated entries, [] when unset."""
+    """The stored painel.layout — validated entries, [] when unset.
+
+    [v2.1.1] row/col 0 = NEVER PLACED (the seed's sentinel): the client
+    keeps a saved position only when it is positive, so a 0 flows the
+    entry by the reading order at the LIVE column count (a fresh grid
+    fills the whole width — the 8-column seed band with its dead right
+    strip is gone)."""
     raw = settings_service().get("painel.layout") or []
     if not isinstance(raw, list):
         return []
@@ -442,68 +517,112 @@ def _layout_setting() -> list[dict[str, Any]]:
                 or width not in ("small", "medium", "large", "full")):
             continue
         try:
-            row = max(1, min(40, int(e.get("row") or 1)))
-            col = max(1, min(24, int(e.get("col") or 1)))
+            row = max(0, min(400, int(e.get("row") or 0)))
+            col = max(0, min(24, int(e.get("col") or 0)))
         except (TypeError, ValueError):
             continue
         seen.add(wid)
-        out.append({"id": wid, "section": sec, "row": row,
-                    "col": col, "width": width})
+        out.append({"id": wid, "section": sec, "row": row, "col": col,
+                    "width": width, "height": _height_units(e)})
     return out
 
 
 def _pack_layout(entries: list[dict[str, Any]],
                  cols: int = 8) -> list[dict[str, Any]]:
-    """Row-major first-fit packing — the ONE placement algorithm both the
-    seed and the client's drag reflow speak: widgets fill left→right, a
-    widget that doesn't fit in the remaining columns wraps to the next
-    row, a `full` widget always owns its own row. The order of the list
-    IS the order of the grid (and the mobile stack)."""
+    """[v2.1.1] 2D OCCUPANCY first-fit packing — the ONE placement
+    algorithm both the seed and the client's drag reflow speak.
+
+    The v2.1.0 row-major cursor (row/col walk) could not stack a
+    widget BESIDE a taller one: three macro cards could never read
+    beside one ticker card (the user's ratio ask). The occupancy model
+    walks every entry in flat order and places each at the FIRST
+    (row, col) — scanning row-major — whose width×height footprint is
+    free; a `full` widget still owns the first all-free row. The list's
+    ORDER is the truth (the mobile stack reads it too); row/col are
+    packer OUTPUT (advisory once saved — every render re-packs at the
+    live column count).
+
+    The row spans speak TRACKS (the 38px half-unit rows — units × 2):
+    a 4,5-unit ranking card occupies 9 tracks, exactly the header +
+    the 10 normalized ranking rows.
+
+    Never mutates the input (qwen 2): each entry is a fresh dict, so
+    the stored layout's coordinates can never be overwritten by a
+    render-time re-pack.
+    """
     cols = max(2, int(cols or 8))
-    row, col = 1, 1
+    occ: dict[int, set[int]] = {}
+
+    def _free(row: int, col: int, span: int, rspan: int) -> bool:
+        for rr in range(row, row + rspan):
+            for cc in range(col, col + span):
+                if cc in occ.get(rr, ()):
+                    return False
+        return True
+
+    out: list[dict[str, Any]] = []
     for e in entries:
         span = cols if e.get("width") == "full" else \
             _BUCKET_SPAN.get(e.get("width") or "medium", 2)
-        if span >= cols:                       # full (or a wider-than-grid)
-            if col > 1:
+        rspan = max(1, int(round(_height_units(e) * 2)))   # tracks
+        ent = dict(e)
+        if span >= cols:                     # full — the first all-free row
+            row = 1
+            while occ.get(row):
                 row += 1
-            e["row"], e["col"] = row, 1
-            row += 1
-            col = 1
-            continue
-        if col + span - 1 > cols:
-            row += 1
-            col = 1
-        e["row"], e["col"] = row, col
-        col += span
-    return entries
+            ent["row"], ent["col"] = row, 1
+        else:
+            row, col = 1, 1
+            while True:
+                if col + span - 1 > cols:
+                    row += 1
+                    col = 1
+                if _free(row, col, span, rspan):
+                    break
+                col += 1
+            ent["row"], ent["col"] = row, col
+        for rr in range(ent["row"], ent["row"] + rspan):
+            occ.setdefault(rr, set()).update(
+                range(ent["col"], ent["col"] + span))
+        out.append(ent)
+    return out
 
 
 def _seed_layout() -> list[dict[str, Any]]:
     """The one-time MIGRATION — reads the three legacy lists (the
     _DEFAULT_UPGRADES-evolved values the v2.0.x Painel served), keeps the
-    user's order, and seeds default grid positions: the macro cards first
+    user's order, and seeds the family defaults: the macro cards first
     (small — the compact row), the ticker cards next (medium), the ranking
     cards after (medium — the v2.0.x look, one ranking card ≈ one ticker
-    card wide), and the alert cards at the end (medium). Packed at the 8
-    columns of a typical desktop; the client re-packs at the live count
-    when the window is narrower. The legacy lists stay READABLE (delete
-    painel.layout and the Painel re-seeds from them) — but the first grid
-    save makes the flat layout the truth."""
+    card wide), and the alert cards at the end (medium). The legacy lists
+    stay READABLE (delete painel.layout and the Painel re-seeds from
+    them) — but the first grid save makes the flat layout the truth.
+
+    [v2.1.1] the heights ride the family defaults (macro 1 · ticker 3 ·
+    ranking 4,5 · alert 2 row units — the user's ratio sheet: 3 macro =
+    1 ticker, 1,5 tickers = 1 ranking) and every entry seeds UNPLACED
+    (row 0/col 0): the client flows the flat order at the LIVE column
+    count, so the fresh grid fills the whole width at every viewport
+    (the 8-column packed band with its dead right strip is gone); the
+    first drag/⚙️ save pins real coordinates."""
     entries: list[dict[str, Any]] = []
     for k in _kpis_setting():
         entries.append({"id": f"macro:{k}", "section": "macro",
-                        "row": 0, "col": 0, "width": "small"})
+                        "row": 0, "col": 0, "width": "small",
+                        "height": _ROW_HEIGHT["macro"]})
     for tk in _ticker_kpis():
         entries.append({"id": f"ticker:{tk}", "section": "ticker",
-                        "row": 0, "col": 0, "width": "medium"})
+                        "row": 0, "col": 0, "width": "medium",
+                        "height": _ROW_HEIGHT["ticker"]})
     for k in _cards_setting():
         entries.append({"id": f"ranking:{k}", "section": "ranking",
-                        "row": 0, "col": 0, "width": "medium"})
+                        "row": 0, "col": 0, "width": "medium",
+                        "height": _ROW_HEIGHT["ranking"]})
     for k, _t in _ALERT_CATALOG:
         entries.append({"id": f"alert:{k}", "section": "alert",
-                        "row": 0, "col": 0, "width": "medium"})
-    return _pack_layout(entries)
+                        "row": 0, "col": 0, "width": "medium",
+                        "height": _ROW_HEIGHT["alert"]})
+    return entries
 
 
 def _card_rows() -> int:
@@ -1516,40 +1635,76 @@ class HomeService:
     # not require opening Carteira → IR". The first cross-family citizen
     # of the flat layout (alert:darfs), seeded at the END of the grid so
     # the macro row still opens the page; drag it wherever it belongs.
+    #
+    # [v2.1.1] THE PAID REGISTRY ROUNDS IT OUT (the user's ask: "should
+    # just display upcomming DARFs to pay, or have on carteira a way to
+    # set that those old ones were paid" — BOTH): the IR month table's
+    # new "DARF liquidado" toggle writes portfolio store's
+    # ir_darfs_paid (user + month), and this card reads the SAME
+    # registry — a paid month's DARFs never render, so 🚨 means
+    # genuinely open again (the v2.1.0 "permanent false alarm" the
+    # reviews flagged: minimax 2 + claude 3). The order answers the
+    # other half: ⏳/⏰ (soonest due first) THEN 🚨 (the most recent
+    # overdue first — the oldest paid-or-not is the least actionable),
+    # capped at 5 with an honest "+N em atraso — marque os pagos no 🧾
+    # IR" overflow line. And a FAILED IR walk renders a DEGRADED card
+    # (openai 1.1) — never "nenhum DARF a pagar" over a broken store.
     @staticmethod
     def _alert_cards() -> list[dict[str, Any]]:
-        def _empty_card(items: list[dict[str, Any]]) -> dict[str, Any]:
-            return {"key": "darfs", "title": "⚠️ DARFs a pagar",
-                    "subtitle": "Estimativa — o app não acompanha recibo",
-                    "href": "/webui/carteira",
-                    "items": items,
-                    "empty": "Nenhum DARF a pagar — nada vencido ou a "
-                             "vencer. Os DARFs estimados de cada mês "
-                             "aparecem aqui quando o vencimento chega.",
-                    "tooltip": "Os DARFs estimados do 🧾 IR (mês a mês) "
-                               "que pedem atenção: 🚨 vencimento já "
-                               "passou (confira se já pagou) · ⏰ vence "
-                               "nos próximos 10 dias · ⏳ o mês em curso "
-                               "ainda se move. Clique para abrir a "
-                               "Carteira → 👤 usuário → 🧾 IR."}
+        def _empty_card(items: list[dict[str, Any]],
+                        error: str | None = None) -> dict[str, Any]:
+            card: dict[str, Any] = {
+                "key": "darfs", "title": "⚠️ DARFs em aberto",
+                "subtitle": "Estimativa — marque os pagos no 🧾 IR",
+                "href": "/webui/carteira",
+                "items": items,
+                "empty": "Nenhum DARF em aberto — nada vencido ou a "
+                         "vencer sem pagamento registrado. Os DARFs "
+                         "estimados de cada mês aparecem aqui quando o "
+                         "vencimento chega; os pagos saem ao marcar o "
+                         "mês no 🧾 IR da Carteira.",
+                "tooltip": "Os DARFs estimados do 🧾 IR (mês a mês) "
+                           "EM ABERTO: 🚨 vencido e não marcado como "
+                           "pago · ⏰ vence nos próximos 10 dias · ⏳ o "
+                           "mês em curso ainda se move. Os meses "
+                           "marcados como pagos no 🧾 IR da Carteira "
+                           "saem daqui. Clique para abrir a Carteira → "
+                           "👤 usuário → 🧾 IR."}
+            if error:
+                card["error"] = error
+            return card
         try:
             from webui.services.ir_helper import ir_report
             rep = ir_report("all")
         except Exception:
-            # a store-less / broken IR walk never blanks the Painel —
-            # the empty card renders (per-card degradation, house rule)
-            return [_empty_card([])]
+            # a store-less / broken IR walk NEVER reads as "zero open
+            # DARFs" (openai 1.1 — a calculation failure is not a
+            # successful empty calculation): the degraded card asks the
+            # user to check the IR.
+            return [_empty_card([], error="Não foi possível consultar "
+                                          "os DARFs — verifique o 🧾 IR "
+                                          "na Carteira.")]
+        # the paid registry (user_id → paid month set) — the same
+        # key the IR table's toggle writes.
+        paid_by_user: dict[Any, set[str]] = {}
+        try:
+            from webui.services.portfolio import portfolio_service
+            paid_by_user = portfolio_service().ir_darfs_paid()
+        except Exception:
+            paid_by_user = {}
         items: list[dict[str, Any]] = []
+        overdue_extra = 0
         multi = len(rep.get("users") or []) > 1
         for u in rep.get("users") or []:
+            paid = paid_by_user.get(u.get("user_id")) or set()
             for m in u.get("months") or []:
                 if not m.get("darfs"):
                     continue
+                month = str(m.get("month") or "")
+                if month and month in paid:
+                    continue        # marked paid — never an alert again
                 # only the months that ASK for attention: overdue 🚨 /
-                # soon ⏰ (the flags the IR table itself wears) + the
-                # month still in progress ⏳ — an old unflagged month's
-                # unpaid DARF would be noise forever (the app has no
-                # payment registry).
+                # soon ⏰ + the month still in progress ⏳.
                 att = m.get("darf_attention")
                 if att not in ("overdue", "soon") and not m.get("in_progress"):
                     continue
@@ -1567,12 +1722,32 @@ class HomeService:
                         "month_br": str(m.get("month_br") or ""),
                         "user": str(u.get("user_name") or ""),
                         "show_user": multi,
-                        "sort": (due_iso, str(d.get("code") or "")),
+                        # [v2.1.1 · the ratio rework] the machine pair
+                        # the ✓ marcar pago button on THIS card posts
+                        # (the same POST /ir/darf_paid the IR table's
+                        # own button makes — the management right where
+                        # the alarm is).
+                        "user_id": u.get("user_id"),
+                        "month": month,
+                        # ⏳/⏰ first (soonest due), then 🚨 (most
+                        # RECENT overdue first — the actionable one):
+                        # rank 0 asc by due date, rank 1 desc (the
+                        # 9999-complement inverts the ISO string).
+                        "sort": (0 if flag != "🚨" else 1,
+                                 due_iso if flag != "🚨"
+                                 else _date_desc_key(due_iso),
+                                 str(d.get("code") or "")),
                     })
-        # soonest due first, capped at 5 (the card is a glance, not a
-        # ledger — the IR table is the ledger)
         items.sort(key=lambda x: x["sort"])
-        return [_empty_card(items[:5])]
+        # cap at 5 — the dropped ones name themselves (the honest
+        # overflow, not a silent cut).
+        shown = items[:5]
+        if len(items) > 5:
+            overdue_extra = len(items) - 5
+        card = _empty_card(shown)
+        if overdue_extra:
+            card["extra_br"] = f"+{overdue_extra} em atraso — marque os pagos no 🧾 IR"
+        return [card]
 
     # ── the landing payload ─────────────────────────────────────────────────
     def __init__(self) -> None:
@@ -1616,6 +1791,14 @@ class HomeService:
             self._cached_at = time.monotonic()
             self._cache_settings = current
             return payload
+
+    def bust(self) -> None:
+        """[v2.1.1 · the ratio rework] Drop the memo NOW — the DARF
+        registry's own toggle (the ⚠️ card's ✓ marcar pago) changes
+        what the card shows; the next request recomputes instead of
+        serving the stale cached card for the TTL's remainder."""
+        with self._lock:
+            self._cache = None
 
     def _compute(self) -> dict[str, Any]:
         # ── [v2.1.0] THE GRID RESOLUTION ──────────────────────────────────
@@ -1690,7 +1873,10 @@ class HomeService:
 
         # [v2.1.0] the alert cards (the grid's fourth family — the ⚠️
         # DARF card first); the layout's alert slice picks which show.
-        alert_all = self._alert_cards()
+        # [v2.1.1] claude 4 — the IR walk replays EVERY user's whole
+        # history; it never runs when no alert widget is in the layout
+        # (the filter-by-keys happened after the walk before).
+        alert_all = self._alert_cards() if alert_keys else []
         alert_cards = [c for c in alert_all if c["key"] in alert_keys]
 
         out: dict[str, Any] = {"status": "ok", "kpis": kpis,

@@ -161,11 +161,21 @@ def test_macro_kpi_grid_half_a_ticker_card():
     # the per-type heights: the macro card compact (vertical centering
     # kept from v2.0.6), the ticker card the fixed 300px floor (the
     # 52-week bar + the 2×2 meta), the ranking card auto (no stretch)
+    # [v2.1.1] the row-unit grid: the rows are the fixed 92px unit
+    # (grid-auto-rows), the macro card fills its 1-unit span (the v2.1.0
+    # per-type height constants retired — the height buckets own it)
     card = re.search(r"#home-grid \.kpi-card\s*\{[^}]*\}", css)
     assert card and "justify-content: center" in card.group(0)
-    assert "min-height: 92px" in card.group(0)
-    tk = re.search(r"\.home-tk-card\s*\{[^}]*\}", css)
-    assert tk and "height: 300px" in tk.group(0)
+    grid_rule = re.search(r"\.home-painel-grid\s*\{[^}]*\}", css)
+    # [v2.1.1 · the ratio rework] the rows are the 38px HALF-UNIT tracks
+    # (2 tracks + 1 gap = exactly the old 92px row — the 4,5-unit
+    # ranking bucket spans 9 tracks, the half step the user's example
+    # asked for).
+    assert grid_rule and "grid-auto-rows: var(--painel-row, 38px)" in \
+        grid_rule.group(0)
+    assert re.search(r"#home-grid > \[data-painel-id\]\s*\{[^}]*height: 100%[^}]*\}", css)
+    # the fixed 300px ticker floor RETIRED (the 3-unit span owns it)
+    assert ".home-tk-card { height: 300px; }" not in css
     # the JS side: syncHomeGrids derives 2K columns from the 300px floor
     js = APP_JS.read_text(encoding="utf-8")
     assert "function syncHomeGrids" in js
@@ -257,6 +267,6 @@ def test_static_version_bumped():
     [v2.0.17] external-review round: pure-short Alocação rows, the
     Agenda's 30-day lower bound, the PT-BR validation strings)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=121" in base
-    assert "app.js?v=121" in base
+    assert "app.css?v=123" in base
+    assert "app.js?v=123" in base
     assert "?v=102" not in base

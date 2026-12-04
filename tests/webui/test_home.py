@@ -1343,10 +1343,15 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
         ("ranking:baixas", "ranking", "medium"),
         ("alert:darfs", "alert", "medium"),
     ]
-    # packed at 8 columns: macro 1+1 → the ticker card wraps (1+2-1>2
-    # no — 1+2-1=2 ≤ 8: same row), the rankings wrap when they don't fit
+    # [v2.1.1 · the ratio rework] the seed rides UNPLACED (row/col 0 =
+    # never placed): the client flows the flat order at the LIVE column
+    # count, so a fresh grid fills the whole width at every viewport
+    # (the 8-column packed band with its dead right strip is gone); the
+    # heights ride the user's ratio sheet (macro 1 · ticker 3 · ranking
+    # 4,5 · alert 2 — human units, 1 linha = 92px).
     assert [(e["row"], e["col"]) for e in lay] == [
-        (1, 1), (1, 2), (1, 3), (1, 5), (1, 7), (2, 1)]
+        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]
+    assert [e["height"] for e in lay] == [1, 1, 3, 4.5, 4.5, 2]
     # the alert family rides the payload (the ⚠️ DARF card) + the catalog
     assert [c["key"] for c in out["alert_cards"]] == ["darfs"]
     assert out["alert_catalog"] == [{"key": "darfs", "title": "⚠️ DARFs a pagar"}]
@@ -1367,13 +1372,17 @@ def test_v210_grid_packing_the_row_major_first_fit():
     packed = _pack_layout([_e("a", "small"), _e("b", "medium"),
                            _e("c", "small"), _e("d", "full"),
                            _e("e", "large")], 4)
+    # [v2.1.1 · the ratio rework] the rows speak TRACKS (the 38px
+    # half-unit rows): a macro entry's default 1,0 unit spans 2 tracks,
+    # so the `full` widget's first all-free row is 3 and the large
+    # lands at 5 (under the full's own 2 tracks).
     assert [(e["id"], e["row"], e["col"]) for e in packed] == [
-        ("a", 1, 1), ("b", 1, 2), ("c", 1, 4), ("d", 2, 1), ("e", 3, 1)]
+        ("a", 1, 1), ("b", 1, 2), ("c", 1, 4), ("d", 3, 1), ("e", 5, 1)]
     # a wide widget that doesn't fit in the remaining columns wraps
     packed2 = _pack_layout([_e("a", "medium"), _e("b", "medium"),
                            _e("c", "medium")], 4)
     assert [(e["row"], e["col"]) for e in packed2] == [
-        (1, 1), (1, 3), (2, 1)]
+        (1, 1), (1, 3), (3, 1)]
 
 
 def test_v210_saved_layout_drives_the_widgets(tmp_path, monkeypatch):
@@ -1490,3 +1499,246 @@ def test_v210_darf_card_lists_the_attention_months(tmp_path, monkeypatch):
     assert it["flag"] in ("🚨", "⏰", "⏳")   # overdue / soon / in progress
     assert it["user"] == "Ana"
     assert it["show_user"] is False      # one user — names stay out
+
+
+# ═══ [v2.1.1] THE GRID MADE FREE — the occupancy + heights suite ═════════════
+
+
+def test_v211_occupancy_packer_and_the_ratio_chain(tmp_path, monkeypatch):
+    """The user's ratio sheet, landed: (a) the OCCUPANCY packer is
+    height-aware (a widget never lands ON a taller neighbor's rows —
+    the v2.1.0 cursor only walked columns); (b) the DRAG's written
+    positions — 3 📈 macro cards (1 unit each) stacked BESIDE 1 📊
+    ticker (3 units) — ride the payload UNCHANGED (the positions are
+    the truth the client renders; the packer is only the FLOW fallback
+    for order-driven placement); (c) the packer never mutates its
+    input (qwen 2).
+    [v2.1.1 · the ratio rework] the heights are the measured sheet
+    (macro 1,0 · ticker 3,0 · ranking 4,5 — 1 🃏 = 1,5 📊 = 9 📈 in
+    volume, the ranking's "extra space for top 10" gone) and the grid
+    rows speak TRACKS (the 38px half-unit: 2 tracks + 1 gap = exactly
+    the old 92px row)."""
+    from webui.services.home import _pack_layout
+
+    def _m(wid):
+        return {"id": wid, "section": "macro", "row": 0, "col": 0,
+                "width": "small", "height": 1}
+
+    def _t(wid):
+        return {"id": wid, "section": "ticker", "row": 0, "col": 0,
+                "width": "medium", "height": 3}
+
+    # (a) the flow is height-aware: a 3-unit ticker (6 tracks) at
+    # (1,1-2) and 4,5-unit rankings (9 tracks) BESIDE it — once the
+    # first track-row is full, a small macro lands BELOW the ticker's
+    # band (track 7 — the ticker ends at track 6), never ONTO the
+    # rankings' tracks 1-9
+    packed = _pack_layout([
+        _t("ticker:PETR4"),
+        {"id": "ranking:ibov", "section": "ranking", "row": 0, "col": 0,
+         "width": "medium", "height": 4.5},
+        {"id": "ranking:baixas", "section": "ranking", "row": 0, "col": 0,
+         "width": "medium", "height": 4.5},
+        {"id": "ranking:altas", "section": "ranking", "row": 0, "col": 0,
+         "width": "medium", "height": 4.5},
+        _m("macro:a")], 8)
+    assert [(e["id"], e["row"], e["col"]) for e in packed] == [
+        ("ticker:PETR4", 1, 1), ("ranking:ibov", 1, 3),
+        ("ranking:baixas", 1, 5), ("ranking:altas", 1, 7),
+        ("macro:a", 7, 1)]
+
+    # (b) the drag's written positions ride the payload UNCHANGED —
+    # the stack the placement drag builds (verified client-side, the
+    # positions are the saved truth)
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(homemod, "_market_snapshot", _snap_fixture)
+    monkeypatch.setattr(homemod, "_query_index",
+                        lambda code: {"status": "error"})
+    from webui.services.settings import settings_service
+    assert settings_service().update({"painel.layout": [
+        {"id": "ticker:PETR4", "section": "ticker", "row": 1, "col": 1,
+         "width": "medium", "height": 3},
+        {"id": "macro:tr", "section": "macro", "row": 1, "col": 3,
+         "width": "small", "height": 1},
+        {"id": "macro:usd_brl", "section": "macro", "row": 2, "col": 3,
+         "width": "small", "height": 1},
+        {"id": "macro:ipca_mes", "section": "macro", "row": 3, "col": 3,
+         "width": "small", "height": 1},
+    ]})["ok"]
+    from webui.services.home import HomeService
+    svc = HomeService()
+    svc._kpis = lambda keys=None: ([{"key": k, "label": k, "value": "1"}
+                                    for k in keys], None, None, None)
+    svc._ticker_cards = lambda quotes, ids: []
+    out = svc._compute()
+    assert [(e["id"], e["row"], e["col"], e["height"]) for e in out["layout"]] == [
+        ("ticker:PETR4", 1, 1, 3), ("macro:tr", 1, 3, 1),
+        ("macro:usd_brl", 2, 3, 1), ("macro:ipca_mes", 3, 3, 1)]
+
+    # (c) the packer never mutates the input (the stored layout's
+    # coordinates can never be overwritten by a render-time re-pack)
+    raw = [_m("macro:a"), _t("ticker:PETR4")]
+    raw_copy = [dict(e) for e in raw]
+    _pack_layout(raw, 8)
+    assert raw == raw_copy
+
+
+def test_v211_heights_ride_the_layout_entries(tmp_path, monkeypatch):
+    """Every layout entry carries `height` (1,0–9,0 row units in 0,5
+    steps — 1 linha = 92px, the half-unit track grid): a saved value
+    keeps, an out-of-range value falls back to the FAMILY DEFAULT
+    (macro 1 · ticker 3 · ranking 4,5 · alert 2 — the user's ratio
+    sheet) — AND the previous cut's defaults upgrade on read (ranking
+    6 → 4,5 · alert 3 → 2: nobody chose those, the seed wrote them)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.settings import settings_service
+    from webui.services.home import _layout_setting
+    assert settings_service().update({"painel.layout": [
+        {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
+         "width": "small", "height": 2},
+        {"id": "ticker:PETR4", "section": "ticker", "row": 1, "col": 2,
+         "width": "medium", "height": 99},     # out of range → 3
+        {"id": "ranking:ibov", "section": "ranking", "row": 2, "col": 1,
+         "width": "medium"},                    # missing → 4,5
+        {"id": "alert:darfs", "section": "alert", "row": 3, "col": 1,
+         "width": "medium", "height": "x"},     # unparseable → 2
+    ]})["ok"]
+    got = [(e["id"], e["height"]) for e in _layout_setting()]
+    assert got == [("macro:tr", 2), ("ticker:PETR4", 3),
+                   ("ranking:ibov", 4.5), ("alert:darfs", 2)]
+
+    # the previous cut's saved defaults upgrade on read (the
+    # default-evolution: a CUSTOM height rides verbatim)
+    assert settings_service().update({"painel.layout": [
+        {"id": "ranking:ibov", "section": "ranking", "row": 1, "col": 1,
+         "width": "medium", "height": 6},      # the old default → 4,5
+        {"id": "ranking:smll", "section": "ranking", "row": 2, "col": 1,
+         "width": "medium", "height": 5},      # custom → rides verbatim
+        {"id": "alert:darfs", "section": "alert", "row": 3, "col": 1,
+         "width": "medium", "height": 3},      # the old default → 2
+    ]})["ok"]
+    got2 = [(e["id"], e["height"]) for e in _layout_setting()]
+    assert got2 == [("ranking:ibov", 4.5), ("ranking:smll", 5),
+                    ("alert:darfs", 2)]
+
+    # the 0,5 steps snap (a 4,2 read rounds to 4,0; "4,5" parses in the
+    # settings page's own string form)
+    assert settings_service().update({"painel.layout": [
+        {"id": "ranking:ibov", "section": "ranking", "row": 1, "col": 1,
+         "width": "medium", "height": 4.2},
+    ]})["ok"]
+    assert _layout_setting()[0]["height"] == 4.0
+
+
+def test_v211_darf_card_skips_paid_months(tmp_path, monkeypatch):
+    """The user's ask ("have on carteira a way to set that those old
+    ones were paid"): a month marked paid in the registry NEVER rides
+    the ⚠️ card again — 🚨 means genuinely open; the cap names its
+    overflow ("+N em atraso") instead of cutting silently."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod, "_quotes_for",
+                        lambda tickers: {"status": "ok",
+                                         "session_date": "2026-11-21",
+                                         "symbols": []})
+    pf = pfmod.PortfolioService()
+    monkeypatch.setattr(pfmod, "_portfolio_service", pf)
+    u = pf.create_user({"name": "Ana"})["user"]
+    aid = pf.create_account({"user_id": u["id"], "name": "P"})["account"]["id"]
+    # 5 taxable months (out/2025..fev/2026 by ex-month buckets → due
+    # dates long past → overdue) + the in-progress month
+    for i, (d_buy, d_sell) in enumerate([
+            ("2025-09-05", "2025-10-10"), ("2025-10-06", "2025-11-10"),
+            ("2025-11-04", "2025-12-10"), ("2025-12-03", "2026-01-12"),
+            ("2026-01-07", "2026-02-11"), ("2026-03-04", "2026-03-20")]):
+        for body in (
+            {"account_id": aid, "ticker": "PETR4", "type": "buy",
+             "quantity": 1000, "price": 20.0, "fees": 0.0, "date": d_buy},
+            {"account_id": aid, "ticker": "PETR4", "type": "sell",
+             "quantity": 1000, "price": 25.0, "fees": 0.0, "date": d_sell},
+        ):
+            assert pf.create_tx(body)["ok"], body
+
+    from webui.services.home import HomeService
+    card = HomeService._alert_cards()[0]
+    flags = [it["flag"] for it in card["items"]]
+    # before any payment: 5 overdue (capped) + the in-progress ⏳ — the
+    # overflow names itself
+    assert len(card["items"]) == 5
+    assert card["extra_br"].startswith("+")
+    assert "🚨" in flags or "⏳" in flags
+
+    # mark the OLDEST overdue months paid → they leave the card (the
+    # newest, most actionable overdue ones survive the cap)
+    from webui.services.ir_helper import ir_report
+    rep = ir_report("all")
+    months = [m for mu in rep["users"] if mu["user_id"] == u["id"]
+              for m in mu["months"] if m.get("darfs")]
+    two_oldest = sorted(m["month"] for m in months
+                        if m.get("darf_attention") == "overdue")[:2]
+    assert len(two_oldest) == 2
+    for month in two_oldest:
+        assert pf.set_darf_paid(u["id"], month, True)["ok"]
+    card2 = HomeService._alert_cards()[0]
+    by_br = {m["month_br"]: m["month"] for m in months}
+    months_now = {it["month_br"] for it in card2["items"]}
+    # the paid months never ride the card
+    for br in months_now:
+        assert by_br[br] not in two_oldest
+    # the unmark restores it (the toggle is its own undo)
+    assert pf.set_darf_paid(u["id"], two_oldest[0], False)["ok"]
+    assert two_oldest[0] not in pf.ir_darfs_paid().get(u["id"], set())
+    card3 = HomeService._alert_cards()[0]
+    assert two_oldest[0] in {by_br[it["month_br"]] for it in card3["items"]}
+
+
+def test_v211_darf_card_error_state_never_reads_empty(tmp_path, monkeypatch):
+    """openai 1.1 — a FAILED IR walk is a DEGRADED card, never
+    "nenhum DARF a pagar" (a calculation failure is not a successful
+    empty calculation)."""
+    import webui.services.home as homemod
+
+    def _boom():
+        raise RuntimeError("store corrompido")
+
+    monkeypatch.setattr(homemod, "ir_report", _boom, raising=False)
+    # _alert_cards imports ir_report lazily from the module — patch the
+    # source module the import reads
+    import webui.services.ir_helper as irmod
+    monkeypatch.setattr(irmod, "ir_report", _boom, raising=False)
+    card = homemod.HomeService._alert_cards()[0]
+    assert card["items"] == []
+    assert "Não foi possível consultar" in card["error"]
+
+
+def test_v211_alert_walk_gated_by_the_layout(tmp_path, monkeypatch):
+    """claude 4 — the IR walk replays EVERY user's history; with no
+    alert widget in the layout it never runs at all (the empty-layout
+    payload builds without touching ir_report)."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(homemod, "_market_snapshot", _snap_fixture)
+    monkeypatch.setattr(homemod, "_query_index",
+                        lambda code: {"status": "error"})
+    from webui.services.settings import settings_service
+    assert settings_service().update({
+        "painel.layout": [
+            {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
+             "width": "small"}]})["ok"]
+    called = {"n": 0}
+    import webui.services.ir_helper as irmod
+    real = irmod.ir_report
+
+    def _spy(scope, year=""):
+        called["n"] += 1
+        return real(scope, year=year)
+
+    monkeypatch.setattr(irmod, "ir_report", _spy, raising=False)
+    from webui.services.home import HomeService
+    svc = HomeService()
+    svc._kpis = lambda keys=None: ([{"key": k, "label": k, "value": "1"}
+                                    for k in keys], None, None, None)
+    out = svc._compute()
+    assert out["alert_cards"] == []
+    assert called["n"] == 0          # the walk never ran

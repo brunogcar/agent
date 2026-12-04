@@ -222,14 +222,9 @@ def _days_between(a: str, b: str) -> int:
     except ValueError:
         return 99999
 
-
-def _quarter_end(y: int, q: int) -> date:
-    """Last calendar day of quarter q (0-based) of year y."""
-    month = q * 3 + 1
-    if month > 12:
-        month -= 12
-        y += 1
-    return date(y, month, 1) - timedelta(days=1)
+# [v2.1.1 · the trio rework] _quarter_end RETIRED — the TTM quarterly
+# series is gone (the overview now ships the Anual's own year-end
+# yield twin); nothing else sampled by quarter.
 
 
 class ProventosService:
@@ -599,8 +594,9 @@ class ProventosService:
     # ══════════════════════════════════════════════════════════════════════
 
     def overview(self, ticker: str) -> dict[str, Any]:
-        """6 KPI cards + Resumo two_column + charts (por ano, sazonalidade,
-        yield TTM histórico)."""
+        """6 KPI cards + Resumo two_column + the ANUAL-TEMPLATE chart pair
+        (Composição Anual por Tipo + Yield de cada ano — the whole
+        recorded history) + the Sazonalidade below them."""
         tk = ticker.upper()
         try:
             events = self._events(tk)
@@ -762,8 +758,24 @@ class ProventosService:
         # the 12-month aggregations ride BOTH surfaces: here they read
         # the WHOLE recorded history (the point of this tab), while the
         # Mensal subtab re-cuts the selected year month by month.
+        #
+        # [v2.1.1 · the trio rework] THE ANUAL IS THE TEMPLATE (the
+        # user's ask: "make charts from [the 3 pages] similar in
+        # function and order presented… use /proventos/anual as
+        # template for order, this one is the best presentation and
+        # function"): the Visão Geral now reads the ANUAL'S OWN PAIR —
+        # (1) "Composição Anual por Tipo (R$/ação)" (the very chart,
+        # same title, same whole-history data) and (2) "Yield de cada
+        # ano (%)" (the year-end yield — the TTM quarterly series is
+        # OUT, the odd one out), SIDE BY SIDE like the Anual's pair —
+        # then (3) the page's own context chart (the sazonalidade)
+        # BELOW the pair, the DVA's own position on Anual (the
+        # full_row flag — the generic renderer flushes the pair grid
+        # and gives the chart its own full-width row).
 
-        # ── chart: Proventos por Ano (stacked) — the whole history ──
+        # ── chart: Composição Anual por Tipo — the Anual's own, the
+        # whole history (renamed from "Proventos por Ano": same stacked
+        # data, now the pair title reads 1:1 on both pages) ──
         by_type = {k: [] for k in ("div", "jcp", "rend", "at_monetaria", "rest", "outros")}
         for y in years:
             totals = self._type_totals(events, y)
@@ -771,13 +783,14 @@ class ProventosService:
                 by_type[k].append(round(totals.get(k, 0.0), 6))
         sections.append({
             "type": "chart",
-            "title": "Proventos por Ano (R$/ação)",
-            "description": "Total distribuído por ação em cada ano, agrupado "
-                           "por data-ex e empilhado por tipo (Dividendo, JCP, "
-                           "Rendimento) — TODO o histórico gravado (a API da "
-                           "B3 entrega a janela recente; o sync acumula as "
-                           "janelas passadas, e a visão declarada por "
-                           "exercício está na aba Anual).",
+            "title": "Composição Anual por Tipo (R$/ação)",
+            "description": "Dividendo, JCP e Rendimento empilhados por ano "
+                           "— TODO o histórico gravado, agrupado por data-ex "
+                           "(a API da B3 entrega a janela recente; o sync "
+                           "acumula as janelas passadas). A proporção entre "
+                           "as cores mostra o mix de remuneração (JCP é "
+                           "dedutível de imposto) — o mesmo par da aba "
+                           "Anual, aqui na visão de todo o período.",
             "chart_data": {
                 "type": "bar",
                 "data": {
@@ -804,20 +817,82 @@ class ProventosService:
             },
         })
 
+        # ── chart: Yield de cada ano (%) — the ANUAL'S OWN TWIN (the
+        # [v2.1.1 · the trio rework] pair rule: the same function the
+        # Anual subtab ships — total do ano ÷ fechamento de 31/12, one
+        # point per recorded year over the WHOLE history. The old TTM
+        # quarterly series is OUT (the odd one out of the pair — the
+        # pages now read the same two charts, different granularities).
+        try:
+            dates, closes = self._price_map(
+                tk, (today_dt - timedelta(days=3650)).isoformat(), today)
+        except Exception as e:
+            _log_err("proventos yield chart", e)
+            dates, closes = [], []
+        if dates and events:
+            y_labels: list[str] = []
+            y_vals: list[float] = []
+            for y in years:
+                yld = self._year_end_yield(events, dates, closes, y)
+                if yld is not None:
+                    y_labels.append(str(y))
+                    y_vals.append(round(yld * 100, 4))
+            if len(y_labels) >= 2:
+                sections.append({
+                    "type": "chart",
+                    "title": "Yield de cada ano (%)",
+                    "description": "Total distribuído no ano ÷ preço de "
+                                   "fechamento de 31/12 (quando disponível) "
+                                   "— TODO o histórico gravado, o mesmo "
+                                   "yield da tabela e do par da aba Anual.",
+                    "chart_data": {
+                        "type": "line",
+                        "data": {
+                            "labels": y_labels,
+                            "datasets": [{
+                                "label": "Yield no ano (%)",
+                                "data": y_vals,
+                                "borderColor": _C_YIELD,
+                                "backgroundColor": "rgba(22, 163, 74, 0.12)",
+                                "fill": True, "tension": 0.25,
+                            }],
+                        },
+                        "options": {"scales": {"y": {"beginAtZero": True}}},
+                    },
+                })
+
         # ── chart: Sazonalidade mensal — the whole history ──
+        # [v2.1.1] MOVED to position 3 (the page's own context chart —
+        # the DVA's position on Anual) AND bucketed by the PAYMENT date
+        # (minimax 4 — the chart is titled "Sazonalidade dos PAGAMENTOS"
+        # but bucketed the ex-date month; a JCP paid ~2 months later sat
+        # in the wrong month, against the house rule "cash credits on
+        # the payment date"). pay_date first, event_date the fallback
+        # (a no-date event never invents a payment month).
         month_totals = [0.0] * 12
         for e in events:
-            if e["event_date"] and len(e["event_date"]) >= 7 and e["rate"] is not None:
-                m = e["event_date"][5:7]
+            if e["rate"] is None:
+                continue
+            bucket_date = e.get("pay_date") or e.get("event_date")
+            if bucket_date and len(bucket_date) >= 7:
+                m = bucket_date[5:7]
                 if m.isdigit() and 1 <= int(m) <= 12:
                     month_totals[int(m) - 1] += e["rate"]
         if any(v > 0 for v in month_totals):
             sections.append({
                 "type": "chart",
+                # [v2.1.1 · the trio rework] full_row — the generic
+                # renderer flushes the pair grid and gives this chart
+                # its own full-width row BELOW the pair (the DVA's own
+                # position on the Anual page — the anual template).
+                "full_row": True,
                 "title": "Sazonalidade dos Pagamentos (R$/ação)",
-                "description": "Total distribuído por ação em cada mês do ano, "
-                               "somando todo o histórico gravado — mostra "
-                               "quando a empresa concentra seus pagamentos.",
+                "description": "Total distribuído por ação em cada mês do "
+                               "ano, somando todo o histórico gravado e "
+                               "AGRUPADO PELA DATA DE PAGAMENTO (a data-ex "
+                               " só serve de fallback quando o pagamento "
+                               "ainda não tem data) — mostra quando a "
+                               "empresa concentra os pagamentos.",
                 "chart_data": {
                     "type": "bar",
                     "data": {
@@ -832,66 +907,6 @@ class ProventosService:
                     "options": {"scales": {"y": {"beginAtZero": True}}},
                 },
             })
-
-        # ── chart: Yield TTM histórico (needs price) ──
-        try:
-            dates, closes = self._price_map(
-                tk, (today_dt - timedelta(days=3650)).isoformat(), today)
-        except Exception as e:
-            _log_err("proventos yield chart", e)
-            dates, closes = [], []
-        if dates and events:
-            d0 = date.fromisoformat(dates[0])
-            y, q = d0.year, (d0.month - 1) // 3
-            labels: list[str] = []
-            values: list[float] = []
-            while True:
-                qe = _quarter_end(y, q)
-                if qe.isoformat() > today:
-                    break
-                qe_iso = qe.isoformat()
-                i = bisect_left(dates, qe_iso)
-                if i < len(dates):
-                    px = closes[i]
-                    if px and px > 0:
-                        cutoff_q = (qe - timedelta(days=365)).isoformat()
-                        ttm = sum(e["rate"] for e in events
-                                  if e["rate"] is not None
-                                  and cutoff_q <= e["event_date"] <= qe_iso)
-                        if ttm > 0:
-                            # [v1.6 fix1] pt-BR label: MM/AAAA (was YYYY-MM,
-                            # which reads backwards in Brazil).
-                            labels.append(f"{qe_iso[5:7]}/{qe_iso[:4]}")
-                            values.append(round(ttm / px * 100, 4))
-                q += 1
-                if q > 3:
-                    q = 0
-                    y += 1
-            if len(labels) >= 2:
-                sections.append({
-                    "type": "chart",
-                    "title": "Dividend Yield TTM ao longo do tempo (%)",
-                    "description": "Proventos por ação nos 12 meses anteriores "
-                                   "÷ preço de fechamento, amostrado ao fim de "
-                                   "cada trimestre (MM/AAAA). A série começa "
-                                   "onde há preço E eventos sincronizados — a "
-                                   "janela da API da B3 limita o início (~2 "
-                                   "anos; cresce com as re-sincronizações).",
-                    "chart_data": {
-                        "type": "line",
-                        "data": {
-                            "labels": labels,
-                            "datasets": [{
-                                "label": "Yield TTM (%)",
-                                "data": values,
-                                "borderColor": _C_YIELD,
-                                "backgroundColor": "rgba(22, 163, 74, 0.12)",
-                                "fill": True, "tension": 0.25,
-                            }],
-                        },
-                        "options": {"scales": {"y": {"beginAtZero": True}}},
-                    },
-                })
 
         # ── [v1.26.1] IPE announcements — the CVM cross-reference ──
         # The events above are the per-share sources (B3 ∪ DDM agenda).
@@ -1538,6 +1553,37 @@ class ProventosService:
         default_year = (str(date.today().year)
                         if str(date.today().year) in months_out
                         else str(years[-1]) if years else "")
+        # ── [v2.1.1] THE HISTORY MONTHLY COMPOSITION — the third chart's
+        # own data (the user's ask: the Anual subtab's "Composição Anual
+        # por Tipo (R$/ação)" added to Mensal "with monthly data instead"
+        # — the same stacked-by-type composition, the x-axis is EVERY
+        # event-bearing month of the recorded history, MM/AAAA). The
+        # months WITHOUT events stay off the axis (the gaps read the
+        # cadence — the 12-month zero-floor axis above is the SELECTED
+        # year's own reading).
+        hist_labels: list[str] = []
+        hist_div: list[float] = []
+        hist_jcp: list[float] = []
+        hist_rend: list[float] = []
+        for y in years:
+            for m in range(1, 13):
+                evs = [e for e in events
+                       if e["year"] == y and e["rate"] is not None
+                       and (e.get("event_date") or "")[5:7] == f"{m:02d}"]
+                if not evs:
+                    continue
+                dv = math.fsum(float(e["rate"]) for e in evs
+                                if (e.get("type_key") or "") == "div")
+                jc = math.fsum(float(e["rate"]) for e in evs
+                               if (e.get("type_key") or "") == "jcp")
+                rd = math.fsum(float(e["rate"]) for e in evs
+                               if (e.get("type_key") or "") == "rend")
+                if not any((dv, jc, rd)):
+                    continue
+                hist_labels.append(f"{m:02d}/{y}")
+                hist_div.append(round(dv, 6))
+                hist_jcp.append(round(jc, 6))
+                hist_rend.append(round(rd, 6))
         return {
             "ticker": tk,
             "status": "ok",
@@ -1547,4 +1593,8 @@ class ProventosService:
             "year_summary": year_summary,
             "palette": {"div": _C_DIVIDENDO, "jcp": _C_JCP,
                         "rend": _C_RENDIMENTO, "outros": _C_OUTROS},
+            # [v2.1.1] the history composition — the stacked-by-type
+            # monthly cut of the WHOLE recorded history (chart 3's data).
+            "history": {"labels": hist_labels,
+                        "div": hist_div, "jcp": hist_jcp, "rend": hist_rend},
         }

@@ -134,6 +134,8 @@ from data_sources.b3.cotahist.query_engine import (  # noqa: E401
 )
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# [v2.1.1] the IR month key (YYYY-MM) — the DARF paid registry's own shape.
+_ISO_YM_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 
 def _valid_calendar_date(iso: Any) -> bool:
@@ -227,7 +229,8 @@ def _portfolio_path() -> Path:
 def _empty_store() -> dict[str, Any]:
     return {"users": [], "accounts": [], "txs": [],
             "watchlist": [], "tickers": {}, "notas": [],
-            "alerts": [], "funds": [], "recurrences": []}
+            "alerts": [], "funds": [], "recurrences": [],
+            "ir_darfs_paid": []}
 
 
 class PortfolioStoreError(RuntimeError):
@@ -327,6 +330,27 @@ def _parse_store(data: Any) -> dict[str, Any]:
                       f"last_done={r.get('last_done')})",
                       file=sys.stderr)
         store["recurrences"] = kept
+    # [v2.1.1] IR DARF payment registry (the "DARF liquidado" toggle —
+    # the user's ask: the app could only say 🚨 about the past forever).
+    # Optional like the others; entries are {user, month, paid_at} with
+    # the month the YYYY-MM the IR month table keys on. The registry
+    # only ever GROWS through the toggle — a bad entry drops at load
+    # (never costs the book).
+    if "ir_darfs_paid" in data:
+        if not isinstance(data["ir_darfs_paid"], list) or any(
+                not isinstance(x, dict) for x in data["ir_darfs_paid"]):
+            raise ValueError("'ir_darfs_paid' deve ser uma lista de objetos")
+        kept_paid: list[dict] = []
+        seen_paid: set[tuple[Any, str]] = set()
+        for p in data["ir_darfs_paid"]:
+            month = str(p.get("month") or "")
+            if (isinstance(p.get("user"), int)
+                    and not isinstance(p.get("user"), bool)
+                    and _ISO_YM_RE.match(month)
+                    and (p.get("user"), month) not in seen_paid):
+                seen_paid.add((p.get("user"), month))
+                kept_paid.append({"user": p["user"], "month": month})
+        store["ir_darfs_paid"] = kept_paid
     for t in store["txs"]:
         _reconcile_tx(t)
     for f in store["funds"]:
@@ -797,6 +821,11 @@ class PortfolioService:
                 # [v2.0.10] The 🔁 recurrence rules.
                 "recurrences": [dict(r) for r in
                                 self._store.get("recurrences") or []],
+                # [v2.1.1] the IR DARF payment registry (the "DARF
+                # liquidado" toggle's truth — the /ir merge + the ⚠️
+                # Painel card read it through here).
+                "ir_darfs_paid": [dict(p) for p in
+                                  self._store.get("ir_darfs_paid") or []],
                 "rev": self._rev,       # [v1.22.3] memoization key carrier
             }
 
@@ -3352,6 +3381,67 @@ class PortfolioService:
     # ════════════════════════════════════════════════════════════════════════
     # Reads — state (manage UI) + positions + overview
     # ════════════════════════════════════════════════════════════════════════
+
+    # ── [v2.1.1] THE IR DARF PAYMENT REGISTRY ────────────────────────────────
+    # The user's ask ("have on carteira a way to set that those old ones
+    # were paid"): a per-user per-month "DARF liquidado" flag, written by
+    # the IR month table's toggle, read by the /ir payload AND the
+    # Painel's ⚠️ DARFs card (a paid month stops being 🚨 forever — the
+    # app could only alarm about the past before). The registry lives in
+    # the store's ir_darfs_paid list ({user, month} — the toggle is its
+    # own undo: marking unpaid removes the entry).
+
+    def ir_darfs_paid(self) -> dict[Any, set[str]]:
+        """user_id → the set of YYYY-MM months marked as DARF-paid."""
+        snap = self._snapshot()
+        out: dict[Any, set[str]] = {}
+        for p in snap.get("ir_darfs_paid") or []:
+            out.setdefault(p.get("user"), set()).add(p.get("month") or "")
+        return out
+
+    def set_darf_paid(self, user_id: Any, month: str,
+                      paid: bool) -> dict[str, Any]:
+        """Toggle one user's month in the registry (one atomic save).
+
+        ``user_id`` must name a real user and ``month`` a real month of
+        that user's IR walk that HAS a DARF — the flag marks a payment
+        of an actual obligation, never a free-form annotation. The
+        undo is the toggle itself (paid=False removes the entry).
+
+        The IR validation runs BEFORE the lock (ir_report's own read
+        takes the same non-reentrant lock through _snapshot — the walk
+        inside the with would deadlock).
+        """
+        if not isinstance(month, str) or not _ISO_YM_RE.match(month or ""):
+            raise ValueError("Mês inválido — use AAAA-MM.")
+        from webui.services.ir_helper import ir_report
+        rep = ir_report("all")
+        has_darf = any(
+            u.get("user_id") == user_id and any(
+                str(m.get("month") or "") == month and m.get("darfs")
+                for m in u.get("months") or [])
+            for u in rep.get("users") or [])
+        if not has_darf:
+            raise ValueError("Nenhum DARF neste mês — nada a marcar.")
+        with self._lock:
+            self._maybe_reload()
+            if self._load_error:
+                raise ValueError(self._load_error)
+            users = {u.get("id") for u in self._store["users"]}
+            if user_id not in users:
+                raise ValueError("Usuário não encontrado.")
+            reg = self._store.setdefault("ir_darfs_paid", [])
+            if paid:
+                if not any(p.get("user") == user_id
+                           and p.get("month") == month for p in reg):
+                    reg.append({"user": user_id, "month": month})
+            else:
+                self._store["ir_darfs_paid"] = [
+                    p for p in reg
+                    if not (p.get("user") == user_id
+                            and p.get("month") == month)]
+            self._save()
+        return {"ok": True, "user": user_id, "month": month, "paid": paid}
 
     def state(self) -> dict:
         """Everything the manage UI + selectors need (no computation).

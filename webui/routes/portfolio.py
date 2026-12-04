@@ -402,6 +402,9 @@ def get_ir(scope: str = "all", year: str = ""):
 
     [v2.0.19] ``year`` (YYYY) filters the month rows to one calendar
     year (the Tudo/ano selector; '' = every year).
+    [v2.1.1] every month row rides ``darf_paid`` — the "DARF
+    liquidado" registry's flag (the month table's toggle writes it;
+    the paid months read ✓ and the ⚠️ Painel card skips them).
     """
     if not _SCOPE_RE.match(scope or ""):
         return JSONResponse(
@@ -409,8 +412,50 @@ def get_ir(scope: str = "all", year: str = ""):
                        "account:<id>."}, status_code=400)
     from webui.services.ir_helper import ir_report
     out = ir_report(scope, year=year)
+    if out.get("ok"):
+        paid_by_user = _svc.ir_darfs_paid()
+        for u in out.get("users") or []:
+            paid = paid_by_user.get(u.get("user_id")) or set()
+            for m in u.get("months") or []:
+                m["darf_paid"] = str(m.get("month") or "") in paid
     return JSONResponse(out if out.get("ok") else out,
                         status_code=200 if out.get("ok") else 400)
+
+
+@router.post("/ir/darf_paid")
+async def set_ir_darf_paid(request: Request):
+    """[v2.1.1] The "DARF liquidado" toggle — {user, month, paid}.
+
+    Marks one user's month as DARF-paid (or unmarks — the toggle is
+    its own undo): the IR month table's ✓ button, the ⚠️ Painel card
+    and the year summary's DARF counts all read the registry.
+    """
+    body = await _json_body(request)
+    if body is None:
+        return _bad({"_error": "Corpo inválido — esperado um objeto JSON."})
+    user = str(body.get("user") or "").strip()
+    month = str(body.get("month") or "").strip()
+    paid = body.get("paid")
+    if not user:
+        return _bad({"_error": "Usuário inválido."})
+    if paid is not True and paid is not False:
+        return _bad({"_error": "Flag 'paid' deve ser true ou false."})
+    try:
+        res = await run_in_threadpool(
+            _svc.set_darf_paid, user, month, paid)
+    except ValueError as e:
+        return _bad({"_error": str(e)})
+    # [v2.1.1 · the ratio rework] the ⚠️ card reads the SAME registry —
+    # bust the home memo so the card refetch (the ✓ toggle's own follow-
+    # up) recomputes instead of serving the stale alarm for the TTL's
+    # remainder.
+    try:
+        from webui.adapters.registry import service
+        from webui.services.home import HomeService
+        service(HomeService).bust()
+    except Exception:
+        pass
+    return res
 
 
 # ── undo / export / restore / alerts [v1.22.3] ───────────────────────────────

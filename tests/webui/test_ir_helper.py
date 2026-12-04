@@ -593,3 +593,42 @@ def test_v210_preview_is_scoped_like_the_agenda(svc):
     assert {r["account"].split(" · ")[-1] for r in u_rows} == {"AutoBuy", "Other"}
     # and the union of the account scopes is the whole store
     assert len(a1_rows) + len(a2_rows) == len(all_rows)
+
+
+# ═══ [v2.1.1] THE CLASS-HONEST IRRF BASE ═════════════════════════════════════
+
+
+def test_v211_irrf_base_excludes_fii(svc, monkeypatch):
+    """mistral L-O2 — under the app's own v2.0.20 class model the FII
+    slice has no sale withholding (only Ação/ETF/BDR à-vista sales carry
+    the 0.005%): the old TOTAL swing_vol base invented ~R$ 5 per R$ 100k
+    of FII sales a broker never withheld — and `due_s` read that much
+    low on the exact surface this user reconciles against real DARFs."""
+    # classify HGBS11 as FII (bdi 12) via the quote map
+    ps = pfmod._portfolio_service
+    ps._quotes = {"HGBS11": {"close": 100.0, "bdi_code": 12}}
+    ps._quotes_seen = {"HGBS11"}
+    ps._quotes_at = __import__("time").monotonic()
+    import webui.services.ir_helper as irh
+    irh._class_memo.clear()
+
+    uid, acc = _ir_seed(svc)
+    aid = acc()
+    # 100k of FII swing sales (no other volume in the month)
+    _ir_tx(svc, aid, ticker="HGBS11", quantity=1000, price=100.0,
+           date="2026-01-05")
+    _ir_tx(svc, aid, ticker="HGBS11", type="sell", quantity=1000,
+           price=100.0, date="2026-02-10")
+    rows = _rows(svc, uid)
+    m = rows["2026-02"]
+    assert m["swing_vol"] == 100000.0
+    assert m["swing_res"] == 0.0        # sold at cost — no result
+    # the FII-only volume carries ZERO IRRF (the base excludes FII)
+    assert m["irrf_s"] == 0.0
+    # and an AÇÃO slice DOES carry it (0.005% of 100k = R$ 5,00)
+    _ir_tx(svc, aid, quantity=5000, price=20.0, date="2026-03-05")
+    _ir_tx(svc, aid, type="sell", quantity=5000, price=20.0,
+           date="2026-04-10")
+    m2 = _rows(svc, uid)["2026-04"]
+    assert m2["swing_vol"] == 100000.0
+    assert m2["irrf_s"] == 5.0

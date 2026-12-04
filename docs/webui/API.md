@@ -76,27 +76,42 @@ like every payload — pre-formatted PT-BR strings.
 `kpis_note` (optional) carries the SGS degradation message; `variation` is `null` without a previous-session close; `extra` is `null` on the altas/baixas/BDR cards (the client fills the info slot with the NAME); on Maiores Volumes the `value` is the COTAÇÃO (pill'd) and the `extra` carries `{label: "volume", text: "R$ …"}`; `ticker_cards` is `[]` when `home.ticker_kpis` is empty. KPI keys: `selic_aa`/`selic_mercado_mes`/`selic_mercado_12m`/`cdi_aa`/`cdi_mercado_mes`/`cdi_mercado_12m`/`meta_selic`/`meta_selic_mercado_mes`/`meta_selic_mercado_12m`/`tr`/`ipca_mes`/`ipca_ano`/`ipca_12m`/`igpm_mes`/`igpm_ano`/`igpm_12m`/`inpc_mes`/`inpc_ano`/`inpc_12m`/`poupanca_mes`/`poupanca_ano`/`poupanca_12m`/`usd_brl` + [v2.0.18] the LIVE keys `ibov`/`sp500`/`nasdaq`/`btc`/`eth` + [v2.0.19] `ndx` (Nasdaq-100, catalog-only) and `gold`/`silver`/`brent`/`dxy` — real quotes from the LIVE chain (Yahoo [cookie-bootstrapped, bar-based prev close] → TradingView [one batch POST] → Binance [crypto] → Stooq → brapi [token-gated], parallel per key under a 15s budget, 120s negative cache, failures logged to the console + the 📜 drawer; a missed key renders `"—"` + `kpis_live_note`). Card keys: `ibov`/`smll`/`negocios`/`volumes`/`altas`/`baixas`/`altas_bdr` [v1.28.1]/`baixas_bdr` [v1.28.3]. Rendered by `loadHomeData()` (app.js).
 
 [v2.1.0] **THE GRID** — the payload carries the resolved flat
-`layout` (a list of `{id, section, row, col, width}` — one entry per
-widget, in flat order) + the FOURTH widget family: `alert_cards`
-(the ⚠️ DARF card — the IR walk's flagged months, one item per open
-DARF `{flag, code, value_br, due_br, user}`; the quiet empty state
-when nothing asks for attention) + `alert_catalog`. When
-`painel.layout` is SAVED the per-section slices of its ids (in flat
-order) drive which cards build (the three legacy lists sunset); when
-unset the server SEEDS the layout from the legacy lists once
-(macro→`small`, ticker→`medium`, ranking→`medium`, alert→`medium`,
-packed at 8 columns — the client re-packs at the live column count
-when the saved coordinates overflow). `section` ∈
+`layout` (a list of `{id, section, row, col, width, height}` — one
+entry per widget, in flat order) + the FOURTH widget family:
+`alert_cards` (the ⚠️ DARFs em aberto card — the IR walk's flagged
+months, one item per OPEN DARF `{flag, code, value_br, due_br,
+user}`; the quiet empty state when nothing asks for attention; a
+FAILED IR walk renders the `error` state, never a fake "nenhum DARF";
+the cap names its overflow via `extra_br` "+N em atraso") +
+`alert_catalog`. When `painel.layout` is SAVED the per-section slices
+of its ids (in flat order) drive which cards build (the three legacy
+lists stay the SEED — the ⚙️ box re-saves the derived slices so the
+seed never goes stale); when unset the server SEEDS the layout from
+the legacy lists once (macro→`small`, ticker→`medium`,
+ranking→`medium`, alert→`medium`, packed at 8 columns). `section` ∈
 macro/ticker/ranking/alert (derived from the id's prefix — the GLOBAL
 identity survives moving anywhere on the grid); `width` ∈ the size
-buckets `small` (1 column) / `medium` (2) / `large` (3) / `full` (the
-whole row — always its own row) that replace the retired px-var
-height math (the macro card reads compact ~92px, the ticker card the
-fixed 300px floor, the ranking/alert cards their own content). The
-BCB/DDM sync-stamp line is GONE from the payload (the user's report:
-"no need for that here" — freshness lives on the Sincronização page
-+ the sync box at the bottom; the live chain's `kpis_live_note`
-stays).
+buckets `small` (1 column) / `medium` (2) / `large` (3) / `full`
+(the whole row — always its own row).
+[v2.1.1] **THE HEIGHTS JOIN**: every entry also carries `height` —
+the ROW UNITS it spans (1,0–9,0 in 0,5 steps; the family defaults
+carry the user's ratio sheet: macro 1 · ticker 3 · ranking 4,5 ·
+alert 2 — 3 📈 macro stack beside 1 📊 ticker, 1 🃏 ranking = 1,5 📊
+with the 10 rows fitting SNUGLY). The grid rows are the FIXED 38px
+HALF-UNIT track (`--painel-row` — 2 tracks + 1 gap = exactly the
+92px row), so a card's height is exactly its bucket and NEVER
+auto-resizes when a neighbor moves — the content scrolls inside
+instead. The rows/cols are ADVISORY: `row`/`col` 0 = NEVER PLACED
+(the seed rides it — the client flows unplaced entries at the LIVE
+column count, so a fresh grid fills the whole width); the client
+honors the SAVED positions when they're collision-free (the placement
+drag writes them — pointer → cell), and re-flows whatever doesn't
+fit at the live column count through the reading-order first-fit
+(the same 2D-occupancy algorithm both sides speak; the ⚙️ box's order
+mutations re-flow through it, its size selects and the ⭐ column
+edits keep the positions). The paid-DARF registry filters the ⚠️
+card's months (see POST `/ir/darf_paid` — the ✓ marcar pago button
+rides the ⚠️ card's own lines too); a paid month never alarms again.
 
 ### `GET /api/webui/company/{ticker}/sections/{key}`
 
@@ -181,7 +196,7 @@ Returns Fibonacci data for the Fibonacci subtab (1Y): swing extremes (4w/12w/52w
 
 ### Lazy subtab endpoints (aliases of `/sections/{key}`)
 
-Each family also has dedicated endpoints over the same service methods — `financials-overview`, `financials-statements`, `valuation-overview|-multiples|-intrinsic|-fundamentals|-all`, `proventos-overview|-historico|-anual`. Same payloads as `/sections/{key}`; kept for the existing client loaders. [v2.0.20] `proventos:mensal` joins the registry (the custom-renderer class, like `proventos:historico`): `/api/webui/company/{ticker}/sections/proventos:mensal` ships EVERY year's 12-month rows + `years` (newest-first) + `year` (the DEFAULT — the current calendar year when it has events, else the newest) + the per-year `year_summary` + the chart palette; each value cell is `{text, dpa}` with the yield cells `{text, chip}` (the same cell contracts the Anual generic renderer reads); [v2.1.0] every row also carries the RAW chart numbers (`div_raw`/`jcp_raw`/`rend_raw`/`total_raw` in R$/ação + `yield_raw` as the raw fraction, `null` without a price) — the 12-month composition chart and the yield-per-month line read them (all 12 months on the axis, the months without proventos at zero) The client's year selector switches table + chart + KPIs from the one payload — zero refetch.
+Each family also has dedicated endpoints over the same service methods — `financials-overview`, `financials-statements`, `valuation-overview|-multiples|-intrinsic|-fundamentals|-all`, `proventos-overview|-historico|-anual`. Same payloads as `/sections/{key}`; kept for the existing client loaders. [v2.0.20] `proventos:mensal` joins the registry (the custom-renderer class, like `proventos:historico`): `/api/webui/company/{ticker}/sections/proventos:mensal` ships EVERY year's 12-month rows + `years` (newest-first) + `year` (the DEFAULT — the current calendar year when it has events, else the newest) + the per-year `year_summary` + the chart palette; each value cell is `{text, dpa}` with the yield cells `{text, chip}` (the same cell contracts the Anual generic renderer reads); [v2.1.0] every row also carries the RAW chart numbers (`div_raw`/`jcp_raw`/`rend_raw`/`total_raw` in R$/ação + `yield_raw` as the raw fraction, `null` without a price — a missing price renders as a GAP on the yield line, never a fake 0%) — the 12-month composition chart and the yield-per-month line read them (all 12 months on the axis, the months without proventos at zero). [v2.1.1] `history` rides the payload too — `{labels: ["MM/AAAA", …], div, jcp, rend}` — the WHOLE recorded history stacked by type, one entry per EVENT-BEARING month (the third chart's data: the Anual composition's monthly twin) The client's year selector switches table + chart + KPIs from the one payload — zero refetch.
 
 ### Section families (the registry keys)
 
@@ -549,7 +564,8 @@ The user's own money: users → accounts → transactions → PM (preço médio)
 | POST | `/api/webui/portfolio/import/commit` | [v1.22.2] Parsed nota (mapped by the user) → ALL txs in ONE atomic save: `{account_id, broker, broker_cnpj, nota, pregao, trades: [{ticker, type, quantity, price, fees, date}]}`. Dedup law: the same (CNPJ, nº nota, pregão) is refused `409`; per-row PT-BR validation errors, all-or-nothing; every tx carries the `NC nº · corretora · data` note tag |
 | GET | `/api/webui/portfolio/import/notas?account_id=` | [v1.22.2] The imported-notas registry (one account or all): broker, pregão, `alive` count (txs still present), fees, IRRF — the undo UI |
 | DELETE | `/api/webui/portfolio/import/nota/{id}` | [v1.22.2] Undo an import: removes the nota's txs + its registry row (PM/lucro recalculated; short warnings like any delete) |
-| GET | `/api/webui/portfolio/ir?scope=all\|user:{id}\|account:{id}&year=YYYY` | [v1.22.2] IR mês a mês per user (CPF level — accounts summed): swing × day-trade split (day carve-out: matched same-day pairs never touch the PM), R$ 20k exemption, separate swing/day loss carry pools, IRRF estimates (0,005% swing / 1% day per account), 15%/20%, DARF 6015/6120 with due dates (último dia útil do mês seguinte). [v2.0.19] months arrive NEWEST-first, `by_class` splits each month per instrument class (Ação/ETF/FII/BDR, from the quote's bdi_code), `years` carries the per-year exempt-sale running total (vendas swing, exempt months' volume+result, taxable bases, IR a pagar, DARF count), `darf_attention` flags `overdue`/`soon` (🚨/⏰), and `year` filters the month rows to one calendar year (the Tudo/ano selector). [v2.0.20] the R$ 20k exemption is AÇÃO-only (`acao_vol` rides each row; the non-Ação swing result stays taxed at 15% — `due_s` reflects it), the result cells are SIGNED server-side (`+2.500,00`/`-500,00` — green/red/default client-side), `class_years` carries the per-class per-year aggregates pre-formatted+signed plus a `total` block (the Tudo read), and `available_years` rides the payload computed BEFORE the year filter (the selector never loses years). [v2.1.0] `carry_now` rides each user — the FINAL swing/day loss-pool balances (the "Prejuízos a compensar" saldo hoje strip), computed before any year filter (a pool spans years)
+| GET | `/api/webui/portfolio/ir?scope=all\|user:{id}\|account:{id}&year=YYYY` | [v1.22.2] IR mês a mês per user (CPF level — accounts summed): swing × day-trade split (day carve-out: matched same-day pairs never touch the PM), R$ 20k exemption, separate swing/day loss carry pools, IRRF estimates (0,005% swing / 1% day per account), 15%/20%, DARF 6015/6120 with due dates (último dia útil do mês seguinte). [v2.0.19] months arrive NEWEST-first, `by_class` splits each month per instrument class (Ação/ETF/FII/BDR, from the quote's bdi_code), `years` carries the per-year exempt-sale running total (vendas swing, exempt months' volume+result, taxable bases, IR a pagar, DARF count), `darf_attention` flags `overdue`/`soon` (🚨/⏰), and `year` filters the month rows to one calendar year (the Tudo/ano selector). [v2.0.20] the R$ 20k exemption is AÇÃO-only (`acao_vol` rides each row; the non-Ação swing result stays taxed at 15% — `due_s` reflects it), the result cells are SIGNED server-side (`+2.500,00`/`-500,00` — green/red/default client-side), `class_years` carries the per-class per-year aggregates pre-formatted+signed plus a `total` block (the Tudo read), and `available_years` rides the payload computed BEFORE the year filter (the selector never loses years). [v2.1.0] `carry_now` rides each user — the FINAL swing/day loss-pool balances (the "Prejuízos a compensar" saldo hoje strip), computed before any year filter (a pool spans years). [v2.1.1] every month row rides `darf_paid` — the payment registry's flag (the ✓ toggle writes it); the IRRF swing base EXCLUDES FII (only Ação/ETF/BDR à-vista sales carry the 0.005%)
+| POST | `/api/webui/portfolio/ir/darf_paid` | [v2.1.1] The "DARF liquidado" toggle — `{user, month: "YYYY-MM", paid: true\|false}`; persists the payment registry (portfolio store's `ir_darfs_paid`), rides `/ir` as `darf_paid` per month and clears the ⚠️ Painel card's alarm for the paid month (its own undo: `paid=false` removes the entry). Refuses a month with no DARF (nothing to mark) and an unknown user |
 | GET | `/api/webui/portfolio/proventos?scope=&year=YYYY` | [v1.22.3] Proventos per position / yield-on-cost: the txs × dividends.db join with the DATA COM entitlement rule (buys that day receive, sells don't; corp actions re-base first) — per-ticker received/pending/YOC + the full events table + notes (JCP bruto, short pays the dividend). [v1.22.4] events merge TWO sources (B3 provents + the DDM agenda, deduped; each row carries `source`), and a ⚠️ note lists OPEN positions with zero events (sync hint). [v2.0.19] per-ticker `received_12m` + `dy_12m` (the 12m window ÷ the current price, with the divyield ladder chip), `events_years` (the Tudo/ano selector) + `year` filters the events table by payment year; PAID = pay date passed (the record surfaces read the cash truth — the 30-day window is the Agenda's own, disclosed here as a note)
 | GET | `/api/webui/portfolio/position-detail?scope=&ticker=` | [v1.22.3] One ticker's full story in the scope: per-account PM LADDER (every tx with the running qty/PM and Δ realizado), the merged position, the live quote, and the proventos it paid — the 🔍 drawer
 | GET | `/api/webui/portfolio/performance?scope=` | [v1.22.3] TWR/XIRR vs CDI/IBOV + the patrimônio evolution curve (month-end grid): TWR chained between cashflow dates (the flow executes at the close), XIRR by bisection, CDI from the sgs daily series 12 (juros.db monthly fallback), IBOV proxied by BOVA11 — same window, same day-count annualization. [v1.22.4] IVVB11 joins as the S&P 500 (BRL) proxy (`ivvb_total`/`ivvb_annual` + `curve.ivvb`); a sign-flipped TWR chain (shorts / buy far above the close) reports `twr_total: null` + a note instead of crashing; the four report GETs answer `{"ok": false, "_error": …}` JSON on ANY internal failure (never a plain-text 500)

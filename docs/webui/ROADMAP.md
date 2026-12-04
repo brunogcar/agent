@@ -7,15 +7,38 @@
 > [CHANGELOG](CHANGELOG.md); the architecture lives in
 > [ARCHITECTURE.md](ARCHITECTURE.md)).
 >
-> **[v2.1.0]** — THE GRID PAINEL LANDED (the user's stated next
-> direction): one flat `painel.layout` ({id, section, row, col, width})
-> keyed on the global data-painel-id, the cross-section drag with live
-> reflow + immediate save, the size buckets replacing the px-var height
-> ratios, the responsive collapse, the ⚙️ box + settings-page editors —
-> the whole grid section moved to the CHANGELOG. The mistral pair
-> shipped with it (the ⚠️ DARF card on the Painel + the IR
-> "Prejuízos a compensar" saldo-hoje strip), and the deepseek "grid
-> adapter" suggestion is moot (the renderer owns the layout now).
+> **[v2.1.1] — THE ACCOUNTING THE LAST TWO ROUNDS OWED** (the user's
+> report: "you didnt disclose all that was implemented… i dont know if
+> you implemented them all, yet you didnt state clearly what you
+> didnt"). What LANDED with **v2.1.0**: the whole grid checklist (the
+> flat layout, the cross-section drag, the server payload slices, the
+> responsive collapse, the ⚙️/settings editors) + mistral's two
+> ~100%-reuse suggestions (the ⚠️ DARF card + the IR prejuízos strip)
+> + the scoped 🔍 preview + the mensal 12-month pair + the Visão
+> Geral charts back. What landed in **v2.1.1** (this round — the
+> previous round's gaps, closed): the ⚙️ box's ▲▼🗑️+ dead-mutation
+> bug, the width AND height buckets (the row-unit grid — the user's
+> ratio chain), the placement drag, the DARF-liquidado toggle, the
+> proventos trio order, the openai/mistral/minimax/claude/qwen review
+> sweep (13 findings fixed). What did NOT land from the v2.1.0-round
+> suggestions and stays OPEN below: the proventos-futuros calendar,
+> the rebalance planner, the IR memória de cálculo, the liquidez
+> exit-days, the carteira/agenda Painel widgets, preço-alvo on ⭐, the
+> B3-session recurrence dates, the touch drag, the resize handle ON
+> the card, the per-widget options (opts), the layouts por breakpoint,
+> the market-threshold alerts, the DARF in-progress forecast — each
+> still listed below with its data-reuse estimate.
+> The app today, in one breath: **Painel** (THE GRID, MADE FREE — every
+> widget macro/ticker/ranking/alert placed freely on the row-unit
+> grid, width + height buckets, the placement drag, ⭐ observados
+> with fundamentals columns, 💼 carteiras, the ⚠️ DARFs em aberto
+> reading the paid registry) · **Carteira** (notas PDF/planilha, IR
+> mês a mês + the prejuízos strip + the DARF-liquidado ✓ + export,
+> proventos + heatmap + DY 12m, agenda + recorrências + the scoped
+> preview, evolução com YOC 12m, alocação, caixa) · **company pages**
+> (12 tabs, the proventos trio in one order) · **Macro** ·
+> **Mercado** (8 families) · **Ferramentas** (Comparação · Screener ·
+> Backtest) · **Sincronização** · **Configurações**.
 > The app today, in one breath: **Painel** (THE GRID — every widget
 > macro/ticker/ranking/alert on one flat layout, drag anywhere, size
 > buckets, ⭐ observados with fundamentals columns, 💼 carteiras) ·
@@ -28,11 +51,69 @@
 
 ## 🖥️ Painel
 
-- [ ] **Grid Painel polish** — the follow-ups the first grid round left:
+- [ ] **Grid Painel polish** — the follow-ups the grid rounds left:
   touch drag (the HTML5 drag events do not fire on touch — the ⚙️
   box's ▲▼ covers it today), a per-widget resize handle ON the card
-  (beside the ⠿ grip), and a "restaurar padrão" button in the ⚙️ box
-  (clears painel.layout back to the seed).
+  (beside the ⠿ grip — the ⚙️ box's width+height selects shipped in
+  v2.1.1; the on-card handle is the same write one gesture away), a
+  "restaurar padrão" button in the ⚙️ box (clears painel.layout back
+  to the seed — the seed itself stays fresh since v2.1.1's derived
+  slices), and the layout undo/clipboard (the drag-level
+  cancel-restore shipped; the ⚙️-level "↩️ Desfazer a última
+  alteração" + 📋 copiar / 📥 colar o layout remain — minimax F3,
+  qwen's suggestion).
+- [ ] **Proventos futuros — calendário de caixa** (openai + minimax
+  F1, ~90% reuse) — the Carteira → Proventos "Previsão" subtab: every
+  expected dividend/JCP/FII payment in the next 30/60/90 days with
+  the entitled quantity and the paid/pending status; a natural second
+  `alert:` card for the Painel (the agenda_report rows already carry
+  pay dates, firm/estimado and net values).
+- [ ] **Carteira widget on the Painel** (mistral, ~70% reuse) — one
+  grid card: patrimônio total, resultado do dia, resultado do mês,
+  caixa disponível per scope (positions() and portfolio_perf already
+  compute them; a fifth widget family + one catalog entry is the new
+  part).
+- [ ] **Agenda de caixa — próximos 30 dias** (minimax F1's other
+  half) — one `alert:`-family card listing every dated cash event
+  (recurrence occurrences, proventos pay dates, DARF vencimentos)
+  with the projected balance after each.
+- [ ] **Preço-alvo no ⭐ observados** (mistral, ~85% reuse) — an
+  editable "Alvo" column + a badge when the quote crosses it (one
+  settings key + one column; could surface as an alert-family card
+  later).
+- [ ] **Dia útil nas recorrências** (mistral, ~60% reuse) — an
+  optional "mover para o próximo dia útil" per rule (or a global
+  default): an occurrence on a weekend/holiday books at the next B3
+  session's close (the cotahist session calendar is already queried
+  everywhere).
+- [ ] **Alerta de limiar de mercado** (claude, S–M) — a fifth alert
+  family ("IPCA 12m > 5%", "Selic mudou", "BOVA11 cai > 3%") reading
+  the SGS series + the live quotes chain (the rule storage is the new
+  part).
+- [ ] **Previsão de DARF do mês em curso** (claude, S) — the ⏳
+  in-progress item shows the running estimate with a "se vender X
+  até o fim do mês" note on the R$ 20k exemption margin (both halves
+  are already computed by the IR walk).
+- [ ] **Per-widget options inside the layout entry** (minimax F4 +
+  claude 5 + qwen flags) — an `opts` passthrough per entry
+  (row counts, range selectors — "this card 5 rows, that one 10");
+  the v2.1.1 coerce round-trips {id, section, row, col, width,
+  height} — adding `opts` means extending BOTH the join and the
+  parser in settings.py + both packers, consciously (the round-trip
+  is the contract).
+- [ ] **Layouts por breakpoint / "Salvar como…"** (claude + minimax
+  flags) — named layouts (Trabalho, Casa, Mobile) with a quick
+  switcher in the ⚙️ box; needs the second key's naming convention
+  + a payload-version bump (the memo keys on the layout JSON).
+- [ ] **Widget-level force refresh 🔄** (qwen, ~90% reuse) — a
+  refresh icon per grid card that bypasses the TTL for just that
+  widget's endpoint (?force=1 on HomeService's cache).
+- [ ] **Recurrence backtest** (qwen, ~80% reuse) — "what if this
+  rule had run for the last 12 months": PM and return vs the
+  historical closes (the recurrence dates + the cotahist series
+  already exist).
+- [ ] **Snapshot do Painel do dia 📸** (minimax F5, ~50% reuse) — a
+  "📸" capture of the grid as PNG + a dated gallery.
 - [ ] **Intraday quotes for BR tickers** — the `data_sources/quotes`
   LIVE chain (Yahoo → TradingView → Binance → Stooq → brapi, with the
   cookie bootstrap, the parallel phases and the negative cache)
@@ -51,10 +132,13 @@
   realized, IRRF, loss carry) + a CSV export — reconcile the
   estimate against the broker notes. The transaction ledger + the IR
   walk already hold nearly all the inputs.
-- [ ] **IR → Controle de DARFs** (openai, ~70–80% reuse) — persist
-  each generated DARF's code, amount, due date, payment status and
-  receipt; the ⚠️ DARF card's flags would read the real payment
-  instead of "confira se já pagou" (a register closes the loop).
+- [ ] **IR → Controle de DARFs — the FULL lifecycle** (openai; the
+  v2.1.1 half already SHIPPED: the "DARF liquidado" toggle on the IR
+  month table + the ⚠️ Painel card reading the registry — a paid
+  month never alarms again). What remains open: the payment STATUS
+  ladder (aguardando · pago parcialmente · divergência · vencido),
+  the ACTUAL paid amount + date + reference, the difference vs the
+  estimate, and the receipt attachment.
 - [ ] **Alocação → Liquidez / prazo de saída** (openai, ~85–90%
   reuse) — each position's value as a % of the 20/60-day average
   traded value, with estimated liquidation days at 5/10/20%

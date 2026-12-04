@@ -697,7 +697,7 @@ def test_v210_mensal_raw_fields_and_the_restored_overview_charts():
     ov = svc.overview("TEST9")
     charts = {s.get("title"): s for s in ov["sections"]
               if s.get("type") == "chart"}
-    by_year = charts["Proventos por Ano (R$/ação)"]
+    by_year = charts["Composição Anual por Tipo (R$/ação)"]
     assert [str(yy) for yy in (y - 1, y)] == by_year["chart_data"]["data"]["labels"]
     ds = {d["label"]: d["data"] for d in
           by_year["chart_data"]["data"]["datasets"]}
@@ -710,3 +710,85 @@ def test_v210_mensal_raw_fields_and_the_restored_overview_charts():
     assert data[4] == 3.0          # mai (last year)
     assert data[7] == 2.0          # ago
     assert sum(data) == 6.0
+
+
+# ═══ [v2.1.1] THE PROVENTOS TRIO — same order, payment-date seasonality ══════
+
+
+def test_v211_overview_chart_order_and_the_pay_date_seasonality():
+    """[v2.1.1] The user's ask — "make those 3 pages display the chart in
+    same order… this page you restored out of order, not the same as
+    anual": the Visão Geral's charts read the Anual subtab's own order
+    (composition → yield → context-last) and the Sazonalidade buckets by
+    the PAYMENT date (minimax 4 — the chart is titled "Sazonalidade dos
+    PAGAMENTOS" but bucketed the ex-date month; a JCP paid ~2 months
+    later sat in the wrong month, against the house rule "cash credits
+    on the payment date")."""
+    import time as _t
+    from webui.services.proventos import ProventosService
+    from datetime import date as _d
+    y = _d.today().year
+    svc = ProventosService()
+    # an ex-fev/pay-abr JCP: the seasonality reads ABRIL (payment), and
+    # two same-month events — plus one LAST-year event so the year-end
+    # yield line has its ≥2 points (the Anual's own chart's rule)
+    events = [
+        _prov_event(f"{y}-02-10", f"{y}-04-15", 2.0, "JCP"),
+        _prov_event(f"{y}-08-10", f"{y}-08-20", 1.0),
+        _prov_event(f"{y-1}-08-10", f"{y-1}-08-20", 4.0),
+    ]
+    svc._events_cache["TEST10"] = (_t.monotonic(), events)
+    # a price map with ≥2 quarterly closes so the yield TTM chart renders
+    svc._price_map = lambda *a, **k: (
+        [f"{y-1}-12-31", f"{y}-03-31", f"{y}-06-30", f"{y}-09-30"],
+        [100.0, 100.0, 100.0, 100.0])
+
+    ov = svc.overview("TEST10")
+    titles = [s.get("title") for s in ov["sections"] if s.get("type") == "chart"]
+    # THE ORDER: composition first, the yield line second, the
+    # sazonalidade LAST (the Anual trio's own order — DVA's position)
+    # [v2.1.1 · the trio rework] the ANUAL is the template: the pair
+    # reads the Anual's own two charts (the composition + the
+    # year-end yield — the TTM quarterly series is OUT), and the
+    # sazonalidade rides BELOW them with full_row (the DVA's own
+    # position on Anual).
+    assert titles == ["Composição Anual por Tipo (R$/ação)",
+                      "Yield de cada ano (%)",
+                      "Sazonalidade dos Pagamentos (R$/ação)"]
+    assert [s.get("full_row") for s in ov["sections"]
+            if s.get("type") == "chart"] == [None, None, True]
+    # the seasonality buckets by the PAYMENT month (abril, not fevereiro)
+    saz = next(s for s in ov["sections"]
+               if s.get("title") == "Sazonalidade dos Pagamentos (R$/ação)")
+    data = saz["chart_data"]["data"]["datasets"][0]["data"]
+    assert data[3] == 2.0          # abr — the payment month
+    assert data[1] == 0.0         # fev — the ex month stays empty
+    assert data[7] == 5.0          # ago — the two same-month events (1,0 + 4,0)
+
+
+def test_v211_mensal_history_payload():
+    """[v2.1.1] The Mensal subtab's THIRD chart data (the user's ask:
+    the Anual subtab's "Composição Anual por Tipo (R$/ação)" added to
+    mensal "with monthly data instead") — the whole recorded history on
+    a monthly axis, stacked by type, every event-bearing month."""
+    import time as _t
+    from webui.services.proventos import ProventosService
+    from datetime import date as _d
+    y = _d.today().year
+    svc = ProventosService()
+    events = [
+        _prov_event(f"{y}-02-10", f"{y}-02-20", 1.0),
+        _prov_event(f"{y}-08-10", f"{y}-08-20", 2.0, "JCP"),
+        _prov_event(f"{y-1}-05-10", f"{y-1}-05-20", 3.0),
+    ]
+    svc._events_cache["TEST11"] = (_t.monotonic(), events)
+    svc._price_map = lambda *a, **k: ([], [])
+
+    res = svc.mensal("TEST11")
+    hist = res["history"]
+    # every event-bearing month on the axis, MM/AAAA, oldest first —
+    # the empty months stay OFF (the gaps read the cadence)
+    assert hist["labels"] == [f"05/{y-1}", f"02/{y}", f"08/{y}"]
+    assert hist["div"] == [3.0, 1.0, 0.0]
+    assert hist["jcp"] == [0.0, 0.0, 2.0]
+    assert hist["rend"] == [0.0, 0.0, 0.0]

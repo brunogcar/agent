@@ -373,12 +373,32 @@ a:hover { text-decoration: underline; }
      gone);
    — the mobile breakpoint collapses to ONE column stacked in the SAVED
      order (the !important pair overrides the renderer's inline
-     grid-row/grid-column — the coordinates stay desktop-only). */
+     grid-row/grid-column — the coordinates stay desktop-only).
+   [v2.1.1] THE HEIGHTS JOIN THE GRID (the user's ask: "moving widgets
+   make 📈 KPIs macro get height resized automaticly… dont auto resize
+   them, if i need i do it manually"): the rows are a FIXED UNIT and
+   every card fills EXACTLY its row-span × the unit (height: 100%), so
+   a card's height never changes when a neighbor moves — the
+   align-items:stretch "macro cards inherit the tallest row-mate"
+   auto-resize is GONE. The layout entry's `height` (1,0–9,0 row units
+   in 0,5 steps, the ⚙️ box's height select) owns it.
+
+   [v2.1.1 · the ratio rework] THE ROW IS THE HALF-UNIT TRACK
+   (--painel-row, 38px): 2 tracks + 1 gap = exactly the old 92px row,
+   so the ⚙️ select stays in the HUMAN unit language (1 linha = 92px,
+   passo 0,5) while the grid rows and the packers speak TRACKS (units
+   ×2). The family defaults carry the user's measured ratio sheet (the
+   uploaded example): macro = 1,0 unit (92px) · ticker = 3,0 (308px —
+   3 📈 macro stack beside 1 📊 ticker) · ranking = 4,5 (470px — the
+   header + the 10 normalized ranking rows fit SNUGLY: 1 🃏 = 1,5 📊,
+   the "extra space for top 10" gone) · alert = 2,0 (200px — a compact
+   strip). Card content that overflows its span SCROLLS (the
+   ranking/alert lists) instead of resizing anything. */
 .home-painel-grid {
   display: grid;
   grid-template-columns: repeat(var(--home-cols, 8), 1fr);
+  grid-auto-rows: var(--painel-row, 38px);
   gap: var(--painel-gap, var(--space-4));
-  align-items: stretch;
   margin-bottom: var(--painel-gap, var(--space-4));
 }
 /* The size buckets — the `width` field of every layout entry. */
@@ -386,19 +406,38 @@ a:hover { text-decoration: underline; }
 .painel-w-medium { grid-column: span 2; }
 .painel-w-large  { grid-column: span 3; }
 .painel-w-full   { grid-column: 1 / -1; }
-/* The per-type heights (the buckets own the width; the card's own kind
-   owns the height — a macro card reads compact at ANY width). */
+/* [v2.1.1] Every card fills EXACTLY its span (the renderer writes
+   grid-row: r / span h inline) — never auto-stretch, never shrink. */
+#home-grid > [data-painel-id] { height: 100%; }
 #home-grid .kpi-card {
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: var(--space-2);
-  min-height: 92px;
+  min-height: 0;
   overflow: hidden;
   padding: var(--space-3) var(--space-4);
 }
 #home-grid .kpi-card .kpi-value { line-height: 1.2; }
-#home-grid .kpi-label { font-size: 11.5px; }
+#home-grid .kpi-label {
+  font-size: 11.5px;
+  /* [v2.1.1 · the ratio rework] WRAP-PROOF (the "SELIC MERCADO — 12M"
+     report: the label wrapped and the ⓘ dropped to its own line):
+     the label + the ⓘ read ONE line — what doesn't fit ellipsizes
+     (the tooltip keeps the full read). */
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+#home-grid .kpi-label .kpi-label-txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#home-grid .kpi-label .val-info { flex: none; }
 /* [v2.0.20] The VALUE font shrank (21px bold → 15.5px/600): the LIVE
    cards' values ("Bitcoin US$ 53.126,57", "USD/BRL R$ 5,8889") were
    too big for their boxes — the header clipped and the row wrapped
@@ -406,13 +445,22 @@ a:hover { text-decoration: underline; }
    header, etc too big — decrease the size of the font, and i think it
    is bolded as well, not needed"). */
 #home-grid .kpi-value { font-size: 15.5px; font-weight: 600; margin-top: 0; }
+/* [v2.1.1] The degradation notes ride ABOVE the grid (minimax 3 — the
+   v2.1.0 note lines were grid CHILDREN with no grid-row, so CSS Grid
+   pushed them UNDER every placed cell: the "sources are down" warning
+   landed at the very bottom, invisible exactly when it mattered). They
+   render in their own #home-notes block above the grid now. */
+.home-notes {
+  margin-bottom: var(--space-2);
+}
+.home-notes:empty { display: none; margin: 0; }
 .home-note {
   margin-top: var(--space-2);
   font-size: 12px;
   color: var(--color-warning);
 }
+.home-notes .home-note:first-child { margin-top: 0; }
 .home-note-line {
-  grid-column: 1 / -1;
   display: block;
   margin: 0;
 }
@@ -430,7 +478,10 @@ a:hover { text-decoration: underline; }
    owns its width — medium by default); the height keeps the v2.0.20
    fixed 300px floor (the 52-week bar + the 2×2 meta fit — the old
    sibling height math retired). */
-.home-tk-card { height: 300px; }
+/* [v2.1.1] The fixed 300px RETIRES with the row-unit grid: the card
+   fills EXACTLY its 3-unit span (≈308px, the family default) and
+   whatever span the ⚙️ box's height select picks — never a
+   neighbor-driven resize. */
 .home-tk-card { text-decoration: none; color: var(--color-text); }
 .home-tk-card:hover { border-color: var(--color-brand); text-decoration: none; }
 .home-tk-stack {
@@ -635,6 +686,27 @@ a:hover { text-decoration: underline; }
   display: flex;
   flex-direction: column;
 }
+/* [v2.1.1] The card's LIST SCROLLS within its fixed row-span (the
+   user's rule: "dont auto resize them, if i need i do it manually" —
+   a ranking card at 6 units shows its rows + scrolls what doesn't
+   fit; a shorter span just scrolls more). min-height: 0 lets the
+   flex child actually shrink below its content. The custom scrollbar
+   is the app's own (thin, border-colored). */
+.home-card-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.home-card-scroll::-webkit-scrollbar { width: 8px; }
+.home-card-scroll::-webkit-scrollbar-track { background: transparent; }
+.home-card-scroll::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 8px;
+}
+.home-card-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-sec);
+}
 .home-card-head {
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--color-border);
@@ -656,6 +728,20 @@ a:hover { text-decoration: underline; }
    card): the ranking card's own shape, one compact line per item —
    flag · código · valor · vencimento · usuário. The muted empty state
    keeps the card a quiet citizen when there is nothing to pay. */
+/* [v2.1.1 · the ratio rework] ONE alert line = the link + its ✓ marcar
+   pago button side by side (the management right where the alarm is —
+   the same POST the IR table's button makes). */
+.home-alert-row {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--color-border);
+}
+.home-alert-row:last-child { border-bottom: none; }
+.home-alert-row .home-alert-item {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-bottom: none;
+}
 .home-alert-item {
   display: grid;
   grid-template-columns: 22px 52px minmax(0, 1fr) 96px;
@@ -665,6 +751,10 @@ a:hover { text-decoration: underline; }
   border-bottom: 1px solid var(--color-border);
   color: var(--color-text);
   text-decoration: none;
+  /* [v2.1.1 · the ratio rework] the normalized row height (the
+     ranking row's own 38px): 1-3 DARF lines + the header fit the
+     2-unit alert bucket with no dead strip. */
+  min-height: 38px;
 }
 .home-alert-item:last-child { border-bottom: none; }
 .home-alert-item:hover { background: var(--color-bg-sec); text-decoration: none; }
@@ -683,6 +773,13 @@ a:hover { text-decoration: underline; }
   padding: var(--space-4);
   font-size: 12px;
   color: var(--color-text-sec);
+}
+/* [v2.1.1] The "+N em atraso" overflow line — the card's honest cap
+   disclosure (pinned under the scroll wrapper, not scrolling with the
+   items). */
+.home-alert-extra {
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  border-top: 1px solid var(--color-border);
 }
 
 /* One ticker row — the [v1.28.3] STANDARD: ticker · info · price
@@ -705,16 +802,22 @@ a:hover { text-decoration: underline; }
   border-bottom: 1px solid var(--color-border);
   color: var(--color-text);
   text-decoration: none;
+  /* [v2.1.1 · the ratio rework] The ranking row's height is
+     NORMALIZED (min-height 38px — the fonts one step up, the user's
+     "adjust font size… to make things fit"): 10 rows + the card
+     header read 470px, EXACTLY the 4,5-unit ranking bucket — no
+     dead strip under the top 10 at any card width. */
+  min-height: 38px;
 }
 .ticker-row:last-child { border-bottom: none; }
 .ticker-row:hover { background: var(--color-bg-sec); text-decoration: none; }
 .ticker-row .tk {
   font-family: var(--font-mono);
   font-weight: 700;
-  font-size: 13px;
+  font-size: 13.5px;
 }
 .ticker-row .tk-info {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--color-text-sec);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -722,7 +825,7 @@ a:hover { text-decoration: underline; }
   text-overflow: ellipsis;
 }
 .ticker-row .tk-name {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--color-text-sec);
   white-space: nowrap;
   overflow: hidden;
@@ -731,12 +834,46 @@ a:hover { text-decoration: underline; }
 .ticker-row .tk-val,
 .ticker-row .tk-var {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* [v2.1.1] openai 1.3 — THE CARDS' INTERNAL ROWS ARE RESPONSIVE TO
+   THEIR OWN WIDTH (container queries, the card is the container): the
+   v2.1.0 size selector exposed the S bucket (1 column ≈ 180–376px
+   wide) to every family, but the ranking row's fixed grid
+   (56px + 84px + 64px = 204px before gaps and padding) and the alert
+   row's own fixed columns clipped at that width. Below 269px the rows
+   read their compact columns (the info slot ellipsizes — the tooltip
+   keeps the full value); below 209px the info slot drops entirely
+   (ticker · price · %) and the alert item re-flows as a wrap-friendly
+   flex line. The container query — not the breakpoint — owns it: a
+   narrow card on a WIDE screen gets the same treatment as a phone. */
+.home-card, .home-tk-card { container-type: inline-size; }
+@container (max-width: 269px) {
+  .ticker-row {
+    grid-template-columns: 44px minmax(0, 1fr) 64px 52px;
+    gap: 4px;
+    padding: 7px var(--space-3);
+  }
+}
+@container (max-width: 209px) {
+  .ticker-row {
+    grid-template-columns: 44px minmax(0, 1fr) 54px;
+  }
+  .ticker-row .tk-info { display: none; }
+  .home-alert-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    padding: 7px var(--space-3);
+  }
+  .home-alert-item .alert-due { margin-left: auto; }
 }
 
 /* Compact sync status box — the Painel's VERY BOTTOM slot (collapsed
@@ -783,12 +920,21 @@ a:hover { text-decoration: underline; }
   /* [v2.1.0] THE GRID COLLAPSE — the mobile breakpoint stacks every
      widget in the SAVED order (the flat layout's order): ONE column,
      the coordinates stay desktop-only (the !important pair overrides
-     the renderer's inline grid-row/grid-column placements). */
-  .home-painel-grid { grid-template-columns: 1fr !important; }
+     the renderer's inline grid-row/grid-column placements).
+     [v2.1.1] the row-unit spans retire here too: the rows go
+     content-sized (auto) and every card reads its natural height —
+     a 1-unit macro keeps its compact floor, a ranking card grows to
+     its content; the fixed-unit desktop geometry is desktop-only. */
+  .home-painel-grid {
+    grid-template-columns: 1fr !important;
+    grid-auto-rows: auto !important;
+  }
   .home-painel-grid > * {
     grid-column: 1 / -1 !important;
     grid-row: auto !important;
+    height: auto !important;
   }
+  .home-painel-grid .kpi-card { min-height: 92px !important; }
   .page-dashboard { --home-cols: 2; }
   .ticker-row { grid-template-columns: 48px minmax(0, 1fr) 78px 56px; }
   .home-tk-stack { gap: var(--space-2); padding: var(--space-3); }
@@ -1886,6 +2032,61 @@ td[title], .kpi-card[title] { cursor: help; }
 .cart-ir-carry-label { font-weight: 700; font-size: 12.5px; }
 .cart-ir-carry .val-neg { font-size: 12.5px; }
 .cart-ir-carry .muted { font-size: 11.5px; }
+/* [v2.1.1] The "DARF liquidado" toggle + the paid row — the ✓ button
+   under the DARF cell (its own undo: unmark), the paid month's row
+   tinted quiet (the alarm flags stay only on the open months).
+   [v2.1.1 · the ratio rework] THE BUTTON GREW UP — the user's report
+   ("i dont see… no such option"): an 11px ghost button read as
+   nothing inside the busy DARF cell. It wears the full button look
+   now (border + tinted background + 12px label), the paid state the
+   success tint — the management is VISIBLE from across the table. */
+.ir-paid-btn {
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-bg-sec);
+  cursor: pointer;
+}
+.ir-paid-btn:hover { border-color: var(--color-brand); color: var(--color-brand); }
+.ir-paid-btn.is-on {
+  border-color: var(--color-success, #15803d);
+  background: color-mix(in srgb, var(--color-success, #15803d) 12%, transparent);
+  color: var(--color-success, #15803d);
+  font-weight: 700;
+}
+tr.ir-paid-row td { opacity: 0.78; }
+.cart-err-msg {
+  color: var(--color-danger, #b91c1c);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+/* [v2.1.1 · the ratio rework] The Painel's ⚠️ card own "✓ marcar pago"
+   twin — the management right where the alarm is (the same POST the
+   IR table's button makes; the card refreshes and the paid month
+   leaves the alarm). */
+.home-alert-pay {
+  justify-self: end;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-sec);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.home-alert-pay:hover {
+  border-color: var(--color-success, #15803d);
+  color: var(--color-success, #15803d);
+}
+.home-alert-pay[disabled] { opacity: 0.5; cursor: wait; }
+/* [v2.1.1] the ⚙️ box's height select — the narrow twin of the width
+   select (the two read side by side on every row). */
+.hm-size-sel.hm-h-sel { min-width: 0; padding-left: 4px; padding-right: 4px; }
 
 .syslog-list[data-filter="warning"] .log-line.log-info { display: none; }
 .syslog-list[data-filter="error"] .log-line.log-info,

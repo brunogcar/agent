@@ -380,7 +380,18 @@ def _user_rows(user: dict, accounts: list[dict],
 
         # IRRF estimates — swing withheld only from R$ 1,00/month; day
         # 1% per ACCOUNT on that account's positive day result.
-        irrf_s_raw = round(swing_vol * SWING_IRRF, 2)
+        # [v2.1.1] mistral L-O2 — the 0.005% swing IRRF base EXCLUDES
+        # FII: under the app's own v2.0.20 class model the FII slice
+        # has no sale withholding (only Ação/ETF/BDR à-vista sales
+        # carry it), so the old TOTAL swing_vol invented ~R$ 5 per
+        # R$ 100k of FII sales a broker never withheld — and `due_s`
+        # read that much low on the exact surface this user reconciles
+        # against real DARFs.
+        by_cls = b.get("by_class") or {}
+        irrf_base = sum(
+            (by_cls.get(cls) or {}).get("swing_vol", 0.0)
+            for cls in ("Ação", "ETF", "BDR"))
+        irrf_s_raw = round(irrf_base * SWING_IRRF, 2)
         irrf_s = irrf_s_raw if irrf_s_raw >= 1.0 else 0.0
         irrf_d = round(sum(
             max(0.0, w.get(month, {}).get("day_res", 0.0)) * DAY_IRRF

@@ -139,15 +139,21 @@ def test_settings_route_rejects_stray_accent_cookies(memory_root):
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # [v2.1.0] THE GRID PAINEL — painel.layout (the flat widget layout key)
-# ═══════════════════════════════════════════════════════════════════════════════
+# ═════════════════════════════════════════════════════════════════════════════
 
 
 def test_v210_painel_layout_coerce(tmp_path, monkeypatch):
     """The `layout` type accepts the REAL list (the grid drag / the ⚙️
     box) AND the settings page's multi-line fallback string (one
     "id,seção,linha,coluna,tamanho" per line); malformed lines and bad
-    fields drop SILENTLY (one bad row never fails the whole save); ids
-    dedupe; the sections and buckets validate against the families."""
+    fields drop (one bad row never fails the whole save); ids dedupe;
+    the sections and buckets validate against the families.
+    [v2.1.1 · the ratio rework] every entry carries `height` (1,0–9,0
+    row units in 0,5 steps — 1 linha = 92px, the half-unit track grid)
+    — a saved value kept, the FAMILY DEFAULT otherwise (macro 1 ·
+    ticker 3 · ranking 4,5 · alert 2 — the user's ratio sheet); a
+    5-field line still reads (the height falls back to the default);
+    the pt-BR comma half ("4,5" splits into a 7th part — rejoined)."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
     from webui.services.settings import settings_service
@@ -160,9 +166,16 @@ def test_v210_painel_layout_coerce(tmp_path, monkeypatch):
     ]
     res = svc.update({"painel.layout": layout})
     assert res["ok"], res.get("errors")
-    assert res["values"]["painel.layout"] == layout
+    # the height rides every entry (the family defaults)
+    assert res["values"]["painel.layout"] == [
+        {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
+         "width": "small", "height": 1},
+        {"id": "ticker:PETR4", "section": "ticker", "row": 1, "col": 2,
+         "width": "large", "height": 3},
+    ]
 
-    # the settings page's fallback: the multi-line STRING
+    # the settings page's fallback: the multi-line STRING (5-field
+    # lines still read — the height defaults per family)
     res = svc.update({"painel.layout":
                       "macro:tr,macro,1,1,small\n"
                       "ranking:ibov,ranking,2,1,medium\n"
@@ -170,12 +183,33 @@ def test_v210_painel_layout_coerce(tmp_path, monkeypatch):
     assert res["ok"], res.get("errors")
     assert res["values"]["painel.layout"] == [
         {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
-         "width": "small"},
+         "width": "small", "height": 1},
         {"id": "ranking:ibov", "section": "ranking", "row": 2, "col": 1,
-         "width": "medium"},
+         "width": "medium", "height": 4.5},
         {"id": "alert:darfs", "section": "alert", "row": 3, "col": 1,
-         "width": "full"},
+         "width": "full", "height": 2},
     ]
+
+    # the 6-field line (the height explicit) + the height validation
+    res = svc.update({"painel.layout": [
+        "macro:tr,macro,1,1,small,2",
+        "macro:tr2,macro,1,2,small,0",      # 0 — out of 1–9, default 1
+        "macro:tr3,macro,1,3,small,9.5",    # 9.5 — out of 1,0–9,0, default 1
+    ]})
+    assert res["ok"], res.get("errors")
+    assert [(e["id"], e["height"]) for e in res["values"]["painel.layout"]] == [
+        ("macro:tr", 2), ("macro:tr2", 1), ("macro:tr3", 1)]
+
+    # the HALF steps + the pt-BR comma form (the settings page's own
+    # string: "4,5" splits into a 7th part — the N,5 tail rejoins)
+    res = svc.update({"painel.layout": [
+        "ranking:ibov,ranking,2,1,medium,4,5",
+        "ranking:smll,ranking,2,2,medium,3.5",
+        "ticker:PETR4,ticker,1,1,medium,2,5",
+    ]})
+    assert res["ok"], res.get("errors")
+    assert [(e["id"], e["height"]) for e in res["values"]["painel.layout"]] == [
+        ("ranking:ibov", 4.5), ("ranking:smll", 3.5), ("ticker:PETR4", 2.5)]
 
     # the silent drops: a bad line, an unknown family, a bad bucket, a
     # bad number, a dup id — the GOOD rows survive
@@ -205,3 +239,23 @@ def test_v210_painel_layout_coerce(tmp_path, monkeypatch):
     # and a non-list/non-string value is refused
     res = svc.update({"painel.layout": 42})
     assert not res["ok"] and "painel.layout" in res["errors"]
+
+
+def test_v211_all_malformed_layout_is_an_error(tmp_path, monkeypatch):
+    """[v2.1.1] minimax 5 — a NON-EMPTY input where NO line validates is
+    an ERROR, not a silent wipe: the all-malformed save used to
+    persist [] which reads "unset" server-side and the Painel silently
+    re-seeded (the user's saved arrangement wiped by one bad paste)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.settings import settings_service
+    svc = settings_service()
+    assert svc.update({"painel.layout": [
+        {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
+         "width": "small"}]})["ok"]
+    # every line malformed → the save FAILS and the stored layout stays
+    res = svc.update({"painel.layout":
+                      "garbage line here\nanother bad one"})
+    assert not res["ok"]
+    assert "Nenhuma linha válida" in res["errors"]["painel.layout"]
+    assert [e["id"] for e in svc.get("painel.layout")] == ["macro:tr"]

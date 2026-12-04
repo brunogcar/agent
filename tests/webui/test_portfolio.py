@@ -1040,3 +1040,57 @@ def test_watch_fundamentals_lazy_map(svc, monkeypatch):
     vale = out["tickers"]["VALE3"]
     assert "_error" in vale
     assert vale.get("pl") is None
+
+
+# ═══ [v2.1.1] THE "DARF LIQUIDADO" REGISTRY (the user's ask) ══════════════════
+
+
+def test_v211_darf_paid_registry_roundtrip(client):
+    """The user's ask ("have on carteira a way to set that those old
+    ones were paid"): the per-user per-month toggle persists in the
+    store, rides the /ir payload as darf_paid, and its own undo
+    (paid=False) removes it. A month WITHOUT a DARF refuses the flag
+    (the registry marks payments of actual obligations, not notes)."""
+    r = client.post("/api/webui/portfolio/users", json={"name": "Ana"})
+    uid = r.json()["user"]["id"]
+    r = client.post("/api/webui/portfolio/accounts",
+                    json={"user_id": uid, "name": "X"})
+    aid = r.json()["account"]["id"]
+    for body in (
+        {"account_id": aid, "ticker": "PETR4", "type": "buy",
+         "quantity": 1000, "price": 20.0, "fees": 0.0, "date": "2026-01-05"},
+        {"account_id": aid, "ticker": "PETR4", "type": "sell",
+         "quantity": 1000, "price": 25.0, "fees": 0.0, "date": "2026-02-10"},
+    ):
+        assert client.post("/api/webui/portfolio/txs", json=body).json()["ok"]
+
+    ir = client.get("/api/webui/portfolio/ir").json()
+    month = next(m for u in ir["users"] for m in u["months"]
+                 if m["darfs"])
+    assert month["darf_paid"] is False          # nothing marked yet
+
+    # a month with NO DARF refuses (nothing to mark)
+    r = client.post("/api/webui/portfolio/ir/darf_paid",
+                    json={"user": uid, "month": "2026-06",
+                          "paid": True})
+    assert r.status_code == 400
+
+    # mark the taxed month paid — the /ir payload reads it
+    r = client.post("/api/webui/portfolio/ir/darf_paid",
+                    json={"user": uid, "month": month["month"],
+                          "paid": True})
+    assert r.status_code == 200 and r.json()["ok"]
+    ir2 = client.get("/api/webui/portfolio/ir").json()
+    m2 = next(m for u in ir2["users"] for m in u["months"]
+              if m["month"] == month["month"])
+    assert m2["darf_paid"] is True
+
+    # the toggle is its own undo
+    r = client.post("/api/webui/portfolio/ir/darf_paid",
+                    json={"user": uid, "month": month["month"],
+                          "paid": False})
+    assert r.status_code == 200 and r.json()["ok"]
+    ir3 = client.get("/api/webui/portfolio/ir").json()
+    m3 = next(m for u in ir3["users"] for m in u["months"]
+              if m["month"] == month["month"])
+    assert m3["darf_paid"] is False

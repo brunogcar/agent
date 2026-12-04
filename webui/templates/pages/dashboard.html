@@ -34,6 +34,14 @@
      (cross-section included), the size buckets (small/medium/large/
      full) replace the old per-section height math, and the mobile
      breakpoint stacks everything in the saved order. #}
+  {# [v2.1.1] THE NOTES RIDE ABOVE THE GRID (minimax 3 — the v2.1.0 note
+     lines were grid CHILDREN with no grid-row, so CSS Grid's
+     auto-placement pushed them UNDER every placed cell: the "sources
+     are down" warning landed at the very bottom, invisible exactly
+     when it mattered). renderHome fills this SIBLING; it stays empty
+     (and 0-height) when nothing degrades. #}
+  <div id="home-notes" class="home-notes"></div>
+
   <div id="home-grid" class="home-painel-grid">
     {% include "partials/_pane_loading.html" %}
   </div>

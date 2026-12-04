@@ -144,9 +144,15 @@ SCHEMA: list[dict[str, Any]] = [
     # settings page renders a comma-joined text input as the fallback.
     # [v1.28.3] home.kpis — the macro KPI cards (the FIRST set,
     # the small boxes), organized/hidden/added like the ranking cards.
+    # [v2.1.1] mistral L-O1 — the SEED-ONLY disclosure: once a grid
+    # layout is saved these three lists stop driving the Painel (the
+    # flat painel.layout is the widget truth); they keep working as
+    # the SEED (delete painel.layout → the Painel re-seeds from them),
+    # and the ⚙️ box re-saves the derived slices on every grid save so
+    # the seed never goes stale.
     {
         "key": "home.kpis", "section": "Painel",
-        "label": "KPIs macro",
+        "label": "KPIs macro (semente do grid)",
         "type": "list",
         "default": ["selic_aa", "tr", "ipca_mes", "ipca_12m",
                     "igpm_mes", "igpm_12m", "usd_brl",
@@ -159,20 +165,25 @@ SCHEMA: list[dict[str, Any]] = [
                 "(IBOV, S&P 500, NASDAQ, Nasdaq-100, Bitcoin, Ethereum, "
                 "Ouro, Prata, Brent e DXY) são cotações AO VIVO "
                 "(Yahoo com TradingView/Binance/Stooq/brapi como "
-                "reserva). Gerencie pelo ⚙️ no canto superior "
-                "direito do Painel.",
+                "reserva). Gerencie pelo ⚙️ no canto superior direito "
+                "do Painel. [v2.1.1] SEMENTE DO GRID: com um layout "
+                "salvo, quem manda é o painel.layout — esta lista volta "
+                "a valer se você apagar o layout (reset).",
     },
     {
         "key": "home.ticker_kpis", "section": "Painel",
-        "label": "KPIs de tickers",
+        "label": "KPIs de tickers (semente do grid)",
         "type": "list", "default": ["BOVA11", "SMAL11", "IVVB11"],
         "help": "Os cards de cotação do Painel, em ordem — aceita ações, "
                 "FIIs, ETFs e BDRs (ex.: PETR4, HGBS11, BOVA11, AAPL34). "
-                "Gerencie pelo ⚙️ no canto superior direito do Painel.",
+                "Gerencie pelo ⚙️ no canto superior direito do Painel. "
+                "[v2.1.1] SEMENTE DO GRID: com um layout salvo, quem "
+                "manda é o painel.layout — esta lista volta a valer se "
+                "você apagar o layout (reset).",
     },
     {
         "key": "home.cards", "section": "Painel",
-        "label": "Cards de ranking",
+        "label": "Cards de ranking (semente do grid)",
         "type": "list",
         "default": ["ibov", "smll",
                     "negocios", "negocios_etf", "negocios_fii",
@@ -183,7 +194,10 @@ SCHEMA: list[dict[str, Any]] = [
         "help": "Quais caixas de ranking aparecem no Painel e em que "
                 "ordem (chaves do catálogo — cada ranking também existe "
                 "nas versões ETF, FII e BDR). Gerencie pelo ⚙️ no canto "
-                "superior direito do Painel.",
+                "superior direito do Painel. [v2.1.1] SEMENTE DO GRID: "
+                "com um layout salvo, quem manda é o painel.layout — "
+                "esta lista volta a valer se você apagar o layout "
+                "(reset).",
     },
     # [v2.1.0] THE GRID PAINEL — the flat widget layout (the user's
     # stated next direction, now landed): one settings key holding a
@@ -199,20 +213,32 @@ SCHEMA: list[dict[str, Any]] = [
     # empty and the Painel seeds itself from the three legacy lists
     # (keeping the user's order); the first drag/⚙️ save persists it
     # and the legacy lists sunset.
+    # [v2.1.1] THE HEIGHT JOINS — every entry also carries `height`
+    # (the ROW UNITS it spans, 1–8): the rows are a fixed unit so a
+    # card's height never auto-resizes when neighbors move (the
+    # user's ratio chain: 3 📈 macro = 1 📊 ticker; 2 📊 tickers = 1
+    # 🃏 ranking). A 5-field line still reads (the height falls back
+    # to the family default: macro 1 · ticker 3 · ranking 6 · alert 3).
+    # The row/col coordinates are ADVISORY — every render re-packs from
+    # the flat ORDER at the live column count.
     {
         "key": "painel.layout", "section": "Painel",
         "label": "Layout do grid",
         "type": "layout",
         "default": [],
         "help": "O layout plano do Painel — uma linha por widget no "
-                "formato id,seção,linha,coluna,tamanho (ex.: "
-                "macro:selic_aa,macro,1,1,small · ticker:PETR4,ticker,"
-                "2,1,medium · ranking:ibov,ranking,4,1,medium · "
-                "alert:darfs,alert,5,1,medium). Tamanhos: small (1 "
-                "coluna) · medium (2) · large (3) · full (linha "
-                "inteira). Vazio = o Painel migra as listas antigas "
-                "na primeira carga; arraste os cards no próprio "
-                "Painel (ou use o ⚙️) para salvar o grid.",
+                "formato id,seção,linha,coluna,tamanho[,altura] (ex.: "
+                "macro:selic_aa,macro,1,1,small,1 · ticker:PETR4,"
+                "ticker,2,1,medium,3 · ranking:ibov,ranking,4,1,"
+                "medium,6 · alert:darfs,alert,5,1,medium,3). Tamanhos: "
+                "small (1 coluna) · medium (2) · large (3) · full "
+                "(linha inteira); altura = linhas do grid (1–8). A "
+                "altura é opcional (o padrão por família: macro 1 · "
+                "ticker 3 · ranking 6 · alert 3). Vazio = o Painel "
+                "migra as listas antigas na primeira carga; arraste os "
+                "cards no próprio Painel (ou use o ⚙️) para salvar o "
+                "grid. A posição (linha/coluna) é recalculada na "
+                "carga — o que fica salvo é a ORDEM e os tamanhos.",
     },
     # [v2.0.18] The ⭐ Tickers Observados COLUMN manager (the user's
     # ask: "also make ⚙️ Gerenciar ⭐ management of only this box, to
@@ -343,7 +369,32 @@ def _upgraded(key: str, stored: Any, spec: dict[str, Any]) -> Any:
     list (same keys minus some — a deliberate ⚙️ removal) and a truly
     custom list (any key outside every old default) still ride
     verbatim — the house rule: what the user decided stays decided.
+
+    [v2.1.1] painel.layout's OWN default evolution (the ratio rework):
+    the heights a store carries from the rejected first cut of the
+    row-unit grid were the family defaults the drag/⚙️ commits wrote —
+    nobody chose 6 for a ranking card, the bucket was the seed's. An
+    entry whose height still equals the PREVIOUS family default
+    (ranking 6 · alert 3) upgrades to the CURRENT one (4,5 · 2) on
+    read — the same virtual-migration rule as the list defaults (a
+    CUSTOM height rides verbatim; macro 1 and ticker 3 never changed).
     """
+    if key == "painel.layout" and isinstance(stored, list):
+        prev = {"macro": 1, "ticker": 3, "ranking": 6, "alert": 3}
+        cur = {"macro": 1, "ticker": 3, "ranking": 4.5, "alert": 2}
+        out = []
+        for e in stored:
+            if isinstance(e, dict) and e.get("height") is not None:
+                sec = str(e.get("section") or "")
+                try:
+                    h = float(e["height"])
+                except (TypeError, ValueError):
+                    h = None
+                if h is not None and sec in prev and h == prev[sec]:
+                    e = dict(e)
+                    e["height"] = cur[sec]
+            out.append(e)
+        return out
     if not isinstance(stored, list):
         return stored
     current = spec["default"]
@@ -525,21 +576,56 @@ class SettingsService:
             return True, out
         if t == "layout":
             # [v2.1.0] THE GRID PAINEL — the flat widget layout. Accepts
-            # a real list of {id, section, row, col, width} dicts (the
-            # Painel's own drag / the ⚙️ box) or the settings page's
-            # multi-line fallback string (one "id,section,row,col,width"
-            # per line — commas or pipes). Invalid lines/fields are
-            # dropped (never fail the whole save on one bad row); the
-            # ids are validated against the WIDGET UNIVERSE at render
-            # time (home.py), not here.
+            # a real list of {id, section, row, col, width[, height]}
+            # dicts (the Painel's own drag / the ⚙️ box) or the settings
+            # page's multi-line fallback string (one "id,section,row,
+            # col,width[,height]" per line — commas or pipes). Invalid
+            # lines/fields are dropped (never fail the whole save on one
+            # bad row); the ids are validated against the WIDGET UNIVERSE
+            # at render time (home.py), not here.
+            # [v2.1.1] (a) the HEIGHT field joins the line (row units
+            # 1,0–9,0 in 0,5 steps — the ⚙️ select's own language; a
+            # 5-field line still reads — the family default applies:
+            # macro 1 · ticker 3 · ranking 4,5 · alert 2); (b)
+            # minimax 5 — a NON-EMPTY input where NO line validated is
+            # an ERROR, not a silent wipe: an all-malformed save used to
+            # persist [] which reads "unset" server-side and the Painel
+            # silently re-seeded (the user's saved arrangement wiped);
+            # (c) the row clamp rises to 400 (mistral grid-flag #2 — the
+            # 80-widget ceiling × row spans can legally pass 40; the
+            # coordinates are advisory anyway).
+            # [v2.1.1 · the ratio rework] (d) the height accepts the
+            # pt-BR comma half ("4,5" splits into a 7th part — the
+            # "N,5" tail is rejoined) and a row/col of 0 = NEVER PLACED
+            # (the seed's sentinel — the client flows the entry at the
+            # live column count).
+            # [v2.1.1] mistral grid-flag #1 — the dict-form rebuild
+            # joins EXACTLY these fields: adding a future per-widget
+            # field means extending BOTH this join and the parser (the
+            # round-trip is the contract; a forgotten half silently
+            # drops the field on every save).
             rows_raw: list[str] = []
             if isinstance(value, list):
                 for x in value:
                     if isinstance(x, dict):
-                        rows_raw.append("|".join(str(x.get(k) or "")
-                                                 for k in
-                                                 ("id", "section", "row",
-                                                  "col", "width")))
+                        # [v2.1.1 · the ratio rework] the height joins in
+                        # the DOT decimal form (4.5 — the pt-BR "4,5" would
+                        # split on the line's own comma separator).
+                        def _fld(k: str) -> str:
+                            v = x.get(k)
+                            if k == "height":
+                                try:
+                                    return f"{float(v):.1f}" \
+                                        if v is not None else ""
+                                except (TypeError, ValueError):
+                                    return ""
+                            # 0 is a REAL value (the seed's row/col 0 =
+                            # never placed) — `v or ""` ate it and the
+                            # entry dropped as malformed.
+                            return "" if v is None else str(v)
+                        rows_raw.append("|".join(
+                            _fld(k) for k in ("id", "section", "row",
+                                              "col", "width", "height")))
                     elif isinstance(x, str):
                         rows_raw.append(x)
             elif isinstance(value, str):
@@ -548,24 +634,52 @@ class SettingsService:
                 return False, "Esperado o layout do grid (lista ou linhas)."
             out_l: list[dict[str, Any]] = []
             seen_ids: set[str] = set()
+            n_input = 0            # the non-empty lines that tried
             for line in rows_raw:
                 parts = [p.strip() for p in re.split(r"[,|;]", line)
                          if p.strip()]
-                if len(parts) != 5:
-                    continue           # a malformed line drops silently
-                wid, sec, row_s, col_s, width = parts
+                # the pt-BR comma half — "…,tamanho,4,5" splits into a
+                # 7th part; rejoin the "N,5" tail ("4,0" too).
+                if (len(parts) == 7 and re.fullmatch(r"[1-9]", parts[5])
+                        and parts[6] in ("5", "0")):
+                    parts = parts[:5] + [parts[5] + "." + parts[6]]
+                if len(parts) == 5:
+                    parts.append("")          # the height's family default
+                if len(parts) < 5 or len(parts) > 6:
+                    if parts:
+                        n_input += 1
+                    continue          # a malformed line drops (named)
+                n_input += 1
+                wid, sec, row_s, col_s, width, height_s = parts[:6]
                 if (not wid or wid in seen_ids
                         or sec not in ("macro", "ticker", "ranking", "alert")
                         or width not in ("small", "medium", "large", "full")):
                     continue
+                # an invalid height falls back to the FAMILY DEFAULT (a
+                # typo in the height column never costs the whole widget
+                # — the minimax-5 class; the drag/⚙️ never write one).
+                height = None
+                if height_s:
+                    try:
+                        height = round(float(height_s.replace(",", ".")) * 2) / 2
+                    except (TypeError, ValueError):
+                        height = None
+                if height is None or not (1 <= height <= 9):
+                    height = {"macro": 1, "ticker": 3,
+                              "ranking": 4.5, "alert": 2}[sec]
                 try:
-                    row = max(1, min(40, int(row_s)))
-                    col = max(1, min(24, int(col_s)))
+                    row = max(0, min(400, int(row_s)))
+                    col = max(0, min(24, int(col_s)))
                 except (TypeError, ValueError):
                     continue
                 seen_ids.add(wid)
                 out_l.append({"id": wid[:40], "section": sec,
-                              "row": row, "col": col, "width": width})
+                              "row": row, "col": col, "width": width,
+                              "height": height})
+            if n_input and not out_l:
+                return False, ("Nenhuma linha válida no layout — nada "
+                               "foi alterado (formato: id,seção,linha,"
+                               "coluna,tamanho[,altura]).")
             if len(out_l) > 80:
                 return False, "Máximo de 80 widgets."
             return True, out_l

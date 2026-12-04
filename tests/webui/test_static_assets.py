@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=121" in _BASE
-    assert "app.css?v=121" in _BASE
+    assert "app.js?v=123" in _BASE
+    assert "app.css?v=123" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -265,7 +265,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=121" in base and "app.css?v=121" in base
+    assert "app.js?v=123" in base and "app.css?v=123" in base
     assert "v1.28.6" in base
 
 
@@ -608,8 +608,9 @@ def test_v2016_client_fixes_present():
     """[v2.0.16] The round's client contracts: (1) the Visão Geral's
     "Ver Red Flags completas" link rides data-nav-sub (mistral F-B1 —
     the deep-nav interceptor only catches a.subtab-btn[data-nav-sub],
-    so the link did a FULL page reload on every click); (2) the ?v=121
-    cache-bust."""
+    so the link did a FULL page reload on every click); (2) the
+    asset cache-bust pin (rides the CURRENT version — ?v=123 since
+    v2.1.1)."""
     src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
         encoding="utf-8")
     base = (REPO / "webui" / "templates" / "base.html").read_text(
@@ -617,8 +618,8 @@ def test_v2016_client_fixes_present():
     # (1) the link rides the interceptor's own selector
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
-    # (2) the ?v=121 pin
-    assert "app.js?v=121" in base and "app.css?v=121" in base
+    # (2) the current asset-version pin
+    assert "app.js?v=123" in base and "app.css?v=123" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -669,13 +670,15 @@ def test_v210_client_contracts_present():
         encoding="utf-8")
     # (1) THE GRID — one renderer, the packer, the live reflow, the save
     assert "function renderHome(grid, data)" in src
-    assert "function packPainelLayout(entries, cols)" in src
+    assert "function packPainelLayout(entries, cols, keepPositions)" in src
     assert "function applyPainelLayout()" in src
     assert "function homeGridCols()" in src
     assert "function homeMacroCard(k, width)" in src
     assert "function homeAlertCard(card, width)" in src
     assert "data-painel-id" in src
-    assert "packPainelLayout(painelLayoutFromDom(), homeGridCols())" in src
+    assert "packPainelLayout(work, cols, true)" in src
+    assert "function painelFirstFreeFrom(others, cols, span, rspan, target)" in src
+    assert "function painelCellFromPointer(e)" in src
     assert "'painel.layout': layout" in src
     # the retired height math is GONE (the buckets own the sizes)
     assert "function syncPainelHeights" not in src
@@ -702,3 +705,72 @@ def test_v210_client_contracts_present():
     assert ".hm-size-sel" in css
     assert ".home-alert-item" in css
     assert "grid-column: 1 / -1 !important" in css
+
+
+def test_v211_client_contracts_present():
+    """[v2.1.1] The round's client contracts: (1) THE HEIGHT BUCKETS
+    (the row-unit grid + the ⚙️ height select beside the width select);
+    (2) THE PLACEMENT DRAG (pointer → cell, the placement preview, the
+    cancel-restores snapshot, the reading-order sort on commit); (3) the
+    ⚙️ dead-mutation fix (deriveLists ONCE per load — never inside
+    render); (4) the DARF-liquidado toggle on the IR month table; (5)
+    the ⚠️ card's error/extra states; (6) the proventos trio (the
+    side-by-side pair + the history chart + the null yields); (7) the
+    notes OUT of the grid; (8) the carry strip's muted zeros; (9) the
+    responsive container queries."""
+    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+        encoding="utf-8")
+    css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
+        encoding="utf-8")
+    # (1) the height buckets
+    assert "function painelHeightFor(e)" in src
+    assert "function painelTracks(e)" in src
+    assert "data-hm-hsize=" in src
+    assert "function heightSelect(id)" in src
+    assert "function sizeControls(id)" in src
+    # [v2.1.1 · the ratio rework] the 38px HALF-UNIT track (2 tracks +
+    # 1 gap = exactly the old 92px row — the 4,5-unit ranking bucket
+    # spans 9 tracks; the ✓ marcar pago button rides the ⚠️ card too)
+    assert "grid-auto-rows: var(--painel-row, 38px)" in css
+    assert ".home-card-scroll" in css
+    assert "home-alert-pay" in css and "data-pay-month" in src
+    assert "home-alert-row" in css
+    # (2) the placement drag
+    assert "_pnlDrag.dropped = true" in src
+    assert "Arrasto cancelado — nada salvo" in src
+    assert "function painelRestoreSnapshot()" in src
+    assert "' / span ' + rspan" in src
+    # (3) the dead-mutation fix — the derivation runs at LOAD
+    assert "function deriveLists()" in src
+    assert "deriveLists();" in src
+    assert "NO DERIVATION HERE" in src
+    # the seed-fresh legacy slices ride the ⚙️ save
+    assert "'home.kpis': st.kpiKeys" in src
+    # (4) the DARF-liquidado toggle
+    assert "data-ir-paid=" in src
+    assert "'/ir/darf_paid'" in src
+    assert "✓ marcar pago" in src
+    assert ".ir-paid-btn" in css
+    # (5) the ⚠️ card's states
+    assert "card.extra_br" in src
+    assert "home-alert-extra" in css
+    # (6) the proventos trio
+    assert "Composição Mensal por Tipo (R$/ação)" in src
+    assert "prov-mensal-hist" in src
+    assert "Composição Mensal por Tipo — Histórico (R$/ação)" in src
+    assert "data.history" in src
+    # the null yields (a missing price is a GAP, not 0%)
+    assert "? Number(r.yield_raw) * 100 : null" in src
+    # (7) the notes OUT of the grid (the template carries the div; the
+    # renderer fills the sibling)
+    dash = (REPO / "webui" / "templates" / "pages" / "dashboard.html").read_text(
+        encoding="utf-8")
+    assert 'id="home-notes"' in dash
+    assert "getElementById('home-notes')" in src
+    assert ".home-notes:empty" in css
+    # (8) the carry strip reads the raw pools (muted zeros)
+    assert "carryCell(u.carry_now.swing_br, u.carry_now.swing)" in src
+    # (9) the responsive container queries
+    assert "container-type: inline-size" in css
+    assert "@container (max-width: 269px)" in css
+    assert "@container (max-width: 209px)" in css
