@@ -265,24 +265,37 @@ _KPI_CATALOG: tuple[tuple[str, str], ...] = (
     ("poupanca_12m", "Poupança (12m)"),
     ("usd_brl", "USD/BRL (ptax)"),
     # [v2.0.18] The indices/crypto row — live quotes (points/US$).
+    # [v2.0.19] The four the user asked to add (GOLD, SILVER, BRN1!
+    # Brent, DXY) + the NDX twin (the catalog-only option — the user
+    # reads "NASDAQ - NDX"; the Composite keeps the `nasdaq` key).
     ("ibov", "IBOV"),
     ("sp500", "S&P 500"),
     ("nasdaq", "NASDAQ"),
+    ("ndx", "Nasdaq-100 (NDX)"),
     ("btc", "Bitcoin (US$)"),
     ("eth", "Ethereum (US$)"),
+    ("gold", "Ouro (US$)"),
+    ("silver", "Prata (US$)"),
+    ("brent", "Brent (US$)"),
+    ("dxy", "DXY"),
 )
 _KPI_TITLES: dict[str, str] = dict(_KPI_CATALOG)
 # The v1.21 row — rates (Selic, TR), inflation mês → 12m, then FX —
-# [v2.0.18] closed by the LIVE indices/crypto block (the user's ask:
-# the five join the DEFAULT row, not only the ⚙️ catalog).
+# [v2.0.18] closed by the LIVE indices/crypto block; [v2.0.19] closed
+# by the commodities/FX block (Ouro, Prata, Brent, DXY — the user's
+# ask; NDX stays catalog-only).
 _KPI_DEFAULT: tuple[str, ...] = (
     "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes", "igpm_12m",
     "usd_brl", "ibov", "sp500", "nasdaq", "btc", "eth",
+    "gold", "silver", "brent", "dxy",
 )
 
-# [v2.0.18] The live-keys set — which catalog entries read the LIVE
+# [v2.0.19] The live-keys set — which catalog entries read the LIVE
 # engine (the occurrence check below rides it).
-_LIVE_KEYS = frozenset({"ibov", "sp500", "nasdaq", "btc", "eth"})
+_LIVE_KEYS = frozenset({
+    "ibov", "sp500", "nasdaq", "ndx", "btc", "eth",
+    "gold", "silver", "brent", "dxy",
+})
 
 _BR_MONTHS = ("jan", "fev", "mar", "abr", "mai", "jun",
               "jul", "ago", "set", "out", "nov", "dez")
@@ -704,14 +717,20 @@ class HomeService:
                 v = row.get("value")
                 prev = row.get("prev_close")
                 label = _KPI_TITLES.get(k, k)
-                # indices read POINTS (IBOV, S&P 500, NASDAQ); the
-                # crypto pair reads US$ (BTC/ETH).
-                is_index = k in ("ibov", "sp500", "nasdaq")
+                # [v2.0.19] The decimals AND the unit ride the quote's
+                # own catalog row (mistral J-S1 — the old value-level
+                # rule, 2 decimals under 10.000, made IBOV read
+                # "170.703 pts" while the S&P read "5.998,00 pts" on
+                # the same row): indices 0 decimals in "pts", crypto/
+                # commodities 2 in "US$", DXY plain.
+                decimals = row.get("decimals", 2)
+                unit = row.get("unit", "usd")
                 value_text = None
                 if v is not None:
-                    body = fmt_num(v, decimals=2 if v < 10000 else 0)
-                    value_text = (f"US$ {body}" if not is_index
-                                  else f"{body} pts")
+                    body = fmt_num(v, decimals=decimals)
+                    value_text = (f"{body} pts" if unit == "pts"
+                                  else f"US$ {body}" if unit == "usd"
+                                  else body)
                 src = row.get("source") or "—"
                 as_of = row.get("as_of")
                 tip = (f"{label} — cotação ao vivo ({src}); variação "
@@ -720,9 +739,14 @@ class HomeService:
                 kpis.append(kpi(label, value_text or "—", tip))
                 if v is not None and prev is not None and prev:
                     pct = (v / prev - 1.0) * 100.0
+                    # [v2.0.19] openai 3 / claude 4 — an exactly flat
+                    # quote (pct == 0) is NEUTRAL, not negative: the old
+                    # ``1 if pct > 0 else -1`` painted "0,00%" red (the
+                    # renderer's everything-but-1 branch).
                     kpis[-1]["delta"] = {
                         "text": _signed_pct(pct),
-                        "dir": 1 if pct > 0 else -1,
+                        "dir": (1 if pct > 0
+                                else -1 if pct < 0 else 0),
                     }
                 continue
             if k == "selic_aa":
@@ -1028,10 +1052,15 @@ class HomeService:
         for _card_row, _k in zip(kpis, enabled):
             _card_row["key"] = _k
         if _live_missing:
+            # [v2.0.19] The chain grew (Yahoo→TradingView→Binance→
+            # Stooq→brapi); the note names it, and the per-failure
+            # warning lines land in the 📜 drawer + console (live.py's
+            # own _log).
             kpis_note_live = (
                 "Cotação ao vivo indisponível para "
                 + ", ".join(_KPI_TITLES.get(k, k) for k in _live_missing)
-                + " — nenhuma fonte respondeu (Yahoo/Stooq/brapi). "
+                + " — nenhuma fonte respondeu "
+                "(Yahoo/TradingView/Binance/Stooq/brapi). "
                 "O card recupera sozinho na próxima atualização.")
         # ── [v2.0.9] The freshness line (openai's roadmap #3): the
         # source, the last observation, the last successful sync and

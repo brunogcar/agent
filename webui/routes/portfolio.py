@@ -177,6 +177,16 @@ def get_txs(scope: str = "all", page: int = 1, per_page: int = 50,
     return res if res.get("ok") else _bad(res, status_code=res.get("status", 400))
 
 
+# [v2.0.19] The ⭐ fundamentals lazy map — the 14 fundamentals columns
+# the watch table can show (P/L, LPA, P/VP, VPA, ROE, ROA, ROIC,
+# margins, DY, DPA, liquidity, DL/EBITDA); fetched by the client AFTER
+# the Painel's first paint (the ratios walk is heavier than the quote
+# read) and merged into the ⭐ table cells.
+@router.get("/watch_fundamentals")
+def get_watch_fundamentals():
+    return JSONResponse(_svc.watch_fundamentals())
+
+
 @router.get("/overview")
 def get_overview():
     """The Painel widget: watched accounts + watchlist tickers, live."""
@@ -387,14 +397,18 @@ async def import_spreadsheet_commit(request: Request):
 # ── IR / DARF helper [v1.22.2] ───────────────────────────────────────────────
 
 @router.get("/ir")
-def get_ir(scope: str = "all"):
-    """Month-by-month swing × day-trade IR estimate per user (CPF)."""
+def get_ir(scope: str = "all", year: str = ""):
+    """Month-by-month swing × day-trade IR estimate per user (CPF).
+
+    [v2.0.19] ``year`` (YYYY) filters the month rows to one calendar
+    year (the Tudo/ano selector; '' = every year).
+    """
     if not _SCOPE_RE.match(scope or ""):
         return JSONResponse(
             {"_error": "Escopo inválido — use all, user:<id> ou "
                        "account:<id>."}, status_code=400)
     from webui.services.ir_helper import ir_report
-    out = ir_report(scope)
+    out = ir_report(scope, year=year)
     return JSONResponse(out if out.get("ok") else out,
                         status_code=200 if out.get("ok") else 400)
 
@@ -468,7 +482,7 @@ def _scope_or_400(scope: str | None):
     return None
 
 
-def _report(get, *args):
+def _report(get, *args, **kwargs):
     """[v1.22.4] Run a report builder, JSON on ANY failure.
 
     The v1.22.3 report GETs computed straight into JSONResponse — an
@@ -480,7 +494,7 @@ def _report(get, *args):
     always render a PT-BR error instead of a parse crash.
     """
     try:
-        return JSONResponse(get(*args))
+        return JSONResponse(get(*args, **kwargs))
     except Exception as e:  # noqa: BLE001 — the never-plain-text-500 rule
         import sys
         print(f"[webui] report {getattr(get, '__name__', get)} failed: "
@@ -493,13 +507,18 @@ def _report(get, *args):
 
 
 @router.get("/proventos")
-def get_proventos(scope: str = "all"):
-    """Proventos per position / yield-on-cost (roadmap 2)."""
+def get_proventos(scope: str = "all", year: str = ""):
+    """Proventos per position / yield-on-cost (roadmap 2).
+
+    [v2.0.19] ``year`` (YYYY) filters the 📋 Eventos recebidos table to
+    one payment year (the Tudo/ano selector that replaced the inner
+    scroll — the user's ask).
+    """
     bad = _scope_or_400(scope)
     if bad:
         return bad
     from webui.services.portfolio_provents import proventos_report
-    return _report(proventos_report, scope)
+    return _report(proventos_report, scope, year=year)
 
 
 @router.get("/position-detail")

@@ -346,8 +346,17 @@ a:hover { text-decoration: underline; }
    ONE var — --painel-gap (= the grids' own horizontal --space-4) —
    owns EVERY vertical gap between the Painel's sections; the old
    per-section margins (space-5 here, space-6 there) are gone. */
+/* [v2.0.19] claude 6 -- the variable is DEFINED here now (it only ever
+   appeared as a var() fallback before — an override would have moved
+   the margins but not syncPainelHeights' math, which read --space-4
+   directly). The JS reads --painel-gap with the --space-4 fallback,
+   so the CSS and the height math finally agree.
+   [v2.0.19 grid groundwork] data-painel-id also landed this round
+   (macro:*, ranking:*, ticker:* — the flat layout's future identity). */
+.page-dashboard { --painel-gap: var(--space-4); }
+
 .home-kpis { margin-bottom: var(--painel-gap, var(--space-4)); }
-.kpi-grid { gap: var(--space-4); }
+.kpi-grid { gap: var(--painel-gap, var(--space-4)); }
 .home-kpis .kpi-grid { margin-bottom: 0; }
 /* [v2.0.7] The macro KPI row — HALF A TICKER CARD, NOT A TWIN: the
    user's clarified rule ("I didn't say to make them match — extend it
@@ -1791,6 +1800,30 @@ tr.val-prov-row.is-open td { display: table-cell; }
   padding: var(--space-4); font-family: var(--font-sans); font-size: 13px;
 }
 /* Level filter (CSS-driven — the list's data-filter attribute) */
+/* ── [v2.0.19] The Tudo/ano year picker (🪙 Proventos events + 🧾 IR) ── */
+.cart-year-picker {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 13px; color: var(--color-text-sec);
+  margin-left: auto;
+}
+.cart-year-picker select {
+  background: var(--color-bg-sec); color: var(--color-text);
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  padding: 3px 8px; font-size: 13px; cursor: pointer;
+}
+.cart-year-picker select:hover { border-color: var(--color-brand); }
+
+/* ── [v2.0.19] The 🧾 IR bar (year selector + CSV export + estimates) ── */
+.cart-ir-bar {
+  display: flex; align-items: center; gap: var(--space-3);
+  flex-wrap: wrap; margin-bottom: var(--space-3);
+}
+.cart-ir-bar .cart-year-picker { margin-left: 0; }
+.cart-ir-years td, .cart-ir-classes td { font-size: 13px; }
+.cart-ir-years { margin-bottom: var(--space-3); }
+.cart-ir-classes { margin-bottom: var(--space-3); }
+.cart-ir-bar .muted { font-size: 12px; }
+
 .syslog-list[data-filter="warning"] .log-line.log-info { display: none; }
 .syslog-list[data-filter="error"] .log-line.log-info,
 .syslog-list[data-filter="error"] .log-line.log-warning { display: none; }

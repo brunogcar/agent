@@ -21,6 +21,7 @@
 
 | Version | Date | Summary |
 |---------|------|---------|
+| **v2.0.19** | 2026-12-04 | LIVE-chain round: the 5-source chain + failure logs + Ouro/Prata/Brent/DXY/NDX + per-key decimals; the hollow-tail fix; 14 ⭐ fundamentals columns; the 📜 page-lock; transações true date sort + newest-first; the events/IR year selectors; the IR expansion (by class, exempt total, DARF flags, CSV); YOC 12m + DY 12m; the 🔍 preview everywhere + backlog + unknown-price honesty; the grid id groundwork. |
 | **v2.0.18** | 2026-12-04 | Painel round: LIVE index/crypto KPIs (IBOV·S&P·NASDAQ·BTC·ETH — Yahoo→Stooq→brapi), direct drag-to-reorder on the Painel, the sizes.png height ratios + one constant gap, ⭐ Fech. Anterior/Abertura columns + a column manager, the blank-account fix (inplit destinations warmed), 🔁 dry-run preview, 🔥 proventos ano×mês heatmap + the review fixes (recurrence save inside the lock, the short "A receber" split, the BPP 2.08 label, the signed Lucro/YOC). |
 | **v2.0.17** | 2026-12-03 | Triple-review fix round: pure-short Alocação rows, the Agenda 30-day lower bound, the valuation cache namespace, the 409 every key, the TR rounded pair, the PT-BR validation strings. |
 | **v2.0.16** | 2026-12-03 | DVA newest-first + the parser contracts (lone-dot, both-separator, 409 every key) + the agenda grace window + three reviews answered. |

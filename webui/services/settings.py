@@ -150,14 +150,17 @@ SCHEMA: list[dict[str, Any]] = [
         "type": "list",
         "default": ["selic_aa", "tr", "ipca_mes", "ipca_12m",
                     "igpm_mes", "igpm_12m", "usd_brl",
-                    "ibov", "sp500", "nasdaq", "btc", "eth"],
+                    "ibov", "sp500", "nasdaq", "btc", "eth",
+                    "gold", "silver", "brent", "dxy"],
         "help": "Os KPIs do topo do Painel, em ordem — as opções vêm das "
                 "famílias do Mercado: Selic/CDI/Meta Selic mercado e "
                 "CDI/Meta Selic (Juros), IPCA/IGP-M/INPC — ano (Inflação) "
-                "e Poupança; os índices e criptos (IBOV, S&P 500, NASDAQ, "
-                "Bitcoin, Ethereum) são cotações AO VIVO (Yahoo com "
-                "Stooq/brapi como reserva). Gerencie pelo ⚙️ no canto "
-                "superior direito do Painel.",
+                "e Poupança; os índices, criptos, comodities e FX "
+                "(IBOV, S&P 500, NASDAQ, Nasdaq-100, Bitcoin, Ethereum, "
+                "Ouro, Prata, Brent e DXY) são cotações AO VIVO "
+                "(Yahoo com TradingView/Binance/Stooq/brapi como "
+                "reserva). Gerencie pelo ⚙️ no canto superior "
+                "direito do Painel.",
     },
     {
         "key": "home.ticker_kpis", "section": "Painel",
@@ -275,18 +278,51 @@ _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
     # the LIVE indices/crypto block — a stored copy of the OLD default
     # upgrades to the CURRENT one (a custom list is served verbatim,
     # same rule as home.cards).
+    # [v2.0.19] The v2.0.18 default (the twelve) grows the
+    # commodities/FX block (Ouro, Prata, Brent, DXY) — and deepseek 2
+    # (the P1 of this round's review): the upgrade now also catches a
+    # PERMUTATION or SUBSET of an old default — the Painel's own
+    # drag-to-reorder persists exactly that, and the old exact-match
+    # rule left those users without the new keys, silently.
     "home.kpis": [[
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
-        "igpm_12m", "usd_brl"]],
+        "igpm_12m", "usd_brl"], [
+        "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
+        "igpm_12m", "usd_brl", "ibov", "sp500", "nasdaq",
+        "btc", "eth"]],
 }
 
 
 def _upgraded(key: str, stored: Any, spec: dict[str, Any]) -> Any:
     """The stored value — or the CURRENT default when it equals a
-    previous release's default ([v1.28.10] — see _DEFAULT_UPGRADES)."""
+    previous release's default ([v1.28.10] — see _DEFAULT_UPGRADES).
+
+    [v2.0.19] deepseek 2 (the review round's P1): a PERMUTATION of an
+    old default upgrades TOO — the ⚙️ box and the Painel's direct drag
+    both save reordered lists, and the old exact-equality rule meant a
+    user who dragged any macro card kept a stored permutation that
+    never matched ``stored == old`` — the new keys silently never
+    appeared (v2.0.18's own headline on a reordered v2.0.17 default).
+    The upgrade preserves the user's order and APPENDS the keys the
+    old default didn't know (what they never decided about). A TRIMMED
+    list (same keys minus some — a deliberate ⚙️ removal) and a truly
+    custom list (any key outside every old default) still ride
+    verbatim — the house rule: what the user decided stays decided.
+    """
+    if not isinstance(stored, list):
+        return stored
+    current = spec["default"]
     for old in _DEFAULT_UPGRADES.get(key) or ():
         if stored == old:
-            return spec["default"]
+            return current
+    for old in _DEFAULT_UPGRADES.get(key) or ():
+        if stored and set(stored) == set(old):
+            # keep the user's (dragged) order; append the keys only
+            # the CURRENT default knows (never re-add a key they
+            # deliberately removed — a permutation has all of them).
+            out = [k for k in stored if k in old]
+            out.extend(k for k in current if k not in old)
+            return out
     return stored
 
 

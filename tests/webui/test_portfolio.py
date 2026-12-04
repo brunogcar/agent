@@ -405,9 +405,11 @@ def test_txs_pagination(svc):
             date=f"2026-01-{i + 1:02d}")
     p1 = svc.txs_page("all", page=1, per_page=3)
     assert p1["total"] == 7 and p1["pages"] == 3
-    assert [r["quantity"] for r in p1["rows"]] == [5.0, 6.0, 7.0]   # newest
+    # [v2.0.19] NEWEST-FIRST within the page (the user's ask): the
+    # page-1 block is still the newest 3, but flipped — 7, 6, 5.
+    assert [r["quantity"] for r in p1["rows"]] == [7.0, 6.0, 5.0]
     p2 = svc.txs_page("all", page=2, per_page=3)
-    assert [r["quantity"] for r in p2["rows"]] == [2.0, 3.0, 4.0]
+    assert [r["quantity"] for r in p2["rows"]] == [4.0, 3.0, 2.0]
     p3 = svc.txs_page("all", page=3, per_page=3)
     assert [r["quantity"] for r in p3["rows"]] == [1.0]
     p9 = svc.txs_page("all", page=9, per_page=3)
@@ -928,3 +930,76 @@ def test_overview_watch_columns_payload(svc, monkeypatch):
     assert svc.overview()["watch_columns"] == ["price"]
     assert settings_service().update({"home.watch_columns": []})["ok"]
     assert svc.overview()["watch_columns"][0] == "ticker"
+
+
+# ── [v2.0.19] the YOC 12m column + the watch fundamentals map ─────────────────
+
+def test_positions_yoc_12m_column(svc, monkeypatch):
+    """The Posições YOC 12m: the last 12 months' proventos ÷ the
+    position's cost, with the yield-ladder chip; the phantom-,00 qty
+    fix rides the same row."""
+    import webui.services.portfolio_provents as pp
+    from datetime import date as _d, timedelta as _td
+    import math
+    _, aid = _seed(svc)
+    # an inplit-ish factor residue: 3300 × 1.0000000000002
+    _tx(svc, aid, quantity=3300.0000000002, price=10.0, date="2024-01-05")
+    recent = (_d.today() - _td(days=10)).isoformat()
+    old = (_d.today() - _td(days=400)).isoformat()
+    from tests.webui.conftest import _fake_events
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": recent, "pay_date": recent, "rate": 1.0,
+         "type": "Dividendo"},          # +3.300, inside the 12m window
+        {"ex_date": old, "pay_date": old, "rate": 2.0,
+         "type": "Dividendo"},          # +6.600, outside
+    ]})
+    svc._test_quotes["PETR4"] = 33.0
+    pp._RECV12_CACHE.clear()
+    rep = svc.positions("all")
+    row = next(r for r in rep["positions"] if r["ticker"] == "PETR4")
+    assert row["received_12m"] == pytest.approx(3300.0, abs=0.01)
+    # YOC 12m = 3.300 ÷ (3.300 × 10) = 0,10 → +10%
+    assert row["yoc_12m"] == pytest.approx(0.10, abs=0.001)
+    assert row["yoc_12m_br"] == "+10,00%"
+    assert row["received_12m_br"] == "R$ 3.300,00"
+    assert row["yoc_12m_chip"]                # the yield ladder
+    # the phantom ,00 is GONE (round-tolerance qty)
+    assert row["qty"] == "3.300"
+
+
+def test_watch_fundamentals_lazy_map(svc, monkeypatch):
+    """The ⭐ fundamentals map: 14 formatted ratios per watchlist
+    ticker, memoized; a ticker the ratios walk can't serve rides its
+    _error (the client renders "—" with the honest tooltip)."""
+    assert svc.add_watch({"ticker": "PETR4"})["ok"]
+    assert svc.add_watch({"ticker": "VALE3"})["ok"]
+
+    class _VS:
+        def _ratios(self, tk):
+            if tk == "PETR4":
+                return {"p_l": 8.5, "lpa": 2.31, "p_vpa": 1.9, "vpa": 10.3,
+                        "roe": 0.21, "roa": 0.08, "roic": 0.13,
+                        "net_margin": 0.17, "ebitda_margin": 0.32,
+                        "dividend_yield": 0.075, "dpa": 1.23,
+                        "current_ratio": 1.8, "cash_ratio": 0.9,
+                        "net_debt_ebitda": 0.4, "price_date": "2026-11-20"}
+            return {"_error": "Preço indisponível — sem cotação"}
+
+    import webui.services.portfolio as pfmod
+    import webui.services.valuation as valmod
+    monkeypatch.setattr(valmod, "ValuationService", _VS)
+    pfmod._FUND_MEMO.clear()
+    out = svc.watch_fundamentals()
+    assert out["ok"]
+    petr = out["tickers"]["PETR4"]
+    assert petr["pl"] == "8,50"
+    assert petr["lpa"] == "R$ 2,31"
+    assert petr["p_vp"] == "1,90"
+    assert petr["roe"] == "21,00%"
+    assert petr["m_liq"] == "17,00%"
+    assert petr["dy"] == "7,50%"
+    assert petr["liq_corr"] == "1,80"
+    assert petr["dl_ebitda"] == "0,40"
+    vale = out["tickers"]["VALE3"]
+    assert "_error" in vale
+    assert vale.get("pl") is None

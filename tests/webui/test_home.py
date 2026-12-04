@@ -407,22 +407,27 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
     assert kpis[1]["value"] == "3,90%"
 
     # the schema default — [v2.0.18] the v1.21 seven CLOSED by the LIVE
-    # indices/crypto block (IBOV, S&P 500, NASDAQ, Bitcoin, Ethereum)
+    # indices/crypto block; [v2.0.19] closed AGAIN by the commodities/
+    # FX block (Ouro, Prata, Brent, DXY — the user's ask; NDX stays
+    # catalog-only)
     from webui.services.settings import SCHEMA
     by_key = {s["key"]: s for s in SCHEMA}
     assert by_key["home.kpis"]["default"] == [
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes", "igpm_12m",
-        "usd_brl", "ibov", "sp500", "nasdaq", "btc", "eth"]
+        "usd_brl", "ibov", "sp500", "nasdaq", "btc", "eth",
+        "gold", "silver", "brent", "dxy"]
     assert settings_service().update(
         {"home.kpis": by_key["home.kpis"]["default"]})["ok"]
     from webui.services.home import _kpis_setting
     assert _kpis_setting() == ["selic_aa", "tr", "ipca_mes", "ipca_12m",
                                "igpm_mes", "igpm_12m", "usd_brl",
-                               "ibov", "sp500", "nasdaq", "btc", "eth"]
+                               "ibov", "sp500", "nasdaq", "btc", "eth",
+                               "gold", "silver", "brent", "dxy"]
 
     # the catalog rides the payload — [v1.28.3] all 23 + [v2.0.18] the
-    # five LIVE keys (28), canonical order (the families complete: the
-    # juros mercado twins + the ano acumulados + the indices/crypto)
+    # five LIVE keys + [v2.0.19] the ndx twin + the four commodities
+    # (33), canonical order (the families complete: the juros mercado
+    # twins + the ano acumulados + the indices/crypto/commodities)
     monkeypatch.setattr(homemod, "_market_snapshot", _snap_fixture)
     monkeypatch.setattr(homemod, "_query_index",
                         lambda code: {"status": "error"})
@@ -438,13 +443,18 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
         "inpc_mes", "inpc_ano", "inpc_12m",
         "poupanca_mes", "poupanca_ano", "poupanca_12m",
         "usd_brl",
-        # [v2.0.18] the LIVE indices/crypto block closes the catalog
-        "ibov", "sp500", "nasdaq", "btc", "eth"]
+        # [v2.0.18] the LIVE indices/crypto block closes the catalog;
+        # [v2.0.19] the ndx twin + the commodities/FX block follow
+        "ibov", "sp500", "nasdaq", "ndx", "btc", "eth",
+        "gold", "silver", "brent", "dxy"]
     assert payload["kpi_catalog"][1]["title"] == "Selic mercado — mês"
     assert payload["kpi_catalog"][11]["title"] == "IPCA — ano"
     assert payload["kpi_catalog"][20]["title"] == "Poupança — ano"
     assert payload["kpi_catalog"][23]["title"] == "IBOV"
-    assert payload["kpi_catalog"][27]["title"] == "Ethereum (US$)"
+    assert payload["kpi_catalog"][27]["title"] == "Bitcoin (US$)"
+    assert payload["kpi_catalog"][28]["title"] == "Ethereum (US$)"
+    assert payload["kpi_catalog"][29]["title"] == "Ouro (US$)"
+    assert payload["kpi_catalog"][32]["title"] == "DXY"
 
 
 def test_kpi_degradation_is_per_kpi_and_families_lazy(tmp_path, monkeypatch):
@@ -1221,15 +1231,29 @@ def test_live_index_kpi_cards(tmp_path, monkeypatch):
     homemod = _isolated_settings(tmp_path, monkeypatch)
 
     def fake_live(keys):
+        # [v2.0.19] the rows carry decimals/unit (the per-key catalog —
+        # mistral J-S1: the old value-level rule made IBOV read
+        # "138.432 pts" while the S&P read "5.987,23 pts" on the same
+        # row). The real live.py stamps them; this stub mirrors it.
         rows = {
             "ibov": {"key": "ibov", "label": "IBOV", "currency": "BRL",
+                     "decimals": 0, "unit": "pts",
                      "value": 138432.15, "prev_close": 137100.0,
                      "variation_pct": 0.97, "source": "yahoo",
                      "as_of": "2026-12-04T11:30:00-03:00"},
             "sp500": {"key": "sp500", "label": "S&P 500", "currency": "USD",
+                      "decimals": 0, "unit": "pts",
                       "value": 5987.23, "prev_close": 5920.11,
                       "variation_pct": 1.13, "source": "yahoo",
                       "as_of": None},
+            # [v2.0.19] the FLAT quote — an unchanged index is NEUTRAL,
+            # never red (openai 3 / claude 4: dir 0 + the val-zero class
+            # client-side).
+            "gold": {"key": "gold", "label": "Ouro", "currency": "USD",
+                     "decimals": 2, "unit": "usd",
+                     "value": 3758.8, "prev_close": 3758.8,
+                     "variation_pct": 0.0, "source": "tradingview",
+                     "as_of": None},
         }
         have = [rows[k] for k in keys if k in rows]
         return {"status": "ok", "quotes": have,
@@ -1238,17 +1262,22 @@ def test_live_index_kpi_cards(tmp_path, monkeypatch):
     monkeypatch.setattr(homemod, "_live_quotes", fake_live)
     from webui.services.settings import settings_service
     assert settings_service().update(
-        {"home.kpis": ["ibov", "sp500", "btc"]})["ok"]
+        {"home.kpis": ["ibov", "sp500", "gold", "btc"]})["ok"]
     from webui.services.home import HomeService
     kpis, _note, _fr, live_note = HomeService()._kpis()
     by_key = {k["key"]: k for k in kpis}
-    # IBOV: points, 0 decimals at ≥ 10.000
+    # IBOV: points, 0 decimals (the per-key catalog rule)
     assert by_key["ibov"]["value"] == "138.432 pts"
     assert by_key["ibov"]["delta"]["dir"] == 1
     assert by_key["ibov"]["delta"]["text"] == "+0,97%"
     assert "yahoo" in by_key["ibov"]["tooltip"]
-    # S&P: 2 decimals under 10.000
-    assert by_key["sp500"]["value"] == "5.987,23 pts"
+    # S&P: 0 decimals too — the SAME rule as IBOV (J-S1's own finding:
+    # the row used to mix "138.432" with "5.987,23")
+    assert by_key["sp500"]["value"] == "5.987 pts"
+    # Gold: the US$ pair, 2 decimals, and the FLAT quote is NEUTRAL
+    assert by_key["gold"]["value"] == "US$ 3.758,80"
+    assert by_key["gold"]["delta"]["dir"] == 0
+    assert by_key["gold"]["delta"]["text"] == "0,00%"
     # BTC: the chain missed it — "—" + the note names it (per-key
     # degradation; the row never blanks)
     assert by_key["btc"]["value"] == "—"

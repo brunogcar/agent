@@ -35,9 +35,12 @@ def test_schema_carries_the_painel_settings():
     # [v2.0.18] …closed by the LIVE indices/crypto block (the user's
     # ask — IBOV, S&P 500, NASDAQ, Bitcoin, Ethereum on the row).
     assert by_key["home.kpis"]["type"] == "list"
+    # [v2.0.19] …and by the commodities/FX block (Ouro, Prata, Brent,
+    # DXY — the user's ask; NDX stays catalog-only).
     assert by_key["home.kpis"]["default"] == [
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes", "igpm_12m",
-        "usd_brl", "ibov", "sp500", "nasdaq", "btc", "eth"]
+        "usd_brl", "ibov", "sp500", "nasdaq", "btc", "eth",
+        "gold", "silver", "brent", "dxy"]
     # [v2.0.18] home.watch_columns — the ⭐ column manager
     assert by_key["home.watch_columns"]["type"] == "list"
     assert by_key["home.watch_columns"]["default"][:6] == [

@@ -488,3 +488,55 @@ def test_recurrence_preview_next_n_occurrences(svc, monkeypatch):
     assert len(after["txs"]) == n_txs
     assert len(after["funds"]) == n_funds
     assert all(r.get("last_done", "") == "" for r in after["recurrences"])
+
+
+# ── [v2.0.19] openai 2 + claude 5 — the unknown-price and the backlog ───────
+
+def test_recurrence_preview_unknown_price_is_not_zero(svc, monkeypatch):
+    """A market-priced occurrence with NO quote is UNKNOWN, never a
+    zero: amount/cash_after read None ("—"), the row carries the ⏳
+    honest warning, and the account's lane STAYS unknown until the
+    quote exists (the old preview booked the buy as R$ 0,00 of cash
+    impact and the projected balance sailed on as if it were free)."""
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
+                        lambda self, t, d: None)   # no quote, ever
+    _, aid = _seed(svc)
+    assert _rec_tx(svc, aid, quantity=10, price_mode="market",
+                   day_of_month=5, start_date="2026-12-01")["ok"]
+    rep = svc.recurrence_preview(3)
+    assert rep["ok"]
+    rows = rep["rows"]
+    assert rows, rep
+    assert rows[0]["amount"] is None
+    assert rows[0]["amount_br"] is None
+    assert rows[0]["cash_after_br"] is None
+    assert rows[0]["warning"] and "aguardando cotação" in rows[0]["warning"]
+    # every later row of the SAME account stays unknown too
+    assert all(r["cash_after_br"] is None for r in rows)
+
+
+def test_recurrence_preview_walks_the_backlog(svc, monkeypatch):
+    """claude 5 — occurrences between last_done and TODAY ride the
+    preview (the materializer books exactly those on the next run —
+    the missed-days backfill), each tagged (recuperação)."""
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
+                        lambda self, t, d: (37.0, "cotação"))
+    _, aid = _seed(svc)
+    # a fund rule starting 40 days ago, never run (last_done empty)
+    assert _rec_fund(svc, aid, amount=200.0, day_of_month=10,
+                     start_date=(
+                         date.today() - timedelta(days=40)).isoformat())["ok"]
+    rep = svc.recurrence_preview(6)
+    rows = rep["rows"]
+    assert rows, rep
+    # the overdue occurrences (date <= today) carry the tag
+    backfill = [r for r in rows if "recuperação" in r["what"]]
+    assert backfill, [r["what"] for r in rows]
+    from datetime import date as _d
+    assert all(_d.fromisoformat(r["date"]) <= _d.today() for r in backfill)
+    # and a strictly-future occurrence carries NO tag
+    future = [r for r in rows if _d.fromisoformat(r["date"]) > _d.today()]
+    if future:
+        assert all("recuperação" not in r["what"] for r in future)

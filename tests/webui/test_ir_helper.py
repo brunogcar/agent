@@ -363,3 +363,71 @@ def test_ir_walk_classic_path_unchanged(svc):
     assert buckets["2026-02"]["swing_res"] == pytest.approx(80.0)
     assert buckets["2026-02"]["swing_vol"] == pytest.approx(
         60 * 12.0 + 40 * 9.0)
+
+
+# ── [v2.0.19] the year filter + newest-first + the year summary + the
+#    DARF-attention flag + the asset-class split ──────────────────────────────
+
+def test_rows_newest_first_and_year_filter(svc):
+    """The Mês rows arrive NEWEST-first (the user's ask) and ``year``
+    filters them to one calendar year."""
+    uid, acc = _ir_seed(svc)
+    aid = acc()
+    _ir_tx(svc, aid, quantity=100, price=10.0, date="2024-03-05")
+    _ir_tx(svc, aid, ticker="VALE3", type="sell", quantity=50,
+           price=12.0, date="2024-03-10")
+    _ir_tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _ir_tx(svc, aid, ticker="PETR4", type="sell", quantity=100,
+           price=11.0, date="2026-02-10")
+    out = ir_report(f"user:{uid}")
+    months = out["users"][0]["months"]
+    # newest first
+    assert [m["month"] for m in months] == ["2026-02", "2026-01", "2024-03"]
+
+    # the year filter keeps only that year's rows
+    out26 = ir_report(f"user:{uid}", year="2026")
+    assert out26["year"] == "2026"
+    assert [m["month"] for m in out26["users"][0]["months"]] == [
+        "2026-02", "2026-01"]
+    assert out26["users"][0]["years"][0]["year"] == "2026"
+
+
+def test_year_summary_exempt_running_total(svc):
+    """The year summary: vendas swing, the exempt months' volume and
+    result (the R$ 20k exemption's running read), IR a pagar."""
+    uid, acc = _ir_seed(svc)
+    aid = acc()
+    _ir_tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _ir_tx(svc, aid, ticker="PETR4", type="sell", quantity=100,
+           price=12.0, date="2026-01-10")          # exempt: 1.200 < 20k
+    _ir_tx(svc, aid, quantity=1000, price=10.0, date="2026-02-05")
+    _ir_tx(svc, aid, ticker="PETR4", type="sell", quantity=1000,
+           price=15.0, date="2026-02-10")          # taxed: 15.000 < 20k!
+    out = ir_report(f"user:{uid}")
+    years = out["users"][0]["years"]
+    assert len(years) == 1 and years[0]["year"] == str(2026)
+    y = years[0]
+    # both months are exempt by volume (≤ 20k)
+    assert y["exempt_months"] == 2 and y["months"] == 2
+    assert y["exempt_res"] == 200.0 + 5000.0    # 100×(12−10) + 1000×(15−10)
+    assert y["due_total"] == 0.0                # nothing to pay
+
+
+def test_darf_attention_flags(svc):
+    """🚨 for a past-due DARF, ⏰ for one inside 10 days, None while far."""
+    from datetime import date as _d, timedelta as _td
+    uid, acc = _ir_seed(svc)
+    aid = acc()
+    # a >20k swing month forces a DARF; pick months whose vencimento
+    # (last business day of the NEXT month) straddles today.
+    today = _d.today()
+    overdue = (today - _td(days=45)).strftime("%Y-%m")
+    _ir_tx(svc, aid, quantity=2000, price=10.0, date=f"{overdue}-01")
+    _ir_tx(svc, aid, ticker="PETR4", type="sell", quantity=2000,
+           price=15.0, date=f"{overdue}-15")     # 30k → DARF, vencida
+    out = ir_report(f"user:{uid}")
+    rows = out["users"][0]["months"]
+    flagged = [m for m in rows if m["darf_attention"]]
+    assert flagged, rows
+    # a ~45-day-old month's DARF vence ~15 days ago → overdue
+    assert all(m["darf_attention"] == "overdue" for m in flagged)

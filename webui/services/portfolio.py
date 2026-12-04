@@ -169,8 +169,34 @@ _WATCH_COLUMNS: tuple[tuple[str, str], ...] = (
     ("low_52", "Mín (52)"),
     ("high_52", "Máx (52)"),
     ("var_52", "Var. (52)"),
+    # [v2.0.19] The FUNDAMENTALS block (the user's ask): P/L, LPA,
+    # P/VP, VPA, ROE, ROA, ROIC, Margem Líquida, Margem EBITDA,
+    # Dividend Yield, DPA, Liquidez Corrente, Liquidez Imediata and
+    # DL/EBITDA — the valuation ratios' own keys (TTM), rendered from
+    # the lazy /watch_fundamentals map (a "…" cell until it lands —
+    # the ratios walk is heavier than the quote read and must not
+    # hold the Painel's first paint).
+    ("pl", "P/L"),
+    ("lpa", "LPA"),
+    ("p_vp", "P/VP"),
+    ("vpa", "VPA"),
+    ("roe", "ROE"),
+    ("roa", "ROA"),
+    ("roic", "ROIC"),
+    ("m_liq", "Marg. Líq."),
+    ("m_ebitda", "Marg. EBITDA"),
+    ("dy", "Div. Yield"),
+    ("dpa", "DPA"),
+    ("liq_corr", "Liq. Corrente"),
+    ("liq_imed", "Liq. Imediata"),
+    ("dl_ebitda", "DL/EBITDA"),
 )
 _WATCH_TITLES: dict[str, str] = dict(_WATCH_COLUMNS)
+
+# [v2.0.19] The ⭐ fundamentals memo (watch_fundamentals) — keyed by
+# the watchlist tuple (an add/remove changes the key), 15-min TTL.
+_FUND_MEMO: dict[tuple, tuple[float, dict]] = {}
+_FUND_TTL = 900.0
 
 
 def _watch_columns_setting() -> list[str]:
@@ -450,8 +476,30 @@ def _px(v: float | None) -> str | None:
 
 
 def _qty(q: float) -> str:
-    """3000 → '3.000'; 12.5 → '12,50' (fractional-market lots)."""
-    return fmt_num(q, decimals=0 if float(q).is_integer() else 2)
+    """3000 → '3.000'; 12.5 → '12,50' (fractional-market lots).
+
+    [v2.0.19] Round-tolerance (the user's report: a 3.300-share lot
+    displaying "3.300,00"): a corp action's factor math can leave
+    3300.0000000005 — is_integer() says False and the phantom ,00
+    appears. B3 shares are whole units (the "fraction" IS an odd lot
+    below 100, still a whole count); only a true fraction carries
+    decimals.
+    """
+    q = float(q)
+    return fmt_num(q, decimals=0 if abs(q - round(q)) < 0.005 else 2)
+
+
+# [v2.0.19] The yield-ladder chip (skills/_colors/divyield.py — the
+# Google-Sheets band the Comparação grid's DY column wears): the YOC 12m
+# and DY 12m columns ride it. None for missing/nonpositive values.
+def _dy_chip(v: float | None) -> dict[str, str] | None:
+    if v is None or v <= 0:
+        return None
+    try:
+        from skills._colors.divyield import divyield_range_color
+        return divyield_range_color(float(v))
+    except Exception:
+        return None
 
 
 def _signed_pct(v: float | None) -> str | None:
@@ -2326,8 +2374,13 @@ class PortfolioService:
                        if rule.get("end_date") else None)
             except ValueError:
                 continue
-            if after < today:
-                after = today - timedelta(days=1)
+            # [v2.0.19] claude 5 — the BACKLOG rides the preview: the
+            # old clamp (after = max(last_done, today-1)) skipped every
+            # occurrence between last_done and today, but the
+            # materializer books exactly those on the next run (the
+            # missed-days backfill) — the preview now replays them,
+            # each backfill row tagged (recuperação) so the reader
+            # knows the real run books them first.
             horizon = today + self._PREVIEW_HORIZON
             for _ in range(400):
                 occ = self._next_occurrence(rule, after)
@@ -2362,6 +2415,17 @@ class PortfolioService:
             return " · ".join(x for x in (user["name"] if user else None,
                                          acc.get("name")) if x) or "—"
 
+        # [v2.0.19] openai 2 — the cash lanes are UNKNOWN-able (a
+        # market-priced execution with NO quote is an unknown, not a
+        # zero: the old ``gross = qty * float(price or 0.0)`` painted a
+        # 100-share buy as R$ 0,00 of cash impact and the projected
+        # balance sailed on as if the purchase were free). Once a lane
+        # is unknown it STAYS unknown — the rows that follow read "—"
+        # with the ⏳ warning until the quote exists.
+
+        def _backfill_tag(occ: date) -> str:
+            return (" (recuperação)" if occ <= today else "")
+
         rows: list[dict[str, Any]] = []
         for occ, _ko, ri, rule in sweep:
             if len(rows) >= n:
@@ -2374,21 +2438,25 @@ class PortfolioService:
                                         "agendamento para até ela voltar."})
                 continue
             cash = acc_cash.get(aid, 0.0)
+            backfill = _backfill_tag(occ)
             if rule.get("kind") == "fund":
                 amt = float(rule.get("amount") or 0.0)
                 if rule.get("fund_kind") == "withdraw":
                     amt = -amt
-                cash += amt
+                if cash is not None:
+                    cash += amt
                 rows.append({
                     "date": occ.isoformat(), "date_br":
                     _fmt_date(occ.isoformat()),
                     "kind": rule.get("fund_kind") or "deposit",
                     "what": ("➕ Aporte" if amt >= 0 else "➖ Retirada")
-                           + f" de {_brl2(abs(amt))}",
+                           + f" de {_brl2(abs(amt))}" + backfill,
                     "account": _acc_label(aid),
                     "amount": round(amt, 2),
                     "amount_br": _signed_brl(amt),
-                    "cash_after_br": _brl2(cash), "warning": None,
+                    "cash_after_br": _brl2(cash) if cash is not None
+                    else None,
+                    "warning": None,
                 })
             else:
                 qty = float(rule.get("quantity") or 0.0)
@@ -2406,19 +2474,46 @@ class PortfolioService:
                     else:
                         price = None
                         price_note = "sem cotação ainda"
+                warning = None
+                if price is None:
+                    # openai 2 — unknown stays unknown: NO numeric
+                    # amount, NO projected cash, the honest ⏳ warning
+                    # (the materializer stalls exactly here and
+                    # retries; the preview must not invent a zero).
+                    rows.append({
+                        "date": occ.isoformat(),
+                        "date_br": _fmt_date(occ.isoformat()),
+                        "kind": rule.get("tx_type") or "buy",
+                        "what": (("✅ Compra" if rule.get("tx_type") != "sell"
+                                  else "❌ Venda")
+                                 + f" de {_qty(qty)} "
+                                 + (rule.get("ticker") or "")
+                                 + f" — {price_note}" + backfill),
+                        "account": _acc_label(aid),
+                        "amount": None, "amount_br": None,
+                        "cash_after_br": None,
+                        "warning": ("⏳ aguardando cotação — impacto no caixa "
+                                    "indeterminado (a execução real espera o "
+                                    "preço do pregão; nada é lançado a R$ "
+                                    "0,00). O caixa projetado desta conta "
+                                    "fica indeterminado DAQUI em diante."),
+                    })
+                    acc_cash[aid] = None
+                    continue
                 gross = qty * float(price or 0.0)
                 if rule.get("tx_type") == "sell":
                     amt = gross - fees
                 else:
                     amt = -(gross + fees)
-                warning = None
-                if rule.get("tx_type") != "sell" and price is not None \
+                if cash is not None \
+                        and rule.get("tx_type") != "sell" \
                         and cash + amt < -1e-9:
                     warning = (f"⚠️ compra excede o caixa projetado "
                                f"({_brl2(cash)}) — faltam "
                                f"{_brl2(-(cash + amt))} (um aporte implícito "
                                f"cobriria, como o 💰 Caixa faz).")
-                cash += amt
+                if cash is not None:
+                    cash += amt
                 rows.append({
                     "date": occ.isoformat(),
                     "date_br": _fmt_date(occ.isoformat()),
@@ -2429,11 +2524,12 @@ class PortfolioService:
                              + (rule.get("ticker") or "")
                              + (f" @ {_px(price)} ({price_note})"
                                 if price is not None
-                                else f" — {price_note}")),
+                                else f" — {price_note}") + backfill),
                     "account": _acc_label(aid),
                     "amount": round(amt, 2),
                     "amount_br": _signed_brl(amt),
-                    "cash_after_br": _brl2(cash),
+                    "cash_after_br": _brl2(cash) if cash is not None
+                    else None,
                     "warning": warning,
                 })
             acc_cash[aid] = cash
@@ -2808,12 +2904,12 @@ class PortfolioService:
                     # it; the per-key booked pairs already all ride it
                     # since v2.0.16).
                     # [v2.0.18] mistral I-S2 — a one-line COUNT rides
-                    # above the list: with no cap, ten keys make a wall
-                    # of "; " a reader must count; the count keeps it
-                    # scannable without hiding a single key.
-                    shown = ("; ".join(collisions)
-                             + (f" ({len(collisions)} chaves em conflito)"
-                                if len(collisions) > 1 else ""))
+                    # the message (openai 4 of THIS round: it landed
+                    # AFTER the list, where a wall of "; " makes the
+                    # reader count; the count-first read is the
+                    # scannable one).
+                    shown = (f"({len(collisions)} chaves em conflito): "
+                             + "; ".join(collisions))
                     return {"ok": False, "status": 409,
                             "_error": "Esta planilha já foi importada "
                             f"({prior.get('nota')} · conta "
@@ -3633,6 +3729,16 @@ class PortfolioService:
         missing = [tk for tk in held if self._quote(tk) is None]
         complete = quotes_ok and not missing
 
+        # [v2.0.19] The per-ticker 12m proventos map (the YOC 12m
+        # column's numerator) — portfolio_provents' own entitlement
+        # walk, memoized per scope (function-level import: the module
+        # imports THIS one at load).
+        try:
+            from webui.services.portfolio_provents import \
+                received_12m_by_ticker as _recv12_map
+            _recv12 = _recv12_map(scope)
+        except Exception:
+            _recv12 = {}
         rows: list[dict[str, Any]] = []
         for tk in sorted(held):
             m = merged[tk]
@@ -3661,6 +3767,16 @@ class PortfolioService:
             # lag the map's session_date — the cell carries its own date
             # so the UI can say "cotação de 21/11".
             qdate = (q.get("refdate") or "") if q else ""
+            # [v2.0.19] YOC 12m (the roadmap's ask, green-lit this
+            # round): the LAST 12 MONTHS of proventos ÷ the position's
+            # CURRENT cost (qty × PM) — the yield ladder chip rides the
+            # same divyield band the 🪙 Proventos DY 12m column wears.
+            # None for mixed books (no consolidated cost basis) and for
+            # tickers with nothing received in the window.
+            _r12 = _recv12.get(tk)
+            _cost = m["cost"] if not mixed else None
+            _yoc12 = (float(_r12) / _cost
+                      if _r12 and _cost and _cost > 1e-9 else None)
             row = {
                 "ticker": tk,
                 "name": meta.get("name") or (q.get("name") if q else "") or tk,
@@ -3676,6 +3792,13 @@ class PortfolioService:
                 "quote_date": qdate or None,
                 "stale_quote": bool(qdate and self._session_date
                                     and qdate != self._session_date),
+                "received_12m": _r12,
+                "received_12m_br": _brl_auto(float(_r12))
+                if _r12 else None,
+                "yoc_12m": _yoc12,
+                # _signed_pct takes the FRACTION (×100 inside)
+                "yoc_12m_br": _signed_pct(_yoc12),
+                "yoc_12m_chip": _dy_chip(_yoc12),
                 "qty": _qty(m["qty"]),
                 "raw_qty": m["qty"],
                 "short": m["qty"] < -1e-9,
@@ -3857,6 +3980,12 @@ class PortfolioService:
         end = total - (page - 1) * limit      # slice end (exclusive)
         start = end - limit
         recent = rows[max(0, start):end] if end > 0 else []
+        # [v2.0.19] NEWEST-FIRST within the page (the user's ask:
+        # "newer to older should be default to that table") — the
+        # paging semantics stay (page 1 = the newest block), the
+        # display order flips so the newest transaction is the FIRST
+        # row; the 🗓️ Data click-sort still works both ways.
+        recent.reverse()
         short_ids = short_ids or set()
         out = []
         for t in recent:
@@ -4184,6 +4313,81 @@ class PortfolioService:
         }
         if not quotes_ok:
             payload["quotes_note"] = _COTAHIST_ERR
+        return payload
+
+    # ── [v2.0.19] ⭐ fundamentos — the 14 fundamentals columns' lazy map ─────
+    #    The valuation ratios' own keys (TTM), per watchlist ticker,
+    #    FORMATTED server-side (the same _fmt specs the Fundamentalista
+    #    page renders), memoized in-process 15 min: the ratios walk is
+    #    heavier than the quote read and must not hold the Painel's
+    #    first paint — the client fetches this AFTER the table renders.
+
+    # (ratios key, column key, format) — the format drives the cell:
+    # "num" 2 decimals, "brl" R$ per-share, "pct" a percentage.
+    _FUND_COLUMNS: tuple[tuple[str, str, str], ...] = (
+        ("p_l", "pl", "num"),
+        ("lpa", "lpa", "brl"),
+        ("p_vpa", "p_vp", "num"),
+        ("vpa", "vpa", "brl"),
+        ("roe", "roe", "pct"),
+        ("roa", "roa", "pct"),
+        ("roic", "roic", "pct"),
+        ("net_margin", "m_liq", "pct"),
+        ("ebitda_margin", "m_ebitda", "pct"),
+        ("dividend_yield", "dy", "pct"),
+        ("dpa", "dpa", "brl"),
+        ("current_ratio", "liq_corr", "num"),
+        ("cash_ratio", "liq_imed", "num"),
+        ("net_debt_ebitda", "dl_ebitda", "num"),
+    )
+
+    def watch_fundamentals(self) -> dict:
+        """The ⭐ fundamentals map — {ticker: {column: formatted value}}.
+
+        Per-key degradation: a ticker the ratios walk can't serve
+        (no price, no statements, a fund) rides the map with an
+        ``_error`` the client renders as "—" cells with the honest
+        tooltip. Never raises.
+        """
+        snap = self._snapshot()
+        watch = sorted({w.get("ticker") for w in snap.get("watchlist", [])
+                        if w.get("ticker")})
+        now = time.monotonic()
+        hit = _FUND_MEMO.get(watch and tuple(watch) or ())
+        if hit and now - hit[0] < _FUND_TTL:
+            return hit[1]
+        from webui.services._fmt import brl2 as _fbrl2, pct as _fpct
+        out: dict[str, dict[str, Any]] = {}
+        try:
+            from webui.services.valuation import ValuationService
+            from skills._base import engine_cache_scope
+            vs = ValuationService()
+            for tk in watch:
+                try:
+                    with engine_cache_scope():
+                        r = vs._ratios(tk)
+                    if "_error" in r:
+                        out[tk] = {"_error": str(r["_error"])[:140]}
+                        continue
+                    row: dict[str, Any] = {}
+                    for rkey, ckey, fmt in self._FUND_COLUMNS:
+                        v = r.get(rkey)
+                        if v is None or isinstance(v, bool):
+                            row[ckey] = None
+                        elif fmt == "num":
+                            row[ckey] = fmt_num(float(v), decimals=2)
+                        elif fmt == "brl":
+                            row[ckey] = _fbrl2(float(v))
+                        else:
+                            row[ckey] = _fpct(float(v) * 100.0)
+                    row["_price_date"] = str(r.get("price_date") or "")
+                    out[tk] = row
+                except Exception as e:
+                    out[tk] = {"_error": type(e).__name__}
+        except Exception as e:            # the import itself — never raise
+            return {"ok": True, "tickers": {}, "error": str(e)[:120]}
+        payload = {"ok": True, "tickers": out}
+        _FUND_MEMO[tuple(watch)] = (time.monotonic(), payload)
         return payload
 
     # ── the Carteira landing/user pages payload ──────────────────────────────

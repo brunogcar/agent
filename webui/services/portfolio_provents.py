@@ -88,6 +88,19 @@ def _prov_palette() -> dict[str, dict[str, str]]:
         return {}
 
 
+# [v2.0.19] The DY 12m chip — the dividend-yield ladder
+# (skills/_colors/divyield.py, the Google-Sheets band the Comparação
+# grid's DY column wears): {bg, color, range} or None.
+def _dy_chip(v: float | None) -> dict[str, str] | None:
+    if v is None or v <= 0:
+        return None
+    try:
+        from skills._colors.divyield import divyield_range_color
+        return divyield_range_color(float(v))
+    except Exception:
+        return None
+
+
 # ── the entitlement ladder ───────────────────────────────────────────────────
 
 def _qty_at(ladder_rows: list[dict], dates: list[str], when: str) -> float:
@@ -119,8 +132,14 @@ def _scope_label(snap: dict, scope: str) -> str:
 
 # ── proventos per position (roadmap 2) ───────────────────────────────────────
 
-def proventos_report(scope: str) -> dict[str, Any]:
-    """The 🪙 Proventos view payload for a scope."""
+def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
+    """The 🪙 Proventos view payload for a scope.
+
+    [v2.0.19] ``year`` (YYYY) filters the 📋 Eventos recebidos table to
+    one PAYMENT year (the Tudo/ano selector that replaced the inner
+    scroll); ``events_years`` rides the payload with every distinct
+    payment year (newest first) for the selector.
+    """
     svc = portfolio_service()
     snap = svc._snapshot()
     accounts = _scope_accounts(snap, scope)
@@ -153,6 +172,22 @@ def proventos_report(scope: str) -> dict[str, Any]:
     any_db = False
     held_no_events: list[str] = []
     no_pay_total = 0
+    # [v2.0.19] The 12m window + the recent-payments disclosure window
+    # (moved up — the per-ticker DY 12m column reads both).
+    one_year_ago_iso = (date.today() - timedelta(days=365)).isoformat()
+    _recent_cutoff_iso = (date.today() - _PAST_DUE_GRACE).isoformat()
+    recent_paid_total = 0.0
+    # [v2.0.19] DY 12m needs the CURRENT price per held ticker (the
+    # last cotahist close — the same quote map the positions view
+    # reads; the 30s memo keeps the refresh cheap).
+    held_now = sorted(
+        tk for tk in tickers
+        if abs(math.fsum(raw_by_acc[a][tk]["qty"]
+                         for a in raw_by_acc if tk in raw_by_acc[a])) > 1e-9)
+    try:
+        svc._refresh_quotes(set(held_now))
+    except Exception:
+        pass
     for tk in sorted(tickers):
         ladders: list[tuple[dict, list[dict], list[str]]] = []
         for acc in accounts:
@@ -224,15 +259,20 @@ def proventos_report(scope: str) -> dict[str, Any]:
             # "A receber" omitted it. No-date events now sit in A receber
             # until the source publishes the date (the agenda keeps
             # skipping them — no date to schedule).
-            # [v2.0.18] deepseek 2 — the paid flag SHARES the Agenda's
-            # grace window: a payment inside the last 30 days stays
-            # "pendente" HERE too (there is no received-check anywhere
-            # in the app — the Agenda's "(pendente desde dd/mm)" was
-            # saying pending while Proventos said Recebido about the
-            # same cash). One window, one truth, both surfaces.
-            _grace_cutoff = (date.today()
-                             - _PAST_DUE_GRACE).isoformat()
-            paid = bool(pay) and pay < _grace_cutoff
+            #
+            # [v2.0.19] THE HOLLOW-TAIL FIX (deepseek P1 + mistral J-O1
+            # + claude #1 — all three reviewers of the v2.0.18 round):
+            # the v2.0.18 "one window, one truth" change made ``paid``
+            # share the Agenda's 30-day grace, which hollowed every
+            # RECORD surface — "Recebido", the monthly bars, "Últimos
+            # 12 meses", the 🔥 heatmap and YOC systematically excluded
+            # the last 30 days of REAL payments (a monthly payer's two
+            # newest bars always read near-zero). The record surfaces
+            # now read the cash truth (pay <= today); the 30-day pending
+            # WINDOW stays in the 📅 Agenda's own wording
+            # ("pendente desde dd/mm") and rides this view only as the
+            # "pagamentos recentes não confirmados" disclosure note.
+            paid = bool(pay) and pay <= today
             future = not paid
             if future:
                 pending_recv += valor
@@ -240,6 +280,8 @@ def proventos_report(scope: str) -> dict[str, Any]:
                 no_pay_pending += (0 if pay else 1)
             else:
                 received += valor
+                if pay > _recent_cutoff_iso:
+                    recent_paid_total += valor
                 month = pay[:7]
                 # [v2.0.11] The monthly bars are GROSS LONG (valor only,
                 # deepseek's finding): the old ``valor − debit`` netted
@@ -259,9 +301,12 @@ def proventos_report(scope: str) -> dict[str, Any]:
                 "rate_br": fmt_num(rate, decimals=4)
                 if rate < 1 else fmt_num(rate, decimals=2),
                 "qty": entitled,
+                # [v2.0.19] round-tolerance (the phantom-,00 fix — see
+                # the per-ticker qty_br note): a factor-math residue
+                # like 3300.0000000005 is a whole lot, not a fraction.
                 "qty_br": fmt_num(entitled, decimals=0)
-                if float(entitled).is_integer() else
-                fmt_num(entitled, decimals=2),
+                if abs(entitled - round(entitled)) < 0.005
+                else fmt_num(entitled, decimals=2),
                 "short_qty": short_qty,
                 "valor": round(valor, 2),
                 "valor_br": _brl(valor),
@@ -283,6 +328,23 @@ def proventos_report(scope: str) -> dict[str, Any]:
         total_received = math.fsum(e["valor"] for e in tk_events
                                    if not e["future"])
         yoc = total_received / open_cost if open_cost > 1e-9 else None
+        # [v2.0.19] The DY 12m column (the roadmap's ask, the user's
+        # green light): the SAME 12m window the "Últimos 12 meses"
+        # card reads, per TICKER, ÷ the CURRENT price — the
+        # buy-more/skip number (YOC reads the cost, DY reads the price;
+        # the YOC÷DY divergence is itself a signal: a YOC far above the
+        # DY means the price ran past the cost basis).
+        recv_12m = math.fsum(
+            e["valor"] for e in tk_events
+            if not e["future"] and (e.get("pay_date") or "")
+            >= one_year_ago_iso)
+        q = svc._quote(tk)
+        px = (q.get("close") if q else None)
+        # DY = (receipts per share) ÷ price — equivalently the total
+        # receipts ÷ the position's market value (the same reading the
+        # Fundamentalista DY row makes; NOT total ÷ per-share price).
+        _mv = px * qty if (px and qty and qty > 1e-9) else None
+        dy_12m = (recv_12m / _mv if _mv and _mv > 0 else None)
         tk_no_pay = sum(1 for e in tk_events
                         if e["future"] and not e.get("pay_date"))
         if tk_no_pay:
@@ -295,6 +357,14 @@ def proventos_report(scope: str) -> dict[str, Any]:
             "events": len(tk_events),
             "received": round(total_received, 2),
             "received_br": _brl(total_received),
+            "received_12m": round(recv_12m, 2),
+            "received_12m_br": _brl(recv_12m)
+                if recv_12m > 0.005 else None,
+            "dy_12m": dy_12m,
+            "dy_12m_br": _p_signed_pct(dy_12m),
+            # [v2.0.19] the dividend-yield ladder chip (the same
+            # Google-Sheets band the Comparação grid's DY column wears).
+            "dy_12m_chip": _dy_chip(dy_12m),
             # [v2.0.18] deepseek 1 — gross LONG receivable; the shorts'
             # payable rides pending_pay (the notes disclose the total).
             "pending": round(pending_recv, 2),
@@ -310,8 +380,17 @@ def proventos_report(scope: str) -> dict[str, Any]:
             # into the warning-yellow else branch).
             "yoc_br": _p_signed_pct(yoc),
             "qty": qty,
+            # [v2.0.19] The quantity rule (the user's report: "3.300"
+            # displayed as "3.300,00"): a corp action's factor math can
+            # leave 3300.0000000005 — is_integer() says False and the
+            # cell shows phantom decimals. The rule is now
+            # round-tolerance: anything within half a cent of a whole
+            # share renders WITHOUT decimals (B3 shares are integers;
+            # only a true fraction — a fractional-market odd lot —
+            # carries them).
             "qty_br": fmt_num(qty, decimals=0)
-            if float(qty).is_integer() else fmt_num(qty, decimals=2),
+            if abs(qty - round(qty)) < 0.005
+            else fmt_num(qty, decimals=2),
             "pm_br": fmt_num(pm, decimals=4 if (pm or 0) < 1 else 2)
             if pm is not None else None,
             "open_cost": round(open_cost, 2),
@@ -330,15 +409,11 @@ def proventos_report(scope: str) -> dict[str, Any]:
     total_received = math.fsum(r["received"] for r in rows)
     total_pending = math.fsum(r["pending"] for r in rows)
     total_pending_pay = math.fsum(r["pending_pay"] for r in rows)
-    # [v2.0.10] timedelta, not .replace(year=−1) (minimax's P1): Feb 29
-    # raised ValueError ("day is out of range for month") and the WHOLE
-    # Proventos view died with HTTP 500 one day every four years — the
-    # repo already fixed this exact class twice (bcb/sgs fetcher + the
-    # beta engine) with the same one-liner.
-    one_year_ago_iso = (date.today() - timedelta(days=365)).isoformat()
     # [v2.0.10] The 12m window filters on the PAYMENT date only — the
     # card's copy says "pagamento" and the paid events all carry one
     # (the no-pay events sit in A receber, see ``paid`` above).
+    # [v2.0.19] one_year_ago_iso moved up (the per-ticker DY 12m reads
+    # it inside the loop); the Feb-29 note above stands.
     received_12m = math.fsum(
         e["valor"] for e in events_out
         if not e["future"] and (e.get("pay_date") or "")
@@ -360,9 +435,11 @@ def proventos_report(scope: str) -> dict[str, Any]:
                     "futuro — BRUTO das posições compradas (débitos de "
                     "shorts ficam à parte, na nota abaixo). INCLUI "
                     "eventos ainda SEM data de pagamento publicada "
-                    "(contam aqui até a fonte publicar a data) e "
-                    "pagamentos dos últimos 30 dias ainda não "
-                    "confirmados (a mesma janela da 📅 Agenda)."},
+                    "(contam aqui até a fonte publicar a data). "
+                    "[v2.0.19] Pagamentos já creditados (data passada) "
+                    "contam em Recebido — a 📅 Agenda os mantém \"pendente\" "
+                    "por 30 dias até a confirmação (a mesma janela vira "
+                    "uma nota abaixo, não um número aqui)."},
         {"label": "Yield sobre o custo",
          "value": _pct_br(yoc_all),
          "tooltip": "Total recebido ÷ custo das posições ainda abertas "
@@ -404,6 +481,15 @@ def proventos_report(scope: str) -> dict[str, Any]:
                      "ainda SEM data de pagamento — contam em A receber "
                      "até a fonte publicar a data (não contam como "
                      "recebidos).")
+    # [v2.0.19] The recent-payments disclosure (the hollow-tail fix's
+    # honest tail): the last 30 days of payments ARE in "Recebido" /
+    # monthly / 12m / heatmap / YOC (the cash truth) — the 📅 Agenda
+    # still holds them "pendente" for one statement cycle, so the
+    # numbers here lead the Agenda's by up to 30 days.
+    if recent_paid_total > 0.009:
+        notes.append(f"ℹ️ Pagamentos creditados nos últimos 30 dias "
+                     f"(ainda \"pendente\" na 📅 Agenda): "
+                     f"{_brl(recent_paid_total)} — já contam no Recebido.")
     if not any_db:
         notes.insert(0, "Sem eventos de proventos no dividends.db — "
                         "sincronize a fonte dividendos na página "
@@ -444,6 +530,18 @@ def proventos_report(scope: str) -> dict[str, Any]:
         "max": round(heat_max, 2) if heat_max > 0 else None,
     }
 
+    # [v2.0.19] The events-year selector: every distinct payment year
+    # (newest first) + the filter itself (payment-year — the table is
+    # "Eventos recebidos", so the year is when the cash landed).
+    events_years = sorted({
+        str(e["pay_date"])[:4] for e in events_out
+        if e.get("pay_date")}, reverse=True)
+    year = (year or "").strip()
+    if year.isdigit() and len(year) == 4:
+        events_out = [e for e in events_out
+                      if str(e.get("pay_date") or "")[:4] == year]
+    else:
+        year = ""
     return {
         "ok": True,
         "empty": None,
@@ -452,6 +550,8 @@ def proventos_report(scope: str) -> dict[str, Any]:
         "by_ticker": rows,
         "events": events_out[:_MAX_EVENT_ROWS],
         "events_total": len(events_out),
+        "events_year": year,
+        "events_years": events_years,
         "monthly": month_rows[:24],
         "heatmap": heatmap,
         # [v2.0.11] the Tipo badge palette (the events table's Tipo
@@ -459,6 +559,67 @@ def proventos_report(scope: str) -> dict[str, Any]:
         "type_colors": _prov_palette(),
         "notes": notes,
     }
+
+
+# ── [v2.0.19] THE YOC 12m MAP — the Posições column's per-ticker 12m ────────
+#    received proventos (the same entitlement join proventos_report
+#    walks — payment-date window, long legs only), memoized per scope
+#    (60s — the same TTL the provents tab rides) so the Carteira page
+#    does not re-walk every ladder on every load.
+
+_RECV12_CACHE: dict[str, tuple[float, dict[str, float]]] = {}
+_RECV12_TTL = 60.0
+
+
+def received_12m_by_ticker(scope: str) -> dict[str, float]:
+    """{ticker: proventos recebidos nos últimos 12 meses} for a scope.
+
+    The payment-date window (``cutoff <= pay <= today``), the
+    data-com entitlement (position after every tx dated <= data com),
+    long legs only — the same reading the 🪙 Proventos view's
+    "Últimos 12 meses" card makes, per ticker.
+    """
+    import time as _time
+    now = _time.monotonic()
+    hit = _RECV12_CACHE.get(scope)
+    if hit and now - hit[0] < _RECV12_TTL:
+        return hit[1]
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    accounts = _scope_accounts(snap, scope)
+    out: dict[str, float] = {}
+    today = date.today().isoformat()
+    cutoff = (date.today() - timedelta(days=365)).isoformat()
+    if accounts:
+        ids = {a["id"] for a in accounts}
+        txs = [t for t in snap["txs"] if t.get("account_id") in ids]
+        by_acc: dict[str, list[dict]] = {}
+        for t in txs:
+            by_acc.setdefault(t.get("account_id") or "", []).append(t)
+        tickers = sorted({t.get("ticker") for t in txs if t.get("ticker")})
+        for tk in tickers:
+            total = 0.0
+            any_event = False
+            for acc in accounts:
+                rows = svc._ticker_ladder(by_acc.get(acc["id"]) or [], tk)
+                if not rows:
+                    continue
+                dates = [r["date"] for r in rows]
+                for ev in _events(tk):
+                    ex = ev.get("ex_date") or ""
+                    pay = ev.get("pay_date") or ""
+                    rate = ev.get("rate")
+                    if (not ex or ex > today or not pay or rate is None
+                            or not cutoff <= pay <= today):
+                        continue
+                    qty = _qty_at(rows, dates, ex)
+                    if qty > 1e-9:
+                        any_event = True
+                        total += rate * qty
+            if any_event:
+                out[tk] = round(total, 2)
+    _RECV12_CACHE[scope] = (_time.monotonic(), out)
+    return out
 
 
 # ── [v2.0.9] THE DIVIDEND CASHFLOW CALENDAR — the roadmap's item 2 ───────────

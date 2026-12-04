@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=118" in _BASE
-    assert "app.css?v=118" in _BASE
+    assert "app.js?v=119" in _BASE
+    assert "app.css?v=119" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -265,7 +265,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=118" in base and "app.css?v=118" in base
+    assert "app.js?v=119" in base and "app.css?v=119" in base
     assert "v1.28.6" in base
 
 
@@ -608,7 +608,7 @@ def test_v2016_client_fixes_present():
     """[v2.0.16] The round's client contracts: (1) the Visão Geral's
     "Ver Red Flags completas" link rides data-nav-sub (mistral F-B1 —
     the deep-nav interceptor only catches a.subtab-btn[data-nav-sub],
-    so the link did a FULL page reload on every click); (2) the ?v=118
+    so the link did a FULL page reload on every click); (2) the ?v=119
     cache-bust."""
     src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
         encoding="utf-8")
@@ -617,5 +617,5 @@ def test_v2016_client_fixes_present():
     # (1) the link rides the interceptor's own selector
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
-    # (2) the ?v=118 pin
-    assert "app.js?v=118" in base and "app.css?v=118" in base
+    # (2) the ?v=119 pin
+    assert "app.js?v=119" in base and "app.css?v=119" in base

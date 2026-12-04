@@ -4543,7 +4543,10 @@ function valKpisHtml(kpis) {
          // value — green up, red down (the Painel's macro cards).
          (k.delta && k.delta.text
             ? ' <span class="kpi-delta ' +
-              (k.delta.dir === 1 ? 'val-pos' : 'val-neg') + '" ' +
+              // [v2.0.19] openai 3 / claude 4 — dir 0 is NEUTRAL (an
+              // exactly flat live quote painted red before).
+              (k.delta.dir === 1 ? 'val-pos'
+                : (k.delta.dir === -1 ? 'val-neg' : 'val-zero')) + '" ' +
               'title="vs mês anterior">' + valEsc(String(k.delta.text)) + '</span>'
             : '') +
          '</div></div>';
@@ -6016,6 +6019,30 @@ function initSyslogDrawer() {
   }
 
   // ── open/close ──
+  // [v2.0.19] The page-scroll lock (the user's report: TWO scrollbars
+  // — the drawer's own list scroll PLUS the page's, sitting side by
+  // side on Windows' classic scrollbars, "makes it look odd and hard
+  // to navigate"): while the drawer is open the page behind locks
+  // (overflow:hidden + the scrollbar-width compensation, so nothing
+  // shifts), leaving ONE scrollbar — the log's own.
+  function lockPageScroll() {
+    var de = document.documentElement;
+    if (de._logScrollLocked) return;
+    var sw = window.innerWidth - de.clientWidth;
+    de._logScrollLocked = true;
+    de._logPrevPad = de.style.paddingRight || '';
+    de.style.paddingRight = (sw > 0 ? sw + 'px' : '');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function unlockPageScroll() {
+    var de = document.documentElement;
+    if (!de._logScrollLocked) return;
+    de._logScrollLocked = false;
+    de.style.paddingRight = de._logPrevPad || '';
+    document.body.style.overflow = '';
+  }
+
   function openDrawer() {
     drawer.classList.add('open');
     scrim.hidden = false;
@@ -6025,6 +6052,7 @@ function initSyslogDrawer() {
     updateBadge();
     stopPolling();
     connect();
+    lockPageScroll();
     // The snapshot handler force-renders + scrolls; if SSE is unavailable
     // (very old browser) the already-polled entries still render:
     forceRender();
@@ -6035,6 +6063,7 @@ function initSyslogDrawer() {
     scrim.hidden = true;
     disconnect();
     startPolling();
+    unlockPageScroll();
   }
 
   if (toggle) toggle.addEventListener('click', function() { isOpen() ? closeDrawer() : openDrawer(); });
@@ -8729,7 +8758,13 @@ function homeTickerRow(item) {
 }
 
 function homeCard(card) {
-  var h = '<div class="home-card" data-painel-key="' + esc(String(card.key != null ? card.key : '')) + '">';
+  // [v2.0.19] GRID GROUNDWORK — data-painel-id: the GLOBALLY unique
+  // identity (openai 5: the ranking `ibov` and the live macro `ibov`
+  // collide on the section-local key; the flat grid layout will key on
+  // this one). data-painel-key stays (the current three-list editor).
+  var h = '<div class="home-card" data-painel-key="' +
+    esc(String(card.key != null ? card.key : '')) + '" data-painel-id="ranking:' +
+    esc(String(card.key != null ? card.key : '')) + '">';
   // [v2.0.18] The ⠿ grip — the Painel's direct drag-and-drop (the
   // card is the identity; the grip is the draggable element so the
   // card's own link-drag stays the browser's native "drag this URL").
@@ -8839,8 +8874,10 @@ function homeTickerCard(tc) {
     barHtml = '<div class="home-tk-bar is-empty" title="Range de 52 semanas indisponível">' +
       '</div>';
   }
+  // [v2.0.19] GRID GROUNDWORK — data-painel-id (the globally unique
+  // identity the flat grid layout will key on; the local key stays).
   return '<a class="home-card home-tk-card" data-painel-key="' +
-    esc(tc.ticker) +
+    esc(tc.ticker) + '" data-painel-id="ticker:' + esc(tc.ticker) +
     '" href="/webui/company/' +
     encodeURIComponent(tc.ticker) + '" title="' + valEsc(tc.tooltip || '') + '">' +
     painelDragHandle() +
@@ -8917,6 +8954,14 @@ function renderHome(kpiBox, tickersBox, cardsBox, data) {
     (data.kpis || []).forEach(function(k, i) {
       if (kc[i] && k.key) {
         kc[i].setAttribute('data-painel-key', k.key);
+        // [v2.0.19] GRID GROUNDWORK (openai 5): the GLOBALLY UNIQUE
+        // identity joins the section-local key — the live `ibov` macro
+        // card and the `ibov` ranking card collide on the local key
+        // (fine today — drag is same-section only), but the planned
+        // flat {id, section, row, col, width} layout cannot tell them
+        // apart. The id stays stable across sections; `section` is
+        // placement, not identity.
+        kc[i].setAttribute('data-painel-id', 'macro:' + k.key);
         kc[i].insertAdjacentHTML('beforeend', painelDragHandle());
       }
     });
@@ -8991,9 +9036,15 @@ function syncPainelHeights() {
     page.style.removeProperty('--home-kpi-h');
     return;
   }
+  // [v2.0.19] claude 6 — the JS reads --painel-gap (with the --space-4
+  // fallback) so an override moves the CSS margins AND the height math
+  // together (the variable is DEFINED on .page-dashboard now — the CSS
+  // var() fallbacks and this read finally agree).
   var gap = 16;
   var probe = document.getElementById('home-kpis') || page;
-  var raw = parseFloat(getComputedStyle(probe).getPropertyValue('--space-4'));
+  var cs = getComputedStyle(probe);
+  var raw = parseFloat(cs.getPropertyValue('--painel-gap')) ||
+            parseFloat(cs.getPropertyValue('--space-4'));
   if (isFinite(raw) && raw > 0) gap = raw;
   var tkH = Math.max(250, Math.round((rankH - gap) / 2));
   var kpiH = Math.max(72, Math.round((tkH - 2 * gap) / 3));
@@ -9725,13 +9776,18 @@ function initCarteiraPage() {
   function loadIR() {
     var box = $('cart-ir-body');
     if (!box) return;
-    api('GET', '/ir?scope=' + encodeURIComponent(scopeStr())).then(function(res) {
-      if (res.ok && res.j && !res.j._error) renderIR(res.j);
-      else box.innerHTML = '<div class="error">' +
-        esc((res.j && res.j._error) || 'Erro ao carregar o IR.') + '</div>';
-    }).catch(function(err) {
-      box.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
-    });
+    // [v2.0.19] The year filter rides the request (the Tudo/ano
+    // selector; st.irYear persists across opens).
+    var year = st.irYear || '';
+    api('GET', '/ir?scope=' + encodeURIComponent(scopeStr()) +
+        (year ? '&year=' + encodeURIComponent(year) : ''))
+      .then(function(res) {
+        if (res.ok && res.j && !res.j._error) renderIR(res.j);
+        else box.innerHTML = '<div class="error">' +
+          esc((res.j && res.j._error) || 'Erro ao carregar o IR.') + '</div>';
+      }).catch(function(err) {
+        box.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
+      });
   }
 
   function renderIR(j) {
@@ -9743,13 +9799,99 @@ function initCarteiraPage() {
         esc(j.partial_account) + '</b>. O IR é por CPF: some todas as ' +
         'contas do usuário (veja o nível 👤 do usuário).</div>';
     }
+
+    // [v2.0.19] The year selector — every distinct month-year across
+    // the users (desc), "Tudo" first (the same selector pattern the 🪙
+    // Proventos events table got this round).
+    var yearSet = {};
+    (j.users || []).forEach(function(u) {
+      (u.months || []).forEach(function(m) {
+        yearSet[m.month.slice(0, 4)] = true;
+      });
+    });
+    var years = Object.keys(yearSet).sort().reverse();
+    var curYear = j.year || '';
+    html += '<div class="cart-ir-bar">' +
+      '<label class="cart-year-picker">Ano ' +
+      '<select id="ir-year-sel">' +
+      '<option value="">' + (curYear ? 'Tudo' : 'Tudo ✓') + '</option>' +
+      years.map(function(y) {
+        return '<option value="' + valEsc(y) + '"' +
+          (y === curYear ? ' selected' : '') + '>' + valEsc(y) + '</option>';
+      }).join('') + '</select></label>' +
+      '<button class="cart-btn" id="ir-export-btn" ' +
+        'title="Exportar a tabela visível em CSV (estimativas — para conferir, não para entregar)">⬇ Exportar CSV</button>' +
+      '<span class="muted">Estimativa — confira com o contador antes de pagar.</span></div>';
+
     var any = false;
     (j.users || []).forEach(function(u) {
       if (!u.months.length) return;
       any = true;
       html += '<h4 class="cart-ir-user">👤 ' + esc(u.user_name || '—') + '</h4>';
+
+      // [v2.0.19] The YEAR summary (the R$ 20k/month exempt-sale
+      // running total): per year — vendas swing, how much landed in
+      // EXEMPT months with its result (the money the exemption kept),
+      // the taxed result, IR a pagar and the DARFs still flagged.
+      if ((u.years || []).length) {
+        html += '<div class="cart-table-wrap"><table class="val-table cart-table cart-ir-years">' +
+          '<thead><tr><th>Ano</th>' +
+          '<th class="th-num" title="Total de vendas swing no ano">Vendas swing</th>' +
+          '<th class="th-num" title="Vendas em meses isentos (vendas ≤ R$ 20 mil) — o teto da isenção">Em meses isentos</th>' +
+          '<th class="th-num" title="Resultado swing POSITIVO nos meses isentos — o que a isenção poupou">Resultado isento</th>' +
+          '<th class="th-num" title="Resultado swing tributável (após compensar prejuízos)">Tributável swing</th>' +
+          '<th class="th-num" title="Resultado day trade tributável">Tributável day</th>' +
+          '<th class="th-num" title="IR a pagar no ano (após IRRF)">IR a pagar</th>' +
+          '<th class="th-num" title="IRRF estimado retido no ano">IRRF</th>' +
+          '<th class="th-num" title="DARFs gerados no ano (6015/6120)">DARFs</th></tr></thead><tbody>' +
+          u.years.map(function(y) {
+            return '<tr><td><b>' + esc(String(y.year)) + '</b></td>' +
+              '<td class="val-val">' + valNumHtml(y.swing_vol_br) + '</td>' +
+              '<td class="val-val" title="' + valEsc(y.exempt_months + ' de ' + y.months + ' meses isentos') + '">' +
+                valNumHtml(y.exempt_vol_br) + ' <span class="muted">(' + y.exempt_months + '/' + y.months + ')</span></td>' +
+              '<td class="val-val">' + (y.exempt_res > 0 ? signedHtml(y.exempt_res_br) : '<span class="muted">—</span>') + '</td>' +
+              '<td class="val-val">' + valNumHtml(y.swing_taxable_br) + '</td>' +
+              '<td class="val-val">' + valNumHtml(y.day_taxable_br) + '</td>' +
+              '<td class="val-val"><b>' + (y.due_total > 0 ? valNumHtml(y.due_total_br) : '<span class="muted">—</span>') + '</b></td>' +
+              '<td class="val-val">' + (y.irrf > 0 ? valNumHtml(y.irrf_br) : '<span class="muted">—</span>') + '</td>' +
+              '<td class="val-val">' + (y.open_darfs || '<span class="muted">—</span>') + '</td></tr>';
+          }).join('') + '</tbody></table></div>';
+      }
+
+      // [v2.0.19] The per-class year summary (the roadmap's "gains by
+      // month AND asset class" — aggregated per year so the reading is
+      // "where did my taxable result come from").
+      var classAgg = {};
+      u.months.forEach(function(m) {
+        Object.keys(m.by_class || {}).forEach(function(cls) {
+          var row = classAgg[cls] = classAgg[cls] || {
+            swing_res: 0, day_res: 0, swing_vol: 0, day_vol: 0 };
+          row.swing_res += parseFloat(String(m.by_class[cls].swing_res_br).replace(/\./g, '').replace(',', '.')) || 0;
+          row.day_res += parseFloat(String(m.by_class[cls].day_res_br).replace(/\./g, '').replace(',', '.')) || 0;
+          row.swing_vol += parseFloat(String(m.by_class[cls].swing_vol_br).replace(/\./g, '').replace(',', '.')) || 0;
+          row.day_vol += parseFloat(String(m.by_class[cls].day_vol_br).replace(/\./g, '').replace(',', '.')) || 0;
+        });
+      });
+      var classKeys = Object.keys(classAgg);
+      if (classKeys.length > 1) {
+        html += '<div class="cart-table-wrap"><table class="val-table cart-table cart-ir-classes">' +
+          '<thead><tr><th>Classe (visível)</th>' +
+          '<th class="th-num">Vendas swing</th>' +
+          '<th class="th-num">Result. swing</th>' +
+          '<th class="th-num">Vendas day</th>' +
+          '<th class="th-num">Result. day</th></tr></thead><tbody>' +
+          classKeys.map(function(cls) {
+            var c = classAgg[cls];
+            return '<tr><td>' + esc(cls) + '</td>' +
+              '<td class="val-val">' + valNumHtml(fmtBRL(c.swing_vol)) + '</td>' +
+              '<td class="val-val">' + signedHtml(fmtBRL(c.swing_res)) + '</td>' +
+              '<td class="val-val">' + valNumHtml(fmtBRL(c.day_vol)) + '</td>' +
+              '<td class="val-val">' + signedHtml(fmtBRL(c.day_res)) + '</td></tr>';
+          }).join('') + '</tbody></table></div>';
+      }
+
       html += '<div class="cart-table-wrap"><table class="val-table cart-table cart-ir-table">' +
-        '<thead><tr><th>Mês</th>' +
+        '<thead><tr><th class="val-sortable">🗓️ Mês</th>' +
         '<th class="th-num" title="Valor bruto das compras do mês (informativo)">Compras</th>' +
         '<th class="th-num" title="Vendas fora de day trade — a base da isenção de R$ 20 mil">Vendas swing</th>' +
         '<th class="th-num" title="Resultado swing: vendas − custo médio − taxas">Result. swing</th>' +
@@ -9759,18 +9901,36 @@ function initCarteiraPage() {
         '<th class="th-num" title="IR estimado a pagar (alíquota − IRRF)">IR a pagar</th>' +
         '<th title="Código DARF e vencimento (último dia útil do mês seguinte)">DARF · venc.</th>' +
         '</tr></thead><tbody>';
+      // [v2.0.19] The rows arrive NEWEST-FIRST (the user's ask — the
+      // ledger reads latest-month-on-top; the Mês click-sort still
+      // reorders both ways).
       u.months.forEach(function(m) {
         var irrfTotal = (m.irrf_s || 0) + (m.irrf_d || 0);
         var darf = (m.darfs || []).map(function(d) {
           return d.code + ' · R$ ' + d.value_br;
         }).join('<br>') || '<span class="muted">—</span>';
+        // [v2.0.19] The DARF-attention flag: 🚨 overdue (vencimento
+        // passed — CONFIRA se já pagou; the app has no DARF receipt),
+        // ⏰ inside 10 days.
+        var att = '';
+        if (m.darf_attention === 'overdue') {
+          att = ' ' + flagHtml('🚨', 'Vencimento já passou — confira se o DARF foi pago; o app não acompanha recibo.');
+        } else if (m.darf_attention === 'soon') {
+          att = ' ' + flagHtml('⏰', 'Vence nos próximos dias — confira o código e o valor.');
+        }
         html += '<tr>' +
-          '<td><b>' + esc(m.month_br) + '</b>' +
-            (m.in_progress ? ' ' + flagHtml('⏳', 'Mês em andamento — os números ainda mudam') : '') + '</td>' +
+          '<td data-sort-value="' + valEsc(m.month) + '"><b>' + esc(m.month_br) + '</b>' +
+            (m.in_progress ? ' ' + flagHtml('⏳', 'Mês em andamento — os números ainda mudam') : '') +
+            att + '</td>' +
           '<td class="val-val">' + valNumHtml(m.buy_vol_br) + '</td>' +
           '<td class="val-val">' + valNumHtml(m.swing_vol_br) +
             (m.exempt && m.swing_vol > 0
               ? ' ' + flagHtml('🛡️', 'Vendas swing até R$ 20 mil — isento (Lei 11.033)')
+              : '') +
+            (m.by_class && Object.keys(m.by_class).length
+              ? ' <span class="muted" title="' + valEsc(Object.keys(m.by_class).map(function(cls) {
+                  return cls + ': ' + m.by_class[cls].swing_res_br;
+                }).join(' · ')) + '">ℹ️</span>'
               : '') + '</td>' +
           '<td class="val-val">' + signedHtml(m.swing_res_br) +
             (m.carry_used_s > 0 ? ' ' + flagHtml('↩️',
@@ -9806,6 +9966,58 @@ function initCarteiraPage() {
       return '<li>' + esc(n) + '</li>';
     }).join('') + '</ul>';
     box.innerHTML = html;
+
+    // [v2.0.19] the selector + the CSV export wiring
+    var yearSel = $('ir-year-sel');
+    if (yearSel) yearSel.addEventListener('change', function() {
+      st.irYear = yearSel.value || '';
+      loadIR();
+    });
+    var expBtn = $('ir-export-btn');
+    if (expBtn) expBtn.addEventListener('click', function() { exportIRCsv(j); });
+  }
+
+  // [v2.0.19] The year-end CSV export (the roadmap item): the VISIBLE
+  // users/months exactly as the table shows them, semicolon-separated,
+  // pt-BR numbers untouched, BOM for Excel.
+  function exportIRCsv(j) {
+    var lines = [];
+    (j.users || []).forEach(function(u) {
+      lines.push([]);
+      lines.push([u.user_name || '—']);
+      lines.push(['Mês', 'Compras', 'Vendas swing', 'Result. swing',
+                  'Vendas day', 'Result. day', 'IRRF', 'IR a pagar',
+                  'DARF', 'Vencimento', 'Situação']);
+      (u.months || []).forEach(function(m) {
+        var darfs = (m.darfs || []).map(function(d) { return d.code; }).join('/');
+        lines.push([
+          m.month_br, m.buy_vol_br, m.swing_vol_br, m.swing_res_br,
+          m.day_vol_br, m.day_res_br,
+          (m.irrf_s || 0) + (m.irrf_d || 0) ? fmtBRL((m.irrf_s || 0) + (m.irrf_d || 0)) : '',
+          m.due_total > 0 ? m.due_total_br : '',
+          darfs, fmtDate(m.due_date),
+          m.in_progress ? 'mês em andamento'
+            : (m.darf_attention === 'overdue' ? 'vencido — conferir'
+               : m.darf_attention === 'soon' ? 'vence em breve' : '')
+        ]);
+      });
+    });
+    var csv = '\ufeff' + lines.map(function(row) {
+      return row.map(function(cell) {
+        return '"' + String(cell == null ? '' : cell).replace(/"/g, '""') + '"';
+      }).join(';');
+    }).join('\r\n');
+    var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ir_estimativa_' + (j.year || 'tudo') + '_' +
+      new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function() {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 0);
   }
 
   function accountCard(a) {
@@ -9963,6 +10175,18 @@ function initCarteiraPage() {
     return '<span class="cart-flag" title="' + esc(tip) + '">' + emoji + '</span>';
   }
 
+  // [v2.0.19] The yield-ladder chip (the DY 12m / YOC 12m columns): a
+  // {bg, color, range} payload from the server's divyield ladder
+  // renders as the pastel pill (the ins-pill pattern); no chip → the
+  // plain signed value.
+  function fundChipHtml(chip, text) {
+    if (!chip || !chip.bg) return signedHtml(text);
+    return '<span class="ins-pill" style="border-color:' + safeColor(chip.bg) +
+      ';color:' + safeColor(chip.color || chip.bg) + ';background:' +
+      safeColor(chip.bg) + '1f" title="' + valEsc(chip.range || '') + '">' +
+      valEsc(text) + '</span>';
+  }
+
   function renderPositionsTable(d) {
     var box = $('cart-positions');
     if (!box) return;
@@ -9975,6 +10199,10 @@ function initCarteiraPage() {
       '<th class="th-num val-sortable">Total Hoje</th>' +
       '<th class="th-num val-sortable">Lucro $</th>' +
       '<th class="th-num val-sortable">Lucro %</th>' +
+      // [v2.0.19] YOC 12m (the roadmap's ask): proventos recebidos nos
+      // últimos 12 meses ÷ o custo médio DESTA posição — o yield que a
+      // posição pagou no último ano, com o chip da mesma escada do DY.
+      '<th class="th-num val-sortable" title="Proventos recebidos nos últimos 12 meses ÷ custo médio da posição">YOC 12m</th>' +
       '<th></th></tr>';
 
     var rows = (d.positions || []).map(function(r) {
@@ -10022,6 +10250,10 @@ function initCarteiraPage() {
         '<td class="val-val">' + valNumHtml(r.value) + '</td>' +
         '<td class="val-val">' + valNumHtml(r.profit) + '</td>' +
         '<td class="val-val">' + signedHtml(r.profit_pct) + '</td>' +
+        '<td class="val-val" title="' + valEsc('Proventos 12m: ' + (r.received_12m_br || '—') + ' ÷ custo') + '">' +
+          (r.yoc_12m_br
+            ? fundChipHtml(r.yoc_12m_chip, r.yoc_12m_br)
+            : '<span class="muted">—</span>') + '</td>' +
         '<td class="cart-actions">' +
           // [v1.22.3] position-detail drawer — the full PM ladder +
           // proventos of this ticker.
@@ -10182,6 +10414,13 @@ function initCarteiraPage() {
         flags += ' ' + flagHtml('🚨', 'Esta venda deixou a posição negativa ' +
                  '(venda a descoberto / short).');
       }
+      // [v2.0.19] data-sort-value carries the ISO date (the user's
+      // report: clicking 🗓️ Data sorted wrong — the cell text with a
+      // trailing flag emoji ("25/03/2026 📝") fell through the anchored
+      // BR-date parser and sorted lexicographically, so "29/08/2025 📝"
+      // came before "25/03/2026"). The attribute wins over textContent
+      // (the v2.0.10 rule).
+      var isoDate = brToIso(t.date) || '';
       var dateCell = t.note
         ? '<span title="📝 ' + esc(t.note) + '">' + esc(t.date) + ' ' +
           flagHtml('📝', esc(t.note)) + '</span>'
@@ -10202,7 +10441,7 @@ function initCarteiraPage() {
         : '<span class="cart-type ' + (buy ? 'is-buy' : 'is-sell') + '">' +
           (buy ? '✅ Compra' : '❌ Venda') + '</span>';
       return '<tr>' +
-        '<td>' + dateCell + flags + '</td>' +
+        '<td data-sort-value="' + valEsc(isoDate) + '">' + dateCell + flags + '</td>' +
         '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(t.ticker) + '">' +
           tkPillHtml(t.ticker) + '</a></td>' +
         '<td>' + typeCell + '</td>' +
@@ -10236,8 +10475,8 @@ function initCarteiraPage() {
         '<th class="th-num val-sortable">Qtd</th><th class="th-num val-sortable">Preço</th>' +
         '<th class="th-num val-sortable">Taxas</th><th class="th-num val-sortable">Total</th>' +
         '<th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' + pager +
-        '<p class="cart-note-line">ℹ️ Ordem cronológica (mais antigas primeiro) — ' +
-        'a página 1 traz as mais recentes; 🔀 eventos corporativos não movem dinheiro.</p>'
+        '<p class="cart-note-line">ℹ️ Ordem cronológica (mais recentes primeiro) — ' +
+        'a página 1 traz o bloco mais novo; 🔀 eventos corporativos não movem dinheiro.</p>'
       : bar + '<div class="cart-empty"><h3>Nenhuma transação</h3>' +
         '<p>Nada com esses filtros — limpe-os ou registre a primeira compra.</p></div>';
 
@@ -10319,8 +10558,12 @@ function initCarteiraPage() {
     // account-A response can no longer overwrite account B's pane.
     var gen = (st.provGen = (st.provGen || 0) + 1);
     var wantScope = scopeStr();
+    // [v2.0.19] The events-year selector's flight rides the same token
+    // (a slow year-A fetch can't paint year B's pane).
+    var wantYear = st.provYear || '';
     box.innerHTML = '<span class="loading">⏳ Calculando proventos…</span>';
-    api('GET', '/proventos?scope=' + encodeURIComponent(wantScope))
+    api('GET', '/proventos?scope=' + encodeURIComponent(wantScope) +
+        (wantYear ? '&year=' + encodeURIComponent(wantYear) : ''))
       .then(function(res) {
         if (gen !== st.provGen || scopeStr() !== wantScope) return;
         renderProventos(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
@@ -10351,6 +10594,10 @@ function initCarteiraPage() {
         '<th class="th-num">Qtd atual</th><th class="th-num">PM</th>' +
         '<th class="th-num">Recebido</th><th class="th-num">A receber</th>' +
         '<th class="th-num" title="Yield sobre o custo — total recebido ÷ custo atual">YOC</th>' +
+        // [v2.0.19] DY 12m (the roadmap's ask): proventos recebidos nos
+        // últimos 12 meses ÷ o preço ATUAL — the buy-more/skip number
+        // (YOC lê o custo; DY lê o preço; a divergência é o sinal).
+        '<th class="th-num" title="Dividend yield 12m — recebido nos últimos 12 meses ÷ preço atual">DY 12m</th>' +
         // [v2.0.11] th-num (the user's report): the Período header was
         // left-aligned while its data cells ride the generic
         // ``.val-table td:last-child`` right-align — the column read
@@ -10367,6 +10614,9 @@ function initCarteiraPage() {
             '<td class="val-val">' + valNumHtml(r.received_br) + '</td>' +
             '<td class="val-val">' + (r.pending_br ? valNumHtml(r.pending_br) : '<span class="muted">—</span>') + '</td>' +
             '<td class="val-val">' + (r.yoc_br ? signedHtml(r.yoc_br) : '<span class="muted">—</span>') + '</td>' +
+            '<td class="val-val">' + (r.dy_12m_br
+              ? fundChipHtml(r.dy_12m_chip, r.dy_12m_br)
+              : '<span class="muted">—</span>') + '</td>' +
             '<td>' + esc(r.first_ex_br) + ' → ' + esc(r.last_ex_br) + '</td></tr>';
         }).join('') + '</tbody></table></div>';
     } else {
@@ -10414,12 +10664,26 @@ function initCarteiraPage() {
             tds + '<td class="val-val"><b>' + provHeatBRL(yearTotal) + '</b></td></tr>';
         }).join('') + '</tbody></table></div>';
     }
-    if ((j.events || []).length) {
+    // [v2.0.19] The events-year selector (the user's ask: "there is an
+    // unnecessary scroll there, instead we can have like Tudo, auto
+    // populated years like 2026, 2025 to select period") — the inner
+    // scroll is GONE (the table renders full length inside the page's
+    // own flow); the selector rides the header (server-filtered, the
+    // same flight token).
+    if ((j.events || []).length || (j.events_years || []).length) {
       html += '<div class="cart-sec-head"><h3>📋 Eventos recebidos' +
         (j.events_total > j.events.length
           ? ' <span class="muted">(mostrando ' + j.events.length + ' de ' +
-            j.events_total + ')</span>' : '') + '</h3></div>' +
-        '<div class="cart-table-wrap cart-scroll-y"><table class="val-table cart-table"><thead><tr>' +
+            j.events_total + ')</span>' : '') + '</h3>' +
+        '<label class="cart-year-picker">Ano ' +
+        '<select id="prov-year-sel">' +
+        '<option value="">' + (j.events_year ? 'Tudo' : 'Tudo ✓') + '</option>' +
+        (j.events_years || []).map(function(y) {
+          var sel = (y === j.events_year) ? ' selected' : '';
+          return '<option value="' + valEsc(y) + '"' + sel + '>' +
+            valEsc(y) + '</option>';
+        }).join('') + '</select></label></div>' +
+        '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
         '<th>Data com</th><th>Pagamento</th><th>Ticker</th><th>Tipo</th>' +
         '<th class="th-num">R$/ação</th><th class="th-num">Qtd na data</th>' +
         '<th class="th-num">Valor</th></tr></thead><tbody>' +
@@ -10448,6 +10712,11 @@ function initCarteiraPage() {
         '</ul>';
     }
     box.innerHTML = html;
+    var yearSel = $('prov-year-sel');
+    if (yearSel) yearSel.addEventListener('change', function() {
+      st.provYear = yearSel.value || '';
+      loadProventos();
+    });
   }
 
   // ── 💰 Caixa: aportes/retiradas + o saldo [v2.0.9] ──────────────────────
@@ -10784,20 +11053,27 @@ function initCarteiraPage() {
     // PAST means the materializer is waiting (a market-price
     // occurrence with no close yet): it says so instead of a silent
     // "▶️ Ativo" forever.
+    // [v2.0.19] The header ALWAYS renders (the user's report: "i dont
+    // see anywhere The 🔍 button on the Agenda's 🔁 Agendamentos
+    // automáticos header" — the old ``if (rules.length)`` gate hid the
+    // whole section when the CURRENT SCOPE had no rules, and the
+    // preview is STORE-WIDE); an empty list reads the honest
+    // empty-state row instead.
+    st.recRows = {};
+    rules.forEach(function(r) { st.recRows[r.id] = r; });
+    html += '<div class="cart-sec-head"><h3>🔁 Agendamentos automáticos' +
+      (rules.length ? '' : ' <span class="muted">(nenhum neste escopo)</span>') +
+      '</h3>' +
+      // [v2.0.18] The 🔁 dry-run preview (openai #2 + deepseek F1 —
+      // the user green-lit it): the next N occurrences, READ-ONLY,
+      // with the projected cash + underfunded warnings.
+      '<button class="cart-btn" data-rp="1" ' +
+      'title="Ver as próximas execuções (nada é lançado — simulação)">🔍 Pré-visualizar</button> ' +
+      '<button class="cart-btn" data-act="tx" ' +
+      'title="Agendar uma transação mensal (➕ Transação → Todo mês)">➕ Transação</button> ' +
+      '<button class="cart-btn" data-act="fund" ' +
+      'title="Agendar um aporte/retirada mensal (➕ Movimentação → Todo mês)">➕ Movimentação</button></div>';
     if (rules.length) {
-      st.recRows = {};
-      rules.forEach(function(r) { st.recRows[r.id] = r; });
-      html += '<div class="cart-sec-head"><h3>🔁 Agendamentos automáticos' +
-        '</h3>' +
-        // [v2.0.18] The 🔁 dry-run preview (openai #2 + deepseek F1 —
-        // the user green-lit it): the next N occurrences, READ-ONLY,
-        // with the projected cash + underfunded warnings.
-        '<button class="cart-btn" data-rp="1" ' +
-        'title="Ver as próximas execuções (nada é lançado — simulação)">🔍 Pré-visualizar</button> ' +
-        '<button class="cart-btn" data-act="tx" ' +
-        'title="Agendar uma transação mensal (➕ Transação → Todo mês)">➕ Transação</button> ' +
-        '<button class="cart-btn" data-act="fund" ' +
-        'title="Agendar um aporte/retirada mensal (➕ Movimentação → Todo mês)">➕ Movimentação</button></div>';
       html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
         '<th>Próxima</th><th>O que acontece</th><th>Conta</th><th>Preço</th>' +
         '<th>Até</th><th>Último</th><th>Situação</th><th></th></tr></thead><tbody>' +
@@ -10843,7 +11119,12 @@ function initCarteiraPage() {
         'datado o dia certo. O ✏️ reabre o mesmo modal PRÉ-PREENCHIDO — ' +
         'edite o dia, o valor ou o preço; o que já foi lançado fica.</li></ul>';
     } else {
-      st.recRows = {};
+      // [v2.0.19] the honest empty state — the 🔍 preview (store-wide)
+      // and the ➕ buttons stay reachable above it.
+      html += '<div class="cart-empty" style="padding:14px 16px"><p>' +
+        'Nenhum agendamento neste escopo — crie pelo ➕ acima (a ' +
+        '🔍 Pré-visualização cobre todos os agendamentos de todas as ' +
+        'contas).</p></div>';
     }
     if ((j.notes || []).length) {
       html += '<ul class="cart-notes-list">' +
@@ -10998,7 +11279,11 @@ function initCarteiraPage() {
           '<p class="cart-muted">💡 As próximas ' + rows.length +
           ' execuções na ordem em que acontecem (aporte → venda → compra → ' +
           'retirada dentro do mesmo dia) — <b>simulação</b>: nada é lançado, ' +
-          'nada muda. "Preço mercado" usa a última cotação como estimativa.</p>' +
+          'nada muda. "Preço mercado" usa a última cotação como estimativa; ' +
+          'sem cotação a execução fica ⏳ aguardando o preço — o impacto ' +
+          'e o caixa projetado leem "—" (nunca R$ 0,00 inventado). ' +
+          'Datas no passado são recuperações que a próxima execução ' +
+          'real lança primeiro.</p>' +
           '<div class="cart-table-wrap cart-scroll-y"><table class="val-table cart-table"><thead><tr>' +
           '<th>Data</th><th>O que acontece</th><th>Conta</th>' +
           '<th class="th-num">Impacto caixa</th>' +
@@ -13649,6 +13934,12 @@ function initCarteiraPage() {
 // column renderer + the title (the ⚙️ Gerenciar ⭐ section's column
 // manager renders from the SAME list; the SERVER's _WATCH_COLUMNS
 // validates + orders the persisted list, this map only paints cells).
+// [v2.0.19] The watch widget's own module-level state (the widget trio
+// lives at module scope — the carteira page's `st` is not ours): the
+// stashed overview payload (the fundamentals re-render) + the lazy
+// fundamentals map.
+var WATCH_WIDGET = { ovData: null, fund: null, fundLoading: false };
+
 var WATCH_COLUMNS = {
   ticker:   { title: 'Ticker',          num: false },
   name:     { title: 'Nome',            num: false },
@@ -13662,12 +13953,88 @@ var WATCH_COLUMNS = {
   low_52:   { title: 'Mín (52)',        num: true },
   high_52:  { title: 'Máx (52)',        num: true },
   var_52:   { title: 'Var. (52)',       num: true },
+  // [v2.0.19] The FUNDAMENTALS block (the user's ask): P/L, LPA, P/VP,
+  // VPA, ROE, ROA, ROIC, Margem Líquida, Margem EBITDA, Dividend Yield,
+  // DPA, Liquidez Corrente, Liquidez Imediata, DL/EBITDA — TTM ratios
+  // from the lazy /watch_fundamentals map (a "…" cell until it lands;
+  // the ratios walk is heavier than the quote read and must not hold
+  // the Painel's first paint).
+  pl:       { title: 'P/L',             num: true,  fund: true },
+  lpa:      { title: 'LPA',             num: true,  fund: true },
+  p_vp:     { title: 'P/VP',            num: true,  fund: true },
+  vpa:      { title: 'VPA',             num: true,  fund: true },
+  roe:      { title: 'ROE',             num: true,  fund: true },
+  roa:      { title: 'ROA',             num: true,  fund: true },
+  roic:     { title: 'ROIC',            num: true,  fund: true },
+  m_liq:    { title: 'Marg. Líq.',      num: true,  fund: true },
+  m_ebitda: { title: 'Marg. EBITDA',    num: true,  fund: true },
+  dy:       { title: 'Div. Yield',      num: true,  fund: true },
+  dpa:      { title: 'DPA',             num: true,  fund: true },
+  liq_corr: { title: 'Liq. Corrente',   num: true,  fund: true },
+  liq_imed: { title: 'Liq. Imediata',   num: true,  fund: true },
+  dl_ebitda:{ title: 'DL/EBITDA',       num: true,  fund: true },
 };
+
+// The ⭐ fundamentals lazy map — {ticker: {col: formatted}} from
+// /watch_fundamentals; st.watchFundData null until it lands.
+function watchFundCellHtml(t, col) {
+  var fmap = (WATCH_WIDGET.fund && WATCH_WIDGET.fund.tickers) || {};
+  var f = fmap[t.ticker];
+  if (!f) {
+    return '<td class="val-val" title="Fundamentos ainda carregando…">' +
+      '<span class="muted">…</span></td>';
+  }
+  if (f._error) {
+    return '<td class="val-val" title="' + valEsc(f._error) + '">' +
+      '<span class="muted">—</span></td>';
+  }
+  var v = f[col];
+  return '<td class="val-val" title="' + valEsc(_WATCH_FUND_TIPS[col] || '') + '">' +
+    (v ? valNumHtml(v) : '<span class="muted">—</span>') + '</td>';
+}
+
+var _WATCH_FUND_TIPS = {
+  pl: 'Preço ÷ Lucro por Ação (TTM).',
+  lpa: 'Lucro por Ação (TTM).',
+  p_vp: 'Preço ÷ Valor Patrimonial por Ação (TTM).',
+  vpa: 'Valor Patrimonial por Ação (PL ÷ ações).',
+  roe: 'Retorno sobre o Patrimônio Líquido (TTM).',
+  roa: 'Retorno sobre o Ativo (TTM).',
+  roic: 'Retorno sobre o Capital Investido (TTM).',
+  m_liq: 'Lucro Líquido ÷ Receita Líquida (TTM).',
+  m_ebitda: 'EBITDA ÷ Receita Líquida (TTM).',
+  dy: 'Dividendos por Ação ÷ Preço (TTM).',
+  dpa: 'Dividendos por Ação nos últimos 12 meses.',
+  liq_corr: 'Ativo Circulante ÷ Passivo Circulante.',
+  liq_imed: 'Caixa ÷ Passivo Circulante.',
+  dl_ebitda: 'Dívida Líquida ÷ EBITDA (TTM).',
+};
+
+// Fetch the fundamentals map once per Painel session (or when the
+// watchlist changes), then re-render the ⭐ table from the stashed
+// overview payload (no refetch, no flicker).
+function ensureWatchFundamentals(needsFund) {
+  if (!needsFund || WATCH_WIDGET.fundLoading || WATCH_WIDGET.fund) return;
+  WATCH_WIDGET.fundLoading = true;
+  fetch('/api/webui/portfolio/watch_fundamentals?_t=' + Date.now())
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      WATCH_WIDGET.fundLoading = false;
+      if (d && d.ok) {
+        WATCH_WIDGET.fund = d;
+        if (WATCH_WIDGET.ovData) renderPortfolioWidget(WATCH_WIDGET.ovData);
+      }
+    })
+    .catch(function() { WATCH_WIDGET.fundLoading = false; });
+}
 
 // One ⭐ row's cell for a column key — '—' for the missing values, the
 // Preço keeps the band pill (the main-price-only rule), the Var. pair
 // keeps the sign coloring.
 function watchCellHtml(t, col) {
+  if (WATCH_COLUMNS[col] && WATCH_COLUMNS[col].fund) {
+    return watchFundCellHtml(t, col);
+  }
   if (col === 'ticker') {
     return '<td class="cart-tk"><a href="/webui/company/' +
       encodeURIComponent(t.ticker) + '">' + tkPillHtml(t.ticker) + '</a></td>';
@@ -13707,6 +14074,19 @@ function loadPortfolioWidget(force) {
     .then(function(r) { return r.json(); })
     .then(function(d) {
       if (!d || d._error || !d.has_data) { box.innerHTML = ''; return; }
+      renderPortfolioWidget(d);
+    })
+    .catch(function() { /* the box stays hidden on failure */ });
+}
+
+// [v2.0.19] The render extracted: the ⭐ FUNDAMENTALS lazy map lands
+// AFTER the first paint and re-renders from the STASHED payload (no
+// refetch, no flicker) — the ratios walk must not hold the Painel.
+function renderPortfolioWidget(d) {
+  var box = document.getElementById('home-portfolio');
+  if (!box) return;
+  WATCH_WIDGET.ovData = d;
+  {
       // [v2.0.18] The resolved COLUMN order (home.watch_columns — the
       // ⚙️ Gerenciar ⭐ section owns it); the payload's own catalog
       // wins when the server speaks, the client map is the fallback.
@@ -13808,8 +14188,13 @@ function loadPortfolioWidget(force) {
           window.location.href = '/webui/carteira';
         });
       });
-    })
-    .catch(function() { box.innerHTML = ''; });
+      // [v2.0.19] The ⭐ fundamentals lazy fetch — only when a
+      // fundamentals column is actually enabled; the re-render rides
+      // the stashed payload when the map lands.
+      ensureWatchFundamentals(cols.some(function(c) {
+        return WATCH_COLUMNS[c] && WATCH_COLUMNS[c].fund;
+      }));
+  }
 }
 
 // ═════════════════════════════════════════════════════════════════════════

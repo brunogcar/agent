@@ -7,14 +7,16 @@
 > [CHANGELOG](CHANGELOG.md); the architecture lives in
 > [ARCHITECTURE.md](ARCHITECTURE.md)).
 >
-> **[v2.0.18] Pruned + reorganized** — the shipped items moved to the
-> CHANGELOG for good, the per-reviewer attributions are gone (the
-> suggestion matters, not who said it), and the items group by area.
+> **[v2.0.19]** — the shipped items moved to the CHANGELOG again (the
+> IR center, the YOC/DY 12m columns, the events/IR year selectors); the
+> grid section now names the identity contract the v2.0.19 groundwork
+> stamped.
 > The app today, in one breath: **Painel** (the landing — macro KPIs
-> incl. LIVE indices/crypto, ticker KPI cards, ranking cards, ⭐
-> observados, 💼 carteiras) · **Carteira** (notas PDF/planilha, IR,
-> proventos + heatmap, agenda + recorrências + preview, evolução,
-> alocação, caixa) · **company pages** (12 tabs) · **Macro** ·
+> incl. LIVE indices/crypto/commodities, ticker KPI cards, ranking
+> cards, ⭐ observados with fundamentals columns, 💼 carteiras) ·
+> **Carteira** (notas PDF/planilha, IR mês a mês + export, proventos +
+> heatmap + DY 12m, agenda + recorrências + preview, evolução com YOC
+> 12m, alocação, caixa) · **company pages** (12 tabs) · **Macro** ·
 > **Mercado** (8 families) · **Ferramentas** (Comparação · Screener ·
 > Backtest) · **Sincronização** · **Configurações**.
 
@@ -28,21 +30,28 @@
 > change lots of the structure of how you save things, even on
 > ⚙️Configurações."
 
-The v2.0.18 groundwork already shipped: every Painel card carries a
-stable `data-painel-key` identity, the direct drag-to-reorder persists
-through the same three settings lists, and the ⭐ table renders from a
-column list. What the full grid still needs (consulted with an
-external architecture review; adapted to this app's conventions — the
-settings file stays the source of truth, no localStorage):
+The groundwork already shipped: every Painel card carries BOTH a
+section-local `data-painel-key` (the current three-list editor's
+identity) and a GLOBALLY UNIQUE `data-painel-id` (`macro:ibov`,
+`ranking:ibov`, `ticker:PETR4` — the v2.0.19 stamp; a flat layout
+cannot key on the section-local one, because the live macro `ibov`
+and the ranking `ibov` collide), the direct drag-to-reorder persists
+through the same three settings lists, and `--painel-gap` is defined
+once. What the full grid still needs (consulted with four external
+reviews; adapted to this app's conventions — the settings file stays
+the source of truth, no localStorage):
 
 - [ ] **The flat widget layout** — one settings key
   (`painel.layout`) holding a flat list of
   `{id, section, row, col, width}` instead of the three per-section
-  ordered lists. Stable widget IDs (never display names), 3–4
-  normalized size buckets (small/medium/large/full — the macro/ticker/
-  ranking heights already read that way), and a migration that reads
-  the old per-section lists and seeds default grid positions (keep
-  reading the old format until the first grid save, then sunset it).
+  ordered lists. The `id` is the STABLE global identity
+  (`data-painel-id`, already stamped), `section` is placement — an
+  id must survive moving across sections. 3–4 normalized size buckets
+  (small/medium/large/full) replace the px-var height ratios (the
+  sibling-derived `--home-tk-h`/`--home-kpi-h` math retires with
+  them); the migration reads the old per-section lists ONCE, keeps
+  the user's order, and seeds default grid positions (the old format
+  stays readable until the first grid save, then sunsets).
 - [ ] **Cross-section dragging** — the drag commits `{section, row,
   col}` per widget instead of an in-section order; same immediate
   save, same ⚙️ box as the fallback editor.
@@ -57,10 +66,12 @@ settings file stays the source of truth, no localStorage):
 ## 🖥️ Painel
 
 - [ ] **Intraday quotes for BR tickers** — the `data_sources/quotes`
-  LIVE chain (Yahoo → Stooq → brapi) currently covers the indices and
-  crypto; extending it to B3 tickers (PETR4 etc.) would make the ⭐
-  observados and the 📊 ticker cards intraday-fresh too (the cotahist
-  close stays the audit source).
+  LIVE chain (Yahoo → TradingView → Binance → Stooq → brapi, with the
+  cookie bootstrap, the parallel phases and the negative cache)
+  currently covers indices, crypto and commodities; extending it to B3
+  tickers (PETR4 etc.) would make the ⭐ observados and the 📊 ticker
+  cards intraday-fresh too (the cotahist close stays the audit
+  source).
 - [ ] **Watchlist alerts** — price/dividend alerts on the ⭐
   observados (a threshold per ticker, surfaced on the Painel).
 
@@ -81,15 +92,6 @@ settings file stays the source of truth, no localStorage):
   subtab: scheduled aportes/retiradas, recurring buys/sells and dated
   dividend receipts projected per account (the balance walk, the
   recurrence sweep and the Agenda rows already exist).
-- [ ] **IRPF / monthly capital-gains center** — realized gains by
-  month and asset class, the R$ 20k/month exempt-sale running total, a
-  DARF-attention flag and a year-end export; explicitly marked
-  ESTIMATES until reconciled.
-- [ ] **YOC 12m column on Posições** — proventos líquidos dos últimos
-  12 meses ÷ custo médio per position, chipped with the yield ladder.
-- [ ] **DY 12m column on Proventos → Por ativo** — the same 12m
-  window ÷ the live price (the buy-more/skip number; the YOC÷DY
-  divergence is itself a signal).
 - [ ] **"Proventos que pararam" alert** — for each held ticker with
   ≥2 years of history, flag "sem proventos há X meses (cadência
   anterior: ~Y meses)" when the gap exceeds ~1.5× its cadence.
@@ -112,6 +114,35 @@ settings file stays the source of truth, no localStorage):
 - [ ] **Agenda .ics export** — VEVENTs for every dated Agenda row.
 - [ ] **Caixa ocioso × CDI KPI** — the idle balance, how long it has
   been sitting, and what it would have earned at CDI.
+- [ ] **Custos de corretagem / fee-drag analyzer** — fees per
+  broker/account/month, fees ÷ traded volume, the fee impact on
+  realized profit, JCP IRRF apart from brokerage costs (~90–95% of the
+  data is already in the store).
+- [ ] **Exposição a índices B3** — how much of the book rides each
+  index (IBOV/SMLL), holdings shared across indices, membership
+  changes between snapshots (rank_history carries them).
+- [ ] **Sustentabilidade de proventos** — payout vs. lucro/FCO, DPA
+  history vs. earnings growth, a per-ticker coverage badge (the
+  ratios, the DVA/DRE/DFC and the proventos history all exist).
+- [ ] **Central de eventos corporativos** — one audit timeline of
+  splits/groupings/bonuses/inplits/rights with before/after qty+PM,
+  cost-basis preservation check and warnings for suspicious factors.
+- [ ] **Reinvestimento what-if** — the same book with every provento
+  reinvested at the pay-date close (the replay engine + the
+  price-by-date lookup already exist).
+- [ ] **Desempenho vs. carteira-modelo** — the book's total return
+  against its own target allocation held passively (pairs with the
+  target-allocation item; the benchmark pair math exists).
+- [ ] **Heatmap drill-down + por tipo** — clicking a 🔥 cell filters
+  the events table to that month; Dividendo·JCP·Rendimento·Restituição
+  filter pills over the heatmap/bars (the events rows carry type_key).
+- [ ] **52-week range bar on the LIVE cards** — the same bar the
+  📊 ticker cards wear (Yahoo's chart meta carries the 52w bounds in
+  the same response the chain already parses).
+- [ ] **"O que mudou" digest box** — proventos announced since the
+  last visit, corporate events processed, payments inside the
+  confirmation window, the day's biggest movers (one "last visit"
+  stamp is the only new state).
 
 ## 🧰 Tooling / polish
 

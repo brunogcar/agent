@@ -47,6 +47,41 @@ DARF_SWING = "6015"
 DARF_DAY = "6120"
 
 
+# [v2.0.19] The asset-class ladder (the roadmap's "realized gains by
+# month and asset class"): B3's own bdi_code from the cotahist quote
+# map (2=ação, 12=FII, 14=ETF) + the BDR suffix rule (34/35/36 — the
+# shared is_bdr predicate). Unknown → "Ação" (the overwhelming case:
+# the estimate is for the à-vista equity market; FII/ETF/BDR rules are
+# the notes' own caveat).
+_BDR_SUFFIXES = ("34", "35", "36")
+_CLASS_BY_BDI = {2: "Ação", 12: "FII", 14: "ETF", 34: "BDR", 35: "BDR",
+                36: "BDR"}
+_class_memo: dict[str, str] = {}
+
+
+def _asset_class(ticker: str) -> str:
+    tk = str(ticker or "").upper().strip()
+    if not tk:
+        return "Ação"
+    if tk in _class_memo:
+        return _class_memo[tk]
+    cls = ""
+    if tk[-2:] in _BDR_SUFFIXES:
+        cls = "BDR"
+    else:
+        try:
+            from webui.services.portfolio import portfolio_service
+            q = portfolio_service()._quote(tk)
+            bdi = int(q.get("bdi_code")) if q and q.get("bdi_code") else 0
+            cls = _CLASS_BY_BDI.get(bdi, "")
+        except Exception:
+            cls = ""
+    if not cls:
+        cls = "Ação"
+    _class_memo[tk] = cls
+    return cls
+
+
 def _order_key(t: dict) -> tuple:
     """[v1.22.3] Same total order as the engine's _tx_order_key —
     corporate actions first within their date (the session already
@@ -77,7 +112,14 @@ def _walk_account(txs: list[dict]) -> dict[str, dict[str, float]]:
     def bucket(month: str) -> dict[str, float]:
         return out.setdefault(month, {"buy_vol": 0.0, "swing_vol": 0.0,
                                       "swing_res": 0.0, "day_vol": 0.0,
-                                      "day_res": 0.0})
+                                      "day_res": 0.0, "by_class": {}})
+
+    def cls_bucket(b: dict[str, float], cls: str) -> dict[str, float]:
+        """[v2.0.19] The per-class sub-bucket (the roadmap's "gains by
+        month and asset class" — the same four counters, sliced)."""
+        return b["by_class"].setdefault(
+            cls, {"swing_vol": 0.0, "swing_res": 0.0,
+                  "day_vol": 0.0, "day_res": 0.0})
 
     pos_by_tk: dict[str, dict[str, float]] = {}
 
@@ -148,6 +190,10 @@ def _walk_account(txs: list[dict]) -> dict[str, dict[str, float]]:
                            s_fees * matched / s_qty)
                 b["day_res"] += matched * (s_avg - b_avg) - fee_day
                 b["day_vol"] += matched * s_avg
+                # [v2.0.19] the same day-trade slice, per class
+                cb = cls_bucket(b, _asset_class(tk))
+                cb["day_res"] += matched * (s_avg - b_avg) - fee_day
+                cb["day_vol"] += matched * s_avg
 
             # ── residual side — the engine semantics ─────────────────────
             resid_b = b_qty - matched
@@ -167,6 +213,8 @@ def _walk_account(txs: list[dict]) -> dict[str, dict[str, float]]:
                     fee_cov = fees * (covered / resid_b)
                     fee_exc = fees - fee_cov
                     b["swing_res"] += covered * (pos["pm"] - price) - fee_cov
+                    cls_bucket(b, _asset_class(tk))["swing_res"] += \
+                        covered * (pos["pm"] - price) - fee_cov
                     pos["qty"] += resid_b
                     if pos["qty"] > 1e-9:
                         pos["pm"] = ((price * excess + fee_exc) / excess
@@ -175,9 +223,13 @@ def _walk_account(txs: list[dict]) -> dict[str, dict[str, float]]:
                 price = s_val / s_qty
                 fees = s_fees * resid_s / s_qty
                 b["swing_vol"] += resid_s * price
+                cls_bucket(b, _asset_class(tk))["swing_vol"] += \
+                    resid_s * price
                 if pos["qty"] >= -1e-9:
                     covered = min(resid_s, pos["qty"])
                     b["swing_res"] += covered * (price - pos["pm"]) - fees
+                    cls_bucket(b, _asset_class(tk))["swing_res"] += \
+                        covered * (price - pos["pm"]) - fees
                     pos["qty"] -= resid_s
                     if pos["qty"] < -1e-9:
                         pos["pm"] = price
@@ -187,6 +239,7 @@ def _walk_account(txs: list[dict]) -> dict[str, dict[str, float]]:
                         (old + resid_s)
                     pos["qty"] -= resid_s
                     b["swing_res"] -= fees
+                    cls_bucket(b, _asset_class(tk))["swing_res"] -= fees
     return out
 
 
@@ -236,9 +289,17 @@ def _user_rows(user: dict, accounts: list[dict],
         for month, b in walked.items():
             m = buckets.setdefault(month, {"buy_vol": 0.0, "swing_vol": 0.0,
                                            "swing_res": 0.0, "day_vol": 0.0,
-                                           "day_res": 0.0})
-            for k in m:
+                                           "day_res": 0.0, "by_class": {}})
+            for k in ("buy_vol", "swing_vol", "swing_res",
+                      "day_vol", "day_res"):
                 m[k] += b[k]
+            # [v2.0.19] the per-class sub-buckets merge the same way
+            for cls, cb in (b.get("by_class") or {}).items():
+                mc = m["by_class"].setdefault(
+                    cls, {"swing_vol": 0.0, "swing_res": 0.0,
+                          "day_vol": 0.0, "day_res": 0.0})
+                for k in mc:
+                    mc[k] += cb[k]
 
     carry_s = 0.0
     carry_d = 0.0
@@ -294,8 +355,36 @@ def _user_rows(user: dict, accounts: list[dict],
             darfs.append({"code": DARF_DAY, "value": round(due_d, 2),
                           "value_br": _brl(due_d)})
         in_progress = (today.strftime("%Y-%m") == month)
+        # [v2.0.19] The DARF-attention flag (the roadmap item): 🚨 for
+        # a due DARF whose vencimento already passed (check payment —
+        # the app has no DARF-receipt anywhere), ⏰ for one inside the
+        # next 10 days.
+        darf_attention = None
+        if due_s > 0.005 or due_d > 0.005:
+            try:
+                venc = date.fromisoformat(_due_date(month))
+                days = (venc - today).days
+                if days < 0:
+                    darf_attention = "overdue"
+                elif days <= 10:
+                    darf_attention = "soon"
+            except ValueError:
+                pass
+
+        # [v2.0.19] The per-class sub-buckets (the roadmap's "gains by
+        # month and asset class") — rounded, BR-formatted, the same
+        # four counters the month totals read.
+        by_class = {
+            cls: {"swing_vol_br": _brl(cb["swing_vol"]),
+                  "swing_res_br": _brl(cb["swing_res"]),
+                  "day_vol_br": _brl(cb["day_vol"]),
+                  "day_res_br": _brl(cb["day_res"])}
+            for cls, cb in sorted((b.get("by_class") or {}).items())
+        }
 
         rows.append({
+            "darf_attention": darf_attention,
+            "by_class": by_class,
             "month": month,
             "month_br": _fmt_month(month),
             "buy_vol": round(b["buy_vol"], 2),
@@ -314,6 +403,9 @@ def _user_rows(user: dict, accounts: list[dict],
             "day_res": round(day_res, 2),
             "day_res_br": _brl(day_res),
             "day_tax": round(day_tax, 2),
+            # [v2.0.19] the taxable BASE rides the row too (the year
+            # summary reads it).
+            "day_taxable": round(day_taxable, 2),
             "day_tax_br": _brl(day_tax),
             "carry_used_d": round(carry_used_d, 2),
             "irrf_s": irrf_s, "irrf_s_br": _brl(irrf_s),
@@ -332,12 +424,67 @@ def _user_rows(user: dict, accounts: list[dict],
             "darfs": darfs,
         })
 
+    # [v2.0.19] NEWEST FIRST (the user's ask — "Mês sorts from oldest
+    # to newer, should be the opposite"): the ledger reads better
+    # latest-month-on-top, and the default view is what the click-sort
+    # would do first anyway.
+    rows.reverse()
+
+    # [v2.0.19] The YEAR summaries (the roadmap's "R$ 20k/month
+    # exempt-sale running total"): per calendar year — total vendas
+    # swing, how much landed in EXEMPT months (vendas <= R$ 20k) with
+    # their RESULT (the money the exemption kept tax-free), the taxed
+    # result, IR+day a pagar and the pending DARFs. ESTIMATES.
+    years: dict[str, dict[str, float]] = {}
+    for m in rows:
+        y = str(m["month"])[:4]
+        y_ = years.setdefault(y, {
+            "year": y,
+            "months": 0, "exempt_months": 0,
+            "swing_vol": 0.0, "exempt_vol": 0.0,
+            "exempt_res": 0.0, "swing_taxable": 0.0,
+            "day_taxable": 0.0, "due_total": 0.0,
+            "irrf": 0.0, "open_darfs": 0})
+        y_["months"] += 1
+        y_["swing_vol"] += m["swing_vol"]
+        if m["exempt"]:
+            y_["exempt_months"] += 1
+            y_["exempt_vol"] += m["swing_vol"]
+            if m["swing_res"] > 0:
+                y_["exempt_res"] += m["swing_res"]
+        y_["swing_taxable"] += m["swing_taxable"]
+        y_["day_taxable"] += m["day_taxable"]
+        y_["due_total"] += m["due_total"]
+        y_["irrf"] += (m["irrf_s"] or 0.0) + (m["irrf_d"] or 0.0)
+        if m["darfs"]:
+            y_["open_darfs"] += len(m["darfs"])
+    year_rows = []
+    for y in sorted(years, reverse=True):
+        y_ = years[y]
+        year_rows.append({
+            **{k: v for k, v in y_.items() if k != "year"},
+            "year": y,
+            "swing_vol_br": _brl(y_["swing_vol"]),
+            "exempt_vol_br": _brl(y_["exempt_vol"]),
+            "exempt_res_br": _brl(y_["exempt_res"]),
+            "swing_taxable_br": _brl(y_["swing_taxable"]),
+            "day_taxable_br": _brl(y_["day_taxable"]),
+            "due_total_br": _brl(y_["due_total"]),
+            "irrf_br": _brl(y_["irrf"]),
+        })
     return {"user_id": user.get("id"), "user_name": user.get("name"),
-            "months": rows}
+            "months": rows, "years": year_rows}
 
 
-def ir_report(scope: str) -> dict[str, Any]:
-    """The GET /ir payload for 'all' | 'user:<id>' | 'account:<id>'."""
+def ir_report(scope: str, year: str = "") -> dict[str, Any]:
+    """The GET /ir payload for 'all' | 'user:<id>' | 'account:<id>'.
+
+    [v2.0.19] ``year`` ('' = every year, or 'YYYY') filters the month
+    rows to one calendar year (the user's ask — the same Tudo/ano
+    selector the 🪙 Proventos events table got); the year summaries
+    always ride the payload (they cover the filtered set when a year
+    is picked, the whole history when not).
+    """
     from webui.services.portfolio import portfolio_service
     snap = portfolio_service()._snapshot()          # same-package read
 
@@ -364,15 +511,27 @@ def ir_report(scope: str) -> dict[str, Any]:
     users = [u for u in snap["users"] if u.get("id") in user_ids]
 
     out_users = [_user_rows(u, accounts, snap["txs"]) for u in users]
+    year = (year or "").strip()
+    if year.isdigit() and len(year) == 4:
+        out_users = [{
+            **u,
+            "months": [m for m in u["months"]
+                       if str(m["month"]).startswith(year)],
+            "years": [y for y in (u.get("years") or [])
+                      if str(y.get("year")) == year],
+        } for u in out_users]
     out_users = [u for u in out_users if u["months"]]
     return {
         "ok": True,
         "scope": scope,
+        "year": year if (year.isdigit() and len(year) == 4) else "",
         "partial_account": partial,
         "users": out_users,
         "notes": [
             "Estimativas para AÇÕES (mercado à vista + fracionário) — "
-            "FII, ETF e BDR têm regras próprias de isenção/alíquota.",
+            "FII, ETF e BDR têm regras próprias de isenção/alíquota "
+            "(a quebra por classe mostra o que é o quê; as regras são "
+            "suas de conferir).",
             "Isenção: vendas swing até R$ 20.000,00/mês com resultado "
             "POSITIVO (perdas continuam compensáveis).",
             "IRRF swing estimado em 0,005% das vendas (retido a partir "

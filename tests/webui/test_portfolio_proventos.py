@@ -547,13 +547,25 @@ def test_paid_shares_the_agenda_grace_window(svc, monkeypatch):
          "type": "Dividendo"},
     ]})
     rep = pp.proventos_report("all")
-    kpi = next(k for k in rep["kpis"] if k["label"] == "A receber")
-    # inside the grace window the cash is still "a receber"…
-    assert kpi["value"] == "R$ 100,00"
-    assert rep["heatmap"]["cells"] == {}     # …not received, not in the heat
+    # [v2.0.19] THE HOLLOW-TAIL FIX (deepseek P1 + mistral J-O1 + claude
+    # #1, all three reviewers of the v2.0.18 round): a payment whose
+    # date passed 10 days ago is RECEIVED cash — the record surfaces
+    # (Recebido, the heatmap, the monthly bars, the 12m window) read the
+    # cash truth (pay <= today). The 30-day pending WINDOW stays in the
+    # 📅 Agenda's own wording; here it rides only as the recent-payments
+    # disclosure note (never a number).
     received = next(k for k in rep["kpis"]
                     if k["label"] == "Recebido no período")
-    assert received["value"] == "R$ 0,00"
+    assert received["value"] == "R$ 100,00"
+    kpi = next(k for k in rep["kpis"] if k["label"] == "A receber")
+    assert kpi["value"] == "R$ 0,00"
+    # the heatmap's cell carries the month it landed in…
+    cells = rep["heatmap"]["cells"]
+    assert str(pay_10d_ago)[:4] in cells
+    mi = int(pay_10d_ago[5:7]) - 1
+    assert cells[str(pay_10d_ago)[:4]][mi] == 100.0
+    # …and the recent-payments note discloses the unconfirmed window
+    assert any("últimos 30 dias" in n for n in rep["notes"])
 
 
 def test_proventos_heatmap_year_by_month(svc, monkeypatch):
@@ -582,3 +594,59 @@ def test_proventos_heatmap_year_by_month(svc, monkeypatch):
     assert hm["cells"]["2026"][8] == pytest.approx(50.0)
     assert hm["cells"]["2025"][0] is None                   # janeiro
     assert hm["max"] == pytest.approx(200.0)
+
+
+# ── [v2.0.19] DY 12m + the events-year filter + the phantom-,00 fix ─────────
+
+def test_proventos_dy_12m_and_events_year_filter(svc, monkeypatch):
+    """The Por ativo DY 12m column: the last 12 months' receipts ÷ the
+    CURRENT price (only priced tickers carry it); the events table's
+    year filter rides the payment year; the qty cells drop the
+    phantom ,00 (the round-tolerance rule)."""
+    import webui.services.portfolio_provents as pp
+    from datetime import date as _d, timedelta as _td
+    _, aid = _seed(svc)
+    # 3.300 shares (a factor-math-friendly whole lot)
+    _tx(svc, aid, quantity=3300, price=10.0, date="2024-01-05")
+    recent = (_d.today() - _td(days=10)).isoformat()
+    old = (_d.today() - _td(days=400)).isoformat()
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": recent, "pay_date": recent, "rate": 1.0,
+         "type": "Dividendo"},          # +3.300, inside the 12m window
+        {"ex_date": old, "pay_date": old, "rate": 2.0,
+         "type": "Dividendo"},          # +6.600, OUTSIDE the window
+    ]})
+    # the CURRENT price the DY divides by (the svc fixture's own
+    # quotes map — the same map the positions view reads). The report
+    # walks the MODULE SINGLETON (portfolio_service()) whose 30s quote
+    # memo carries a previous test's stale map — reset it so the
+    # refresh actually re-reads the fixture's factory.
+    svc._test_quotes["PETR4"] = 33.0
+    pp._RECV12_CACHE.clear()      # the scope memo is module-level
+    import webui.services.portfolio as pfmod
+    _sing = pfmod.portfolio_service()
+    _sing._quotes = None
+    _sing._quotes_seen = set()
+    _sing._quotes_at = 0.0
+    rep = pp.proventos_report("all")
+    row = next(r for r in rep["by_ticker"] if r["ticker"] == "PETR4")
+    assert row["received_12m"] == pytest.approx(3300.0)
+    # DY 12m = (receipts per share) ÷ price = (3300/3300) / 33 = 3,03%
+    assert row["dy_12m"] == pytest.approx(3300.0 / (3300 * 33.0))
+    assert row["dy_12m_br"] == "+3,03%"
+    assert row["dy_12m_chip"]           # the yield ladder rides it
+    # the whole-lot qty renders WITHOUT the phantom ,00
+    assert row["qty_br"] == "3.300"
+    # the events-year selector: every payment year rides the payload
+    years = rep["events_years"]
+    assert str(_d.today().year) in years
+    assert str(_d.fromisoformat(old).year) in years
+    # …and the year filter keeps only that year's events
+    this_year = str(_d.today().year)
+    rep_y = pp.proventos_report("all", year=this_year)
+    assert rep_y["events_year"] == this_year
+    assert all(str(e.get("pay_date") or "")[:4] == this_year
+               for e in rep_y["events"])
+    assert len(rep_y["events"]) < len(
+        [e for e in rep["events"]]) or len(rep["events"]) == len(
+        rep_y["events"])

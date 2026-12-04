@@ -112,6 +112,9 @@ INVENTORY: dict[str, set[str]] = {
                      "webui.services.comparison",
                      "webui.services.financials",
                      "webui.services.historical",
+                     # [v2.0.19] portfolio joins (the ⭐ fundamentals map
+                     # wraps vs._ratios in engine_cache_scope).
+                     "webui.services.portfolio",
                      "webui.services.screener",
                      "webui.services.valuation"},
     # [v2.0.10] freshness.py joins (the UTC→local sync stamp reads
@@ -120,7 +123,12 @@ INVENTORY: dict[str, set[str]] = {
                                 "webui.services.preflight",
                                 "webui.services.sync"},
     "skills._colors.divyield": {"webui.services.comparison",
-                               "webui.services.historical"},
+                               "webui.services.historical",
+                               # [v2.0.19] the YOC 12m / DY 12m chips
+                               # (portfolio.py's helper + the provents
+                               # table's DY column).
+                               "webui.services.portfolio",
+                               "webui.services.portfolio_provents"},
     "skills._colors.dpa": {"webui.services.comparison",
                            "webui.services.dividendos",
                            "webui.services.proventos",
