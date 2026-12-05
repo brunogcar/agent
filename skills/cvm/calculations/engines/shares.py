@@ -195,6 +195,34 @@ def _try_b3_company_info(ticker_or_company: str, cnpj: str) -> int | None:
     return _b3_company_info_shares(_b3_company_info_row(ticker_or_company, cnpj))
 
 
+def _unit_refused(company: str) -> bool:
+    """[v2.1.6] minimax 1 + openai 6 — TRUE units refuse the issuer-wide
+    share count. FRE reports the ISSUER's total (ON+PN) while a unit is
+    a BASKET of shares (KLBN11 = 1 KLBN4 + 1 KLBN3-ish): price ×
+    issuer-wide shares overstates a unit's market cap ~3–5× and
+    per-share LPA/VPA misprice every unit-dependent multiple. The
+    BDI-based classifier (bdi 2 + spec UNT = a true unit; FIIs/ETFs
+    ending in 11 are NOT units and keep their legitimate counts)
+    decides; no cotahist rows → the conservative suffix fallback. One
+    guard HERE covers the whole per-share/market-cap family (LPA,
+    VPA, EV-EBITDA, EV-EBIT, EV/Sales, WACC's E, Altman's X4, Graham)
+    coherently — honest None instead of a plausible-but-overstated
+    number, on every path (manual ratios AND registry metrics).
+    """
+    tk = str(company or "").strip().upper()
+    if not tk or len(tk) > 12 or not tk[-1:].isdigit():
+        return False
+    try:
+        from data_sources.b3.cotahist.query_engine import (
+            instrument_class)
+        ic = instrument_class(tk)
+        if ic.get("bdi") is not None:
+            return bool(ic.get("is_unit"))
+        return tk.endswith("11")     # no cotahist rows — conservative
+    except Exception:
+        return False
+
+
 @engine_cached
 def shares_at(company: str, date: str) -> int | None:
     """Get shares outstanding closest to date.
@@ -217,6 +245,12 @@ def shares_at(company: str, date: str) -> int | None:
     Returns:
         Total shares outstanding as int, or None if not available.
     """
+    # [v2.1.6] _unit_refused — see the helper above (the one guard the
+    # whole per-share/market-cap family rides: a TRUE unit's honest
+    # share count doesn't exist until a units-outstanding resolver
+    # does — None beats a 3–5× overstated market cap).
+    if _unit_refused(company):
+        return None
     from data_sources.cvm._bridge import _resolve_via_bridge, _auto_sync_bridge
 
     # Resolve ticker → CNPJ
@@ -255,6 +289,11 @@ def shares_periods(company: str) -> list[dict]:
     backwards — that unblocks LPA/VPA/EV/EBITDA/P/L history when FRE
     lacks the company (B3SA3). FRE-present behavior is unchanged.
     """
+    # [v2.1.6] _unit_refused — see shares_at's note: the history path
+    # refuses true units the same way (a unit's LPA/VPA history on
+    # issuer-wide counts is 3–5× off per unit).
+    if _unit_refused(company):
+        return []
     from data_sources.cvm._db import connect_fre
     from data_sources.cvm._bridge import _resolve_via_bridge
 

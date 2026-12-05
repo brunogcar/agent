@@ -130,6 +130,30 @@ def ev_ebitda_at(company: str, date: str) -> float | None:
     if ebitda <= 0:
         return None  # Negative EBITDA -- EV/EBITDA meaningless
 
+    # [v2.1.6] minimax 1 + openai 6 — THE REGISTRY PATH GUARD. The
+    # manual ratios mode refuses UNIT tickers' market cap (the FRE
+    # share count is issuer-wide ON+PN — price × shares overstates a
+    # unit's EV ~3–5×), but THIS registry path computed price × shares
+    # anyway, so the Red Flags EV/EBITDA row read a plausible-but-
+    # overstated multiple for the very tickers the guard blanked (the
+    # two paths disagreed). The same BDI-based detection now guards
+    # both; FIIs/ETFs ending in 11 are NOT units and keep their
+    # legitimate multiples.
+    try:
+        from data_sources.b3.cotahist.query_engine import (
+            instrument_class)
+        _ic = instrument_class(company)
+        if _ic.get("bdi") is not None:
+            if _ic.get("is_unit"):
+                return None
+        elif str(company).upper().endswith("11"):
+            # no cotahist rows — the conservative suffix fallback
+            # (the ratios mode's own rule; an untraded "11" name the
+            # sync never saw)
+            return None
+    except Exception:
+        pass
+
     market_cap = price * shares
     ev = market_cap + debt - cash
 

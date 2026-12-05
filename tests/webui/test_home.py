@@ -1761,3 +1761,39 @@ def test_v211_alert_walk_gated_by_the_layout(tmp_path, monkeypatch):
     out = svc._compute()
     assert out["alert_cards"] == []
     assert called["n"] == 0          # the walk never ran
+
+
+# ── [v2.1.6] THE REVIEW ROUND — the B3 universe + the full widget lists ──────
+
+def test_v2116_dfp_todos_b3_filter_never_fails_open(cotahist_db,
+                                                     monkeypatch):
+    """[v2.1.6] openai 12 + the user's report — the TODOS demonstrações
+    tab's B3-stocks filter used to read `b3_stocks = None` when the
+    instruments DB was empty/unavailable and SKIP the filter entirely
+    (the unfiltered universe showed; a partially-synced instruments DB
+    under-filtered to its own fragment). The UNION now holds: either
+    source proving a ticker traded as a B3 ação puts it IN; only both
+    being unreadable lifts the filter. The cotahist BDI read (bdi 2 —
+    the user's own synced cotahist) is the fallback."""
+    import sqlite3
+    import webui.services.home as homemod
+    conn = sqlite3.connect(str(cotahist_db))
+    for sym, bdi, spec in (("PETR4", 2, "PN"), ("HGBS11", 12, "CI"),
+                          ("BOVA11", 14, "CI"), ("VALE3", 2, "ON"),
+                          ("PETR4", 2, "DIR/REC"), ("KLBN11", 2, "UNT")):
+        conn.execute(
+            "INSERT INTO cotahist (regtype, refdate, symbol, bdi_code,"
+            " market_type, corp_name, spec_code, close, volume)"
+            " VALUES (10, '2026-06-20', ?, ?, 10, 'X', ?, 10.0, 1000.0)",
+            (sym, bdi, spec))
+    conn.commit()
+    conn.close()
+    out = homemod.HomeService._b3_stocks_by_cotahist()
+    # bdi 2 rows only (a true unit KLBN11 counts — it IS a B3 ação à
+    # vista); FIIs (12) and ETFs (14) stay out; the DIR/REC right out
+    assert out == {"PETR4", "VALE3", "KLBN11"}
+    # unreadable cotahist → None (the caller's union decides the rest)
+    monkeypatch.setattr(
+        "data_sources.b3.cotahist.catalog.connect",
+        lambda read_only=True: (_ for _ in ()).throw(FileNotFoundError()))
+    assert homemod.HomeService._b3_stocks_by_cotahist() is None

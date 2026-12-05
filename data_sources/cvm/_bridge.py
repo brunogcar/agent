@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 from typing import Any
 
 from data_sources.cvm._db import cnpj_digits, dfp_db_path, itr_db_path, bridge_db_path, cad_db_path
@@ -254,6 +255,19 @@ def _resolve_via_cad(name: str) -> tuple[str | None, str | None]:
         return None, None
 
 
+# [v2.1.6] ONE auto-sync attempt per ticker per PROCESS. The read path
+# (compute_all_ratios runs its engines in a thread pool) used to fire a
+# live B3 fetch from EVERY parallel engine call for a ticker that can
+# never resolve — an FII's bridge row is PARTIAL (no CNPJ: FIIs are not
+# CVM-registered companhias), so `shares_at` re-fetched on every call,
+# forever, and a whole-book walk (the 🌱 Sustentabilidade read) took
+# minutes of pure network stampede. The tried-set dedupes the attempt
+# itself; a failed/partial attempt NEVER retries this process (the
+# explicit sync routes still re-sync — they call the engine directly).
+_auto_sync_tried: set[str] = set()
+_auto_sync_lock = threading.Lock()
+
+
 def _auto_sync_bridge(ticker: str) -> bool:
     """[v1.2] Auto-sync a ticker into bridge.db. Returns True on success.
 
@@ -263,10 +277,21 @@ def _auto_sync_bridge(ticker: str) -> bool:
     and the resolver falls through to other resolution methods.
 
     Wrapped in a try/except so resolver failures never crash the caller.
+    [v2.1.6] ONE attempt per ticker per process (the _auto_sync_tried set
+    above) — the check-and-set sits under one lock so parallel engine
+    calls can't stampede the same ticker (the first caller fetches, the
+    rest see the attempt already made and fall through instantly).
     """
+    tk = (ticker or "").strip().upper()
+    if not tk:
+        return False
+    with _auto_sync_lock:
+        if tk in _auto_sync_tried:
+            return False
+        _auto_sync_tried.add(tk)
     try:
         from data_sources.cvm.bridge.sync_engine import sync as bridge_sync
-        result = bridge_sync(ticker=ticker, force=False)
+        result = bridge_sync(ticker=tk, force=False)
         return result.get("status") == "ok"
     except Exception:
         return False

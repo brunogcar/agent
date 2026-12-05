@@ -199,7 +199,7 @@ below are the exact import surface (their internal deps come along).
 
 | tree | modules consumed | by |
 |---|---|---|
-| `b3` | `api.query_engine`, `cotahist.query_engine`, `cotahist.derivatives_query`, `cotahist.catalog` (the [v2.1.4] 💧 liquidez read — the 20/60-session average à-vista volume), `dividends.catalog`, `dividends.sync_engine`, `index.catalog`, `index.query_engine` | options, home, portfolio, portfolio_views, proventos, screener, indexes |
+| `b3` | `api.query_engine`, `cotahist.query_engine`, `cotahist.derivatives_query`, `cotahist.catalog` (the [v2.1.4] 💧 liquidez read — the 20/60-session average à-vista volume; the [v2.1.6] 📅 TODOS B3-stocks fallback — the bdi-2 universe), `dividends.catalog`, `dividends.sync_engine`, `index.catalog`, `index.query_engine` | options, home, portfolio, portfolio_views, proventos, screener, indexes |
 | `bcb` | `focus.query_engine`, `sgs.query_engine` | focus, macro, portfolio_perf |
 | `cvm` | `_bridge`, `_db`, `cgvn`, `fre.query_engine`, `ipe`, `vlmo.query_engine` (the [v2.1.3] 📅 demonstrações alert card reads the ITR/DFP DBs through `_db` + `_bridge` — last-filed-period lookup, read-only) (+ the itr/dfp engines behind `_db`/sync, which the WebUI's sync page drives) | proventos, company, comparison, screener, governance, shareholders, ipe, insiders, home |
 | `ddm` | `acoes.catalog/query_engine`, `dividends.catalog/query_engine`, `fluxo.query_engine`, `focus.query_engine`, `inflation.query_engine`, `juros.query_engine`, `poupanca.query_engine` (+ `home`'s inflation/juros/poupanca reads) | app, acoes, dividendos, fluxo, focus, home, inflation, juros, poupanca, proventos |

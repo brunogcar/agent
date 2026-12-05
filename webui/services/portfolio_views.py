@@ -307,12 +307,28 @@ def allocation_report(scope: str) -> dict[str, Any]:
                         _avgs[_win] = None
                         _traded[_win] = None
                         continue
+                    # [v2.1.6] openai 8 + mistral 7 — the honest volume
+                    # and session count: (a) DIR/REC (direitos e
+                    # recibos de subscrição) ride the SAME symbol in
+                    # cotahist but are NOT the underlying share — the
+                    # same _NOT_DIRREC exclusion the quote queries
+                    # apply, or a right's volume inflates the average
+                    # and its dates inflate "negociou em N de M
+                    # pregões"; (b) only VOLUME>0 rows count as traded
+                    # sessions (a zero-volume leilão print is a session
+                    # the paper didn't trade — the average already
+                    # reads it as zero).
                     _row = _lc.execute(
-                        "SELECT SUM(volume), COUNT(DISTINCT refdate)"
+                        "SELECT SUM(volume),"
+                        "  COUNT(DISTINCT CASE WHEN volume > 0"
+                        "    THEN refdate END)"
                         " FROM cotahist"
                         " WHERE symbol IN (?, ?)"
                         "   AND market_type IN (10, 20)"
-                        "   AND refdate >= ?",
+                        "   AND refdate >= ?"
+                        "   AND (spec_code IS NULL OR"
+                        "        UPPER(TRIM(spec_code))"
+                        "        NOT LIKE 'DIR/REC%')",
                         (tk, tk + "F", _cut)).fetchone()
                     # the session-based average: the window's whole
                     # financial volume ÷ the MARKET's session count
@@ -398,9 +414,18 @@ def allocation_report(scope: str) -> dict[str, Any]:
     if total_long > 1e-9 and (targets or False):
         _sum_target = math.fsum(targets.values())
         _leftover_pct = 100.0 - _sum_target
-        _quotes = {tk: svc._quote(tk) for tk in values}
-        for tk, v in sorted(values.items(),
-                            key=lambda kv: -kv[1]):
+        # [v2.1.6] openai 11 — TARGETS ∪ HOLDINGS. The planner used to
+        # iterate only the CURRENT holdings while _sum_target counted
+        # EVERY saved target: a fully-sold ticker kept its target in the
+        # sum but had NO row — the user couldn't see or remove it, and
+        # the leftover % was wrong. The union keeps every target visible
+        # (current 0% on a sold name), which also lets a target on an
+        # unheld ticker PROPOSE the buy (delta = the target share of the
+        # book).
+        _union = sorted(values.items(), key=lambda kv: -kv[1]) + [
+            (tk, 0.0) for tk in sorted(set(targets) - set(values))]
+        _quotes = {tk: svc._quote(tk) for tk, _v in _union}
+        for tk, v in _union:
             w = v / total_long
             t = targets.get(tk)
             dev = (t / 100.0 - w) * 100.0 if t is not None else None
@@ -412,6 +437,9 @@ def allocation_report(scope: str) -> dict[str, Any]:
                         if (delta is not None and px) else None)
             meta_rows.append({
                 "ticker": tk,
+                # the sold-but-targeted (or never-held) names: no
+                # position at today's read — the row explains itself
+                "unheld": tk not in values,
                 "target": t,
                 "target_br": (fmt_num(t, decimals=1) + "%"
                               if t is not None else "—"),

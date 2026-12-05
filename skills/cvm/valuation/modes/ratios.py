@@ -209,8 +209,24 @@ def ratios(company: str = "") -> dict:
     price = price_data["last_price"]
     price_date = price_data["date"]
 
-    # [v1.0.9] Detect UNIT tickers
+    # [v2.1.6] minimax 1 + openai 6 — THE BDI-BASED UNIT DETECTION. The
+    # old `endswith("11")` heuristic blanked the valuation of EVERY FII
+    # and ETF (the "11" suffix is shared by Units, FIIs AND ETFs — the
+    # repo's own taxonomy says so twice: home.py's _KIND_BY_BDI and
+    # skills/_colors/vocab.py). A FII's share count IS its unit count —
+    # price × shares was RIGHT for them and the guard deleted it. The
+    # COTAHIST BDI code + spec decides: a TRUE unit = bdi 2 (ação) with
+    # spec "UNT*" (KLBN11); FIIs (bdi 12) and ETFs (bdi 14) keep their
+    # legitimate market cap. No cotahist rows → the conservative suffix
+    # fallback (an untraded "11" name the sync never saw).
     unit_ticker = ticker.upper().endswith("11")
+    try:
+        from data_sources.b3.cotahist.query_engine import instrument_class
+        _ic = instrument_class(ticker)
+        if _ic.get("bdi") is not None:
+            unit_ticker = bool(_ic.get("is_unit"))
+    except Exception:
+        pass
 
     # [v2.4] brapi market_cap removed (paid API). market_cap is ALWAYS
     # price x total_shares now.

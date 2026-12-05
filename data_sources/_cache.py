@@ -362,6 +362,46 @@ def _get_fre_fingerprint(cnpj: str) -> str | None:
         return None
 
 
+def _get_dividends_fingerprint(ticker: str) -> str | None:
+    """[v2.1.6] The dividends side of the webui composite — MAX(payment
+    date, approved date) over BOTH local dividend sources for the
+    ticker (the B3 cash_dividends table + the DDM agenda). Changes when
+    a new event lands (an isolated dividends sync now invalidates the
+    cached DY/DPA/sustainability payloads). None when both are
+    unreadable/empty for the ticker.
+    """
+    parts: list[str] = []
+    try:
+        from data_sources.b3.dividends.catalog import connect as _b3c
+        conn = _b3c(read_only=True)
+        try:
+            row = conn.execute(
+                "SELECT MAX(COALESCE(payment_date, approved_on)),"
+                "       MAX(approved_on) FROM cash_dividends"
+                " WHERE ticker = ?", (ticker.upper(),)).fetchone()
+            if row and (row[0] or row[1]):
+                parts.append(str(row[0] or row[1])[:10])
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    try:
+        from data_sources.ddm.dividends.catalog import connect as _ddmc
+        conn = _ddmc(read_only=True)
+        try:
+            row = conn.execute(
+                "SELECT MAX(COALESCE(payment_date, ex_date, record_date))"
+                " FROM dividends WHERE ticker = ?",
+                (ticker.upper(),)).fetchone()
+            if row and row[0]:
+                parts.append(str(row[0])[:10])
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return "|".join(parts) if parts else None
+
+
 # ── Engine → source mapping ──────────────────────────────────────────────────
 
 # Maps engine_name → (source_type, resolver_args)
@@ -762,7 +802,7 @@ def set_cached_periods(engine_name: str, company: str, periods: list | dict,
 # comparison grid's Marg. rows, the screener's my/med cells) — every
 # cached chip row is stale by shape, so the generation moves once and
 # every payload rebuilds with the verdict-bearing labels.
-_PAYLOAD_GEN = "gen5"
+_PAYLOAD_GEN = "gen6"
 
 # [v1.28.7] ENGINE CODE GENERATION. Same rationale as _PAYLOAD_GEN, but
 # for the per-engine DB cache (engine_cache / engine_periods validated
@@ -810,6 +850,24 @@ def webui_fingerprint(ticker: str) -> str | None:
                 parts.append("dfp:" + fp)
         except Exception:
             pass
+        # [v2.1.6] openai 4 — THE FINGERPRINT'S MISSING SOURCES. The
+        # LPA/VPA series ride FRE share counts and DY rides the B3/DDM
+        # dividend events, but neither source fed the composite: an
+        # isolated FRE or dividends sync left the cached payloads
+        # reading stale numbers. Both sides invalidate now (MAX
+        # period each — the same convention the DFP side uses).
+        try:
+            fp = _get_fre_fingerprint(cnpj)
+            if fp:
+                parts.append("fre:" + fp)
+        except Exception:
+            pass
+    try:
+        fp = _get_dividends_fingerprint(tk)
+        if fp:
+            parts.append("div:" + fp)
+    except Exception:
+        pass
     try:
         fp = _get_cotahist_fingerprint(tk)
         if fp:

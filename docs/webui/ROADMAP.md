@@ -15,6 +15,60 @@
 >   - **O que muda** — what gets built (backend + frontend, one line);
 >   - **Resultado** — what YOU will see/do when it ships.
 >
+> **[v2.1.6] — THE ACCOUNTING** (the user's rule: every round
+> states what landed and what stays open). What LANDED with
+> **v2.1.6** (the second five-LLM review round — openai · deepseek ·
+> mistral · minimax · qwen): the user's four reports first — the 🌱
+> Sustentabilidade's dead `payout` key (the ratios dict NEVER carries
+> one — mistral 1, proven by registry execution) + the LIVE-B3-fetch
+> stampede that made it read "⏳ Calculando" forever (an FII's partial
+> bridge row re-fetched on every parallel engine call — one attempt
+> per ticker per process now, plus the parallel per-ticker walk); the
+> 🥧 Alocação split into SUB-TABS (🏭 Por setor · 🎯 Por ativo · 🎯
+> Meta · 💧 Liquidez / prazo de saída — the four sections that
+> scrolled as one page, the Proventos pill pattern); the 🔥 heatmap
+> reading the full "R$ …,xx" in every cell (the compact "682" was a
+> mystery number), month + Total columns right-aligned; the 📅
+> widgets listing EVERY announced provento / empresa (the "+N outros"
+> cap retired — the card's own scroll owns the height) and the
+> demonstrações TODOS scoped to B3 ações via the UNION of instruments
+> + cotahist BDI (never fail-open — openai 12). Then the review
+> fixes: the UNIT guard by BDI + spec instead of the "11" suffix
+> (minimax 1 — FIIs/ETFs recover their legitimate market cap; the
+> registry EV path guards too, via the one shares_at guard); 🧮
+> Atribuição nets JCP at the ledger's own _net_rate and books a
+> short's distribution as the NEGATIVE provento it is (openai 2+9);
+> the IR loss pools split per CATEGORIA in swing AND day (mistral 3 —
+> the note's own "pools separados" finally true; the saldo strip
+> carries the split); the 🎯 Meta route answers 400 with the service's
+> PT-BR words (was a 500 — minimax 3), a rejected edit RESTORES the
+> old target (openai 10) and a sold ticker's target keeps its row
+> (openai 11 — target ∪ holdings, so a meta can also propose the
+> buy); the layout round-trip is positional-safe (an empty height
+> never shifts the opts into its slot; separator-carrying opts values
+> drop the PAIR, never the widget — minimax 2 + openai 13); an
+> unsafe receipt filename never unlinks outside the receipts dir
+> (openai 14, parse + delete); each account's own receipt mark owns
+> its own 30-day grace (openai 1 — no more cross-account leak);
+> DIR/REC volume and zero-volume pregões stay out of the liquidez
+> read + the "negociou em N de M pregões" column RENDERS at last
+> (openai 8 + mistral 7 + minimax 4); and the Histórico hardening —
+> the ROE/ROIC/ROA/margens distributions count the LOSS YEARS (the
+> engines null them; the rows' own components recompute the signed
+> ratio — deepseek 1), a distribution under 8 observations reads "—
+> amostra insuficiente" (deepseek 2), a persisted >2× step (a
+> desdobramento the unadjusted series can't survive) refuses the
+> verdict (minimax P1), a month without a valid reading KEEPS its
+> slot (the chart line BREAKS instead of connecting through the loss
+> quarter — deepseek 3), the Atual cell carries its reading date and
+> the Percentil its N (mistral 5 + openai 17), ONE percentile
+> convention with the quartiles (deepseek 5), the one-series build
+> (every metric's history walked TWICE per build — deepseek 4), the
+> build failures on stderr (mistral 5) and the fingerprint now covers
+> FRE + B3/DDM dividends (gen6 — openai 4). **Test baseline:**
+> 814 webui tests green (28 new this round) + the known env set
+> unchanged.
+
 > **[v2.1.5] — THE ACCOUNTING** (the user's rule: every round
 > states what landed and what stays open). What LANDED with
 > **v2.1.5** (the LLM-review round — openai · deepseek · mistral ·

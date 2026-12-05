@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from typing import Any
 
@@ -756,6 +757,10 @@ def agenda_report(scope: str) -> dict[str, Any]:
                 continue
             future_ex = bool(ex and ex > today)
             future_pay = bool(pay and pay > today)
+            # [v2.1.6] openai 1 — the grace window flag, event-scoped:
+            # the per-account loop below reads it (each account's own
+            # key decides its own row — see the check by the rkey).
+            _grace_row = False
             if not (future_ex or future_pay):
                 # [v2.0.15] openai 4 — the drop is scoped to the
                 # fully-past event (ex passed AND pay passed): a PAST
@@ -781,28 +786,40 @@ def agenda_report(scope: str) -> dict[str, Any]:
                 # default: "funds went to my account". A "conferido"
                 # row lands in the RECEBIMENTOS block below (the
                 # reconciliation history rides its own key).
-                # [v2.1.5] openai 13 + mistral BUG#2 + minimax F3 —
-                # THE KEY MISMATCH (proven by execution twice): this
-                # lookup built the key with an EMPTY account id while
-                # every row (and every UI mark) writes the
-                # ACCOUNT-SCOPED key — a "não recebi" mark stored
-                # under the real key was invisible here and the row
-                # VANISHED past the grace window (the registry still
-                # held the mark; the alarm was gone). The check now
-                # matches ANY account's key sharing the same
-                # ticker|ex|pay|rate|type suffix — the mark the user
-                # made through the UI is what keeps the row alive.
+                # [v2.1.6] openai 1 — THE SUFFIX LEAK. The v2.1.5 fix
+                # matched ANY account's key sharing the same
+                # ticker|ex|pay|rate|type suffix, which over-corrected:
+                # the grace window is per-ROW and every row IS an
+                # account row — account A's "não recebi" mark kept the
+                # event alive in account B's agenda too (B never marked
+                # anything; past the 30-day carência B's row should
+                # read as received and leave). The check moved INTO the
+                # per-account loop and consults the FULL account-scoped
+                # key — each account's own marks decide each account's
+                # own grace window.
+                # (The v2.1.5 history: the original lookup built the
+                # key with an EMPTY account id while every UI mark
+                # writes the account-scoped key — the mark was
+                # invisible and the row vanished even for the marking
+                # account. The full-key per-account check fixes BOTH.)
+                _grace_row = (not ex or pay < _past_due_cutoff)
                 if pay:
-                    _suffix = _row_key("", tk, ex, pay, float(rate or 0),
-                                       str(ev.get("type_key") or ""))
-                    _suffix = "|" + _suffix.split("|", 1)[1]
-                    _st = next(
-                        (receipts[k].get("status")
-                         for k in receipts if k.endswith(_suffix)),
-                        None)
-                    if (not ex or pay < _past_due_cutoff) \
-                            and _st not in ("missing", "confirmed"):
-                        continue    # credited long ago (or undated) — off
+                    if _grace_row:
+                        _rkey0 = _row_key("§", tk, ex, pay, float(rate or 0),
+                                           str(ev.get("type_key") or ""))
+                        _suffix0 = "|" + _rkey0.split("|", 1)[1]
+                        _any_mark = any(
+                            k.endswith(_suffix0)
+                            and receipts[k].get("status") in ("missing",
+                                                              "confirmed")
+                            for k in receipts)
+                        if not _any_mark:
+                            # NO account marked it — every account's row
+                            # reads as received past the grace window.
+                            # (When SOME account did, the per-account
+                            # check below decides each row on its own
+                            # key.)
+                            continue
                 elif not ex:
                     continue        # undated announcement — nothing to show
             if not pay:
@@ -899,6 +916,19 @@ def agenda_report(scope: str) -> dict[str, Any]:
                     firm = True
                 if abs(qty) < 1e-9:
                     continue    # this account holds nothing
+                # [v2.1.6] openai 1 — THE PER-ACCOUNT GRACE. The event is
+                # fully past the 30-day carência and at least one account
+                # marked it; THIS account's own key decides its own row
+                # (the suffix pre-filter above only proved SOMEONE did).
+                # An account without its own "missing"/"confirmed" mark
+                # reads its row as received and leaves the Agenda.
+                if _grace_row:
+                    _acc_st = ((receipts.get(_row_key(
+                        acc["id"], tk, ex, pay, float(rate),
+                        str(ev.get("type_key") or ""))) or {}
+                    ).get("status"))
+                    if _acc_st not in ("missing", "confirmed"):
+                        continue
                 # [v2.0.10] SIGNED quantity (minimax 6 + openai 1.2): a
                 # short position's distribution is a LIABILITY — the
                 # agenda books it as an "A pagar" row (negative, red in
@@ -1558,12 +1588,26 @@ def sustainability_report(scope: str) -> dict[str, Any]:
     recv12 = received_12m_by_ticker(scope)
     rows: list[dict[str, Any]] = []
     any_data = False
-    for tk, v in sorted(values.items(),
-                        key=lambda kv: -kv[1]):
-        w = v / total_long if total_long > 1e-9 else None
+    # [v2.1.6] THE PARALLEL WALK. One valuation ratios walk per ticker is
+    # its own engine_cache scope (SQLite reads — WAL-safe in parallel),
+    # and a real book holds dozens of payers: the sequential walk spent
+    # ~0.5–2s per name and the 🌱 sub-tab read "⏳ Calculando" for the
+    # better part of a minute on first open. Four workers cap the DB
+    # contention; each ticker's payload still lands whole in its own
+    # webui_payloads row (the per-ticker caches are independent).
+    ordered = sorted(values.items(), key=lambda kv: -kv[1])
+
+    def _sust_for(item: tuple[str, float]) -> dict[str, Any]:
+        tk, v = item
         s = vs.sustainability(tk)
         if not isinstance(s, dict):
             s = {}
+        return s
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(_sust_for, ordered))
+    for (tk, v), s in zip(ordered, results):
+        w = v / total_long if total_long > 1e-9 else None
         has = "_error" not in s and s.get("payout") is not None
         any_data = any_data or has
         rows.append({

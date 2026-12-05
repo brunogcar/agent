@@ -831,3 +831,39 @@ def test_v2015_forecast_windows_ride_the_agenda(svc, monkeypatch):
     assert w["30"]["firm"] == 1
     # the JCP row rides the NET (15% IRRF off)
     assert fc["rows"][1]["net"] == 85.0
+
+
+def test_v2116_receipt_mark_does_not_leak_across_accounts(svc, monkeypatch):
+    """[v2.1.6] openai 1 — the v2.1.5 suffix match over-corrected: ANY
+    account's "não recebi" mark kept the event alive in EVERY
+    account's agenda past the 30-day carência (account B never marked
+    anything; B's row should read as received and leave). The grace
+    check consults each account's OWN key now."""
+    from tests.webui.conftest import _fake_events
+    from webui.services.portfolio_provents import agenda_report
+    from webui.services.portfolio import portfolio_service
+    _uid, aid_a = _seed(svc, user="Ana", account="A")
+    _uid2, aid_b = _seed(svc, user="Bia", account="B")
+    for aid in (aid_a, aid_b):
+        _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    old_pay = (date.today() - timedelta(days=45)).isoformat()
+    old_ex = (date.today() - timedelta(days=70)).isoformat()
+    ev = [{"ex_date": old_ex, "pay_date": old_pay,
+           "event_date": old_ex, "type": "Dividendo",
+           "type_key": "div", "rate": 2.0, "future": False,
+           "source": "b3"}]
+    _fake_events(monkeypatch, {"PETR4": ev})
+    # account A marks "não recebi" (its own scoped key)
+    key_a = f"{aid_a}|PETR4|{old_ex}|{old_pay}|2.000000|div"
+    portfolio_service().set_prov_receipt(key_a, "missing")
+    # A's row stays ALIVE (its own mark owns its grace window)…
+    rep_a = agenda_report(f"account:{aid_a}")
+    assert rep_a["rows_total"] == 1
+    assert "NÃO recebido" in rep_a["rows"][0]["status"]
+    # …but account B's row does NOT (B never marked — its row reads as
+    # received past the grace window; the old suffix check leaked A's
+    # mark into B's agenda)
+    rep_b = agenda_report(f"account:{aid_b}")
+    assert rep_b["rows_total"] == 0
+    assert rep_b["received"] == []

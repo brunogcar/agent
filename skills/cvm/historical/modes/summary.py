@@ -61,16 +61,46 @@ def summary(company: str = "", metric: str = "lpa", months: int = 60) -> dict:
 
     series = spec.history_fn(company, date_from, date_to)
 
+    result = compute_summary(series, spec, date_from, date_to)
+    if result.get("status") == "ok":
+        result["company"] = company
+        return add_freshness(result)
+    return result
+
+
+def compute_summary(series: list[dict], spec, date_from: str = "",
+                    date_to: str = "",
+                    allow_negative: bool | None = None) -> dict:
+    """Pure summary computation over an ALREADY-FETCHED series.
+
+    [v2.1.6] deepseek 4 — the ONE-SERIES refactor: summary() used to
+    build its own series internally and the WebUI's HistoricalService
+    refetched the SAME series (spec.history_fn again) for the quartiles
+    — every metric's history walk ran twice per build. Both consumers
+    now share this function: the same series feeds the percentile, the
+    averages, the current block AND the quartiles.
+
+    [v2.1.6] deepseek 5 — ONE percentile convention: the old i/n rank
+    disagreed with compute_quartiles' nearest-rank-on-(n-1) — a value
+    exactly AT the p25 quartile read ≈24,6º in the Percentil cell right
+    beside a "25º" column. The nearest-rank on (n-1) convention now
+    feeds both; the top-of-history edge keeps reading 100,0.
+
+    ``allow_negative`` (None = the spec's own flag) lets the caller
+    feed a SIGN-CARRYING series (the WebUI's signed distributions for
+    ROE/margins — see HistoricalService._signed_series).
+    """
     if not series:
-        return {"status": "not_found",
-                "error": f"No price data for '{company}'"}
+        return {"status": "not_found", "error": "no series data"}
 
     # Extract ratio values — percentile based on RATIO
     # [v1.13] allow_negative: growth/beta metrics accept negative values
     # (declining revenue, countercyclical beta). Default (valuation ratios)
     # filters <= 0 because negative P/L etc. are meaningless.
     ratio_key = spec.ratio_key
-    if getattr(spec, "allow_negative", False):
+    if allow_negative is None:
+        allow_negative = getattr(spec, "allow_negative", False)
+    if allow_negative:
         ratio_values = [s[ratio_key] for s in series
                         if s.get(ratio_key) is not None]
     else:
@@ -79,7 +109,7 @@ def summary(company: str = "", metric: str = "lpa", months: int = 60) -> dict:
 
     if not ratio_values:
         return {"status": "not_found",
-                "error": f"No valid {spec.ratio_label} data for '{company}' "
+                "error": f"No valid {spec.ratio_label} data "
                          f"(possibly negative earnings/equity)"}
 
     # [v2.1.5] mistral V6 + deepseek V3 — the current block mixed two dates:
@@ -88,7 +118,7 @@ def summary(company: str = "", metric: str = "lpa", months: int = 60) -> dict:
     # which can be a LATER row whose ratio is invalid (None / <= 0).
     # ALL current-block values now come from the SAME row: the last row
     # with a valid ratio.
-    _allow_neg = getattr(spec, "allow_negative", False)
+    _allow_neg = allow_negative
 
     def _valid_ratio(s: dict) -> bool:
         v = s.get(ratio_key)
@@ -115,19 +145,21 @@ def summary(company: str = "", metric: str = "lpa", months: int = 60) -> dict:
     avg_3y = _avg(365 * 3)
     avg_5y = _avg(365 * 5)
 
-    # Percentile: what % of historical ratio values are below the current ratio
+    # Percentile: what % of historical ratio values are below the current
+    # ratio. [v2.1.6] ONE convention with compute_quartiles — nearest-rank
+    # on (n-1): a value AT the p25 quartile reads 25,0º beside the 25º
+    # column, not 24,6º.
     sorted_values = sorted(ratio_values)
+    n = len(sorted_values)
     percentile = None
-    for i, v in enumerate(sorted_values):
-        if v >= current_ratio:
-            percentile = round(i / len(sorted_values) * 100, 1)
-            break
+    if current_ratio < sorted_values[-1]:
+        for i, v in enumerate(sorted_values):
+            if v >= current_ratio:
+                percentile = round((i / (n - 1)) * 100, 1) if n > 1 else 50.0
+                break
     # [v2.1.5] mistral V6 + deepseek V3 — the top-of-history edges: a
-    # current ratio AT/above every historical value broke the loop on the
-    # equality and read (n-1)/n — or, with the current value outside the
-    # base, exhausted the loop without a break and left percentile=None
-    # ("—" on the dashboard). Above all history IS the top of the range:
-    # 100.0.
+    # current ratio AT/above every historical value IS the top of the
+    # range: 100.0.
     if percentile is None or current_ratio >= sorted_values[-1]:
         percentile = 100.0
 
@@ -171,7 +203,6 @@ def summary(company: str = "", metric: str = "lpa", months: int = 60) -> dict:
 
     result = {
         "status": "ok",
-        "company": company,
         "metric": spec.name,
         "per_share_label": spec.per_share_label,
         "ratio_label": spec.ratio_label,
@@ -192,5 +223,4 @@ def summary(company: str = "", metric: str = "lpa", months: int = 60) -> dict:
         "data_points": len(ratio_values),
         "date_range": {"from": date_from, "to": date_to},
     }
-
-    return add_freshness(result)
+    return result

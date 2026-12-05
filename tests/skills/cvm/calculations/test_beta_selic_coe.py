@@ -172,8 +172,10 @@ def test_summary_rounds_to_4_decimals_not_2():
     round(0.0269, 4) = 0.0269 -> '2,69%' (correct).
     """
     import inspect
-    from skills.cvm.historical.modes.summary import summary
-    source = inspect.getsource(summary)
+    # [v2.1.6] the one-series refactor: the rounding lives in
+    # compute_summary now (summary() delegates to it)
+    from skills.cvm.historical.modes.summary import compute_summary
+    source = inspect.getsource(compute_summary)
     assert "round(current_ratio, 2)" not in source, \
         "summary() must use round(x, 4) not round(x, 2) for ratio values"
     assert "round(current_ratio, 4)" in source, \

@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from tests.webui.conftest import REPO  # noqa: F401
 
 
@@ -278,3 +280,89 @@ def test_summary_current_block_single_row(monkeypatch):
     assert r["current"]["lpa"] == 100e9 / 13e9
     assert r["current"]["pe"] == round(36.0 / (100e9 / 13e9), 4)
 
+
+
+# ── [v2.1.6] THE SUSTAINABILITY PAYOUT + THE UNIT CLASSIFICATION ────────────
+
+def test_v2116_sustainability_computes_payout_locally(monkeypatch):
+    """[v2.1.6] mistral 1 — the dead `payout` key. The ratios dict NEVER
+    carries "payout" (it is only an ALIAS of the dpa metric in the
+    registry — compute_all_ratios emits canonical names only), so the
+    old `r.get("payout")` was structurally always None and the 🌱
+    Sustentabilidade screen read "Sem dados" forever. The payout is
+    computed locally now — exactly like the Red Flags Payout row:
+    payout = DPA ÷ LPA (None when LPA ≤ 0)."""
+    from webui.services.valuation import ValuationService
+    svc = ValuationService()
+    monkeypatch.setattr(
+        ValuationService, "_fingerprint", staticmethod(lambda tk: None))
+    monkeypatch.setattr(
+        svc, "_ratios",
+        lambda tk: {"dpa": 1.20, "lpa": 4.00, "lucro_liquido": 40e9,
+                    "fco": 50e9})
+    out = svc._build_sustainability("PETR4")
+    assert out["payout"] == pytest.approx(0.30)
+    assert out["payout_br"]
+    assert out["badge"] == "verde"
+    assert out["distribuicao_est"] == pytest.approx(12e9)
+    assert out["cobertura_fco"] == pytest.approx(0.24)
+    # LPA missing/zero → payout None (meaningless), badge None
+    monkeypatch.setattr(svc, "_ratios", lambda tk: {"dpa": 1.2,
+                                                     "lpa": None})
+    out2 = svc._build_sustainability("PETR4")
+    assert out2["payout"] is None
+    assert out2["badge"] is None
+
+
+def test_v2116_unit_guard_reads_the_bdi_class(cotahist_db):
+    """[v2.1.6] minimax 1 + openai 6 — the suffix heuristic ("ends with
+    11" = UNIT) blanked the valuation of EVERY FII and ETF (the "11"
+    ending is shared by Units, FIIs AND ETFs). The BDI classification
+    decides: a FII (bdi 12) and an ETF (bdi 14) keep their legitimate
+    price × shares market cap; a TRUE unit (bdi 2 + spec UNT — KLBN11)
+    still refuses it (the FRE count is issuer-wide ON+PN, ~3–5× the
+    basket)."""
+    import sqlite3
+    from data_sources.b3.cotahist import query_engine as qe
+    conn = sqlite3.connect(str(cotahist_db))
+    # a FII (bdi 12, CI) and a TRUE unit (bdi 2, UNT) and an ETF (bdi 14)
+    for sym, bdi, spec in (("HGBS11", 12, "CI"), ("KLBN11", 2, "UNT"),
+                           ("BOVA11", 14, "CI"), ("PETR4", 2, "PN")):
+        conn.execute(
+            "INSERT INTO cotahist (regtype, refdate, symbol, bdi_code,"
+            " market_type, corp_name, spec_code, close, volume)"
+            " VALUES (10, '2026-06-20', ?, ?, 10, 'X', ?, 10.0, 1000.0)",
+            (sym, bdi, spec))
+    conn.commit()
+    conn.close()
+    qe._INSTRUMENT_CACHE.clear()
+    ic_fii = qe.instrument_class("HGBS11")
+    ic_unit = qe.instrument_class("KLBN11")
+    ic_etf = qe.instrument_class("BOVA11")
+    ic_acao = qe.instrument_class("PETR4")
+    assert ic_fii["kind"] == "FII" and ic_fii["is_unit"] is False
+    assert ic_etf["kind"] == "ETF" and ic_etf["is_unit"] is False
+    assert ic_acao["kind"] == "Ação" and ic_acao["is_unit"] is False
+    assert ic_unit["kind"] == "Ação" and ic_unit["is_unit"] is True
+    # the shares engine refuses TRUE units only (the one guard the whole
+    # per-share/market-cap family rides — FIIs keep their count)
+    from skills.cvm.calculations.engines.shares import _unit_refused
+    assert _unit_refused("KLBN11") is True
+    assert _unit_refused("HGBS11") is False
+    assert _unit_refused("BOVA11") is False
+    assert _unit_refused("PETR4") is False
+    qe._INSTRUMENT_CACHE.clear()
+
+
+def test_v2116_ratios_mode_unit_detection_source():
+    """[v2.1.6] the ratios mode's UNIT guard consults the BDI classifier
+    (with the suffix fallback only when cotahist has no rows)."""
+    src = (REPO / "skills" / "cvm" / "valuation" / "modes" /
+           "ratios.py").read_text(encoding="utf-8")
+    flat = re.sub(r'"\s*\n\s*"', '', src)
+    assert "from data_sources.b3.cotahist.query_engine import instrument_class" in src
+    assert "unit_ticker = bool(_ic.get(\"is_unit\"))" in src
+    # the registry path guards too (the Red Flags EV/EBITDA row)
+    ev = (REPO / "skills" / "cvm" / "calculations" / "metrics" /
+          "ev_ebitda.py").read_text(encoding="utf-8")
+    assert "instrument_class" in ev

@@ -3986,14 +3986,14 @@ button.cart-widget-link:hover { text-decoration: underline; }
 
 /* [v2.0.18] The 🔥 Proventos ANO × MÊS HEATMAP — one row per year,
    twelve month columns + the year total; intensity rides color-mix over
-   the theme's own success color (14%–76%), the compact cell text keeps
-   the columns readable, the full BRL rides the tooltip. */
-.prov-heat th, .prov-heat td { text-align: center; }
-.prov-heat td:first-child, .prov-heat td:last-child { text-align: left; }
-/* the generic .val-table td:last-child right-align rides AFTER the
-   first-child/last-child rule above (same specificity, later wins) —
-   pin the heatmap cells center/left explicitly. */
-.prov-heat td.prov-heat-cell { text-align: center; }
+   the theme's own success color (14%–76%).
+   [v2.1.6] the user's ask — the cells read the FULL BRL now (R$ …,xx),
+   so every money column (months + Total) aligns RIGHT like every other
+   money table (the old center/left read as a mystery grid); the Ano
+   label stays left. The table scrolls horizontally when needed. */
+.prov-heat th, .prov-heat td { text-align: right; }
+.prov-heat td:first-child, .prov-heat th:first-child { text-align: left; }
+.prov-heat td.prov-heat-cell { text-align: right; }
 .prov-heat tbody td.prov-heat-cell.is-empty { text-align: center; }
 .prov-heat-cell {
   font-family: var(--font-mono);

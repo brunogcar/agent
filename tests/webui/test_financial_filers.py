@@ -471,6 +471,6 @@ def test_engine_fingerprint_carries_the_code_generation_tag(
     _filer_env(tmp_path, monkeypatch)
     from data_sources import _cache
     assert _cache._ENGINE_GEN == "g3"
-    assert _cache._PAYLOAD_GEN == "gen5"
+    assert _cache._PAYLOAD_GEN == "gen6"
     fp = _cache.get_current_fingerprint("revenue", "B3SA3")
     assert fp is not None and fp.startswith("g3|")

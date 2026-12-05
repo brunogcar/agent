@@ -81,6 +81,7 @@ _PL_SUMMARY = {
     "current": {"date": "2026-03-15", "pe": 10.0},
     "averages": {"1y": 8.0, "3y": 12.0, "5y": 15.0},
     "percentile": 80.0,
+    "data_points": 60,
 }
 
 # Dividend Yield — a pct, high-is-favorable metric. Fractions, as the
@@ -97,6 +98,7 @@ _DY_SUMMARY = {
     "current": {"date": "2026-03-15", "dy": 0.05},
     "averages": {"1y": 0.04, "3y": 0.045, "5y": 0.05},
     "percentile": 90.0,
+    "data_points": 61,
 }
 
 _ERROR_SUMMARY = {"status": "error", "error": "boom"}
@@ -118,7 +120,20 @@ def _fake_summary(company="", metric="lpa", months=60):
         "current": {"date": "2026-03-15", "x": cur},
         "averages": {"1y": cur, "3y": cur, "5y": cur},
         "percentile": 50.0,
+        "data_points": 60,
     }
+
+
+def _fake_compute_summary(series, spec, date_from="", date_to="",
+                         allow_negative=None):
+    """[v2.1.6] the ONE-SERIES refactor's mocked seam: _build no longer
+    calls summary() — it walks spec.history_fn once and feeds
+    compute_summary() the same rows. The fixture patches
+    compute_summary now (same dispatch, same hand values — the section
+    builders still test against the fixtures; quartiles stay REAL).
+    Dispatches on the METRIC name (the specs built by
+    _fake_resolve_metric carry it — see the spec builder)."""
+    return _fake_summary(metric=getattr(spec, "name", "x"))
 
 
 def _fake_history(company, date_from, date_to):
@@ -129,21 +144,27 @@ def _fake_history(company, date_from, date_to):
 
 
 def _fake_resolve_metric(name):
+    # [v2.1.6] the spec carries the METRIC name (compute_summary's
+    # mocked seam dispatches on it — the ratio_key alone can't tell
+    # lpa's "pe" from a generic "x" apart).
     if name == "lpa":
-        return _Spec("pe", lambda c, f, t: list(_PL_SERIES))
-    if name == "dpa":
-        return _Spec("dy", lambda c, f, t: list(_DY_SERIES))
-    pct = hmod._METRICS_BY_NAME[name][2] == "pct" if name in \
-        hmod._METRICS_BY_NAME else False
-    base = 0.10 if pct else 10.0
-    series = [
-        {"date": "2026-01-10", "x": base},
-        {"date": "2026-01-31", "x": base},
-        {"date": "2026-02-12", "x": base * 1.1},
-        {"date": "2026-02-27", "x": base * 1.1},
-        {"date": "2026-03-15", "x": base * 1.2},
-    ]
-    return _Spec("x", lambda c, f, t: list(series))
+        s = _Spec("pe", lambda c, f, t: list(_PL_SERIES))
+    elif name == "dpa":
+        s = _Spec("dy", lambda c, f, t: list(_DY_SERIES))
+    else:
+        pct = hmod._METRICS_BY_NAME[name][2] == "pct" if name in \
+            hmod._METRICS_BY_NAME else False
+        base = 0.10 if pct else 10.0
+        series = [
+            {"date": "2026-01-10", "x": base},
+            {"date": "2026-01-31", "x": base},
+            {"date": "2026-02-12", "x": base * 1.1},
+            {"date": "2026-02-27", "x": base * 1.1},
+            {"date": "2026-03-15", "x": base * 1.2},
+        ]
+        s = _Spec("x", lambda c, f, t: list(series))
+    s.name = name
+    return s
 
 
 @pytest.fixture()
@@ -155,7 +176,10 @@ def mocked(monkeypatch):
     the mocked values, not a cached copy."""
     import skills.cvm.historical.modes.summary as summod
     import skills.cvm.calculations._registry as regmod
-    monkeypatch.setattr(summod, "summary", _fake_summary)
+    # [v2.1.6] the seam moved with the one-series refactor: _build
+    # imports compute_summary (not summary) — the fixture patches the
+    # seam _build actually reads.
+    monkeypatch.setattr(summod, "compute_summary", _fake_compute_summary)
     monkeypatch.setattr(regmod, "resolve_metric", _fake_resolve_metric)
     import skills.cvm.calculations.metrics.wacc as wmod
     import skills.cvm.calculations.metrics.dupont as dmod
@@ -232,8 +256,12 @@ def test_month_end():
     assert dy == [("2026-01-31", 0.04), ("2026-02-27", 0.045),
                   ("2026-03-15", 0.05)]
     assert HistoricalService._month_end([], "pe") == []
+    # [v2.1.6] deepseek 3 — a month whose LAST row is invalid KEEPS its
+    # slot with a None (the chart axis preserves the calendar; the line
+    # breaks instead of connecting through a loss quarter)
     assert HistoricalService._month_end([{"date": "2026-01-01",
-                                          "pe": None}], "pe") == []
+                                          "pe": None}], "pe") == \
+        [("2026-01-01", None)]
 
 
 # ── 4+5+6. the payload builders ─────────────────────────────────────────────
@@ -259,8 +287,12 @@ def test_overview_payload(mocked):
     # [v2.0.10] the numeric cells carry value_num + spec (the 5A xlsx
     # sheet writes numbers now — the export's numeric pair rides the
     # cell; the page keeps reading text/bg/color).
+    # [v2.1.6] the Atual cell carries the reading-date tooltip now
+    # ("P/L de 15/03/2026" — a stale ITR no longer reads as current)
     assert pl[1] == {"text": "10,00", "bg": _BAD[0], "color": _BAD[1],
-                     "value_num": 10.0, "spec": "num"}
+                     "value_num": 10.0, "spec": "num",
+                     "tooltip": pl[1]["tooltip"]}
+    assert "15/03/2026" in pl[1]["tooltip"]
     # [v2.0.10] the quartile cells carry value_num + spec too (all
     # numeric cells do — the 5A export writes the numbers).
     assert [pl[i]["text"] for i in (2, 3, 4, 5, 6)] == \
@@ -275,7 +307,9 @@ def test_overview_payload(mocked):
     # value_num carries the RAW fraction (0.05) — excel_format("pct")
     # renders ×100 in the cell (5,00%), the apply_fmt contract.
     assert dy[1] == {"text": "5,00%", "bg": _GOOD[0], "color": _GOOD[1],
-                     "value_num": 0.05, "spec": "pct"}
+                     "value_num": 0.05, "spec": "pct",
+                     "tooltip": dy[1]["tooltip"]}
+    assert "15/03/2026" in dy[1]["tooltip"]
     assert dy[8]["text"] == "Acima da faixa"
     # the degraded metric renders dashes, no crash
     inv = rows["Giro Estoque"]
@@ -286,7 +320,9 @@ def test_overview_payload(mocked):
     assert list(rows).index("ROA") == list(rows).index("ROIC") + 1
     assert rows["ROA"][1] == {"text": "10,00%", "bg": _NEUTRAL[0],
                               "color": _NEUTRAL[1],
-                              "value_num": 0.1, "spec": "pct"}
+                              "value_num": 0.1, "spec": "pct",
+                              "tooltip": rows["ROA"][1]["tooltip"]}
+    assert "15/03/2026" in rows["ROA"][1]["tooltip"]
     assert rows["ROA"][8]["text"] == "Na faixa"
 
     # the trend table — COLLAPSED (the v1.23 convention), Δ hand-checked
@@ -647,3 +683,118 @@ def test_export_5a_sheet_writes_numbers():
     # ...and so did the payload builder
     val = open("webui/services/valuation.py", encoding="utf-8").read()
     assert '"provenance":' not in val
+
+
+# ── [v2.1.6] THE REVIEW ROUND — signed distributions + the guards ────────────
+
+def test_v2116_signed_distribution_keeps_loss_years():
+    """[v2.1.6] deepseek 1 — the engines null loss periods (roe_at:
+    earnings <= 0 → None) and BOTH the percentile and the quartiles
+    filtered > 0: a company with four loss years and one profitable
+    one showed a distribution of ONE observation. The signed transform
+    recomputes the ratio from the row's own components (ttm_earnings /
+    pl) with the sign of the numerator — the loss years rejoin the
+    distribution."""
+    # four loss years (earnings < 0) + one profitable
+    rows = [
+        {"date": f"2022-{m:02d}-28", "roe": None, "ttm_earnings": -100.0,
+         "pl": 1000.0} for m in (3, 6, 9, 12)
+    ] + [{"date": "2023-03-31", "roe": 0.20, "ttm_earnings": 200.0,
+          "pl": 1000.0}]
+    out = HistoricalService._signed_series("roe", rows)
+    # the profitable row keeps its ratio; the LOSS rows gain the signed
+    # value (-0.10) instead of None
+    assert out[0]["roe"] == pytest.approx(-0.10)
+    assert out[-1]["roe"] == pytest.approx(0.20)
+    # the quartiles over the signed series count FIVE observations and
+    # the min reads the loss (not the single profitable year)
+    from skills.cvm.historical.report import compute_quartiles
+    q = compute_quartiles(out, "roe", allow_negative=True)
+    assert q["count"] == 5
+    assert q["min"] == pytest.approx(-0.10)
+    # a negative-PL denominator keeps its gap (the ratio is
+    # meaningless), a negative-REVENUE margin too
+    gap = HistoricalService._signed_ratio(
+        "net_margin", {"ttm_earnings": -5.0, "ttm_rev": -10.0})
+    assert gap is None
+
+
+def test_v2116_corp_break_guard_and_min_n_verdict(monkeypatch):
+    """[v2.1.6] minimax P1 + deepseek 2 — the two verdict guards: (a) a
+    persisted >2× step inside the month-end series (a desdobramento the
+    unadjusted series can't survive) refuses the verdict — an honest
+    gap beats a plausible green "Barata" after an inplit; (b) a
+    distribution under 8 observations reads "— amostra insuficiente"
+    (a two-quarter IPO never reads a confident verdict)."""
+    assert HistoricalService._corp_break(
+        [("2026-01-31", 30.0), ("2026-02-28", 3.0), ("2026-03-31", 3.1)])
+    assert HistoricalService._corp_break(
+        [("2026-01-31", 3.0), ("2026-02-28", 30.0)])
+    # a smooth series never trips (10 % steps are life, not splits)
+    assert not HistoricalService._corp_break(
+        [("2026-01-31", 10.0), ("2026-02-28", 11.0), ("2026-03-31", 12.1)])
+    # Nones ride through without tripping
+    assert not HistoricalService._corp_break(
+        [("2026-01-31", 10.0), ("2026-02-28", None), ("2026-03-31", 10.5)])
+
+    # the heatmap verdict: min-N + corp-break ride the section
+    svc = HistoricalService()
+    monkeypatch.setattr(HistoricalService, "_fingerprint",
+                        staticmethod(lambda tk: None))
+    data = {"lpa": {"summary": {"status": "ok",
+                                "current": {"date": "2026-03-15",
+                                            "pe": 10.0},
+                                "percentile": 90.0,
+                                "data_points": 3},
+                    "quartiles": {"min": 5.0, "p25": 6.0, "median": 7.0,
+                                  "p75": 8.0, "max": 10.0, "count": 3},
+                    "series": [], "corp_break": False},
+           "vpa": {"summary": {"status": "ok",
+                               "current": {"date": "2026-03-15",
+                                           "p_vpa": 1.0},
+                               "percentile": 90.0,
+                               "data_points": 60},
+                   "quartiles": {"min": 0.5, "p25": 0.6, "median": 0.7,
+                                 "p75": 0.8, "max": 1.0, "count": 60},
+                   "series": [], "corp_break": True}}
+    hm = svc._heatmap_section(data)
+    rows = {r[0]["text"]: r for r in hm["rows"]}
+    # P/L: N=3 < 8 → "— amostra insuficiente (3)", neutral colors
+    assert rows["P/L"][8]["text"] == "— amostra insuficiente (3)"
+    assert rows["P/L"][8]["bg"] == ""
+    # P/VPA: the corp-action guard refuses the verdict
+    assert rows["P/VPA"][8]["text"] == "— evento na série"
+    assert rows["P/VPA"][8]["bg"] == ""
+    # the P/VPA Atual tooltip names the unadjusted series
+    assert "NÃO ajustada" in rows["P/VPA"][1]["tooltip"]
+
+
+def test_v2116_one_percentile_convention_with_quartiles():
+    """[v2.1.6] deepseek 5 — the Percentil cell and the quartile columns
+    read ONE convention (nearest-rank on n−1): a current value exactly
+    at the p25 quartile reads 25,0º beside the "25º" column, not 24,6º.
+    The top-of-history edge keeps 100,0."""
+    from skills.cvm.historical.modes.summary import compute_summary
+    # 8 equally spaced values; a current at the p25 rank
+    series = [{"date": f"2026-01-{i:02d}", "pe": float(i)}
+              for i in range(1, 9)]
+
+    class _S(SimpleNamespace):
+        pass
+    spec = _S(ratio_key="pe", per_share_key=None, allow_negative=False,
+              name="pe", ratio_label="P/L", per_share_label=None)
+    out = compute_summary(series, spec, allow_negative=False)
+    # current = 8 (the top) → 100.0 (the v2.1.5 edge keeps reading 100)
+    assert out["percentile"] == 100.0
+    # a mid-history value: pe=3 among [1..8] → the p25 quartile's own
+    # rank (i/(n-1) = 2/7 ≈ 28,6º — the nearest-rank convention, ONE
+    # with compute_quartiles; the old i/n read 25,0 ≠ the 25º column)
+    mid = [dict(r) for r in series[:-1]]
+    out2 = compute_summary(mid, spec, allow_negative=False)
+    # 7 values [1..7], current 7 → top edge again
+    assert out2["percentile"] == 100.0
+    # 7 values, current 3: nearest-rank on n−1 → 2/6 = 33,3
+    mid2 = [dict(r) for r in series[:7]]
+    mid2[-1]["pe"] = 3.0
+    out3 = compute_summary(mid2, spec, allow_negative=False)
+    assert out3["percentile"] == pytest.approx(33.3, abs=0.15)

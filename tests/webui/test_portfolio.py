@@ -1156,3 +1156,46 @@ def test_v212_darf_registry_survives_the_store_reload(tmp_path, monkeypatch):
             {"user": 7, "month": "2026-02"},          # legacy int
         ]})
     assert reloaded2["ir_darfs_paid"] == [{"user": 7, "month": "2026-02"}]
+
+
+def test_v2116_unsafe_receipt_filename_never_touches_the_disk(client,
+                                                               tmp_path):
+    """[v2.1.6] openai 14 — the receipt path containment protected the
+    SERVING path only: a hand-edited registry entry ("../../x") was
+    dropped from serving, but the DELETE path unlinked whatever the
+    string said. The parser rejects unsafe filenames (the otherwise
+    valid payment entry keeps, its unsafe attachment drops) and the
+    removal path repeats the containment before unlinking."""
+    r = client.post("/api/webui/portfolio/users", json={"name": "Ana"})
+    uid = r.json()["user"]["id"]
+    # a payment WITH a safe receipt + a hand-planted unsafe one — the
+    # unsafe attachment must drop at the parse, the entries must keep
+    import webui.services.portfolio as pfmod
+    ps = pfmod._portfolio_service
+    with ps._lock:
+        ps._store.setdefault("ir_darf_payments", []).append({
+            "id": "p-safe", "user": uid, "month": "2026-02",
+            "amount": 100.0,
+            "receipt": {"file": "ok.pdf", "label": "comprovante"}})
+        ps._store["ir_darf_payments"].append({
+            "id": "p-evil", "user": uid, "month": "2026-03",
+            "amount": 100.0,
+            "receipt": {"file": "../../outside.txt",
+                        "label": "hand-edited"}})
+        ps._save()
+    # a FRESH service (the parse runs on every load from disk): the
+    # safe entry keeps its receipt; the unsafe entry keeps the PAYMENT
+    # but loses the attachment (never a path out of the receipts dir)
+    ps2 = pfmod.PortfolioService()
+    snap = ps2._snapshot()
+    by_id = {e["id"]: e for e in snap.get("ir_darf_payments") or []}
+    assert (by_id["p-safe"].get("receipt") or {}).get("file") == "ok.pdf"
+    assert "receipt" not in by_id["p-evil"]
+    assert by_id["p-evil"]["amount"] == 100.0
+    # the removal path: an unsafe filename never unlinks (no file was
+    # ever created outside; the registry row itself still removes)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("do-not-delete")
+    res = ps2.remove_darf_payment(uid, "p-evil")
+    assert res["ok"]
+    assert outside.exists()          # nothing outside was ever touched

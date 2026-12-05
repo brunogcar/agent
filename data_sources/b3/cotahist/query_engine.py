@@ -55,6 +55,57 @@ _NOT_DIRREC = ("AND (spec_code IS NULL OR "
                 "UPPER(TRIM(spec_code)) NOT LIKE 'DIR/REC%')")
 
 
+# [v2.1.6] THE INSTRUMENT CLASSIFICATION — minimax 1 + openai 6. The B3
+# BDI code is the AUTHORITATIVE instrument class (2 = Ação · 12 = FII
+# · 14 = ETF · 34/35/36 = BDR), and cotahist carries it on every row.
+# The "ends with 11" suffix heuristic conflated Units with FIIs and
+# ETFs (HGBS11/BOVA11 are NOT units — their price × share count is a
+# legitimate market cap; KLBN11 IS a unit — bdi 2 + spec UNT — whose
+# FRE share count is issuer-wide ON+PN and overstates the cap ~3–5×).
+# A TRUE unit = bdi 2 AND spec_code starting "UNT".
+_INSTRUMENT_CACHE: dict[str, dict] = {}
+
+
+def instrument_class(ticker: str) -> dict:
+    """(cached) The BDI-based instrument classification for a ticker.
+
+    Returns {"bdi": int|None, "kind": str|None, "is_unit": bool} —
+    bdi/kind None when cotahist has no rows for the ticker (the caller
+    decides its own fallback), kind in {"Ação", "FII", "ETF", "BDR"}.
+    "is_unit" is True only for a true unit (bdi 2, spec UNT*).
+    """
+    tk = (ticker or "").strip().upper()
+    if not tk:
+        return {"bdi": None, "kind": None, "is_unit": False}
+    hit = _INSTRUMENT_CACHE.get(tk)
+    if hit is not None:
+        return hit
+    bdi: int | None = None
+    is_unit = False
+    kind_map = {2: "Ação", 12: "FII", 14: "ETF",
+                34: "BDR", 35: "BDR", 36: "BDR"}
+    try:
+        conn = connect(read_only=True)
+        try:
+            row = conn.execute(
+                "SELECT bdi_code, spec_code, COUNT(*) AS n FROM cotahist"
+                " WHERE symbol = ? AND market_type IN (10, 20)" + " "
+                + _NOT_DIRREC +
+                " GROUP BY bdi_code ORDER BY n DESC LIMIT 1",
+                (tk,)).fetchone()
+            if row is not None:
+                bdi = int(row[0]) if row[0] is not None else None
+                spec = str(row[1] or "").strip().upper()
+                is_unit = (bdi == 2 and spec.startswith("UNT"))
+        finally:
+            conn.close()
+    except Exception:
+        bdi = None
+    out = {"bdi": bdi, "kind": kind_map.get(bdi), "is_unit": is_unit}
+    _INSTRUMENT_CACHE[tk] = out
+    return out
+
+
 def query(
     ticker: str = "",
     date_from: str = "",

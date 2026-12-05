@@ -259,3 +259,54 @@ def test_v211_all_malformed_layout_is_an_error(tmp_path, monkeypatch):
     assert not res["ok"]
     assert "Nenhuma linha válida" in res["errors"]["painel.layout"]
     assert [e["id"] for e in svc.get("painel.layout")] == ["macro:tr"]
+
+
+def test_v2116_layout_roundtrip_keeps_empty_height_and_opts(tmp_path, monkeypatch):
+    """[v2.1.6] minimax 2 + openai 13 — the positional layout line
+    round-trip: (a) an EMPTY height field must not SHIFT the opts into
+    the height slot (the old `if p.strip()` filter deleted empty fields
+    — a {…, height: null, opts: {rows: 5}} entry lost its options and
+    the height silently reverted); (b) an opts value carrying one of
+    the line's own separators ("," ";" "|") used to produce a >7-part
+    line the parser dropped WHOLE (the widget vanished from the Painel
+    with a 200 OK) — the encoder rejects the unsafe pair now (the
+    widget keeps its other options)."""
+    # the tmp_path + cfg monkeypatch (the other tests' own isolation —
+    # the singleton would otherwise write the REAL store)
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.settings import SettingsService
+    svc = SettingsService()
+    # (a) height null + opts → the opts survive, the height falls back
+    res = svc.update({"painel.layout": [{
+        "id": "ranking:altas", "section": "ranking", "row": 0, "col": 0,
+        "width": "large", "height": None, "opts": {"rows": 5}}]})
+    assert res["ok"], res.get("errors")
+    out = res["values"]["painel.layout"]
+    assert out[0]["height"] == 4.5      # the ranking family default
+    assert out[0]["opts"] == {"rows": 5}
+    # …and the serialized form re-parses to the same dict (the
+    # save→file→reload cycle: the positional line keeps its slots)
+    svc2 = SettingsService()
+    res2 = svc2.update({"painel.layout": out})
+    assert res2["ok"], res2.get("errors")
+    assert res2["values"]["painel.layout"][0]["opts"] == {"rows": 5}
+
+    # (b) the opts value with a comma/pipe/semicolon: the PAIR drops
+    # (the widget keeps its other options), never the whole widget
+    res3 = svc.update({"painel.layout": [{
+        "id": "ranking:altas", "section": "ranking", "row": 0, "col": 0,
+        "width": "large", "height": 4.5,
+        "opts": {"rows": 7, "label": "R$ 1.000,00", "x": "a|b"}}]})
+    assert res3["ok"], res3.get("errors")
+    out3 = res3["values"]["painel.layout"]
+    # rows kept; the separator-carrying values dropped (label, x)
+    assert out3[0]["opts"] == {"rows": 7}
+    # the positional-string twin: an empty height slot keeps the opts
+    # in place (no shift)
+    res4 = svc.update({"painel.layout":
+                       "ranking:altas,ranking,0,0,large,,rows:9"})
+    assert res4["ok"], res4.get("errors")
+    out4 = res4["values"]["painel.layout"]
+    assert out4[0]["opts"] == {"rows": 9}
+    assert out4[0]["height"] == 4.5

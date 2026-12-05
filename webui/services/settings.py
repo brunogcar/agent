@@ -663,11 +663,23 @@ class SettingsService:
                                 pairs = []
                                 for ok, ov in v.items():
                                     ok = str(ok).strip()
-                                    if ok in ("", "+", ":", "|") or \
-                                            str(ov).strip() == "":
+                                    ov = str(ov).strip()[:24]
+                                    # [v2.1.6] minimax 2 + openai 13 —
+                                    # the encoder REJECTS the line's own
+                                    # separators ("," "|" ";") inside
+                                    # opts keys AND values: the old
+                                    # filter missed , and ;, so an opts
+                                    # value carrying one produced a
+                                    # >7-part line the parser dropped
+                                    # WHOLE (the widget vanished from
+                                    # the Painel with a 200 OK).
+                                    if (not ok or not ov
+                                            or any(c in ok
+                                                   for c in ",|;+:")
+                                            or any(c in ov
+                                                   for c in ",|;+")):
                                         continue
-                                    pairs.append(ok + ":" +
-                                                 str(ov).strip()[:24])
+                                    pairs.append(ok + ":" + ov)
                                 return "+".join(pairs[:6])
                             # 0 is a REAL value (the seed's row/col 0 =
                             # never placed) — `v or ""` ate it and the
@@ -687,8 +699,22 @@ class SettingsService:
             seen_ids: set[str] = set()
             n_input = 0            # the non-empty lines that tried
             for line in rows_raw:
-                parts = [p.strip() for p in re.split(r"[,|;]", line)
-                         if p.strip()]
+                if not str(line or "").strip():
+                    continue        # blank line — nothing to try
+                # [v2.1.6] minimax 2 + openai 13 — POSITIONAL-SAFE
+                # SPLIT. The old `if p.strip()` filter DELETED empty
+                # fields, shifting every later field one slot left: an
+                # entry with a blank height ("id|sec|r|c|w||rows:5")
+                # landed its OPTS in the height slot and dropped the
+                # options entirely. Empty fields keep their positions
+                # now — the height's family default fills a blank slot
+                # below, exactly like the dict-form always did.
+                parts = [p.strip() for p in re.split(r"[,|;]", line)]
+                # trailing empties beyond the opts slot (a line ending
+                # "…|w|" or "…|w||") pop back to ≤ 7 fields without
+                # shifting anything.
+                while len(parts) > 7 and parts[-1] == "":
+                    parts.pop()
                 # the pt-BR comma half — "…,tamanho,4,5" splits into a
                 # 7th part; rejoin the "N,5" tail ("4,0" too). The
                 # [v2.1.5] opts field never collides: a bare "5"/"0"
@@ -706,8 +732,7 @@ class SettingsService:
                 if len(parts) == 5:
                     parts.append("")          # the height's family default
                 if len(parts) < 5 or len(parts) > 7:
-                    if parts:
-                        n_input += 1
+                    n_input += 1
                     continue          # a malformed line drops (named)
                 n_input += 1
                 wid, sec, row_s, col_s, width, height_s = parts[:6]

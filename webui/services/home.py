@@ -1918,6 +1918,30 @@ class HomeService:
         except Exception:
             return set()
 
+    @staticmethod
+    def _b3_stocks_by_cotahist() -> set[str] | None:
+        """[v2.1.6] openai 12 — the COTAHIST BDI fallback for the 📅
+        TODOS universe. Every ticker that PRINTED as bdi 2 (ação à
+        vista — the same class the instruments table's
+        SHARES·EQUITY-CASH·MERCADO A VISTA trio selects) joined against
+        the bridge's tickers; None when cotahist is unavailable (the
+        caller then falls through to the suffix rule).
+        """
+        try:
+            from data_sources.b3.cotahist.catalog import connect as _cc
+            conn = _cc(read_only=True)
+            try:
+                return {str(r[0] or "").upper() for r in conn.execute(
+                    "SELECT DISTINCT symbol FROM cotahist"
+                    " WHERE bdi_code = 2 AND market_type IN (10, 20)"
+                    "   AND (spec_code IS NULL OR"
+                    "        UPPER(TRIM(spec_code)) NOT LIKE 'DIR/REC%')"
+                ).fetchall()}
+            finally:
+                conn.close()
+        except Exception:
+            return None
+
     _PROV_SHORT_TYPE = {"div": "DIV", "jcp": "JCP", "rend": "REND",
                         "at_monetaria": "ATM", "rest": "REST"}
 
@@ -2101,12 +2125,13 @@ class HomeService:
                     "due_br": (f"com {_fmt_date(r['ex'])}" if r["ex"]
                                else f"paga {_fmt_date(r['pay'])}"),
                 } for r in all_rows]
-            shown = rows[:5]
+            # [v2.1.6] THE FULL LIST (the user's ask: "I want them all
+            # to be displayed in this widget" — the "+N outros
+            # anunciados" cap hid exactly what the widget exists to
+            # show). The card's own scroll area owns the height; the
+            # count rides the tab for the badge.
             tab: dict[str, Any] = {"key": tab_key, "label": label,
-                                   "items": shown}
-            if len(rows) > 5:
-                tab["extra_br"] = (f"+{len(rows) - 5} outros "
-                                   f"anunciados — veja a 📅 Agenda")
+                                   "items": rows}
             if not rows:
                 tab["empty"] = (
                     "Nenhum provento anunciado para os tickers que você "
@@ -2153,15 +2178,15 @@ class HomeService:
         def _build(items: list[dict[str, Any]],
                   tab_key: str = "") -> dict[str, Any]:
             items.sort(key=lambda x: x["sort"])
-            shown = items[:5]
+            # [v2.1.6] THE FULL LIST (the user's ask: every company on
+            # the widget — the "+N outras empresas" cap hid exactly
+            # what the card exists to list). The card's own scroll
+            # area owns the height.
             tab: dict[str, Any] = {
                 "key": tab_key, "label": "",
                 "items": [{"flag": i["flag"], "code": i["code"],
                            "value_br": i["value_br"],
-                           "due_br": i["due_br"]} for i in shown]}
-            if len(items) > 5:
-                tab["extra_br"] = (f"+{len(items) - 5} outras empresas — "
-                                   f"os prazos seguem por empresa")
+                           "due_br": i["due_br"]} for i in items]}
             if not items:
                 tab["empty"] = (
                     "Nenhuma empresa que você MANTÉM tem entrega no radar "
@@ -2218,13 +2243,23 @@ class HomeService:
             # batch walk alarmed statutory deadlines for every CVM
             # registrant the ticker bridge maps (FIIs, ETFs, BDRs and
             # off-B3 names that never file ITR/DFP as listed stocks).
-            b3_stocks: set[str] | None = None
+            # [v2.1.6] openai 12 — THE UNION, NEVER FAIL-OPEN. Two
+            # holes closed: (a) an EMPTY/unavailable instruments DB
+            # used to SKIP the filter entirely (the TODOS tab showed
+            # the unfiltered universe — the user's report); (b) a
+            # PARTIALLY-synced instruments DB under-filtered to its
+            # own fragment. Both sources now UNION — either one proving
+            # a ticker traded as a B3 ação (the instruments trio or a
+            # cotahist bdi-2 print — the user's own synced cotahist)
+            # puts it in; the filter only lifts when BOTH sources are
+            # unreadable.
+            b3_stocks: set[str] = set()
             try:
                 from data_sources.b3.api.catalog import connect as \
                     _b3_connect
                 iconn = _b3_connect("instruments", read_only=True)
                 try:
-                    b3_stocks = {
+                    b3_stocks |= {
                         str(r[0] or "").upper() for r in iconn.execute(
                             "SELECT DISTINCT TckrSymb FROM instruments"
                             " WHERE SctyCtgyNm = 'SHARES'"
@@ -2233,14 +2268,9 @@ class HomeService:
                 finally:
                     iconn.close()
             except Exception:
-                b3_stocks = None      # the instruments DB unavailable —
-            if b3_stocks is not None and not b3_stocks:
-                # an EMPTY set means the instruments sync never ran (or
-                # is stale): fall back to the shape rule (the B3 share
-                # suffixes 3/4/5/6) rather than hide everything.
-                import re as _re
-                b3_stocks = None
-            if b3_stocks is not None:
+                pass
+            b3_stocks |= (HomeService._b3_stocks_by_cotahist() or set())
+            if b3_stocks:
                 tick_map = [tm for tm in tick_map
                             if str(tm.get("ticker") or "").upper()
                             in b3_stocks]

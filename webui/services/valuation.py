@@ -1578,11 +1578,23 @@ class ValuationService:
             r = self._ratios(tk)
             if "_error" in r:
                 return {"ticker": tk, "_error": r["_error"]}
-            payout = r.get("payout")
             lucro = r.get("lucro_liquido")
             fco = r.get("fco")
             dpa = r.get("dpa")
             lpa = r.get("lpa")
+            # [v2.1.6] mistral 1 — THE DEAD `payout` KEY. The ratios
+            # dict NEVER carries a "payout" key (payout is only an
+            # ALIAS of the dpa metric in the registry — compute_all_
+            # ratios emits canonical names only), so the old
+            # `r.get("payout")` was structurally always None and the
+            # whole screen read "Sem dados" forever. Computed locally
+            # now, exactly like the Red Flags Payout row (see :1424):
+            # payout = DPA ÷ LPA (None when LPA is missing/≤ 0 —
+            # payout is meaningless with no positive per-share
+            # earnings).
+            payout = ((dpa / lpa)
+                      if (dpa is not None and lpa is not None and lpa > 0)
+                      else None)
         out["payout"] = payout
         out["payout_br"] = _rf_pct(payout) if payout is not None else None
         out["lucro_liquido"] = lucro

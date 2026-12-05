@@ -417,8 +417,18 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
                 for k in mc:
                     mc[k] += cb[k]
 
-    carry_s = 0.0
-    carry_d = 0.0
+    # [v2.1.6] mistral 3 — THE PER-CATEGORIA POOLS. The app's own note
+    # says "Prejuízos swing e day trade são compensáveis só dentro da
+    # mesma categoria (pools separados)" — the Receita rule: renda
+    # variável (Ações/ETF/BDR) and FIIs (renda de fundos) each carry
+    # their OWN loss pool, in swing AND in day trade. The old single
+    # carry_s/carry_d let a FII swing loss offset an Ação swing gain
+    # (and a FII day loss offset an Ação day gain) — understating the
+    # DARF on the exact surface this user reconciles against the real
+    # one. Two pool keys: "var" (Ações + ETF + BDR — one renda
+    # variável pool) and "fii".
+    carry_s: dict[str, float] = {"var": 0.0, "fii": 0.0}
+    carry_d: dict[str, float] = {"var": 0.0, "fii": 0.0}
     # [v2.1.5] deepseek P2/F2 — the IRRF CREDIT carry: IRRF is an
     # anticipation, and the old max(0, tax − irrf) silently DISCARDED
     # the excess (a month with R$ 50 withheld against R$ 30 due lost
@@ -469,35 +479,51 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
         swing_tax = 0.0
         carry_used_s = 0.0
 
-        def _swing_slice(res: float, rate: float, exempt_gain: bool) -> None:
-            """One slice: loss → pool; gain → taxed at its own rate
-            (after the carry) unless it rides the exemption."""
+        def _swing_slice(res: float, rate: float, exempt_gain: bool,
+                         pool: str = "var") -> None:
+            """One slice: loss → its own pool; gain → taxed at its own
+            rate (after ITS OWN pool's carry) unless it rides the
+            exemption. [v2.1.6] mistral 3 — the pool key is the
+            categoria ("var" = Ações/ETF/BDR, "fii"): a FII loss never
+            offsets an Ação gain (pools separados — the note's own
+            words)."""
             nonlocal carry_s, carry_used_s, swing_taxable, swing_tax
             if res < -1e-9:
-                carry_s += -res
+                carry_s[pool] += -res
                 return
             if res <= 1e-9 or exempt_gain:
                 return
-            used = min(carry_s, res)
-            carry_s -= used
+            used = min(carry_s[pool], res)
+            carry_s[pool] -= used
             carry_used_s += used
             swing_taxable += res - used
             swing_tax += rate * (res - used)
 
-        _swing_slice(acao_res, SWING_RATE, exempt)
-        _swing_slice(fii_res, FII_RATE, False)
-        _swing_slice(other_res, SWING_RATE, False)
+        _swing_slice(acao_res, SWING_RATE, exempt, "var")
+        _swing_slice(fii_res, FII_RATE, False, "fii")
+        _swing_slice(other_res, SWING_RATE, False, "var")
 
+        # [v2.1.6] mistral 3 — the DAY pools split per categoria too
+        # (the same "pools separados" note): a FII day-trade loss never
+        # offsets an Ação day-trade gain, and a FII day-trade gain
+        # taxes at the FII rate (20%) — the day-trade preferential
+        # rate is ações-only. Day-trade FIIs are rare; the rule is the
+        # rule.
+        fii_day_res = (by_cls.get("FII") or {}).get("day_res", 0.0)
+        var_day_res = day_res - fii_day_res
         day_taxable = 0.0
         day_tax = 0.0
         carry_used_d = 0.0
-        if day_res > 0:
-            carry_used_d = min(carry_d, day_res)
-            carry_d -= carry_used_d
-            day_taxable = day_res - carry_used_d
-            day_tax = DAY_RATE * day_taxable
-        elif day_res < 0:
-            carry_d += -day_res
+        for _d_res, _d_rate, _d_pool in ((var_day_res, DAY_RATE, "var"),
+                                          (fii_day_res, FII_RATE, "fii")):
+            if _d_res > 0:
+                used = min(carry_d[_d_pool], _d_res)
+                carry_d[_d_pool] -= used
+                carry_used_d += used
+                day_taxable += _d_res - used
+                day_tax += _d_rate * (_d_res - used)
+            elif _d_res < 0:
+                carry_d[_d_pool] += -_d_res
 
         # IRRF estimates — swing withheld only from R$ 1,00/month; day
         # 1% per ACCOUNT on that account's positive day result.
@@ -658,11 +684,11 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
             "exempt_margin": exempt_margin,
             "exempt_margin_br": (_brl(exempt_margin)
                                  if exempt_margin is not None else None),
-            "carry_after": round(carry_s + carry_d, 2),
-            "carry_s_after": round(carry_s, 2),
-            "carry_s_after_br": _brl(carry_s),
-            "carry_d_after": round(carry_d, 2),
-            "carry_d_after_br": _brl(carry_d),
+            "carry_after": round(sum(carry_s.values()) + sum(carry_d.values()), 2),
+            "carry_s_after": round(sum(carry_s.values()), 2),
+            "carry_s_after_br": _brl(sum(carry_s.values())),
+            "carry_d_after": round(sum(carry_d.values()), 2),
+            "carry_d_after_br": _brl(sum(carry_d.values())),
             "due_date": _due_date(month),
             "in_progress": in_progress,
             "darfs": darfs,
@@ -764,16 +790,27 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
     # (the pools after the last month walked — computed BEFORE the
     # year filter in ir_report, so a filtered view still reads the
     # true balance) are the one-glance answer.
+    # [v2.1.6] mistral 3 — the pools are per-categoria now; the saldo
+    # strip still reads one line per kind (swing/day), the sums of
+    # their pools, with the split surfaced for the curious tooltip.
+    _cs_total = sum(carry_s.values())
+    _cd_total = sum(carry_d.values())
     return {"user_id": user.get("id"), "user_name": user.get("name"),
             "months": rows, "years": year_rows,
             "carry_now": {
-                "swing": round(carry_s, 2),
-                "day": round(carry_d, 2),
-                "total": round(carry_s + carry_d, 2),
-                "swing_br": _brl(carry_s),
-                "day_br": _brl(carry_d),
-                "total_br": _brl(carry_s + carry_d),
-                "any": bool(carry_s > 0.005 or carry_d > 0.005),
+                "swing": round(_cs_total, 2),
+                "day": round(_cd_total, 2),
+                "total": round(_cs_total + _cd_total, 2),
+                "swing_br": _brl(_cs_total),
+                "day_br": _brl(_cd_total),
+                "total_br": _brl(_cs_total + _cd_total),
+                # the per-categoria split (pools separados — the note's
+                # own words; a FII prejuízo never offset an Ação gain)
+                "swing_var": round(carry_s["var"], 2),
+                "swing_fii": round(carry_s["fii"], 2),
+                "day_var": round(carry_d["var"], 2),
+                "day_fii": round(carry_d["fii"], 2),
+                "any": bool(_cs_total > 0.005 or _cd_total > 0.005),
             },
             "class_years": class_out,
             "available_years": available_years}
@@ -862,8 +899,9 @@ def ir_report(scope: str, year: str = "") -> dict[str, Any]:
             "DARFs abaixo de R$ 10,00 não são pagos — acumulam no DARF "
             "do mês seguinte (mínimo por código de receita; dezembro "
             "paga o que sobrou).",
-            "Prejuízos swing e day trade são compensáveis só dentro da "
-            "mesma categoria (pools separados, mês a mês).",
+            "Prejuízos são compensáveis só dentro do mesmo TIPO (swing × "
+            "day trade) e da mesma CATEGORIA (ações/ETF/BDR × FII — "
+            "pools separados, mês a mês).",
             "Vencimento: último dia útil do mês seguinte (ESTIMADO — "
             "feriados não considerados, confira o calendário). DARF "
             "6015 = swing · 6120 = day trade.",

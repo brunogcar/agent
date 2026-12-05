@@ -859,7 +859,17 @@ async def set_alloc_target(request: Request):
             target_v = float(str(target).replace(",", "."))
         except (TypeError, ValueError):
             return _bad({"_error": "Meta inválida — informe 0 a 100 (%)."})
-    res = await run_in_threadpool(_svc.set_alloc_target, tk, target_v)
+    # [v2.1.6] minimax 3 — the service speaks PT-BR in its ValueErrors
+    # ("Meta inválida…", "A soma das metas passaria de 100%…"); the old
+    # path let the exception ESCAPE the route (an HTTP 500 with an
+    # English error body — the browser's generic failure), throwing
+    # away the carefully written message. The two most common user
+    # mistakes (over-range value, overshooting the 100% sum) now read
+    # a 400 with the service's own words.
+    try:
+        res = await run_in_threadpool(_svc.set_alloc_target, tk, target_v)
+    except ValueError as e:
+        return _bad({"_error": str(e)}, status_code=400)
     return res if res.get("ok") else _bad(res, status_code=400)
 
 

@@ -423,9 +423,23 @@ def _parse_store(data: Any) -> dict[str, Any]:
                     out_e[k] = str(e.get(k))[:120]
             r = e.get("receipt")
             if isinstance(r, dict) and str(r.get("file") or ""):
-                out_e["receipt"] = {
-                    "file": str(r.get("file"))[:80],
-                    "label": str(r.get("label") or "comprovante")[:80]}
+                # [v2.1.6] openai 14 — the parser REJECTS unsafe receipt
+                # filenames the serving path already refuses (separators,
+                # dot segments): a hand-edited registry with
+                # "../../some-file" used to persist and survive every
+                # read; serving it was already contained, but the DELETE
+                # path unlinked whatever the string said. The unsafe
+                # attachment drops; the otherwise valid payment entry
+                # stays (the registry is the truth — see the unlink
+                # guard in remove_darf_payment).
+                _rf = str(r.get("file") or "")
+                if ("/" not in _rf and "\\" not in _rf
+                        and ".." not in _rf and _rf not in (".", "..")):
+                    out_e["receipt"] = {
+                        "file": _rf[:80],
+                        "label": str(r.get("label") or "comprovante")[:80]}
+                else:
+                    out_e["receipt_dropped"] = True
             by_pid[pid] = out_e          # the LAST one wins (dedup)
         kept_pay = list(by_pid.values())
         store["ir_darf_payments"] = kept_pay
@@ -3716,11 +3730,18 @@ class PortfolioService:
             # the truth; the file follows it.
             self._save()
             if entry.get("receipt"):
-                try:
-                    (self._receipts_dir()
-                     / str(entry["receipt"].get("file") or "")).unlink()
-                except OSError:
-                    pass
+                # [v2.1.6] openai 14 — the same containment the SERVING
+                # path applies: a hand-planted "../x" receipt string
+                # must never unlink outside the receipts directory. The
+                # registry row is already gone (the truth); an unsafe
+                # filename simply never touches the disk.
+                _rf = str(entry["receipt"].get("file") or "")
+                if ("/" not in _rf and "\\" not in _rf
+                        and ".." not in _rf and _rf not in (".", "..")):
+                    try:
+                        (self._receipts_dir() / _rf).unlink()
+                    except OSError:
+                        pass
         return {"ok": True}
 
     def darf_receipt_file(self, user_id: Any, month: str,
@@ -3845,11 +3866,23 @@ class PortfolioService:
             if pct_v is None:
                 targets.pop(tk, None)
             else:
+                # [v2.1.6] openai 10 — SAVE THE PREVIOUS TARGET FIRST.
+                # The old flow overwrote targets[tk] and, on a rejected
+                # sum (>100%), popped the key — DELETING a previously
+                # valid target (PETR4 60% → try 70% → rejected → PETR4
+                # left with NO target). The rollback now restores the
+                # previous value; the key only pops when the rejected
+                # target was newly created.
+                _prev = targets.get(tk)
                 targets[tk] = pct_v
                 if sum(float(v) for v in targets.values()) > 100.0 + 1e-9:
-                    # roll the rejected write back — the store never
-                    # keeps a state the API just refused
-                    targets.pop(tk, None)
+                    # roll the rejected write back to the last agreed
+                    # state — the store never keeps what the API
+                    # refused, and never loses what it had
+                    if _prev is None:
+                        targets.pop(tk, None)
+                    else:
+                        targets[tk] = _prev
                     raise ValueError("A soma das metas passaria de 100% — "
                                      "revise as metas dos outros tickers "
                                      "antes de aumentar esta.")

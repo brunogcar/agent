@@ -12508,11 +12508,13 @@ function initCarteiraPage() {
     return (neg ? '-R$ ' : 'R$ ') + int + ',' + parts[1];
   }
 
+  // [v2.1.6] the user's ask — the CELL reads the full BRL too ("i
+  // guess value, so it should have R$ and ,xx"): the old compact
+  // "682" read as a mystery number (DPA? shares?); the cell now shows
+  // exactly what the Total column shows, and the 12-column table
+  // scrolls horizontally when it needs to.
   function provHeatShort(v) {
-    if (Math.abs(v) >= 1000) {
-      return (v / 1000).toFixed(1).replace('.', ',') + 'k';
-    }
-    return String(Math.round(v));
+    return provHeatBRL(v);
   }
 
   function loadProventos() {
@@ -14099,6 +14101,15 @@ function initCarteiraPage() {
       });
   }
 
+  // [v2.1.6] THE ALOCAÇÃO SUB-TABS (the user's ask: "make subtabs for
+  // 🏭 Por setor · 🎯 Por ativo · 🎯 Meta · 💧 Liquidez / prazo de
+  // saída" — the four sections that scrolled as one long page). The
+  // pattern is the Proventos view's own (the cart-pill bar + panes;
+  // st.allocTab survives re-renders). A switch re-runs loadAlloc (the
+  // app's own lazy cadence — a fresh flight token per pane, and the
+  // payload is server-cached): the charts of a HIDDEN pane never mount
+  // (a display:none canvas can't size itself), only the active pane's
+  // content is injected.
   function renderAlloc(j) {
     var box = $('cart-alloc');
     if (!box) return;
@@ -14117,126 +14128,226 @@ function initCarteiraPage() {
     // time renderAlloc ran, so getElementById never found them. The
     // REAL fix rides the LOADER (destroyChartsIn as its first
     // statement — before the swap), and this block is retired.
+    var tab = st.allocTab || 'setor';
+    var pill = function(key, label, tip) {
+      return '<button class="cart-pill' + (tab === key ? ' is-active' : '') +
+        '" data-alloctab="' + key + '" title="' + esc(tip) + '">' + label +
+        '</button>';
+    };
     var html = kpiCardsHtml(j.kpis);
     if (j.quotes_note) html += '<div class="home-note">' + esc(j.quotes_note) + '</div>';
     // [v2.0.13] the short-only book's honest line (deepseek 1): the
     // KPIs show the short exposure while both rings stay empty — the
     // note names the reason.
     if (j.short_note) html += '<div class="home-note">' + esc(j.short_note) + '</div>';
-    // [v2.0.12] The user's ask: "🏭 Por setor nas its donut chart —
-    // create similar to 🎯 Por ativo" — BOTH sections own a LABELED
-    // doughnut now (one ring + one table per section, the same pair
-    // shape): the sector ring was untitled before, so on a one-sector
-    // book it read as "the Por ativo chart". Each section reads
-    // donut + table side by side.
-    if ((j.by_sector || []).length) {
-      html += '<div class="cart-sec-head"><h3>🏭 Por setor</h3></div>' +
-        '<div class="cart-alloc-row">' +
-        '<div class="cart-alloc-chart"><canvas id="cart-alloc-sector-chart" height="200"></canvas></div>' +
-        '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Setor</th><th class="th-num">Valor</th><th class="th-num">Peso</th>' +
-        '<th class="th-num">Ativos</th></tr></thead><tbody>' +
-        j.by_sector.map(function(s) {
-          return '<tr><td class="cart-sector" title="' + esc(s.tickers.join(', ')) + '">' +
-            esc(s.sector) + '</td>' +
-            '<td class="val-val">' + valNumHtml(s.value_br) + '</td>' +
-            '<td class="val-val">' + esc(s.weight_br || '—') + '</td>' +
-            '<td class="val-val">' + esc(String(s.count)) + '</td></tr>';
-        }).join('') + '</tbody></table></div></div>';
-    }
-    if ((j.by_ticker || []).length) {
-      html += '<div class="cart-sec-head"><h3>🎯 Por ativo</h3></div>' +
-        '<div class="cart-alloc-row">' +
-        '<div class="cart-alloc-chart"><canvas id="cart-alloc-ticker-chart" height="200"></canvas></div>' +
-        '<div class="cart-table-wrap cart-scroll-y"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Ticker</th><th>Setor</th><th class="th-num">Valor</th>' +
-        // [v2.0.18] mistral I-S1 — the Peso column explains its own
-        // "—" on shorts at the header (a negative book carries no
-        // weight: the doughnut math is long-only).
-        '<th class="th-num" title="Peso: só posições compradas (positivas) entram nos pesos — um ticker só vendido a descoberto lê «—»">Peso ⓘ</th>' +
-        '<th class="th-num">Lucro</th></tr></thead><tbody>' +
-        j.by_ticker.map(function(r) {
-          return '<tr>' +
-            '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
-              tkPillHtml(r.ticker) + '</a></td>' +
-            '<td class="cart-sector">' + esc(r.sector) + '</td>' +
-            '<td class="val-val">' + valNumHtml(r.value_br) + '</td>' +
-            '<td class="val-val">' + esc(r.weight_br || '—') + '</td>' +
-            '<td class="val-val">' + (r.profit_br ? signedHtml(r.profit_br) : '<span class="muted">—</span>') + '</td></tr>';
-        }).join('') + '</tbody></table></div></div>';
-    }
-    // [v2.1.5] 🎯 META — the target-allocation planner (the user's ask:
-    // "an editable target % per ticker, current vs target deviation in
-    // p.p., estimated R$ to rebalance, a proposed buy/sell list"), a
-    // SECTION under the 🎯 Por ativo table (the 💧 Liquidez precedent —
-    // its own heading, not a sub-tab). The payload's meta block is null
-    // until the user sets the first target — the hint line invites it.
-    var meta = j.meta || null;
-    if (meta && (meta.rows || []).length) {
-      var mtRows = meta.rows;
-      var mt = meta;   // the one-letter alias the summary line reads
-      html += '<div class="cart-sec-head"><h3>🎯 Meta</h3></div>' +
-        '<div class="home-note"><b>Metas: ' + esc(mt.sum_target_br) + '</b>' +
-        ' · Sem meta: ' + esc(mt.leftover_pct_br) +
-        ' · Comprar ' + valNumHtml(mt.buy_total_br) +
-        ' · Vender ' + valNumHtml(mt.sell_total_br) + '</div>' +
-        '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Ticker</th>' +
-        '<th class="th-num" title="O peso-alvo do ticker (0–100%). Vazio remove a meta">Meta %</th>' +
-        '<th class="th-num">Atual</th>' +
-        '<th class="th-num" title="Meta − peso atual (pontos percentuais)">Desvio</th>' +
-        '<th class="th-num" title="O R$ para bater a meta (positivo compra, negativo vende)">Ajuste</th>' +
-        '<th class="th-num" title="A quantidade aproximada na cotação de agora">Qtd aprox</th>' +
-        '<th>Ação</th></tr></thead><tbody>' +
-        mtRows.map(function(r) {
-          var action;
-          if (r.action === 'comprar') {
-            action = '<span class="cart-type is-buy" title="Comprar para encostar na meta">comprar</span>';
-          } else if (r.action === 'vender') {
-            action = '<span class="cart-type is-sell" title="Vender para encostar na meta">vender</span>';
-          } else {
-            action = '<span class="muted">—</span>';
+    html += '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Alocação">' +
+      pill('setor', '🏭 Por setor',
+        'O peso de cada setor (B3) no patrimônio — donut + tabela') +
+      pill('ativo', '🎯 Por ativo',
+        'O peso de cada ticker — donut + tabela') +
+      pill('meta', '🎯 Meta',
+        'Metas % por ticker + o plano de rebalanceamento (comprar/vender)') +
+      pill('liq', '💧 Liquidez / prazo de saída',
+        'Cada posição como % do volume negociado + os dias para sair') +
+      '</div></div>';
+    // the four panes — only the ACTIVE one gets its content (a hidden
+    // canvas can't size itself; the switch re-renders through
+    // loadAlloc).
+    html += '<div id="cart-alloc-setor" class="cart-view"' +
+        (tab === 'setor' ? '' : ' hidden') + '></div>' +
+      '<div id="cart-alloc-ativo" class="cart-view"' +
+        (tab === 'ativo' ? '' : ' hidden') + '></div>' +
+      '<div id="cart-alloc-meta" class="cart-view"' +
+        (tab === 'meta' ? '' : ' hidden') + '></div>' +
+      '<div id="cart-alloc-liq" class="cart-view"' +
+        (tab === 'liq' ? '' : ' hidden') + '></div>';
+    box.innerHTML = html;
+    box.querySelectorAll('[data-alloctab]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        var want = b.getAttribute('data-alloctab');
+        if (want === (st.allocTab || 'setor')) return;
+        st.allocTab = want;
+        loadAlloc();
+      });
+    });
+    var pane = $('cart-alloc-' + tab);
+    if (pane) pane.innerHTML = allocPaneHtml(tab, j);
+
+    // the active pane's own mount/wire pass (charts + meta inputs).
+    if (tab === 'setor') {
+      mountAllocDonut('cart-alloc-sector-chart', j.chart);
+    } else if (tab === 'ativo') {
+      // [v2.0.13] the ativo ring names its Outros slice's contents (the
+      // other_tickers tooltip — mistral D-S2).
+      mountAllocDonut('cart-alloc-ticker-chart', j.chart_ticker,
+                      (j.chart_ticker || {}).other_tickers || []);
+    } else if (tab === 'meta') {
+      // [v2.1.5] 🎯 META wiring — each input's change (Enter/blur) PUTs
+      // /allocation/target ({ticker, target} — empty value ships JSON
+      // null = REMOVE) and the whole view re-reads (loadAlloc — the
+      // planner, the KPIs and the rings all re-derive from the one
+      // store).
+      pane.querySelectorAll('.meta-input').forEach(function(inp) {
+        inp.addEventListener('change', function() {
+          var tk = inp.getAttribute('data-meta-tk');
+          var raw = String(inp.value || '').trim();
+          var target = raw === '' ? null : parseFloat(raw.replace(',', '.'));
+          if (target !== null && (isNaN(target) || target < 0 || target > 100)) {
+            window.alert('Meta inválida — informe 0 a 100 (%).');
+            return;
           }
-          return '<tr>' +
-            '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
-              tkPillHtml(r.ticker) + '</a></td>' +
-            '<td class="val-val"><input type="number" min="0" max="100" step="0.5" ' +
-              'class="meta-input" data-meta-tk="' + esc(r.ticker) + '" inputmode="decimal" ' +
-              'placeholder="—"' +
-              (r.target === null || r.target === undefined
-                ? '' : ' value="' + esc(String(r.target)) + '"') +
-              ' title="Edite o peso-alvo (%) e Enter/blur salva; vazio remove a meta"></td>' +
-            '<td class="val-val">' + esc(r.current_br || '—') + '</td>' +
-            '<td class="val-val">' + esc(r.dev_pp_br || '—') + '</td>' +
-            '<td class="val-val">' + (r.delta_br && r.delta_br !== '—'
-              ? signedHtml(r.delta_br) : '<span class="muted">—</span>') + '</td>' +
-            '<td class="val-val">' + esc(r.qty_hint_br || '—') + '</td>' +
-            '<td>' + action + '</td></tr>';
-        }).join('') + '</tbody></table></div>' +
-        (mt.note ? '<p class="cart-note-line">' + esc(mt.note) + '</p>' : '') +
-        '<div class="cart-toolbar" style="margin-top:var(--space-3)">' +
-        '<button class="cart-btn" data-metasim="1" ' +
-          'title="Abrir o simulador \u201ce se\u201d com as compras/vendas propostas pré-preenchidas — informe os preços e simule (nada é lançado)">' +
-          '▶ Simular no \u201ce se\u201d</button></div>';
-    } else {
+          inp.disabled = true;
+          api('PUT', '/allocation/target', { ticker: tk, target: target })
+            .then(function(res) {
+              if (!res.ok) {
+                inp.disabled = false;
+                window.alert((res.j && res.j._error) || 'Erro ao salvar a meta.');
+                return;
+              }
+              loadAlloc();
+            })
+            .catch(function() {
+              inp.disabled = false;
+              window.alert('Erro de rede.');
+            });
+        });
+      });
+      var simBtn = pane.querySelector('[data-metasim]');
+      if (simBtn) simBtn.addEventListener('click', function() {
+        metaSimWhatIf(j.meta);
+      });
+    }
+  }
+
+  // [v2.1.6] the ACTIVE pane's HTML (one builder per sub-tab — the
+  // old single-flow sections, each its own function now).
+  function allocPaneHtml(tab, j) {
+    if (tab === 'setor') {
+      var h = '';
+      if ((j.by_sector || []).length) {
+        // [v2.0.12] The user's ask: "🏭 Por setor nas its donut chart —
+        // create similar to 🎯 Por ativo" — BOTH sections own a LABELED
+        // doughnut now (one ring + one table per section, the same pair
+        // shape): the sector ring was untitled before, so on a
+        // one-sector book it read as "the Por ativo chart".
+        h += '<div class="cart-alloc-row">' +
+          '<div class="cart-alloc-chart"><canvas id="cart-alloc-sector-chart" height="200"></canvas></div>' +
+          '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+          '<th>Setor</th><th class="th-num">Valor</th><th class="th-num">Peso</th>' +
+          '<th class="th-num">Ativos</th></tr></thead><tbody>' +
+          j.by_sector.map(function(s) {
+            return '<tr><td class="cart-sector" title="' + esc(s.tickers.join(', ')) + '">' +
+              esc(s.sector) + '</td>' +
+              '<td class="val-val">' + valNumHtml(s.value_br) + '</td>' +
+              '<td class="val-val">' + esc(s.weight_br || '—') + '</td>' +
+              '<td class="val-val">' + esc(String(s.count)) + '</td></tr>';
+          }).join('') + '</tbody></table></div></div>';
+      }
+      return h;
+    }
+    if (tab === 'ativo') {
+      var h2 = '';
+      if ((j.by_ticker || []).length) {
+        h2 += '<div class="cart-alloc-row">' +
+          '<div class="cart-alloc-chart"><canvas id="cart-alloc-ticker-chart" height="200"></canvas></div>' +
+          '<div class="cart-table-wrap cart-scroll-y"><table class="val-table cart-table"><thead><tr>' +
+          '<th>Ticker</th><th>Setor</th><th class="th-num">Valor</th>' +
+          // [v2.0.18] mistral I-S1 — the Peso column explains its own
+          // "—" on shorts at the header (a negative book carries no
+          // weight: the doughnut math is long-only).
+          '<th class="th-num" title="Peso: só posições compradas (positivas) entram nos pesos — um ticker só vendido a descoberto lê «—»">Peso ⓘ</th>' +
+          '<th class="th-num">Lucro</th></tr></thead><tbody>' +
+          j.by_ticker.map(function(r) {
+            return '<tr>' +
+              '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+                tkPillHtml(r.ticker) + '</a></td>' +
+              '<td class="cart-sector">' + esc(r.sector) + '</td>' +
+              '<td class="val-val">' + valNumHtml(r.value_br) + '</td>' +
+              '<td class="val-val">' + esc(r.weight_br || '—') + '</td>' +
+              '<td class="val-val">' + (r.profit_br ? signedHtml(r.profit_br) : '<span class="muted">—</span>') + '</td></tr>';
+          }).join('') + '</tbody></table></div></div>';
+      }
+      return h2;
+    }
+    if (tab === 'meta') {
+      var meta = j.meta || null;
+      if (meta && (meta.rows || []).length) {
+        var mtRows = meta.rows;
+        var mt = meta;   // the one-letter alias the summary line reads
+        var h3 = '<div class="home-note"><b>Metas: ' + esc(mt.sum_target_br) + '</b>' +
+          ' · Sem meta: ' + esc(mt.leftover_pct_br) +
+          ' · Comprar ' + valNumHtml(mt.buy_total_br) +
+          ' · Vender ' + valNumHtml(mt.sell_total_br) + '</div>' +
+          '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+          '<th>Ticker</th>' +
+          '<th class="th-num" title="O peso-alvo do ticker (0–100%). Vazio remove a meta">Meta %</th>' +
+          '<th class="th-num">Atual</th>' +
+          '<th class="th-num" title="Meta − peso atual (pontos percentuais)">Desvio</th>' +
+          '<th class="th-num" title="O R$ para bater a meta (positivo compra, negativo vende)">Ajuste</th>' +
+          '<th class="th-num" title="A quantidade aproximada na cotação de agora">Qtd aprox</th>' +
+          '<th>Ação</th></tr></thead><tbody>' +
+          mtRows.map(function(r) {
+            var action;
+            if (r.action === 'comprar') {
+              action = '<span class="cart-type is-buy" title="Comprar para encostar na meta">comprar</span>';
+            } else if (r.action === 'vender') {
+              action = '<span class="cart-type is-sell" title="Vender para encostar na meta">vender</span>';
+            } else {
+              action = '<span class="muted">—</span>';
+            }
+            // [v2.1.6] openai 11 — a target on a ticker the book no
+            // longer holds still shows (current 0%, a proposed BUY):
+            // the row names itself instead of hiding from the sum.
+            var unheld = r.unheld
+              ? ' <span class="cart-flag" title="Sem posição hoje — a meta continua contando na soma; vazio na Meta % remove">📌</span>'
+              : '';
+            return '<tr' + (r.unheld ? ' class="liq-thin"' : '') + '>' +
+              '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+                tkPillHtml(r.ticker) + '</a>' + unheld + '</td>' +
+              '<td class="val-val"><input type="number" min="0" max="100" step="0.5" ' +
+                'class="meta-input" data-meta-tk="' + esc(r.ticker) + '" inputmode="decimal" ' +
+                'placeholder="—"' +
+                (r.target === null || r.target === undefined
+                  ? '' : ' value="' + esc(String(r.target)) + '"') +
+                ' title="Edite o peso-alvo (%) e Enter/blur salva; vazio remove a meta"></td>' +
+              '<td class="val-val">' + esc(r.current_br || '—') + '</td>' +
+              '<td class="val-val">' + esc(r.dev_pp_br || '—') + '</td>' +
+              '<td class="val-val">' + (r.delta_br && r.delta_br !== '—'
+                ? signedHtml(r.delta_br) : '<span class="muted">—</span>') + '</td>' +
+              '<td class="val-val">' + esc(r.qty_hint_br || '—') + '</td>' +
+              '<td>' + action + '</td></tr>';
+          }).join('') + '</tbody></table></div>' +
+          (mt.note ? '<p class="cart-note-line">' + esc(mt.note) + '</p>' : '') +
+          '<div class="cart-toolbar" style="margin-top:var(--space-3)">' +
+          '<button class="cart-btn" data-metasim="1" ' +
+            'title="Abrir o simulador \u201ce se\u201d com as compras/vendas propostas pré-preenchidas — informe os preços e simule (nada é lançado)">' +
+            '▶ Simular no \u201ce se\u201d</button></div>';
+        return h3;
+      }
       // the payload carries no targets yet — the hint line invites the
       // first one right where the inputs will appear.
-      html += '<div class="cart-sec-head"><h3>🎯 Meta</h3></div>' +
-        '<p class="cart-note-line">🎯 Defina a primeira meta % de um ticker acima para montar o plano de rebalanceamento.</p>';
+      return '<p class="cart-note-line">🎯 Defina a primeira meta % de um ticker acima para montar o plano de rebalanceamento.</p>';
     }
-    // [v2.1.4] 💧 LIQUIDEZ / PRAZO DE SAÍDA (the roadmap item): each
-    // position's value as a % of the 20/60-day average traded volume +
-    // the days to exit at 5/10/20% participation — the thin-B3-name
-    // exit risk the weights never show. A position above 1 day of
-    // volume reads ⚠️ (the exit is not a click away).
-    var liq = j.liquidity || {};
-    if ((liq.rows || []).length) {
-      html += '<div class="cart-sec-head"><h3>💧 Liquidez / prazo de saída</h3></div>';
-      if (liq.note) html += '<div class="home-note">' + esc(liq.note) + '</div>';
-      html += '<div class="cart-table-wrap"><table class="val-table cart-table cart-alloc-liq">' +
+    if (tab === 'liq') {
+      var liq = j.liquidity || {};
+      if (!((liq.rows || []).length)) return '';
+      var h4 = '';
+      if (liq.note) h4 += '<div class="home-note">' + esc(liq.note) + '</div>';
+      // [v2.1.4] 💧 LIQUIDEZ / PRAZO DE SAÍDA (the roadmap item): each
+      // position's value as a % of the 20/60-day average traded volume
+      // + the days to exit at 5/10/20% participation — the thin-B3-name
+      // exit risk the weights never show. A position above 1 day of
+      // volume reads ⚠️ (the exit is not a click away).
+      // [v2.1.6] minimax 4 — the "negociou em N de M pregões" column
+      // RENDERED at last (the service shipped it in v2.1.4 and no
+      // template ever read it — a paper printing on 5 of 20 sessions
+      // read the same as a liquid one), and the Vol. médio tooltips
+      // name the market-session window.
+      h4 += '<div class="cart-table-wrap"><table class="val-table cart-table cart-alloc-liq">' +
         '<thead><tr><th>Ticker</th>' +
         '<th class="th-num">Valor</th>' +
-        '<th class="th-num" title="Média do volume financeiro à vista (lote padrão + fracionário) dos últimos 20 pregões">Vol. médio 20d</th>' +
+        '<th class="th-num" title="Em quantos dos últimos 20 pregões do MERCADO o papel negociou (dias sem volume contam como zero)">Pregões 20d</th>' +
+        '<th class="th-num" title="Média do volume financeiro à vista (lote padrão + fracionário, sem direitos/recibos DIR/REC) dos últimos 20 pregões do mercado">Vol. médio 20d</th>' +
         '<th class="th-num" title="O mesmo, últimos 60 pregões">Vol. médio 60d</th>' +
         '<th class="th-num" title="O valor da posição como % do volume médio diário (20 pregões)">% do vol. 20d</th>' +
         '<th class="th-num" title="O valor da posição como % do volume médio diário (60 pregões)">% do vol. 60d</th>' +
@@ -14259,6 +14370,11 @@ function initCarteiraPage() {
                   ? ' <span class="cart-flag" title="Posição acima de 1 dia de volume negociado — a saída não é imediata">⚠️</span>'
                   : '')) + '</td>' +
             '<td class="val-val">' + valNumHtml(r.value_br) + '</td>' +
+            '<td class="val-val">' + (r.traded20_br
+              ? '<span' + (r.traded20 < 20
+                  ? ' title="Negociou em poucos pregões — o volume médio esconde semanas sem negócio"' : '') + '>' +
+                esc(r.traded20_br) + '</span>'
+              : '<span class="muted">—</span>') + '</td>' +
             '<td class="val-val">' + (r.vol20_br === '—' ? '<span class="muted">—</span>' : esc(r.vol20_br)) + '</td>' +
             '<td class="val-val">' + (r.vol60_br === '—' ? '<span class="muted">—</span>' : esc(r.vol60_br)) + '</td>' +
             '<td class="val-val">' + esc(r.pct20_br || '—') + '</td>' +
@@ -14268,50 +14384,10 @@ function initCarteiraPage() {
             '<td class="val-val">' + esc(r.days20_br) + '</td>' +
             '</tr>';
         }).join('') + '</tbody></table></div>' +
-        '<p class="cart-note-line">Dias = valor da posição ÷ (volume médio diário × participação) — o prazo de saída lê a janela de 20 pregões (o regime atual).</p>';
+        '<p class="cart-note-line">Dias = valor da posição ÷ (volume médio diário × participação) — o prazo de saída lê a janela de 20 pregões do mercado (dias sem volume contam como zero; direitos/recibos DIR/REC ficam fora).</p>';
+      return h4;
     }
-    box.innerHTML = html;
-
-    // [v2.0.12] both rings mount through ONE helper (the leak-fix
-    // house pattern — canvas._chart + destroy — per canvas).
-    mountAllocDonut('cart-alloc-sector-chart', j.chart);
-    // [v2.0.13] the ativo ring names its Outros slice's contents (the
-    // other_tickers tooltip — mistral D-S2).
-    mountAllocDonut('cart-alloc-ticker-chart', j.chart_ticker,
-                    (j.chart_ticker || {}).other_tickers || []);
-    // [v2.1.5] 🎯 META wiring — each input's change (Enter/blur) PUTs
-    // /allocation/target ({ticker, target} — empty value ships JSON
-    // null = REMOVE) and the whole view re-reads (loadAlloc — the
-    // planner, the KPIs and the rings all re-derive from the one store).
-    box.querySelectorAll('.meta-input').forEach(function(inp) {
-      inp.addEventListener('change', function() {
-        var tk = inp.getAttribute('data-meta-tk');
-        var raw = String(inp.value || '').trim();
-        var target = raw === '' ? null : parseFloat(raw.replace(',', '.'));
-        if (target !== null && (isNaN(target) || target < 0 || target > 100)) {
-          window.alert('Meta inválida — informe 0 a 100 (%).');
-          return;
-        }
-        inp.disabled = true;
-        api('PUT', '/allocation/target', { ticker: tk, target: target })
-          .then(function(res) {
-            if (!res.ok) {
-              inp.disabled = false;
-              window.alert((res.j && res.j._error) || 'Erro ao salvar a meta.');
-              return;
-            }
-            loadAlloc();
-          })
-          .catch(function() {
-            inp.disabled = false;
-            window.alert('Erro de rede.');
-          });
-      });
-    });
-    var simBtn = box.querySelector('[data-metasim]');
-    if (simBtn) simBtn.addEventListener('click', function() {
-      metaSimWhatIf(j.meta);
-    });
+    return '';
   }
 
   // [v2.1.5] ▶ "Simular no e se" — the planner's proposed buy/sell list

@@ -387,3 +387,197 @@ def test_v2015_attribution_reconciles(svc, monkeypatch):
     assert t["realized"] == pytest.approx(200.0)
     assert t["prov"] == pytest.approx(100.0)
     assert t["total"] == pytest.approx(500.0)
+
+
+# ── [v2.1.6] THE REVIEW ROUND — attribution, meta integrity, liquidity ──────
+
+def test_v2116_attribution_jcp_is_net_and_shorts_are_liabilities(
+        svc, monkeypatch):
+    """[v2.1.6] openai 2 + 9 — the attribution walk sums proventos
+    GROSS and LONG-ONLY, but the total-return ledger it claims to
+    reconcile with nets JCP at 15% IRRF and books a short position's
+    distribution as a NEGATIVE cashflow. (a) a JCP credit of rate 1.0 ×
+    100 shares reads R$ 85, not R$ 100 (the reconciliation holds); (b)
+    a SHORT over the ex-date carries a NEGATIVE provento (the owed
+    distribution — visible, not dropped)."""
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+    from tests.webui.conftest import _fake_events
+    from webui.services import portfolio_perf as pf
+    _, aid = _seed(svc)
+    # JCP payer: buy 100 @ 10, still holding; JCP rate 1.0 → gross 100
+    _tx(svc, aid, ticker="ITSA4", quantity=100, price=10.0,
+        date="2026-01-05")
+    # short over the ex-date: sell short 100 (no buy), div rate 0.5
+    _tx(svc, aid, ticker="VALE3", type="sell", quantity=100, price=30.0,
+        date="2026-01-05")
+    svc._test_quotes.update({"ITSA4": 12.0, "VALE3": 30.0})
+    for tk in ("ITSA4", "VALE3"):
+        svc._test_refdates[tk] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    _fake_events(monkeypatch, {
+        "ITSA4": [{"ex_date": "2026-02-10", "pay_date": "2026-02-20",
+                   "event_date": "2026-02-01", "type": "JCP",
+                   "type_key": "jcp", "rate": 1.0, "future": False,
+                   "source": "b3"}],
+        "VALE3": [{"ex_date": "2026-02-10", "pay_date": "2026-02-20",
+                   "event_date": "2026-02-01", "type": "Dividendo",
+                   "type_key": "div", "rate": 0.5, "future": False,
+                   "source": "b3"}]})
+    rep = pf.attribution_report("all")
+    itsa = next(r for r in rep["rows"] if r["ticker"] == "ITSA4")
+    vale = next(r for r in rep["rows"] if r["ticker"] == "VALE3")
+    # JCP lands NET of the 15% IRRF (the ledger's own _net_rate)
+    assert itsa["prov"] == pytest.approx(85.0)
+    # the short's distribution is a NEGATIVE provento (the liability)
+    assert vale["prov"] == pytest.approx(-50.0)
+    assert rep["totals"]["prov"] == pytest.approx(35.0)
+
+
+def test_v2116_meta_rejected_edit_restores_the_old_target(svc, monkeypatch):
+    """[v2.1.6] openai 10 + minimax 3 — a rejected target edit used to
+    DELETE the previous valid target (PETR4 60% → try 70% → overshoot →
+    PETR4 left with NO target); the service now restores the previous
+    value, and the ROUTE answers 400 with the PT-BR message instead of
+    an HTTP 500 with an English error body."""
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="VALE3", quantity=50, price=60.0,
+        date="2026-01-06")
+    svc._test_quotes.update({"PETR4": 10.0, "VALE3": 12.0})
+    for tk in ("PETR4", "VALE3"):
+        svc._test_refdates[tk] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    svc.set_alloc_target("PETR4", 60.0)
+    svc.set_alloc_target("VALE3", 40.0)
+    # the overshoot: rejected — and PETR4 KEEPS its 60
+    with pytest.raises(ValueError):
+        svc.set_alloc_target("PETR4", 70.0)
+    snap = svc._snapshot()
+    assert snap["alloc_targets"]["PETR4"] == 60.0
+    assert snap["alloc_targets"]["VALE3"] == 40.0
+    # the route: 400 with the service's own words (not a 500). The
+    # conftest client kit's guards (no startup sync, no metadata
+    # threads) — a raw create_app() would run the freshness check.
+    from tests.webui.conftest import _fake_quotes_factory
+    monkeypatch.setattr(pfmod, "_quotes_for",
+                        _fake_quotes_factory({}, {}))
+    monkeypatch.setattr(pfmod.PortfolioService,
+                        "_maybe_backfill_meta", lambda self: None)
+    from webui.routes import portfolio as _pfroute
+    monkeypatch.setattr(_pfroute._svc, "_spawn_meta_refresh",
+                        lambda ticker: None)
+    monkeypatch.setenv("WEBUI_NO_SYNC", "1")
+    from fastapi.testclient import TestClient
+    import webui.app as m
+    # the conftest client's own base_url (TrustedHostMiddleware rejects
+    # the bare testserver host)
+    with TestClient(m.create_app(),
+                     base_url="http://127.0.0.1:8000") as tc:
+        r = tc.put("/api/webui/portfolio/allocation/target",
+                   json={"ticker": "PETR4", "target": 150})
+        assert r.status_code == 400
+        assert "Meta inválida" in r.json()["_error"]
+
+
+def test_v2116_sold_position_target_stays_visible(svc, monkeypatch):
+    """[v2.1.6] openai 11 — a fully-sold ticker's target stayed in the
+    TARGET SUM but had no row (the planner iterated only current
+    holdings): the leftover % was wrong and the target was unremovable.
+    The union keeps every target visible (current 0% + a proposed
+    BUY), which also lets a target on an unheld ticker propose the
+    buy."""
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+    from webui.services.portfolio_views import allocation_report
+    _, aid = _seed(svc)
+    # PETR4 held (100 @ 10 → R$ 1.000 at 10.0); VALE3 fully sold
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="VALE3", quantity=50, price=20.0,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="VALE3", type="sell", quantity=50, price=24.0,
+        date="2026-03-05")
+    svc._test_quotes.update({"PETR4": 10.0, "VALE3": 30.0})
+    for tk in ("PETR4", "VALE3"):
+        svc._test_refdates[tk] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    svc.set_alloc_target("PETR4", 60.0)
+    svc.set_alloc_target("VALE3", 30.0)
+    rep = allocation_report("all")
+    meta = rep["meta"]
+    # VALE3: sold, but its 30% target has a ROW (current 0%, comprar)
+    vale = next(r for r in meta["rows"] if r["ticker"] == "VALE3")
+    assert vale["unheld"] is True
+    assert vale["target"] == 30.0
+    assert vale["current_br"] == "0,0%"
+    assert vale["action"] == "comprar"
+    assert vale["delta"] == pytest.approx(300.0)   # 30% × the R$ 1.000 book
+    # the sum reads both targets (60 + 30 = 90%)
+    assert meta["sum_target_br"] == "90,0%"
+
+
+def test_v2116_liquidity_excludes_dirrec_and_zero_volume(cotahist_db,
+                                                          svc, monkeypatch):
+    """[v2.1.6] openai 8 + mistral 7 — the liquidity read sums the
+    à-vista volume and counts traded sessions: (a) DIR/REC (direitos e
+    recibos de subscrição) ride the SAME symbol but are NOT the share —
+    their volume must stay OUT of the average (the quote queries' own
+    _NOT_DIRREC); (b) only volume > 0 rows count as traded sessions (a
+    zero-volume print is a session the paper didn't trade)."""
+    import sqlite3
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+    from webui.services.portfolio_views import allocation_report
+    conn = sqlite3.connect(str(cotahist_db))
+    # 20 sessions of market: PETR4 prints 5 days at R$ 1.000.000/day
+    for i in range(20):
+        d = f"2026-06-{i + 1:02d}"
+        # a market session marker (another ticker trades every day)
+        conn.execute(
+            "INSERT INTO cotahist (regtype, refdate, symbol, bdi_code,"
+            " market_type, corp_name, spec_code, close, volume)"
+            " VALUES (10, ?, 'BOVA11', 14, 10, 'X', 'CI', 100.0, 500.0)",
+            (d,))
+        if i < 5:
+            conn.execute(
+                "INSERT INTO cotahist (regtype, refdate, symbol,"
+                " bdi_code, market_type, corp_name, spec_code, close,"
+                " volume) VALUES (10, ?, 'PETR4', 2, 10, 'X', 'PN',"
+                " 30.0, 1000000.0)", (d,))
+        # a DIR/REC row under PETR4 (the right's own volume — OUT)
+        conn.execute(
+            "INSERT INTO cotahist (regtype, refdate, symbol, bdi_code,"
+            " market_type, corp_name, spec_code, close, volume)"
+            " VALUES (10, ?, 'PETR4', 2, 10, 'X', 'DIR/REC', 0.5,"
+            " 777777.0)", (d,))
+        # a zero-volume print on the non-trading days (OUT of traded)
+        if i >= 5:
+            conn.execute(
+                "INSERT INTO cotahist (regtype, refdate, symbol,"
+                " bdi_code, market_type, corp_name, spec_code, close,"
+                " volume) VALUES (10, ?, 'PETR4', 2, 10, 'X', 'PN',"
+                " 30.0, 0.0)", (d,))
+    conn.commit()
+    conn.close()
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2026-01-05")
+    svc._test_quotes.update({"PETR4": 30.0})
+    svc._test_refdates["PETR4"] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    rep = allocation_report("all")
+    row = rep["liquidity"]["rows"][0]
+    # the average: 5 × 1.000.000 ÷ 20 sessions = R$ 250.000/day — the
+    # DIR/REC's 777.777/day never inflates it
+    assert row["vol20_br"] == "R$ 250 mil"
+    # traded sessions: the 5 real prints (the zero-volume rows don't)
+    assert row["traded20_br"] == "5 de 20 pregões"
+    assert row["traded20"] == 5

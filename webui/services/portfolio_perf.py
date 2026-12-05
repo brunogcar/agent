@@ -1366,10 +1366,25 @@ def attribution_report(scope: str) -> dict[str, Any]:
                 if (not ex or ex > today or not pay or pay > today
                         or rate is None):
                     continue
+                # [v2.1.6] openai 2 + 9 — SIGNED and NET, exactly like
+                # the total-return ledger this table claims to reconcile
+                # with: (a) JCP credits land NET of the 15% IRRF (the
+                # ledger's own _net_rate — the old gross sum overstated
+                # proventos by 15/85 ≈ 17,6% for every JCP payer and the
+                # price+realizado+proventos split missed the total by
+                # exactly the IRRF); (b) a SHORT position over the
+                # ex-date OWES the distribution (the ledger books the
+                # negative cashflow) — the old `q > 1e-9` gate dropped
+                # the liability entirely and overstated the ticker's
+                # return.
                 q = _prov_qty_at(rows, dates, ex)
-                if q > 1e-9:
-                    total += rate * q
-        if total > 0.009:
+                if abs(q) > 1e-9:
+                    total += _net_rate(float(rate),
+                                       str(ev.get("type") or "")) * q
+        # [v2.1.6] openai 9 — SIGNED totals: a net short over an ex-date
+        # carries a NEGATIVE provento (the owed distribution) — the old
+        # `> 0.009` gate kept only positive totals and hid the cost.
+        if abs(total) > 0.009:
             recv_by_tk[tk] = round(total, 2)
 
     rows: list[dict[str, Any]] = []

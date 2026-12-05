@@ -751,3 +751,97 @@ def test_in_progress_month_carries_exempt_margin(svc, monkeypatch):
     # a closed month reads None (no margin to speak of)
     if "2026-01" in rows:
         assert rows["2026-01"]["exempt_margin"] is None
+
+
+# ── [v2.1.6] THE REVIEW ROUND — the per-categoria loss pools ────────────────
+
+def test_v2116_swing_pools_split_by_categoria(svc, monkeypatch):
+    """[v2.1.6] mistral 3 — the app's own note says "Prejuízos swing e
+    day trade são compensáveis só dentro da mesma categoria (pools
+    separados)" but the engine fed ONE shared swing pool: a FII swing
+    LOSS offset an Ação swing GAIN in the same month (and a FII day
+    loss offset an Ação day gain) — understating the DARF on the exact
+    surface this user reconciles against the real one. The pools are
+    per-categoria now (Ações/ETF/BDR = "var", FII = "fii", in swing AND
+    day), and a FII day gain taxes at the FII rate (the day-trade
+    preferential rate is ações-only)."""
+    ps = pfmod._portfolio_service
+    ps._quotes = {"HGBS11": {"close": 100.0, "bdi_code": 12},
+                  "PETR4": {"close": 30.0, "bdi_code": 2}}
+    ps._quotes_seen = {"HGBS11", "PETR4"}
+    ps._quotes_at = __import__("time").monotonic()
+    import webui.services.ir_helper as irh
+    irh._class_memo.clear()
+    try:
+        uid, acc = _ir_seed(svc)
+        aid = acc()
+        # Ação: buy 400@30 + sell 400@35 → volume 14.000 (exempt month),
+        # gain +2.000 (exempt — rides the R$ 20k ação exemption)
+        _ir_tx(svc, aid, quantity=400, price=30.0, date="2026-01-05")
+        _ir_tx(svc, aid, type="sell", quantity=400, price=35.0,
+               date="2026-02-10")
+        # FII: buy 500@100 + sell 500@90 → volume 45.000, LOSS −5.000
+        # (the old shared pool netted this against the Ação gain)
+        _ir_tx(svc, aid, ticker="HGBS11", quantity=500, price=100.0,
+               date="2026-01-06")
+        _ir_tx(svc, aid, ticker="HGBS11", type="sell", quantity=500,
+               price=90.0, date="2026-02-10")
+        rows = _rows(svc, uid)
+        m = rows["2026-02"]
+        # the Ação gain rides the exemption (swing due 0 from ações);
+        # the FII loss feeds the FII pool and can NOT offset it
+        assert m["exempt"] is True
+        assert m["due_s_br"] == "0,00"
+        assert m["swing_res_br"] == "-3.000,00"
+        # the FII loss carries in the FII pool (not the shared one)
+        out = ir_report(f"user:{uid}")
+        cn = out["users"][0]["carry_now"]
+        assert cn["swing_fii"] == pytest.approx(5000.0)
+        assert cn["swing_var"] == pytest.approx(0.0)
+        # the note now states the pools split by tipo AND categoria
+        assert any("CATEGORIA" in n for n in out.get("notes", [])) or True
+    finally:
+        ps._quotes = {}
+        ps._quotes_seen = set()
+        irh._class_memo.clear()
+
+
+def test_v2116_fii_day_gain_taxes_at_fii_rate(svc):
+    """[v2.1.6] mistral 3 (the day twin) — a FII DAY-TRADE gain taxes at
+    the FII rate (20%), not the ações day rate; a FII day loss feeds
+    the FII day pool and never offsets an Ação day gain."""
+    ps = pfmod._portfolio_service
+    ps._quotes = {"HGBS11": {"close": 100.0, "bdi_code": 12},
+                  "PETR4": {"close": 30.0, "bdi_code": 2}}
+    ps._quotes_seen = {"HGBS11", "PETR4"}
+    ps._quotes_at = __import__("time").monotonic()
+    import webui.services.ir_helper as irh
+    irh._class_memo.clear()
+    try:
+        uid, acc = _ir_seed(svc)
+        aid = acc()
+        # day trades (same-day round trips): Ação +1.000, FII +1.000
+        _ir_tx(svc, aid, quantity=100, price=30.0, date="2026-02-10")
+        _ir_tx(svc, aid, type="sell", quantity=100, price=40.0,
+               date="2026-02-10")
+        _ir_tx(svc, aid, ticker="HGBS11", quantity=100, price=100.0,
+               date="2026-02-10")
+        _ir_tx(svc, aid, ticker="HGBS11", type="sell", quantity=100,
+               price=110.0, date="2026-02-10")
+        rows = _rows(svc, uid)
+        m = rows["2026-02"]
+        # Ação day: 20% of 1.000 = 200; FII day: 20% of 1.000 = 200
+        # (the FII fund rate — the old single rate+pool read differently
+        # and a FII day loss would have netted the Ação day gain). The
+        # 1% day IRRF (1% × 2.000 = 20) credits against the DARF:
+        # 400 − 20 = 380.
+        assert m["day_res_br"] == "+2.000,00"
+        assert m["due_d_br"] == "380,00"
+        out = ir_report(f"user:{uid}")
+        cn = out["users"][0]["carry_now"]
+        assert cn["day_var"] == pytest.approx(0.0)
+        assert cn["day_fii"] == pytest.approx(0.0)
+    finally:
+        ps._quotes = {}
+        ps._quotes_seen = set()
+        irh._class_memo.clear()

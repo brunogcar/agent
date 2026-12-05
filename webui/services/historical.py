@@ -197,6 +197,16 @@ def _atual_chip(name: str, cur) -> dict | None:
         return None
 
 
+# [v2.1.6] mistral 5 — the build's silent excepts go to STDERR now (the
+# _safe_call/_registry convention this round adopted for the rest of the
+# walk): a swallowed series/quartile failure used to leave a metric's
+# row empty with no trace of WHY.
+def _log_build_err(ticker: str, metric: str, e: BaseException) -> None:
+    import sys
+    print(f"[webui] historical build {ticker}/{metric}: {type(e).__name__}: {e}",
+          file=sys.stderr)
+
+
 class HistoricalService:
     """The Histórico tab's 4 subtab payloads (one lazy endpoint each)."""
 
@@ -278,19 +288,114 @@ class HistoricalService:
 
     # ── the shared build ────────────────────────────────────────────────
 
+    # [v2.1.6] deepseek 1 — THE SIGNED DISTRIBUTIONS. The engines null
+    # loss periods (roe_at: earnings <= 0 → None), and both the
+    # percentile and the quartiles filter > 0 — so a company with four
+    # loss years and one profitable one showed a 5A distribution of
+    # ONE observation ("Mín 5A" = the only profitable year, percentile
+    # 100, green) on a company that lost money 4 of 5 years. The sign
+    # of the NUMERATOR is preserved when the DENOMINATOR is valid
+    # (revenue/PL/total assets); the > 0 gate stays only where the
+    # ratio is genuinely meaningless (multiples: P/L, P/VPA, EV/EBITDA,
+    # DY). The rows' own components (ttm_earnings/pl, ttm_rev, …) feed
+    # the recompute — no new engine call.
+    _SIGNED_METRICS = ("roe", "roic", "roa", "net_margin", "gross_margin")
+
+    @classmethod
+    def _signed_ratio(cls, name: str, row: dict) -> float | None:
+        """The SIGN-CARRYING ratio for one history row, from the row's
+        own components (None when the denominator is invalid — a
+        negative-PL or zero-revenue period keeps its gap)."""
+        num = den = None
+        if name == "roe":
+            num, den = row.get("ttm_earnings"), row.get("pl")
+        elif name == "roa":
+            num, den = row.get("ttm_earnings"), row.get("total_assets")
+        elif name == "net_margin":
+            num, den = row.get("ttm_earnings"), row.get("ttm_rev")
+        elif name == "gross_margin":
+            num, den = row.get("ttm_gp"), row.get("ttm_rev")
+        elif name == "roic":
+            ebit, tax, ebt = (row.get("ttm_ebit"), row.get("ttm_tax"),
+                              row.get("ttm_ebt"))
+            pl, debt, cash = (row.get("pl"), row.get("debt"),
+                              row.get("cash"))
+            if None in (ebit, tax, ebt, pl, debt, cash):
+                return None
+            # the engine's own formula (effective_tax_rate_at clamps
+            # to [0, 0.50]; EBT <= 0 reads rate 0.0)
+            rate = (min(max(tax / ebt, 0.0), 0.50) if ebt > 0 else 0.0)
+            num = ebit * (1.0 - rate)
+            den = pl + debt - cash
+        if num is None or den is None or den <= 0:
+            return None
+        return num / den
+
+    @classmethod
+    def _signed_series(cls, name: str,
+                       series: list[dict]) -> list[dict]:
+        """The series with the ratio recomputed SIGNED from components.
+
+        Returns the original series when the metric keeps its > 0 gate
+        (multiples) or the components aren't there (nothing changes).
+        Rows whose ratio the engine nulled but whose components carry a
+        sign get the signed value back — the loss years rejoin the
+        distribution.
+        """
+        if name not in cls._SIGNED_METRICS:
+            return series
+        out: list[dict] = []
+        for row in series:
+            r = dict(row)
+            v = cls._signed_ratio(name, r)
+            if v is not None:
+                r[name] = v
+            out.append(r)
+        return out
+
+    @staticmethod
+    def _corp_break(monthly: list[tuple[str, float | None]]) -> bool:
+        """[v2.1.6] minimax P1 — the corporate-action jump guard. A
+        desdobramento/inplit inside the window makes the UNADJUSTED
+        ratio series step by ~the split factor (price steps, the FRE
+        share count steps only at the next filing — up to a year
+        later), and the percentile paints the artifact green ("Barata
+        vs histórico" after an inplit). Until a split-adjusted series
+        exists, a persisted >2× (or <0.5×) step between adjacent
+        month-end values refuses the verdict — an honest gap beats a
+        plausible wrong color.
+        """
+        vals = [v for _d, v in monthly if v is not None and abs(v) > 1e-9]
+        for a, b in zip(vals, vals[1:]):
+            aa, bb = abs(a), abs(b)
+            if aa < 1e-6 or bb < 1e-6:
+                continue
+            if (b > 2.0 * a) or (b < 0.5 * a):
+                return True
+        return False
+
     def _build(self, ticker: str) -> dict[str, Any]:
-        """All metrics' summary + quartiles + monthly series, cached."""
+        """All metrics' summary + quartiles + monthly series, cached.
+
+        [v2.1.6] deepseek 4 — ONE series per metric: the old build ran
+        summary() (which fetched the history internally) and then
+        refetched the SAME series for the quartiles — every metric's
+        history walk ran twice per build. The walk now fetches once and
+        feeds compute_summary + compute_quartiles (the extracted pure
+        helpers) the same rows.
+        """
         hit = self._cache.get(ticker)
         if hit and (time.monotonic() - hit[0]) < _HIST_TTL:
             return hit[1]
 
         from skills._base import engine_cache_scope
         from skills.cvm.historical.helpers import _months_ago
-        from skills.cvm.historical.modes.summary import summary
+        from skills.cvm.historical.modes.summary import compute_summary
         from skills.cvm.historical.report import compute_quartiles
         from skills.cvm.calculations._registry import resolve_metric
 
         data: dict[str, Any] = {}
+        date_from = _months_ago(60)
         date_to = datetime.now().strftime("%Y-%m-%d")
         with engine_cache_scope():
             for name, _label, _unit, _cat, _dirn in _METRIC_DEFS:
@@ -298,22 +403,41 @@ class HistoricalService:
                                          "quartiles": None,
                                          "series": None}
                 try:
-                    s = summary(company=ticker, metric=name)
-                except Exception:
-                    s = {"status": "error", "error": "summary falhou"}
-                entry["summary"] = s
-                if isinstance(s, dict) and s.get("status") == "ok":
+                    spec = resolve_metric(name)
+                    series = spec.history_fn(
+                        ticker, date_from, date_to) or []
+                except Exception as e:
+                    series = []
+                    _log_build_err(ticker, name, e)
+                entry["series"] = series
+                if series:
+                    # [v2.1.6] the signed transform first (deepseek 1) —
+                    # the distribution reads the sign-carrying rows.
+                    signed = (self._signed_series(name, series)
+                              if name in self._SIGNED_METRICS else series)
+                    allow_neg = name in self._SIGNED_METRICS or getattr(
+                        spec, "allow_negative", False)
                     try:
-                        spec = resolve_metric(name)
-                        series = spec.history_fn(
-                            ticker, _months_ago(60), date_to) or []
-                        entry["series"] = series
+                        s = compute_summary(signed, spec,
+                                            date_from, date_to,
+                                            allow_negative=allow_neg)
+                        entry["summary"] = s
+                    except Exception as e:
+                        _log_build_err(ticker, name, e)
+                    try:
                         entry["quartiles"] = compute_quartiles(
-                            series, spec.ratio_key,
-                            allow_negative=getattr(spec, "allow_negative",
-                                                   False))
+                            signed, spec.ratio_key,
+                            allow_negative=allow_neg)
+                    except Exception as e:
+                        _log_build_err(ticker, name, e)
+                    # [v2.1.6] minimax P1 — the corp-action jump guard
+                    # reads the month-end series (the chart's own
+                    # resolution — a single-day artifact doesn't trip).
+                    try:
+                        entry["corp_break"] = self._corp_break(
+                            self._month_end(signed, spec.ratio_key))
                     except Exception:
-                        pass
+                        entry["corp_break"] = False
                 data[name] = entry
         self._cache[ticker] = (time.monotonic(), data)
         return data
@@ -371,16 +495,24 @@ class HistoricalService:
         return "Na faixa", _NEUTRAL
 
     @staticmethod
-    def _month_end(series: list[dict], ratio_key: str) -> list[tuple[str, float]]:
+    def _month_end(series: list[dict], ratio_key: str) -> list[tuple[str, float | None]]:
         """Downsample a daily series to month-end points (YYYY-MM key →
-        the LAST valid observation of that month). ~61 points for 5Y."""
-        last: dict[str, tuple[str, float]] = {}
+        the LAST observation of that month). ~61 points for 5Y.
+
+        [v2.1.6] deepseek 3 — a month whose last row carries an INVALID
+        ratio (a loss quarter's pe=None) now KEEPS its slot with a None
+        value: the category axis preserves the calendar and Chart.js
+        (spanGaps false by default) BREAKS the line across the gap —
+        the old code dropped the month entirely and drew a continuous
+        line straight through the earnings collapse the chart exists
+        to show. The min/max band still reads the valid values only.
+        """
+        last: dict[str, tuple[str, float | None]] = {}
         for s in series or []:
-            v = s.get(ratio_key)
             d = s.get("date", "")
-            if v is None or not d:
+            if not d:
                 continue
-            last[d[:7]] = (d, v)
+            last[d[:7]] = (d, s.get(ratio_key))
         return [last[m] for m in sorted(last)]
 
     def _current_of(self, name: str, entry: dict) -> tuple[Any, Any]:
@@ -422,6 +554,29 @@ class HistoricalService:
             is_val = cat == "valuation"
             verdict, (bg, fg) = self._verdict(direction, pct, is_val)
 
+            # [v2.1.6] deepseek 2 — THE MINIMUM-N GUARD. `data_points`
+            # ships in every summary and the heatmap dropped it: a
+            # two-quarter IPO read a confident green "Barata vs
+            # histórico" on N=2. Below 8 observations the verdict
+            # reads "— amostra insuficiente" in the neutral color (the
+            # percentile still shows — the count tooltip discloses the
+            # base).
+            n_obs = (s.get("data_points")
+                     if isinstance(s, dict) else None) or 0
+            if pct is not None and n_obs < 8:
+                verdict = f"— amostra insuficiente ({n_obs})"
+                bg, fg = "", ""
+
+            # [v2.1.6] minimax P1 — THE CORPORATE-ACTION GUARD. A
+            # persisted >2× step inside the window means a
+            # desdobramento/inplit the unadjusted series can't survive:
+            # the percentile paints the artifact ("Barata" after an
+            # inplit, 10× off), so the verdict refuses to read. The
+            # honest gap beats a plausible wrong color.
+            if entry.get("corp_break"):
+                verdict = "— evento na série"
+                bg, fg = "", ""
+
             # NOTE: no pre-scaling — apply_fmt's "pct" spec multiplies
             # by 100 itself (0.2294 → "22,94%"). Pre-scaling would give
             # 2294,00% (the double-multiplication bug the historical
@@ -442,6 +597,27 @@ class HistoricalService:
                 return {"text": self._fmt(v, spec_fmt),
                         "value_num": float(v), "spec": spec_fmt}
 
+            # [v2.1.6] deepseek/openai — the Atual cell's date tooltip:
+            # the current block's own reference date (a P/L from a stale
+            # ITR now says WHICH date it reads — "P/L de dd/mm/aaaa" —
+            # instead of silently looking current), plus the sample
+            # count on the Percentil cell (the base behind the number:
+            # 60 monthly observations ≠ 1.250 dailies).
+            _cur_date = ((s.get("current") or {}).get("date")
+                         if isinstance(s, dict) else None) or ""
+            _cur_tip = _gt(name)
+            if _cur_date:
+                try:
+                    _cur_tip += (f"\nLeitura de "
+                                 f"{_cur_date[8:10]}/{_cur_date[5:7]}/"
+                                 f"{_cur_date[:4]}")
+                except Exception:
+                    pass
+            if entry.get("corp_break"):
+                _cur_tip += ("\n⚠ Série com evento corporativo no meio "
+                             "da janela (desdobramento/inplit?) — os "
+                             "percentis leem a série NÃO ajustada.")
+
             pct_txt = ("—" if pct is None
                        else f"{pct:.1f}".replace(".", ",") + "º")
             rows.append([
@@ -449,13 +625,15 @@ class HistoricalService:
                 # branch's {text, tooltip} col-0 shape, honored by the
                 # heatmap renderer since v1.24).
                 {"text": label, "tooltip": _gt(name)},
-                {**_nnum(cur), "bg": bg, "color": fg},
+                {**_nnum(cur), "bg": bg, "color": fg,
+                 "tooltip": _cur_tip or None},
                 _nnum(q.get("min")), _nnum(q.get("p25")),
                 _nnum(q.get("median")), _nnum(q.get("p75")),
                 _nnum(q.get("max")),
                 {"text": pct_txt, "bg": bg, "color": fg,
                  "tooltip": "Posição do valor atual na distribuição "
-                            "dos últimos 5 anos (0º = mín, 100º = máx)."},
+                            "dos últimos 5 anos (0º = mín, 100º = máx; "
+                            f"{n_obs} observações na janela)."},
                 {"text": verdict, "bg": bg, "color": fg},
             ])
         return {
@@ -468,7 +646,9 @@ class HistoricalService:
                             "Percentis de P/L, P/VPA e EV/EBITDA leem "
                             "direto (baixo = barata); yield, retornos, "
                             "margens e cobertura invertem (alto = "
-                            "favorável)."),
+                            "favorável). ROE/ROIC/ROA e margens contam "
+                            "os anos de PREJUÍZO na distribuição (a "
+                            "linha negativa é o dado, não ruído)."),
             "columns": columns,
             "rows": rows,
         }
@@ -574,7 +754,12 @@ class HistoricalService:
             return None
         sc = 100.0 if unit == "pct" else 1.0
         labels = [d[:7] for d, _v in monthly]  # YYYY-MM → fmtMonth axis
-        vals = [round(v * sc, 4) for _d, v in monthly]
+        # [v2.1.6] deepseek 3 — months with an invalid ratio keep their
+        # slot as null: Chart.js (spanGaps false by default) BREAKS the
+        # line across the gap instead of connecting through a loss
+        # quarter. The description below discloses it.
+        vals = [round(v * sc, 4) if v is not None else None
+                for _d, v in monthly]
 
         datasets: list[dict[str, Any]] = []
         q = entry.get("quartiles") or {}
@@ -612,10 +797,16 @@ class HistoricalService:
             # The series ships ×100 — tooltips get the % suffix (the
             # v1.14 tooltipUnit convention).
             chart_data["options"] = {"tooltipUnit": "%"}
+        # [v2.1.6] deepseek 3 — the gap disclosure (a broken line asks
+        # "where's the data?"; the note answers).
+        _gap = any(v is None for v in vals)
         return {
             "type": "chart", "title": f"{label} — 5A",
             "description": "Mensal. Faixa sombreada = mín–máx dos últimos "
-                           "5 anos; linha tracejada = mediana.",
+                           "5 anos; linha tracejada = mediana."
+                           + (" Meses sem leitura válida ficam em branco "
+                              "(a linha quebra — sem dado, não sem "
+                              "movimento)." if _gap else ""),
             "chart_data": chart_data,
         }
 
@@ -646,7 +837,7 @@ class HistoricalService:
         plain rows).
         """
         return self._cached_payload(
-            "historical_overview_v3", ticker,
+            "historical_overview_v4", ticker,
             lambda: self._build_overview(ticker))
 
     def _build_overview(self, ticker: str) -> dict[str, Any]:
@@ -685,7 +876,7 @@ class HistoricalService:
         the Tendência table's Atual column gained its ladder chips.
         """
         return self._cached_payload(
-            "historical_valuation_v2", ticker,
+            "historical_valuation_v3", ticker,
             lambda: self._build_valuation(ticker))
 
     def _build_valuation(self, ticker: str) -> dict[str, Any]:
@@ -715,7 +906,7 @@ class HistoricalService:
         _v2): the Tendência table's Atual column gained its ladder chips.
         """
         return self._cached_payload(
-            "historical_profitability_v2", ticker,
+            "historical_profitability_v3", ticker,
             lambda: self._build_profitability(ticker))
 
     def _build_profitability(self, ticker: str) -> dict[str, Any]:
@@ -747,7 +938,7 @@ class HistoricalService:
         retired).
         """
         return self._cached_payload(
-            "historical_leverage_v3", ticker,
+            "historical_leverage_v4", ticker,
             lambda: self._build_leverage(ticker))
 
     def _build_leverage(self, ticker: str) -> dict[str, Any]:

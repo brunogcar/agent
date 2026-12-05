@@ -216,7 +216,7 @@ def test_payload_cache_generation_stamp():
     by shape. The engine tag stays g2 (the ENGINE computations did
     not change)."""
     from data_sources import _cache as dc
-    assert dc._PAYLOAD_GEN == "gen5"
+    assert dc._PAYLOAD_GEN == "gen6"
     assert dc._ENGINE_GEN == "g3"
     assert dc.webui_fingerprint.__doc__ is not None
     assert "GENERATION" in dc.webui_fingerprint.__doc__

@@ -155,11 +155,15 @@ class TestSummary:
         _mock_lpa_history(monkeypatch)
         r = summary(company="PETR4")
         assert r["percentile"] is not None
-        # Current PE is the highest → 100th percentile? Let me check...
+        # Current PE is the highest? Let's check...
         # MOCK_LPA_SERIES PE values: 4.55, 4.68, 4.70, 4.58, 4.83, 4.73
         # sorted: [4.55, 4.58, 4.68, 4.70, 4.73, 4.83]
-        # current = 4.73 → index 4 → percentile = 4/6 * 100 = 66.7
-        assert r["percentile"] == 66.7
+        # current = 4.73 → index 4 → percentile = 4/(6-1) * 100 = 80.0
+        # [v2.1.6] the ONE-convention fix (deepseek 5): nearest-rank on
+        # (n-1) — the same convention compute_quartiles reads, so a
+        # value AT the p25 quartile reads 25,0º beside the "25º" column
+        # (the old i/n read 66,7 and disagreed with the quartiles).
+        assert r["percentile"] == 80.0
 
     def test_summary_vpa_metric(self, monkeypatch):
         """summary(metric='vpa') should return vpa + pvpa in current block."""

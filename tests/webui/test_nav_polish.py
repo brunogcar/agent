@@ -263,10 +263,11 @@ def test_tablist_keyboard_and_sync(client):
 
 
 def test_static_version_bumped():
-    """The ?v= cache-bust follows the asset round (116 → 117 — the
-    [v2.0.17] external-review round: pure-short Alocação rows, the
-    Agenda's 30-day lower bound, the PT-BR validation strings)."""
+    """The ?v= cache-bust follows the asset round (127 → 128 — the
+    [v2.1.6] review-fixes round: the Alocação sub-tabs, the heatmap's
+    full-BRL cells, the 📅 widgets' full lists, the B3-only TODOS
+    universe, the 🌱 Sustentabilidade's live payout)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=127" in base
-    assert "app.js?v=127" in base
+    assert "app.css?v=128" in base
+    assert "app.js?v=128" in base
     assert "?v=102" not in base
