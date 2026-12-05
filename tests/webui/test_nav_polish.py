@@ -263,11 +263,12 @@ def test_tablist_keyboard_and_sync(client):
 
 
 def test_static_version_bumped():
-    """The ?v= cache-bust follows the asset round (127 → 128 — the
-    [v2.1.6] review-fixes round: the Alocação sub-tabs, the heatmap's
-    full-BRL cells, the 📅 widgets' full lists, the B3-only TODOS
-    universe, the 🌱 Sustentabilidade's live payout)."""
+    """The ?v= cache-bust follows the asset round (128 → 129 — the
+    [v2.1.7] review-picks round: the índices' rank-evolution union, the
+    📅 widgets' inner scroll + the 💰/🧾 Últimos twins, the 💼 IR
+    sub-tab, the 🌱 Payout ladder + Distribuição 12m, the 🧰 Correlação
+    matrix)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=128" in base
-    assert "app.js?v=128" in base
+    assert "app.css?v=129" in base
+    assert "app.js?v=129" in base
     assert "?v=102" not in base

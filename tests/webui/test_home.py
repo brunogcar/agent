@@ -1345,6 +1345,11 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
         ("alert:darfs", "alert", "medium"),
         ("alert:prov", "alert", "medium"),
         ("alert:dfp", "alert", "medium"),
+        # [v2.1.7] the two LAST twins join the seed's alert band (the
+        # 💰 últimos proventos + the 🧾 últimas demonstrações cards —
+        # 3 row units, the tabbed cards' own default).
+        ("alert:prov_last", "alert", "medium"),
+        ("alert:dfp_last", "alert", "medium"),
     ]
     # [v2.1.1 · the ratio rework] the seed rides UNPLACED (row/col 0 =
     # never placed): the client flows the flat order at the LIVE column
@@ -1360,14 +1365,21 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     # DARF card keeps the 2.
     assert [(e["row"], e["col"]) for e in lay] == [
         (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
-        (0, 0), (0, 0)]
-    assert [e["height"] for e in lay] == [1, 1, 3, 4.5, 4.5, 2, 3, 3]
-    # the alert family rides the payload (the ⚠️ DARF + 📅 cards) + catalog
-    assert [c["key"] for c in out["alert_cards"]] == ["darfs", "prov", "dfp"]
+        (0, 0), (0, 0), (0, 0), (0, 0)]
+    assert [e["height"] for e in lay] == [1, 1, 3, 4.5, 4.5, 2, 3, 3, 3, 3]
+    # the alert family rides the payload (the ⚠️ DARF + 📅 cards + the
+    # [v2.1.7] 💰/🧾 LAST twins — all five seed in, their empty states
+    # render in this isolated fixture) + catalog
+    assert [c["key"] for c in out["alert_cards"]] == [
+        "darfs", "prov", "dfp", "prov_last", "dfp_last"]
     assert out["alert_catalog"] == [
         {"key": "darfs", "title": "⚠️ DARFs a pagar"},
         {"key": "prov", "title": "📅 Próximos proventos"},
-        {"key": "dfp", "title": "📅 Próximas demonstrações"}]
+        {"key": "dfp", "title": "📅 Próximas demonstrações"},
+        # [v2.1.7] the LAST twins join the catalog (⇢ ⚙️ add/hide reads
+        # the same list).
+        {"key": "prov_last", "title": "💰 Últimos proventos"},
+        {"key": "dfp_last", "title": "🧾 Últimas demonstrações"}]
     # the sync-stamp line is GONE (the live-chain note stays None-safe)
     assert "kpis_freshness" not in out
 

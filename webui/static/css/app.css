@@ -929,6 +929,23 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   font-size: 12px;
   color: var(--color-text-sec);
 }
+/* [v2.1.7] THE BODY SCROLLS (the user's ask: "we will need a vertical
+   scroll for when the number of items exceeds the limits of itens that
+   it can display"). The v2.1.6 full-list rework made the 📅 TODOS tab
+   carry 100+ rows — but the body wrapper was a plain block div with
+   min-height:auto, so the .home-card-scroll inside grew to the CONTENT
+   (3688px on the real list) and the card just CLIPPED it (overflow:
+   hidden): no scrollbar ever appeared. The body is a flex MEMBER of
+   the card now (min-height: 0 — the same contract the ranking card's
+   own scroll wrapper already honors), so the scroll area owns the
+   card's remaining height and the wheel scrolls the list. */
+.home-alert-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.home-alert-body .home-card-scroll { flex: 1 1 auto; min-height: 0; }
 /* [v2.1.4] THE TABBED 📅 CARDS — Minha carteira ↔ Todos (the user's
    ask: tabs for ALL tickers and My assets). The tab bar rides under
    the card head; the rows go COMPACT (single-line, 30px — the v2.1.3
@@ -1401,6 +1418,41 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .fin-wf-card .chart-container { height: 340px; }
 .fin-wf-period { color: var(--color-text-sec); font-weight: 400; font-size: 0.9em; }
 .fin-wf-note { font-size: 11px; margin-top: var(--space-3); }
+/* [v2.1.7] THE FINANCEIRO REVIEW PICKS — the benchmark inline median, the
+   WACC what-if inputs and the allocation card. The median reads as a
+   small muted pill beside the row's own value (the price-table rows are
+   2-col; a third column would break the compact box layout). */
+.fin-bench-med {
+  font-family: var(--font-mono); font-size: 10.5px;
+  color: var(--color-text-sec); white-space: nowrap;
+}
+.fin-wacc-inputs {
+  display: flex; flex-wrap: wrap; gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.fin-wacc-inputs label {
+  display: flex; flex-direction: column; gap: 3px;
+  font-size: 11px; color: var(--color-text-sec);
+}
+.fin-wacc-inputs input {
+  width: 84px; padding: 4px 8px;
+  background: var(--color-bg-sec); color: var(--color-text);
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  font-family: var(--font-mono); font-size: 13px;
+}
+.fin-wacc-inputs input:focus {
+  outline: none; border-color: var(--color-brand);
+}
+.fin-alloc-card { display: flex; flex-direction: column; gap: var(--space-2); }
+/* [v2.1.7] THE CORRELAÇÃO MATRIX — teal = +, red = −, the alpha
+   carries |r| (inline backgrounds from corrCellBg); the cells read
+   mono tabular so the columns align, the diagonal carries its 1,00. */
+.corr-matrix .corr-cell {
+  font-family: var(--font-mono); text-align: center;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+  min-width: 58px;
+}
+.corr-matrix .cart-name { font-family: var(--font-mono); font-weight: 600; }
 
 /* ── [v1.7.1 fix1] Trajetória + Tendência shared Anual/Trimestral toggle ──
    Same pill pattern as the waterfall card — the pills on BOTH cards drive
@@ -1962,6 +2014,14 @@ td[title], .kpi-card[title] { cursor: help; }
   background: var(--color-bg-sec);
   font-weight: 600;
 }
+/* [v2.1.7] the CONSISTÊNCIA badge — the payer-reliability twin of the
+   sustentabilidade badge (crescimento consistente reads green, estável
+   reads the brand teal, irregular yellow, redução red). */
+.sust-badge-azul {
+  color: var(--color-brand, #0d9488);
+  border-color: color-mix(in srgb, var(--color-brand, #0d9488) 35%, transparent);
+  background: color-mix(in srgb, var(--color-brand, #0d9488) 12%, transparent);
+}
 /* the company section card's own shape — the badge chip + the numbers
    as ONE inline line (a card, not a table: five numbers, one verdict). */
 .sust-card {
@@ -2263,6 +2323,11 @@ td[title], .kpi-card[title] { cursor: help; }
   padding: 3px 8px; font-size: 13px; cursor: pointer;
 }
 .cart-year-picker select:hover { border-color: var(--color-brand); }
+/* [v2.1.7] The 📋 Eventos recebidos picker rides BESIDE the table name
+   (the user's ask: "right after the table name") — the modifier drops
+   the far-edge push so title + Ano + drill-down chip read as one
+   grouped header (the .cart-ir-bar precedent: picker beside its label). */
+.cart-year-picker.cart-year-beside { margin-left: 0; }
 
 /* ── [v2.0.19] The 🧾 IR bar (year selector + CSV export + estimates) ── */
 .cart-ir-bar {

@@ -1586,6 +1586,23 @@ def sustainability_report(scope: str) -> dict[str, Any]:
     from webui.services.valuation import ValuationService
     vs = ValuationService()
     recv12 = received_12m_by_ticker(scope)
+
+    # [v2.1.7] THE PAYOUT LADDER CHIP — the user's own Google-Sheets
+    # conditional formatting (skills/_colors/payout.py, the same scheme
+    # the Comparação grid's Payout column wears: "apply color scheme we
+    # have to Payout, i believe we already created one for this").
+    from skills._colors.payout import payout_range_color
+
+    def _payout_chip(v: float | None) -> dict[str, str] | None:
+        if v is None:
+            return None
+        try:
+            c = payout_range_color(float(v))
+            return {"bg": c["bg"], "color": c["color"],
+                    "range": c["range"]} if c.get("bg") else None
+        except Exception:
+            return None
+
     rows: list[dict[str, Any]] = []
     any_data = False
     # [v2.1.6] THE PARALLEL WALK. One valuation ratios walk per ticker is
@@ -1619,9 +1636,16 @@ def sustainability_report(scope: str) -> dict[str, Any]:
             "badge": s.get("badge"),
             "payout_br": s.get("payout_br"),
             "payout": s.get("payout"),
+            # [v2.1.7] the payout-ladder chip (the user's sheets scheme)
+            "payout_chip": _payout_chip(s.get("payout")),
             "cobertura_fco_br": s.get("cobertura_fco_br"),
             "lucro_liquido_br": s.get("lucro_liquido_br"),
             "fco_br": s.get("fco_br"),
+            # [v2.1.7] THE TOTAL PAYOUT AMOUNT column (the user's ask:
+            # "add a column after Lucro 12m to display the amount is
+            # total payout") — payout × lucro, the R$ the company
+            # distributed in the last 12 months (the DVA total read
+            # through the payout ratio).
             "distribuicao_est_br": s.get("distribuicao_est_br"),
             "recv12_br": (_brl(recv12.get(tk))
                           if recv12.get(tk) is not None else None),

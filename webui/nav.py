@@ -266,6 +266,10 @@ TOOLS: list[dict] = [
     {"id": "comparacao", "slug": "comparacao", "label": "Comparação"},
     {"id": "screener", "slug": "screener", "label": "Screener"},
     {"id": "backtest", "slug": "backtest", "label": "Backtest"},
+    # [v2.1.7] the ativos × macro correlation matrix (openai's v2.1.1
+    # pick — the user's call: "this one, i actually belive should go to
+    # 🧰 Ferramentas").
+    {"id": "correlacao", "slug": "correlacao", "label": "Correlação"},
 ]
 
 

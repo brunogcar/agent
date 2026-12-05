@@ -59,6 +59,7 @@ INVENTORY: dict[str, set[str]] = {
     # ride webui_payloads now (the every-visit rebuild fix; the same
     # _cached_payload pattern the valuation/financials tabs use).
     "data_sources": {"webui.services.comparison",
+                     "webui.services.correlacao",
                      "webui.services.financials",
                      "webui.services.historical",
                      "webui.services.screener",
@@ -74,8 +75,10 @@ INVENTORY: dict[str, set[str]] = {
     "data_sources.b3.api.catalog": {"webui.services.home"},
     "data_sources.b3.cotahist.derivatives_query": {"webui.services.options"},
     "data_sources.b3.cotahist.query_engine": {"webui.services.home",
+                                              "webui.services.correlacao",
                                               "webui.services.portfolio"},
     "data_sources.b3.cotahist.catalog": {"webui.services.home",
+                                         "webui.services.correlacao",
                                          "webui.services.portfolio_views"},
     "data_sources.b3.dividends.catalog": {"webui.services.home",
                                           "webui.services.proventos",
@@ -86,7 +89,8 @@ INVENTORY: dict[str, set[str]] = {
                                             "webui.services.indexes"},
     "data_sources.bcb.focus.query_engine": {"webui.services.focus",
                                             "webui.services.macro"},
-    "data_sources.bcb.sgs.query_engine": {"webui.services.macro",
+    "data_sources.bcb.sgs.query_engine": {"webui.services.correlacao",
+                                          "webui.services.macro",
                                           "webui.services.portfolio_perf"},
     # [v2.1.3] the 📅 demonstrações alert card — the ticker → empresa
     # resolution + the last filed period per DB (the home render
@@ -223,7 +227,10 @@ INVENTORY: dict[str, set[str]] = {
     # TR card + the Macro page's Indicadores Atuais row + the Juros tab.
     "skills._colors.tr": {"webui.services.home",
                           "webui.services.macro"},
-    "skills._colors.payout": {"webui.services.comparison"},
+    # [v2.1.7] + portfolio_provents — the 🌱 Sustentabilidade Payout
+    # column wears the payout ladder chip (the user's own sheets scheme).
+    "skills._colors.payout": {"webui.services.comparison",
+                               "webui.services.portfolio_provents"},
     "skills._colors.price": {"webui.adapters.contract",
                              "webui.services.acoes"},
     # [WebUI 2.0.1] + webui.services.financials — the Margens (TTM)
@@ -281,7 +288,10 @@ INVENTORY: dict[str, set[str]] = {
     "skills.cvm.calculations.engines.shares": {"webui.services.proventos"},
     "skills.cvm.calculations.metrics.altman_z": {"webui.services.historical"},
     "skills.cvm.calculations.metrics.dupont": {"webui.services.historical"},
-    "skills.cvm.calculations.metrics.wacc": {"webui.services.historical"},
+    # [v2.1.7] + financials — the WACC what-if card's pre-fill reads
+    # the registry's own component history.
+    "skills.cvm.calculations.metrics.wacc": {"webui.services.financials",
+                                             "webui.services.historical"},
     "skills.cvm.comparison.fetchers": {"webui.services.comparison",
                                        "webui.services.screener"},
     "skills.cvm.comparison.helpers": {"webui.services.comparison"},
@@ -292,6 +302,10 @@ INVENTORY: dict[str, set[str]] = {
         {"webui.services.financials"},
     "skills.cvm.financials.modes.annual": {"webui.services.financials",
                                            "webui.services.valuation"},
+    # [v2.1.7] the DVA per-exercise payout table (the Financeiro
+    # review pick) — the same statement-mode family the service
+    # already reads.
+    "skills.cvm.financials.modes.dva": {"webui.services.financials"},
     "skills.cvm.financials.modes.quarterly": {"webui.services.comparison",
                                              "webui.services.financials"},
     "skills.cvm.financials.modes.summary": {"webui.services.comparison"},

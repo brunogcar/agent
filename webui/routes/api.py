@@ -142,6 +142,8 @@ _governance_service = _svc(GovernanceService)
 _ipe_service = _svc(IpeService)
 _comparison_service = _svc(ComparisonService)
 _screener_service = _svc(ScreenerService)
+# [v2.1.7] the Ferramentas → Correlação tool (ativos × macro).
+from webui.services.correlacao import correlate as _correlate
 
 # ── [WebUI v1.5] Ticker validation ──────────────────────────────────────────
 # B3 symbols: letter + 3-5 alphanumerics + 1-2 digits + optional
@@ -649,6 +651,23 @@ def tools_comparison_medians(ticker: str = Query("")):
     {"status": "error", "error": …} payload.
     """
     return JSONResponse(_screener_service.sector_medians(ticker))
+
+
+# [v2.1.7] Correlação — the ativos × macro correlation matrix (the
+# Ferramentas tool's own endpoint; the payload rides its own
+# webui_payloads cache on the tickers+window+sources fingerprint).
+@router.get("/tools/correlacao")
+def tools_correlacao(tickers: str = Query(""), window: int = Query(2)):
+    """Pearson over monthly returns: the picked tickers × each other
+    × the macro series the SGS sync carries (Selic · CDI · IPCA ·
+    IGP-M · USD/BRL · EUR/BRL), windows 1A/2A/3A/5A. Validation errors
+    (fewer than 2, more than 4, bad shape) answer the canonical
+    {"status": "error", …} payload.
+    """
+    data = _correlate([t for t in (tickers or "").split(",") if t],
+                      window=window)
+    status = 400 if data.get("status") == "error" else 200
+    return JSONResponse(data, status_code=status)
 
 
 def _range_years(range_: str) -> float:

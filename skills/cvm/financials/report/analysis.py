@@ -192,6 +192,132 @@ def build_red_flags_section(
     else:
         _add_check("FCO: tendência 3 anos (não-declínio)", fco_warnings)
 
+    # [v2.1.7] THE EARNINGS-QUALITY TRIO (the v2.1.2 Financeiro review's
+    # proposed NEW detections — the user's pick this round): receivables
+    # growing faster than revenue (BPA 1.01.03 × DRE 3.01, YoY), inventory
+    # build-up vs COGS (BPA 1.01.04 × DRE 3.02, YoY) and a sudden net
+    # margin jump (|Δ| > 500bps YoY). All three read the SAME keyed
+    # statements the identity checks validated (~85–90% reuse) — a YoY
+    # pair only counts when BOTH years carry the account.
+
+    def _acct_series(stmt_result: dict, code: str) -> dict[str, float]:
+        """{data_fim: valor} for one account code, chronological pairs."""
+        out: dict[str, float] = {}
+        if not isinstance(stmt_result, dict):
+            return out
+        for p in stmt_result.get("periods") or []:
+            accounts = p.get("accounts") or {}
+            v = _num_or_none((accounts.get(code) or {}).get("valor_brl"))
+            d = str(p.get("data_fim_exerc") or "")[:10]
+            if v is not None and v != 0 and d:
+                out[d] = v
+        return out
+
+    def _yoy_pairs(stock: dict[str, float],
+                   flow: dict[str, float]) -> list[tuple[str, float, float]]:
+        """[(target_year, stock_growth, flow_growth)] where both years of
+        BOTH series exist — the receivables-vs-revenue / inventory-vs-COGS
+        YoY read (a BPA year-end snapshot against a DRE same-year flow).
+        Only CONSECUTIVE years pair (a 2-year gap is not a YoY growth)."""
+        out: list[tuple[str, float, float]] = []
+        dates = sorted(set(stock) & set(flow))
+        for i in range(1, len(dates)):
+            d_prev, d_cur = dates[i - 1], dates[i]
+            try:
+                if int(d_cur[:4]) != int(d_prev[:4]) + 1:
+                    continue
+            except ValueError:
+                continue
+            s0, s1 = stock[d_prev], stock[d_cur]
+            f0, f1 = flow[d_prev], flow[d_cur]
+            if s0 <= 0 or f0 <= 0:
+                continue
+            out.append((d_cur, s1 / s0 - 1.0, f1 / f0 - 1.0))
+        return out
+
+    # Extra check 3: receivables growing faster than revenue.
+    recv_warn: list[str] = []
+    recv_pairs = _yoy_pairs(_acct_series(bpa_result, "1.01.03"),
+                            _acct_series(dre_result, "3.01"))
+    for d, rg, vg in recv_pairs:
+        if rg > 0 and (rg - vg) >= 0.10:
+            recv_warn.append(
+                f"{d[:4]}: contas a receber +{rg * 100:.1f}% vs receita "
+                f"{'+' if vg >= 0 else ''}{vg * 100:.1f}% — o a receber "
+                f"cresceu {(rg - vg) * 100:.1f} p.p. mais rápido que a "
+                f"receita (vendas reconhecidas sem caixa correspondente)."
+            )
+    if not recv_pairs:
+        _add_check("BPA×DRE: contas a receber × receita (YoY)", [],
+                   status="nv",
+                   detail="Sem pares de exercícios com contas a receber "
+                          "(1.01.03) E receita (3.01) preenchidos.")
+    else:
+        _add_check("BPA×DRE: contas a receber × receita (YoY)", recv_warn,
+                   detail="; ".join(
+                       f"{d[:4]}: a receber {rg * 100:+.1f}% · receita "
+                       f"{vg * 100:+.1f}%"
+                       for d, rg, vg in recv_pairs))
+
+    # Extra check 4: inventory build-up vs COGS.
+    inv_warn: list[str] = []
+    inv_pairs = _yoy_pairs(_acct_series(bpa_result, "1.01.04"),
+                          _acct_series(dre_result, "3.02"))
+    for d, ig, cg in inv_pairs:
+        if ig > 0 and (ig - cg) >= 0.10:
+            inv_warn.append(
+                f"{d[:4]}: estoques +{ig * 100:.1f}% vs custo dos vendidos "
+                f"{'+' if cg >= 0 else ''}{cg * 100:.1f}% — estoque "
+                f"acumulando {(ig - cg) * 100:.1f} p.p. acima do custo "
+                f"(produção/venda sem sair pelo custo)."
+            )
+    if not inv_pairs:
+        _add_check("BPA×DRE: estoques × custo dos vendidos (YoY)", [],
+                   status="nv",
+                   detail="Sem pares de exercícios com estoques (1.01.04) "
+                          "E custo (3.02) preenchidos.")
+    else:
+        _add_check("BPA×DRE: estoques × custo dos vendidos (YoY)", inv_warn,
+                   detail="; ".join(
+                       f"{d[:4]}: estoques {ig * 100:+.1f}% · custo "
+                       f"{cg * 100:+.1f}%"
+                       for d, ig, cg in inv_pairs))
+
+    # Extra check 5: sudden net-margin jump (|Δ| > 500bps YoY).
+    margin_warn: list[str] = []
+    margins: list[tuple[str, float]] = []
+    for p in sorted(annual_periods or [],
+                    key=lambda p: str(p.get("period") or "")):
+        m = p.get("metrics") or {}
+        rev = _num_or_none(m.get("receita_liquida"))
+        lucro = _num_or_none(m.get("lucro_liquido"))
+        if rev and rev > 0 and lucro is not None:
+            margins.append((str(p.get("period") or "?")[:10],
+                            lucro / rev))
+    for i in range(1, len(margins)):
+        d_prev, m_prev = margins[i - 1]
+        d_cur, m_cur = margins[i]
+        delta_bps = (m_cur - m_prev) * 10000.0
+        if abs(delta_bps) > 500:
+            margin_warn.append(
+                f"{d_cur[:4]}: margem líquida "
+                f"{m_prev * 100:.1f}% → {m_cur * 100:.1f}% "
+                f"({delta_bps:+.0f}bps vs {d_prev[:4]}) — um salto acima "
+                "de 5 p.p. num ano pede a explicação do que mudou "
+                "(reestruturação, efeito único, reclassificação de "
+                "receita/custo)."
+            )
+    if len(margins) < 2:
+        _add_check("Margem líquida: salto > 5 p.p. (YoY)", [],
+                   status="nv",
+                   detail="Sem margem líquida computável em 2+ exercícios "
+                          "anuais.")
+    else:
+        _add_check("Margem líquida: salto > 5 p.p. (YoY)", margin_warn,
+                   detail="; ".join(
+                       f"{d[:4]}: {m * 100:.1f}%"
+                       for d, m in margins))
+
     # If no checks ran at all (all statements failed), show empty message.
     if not rows:
         return {

@@ -467,7 +467,7 @@ function toolsPop() {
   if (!root) return;
   var m = location.pathname.match(/^\/webui\/tools(?:\/([a-z-]+))?\/?$/i);
   var fam = (m && m[1] ? m[1] : 'comparacao').toLowerCase();
-  if (fam !== 'screener' && fam !== 'backtest') fam = 'comparacao';
+  if (fam !== 'screener' && fam !== 'backtest' && fam !== 'correlacao') fam = 'comparacao';
   var pill = root.querySelector('a[data-family="' + fam + '"]');
   if (!pill) return;
   _toolsNavSilent = true;
@@ -1774,16 +1774,27 @@ window.recalcFib = recalcFib;
 // ── Financials subtab: Visão Geral ──
 window.initFinVisaoGeral = function(ticker) {
   var tab = document.getElementById('tab-fin-visao-geral'); if (!tab) return;
-  fetch('/api/webui/company/' + encodeURIComponent(ticker) + '/financials-overview?_t=' + Date.now())
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
+  // [v2.1.7] THE SECTOR-MEDIAN fetch rides in PARALLEL (the Margens
+  // benchmark column — the review's ~80% pick): the medians read the
+  // payload-cached screener walk (first build is the sector's own,
+  // every later one is ⚡), and a failure simply renders no column.
+  Promise.all([
+    fetch('/api/webui/company/' + encodeURIComponent(ticker) + '/financials-overview?_t=' + Date.now())
+      .then(function(r) { return r.json(); }),
+    fetch('/api/webui/tools/comparison/medians?ticker=' + encodeURIComponent(ticker))
+      .then(function(r) { return r.json(); })
+      .catch(function() { return null; })
+  ])
+    .then(function(res) {
+      var data = res[0];
+      var medians = (res[1] && res[1].status === 'ok') ? res[1] : null;
       if (data._error) { tab.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>'; return; }
-      renderFinVisaoGeral(tab, ticker, data);
+      renderFinVisaoGeral(tab, ticker, data, medians);
     })
     .catch(function(err) { tab.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>'; });
 };
 
-function renderFinVisaoGeral(tab, ticker, data) {
+function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
   var ttm = data.ttm || null;
   var annual = data.annual || {};
   var quarterly = data.quarterly || {};
@@ -1836,6 +1847,38 @@ function renderFinVisaoGeral(tab, ticker, data) {
   // [v1.7.1 fix1] Margens: single-column rows — the trailing Δ column was
   // always "—" (margins are ratios, Δ vs year-ago isn't shown), so it's gone
   // (finRowPct1, same as the WACC/DuPont/Altman boxes).
+  // [v2.1.7] THE BENCHMARK COLUMN (the v2.1.2 review's ~80% pick): when
+  // the sector medians resolved, every Margens row that has a twin metric
+  // carries "vs o setor" — the company's number beside the MEDIAN of its
+  // whole sector (the same medians the Comparação grid's Mediana do Setor
+  // column reads), the delta painted green/red. The column only exists
+  // when the median exists (a metric the sector doesn't carry reads "—").
+  var _med = (sectorMedians && sectorMedians.medians) || {};
+  var _hasBench = !!(_med['ROE'] || _med['Marg. Líquida'] || _med['Marg. Bruta']
+                     || _med['Marg. EBITDA'] || _med['ROA']);
+  function finRowPctBench(label, value, chip, medLabel) {
+    var base = finRowPct1(label, value, chip);
+    if (!_hasBench) return base;
+    var m = _med[medLabel];
+    var cell;
+    if (m && m.fmt) {
+      var delta = null;
+      if (m.raw !== null && m.raw !== undefined && value !== null
+          && value !== undefined) delta = value - m.raw;
+      cell = '<span class="fin-bench-med" title="Mediana do setor de ' +
+        valEsc(sectorMedians.sector || '') + ' — ' + valEsc(String(medLabel)) +
+        '">' + valEsc(m.fmt) + '</span>' +
+        (delta === null ? '' : ' <span style="font-size:10px;color:' +
+          (delta >= 0 ? 'var(--color-success)' : 'var(--color-danger)') +
+          '">' + (delta >= 0 ? '+' : '−') +
+          Math.abs(delta * 100).toFixed(1).replace('.', ',') + ' p.p.</span>');
+    } else {
+      cell = '<span class="muted">—</span>';
+    }
+    // the bench cell goes INTO the row's second cell (the price-table rows
+    // are 2-col; the medians stack under the value — the mobile-safe read)
+    return base.replace('</td></tr>', ' · ' + cell + '</td></tr>');
+  }
   html += '<div class="reg-table"><div class="reg-title">Margens ' + (isTTM ? '(TTM)' : '') + '</div><table class="price-table">';
   // [WebUI 2.0.1] The ROE/ROA/ROIC rows wear the profitability ladder —
   // the SAME scheme the Retornos grid + the Resultado TTM table wear
@@ -1849,12 +1892,12 @@ function renderFinVisaoGeral(tab, ticker, data) {
   // 10–20% verde Saudável / >20% azul Forte — the same {bg, color, range}
   // chip shape; plain value when the chip is absent).
   var mchips = data.margin_chips || {};
-  html += finRowPct1('Margem Bruta', r.marg_bruta, mchips.marg_bruta);
-  html += finRowPct1('Margem EBITDA', r.marg_ebitda, mchips.marg_ebitda);
-  html += finRowPct1('Margem Operacional (EBIT)', r.marg_ebit, mchips.marg_ebit);
-  html += finRowPct1('Margem Líquida', r.marg_liquida, mchips.marg_liquida);
-  html += finRowPct1('ROE', r.roe, mchips.roe);
-  html += finRowPct1('ROA', r.roa, mchips.roa);
+  html += finRowPctBench('Margem Bruta', r.marg_bruta, mchips.marg_bruta, 'Marg. Bruta');
+  html += finRowPctBench('Margem EBITDA', r.marg_ebitda, mchips.marg_ebitda, 'Marg. EBITDA');
+  html += finRowPctBench('Margem Operacional (EBIT)', r.marg_ebit, mchips.marg_ebit, 'Marg. EBIT');
+  html += finRowPctBench('Margem Líquida', r.marg_liquida, mchips.marg_liquida, 'Marg. Líquida');
+  html += finRowPctBench('ROE', r.roe, mchips.roe, 'ROE');
+  html += finRowPctBench('ROA', r.roa, mchips.roa, 'ROA');
   html += finRowPct1('ROIC', data.roic, mchips.roic);
   html += '</table></div>';
   // [v1.7.1 fix1] Balanço: Δ column now real — latest TTM (4-quarter average
@@ -1912,6 +1955,95 @@ function renderFinVisaoGeral(tab, ticker, data) {
     html += '<div class="chart-container"><canvas id="fin-trend-chart" aria-label="Trajetória: receita, EBITDA e lucro por período"></canvas></div></div>';
   }
 
+  // ── [v2.1.7] Section 2b: Indicadores na Trajetória (the v2.1.2 review's
+  // ratio trend chart, ~100% reuse): ROE · D/E (Dívida Bruta/PL) · Giro do
+  // Ativo (Receita/Ativo) per EXERCISE — computed client-side from the same
+  // annual periods the Trajetória chart renders, one line each, the ROE
+  // answer "is ROE improving?" over the years the table can't show.
+  var annForRatios = (annualPeriods || []).slice().reverse();
+  var hasRatioTrend = annForRatios.length >= 2 && annForRatios.some(function(p) {
+    var mm = p.metrics || {};
+    return mm.lucro_liquido != null && mm.patrimonio_liquido;
+  });
+  if (hasRatioTrend) {
+    html += '<div class="chart-section fin-traj-card">';
+    html += '<div class="chart-header"><div class="reg-title">Indicadores na Trajetória (anual)</div></div>';
+    html += '<div class="chart-container"><canvas id="fin-ratios-chart" aria-label="ROE, Dívida/PL e Giro do Ativo por exercício"></canvas></div>' +
+      '<div class="muted fin-wf-note">ROE = lucro ÷ PL · D/E = dívida bruta ÷ PL · Giro = receita ÷ ativo — um por exercício anual (DFP).</div></div>';
+  }
+
+  // ── [v2.1.7] Section 2c: Qualidade dos Lucros — FCO × Lucro (the v2.1.1
+  // review's still-open pick, ~85% reuse): the FCO bars against the Lucro
+  // Líquido line per exercise — where they diverge, accruals build (lucro
+  // sem caixa); where FCO leads, the cash conversion is real.
+  var hasFcoLucro = annForRatios.length >= 2 && annForRatios.some(function(p) {
+    return (p.metrics || {}).fco != null;
+  });
+  if (hasFcoLucro) {
+    html += '<div class="chart-section fin-traj-card">';
+    html += '<div class="chart-header"><div class="reg-title">Qualidade dos Lucros — FCO × Lucro (anual)</div></div>';
+    html += '<div class="chart-container"><canvas id="fin-fco-lucro-chart" aria-label="Fluxo de caixa operacional contra lucro líquido por exercício"></canvas></div>' +
+      '<div class="muted fin-wf-note">FCO acima do lucro = caixa convertendo melhor que o resultado contábil; FCO abaixo por mais de um exercício = acumulação de accruals.</div></div>';
+  }
+
+  // ── [v2.1.7] Section 2d: Alocação de Capital (the review's FCO−FCI=FCL
+  // card, 100% reuse) + the DVA payout per exercise (the v2.1.1 pick):
+  // per year — FCO | FCI | FCL (FCO+FCI) | Proventos pagos × o lucro do
+  // exercício — where the cash went, exercise by exercise.
+  var hasAlloc = annForRatios.length > 0 && annForRatios.some(function(p) {
+    var mm = p.metrics || {};
+    return mm.fco != null || mm.fci != null;
+  });
+  var dvaRows = (data.dva_payout && data.dva_payout.rows) || [];
+  if (hasAlloc || dvaRows.length) {
+    html += '<div class="reg-table fin-alloc-card">';
+    html += '<div class="fin-trend-head"><div class="reg-title">Alocação de Capital (anual)' +
+      (dvaRows.length ? ' + Distribuição por Exercício' : '') + '</div></div>';
+    html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+      '<th>Exercício</th><th class="th-num">FCO</th><th class="th-num">FCI</th>' +
+      '<th class="th-num">FCL (FCO+FCI)</th>' +
+      (dvaRows.length ? '<th class="th-num">JCP</th><th class="th-num">Dividendos</th><th class="th-num">Retidos</th><th class="th-num">Payout</th>' : '') +
+      '</tr></thead><tbody>';
+    annForRatios.forEach(function(p) {
+      var mm = p.metrics || {};
+      var fcl = numAdd(mm.fco, mm.fci);
+      html += '<tr><td class="cart-name">' + esc(String(p.period || '')) + '</td>' +
+        '<td class="val-val">' + fmtCompact(mm.fco) + '</td>' +
+        '<td class="val-val">' + fmtCompact(mm.fci) + '</td>' +
+        '<td class="val-val"' + (fcl !== null && fcl < 0 ? ' style="color:var(--color-danger)"' : '') + '>' +
+        fmtCompact(fcl) + '</td>';
+      var dv = null;
+      for (var i = 0; i < dvaRows.length; i++) {
+        if (String(dvaRows[i].year) === String(p.year || (p.period || ''))) { dv = dvaRows[i]; break; }
+      }
+      if (dvaRows.length) {
+        html += '<td class="val-val">' + (dv && dv.jcp != null ? valNumHtml(fmtCompact(dv.jcp)) : '<span class="muted">—</span>') + '</td>' +
+          '<td class="val-val">' + (dv && dv.dividendos != null ? valNumHtml(fmtCompact(dv.dividendos)) : '<span class="muted">—</span>') + '</td>' +
+          '<td class="val-val">' + (dv && dv.retidos != null ? valNumHtml(fmtCompact(dv.retidos)) : '<span class="muted">—</span>') + '</td>' +
+          '<td class="val-val">' + (dv && dv.payout != null ? valNumHtml((dv.payout * 100).toFixed(1).replace('.', ',') + '%') : '<span class="muted">—</span>') + '</td>';
+      }
+      html += '</tr>';
+    });
+    // DVA years the annual table doesn't carry (older/other basis).
+    dvaRows.forEach(function(dv) {
+      var known = annForRatios.some(function(p) {
+        return String(p.year || (p.period || '')) === String(dv.year);
+      });
+      if (known) return;
+      html += '<tr><td class="cart-name">' + esc(String(dv.year)) + '</td>' +
+        '<td class="val-val"><span class="muted">—</span></td>' +
+        '<td class="val-val"><span class="muted">—</span></td>' +
+        '<td class="val-val"><span class="muted">—</span></td>' +
+        '<td class="val-val">' + (dv.jcp != null ? valNumHtml(fmtCompact(dv.jcp)) : '<span class="muted">—</span>') + '</td>' +
+        '<td class="val-val">' + (dv.dividendos != null ? valNumHtml(fmtCompact(dv.dividendos)) : '<span class="muted">—</span>') + '</td>' +
+        '<td class="val-val">' + (dv.retidos != null ? valNumHtml(fmtCompact(dv.retidos)) : '<span class="muted">—</span>') + '</td>' +
+        '<td class="val-val">' + (dv.payout != null ? valNumHtml((dv.payout * 100).toFixed(1).replace('.', ',') + '%') : '<span class="muted">—</span>') + '</td></tr>';
+    });
+    html += '</tbody></table></div>';
+    html += '<div class="muted fin-wf-note">FCL = FCO + FCI (o caixa livre depois de investir) — o que sobrou paga dividendo, abate dívida ou vira caixa. JCP/Dividendos/Retidos vêm do DVA de cada exercício; Payout = (JCP + Dividendos) ÷ lucro líquido do exercício.</div>';
+    html += '</div>';
+  }
+
   // ── Section 3: Tendência table — Anual | Trimestral ──
   // [v1.7.1 fix1] Was "Quarterly Trend" (quarterly-only, English title).
   // Now PT-BR and driven by the same shared toggle: Anual = 10 DFP years with
@@ -1924,13 +2056,39 @@ function renderFinVisaoGeral(tab, ticker, data) {
     html += '</div>';
   }
 
-  // ── Section 4: Análise de Risco — WACC + DuPont + Altman Z ──
+  // ── Section 4: Análise de Risco — WACC (what-if) + DuPont + Altman Z ──
   // [WebUI v1.3 fix 2] Single-column tables — the old trailing Δ column was
   // always "—" in these boxes, so it is gone (finRow1/finRowPct1 helpers).
-  html += '<div class="preco-grid">';
-  html += '<div class="reg-table"><div class="reg-title">WACC</div><table class="price-table">';
-  html += finRowPct1('WACC', ratios.wacc);
-  html += '</table></div>';
+  // [v2.1.7] THE WACC WHAT-IF (the v2.1.2 review's ~60% pick): the card
+  // grew an interactive calculator — the official WACC rides the head, the
+  // inputs (Ke · Kd · IR · % dívida) re-compute WACC LIVE client-side from
+  // the weighted average, and the verdict line reads it against the ROIC
+  // (valor criado quando ROIC > WACC). The inputs pre-fill from the
+  // registry's own components when the payload carries them.
+  var wc = data.wacc_components || null;
+  var waccOfficial = ratios.wacc;
+  var roicVal = data.roic;
+  html += '<div class="reg-table fin-wacc-card">';
+  html += '<div class="reg-title">WACC' +
+    (waccOfficial !== null && waccOfficial !== undefined
+       ? ' — oficial ' + (waccOfficial * 100).toFixed(2).replace('.', ',') + '%' : '') +
+    ' <span class="val-info" title="WACC = Ke × E/(D+E) + Kd × (1−IR) × D/(D+E) — o custo do capital que o ROIC precisa superar para criar valor. Mexa nos inputs e o WACC recalcula na hora.">ⓘ</span></div>';
+  html += '<div class="fin-wacc-inputs">' +
+    '<label>Ke %<input type="number" id="wacc-ke" step="0.1" min="0" max="100" value="' +
+      ((wc && wc.coe != null ? wc.coe * 100 : 15).toFixed(1)) + '"></label>' +
+    '<label>Kd %<input type="number" id="wacc-kd" step="0.1" min="0" max="100" value="' +
+      ((wc && wc.kd != null ? wc.kd * 100 : 10).toFixed(1)) + '"></label>' +
+    '<label>IR %<input type="number" id="wacc-tax" step="0.5" min="0" max="100" value="34.0"></label>' +
+    '<label>% Dívida<input type="number" id="wacc-dw" step="1" min="0" max="100" value="' +
+      ((wc && wc.d_weight != null ? wc.d_weight * 100 : 0).toFixed(0)) + '"></label>' +
+    '</div>';
+  html += '<table class="price-table" style="margin-top:8px;">' +
+    '<tr><td>WACC (what-if)</td><td class="val" id="wacc-whatif-val" style="font-weight:700;">—</td></tr>' +
+    (roicVal !== null && roicVal !== undefined
+       ? '<tr><td>ROIC vs WACC</td><td class="val" id="wacc-roic-verdict">—</td></tr>' : '') +
+    '</table>';
+  html += '<div class="muted fin-wf-note">O what-if recalcula na hora (sem salvar) — compara com o oficial no título; o ROIC precisa superar o WACC para criar valor.</div>';
+  html += '</div>';
   html += '<div class="reg-table"><div class="reg-title">DuPont ROE</div><table class="price-table">';
   // [WebUI v2.0.2] The DuPont Margem Líquida wears the margins ladder too
   // ("financeiro and other margins" — margin_chips.dupont_marg_liquida).
@@ -2004,6 +2162,137 @@ function renderFinVisaoGeral(tab, ticker, data) {
     renderFinTrajChart(tab);
     renderFinTrendTable(tab);
   }
+  // [v2.1.7] the two new chart cards + the WACC calculator.
+  if (hasRatioTrend) renderFinRatiosChart(tab);
+  if (hasFcoLucro) renderFinFcoLucroChart(tab);
+  initFinWaccWhatIf(tab, waccOfficial, roicVal);
+}
+
+// ── [v2.1.7] Indicadores na Trajetória — ROE · D/E · Giro per year ──────
+function renderFinRatiosChart(tab) {
+  var canvas = document.getElementById('fin-ratios-chart');
+  if (!canvas) return;
+  var periods = ((tab._finPeriod && tab._finPeriod.annual) || [])
+    .slice().reverse();   // oldest-first
+  if (!periods.length) return;
+  var labels = periods.map(function(p) { return p.period || ''; });
+  function series(fn) {
+    return periods.map(function(p) {
+      var v = fn(p.metrics || {});
+      return (v === null || v === undefined || !isFinite(v)) ? null : v * 100;
+    });
+  }
+  var roe = series(function(mm) {
+    return (mm.lucro_liquido != null && mm.patrimonio_liquido)
+      ? mm.lucro_liquido / mm.patrimonio_liquido : null; });
+  var de = series(function(mm) {
+    return (mm.divida_bruta != null && mm.patrimonio_liquido)
+      ? mm.divida_bruta / mm.patrimonio_liquido : null; });
+  var giro = series(function(mm) {
+    return (mm.receita_liquida != null && mm.ativo_total)
+      ? mm.receita_liquida / mm.ativo_total : null; });
+  var th = chartTheme();
+  if (canvas._chart) canvas._chart.destroy();
+  canvas._chart = new Chart(canvas.getContext('2d'), {
+    type: 'line',
+    data: { labels: labels, datasets: [
+      { label: 'ROE (%)', data: roe, borderColor: '#0d9488', backgroundColor: '#0d9488',
+        borderWidth: 2, pointRadius: 3, tension: 0.25, fill: false, spanGaps: true },
+      { label: 'D/E — dívida ÷ PL (%)', data: de, borderColor: '#dc2626', backgroundColor: '#dc2626',
+        borderWidth: 2, pointRadius: 3, tension: 0.25, fill: false, spanGaps: true },
+      { label: 'Giro do ativo (%)', data: giro, borderColor: '#f59e0b', backgroundColor: '#f59e0b',
+        borderWidth: 2, pointRadius: 3, tension: 0.25, fill: false, spanGaps: true },
+    ] },
+    options: { responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      scales: { x: { grid: { color: th.grid }, ticks: { color: th.text } },
+                y: { grid: { color: th.grid }, ticks: { color: th.text,
+                  callback: function(v) { return Number(v).toFixed(0) + '%'; } } } },
+      plugins: { legend: { display: true, position: 'top' },
+        tooltip: { callbacks: { label: function(ctx) {
+          return ctx.dataset.label.split(' (')[0] + ': ' +
+            Number(ctx.parsed.y).toFixed(1).replace('.', ',') + '%';
+        } } } }
+    }
+  });
+}
+
+// ── [v2.1.7] Qualidade dos Lucros — FCO (bars) × Lucro Líquido (line) ───
+function renderFinFcoLucroChart(tab) {
+  var canvas = document.getElementById('fin-fco-lucro-chart');
+  if (!canvas) return;
+  var periods = ((tab._finPeriod && tab._finPeriod.annual) || [])
+    .slice().reverse();
+  if (!periods.length) return;
+  var labels = periods.map(function(p) { return p.period || ''; });
+  var fco = periods.map(function(p) {
+    var v = (p.metrics || {}).fco;
+    return v == null ? null : v / 1e6; });
+  var lucro = periods.map(function(p) {
+    var v = (p.metrics || {}).lucro_liquido;
+    return v == null ? null : v / 1e6; });
+  var th = chartTheme();
+  if (canvas._chart) canvas._chart.destroy();
+  canvas._chart = new Chart(canvas.getContext('2d'), {
+    type: 'bar',
+    data: { labels: labels, datasets: [
+      { label: 'FCO (R$ mi)', data: fco, backgroundColor: '#0d9488',
+        borderWidth: 0, order: 2 },
+      { label: 'Lucro Líquido (R$ mi)', data: lucro, type: 'line',
+        borderColor: '#a855f7', backgroundColor: '#a855f7',
+        borderWidth: 2, pointRadius: 3, tension: 0.25, fill: false,
+        spanGaps: true, order: 1 },
+    ] },
+    options: { responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      scales: { x: { grid: { color: th.grid }, ticks: { color: th.text } },
+                y: { grid: { color: th.grid }, ticks: { color: th.text,
+                  callback: function(v) { return 'R$ ' + Number(v).toFixed(0) + ' mi'; } } } },
+      plugins: { legend: { display: true, position: 'top' } }
+    }
+  });
+}
+
+// ── [v2.1.7] THE WACC WHAT-IF — the live client-side calculator ──────────
+function initFinWaccWhatIf(tab, waccOfficial, roicVal) {
+  var ke = document.getElementById('wacc-ke');
+  var kd = document.getElementById('wacc-kd');
+  var tax = document.getElementById('wacc-tax');
+  var dw = document.getElementById('wacc-dw');
+  var out = document.getElementById('wacc-whatif-val');
+  var verdict = document.getElementById('wacc-roic-verdict');
+  if (!ke || !kd || !tax || !dw || !out) return;
+
+  function recompute() {
+    function num(el) {
+      var v = parseFloat(String(el.value).replace(',', '.'));
+      return isFinite(v) ? v : null;
+    }
+    var kKe = num(ke), kKd = num(kd), kTax = num(tax), kDw = num(dw);
+    if (kKe === null || kKd === null || kTax === null || kDw === null) {
+      out.textContent = '—';
+      if (verdict) verdict.textContent = '—';
+      return;
+    }
+    var e = Math.max(0, Math.min(100, 100 - kDw)) / 100;
+    var d = Math.max(0, Math.min(100, kDw)) / 100;
+    var wacc = (kKe / 100) * e + (kKd / 100) * (1 - kTax / 100) * d;
+    out.textContent = (wacc * 100).toFixed(2).replace('.', ',') + '%';
+    if (verdict && roicVal !== null && roicVal !== undefined) {
+      var dPct = (roicVal - wacc) * 100;
+      verdict.innerHTML = '<span style="color:' +
+        (dPct >= 0 ? 'var(--color-success)' : 'var(--color-danger)') +
+        '">' + (dPct >= 0 ? '✓ cria valor' : '⚠ destrói valor') +
+        '</span> <span class="muted" style="font-size:11px;">(ROIC ' +
+        (roicVal * 100).toFixed(1).replace('.', ',') + '% ' +
+        (dPct >= 0 ? 'acima' : 'abaixo') + ' do WACC what-if por ' +
+        Math.abs(dPct).toFixed(1).replace('.', ',') + ' p.p.)</span>';
+    }
+  }
+  [ke, kd, tax, dw].forEach(function(el) {
+    el.addEventListener('input', recompute);
+  });
+  recompute();
 }
 
 // ── [v1.7.1] DRE waterfall: Receita → Lucro Líquido ──
@@ -5086,6 +5375,33 @@ function valSectionHtml(sec) {
       '</div>';
   }
 
+  // [v2.1.7] CONSISTÊNCIA — the "é pagador confiável?" read (openai's
+  // v2.1.1 pick, ~95% reuse): the classification badge (crescimento
+  // consistente · estável · irregular · redução) + the CAGR 3A/5A ·
+  // streak · volatilidade · mix Dividendo × JCP inline line — the same
+  // card shape the Sustentabilidade badge strip wears.
+  if (t === 'consistencia') {
+    var VOCAB_CLS = {
+      'crescimento consistente': 'verde',
+      'estável': 'azul',
+      'irregular': 'amarelo',
+      'redução': 'vermelho'
+    };
+    var cls = sec.classification || '';
+    var tone = VOCAB_CLS[cls] || 'sem';
+    var cnums = (sec.nums || []).join(' · ');
+    return '<div class="val-section"><div class="reg-title">' +
+      valEsc(sec.title || '') + '</div>' +
+      '<div class="sust-card">' +
+      '<span class="sust-badge sust-badge-' + esc(tone) + '" title="' +
+      valEsc(sec.classification_note || cls) + '">' + valEsc(cls || '—') +
+      '</span>' +
+      '<span class="sust-nums">' + (cnums || '—') + '</span></div>' +
+      (sec.classification_note
+        ? '<div class="val-note">' + valEsc(sec.classification_note) + '</div>' : '') +
+      '</div>';
+  }
+
   return '';
 }
 
@@ -7439,6 +7755,8 @@ function initToolsPage() {
   // its own picker + ?b= deep link, same boot pattern).
   initScreener();
   initBacktestTool();
+  // [v2.1.7] Correlação — the fourth tool (the ativos × macro matrix).
+  initCorrelacaoTool();
 
   if (!input || !drop) return;
 
@@ -7488,6 +7806,218 @@ function initToolsPage() {
   cmpRenderChips();
   if (cmpState.tickers.length >= 2) cmpLoad(); else cmpShowEmpty();
 }
+
+// ═══ [v2.1.7] FERRAMENTAS → CORRELAÇÃO — ativos × macro ════════════════════
+// The ativos × macro correlation matrix (openai's v2.1.1 pick — the
+// user's call: "this one, i actually belive should go to 🧰
+// Ferramentas"): 2-4 tickers × the macro series the SGS sync carries,
+// Pearson over monthly returns, windows 1A/2A/3A/5A — pills re-fetch
+// server-side, the picker rides the comparison's own search endpoint.
+var corrState = { tickers: [], window: 2, gen: 0, data: null };
+
+window.corrFocusPicker = function() {
+  var el = document.getElementById('corr-search');
+  if (el) { try { el.focus(); } catch (e) {} }
+};
+
+function initCorrelacaoTool() {
+  // the ?c= deep link (dots, the ?t= convention).
+  try {
+    var q = new URLSearchParams(window.location.search).get('c') || '';
+    q.toUpperCase().split('.').forEach(function(tk) {
+      if (/^[A-Z0-9]{4,6}$/.test(tk) && corrState.tickers.length < 4 &&
+          corrState.tickers.indexOf(tk) < 0) corrState.tickers.push(tk);
+    });
+  } catch (e) { /* noop */ }
+  var input = document.getElementById('corr-search');
+  var drop = document.getElementById('corr-dropdown');
+  if (!input || !drop) return;
+  var debounce = null;
+  input.addEventListener('input', function() {
+    clearTimeout(debounce);
+    if (drop._abort) { try { drop._abort.abort(); } catch (e) {} }
+    var q = input.value.trim();
+    if (!q) { drop.hidden = true; drop._items = null; return; }
+    debounce = setTimeout(function() {
+      drop._abort = (typeof AbortController !== 'undefined')
+        ? new AbortController() : null;
+      fetch('/api/webui/tools/comparison/search?q=' + encodeURIComponent(q),
+            drop._abort ? { signal: drop._abort.signal } : {})
+        .then(function(r) { return r.json(); })
+        .then(function(d) { corrDropRender(drop, (d && d.results) || []); })
+        .catch(function(err) {
+          if (err && err.name === 'AbortError') return;
+          drop.hidden = true; drop._items = null;
+        });
+    }, 250);
+  });
+  input.addEventListener('keydown', function(ev) {
+    if (ev.key !== 'Enter') return;
+    ev.preventDefault();
+    var items = drop._items || [];
+    if (items.length) corrAddTicker(items[0].ticker);
+    else corrAddTicker(input.value.trim().toUpperCase());
+    input.value = ''; drop.hidden = true; drop._items = null;
+  });
+  document.addEventListener('click', function(ev) {
+    if (drop && !drop.hidden && drop.parentNode &&
+        !drop.parentNode.contains(ev.target)) {
+      drop.hidden = true; drop._items = null;
+    }
+  });
+  corrRenderChips();
+  if (corrState.tickers.length >= 2) corrLoad(); else corrShowEmpty();
+}
+
+function corrDropRender(drop, items) {
+  drop._items = items;
+  var html = '';
+  items.forEach(function(it) {
+    var already = corrState.tickers.indexOf(it.ticker) >= 0;
+    html += '<button type="button" class="cmp-drop-item' +
+      (already ? ' added' : '') + '" data-tk="' + esc(it.ticker) + '">' +
+      '<span class="cmp-drop-tk">' + esc(it.ticker) + '</span>' +
+      '<span class="cmp-drop-name">' + esc(it.name || '') + '</span>' +
+      (already ? '<span class="cmp-drop-added">na correlação</span>' : '') +
+      '</button>';
+  });
+  drop.innerHTML = html;
+  drop.hidden = false;
+  Array.prototype.forEach.call(drop.querySelectorAll('.cmp-drop-item'), function(btn) {
+    btn.addEventListener('click', function() {
+      corrAddTicker(btn.getAttribute('data-tk') || '');
+      var input = document.getElementById('corr-search');
+      if (input) input.value = '';
+      drop.hidden = true; drop._items = null;
+    });
+  });
+}
+
+function corrAddTicker(tk) {
+  tk = String(tk || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{4,6}$/.test(tk) || corrState.tickers.indexOf(tk) >= 0 ||
+      corrState.tickers.length >= 4) return;
+  corrState.tickers.push(tk);
+  corrRenderChips();
+  corrLoad();
+}
+
+window.corrRemoveTicker = function(tk) {
+  var i = corrState.tickers.indexOf(tk);
+  if (i >= 0) corrState.tickers.splice(i, 1);
+  corrRenderChips();
+  if (corrState.tickers.length >= 2) corrLoad(); else corrShowEmpty();
+};
+
+function corrRenderChips() {
+  var box = document.getElementById('corr-chips');
+  if (!box) return;
+  box.innerHTML = corrState.tickers.map(function(tk) {
+    return '<span class="cmp-chip"><span class="cmp-chip-dot"></span>' +
+      esc(tk) +
+      '<button type="button" class="cmp-chip-x" aria-label="Remover ' + esc(tk) +
+      '" onclick="corrRemoveTicker(\'' + esc(tk) + '\')">✕</button></span>';
+  }).join('');
+}
+
+function corrShowEmpty() {
+  var box = document.getElementById('corr-result');
+  if (!box) return;
+  var empty = document.getElementById('corr-empty');
+  box.innerHTML = '';
+  if (empty) box.appendChild(empty);
+}
+
+function corrSetWindow(w) {
+  if (w === corrState.window) return;
+  corrState.window = w;
+  corrLoad();
+}
+
+function corrLoad() {
+  var box = document.getElementById('corr-result');
+  if (!box) return;
+  if (corrState.tickers.length < 2) { corrShowEmpty(); return; }
+  var gen = ++corrState.gen;
+  box.innerHTML = '<span class="loading">⏳ Calculando correlações…</span>';
+  fetch('/api/webui/tools/correlacao?tickers=' +
+        encodeURIComponent(corrState.tickers.join(',')) +
+        '&window=' + corrState.window)
+    .then(function(r) { return r.json(); })
+    .then(function(j) {
+      if (gen !== corrState.gen) return;
+      corrRender(j);
+    })
+    .catch(function(err) {
+      if (gen !== corrState.gen) return;
+      box.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
+    });
+}
+
+function corrCellBg(r) {
+  // teal = positive, red = negative, alpha = |r| (the heatmap read).
+  if (r === null || r === undefined) return '';
+  var a = Math.min(0.85, Math.abs(r) * 0.85 + 0.06).toFixed(2);
+  return r >= 0 ? 'rgba(13,148,136,' + a + ')' : 'rgba(220,38,38,' + a + ')';
+}
+
+function corrRender(j) {
+  var box = document.getElementById('corr-result');
+  if (!box) return;
+  if (j._error || j.status === 'error') {
+    box.innerHTML = '<div class="error">' +
+      esc(j._error || j.error || 'Erro.') + '</div>';
+    return;
+  }
+  corrState.data = j;
+  var keys = j.keys || [];
+  var labels = j.labels || {};
+  var hints = j.hints || {};
+  var isMacro = j.is_macro || {};
+  var months = j.months || {};
+  var html = '<div class="cart-sec-head"><h3>🔗 Matriz de correlação — retornos mensais</h3>' +
+    '<div class="prov-pills">' +
+    [1, 2, 3, 5].map(function(w) {
+      return '<button type="button" class="prov-pill' +
+        (j.window === w ? ' active' : '') + '" onclick="corrSetWindow(' + w + ')"' +
+        ' title="Janela de ' + (w === 5 ? 'tudo (5A+)' : w + ' ano(s)') + '">' +
+        (w === 5 ? '5A' : w + 'A') + '</button>';
+    }).join('') + '</div></div>';
+  html += '<div class="cart-table-wrap"><table class="val-table corr-matrix"><thead><tr><th>' +
+    (j.window_label || '') + '</th>';
+  keys.forEach(function(ck) {
+    html += '<th class="th-num" title="' + valEsc(hints[ck] || ck) + '">' +
+      valEsc(labels[ck] || ck) + '</th>';
+  });
+  html += '</tr></thead><tbody>';
+  keys.forEach(function(rk, ri) {
+    html += '<tr><td class="cart-name" title="' +
+      valEsc(hints[rk] || rk) + ' · ' + (months[rk] || 0) + ' meses">' +
+      valEsc(labels[rk] || rk) +
+      (isMacro[rk] ? ' <span class="muted" style="font-size:10px;">macro</span>' : '') +
+      '</td>';
+    (j.matrix[ri] || []).forEach(function(cell) {
+      var r = cell.r;
+      html += '<td class="val-val corr-cell" style="' +
+        (r !== null && r !== undefined
+           ? 'background:' + corrCellBg(r) + ';color:' +
+             (Math.abs(r) > 0.55 ? '#fff' : 'inherit') + ';'
+           : '') + '" title="r = ' + valEsc(cell.text) + ' · ' +
+        (cell.n || 0) + ' meses em comum">' +
+        valEsc(cell.text) + '</td>';
+    });
+    html += '</tr>';
+  });
+  html += '</tbody></table></div>';
+  if ((j.notes || []).length) {
+    html += '<ul class="cart-notes-list">' +
+      j.notes.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+      '</ul>';
+  }
+  box.innerHTML = html;
+}
+window.corrSetWindow = corrSetWindow;
+
 
 function cmpDropSearch(drop, q) {
   // [v2.0.12] qwen's roadmap item — the 250ms debounce was already
@@ -11006,7 +11536,7 @@ function initCarteiraPage() {
     else loadDirectory();
   }
 
-  function reload() { loadState(); loadLevel(); }
+  function reload() { st.sustMemo = null; loadState(); loadLevel(); }
 
   // ── notes ──────────────────────────────────────────────────────────────
   // [v1.22] Three layers: the degraded-store banner (sticky — it is a
@@ -11162,7 +11692,15 @@ function initCarteiraPage() {
       '</div>';
   }
 
-  // ── 👤 L1: inside a user (KPIs + account cards) ────────────────────────
+  // ── 👤 L1: inside a user (KPIs + SUBTABS: 🏦 Contas · 🧾 IR) ────────────
+  // [v2.1.7] THE SUBTABS (the user's ask: "IR, i think we should add a
+  // subtab for IR instead of that collapsive table, that will open the
+  // possibility to add other subtabs and split IR if it gets bigger with
+  // more functions"): the v1.22.2 <details> collapsible is retired —
+  // the user level wears the same subtab bar pattern the app's other
+  // levels speak (🇧🇷 Portuguese labels, the .subtab-nav button styles).
+  // The tab rides st.userTab (survives re-renders and account switches;
+  // the URL keeps the level — the tab is a view choice, not a place).
   function renderUserPage() {
     var box = $('cart-level');
     var d = st.dir || {};
@@ -11190,27 +11728,40 @@ function initCarteiraPage() {
         tooltip: 'Vendas já efetuadas: (preço de venda − PM) × quantidade − taxas' },
     ];
     var html = '<div class="cart-kpis">' + valKpisHtml(kpis) + '</div>';
-    html += '<div class="cart-sec-head"><h3>🏦 Contas de ' + esc(u.name) + '</h3>' +
-      '<button class="cart-btn primary" data-act="account">➕ Nova conta</button></div>';
-    if (!(u.accounts || []).length) {
-      html += emptyGuide('no_accounts');
+    // the subtab bar — Contas (the default) · IR (the v1.22.2
+    // collapsible's own content, lazily fetched on first open exactly
+    // as the <details> did — the walk replays the user's whole history).
+    var tab = st.userTab || 'accounts';
+    var tabs = [
+      { key: 'accounts', label: '🏦 Contas',
+        title: 'As contas do usuário — posições e transações por conta' },
+      { key: 'ir', label: '🧾 IR',
+        title: 'Imposto de renda mês a mês (swing × day trade, estimativa) — DARFs, pagamentos e a memória de cálculo' }
+    ];
+    html += '<div class="subtab-nav" role="tablist">' + tabs.map(function(t) {
+      return '<button type="button" role="tab" class="subtab-btn' +
+        (t.key === tab ? ' active' : '') +
+        '" data-usertab="' + esc(t.key) + '" aria-selected="' +
+        (t.key === tab) + '" title="' + esc(t.title) + '">' +
+        esc(t.label) + '</button>';
+    }).join('') + '</div>';
+    if (tab === 'ir') {
+      // the IR pane — the same #cart-ir-body contract loadIR/renderIR
+      // own (the year selector, the month table, the DARF lifecycle,
+      // the 💳 payments dialog, the 🔍 vendas drill-down).
+      html += '<div class="cart-ir cart-ir-subtab">' +
+        '<div id="cart-ir-body"><span class="loading">⏳ Carregando…</span></div></div>';
     } else {
-      html += '<div class="cart-ucard-grid">' + u.accounts.map(accountCard).join('') + '</div>';
+      html += '<div class="cart-sec-head"><h3>🏦 Contas de ' + esc(u.name) + '</h3>' +
+        '<button class="cart-btn primary" data-act="account">➕ Nova conta</button></div>';
+      if (!(u.accounts || []).length) {
+        html += emptyGuide('no_accounts');
+      } else {
+        html += '<div class="cart-ucard-grid">' + u.accounts.map(accountCard).join('') + '</div>';
+      }
     }
-    // [v1.22.2] IR mês a mês — collapsed by default, lazy-loaded on
-    // first open (the walk replays the user's whole history).
-    html += '<details id="cart-ir" class="cart-ir">' +
-      '<summary>🧾 IR — mês a mês (swing × day trade, estimativa)</summary>' +
-      '<div id="cart-ir-body"><span class="loading">⏳ Carregando…</span></div></details>';
     box.innerHTML = html;
-    var irBox = $('cart-ir');
-    if (irBox) irBox.addEventListener('toggle', onIrToggle);
-  }
-
-  function onIrToggle() {
-    var box = $('cart-ir');
-    if (!box || !box.open) return;
-    loadIR();
+    if (tab === 'ir') loadIR();
   }
 
   function loadIR() {
@@ -12745,8 +13296,13 @@ function initCarteiraPage() {
           'title="Limpar o filtro de mês (o seletor de ano segue como está)">' +
           fmtMonth(_provFilterState.month) + ' ✕</button>'
         : '';
+      // [v2.1.7] THE PICKER MOVES BESIDE THE TABLE NAME (the user's ask:
+      // "move the selection box with Ano … right after the table name") —
+      // the label rides IMMEDIATELY after the title (the .cart-year-beside
+      // modifier drops the margin-left:auto push that pinned it to the
+      // page's right edge), the drill-down chip right after it.
       html += '<div class="cart-sec-head"><h3>📋 Eventos recebidos' + evNote + '</h3>' +
-        '<label class="cart-year-picker">Ano ' +
+        '<label class="cart-year-picker cart-year-beside">Ano ' +
         '<select id="prov-year-sel">' +
         '<option value="">' + (j.events_year ? 'Tudo' : 'Tudo ✓') + '</option>' +
         (j.events_years || []).map(function(y) {
@@ -12956,16 +13512,33 @@ function initCarteiraPage() {
   //    lucro × FCO read of the CURRENTLY-HELD book (every payer wearing
   //    the coverage badge, weighted by the position — a red badge on 2%
   //    of the book is not the same risk as on 25%).
-  function loadProvSust() {
+  //    [v2.1.7] THE TAB MEMO (the user's report: "takes a while to
+  //    calculate and everytime i go to that tab, it calculates again"):
+  //    the payload is memoized per SCOPE for the session (st.sustMemo —
+  //    the same memo pattern st.txRows uses): a re-open renders
+  //    INSTANTLY from the memo, no spinner, no re-walk. The memo busts
+  //    on a scope switch (different key), on a reload (reload()), or on
+  //    the 🔄 Atualizar button (force). The server side already runs on
+  //    the per-ticker webui_payloads cache — the memo only kills the
+  //    repeat VISIT cost (the replay + the quotes + the recv-12m walk
+  //    on every click).
+  function loadProvSust(force) {
     var pane = $('cart-prov-sust');
     if (!pane) return;
-    var gen = (st.provSustGen = (st.provSustGen || 0) + 1);
     var wantScope = scopeStr();
+    if (!force && st.sustMemo && st.sustMemo.scope === wantScope &&
+        st.sustMemo.j) {
+      renderProvSust(st.sustMemo.j);
+      return;
+    }
+    var gen = (st.provSustGen = (st.provSustGen || 0) + 1);
     pane.innerHTML = '<span class="loading">⏳ Calculando sustentabilidade…</span>';
     api('GET', '/sustentabilidade?scope=' + encodeURIComponent(wantScope))
       .then(function(res) {
         if (gen !== st.provSustGen || scopeStr() !== wantScope) return;
-        renderProvSust(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
+        var j = res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' };
+        if (res.ok && j && !j._error) st.sustMemo = { scope: wantScope, j: j };
+        renderProvSust(j);
       })
       .catch(function(err) {
         if (gen !== st.provSustGen || scopeStr() !== wantScope) return;
@@ -12995,15 +13568,25 @@ function initCarteiraPage() {
     var c = j.counts || {};
     var html = '<div class="home-note">🎯 <b>' + (c.vermelho || 0) + ' de ' +
       (c.total || 0) + '</b> em vermelho · <b>' + (c.verde || 0) + '</b> verdes' +
-      ' <span class="muted">(payout = DPA ÷ lucro por ação — o peso é o da posição)</span></div>';
+      ' <span class="muted">(payout = DPA ÷ lucro por ação — o peso é o da posição)</span>' +
+      ' <button class="cart-btn" data-sust-refresh title="Recalcular agora (o memo da aba descarta o resultado anterior)">🔄 Atualizar</button></div>';
     var rows = j.rows || [];
     if (rows.length) {
       html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
         '<th>Ticker</th><th>Nome</th><th class="th-num">Peso</th>' +
         '<th title="O veredicto do payout × lucro × FCO — passe o mouse">Sustentabilidade</th>' +
-        '<th class="th-num" title="DPA ÷ lucro por ação (12 meses)">Payout</th>' +
+        // [v2.1.7] the Payout column wears the user's own Google-Sheets
+        // ladder (skills/_colors/payout.py — the same chip the Comparação
+        // grid's Payout column reads): the 8-band conditional formatting,
+        // the range on the tooltip.
+        '<th class="th-num" title="DPA ÷ lucro por ação (12 meses) — a faixa é a sua planilha (passe o mouse)">Payout</th>' +
         '<th class="th-num" title="Distribuição estimada ÷ fluxo de caixa operacional">Cobertura FCO</th>' +
         '<th class="th-num">Lucro 12m</th>' +
+        // [v2.1.7] THE TOTAL PAYOUT AMOUNT column (the user's ask: "add a
+        // column after Lucro 12m to display the amount is total payout")
+        // — payout × lucro: the R$ the company distributed in the last
+        // 12 months.
+        '<th class="th-num" title="Total distribuído 12m — payout × lucro líquido (o DVA total)">Distribuição 12m</th>' +
         '<th class="th-num">Recebido 12m</th></tr></thead><tbody>' +
         rows.map(function(r) {
           return '<tr>' +
@@ -13013,11 +13596,13 @@ function initCarteiraPage() {
             '<td class="val-val">' + esc(r.weight_br || '—') + '</td>' +
             '<td>' + (r.has_data ? sustBadgeHtml(r.badge, r.note)
                                 : sustBadgeHtml(null, r.note)) + '</td>' +
-            '<td class="val-val">' + (r.payout_br ? valNumHtml(r.payout_br)
+            '<td class="val-val">' + (r.payout_br ? valChipHtml(r.payout_chip, r.payout_br)
               : '<span class="muted">—</span>') + '</td>' +
             '<td class="val-val">' + (r.cobertura_fco_br ? esc(r.cobertura_fco_br)
               : '<span class="muted">—</span>') + '</td>' +
             '<td class="val-val">' + (r.lucro_liquido_br ? valNumHtml(r.lucro_liquido_br)
+              : '<span class="muted">—</span>') + '</td>' +
+            '<td class="val-val">' + (r.distribuicao_est_br ? valNumHtml(r.distribuicao_est_br)
               : '<span class="muted">—</span>') + '</td>' +
             '<td class="val-val">' + (r.recv12_br ? valNumHtml(r.recv12_br)
               : '<span class="muted">—</span>') + '</td></tr>';
@@ -16429,9 +17014,29 @@ function initCarteiraPage() {
     var el = e.target && e.target.closest ? e.target.closest(
       '[data-act],[data-nav],[data-view],[data-eu],[data-du],[data-aw],' +
       '[data-ea],[data-da],[data-qb],[data-qs],[data-et],[data-dt],[data-un],' +
-      '[data-ef],[data-df],[data-pd],[data-dclose],[data-rt],[data-rd],[data-re],[data-rp],' +
+      '[data-ef],[data-df],[data-pd],[data-usertab],[data-sust-refresh],[data-dclose],[data-rt],[data-rd],[data-re],[data-rp],' +
       '.cart-ucard') : null;
     if (!el) return;
+
+    // [v2.1.7] the 🔄 Atualizar button on the 🌱 Sustentabilidade pane —
+    // a forced refetch that bypasses (and replaces) the tab memo.
+    if (el.hasAttribute('data-sust-refresh')) {
+      st.sustMemo = null;
+      loadProvSust(true);
+      return;
+    }
+
+    // [v2.1.7] the 👤 user level's SUBTAB bar (🏦 Contas ↔ 🧾 IR): the
+    // choice rides st.userTab and re-renders the level from the warm
+    // directory data — no refetch, no level change.
+    if (el.hasAttribute('data-usertab')) {
+      var utab = el.getAttribute('data-usertab');
+      if (utab !== (st.userTab || 'accounts')) {
+        st.userTab = utab;
+        renderUserPage();
+      }
+      return;
+    }
 
     if (el.hasAttribute('data-act')) {
       var act = el.getAttribute('data-act');

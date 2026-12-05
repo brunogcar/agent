@@ -1151,7 +1151,148 @@ class ProventosService:
         except Exception:
             pass
 
+        # ── [v2.1.7] CONSISTÊNCIA — the "é pagador confiável?" read (openai's
+        # v2.1.1 pick, ~95% reuse): CAGR 3A/5A over the annual totals, the
+        # consecutive paying streak, the volatility (CV of the last 5
+        # event-bearing years), the Dividendo × JCP mix and the
+        # classification badge (crescimento consistente · estável ·
+        # irregular · redução) — everything computed from the same
+        # year_totals the KPIs above already read.
+        try:
+            cons = self._consistencia(year_totals, complete_years,
+                                      self._type_totals(events))
+            if cons:
+                sections.append(cons)
+        except Exception:
+            pass
+
         return {"ticker": tk, "status": "ok", "kpis": kpis, "sections": sections}
+
+    # ── [v2.1.7] the consistência derivation (pure — the same year_totals
+    # the overview already computed; kept a static so tests can pin it).
+    @staticmethod
+    def _consistencia(year_totals: dict[int, float],
+                      complete_years: list[int],
+                      type_totals_all: dict[str, float]) -> dict | None:
+        """The reliability read of the payer's own history.
+
+        - CAGR 3A/5A: (último ÷ ano-base)^(1/n) − 1 over CONSECUTIVE
+          event-bearing calendar years (a missing base year reads None —
+          no invented zero, the Média 5A's own honest rule).
+        - streak: consecutive paying years ending at the last complete one.
+        - vol (CV): stdev ÷ mean over the last ≤5 event-bearing years.
+        - mix: Dividendo vs JCP share of the all-history total.
+        - classification: redução (CAGR 3A ≤ −10%) → crescimento
+          consistente (3+ consecutive growing years) → irregular
+          (CV ≥ 40% or a paying-year gap) → estável.
+        """
+        import statistics as _st
+        if not year_totals or not complete_years:
+            return None
+        last = complete_years[-1]
+
+        def _cagr(n: int) -> float | None:
+            base = last - n
+            if base not in year_totals or last not in year_totals:
+                return None
+            b, e = year_totals[base], year_totals[last]
+            if not b or not b > 0 or not e > 0:
+                return None
+            return (e / b) ** (1.0 / n) - 1.0
+
+        # the consecutive paying streak ending at `last`.
+        streak = 1 if last in year_totals else 0
+        if streak:
+            y = last
+            while (y - 1) in year_totals:
+                y -= 1
+                streak += 1
+
+        # the growing streak: consecutive years each paying MORE than
+        # the one before (both event-bearing, calendar-consecutive).
+        growing = 0
+        y = last
+        while y in year_totals and (y - 1) in year_totals \
+                and year_totals[y] > year_totals[y - 1] > 0:
+            growing += 1
+            y -= 1
+
+        sample = [year_totals[y] for y in complete_years[-5:]]
+        cv = None
+        if len(sample) >= 2:
+            mean = sum(sample) / len(sample)
+            if mean > 0:
+                cv = _st.stdev(sample) / mean
+
+        # the paying-year GAP check (a payer that skipped a year inside
+        # its own history is irregular by definition).
+        has_gap = False
+        if len(complete_years) >= 2:
+            paying = {y for y in complete_years if y in year_totals}
+            if paying:
+                lo, hi = min(paying), max(paying)
+                has_gap = any(y not in paying for y in range(lo, hi + 1))
+
+        div = type_totals_all.get("div") or 0.0
+        jcp = type_totals_all.get("jcp") or 0.0
+        tot = sum(type_totals_all.values())
+        mix_div = (div / tot) if tot > 0 else None
+        mix_jcp = (jcp / tot) if tot > 0 else None
+
+        cagr3, cagr5 = _cagr(3), _cagr(5)
+        if cagr3 is not None and cagr3 <= -0.10:
+            cls, cls_note = "redução", (
+                "O total anual caiu (CAGR 3A " + f"{cagr3 * 100:+.1f}".replace(".", ",")
+                + "%) — confira se é um evento único ou o começo de um corte.")
+        elif growing >= 3:
+            cls, cls_note = "crescimento consistente", (
+                f"{growing} anos consecutivos subindo o total anual "
+                "(CAGR 3A " + (f"{cagr3 * 100:+.1f}".replace(".", ",") + "%)."
+                               if cagr3 is not None else "não calculável)."))
+        elif (cv is not None and cv >= 0.40) or has_gap:
+            cls, cls_note = "irregular", (
+                ("Volatilidade alta (CV " + f"{cv * 100:.0f}".replace(".", ",")
+                 + "%)" if cv is not None and cv >= 0.40 else "Ano(s) sem pagamento no meio do histórico")
+                + " — o total anual muda demais para ler tendência.")
+        else:
+            cls, cls_note = "estável", (
+                "O total anual se repete ano a ano"
+                + (f" (CV {cv * 100:.0f}".replace(".", ",") + "%)."
+                   if cv is not None else "."))
+
+        def _pct(v: float | None) -> str:
+            return (f"{v * 100:+.1f}".replace(".", ",") + "%") \
+                if v is not None else "—"
+
+        nums = []
+        nums.append("CAGR 3A " + _pct(cagr3))
+        nums.append("CAGR 5A " + _pct(cagr5))
+        nums.append(f"{streak} ano(s) seguidos pagando")
+        if cv is not None:
+            nums.append("vol " + f"{cv * 100:.0f}".replace(".", ",") + "%")
+        if mix_div is not None or mix_jcp is not None:
+            nums.append("mix "
+                        + (f"{mix_div * 100:.0f}".replace(".", ",") + "% div"
+                           if mix_div is not None else "—")
+                        + " × "
+                        + (f"{mix_jcp * 100:.0f}".replace(".", ",") + "% JCP"
+                           if mix_jcp is not None else "—"))
+        return {
+            "type": "consistencia",
+            "title": "Consistência dos proventos",
+            "classification": cls,
+            "classification_note": cls_note,
+            "cagr3_br": _pct(cagr3),
+            "cagr5_br": _pct(cagr5),
+            "streak": streak,
+            "cv_br": (f"{cv * 100:.0f}".replace(".", ",") + "%")
+                     if cv is not None else None,
+            "mix_div_br": (f"{mix_div * 100:.0f}".replace(".", ",") + "%")
+                          if mix_div is not None else None,
+            "mix_jcp_br": (f"{mix_jcp * 100:.0f}".replace(".", ",") + "%")
+                          if mix_jcp is not None else None,
+            "nums": nums,
+        }
 
     # ── [v1.26.1] IPE announcements (CVM) ──────────────────────────────────
 

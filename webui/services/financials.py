@@ -78,7 +78,10 @@ class FinancialsService:
     # every pre-2.0.1 cached row is stale by shape (a hit would render
     # the new rows chip-less — the exact complaint that started 2.0.1's
     # fixes round).
-    _NS_OVERVIEW = "financials_overview_v3"
+    # [v2.1.7] bumped v3 → v4: the payload grew dva_payout +
+    # wacc_components (the Financeiro review picks) — cached v3 payloads
+    # would render without the new cards.
+    _NS_OVERVIEW = "financials_overview_v4"
     _NS_STATEMENTS = "financials_statements"
     # [v2.0.14] The Red Flags subtab's own namespace (the full-detail
     # payload — its own cache so the subtab never recomputes the
@@ -86,7 +89,10 @@ class FinancialsService:
     # [v2.0.15] v2 — the payload SHAPE changed (the structured
     # {text, lines, analysis} detail cells + the per-year Divergência
     # breakdown); v1 payloads would render without the detail lines.
-    _NS_RED_FLAGS = "financials_red_flags_v3"
+    # [v2.1.7] bumped v3 → v4: the earnings-quality trio (receivables ×
+    # revenue, inventory × COGS, margin jump) joined the rows — cached
+    # v3 payloads must not shadow the new checks.
+    _NS_RED_FLAGS = "financials_red_flags_v4"
 
     @staticmethod
     def _fingerprint(tk: str) -> str | None:
@@ -285,7 +291,106 @@ class FinancialsService:
         # ── 6. Red Flags (server-side accounting consistency checks) ──
         result["red_flags"] = self._red_flags(tk, result.get("annual"))
 
+        # ── 7. [v2.1.7] the DVA per-exercício payout table (the v2.1.1
+        # review's still-open pick): JCP × Dividendos × Lucros Retidos per
+        # year + the payout against each year's lucro líquido (the
+        # Sustentabilidade's own numbers, per exercise).
+        result["dva_payout"] = self._dva_payout(
+            tk, result.get("annual") or {})
+
+        # ── 8. [v2.1.7] the WACC what-if pre-fill (the v2.1.2 review's
+        # ~60% pick): the LAST wacc_history row's components — the card's
+        # inputs start at the registry's own numbers (kd, weights); a
+        # missing row ships nothing and the card starts at its neutral
+        # defaults.
+        result["wacc_components"] = self._wacc_components(tk)
+
         return result
+
+    # ── [v2.1.7] the DVA payout read — one SQL pass over the DVA
+    # statement, the per-exercise remuneração-do-capital-próprio split
+    # (JCP 7.08.04.01 · Dividendos 7.08.04.02 · Lucros Retidos
+    # 7.08.04.03 — the 7.10.04.x twins for the new CVM chart), each
+    # year's lucro líquido and the payout the pair produces.
+    @staticmethod
+    def _dva_payout(ticker: str, annual: dict | None) -> dict[str, Any]:
+        try:
+            from skills.cvm.financials.modes.dva import dva as dva_mode
+            data = dva_mode(company=ticker, periods=10)
+            periods = data.get("periods") or [] \
+                if isinstance(data, dict) and data.get("status") == "ok" \
+                else []
+        except Exception:
+            periods = []
+        lucro_by_year: dict[str, float | None] = {}
+        for p in (annual or {}).get("periods") or []:
+            try:
+                # the annual periods carry `period` ("2025") and
+                # data_fim_exerc — the year key varies by statement shape.
+                yk = str(p.get("year") or p.get("period")
+                          or (p.get("data_fim_exerc") or "")[:4])
+                lucro_by_year[yk] = (p.get("metrics") or {}).get("lucro_liquido")
+            except Exception:
+                pass
+        rows: list[dict[str, Any]] = []
+        for p in periods:
+            accounts = p.get("accounts") or {}
+            year = str(p.get("year") or p.get("period")
+                       or (p.get("data_fim_exerc") or "")[:4])
+
+            def _v(*codes: str) -> float | None:
+                for c in codes:
+                    v = (accounts.get(c) or {}).get("valor_brl")
+                    if v is not None:
+                        return float(v)
+                return None
+
+            jcp = _v("7.08.04.01", "7.10.04.01")
+            div = _v("7.08.04.02", "7.10.04.02")
+            ret = _v("7.08.04.03", "7.10.04.03")
+            total = _v("7.08.04", "7.10.04")
+            lucro = lucro_by_year.get(year)
+            dist = ((jcp or 0.0) + (div or 0.0)) or total
+            payout = (dist / lucro) if (dist is not None and lucro) else None
+            rows.append({
+                "year": year, "jcp": jcp, "dividendos": div,
+                "retidos": ret, "distribuido": dist,
+                "lucro_liquido": lucro, "payout": payout,
+            })
+        # newest first — the table reads latest-exercise-at-top.
+        rows.sort(key=lambda r: r["year"], reverse=True)
+        return {"rows": rows} if rows else {"rows": []}
+
+    # ── [v2.1.7] the WACC what-if pre-fill — the latest wacc_history row
+    # (COE, Kd, weights, and the effective tax rate the registry used).
+    @staticmethod
+    def _wacc_components(ticker: str) -> dict[str, Any] | None:
+        try:
+            from datetime import date as _date, timedelta as _td
+            from skills.cvm.calculations.metrics.wacc import wacc_history
+            to = _date.today().isoformat()
+            fr = (_date.today() - _td(days=120)).isoformat()
+            hist = wacc_history(ticker, fr, to) or []
+            row = None
+            for r in reversed(hist):
+                if r.get("wacc") is not None or r.get("coe") is not None:
+                    row = r
+                    break
+            if not row:
+                return None
+            w = row.get("weights") or {}
+            e = w.get("e") or 0.0
+            d = w.get("d") or 0.0
+            dw = (d / (d + e)) if (d + e) > 0 else None
+            return {
+                "coe": row.get("coe"),
+                "kd": row.get("kd"),
+                "wacc": row.get("wacc"),
+                "d_weight": dw,
+                "date": row.get("date"),
+            }
+        except Exception:
+            return None
 
     # ── helpers ─────────────────────────────────────────────────────────────
 
@@ -474,6 +579,38 @@ class FinancialsService:
          "reconhecimento de receita sem entrada de caixa. Cruze com "
          "a variação do capital de giro na DFC completa antes de "
          "concluir."),
+        # [v2.1.7] the earnings-quality TRIO (the v2.1.2 review's proposed
+        # detections — the user's pick this round): receivables × revenue,
+        # inventory × COGS and the margin jump.
+        ("BPA×DRE: contas a receber × receita (YoY)",
+         "Contas a Receber (BPA 1.01.03) crescendo mais rápido que a "
+         "Receita Líquida (DRE 3.01) ano a ano — quando o a receber "
+         "cresce ≥10 p.p. acima da receita, vendas estão sendo "
+         "reconhecidas sem caixa correspondente entrando (o accrual "
+         "clássico de qualidade de lucros).",
+         "Salto pontual pode ser um cliente grande com prazo maior "
+         "(setor público, exportação) ou aquisição — o padrão que "
+         "importa é o a receber SUBINDO sistematicamente mais que a "
+         "receita. Venda de recebíveis (engenharia) e factoring "
+         "podem DERRUBAR o a receber sem mudar o negócio."),
+        ("BPA×DRE: estoques × custo dos vendidos (YoY)",
+         "Estoques (BPA 1.01.04) acumulando ≥10 p.p. acima do Custo "
+         "dos Produtos Vendidos (DRE 3.02) — produção entrando no "
+         "estoque sem sair pelo custo: expectativa de venda que não "
+         "aconteceu (ou obsolescência por vir).",
+         "Setores cíclicos (siderurgia, construção) carregam estoque "
+         "de propósito no ponto baixo do ciclo; varejo acumula antes "
+         "de datas sazonais. O alerta é o estoque subindo muito "
+         "acima do custo POR MAIS DE UM EXERCÍCIO seguido."),
+        ("Margem líquida: salto > 5 p.p. (YoY)",
+         "A margem líquida (lucro ÷ receita) movendo mais de 500bps "
+         "de um ano para o outro — margem é estrutural; um salto "
+         "dessa magnitude costuma ser efeito único (venda de ativo, "
+         "reestruturação, crédito tributário) e não o novo run-rate.",
+         "O salto para CIMA pede a pergunta 'o que não se repete "
+         "aqui?'; o salto para BAIXO pede 'foi operacional ou "
+         "extraordinário?'. Confira as linhas não-operacionais da "
+         "DRE e o resultado financeiro antes de concluir."),
     )
 
     def red_flags_view(self, ticker: str) -> dict[str, Any]:

@@ -144,6 +144,56 @@ def test_rank_history_query_answers_dates_and_ranks(index_db):
     assert by[("BBAS3", "2026-12-02")] == 3       # entered
 
 
+def test_rank_history_unions_the_constituents_history(tmp_path, monkeypatch):
+    """[v2.1.7] THE USER'S REPORT ("i still dont see anything on those
+    pages, no charts so far"): a DB whose rank_history is EMPTY (the
+    feature's backfill only runs at the NEXT sync) must still answer
+    the evolution from index_constituents' own historical ref_dates —
+    the table every sync has ALWAYS preserved. The read UNIONS both;
+    rank_history stays the winner on shared dates."""
+    from data_sources.b3.index import catalog
+    from data_sources.b3.index.query_engine import rank_history
+    db = tmp_path / "index.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(catalog.SCHEMA_SQL)
+    # rank_history: ONE live snapshot; index_constituents: an extra
+    # HISTORICAL ref_date the backfill never reached.
+    for c in _CONS_D2:
+        conn.execute(
+            """INSERT OR REPLACE INTO rank_history
+               (index_code, ticker, company_name, rank, participation,
+                snap_date) VALUES ('IBOV', ?, ?, ?, ?, '2026-12-02')""",
+            (c["ticker"], c["company_name"], c["rank"], c["participation"]))
+    for c in _CONS_D1:
+        conn.execute(
+            """INSERT OR REPLACE INTO index_constituents
+               (index_code, ticker, company_name, type, theorical_qty,
+                participation, rank, ref_date, synced_at)
+               VALUES ('IBOV', ?, ?, ?, ?, ?, ?, '2026-12-01', 'x')""",
+            (c["ticker"], c["company_name"], c["type"],
+             c["theorical_qty"], c["participation"], c["rank"]))
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(catalog, "db_path", lambda: db)
+    h = rank_history("IBOV")
+    assert h["status"] == "ok"
+    # the union carries BOTH dates — the view renders the Δ + the
+    # movers chart + the matrix from the very first run.
+    assert h["dates"] == ["2026-12-01", "2026-12-02"]
+    by = {(r["ticker"], r["snap_date"]): r["rank"] for r in h["rows"]}
+    assert by[("PETR4", "2026-12-01")] == 2      # from constituents
+    assert by[("PETR4", "2026-12-02")] == 1       # from rank_history
+    # the empty-rank_history extreme (the pre-v2.1.7 read: not_found)
+    conn = sqlite3.connect(db)
+    conn.execute("DELETE FROM rank_history")
+    conn.commit()
+    conn.close()
+    h2 = rank_history("IBOV")
+    assert h2["status"] == "ok"
+    assert h2["dates"] == ["2026-12-01"]
+    assert all(r["snap_date"] == "2026-12-01" for r in h2["rows"])
+
+
 # ── 2. the view: the pills, the Δ column, the movers chart, the matrix ──────
 
 def test_view_wears_the_pills_and_the_delta_column(index_db):

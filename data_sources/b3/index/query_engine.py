@@ -251,6 +251,19 @@ def rank_history(index_code: str = "", days: int = 400) -> dict:
     WebUI's "Evolução do rank" section reads to show a company RISING
     or FALLING in its index over time.
 
+    [v2.1.7 fix] THE HISTORY NO LONGER WAITS FOR A RE-SYNC: the v2.0.11
+    read walked ONLY rank_history — a table the sync engine backfills
+    the FIRST time it runs after v2.0.11, so a user who had not
+    re-synced b3-index since the feature shipped read an EMPTY table
+    and saw NOTHING on the index pages ("i still dont see anything,
+    no charts so far"). The read now UNIONS the index_constituents
+    history — the table every sync has ALWAYS preserved (INSERT OR
+    REPLACE on (index_code, ticker, ref_date)) — filling every date
+    rank_history does not carry yet. rank_history still WINS on the
+    dates it has (the live per-sync record); the constituents history
+    only fills the gaps, so the evolution renders from the very first
+    run with whatever history the DB already holds.
+
     Returns:
         {"status": "ok", "index", "dates": [snap_date ASC],
          "rows": [{ticker, company_name, snap_date, rank, participation}]}
@@ -260,24 +273,34 @@ def rank_history(index_code: str = "", days: int = 400) -> dict:
 
     conn = connect(read_only=True)
     try:
-        dates = [r["snap_date"] for r in conn.execute(
-            """SELECT DISTINCT snap_date FROM rank_history
-               WHERE index_code = ? AND snap_date >= date('now', ?)
-               ORDER BY snap_date ASC""",
-            (index_code, f"-{days} days"),
-        ).fetchall()]
-
-        if not dates:
-            return {"status": "not_found", "index": index_code,
-                    "error": f"No rank history for {index_code}"}
-
+        # [v2.1.7 fix] UNION the ALWAYS-populated constituents history —
+        # one row set per date: rank_history's own rows for its dates,
+        # index_constituents' rows for every historical ref_date that has
+        # no rank_history snapshot yet (NOT IN keeps the live record the
+        # single winner on shared dates). An empty rank_history simply
+        # reads the whole evolution from index_constituents.
         rows = conn.execute(
             """SELECT ticker, company_name, snap_date, rank, participation
                FROM rank_history
                WHERE index_code = ? AND snap_date >= date('now', ?)
+               UNION ALL
+               SELECT c.ticker, c.company_name, c.ref_date, c.rank,
+                      c.participation
+               FROM index_constituents c
+               WHERE c.index_code = ?
+                 AND c.ref_date >= date('now', ?)
+                 AND c.ref_date NOT IN (
+                     SELECT DISTINCT snap_date FROM rank_history
+                     WHERE index_code = ?)
                ORDER BY snap_date ASC, rank ASC""",
-            (index_code, f"-{days} days"),
+            (index_code, f"-{days} days",
+             index_code, f"-{days} days",
+             index_code),
         ).fetchall()
+        if not rows:
+            return {"status": "not_found", "index": index_code,
+                    "error": f"No rank history for {index_code}"}
+        dates = sorted({r["snap_date"] for r in rows})
 
         return {
             "status": "ok",

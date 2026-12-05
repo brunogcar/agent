@@ -121,6 +121,13 @@ simulator. #}
        data-family="backtest"
        @click="family='backtest'"
        onclick="toolsFamilyNav('backtest', btToolFocusPicker, event)">Backtest</a>
+    {# [v2.1.7] Correlação — the ativos × macro matrix (openai's v2.1.1
+       pick; the user's call: it lives HERE, not on Mercado). #}
+    <a id="family-pill-correlacao" class="subtab-btn mercado-family-btn{{ ' active' if tools_family == 'correlacao' else '' }}"
+       href="/webui/tools/correlacao"
+       data-family="correlacao"
+       @click="family='correlacao'"
+       onclick="toolsFamilyNav('correlacao', corrFocusPicker, event)">Correlação</a>
   </nav>
 
   {# ── Comparação tool panel ── #}
@@ -212,6 +219,38 @@ simulator. #}
           buy &amp; hold) com parâmetros livres — período, capital,
           % de posição, dias máximos, stop, take e corretagem — e fixa
           cenários lado a lado para comparar.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  {# ── [v2.1.7] Correlação tool panel — the ativos × macro matrix.
+     Picker: the comparison's own pattern (search + chips, 2–4 tickers);
+     the window pills (1A · 2A · 3A · 5A) re-fetch server-side; the
+     matrix renders as a heatmap table (teal = positivo, vermelho =
+     negativo, a intensidade = |r|). #}
+  <div x-show="family === 'correlacao'" id="family-correlacao" style="display: none;">
+    <div class="cmp-picker" id="corr-picker">
+      <div class="cmp-picker-inputwrap">
+        <input type="text" id="corr-search" class="cmp-search"
+               placeholder="Adicionar ativo (ex.: PETR4, VALE3, HGLG11…)"
+               aria-label="Ativo para a correlação"
+               autocomplete="off" spellcheck="false">
+        <div id="corr-dropdown" class="cmp-dropdown" hidden></div>
+      </div>
+      <div id="corr-chips" class="cmp-chips" aria-live="polite"></div>
+    </div>
+
+    <div id="corr-result" class="cmp-result">
+      <div class="cmp-empty" id="corr-empty">
+        <div class="cmp-empty-icon">🔗</div>
+        <p class="cmp-empty-title">Escolha de 2 a 4 ativos para correlacionar</p>
+        <p class="cmp-empty-hint">
+          Busque por ticker acima. A correlação cruza os retornos mensais
+          dos ativos escolhidos com o próprio par e com as séries macro
+          já sincronizadas (Selic · CDI · IPCA · IGP-M · USD/BRL ·
+          EUR/BRL) em janelas de 1 a 5 anos — o que anda junto com o quê,
+          número por número.
         </p>
       </div>
     </div>
