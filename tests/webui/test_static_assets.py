@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=125" in _BASE
-    assert "app.css?v=125" in _BASE
+    assert "app.js?v=126" in _BASE
+    assert "app.css?v=126" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -265,7 +265,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=125" in base and "app.css?v=125" in base
+    assert "app.js?v=126" in base and "app.css?v=126" in base
     assert "v1.28.6" in base
 
 
@@ -616,7 +616,7 @@ def test_v2016_client_fixes_present():
     "Ver Red Flags completas" link rides data-nav-sub (mistral F-B1 —
     the deep-nav interceptor only catches a.subtab-btn[data-nav-sub],
     so the link did a FULL page reload on every click); (2) the
-    asset cache-bust pin (rides the CURRENT version — ?v=125 since
+    asset cache-bust pin (rides the CURRENT version — ?v=126 since
     v2.1.1)."""
     src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
         encoding="utf-8")
@@ -626,7 +626,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=125" in base and "app.css?v=125" in base
+    assert "app.js?v=126" in base and "app.css?v=126" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -758,13 +758,14 @@ def test_v211_client_contracts_present():
     assert "'/ir/darf_paid'" in src
     assert "✓ marcar pago" in src
     assert ".ir-paid-btn" in css
-    # (5) the ⚠️ card's states
-    assert "card.extra_br" in src
+    # (5) the ⚠️ card's states ([v2.1.4] the overflow line rides the
+    # tabbed body builder — list.extra_br, the same read per tab)
+    assert "list.extra_br" in src
     assert "home-alert-extra" in css
-    # (6) the proventos trio
+    # (6) the proventos trio ([v2.1.4] the third chart is the per-year
+    # value twin — its title follows the year selector)
     assert "Composição Mensal por Tipo (R$/ação)" in src
     assert "prov-mensal-hist" in src
-    assert "Composição Mensal por Tipo — Histórico (R$/ação)" in src
     assert "data.history" in src
     # the null yields (a missing price is a GAP, not 0%)
     assert "? Number(r.yield_raw) * 100 : null" in src
@@ -801,11 +802,13 @@ def test_v212_client_contracts_present():
         encoding="utf-8")
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
         encoding="utf-8")
-    # (1) the trio — the history card rides the SAME grid as the pair
-    assert "var histTitle = histVal" in src
-    assert "Composição Mensal por Tipo — Histórico (R$/ação)" in src
-    assert "hist.value_unit" in src or "value_unit" in src
-    assert "histVal.div" in src
+    # (1) the trio — [v2.1.4] the third chart follows the YEAR selector
+    # (the per-year history.years blocks with ALL 12 months) and reads
+    # the R$ VALUE twin when it exists (the R$/ação fallback otherwise)
+    assert "var histTitle = 'Composição Mensal por Tipo ('" in src
+    assert "hist.has_value" in src
+    assert "histYears[year]" in src
+    assert "hy.value" in src
     # (2) the yield line spans its gaps + the two-point minimum
     assert "spanGaps: true" in src
     assert "validYieldPoints" in src

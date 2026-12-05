@@ -5460,24 +5460,13 @@ function renderProvMensal(panel, data) {
   var years = data.years || [];
   var year = data.year || (years[0] || '');
   var hist = data.history || {};
-  var histVal = hist.value || null;
-  var histUnit = hist.value_unit || '';
-  // the chart-3 title reads the VALUE mode when the twin exists (the
-  // same title contract the Anual's DVA chart carries).
-  var histTitle = histVal
-    ? 'Composição Mensal por Tipo — Histórico (' + valEsc(histUnit) + ')'
-    : 'Composição Mensal por Tipo — Histórico (R$/ação)';
-  var histDesc = histVal
-    ? 'Todo o histórico gravado, um mês por barra (MM/AAAA) — o VALOR ' +
-      'TOTAL estimado distribuído por mês (valor por ação × total de ' +
-      'ações na data-ex, empilhado por tipo — o gráfico da DVA da aba ' +
-      'Anual, com dados mensais). Meses sem contagem de ações ficam ' +
-      'SEM barra (dado ausente não é zero); meses sem provento ficam ' +
-      'fora do eixo (o vão entre as barras É o ritmo).'
-    : 'Todo o histórico gravado, um mês por barra ' +
-      '(MM/AAAA, empilhado por tipo) — a Composição Anual por Tipo da aba ' +
-      'Anual, com dados mensais: os meses sem provento ficam fora do eixo ' +
-      '(o vão entre as barras É o ritmo).';
+  var histVal = hist.has_value ? hist : null;
+  var histUnit = hist.unit || '';
+  // [v2.1.4] THE TITLE CONTRACT — the R$ VALUE mode when the twin
+  // exists (the DVA chart's own presentation), the R$/ação fallback
+  // otherwise (the same pair of titles the Anual ships).
+  var histUnitLabel = histVal ? valEsc(histUnit) : 'R$/ação';
+  var histTitle = 'Composição Mensal por Tipo (' + histUnitLabel + ') — ';
   var h = '<div class="cart-ir-bar">' +
     '<label class="cart-year-picker">Ano ' +
     '<select id="prov-mensal-sel">' +
@@ -5485,31 +5474,41 @@ function renderProvMensal(panel, data) {
       return '<option value="' + valEsc(y) + '"' +
         (y === year ? ' selected' : '') + '>' + valEsc(y) + '</option>';
     }).join('') + '</select></label>' +
-    '<span class="muted">Agregação mensal por data-ex — troque o ano, ' +
-    'tudo se adapta.</span></div>' +
+    '<span class="muted">Agregação mensal por data-ex</span></div>' +
     '<div id="prov-mensal-body">' +
     provMensalBodyHtml(data, year) + '</div>' +
     // [v2.1.2] The TRIO rides ONE fin-charts-grid — all three side by
     // side, the Anual template's own layout.
+    // [v2.1.4] THE HEADER PATTERN FOLLOWS THE GENERIC RENDERER (the
+    // user's ask — "chart names and text are by columns, untile the
+    // other pages... i want them all to follow same pattern"): the
+    // chart-header carries the TITLE alone again and the val-desc
+    // sits BELOW the header, exactly like valSectionsHtml renders
+    // every other page's charts (the v2.1.2 layout had the desc
+    // INSIDE the flex .chart-header, side by side with the title).
+    // [v2.1.4] the descriptions are ONE-LINERS (the user's ask — "we
+    // dont need massive texts explaning those charts").
     '<div class="fin-charts-grid val-charts">' +
-    '<div class="chart-section fin-chart-card"><div class="chart-header">' +
+    '<div class="chart-section fin-chart-card">' +
+    '<div class="chart-header">' +
     '<div class="reg-title" id="prov-mensal-c-title">Composição Mensal por Tipo (R$/ação) — ' +
-    valEsc(year) + '</div>' +
-    '<div class="val-desc">Os 12 meses no eixo — os meses sem provento ' +
-    'ficam em zero (o ritmo de pagamento lê-se no vão entre as barras).</div></div>' +
+    valEsc(year) + '</div></div>' +
+    '<div class="val-desc">Os 12 meses do ano — os meses sem provento ficam em zero.</div>' +
     '<div class="chart-container"><canvas id="prov-mensal-canvas"></canvas>' +
     '</div></div>' +
-    '<div class="chart-section fin-chart-card"><div class="chart-header">' +
+    '<div class="chart-section fin-chart-card">' +
+    '<div class="chart-header">' +
     '<div class="reg-title" id="prov-mensal-y-title">Yield de cada mês (%) — ' +
-    valEsc(year) + '</div>' +
-    '<div class="val-desc">Total do mês ÷ último fechamento do mês (o ' +
-    'yield da tabela, agora em linha — os meses sem preço ficam SEM ' +
-    'ponto e a linha liga os que existem: dado ausente não é zero).</div></div>' +
+    valEsc(year) + '</div></div>' +
+    '<div class="val-desc">Total do mês ÷ último fechamento do mês — a linha liga os meses com preço.</div>' +
     '<div class="chart-container"><canvas id="prov-mensal-yield"></canvas>' +
     '</div></div>' +
-    '<div class="chart-section fin-chart-card"><div class="chart-header">' +
-    '<div class="reg-title" id="prov-mensal-h-title">' + histTitle + '</div>' +
-    '<div class="val-desc">' + histDesc + '</div></div>' +
+    '<div class="chart-section fin-chart-card">' +
+    '<div class="chart-header">' +
+    '<div class="reg-title" id="prov-mensal-h-title">' + histTitle + valEsc(year) + '</div></div>' +
+    '<div class="val-desc">' + (histVal
+      ? 'O valor estimado distribuído por mês (' + histUnitLabel + ') — os 12 meses no eixo.'
+      : 'Os 12 meses do ano, empilhados por tipo.') + '</div>' +
     '<div class="chart-container"><canvas id="prov-mensal-hist"></canvas>' +
     '</div></div>' +
     '</div>';
@@ -5524,6 +5523,11 @@ function renderProvMensal(panel, data) {
       if (t1) t1.textContent = 'Composição Mensal por Tipo (R$/ação) — ' + y;
       var t2 = panel.querySelector('#prov-mensal-y-title');
       if (t2) t2.textContent = 'Yield de cada mês (%) — ' + y;
+      // [v2.1.4] the third chart follows the year selector now (the
+      // user's ask: "display just per year") — one title + one data
+      // set per year, all 12 months.
+      var t3 = panel.querySelector('#prov-mensal-h-title');
+      if (t3) t3.textContent = histTitle + y;
       provMensalChart(panel, y);
     });
   }
@@ -5714,33 +5718,31 @@ function provMensalChart(panel, year) {
       });
     }
   }
-  // [v2.1.1] Chart 3 — the whole-history monthly composition (the
-  // Anual composition's monthly twin; static per payload, mounted
-  // once — the year selector doesn't touch it).
-  // [v2.1.2] THE $ VALUE MODE: when the payload's history.value twin
-  // exists (rate × total de ações, the DVA chart's own presentation),
-  // the bars read the VALUE in R$ — None months (no share count) stay
-  // SEM barra (Chart.js gaps, honest) — the R$/ação series is the
-  // fallback only when no value exists at all.
+  // [v2.1.1] Chart 3 — the monthly composition stacked by type.
+  // [v2.1.4] THE YEAR-SCOPED REWORK (the user's ask: "display just per
+  // year and dont skip months if empty"): the chart reads the
+  // SELECTED year's own block from the payload's history.years map —
+  // all 12 months on the axis (zero floor, no skipped months), the R$
+  // VALUE twin when it exists (None months = no share count, honest
+  // gaps), the R$/ação fallback otherwise.
   var hist = data.history || {};
-  var histVal = hist.value || null;
+  var histYears = hist.years || {};
+  var hy = histYears[year];
   var histCanvas = panel.querySelector('#prov-mensal-hist');
-  if (histCanvas && typeof Chart !== 'undefined' && (hist.labels || []).length) {
+  if (histCanvas && typeof Chart !== 'undefined' && hy) {
     if (histCanvas._chart) histCanvas._chart.destroy();
-    var histData = histVal
-      ? { div: histVal.div || [], jcp: histVal.jcp || [],
-          rend: histVal.rend || [] }
-      : { div: hist.div || [], jcp: hist.jcp || [], rend: hist.rend || [] };
+    var useVal = hist.has_value && hy.value;
+    var src3 = useVal ? hy.value : (hy.share || {});
     histCanvas._chart = new Chart(histCanvas.getContext('2d'), {
       type: 'bar',
       data: {
-        labels: hist.labels,
+        labels: labels,
         datasets: [
-          { label: 'Dividendo', data: histData.div,
+          { label: 'Dividendo', data: (src3.div || []).slice(0, 12),
             backgroundColor: pal.div || '#F9CEA2', borderWidth: 0 },
-          { label: 'JCP', data: histData.jcp,
+          { label: 'JCP', data: (src3.jcp || []).slice(0, 12),
             backgroundColor: pal.jcp || '#ECA6A6', borderWidth: 0 },
-          { label: 'Rendimento', data: histData.rend,
+          { label: 'Rendimento', data: (src3.rend || []).slice(0, 12),
             backgroundColor: pal.rend || '#DCB1C4', borderWidth: 0 },
         ],
       },
@@ -5749,8 +5751,7 @@ function provMensalChart(panel, year) {
         plugins: { legend: { labels: { color: th.text } } },
         scales: {
           x: { stacked: true, grid: { display: false },
-               ticks: { color: th.text, maxRotation: 90,
-                        autoSkip: true, maxTicksLimit: 24 } },
+               ticks: { color: th.text } },
           y: { stacked: true, beginAtZero: true, grid: { color: th.grid },
                ticks: { color: th.text } },
         },
@@ -9364,37 +9365,30 @@ function homeMacroCard(k, width) {
 // open DARF (flag · código · valor · vencimento · usuário), the whole
 // card linking into the Carteira (the 🧾 IR box lives at the user
 // level). The muted empty state keeps it a quiet citizen.
-function homeAlertCard(card, width) {
-  var h = '<div class="home-card painel-w-' + valEsc(width || 'medium') +
-    '" data-painel-key="' + esc(String(card.key != null ? card.key : '')) +
-    '" data-painel-id="alert:' + esc(String(card.key != null ? card.key : '')) +
-    '"' + (card.tooltip ? ' title="' + valEsc(card.tooltip) + '"' : '') + '>' +
-    painelDragHandle() +
-    painelResizeHandle() +
-    '<div class="home-card-head"><div class="home-card-title">' +
-    valEsc(card.title || '') + '</div>';
-  if (card.subtitle) {
-    h += '<div class="home-card-sub">' + valEsc(card.subtitle) + '</div>';
-  }
-  h += '</div>';
-  // [v2.1.1] openai 1.1 — the DEGRADED state renders DIFFERENTLY from
-  // the legitimate empty state: a failed IR walk is never "nenhum DARF
-  // a pagar" (a calculation failure is not a successful empty
-  // calculation — the card would have taught the user to ignore it).
+// [v2.1.4] THE TABBED ALERT CARD — the two 📅 cards (próximos
+// proventos / próximas demonstrações) ship TWO tabbed lists (Minha
+// carteira — only what the book currently OWNS — and Todos), the tab
+// state riding the module-scoped _alertTabState map (a re-render keeps
+// the choice; the switch re-renders just the card's own body). The
+// rows read TICKER · TIPO | value | date — the DPA + data com pair on
+// the proventos card, the countdown + até pair on the demonstrações —
+// single compact lines that FIT the box (the v2.1.3 rows wrapped and
+// scrolled; the compact grid + the taller 3-unit seed own the fit now).
+var _alertTabState = {};   // card key → active tab key
+
+function homeAlertBodyHtml(card, list) {
   if (card.error) {
-    h += '<div class="home-card-error">' + valEsc(card.error) + '</div>';
-  } else if (card.items && card.items.length) {
-    h += '<div class="home-card-scroll">' + card.items.map(function(it) {
-      var due = 'vence ' + valEsc(it.due_br || '—') +
+    return '<div class="home-card-error">' + valEsc(card.error) + '</div>';
+  }
+  var items = (list && list.items) || [];
+  if (items.length) {
+    var h = '<div class="home-card-scroll">' + items.map(function(it) {
+      // [v2.1.4] the date reads AS SHIPPED (the old hard 'vence '
+      // prefix assumed a DARF on every row — the 📅 rows ship their
+      // own "com dd/mm" / "até dd/mm · Nd"); the user + 'vence' pair
+      // stays a DARF-row thing (it.month marks one).
+      var due = (it.month ? 'vence ' : '') + valEsc(it.due_br || '—') +
         (it.show_user ? ' · ' + valEsc(it.user || '') : '');
-      // [v2.1.1 · the ratio rework] THE ✓ MARCAR PAGO BUTTON rides
-      // every DARF line — the user's report ("i dont see… no place to
-      // manage that"): the management is right where the alarm is,
-      // the same POST /ir/darf_paid the IR table's button makes.
-      // [v2.1.3] the 📅 cards (próximos proventos / demonstrações)
-      // ride the same renderer — the button shows ONLY on the DARF
-      // rows (the month+user pair the POST needs; the 📅 rows have
-      // nothing to mark as paid).
       var payBtn = (it.month && it.user_id != null)
         ? ('<button class="home-alert-pay" data-pay-user="' +
             valEsc(String(it.user_id != null ? it.user_id : '')) +
@@ -9414,15 +9408,50 @@ function homeAlertCard(card, width) {
         payBtn +
         '</div>';
     }).join('') + '</div>';
-    // [v2.1.1] The honest overflow — the card is capped at 5 items and
-    // the dropped ones NAME themselves (never a silent cut).
-    if (card.extra_br) {
+    if (list && list.extra_br) {
       h += '<div class="home-card-sub home-alert-extra">' +
-        valEsc(card.extra_br) + '</div>';
+        valEsc(list.extra_br) + '</div>';
     }
-  } else {
-    h += '<div class="home-alert-empty">' + valEsc(card.empty || '—') + '</div>';
+    return h;
   }
+  return '<div class="home-alert-empty">' +
+    valEsc((list && list.empty) || card.empty || '—') + '</div>';
+}
+
+function homeAlertCard(card, width) {
+  var tabs = (card.tabs && card.tabs.length) ? card.tabs : null;
+  var active = null;
+  if (tabs) {
+    var pref = _alertTabState[card.key];
+    for (var i = 0; i < tabs.length; i++) {
+      if (tabs[i].key === pref) active = tabs[i];
+    }
+    if (!active) active = tabs[0];
+  }
+  var list = active || card;
+  var h = '<div class="home-card' + (tabs ? ' home-alert-tabbed' : '') +
+    ' painel-w-' + valEsc(width || 'medium') +
+    '" data-painel-key="' + esc(String(card.key != null ? card.key : '')) +
+    '" data-painel-id="alert:' + esc(String(card.key != null ? card.key : '')) +
+    '"' + (card.tooltip ? ' title="' + valEsc(card.tooltip) + '"' : '') + '>' +
+    painelDragHandle() +
+    painelResizeHandle() +
+    '<div class="home-card-head"><div class="home-card-title">' +
+    valEsc(card.title || '') + '</div>';
+  if (card.subtitle) {
+    h += '<div class="home-card-sub">' + valEsc(card.subtitle) + '</div>';
+  }
+  h += '</div>';
+  if (tabs) {
+    h += '<div class="home-alert-tabs" role="tablist">' + tabs.map(function(t) {
+      return '<button type="button" class="home-alert-tab' +
+        (t === active ? ' is-active' : '') +
+        '" data-alert-tab="' + esc(String(card.key)) + '|' + esc(String(t.key)) +
+        '" role="tab" aria-selected="' + (t === active) + '" ' +
+        'title="' + valEsc(t.label) + '">' + valEsc(t.label) + '</button>';
+    }).join('') + '</div>';
+  }
+  h += '<div class="home-alert-body">' + homeAlertBodyHtml(card, list) + '</div>';
   return h + '</div>';
 }
 
@@ -10061,6 +10090,45 @@ function initPainelDrag() {
         painelOrderMsg('⚠️ Erro: ' + err.message);
       });
   });
+
+  // [v2.1.4] THE 📅 CARDS' TAB SWITCH — Minha carteira ↔ Todos, client
+  // side (both lists ship in the one home payload; the choice rides
+  // _alertTabState and survives re-renders). The switch re-renders just
+  // THIS card's own body from window._homeData's card data — no
+  // refetch, no grid re-pack.
+  document.body.addEventListener('click', function(e) {
+    var btn = e.target && e.target.closest
+      ? e.target.closest('.home-alert-tab') : null;
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var parts = String(btn.getAttribute('data-alert-tab') || '').split('|');
+    var cardKey = parts.shift() || '';
+    var tabKey = parts.join('|');
+    if (!cardKey || !tabKey) return;
+    var el = btn.closest('[data-painel-id]');
+    if (!el) return;
+    var cardData = null;
+    ((window._homeData && window._homeData.alert_cards) || [])
+      .forEach(function(c) {
+        if (c && c.key === cardKey) cardData = c;
+      });
+    if (!cardData || !cardData.tabs) return;
+    var tab = null;
+    cardData.tabs.forEach(function(t) {
+      if (t && t.key === tabKey) tab = t;
+    });
+    if (!tab) return;
+    _alertTabState[cardKey] = tabKey;
+    var body = el.querySelector('.home-alert-body');
+    if (body) body.innerHTML = homeAlertBodyHtml(cardData, tab);
+    Array.prototype.forEach.call(
+      el.querySelectorAll('.home-alert-tab'), function(b) {
+        var on = b === btn;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+  });
 }
 
 // ═══ [v2.1.3] THE GRID PAINEL'S RESIZE GRIP — POINTER-BASED ═══════════════
@@ -10349,6 +10417,11 @@ function initValTableSort() {
       return ka.str.localeCompare(kb.str, 'pt-BR') * dir;
     });
     rows.forEach(function(r) { tbody.appendChild(r); });
+    // [v2.1.4] the IR drill-down rows are POSITIONAL (they belong under
+    // their own month row) — a re-sort detaches them; closing (a
+    // click reopens) beats a detail row stranded under another month.
+    Array.prototype.forEach.call(
+      tbody.querySelectorAll('tr.ir-detail-row'), function(r) { r.remove(); });
     Array.prototype.forEach.call(th.parentNode.children, function(h) {
       // [v2.0.7] A header with its own .th-arrow span (the color-box
       // headers) reorders the span only — the legacy textContent rewrite
@@ -10838,6 +10911,10 @@ function initCarteiraPage() {
   function renderIR(j) {
     var box = $('cart-ir-body');
     if (!box) return;
+    // [v2.1.4] the 💳 dialog reads the month rows from the last payload
+    // (no refetch to open the payment registry of a month the table
+    // already carries).
+    st.irData = j;
     var html = '';
     if (j.partial_account) {
       html += '<div class="cart-ir-partial">⚠️ Parcial — apenas a conta <b>' +
@@ -10981,6 +11058,8 @@ function initCarteiraPage() {
         // and the ⚠️ Painel card stops alarming on the paid months (its
         // own undo: unmark).
         var paidBtn = '';
+        var manageBtn = '';
+        var stLine = '';
         if ((m.darfs || []).length) {
           paidBtn = (m.darf_paid
             ? '<button class="cart-icon-btn ir-paid-btn is-on" data-ir-paid="' +
@@ -10989,6 +11068,28 @@ function initCarteiraPage() {
             : '<button class="cart-icon-btn ir-paid-btn" data-ir-paid="' +
                 valEsc(u.user_id + '|' + m.month) +
                 '" title="Marcar o mês como PAGO — o card ⚠️ DARFs do Painel sai do alerta">✓ marcar pago</button>');
+          // [v2.1.4] THE FULL LIFECYCLE — the 💳 dialog (valor pago, data,
+          // referência, comprovante) + the derived STATUS LADDER line
+          // (aguardando · pago parcialmente · divergência · vencido · pago).
+          manageBtn = ' <button class="cart-icon-btn ir-darf-manage" data-ir-manage="' +
+            valEsc(u.user_id + '|' + m.month) +
+            '" title="Pagamentos do DARF — valor pago, data, referência, comprovante">💳</button>';
+          var ds = m.darf_status || {};
+          if (ds.status === 'pago') {
+            stLine = '<span class="ir-st ir-st-pago">pago ✓</span>';
+          } else if (ds.status === 'parcial') {
+            stLine = '<span class="ir-st ir-st-parcial" title="Pago R$ ' +
+              fmtBRL(ds.paid) + ' de ' + m.due_total_br + ' — falta ' +
+              fmtBRL(ds.remaining) + '">parcial: ' + fmtBRL(ds.paid) + '</span>';
+          } else if (ds.status === 'divergencia') {
+            stLine = '<span class="ir-st ir-st-div" title="Pago R$ ' + fmtBRL(ds.paid) +
+              ' vs estimado ' + m.due_total_br + ' — diferença ' +
+              fmtBRL(ds.diff) + '">divergência ' + fmtBRL(ds.diff) + '</span>';
+          } else if (ds.status === 'vencido') {
+            stLine = '<span class="ir-st ir-st-vencido">🚨 vencido</span>';
+          } else {
+            stLine = '<span class="ir-st muted">aguardando</span>';
+          }
         }
         // [v2.0.19] The DARF-attention flag: 🚨 overdue (vencimento
         // passed — CONFIRA se já pagou; the app has no DARF receipt),
@@ -11004,10 +11105,18 @@ function initCarteiraPage() {
         } else if (m.darf_attention === 'soon') {
           att = ' ' + flagHtml('⏰', 'Vence nos próximos dias — confira o código e o valor.');
         }
+        // [v2.1.4] THE 🔍 VENDAS DRILL-DOWN (the roadmap's "IR memória
+        // de cálculo por venda" — the user's ask this round): a month
+        // with sales opens its per-sale memory below the row.
+        var detailBtn = ((m.swing_vol || 0) > 0 || (m.day_vol || 0) > 0)
+          ? ' <button class="cart-icon-btn ir-detail-btn" data-ir-detail="' +
+            valEsc(u.user_id + '|' + m.month) +
+            '" title="Memória de cálculo — cada venda do mês (ticker, classe, custo médio, taxas, resultado)">🔍 vendas</button>'
+          : '';
         html += '<tr' + (m.darf_paid ? ' class="ir-paid-row"' : '') + '>' +
           '<td data-sort-value="' + valEsc(m.month) + '"><b>' + esc(m.month_br) + '</b>' +
             (m.in_progress ? ' ' + flagHtml('⏳', 'Mês em andamento — os números ainda mudam') : '') +
-            att + '</td>' +
+            att + detailBtn + '</td>' +
           '<td class="val-val">' + valNumHtml(m.buy_vol_br) + '</td>' +
           '<td class="val-val">' + valNumHtml(m.swing_vol_br) +
             (m.exempt && m.acao_vol > 0
@@ -11035,7 +11144,7 @@ function initCarteiraPage() {
               ? valNumHtml(m.due_total_br)
               : '<span class="muted">—</span>') + '</b></td>' +
           '<td>' + darf + '<br><span class="muted">' + esc(fmtDate(m.due_date)) +
-            '</span><br>' + paidBtn + '</td>' +
+            '</span><br>' + stLine + '<br>' + paidBtn + manageBtn + '</td>' +
           '</tr>';
       });
       html += '</tbody></table></div>';
@@ -11072,6 +11181,56 @@ function initCarteiraPage() {
     // refetches on its own TTL/refresh).
     var irBody = $('cart-ir-body');
     if (irBody) {
+      // [v2.1.4] THE 🔍 VENDAS DRILL-DOWN — one delegated listener: the
+      // first click fetches the month's per-sale memory (GET /ir/detail)
+      // and inserts the detail row under the month; a second click on
+      // the same button collapses it (its own undo).
+      irBody.addEventListener('click', function(e) {
+        var btn = e.target && e.target.closest
+          ? e.target.closest('[data-ir-detail]') : null;
+        if (!btn) return;
+        e.preventDefault();
+        e.stopPropagation();
+        var parts = String(btn.getAttribute('data-ir-detail') || '').split('|');
+        var userId = parts.shift() || '';
+        var month = parts.join('|');
+        var tr = btn.closest('tr');
+        if (!tr || !month) return;
+        var open = tr.parentNode.querySelector(
+          'tr.ir-detail-row[data-detail-for="' + userId + '||' + month + '"]');
+        if (open) { open.remove(); return; }
+        btn.disabled = true;
+        api('GET', '/ir/detail?scope=' + encodeURIComponent(scopeStr()) +
+            '&month=' + encodeURIComponent(month))
+          .then(function(res) {
+            btn.disabled = false;
+            if (res.ok && res.j && res.j.ok) {
+              renderIrDetailRow(tr, res.j, userId, month);
+            } else {
+              var em = (res.j && res.j._error) || 'Erro ao carregar as vendas.';
+              btn.insertAdjacentHTML('afterend',
+                ' <span class="cart-err-msg">' + esc(em) + '</span>');
+            }
+          })
+          .catch(function(err) {
+            btn.disabled = false;
+            btn.insertAdjacentHTML('afterend',
+              ' <span class="cart-err-msg">Erro: ' + esc(err.message) + '</span>');
+          });
+      });
+      // [v2.1.4] THE 💳 DIALOG OPENER — the payment registry manager
+      // (valor pago, data, referência, comprovante, the status ladder).
+      irBody.addEventListener('click', function(e) {
+        var btn = e.target && e.target.closest
+          ? e.target.closest('[data-ir-manage]') : null;
+        if (!btn) return;
+        e.preventDefault();
+        e.stopPropagation();
+        var parts = String(btn.getAttribute('data-ir-manage') || '').split('|');
+        var userId = parts.shift() || '';
+        var month = parts.join('|');
+        if (userId && month) openIrDarfDialog(userId, month);
+      });
       irBody.addEventListener('click', function(e) {
         var btn = e.target && e.target.closest
           ? e.target.closest('[data-ir-paid]') : null;
@@ -11150,6 +11309,302 @@ function initCarteiraPage() {
       URL.revokeObjectURL(a.href);
       a.remove();
     }, 0);
+  }
+
+  // [v2.1.4] THE IR MEMÓRIA DE CÁLCULO ROW — the drill-down the 🔍
+  // vendas button opens: EVERY sale leg of the month (ticker, classe,
+  // day/swing, qtd, custo médio, valor, taxas, resultado, IRRF
+  // estimado, o que alimenta o pool de prejuízo), plus the month's own
+  // aggregate strip (to reconcile the sum against the table row) and
+  // the ⬇ CSV export — "reconcile the estimate against the broker
+  // notes" (the roadmap item's own words).
+  function renderIrDetailRow(tr, j, userId, month) {
+    var users = (j.users || []).filter(function(u) {
+      return String(u.user_id) === String(userId);
+    });
+    var u = users[0] || null;
+    if (!u) {
+      tr.insertAdjacentHTML('afterend',
+        '<tr class="ir-detail-row"><td colspan="9"><span class="muted">' +
+        'Sem vendas para este usuário no mês.</span></td></tr>');
+      return;
+    }
+    var mr = u.month_row || {};
+    var agg = '<div class="ir-detail-aggr">' +
+      '<b>' + esc(j.month_br || month) + ' — ' + esc(u.user_name || '—') +
+      '</b>: vendas swing ' + valNumHtml(mr.swing_vol_br || 'R$ 0,00') +
+      ' (resultado ' + signedHtml(mr.swing_res_br || 'R$ 0,00') + ')' +
+      ' · vendas day ' + valNumHtml(mr.day_vol_br || 'R$ 0,00') +
+      ' (resultado ' + signedHtml(mr.day_res_br || 'R$ 0,00') + ')' +
+      ' · IRRF ' + valNumHtml(mr.irrf_s_br || 'R$ 0,00') +
+      (mr.irrf_d > 0.005 ? ' + ' + valNumHtml(mr.irrf_d_br) : '') +
+      ' · <b>IR a pagar ' + (mr.due_total > 0
+        ? valNumHtml(mr.due_total_br) : '<span class="muted">R$ 0,00</span>') +
+      '</b></div>';
+    var h = '<tr class="ir-detail-row" data-detail-for="' +
+      valEsc(String(userId)) + '||' + valEsc(month) + '">' +
+      '<td colspan="9"><div class="ir-detail-box">' + agg;
+    if ((u.sales || []).length) {
+      h += '<div class="cart-table-wrap"><table class="val-table cart-table ir-detail-table">' +
+        '<thead><tr><th>#</th><th>Data</th><th>Ticker</th>' +
+        '<th title="Classe do ativo (código BDI do cotahist)">Classe</th>' +
+        '<th title="Day trade = a perna casada no mesmo dia; Swing = a venda fora do casamento">Tipo</th>' +
+        '<th class="th-num">Qtd</th>' +
+        '<th class="th-num" title="Custo médio da posição na venda (day trade: o preço médio da compra do dia)">Custo médio</th>' +
+        '<th class="th-num">Valor da venda</th>' +
+        '<th class="th-num">Taxas</th>' +
+        '<th class="th-num">Resultado</th>' +
+        '<th class="th-num" title="IRRF estimado por linha — swing 0,005% do valor (Ação/ETF/BDR) · day 1% do resultado positivo">IRRF est.</th>' +
+        '<th class="th-num" title="O resultado negativo que alimenta o pool de prejuízo da categoria no mês">→ Prejuízo</th>' +
+        '<th>Conta</th></tr></thead><tbody>';
+      u.sales.forEach(function(s) {
+        h += '<tr>' +
+          '<td class="muted">' + esc(String(s.n)) + '</td>' +
+          '<td>' + esc(s.date_br) + '</td>' +
+          '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(s.ticker) + '">' +
+            tkPillHtml(s.ticker) + '</a></td>' +
+          '<td>' + esc(s.class) + '</td>' +
+          '<td>' + (s.kind === 'Day trade'
+            ? '<span class="cart-flag" title="Perna casada no mesmo dia">⚡ ' + esc(s.kind) + '</span>'
+            : esc(s.kind)) +
+            (s.uncovered_br
+              ? ' <span class="cart-flag" title="Venda além da posição coberta: ' + esc(s.uncovered_br) +
+                ' a descoberto (o resultado realizado é só a parte coberta)">🚨</span>'
+              : '') + '</td>' +
+          '<td class="val-val">' + esc(s.qty_br) + '</td>' +
+          '<td class="val-val">' + valNumHtml(s.avg_cost_br) + '</td>' +
+          '<td class="val-val">' + valNumHtml(s.proceeds_br) + '</td>' +
+          '<td class="val-val">' + valNumHtml(s.fees_br) + '</td>' +
+          '<td class="val-val">' + signedHtml(s.realized_br) + '</td>' +
+          '<td class="val-val">' + (s.irrf_br === '—'
+            ? '<span class="muted">—</span>' : valNumHtml(s.irrf_br)) + '</td>' +
+          '<td class="val-val">' + (s.carry_br === '—'
+            ? '<span class="muted">—</span>'
+            : '<b class="val-neg">' + esc(s.carry_br) + '</b>') + '</td>' +
+          '<td class="cart-name" title="' + valEsc(s.account) + '">' + esc(s.account) + '</td>' +
+          '</tr>';
+      });
+      h += '</tbody></table></div>' +
+        '<div class="ir-detail-actions">' +
+        '<button class="cart-btn" data-ir-detail-csv="' +
+        valEsc(String(userId)) + '||' + valEsc(month) +
+        '">⬇ Exportar CSV</button>' +
+        '<span class="muted">' + (j.notes || [])[1] + '</span></div>';
+    } else {
+      h += '<div class="cart-empty" style="padding:12px"><p>Nenhuma venda neste mês — só compras (ou nada).</p></div>';
+    }
+    h += '</div></td></tr>';
+    tr.insertAdjacentHTML('afterend', h);
+    var box = tr.parentNode.querySelector(
+      'tr.ir-detail-row[data-detail-for="' + userId + '||' + month + '"]');
+    if (box) {
+      var csvBtn = box.querySelector('[data-ir-detail-csv]');
+      if (csvBtn) csvBtn.addEventListener('click', function() {
+        exportIrDetailCsv(j, u, month);
+      });
+    }
+  }
+
+  // [v2.1.4] The per-sale CSV — the drill-down's own export (the same
+  // semicolon + BOM recipe the year export rides).
+  function exportIrDetailCsv(j, u, month) {
+    var lines = [['Usuário', 'Mês', 'Data', 'Ticker', 'Classe', 'Tipo',
+                  'Qtd', 'Custo médio', 'Preço médio', 'Valor da venda',
+                  'Taxas', 'Resultado', 'IRRF estimado',
+                  'Alimenta prejuízo', 'Conta']];
+    (u.sales || []).forEach(function(s) {
+      lines.push([u.user_name || '—', j.month_br || month, s.date_br,
+                  s.ticker, s.class, s.kind, s.qty_br, s.avg_cost_br,
+                  s.avg_price_br, s.proceeds_br, s.fees_br, s.realized_br,
+                  s.irrf_br || '', s.carry_br === '—' ? '' : s.carry_br,
+                  s.account]);
+    });
+    var csv = '\ufeff' + lines.map(function(row) {
+      return row.map(function(cell) {
+        return '"' + String(cell == null ? '' : cell).replace(/"/g, '""') + '"';
+      }).join(';');
+    }).join('\r\n');
+    var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ir_memoria_' + month + '_' +
+      (u.user_name || 'usuario').replace(/[^A-Za-z0-9]+/g, '_') + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function() {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 0);
+  }
+
+  // [v2.1.4] THE 💳 DARF PAYMENT DIALOG — the full lifecycle's
+  // manager: the month's estimate + the derived status + every recorded
+  // payment (remove one by one, receipts linked) + the add-payment form
+  // (valor pago, data, referência, comprovante — the file rides base64).
+  // The status itself is DERIVED server-side (ir_helper.darf_month_status
+  // — the ladder: aguardando · pago parcialmente · divergência · vencido
+  // · pago); this dialog only writes the facts.
+  function openIrDarfDialog(userId, month) {
+    var dlg = $('ir-darf-modal');
+    if (!dlg) return;
+    st.irDarfCtx = { user: userId, month: month };
+    if (!openIrDarfDialogRefresh(userId, month)) return;
+    if (!dlg.open) dlg.showModal();
+  }
+
+  function renderIrDarfPayments(m) {
+    var box = $('ir-darf-payments');
+    if (!box) return;
+    var pays = m && m.darf_payments ? m.darf_payments : [];
+    if (!pays.length) {
+      box.innerHTML = '<p class="muted">Nenhum pagamento registrado — o mês ' +
+        'considera-se aguardando (ou vencido, se o vencimento passou).</p>';
+      return;
+    }
+    box.innerHTML = '<h4>Pagamentos registrados</h4>' + pays.map(function(p) {
+      var amt = (p.amount != null && p.amount_br)
+        ? valNumHtml(p.amount_br) : '<span class="muted">valor estimado</span>';
+      var rc = '';
+      if (p.receipt && p.receipt.file) {
+        rc = ' <a class="cart-link" target="_blank" rel="noopener" href="/api/webui/portfolio/ir/receipt?user=' +
+          encodeURIComponent(st.irDarfCtx.user) + '&month=' +
+          encodeURIComponent(st.irDarfCtx.month) + '&file=' +
+          encodeURIComponent(p.receipt.file) + '">📎 ' +
+          esc(p.receipt.label || 'comprovante') + '</a>';
+      }
+      return '<div class="ir-darf-pay"><span class="ir-darf-pay-date">' +
+        esc(p.date_br || '—') + '</span><span class="ir-darf-pay-amt">' + amt + '</span>' +
+        '<span class="ir-darf-pay-ref">' + esc(p.reference || '') + rc + '</span>' +
+        '<button class="cart-icon-btn" data-ir-pay-del="' + valEsc(p.id) +
+          '" title="Remover este registro de pagamento">🗑️</button></div>';
+    }).join('');
+  }
+
+  function initIrDarfDialog() {
+    var dlg = $('ir-darf-modal');
+    if (!dlg || dlg._irDarfBooted) return;
+    dlg._irDarfBooted = true;
+    // remove a payment record
+    dlg.addEventListener('click', function(e) {
+      var btn = e.target && e.target.closest
+        ? e.target.closest('[data-ir-pay-del]') : null;
+      if (!btn) return;
+      var id = btn.getAttribute('data-ir-pay-del') || '';
+      var ctx = st.irDarfCtx || {};
+      if (!id || !ctx.user || !ctx.month) return;
+      btn.disabled = true;
+      api('POST', '/ir/darf_payment', {
+        user: ctx.user, month: ctx.month, action: 'remove', id: id
+      }).then(function(res) {
+        btn.disabled = false;
+        if (res.ok && res.j && res.j.ok) {
+          loadIR();
+          // refresh the dialog from the reloaded payload
+          setTimeout(function() {
+            openIrDarfDialogRefresh(ctx.user, ctx.month);
+          }, 250);
+        } else {
+          var em = (res.j && res.j._error) || 'Erro.';
+          var msg = $('ir-darf-msg');
+          if (msg) msg.textContent = em;
+        }
+      }).catch(function(err) {
+        btn.disabled = false;
+        var msg2 = $('ir-darf-msg');
+        if (msg2) msg2.textContent = 'Erro: ' + err.message;
+      });
+    });
+    // save a payment record
+    var save = $('ir-darf-save');
+    if (save) save.addEventListener('click', function() {
+      var ctx = st.irDarfCtx || {};
+      if (!ctx.user || !ctx.month) return;
+      var amt = ($('ir-darf-amount') || {}).value || '';
+      var dt = ($('ir-darf-date') || {}).value || '';
+      var ref = ($('ir-darf-ref') || {}).value || '';
+      var fl = $('ir-darf-file');
+      var msg = $('ir-darf-msg');
+      if (msg) msg.textContent = '';
+      var go = function(b64, name) {
+        api('POST', '/ir/darf_payment', {
+          user: ctx.user, month: ctx.month, action: 'add',
+          amount: amt || null, date: dt, reference: ref,
+          receipt_b64: b64 || '', receipt_filename: name || ''
+        }).then(function(res) {
+          if (res.ok && res.j && res.j.ok) {
+            loadIR();
+            setTimeout(function() {
+              openIrDarfDialogRefresh(ctx.user, ctx.month);
+            }, 250);
+          } else {
+            var em = (res.j && res.j._error) || 'Erro.';
+            if (msg) msg.textContent = em;
+          }
+        }).catch(function(err) {
+          if (msg) msg.textContent = 'Erro: ' + err.message;
+        });
+      };
+      if (fl && fl.files && fl.files.length) {
+        var f = fl.files[0];
+        if (f.size > 5 * 1024 * 1024) {
+          if (msg) msg.textContent = 'Comprovante muito grande (máx 5 MB).';
+          return;
+        }
+        var rd = new FileReader();
+        rd.onload = function() {
+          go(String(rd.result || '').split(',')[1] || '', f.name);
+        };
+        rd.onerror = function() {
+          if (msg) msg.textContent = 'Não consegui ler o arquivo.';
+        };
+        rd.readAsDataURL(f);
+      } else {
+        go('', '');
+      }
+    });
+  }
+
+  // reopen (refresh) the dialog from the RELOADED payload — the month
+  // row the table now carries (a save/remove changes the status).
+  function openIrDarfDialogRefresh(userId, month) {
+    var j = st.irData || {};
+    var u = null;
+    (j.users || []).forEach(function(x) {
+      if (String(x.user_id) === String(userId)) u = x;
+    });
+    var m = null;
+    if (u) (u.months || []).forEach(function(x) {
+      if (String(x.month) === String(month)) m = x;
+    });
+    if (!m) return false;
+    st.irDarfMonth = m;
+    var mt = $('ir-darf-month');
+    if (mt) mt.textContent = (m.month_br || month);
+    var head = $('ir-darf-head');
+    if (head) {
+      var ds = m.darf_status || {};
+      var dsLabel = { pago: 'pago ✓', parcial: 'pago parcialmente',
+                      divergencia: 'divergência', vencido: 'vencido 🚨',
+                      aguardando: 'aguardando' }[ds.status] || '—';
+      head.innerHTML = '<div class="ir-darf-line"><span>Estimado</span>' +
+        '<b>' + (m.due_total > 0 ? valNumHtml(m.due_total_br) : 'R$ 0,00') + '</b></div>' +
+        '<div class="ir-darf-line"><span>Vencimento</span><b>' + esc(fmtDate(m.due_date)) + '</b></div>' +
+        '<div class="ir-darf-line"><span>Pago</span><b>' + fmtBRL(ds.paid || 0) + '</b></div>' +
+        '<div class="ir-darf-line"><span>Situação</span><b>' + esc(dsLabel) +
+        (ds.status === 'parcial' ? ' — falta ' + fmtBRL(ds.remaining)
+          : ds.status === 'divergencia' ? ' — diferença ' + fmtBRL(ds.diff)
+          : '') + '</b></div>';
+    }
+    renderIrDarfPayments(m);
+    ['ir-darf-amount', 'ir-darf-date', 'ir-darf-ref'].forEach(function(id) {
+      var el = $(id);
+      if (el) el.value = '';
+    });
+    var fl = $('ir-darf-file');
+    if (fl) fl.value = '';
+    var msg = $('ir-darf-msg');
+    if (msg) msg.textContent = '';
+    return true;
   }
 
   function accountCard(a) {
@@ -12181,6 +12636,59 @@ function initCarteiraPage() {
         '<p>Nenhuma data de pagamento futura para os tickers que este ' +
         'escopo mantém — a agenda cresce quando as empresas anunciam.</p></div>';
     }
+    // [v2.1.4] 📥 RECEBIMENTOS (the roadmap's dividend receipt
+    // reconciliation, with the user's own default): everything the pay
+    // date passed is RECEIVED by default ("funds went to my account")
+    // — the last 30 days land here as presumed ✓; a "conferido" record
+    // (the actual date + amount + the diff vs the expected) and a
+    // "não recebi" mark (the row goes back to pending) are the
+    // exceptions the user acts on, right on the row.
+    if ((j.received || []).length) {
+      html += '<div class="cart-sec-head"><h3>📥 Recebimentos' +
+        ' <span class="muted">(pagamentos dos últimos 30 dias — ' +
+        'presumidos recebidos; confira se quiser)</span></h3></div>' +
+        '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<th>Pagamento</th><th>Ticker</th><th>Conta</th><th>Tipo</th>' +
+        '<th class="th-num">Qtd</th><th class="th-num">R$/ação</th>' +
+        '<th class="th-num">Esperado</th><th>Recebido (presumido)</th><th></th>' +
+        '</tr></thead><tbody>' +
+        j.received.map(function(r) {
+          var rc = r.receipt || null;
+          var state = '';
+          if (rc && rc.status === 'confirmed') {
+            state = '<b class="val-pos">conferido ✓</b> ' +
+              (rc.amount_br ? valNumHtml(rc.amount_br) : '') +
+              (rc.date_br ? ' <span class="muted">em ' + esc(rc.date_br) + '</span>' : '') +
+              (rc.diff_br && rc.diff_br !== 'R$ 0,00'
+                ? ' <span class="' + (rc.diff > 0 ? 'val-pos' : 'val-neg') +
+                  '" title="Recebido − esperado">(' + esc(rc.diff_br) + ')</span>'
+                : '');
+          } else {
+            state = '<span class="muted">presumido ✓</span>';
+          }
+          return '<tr>' +
+            '<td><b>' + esc(r.pay_br) + '</b></td>' +
+            '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+              tkPillHtml(r.ticker) + '</a></td>' +
+            '<td class="cart-name" title="' + valEsc(r.account) + '">' + esc(r.account) + '</td>' +
+            '<td>' + provTypeBadge(j, r.type_key, r.type) + '</td>' +
+            '<td class="val-val">' + esc(r.qty_br) + '</td>' +
+            '<td class="val-val">' + esc(r.rate_br) + '</td>' +
+            '<td class="val-val">' + valNumHtml(r.net_br) + '</td>' +
+            '<td>' + state + '</td>' +
+            '<td class="prov-recv-actions">' +
+              '<button class="cart-icon-btn" data-prov-check="' + valEsc(r.key) +
+                '" data-pay="' + valEsc(r.pay) + '" data-net="' + valEsc(r.net_br) +
+                '" title="Conferir — registrar o que caiu de verdade (data + valor)">✓ conferir</button> ' +
+              (rc && rc.status === 'confirmed'
+                ? '<button class="cart-icon-btn" data-prov-reset="' + valEsc(r.key) +
+                  '" title="Voltar a presumido (apaga a conferência)">↩ presumir</button>'
+                : '') +
+              ' <button class="cart-icon-btn" data-prov-missing="' + valEsc(r.key) +
+                '" title="Marcar como NÃO recebido — a linha volta para a agenda como pendente">🚨 não recebi</button>' +
+            '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
     // [v2.0.10] 🔁 Agendamentos — the monthly Movimentações/Transações
     // rules: next date, what lands, market/fixed price, pause/resume,
     // delete. One block, the same table look.
@@ -12681,6 +13189,47 @@ function initCarteiraPage() {
             '<td class="val-val">' + esc(r.weight_br || '—') + '</td>' +
             '<td class="val-val">' + (r.profit_br ? signedHtml(r.profit_br) : '<span class="muted">—</span>') + '</td></tr>';
         }).join('') + '</tbody></table></div></div>';
+    }
+    // [v2.1.4] 💧 LIQUIDEZ / PRAZO DE SAÍDA (the roadmap item): each
+    // position's value as a % of the 20/60-day average traded volume +
+    // the days to exit at 5/10/20% participation — the thin-B3-name
+    // exit risk the weights never show. A position above 1 day of
+    // volume reads ⚠️ (the exit is not a click away).
+    var liq = j.liquidity || {};
+    if ((liq.rows || []).length) {
+      html += '<div class="cart-sec-head"><h3>💧 Liquidez / prazo de saída</h3></div>';
+      if (liq.note) html += '<div class="home-note">' + esc(liq.note) + '</div>';
+      html += '<div class="cart-table-wrap"><table class="val-table cart-table cart-alloc-liq">' +
+        '<thead><tr><th>Ticker</th>' +
+        '<th class="th-num">Valor</th>' +
+        '<th class="th-num" title="Média do volume financeiro à vista (lote padrão + fracionário) dos últimos 20 pregões">Vol. médio 20d</th>' +
+        '<th class="th-num" title="O mesmo, últimos 60 pregões">Vol. médio 60d</th>' +
+        '<th class="th-num" title="O valor da posição como % do volume médio diário (20 pregões)">% do vol. 20d</th>' +
+        '<th class="th-num" title="O valor da posição como % do volume médio diário (60 pregões)">% do vol. 60d</th>' +
+        '<th class="th-num" title="Dias para liquidar a posição vendendo 5% do volume médio diário por pregão (janela de 20 pregões)">Dias @5%</th>' +
+        '<th class="th-num" title="O mesmo, a 10% de participação">Dias @10%</th>' +
+        '<th class="th-num" title="O mesmo, a 20% de participação">Dias @20%</th>' +
+        '</tr></thead><tbody>' +
+        liq.rows.map(function(r) {
+          return '<tr' + (r.thin ? ' class="ir-paid-row"' : '') + '>' +
+            '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+              tkPillHtml(r.ticker) + '</a>' +
+              (r.no_volume
+                ? ' <span class="cart-flag" title="Sem volume no cotahist — o prazo de saída não dá para estimar">ℹ️</span>'
+                : (r.thin
+                  ? ' <span class="cart-flag" title="Posição acima de 1 dia de volume negociado — a saída não é imediata">⚠️</span>'
+                  : '')) + '</td>' +
+            '<td class="val-val">' + valNumHtml(r.value_br) + '</td>' +
+            '<td class="val-val">' + (r.vol20_br === '—' ? '<span class="muted">—</span>' : esc(r.vol20_br)) + '</td>' +
+            '<td class="val-val">' + (r.vol60_br === '—' ? '<span class="muted">—</span>' : esc(r.vol60_br)) + '</td>' +
+            '<td class="val-val">' + esc(r.pct20_br || '—') + '</td>' +
+            '<td class="val-val">' + esc(r.pct60_br || '—') + '</td>' +
+            '<td class="val-val">' + esc(r.days5_br) + '</td>' +
+            '<td class="val-val"><b>' + esc(r.days10_br) + '</b></td>' +
+            '<td class="val-val">' + esc(r.days20_br) + '</td>' +
+            '</tr>';
+        }).join('') + '</tbody></table></div>' +
+        '<p class="cart-note-line">Dias = valor da posição ÷ (volume médio diário × participação) — o prazo de saída lê a janela de 20 pregões (o regime atual).</p>';
     }
     box.innerHTML = html;
 
@@ -15053,6 +15602,111 @@ function initCarteiraPage() {
   $('cart-sheet-account').addEventListener('change', function() {
     if (st.sheet) renderSheetPreview();
   });
+
+  // [v2.1.4] 💳 the DARF payment dialog's own wiring (idempotent —
+  // the remove/save handlers ride the dialog element).
+  initIrDarfDialog();
+
+  // [v2.1.4] 📥 THE RECEIPT RECONCILIATION — the Agenda's received
+  // block's actions, delegated (the rows re-render on every load):
+  // ✓ conferir opens the dialog (the actual date + amount vs the
+  // expected); 🚨 não recebi marks the row missing (it stays pending
+  // in the Agenda); ↩ presumir resets to the default. The default
+  // semantics: everything paid is presumed received — no alarm unless
+  // the user acts.
+  document.body.addEventListener('click', function(e) {
+    var check = e.target && e.target.closest
+      ? e.target.closest('[data-prov-check]') : null;
+    var missing = !check && e.target && e.target.closest
+      ? e.target.closest('[data-prov-missing]') : null;
+    var reset = !check && !missing && e.target && e.target.closest
+      ? e.target.closest('[data-prov-reset]') : null;
+    var btn = check || missing || reset;
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var key = btn.getAttribute('data-prov-check') ||
+              btn.getAttribute('data-prov-missing') ||
+              btn.getAttribute('data-prov-reset') || '';
+    if (!key) return;
+    if (check) {
+      st.provRcCtx = {
+        key: key,
+        pay: btn.getAttribute('data-pay') || '',
+        net: btn.getAttribute('data-net') || ''
+      };
+      var dlg = $('prov-receipt-modal');
+      if (!dlg) return;
+      var amt = $('prov-rc-amount');
+      if (amt) amt.value = st.provRcCtx.net.replace('R$ ', '');
+      var dt = $('prov-rc-date');
+      if (dt) dt.value = st.provRcCtx.pay
+        ? fmtDate(st.provRcCtx.pay) : '';
+      var nt = $('prov-rc-note');
+      if (nt) nt.value = '';
+      var hd = $('prov-rc-head');
+      if (hd) {
+        hd.innerHTML = '<div class="ir-darf-line"><span>Esperado</span><b>' +
+          valNumHtml(st.provRcCtx.net) + '</b></div>' +
+          '<div class="ir-darf-line"><span>Pagamento previsto</span><b>' +
+          esc(st.provRcCtx.pay ? fmtDate(st.provRcCtx.pay) : '—') + '</b></div>';
+      }
+      var msg = $('prov-rc-msg');
+      if (msg) msg.textContent = '';
+      if (!dlg.open) dlg.showModal();
+      return;
+    }
+    var payload = { key: key, status: missing ? 'missing' : '' };
+    btn.disabled = true;
+    api('POST', '/provents/receipt', payload)
+      .then(function(res) {
+        btn.disabled = false;
+        if (res.ok && res.j && res.j.ok) {
+          loadAgenda();
+        } else {
+          var em = (res.j && res.j._error) || 'Erro.';
+          btn.insertAdjacentHTML('afterend',
+            ' <span class="cart-err-msg">' + esc(em) + '</span>');
+        }
+      })
+      .catch(function(err) {
+        btn.disabled = false;
+        btn.insertAdjacentHTML('afterend',
+          ' <span class="cart-err-msg">Erro: ' + esc(err.message) + '</span>');
+      });
+  });
+  // the conferir dialog's save — dd/mm/aaaa → ISO, the amount as typed
+  // (the server parses the pt-BR forms).
+  var _provRcDlg = $('prov-receipt-modal');
+  if (_provRcDlg && !_provRcDlg._provRcBooted) {
+    _provRcDlg._provRcBooted = true;
+    var _save = $('prov-rc-save');
+    if (_save) _save.addEventListener('click', function() {
+      var ctx = st.provRcCtx || {};
+      if (!ctx.key) return;
+      var dt = ($('prov-rc-date') || {}).value || '';
+      var m = dt.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      var iso = m ? (m[3] + '-' + m[2] + '-' + m[1]) : '';
+      var msg = $('prov-rc-msg');
+      if (msg) msg.textContent = '';
+      api('POST', '/provents/receipt', {
+        key: ctx.key, status: 'confirmed', date: iso,
+        amount: ($('prov-rc-amount') || {}).value || null,
+        note: ($('prov-rc-note') || {}).value || ''
+      }).then(function(res) {
+        if (res.ok && res.j && res.j.ok) {
+          var d = $('prov-receipt-modal');
+          if (d && d.open) d.close();
+          loadAgenda();
+        } else {
+          var em = (res.j && res.j._error) || 'Erro.';
+          if (msg) msg.textContent = em;
+        }
+      }).catch(function(err) {
+        if (msg) msg.textContent = 'Erro: ' + err.message;
+      });
+    });
+  }
 
   // [v1.22.4] 🔍 drawer — a click OUTSIDE it (or Esc) closes. The
   // opener button [data-pd] is excluded (it re-opens); clicks inside

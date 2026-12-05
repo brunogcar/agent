@@ -32,10 +32,12 @@ resultado realizado aqui; isenção vale para AÇÕES (mercado à vista).
 """
 from __future__ import annotations
 
+import math
 from datetime import date
 from typing import Any
 
 from webui.ports import fmt_num
+from webui.services._fmt import fmt_date as _fmt_date
 
 # Aliquotas / limites (Lei 11.033 / regras B3 vigentes)
 SWING_RATE = 0.15            # operações comuns acima da isenção
@@ -101,10 +103,20 @@ def _order_key(t: dict) -> tuple:
             t.get("seq") or 0)
 
 
-def _walk_account(txs: list[dict]) -> dict[str, dict[str, float]]:
+def _walk_account(txs: list[dict],
+                  sales: list[dict] | None = None,
+                  account: str = "") -> dict[str, dict[str, float]]:
     """One account's txs → month buckets (the day-trade carve-out walk).
 
     bucket = {buy_vol, swing_vol, swing_res, day_vol, day_res}.
+
+    [v2.1.4] THE MEMÓRIA DE CÁLCULO COLLECTOR — pass a ``sales`` list
+    and the SAME walk appends one record per sale leg (the roadmap's
+    "IR memória de cálculo por venda": ticker, BDI class, day/swing,
+    qty, avg cost, proceeds, fees, realized, IRRF estimate, loss
+    carry), the very numbers the month buckets add up — no second walk,
+    no drift between the drill-down and the table (the collector rides
+    the exact branches that update the buckets).
 
     [v1.28.5] The walk became GLOBAL-chronological (date-first, two
     passes per date) instead of per-ticker: an INPLIT moves the origin
@@ -202,6 +214,22 @@ def _walk_account(txs: list[dict]) -> dict[str, dict[str, float]]:
                 cb = cls_bucket(b, _asset_class(tk))
                 cb["day_res"] += matched * (s_avg - b_avg) - fee_day
                 cb["day_vol"] += matched * s_avg
+                # [v2.1.4] the memória de cálculo row — the matched
+                # day-trade leg (avg cost = the day's own avg buy).
+                if sales is not None:
+                    _d_res = matched * (s_avg - b_avg) - fee_day
+                    sales.append({
+                        "date": d, "ticker": tk,
+                        "class": _asset_class(tk), "kind": "day",
+                        "qty": matched,
+                        "avg_cost": round(b_avg, 6),
+                        "avg_price": round(s_avg, 6),
+                        "proceeds": round(matched * s_avg, 2),
+                        "fees": round(fee_day, 2),
+                        "realized": round(_d_res, 2),
+                        "irrf": (round(_d_res * DAY_IRRF, 2)
+                                 if _d_res > 0 else 0.0),
+                        "account": account})
 
             # ── residual side — the engine semantics ─────────────────────
             resid_b = b_qty - matched
@@ -233,6 +261,42 @@ def _walk_account(txs: list[dict]) -> dict[str, dict[str, float]]:
                 b["swing_vol"] += resid_s * price
                 cls_bucket(b, _asset_class(tk))["swing_vol"] += \
                     resid_s * price
+                # [v2.1.4] the memória de cálculo row — the swing leg
+                # (avg cost = the PM at the sale; the UNCOVERED part of
+                # a short sale opens the short — no realized result,
+                # disclosed on the row's own note).
+                _cls = _asset_class(tk)
+                _pm_at_sale = pos["pm"]
+                if pos["qty"] >= -1e-9:
+                    covered = min(resid_s, pos["qty"])
+                    _s_res = covered * (price - pos["pm"]) - fees
+                    _unc = resid_s - covered
+                    _cov_qty = covered
+                else:
+                    _s_res = -fees
+                    _unc = resid_s
+                    _cov_qty = 0.0
+                if sales is not None:
+                    _proceeds = resid_s * price
+                    sales.append({
+                        "date": d, "ticker": tk,
+                        "class": _cls, "kind": "swing",
+                        "qty": resid_s,
+                        "avg_cost": round(_pm_at_sale, 6),
+                        "avg_price": round(price, 6),
+                        "proceeds": round(_proceeds, 2),
+                        "fees": round(fees, 2),
+                        "realized": round(_s_res, 2),
+                        # 0,005% IRRF rides the à-vista equity classes
+                        # (FII is exempt from retention — the month
+                        # gate is the ≥ R$ 1 aggregate; disclosed).
+                        "irrf": (round(_proceeds * SWING_IRRF, 2)
+                                 if _cls in ("Ação", "ETF", "BDR")
+                                 else 0.0),
+                        "uncovered": round(_unc, 6)
+                        if _unc > 1e-9 else None,
+                        "covered_qty": round(_cov_qty, 6),
+                        "account": account})
                 if pos["qty"] >= -1e-9:
                     covered = min(resid_s, pos["qty"])
                     b["swing_res"] += covered * (price - pos["pm"]) - fees
@@ -291,17 +355,26 @@ def _brl_signed(v: float) -> str:
     return f"{sign}{fmt_num(abs(v), decimals=2)}"
 
 
-def _user_rows(user: dict, accounts: list[dict],
-               txs: list[dict]) -> dict[str, Any]:
-    """One user's month rows (CPF-level: all their accounts summed)."""
+def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
+               sales_out: list[dict] | None = None) -> dict[str, Any]:
+    """One user's month rows (CPF-level: all their accounts summed).
+
+    [v2.1.4] ``sales_out`` — the optional memória-de-cálculo collector
+    (one record per sale leg, all of the user's accounts; see
+    _walk_account)."""
     acc_ids = {a["id"] for a in accounts}
     buckets: dict[str, dict[str, float]] = {}
     per_account: dict[str, dict[str, dict[str, float]]] = {}
+    user_by_id = {u["id"]: u for u in [user]}
     for acc in accounts:
         acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
         if not acc_txs:
             continue
-        walked = _walk_account(acc_txs)
+        _u = user_by_id.get(acc.get("user_id")) or {}
+        _label = " · ".join(x for x in (_u.get("name"), acc.get("name"))
+                            if x)
+        walked = _walk_account(acc_txs, sales=sales_out,
+                               account=_label or (acc.get("name") or ""))
         per_account[acc["id"]] = walked
         for month, b in walked.items():
             m = buckets.setdefault(month, {"buy_vol": 0.0, "swing_vol": 0.0,
@@ -677,3 +750,203 @@ def ir_report(scope: str, year: str = "") -> dict[str, Any]:
             "resultado realizado aqui (cobertura futura).",
         ],
     }
+
+
+# ── [v2.1.4] THE MEMÓRIA DE CÁLCULO POR VENDA ───────────────────────────────
+# The roadmap item (openai's review pick) the user asked for this round:
+# "a drill-down from each IR month to EVERY sale (ticker, BDI class,
+# day/swing, qty, avg cost, proceeds, fees, realized, IRRF, loss carry)
+# + a CSV export — reconcile the estimate against the broker notes."
+
+def ir_detail(scope: str, month: str) -> dict[str, Any]:
+    """The per-sale drill-down of ONE month (the IR table's 🔍 vendas).
+
+    Same replay semantics as ir_report (the very same walk, the sales
+    collector riding the exact branches that update the month buckets —
+    the drill-down and the table can never disagree). Per user: the
+    month's own aggregate row (for the reconciliation header) + one
+    record per sale leg. IRRF is per-row ESTIMATED (the month gates —
+    the R$ 1,00 minimum on swing, the per-account positive day result
+    — are aggregate rules; the notes disclose it); a negative realized
+    feeds the month's loss-carry pool (the row carries the negative
+    part; the month row above carries the pool walk).
+    """
+    import re as _re
+    if not _re.match(r"^\d{4}-(0[1-9]|1[0-2])$", month or ""):
+        return {"ok": False, "_error": "Mês inválido — use AAAA-MM."}
+    from webui.services.portfolio import portfolio_service
+    snap = portfolio_service()._snapshot()
+
+    partial = None
+    if scope.startswith("account:"):
+        aid = scope[8:]
+        acc = next((a for a in snap["accounts"] if a.get("id") == aid),
+                   None)
+        if acc is None:
+            return {"ok": False, "_error": "Conta não encontrada."}
+        accounts = [acc]
+        partial = acc.get("name") or ""
+    elif scope.startswith("user:"):
+        uid = scope[5:]
+        accounts = [a for a in snap["accounts"]
+                    if a.get("user_id") == uid]
+    else:
+        accounts = list(snap["accounts"])
+
+    user_ids: list[str] = []
+    for a in accounts:
+        uid = a.get("user_id") or ""
+        if uid not in user_ids:
+            user_ids.append(uid)
+    users = [u for u in snap["users"] if u.get("id") in user_ids]
+
+    def _qty_br(v: float) -> str:
+        return fmt_num(v, decimals=0) if float(v).is_integer() \
+            else fmt_num(v, decimals=2)
+
+    out_users: list[dict[str, Any]] = []
+    for u in users:
+        sales: list[dict] = []
+        rows = _user_rows(u, accounts, snap["txs"], sales_out=sales)
+        month_row = next((m for m in rows.get("months") or []
+                          if str(m.get("month")) == month), None)
+        legs = [s for s in sales if str(s.get("date") or "")[:7] == month]
+        legs.sort(key=lambda s: (s.get("date") or "", s.get("ticker") or "",
+                                 s.get("kind") or "", s.get("account") or ""))
+        out_sales = []
+        for i, s in enumerate(legs):
+            realized = float(s.get("realized") or 0.0)
+            out_sales.append({
+                "n": i + 1,
+                "date_br": _fmt_date(str(s.get("date"))),
+                "ticker": s.get("ticker") or "",
+                "class": s.get("class") or "Ação",
+                "kind": "Day trade" if s.get("kind") == "day" else "Swing",
+                "qty_br": _qty_br(float(s.get("qty") or 0.0)),
+                "avg_cost_br": "R$ " + fmt_num(
+                    float(s.get("avg_cost") or 0.0), decimals=4),
+                "avg_price_br": "R$ " + fmt_num(
+                    float(s.get("avg_price") or 0.0), decimals=4),
+                "proceeds_br": _brl(float(s.get("proceeds") or 0.0)),
+                "fees_br": _brl(float(s.get("fees") or 0.0)),
+                "realized_br": _brl_signed(realized),
+                "irrf_br": (_brl(float(s.get("irrf") or 0.0))
+                            if (s.get("irrf") or 0) > 0 else "—"),
+                # the negative realized feeds the month's loss pool
+                "carry_br": (_brl(realized) if realized < -0.005 else "—"),
+                "uncovered_br": (_qty_br(float(s.get("uncovered") or 0.0))
+                                 if s.get("uncovered") else None),
+                "account": s.get("account") or "—",
+            })
+        out_users.append({
+            "user_id": u.get("id"), "user_name": u.get("name"),
+            "month_row": month_row, "sales": out_sales})
+    n_sales = sum(len(u["sales"]) for u in out_users)
+    return {
+        "ok": True, "scope": scope, "month": month,
+        "month_br": _fmt_month(month), "partial_account": partial,
+        "users": out_users,
+        "notes": [
+            "Cada linha é uma VENDA (a perna casada do day trade aparece "
+            "como «Day trade» — o custo é a própria compra do dia; a "
+            "perna swing lê o custo médio na data).",
+            "IRRF estimado POR LINHA: swing 0,005% do valor da venda "
+            "(Ação/ETF/BDR — a retenção de FII não existe; o mínimo de "
+            "R$ 1,00/mês é uma regra do mês somado) · day 1% do resultado "
+            "POSITIVO do dia (por conta — confira a nota).",
+            "Uma venda além da posição coberta lê a parcela sem "
+            "cobertura como a descoberto: o resultado realizado é só a "
+            "parte coberta (a descoberta aguarda a futura recompra).",
+            "Resultado negativo alimenta o pool de prejuízo da categoria "
+            "no mês (a compensação é mensal, na tabela acima).",
+        ],
+        "sales_total": n_sales,
+    }
+
+
+# ── [v2.1.4] THE DARF FULL LIFECYCLE — the status ladder ────────────────────
+# The user's ask (the roadmap item's open half): "the payment STATUS
+# ladder (aguardando · pago parcialmente · divergência · vencido), the
+# ACTUAL paid amount + date + reference, the difference vs the
+# estimate, and the receipt attachment". The status is DERIVED, never
+# stored: the estimate (the IR walk) and the recorded payments (the
+# registry) decide it together.
+
+def darf_month_status(estimate: float, due_date_iso: str,
+                      paid_total: float, paid_flag: bool,
+                      today_iso: str) -> dict[str, Any]:
+    """One month's payment status — the ladder + the paid/remaining
+    trio (all the dialog and the ⚠️ card read from here).
+
+    pago            — the payments cover the estimate (tolerance) or
+                      the v2.1.1 ✓ flag marked it (a paid month never
+                      alarms — the v2.1.1 contract, kept);
+    divergência     — paid BEYOND the estimate (the actual disagrees —
+                      juros/multa or a wrong estimate; the dialog
+                      exists to set the record straight);
+    pago parcialmente — something paid, the rest open;
+    vencido         — vencimento passed and NOTHING paid (the alarm);
+    aguardando      — nothing paid, vencimento still ahead.
+    """
+    estimate = float(estimate or 0.0)
+    tol = max(0.05, abs(estimate) * 0.005)
+    if paid_flag or (paid_total > 0
+                     and abs(paid_total - estimate) <= tol):
+        status = "pago"
+    elif paid_total > estimate + tol:
+        status = "divergencia"
+    elif paid_total > 0:
+        status = "parcial"
+    elif (due_date_iso or "") < today_iso:
+        status = "vencido"
+    else:
+        status = "aguardando"
+    overdue = (status != "pago") and ((due_date_iso or "") < today_iso)
+    return {
+        "status": status,
+        "paid": round(paid_total, 2),
+        "remaining": round(max(0.0, estimate - paid_total), 2),
+        "diff": round(paid_total - estimate, 2),
+        "overdue": overdue,
+    }
+
+
+def attach_darf_payments(rep: dict[str, Any],
+                         paid_by_user: dict[Any, set[str]],
+                         payments: dict[tuple[Any, str], list[dict]],
+                         today_iso: str = "") -> dict[str, Any]:
+    """Attach the DARF lifecycle read to every month row of an
+    ir_report payload: the derived ``darf_status`` block + the public
+    ``darf_payments`` records (the 💳 dialog reads them). Shared by
+    the GET /ir route and the Painel's ⚠️ DARF card (one derivation,
+    two surfaces — they can never disagree)."""
+    today_iso = today_iso or date.today().isoformat()
+    for u in rep.get("users") or []:
+        paid = paid_by_user.get(u.get("user_id")) or set()
+        for m in u.get("months") or []:
+            month = str(m.get("month") or "")
+            pay_list = payments.get((u.get("user_id"), month)) or []
+            est = float(m.get("due_total") or 0.0)
+            paid_total = math.fsum(
+                (float(p.get("amount")) if p.get("amount") is not None
+                 else est) for p in pay_list)
+            m["darf_status"] = darf_month_status(
+                est, str(m.get("due_date") or ""), paid_total,
+                month in paid, today_iso)
+            m["darf_paid"] = m["darf_status"]["status"] == "pago"
+            m["darf_payments"] = [{
+                "id": str(p.get("id") or ""),
+                "amount": p.get("amount"),
+                "amount_br": (_brl(float(p["amount"]))
+                              if p.get("amount") is not None else None),
+                "date_br": (_fmt_date(str(p.get("date")))
+                            if p.get("date") else "—"),
+                "reference": str(p.get("reference") or ""),
+                "note": str(p.get("note") or ""),
+                "receipt": ({"label": str((p.get("receipt") or {})
+                                         .get("label") or "comprovante"),
+                             "file": str((p.get("receipt") or {})
+                                         .get("file") or "")}
+                            if p.get("receipt") else None),
+            } for p in pay_list]
+    return rep

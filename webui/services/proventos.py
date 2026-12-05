@@ -814,92 +814,154 @@ class ProventosService:
         # full_row flag — the generic renderer flushes the pair grid
         # and gives the chart its own full-width row).
 
-        # ── chart: Composição Anual por Tipo — the Anual's own, the
-        # whole history (renamed from "Proventos por Ano": same stacked
-        # data, now the pair title reads 1:1 on both pages) ──
-        by_type = {k: [] for k in ("div", "jcp", "rend", "at_monetaria", "rest", "outros")}
-        for y in years:
-            totals = self._type_totals(events, y)
-            for k in by_type:
-                by_type[k].append(round(totals.get(k, 0.0), 6))
-        sections.append({
-            "type": "chart",
-            "title": "Composição Anual por Tipo (R$/ação)",
-            "description": "Dividendo, JCP e Rendimento empilhados por ano "
-                           "— TODO o histórico gravado, agrupado por data-ex "
-                           "(a API da B3 entrega a janela recente; o sync "
-                           "acumula as janelas passadas). A proporção entre "
-                           "as cores mostra o mix de remuneração (JCP é "
-                           "dedutível de imposto) — o mesmo par da aba "
-                           "Anual, aqui na visão de todo o período.",
-            "chart_data": {
-                "type": "bar",
-                "data": {
-                    "labels": [str(y) for y in years],
-                    "datasets": [
-                        {"label": "Dividendo", "data": by_type["div"],
-                         "backgroundColor": _C_DIVIDENDO, "borderWidth": 0},
-                        {"label": "JCP", "data": by_type["jcp"],
-                         "backgroundColor": _C_JCP, "borderWidth": 0},
-                        {"label": "Rendimento", "data": by_type["rend"],
-                         "backgroundColor": _C_RENDIMENTO, "borderWidth": 0},
-                        {"label": "Atual. Monetária", "data": by_type["at_monetaria"],
-                         "backgroundColor": _C_ATM, "borderWidth": 0},
-                        {"label": "Restituição", "data": by_type["rest"],
-                         "backgroundColor": _C_REST, "borderWidth": 0},
-                        {"label": "Outros", "data": by_type["outros"],
-                         "backgroundColor": _C_OUTROS, "borderWidth": 0},
-                    ],
+        # ── [v2.1.4] chart: Composição Mensal por Tipo — the user's
+        # ask ("Composição Anual por Tipo chart - not anual - display
+        # per month all the avaiable data"): the whole recorded history
+        # cut MONTH BY MONTH, stacked by type. The axis spans EVERY
+        # month from the first to the last recorded event (empty
+        # months ride as zero — "dont skip months if empty"); the label
+        # is MM/AAAA (the pt-BR month form). This is the visão geral
+        # OWN read: everything recorded, at the finest granularity.
+        month_labels: list[str] = []
+        month_by_type: dict[str, list[float | None]] = {
+            k: [] for k in ("div", "jcp", "rend", "at_monetaria",
+                            "rest", "outros")}
+        month_tot_map: dict[str, float] = {}
+        for e in events:
+            if e["rate"] is None or not e["event_date"]:
+                continue
+            ym = e["event_date"][:7]
+            if len(ym) != 7 or ym[5:7] not in \
+                    ("01", "02", "03", "04", "05", "06", "07", "08",
+                     "09", "10", "11", "12"):
+                continue
+            key = e.get("type_key") or "outros"
+            if key not in month_by_type:
+                key = "outros"
+            b = month_by_type.setdefault("_" + ym, {})
+            b[key] = b.get(key, 0.0) + float(e["rate"])
+            month_tot_map[ym] = month_tot_map.get(ym, 0.0) + float(e["rate"])
+        first_ym = min(month_tot_map) if month_tot_map else ""
+        # the window runs to the LATER of (the current month, the last
+        # recorded/announced event month) — a FUTURE announced event is
+        # available data too ("display per month all the avaiable
+        # data"), so the axis reaches it.
+        last_ym = max(today[:7], max(month_tot_map)) \
+            if month_tot_map else today[:7]
+        if first_ym and first_ym <= last_ym:
+            _y, _m = int(first_ym[:4]), int(first_ym[5:7])
+            while True:
+                ym = f"{_y:04d}-{_m:02d}"
+                month_labels.append(f"{_m:02d}/{_y}")
+                for k in ("div", "jcp", "rend", "at_monetaria",
+                          "rest", "outros"):
+                    b = month_by_type.get("_" + ym) or {}
+                    month_by_type[k].append(round(b.get(k, 0.0), 6))
+                if ym == last_ym:
+                    break
+                _m += 1
+                if _m > 12:
+                    _m = 1
+                    _y += 1
+        if len(month_labels) >= 2:
+            sections.append({
+                "type": "chart",
+                "title": "Composição Mensal por Tipo (R$/ação)",
+                "description": "Proventos por ação empilhados por tipo, "
+                               "mês a mês — todo o histórico gravado.",
+                "chart_data": {
+                    "type": "bar",
+                    "data": {
+                        "labels": month_labels,
+                        "datasets": [
+                            {"label": "Dividendo", "data": month_by_type["div"],
+                             "backgroundColor": _C_DIVIDENDO, "borderWidth": 0},
+                            {"label": "JCP", "data": month_by_type["jcp"],
+                             "backgroundColor": _C_JCP, "borderWidth": 0},
+                            {"label": "Rendimento", "data": month_by_type["rend"],
+                             "backgroundColor": _C_RENDIMENTO, "borderWidth": 0},
+                            {"label": "Atual. Monetária", "data": month_by_type["at_monetaria"],
+                             "backgroundColor": _C_ATM, "borderWidth": 0},
+                            {"label": "Restituição", "data": month_by_type["rest"],
+                             "backgroundColor": _C_REST, "borderWidth": 0},
+                            {"label": "Outros", "data": month_by_type["outros"],
+                             "backgroundColor": _C_OUTROS, "borderWidth": 0},
+                        ],
+                    },
+                    "options": {"scales": {
+                        "x": {"stacked": True, "ticks": {"maxRotation": 90,
+                                                          "autoSkip": True,
+                                                          "maxTicksLimit": 36}},
+                        "y": {"stacked": True, "beginAtZero": True},
+                    }},
                 },
-                "options": {"scales": {
-                    "x": {"stacked": True},
-                    "y": {"stacked": True, "beginAtZero": True},
-                }},
-            },
-        })
+            })
 
-        # ── chart: Yield de cada ano (%) — the ANUAL'S OWN TWIN (the
-        # [v2.1.1 · the trio rework] pair rule: the same function the
-        # Anual subtab ships — total do ano ÷ fechamento de 31/12, one
-        # point per recorded year over the WHOLE history. The old TTM
-        # quarterly series is OUT (the odd one out of the pair — the
-        # pages now read the same two charts, different granularities).
-        # [v2.1.3] THE WHOLE RECORDED WINDOW (the user's ask: "Yield de
-        # cada ano (%) this chart originally want for year, but for
-        # ALL the provents recorded — visão geral is for everything,
-        # for specifics we have anual and mensal"): the price map now
-        # rides the SAME full window the Anual uses (years[0]-01-01),
-        # not the 10-year slice — every recorded year with a year-end
-        # close gets its point, exactly like the Anual's own chart.
+        # ── [v2.1.4] chart: Yield de cada mês (%) — the user's ask
+        # ("Yield de cada ano (%) chart - not anual - display per month
+        # all the avaiable data"): the monthly twin of the Anual's own
+        # yield — total do mês ÷ último fechamento do mês, one point
+        # per event-bearing month over the WHOLE recorded window, on
+        # the SAME monthly axis the composition chart above rides
+        # (the pair reads 1:1). Months without provento stay null (no
+        # fake 0%) and the line SPANS the gaps (the v2.1.2 pair rule:
+        # "even if its not continuos, show line"); a month with events
+        # but no close is a gap too (dado ausente não é zero).
         try:
             _pmap_from = f"{years[0]}-01-01" if years else today
             dates, closes = self._price_map(tk, _pmap_from, today)
         except Exception as e:
             _log_err("proventos yield chart", e)
             dates, closes = [], []
-        if dates and events:
-            y_labels: list[str] = []
-            y_vals: list[float] = []
-            for y in years:
-                yld = self._year_end_yield(events, dates, closes, y)
-                if yld is not None:
-                    y_labels.append(str(y))
-                    y_vals.append(round(yld * 100, 4))
-            if len(y_labels) >= 2:
+
+        def _last_close_le(iso: str) -> float | None:
+            """Last close ON or before `iso` (the month-end read)."""
+            i = 0
+            for j, d in enumerate(dates):
+                if d <= iso:
+                    i = j + 1
+                else:
+                    break
+            return closes[i - 1] if i > 0 else None
+
+        if len(month_labels) >= 2:
+            _y, _m = int(first_ym[:4]), int(first_ym[5:7])
+            y_vals: list[float | None] = []
+            valid = 0
+            for _lbl in month_labels:
+                ym = f"{_y:04d}-{_m:02d}"
+                # month end: first day of the NEXT month, minus 1
+                if _m == 12:
+                    me = date(_y, 12, 31)
+                else:
+                    me = date(_y, _m + 1, 1) - timedelta(days=1)
+                me_iso = me.isoformat()
+                tot = month_tot_map.get(ym, 0.0)
+                px = (_last_close_le(me_iso)
+                      if me_iso <= today else None)
+                if tot > 0 and px and px > 0:
+                    y_vals.append(round(tot / px * 100, 4))
+                    valid += 1
+                else:
+                    y_vals.append(None)
+                if ym == last_ym:
+                    break
+                _m += 1
+                if _m > 12:
+                    _m = 1
+                    _y += 1
+            if valid >= 2:
                 sections.append({
                     "type": "chart",
-                    "title": "Yield de cada ano (%)",
-                    "description": "Total distribuído no ano ÷ preço de "
-                                   "fechamento de 31/12 (quando disponível) "
-                                   "— TODO o histórico gravado (um ponto "
-                                   "por ano, a mesma conta do gráfico da "
-                                   "aba Anual).",
+                    "title": "Yield de cada mês (%)",
+                    "description": "Total do mês ÷ fechamento do mês — "
+                                   "todo o histórico gravado.",
                     "chart_data": {
                         "type": "line",
                         "data": {
-                            "labels": y_labels,
+                            "labels": month_labels,
                             "datasets": [{
-                                "label": "Yield no ano (%)",
+                                "label": "Yield no mês (%)",
                                 "data": y_vals,
                                 "borderColor": _C_YIELD,
                                 "backgroundColor": "rgba(22, 163, 74, 0.12)",
@@ -907,7 +969,12 @@ class ProventosService:
                                 "spanGaps": True,
                             }],
                         },
-                        "options": {"scales": {"y": {"beginAtZero": True}}},
+                        "options": {"scales": {
+                            "x": {"ticks": {"maxRotation": 90,
+                                            "autoSkip": True,
+                                            "maxTicksLimit": 36}},
+                            "y": {"beginAtZero": True},
+                        }},
                     },
                 })
 
@@ -966,20 +1033,10 @@ class ProventosService:
             sections.append({
                 "type": "chart",
                 "title": f"Sazonalidade dos Pagamentos ({unit})",
-                "description": "VALOR TOTAL estimado pago em cada mês do "
-                               "ano, somando todo o histórico gravado e "
-                               "AGRUPADO PELA DATA DE PAGAMENTO (a data-ex "
-                               "só serve de fallback) — estimativa = valor "
-                               "por ação × total de ações na data-ex, "
-                               "empilhado por tipo como o gráfico da DVA na "
-                               "aba Anual (quando só há a contagem ATUAL de "
-                               "ações, ela é aplicada para trás: o ritmo "
-                               "mensal é fiel, os valores antigos são "
-                               "aproximados). Meses cujos eventos NÃO puderam "
-                               "ser todos avaliados (sem contagem de ações na "
-                               "data-ex) aparecem como lacuna, não como zero. "
-                               "Mostra quando a empresa concentra os "
-                               "pagamentos.",
+                "description": "Valor total pago por mês do ano, todo o "
+                               "histórico gravado (agrupado pela data de "
+                               "pagamento) — quando a empresa concentra "
+                               "os pagamentos.",
                 "chart_data": {
                     "type": "bar",
                     "data": {
@@ -1037,14 +1094,9 @@ class ProventosService:
             sections.append({
                 "type": "chart",
                 "title": "Sazonalidade dos Pagamentos (R$/ação)",
-                "description": "Total distribuído por ação em cada mês do "
-                               "ano, somando todo o histórico gravado e "
-                               "AGRUPADO PELA DATA DE PAGAMENTO (a data-ex "
-                               " só serve de fallback quando o pagamento "
-                               "ainda não tem data) — mostra quando a "
-                               "empresa concentra os pagamentos. (Sem "
-                               "contagem de ações disponível para estimar "
-                               "o valor total em R$.)",
+                "description": "Total por ação em cada mês do ano, todo o "
+                               "histórico gravado — quando a empresa "
+                               "concentra os pagamentos.",
                 "chart_data": {
                     "type": "bar",
                     "data": {
@@ -1364,10 +1416,9 @@ class ProventosService:
         sections: list[dict] = [{
             "type": "table",
             "title": "Proventos Recebidos por Ano (por data-ex)",
-            "description": "Agregação anual por data-ex: quantos eventos, "
-                           "quanto de cada tipo e o total por ação. "
-                           "Δ% compara com o ano anterior; Yield no ano = "
-                           "total ÷ fechamento de 31/12 (quando disponível).",
+            "description": "Agregação anual por data-ex: eventos, "
+                           "tipos e total por ação. Δ% vs ano anterior; "
+                           "Yield no ano = total ÷ fechamento de 31/12.",
             "columns": columns,
             "rows": rows,
             "formats": {},
@@ -1383,9 +1434,8 @@ class ProventosService:
         sections.append({
             "type": "chart",
             "title": "Composição Anual por Tipo (R$/ação)",
-            "description": "Dividendo, JCP e Rendimento empilhados por ano — "
-                           "a proporção entre as cores mostra o mix de "
-                           "remuneração (JCP é dedutível de imposto).",
+            "description": "Proventos por ação empilhados por tipo, "
+                           "por ano.",
             "chart_data": {
                 "type": "bar",
                 "data": {
@@ -1424,10 +1474,7 @@ class ProventosService:
             sections.append({
                 "type": "chart",
                 "title": "Yield de cada ano (%)",
-                "description": "Total distribuído no ano ÷ preço de "
-                               "fechamento de 31/12 — o retorno em proventos "
-                               "que um investidor que comprou no fim do ano "
-                               "obteria no ano seguinte.",
+                "description": "Total do ano ÷ fechamento de 31/12.",
                 "chart_data": {
                     "type": "line",
                     "data": {
@@ -1496,14 +1543,10 @@ class ProventosService:
                 sections.append({
                     "type": "chart",
                     "title": f"Proventos Declarados na DVA por Exercício ({unit})",
-                    "description": "Valores CONTÁBEIS declarados em cada "
-                                   "exercício social (DFP/DVA — contas "
-                                   "7.08.04.02 Dividendos e 7.08.04.01 JCP, "
-                                   "empilhados). Diferem dos eventos por ação "
-                                   "acima (limitados à janela da API da B3): "
-                                   "esta série cobre todo o histórico "
-                                   "disponível no CVM e é o TOTAL declarado, "
-                                   "não o valor por ação.",
+                    "description": "Valores contábeis declarados por "
+                                   "exercício (DVA — Dividendos + JCP, "
+                                   "empilhados): o TOTAL declarado, não o "
+                                   "valor por ação.",
                     "chart_data": {
                         "type": "bar",
                         "data": {
@@ -1537,11 +1580,8 @@ class ProventosService:
                 sections.append({
                     "type": "table",
                     "title": "Proventos Declarados na DVA (DFP 7.08.04.*)",
-                    "description": "Valores CONTÁBEIS declarados por exercício "
-                                   "social (R$ total, não por ação). Diferem da "
-                                   "tabela acima porque a DVA registra o que foi "
-                                   "declarado no exercício e os eventos da B3 "
-                                   "registram o que foi pago por ação.",
+                    "description": "Valores declarados por exercício "
+                                   "(R$ total, não por ação).",
                     "columns": ["Exercício", "Dividendos", "JCP", "Total"],
                     "rows": dva_rows,
                     "formats": {},
@@ -1705,51 +1745,44 @@ class ProventosService:
         default_year = (str(date.today().year)
                         if str(date.today().year) in months_out
                         else str(years[-1]) if years else "")
-        # ── [v2.1.1] THE HISTORY MONTHLY COMPOSITION — the third chart's
-        # own data (the user's ask: the Anual subtab's "Composição Anual
-        # por Tipo (R$/ação)" added to Mensal "with monthly data instead"
-        # — the same stacked-by-type composition, the x-axis is EVERY
-        # event-bearing month of the recorded history, MM/AAAA). The
-        # months WITHOUT events stay off the axis (the gaps read the
-        # cadence — the 12-month zero-floor axis above is the SELECTED
-        # year's own reading).
-        # [v2.1.2] THE $ VALUE TWIN rides the payload (the user's ask:
-        # the third chart "isnt the $ value but R$/ação" — the Anual's
-        # DVA chart is the template): rate × total de ações na data-ex
-        # per event, the SAME months, ready-rendered in the dynamic R$
-        # unit (None months = no share count — honest gaps, not zeros).
-        hist_labels: list[str] = []
-        hist_div: list[float] = []
-        hist_jcp: list[float] = []
-        hist_rend: list[float] = []
-        hist_val_div: list[float | None] = []
-        hist_val_jcp: list[float | None] = []
-        hist_val_rend: list[float | None] = []
+        # ── [v2.1.1→v2.1.4] THE PER-YEAR MONTHLY COMPOSITION — the
+        # third chart's own data. [v2.1.1] the user's original ask: the
+        # Anual's "Composição por Tipo" with monthly data. [v2.1.2] the
+        # $ VALUE twin (rate × total de ações na data-ex — the DVA
+        # chart's own presentation). [v2.1.4] THE USER'S REWORK ("the
+        # Histórico chart - display just per year and dont skip months
+        # if empty"): the chart now follows the YEAR SELECTOR like its
+        # two siblings and rides ALL 12 months of the selected year
+        # (zero for the empty ones — no skipped months); the payload
+        # ships every year's own 12-month block, so the selector
+        # switches instantly (no refetch). The value twin keeps its
+        # honest gaps: a month whose events could not ALL be valued
+        # reads None ([v2.1.3 · openai 6] — a partial sum never wears
+        # the month's total).
+        hist_share: dict[str, dict[int, dict[str, float]]] = {}
+        hist_value: dict[str, dict[int, dict[str, float | None]]] = {}
         hist_val_any = False
         for y in years:
             for m in range(1, 13):
                 evs = [e for e in events
                        if e["year"] == y and e["rate"] is not None
                        and (e.get("event_date") or "")[5:7] == f"{m:02d}"]
-                if not evs:
-                    continue
                 dv = math.fsum(float(e["rate"]) for e in evs
-                                if (e.get("type_key") or "") == "div")
+                               if (e.get("type_key") or "") == "div")
                 jc = math.fsum(float(e["rate"]) for e in evs
                                if (e.get("type_key") or "") == "jcp")
                 rd = math.fsum(float(e["rate"]) for e in evs
                                if (e.get("type_key") or "") == "rend")
-                if not any((dv, jc, rd)):
-                    continue
+                hist_share.setdefault(str(y), {})[m] = {
+                    "div": round(dv, 6), "jcp": round(jc, 6),
+                    "rend": round(rd, 6)}
                 vdv = vjc = vrd = 0.0
                 val_seen = False
-                # [v2.1.3 · openai 6] a PARTIAL month is a gap too: when
-                # any event of the month cannot be valued, the month's
-                # value twins read None — a partial sum must never wear
-                # the month's total (the per-share series above keeps
-                # showing the full rate).
                 val_missing = False
                 for e in evs:
+                    if not ((e.get("type_key") or "") in
+                            ("div", "jcp", "rend")):
+                        continue
                     val = self._event_value(tk, e)
                     if val is None:
                         val_missing = True
@@ -1762,38 +1795,56 @@ class ProventosService:
                         vjc += val
                     elif tk_key == "rend":
                         vrd += val
-                hist_labels.append(f"{m:02d}/{y}")
-                hist_div.append(round(dv, 6))
-                hist_jcp.append(round(jc, 6))
-                hist_rend.append(round(rd, 6))
-                if val_seen and not val_missing:
+                # the month's VALUE twin: a month with NO events is a
+                # ZERO (nothing was paid), never a gap; a month whose
+                # events could not ALL be valued is the None gap
+                # ([v2.1.3 · openai 6] — a partial sum never wears the
+                # month's total).
+                if not evs:
+                    hist_value.setdefault(str(y), {})[m] = {
+                        "div": 0.0, "jcp": 0.0, "rend": 0.0}
+                elif val_seen and not val_missing:
                     hist_val_any = True
-                    hist_val_div.append(round(vdv, 2))
-                    hist_val_jcp.append(round(vjc, 2))
-                    hist_val_rend.append(round(vrd, 2))
+                    hist_value.setdefault(str(y), {})[m] = {
+                        "div": round(vdv, 2), "jcp": round(vjc, 2),
+                        "rend": round(vrd, 2)}
                 else:
-                    hist_val_div.append(None)
-                    hist_val_jcp.append(None)
-                    hist_val_rend.append(None)
-        # the R$ twin's dynamic unit (only when at least one month has
-        # a value) — server-side divided, client-render ready
+                    hist_value.setdefault(str(y), {})[m] = None
+        # the R$ twin's dynamic unit — ONE unit for every year (the
+        # year selector must never re-scale the axis under the reader).
         hist_unit = ""
         hist_divisor = 1.0
         if hist_val_any:
-            peak = max(
-                (d or 0.0) + (j or 0.0) + (r or 0.0)
-                for d, j, r in zip(hist_val_div, hist_val_jcp,
-                                   hist_val_rend))
+            peak = 0.0
+            for ym in hist_value.values():
+                for v in ym.values():
+                    if v:
+                        peak = max(peak, v["div"] + v["jcp"] + v["rend"])
             hist_divisor, hist_unit, hist_dec = self._value_unit(peak)
-            hist_val_div = [None if v is None else round(v / hist_divisor,
-                                                         hist_dec)
-                            for v in hist_val_div]
-            hist_val_jcp = [None if v is None else round(v / hist_divisor,
-                                                         hist_dec)
-                            for v in hist_val_jcp]
-            hist_val_rend = [None if v is None else round(v / hist_divisor,
-                                                         hist_dec)
-                             for v in hist_val_rend]
+            for ym in hist_value.values():
+                for m, v in ym.items():
+                    ym[m] = None if v is None else {
+                        k: round(x / hist_divisor, hist_dec)
+                        for k, x in v.items()}
+        # the per-year chart blocks — all 12 months, zero floor (the
+        # empty months are 0, not skipped); value months with no share
+        # count read None (a gap bar, never a zero).
+        hist_years: dict[str, dict[str, Any]] = {}
+        for y in years:
+            ys = str(y)
+            share = hist_share.get(ys) or {}
+            value = hist_value.get(ys) or {}
+            hist_years[ys] = {
+                "labels": list(self._MONTH_LABELS),
+                "share": {k: [round((share.get(m) or {}).get(k, 0.0), 6)
+                               for m in range(1, 13)]
+                          for k in ("div", "jcp", "rend")},
+                "value": ({k: [((value.get(m) or {}).get(k)
+                                if value.get(m) is not None else None)
+                               for m in range(1, 13)]
+                           for k in ("div", "jcp", "rend")}
+                          if hist_val_any else None),
+            }
         return {
             "ticker": tk,
             "status": "ok",
@@ -1810,10 +1861,13 @@ class ProventosService:
             # into `value_unit`; `value` present only when any month
             # has a share count (the client renders the R$/ação series
             # as the fallback).
-            "history": {"labels": hist_labels,
-                        "div": hist_div, "jcp": hist_jcp, "rend": hist_rend,
-                        "value": ({"div": hist_val_div, "jcp": hist_val_jcp,
-                                   "rend": hist_val_rend}
-                                  if hist_val_any else None),
-                        "value_unit": hist_unit},
+            # [v2.1.4] the per-year history blocks — the third chart
+            # follows the year selector with ALL 12 months (zero floor,
+            # no skipped months); `value` = the R$ twin (None months =
+            # no share count, honest gaps), `share` = the R$/ação
+            # fallback; ONE `unit` across every year (the selector
+            # never re-scales).
+            "history": {"years": hist_years,
+                        "has_value": hist_val_any,
+                        "unit": hist_unit},
         }

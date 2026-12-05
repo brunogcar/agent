@@ -398,12 +398,15 @@ def test_v2015_agenda_keeps_past_ex_no_pay_events(svc, monkeypatch):
 
 
 def test_v2016_agenda_keeps_past_due_within_grace(svc, monkeypatch):
-    """[v2.0.16] deepseek 1 — a past-DUE receivable (ex and pay both
-    passed, no received-check in the app) stays on the Agenda for a
-    30-day GRACE window reading "(pendente desde dd/mm)" — the v2.0.13
-    suffix was UNREACHABLE (every past-pay row was dropped before the
-    card could see it). Past the window it reads as received and
-    leaves."""
+    """[v2.0.16→v2.1.4] deepseek 1's grace window, REWORKED by the
+    user's own default ("make it by default as it was paid, funds went
+    to my account, etc, if needed i mark option to reconciliate and
+    correct the data"): a past-DUE receivable (ex and pay both passed)
+    is RECEIVED by default — it leaves the upcoming table and lands in
+    the 📥 RECEBIMENTOS block (presumed ✓, there to be conferido) for
+    the 30-day grace window. Past the window it is out entirely (the
+    old read). A row the user marks "não recebi" stays pending in rows
+    until reconciled (its own test below)."""
     from tests.webui.conftest import _fake_events
     from webui.services.portfolio_provents import agenda_report
     _, aid = _seed(svc)
@@ -414,30 +417,58 @@ def test_v2016_agenda_keeps_past_due_within_grace(svc, monkeypatch):
     past_ex_recent = (date.today() - timedelta(days=25)).isoformat()
     past_ex_old = (date.today() - timedelta(days=70)).isoformat()
     _fake_events(monkeypatch, {"PETR4": [
-        # ex passed, pay passed 5 days ago — within the grace: KEPT
+        # ex passed, pay passed 5 days ago — within the grace: RECEIVED
+        # (presumed) — the 📥 recebimentos block owns it now
         {"ex_date": past_ex_recent, "pay_date": recent_pay,
          "event_date": past_ex_recent, "type": "Dividendo",
          "type_key": "div", "rate": 1.0, "future": False, "source": "b3"},
-        # ex passed, pay passed 45 days ago — beyond the grace: DROPPED
+        # ex passed, pay passed 45 days ago — beyond the grace: out of
+        # the recebimentos block entirely
         {"ex_date": past_ex_old, "pay_date": old_pay,
          "event_date": past_ex_old, "type": "Dividendo",
          "type_key": "div", "rate": 2.0, "future": False, "source": "b3"},
     ]})
     rep = agenda_report("all")
-    assert rep["ok"] and rep["rows_total"] == 1
-    row = rep["rows"][0]
-    assert row["pay"] == recent_pay and row["firm"] is True
-    # [v2.0.20] the card reads the DATE only — "(pendente)" when the
-    # pay date passed without the credit
+    # the upcoming table is EMPTY — the user's default: paid is paid
+    assert rep["ok"] and rep["rows_total"] == 0
+    # the recebimentos block carries ONLY the within-grace row
+    assert [r["pay"] for r in rep["received"]] == [recent_pay]
+    row = rep["received"][0]
+    assert row["firm"] is True and row["receipt"] is None
+    # [v2.0.20] the card reads the DATE only — no upcoming payment, the
+    # card reads the honest "—" (the tooltip names the empty agenda)
     next_kpi = next(k for k in rep["kpis"]
                     if k["label"] == "Próximo pagamento")
-    assert "(pendente)" in next_kpi["value"]
-    assert rep["kpis"][2]["value"] == "R$ 100,00"   # A receber keeps it
-    # [v2.0.17] openai 2 + mistral H-O1 — the FORWARD card does NOT:
-    # a payment 5 days past is not "marcado para os próximos 30 dias"
+    assert next_kpi["value"] == "—"
+    assert "Nenhum pagamento" in next_kpi["tooltip"]
+    # [v2.0.17] the forward-looking card stays clean — a payment 5
+    # days past is not "marcado para os próximos 30 dias"
     n30 = next(k for k in rep["kpis"]
                if k["label"] == "Próximos 30 dias")
-    assert n30["value"] == "—"                    # only the past-due row
+    assert n30["value"] == "—"
+    # [v2.1.4] the RECEBIDO (30d) KPI counts the presumed credit
+    recv = next(k for k in rep["kpis"] if k["label"] == "Recebido (30d)")
+    assert recv["value"] == "R$ 100,00"
+    # [v2.1.4] the user's mark: "não recebi" puts the row BACK on the
+    # pending agenda (receipts registry read)
+    from webui.services.portfolio import portfolio_service
+    portfolio_service().set_prov_receipt(row["key"], "missing")
+    rep2 = agenda_report("all")
+    assert rep2["rows_total"] == 1
+    assert rep2["received"] == []
+    assert "NÃO recebido" in rep2["rows"][0]["status"]
+    # ...and "conferir" (the actual date + amount) reconciles it
+    portfolio_service().set_prov_receipt(row["key"], "confirmed",
+                                         date_=recent_pay, amount=99.0)
+    rep3 = agenda_report("all")
+    assert rep3["rows_total"] == 0
+    rc = rep3["received"][0]["receipt"]
+    assert rc["status"] == "confirmed" and rc["amount_br"] == "R$ 99,00"
+    # the reset returns to the presumed default
+    portfolio_service().set_prov_receipt(row["key"], "")
+    rep4 = agenda_report("all")
+    assert rep4["rows_total"] == 0
+    assert rep4["received"][0]["receipt"] is None
 
 
 def test_v2017_next30_counts_only_from_today(svc, monkeypatch):
@@ -466,12 +497,19 @@ def test_v2017_next30_counts_only_from_today(svc, monkeypatch):
          "type_key": "div", "rate": 1.0, "future": False, "source": "b3"},
     ]})
     rep = agenda_report("all")
-    # A receber: BOTH (the past-due stays within the grace)
-    assert rep["kpis"][2]["value"] == "R$ 300,00"
-    # Próximos 30 dias: ONLY the future one
+    # [v2.1.4] the user's default rework: the past-due row is RECEIVED
+    # (presumed) — it left A receber for the 📥 recebimentos block, so
+    # A receber counts ONLY the future one…
+    assert rep["kpis"][2]["value"] == "R$ 100,00"
+    # …Próximos 30 dias stays the future one alone…
     n30 = next(k for k in rep["kpis"]
                if k["label"] == "Próximos 30 dias")
     assert n30["value"] == "R$ 100,00"
+    # …and the Recebido (30d) KPI owns the past-due credit (the
+    # presumed R$ 200).
+    recv = next(k for k in rep["kpis"] if k["label"] == "Recebido (30d)")
+    assert recv["value"] == "R$ 200,00"
+    assert [r["pay"] for r in rep["received"]] == [past_due]
 
 
 def test_v2016_announcement_card_names_earliest_com_date(svc, monkeypatch):

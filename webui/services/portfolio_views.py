@@ -32,6 +32,7 @@ from webui.services.portfolio import portfolio_service
 # reads green; the helper already lives in portfolio.py).
 from webui.services.portfolio import _signed_brl as _p_signed_brl
 from webui.services._fmt import brl2 as _brl2
+from webui.services._fmt import brl_compact as _vol_br
 
 
 def _scope_accounts(snap: dict, scope: str) -> list[dict]:
@@ -257,12 +258,99 @@ def allocation_report(scope: str) -> dict[str, Any]:
         top_data = [round(r["value"], 2) for r in top_rows]
         outros_tickers = []
 
+    # ── [v2.1.4] LIQUIDEZ / PRAZO DE SAÍDA (the roadmap item: "each
+    # position's value as a % of the 20/60-day average traded value,
+    # with estimated liquidation days at 5/10/20% participation — the
+    # thin-B3-name exit risk the weights never show"). One cotahist
+    # connection walks every LONG ticker: the à-vista daily volume
+    # (lote padrão + the fracionário twin — symbol + symbol+'F',
+    # market_type 10/20/70), the last 20 and 60 SESSIONS with volume,
+    # averaged. The exit days ride the 20-day window (the CURRENT
+    # regime — the tooltip says so).
+    liq_rows: list[dict[str, Any]] = []
+    liq_note = ""
+    try:
+        from data_sources.b3.cotahist.catalog import connect as _cot_connect
+        _lc = _cot_connect(read_only=True)
+        try:
+            for tk in sorted(values):
+                v = values[tk]
+                _avgs = {}
+                for _win, _n in (("20", 20), ("60", 60)):
+                    _row = _lc.execute(
+                        "SELECT AVG(v) FROM ("
+                        "  SELECT SUM(volume) AS v FROM cotahist"
+                        "  WHERE symbol IN (?, ?)"
+                        "    AND market_type IN (10, 20, 70)"
+                        "    AND volume > 0"
+                        "  GROUP BY refdate ORDER BY refdate DESC"
+                        "  LIMIT ?)",
+                        (tk, tk + "F", _n)).fetchone()
+                    _avgs[_win] = (float(_row[0])
+                                   if _row and _row[0] else None)
+                vol20 = _avgs.get("20")
+                vol60 = _avgs.get("60")
+                pct20 = (v / vol20) if vol20 else None
+                pct60 = (v / vol60) if vol60 else None
+                days = None
+                if vol20:
+                    days = {p: (v / (vol20 * p / 100.0))
+                            for p in (5, 10, 20)}
+                liq_rows.append({
+                    "ticker": tk,
+                    "value_br": _brl(v),
+                    "vol20_br": _vol_br(vol20),
+                    "vol60_br": _vol_br(vol60),
+                    "pct20_br": _pct_br(pct20),
+                    "pct60_br": _pct_br(pct60),
+                    "days5_br": (f"{days[5]:.1f}".replace(".", ",")
+                                 if days else "—"),
+                    "days10_br": (f"{days[10]:.1f}".replace(".", ",")
+                                  if days else "—"),
+                    "days20_br": (f"{days[20]:.1f}".replace(".", ",")
+                                  if days else "—"),
+                    "days10": (days[10] if days else None),
+                    # the thin-name flag: the position is MORE than a
+                    # full day of traded volume — the exit risk read.
+                    "thin": bool(pct20 is not None and pct20 > 1.0),
+                    "no_volume": vol20 is None,
+                })
+        finally:
+            _lc.close()
+        liq_rows.sort(key=lambda r: -(r.get("days10") or 0))
+    except FileNotFoundError:
+        liq_rows = []
+        liq_note = ("Sem cotahist — sincronize a fonte para o prazo de "
+                    "saída.")
+    except Exception:
+        liq_rows = []
+        liq_note = ("Volume indisponível — o prazo de saída precisa da "
+                    "fonte cotahist sincronizada.")
+    worst = next((r for r in liq_rows
+                  if r.get("days10") is not None), None)
+    thin_count = sum(1 for r in liq_rows if r.get("thin"))
+    if liq_rows and worst:
+        kpis.append({
+            "label": "Prazo de saída (10%)",
+            "value": worst["days10_br"] + "d",
+            "tooltip": "A posição que MAIS dias leva para sair vendendo "
+                       "até 10% do volume médio diário (20 pregões) — "
+                       + worst["ticker"] + ". O peso na carteira não "
+                       "mostra este risco: um papel fino pode levar "
+                       "dias para sair sem esmagar o preço."
+                       + (f" {thin_count} posição(ões) acima de 1 dia "
+                          "de volume." if thin_count else ""),
+        })
+
     payload: dict[str, Any] = {
         "ok": True,
         "empty": None,
         "kpis": kpis,
         "by_sector": sector_rows,
         "by_ticker": ticker_rows,
+        # [v2.1.4] the liquidity table's own rows (sorted by the exit
+        # days at 10% participation — the thinnest names first).
+        "liquidity": {"rows": liq_rows, "note": liq_note},
         "concentration": _conc_label(hhi),
         "chart": {
             # doughnut over the sector weights (the client mounts it

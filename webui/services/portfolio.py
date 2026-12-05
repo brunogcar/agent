@@ -230,7 +230,16 @@ def _empty_store() -> dict[str, Any]:
     return {"users": [], "accounts": [], "txs": [],
             "watchlist": [], "tickers": {}, "notas": [],
             "alerts": [], "funds": [], "recurrences": [],
-            "ir_darfs_paid": []}
+            "ir_darfs_paid": [],
+            # [v2.1.4] The DARF FULL-LIFECYCLE registry — one entry per
+            # payment event (amount null = "the estimate"): the actual
+            # paid amount + date + reference + the receipt attachment
+            # (the roadmap item's open half).
+            "ir_darf_payments": [],
+            # [v2.1.4] The dividend receipt reconciliation registry —
+            # the Agenda events the user marked received/confirmed with
+            # the ACTUAL credit date + amount (default: presumed paid).
+            "prov_receipts": []}
 
 
 class PortfolioStoreError(RuntimeError):
@@ -362,6 +371,71 @@ def _parse_store(data: Any) -> dict[str, Any]:
                 seen_paid.add((uid, month))
                 kept_paid.append({"user": uid, "month": month})
         store["ir_darfs_paid"] = kept_paid
+    # [v2.1.4] The DARF payments registry — lenient like the paid flags
+    # (a bad entry drops, never a corruption wall): every entry carries
+    # id/user/month; amount may be null ("the estimate"); the receipt
+    # sub-object stays optional (label + the server-side filename).
+    if "ir_darf_payments" in data:
+        if not isinstance(data["ir_darf_payments"], list) or any(
+                not isinstance(x, dict)
+                for x in data["ir_darf_payments"]):
+            raise ValueError(
+                "'ir_darf_payments' deve ser uma lista de objetos")
+        kept_pay: list[dict] = []
+        for e in data["ir_darf_payments"]:
+            month = str(e.get("month") or "")
+            uid = e.get("user")
+            uid_ok = ((isinstance(uid, str) and uid.strip())
+                      or (isinstance(uid, int)
+                          and not isinstance(uid, bool)))
+            pid = str(e.get("id") or "")
+            amt = e.get("amount")
+            amt_ok = amt is None or (isinstance(amt, (int, float))
+                                     and not isinstance(amt, bool)
+                                     and math.isfinite(float(amt))
+                                     and 0 <= float(amt) < 1e12)
+            if (uid_ok and _ISO_YM_RE.match(month) and pid.strip()
+                    and amt_ok and e not in kept_pay):
+                out_e = {"id": pid, "user": uid, "month": month,
+                         "amount": (round(float(amt), 2)
+                                    if amt is not None else None)}
+                for k in ("date", "reference", "note"):
+                    if e.get(k) is not None:
+                        out_e[k] = str(e.get(k))[:120]
+                r = e.get("receipt")
+                if isinstance(r, dict) and str(r.get("file") or ""):
+                    out_e["receipt"] = {
+                        "file": str(r.get("file"))[:80],
+                        "label": str(r.get("label") or "comprovante")[:80]}
+                kept_pay.append(out_e)
+        store["ir_darf_payments"] = kept_pay
+    # [v2.1.4] The prov receipts registry — same lenient shape (key:
+    # the agenda event's deterministic key; status: confirmed/missing).
+    if "prov_receipts" in data:
+        if not isinstance(data["prov_receipts"], list) or any(
+                not isinstance(x, dict) for x in data["prov_receipts"]):
+            raise ValueError(
+                "'prov_receipts' deve ser uma lista de objetos")
+        kept_r: list[dict] = []
+        seen_r: set[str] = set()
+        for e in data["prov_receipts"]:
+            key = str(e.get("key") or "")
+            status = str(e.get("status") or "")
+            if (key.strip() and status in ("confirmed", "missing")
+                    and key not in seen_r):
+                seen_r.add(key)
+                out_e = {"key": key, "status": status}
+                if e.get("date") is not None:
+                    out_e["date"] = str(e.get("date"))[:10]
+                if e.get("amount") is not None and \
+                        isinstance(e.get("amount"), (int, float)) and \
+                        not isinstance(e.get("amount"), bool) and \
+                        math.isfinite(float(e.get("amount"))):
+                    out_e["amount"] = round(float(e.get("amount")), 2)
+                if e.get("note") is not None:
+                    out_e["note"] = str(e.get("note"))[:160]
+                kept_r.append(out_e)
+        store["prov_receipts"] = kept_r
     for t in store["txs"]:
         _reconcile_tx(t)
     for f in store["funds"]:
@@ -837,6 +911,14 @@ class PortfolioService:
                 # Painel card read it through here).
                 "ir_darfs_paid": [dict(p) for p in
                                   self._store.get("ir_darfs_paid") or []],
+                # [v2.1.4] the DARF FULL-LIFECYCLE payment records
+                # (valor pago + data + referência + comprovante).
+                "ir_darf_payments": [dict(e) for e in
+                                      self._store.get("ir_darf_payments")
+                                      or []],
+                # [v2.1.4] the Agenda's dividend receipt records.
+                "prov_receipts": [dict(e) for e in
+                                   self._store.get("prov_receipts") or []],
                 "rev": self._rev,       # [v1.22.3] memoization key carrier
             }
 
@@ -3453,6 +3535,197 @@ class PortfolioService:
                             and p.get("month") == month)]
             self._save()
         return {"ok": True, "user": user_id, "month": month, "paid": paid}
+
+    # ── [v2.1.4] THE DARF PAYMENTS REGISTRY (the full lifecycle) ─────────
+    # One entry per payment event: {id, user, month, amount (null = the
+    # estimate), date, reference, note, receipt {file, label}}. The ✓
+    # marcar pago toggle of v2.11 stays (its own flag); the 💳 dialog
+    # writes here. The STATUS is derived (ir_helper.darf_month_status).
+
+    def ir_darf_payments(self) -> dict[tuple[Any, str], list[dict]]:
+        """(user_id, month) → the payment records (store order)."""
+        snap = self._snapshot()
+        out: dict[tuple[Any, str], list[dict]] = {}
+        for e in snap.get("ir_darf_payments") or []:
+            out.setdefault((e.get("user"), str(e.get("month") or "")),
+                           []).append(dict(e))
+        return out
+
+    @staticmethod
+    def _receipts_dir() -> Path:
+        from data_sources._base.catalog import data_file
+        return data_file("webui_receipts")
+
+    @staticmethod
+    def _safe_receipt_name(name: str) -> str:
+        """Receipt filename — the extension whitelist + the unsafe-char
+        strip (the stored name is a SERVER name, never the upload's)."""
+        import re as _re
+        import unicodedata as _ud
+        stem = _ud.normalize("NFKD", name.rsplit(".", 1)[0]) \
+            .encode("ascii", "ignore").decode()[:40] or "comprovante"
+        stem = _re.sub(r"[^A-Za-z0-9_-]+", "_", stem).strip("_")
+        ext = (name.rsplit(".", 1)[1].lower()
+               if "." in name else "").lower()
+        if ext not in ("pdf", "png", "jpg", "jpeg", "webp"):
+            ext = "pdf"
+        return f"{stem}.{ext}"
+
+    def add_darf_payment(self, user_id: Any, month: str,
+                         amount: float | None, pay_date: str,
+                         reference: str = "", note: str = "",
+                         receipt_b64: str = "",
+                         receipt_filename: str = "") -> dict[str, Any]:
+        """Record one DARF payment (the 💳 dialog's save).
+
+        ``amount`` None = "assume the estimate" (the quick full mark);
+        the receipt (base64) lands in memory_db/webui_receipts/ with a
+        server-built name (the registry stores file + label).
+        """
+        if not isinstance(month, str) or not _ISO_YM_RE.match(month or ""):
+            raise ValueError("Mês inválido — use AAAA-MM.")
+        from webui.services.ir_helper import ir_report
+        rep = ir_report("all")
+        has_darf = any(
+            u.get("user_id") == user_id and any(
+                str(m.get("month") or "") == month and m.get("darfs")
+                for m in u.get("months") or [])
+            for u in rep.get("users") or [])
+        if not has_darf:
+            raise ValueError("Nenhum DARF neste mês — nada a registrar.")
+        receipt: dict | None = None
+        if receipt_b64:
+            import base64 as _b64
+            import binascii as _bx
+            try:
+                raw = _b64.b64decode(receipt_b64, validate=True)
+            except (_bx.Error, ValueError) as e:
+                raise ValueError("Comprovante ilegível (base64).") from e
+            if len(raw) > 5 * 1024 * 1024:
+                raise ValueError("Comprovante muito grande (máx 5 MB).")
+            if not raw:
+                raise ValueError("Comprovante vazio.")
+            fname = self._safe_receipt_name(
+                receipt_filename or "comprovante")
+            import time as _t
+            unique = (f"{str(user_id)[:8]}_{month}_"
+                      f"{int(_t.time() * 1000)}_{fname}")
+            rdir = self._receipts_dir()
+            rdir.mkdir(parents=True, exist_ok=True)
+            (rdir / unique).write_bytes(raw)
+            receipt = {"file": unique,
+                       "label": fname}
+        with self._lock:
+            self._maybe_reload()
+            if self._load_error:
+                raise ValueError(self._load_error)
+            users = {u.get("id") for u in self._store["users"]}
+            if user_id not in users:
+                raise ValueError("Usuário não encontrado.")
+            reg = self._store.setdefault("ir_darf_payments", [])
+            entry = {"id": uuid.uuid4().hex[:12], "user": user_id,
+                     "month": month, "amount": amount}
+            if pay_date:
+                entry["date"] = pay_date[:10]
+            if reference:
+                entry["reference"] = reference[:120]
+            if note:
+                entry["note"] = note[:120]
+            if receipt:
+                entry["receipt"] = receipt
+            reg.append(entry)
+            self._save()
+        return {"ok": True, "payment": entry}
+
+    def remove_darf_payment(self, user_id: Any, payment_id: str) -> dict[str, Any]:
+        """Remove one payment record (its receipt file goes too)."""
+        with self._lock:
+            self._maybe_reload()
+            if self._load_error:
+                raise ValueError(self._load_error)
+            reg = self._store.setdefault("ir_darf_payments", [])
+            entry = next((e for e in reg
+                          if e.get("id") == payment_id
+                          and e.get("user") == user_id), None)
+            if entry is None:
+                raise ValueError("Pagamento não encontrado.")
+            reg[:] = [e for e in reg if e.get("id") != payment_id]
+            if entry.get("receipt"):
+                try:
+                    (self._receipts_dir()
+                     / str(entry["receipt"].get("file") or "")).unlink()
+                except OSError:
+                    pass
+            self._save()
+        return {"ok": True}
+
+    def darf_receipt_file(self, user_id: Any, month: str,
+                         filename: str) -> tuple[Path, str]:
+        """Serve a receipt — the file must belong to the (user, month)
+        pair's registry (no free-form path reads)."""
+        snap = self._snapshot()
+        for e in snap.get("ir_darf_payments") or []:
+            if (e.get("user") == user_id and e.get("month") == month
+                    and (e.get("receipt") or {}).get("file") == filename):
+                path = self._receipts_dir() / filename
+                if not path.is_file():
+                    raise FileNotFoundError("Arquivo não encontrado.")
+                mime = {
+                    "pdf": "application/pdf", "png": "image/png",
+                    "jpg": "image/jpeg", "jpeg": "image/jpeg",
+                    "webp": "image/webp",
+                }.get(filename.rsplit(".", 1)[-1].lower(),
+                      "application/octet-stream")
+                return path, mime
+        raise FileNotFoundError("Comprovante não registrado.")
+
+    # ── [v2.1.4] THE PROV RECEIPTS REGISTRY (the Agenda reconciliation) ────
+    # Default semantics (the user's rule): everything the pay date
+    # passed is PRESUMED received — no alarm. The registry only exists
+    # where the user ACTS: "conferir" (the actual date + amount) or
+    # "não recebi" (missing — stays pending).
+
+    def prov_receipts(self) -> dict[str, dict]:
+        """event key → the receipt record."""
+        snap = self._snapshot()
+        return {str(e.get("key") or ""): dict(e)
+                for e in snap.get("prov_receipts") or []
+                if e.get("key")}
+
+    def set_prov_receipt(self, key: str, status: str,
+                         date_: str = "", amount: float | None = None,
+                         note: str = "") -> dict[str, Any]:
+        """Set/remove one event's receipt record.
+
+        status: "confirmed" (the actual date/amount ride) or "missing"
+        (the user says it never landed). status "" REMOVES the record
+        (back to the default: presumed received)."""
+        key = (key or "").strip()
+        if not key or len(key) > 200:
+            raise ValueError("Evento inválido.")
+        if status not in ("confirmed", "missing", ""):
+            raise ValueError("Status inválido.")
+        with self._lock:
+            self._maybe_reload()
+            if self._load_error:
+                raise ValueError(self._load_error)
+            reg = self._store.setdefault("prov_receipts", [])
+            if status == "":
+                reg[:] = [e for e in reg if e.get("key") != key]
+            else:
+                entry = {"key": key, "status": status}
+                if date_:
+                    entry["date"] = date_[:10]
+                if amount is not None and isinstance(amount, (int, float)) \
+                        and not isinstance(amount, bool) \
+                        and math.isfinite(float(amount)):
+                    entry["amount"] = round(float(amount), 2)
+                if note:
+                    entry["note"] = note[:160]
+                reg[:] = [e for e in reg if e.get("key") != key]
+                reg.append(entry)
+            self._save()
+        return {"ok": True}
 
     def state(self) -> dict:
         """Everything the manage UI + selectors need (no computation).

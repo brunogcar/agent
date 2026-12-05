@@ -460,6 +460,11 @@ _BUCKET_SPAN = {"small": 1, "medium": 2, "large": 3}
 # steps — the packer multiplies by 2 for the track spans). A saved entry
 # keeps its own — the ⚙️ box's height select writes it.
 _ROW_HEIGHT = {"macro": 1, "ticker": 3, "ranking": 4.5, "alert": 2}
+# [v2.1.4] the per-KEY alert heights (the seed's own defaults): the two
+# 📅 tabbed cards need the tab bar + 5 single-line rows — 3 row units
+# fit them whole with no scroll (the user's ask: "make it fit on that
+# box, it has scroll bar that is not needed").
+_ALERT_KEY_HEIGHT = {"prov": 3, "dfp": 3}
 
 
 def _valid_width(width: Any) -> Any:
@@ -670,7 +675,11 @@ def _seed_layout() -> list[dict[str, Any]]:
     for k, _t in _ALERT_CATALOG:
         entries.append({"id": f"alert:{k}", "section": "alert",
                         "row": 0, "col": 0, "width": "medium",
-                        "height": _ROW_HEIGHT["alert"]})
+                        # [v2.1.4] the two 📅 tabbed cards ride 3 row
+                        # units on a FRESH grid (the tab bar + the 5
+                        # compact rows) — the DARF card keeps the 2.
+                        "height": _ALERT_KEY_HEIGHT.get(k,
+                                                        _ROW_HEIGHT["alert"])})
     return entries
 
 
@@ -1742,7 +1751,7 @@ class HomeService:
     @staticmethod
     def _darf_alert_card(_empty_card) -> dict[str, Any]:
         try:
-            from webui.services.ir_helper import ir_report
+            from webui.services.ir_helper import attach_darf_payments, ir_report
             rep = ir_report("all")
         except Exception:
             # a store-less / broken IR walk NEVER reads as "zero open
@@ -1753,39 +1762,64 @@ class HomeService:
                                         "os DARFs — verifique o 🧾 IR "
                                         "na Carteira.")
         # the paid registry (user_id → paid month set) — the same
-        # key the IR table's toggle writes.
+        # key the IR table's toggle writes — + [v2.1.4] the FULL
+        # LIFECYCLE payments (one derived status per month: aguardando ·
+        # pago parcialmente · divergência · vencido · pago — the same
+        # read the IR table's rows and the 💳 dialog ship).
         paid_by_user: dict[Any, set[str]] = {}
+        payments: dict[tuple[Any, str], list[dict]] = {}
         try:
             from webui.services.portfolio import portfolio_service
-            paid_by_user = portfolio_service().ir_darfs_paid()
+            _psvc = portfolio_service()
+            paid_by_user = _psvc.ir_darfs_paid()
+            payments = _psvc.ir_darf_payments()
         except Exception:
-            paid_by_user = {}
+            pass
+        try:
+            attach_darf_payments(rep, paid_by_user, payments)
+        except Exception:
+            pass
         items: list[dict[str, Any]] = []
         overdue_extra = 0
         multi = len(rep.get("users") or []) > 1
         for u in rep.get("users") or []:
-            paid = paid_by_user.get(u.get("user_id")) or set()
             for m in u.get("months") or []:
                 if not m.get("darfs"):
                     continue
                 month = str(m.get("month") or "")
-                if month and month in paid:
-                    continue        # marked paid — never an alert again
-                # only the months that ASK for attention: overdue 🚨 /
-                # soon ⏰ + the month still in progress ⏳.
-                att = m.get("darf_attention")
-                if att not in ("overdue", "soon") and not m.get("in_progress"):
+                # [v2.1.4] the DERIVED status decides (the ✓ flag AND
+                # the payments — one ladder everywhere): a month the
+                # payments cover never alarms again.
+                ds = m.get("darf_status") or {}
+                if ds.get("status") == "pago":
                     continue
-                flag = ("🚨" if att == "overdue"
+                # only the months that ASK for attention: overdue 🚨 /
+                # soon ⏰ + the month still in progress ⏳ + [v2.1.4]
+                # a PARTIAL payment (something paid, something open —
+                # the remaining is the alarm) or a DIVERGÊNCIA.
+                att = m.get("darf_attention")
+                partial = ds.get("status") in ("parcial", "divergencia")
+                if (att not in ("overdue", "soon") and
+                        not m.get("in_progress") and not partial):
+                    continue
+                flag = ("🟡" if ds.get("status") == "parcial" else
+                        "⚠️" if ds.get("status") == "divergencia" else
+                        "🚨" if att == "overdue"
                         else "⏰" if att == "soon" else "⏳")
                 due_iso = str(m.get("due_date") or "")
                 due_br = (f"{due_iso[8:10]}/{due_iso[5:7]}/{due_iso[:4]}"
                           if len(due_iso) >= 10 else due_iso)
+                # the VALUE reads the OPEN part (what is left to pay) on
+                # a partially-paid month — the estimate stands otherwise.
+                value_br = str(m.get("due_total_br") or "")
+                if ds.get("status") == "parcial" and ds.get("remaining"):
+                    from webui.ports import fmt_brl as _fb
+                    value_br = _fb(float(ds.get("remaining") or 0.0))
                 for d in m.get("darfs") or []:
                     items.append({
                         "flag": flag,
                         "code": str(d.get("code") or ""),
-                        "value_br": str(d.get("value_br") or ""),
+                        "value_br": value_br,
                         "due_br": due_br,
                         "month_br": str(m.get("month_br") or ""),
                         "user": str(u.get("user_name") or ""),
@@ -1823,106 +1857,292 @@ class HomeService:
                                 f"— marque os pagos no 🧾 IR")
         return card
 
-    # ── [v2.1.3] 📅 PRÓXIMOS PROVENTOS — the Agenda's own walk, one ─────
-    #    compact card (the user's ask: "i want to create a widget to
-    #    upcoming proventos"): every HELD ticker's announced event with a
-    #    future payment date — rate × posição, JCP líquido do IRRF —
-    #    soonest first, capped at 5 with the honest overflow line.
+    # ── [v2.1.3] 📅 PRÓXIMOS PROVENTOS. [v2.1.4] THE DPA + TABS REWORK
+    #    (the user's asks: "make it display just DPA - not total amount
+    #    $ that i will get by date - just ticker and if dividend or jpc,
+    #    etc / DPA / Ex-date" + "make tab it to ALL tickers and My
+    #    assets, that way i can see upcoming DVA for the companyes i own
+    #    and all others as well"): the card now ships TWO tabbed lists —
+    #    MINHA CARTEIRA (the CURRENTLY-HELD tickers only — the same
+    #    owned-only rule the demonstrações card got: sold tickers stay
+    #    out) and TODOS (every ticker in the dividends DBs — B3 +
+    #    DDM-agenda — with an announced DPA still to come), each row
+    #    reading TICKER · TIPO | DPA | DATA COM. No position math on the
+    #    rows (the DPA is the same number for everyone); the net-value
+    #    walk lives on the 📅 Agenda da Carteira, where the positions
+    #    belong.
+    @staticmethod
+    def _held_tickers() -> set[str]:
+        """[v2.1.4] The tickers the book CURRENTLY OWNS (long, > 0) —
+        across every user/account (the sold tickers stay out: "dont
+        include ones i have sold already, just what i current own")."""
+        try:
+            from webui.services.portfolio import portfolio_service
+            snap = portfolio_service()._snapshot()
+            svc = portfolio_service()
+            held: set[str] = set()
+            for acc in snap["accounts"]:
+                acc_txs = [t for t in snap["txs"]
+                           if t.get("account_id") == acc["id"]]
+                if not acc_txs:
+                    continue
+                raw, _shorts = svc._replay_for(acc["id"], acc_txs)
+                for tk, pos in raw.items():
+                    if pos.get("qty", 0.0) > 1e-9:
+                        held.add(tk)
+            return held
+        except Exception:
+            return set()
+
+    _PROV_SHORT_TYPE = {"div": "DIV", "jcp": "JCP", "rend": "REND",
+                        "at_monetaria": "ATM", "rest": "REST"}
+
     @staticmethod
     def _prov_alert_card() -> dict[str, Any]:
         card: dict[str, Any] = {
             "key": "prov", "title": "📅 Próximos proventos",
-            "subtitle": "Anunciados com data de pagamento — posição atual",
+            "subtitle": "DPA anunciados · por data com",
             "href": "/webui/carteira",
-            "items": [],
-            "empty": "Nenhum pagamento de provento agendado para os "
-                     "tickers da carteira. Os eventos anunciados com "
-                     "data de pagamento futura aparecem aqui (e os sem "
-                     "data, na 📅 Agenda da Carteira).",
-            "tooltip": "Os próximos proventos dos tickers QUE A CARTEIRA "
-                       "MANTÉM (a 📅 Agenda da Carteira, resumida): valor "
-                       "líquido estimado = valor por ação × posição atual "
-                       "(JCP já descontando o IRRF de 15%; posições "
-                       "vendidas a descoberto pagam — linhas 🔻). Clique "
-                       "para abrir a Carteira → 📅 Agenda."}
-        try:
-            from webui.services.portfolio_provents import agenda_report
-            rep = agenda_report("all")
-        except Exception:
-            card["error"] = ("Não foi possível consultar os próximos "
-                             "proventos — verifique a 📅 Agenda na "
-                             "Carteira.")
-            return card
+            "tabs": [],
+            "empty": "Nenhum provento anunciado a caminho — os eventos "
+                     "com data com (ou pagamento) futura aparecem aqui.",
+            "tooltip": "Os próximos proventos ANUNCIADOS (DPA por ação, "
+                       "agrupados pela data com): a aba MINHA CARTEIRA "
+                       "mostra só o que os tickers que você MANTÉM hoje "
+                       "anunciaram; a aba TODOS mostra o mercado inteiro "
+                       "(dividendo, JCP, rendimento… de qualquer ticker "
+                       "com evento futuro gravado). O valor líquido da "
+                       "SUA posição fica na 📅 Agenda da Carteira.",
+        }
         today = date.today().isoformat()
-        _short_type = {"div": "DIV", "jcp": "JCP", "rend": "REND",
-                       "at_monetaria": "ATM", "rest": "REST"}
-        items: list[dict[str, Any]] = []
-        for r in (rep.get("rows") or []):
-            pay = str(r.get("pay") or "")
-            if not pay or pay < today or pay > "9999":
-                continue          # only dated, still-to-come payments
-            tk = str(r.get("ticker") or "")
-            tkey = _short_type.get(str(r.get("type_key") or ""),
-                                   str(r.get("type") or "—")[:7].upper())
-            items.append({
-                "flag": "🔻" if r.get("short") else "💰",
-                "code": f"{tk} · {tkey}",
-                "value_br": str(r.get("net_br") or r.get("gross_br")
-                                or "—"),
-                "due_br": f"paga {r.get('pay_br')}",
-                "sort": (pay, tk, str(r.get("account") or "")),
-            })
-        items.sort(key=lambda x: x["sort"])
-        shown = items[:5]
-        card["items"] = [{"flag": i["flag"], "code": i["code"],
-                          "value_br": i["value_br"], "due_br": i["due_br"]}
-                         for i in shown]
-        if len(items) > 5:
-            card["extra_br"] = (f"+{len(items) - 5} outros pagamentos "
-                                f"agendados — veja a 📅 Agenda")
+
+        def _row(tk: str, ev: dict[str, Any]) -> dict[str, Any] | None:
+            rate = ev.get("rate")
+            if rate is None:
+                return None
+            ex = str(ev.get("ex_date") or "")
+            pay = str(ev.get("pay_date") or "")
+            # upcoming = entitlement (data com) or payment still to come
+            if not ((ex and ex >= today) or (pay and pay >= today)):
+                return None
+            tkey = str(ev.get("type_key") or "")
+            tlabel = HomeService._PROV_SHORT_TYPE.get(tkey, "OUTROS")
+            dpa = (fmt_num(rate, decimals=4 if rate < 1 else 2))
+            due = f"com {_fmt_date(ex)}" if ex else (
+                f"paga {_fmt_date(pay)}" if pay else "anunciado")
+            return {
+                "flag": "💰",
+                "code": f"{tk} · {tlabel}",
+                "value_br": f"R$ {dpa}",
+                "due_br": due,
+                "sort": (ex or pay, tk, tkey),
+            }
+
+        # ── tab 1: MINHA CARTEIRA — the held tickers' own events ──
+        mine: list[dict[str, Any]] = []
+        try:
+            from webui.services.proventos import ProventosService
+            svc = ProventosService()
+            for tk in sorted(HomeService._held_tickers()):
+                try:
+                    for ev in svc.events_for(tk):
+                        r = _row(tk, ev)
+                        if r:
+                            mine.append(r)
+                except Exception:
+                    continue
+        except Exception:
+            mine = []
+        mine.sort(key=lambda x: x["sort"])
+        # ── tab 2: TODOS — every ticker's upcoming events (B3 + DDM) ──
+        all_rows: list[dict[str, Any]] = []
+        try:
+            from webui.services.proventos import ProventosService
+            from webui.services.proventos import _TYPES
+            from data_sources.b3.dividends.catalog import connect
+            conn = connect(read_only=True)
+            try:
+                rows = [dict(r) for r in conn.execute(
+                    "SELECT ticker, label, isin_code, approved_on, "
+                    "       last_date_prior, payment_date, rate, related_to "
+                    "FROM cash_dividends "
+                    "WHERE COALESCE(last_date_prior, payment_date, "
+                    "               approved_on) >= ?",
+                    (today,)).fetchall()]
+            finally:
+                conn.close()
+            groups: dict[tuple, list[dict]] = {}
+            order: list[tuple] = []
+            for r in rows:
+                key = (r.get("ticker"), r.get("label"), r.get("approved_on"),
+                       r.get("last_date_prior"), r.get("payment_date"),
+                       r.get("related_to"))
+                if key not in groups:
+                    groups[key] = []
+                    order.append(key)
+                groups[key].append(r)
+            b3_seen: set[tuple] = set()
+            for key in order:
+                grp = groups[key]
+                tk = str(key[0] or "")
+                keep = (ProventosService._pick_class_row(grp, tk)
+                        if len(grp) > 1 else grp[0])
+                label_raw = (keep.get("label") or "").strip().upper()
+                tkey = _TYPES.get(label_raw, ("", "outros"))[1]
+                rate = keep.get("rate")
+                try:
+                    rate = float(rate) if rate is not None else None
+                except (TypeError, ValueError):
+                    rate = None
+                ex = str(keep.get("last_date_prior") or "")
+                pay = str(keep.get("payment_date") or "")
+                if rate is None or not tk:
+                    continue
+                if not ((ex and ex >= today) or (pay and pay >= today)):
+                    continue
+                b3_seen.add((tk, tkey, ex))
+                all_rows.append({
+                    "ticker": tk, "type_key": tkey, "rate": rate,
+                    "ex": ex, "pay": pay})
+            # the DDM agenda twins (the second source the per-ticker walk
+            # merges — no per-ticker walk here, so the merge is inline)
+            try:
+                from data_sources.ddm.dividends.catalog import \
+                    connect as ddm_connect
+                dconn = ddm_connect(read_only=True)
+                try:
+                    drows = [dict(r) for r in dconn.execute(
+                        "SELECT ticker, tipo, value, record_date, ex_date, "
+                        "       payment_date FROM dividends "
+                        "WHERE COALESCE(ex_date, record_date, payment_date) "
+                        "      >= ?", (today,)).fetchall()]
+                finally:
+                    dconn.close()
+                for r in drows:
+                    tk = str(r.get("ticker") or "")
+                    tipo = (r.get("tipo") or "").strip()
+                    tmap = {"Dividendo": "div", "JCP": "jcp",
+                            "Rendimento": "rend",
+                            "Atualização Monetária": "at_monetaria",
+                            "Restituição": "rest"}
+                    tkey = tmap.get(tipo, "outros")
+                    try:
+                        rate = float(r.get("value"))
+                    except (TypeError, ValueError):
+                        continue
+                    ex = str(r.get("ex_date") or r.get("record_date") or "")[:10]
+                    pay = str(r.get("payment_date") or "")[:10]
+                    if not tk or rate is None:
+                        continue
+                    if not ((ex and ex >= today) or (pay and pay >= today)):
+                        continue
+                    # dedupe against the B3 rows (the 5-day/2% rule)
+                    dup = any(tk == s[0] and tkey == s[1]
+                              and s[2] and ex and abs(
+                                  (date.fromisoformat(s[2]) -
+                                   date.fromisoformat(ex)).days) <= 5
+                              for s in b3_seen)
+                    if dup:
+                        continue
+                    all_rows.append({
+                        "ticker": tk, "type_key": tkey, "rate": rate,
+                        "ex": ex, "pay": pay})
+            except Exception:
+                pass
+            all_rows = sorted(all_rows,
+                              key=lambda r: (r["ex"] or r["pay"],
+                                             r["ticker"]))
+        except Exception:
+            all_rows = []
+        for tab_key, label, rows in (("mine", "Minha carteira", mine),
+                                    ("all", "Todos", [])):
+            if tab_key == "all":
+                rows = [{
+                    "flag": "💰",
+                    "code": f"{r['ticker']} · "
+                            + HomeService._PROV_SHORT_TYPE.get(
+                                r["type_key"], "OUTROS"),
+                    "value_br": "R$ " + fmt_num(
+                        r["rate"], decimals=4 if r["rate"] < 1 else 2),
+                    "due_br": (f"com {_fmt_date(r['ex'])}" if r["ex"]
+                               else f"paga {_fmt_date(r['pay'])}"),
+                } for r in all_rows]
+            shown = rows[:5]
+            tab: dict[str, Any] = {"key": tab_key, "label": label,
+                                   "items": shown}
+            if len(rows) > 5:
+                tab["extra_br"] = (f"+{len(rows) - 5} outros "
+                                   f"anunciados — veja a 📅 Agenda")
+            if not rows:
+                tab["empty"] = (
+                    "Nenhum provento anunciado para os tickers que você "
+                    "MANTÉM — a aba TODOS mostra o mercado inteiro."
+                    if tab_key == "mine" else
+                    "Nenhum provento futuro gravado — sincronize a fonte "
+                    "dividendos (B3) na página Sincronização.")
+            card["tabs"].append(tab)
         return card
 
-    # ── [v2.1.3] 📅 PRÓXIMAS DEMONSTRAÇÕES — the statutory ITR/DFP ──────
-    #    deadlines of the held tickers (the user's ask: "upcoming
-    #    financial statements (demonstrações financeiras)"): ITR até 45
-    #    dias após o trimestre · DFP até 90 dias após o exercício — the
-    #    PRAZO REGULAMENTAR (a previsão legal, not a company-confirmed
-    #    date), one line per held company, nearest first. The last filed
-    #    period per DB decides which deadline is the NEXT one.
+    # ── [v2.1.3] 📅 PRÓXIMAS DEMONSTRAÇÕES. [v2.1.4] THE TABS REWORK
+    #    (the user's asks: "make it fit on the box, side scroll bar isnt
+    #    wanted here and we have plenty of space" + "make tab to ALL
+    #    tickers and My Assets as well, and to my Assets dont include
+    #    ones i have sold already, just what i current own witn my
+    #    users/accounts"): the card ships TWO tabbed lists — MINHA
+    #    CARTEIRA (only the tickers the book currently OWNS across every
+    #    user/account — the sold ones stay out) and TODOS (every ticker
+    #    with CVM data — the batch SQL walk over the ticker_map bridge).
+    #    The deadlines stay the PRAZO REGULAMENTAR (CVM: ITR até 45 dias
+    #    após o trimestre · DFP até 90 dias após o exercício — a
+    #    previsão legal, not a company-confirmed date).
     @staticmethod
     def _dfp_alert_card() -> dict[str, Any]:
         card: dict[str, Any] = {
             "key": "dfp", "title": "📅 Próximas demonstrações",
             "subtitle": "Prazos regulamentares (CVM) — ITR 45d · DFP 90d",
             "href": "/webui/carteira",
-            "items": [],
-            "empty": "Nenhuma empresa da carteira com demonstrações no "
-                     "radar — os prazos regulamentares (ITR até 45 dias "
-                     "após o trimestre; DFP até 90 dias após o exercício) "
-                     "aparecem aqui para cada ticker com dados CVM.",
+            "tabs": [],
+            "empty": "Nenhuma empresa com demonstrações no radar — os "
+                     "prazos regulamentares aparecem aqui para cada "
+                     "ticker com dados CVM.",
             "tooltip": "Os PRAZOS REGULAMENTARES (previsão legal CVM, "
                        "não datas confirmadas pela empresa) da próxima "
-                       "demonstração de cada empresa que a carteira "
-                       "mantém: ITR até 45 dias após o fim do trimestre "
-                       "(1T/2T/3T) · DFP até 90 dias após 31/12. A "
-                       "última entrega gravada decide qual é a próxima "
-                       "(uma entrega já feita não vira alerta). FIIs, "
-                       "ETFs e BDRs não entregam ITR/DFP e ficam de "
-                       "fora."}
+                       "demonstração: ITR até 45 dias após o fim do "
+                       "trimestre (1T/2T/3T) · DFP até 90 dias após "
+                       "31/12. A última entrega gravada decide qual é "
+                       "a próxima (uma entrega já feita não vira "
+                       "alerta). FIIs, ETFs e BDRs não entregam ITR/DFP "
+                       "e ficam de fora.",
+        }
+        today = date.today()
+
+        def _build(items: list[dict[str, Any]],
+                  tab_key: str = "") -> dict[str, Any]:
+            items.sort(key=lambda x: x["sort"])
+            shown = items[:5]
+            tab: dict[str, Any] = {
+                "key": tab_key, "label": "",
+                "items": [{"flag": i["flag"], "code": i["code"],
+                           "value_br": i["value_br"],
+                           "due_br": i["due_br"]} for i in shown]}
+            if len(items) > 5:
+                tab["extra_br"] = (f"+{len(items) - 5} outras empresas — "
+                                   f"os prazos seguem por empresa")
+            if not items:
+                tab["empty"] = (
+                    "Nenhuma empresa que você MANTÉM tem entrega no radar "
+                    "— só o que você possui HOJE aparece nesta aba."
+                    if tab_key == "mine" else
+                    "Nenhuma empresa com dados CVM no radar — sincronize "
+                    "as fontes CVM (ITR/DFP) na página Sincronização.")
+            return tab
+
+        # ── tab 1: MINHA CARTEIRA — the currently-OWNED tickers only ──
         try:
-            from webui.services.portfolio import portfolio_service
-            snap = portfolio_service()._snapshot()
-            tickers = sorted({t.get("ticker") for t in snap.get("txs", [])
-                              if t.get("ticker")})
+            mine_tickers = sorted(HomeService._held_tickers())
         except Exception:
-            tickers = []
-        if not tickers:
-            return card
-        # the ticker → empresa resolution + the last filed period per DB
-        # (auto_sync OFF — the home render never pays a bridge network
-        # fetch; a ticker the bridge doesn't know stays out).
+            mine_tickers = []
         from data_sources.cvm._db import connect_dfp, connect_itr
-        from data_sources.cvm._bridge import resolve_company
         try:
             itr_conn = connect_itr(read_only=True)
         except Exception:
@@ -1931,36 +2151,130 @@ class HomeService:
             dfp_conn = connect_dfp(read_only=True)
         except Exception:
             dfp_conn = None
-        if not itr_conn or not dfp_conn:
-            return card
         try:
-            items = HomeService._dfp_alert_walk(
-                itr_conn, dfp_conn, tickers, date.today())
+            if itr_conn or dfp_conn:
+                mine_items = HomeService._dfp_alert_walk(
+                    itr_conn, dfp_conn, mine_tickers, today)
+                mine_tab = _build(mine_items, "mine")
+                mine_tab["label"] = "Minha carteira"
+                card["tabs"].append(mine_tab)
+
+            # ── tab 2: TODOS — the batch walk over the ticker bridge ──
+            # No per-ticker resolve (the per-ticker walk over the whole
+            # B3 universe would be thousands of resolve chains): TWO SQL
+            # queries carry the per-CNPJ last-filed periods, the bridge's
+            # ticker_map maps CNPJ → tickers, and the same pure deadline
+            # ladder computes each ticker's next statutory date.
+            all_items: list[dict[str, Any]] = []
+            try:
+                from data_sources.cvm._db import connect_bridge
+                bconn = connect_bridge(read_only=True)
+                try:
+                    tick_map = [dict(r) for r in bconn.execute(
+                        "SELECT ticker, cnpj FROM ticker_map "
+                        "ORDER BY ticker").fetchall()]
+                finally:
+                    bconn.close()
+            except Exception:
+                tick_map = []
+            by_cnpj_itr: dict[str, str] = {}
+            by_cnpj_dfp: dict[str, str] = {}
+            itr_fil: dict[str, str] = {}
+            try:
+                if itr_conn:
+                    for r in itr_conn.execute(
+                            "SELECT e.cnpj AS cnpj, MAX(c.data_fim_exerc) "
+                            "AS fim, COUNT(DISTINCT c.id_empresa) AS n "
+                            "FROM contas c JOIN empresas e "
+                            "ON e.id = c.id_empresa GROUP BY e.cnpj"):
+                        if r[1]:
+                            by_cnpj_itr[str(r[0] or "")] = str(r[1])
+                            itr_fil[str(r[0] or "")] = True
+            except Exception:
+                pass
+            try:
+                if dfp_conn:
+                    for r in dfp_conn.execute(
+                            "SELECT e.cnpj AS cnpj, MAX(c.data_fim_exerc) "
+                            "AS fim FROM contas c JOIN empresas e "
+                            "ON e.id = c.id_empresa GROUP BY e.cnpj"):
+                        if r[1]:
+                            by_cnpj_dfp[str(r[0] or "")] = str(r[1])
+            except Exception:
+                pass
+            for tm in tick_map:
+                tk = str(tm.get("ticker") or "")
+                cnpj = str(tm.get("cnpj") or "")
+                if not tk or not cnpj:
+                    continue
+                next_ = HomeService._dfp_next_deadline(
+                    by_cnpj_itr.get(cnpj, ""), by_cnpj_dfp.get(cnpj, ""),
+                    bool(itr_fil.get(cnpj)), today)
+                if next_ is None:
+                    continue
+                deadline, doc, label = next_
+                days = (deadline - today).days
+                iso = deadline.isoformat()
+                due_br = (f"até {iso[8:10]}/{iso[5:7]}/{iso[:4]} · "
+                          + (f"{days}d" if days > 0 else "hoje"))
+                all_items.append({
+                    "flag": "🧾" if doc == "DFP" else "📊",
+                    "code": f"{tk} · {label}",
+                    "value_br": f"{days}d" if days > 0 else "hoje",
+                    "due_br": due_br,
+                    "sort": (iso, tk),
+                })
+            all_tab = _build(all_items, "all")
+            all_tab["label"] = "Todos"
+            card["tabs"].append(all_tab)
         finally:
-            try:
-                itr_conn.close()
-            except Exception:
-                pass
-            try:
-                dfp_conn.close()
-            except Exception:
-                pass
-        items.sort(key=lambda x: x["sort"])
-        shown = items[:5]
-        card["items"] = [{"flag": i["flag"], "code": i["code"],
-                          "value_br": i["value_br"], "due_br": i["due_br"]}
-                         for i in shown]
-        if len(items) > 5:
-            card["extra_br"] = (f"+{len(items) - 5} outras empresas — "
-                                f"os prazos seguem por empresa")
+            for c in (itr_conn, dfp_conn):
+                try:
+                    if c:
+                        c.close()
+                except Exception:
+                    pass
         return card
+
+    @staticmethod
+    def _dfp_next_deadline(last_itr: str, last_dfp: str, files_itr: bool,
+                           today: date) -> tuple[date, str, str] | None:
+        """[v2.1.4] The PURE statutory ladder (extracted from the walk
+        so the TODOS tab can compute deadlines WITHOUT a per-ticker
+        resolve): the next ITR/DFP deadline given the last filed periods
+        — the same rules the walk applies (an already-filed report never
+        alarms; a non-ITR filer's DFP-only calendar)."""
+        y = today.year
+        cands: list[tuple[str, str, date, date]] = []
+        for qe in (date(y, 3, 31), date(y, 6, 30), date(y, 9, 30),
+                   date(y + 1, 3, 31), date(y + 1, 6, 30),
+                   date(y + 1, 9, 30)):
+            cands.append(("ITR", f"{qe.month // 3}T{qe.year}", qe,
+                          qe + timedelta(days=45)))
+        for ye in (date(y - 1, 12, 31), date(y, 12, 31)):
+            cands.append(("DFP", f"DFP {ye.year}", ye,
+                          ye + timedelta(days=90)))
+        best: tuple[date, str, str] | None = None
+        for doc, label, period_end, deadline in cands:
+            if deadline < today:
+                continue
+            if doc == "ITR" and not files_itr:
+                continue
+            if doc == "ITR" and last_itr and \
+                    period_end.isoformat() <= last_itr:
+                continue
+            if doc == "DFP" and last_dfp and \
+                    period_end.isoformat() <= last_dfp:
+                continue
+            if best is None or deadline < best[0]:
+                best = (deadline, doc, label)
+        return best
 
     @staticmethod
     def _dfp_alert_walk(itr_conn, dfp_conn, tickers: list[str],
                         today: date) -> list[dict[str, Any]]:
-        """[v2.1.3] The deadline walk the 📅 demonstrações card rides —
-        one next statutory deadline per held company (see
-        _dfp_alert_card)."""
+        """[v2.1.3] The held-tickers deadline walk (unchanged rules):
+        one next statutory deadline per company."""
         from data_sources.cvm._bridge import resolve_company
 
         def _last_end(conn, ticker: str) -> str:
@@ -1990,45 +2304,18 @@ class HomeService:
             except Exception:
                 return False
 
-        # the statutory candidates (doc · label · period-end · deadline),
-        # this year and the next: ITR Q1/Q2/Q3 (45d) + DFP (90d after
-        # Dec-31).
-        y = today.year
-        cands: list[tuple[str, str, date, date]] = []
-        for qe in (date(y, 3, 31), date(y, 6, 30), date(y, 9, 30),
-                   date(y + 1, 3, 31), date(y + 1, 6, 30),
-                   date(y + 1, 9, 30)):
-            cands.append(("ITR", f"{qe.month // 3}T{qe.year}", qe,
-                          qe + timedelta(days=45)))
-        for ye in (date(y - 1, 12, 31), date(y, 12, 31)):
-            cands.append(("DFP", f"DFP {ye.year}", ye,
-                          ye + timedelta(days=90)))
-
         items: list[dict[str, Any]] = []
         for tk in tickers:
-            last_itr = _last_end(itr_conn, tk)
-            last_dfp = _last_end(dfp_conn, tk)
+            last_itr = _last_end(itr_conn, tk) if itr_conn else ""
+            last_dfp = _last_end(dfp_conn, tk) if dfp_conn else ""
             if not last_dfp and not last_itr:
                 continue        # no CVM data at all — not an equities filer
-            files_itr = _has_itr(tk)
-            best: tuple[date, str, str] | None = None
-            for doc, label, period_end, deadline in cands:
-                if deadline < today:
-                    continue
-                if doc == "ITR" and not files_itr:
-                    continue
-                # already filed (period ≤ the last recorded one) → skip
-                if doc == "ITR" and last_itr and \
-                        period_end.isoformat() <= last_itr:
-                    continue
-                if doc == "DFP" and last_dfp and \
-                        period_end.isoformat() <= last_dfp:
-                    continue
-                if best is None or deadline < best[0]:
-                    best = (deadline, doc, label)
-            if best is None:
+            files_itr = _has_itr(tk) if itr_conn else False
+            next_ = HomeService._dfp_next_deadline(
+                last_itr, last_dfp, files_itr, today)
+            if next_ is None:
                 continue
-            deadline, doc, label = best
+            deadline, doc, label = next_
             days = (deadline - today).days
             iso = deadline.isoformat()
             due_br = (f"até {iso[8:10]}/{iso[5:7]}/{iso[:4]} · "
@@ -2036,7 +2323,7 @@ class HomeService:
             items.append({
                 "flag": "🧾" if doc == "DFP" else "📊",
                 "code": f"{tk} · {label}",
-                "value_br": "—",
+                "value_br": f"{days}d" if days > 0 else "hoje",
                 "due_br": due_br,
                 "sort": (iso, tk),
             })

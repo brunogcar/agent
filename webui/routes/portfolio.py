@@ -51,7 +51,7 @@ import re
 from typing import Annotated
 
 from fastapi import APIRouter, Path, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import Response, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from webui.services.portfolio import portfolio_service
@@ -410,14 +410,32 @@ def get_ir(scope: str = "all", year: str = ""):
         return JSONResponse(
             {"_error": "Escopo inválido — use all, user:<id> ou "
                        "account:<id>."}, status_code=400)
-    from webui.services.ir_helper import ir_report
+    from webui.services.ir_helper import attach_darf_payments, ir_report
     out = ir_report(scope, year=year)
     if out.get("ok"):
-        paid_by_user = _svc.ir_darfs_paid()
-        for u in out.get("users") or []:
-            paid = paid_by_user.get(u.get("user_id")) or set()
-            for m in u.get("months") or []:
-                m["darf_paid"] = str(m.get("month") or "") in paid
+        # [v2.1.1] the ✓ liquidado flags + [v2.1.4] the FULL LIFECYCLE
+        # read (the status ladder + the payment records) — one derived
+        # view, every month row carrying both.
+        attach_darf_payments(out, _svc.ir_darfs_paid(),
+                             _svc.ir_darf_payments())
+    return JSONResponse(out if out.get("ok") else out,
+                        status_code=200 if out.get("ok") else 400)
+
+
+@router.get("/ir/detail")
+def get_ir_detail(scope: str = "all", month: str = ""):
+    """[v2.1.4] The IR memória de cálculo por venda — one month's EVERY
+    sale (ticker, BDI class, day/swing, qty, avg cost, proceeds, fees,
+    realized, IRRF estimate, loss carry) + the month's own aggregate
+    row — reconcile the estimate against the broker notes (the 🔍
+    vendas drill-down on the IR month table).
+    """
+    if not _SCOPE_RE.match(scope or ""):
+        return JSONResponse(
+            {"_error": "Escopo inválido — use all, user:<id> ou "
+                       "account:<id>."}, status_code=400)
+    from webui.services.ir_helper import ir_detail
+    out = ir_detail(scope, month)
     return JSONResponse(out if out.get("ok") else out,
                         status_code=200 if out.get("ok") else 400)
 
@@ -456,6 +474,69 @@ async def set_ir_darf_paid(request: Request):
     except Exception:
         pass
     return res
+
+
+@router.post("/ir/darf_payment")
+async def set_ir_darf_payment(request: Request):
+    """[v2.1.4] The DARF payment registry — the full lifecycle's write.
+
+    Body: {user, month, action: "add"|"remove", id?, amount?, date?,
+    reference?, note?, receipt_b64?, receipt_filename?}. "add" records
+    one payment (amount null/absent = "the estimate"); "remove" deletes
+    the id's record (its receipt file goes too). The derived status
+    (aguardando · pago parcialmente · divergência · vencido · pago)
+    lives in the GET /ir rows.
+    """
+    body = await _json_body(request)
+    if body is None:
+        return _bad({"_error": "Corpo inválido — esperado um objeto JSON."})
+    user = str(body.get("user") or "").strip()
+    month = str(body.get("month") or "").strip()
+    action = str(body.get("action") or "").strip()
+    if not user or not month:
+        return _bad({"_error": "Usuário e mês são obrigatórios."})
+    if action not in ("add", "remove"):
+        return _bad({"_error": "action deve ser add ou remove."})
+    amount = body.get("amount")
+    if amount is not None:
+        try:
+            amount = float(str(amount).replace(",", ".")
+                           .replace("R$", "").strip())
+        except (TypeError, ValueError):
+            return _bad({"_error": "Valor pago inválido."})
+    try:
+        if action == "add":
+            res = await run_in_threadpool(
+                _svc.add_darf_payment, user, month, amount,
+                str(body.get("date") or ""), str(body.get("reference") or ""),
+                str(body.get("note") or ""), str(body.get("receipt_b64") or ""),
+                str(body.get("receipt_filename") or ""))
+        else:
+            res = await run_in_threadpool(
+                _svc.remove_darf_payment, user,
+                str(body.get("id") or ""))
+    except ValueError as e:
+        return _bad({"_error": str(e)})
+    try:
+        from webui.adapters.registry import service
+        from webui.services.home import HomeService
+        service(HomeService).bust()
+    except Exception:
+        pass
+    return res
+
+
+@router.get("/ir/receipt")
+def get_ir_receipt(user: str, month: str, file: str):
+    """[v2.1.4] Serve one DARF payment's receipt (the registry's own
+    file — no free-form path reads; the (user, month) must own it)."""
+    try:
+        path, mime = _svc.darf_receipt_file(user, month, file)
+    except FileNotFoundError as e:
+        return _bad({"_error": str(e)}, status_code=404)
+    return Response(path.read_bytes(), media_type=mime,
+                    headers={"Content-Disposition":
+                             f'inline; filename="{file}"'})
 
 
 # ── undo / export / restore / alerts [v1.22.3] ───────────────────────────────
@@ -590,6 +671,51 @@ def get_performance(scope: str = "all"):
         return bad
     from webui.services.portfolio_perf import performance_report
     return _report(performance_report, scope)
+
+
+@router.post("/provents/receipt")
+async def set_prov_receipt(request: Request):
+    """[v2.1.4] The Agenda's dividend receipt reconciliation — the
+    user's default flipped the semantics: everything the pay date
+    passed is RECEIVED ("funds went to my account"); this endpoint
+    records the exceptions the user acts on:
+      {key, status: "confirmed", date?, amount?}  — "conferir" (the
+        ACTUAL credit date + amount vs the expected);
+      {key, status: "missing"}                    — "não recebi" (the
+        row stays pending in the Agenda until reconciled);
+      {key, status: ""}                           — back to presumed.
+    """
+    body = await _json_body(request)
+    if body is None:
+        return _bad({"_error": "Corpo inválido — esperado um objeto JSON."})
+    key = str(body.get("key") or "").strip()
+    status = str(body.get("status") or "").strip()
+    if not key:
+        return _bad({"_error": "Evento inválido."})
+    amount = body.get("amount")
+    if amount is not None:
+        try:
+            txt = str(amount).replace("R$", "").strip()
+            if "," in txt:
+                amount = float(txt.replace(".", "").replace(",", "."))
+            else:
+                amount = float(txt)
+        except (TypeError, ValueError):
+            return _bad({"_error": "Valor inválido."})
+    try:
+        res = await run_in_threadpool(
+            _svc.set_prov_receipt, key, status,
+            str(body.get("date") or ""), amount,
+            str(body.get("note") or ""))
+    except ValueError as e:
+        return _bad({"_error": str(e)})
+    try:
+        from webui.adapters.registry import service
+        from webui.services.home import HomeService
+        service(HomeService).bust()
+    except Exception:
+        pass
+    return res
 
 
 @router.get("/agenda")

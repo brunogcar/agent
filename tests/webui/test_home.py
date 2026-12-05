@@ -1355,10 +1355,13 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     # [v2.1.3] the seed's alert band carries the three 📅 cards (the
     # DARF + the two new ones — the prov/dfp cards render their empty
     # states in this isolated fixture).
+    # [v2.1.4] the two 📅 TABBED cards seed at 3 row units (the tab bar
+    # + the 5 compact rows fit whole — "make it fit on that box"); the
+    # DARF card keeps the 2.
     assert [(e["row"], e["col"]) for e in lay] == [
         (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
         (0, 0), (0, 0)]
-    assert [e["height"] for e in lay] == [1, 1, 3, 4.5, 4.5, 2, 2, 2]
+    assert [e["height"] for e in lay] == [1, 1, 3, 4.5, 4.5, 2, 3, 3]
     # the alert family rides the payload (the ⚠️ DARF + 📅 cards) + catalog
     assert [c["key"] for c in out["alert_cards"]] == ["darfs", "prov", "dfp"]
     assert out["alert_catalog"] == [

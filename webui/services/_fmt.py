@@ -116,3 +116,18 @@ def brl2(v: Any) -> str:
     if v is None:
         return "-"
     return "R$ " + fmt_num(v, decimals=2)
+
+def brl_compact(v: Any) -> str:
+    """[v2.1.4] 1_588_295_737.35 → 'R$ 1,59 bi' · 25_500_000 → 'R$ 25,5 mi' ·
+    42_000 → 'R$ 42 mil' (the liquidity volumes' own scale — a 10-digit
+    plain BRL reads nothing at a glance). None/negative → '—'.
+    """
+    if v is None or v < 0:
+        return "—"
+    if v >= 1e9:
+        return "R$ " + fmt_num(v / 1e9, decimals=2) + " bi"
+    if v >= 1e6:
+        return "R$ " + fmt_num(v / 1e6, decimals=1) + " mi"
+    if v >= 1e3:
+        return "R$ " + fmt_num(v / 1e3, decimals=0) + " mil"
+    return "R$ " + fmt_num(v, decimals=0)

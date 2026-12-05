@@ -748,6 +748,80 @@ a:hover { text-decoration: underline; }
   color: var(--color-text-sec);
   margin-top: 2px;
 }
+/* [v2.1.4] THE IR MEMÓRIA DE CÁLCULO — the 🔍 vendas drill-down row:
+   the month's aggregate strip (the reconciliation header) + the
+   per-sale table (one row per sale leg) + the CSV export. The nested
+   table reads a size smaller (it is a drill-down inside a table). */
+.ir-detail-row > td { padding: 0 !important; }
+.ir-detail-box {
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-bg-sec);
+  border-top: 1px dashed var(--color-border);
+}
+.ir-detail-aggr {
+  font-size: 12px;
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-card);
+}
+.ir-detail-table { font-size: 11.5px; }
+.ir-detail-table th, .ir-detail-table td {
+  padding: 5px 8px;
+}
+.ir-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  flex-wrap: wrap;
+}
+/* [v2.1.4] THE DARF STATUS LADDER (aguardando · pago parcialmente ·
+   divergência · vencido · pago) — the IR month row's chip + the 💳
+   dialog's own read-out. */
+.ir-st { font-size: 11px; font-weight: 600; white-space: nowrap; }
+.ir-st-pago { color: var(--color-success); }
+.ir-st-parcial { color: var(--color-warning); }
+.ir-st-div { color: var(--color-warning); }
+.ir-st-vencido { color: var(--color-danger); font-weight: 700; }
+.ir-darf-head {
+  display: grid;
+  gap: 4px;
+  margin: var(--space-3) 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-sec);
+}
+.ir-darf-line {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: 12.5px;
+}
+.ir-darf-line span { color: var(--color-text-sec); }
+.ir-darf-payments { margin: var(--space-2) 0; }
+.ir-darf-payments h4 { margin: var(--space-2) 0 var(--space-1); font-size: 12.5px; }
+.ir-darf-pay {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 12.5px;
+}
+.ir-darf-pay:last-child { border-bottom: none; }
+.ir-darf-pay-date { font-family: var(--font-mono); flex: 0 0 auto; }
+.ir-darf-pay-amt { font-family: var(--font-mono); font-weight: 700; flex: 0 0 auto; }
+.ir-darf-pay-ref { flex: 1 1 auto; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-sec); }
+.ir-darf-form h4 { margin: var(--space-3) 0 var(--space-2); font-size: 12.5px; }
+.cart-link { color: var(--color-brand, #d97706); text-decoration: underline; }
+/* [v2.1.4] The Agenda's 📥 recebimentos actions — one compact row of
+   icon buttons per received line (✓ conferir · 🚨 não recebi · ↩ presumir). */
+.prov-recv-actions { white-space: nowrap; }
+.prov-recv-actions .cart-icon-btn { font-size: 10.5px; padding: 2px 7px; }
 .home-card-error {
   padding: var(--space-4);
   font-size: 12px;
@@ -805,6 +879,51 @@ a:hover { text-decoration: underline; }
   font-size: 12px;
   color: var(--color-text-sec);
 }
+/* [v2.1.4] THE TABBED 📅 CARDS — Minha carteira ↔ Todos (the user's
+   ask: tabs for ALL tickers and My assets). The tab bar rides under
+   the card head; the rows go COMPACT (single-line, 30px — the v2.1.3
+   rows wrapped onto two lines and the card scrolled: "make it fit on
+   that box, it has scroll bar that is not needed"); the four columns
+   re-balance for the DPA/data-com and Nd/até pairs, no horizontal
+   overflow ("side scroll bar isnt wanted here"). */
+.home-alert-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 8px var(--space-4) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.home-alert-tab {
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-sec);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.home-alert-tab:hover { border-color: var(--color-text-sec); color: var(--color-text); }
+.home-alert-tab.is-active {
+  background: var(--color-bg-sec);
+  border-color: var(--color-text-sec);
+  color: var(--color-text);
+}
+.home-alert-tabbed .home-alert-item {
+  grid-template-columns: 20px minmax(0, 1.15fr) minmax(0, 0.85fr) minmax(0, 0.95fr);
+  min-height: 30px;
+  padding: 4px var(--space-3);
+}
+.home-alert-tabbed .home-alert-item .alert-code,
+.home-alert-tabbed .home-alert-item .alert-val,
+.home-alert-tabbed .home-alert-item .alert-due {
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.home-alert-tabbed .home-alert-item .alert-val { font-size: 12px; }
 /* [v2.1.1] The "+N em atraso" overflow line — the card's honest cap
    disclosure (pinned under the scroll wrapper, not scrolling with the
    items). */

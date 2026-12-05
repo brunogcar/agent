@@ -555,6 +555,81 @@
     </div>
   </dialog>
 
+  {# ── [v2.1.4] 💳 DARF payment registry dialog — the FULL lifecycle
+        (the user's ask: the payment status ladder, the ACTUAL paid
+        amount + date + reference, the difference vs the estimate, and
+        the receipt attachment). Opens from the 🧾 IR month table's 💳
+        button; the derived status line lives on the table row. #}
+  <dialog id="ir-darf-modal" class="cart-modal" aria-labelledby="ir-darf-title">
+    <form method="dialog" novalidate>
+      <h3 id="ir-darf-title">💳 DARF — <span id="ir-darf-month"></span></h3>
+      <div id="ir-darf-head" class="ir-darf-head"></div>
+      <div id="ir-darf-payments" class="ir-darf-payments"></div>
+      <div class="ir-darf-form">
+        <h4 id="ir-darf-form-title">➕ Registrar pagamento</h4>
+        <label class="cart-field">
+          <span>Valor pago (R$) — vazio = o valor estimado</span>
+          <input type="text" id="ir-darf-amount" inputmode="decimal"
+                 placeholder="748,75" autocomplete="off">
+        </label>
+        <label class="cart-field">
+          <span>Data do pagamento (dd/mm/aaaa)</span>
+          <input type="text" id="ir-darf-date" inputmode="numeric"
+                 placeholder="31/03/2026" autocomplete="off">
+        </label>
+        <label class="cart-field">
+          <span>Referência (nº DARF / autenticação)</span>
+          <input type="text" id="ir-darf-ref" maxlength="60" autocomplete="off"
+                 placeholder="00000.00000/0000-00">
+        </label>
+        <label class="cart-field">
+          <span>Comprovante (PDF/PNG/JPG — máx 5 MB)</span>
+          <input type="file" id="ir-darf-file"
+                 accept=".pdf,.png,.jpg,.jpeg,.webp">
+        </label>
+      </div>
+      <div class="cart-modal-actions">
+        <span class="cart-modal-msg" id="ir-darf-msg"></span>
+        <button type="button" value="close" class="cart-btn"
+                data-close>Fechar</button>
+        <button type="button" value="save" class="cart-btn primary"
+                id="ir-darf-save">💾 Salvar pagamento</button>
+      </div>
+    </form>
+  </dialog>
+
+  {# ── [v2.1.4] ✓ Conferir recebimento dialog — the Agenda's
+        dividend receipt reconciliation (the actual credit date +
+        amount vs the expected). The default: everything paid is
+        presumed received ("funds went to my account"). #}
+  <dialog id="prov-receipt-modal" class="cart-modal" aria-labelledby="prov-rc-title">
+    <form method="dialog" novalidate>
+      <h3 id="prov-rc-title">✓ Conferir recebimento</h3>
+      <div id="prov-rc-head" class="ir-darf-head"></div>
+      <label class="cart-field">
+        <span>Valor recebido (R$) — o que caiu de verdade</span>
+        <input type="text" id="prov-rc-amount" inputmode="decimal"
+               placeholder="47,16" autocomplete="off">
+      </label>
+      <label class="cart-field">
+        <span>Data do crédito (dd/mm/aaaa)</span>
+        <input type="text" id="prov-rc-date" inputmode="numeric"
+               placeholder="21/12/2026" autocomplete="off">
+      </label>
+      <label class="cart-field">
+        <span>Observação (opcional)</span>
+        <input type="text" id="prov-rc-note" maxlength="80" autocomplete="off">
+      </label>
+      <div class="cart-modal-actions">
+        <span class="cart-modal-msg" id="prov-rc-msg"></span>
+        <button type="button" value="close" class="cart-btn"
+                data-close>Cancelar</button>
+        <button type="button" value="save" class="cart-btn primary"
+                id="prov-rc-save">💾 Salvar conferência</button>
+      </div>
+    </form>
+  </dialog>
+
   {# ── [v1.22.3] 🔍 position-detail drawer (fixed right panel) + the
         ↩️ undo toast — both live outside the level flow. ── #}
   <aside id="cart-drawer" class="cart-drawer" hidden

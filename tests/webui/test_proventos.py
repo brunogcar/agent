@@ -478,7 +478,15 @@ def test_mensal_year_selector_payload():
         _prov_event(f"{y-1}-05-10", f"{y-1}-05-20", 3.0),
     ]
     svc._events_cache["TEST9"] = (_t.monotonic(), events)
-    svc._price_map = lambda *a, **k: ([], [])
+    # a dense price series (one close per event month — the monthly
+    # yield reads the last close ≤ each month's END)
+    _pm = [
+        (f"{y - 1}-05-01", 10.0), (f"{y - 1}-05-30", 10.0),
+        (f"{y}-02-01", 20.0), (f"{y}-02-27", 20.0),
+        (f"{y}-08-01", 40.0), (f"{y}-08-30", 40.0),
+    ]
+    svc._price_map = lambda *a, **k: (
+        [d for d, _ in _pm], [c for _, c in _pm])
     res = svc.mensal("TEST9")
     assert res["status"] == "ok"
     # the years list rides NEWEST-first; the default is the current year
@@ -679,30 +687,87 @@ def test_v210_mensal_raw_fields_and_the_restored_overview_charts():
         _prov_event(f"{y-1}-05-10", f"{y-1}-05-20", 3.0),
     ]
     svc._events_cache["TEST9"] = (_t.monotonic(), events)
-    svc._price_map = lambda *a, **k: ([], [])
+    # a dense price series (one close per event month — the monthly
+    # yield reads the last close ≤ each month's END)
+    _pm = [
+        (f"{y - 1}-05-01", 10.0), (f"{y - 1}-05-30", 10.0),
+        (f"{y}-02-01", 20.0), (f"{y}-02-27", 20.0),
+        (f"{y}-08-01", 40.0), (f"{y}-08-30", 40.0),
+    ]
+    svc._price_map = lambda *a, **k: (
+        [d for d, _ in _pm], [c for _, c in _pm])
 
     res = svc.mensal("TEST9")
     rows = res["months"][str(y)]
     fev = next(r for r in rows if r["label"] == "fev")
-    # the raw numbers: div 1,00 · jcp 0 · total 1,00 · yield None (no
-    # price map → no yield_raw, never an invented 0)
+    # the raw numbers: div 1,00 · jcp 0 · total 1,00 · yield the raw
+    # fraction 1,00 ÷ 20,00 = 0,05 (the [v2.1.4] price map serves the
+    # month-end close 20,00 — the old no-price-map None stays a gap in
+    # the overview charts below)
     assert fev["div_raw"] == 1.0 and fev["jcp_raw"] == 0.0
     assert fev["rend_raw"] == 0.0 and fev["total_raw"] == 1.0
-    assert fev["yield_raw"] is None
+    assert fev["yield_raw"] == 0.05
     ago = next(r for r in rows if r["label"] == "ago")
     assert ago["jcp_raw"] == 2.0 and ago["total_raw"] == 2.0
 
-    # (2) the overview charts are BACK — every recorded year stacked +
-    # the 12-month seasonality over the whole history
+    # (2) [v2.1.4] the overview charts read MONTH BY MONTH over the
+    # WHOLE recorded window ("display per month all the avaiable
+    # data"): the composition is stacked per MONTH (MM/AAAA labels,
+    # no month skipped) and the yield rides the same monthly axis —
+    # one line per event-bearing month, null where there is no
+    # provento/price. The Sazonalidade keeps the 12-month read.
     ov = svc.overview("TEST9")
     charts = {s.get("title"): s for s in ov["sections"]
               if s.get("type") == "chart"}
-    by_year = charts["Composição Anual por Tipo (R$/ação)"]
-    assert [str(yy) for yy in (y - 1, y)] == by_year["chart_data"]["data"]["labels"]
+    comp = charts["Composição Mensal por Tipo (R$/ação)"]
+    labels = comp["chart_data"]["data"]["labels"]
     ds = {d["label"]: d["data"] for d in
-          by_year["chart_data"]["data"]["datasets"]}
-    assert ds["Dividendo"] == [3.0, 1.0]
-    assert ds["JCP"] == [0.0, 2.0]
+          comp["chart_data"]["data"]["datasets"]}
+    # the window: {y-1}-05 … the LATER of (today, the announced future
+    # event's own month) — every month present, no skipping.
+    from datetime import date as _date
+    _d0 = _date(y - 1, 5, 1)
+    _end_y, _end_m = y, 8
+    _today = _date.today()
+    if (_today.year, _today.month) > (_end_y, _end_m):
+        _end_y, _end_m = _today.year, _today.month
+    _d1 = _date(_end_y, _end_m, 1)
+    _nmonths = (_d1.year - _d0.year) * 12 + (_d1.month - _d0.month) + 1
+    assert labels[0] == f"05/{y - 1}"
+    assert labels[-1] == f"{_end_m:02d}/{_end_y}"
+    assert len(labels) == _nmonths
+    by_label = dict(zip(labels, ds["Dividendo"]))
+    assert by_label[f"05/{y - 1}"] == 3.0
+    assert by_label[f"02/{y}"] == 1.0
+    assert by_label[f"08/{y}"] == 0.0
+    jcp_by_label = dict(zip(labels, ds["JCP"]))
+    assert jcp_by_label[f"08/{y}"] == 2.0
+    assert sum(ds["Dividendo"]) == 4.0 and sum(ds["JCP"]) == 2.0
+    # the months WITHOUT events ride as zero (never skipped)
+    assert by_label[f"06/{y - 1}"] == 0.0
+    # the monthly yield: one point per event-bearing month whose month
+    # END has passed AND has a close (a future month is a gap — the
+    # honest read; spanGaps connects the points that exist).
+    _today = _d.today()
+    _yld_valid = 1                                   # {y-1}-05: always past
+    if _today >= _d(y, 2, 28):
+        _yld_valid += 1                              # {y}-02: 1,00 / 20,00
+    if _today >= _d(y, 8, 31):
+        _yld_valid += 1                              # {y}-08: 2,00 / 40,00
+    if _yld_valid >= 2:
+        yld = charts["Yield de cada mês (%)"]
+        yld_labels = yld["chart_data"]["data"]["labels"]
+        yld_data = yld["chart_data"]["data"]["datasets"][0]["data"]
+        assert yld_labels == labels
+        yld_by_label = dict(zip(yld_labels, yld_data))
+        assert yld_by_label[f"05/{y - 1}"] == 30.0    # 3,00 ÷ 10,00
+        if _today >= _d(y, 2, 28):
+            assert yld_by_label[f"02/{y}"] == 5.0     # 1,00 ÷ 20,00
+        # months without provento are null (a gap, never an invented 0)
+        assert yld_by_label[f"06/{y - 1}"] is None
+        assert yld["chart_data"]["data"]["datasets"][0]["spanGaps"] is True
+    else:
+        assert "Yield de cada mês (%)" not in charts
     saz = charts["Sazonalidade dos Pagamentos (R$/ação)"]
     data = saz["chart_data"]["data"]["datasets"][0]["data"]
     assert len(data) == 12
@@ -729,42 +794,57 @@ def test_v211_overview_chart_order_and_the_pay_date_seasonality():
     from datetime import date as _d
     y = _d.today().year
     svc = ProventosService()
-    # an ex-fev/pay-abr JCP: the seasonality reads ABRIL (payment), and
-    # two same-month events — plus one LAST-year event so the year-end
-    # yield line has its ≥2 points (the Anual's own chart's rule)
+    # an ex-fev/pay-abr JCP: the seasonality reads ABRIL (payment), two
+    # same-month events, one LAST-year event — plus one more
+    # guaranteed-past LAST-year event so the monthly yield line always
+    # has its ≥2 points whatever the day the suite runs (the {y-1}-05
+    # and {y-1}-08 month-ends are always past)
     events = [
         _prov_event(f"{y}-02-10", f"{y}-04-15", 2.0, "JCP"),
         _prov_event(f"{y}-08-10", f"{y}-08-20", 1.0),
         _prov_event(f"{y-1}-08-10", f"{y-1}-08-20", 4.0),
+        _prov_event(f"{y-1}-05-10", f"{y-1}-06-15", 1.0),
     ]
     svc._events_cache["TEST10"] = (_t.monotonic(), events)
-    # a price map with ≥2 quarterly closes so the yield TTM chart renders
+    # a price map with month-end closes so the monthly yield renders
     svc._price_map = lambda *a, **k: (
-        [f"{y-1}-12-31", f"{y}-03-31", f"{y}-06-30", f"{y}-09-30"],
-        [100.0, 100.0, 100.0, 100.0])
+        [f"{y-1}-05-30", f"{y-1}-08-30", f"{y-1}-12-31",
+         f"{y}-03-31", f"{y}-06-30", f"{y}-09-30"],
+        [100.0, 100.0, 100.0, 100.0, 100.0, 100.0])
 
     ov = svc.overview("TEST10")
     titles = [s.get("title") for s in ov["sections"] if s.get("type") == "chart"]
     # THE ORDER: composition first, the yield line second, the
     # sazonalidade LAST (the Anual trio's own order — DVA's position)
-    # [v2.1.1 · the trio rework] the ANUAL is the template: the pair
-    # reads the Anual's own two charts (the composition + the
-    # year-end yield — the TTM quarterly series is OUT).
-    # [v2.1.2 · the trio UNIFIED] the full_row flag is GONE — all
-    # three ride ONE fin-charts-grid SIDE BY SIDE (the user's ask:
-    # "the anual is the exemple, has 3 charts side by side"). No
-    # shares count for TEST10 → the R$/ação fallback title.
-    assert titles == ["Composição Anual por Tipo (R$/ação)",
-                      "Yield de cada ano (%)",
+    # [v2.1.1 · the trio rework] the ANUAL is the template.
+    # [v2.1.2 · the trio UNIFIED] all three ride ONE fin-charts-grid
+    # SIDE BY SIDE. [v2.1.4] the visão geral's own pair reads MONTHLY
+    # granularity ("display per month all the avaiable data"): the
+    # composition + the yield are per-MONTH over the whole recorded
+    # window; the sazonalidade keeps the 12-month read. No shares
+    # count for TEST10 → the R$/ação fallback title.
+    assert titles == ["Composição Mensal por Tipo (R$/ação)",
+                      "Yield de cada mês (%)",
                       "Sazonalidade dos Pagamentos (R$/ação)"]
     assert [s.get("full_row") for s in ov["sections"]
             if s.get("type") == "chart"] == [None, None, None]
+    # the monthly yield: the guaranteed-past event months read their
+    # own points (month total ÷ the last close ≤ the month end)
+    yld = next(s for s in ov["sections"]
+               if s.get("title") == "Yield de cada mês (%)")
+    ylabels = yld["chart_data"]["data"]["labels"]
+    ydata = yld["chart_data"]["data"]["datasets"][0]["data"]
+    ymap = dict(zip(ylabels, ydata))
+    assert ymap[f"05/{y - 1}"] == 1.0     # 1,00 ÷ 100,00
+    assert ymap[f"08/{y - 1}"] == 4.0     # 4,00 ÷ 100,00
+    assert ymap[f"07/{y - 1}"] is None    # no provento — a gap, not 0
     # the seasonality buckets by the PAYMENT month (abril, not fevereiro)
     saz = next(s for s in ov["sections"]
                if s.get("title") == "Sazonalidade dos Pagamentos (R$/ação)")
     data = saz["chart_data"]["data"]["datasets"][0]["data"]
     assert data[3] == 2.0          # abr — the payment month
     assert data[1] == 0.0         # fev — the ex month stays empty
+    assert data[5] == 1.0          # jun — the last-year event's payment
     assert data[7] == 5.0          # ago — the two same-month events (1,0 + 4,0)
 
 
@@ -822,10 +902,13 @@ def test_v212_overview_seasonality_reads_the_r_value(monkeypatch):
 
 
 def test_v212_mensal_history_value_twin(monkeypatch):
-    """[v2.1.2] The Mensal's third chart reads the VALUE — the payload's
-    history.value twin (rate × total de ações, divided into the dynamic
-    unit server-side; None months = honest gaps) with the R$/ação
-    series as the fallback when no share count exists."""
+    """[v2.1.2→v2.1.4] The Mensal's third chart reads the VALUE (rate ×
+    total de ações, divided into the dynamic unit server-side; None
+    months = honest gaps) with the R$/ação series as the fallback when
+    no share count exists. [v2.1.4] the payload ships PER-YEAR blocks
+    with ALL 12 months (the user's ask: "display just per year and
+    dont skip months if empty") — the year selector switches the third
+    chart like its two siblings."""
     import time as _t
     from webui.services.proventos import ProventosService
     from datetime import date as _d
@@ -849,20 +932,35 @@ def test_v212_mensal_history_value_twin(monkeypatch):
 
     res = svc.mensal("TEST13")
     hist = res["history"]
-    # the per-share series stays exactly as it was
-    assert hist["labels"] == [f"05/{y-1}", f"02/{y}", f"08/{y}"]
-    assert hist["div"] == [3.0, 1.0, 0.0]
-    assert hist["jcp"] == [0.0, 0.0, 2.0]
-    # the VALUE twin: R$ milhões (peak 4.000.000 → ÷1e6), the oldest
-    # month None (no share count there), the others the rate × ações
-    assert hist["value_unit"] == "R$ milhões"
-    assert hist["value"]["div"] == [None, 2.0, 0.0]
-    assert hist["value"]["jcp"] == [None, 0.0, 4.0]
+    assert hist["has_value"] is True
+    # ONE unit across every year (peak 4.000.000 → R$ milhões; the
+    # year selector never re-scales the axis under the reader)
+    assert hist["unit"] == "R$ milhões"
+    # the CURRENT year's block: ALL 12 months, zero floor
+    blk = hist["years"][str(y)]
+    assert len(blk["labels"]) == 12 and blk["labels"][1] == "fev"
+    assert blk["share"]["div"][1] == 1.0
+    assert blk["share"]["jcp"][7] == 2.0
+    assert blk["share"]["div"][0] == 0.0       # months without events: zero
+    # the VALUE twin: rate × ações ÷ 1e6 (2,0 · 4,0), the empty months
+    # ZERO (nothing paid), never a gap
+    assert blk["value"]["div"][1] == 2.0
+    assert blk["value"]["jcp"][7] == 4.0
+    assert blk["value"]["div"][0] == 0.0
+    # the LAST year's block: the share series reads its own months…
+    prev = hist["years"][str(y - 1)]
+    assert prev["share"]["div"][4] == 3.0
+    # …but the value twin reads the None gap there (no share count on
+    # that ex-date — honest, never a fake zero)
+    assert prev["value"]["div"][4] is None
+    assert prev["value"]["div"][0] == 0.0      # its empty months are zero
+
 
 
 def test_v212_mensal_history_value_fallback_without_shares():
-    """No share count at all → history.value is None (the client renders
-    the R$/ação series as the fallback — the chart never disappears)."""
+    """No share count at all → the per-year blocks' value reads None
+    (the client renders the R$/ação series as the fallback — the chart
+    never disappears; has_value False, no unit)."""
     import time as _t
     from webui.services.proventos import ProventosService
     from datetime import date as _d
@@ -873,15 +971,18 @@ def test_v212_mensal_history_value_fallback_without_shares():
     ])
     svc._price_map = lambda *a, **k: ([], [])
     res = svc.mensal("TEST14")
-    assert res["history"]["value"] is None
-    assert res["history"]["value_unit"] == ""
+    assert res["history"]["has_value"] is False
+    assert res["history"]["unit"] == ""
+    assert res["history"]["years"][str(y)]["value"] is None
+
 
 
 def test_v211_mensal_history_payload():
-    """[v2.1.1] The Mensal subtab's THIRD chart data (the user's ask:
-    the Anual subtab's "Composição Anual por Tipo (R$/ação)" added to
-    mensal "with monthly data instead") — the whole recorded history on
-    a monthly axis, stacked by type, every event-bearing month."""
+    """[v2.1.1→v2.1.4] The Mensal subtab's THIRD chart data — the
+    Anual's "Composição por Tipo" with monthly data. [v2.1.4] the
+    payload ships PER-YEAR blocks with ALL 12 months (the user's ask:
+    "display just per year and dont skip months if empty") — the chart
+    follows the year selector like its two siblings."""
     import time as _t
     from webui.services.proventos import ProventosService
     from datetime import date as _d
@@ -897,9 +998,15 @@ def test_v211_mensal_history_payload():
 
     res = svc.mensal("TEST11")
     hist = res["history"]
-    # every event-bearing month on the axis, MM/AAAA, oldest first —
-    # the empty months stay OFF (the gaps read the cadence)
-    assert hist["labels"] == [f"05/{y-1}", f"02/{y}", f"08/{y}"]
-    assert hist["div"] == [3.0, 1.0, 0.0]
-    assert hist["jcp"] == [0.0, 0.0, 2.0]
-    assert hist["rend"] == [0.0, 0.0, 0.0]
+    assert sorted(hist["years"]) == [str(y - 1), str(y)]
+    blk = hist["years"][str(y)]
+    # ALL 12 months on the axis — the empty months read ZERO (the
+    # month gaps of the old flat axis are gone; the chart tells the
+    # whole year's cadence)
+    assert len(blk["labels"]) == 12
+    assert blk["labels"][1] == "fev" and blk["labels"][7] == "ago"
+    assert blk["share"]["div"][1] == 1.0      # fev
+    assert blk["share"]["jcp"][7] == 2.0      # ago
+    assert blk["share"]["div"][0] == 0.0      # jan — zero, not skipped
+    prev = hist["years"][str(y - 1)]
+    assert prev["share"]["div"][4] == 3.0      # mai do ano passado

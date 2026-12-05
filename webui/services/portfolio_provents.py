@@ -675,6 +675,24 @@ _AGENDA_HORIZON = timedelta(days=30)   # the "próximos 30 dias" card's window
 # reads as received (the overwhelming case) and leaves the view.
 _PAST_DUE_GRACE = timedelta(days=30)
 
+def _receipt_view(entry: dict, expected_net: float) -> dict[str, Any]:
+    """[v2.1.4] The registry entry's public view — the actual credit
+    date + amount vs the expected (the "conferir" record), or the
+    "não recebi" mark."""
+    out: dict[str, Any] = {"status": str(entry.get("status") or "")}
+    if entry.get("date"):
+        out["date_br"] = _fmt_date(str(entry["date"]))
+    if entry.get("amount") is not None:
+        out["amount"] = float(entry["amount"])
+        out["amount_br"] = _brl(float(entry["amount"]))
+        diff = float(entry["amount"]) - float(expected_net or 0.0)
+        out["diff"] = round(diff, 2)
+        out["diff_br"] = _p_signed_brl(diff) if abs(diff) > 0.005 else "R$ 0,00"
+    if entry.get("note"):
+        out["note"] = str(entry["note"])
+    return out
+
+
 def agenda_report(scope: str) -> dict[str, Any]:
     """The 📅 Agenda view: every event still to COME for the held
     tickers — future ex-dates (the entitlement is still an ESTIMATE:
@@ -698,6 +716,22 @@ def agenda_report(scope: str) -> dict[str, Any]:
     _past_due_cutoff = (date.today() - _PAST_DUE_GRACE).isoformat()
     user_by_id = {u["id"]: u for u in snap["users"]}
     from webui.ports import fmt_num
+
+    # [v2.1.4] THE RECEIPT REGISTRY — the Agenda reconciliation's truth
+    # (the user's rule: by DEFAULT everything the pay date passed is
+    # RECEIVED — "funds went to my account"; the registry only exists
+    # where the user ACTS: "conferir" (the actual date + amount) or
+    # "não recebi" (missing — stays pending)).
+    try:
+        receipts = svc.prov_receipts()
+    except Exception:
+        receipts = {}
+
+    def _row_key(acc_id: str, ticker: str, ex: str, pay: str,
+                 rate: float, type_key: str) -> str:
+        return "|".join((str(acc_id or ""), str(ticker or ""),
+                         str(ex or ""), str(pay or ""),
+                         f"{float(rate or 0):.6f}", str(type_key or "")))
 
     tickers: set[str] = set()
     for acc in accounts:
@@ -740,8 +774,19 @@ def agenda_report(scope: str) -> dict[str, Any]:
                 # credit stays visible for a statement cycle); past the
                 # grace window it reads as received (the overwhelming
                 # case) and leaves the Agenda.
+                # [v2.1.4] THE RECEIPT REGISTRY OWNS THE GRACE NOW: a
+                # row the user MARKED "não recebi" NEVER drops (the
+                # alarm stays until reconciled); everything else past
+                # the grace window reads as received — the user's
+                # default: "funds went to my account". A "conferido"
+                # row lands in the RECEBIMENTOS block below (the
+                # reconciliation history rides its own key).
                 if pay:
-                    if (not ex or pay < _past_due_cutoff):
+                    _rk = _row_key("", tk, ex, pay, float(rate or 0),
+                                   str(ev.get("type_key") or ""))
+                    _st = receipts.get(_rk, {}).get("status")
+                    if (not ex or pay < _past_due_cutoff) \
+                            and _st not in ("missing", "confirmed"):
                         continue    # credited long ago (or undated) — off
                 elif not ex:
                     continue        # undated announcement — nothing to show
@@ -852,10 +897,18 @@ def agenda_report(scope: str) -> dict[str, Any]:
                 user = user_by_id.get(acc.get("user_id"))
                 label = " · ".join(x for x in (
                     user["name"] if user else None, acc.get("name")) if x)
+                # [v2.1.4] the row's own KEY — the deterministic
+                # account|ticker|ex|pay|rate|type identity the receipt
+                # registry keys on ("conferir"/"não recebi" post it).
+                rkey = _row_key(acc["id"], tk, ex, pay, float(rate),
+                                str(ev.get("type_key") or ""))
+                _rec = receipts.get(rkey)
                 rows.append({
                     "ticker": tk,
                     "name": (snap["tickers"].get(tk) or {}).get("name") or tk,
                     "account": label,
+                    "account_id": acc["id"],
+                    "key": rkey,
                     "ex_br": _fmt_date(ex) if ex else "—",
                     "pay_br": _fmt_date(pay),
                     "pay": pay,
@@ -873,13 +926,46 @@ def agenda_report(scope: str) -> dict[str, Any]:
                     "net_br": _brl(net),
                     "firm": firm,
                     "short": is_short,
+                    "receipt": (_receipt_view(_rec, net)
+                                if _rec else None),
                     "status": (
                         ("A PAGAR — short na data com (quem vende a "
                          "descoberto paga o provento)") if is_short else
-                        ("direito garantido — pagamento pendente"
-                         if firm else "estimado — posição na data com")),
+                        ("🚨 NÃO recebido — marcado por você (veja os "
+                         "recebimentos abaixo)"
+                         if _rec and _rec.get("status") == "missing" else
+                         ("direito garantido — pagamento pendente"
+                          if firm else "estimado — posição na data com"))),
                 })
     rows.sort(key=lambda r: (r["pay"], r["ticker"], r["account"]))
+
+    # [v2.1.4] THE RECEBIMENTOS SPLIT — the user's default owns the read
+    # now: a dated row whose payment date PASSED is RECEIVED by default
+    # ("funds went to my account") and leaves the upcoming table for
+    # the 📥 RECEBIMENTOS block (presumed ✓ · or the user's own
+    # "conferido" record with the actual date + amount + the diff). A
+    # row the user MARKED "não recebi" stays in the upcoming table (the
+    # alarm) until it is reconciled. The block keeps the last 30 days
+    # of presumed receipts + every confirmed record (the history).
+    # the ex-date guard: a FUTURE ex-date with a past announced pay
+    # date is the pay-before-ex anomaly some sources publish — the
+    # entitlement has not even been decided (the position on the
+    # data com), so it stays PENDING in the Agenda (the "(pendente)"
+    # read), never "received".
+    received_rows = [r for r in rows
+                     if not r.get("no_pay_date") and not r.get("short")
+                     and r.get("pay", "9999") < today
+                     and (not r.get("ex") or r.get("ex") <= today)
+                     and (r.get("receipt") or {}).get("status") != "missing"]
+    received_rows.sort(key=lambda r: (r["pay"], r["ticker"], r["account"]),
+                       reverse=True)
+    received_rows = received_rows[:50]
+    _received_keys = {r["key"] for r in received_rows}
+    rows = [r for r in rows
+            if r.get("no_pay_date") or r.get("short")
+            or r.get("pay", "9999") >= today
+            or r.get("ex", "") > today
+            or (r.get("receipt") or {}).get("status") == "missing"]
 
     # [v2.0.14] The no-pay-date rows (deepseek 6) sit AFTER every dated
     # row (their "9999" key) but do NOT enter the cash totals — the
@@ -992,6 +1078,27 @@ def agenda_report(scope: str) -> dict[str, Any]:
                                 "DESCOBERTO deste escopo terão que PAGAR "
                                 "nas datas com futuras (JCP líquido do "
                                 "IRRF) — obrigação, não recebimento."})
+    # [v2.1.4] THE RECEBIDO KPI — the last 30 days' credits (presumed by
+    # default; the user's "conferido" amounts when recorded — the
+    # actual wins). The grace window is the reconcile workflow now.
+    _recv30 = [r for r in received_rows
+               if _past_due_cutoff <= r.get("pay", "")
+               and (r.get("receipt") or {}).get("amount") is not None]
+    _recv30_all = [r for r in received_rows
+                   if _past_due_cutoff <= r.get("pay", "")]
+    if _recv30_all:
+        kpis.append({
+            "label": "Recebido (30d)",
+            "value": _brl(math.fsum(
+                (r["receipt"]["amount"] if (r.get("receipt") or {})
+                 .get("amount") is not None else r["net"])
+                for r in _recv30_all)),
+            "tooltip": "Os créditos dos últimos 30 dias — RECEBIDO por "
+                       "padrão (o valor esperado; o valor CONFERIDO "
+                       "quando você registrou o que caiu de verdade). "
+                       f"{len(_recv30)} de {len(_recv30_all)} "
+                       "conferido(s) — confira na 📥 agenda de "
+                       "recebimentos abaixo."})
 
     notes = [
         "Data com futura ⇒ a quantidade é a posição ATUAL (estimada — o "
@@ -1015,6 +1122,26 @@ def agenda_report(scope: str) -> dict[str, Any]:
         "kpis": kpis,
         "rows": rows[:200],
         "rows_total": len(rows),
+        # [v2.1.4] the RECEBIMENTOS block — the last 30 days' presumed
+        # receipts + every confirmed record (the reconciliation
+        # workflow: ✓ conferir / 🚨 não recebi / ↩ presumir).
+        "received": [{
+            "key": r["key"],
+            "ticker": r["ticker"],
+            "name": r["name"],
+            "account": r["account"],
+            "ex_br": r["ex_br"],
+            "pay_br": r["pay_br"],
+            "pay": r["pay"],
+            "firm": r["firm"],
+            "type": r["type"],
+            "type_key": r["type_key"],
+            "qty_br": r["qty_br"],
+            "rate_br": r["rate_br"],
+            "net_br": r["net_br"],
+            "net": r["net"],
+            "receipt": r.get("receipt"),
+        } for r in received_rows],
         # [v2.0.11] the Tipo badge palette (the user's ask: the Agenda's
         # ticker + Tipo columns wear the schemes).
         "type_colors": _prov_palette(),
