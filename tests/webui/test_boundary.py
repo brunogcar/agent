@@ -67,6 +67,11 @@ INVENTORY: dict[str, set[str]] = {
                                     "webui.services.preflight",
                                     "webui.services.settings"},
     "data_sources.b3.api.query_engine": {"webui.services.options"},
+    # [v2.1.5] home's 📅 demonstrações TODOS filter — the B3
+    # instruments table's own classification (SHARES /
+    # EQUITY-CASH / MERCADO A VISTA) scopes the statutory-deadline
+    # walk to companies that are B3 ações.
+    "data_sources.b3.api.catalog": {"webui.services.home"},
     "data_sources.b3.cotahist.derivatives_query": {"webui.services.options"},
     "data_sources.b3.cotahist.query_engine": {"webui.services.home",
                                               "webui.services.portfolio"},

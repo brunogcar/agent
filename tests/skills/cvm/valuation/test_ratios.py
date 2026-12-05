@@ -15,6 +15,8 @@ compute_all_ratios + _get_price.
 """
 from __future__ import annotations
 
+import pytest
+
 
 class TestRatiosMode:
     """Tests for skills.cvm.valuation.modes.ratios.ratios()."""
@@ -207,3 +209,63 @@ class TestRatiosMode:
         assert call_log[0]["exclude"] is None
         # The sentinel metric from the mock should be present in ratios
         assert result["ratios"]["_sentinel_metric"] == 42.0
+
+
+# ── [v2.1.5] The Red Flags review round (ratios-mode side) ──────────────────
+
+class TestRatiosV215Round:
+    """[v2.1.5] minimax VF-3/VF-5 + deepseek VF-4 — the ratios-mode half of
+    the Red Flags review round: the EV fallback, the registry ratio keys the
+    per-share overwrite destroyed, and the UNIT market-cap guard that
+    tests/skills/cvm/test_integration.py::test_unit_ticker_market_cap_not_computed
+    pins on the real DBs (KLBN11) — here on the mocked-engine fixture."""
+
+    def test_ev_none_when_net_debt_incomplete(self, valuation_env, monkeypatch):
+        """[v2.1.5] minimax VF-3 — with caixa missing, ev must be None, NOT
+        the old silent fallback to market_cap (a fabricated unlevered EV
+        that flowed into ev_ebitda/ev_sales/ev_fcf as if real)."""
+        # Kill ONE side of the net-debt identity on top of the fixture.
+        monkeypatch.setattr(
+            "skills.cvm.valuation.modes.ratios.cash_at", lambda c, d: None)
+
+        from skills.cvm.valuation.modes.ratios import ratios
+        r = ratios(company="PETR4")["ratios"]
+        assert r["ev"] is None
+        # the manual net-debt ratio dies with it (no divida_liquida)
+        assert r["divida_liquida_ebitda"] is None
+
+    def test_registry_ratio_keys_survive_per_share_restore(self, valuation_env):
+        """[v2.1.5] minimax VF-5 — the registry's Type-1 PRICE RATIOS land
+        under their own keys (pe, pvpa, dy, ps) instead of being destroyed
+        by the per-share restore (the old comment claimed they existed;
+        they were never written)."""
+        from skills.cvm.valuation.modes.ratios import ratios
+        r = ratios(company="PETR4")["ratios"]
+        # the mock's Type-1 values (lpa→P/E 4.17, vpa→P/VPA 1.43,
+        # dpa→DY 0.048, rps→P/S 1.79), preserved under the ratio keys:
+        assert r["pe"] == pytest.approx(4.17)
+        assert r["pvpa"] == pytest.approx(1.43)
+        assert r["dy"] == pytest.approx(0.048)
+        assert r["ps"] == pytest.approx(1.79)
+        # ... while the metric keys keep the TRUE per-share values:
+        assert 9.0 < r["lpa"] < 10.0      # 120e9 / 13e9
+        assert 25.0 < r["vpa"] < 28.0    # 350e9 / 13e9
+        assert r["dpa"] == 1.85          # per-share DPA (engine value)
+        assert 21.0 < r["rps"] < 22.0    # 280e9 / 13e9
+
+    def test_unit_ticker_market_cap_not_computed(self, valuation_env):
+        """[v2.1.5] deepseek VF-4 — UNIT tickers (KLBN11) must NOT carry a
+        computed market cap: FRE total_shares is issuer-wide, so unit
+        price × total_shares overstates it ~3-5x (the test_integration
+        KLBN11 regression, on the mocked-engine fixture)."""
+        from skills.cvm.valuation.modes.ratios import ratios
+        out = ratios(company="KLBN11")
+        assert out["status"] == "ok"
+        r = out["ratios"]
+        assert r["unit_ticker"] is True
+        # the overstated market cap is gone (source "none", value None)
+        assert r.get("market_cap") is None
+        assert r.get("market_cap_source") == "none"
+        assert r.get("market_cap_source") != "computed"
+        # ... and the P/L it fed is gone with it (sem dados, não fabricado)
+        assert r.get("p_l") is None

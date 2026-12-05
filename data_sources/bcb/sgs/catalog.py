@@ -49,10 +49,16 @@ SERIES_CATALOG: dict[int, tuple[str, str, str, str, str]] = {
     1:     ("USD/BRL ptax venda",           "daily",    "R$",      "Cambio",
             "Dolar americano venda - taxa ptax. Serie diaria usada tambem para calcular medias mensais."),
     # [v2.1.3] The euro twin (the user's ask: "as there is USD/BRL
-    # (ptax) lets add EUR/BRL") — serie 21620 = Euro venda, the same
-    # SGS Cambio family series 1 comes from.
-    21620: ("EUR/BRL ptax venda",           "daily",    "R$",      "Cambio",
-            "Euro venda - taxa de cambio. Serie diaria, a mesma familia do dolar (serie 1)."),
+    # (ptax) lets add EUR/BRL") — serie 21620 = the SGS Cambio family
+    # (the same family series 1 comes from).
+    # [v2.1.5] minimax F4 — THE LABEL FIX: two independent SGS catalogs
+    # confirm 21620 is the COMPRA side (21619 is the venda one — the
+    # ~0,02% spread never showed in the number, but the provenance
+    # label was wrong and the stored-as-source rule forbids averaging
+    # or swapping the series under the user's data). The series stays;
+    # the label tells the truth now.
+    21620: ("EUR/BRL ptax compra",           "daily",    "R$",      "Cambio",
+            "Euro compra - taxa de cambio. Serie diaria, a mesma familia do dolar (serie 1; a serie da venda e a 21619)."),
     # Atividade (Economic activity)
     4380:  ("PIB nominal trimestral",       "quarterly","R$ milhões", "Atividade",
             "Produto Interno Bruto nominal - trimestral"),

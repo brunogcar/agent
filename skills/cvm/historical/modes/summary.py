@@ -82,12 +82,24 @@ def summary(company: str = "", metric: str = "lpa", months: int = 60) -> dict:
                 "error": f"No valid {spec.ratio_label} data for '{company}' "
                          f"(possibly negative earnings/equity)"}
 
-    current_ratio = ratio_values[-1]
-    current_date = series[-1]["date"]
+    # [v2.1.5] mistral V6 + deepseek V3 — the current block mixed two dates:
+    # current_ratio came from the LAST row with a valid ratio, but
+    # current_date + the per-share/engine values came from series[-1] —
+    # which can be a LATER row whose ratio is invalid (None / <= 0).
+    # ALL current-block values now come from the SAME row: the last row
+    # with a valid ratio.
+    _allow_neg = getattr(spec, "allow_negative", False)
+
+    def _valid_ratio(s: dict) -> bool:
+        v = s.get(ratio_key)
+        return v is not None and (_allow_neg or v > 0)
+
+    current_row = next(s for s in reversed(series) if _valid_ratio(s))
+    current_ratio = current_row[ratio_key]
+    current_date = current_row["date"]
 
     # Compute averages for different windows (based on ratio)
     # [v1.13] Respect allow_negative for growth/beta metrics
-    _allow_neg = getattr(spec, "allow_negative", False)
     def _avg(window_days: int) -> float | None:
         cutoff = (datetime.now() - timedelta(days=window_days)).strftime("%Y-%m-%d")
         if _allow_neg:
@@ -110,6 +122,14 @@ def summary(company: str = "", metric: str = "lpa", months: int = 60) -> dict:
         if v >= current_ratio:
             percentile = round(i / len(sorted_values) * 100, 1)
             break
+    # [v2.1.5] mistral V6 + deepseek V3 — the top-of-history edges: a
+    # current ratio AT/above every historical value broke the loop on the
+    # equality and read (n-1)/n — or, with the current value outside the
+    # base, exhausted the loop without a break and left percentile=None
+    # ("—" on the dashboard). Above all history IS the top of the range:
+    # 100.0.
+    if percentile is None or current_ratio >= sorted_values[-1]:
+        percentile = 100.0
 
     min_value = min(ratio_values)
     max_value = max(ratio_values)
@@ -134,18 +154,20 @@ def summary(company: str = "", metric: str = "lpa", months: int = 60) -> dict:
         spec.ratio_key: round(current_ratio, 4),
     }
     # Add per-share value if this metric has one (None for fundamental ratios)
+    # [v2.1.5] — every current-block field reads current_row (see above),
+    # not series[-1].
     if spec.per_share_key:
         current_block[spec.per_share_key] = (
-            round(series[-1].get(spec.per_share_key), 4)
-            if series[-1].get(spec.per_share_key) is not None else None
+            round(current_row.get(spec.per_share_key), 4)
+            if current_row.get(spec.per_share_key) is not None else None
         )
     # Add price if the series has it (fundamental metrics may not)
-    if "price" in series[-1]:
-        current_block["price"] = series[-1]["price"]
+    if "price" in current_row:
+        current_block["price"] = current_row["price"]
     # Include engine-specific fields from the series entry
     for key in ("ttm_earnings", "ttm_rev", "pl", "shares", "lpa", "dpa"):
-        if key in series[-1]:
-            current_block[key] = series[-1][key]
+        if key in current_row:
+            current_block[key] = current_row[key]
 
     result = {
         "status": "ok",

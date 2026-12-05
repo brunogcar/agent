@@ -837,6 +837,68 @@ def get_allocation(scope: str = "all"):
     return _report(allocation_report, scope)
 
 
+# [v2.1.5] 🎯 Meta — the target allocation weights (the 🥧 Alocação's
+# planner: an editable target % per ticker; the rebalance list reads
+# them against the live weights).
+@router.put("/allocation/target")
+async def set_alloc_target(request: Request):
+    """Set/remove ONE ticker's target weight ({ticker, target: 0..100
+    | null = remove}) — the rebalance planner's own input."""
+    body = await _json_body(request)
+    if body is None:
+        return _bad({"_error": "Corpo inválido — esperado um objeto "
+                               "JSON {ticker, target}."})
+    tk = str(body.get("ticker") or "")
+    target = body.get("target")
+    if target is not None and not isinstance(target, (int, float, str)):
+        return _bad({"_error": "Meta inválida — informe 0 a 100 (%) "
+                               "ou vazio para remover."})
+    target_v = None
+    if target is not None and str(target).strip() != "":
+        try:
+            target_v = float(str(target).replace(",", "."))
+        except (TypeError, ValueError):
+            return _bad({"_error": "Meta inválida — informe 0 a 100 (%)."})
+    res = await run_in_threadpool(_svc.set_alloc_target, tk, target_v)
+    return res if res.get("ok") else _bad(res, status_code=400)
+
+
+# [v2.1.5] 🏢 Eventos corporativos — the audit timeline (beside the
+# Agenda): every split/group/bonus/inplit/rights that touched the PM,
+# with before/after, the cost-preservation check and the warnings.
+@router.get("/events")
+def get_corp_events(scope: str = "all"):
+    """A Central de eventos corporativos — one auditable row per
+    corporate action in the scope's book."""
+    bad = _scope_or_400(scope)
+    if bad:
+        return bad
+    from webui.services.portfolio_provents import corp_events_report
+    return _report(corp_events_report, scope)
+
+
+# [v2.1.5] 🪙 Sustentabilidade — the per-ticker coverage badges for
+# the currently-held book (payout vs lucro vs FCO, weighted).
+@router.get("/sustentabilidade")
+def get_sustainability(scope: str = "all"):
+    bad = _scope_or_400(scope)
+    if bad:
+        return bad
+    from webui.services.portfolio_provents import sustainability_report
+    return _report(sustainability_report, scope)
+
+
+# [v2.1.5] 📈 Atribuição — the per-ticker return split (price +
+# realizado + proventos, in R$ and p.p.).
+@router.get("/attribution")
+def get_attribution(scope: str = "all"):
+    bad = _scope_or_400(scope)
+    if bad:
+        return bad
+    from webui.services.portfolio_perf import attribution_report
+    return _report(attribution_report, scope)
+
+
 @router.post("/simulate")
 async def simulate(request: Request):
     """What-if simulator — hypothetical trades, NOTHING written."""

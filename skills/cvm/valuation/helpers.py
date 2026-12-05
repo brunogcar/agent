@@ -22,10 +22,19 @@ def _safe_call(fn: Callable, *args, **kwargs):
     Calculations engines raise FileNotFoundError when their backing DB is not
     synced (e.g., ITR db missing in test environments). Wrap each call so one
     missing engine doesn't poison the rest of the ratios() result.
+
+    [v2.1.5] openai VF-6 + qwen V2 — the swallow stays (the None contract is
+    what keeps one failing engine from poisoning the walk) but it is no
+    longer SILENT: a code bug and a missing-DB miss were indistinguishable
+    in the logs (every failure just read "no data"). One stderr line per
+    failure makes the cause visible without changing the return contract.
     """
     try:
         return fn(*args, **kwargs)
-    except Exception:
+    except Exception as exc:
+        import sys
+        name = getattr(fn, "__name__", None) or repr(fn)
+        print(f"[valuation] engine {name!r} failed: {exc!r}", file=sys.stderr)
         return None
 
 

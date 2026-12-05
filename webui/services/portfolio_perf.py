@@ -1275,3 +1275,184 @@ def _bisect_right_str(dates: list[str], when: str) -> int:
         else:
             hi = mid
     return lo
+
+
+def _sbrl(v: float | None) -> str | None:
+    """The SIGNED BRL cell (positive green / negative red — the client's
+    signedHtml reads the leading sign)."""
+    if v is None:
+        return None
+    sign = "+" if v > 1e-9 else ("-" if v < -1e-9 else "")
+    return sign + _brl2(abs(v)) if (sign or abs(v) < 1e-9) else None
+
+
+def _scope_label_of(snap: dict, scope: str) -> str:
+    from webui.services.portfolio import portfolio_service as _ps
+    return _ps()._scope_label(
+        snap, scope, _scope_accounts(snap, scope))
+
+
+# ── [v2.1.5] RETURN ATTRIBUTION BY TICKER — the "who made me money?"
+#    read (the user's ask: "total return split into price, realized
+#    gains, dividends/JCP and fees per ticker (R$ and p.p.
+#    contribution), reconciled to the portfolio total"). The whole
+#    window (Tudo): the open position's mark-to-market P&L + the
+#    engine's realized + the received proventos, per ticker — the
+#    three components that reconcile EXACTLY to the book's total
+#    return by construction (fees ride inside the PM and the realized
+#    result, and also surface as their own memo line).
+
+def attribution_report(scope: str) -> dict[str, Any]:
+    """The per-ticker return split: price (não realizado) + realizado
+    + proventos recebidos + taxas (memo), in R$ and p.p. of the
+    portfolio total."""
+    from webui.services.portfolio import portfolio_service
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    accounts = _scope_accounts(snap, scope)
+    if not snap["users"]:
+        return {"ok": True, "empty": "no_users"}
+    if not accounts:
+        return {"ok": True, "empty": "no_accounts"}
+    account_ids = {a["id"] for a in accounts}
+    txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
+    if not txs:
+        return {"ok": True, "empty": "no_txs"}
+
+    # the scope-merged per-ticker positions (the allocation's own
+    # merge semantics: qty, cost, realized summed per ticker)
+    merged: dict[str, dict[str, float]] = {}
+    fees_by_tk: dict[str, float] = {}
+    for acc in accounts:
+        acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
+        if not acc_txs:
+            continue
+        raw = svc._replay_for(acc["id"], acc_txs)[0]
+        for tk, p in raw.items():
+            m = merged.setdefault(tk, {"qty": 0.0, "cost": 0.0,
+                                       "realized": 0.0})
+            m["qty"] += p["qty"]
+            m["cost"] += p["qty"] * p["pm"]
+            m["realized"] += p["realized"]
+        for t in acc_txs:
+            tk = str(t.get("ticker") or "").upper()
+            if tk:
+                fees_by_tk[tk] = (fees_by_tk.get(tk, 0.0)
+                                  + float(t.get("fees") or 0.0))
+    if not merged:
+        return {"ok": True, "empty": "no_txs"}
+
+    svc._refresh_quotes(set(merged))
+    quotes_ok = bool(svc._quotes_ok)
+
+    # the received proventos per ticker (the same entitlement join the
+    # 🪙 Proventos view walks — payment-date window, long legs)
+    from webui.services.portfolio_provents import _events as _prov_events
+    from webui.services.portfolio_provents import _qty_at as _prov_qty_at
+    recv_by_tk: dict[str, float] = {}
+    today = date.today().isoformat()
+    for tk in merged:
+        total = 0.0
+        for acc in accounts:
+            acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
+            rows = svc._ticker_ladder(acc_txs, tk)
+            if not rows:
+                continue
+            dates = [r["date"] for r in rows]
+            for ev in _prov_events(tk):
+                ex = ev.get("ex_date") or ""
+                pay = ev.get("pay_date") or ""
+                rate = ev.get("rate")
+                if (not ex or ex > today or not pay or pay > today
+                        or rate is None):
+                    continue
+                q = _prov_qty_at(rows, dates, ex)
+                if q > 1e-9:
+                    total += rate * q
+        if total > 0.009:
+            recv_by_tk[tk] = round(total, 2)
+
+    rows: list[dict[str, Any]] = []
+    totals = {"price": 0.0, "realized": 0.0, "prov": 0.0, "fees": 0.0}
+    missing_quotes: list[str] = []
+    for tk in sorted(merged):
+        m = merged[tk]
+        q = svc._quote(tk)
+        px = q.get("close") if q else None
+        value = px * m["qty"] if px is not None else None
+        price_ret = ((value - m["cost"])
+                     if (px is not None and abs(m["qty"]) > 1e-9)
+                     else None)
+        if px is None and abs(m["qty"]) > 1e-9:
+            missing_quotes.append(tk)
+        prov = recv_by_tk.get(tk, 0.0)
+        fees = fees_by_tk.get(tk, 0.0)
+        # fees ride inside the PM (buys) and the realized (sells) —
+        # they surface as their own MEMO line, never double-counted
+        tot = (price_ret if price_ret is not None else 0.0) \
+            + m["realized"] + prov
+        if price_ret is not None:
+            totals["price"] += price_ret
+        totals["realized"] += m["realized"]
+        totals["prov"] += prov
+        totals["fees"] += fees
+        rows.append({
+            "ticker": tk,
+            "name": (snap["tickers"].get(tk) or {}).get("name")
+            or ((q or {}).get("name") or tk),
+            "qty": m["qty"],
+            "open": abs(m["qty"]) > 1e-9,
+            "value_br": _brl(value) if value is not None else "—",
+            "price_ret": (round(price_ret, 2)
+                          if price_ret is not None else None),
+            "realized": round(m["realized"], 2),
+            "fees": round(fees, 2),
+            "price_ret_br": (_sbrl(price_ret)
+                             if price_ret is not None else "—"),
+            "realized_br": _sbrl(m["realized"]),
+            "prov": round(prov, 2),
+            "prov_br": (_brl(prov) if prov else "—"),
+            "fees_br": _brl(fees) if fees else "—",
+            "total": round(tot, 2),
+            "total_br": _sbrl(tot),
+        })
+    grand = totals["price"] + totals["realized"] + totals["prov"]
+    for r in rows:
+        share = None
+        if abs(grand) > 1e-9:
+            share = (r["total"] or 0.0) / grand
+        r["pp"] = (round(share * 100.0, 1) if share is not None else None)
+        r["pp_br"] = (
+            (("+" if (r["pp"] or 0) > 0 else "")
+             + fmt_num(abs(r["pp"]), decimals=1).replace("-", "") + " p.p.")
+            if r["pp"] is not None else "—")
+    rows.sort(key=lambda r: -(r["total"] or 0.0))
+    return {
+        "ok": True,
+        "empty": None,
+        "scope_label": _scope_label_of(snap, scope),
+        "rows": rows,
+        "totals": {
+            "price_br": _sbrl(totals["price"]),
+            "realized_br": _sbrl(totals["realized"]),
+            "prov_br": _brl(totals["prov"]) if totals["prov"] else "R$ 0,00",
+            "fees_br": _brl(totals["fees"]) if totals["fees"] else "R$ 0,00",
+            "total_br": _sbrl(grand),
+            "price": round(totals["price"], 2),
+            "realized": round(totals["realized"], 2),
+            "prov": round(totals["prov"], 2),
+            "fees": round(totals["fees"], 2),
+            "total": round(grand, 2),
+        },
+        "missing_quotes": missing_quotes,
+        "notes": [
+            "Preço = (cotação − PM) × quantidade em carteira (o não "
+            "realizado); Realizado = o que as vendas já apuraram contra "
+            "o PM; Proventos = o que caiu (JCP já líquido do IRRF). A "
+            "soma dos três é o retorno TOTAL do livro — reconciliado "
+            "por construção com o ledger de retorno total.",
+            "As TAXAS são linha de memória: elas já estão DENTRO do PM "
+            "(compras) e do resultado realizado (vendas) — somá-las "
+            "novamente seria contar duas vezes.",
+        ],
+    }

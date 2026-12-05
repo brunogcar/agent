@@ -411,17 +411,19 @@ def test_v2017_valuation_red_flags_cache_namespace_bumped(tmp_path,
     monkeypatch.setattr(_dc, "set_webui_payload", _fake_set)
 
     out = svc.red_flags("PETR4")
-    # the read probed the _v2 namespace (NOT the stale v1 row)
-    assert reads == ["valuation_red_flags_v3"]
+    # the read probed the CURRENT namespace (NOT the stale v2 row)
+    # [v2.1.5] bumped v3 → v4 (the negative-denominator round: the
+    # Cotação row + the dead-branch fixes below changed the shape).
+    assert reads == ["valuation_red_flags_v4"]
     assert out["kpis"][0]["value"] == "14"      # the fresh build served
     assert "3-cartas-antigas" not in str(out)
-    # the write stored under _v2 (never back into v1)
-    assert writes == ["valuation_red_flags_v3"]
+    # the write stored under the current namespace (never back into v2)
+    assert writes == ["valuation_red_flags_v4"]
     assert ("valuation_red_flags_v2", "PETR4") in store  # the old ns untouched
     # a second call now READS the stored v2 payload (no second write)
     reads.clear(); writes.clear()
     out2 = svc.red_flags("PETR4")
-    assert reads == ["valuation_red_flags_v3"]
+    assert reads == ["valuation_red_flags_v4"]
     assert not writes
     assert out2["kpis"][0]["value"] == "14"
 

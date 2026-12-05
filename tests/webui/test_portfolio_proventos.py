@@ -738,3 +738,96 @@ def test_mixed_book_suppresses_yoc_and_dy(svc, monkeypatch):
     assert row["dy_12m_chip"] is None
     # the receipts themselves still read (the cash truth is gross-long)
     assert row["received_12m"] == pytest.approx(100.0)
+
+
+def test_v2015_missing_mark_beyond_grace_stays_alive(svc, monkeypatch):
+    """[v2.1.5] openai 13 + mistral BUG#2 + minimax F3 — the key
+    mismatch (proven by execution twice): the past-due drop check
+    looked the receipt up under the EMPTY-account key, while every row
+    and every UI mark writes the ACCOUNT-SCOPED key — a "não recebi"
+    mark made through the UI vanished from the agenda (and from the
+    recebimentos history) once the pay date passed the 30-day grace,
+    while the registry still held the mark. The suffix match now keeps
+    the user's own mark alive, and a confirmed record past grace keeps
+    its recebimentos entry."""
+    from tests.webui.conftest import _fake_events
+    from webui.services.portfolio_provents import agenda_report
+    from webui.services.portfolio import portfolio_service
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    old_pay = (date.today() - timedelta(days=45)).isoformat()
+    old_ex = (date.today() - timedelta(days=70)).isoformat()
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": old_ex, "pay_date": old_pay,
+         "event_date": old_ex, "type": "Dividendo",
+         "type_key": "div", "rate": 2.0, "future": False, "source": "b3"},
+    ]})
+    # the row starts gone (beyond grace, presumed received)
+    rep = agenda_report("all")
+    assert rep["rows_total"] == 0 and rep["received"] == []
+    # the user's "não recebi" mark — the ACCOUNT-scoped key the UI
+    # posts (the deterministic _row_key shape the rows carry: account
+    # id | ticker | ex | pay | rate | type — the exact key the old
+    # empty-account lookup could never match)
+    key = f"{aid}|PETR4|{old_ex}|{old_pay}|2.000000|div"
+    assert key.startswith("|") is False and "|" in key
+    portfolio_service().set_prov_receipt(key, "missing")
+    # the SAME event moved beyond grace: the mark (made through the
+    # real key) must keep the row ALIVE now
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": old_ex, "pay_date": old_pay,
+         "event_date": old_ex, "type": "Dividendo",
+         "type_key": "div", "rate": 2.0, "future": False, "source": "b3"},
+    ]})
+    rep2 = agenda_report("all")
+    assert rep2["rows_total"] == 1
+    assert "NÃO recebido" in rep2["rows"][0]["status"]
+    # a CONFIRMED record past grace also survives (the recebimentos
+    # history keeps the reconciliation)
+    portfolio_service().set_prov_receipt(key, "confirmed",
+                                         date_=old_pay, amount=200.0)
+    rep3 = agenda_report("all")
+    assert rep3["rows_total"] == 0
+    assert any(r["key"] == key and r["receipt"]["status"] == "confirmed"
+               for r in rep3["received"])
+
+
+def test_v2015_forecast_windows_ride_the_agenda(svc, monkeypatch):
+    """[v2.1.5] the Previsão de caixa block — the dated rows + the
+    30/60/90 window KPIs (firm vs estimado, per account)."""
+    from tests.webui.conftest import _fake_events
+    from webui.services.portfolio_provents import agenda_report
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [("2026-01-05", 10.0)]})
+    in20 = (date.today() + timedelta(days=20)).isoformat()
+    in50 = (date.today() + timedelta(days=50)).isoformat()
+    ex_past = (date.today() - timedelta(days=10)).isoformat()
+    _fake_events(monkeypatch, {"PETR4": [
+        # a FIRM payment (ex already passed) 20 days out
+        {"ex_date": ex_past, "pay_date": in20, "event_date": ex_past,
+         "type": "Dividendo", "type_key": "div", "rate": 1.0,
+         "future": False, "source": "b3"},
+        # an ESTIMATED payment (ex still ahead) 50 days out
+        {"ex_date": (date.today() + timedelta(days=30)).isoformat(),
+         "pay_date": in50,
+         "event_date": (date.today() + timedelta(days=30)).isoformat(),
+         "type": "JCP", "type_key": "jcp", "rate": 1.0,
+         "future": True, "source": "b3"},
+    ]})
+    rep = agenda_report("all")
+    fc = rep["forecast"]
+    assert fc["rows_total"] == 2
+    assert [r["pay"] for r in fc["rows"]] == [in20, in50]
+    w = fc["windows"]
+    # both rows inside 90; only the first inside 30; both inside 60
+    assert w["30"]["count"] == 1 and w["30"]["net"] == 100.0
+    assert w["60"]["count"] == 2
+    assert w["90"]["count"] == 2
+    # firm vs estimado flagged per row
+    assert fc["rows"][0]["firm"] is True
+    assert fc["rows"][1]["firm"] is False
+    assert w["30"]["firm"] == 1
+    # the JCP row rides the NET (15% IRRF off)
+    assert fc["rows"][1]["net"] == 85.0

@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -457,8 +458,26 @@ class SettingsService:
             return
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            self._values = {k: v for k, v in data.items()
-                            if k in _SCHEMA_BY_KEY} if isinstance(data, dict) else {}
+            # [v2.1.5] openai 19 — COERCED, not just filtered: the old
+            # reload kept any known-key value verbatim (a hand-edited
+            # `"home.ticker_kpis": 42` sailed through and TypeError'd
+            # the first .map/.iter that read it). Every known key now
+            # rides the SAME _coerce the writes ride; an invalid value
+            # drops to the default (the file is never failed on read).
+            raw = (data.items() if isinstance(data, dict) else [])
+            clean: dict[str, Any] = {}
+            for k, v in raw:
+                spec = _SCHEMA_BY_KEY.get(k)
+                if spec is None:
+                    continue
+                ok, coerced = self._coerce(spec, v)
+                if ok:
+                    clean[k] = coerced
+                else:
+                    print(f"[webui] configuração {k!r} inválida no "
+                          f"arquivo ({v!r}) — usando o padrão",
+                          file=sys.stderr)
+            self._values = clean
             self._loaded_mtime = mtime
         except Exception:
             # Corrupt file — keep defaults (the next save rewrites it clean).
@@ -617,6 +636,12 @@ class SettingsService:
             # field means extending BOTH this join and the parser (the
             # round-trip is the contract; a forgotten half silently
             # drops the field on every save).
+            # [v2.1.5] THE OPTS FIELD JOINS (the 7th field) — the
+            # per-widget options (minimax F4 + claude 5 + qwen: row
+            # counts, range selectors): encoded compactly as
+            # "k:v+k:v" (the pair separator '+' and the inner ':' are
+            # outside the line's own [,|;] split set — a JSON object
+            # would break the round-trip on its commas).
             rows_raw: list[str] = []
             if isinstance(value, list):
                 for x in value:
@@ -632,13 +657,26 @@ class SettingsService:
                                         if v is not None else ""
                                 except (TypeError, ValueError):
                                     return ""
+                            if k == "opts":
+                                if not isinstance(v, dict):
+                                    return ""
+                                pairs = []
+                                for ok, ov in v.items():
+                                    ok = str(ok).strip()
+                                    if ok in ("", "+", ":", "|") or \
+                                            str(ov).strip() == "":
+                                        continue
+                                    pairs.append(ok + ":" +
+                                                 str(ov).strip()[:24])
+                                return "+".join(pairs[:6])
                             # 0 is a REAL value (the seed's row/col 0 =
                             # never placed) — `v or ""` ate it and the
                             # entry dropped as malformed.
                             return "" if v is None else str(v)
                         rows_raw.append("|".join(
                             _fld(k) for k in ("id", "section", "row",
-                                              "col", "width", "height")))
+                                              "col", "width", "height",
+                                              "opts")))
                     elif isinstance(x, str):
                         rows_raw.append(x)
             elif isinstance(value, str):
@@ -652,18 +690,28 @@ class SettingsService:
                 parts = [p.strip() for p in re.split(r"[,|;]", line)
                          if p.strip()]
                 # the pt-BR comma half — "…,tamanho,4,5" splits into a
-                # 7th part; rejoin the "N,5" tail ("4,0" too).
+                # 7th part; rejoin the "N,5" tail ("4,0" too). The
+                # [v2.1.5] opts field never collides: a bare "5"/"0"
+                # 7th part is the height tail, an opts field always
+                # reads "k:v[+k:v]".
                 if (len(parts) == 7 and re.fullmatch(r"[1-9]", parts[5])
                         and parts[6] in ("5", "0")):
                     parts = parts[:5] + [parts[5] + "." + parts[6]]
+                # …and the 8-part case: height tail AND an opts field.
+                if (len(parts) == 8 and re.fullmatch(r"[1-9]", parts[5])
+                        and parts[6] in ("5", "0")
+                        and ":" in parts[7]):
+                    parts = (parts[:5] + [parts[5] + "." + parts[6]]
+                             + [parts[7]])
                 if len(parts) == 5:
                     parts.append("")          # the height's family default
-                if len(parts) < 5 or len(parts) > 6:
+                if len(parts) < 5 or len(parts) > 7:
                     if parts:
                         n_input += 1
                     continue          # a malformed line drops (named)
                 n_input += 1
                 wid, sec, row_s, col_s, width, height_s = parts[:6]
+                opts_s = parts[6] if len(parts) == 7 else ""
                 # [v2.1.3] the width speaks BUCKETS or a NUMERIC column
                 # count 1..16 (the resize grip writes the number — the
                 # home._valid_width contract, mirrored here without the
@@ -694,10 +742,27 @@ class SettingsService:
                     col = max(0, min(24, int(col_s)))
                 except (TypeError, ValueError):
                     continue
+                # [v2.1.5] the opts field — "k:v+k:v" back to a dict
+                # (the known key today: rows 1..20 for the ranking
+                # cards; unknown keys drop, never fail the save).
+                opts: dict[str, Any] = {}
+                for pair in (opts_s.split("+") if opts_s else []):
+                    if ":" not in pair:
+                        continue
+                    ok, ov = pair.split(":", 1)
+                    ok = ok.strip()
+                    if ok == "rows":
+                        try:
+                            _rv = int(ov)
+                            if 1 <= _rv <= 20:
+                                opts["rows"] = _rv
+                        except (TypeError, ValueError):
+                            pass
                 seen_ids.add(wid)
                 out_l.append({"id": wid[:40], "section": sec,
                               "row": row, "col": col, "width": width_v,
-                              "height": height})
+                              "height": height,
+                              **({"opts": opts} if opts else {})})
             if n_input and not out_l:
                 return False, ("Nenhuma linha válida no layout — nada "
                                "foi alterado (formato: id,seção,linha,"

@@ -41,12 +41,24 @@ from webui.services._fmt import fmt_date as _fmt_date
 
 # Aliquotas / limites (Lei 11.033 / regras B3 vigentes)
 SWING_RATE = 0.15            # operações comuns acima da isenção
+# [v2.1.5] deepseek P1 — FII swing gains are taxed at 20% (the fund
+# income rate), NOT the ações/ETF/BDR 15%: the old `other_res` lump
+# applied SWING_RATE to the FII slice and a R$ 10k FII gain read
+# R$ 1.500 due instead of R$ 2.000 on the exact surface this tab
+# reconciles against the broker.
+FII_RATE = 0.20              # ganhos swing de FII (renda de fundo)
 DAY_RATE = 0.20              # day trade
 EXEMPT_LIMIT = 20_000.0      # vendas swing no mês ≤ R$ 20k → isento
 SWING_IRRF = 0.00005         # 0,005% sobre vendas
 DAY_IRRF = 0.01              # 1% sobre resultado day positivo (por conta)
 DARF_SWING = "6015"
 DARF_DAY = "6120"
+# [v2.1.5] claude — DARFs under R$ 10,00 are NOT paid: the amount
+# accumulates into the NEXT month's DARF of the same código de
+# receita (the R$ 10 minimum); whatever is left in December is paid
+# with the year's last DARF. The old code emitted a R$ 8,50 DARF and
+# the ladder read "vencido" forever for a tax that cannot be paid.
+DARF_MIN = 10.0
 
 
 # [v2.0.19] The asset-class ladder (the roadmap's "realized gains by
@@ -361,9 +373,23 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
 
     [v2.1.4] ``sales_out`` — the optional memória-de-cálculo collector
     (one record per sale leg, all of the user's accounts; see
-    _walk_account)."""
-    acc_ids = {a["id"] for a in accounts}
-    buckets: dict[str, dict[str, float]] = {}
+    _walk_account).
+
+    [v2.1.5] openai 1 + deepseek + mistral BUG#1 + minimax F1 + claude
+    — THE PER-USER ACCOUNT FILTER (the round's headline bug, proven by
+    execution twice): the ``all`` scope passed EVERY user's accounts
+    here and the walk summed the whole book into every user's month
+    buckets — with 2+ users/CPFs each user's IR table, the 🔍 vendas
+    drill-down, the DARF validation and the Painel's ⚠️ card read the
+    combined numbers (the v2.0.19 ``acc_ids`` was the dead filter that
+    was evidently meant to exist). The walk now keeps only the
+    user's OWN accounts (an account with no titular belongs to no
+    CPF — it reads in no one's IR).
+    """
+    uid = str(user.get("id") or "")
+    accounts = [a for a in accounts
+                if str(a.get("user_id") or "") == uid]
+    buckets: dict[str, dict[str, dict[str, float]]] = {}
     per_account: dict[str, dict[str, dict[str, float]]] = {}
     user_by_id = {u["id"]: u for u in [user]}
     for acc in accounts:
@@ -393,6 +419,19 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
 
     carry_s = 0.0
     carry_d = 0.0
+    # [v2.1.5] deepseek P2/F2 — the IRRF CREDIT carry: IRRF is an
+    # anticipation, and the old max(0, tax − irrf) silently DISCARDED
+    # the excess (a month with R$ 50 withheld against R$ 30 due lost
+    # the R$ 20 credit — the next month's DARF read that much high).
+    # The balances carry month to month, per category, and surface on
+    # the row ("IRRF a compensar").
+    irrf_credit_s = 0.0
+    irrf_credit_d = 0.0
+    # [v2.1.5] claude — the sub-R$ 10 DARF accumulation (per código
+    # de receita): what one month defers, the next month's DARF of
+    # the same code carries in.
+    defer_in_s = 0.0
+    defer_in_d = 0.0
     today = date.today()
     rows: list[dict[str, Any]] = []
     # [v2.0.20] the RAW per-class buckets keyed by month (the year
@@ -410,35 +449,44 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
         # market. The exempt slice reads the AÇÃO sub-bucket's own
         # volume; the other classes keep their own rules (their swing
         # results are taxed at 15% — the notes disclose the estimate).
-        acao = (b.get("by_class") or {}).get("Ação") or {}
+        by_cls = b.get("by_class") or {}
+        acao = by_cls.get("Ação") or {}
         acao_vol = acao.get("swing_vol", 0.0)
         acao_res = acao.get("swing_res", 0.0)
         exempt = acao_vol <= EXEMPT_LIMIT + 1e-9
+        # [v2.1.5] deepseek P1 — the per-SLICE swing walk: each class
+        # reads its own rate (Ação 15% · FII 20% · ETF/BDR 15%), a
+        # slice's loss feeds the shared swing pool, a slice's gain is
+        # taxed after the carry — in a FIXED order (Ação → FII →
+        # outros) so the pool's consumption is deterministic. The
+        # AÇÃO slice rides the R$ 20k exemption in an exempt month
+        # (the loss stays compensable — the exemption forgives gains,
+        # never losses).
+        fii_res = (by_cls.get("FII") or {}).get("swing_res", 0.0)
+        other_res = swing_res - acao_res - fii_res
 
         swing_taxable = 0.0
         swing_tax = 0.0
         carry_used_s = 0.0
-        if exempt:
-            # The AÇÃO loss stays compensable even in an exempt month
-            # (the exemption forgives gains ≤ R$ 20k of sales, never
-            # the loss); the non-Ação slice reads its own base: its
-            # loss feeds the pool, its gain is taxed.
-            carry_s += max(0.0, -acao_res)
-            other_res = swing_res - acao_res
-            if other_res < 0:
-                carry_s += -other_res
-            elif other_res > 0:
-                carry_used_s = min(carry_s, other_res)
-                carry_s -= carry_used_s
-                swing_taxable = other_res - carry_used_s
-                swing_tax = SWING_RATE * swing_taxable
-        elif swing_res < 0:
-            carry_s += -swing_res
-        elif swing_res > 0:
-            carry_used_s = min(carry_s, swing_res)
-            carry_s -= carry_used_s
-            swing_taxable = swing_res - carry_used_s
-            swing_tax = SWING_RATE * swing_taxable
+
+        def _swing_slice(res: float, rate: float, exempt_gain: bool) -> None:
+            """One slice: loss → pool; gain → taxed at its own rate
+            (after the carry) unless it rides the exemption."""
+            nonlocal carry_s, carry_used_s, swing_taxable, swing_tax
+            if res < -1e-9:
+                carry_s += -res
+                return
+            if res <= 1e-9 or exempt_gain:
+                return
+            used = min(carry_s, res)
+            carry_s -= used
+            carry_used_s += used
+            swing_taxable += res - used
+            swing_tax += rate * (res - used)
+
+        _swing_slice(acao_res, SWING_RATE, exempt)
+        _swing_slice(fii_res, FII_RATE, False)
+        _swing_slice(other_res, SWING_RATE, False)
 
         day_taxable = 0.0
         day_tax = 0.0
@@ -470,8 +518,35 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
             max(0.0, w.get(month, {}).get("day_res", 0.0)) * DAY_IRRF
             for w in per_account.values()), 2)
 
-        due_s = max(0.0, swing_tax - irrf_s)
-        due_d = max(0.0, day_tax - irrf_d)
+        # [v2.1.5] deepseek P2 — the IRRF credit applies BEFORE the
+        # max(0, …): what the month's withholdings (plus the carried
+        # credit) exceed becomes NEXT month's credit, never a silent
+        # zero.
+        due_s = swing_tax - irrf_s - irrf_credit_s
+        if due_s < 0.0:
+            irrf_credit_s = -due_s
+            due_s = 0.0
+        else:
+            irrf_credit_s = 0.0
+        due_d = day_tax - irrf_d - irrf_credit_d
+        if due_d < 0.0:
+            irrf_credit_d = -due_d
+            due_d = 0.0
+        else:
+            irrf_credit_d = 0.0
+        # [v2.1.5] claude — the sub-R$ 10 accumulation, per código: a
+        # due DARF under R$ 10,00 defers into the next month (December
+        # pays whatever accumulated — the year's last DARF).
+        _is_dec = str(month)[5:7] == "12"
+        due_s += defer_in_s
+        due_d += defer_in_d
+        deferred_s = deferred_d = 0.0
+        if 0.005 < due_s < DARF_MIN and not _is_dec:
+            deferred_s = due_s
+            due_s = 0.0
+        if 0.005 < due_d < DARF_MIN and not _is_dec:
+            deferred_d = due_d
+            due_d = 0.0
         darfs = []
         if due_s > 0.005:
             darfs.append({"code": DARF_SWING, "value": round(due_s, 2),
@@ -480,6 +555,14 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
             darfs.append({"code": DARF_DAY, "value": round(due_d, 2),
                           "value_br": _brl(due_d)})
         in_progress = (today.strftime("%Y-%m") == month)
+        # [v2.1.5] the user's ask — the "Previsão de DARF do mês em
+        # curso": the in-progress month carries the running exemption
+        # margin (how much MORE in AÇÃO swing sales fits under the
+        # R$ 20k Lei 11.033 ceiling before the month's stock gains lose
+        # the exemption — "se vender até R$ X até o fim do mês",
+        # both halves of the number the IR walk already computes).
+        exempt_margin = (round(max(0.0, EXEMPT_LIMIT - acao_vol), 2)
+                         if in_progress else None)
         # [v2.0.19] The DARF-attention flag (the roadmap item): 🚨 for
         # a due DARF whose vencimento already passed (check payment —
         # the app has no DARF-receipt anywhere), ⏰ for one inside the
@@ -548,6 +631,33 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
             "due_d": round(due_d, 2), "due_d_br": _brl(due_d),
             "due_total": round(due_s + due_d, 2),
             "due_total_br": _brl(due_s + due_d),
+            # [v2.1.5] the IRRF credit balance AFTER the month (the
+            # withheld-in-excess the next month's DARF discounts).
+            "irrf_credit_s": round(irrf_credit_s, 2),
+            "irrf_credit_d": round(irrf_credit_d, 2),
+            "irrf_credit": round(irrf_credit_s + irrf_credit_d, 2),
+            "irrf_credit_br": (_brl(irrf_credit_s + irrf_credit_d)
+                               if irrf_credit_s + irrf_credit_d > 0.005
+                               else None),
+            # [v2.1.5] the sub-R$ 10 accumulation reads on the row:
+            # what THIS month deferred (no DARF — accumulates) and
+            # whether the month's DARF carries a prior month's rest.
+            "deferred_s": round(deferred_s, 2),
+            "deferred_d": round(deferred_d, 2),
+            "deferred_br": (_brl(deferred_s + deferred_d)
+                            if deferred_s + deferred_d > 0.005 else None),
+            "defer_in_br": (_brl(defer_in_s + defer_in_d)
+                            if defer_in_s + defer_in_d > 0.005 else None),
+            "no_darf_note": (
+                "sem DARF — acumula (o mínimo é R$ 10,00 por código; "
+                "soma no DARF do mês seguinte)"
+                if deferred_s + deferred_d > 0.005 else None),
+            # [v2.1.5] the in-progress month's exemption margin (the
+            # "se vender até R$ X" read; None outside the running
+            # month).
+            "exempt_margin": exempt_margin,
+            "exempt_margin_br": (_brl(exempt_margin)
+                                 if exempt_margin is not None else None),
             "carry_after": round(carry_s + carry_d, 2),
             "carry_s_after": round(carry_s, 2),
             "carry_s_after_br": _brl(carry_s),
@@ -557,6 +667,11 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
             "in_progress": in_progress,
             "darfs": darfs,
         })
+        # [v2.1.5] claude — what this month deferred under the R$ 10
+        # minimum rides into the next month's DARFs (the loop walks
+        # months in order).
+        defer_in_s = deferred_s
+        defer_in_d = deferred_d
 
     # [v2.0.19] NEWEST FIRST (the user's ask — "Mês sorts from oldest
     # to newer, should be the opposite"): the ledger reads better
@@ -737,10 +852,16 @@ def ir_report(scope: str, year: str = "") -> dict[str, Any]:
             "Isenção (AÇÕES): vendas swing de ações até R$ 20.000,00/mês "
             "— o resultado swing positivo das ações fica isento "
             "(perdas continuam compensáveis); as OUTRAS classes seguem "
-            "tributadas em 15% no swing (estimativa).",
+            "suas próprias alíquotas no swing (estimativa: FII 20% · "
+            "ETF/BDR 15%).",
             "IRRF swing estimado em 0,005% das vendas (retido a partir "
             "de R$ 1,00/mês); IRRF day trade em 1% do resultado day "
-            "positivo por conta — confira os extratos.",
+            "positivo por conta — confira os extratos. O IRRF que "
+            "exceder o imposto do mês é CRÉDITO: carrega para o mês "
+            "seguinte (a linha do mês mostra o saldo a compensar).",
+            "DARFs abaixo de R$ 10,00 não são pagos — acumulam no DARF "
+            "do mês seguinte (mínimo por código de receita; dezembro "
+            "paga o que sobrou).",
             "Prejuízos swing e day trade são compensáveis só dentro da "
             "mesma categoria (pools separados, mês a mês).",
             "Vencimento: último dia útil do mês seguinte (ESTIMADO — "
@@ -905,7 +1026,12 @@ def darf_month_status(estimate: float, due_date_iso: str,
     return {
         "status": status,
         "paid": round(paid_total, 2),
-        "remaining": round(max(0.0, estimate - paid_total), 2),
+        # [v2.1.5] claude — a ✓-flagged month (the v2.1.1 legacy
+        # override) reads remaining 0: the old cell kept "faltando
+        # R$ 60" on a month the user marked paid, contradicting the
+        # status right beside it.
+        "remaining": round(0.0 if paid_flag
+                            else max(0.0, estimate - paid_total), 2),
         "diff": round(paid_total - estimate, 2),
         "overdue": overdue,
     }
@@ -934,6 +1060,13 @@ def attach_darf_payments(rep: dict[str, Any],
                 est, str(m.get("due_date") or ""), paid_total,
                 month in paid, today_iso)
             m["darf_paid"] = m["darf_status"]["status"] == "pago"
+            # [v2.1.5] deepseek V9 — the month's OWN attention flag
+            # (computed inside _user_rows, before the registry existed)
+            # must not out-shout the payment ladder: a paid month
+            # never reads 🚨/⏰ (the ⚠️ card and the IR table both
+            # read this field).
+            if m["darf_paid"]:
+                m["darf_attention"] = None
             m["darf_payments"] = [{
                 "id": str(p.get("id") or ""),
                 "amount": p.get("amount"),

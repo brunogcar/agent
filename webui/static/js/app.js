@@ -4768,6 +4768,31 @@ window.valChartRange = function(btn) {
 // One generic section renderer — handles every section type the static
 // dashboard's report builders emit (table / two_column / ratio_grid /
 // heatmap). Chart sections are handled by valSectionsHtml's grouping.
+// [v2.1.5] 🌱 SUSTENTABILIDADE badge — ONE renderer for BOTH surfaces
+// (the Carteira's Proventos → Sustentabilidade sub-tab table AND the
+// company Proventos overview's own section card — one vocabulary can
+// never paint two colors for the same verdict): verde = "distribui
+// dentro do que ganha" · amarelo = "no limite" · vermelho = "pagando
+// mais do que lucra"; no verdict (no valuation data for the ticker)
+// reads the muted "sem dados". Soft color-mix tints over the theme's
+// own success/warning/danger vars — never the bright solid fills
+// (the .ir-paid-btn / .home-alert-pay chip treatment).
+function sustBadgeHtml(badge, note) {
+  var VOCAB = {
+    verde: 'distribui dentro do que ganha',
+    amarelo: 'no limite',
+    vermelho: 'pagando mais do que lucra'
+  };
+  var label = badge ? VOCAB[badge] : null;
+  var tip = note || '';
+  if (!label) {
+    return '<span class="sust-badge sust-badge-sem" title="' +
+      valEsc(tip || 'Sem dados de payout para este ativo') + '">sem dados</span>';
+  }
+  return '<span class="sust-badge sust-badge-' + esc(badge) + '" title="' +
+    valEsc(tip || label) + '">' + esc(label) + '</span>';
+}
+
 function valSectionHtml(sec) {
   if (!sec) return '';
   var t = sec.type;
@@ -5030,6 +5055,35 @@ function valSectionHtml(sec) {
     h += '</tbody></table>';
     if (sec.note) h += '<div class="val-note">' + valEsc(sec.note) + '</div>';
     return h + (closed ? '</details>' : '</div>');
+  }
+
+  // [v2.1.5] SUSTENTABILIDADE — the company Proventos overview's own
+  // compact card (the payload's newest section type: payout × lucro ×
+  // FCO + the coverage badge, the SAME derivation the Carteira's
+  // Proventos → Sustentabilidade sub-tab reads — one walk, two
+  // surfaces, they can never disagree). The badge chip (sustBadgeHtml,
+  // shared with the Carteira table) + the numbers as ONE inline line
+  // ("Payout … · Lucro … · FCO … · Cobertura do caixa … · Distribuição
+  // estimada …") + the note under it — a card, not a table: five
+  // numbers, one verdict.
+  if (t === 'sustentabilidade') {
+    var nums = [];
+    if (sec.payout_br) nums.push('Payout ' + valEsc(sec.payout_br));
+    if (sec.lucro_liquido_br) nums.push('Lucro ' + valEsc(sec.lucro_liquido_br));
+    if (sec.fco_br) nums.push('FCO ' + valEsc(sec.fco_br));
+    if (sec.cobertura_fco_br) {
+      nums.push('Cobertura do caixa ' + valEsc(sec.cobertura_fco_br));
+    }
+    if (sec.distribuicao_est_br) {
+      nums.push('Distribuição estimada ' + valEsc(sec.distribuicao_est_br));
+    }
+    return '<div class="val-section"><div class="reg-title">' +
+      valEsc(sec.title || '') + '</div>' +
+      '<div class="sust-card">' + sustBadgeHtml(sec.badge, sec.note) +
+      '<span class="sust-nums">' +
+      (nums.length ? nums.join(' · ') : '—') + '</span></div>' +
+      (sec.note ? '<div class="val-note">' + valEsc(sec.note) + '</div>' : '') +
+      '</div>';
   }
 
   return '';
@@ -9138,7 +9192,7 @@ function homeTickerRow(item) {
     '</a>';
 }
 
-function homeCard(card, width) {
+function homeCard(card, width, entry) {
   // [v2.0.19] GRID GROUNDWORK — data-painel-id: the GLOBALLY unique
   // identity (openai 5: the ranking `ibov` and the live macro `ibov`
   // collide on the section-local key; the flat grid layout keys on
@@ -9155,6 +9209,8 @@ function homeCard(card, width) {
   h += painelDragHandle();
   // [v2.1.3] the ◢ resize grip — the bottom-right corner's own handle.
   h += painelResizeHandle();
+  // [v2.1.5 · F2] the ✕ hide button — the top-right corner's own.
+  h += painelHideHandle();
   h += '<div class="home-card-head"><div class="home-card-title">' +
        valEsc(card.title) + '</div>';
   if (card.subtitle) {
@@ -9164,10 +9220,17 @@ function homeCard(card, width) {
   if (card.error) {
     h += '<div class="home-card-error">' + valEsc(card.error) + '</div>';
   } else if (card.items && card.items.length) {
+    // [v2.1.5 · F4] THE PER-WIDGET OPTS PASSTHROUGH: a ranking entry
+    // can carry opts.rows (the ⚙️ "linhas" select — 5 or 10) and the
+    // card shows only that many rows (the scroll wrapper still owns
+    // whatever doesn't fit); no opts = ALL rows, exactly as shipped.
+    var rowsN = (entry && entry.opts) ? parseFloat(entry.opts.rows) : NaN;
+    var rows = (isFinite(rowsN) && rowsN >= 1 && rowsN <= 20)
+      ? card.items.slice(0, Math.floor(rowsN)) : card.items;
     // [v2.1.1] The rows live in the SCROLL wrapper — a fixed row-span
     // card shows what fits and scrolls the rest (never resizes).
     h += '<div class="home-card-scroll">' +
-      card.items.map(homeTickerRow).join('') + '</div>';
+      rows.map(homeTickerRow).join('') + '</div>';
   } else {
     h += '<div class="muted home-card-empty">Sem dados</div>';
   }
@@ -9246,6 +9309,19 @@ function painelResizeHandle() {
     'aria-label="Redimensionar o widget">◢</span>';
 }
 
+// [v2.1.5 · F2] THE ✕ HIDE BUTTON HTML — the card's TOP-RIGHT corner
+// (the ⠿ grip moved to the top-LEFT, the user's ask: "i want to move
+// the icon to move widget from right to left side, and add an X on
+// right top side to [hide]"): removes the widget from the Painel —
+// the id leaves painel.layout + the legacy slices (the ⚙️ Gerenciar
+// Painel's 🗑️ own action, right on the card). The click guard in
+// initPainelDrag keeps it from ever opening the card's link.
+function painelHideHandle() {
+  return '<span class="painel-hide" ' +
+    'title="Ocultar widget — volta pelo ⚙️ Gerenciar Painel" ' +
+    'aria-label="Ocultar widget">✕</span>';
+}
+
 function homeTickerCard(tc, width) {
   // [v1.28.3] The ticker KPI card reads in THREE HORIZONTAL BANDS
   // (the user's mockup, top → bottom): the HEADER — ticker + badge +
@@ -9290,6 +9366,7 @@ function homeTickerCard(tc, width) {
     encodeURIComponent(tc.ticker) + '" title="' + valEsc(tc.tooltip || '') + '">' +
     painelDragHandle() +
     painelResizeHandle() +
+    painelHideHandle() +
     '<div class="home-tk-stack">' +
       '<div class="home-tk-head">' +
         '<div class="home-tk-head-id">' +
@@ -9347,6 +9424,7 @@ function homeMacroCard(k, width) {
     (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
     painelDragHandle() +
     painelResizeHandle() +
+    painelHideHandle() +
     '<div class="kpi-label">' + valEsc(k.label) +
     (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
     '<div class="kpi-value">' + valChipHtml(k.chip, k.value) +
@@ -9436,6 +9514,7 @@ function homeAlertCard(card, width) {
     '"' + (card.tooltip ? ' title="' + valEsc(card.tooltip) + '"' : '') + '>' +
     painelDragHandle() +
     painelResizeHandle() +
+    painelHideHandle() +
     '<div class="home-card-head"><div class="home-card-title">' +
     valEsc(card.title || '') + '</div>';
   if (card.subtitle) {
@@ -9510,7 +9589,9 @@ function renderHome(grid, data) {
     var m = byId[e.id];
     if (m.w === 'macro') html += homeMacroCard(m.d, e.width);
     else if (m.w === 'ticker') html += homeTickerCard(m.d, e.width);
-    else if (m.w === 'ranking') html += homeCard(m.d, e.width);
+    // [v2.1.5 · F4] the ENTRY rides the ranking call (its opts.rows
+    // slices the list — see homeCard).
+    else if (m.w === 'ranking') html += homeCard(m.d, e.width, e);
     else if (m.w === 'alert') html += homeAlertCard(m.d, e.width);
   });
   grid.innerHTML = html || '<div class="muted home-card-empty">Nenhum widget — gerencie pelo ⚙️.</div>';
@@ -9668,8 +9749,15 @@ function packPainelLayout(entries, cols, keepPositions) {
     var span = painelSpanFor(e, cols);
     var rspan = painelTracks(e);
     if (span >= cols) {               // full — the first all-free row
+      // [v2.1.5 · B1] the old `while (occ[frow])` checked only the
+      // FIRST row of the footprint: a TALL full-width widget (rspan > 1)
+      // whose first row was free could be placed straight OVER a
+      // preserved widget rows below (occupy() then marked the same
+      // cells for both — the overlap survived the pack). The WHOLE
+      // footprint must be free, exactly like the column-scan branch
+      // below (free() itself walks every row it covers).
       var frow = 1;
-      while (occ[frow]) frow += 1;
+      while (!free(frow, 1, cols, rspan)) frow += 1;
       e.row = frow; e.col = 1;
     } else {
       var row = 1, col = 1;
@@ -9822,9 +9910,10 @@ function applyPainelLayout() {
 // the mobile stack and the ⚙️ lists read it). A cancelled drag (Esc,
 // a drop outside) restores the pre-drag snapshot and saves NOTHING
 // (claude 1 — the v2.1.0 dragend-always-commits saved the
-// half-dragged order you were escaping). Touch stays on the ⚙️ box
-// (the HTML5 drag events still don't fire on touch).
-var _pnlDrag = null;   // { card, entryId, snapshot }
+// half-dragged order you were escaping). [v2.1.5 · F1] TOUCH rides a
+// parallel POINTER-EVENT flow now (the HTML5 drag events still never
+// fire for a finger — the F1 block inside initPainelDrag).
+var _pnlDrag = null;   // { card, entryId, snapshot, pointerId?, dropped? }
 
 function painelOrderMsg(text) {
   var el = document.getElementById('painel-order-msg');
@@ -9843,12 +9932,41 @@ function painelOrderMsg(text) {
   }, 1800);
 }
 
+// ═══ [v2.1.5 · F3] THE ONE-LEVEL LAYOUT UNDO STACK ═══════════════════════
+// The ⚙️ box's ↩️ button: every layout save in this file (the grid
+// drag/resize commits through painelDragCommit, the ✕ hide, the ⚙️ box's
+// own putLayout saves and the toolbar's reset/paste) pushes the
+// PRE-CHANGE arrangement here first — ONE slot only, in memory +
+// localStorage (a reload keeps the undo alive). The restore PUTs it
+// back and clears the slot: undo is a single step, deliberately (a
+// full history stack is a job for the server, not a localStorage key).
+window.__pnlPushUndo = function(layout) {
+  if (!layout || !layout.length) return;   // nothing to restore
+  try {
+    var json = JSON.stringify(layout);
+    window.__pnlUndoLayout = json;
+    try {
+      localStorage.setItem('pnlUndoLayout', json);
+    } catch (err2) { /* private mode / quota — the memory copy stands */ }
+  } catch (err) { /* never happens with layout entries — cyclic guard */ }
+};
+window.__pnlPopUndo = function() {
+  if (window.__pnlUndoLayout) return window.__pnlUndoLayout;
+  try {
+    return localStorage.getItem('pnlUndoLayout') || null;
+  } catch (err) { return null; }
+};
+window.__pnlClearUndo = function() {
+  window.__pnlUndoLayout = null;
+  try { localStorage.removeItem('pnlUndoLayout'); } catch (err) { /* noop */ }
+};
+
 // The pointer's target cell on the grid — the geometry math (the
 // columns are 1fr each + the gap; the rows are the fixed 92px unit +
 // the gap). The row clamps to the occupied band + 1 (a release below
 // the grid = "after everything", never a grid thousands of rows
 // tall); the column clamps to the live count.
-function painelCellFromPointer(e) {
+function painelCellFromPointer(e, layout) {
   var grid = document.getElementById('home-grid');
   var cols = homeGridCols();
   var row = 1, col = 1;
@@ -9864,8 +9982,16 @@ function painelCellFromPointer(e) {
     }
     // the occupied band's end — a below-the-grid release lands one
     // row under the last widget.
+    // [v2.1.5 · B2] the band reads the LAYOUT THE CALLER PASSES while a
+    // drag is live (the drag-start snapshot): the old window._pnlApplied
+    // read was the PREVIOUS PREVIEW's resolved set — already mutated by
+    // the last dragover — so the row clamp moved with the pointer's own
+    // trail and the same release point could land different cells
+    // depending on where the finger had already been (path-dependent).
+    // Idle callers keep the applied set: the last thing on screen.
+    var band = layout || window._pnlApplied || [];
     var maxRow = 1;
-    ((window._pnlApplied) || []).forEach(function(x) {
+    band.forEach(function(x) {
       var end = (x.row || 1) + painelTracks(x) - 1;
       if (end > maxRow) maxRow = end;
     });
@@ -9894,10 +10020,15 @@ function painelRestoreSnapshot() {
 function painelDragCommit() {
   if (!_pnlDrag) return;
   var card = _pnlDrag.card;
+  var snapshot = _pnlDrag.snapshot || null;
   _pnlDrag = null;
   card.classList.remove('painel-src');
   var layout = (window._homeData && window._homeData.layout) || [];
   if (!layout.length) return;
+  // [v2.1.5 · F3] the drag's own undo entry: the PRE-CHANGE arrangement
+  // is the drag-start snapshot (the live layout is already the new one
+  // the preview built). The resize commit rides this same path.
+  if (snapshot && snapshot.length) window.__pnlPushUndo(snapshot);
   // the section rides the id's prefix (macro:/ticker:/ranking:/alert:)
   // — the GLOBAL identity never changes when a widget moves.
   layout.forEach(function(e) {
@@ -10012,7 +10143,9 @@ function initPainelDrag() {
     });
     if (!me) return;
     var cols = homeGridCols();
-    var target = painelCellFromPointer(e);
+    // [v2.1.5 · B2] the SNAPSHOT's own band, never the previous
+    // preview's applied set — the clamp stays fixed for the whole drag.
+    var target = painelCellFromPointer(e, _pnlDrag.snapshot);
     // [v2.1.2] the evict-and-place preview: the card snaps AT the
     // pointer's cell (never a far-off first-free flight) and the
     // covered widgets flow live — the drop commits exactly this.
@@ -10047,6 +10180,162 @@ function initPainelDrag() {
       ? e.target.closest('.painel-drag') : null;
     if (grip) { e.preventDefault(); e.stopPropagation(); }
   }, true);
+
+  // ═══ [v2.1.5 · F1] THE TOUCH DRAG — POINTER EVENTS ════════════════════
+  // The user's report: "the pointer events never fire on touch — the
+  // ◢/⠿ grips stay mouse-only today". The move-drag rides HTML5 DnD
+  // (dragstart/dragover/drop/dragend) and no mobile browser fires
+  // those for a finger. The touch flow mirrors it on POINTER EVENTS:
+  // pointerdown on the ⠿ grip (pointerType 'touch'/'pen' ONLY — the
+  // mouse keeps the HTML5 path, so the two flows never double-fire)
+  // locks the SAME _pnlDrag state the dragstart handler builds;
+  // pointermove runs the EXACT preview the dragover handler runs (a
+  // fresh snapshot clone → painelPlaceAt → applyPainelLayout — one
+  // placement engine, two event sources); pointerup INSIDE the grid
+  // element commits through painelDragCommit, outside it (or a
+  // pointercancel) restores the snapshot and saves NOTHING (the drag's
+  // own contract). The grip carries touch-action:none (the CSS) +
+  // setPointerCapture so the browser never steals the gesture for
+  // scrolling — that is why the GRID itself keeps its default
+  // touch-action (the page must still scroll from the Painel).
+  document.body.addEventListener('pointerdown', function(e) {
+    if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+    var grip = e.target && e.target.closest
+      ? e.target.closest('.painel-drag') : null;
+    if (!grip) return;
+    if (_pnlDrag || _pnlResize) return;  // a live gesture owns the state
+    var card = grip.closest('[data-painel-id]');
+    var grid = card && card.closest('#home-grid');
+    if (!card || !grid) return;
+    e.preventDefault();                  // no scroll, no compat click
+    // the same pre-drag snapshot the dragstart handler clones.
+    var snapshot = ((window._homeData && window._homeData.layout) || [])
+      .map(function(x) {
+        var c = {};
+        for (var k in x) c[k] = x[k];
+        return c;
+      });
+    _pnlDrag = { card: card,
+                 entryId: card.getAttribute('data-painel-id') || '',
+                 snapshot: snapshot,
+                 pointerId: e.pointerId };
+    card.classList.add('painel-src');
+    try { grip.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
+  });
+
+  document.body.addEventListener('pointermove', function(e) {
+    // the touch flow only (the HTML5 dragover owns the mouse): the
+    // pointerdown-locked pointerId, never another finger's move.
+    if (!_pnlDrag || _pnlDrag.pointerId == null) return;
+    if (e.pointerId !== _pnlDrag.pointerId) return;
+    var grid = document.getElementById('home-grid');
+    if (!grid) return;
+    e.preventDefault();                  // keep the page from scrolling
+    // the SAME preview the dragover handler runs — the snapshot clone,
+    // the evict-and-place, the live apply. painelCellFromPointer's own
+    // clamp keeps a finger outside the grid band a legal cell.
+    var layout = (_pnlDrag.snapshot || []).map(function(x) {
+      var c = {};
+      for (var k in x) c[k] = x[k];
+      return c;
+    });
+    window._homeData.layout = layout;    // the release commits THIS preview
+    var me = null;
+    layout.forEach(function(x) {
+      if (x.id === _pnlDrag.entryId) me = x;
+    });
+    if (!me) return;
+    var cols = homeGridCols();
+    var target = painelCellFromPointer(e, _pnlDrag.snapshot);
+    painelPlaceAt(layout, me, target, cols);
+    applyPainelLayout();
+  });
+
+  function _pnlTouchCancel() {
+    painelRestoreSnapshot();
+    var cancelledCard = _pnlDrag && _pnlDrag.card;
+    _pnlDrag = null;
+    if (cancelledCard) cancelledCard.classList.remove('painel-src');
+    painelOrderMsg('↩️ Arrasto cancelado — nada salvo');
+  }
+
+  document.body.addEventListener('pointerup', function(e) {
+    if (!_pnlDrag || _pnlDrag.pointerId == null) return;
+    if (e.pointerId !== _pnlDrag.pointerId) return;
+    e.preventDefault();
+    var grid = document.getElementById('home-grid');
+    var inside = false;
+    if (grid) {
+      var rect = grid.getBoundingClientRect();
+      inside = e.clientX >= rect.left && e.clientX <= rect.right &&
+        e.clientY >= rect.top && e.clientY <= rect.bottom;
+    }
+    if (inside) {
+      _pnlDrag.dropped = true;           // the dragend guard's own flag
+      painelDragCommit();
+    } else {
+      _pnlTouchCancel();
+    }
+  });
+
+  document.body.addEventListener('pointercancel', function(e) {
+    if (!_pnlDrag || _pnlDrag.pointerId == null) return;
+    if (e.pointerId !== _pnlDrag.pointerId) return;
+    _pnlTouchCancel();
+  });
+
+  // ═══ [v2.1.5 · F2] THE ✕ HIDE BUTTON (the card's top-right corner) ═══
+  // The user's ask: "i want to move the icon to move widget from right
+  // to left side, and add an X on right top side to [hide]". The ⠿
+  // grip moved to the TOP-LEFT corner; this ✕ takes its old spot and
+  // HIDES the widget — the ⚙️ Gerenciar Painel's 🗑️ own action, right
+  // on the card: the id leaves painel.layout (+ the legacy slices
+  // derived from the remaining entries — painelDragCommit's own body
+  // shape) and the home refetches. Hide ≠ drag: the click never opens
+  // the card's link and never starts anything (stopPropagation too —
+  // the grip click guard above is a different element's).
+  document.body.addEventListener('click', function(e) {
+    var btn = e.target && e.target.closest
+      ? e.target.closest('.painel-hide') : null;
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var card = btn.closest('[data-painel-id]');
+    var id = card ? (card.getAttribute('data-painel-id') || '') : '';
+    var layout = (window._homeData && window._homeData.layout) || [];
+    if (!id || !layout.length) return;
+    var kept = layout.filter(function(x) { return x && x.id !== id; });
+    // [v2.1.5 · F3] the pre-hide arrangement rides the one-level undo
+    // stack (the ✕ is a layout save too).
+    window.__pnlPushUndo(layout);
+    fetch('/api/webui/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        'painel.layout': kept,
+        'home.kpis': kept.filter(function(x) {
+          return x.id.indexOf('macro:') === 0;
+        }).map(function(x) { return x.id.slice(6); }),
+        'home.ticker_kpis': kept.filter(function(x) {
+          return x.id.indexOf('ticker:') === 0;
+        }).map(function(x) { return x.id.slice(7); }),
+        'home.cards': kept.filter(function(x) {
+          return x.id.indexOf('ranking:') === 0;
+        }).map(function(x) { return x.id.slice(8); }),
+      })
+    })
+      .then(function(r) { return r.json(); })
+      .then(function(j) {
+        if (j && j.ok) {
+          painelOrderMsg('✅ Widget oculto — volta pelo ⚙️ Gerenciar Painel');
+          _homeReq = null;               // the memo busts — the card leaves
+          loadHomeData();
+        } else {
+          painelOrderMsg('⚠️ Não foi possível ocultar o widget');
+        }
+      })
+      .catch(function() { painelOrderMsg('⚠️ Erro de rede ao ocultar o widget'); });
+  });
 
   // [v2.1.1 · the ratio rework] THE ⚠️ CARD'S OWN "✓ marcar pago" — the
   // user's report ("i dont see… no place to manage that"): the same
@@ -10168,6 +10457,10 @@ function initPainelResize() {
       ? e.target.closest('.painel-resize') : null;
     if (!grip) return;
     if (e.button !== 0) return;          // the primary pointer only
+    // [v2.1.5 · F1] mutual exclusion with the TOUCH drag: a second
+    // finger must not start a resize under a live drag's feet (both
+    // write window._homeData.layout — one gesture at a time).
+    if (_pnlDrag) return;
     var card = grip.closest('[data-painel-id]');
     var grid = card && card.closest('#home-grid');
     if (!card || !grid) return;
@@ -10332,6 +10625,7 @@ function initHomeGridsSync() {
 // — chronologically, tooltip ⓘ markers stripped, "-" always last).
 // Benefits every tab that marks a table sortable, not just Opções.
 function _valSortKey(cell) {
+  if (cell === undefined || cell === null) return null;
   var el = cell.querySelector ? cell : null;
   // [v2.0.10] data-sort-value WINS over textContent (the external
   // review's 1.6): a cell that renders TWO numbers ("+3 1.200" — the
@@ -10422,6 +10716,27 @@ function initValTableSort() {
     // click reopens) beats a detail row stranded under another month.
     Array.prototype.forEach.call(
       tbody.querySelectorAll('tr.ir-detail-row'), function(r) { r.remove(); });
+    // [v2.1.5] the IR in-progress sub-note rows are POSITIONAL TOO (the
+    // month row's own footnote) — but unlike the drill-down they carry
+    // their month on the row (data-subnote-for), so a re-sort RE-SEATS
+    // each one under its own month row instead of dropping the
+    // "previsão" line (the user sorted the table; the note didn't ask
+    // to vanish — it only goes when its month row itself is gone).
+    Array.prototype.forEach.call(
+      tbody.querySelectorAll('tr.ir-subnote-row'), function(r) {
+        var mk = r.getAttribute('data-subnote-for') || '';
+        var host = null;
+        for (var i = 0; i < tbody.rows.length; i++) {
+          var tr = tbody.rows[i];
+          if (tr.classList.contains('ir-subnote-row') || !tr.cells.length) continue;
+          if ((tr.cells[0].getAttribute('data-sort-value') || '') === mk) {
+            host = tr;
+            break;
+          }
+        }
+        if (host) host.parentNode.insertBefore(r, host.nextSibling);
+        else r.remove();
+      });
     Array.prototype.forEach.call(th.parentNode.children, function(h) {
       // [v2.0.7] A header with its own .th-arrow span (the color-box
       // headers) reorders the span only — the legacy textContent rewrite
@@ -10466,6 +10781,13 @@ function initValTableSort() {
 // OWN box, first) then 💼 Minhas Carteiras (contas grouped by user,
 // per-user subtotals). Both no-op away from their pages.
 // ═════════════════════════════════════════════════════════════════════════
+
+// [v2.1.5] The 🪙 Proventos view's CLIENT filter state — the type pills
+// (type_key) + the heatmap drill-down month ("AAAA-MM"), module-scoped
+// like _alertTabState: they must survive a renderProventos re-render
+// AND a re-boot of the page's closure (a no-reload re-entry rebuilds
+// initCarteiraPage's whole st — the filters stay put).
+var _provFilterState = { type: '', month: '' };
 
 function initCarteiraPage() {
   var root = document.getElementById('carteira-root');
@@ -11146,6 +11468,43 @@ function initCarteiraPage() {
           '<td>' + darf + '<br><span class="muted">' + esc(fmtDate(m.due_date)) +
             '</span><br>' + stLine + '<br>' + paidBtn + manageBtn + '</td>' +
           '</tr>';
+        // [v2.1.5] THE IN-PROGRESS "PREVISÃO" SUB-LINE — one muted line
+        // under the month's main cells (the ir-detail-row's own pattern,
+        // the DARF ladder's own voice): the running exemption margin
+        // ("how much MORE in AÇÃO swing sales fits under the R$ 20 mil
+        // ceiling before the month's stock gains lose the exemption —
+        // or the honest 'lost it' when the sales already passed 20k"),
+        // the sub-R$ 10 no-DARF accumulation, the IRRF credit the next
+        // month's DARF discounts and the prior month's rest this DARF
+        // carries. Compact by design: one line, several facts, only the
+        // bits the row actually carries. (The IR payload's *_br values
+        // ride BARE — "7.600,00" — so the prose lines say "R$" aloud.)
+        var ipBits = [];
+        if (m.in_progress) {
+          if (m.exempt === false) {
+            ipBits.push('🛡️ Isenção perdida (vendas de ações > R$ 20 mil no mês)');
+          } else if (m.exempt_margin_br) {
+            ipBits.push('🛡️ Isenção: margem de R$ ' + esc(m.exempt_margin_br) +
+              ' em vendas de ações até o fim do mês');
+          }
+        }
+        if (m.irrf_credit_br) {
+          ipBits.push('↩️ IRRF a compensar: R$ ' + esc(m.irrf_credit_br) +
+            ' (abate o DARF do mês seguinte)');
+        }
+        if (m.defer_in_br) {
+          ipBits.push('📦 Este DARF carrega R$ ' + esc(m.defer_in_br) +
+            ' acumulado(s) do mês anterior');
+        }
+        if (m.no_darf_note) ipBits.push('ℹ️ ' + esc(m.no_darf_note));
+        if (ipBits.length) {
+          html += '<tr class="ir-subnote-row" data-subnote-for="' +
+            valEsc(m.month) + '"><td colspan="9" data-sort-value="' +
+            valEsc(m.month) + '">' +
+            '<div class="ir-inprogress-note">' +
+            ipBits.join(' · ') +
+            '</div></td></tr>';
+        }
       });
       html += '</tbody></table></div>';
       if (u.months.some(function(m) { return m.carry_s_after > 0 || m.carry_d_after > 0; })) {
@@ -11676,6 +12035,13 @@ function initCarteiraPage() {
         '" data-view="proventos">🪙 Proventos</button>' +
       '<button class="cart-pill' + (st.view === 'agenda' ? ' is-active' : '') +
         '" data-view="agenda" title="Datas com e pagamentos futuros com o valor estimado">📅 Agenda</button>' +
+      // [v2.1.5] 🏢 EVENTOS — the corporate-actions audit timeline, its
+      // own pill right after the Agenda (the user's ask: splits/
+      // grupamentos/bonificações deserve a "Central de eventos" — the
+      // before/after of qty · PM · custo total, the cost-preservation
+      // ✓/⚠ and the warnings, one auditable row per event).
+      '<button class="cart-pill' + (st.view === 'events' ? ' is-active' : '') +
+        '" data-view="events" title="Splits, grupamentos e bonificações — a auditoria do antes/depois">🏢 Eventos</button>' +
       '<button class="cart-pill' + (st.view === 'perf' ? ' is-active' : '') +
         '" data-view="perf">📈 Evolução</button>' +
       '<button class="cart-pill' + (st.view === 'alloc' ? ' is-active' : '') +
@@ -11703,6 +12069,9 @@ function initCarteiraPage() {
       (st.view === 'proventos' ? '' : ' hidden') + '></div>';
     html += '<div id="cart-agenda" class="cart-view"' +
       (st.view === 'agenda' ? '' : ' hidden') + '></div>';
+    // [v2.1.5] the 🏢 Eventos pane (the v2.0.9 lazy-view pattern).
+    html += '<div id="cart-events" class="cart-view"' +
+      (st.view === 'events' ? '' : ' hidden') + '></div>';
     html += '<div id="cart-perf" class="cart-view"' +
       (st.view === 'perf' ? '' : ' hidden') + '></div>';
     html += '<div id="cart-alloc" class="cart-view"' +
@@ -11722,6 +12091,7 @@ function initCarteiraPage() {
     if (st.view === 'caixa') loadCaixa();
     if (st.view === 'proventos') loadProventos();
     if (st.view === 'agenda') loadAgenda();
+    if (st.view === 'events') loadEvents();
     if (st.view === 'perf') loadPerf();
     if (st.view === 'alloc') loadAlloc();
     loadAlertBanner();
@@ -12180,6 +12550,56 @@ function initCarteiraPage() {
         '<p>Registre transações para ver os proventos recebidos por posição.</p></div>';
       return;
     }
+    // [v2.1.5] THE SUB-TAB BAR — the Proventos view reads in THREE passes
+    // now (the old single flow stayed the first one, untouched): 📋
+    // Eventos recebidos (por ativo + o mapa ano × mês + a tabela de
+    // eventos — everything the /proventos payload carries), 🔮 Previsão
+    // (the 30/60/90-day cash calendar, off the AGENDA payload's own
+    // forecast block) and 🌱 Sustentabilidade (the payout × lucro × FCO
+    // coverage badges). The active sub-tab rides st.provTab (the
+    // st.provYear precedent — it survives re-renders); a switch re-runs
+    // loadProventos so the active pane's own loader runs with its own
+    // flight token — the same lazy-refetch cadence every view pill
+    // uses. The stashed payload (st.provLast) feeds the client-side
+    // type/month filters without a refetch.
+    st.provLast = j;
+    var tab = st.provTab || 'eventos';
+    var pill = function(key, label, tip) {
+      return '<button class="cart-pill' + (tab === key ? ' is-active' : '') +
+        '" data-provtab="' + key + '" title="' + esc(tip) + '">' + label + '</button>';
+    };
+    box.innerHTML =
+      '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Proventos">' +
+      pill('eventos', '📋 Eventos recebidos',
+        'O que já caiu: por ativo, o mapa ano × mês e cada evento recebido') +
+      pill('previsao', '🔮 Previsão',
+        'O calendário de recebimentos — janelas de 30/60/90 dias, garantido vs estimado') +
+      pill('sust', '🌱 Sustentabilidade',
+        'Payout × lucro × FCO de cada ativo em carteira — quem distribui dentro do que ganha') +
+      '</div></div>' +
+      '<div id="cart-prov-eventos" class="cart-view"' +
+        (tab === 'eventos' ? '' : ' hidden') + '></div>' +
+      '<div id="cart-prov-previsao" class="cart-view"' +
+        (tab === 'previsao' ? '' : ' hidden') + '></div>' +
+      '<div id="cart-prov-sust" class="cart-view"' +
+        (tab === 'sust' ? '' : ' hidden') + '></div>';
+    box.querySelectorAll('[data-provtab]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        if (b.getAttribute('data-provtab') === (st.provTab || 'eventos')) return;
+        st.provTab = b.getAttribute('data-provtab');
+        loadProventos();
+      });
+    });
+    renderProvEventos(j);
+    if (tab === 'previsao') loadProvPrevisao();
+    if (tab === 'sust') loadProvSust();
+  }
+
+  // The first sub-tab's own body — the old single flow, untouched
+  // except for the [v2.1.5] type pills + the heatmap drill-down.
+  function renderProvEventos(j) {
+    var pane = $('cart-prov-eventos');
+    if (!pane) return;
     var html = kpiCardsHtml(j.kpis);
     if ((j.by_ticker || []).length) {
       html += '<div class="cart-sec-head"><h3>🪙 Por ativo</h3></div>' +
@@ -12220,6 +12640,34 @@ function initCarteiraPage() {
         'as fontes <b>dividendos</b> e <b>ddm-dividends</b> na página ' +
         'Sincronização se faltar histórico.</p></div>';
     }
+    // [v2.1.5] TYPE PILLS — "Todos · Dividendo · JCP · Rendimento ·
+    // Restituição" (type_keys div/jcp/rend/rest; at_monetaria exists
+    // in the palette but the roadmap keeps the four + Todos). They
+    // filter ONLY the events table CLIENT-SIDE: the heatmap cells are
+    // pre-aggregated server-side and cannot be split per-type, so the
+    // map gets visually DIMMED while a type filter is on (the wrapper's
+    // own title explains — never a silent lie). The state rides the
+    // module-scoped _provFilterState (the _alertTabState precedent: it
+    // must survive re-renders AND a re-boot of this page's closure).
+    var hasHeat = !!(j.heatmap && j.heatmap.years && j.heatmap.years.length);
+    var hasEvents = !!((j.events || []).length || (j.events_years || []).length);
+    if (hasHeat || hasEvents) {
+      var PROV_TYPES = [['', 'Todos'], ['div', 'Dividendo'], ['jcp', 'JCP'],
+                        ['rend', 'Rendimento'], ['rest', 'Restituição']];
+      html += '<div class="cart-provtype-bar">' +
+        '<span class="scr-filter-label">Tipo</span>' +
+        PROV_TYPES.map(function(t) {
+          return '<button class="cart-pill' +
+            (_provFilterState.type === t[0] ? ' is-active' : '') +
+            '" data-provtype="' + t[0] + '"' +
+            ' title="Filtrar a tabela de eventos por ' + t[1] + '">' +
+            t[1] + '</button>';
+        }).join('') +
+        (_provFilterState.type
+          ? '<span class="muted">filtra a tabela — o heatmap soma todos os tipos</span>'
+          : '') +
+        '</div>';
+    }
     // [v2.0.18] THE ANO × MÊS HEATMAP (mistral #3 + openai #1-adjacent —
     // the user green-lit it this round): one row per year, twelve
     // columns, proventos RECEIVED per month (payment dates — the same
@@ -12229,13 +12677,18 @@ function initCarteiraPage() {
     // max (color-mix over the theme's own success color); the compact
     // cell text keeps 12 columns readable, the full BRL rides the
     // tooltip.
-    if (j.heatmap && j.heatmap.years && j.heatmap.years.length) {
+    if (hasHeat) {
       var hm = j.heatmap;
       var mx = hm.max || 0;
       var cells = hm.cells || {};
       var MO = ['jan','fev','mar','abr','mai','jun',
                 'jul','ago','set','out','nov','dez'];
       html += '<div class="cart-sec-head"><h3>🔥 Recebido por mês</h3></div>' +
+        // [v2.1.5] the dim wrapper — see the type pills above.
+        '<div class="prov-heat-wrap' + (_provFilterState.type ? ' is-dimmed' : '') + '"' +
+        (_provFilterState.type
+          ? ' title="O heatmap soma TODOS os tipos de provento — o filtro de tipo vale só para a tabela de eventos abaixo"'
+          : '') + '>' +
         '<div class="cart-table-wrap"><table class="val-table prov-heat"><thead><tr>' +
         '<th>Ano</th>' +
         MO.map(function(m) { return '<th class="th-num">' + m + '</th>'; }).join('') +
@@ -12249,14 +12702,19 @@ function initCarteiraPage() {
             yearTotal += v;
             var pct = mx > 0
               ? Math.round(14 + 62 * Math.min(1, v / mx)) : 30;
-            return '<td class="prov-heat-cell" style="background:color-mix(' +
+            // [v2.1.5] the paid cell is a DRILL-DOWN now: one click
+            // filters the events table to this year+month (the title
+            // says so — discoverability without new chrome).
+            return '<td class="prov-heat-cell is-click" style="background:color-mix(' +
               'in srgb, var(--color-success) ' + pct + '%, transparent)"' +
-              ' title="' + y + ' · ' + MO[mi] + ': ' + provHeatBRL(v) + '">' +
+              ' data-hmy="' + esc(String(y)) + '" data-hmm="' + mi + '"' +
+              ' title="' + y + ' · ' + MO[mi] + ': ' + provHeatBRL(v) +
+              ' — clique para filtrar a tabela de eventos">' +
               provHeatShort(v) + '</td>';
           }).join('');
           return '<tr><td class="cart-name"><b>' + esc(String(y)) + '</b></td>' +
             tds + '<td class="val-val"><b>' + provHeatBRL(yearTotal) + '</b></td></tr>';
-        }).join('') + '</tbody></table></div>';
+        }).join('') + '</tbody></table></div></div>';
     }
     // [v2.0.19] The events-year selector (the user's ask: "there is an
     // unnecessary scroll there, instead we can have like Tudo, auto
@@ -12264,11 +12722,28 @@ function initCarteiraPage() {
     // scroll is GONE (the table renders full length inside the page's
     // own flow); the selector rides the header (server-filtered, the
     // same flight token).
-    if ((j.events || []).length || (j.events_years || []).length) {
-      html += '<div class="cart-sec-head"><h3>📋 Eventos recebidos' +
-        (j.events_total > j.events.length
-          ? ' <span class="muted">(mostrando ' + j.events.length + ' de ' +
-            j.events_total + ')</span>' : '') + '</h3>' +
+    if (hasEvents) {
+      // [v2.1.5] the client-side filters (type pills + heatmap drill-down
+      // month) compose with the server-side year selector: the month
+      // filter matches the PAY date (the heatmap's own aggregation key),
+      // the count line reads "(filtro: N de M)" while a filter is on.
+      var evRows = provFilteredEvents(j.events || []);
+      var evNote = '';
+      if (_provFilterState.type || _provFilterState.month) {
+        evNote = ' <span class="muted">(filtro: ' + evRows.length + ' de ' +
+          (j.events || []).length + ')</span>';
+      } else if (j.events_total > j.events.length) {
+        evNote = ' <span class="muted">(mostrando ' + j.events.length + ' de ' +
+          j.events_total + ')</span>';
+      }
+      // the "mar/2026 ✕" clear chip beside the year selector (the
+      // drill-down's own undo — one click back to the whole year).
+      var hmChip = _provFilterState.month
+        ? '<button class="prov-hm-chip" data-hmclear="1" ' +
+          'title="Limpar o filtro de mês (o seletor de ano segue como está)">' +
+          fmtMonth(_provFilterState.month) + ' ✕</button>'
+        : '';
+      html += '<div class="cart-sec-head"><h3>📋 Eventos recebidos' + evNote + '</h3>' +
         '<label class="cart-year-picker">Ano ' +
         '<select id="prov-year-sel">' +
         '<option value="">' + (j.events_year ? 'Tudo' : 'Tudo ✓') + '</option>' +
@@ -12276,41 +12751,286 @@ function initCarteiraPage() {
           var sel = (y === j.events_year) ? ' selected' : '';
           return '<option value="' + valEsc(y) + '"' + sel + '>' +
             valEsc(y) + '</option>';
-        }).join('') + '</select></label></div>' +
+        }).join('') + '</select></label>' + hmChip + '</div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
         '<th>Data com</th><th>Pagamento</th><th>Ticker</th><th>Tipo</th>' +
         '<th class="th-num">R$/ação</th><th class="th-num">Qtd na data</th>' +
         '<th class="th-num">Valor</th></tr></thead><tbody>' +
-        j.events.map(function(e) {
-          return '<tr>' +
-            '<td>' + esc(e.ex_br) + (e.future ? ' ' + flagHtml('⏳',
-              'Pagamento futuro — direito já garantido na data com.') : '') + '</td>' +
-            '<td>' + (e.pay_br ? esc(e.pay_br) : '—') + '</td>' +
-            // [v2.0.11] the ticker pill + Tipo badge (the Agenda's ask,
-            // on the twin table for the same reading).
-            '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(e.ticker) + '">' +
-              tkPillHtml(e.ticker) + '</a></td>' +
-            '<td>' + provTypeBadge(j, e.type_key, e.type) + '</td>' +
-            '<td class="val-val">' + esc(e.rate_br) +
-              (e.source === 'ddm' ? ' ' + flagHtml('🅓',
-                'Evento da agenda Dados de Mercado — fora do provents da B3.') : '') + '</td>' +
-            '<td class="val-val">' + esc(e.qty_br) +
-              (e.debit_br ? ' ' + flagHtml('🚨', 'Short na data com: ' + e.debit_br +
-                ' debitados (quem vende a descoberto paga o provento).') : '') + '</td>' +
-            '<td class="val-val">' + valNumHtml(e.valor_br) + '</td></tr>';
-        }).join('') + '</tbody></table></div>';
+        (evRows.length
+          ? evRows.map(function(e) {
+            return '<tr>' +
+              '<td>' + esc(e.ex_br) + (e.future ? ' ' + flagHtml('⏳',
+                'Pagamento futuro — direito já garantido na data com.') : '') + '</td>' +
+              '<td>' + (e.pay_br ? esc(e.pay_br) : '—') + '</td>' +
+              // [v2.0.11] the ticker pill + Tipo badge (the Agenda's ask,
+              // on the twin table for the same reading).
+              '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(e.ticker) + '">' +
+                tkPillHtml(e.ticker) + '</a></td>' +
+              '<td>' + provTypeBadge(j, e.type_key, e.type) + '</td>' +
+              '<td class="val-val">' + esc(e.rate_br) +
+                (e.source === 'ddm' ? ' ' + flagHtml('🅓',
+                  'Evento da agenda Dados de Mercado — fora do provents da B3.') : '') + '</td>' +
+              '<td class="val-val">' + esc(e.qty_br) +
+                (e.debit_br ? ' ' + flagHtml('🚨', 'Short na data com: ' + e.debit_br +
+                  ' debitados (quem vende a descoberto paga o provento).') : '') + '</td>' +
+              '<td class="val-val">' + valNumHtml(e.valor_br) + '</td></tr>';
+            }).join('')
+          : '<tr><td colspan="7"><span class="muted">Nenhum evento com este filtro.</span></td></tr>') +
+        '</tbody></table></div>';
     }
     if ((j.notes || []).length) {
       html += '<ul class="cart-notes-list">' +
         j.notes.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
         '</ul>';
     }
-    box.innerHTML = html;
+    pane.innerHTML = html;
     var yearSel = $('prov-year-sel');
     if (yearSel) yearSel.addEventListener('change', function() {
       st.provYear = yearSel.value || '';
       loadProventos();
     });
+    // [v2.1.5] the TYPE pills — a click re-renders THIS pane from the
+    // stashed payload (no refetch: the filter reads the rows the table
+    // already carries; "Todos" clears it).
+    pane.querySelectorAll('[data-provtype]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        var want = b.getAttribute('data-provtype') || '';
+        if (want === _provFilterState.type) return;
+        _provFilterState.type = want;
+        renderProvEventos(st.provLast);
+      });
+    });
+    // [v2.1.5] the HEATMAP DRILL-DOWN — the click sets the month filter
+    // (module state: it must survive the loadProventos re-render the
+    // year change triggers) and COMPOSES with the year selector: a
+    // different year switches the selector too (the table's 300-row
+    // server cap makes "Tudo" an unreliable source for old months);
+    // the same year re-renders from the stash.
+    pane.querySelectorAll('td[data-hmy]').forEach(function(cell) {
+      cell.addEventListener('click', function() {
+        var y = cell.getAttribute('data-hmy') || '';
+        var mi = parseInt(cell.getAttribute('data-hmm'), 10);
+        if (!y || isNaN(mi)) return;
+        _provFilterState.month = y + '-' + ('0' + (mi + 1)).slice(-2);
+        if (String(st.provYear || '') !== y) {
+          st.provYear = y;
+          loadProventos();
+        } else {
+          renderProvEventos(st.provLast);
+        }
+      });
+    });
+    var hmClear = pane.querySelector('[data-hmclear]');
+    if (hmClear) hmClear.addEventListener('click', function() {
+      _provFilterState.month = '';
+      renderProvEventos(st.provLast);
+    });
+  }
+
+  // [v2.1.5] the events-table client filter — type pill + drill-down
+  // month ("AAAA-MM" on the PAY date, the heatmap's own key).
+  function provFilteredEvents(rows) {
+    var type = _provFilterState.type;
+    var month = _provFilterState.month;
+    if (!type && !month) return rows;
+    return rows.filter(function(e) {
+      if (type && e.type_key !== type) return false;
+      if (month && String(e.pay_date || '').slice(0, 7) !== month) return false;
+      return true;
+    });
+  }
+
+  // ── [v2.1.5] 🔮 Proventos → Previsão sub-tab — the cash calendar ──────
+  //    (the user's ask: "when does money land in the next quarter, and
+  //    how much" — the AGENDA payload's own forecast block, one payload
+  //    two reads: the 30/60/90-day windows + the dated rows sorted by
+  //    payment date, firm vs estimado, per account).
+  function loadProvPrevisao() {
+    var pane = $('cart-prov-previsao');
+    if (!pane) return;
+    // its own flight token (the sub-tab shares the pane with two other
+    // loaders — a slow account-A flight can't paint account B's calendar).
+    var gen = (st.provFcGen = (st.provFcGen || 0) + 1);
+    var wantScope = scopeStr();
+    pane.innerHTML = '<span class="loading">⏳ Montando a previsão…</span>';
+    api('GET', '/agenda?scope=' + encodeURIComponent(wantScope))
+      .then(function(res) {
+        if (gen !== st.provFcGen || scopeStr() !== wantScope) return;
+        renderProvPrevisao(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
+      })
+      .catch(function(err) {
+        if (gen !== st.provFcGen || scopeStr() !== wantScope) return;
+        renderProvPrevisao({ _error: 'Erro: ' + err.message });
+      });
+  }
+
+  function renderProvPrevisao(j) {
+    var pane = $('cart-prov-previsao');
+    if (!pane) return;
+    if (j._error) {
+      pane.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+      return;
+    }
+    // the honest empty states (the agenda's own early-returns — no
+    // forecast block rides them; "no_rows" falls through to the
+    // friendlier "Nada à frente" below).
+    if (j.empty && j.empty !== 'no_rows') {
+      var eMsg = j.empty === 'no_users'
+        ? 'Crie um usuário e uma conta para começar.'
+        : j.empty === 'no_accounts' ? 'Crie uma conta para começar.'
+        : 'Registre transações para ver a previsão de recebimentos.';
+      pane.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
+        '<p>' + eMsg + '</p></div>';
+      return;
+    }
+    var fc = j.forecast || null;
+    if (!fc || !(fc.rows || []).length) {
+      pane.innerHTML = '<div class="cart-empty"><h3>Nada à frente</h3>' +
+        '<p>Nenhum pagamento com data à vista para os tickers que este ' +
+        'escopo mantém — a previsão cresce quando as empresas anunciam.</p></div>';
+      return;
+    }
+    // the three window KPIs (30/60/90 dias — the net that lands in each
+    // window; the tooltip carries the count + how many are firm).
+    var wk = function(days) {
+      var w = (fc.windows || {})[String(days)] || {};
+      return {
+        label: days + ' dias',
+        value: w.net_br || 'R$ 0,00',
+        tooltip: (w.count || 0) + ' pagamento(s) · ' + (w.firm || 0) +
+          ' com direito garantido (data com passada)'
+      };
+    };
+    var html = kpiCardsHtml([wk(30), wk(60), wk(90)]);
+    // the overdue tail (payments whose date already passed but stayed in
+    // the forecast — the Agenda's 📥 Recebimentos owns the reconciliation).
+    var od = fc.overdue || {};
+    if (od.count > 0 && od.net_br) {
+      html += '<div class="home-note">⏳ ' + od.count +
+        ' pagamento(s) com data já passada ainda não confirmado(s) — ' +
+        valNumHtml(od.net_br) + ' (confira em 📅 Agenda → 📥 Recebimentos).</div>';
+    }
+    // the dated table (sorted by payment date — the payload's own order).
+    html += '<div class="cart-sec-head"><h3>📅 Próximos pagamentos' +
+      (fc.rows_total > fc.rows.length
+        ? ' <span class="muted">(mostrando ' + fc.rows.length + ' de ' +
+          fc.rows_total + ')</span>' : '') + '</h3></div>' +
+      '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+      '<th>Data pagamento</th><th>Ticker</th><th>Conta</th>' +
+      '<th class="th-num">Quantidade</th><th class="th-num">DPA</th>' +
+      '<th class="th-num">Líquido</th><th>Situação</th></tr></thead><tbody>' +
+      fc.rows.map(function(r) {
+        // the Líquido: net_br arrives "R$ X,XX" (a short's payable can
+        // read "R$ -X,XX") — valNumHtml already paints the negative red;
+        // a SHORT's own row reads the warm tint + the A PAGAR status.
+        var net = valNumHtml(r.net_br);
+        var stCell;
+        if (r.short) {
+          stCell = '<b class="val-neg" title="' + valEsc(r.status ||
+            'Vendido a descoberto na data com — quem está short PAGA o provento') +
+            '">A PAGAR (short)</b>';
+        } else if (r.firm) {
+          stCell = '<span title="' + valEsc(r.status ||
+            'Direito garantido — a data com já passou') + '">✅ direito garantido</span>';
+        } else {
+          stCell = '<span class="muted" title="' + valEsc(r.status ||
+            'Estimado — aguardando assembleia/publicação') + '">🔵 estimado</span>';
+        }
+        return '<tr' + (r.short ? ' class="liq-thin"' : '') + '>' +
+          '<td><b>' + esc(r.pay_br || r.pay || '—') + '</b></td>' +
+          '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+            tkPillHtml(r.ticker) + '</a> ' +
+            provTypeBadge(j, r.type_key, r.type) + '</td>' +
+          '<td class="cart-name" title="' + esc(r.account) + '">' + esc(r.account) + '</td>' +
+          '<td class="val-val">' + esc(r.qty_br) + '</td>' +
+          '<td class="val-val">' + esc(r.rate_br) + '</td>' +
+          '<td class="val-val">' + net + '</td>' +
+          '<td>' + stCell + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+    pane.innerHTML = html;
+  }
+
+  // ── [v2.1.5] 🌱 Proventos → Sustentabilidade sub-tab — the payout ×
+  //    lucro × FCO read of the CURRENTLY-HELD book (every payer wearing
+  //    the coverage badge, weighted by the position — a red badge on 2%
+  //    of the book is not the same risk as on 25%).
+  function loadProvSust() {
+    var pane = $('cart-prov-sust');
+    if (!pane) return;
+    var gen = (st.provSustGen = (st.provSustGen || 0) + 1);
+    var wantScope = scopeStr();
+    pane.innerHTML = '<span class="loading">⏳ Calculando sustentabilidade…</span>';
+    api('GET', '/sustentabilidade?scope=' + encodeURIComponent(wantScope))
+      .then(function(res) {
+        if (gen !== st.provSustGen || scopeStr() !== wantScope) return;
+        renderProvSust(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
+      })
+      .catch(function(err) {
+        if (gen !== st.provSustGen || scopeStr() !== wantScope) return;
+        renderProvSust({ _error: 'Erro: ' + err.message });
+      });
+  }
+
+  function renderProvSust(j) {
+    var pane = $('cart-prov-sust');
+    if (!pane) return;
+    if (j._error) {
+      pane.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+      return;
+    }
+    if (j.empty) {
+      var msg = j.empty === 'no_users' ? 'Crie um usuário e uma conta para começar.'
+        : j.empty === 'no_accounts' ? 'Crie uma conta para começar.'
+        : j.empty === 'no_txs' ? 'Registre transações para ver a sustentabilidade dos proventos.'
+        : j.empty === 'no_positions'
+          ? 'Nenhuma posição aberta — a sustentabilidade lê o que você mantém.'
+          : 'Sem dados de payout/lucro para os ativos em carteira — sincronize ' +
+            'as fontes fundamentalistas e tente de novo.';
+      pane.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
+        '<p>' + msg + '</p></div>';
+      return;
+    }
+    var c = j.counts || {};
+    var html = '<div class="home-note">🎯 <b>' + (c.vermelho || 0) + ' de ' +
+      (c.total || 0) + '</b> em vermelho · <b>' + (c.verde || 0) + '</b> verdes' +
+      ' <span class="muted">(payout = DPA ÷ lucro por ação — o peso é o da posição)</span></div>';
+    var rows = j.rows || [];
+    if (rows.length) {
+      html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<th>Ticker</th><th>Nome</th><th class="th-num">Peso</th>' +
+        '<th title="O veredicto do payout × lucro × FCO — passe o mouse">Sustentabilidade</th>' +
+        '<th class="th-num" title="DPA ÷ lucro por ação (12 meses)">Payout</th>' +
+        '<th class="th-num" title="Distribuição estimada ÷ fluxo de caixa operacional">Cobertura FCO</th>' +
+        '<th class="th-num">Lucro 12m</th>' +
+        '<th class="th-num">Recebido 12m</th></tr></thead><tbody>' +
+        rows.map(function(r) {
+          return '<tr>' +
+            '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+              tkPillHtml(r.ticker) + '</a></td>' +
+            '<td class="cart-name" title="' + esc(r.note || r.name) + '">' + esc(r.name) + '</td>' +
+            '<td class="val-val">' + esc(r.weight_br || '—') + '</td>' +
+            '<td>' + (r.has_data ? sustBadgeHtml(r.badge, r.note)
+                                : sustBadgeHtml(null, r.note)) + '</td>' +
+            '<td class="val-val">' + (r.payout_br ? valNumHtml(r.payout_br)
+              : '<span class="muted">—</span>') + '</td>' +
+            '<td class="val-val">' + (r.cobertura_fco_br ? esc(r.cobertura_fco_br)
+              : '<span class="muted">—</span>') + '</td>' +
+            '<td class="val-val">' + (r.lucro_liquido_br ? valNumHtml(r.lucro_liquido_br)
+              : '<span class="muted">—</span>') + '</td>' +
+            '<td class="val-val">' + (r.recv12_br ? valNumHtml(r.recv12_br)
+              : '<span class="muted">—</span>') + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    if ((j.missing_quotes || []).length) {
+      html += '<p class="cart-note-line">ℹ️ Sem cotação para ' +
+        esc(j.missing_quotes.join(', ')) + ' — fora dos pesos acima.</p>';
+    }
+    if ((j.notes || []).length) {
+      html += '<ul class="cart-notes-list">' +
+        j.notes.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+        '</ul>';
+    }
+    pane.innerHTML = html;
   }
 
   // ── 💰 Caixa: aportes/retiradas + o saldo [v2.0.9] ──────────────────────
@@ -12963,6 +13683,122 @@ function initCarteiraPage() {
       });
   }
 
+  // ── 🏢 Eventos corporativos: a Central de eventos (v2.1.5) ───────────
+  function loadEvents() {
+    var box = $('cart-events');
+    if (!box) return;
+    // the same flight token as loadAgenda (a slow account-A response
+    // can never paint account B's pane).
+    var gen = (st.eventsGen = (st.eventsGen || 0) + 1);
+    box.innerHTML = '<span class="loading">⏳ Montando a linha do tempo…</span>';
+    api('GET', '/events?scope=' + encodeURIComponent(scopeStr()))
+      .then(function(res) {
+        if (gen !== st.eventsGen) return;
+        renderEvents(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
+      })
+      .catch(function(err) {
+        if (gen !== st.eventsGen) return;
+        renderEvents({ _error: 'Erro: ' + err.message });
+      });
+  }
+
+  // [v2.1.5] THE AUDIT TABLE — one row per corporate action that
+  // touched the PM: what it was (Evento + the ratio), the before →
+  // after of quantidade · PM · custo total, and the cost-preservation
+  // check (✓ the qty×PM invariance held · ⚠ it moved — a wrong-factor
+  // entry; rights are ✓ by construction, inplit migrates the cost to
+  // the target ticker so it reads "—"). The ⚠ rows wear the liq-thin
+  // warm tint (the attention tint — the same reason the Liquidez
+  // table's thin rows grew their own class in F5), the warnings ride
+  // the ✓/⚠ cell's own tooltip.
+  function renderEvents(j) {
+    var box = $('cart-events');
+    if (!box) return;
+    if (j._error) {
+      box.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+      return;
+    }
+    if (j.empty) {
+      var msg = j.empty === 'no_users'
+        ? 'Crie um usuário e uma conta para começar.'
+        : j.empty === 'no_accounts' ? 'Crie uma conta para começar.'
+        : j.empty === 'no_txs'
+          ? 'Registre transações para ver o histórico de eventos corporativos.'
+          : 'Nenhum evento corporativo registrado — os desdobramentos, ' +
+            'grupamentos e bonificações que você registrar nas transações ' +
+            'aparecem aqui.';
+      box.innerHTML = '<div class="cart-empty"><h3>💡 Sem eventos ainda</h3>' +
+        '<p>' + msg + '</p></div>' +
+        ((j.notes || []).length
+          ? '<ul class="cart-notes-list">' +
+            j.notes.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+            '</ul>'
+          : '');
+      return;
+    }
+    var rows = j.rows || [];
+    var html = kpiCardsHtml([
+      { label: 'Total de eventos', value: String(j.rows_total != null ? j.rows_total : rows.length),
+        tooltip: 'Eventos corporativos no escopo — desdobramentos, ' +
+                 'grupamentos, bonificações, subscritos e inplits' },
+      { label: 'Com avisos', value: '⚠ ' + (j.warn_count || 0),
+        tooltip: 'Eventos com ⚠ — custo total que mudou no evento, fator ' +
+                 'com muitos decimais ou evento sobre posição zerada' },
+    ]);
+    if (rows.length) {
+      html += '<div class="cart-sec-head"><h3>🏢 Linha do tempo' +
+        (j.rows_total > rows.length
+          ? ' <span class="muted">(mostrando ' + rows.length + ' de ' +
+            j.rows_total + ')</span>' : '') + '</h3></div>' +
+        '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<th>Data</th><th>Ticker</th><th>Evento</th><th>Conta</th>' +
+        '<th class="th-num" title="Quantidade antes → depois do evento">Quantidade</th>' +
+        '<th class="th-num" title="Preço médio antes → depois">PM</th>' +
+        '<th class="th-num" title="Custo total (qtd × PM) antes → depois — invariante em desdobramento/grupamento/bonificação">Custo total</th>' +
+        '<th class="th-num" title="✓ o custo total foi preservado · ⚠ mudou (confira o fator) — passe o mouse para os avisos">✓/⚠</th>' +
+        '</tr></thead><tbody>' +
+        rows.map(function(r) {
+          var tip = (r.warnings || []).join(' · ');
+          if (r.note) tip = tip ? tip + ' · ' + r.note : r.note;
+          var keepCell;
+          if (r.keeps_cost === true) {
+            keepCell = '<span class="val-pos" title="Custo total preservado ✓' +
+              (tip ? ' · ' + valEsc(tip) : '') + '">✓</span>';
+          } else if (r.keeps_cost === false) {
+            keepCell = '<span class="val-neg" title="' + valEsc(tip ||
+              'O custo total mudou no evento') + '">⚠ custo mudou</span>';
+          } else {
+            keepCell = '<span class="muted" title="' +
+              valEsc(tip || 'Sem verificação — subscrito/inplit têm sua ' +
+                'própria invariância') + '">—</span>';
+          }
+          return '<tr' + ((r.warnings || []).length ? ' class="liq-thin"' : '') + '>' +
+            '<td><b>' + esc(r.date_br || r.date || '—') + '</b></td>' +
+            '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+              tkPillHtml(r.ticker) + '</a></td>' +
+            '<td title="' + valEsc(tip || r.action_label || '') + '">' +
+              esc(r.action_label || r.action || '—') +
+              (r.ratio_br ? ' <span class="muted">(' + esc(r.ratio_br) + ')</span>' : '') +
+            '</td>' +
+            '<td class="cart-name" title="' + esc(r.account) + '">' + esc(r.account) + '</td>' +
+            '<td class="val-val">' + esc(r.qty_before_br || '—') + ' → <b>' +
+              esc(r.qty_after_br || '—') + '</b></td>' +
+            '<td class="val-val">' + esc(r.pm_before_br || '—') + ' → <b>' +
+              esc(r.pm_after_br || '—') + '</b></td>' +
+            '<td class="val-val">' + ((r.cost_before_br || r.cost_after_br)
+              ? esc(r.cost_before_br || '—') + ' → <b>' + esc(r.cost_after_br || '—') + '</b>'
+              : '<span class="muted">—</span>') + '</td>' +
+            '<td class="val-val">' + keepCell + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    if ((j.notes || []).length) {
+      html += '<ul class="cart-notes-list">' +
+        j.notes.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+        '</ul>';
+    }
+    box.innerHTML = html;
+  }
+
   // ── 📈 Evolução: curve + TWR/XIRR vs CDI/IBOV (roadmap 4) ─────────────
   function loadPerf() {
     var box = $('cart-perf');
@@ -12999,6 +13835,39 @@ function initCarteiraPage() {
         '<p>Registre transações para ver a evolução do patrimônio.</p></div>';
       return;
     }
+    // [v2.1.5] THE SUB-TAB BAR — the Evolução view reads in TWO passes
+    // now: 📈 Curva (the old single flow — KPIs + the patrimônio × CDI
+    // × IBOV × S&P 500 curve, untouched) and 🧮 Atribuição (the per-
+    // ticker return split: preço + realizado + proventos, in R$ and
+    // p.p. — its own lazy fetch off /attribution). The active sub-tab
+    // rides st.perfTab (the st.provTab precedent); a switch re-runs
+    // loadPerf so the active pane mounts while VISIBLE (Chart.js on a
+    // hidden canvas is a zero-size mount — the switch back re-renders
+    // anyway, the same lazy-refetch cadence every view pill uses).
+    var tab = st.perfTab || 'curva';
+    var pill = function(key, label, tip) {
+      return '<button class="cart-pill' + (tab === key ? ' is-active' : '') +
+        '" data-perftab="' + key + '" title="' + esc(tip) + '">' + label + '</button>';
+    };
+    box.innerHTML =
+      '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Evolução">' +
+      pill('curva', '📈 Curva',
+        'O patrimônio × CDI × IBOV × S&P 500 ao longo do tempo') +
+      pill('attr', '🧮 Atribuição',
+        'O retorno total aberto por ativo — preço (não realizado), realizado e proventos') +
+      '</div></div>' +
+      '<div id="cart-perf-curva" class="cart-view"' +
+        (tab === 'curva' ? '' : ' hidden') + '></div>' +
+      '<div id="cart-perf-attr" class="cart-view"' +
+        (tab === 'attr' ? '' : ' hidden') + '></div>';
+    box.querySelectorAll('[data-perftab]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        if (b.getAttribute('data-perftab') === (st.perfTab || 'curva')) return;
+        st.perfTab = b.getAttribute('data-perftab');
+        loadPerf();
+      });
+    });
+    var curva = $('cart-perf-curva');
     var html = kpiCardsHtml(j.kpis);
     if ((j.curve || {}).labels && j.curve.labels.length > 1) {
       html += '<div class="cart-sec-head"><h3>📈 Patrimônio × CDI × IBOV × S&P 500</h3></div>' +
@@ -13007,7 +13876,10 @@ function initCarteiraPage() {
     html += '<ul class="cart-notes-list">' +
       (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
       '</ul>';
-    box.innerHTML = html;
+    curva.innerHTML = html;
+    // the Atribuição pane loads its own payload; the curva chart mounts
+    // only while its pane is the visible one (below).
+    if (tab === 'attr') { loadPerfAttr(); return; }
 
     // The curve chart — the vendored Chart.js, the page's theme colors
     // (the company pages' renderValChart conventions, simplified for a
@@ -13096,6 +13968,109 @@ function initCarteiraPage() {
         },
       },
     });
+  }
+
+  // ── [v2.1.5] 📈 Evolução → Atribuição — the per-ticker return split ───
+  function loadPerfAttr() {
+    var pane = $('cart-perf-attr');
+    if (!pane) return;
+    var gen = (st.attrGen = (st.attrGen || 0) + 1);
+    var wantScope = scopeStr();
+    pane.innerHTML = '<span class="loading">⏳ Calculando a atribuição…</span>';
+    api('GET', '/attribution?scope=' + encodeURIComponent(wantScope))
+      .then(function(res) {
+        if (gen !== st.attrGen || scopeStr() !== wantScope) return;
+        renderPerfAttr(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
+      })
+      .catch(function(err) {
+        if (gen !== st.attrGen || scopeStr() !== wantScope) return;
+        renderPerfAttr({ _error: 'Erro: ' + err.message });
+      });
+  }
+
+  function renderPerfAttr(j) {
+    var pane = $('cart-perf-attr');
+    if (!pane) return;
+    if (j._error) {
+      pane.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+      return;
+    }
+    if (j.empty) {
+      pane.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
+        '<p>Registre transações para ver a atribuição de retorno por ativo.</p></div>';
+      return;
+    }
+    var t = j.totals || {};
+    // [v2.1.5] the totals strip — a kpi-card row with SIGNED values
+    // (signedHtml reads green/red off the leading sign — the renderer
+    // every signed BR string wears elsewhere); the TAXAS card is a memo
+    // (already inside the PM and the realizado — never double-counted,
+    // the payload's own note).
+    var attrKpi = function(label, value, tip) {
+      return '<div class="kpi-card"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' +
+        '<div class="kpi-label"><span class="kpi-label-txt">' + esc(label) + '</span>' +
+        (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
+        '<div class="kpi-value">' + signedHtml(value) + '</div></div>';
+    };
+    var html = '<div class="cart-kpis"><div class="kpi-grid">' +
+      attrKpi('Preço (não realizado)', t.price_br,
+        '(Cotação − PM) × quantidade em carteira — o que ainda não foi realizado') +
+      attrKpi('Realizado', t.realized_br,
+        'O que as vendas já apuraram contra o PM (taxas das vendas incluídas)') +
+      attrKpi('Proventos', t.prov_br,
+        'O que caiu de dividendos/JCP/rendimentos (JCP já líquido do IRRF)') +
+      attrKpi('Taxas (memo)', t.fees_br,
+        'Linha de memória — já dentro do PM (compras) e do realizado (vendas); somar de novo seria contar duas vezes') +
+      attrKpi('TOTAL', t.total_br,
+        'Preço + realizado + proventos — o retorno total do livro') +
+      '</div></div>';
+    var rows = j.rows || [];
+    if (rows.length) {
+      html += '<div class="cart-sec-head"><h3>🧮 Atribuição por ativo</h3></div>' +
+        '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<th>Ticker</th>' +
+        '<th class="th-num" title="Valor de mercado da posição aberta">Valor</th>' +
+        '<th class="th-num" title="(Cotação − PM) × quantidade — o não realizado">Preço</th>' +
+        '<th class="th-num" title="O que as vendas já apuraram contra o PM">Realizado</th>' +
+        '<th class="th-num" title="Proventos recebidos (JCP já líquido do IRRF)">Proventos</th>' +
+        '<th class="th-num" title="Linha de memória — já dentro do PM e do realizado">Taxas</th>' +
+        '<th class="th-num" title="Preço + realizado + proventos">Total</th>' +
+        '<th class="th-num" title="A fatia do retorno total do livro">% do total</th>' +
+        '</tr></thead><tbody>' +
+        rows.map(function(r) {
+          return '<tr>' +
+            '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+              tkPillHtml(r.ticker) + '</a></td>' +
+            '<td class="val-val">' + (r.open && r.value_br && r.value_br !== '—'
+              ? valNumHtml(r.value_br) : '<span class="muted">—</span>') + '</td>' +
+            '<td class="val-val">' + signedHtml(r.price_ret_br) + '</td>' +
+            '<td class="val-val">' + signedHtml(r.realized_br) + '</td>' +
+            '<td class="val-val">' + (r.prov_br && r.prov_br !== '—'
+              ? valNumHtml(r.prov_br) : '<span class="muted">—</span>') + '</td>' +
+            '<td class="val-val"><span class="muted">' + esc(r.fees_br || '—') + '</span></td>' +
+            '<td class="val-val"><b>' + signedHtml(r.total_br) + '</b></td>' +
+            '<td class="val-val">' + esc(r.pp_br || '—') + '</td></tr>';
+        }).join('') +
+        '</tbody><tfoot><tr class="cart-total">' +
+        '<td>Total</td><td></td>' +
+        '<td class="val-val">' + signedHtml(t.price_br) + '</td>' +
+        '<td class="val-val">' + signedHtml(t.realized_br) + '</td>' +
+        '<td class="val-val">' + valNumHtml(t.prov_br) + '</td>' +
+        '<td class="val-val"><span class="muted">' + esc(t.fees_br || '—') + '</span></td>' +
+        '<td class="val-val"><b>' + signedHtml(t.total_br) + '</b></td>' +
+        '<td></td></tr></tfoot></table></div>';
+    }
+    if ((j.missing_quotes || []).length) {
+      html += '<p class="cart-note-line">ℹ️ Sem cotação para ' +
+        esc(j.missing_quotes.join(', ')) +
+        ' — o preço (não realizado) dessas linhas lê "—".</p>';
+    }
+    if ((j.notes || []).length) {
+      html += '<ul class="cart-notes-list">' +
+        j.notes.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+        '</ul>';
+    }
+    pane.innerHTML = html;
   }
 
   // ── 🥧 Alocação: weights + HHI (roadmap 6) ────────────────────────────
@@ -13190,6 +14165,65 @@ function initCarteiraPage() {
             '<td class="val-val">' + (r.profit_br ? signedHtml(r.profit_br) : '<span class="muted">—</span>') + '</td></tr>';
         }).join('') + '</tbody></table></div></div>';
     }
+    // [v2.1.5] 🎯 META — the target-allocation planner (the user's ask:
+    // "an editable target % per ticker, current vs target deviation in
+    // p.p., estimated R$ to rebalance, a proposed buy/sell list"), a
+    // SECTION under the 🎯 Por ativo table (the 💧 Liquidez precedent —
+    // its own heading, not a sub-tab). The payload's meta block is null
+    // until the user sets the first target — the hint line invites it.
+    var meta = j.meta || null;
+    if (meta && (meta.rows || []).length) {
+      var mtRows = meta.rows;
+      var mt = meta;   // the one-letter alias the summary line reads
+      html += '<div class="cart-sec-head"><h3>🎯 Meta</h3></div>' +
+        '<div class="home-note"><b>Metas: ' + esc(mt.sum_target_br) + '</b>' +
+        ' · Sem meta: ' + esc(mt.leftover_pct_br) +
+        ' · Comprar ' + valNumHtml(mt.buy_total_br) +
+        ' · Vender ' + valNumHtml(mt.sell_total_br) + '</div>' +
+        '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<th>Ticker</th>' +
+        '<th class="th-num" title="O peso-alvo do ticker (0–100%). Vazio remove a meta">Meta %</th>' +
+        '<th class="th-num">Atual</th>' +
+        '<th class="th-num" title="Meta − peso atual (pontos percentuais)">Desvio</th>' +
+        '<th class="th-num" title="O R$ para bater a meta (positivo compra, negativo vende)">Ajuste</th>' +
+        '<th class="th-num" title="A quantidade aproximada na cotação de agora">Qtd aprox</th>' +
+        '<th>Ação</th></tr></thead><tbody>' +
+        mtRows.map(function(r) {
+          var action;
+          if (r.action === 'comprar') {
+            action = '<span class="cart-type is-buy" title="Comprar para encostar na meta">comprar</span>';
+          } else if (r.action === 'vender') {
+            action = '<span class="cart-type is-sell" title="Vender para encostar na meta">vender</span>';
+          } else {
+            action = '<span class="muted">—</span>';
+          }
+          return '<tr>' +
+            '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+              tkPillHtml(r.ticker) + '</a></td>' +
+            '<td class="val-val"><input type="number" min="0" max="100" step="0.5" ' +
+              'class="meta-input" data-meta-tk="' + esc(r.ticker) + '" inputmode="decimal" ' +
+              'placeholder="—"' +
+              (r.target === null || r.target === undefined
+                ? '' : ' value="' + esc(String(r.target)) + '"') +
+              ' title="Edite o peso-alvo (%) e Enter/blur salva; vazio remove a meta"></td>' +
+            '<td class="val-val">' + esc(r.current_br || '—') + '</td>' +
+            '<td class="val-val">' + esc(r.dev_pp_br || '—') + '</td>' +
+            '<td class="val-val">' + (r.delta_br && r.delta_br !== '—'
+              ? signedHtml(r.delta_br) : '<span class="muted">—</span>') + '</td>' +
+            '<td class="val-val">' + esc(r.qty_hint_br || '—') + '</td>' +
+            '<td>' + action + '</td></tr>';
+        }).join('') + '</tbody></table></div>' +
+        (mt.note ? '<p class="cart-note-line">' + esc(mt.note) + '</p>' : '') +
+        '<div class="cart-toolbar" style="margin-top:var(--space-3)">' +
+        '<button class="cart-btn" data-metasim="1" ' +
+          'title="Abrir o simulador \u201ce se\u201d com as compras/vendas propostas pré-preenchidas — informe os preços e simule (nada é lançado)">' +
+          '▶ Simular no \u201ce se\u201d</button></div>';
+    } else {
+      // the payload carries no targets yet — the hint line invites the
+      // first one right where the inputs will appear.
+      html += '<div class="cart-sec-head"><h3>🎯 Meta</h3></div>' +
+        '<p class="cart-note-line">🎯 Defina a primeira meta % de um ticker acima para montar o plano de rebalanceamento.</p>';
+    }
     // [v2.1.4] 💧 LIQUIDEZ / PRAZO DE SAÍDA (the roadmap item): each
     // position's value as a % of the 20/60-day average traded volume +
     // the days to exit at 5/10/20% participation — the thin-B3-name
@@ -13211,7 +14245,12 @@ function initCarteiraPage() {
         '<th class="th-num" title="O mesmo, a 20% de participação">Dias @20%</th>' +
         '</tr></thead><tbody>' +
         liq.rows.map(function(r) {
-          return '<tr' + (r.thin ? ' class="ir-paid-row"' : '') + '>' +
+          // [v2.1.5 · F5] the thin (risky) rows wear their OWN tint now:
+          // the borrowed .ir-paid-row DIMMED them (opacity .78 — the
+          // paid-IR-months language), which reads as "less important"
+          // exactly where the ⚠️ asks for ATTENTION. The .liq-thin class
+          // paints the warm warning tint at full opacity instead.
+          return '<tr' + (r.thin ? ' class="liq-thin"' : '') + '>' +
             '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
               tkPillHtml(r.ticker) + '</a>' +
               (r.no_volume
@@ -13240,6 +14279,73 @@ function initCarteiraPage() {
     // other_tickers tooltip — mistral D-S2).
     mountAllocDonut('cart-alloc-ticker-chart', j.chart_ticker,
                     (j.chart_ticker || {}).other_tickers || []);
+    // [v2.1.5] 🎯 META wiring — each input's change (Enter/blur) PUTs
+    // /allocation/target ({ticker, target} — empty value ships JSON
+    // null = REMOVE) and the whole view re-reads (loadAlloc — the
+    // planner, the KPIs and the rings all re-derive from the one store).
+    box.querySelectorAll('.meta-input').forEach(function(inp) {
+      inp.addEventListener('change', function() {
+        var tk = inp.getAttribute('data-meta-tk');
+        var raw = String(inp.value || '').trim();
+        var target = raw === '' ? null : parseFloat(raw.replace(',', '.'));
+        if (target !== null && (isNaN(target) || target < 0 || target > 100)) {
+          window.alert('Meta inválida — informe 0 a 100 (%).');
+          return;
+        }
+        inp.disabled = true;
+        api('PUT', '/allocation/target', { ticker: tk, target: target })
+          .then(function(res) {
+            if (!res.ok) {
+              inp.disabled = false;
+              window.alert((res.j && res.j._error) || 'Erro ao salvar a meta.');
+              return;
+            }
+            loadAlloc();
+          })
+          .catch(function() {
+            inp.disabled = false;
+            window.alert('Erro de rede.');
+          });
+      });
+    });
+    var simBtn = box.querySelector('[data-metasim]');
+    if (simBtn) simBtn.addEventListener('click', function() {
+      metaSimWhatIf(j.meta);
+    });
+  }
+
+  // [v2.1.5] ▶ "Simular no e se" — the planner's proposed buy/sell list
+  // pre-fills the what-if simulator's OWN form (the 🧪 Simular modal's
+  // st.simRows, the same state renderSimForm reads — the least invasive
+  // hand-off: no internal simulator plumbing is touched). Each proposed
+  // row lands with ticker + operação + qtd aprox; the PRICE stays for
+  // the user to fill (it is the whole point of the what-if) and the
+  // modal's own msg line says so. The simulator is a MODAL, not a
+  // section of this page — "scroll to it and prefill its rows" is
+  // exactly what this does: opens it filled.
+  function metaSimWhatIf(meta) {
+    if (!meta || !(meta.rows || []).length) return;
+    var rows = [];
+    meta.rows.forEach(function(r) {
+      if (r.action !== 'comprar' && r.action !== 'vender') return;
+      if (!r.qty_hint) return;
+      rows.push({
+        ticker: r.ticker,
+        type: r.action === 'comprar' ? 'buy' : 'sell',
+        qty: String(r.qty_hint),
+        price: ''
+      });
+    });
+    if (!rows.length) {
+      window.alert('Nenhum ajuste proposto — as metas já estão em linha com a carteira.');
+      return;
+    }
+    openSimModal();          // builds the modal + one blank row…
+    st.simRows = rows;       // …the plan replaces it…
+    renderSimForm();          // …and re-renders the form rows.
+    var msg = $('cart-sim-msg');
+    if (msg) msg.textContent = 'Plano da 🎯 Meta: ' + rows.length +
+      ' operação(ões) pré-preenchidas — informe o PREÇO de cada linha e simule (nada é lançado).';
   }
 
   // [v2.0.12] One doughnut per canvas (the v2.0.10 leak fix rides —
@@ -15287,7 +16393,8 @@ function initCarteiraPage() {
       var views = { positions: 'cart-positions', txs: 'cart-txs',
                     proventos: 'cart-proventos', perf: 'cart-perf',
                     alloc: 'cart-alloc',
-                    caixa: 'cart-caixa', agenda: 'cart-agenda' };
+                    caixa: 'cart-caixa', agenda: 'cart-agenda',
+                    events: 'cart-events' };
       Object.keys(views).forEach(function(v) {
         var node = $(views[v]);
         if (node) node.hidden = v !== st.view;
@@ -15300,6 +16407,7 @@ function initCarteiraPage() {
       if (st.view === 'caixa') loadCaixa();
       if (st.view === 'proventos') loadProventos();
       if (st.view === 'agenda') loadAgenda();
+      if (st.view === 'events') loadEvents();
       if (st.view === 'perf') loadPerf();
       if (st.view === 'alloc') loadAlloc();
       return;
@@ -16238,7 +17346,8 @@ function initHomeManage() {
   // painel.layout = reset to what you see, not to a months-old order).
   var st = { layout: [], kpiKeys: [], kpis: [], cards: [], alerts: [],
              catalog: [], kpiCatalog: [], alertCatalog: [],
-             watch: [], watchCols: [], loaded: false, loadError: false };
+             watch: [], watchCols: [], loaded: false, loadError: false,
+             _lastSaved: [] };
 
   function msg(text) {
     var el = document.getElementById('home-manage-msg');
@@ -16337,9 +17446,15 @@ function initHomeManage() {
     });
     // the saved positions per id — the WHOLE point of this round: an
     // add/remove/reorder in the ⚙️ box must never move a placed card.
+    // [v2.1.5 · F4] the entry's OPTS ride the map too (the rebuild below
+    // re-creates every entry from scratch; without this a ⚙️ order
+    // mutation would silently drop a saved opts.rows).
     var posOf = {};
     (st.layout || []).forEach(function(e) {
-      if (e && e.id) posOf[e.id] = { row: e.row || 0, col: e.col || 0 };
+      if (e && e.id) {
+        posOf[e.id] = { row: e.row || 0, col: e.col || 0,
+                        opts: e.opts || null };
+      }
     });
     var next = { macro: 0, ticker: 0, ranking: 0, alert: 0 };
     var entries = [];
@@ -16348,13 +17463,17 @@ function initHomeManage() {
       if (seen[id]) return;
       seen[id] = true;
       var pos = posOf[id] || { row: 0, col: 0 };
-      entries.push({
+      var entry = {
         id: id,
         section: (id.split(':', 2)[0]) || 'macro',
         row: pos.row, col: pos.col,
         width: widthFor(id),
         height: heightFor(id),
-      });
+      };
+      // [v2.1.5 · F4] the opts ride the rebuilt entry, the same way
+      // row/col do (posOf above).
+      if (pos.opts) entry.opts = pos.opts;
+      entries.push(entry);
     }
     // PASS 1 — the saved flat order's SLOTS refill with each section's
     // next member (the in-place reorder).
@@ -16372,6 +17491,70 @@ function initHomeManage() {
       queues[sec].forEach(function(id) { pushEntry(id); });
     });
     st.layout = packPainelLayout(entries, homeGridCols(), true);
+  }
+
+  // [v2.1.5 · F3] THE TOOLBAR'S OWN HELPERS — clone/validate/body-build
+  // for the reset · undo · copy · paste row (rendered at the top of
+  // render()): a shallow per-entry clone (the entries' opts are never
+  // mutated in place — only replaced, so the shared reference is safe),
+  // the paste VALIDATOR (the JSON must parse into an array of objects
+  // each with a non-empty string `id` and a `section` in the four
+  // families; the kept keys are exactly the layout entry's own —
+  // {id, section, row, col, width, height, opts}; bad entries are
+  // ignored one by one, nothing valid = null), and the PUT body builder
+  // (painel.layout + the three legacy slices derived from it —
+  // painelDragCommit's own shape: every layout-level write keeps the
+  // seed fresh too).
+  function cloneLayout(src) {
+    return (src || []).map(function(x) {
+      var c = {};
+      for (var k in x) c[k] = x[k];
+      return c;
+    });
+  }
+
+  function parseLayoutJson(text) {
+    var arr;
+    try { arr = JSON.parse(String(text || '')); } catch (err) { return null; }
+    if (!Array.isArray(arr)) return null;
+    var families = { macro: true, ticker: true, ranking: true, alert: true };
+    var out = [];
+    arr.forEach(function(x) {
+      if (!x || typeof x !== 'object') return;
+      var id = typeof x.id === 'string' ? x.id : '';
+      var sec = typeof x.section === 'string' ? x.section : '';
+      if (!id || !families[sec]) return;
+      // the id's own prefix is the truth (painelDragCommit's rule) — a
+      // hand-edited section that disagrees with the id loses.
+      var pre = id.split(':', 2)[0];
+      if (families[pre]) sec = pre;
+      var entry = {
+        id: id,
+        section: sec,
+        row: parseInt(x.row, 10) || 0,
+        col: parseInt(x.col, 10) || 0,
+        width: x.width,
+        height: x.height,
+      };
+      if (x.opts && typeof x.opts === 'object') entry.opts = x.opts;
+      out.push(entry);
+    });
+    return out.length ? out : null;
+  }
+
+  function legacyBody(layout) {
+    return {
+      'painel.layout': layout,
+      'home.kpis': layout.filter(function(x) {
+        return x.id.indexOf('macro:') === 0;
+      }).map(function(x) { return x.id.slice(6); }),
+      'home.ticker_kpis': layout.filter(function(x) {
+        return x.id.indexOf('ticker:') === 0;
+      }).map(function(x) { return x.id.slice(7); }),
+      'home.cards': layout.filter(function(x) {
+        return x.id.indexOf('ranking:') === 0;
+      }).map(function(x) { return x.id.slice(8); }),
+    };
   }
 
   // [v2.1.0] saveLayout PUTs the flat painel.layout (the widget truth)
@@ -16398,6 +17581,16 @@ function initHomeManage() {
     if (!(st.layout && st.layout.length)) {
       syncLayoutFromLists();
     }
+    // [v2.1.5 · F3] THE ONE-LEVEL UNDO PUSH: the PRE-CHANGE truth is
+    // the last server-agreed layout (st._lastSaved — the ⚙️ mutations
+    // write st.layout BEFORE saving, so st.layout itself is already
+    // the NEW arrangement by the time it reaches here); after the push
+    // the marker advances to what THIS save writes, so the next change
+    // undoes back to exactly this point. Every ⚙️ save flows through
+    // here (order · sizes · linhas · columns) — one push point, one
+    // contract.
+    window.__pnlPushUndo(st._lastSaved || st.layout);
+    st._lastSaved = cloneLayout(st.layout);
     fetch('/api/webui/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -16522,6 +17715,35 @@ function initHomeManage() {
     return sizeSelect(id) + heightSelect(id);
   }
 
+  // [v2.1.5 · F4] THE RANKING "linhas" SELECT — how many rows the 🃏
+  // card SHOWS (opts.rows on the layout entry, 5 or 10; the default
+  // selection is 10 — a card with no opts yet shows everything the
+  // server ships, and the first pick writes the opts). A pasted/custom
+  // value outside 5/10 rides as its own option, the grip's own
+  // "(grip)" precedent from sizeSelect.
+  function rowsSelect(id) {
+    var cur = 0;
+    for (var i = 0; i < st.layout.length; i++) {
+      var le = st.layout[i];
+      if (le && le.id === id && le.opts) {
+        var r = parseFloat(le.opts.rows);
+        if (isFinite(r) && r >= 1 && r <= 20) cur = Math.round(r);
+      }
+    }
+    if (!cur) cur = 10;
+    var opts = '';
+    if (cur !== 5 && cur !== 10) {
+      opts += '<option value="' + cur + '" selected>' + cur +
+        ' linhas (custom)</option>';
+    }
+    opts += [5, 10].map(function(n) {
+      return '<option value="' + n + '"' + (n === cur ? ' selected' : '') +
+        '>' + n + ' linhas</option>';
+    }).join('');
+    return '<select class="hm-size-sel hm-rows-sel" data-hm-rows="' + esc(id) +
+      '" title="Linhas que o card de ranking mostra">' + opts + '</select>';
+  }
+
   function render() {
     var body = document.getElementById('home-manage-body');
     if (!body) return;
@@ -16537,6 +17759,24 @@ function initHomeManage() {
       return;
     }
     var h = '';
+
+    // [v2.1.5 · F3] THE LAYOUT TOOLBAR — the box's own TOP ROW: four
+    // layout-level actions the per-widget rows can't express — reset
+    // to the seed (PUT painel.layout [] — the server re-seeds from the
+    // legacy lists), ONE-LEVEL undo (window.__pnlPushUndo's stack —
+    // every layout save in this file feeds it), and copy/paste the
+    // layout JSON (backup + restore, across browsers too). The clicks
+    // live in the delegated handler below (data-hm-tool).
+    h += '<div class="hm-toolbar">' +
+      '<button type="button" class="cart-btn hm-tool-btn" data-hm-tool="reset" ' +
+        'title="Descarta o layout salvo e volta ao padrão (as posições atuais do grid são perdidas)">♻️ Restaurar padrão</button>' +
+      '<button type="button" class="cart-btn hm-tool-btn" data-hm-tool="undo" ' +
+        'title="Volta o layout que estava salvo antes da última alteração (arrasto, redimensionamento, ✕ ou ⚙️)">↩️ Desfazer a última alteração</button>' +
+      '<button type="button" class="cart-btn hm-tool-btn" data-hm-tool="copy" ' +
+        'title="Copia o layout atual como JSON (backup ou para colar em outro navegador)">📋 Copiar layout</button>' +
+      '<button type="button" class="cart-btn hm-tool-btn" data-hm-tool="paste" ' +
+        'title="Aplica um layout colado (JSON) no lugar do atual">📥 Colar layout</button>' +
+      '</div>';
 
     // 📈 KPIs macro — [v1.28.3] the FIRST set: which macro cards
     // show and in what order; the hidden catalog options below (+ to
@@ -16613,6 +17853,9 @@ function initHomeManage() {
             '<input type="checkbox" checked data-hm-card="' + esc(k) + '">' +
             '<span class="cart-mname">' + esc(title(k)) + '</span></label>' +
             '<span class="cart-actions">' + sizeControls('ranking:' + k) +
+            // [v2.1.5 · F4] the "linhas" select — a ranking-only
+            // control (how many rows the card shows).
+            rowsSelect('ranking:' + k) +
             '<button class="cart-icon-btn" data-hm-del-c="' + i +
             '" title="🗑️ Ocultar card">🗑️</button></span></li>';
         }).join('') + '</ul>'
@@ -16730,6 +17973,11 @@ function initHomeManage() {
         // ONCE PER LOAD (the v2.1.0 render()-derives bug — every ▲▼🗑️+
         // mutation was reverted before the save read it).
         deriveLists();
+        // [v2.1.5 · F3] the UNDO stack's pre-change truth: what the
+        // server agreed to at load (the ⚙️ mutations write st.layout
+        // BEFORE putLayout saves, so st.layout itself is already the
+        // NEW arrangement by then — see putLayout's own push).
+        st._lastSaved = cloneLayout(st.layout);
         if (cb) cb();
       }
     }
@@ -16829,6 +18077,130 @@ function initHomeManage() {
     var t = e.target && e.target.closest ? e.target.closest('button') : null;
     if (!t) return;
     var i, k, touched = false;
+    // [v2.1.5 · F3] THE LAYOUT TOOLBAR (the box's top row) — reset ·
+    // undo · copy · paste. Every branch RETURNS (they own the whole
+    // click; the `touched` flow below is the per-widget rows' own).
+    var tool = t.hasAttribute('data-hm-tool')
+      ? t.getAttribute('data-hm-tool') : null;
+    if (tool === 'reset') {
+      if (!confirm('Restaurar o layout padrão? Suas posições atuais do grid serão perdidas.')) return;
+      // the pre-change arrangement rides the undo stack — a reset is
+      // reversible through the ↩️ button too.
+      window.__pnlPushUndo(st._lastSaved || st.layout);
+      fetch('/api/webui/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        // [] = unset — the server re-seeds from the legacy lists (the
+        // same write putLayout makes, the minimal body for this one).
+        body: JSON.stringify({ 'painel.layout': [] })
+      })
+        .then(function(r) { return r.json(); })
+        .then(function(j) {
+          if (!j || !j.ok) { msg('⚠️ Não foi possível restaurar o padrão.'); return; }
+          // the modal's own state follows (the seed = the four lists
+          // above, which a reset never touches): the positions/sizes
+          // are gone, the visible sets stay exactly as they are.
+          st.layout = [];
+          st._lastSaved = [];
+          render();
+          msg('♻️ Layout padrão restaurado');
+          refreshPainel();
+        })
+        .catch(function() { msg('Erro ao restaurar.'); });
+      return;
+    }
+    if (tool === 'undo') {
+      var ujson = window.__pnlPopUndo();
+      if (!ujson) { msg('Nada para desfazer.'); return; }
+      var ulayout = parseLayoutJson(ujson);
+      if (!ulayout) {
+        window.__pnlClearUndo();
+        msg('⚠️ O layout guardado para desfazer é inválido.');
+        return;
+      }
+      fetch('/api/webui/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(legacyBody(ulayout))
+      })
+        .then(function(r) { return r.json(); })
+        .then(function(j) {
+          if (!j || !j.ok) { msg('⚠️ Não foi possível desfazer.'); return; }
+          // ONE-LEVEL: the slot clears only on the CONFIRMED restore (a
+          // failed PUT keeps it — the user can retry); the undo itself
+          // never pushes (it would eat its own slot).
+          window.__pnlClearUndo();
+          st.layout = ulayout;
+          st._lastSaved = cloneLayout(ulayout);
+          deriveLists();
+          render();
+          msg('↩️ Layout anterior restaurado');
+          refreshPainel();
+        })
+        .catch(function() { msg('Erro ao desfazer.'); });
+      return;
+    }
+    if (tool === 'copy') {
+      var cjson = null;
+      try { cjson = JSON.stringify(st.layout || []); } catch (err) { cjson = null; }
+      if (!cjson) { msg('⚠️ Nada para copiar.'); return; }
+      var copyOk = function() {
+        msg('📋 Layout copiado — guarde o JSON e aplique com o 📥.');
+      };
+      var copyFallback = function() {
+        // the permission denied / the insecure context — the manual
+        // path: the JSON in a prompt, the user copies it by hand.
+        prompt('Copie o JSON do layout abaixo:', cjson);
+        msg('📋 Copie o JSON exibido acima para guardar o layout.');
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(cjson).then(copyOk, copyFallback);
+      } else {
+        copyFallback();
+      }
+      return;
+    }
+    if (tool === 'paste') {
+      var applyPaste = function(text) {
+        var entries = parseLayoutJson(text);
+        if (!entries) {
+          msg('⚠️ Nada válido para colar — esperado o JSON de uma lista de ' +
+            'widgets ({id, section, row, col, width, height, opts}).');
+          return;
+        }
+        window.__pnlPushUndo(st._lastSaved || st.layout);
+        fetch('/api/webui/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(legacyBody(entries))
+        })
+          .then(function(r) { return r.json(); })
+          .then(function(j) {
+            if (!j || !j.ok) { msg('⚠️ Não foi possível aplicar o layout colado.'); return; }
+            // the modal walks with the pasted truth (the positions
+            // change, the four lists re-derive from the new layout).
+            st.layout = entries;
+            st._lastSaved = cloneLayout(entries);
+            deriveLists();
+            render();
+            msg('📥 Layout colado — ' + entries.length + ' widgets aplicados.');
+            refreshPainel();
+          })
+          .catch(function() { msg('Erro ao aplicar o layout colado.'); });
+      };
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        navigator.clipboard.readText()
+          .then(function(text) { applyPaste(text); })
+          .catch(function() {
+            var pt = prompt('Cole aqui o JSON do layout:');
+            if (pt) applyPaste(pt);
+          });
+      } else {
+        var pt2 = prompt('Cole aqui o JSON do layout:');
+        if (pt2) applyPaste(pt2);
+      }
+      return;
+    }
     if (t.id === 'hm-kpi-add') {
       var err = addTicker(st.kpis, (document.getElementById('hm-kpi-input') || {}).value);
       if (err) { msg(err); return; }
@@ -16960,6 +18332,29 @@ function initHomeManage() {
         if (st.layout[hi] && st.layout[hi].id === hid) {
           st.layout[hi].height = (isFinite(hval) && hval >= 1 && hval <= 9)
             ? Math.round(hval * 2) / 2 : heightFor(hid);
+          break;
+        }
+      }
+      msg(''); render(); putLayout();
+      return;
+    }
+    // [v2.1.5 · F4] THE "linhas" SELECT (ranking only) — the choice
+    // writes opts.rows on the layout entry (a fresh {rows: N} over the
+    // entry's other opts keys, if any) and saves through the putLayout
+    // path: the PUT body is st.layout AS-IS, so the positions never
+    // re-flow (exactly the width/height selects' own contract).
+    if (cb.hasAttribute('data-hm-rows')) {
+      var rid = cb.getAttribute('data-hm-rows');
+      if (!(st.layout && st.layout.length)) syncLayoutFromLists();
+      var rnum = parseInt(cb.value, 10);
+      for (var ri = 0; ri < st.layout.length; ri++) {
+        if (st.layout[ri] && st.layout[ri].id === rid) {
+          var o = {};
+          if (st.layout[ri].opts) {
+            for (var ok in st.layout[ri].opts) o[ok] = st.layout[ri].opts[ok];
+          }
+          if (isFinite(rnum) && rnum >= 1 && rnum <= 20) o.rows = rnum;
+          st.layout[ri].opts = o;
           break;
         }
       }

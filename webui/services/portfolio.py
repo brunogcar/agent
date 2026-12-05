@@ -239,7 +239,11 @@ def _empty_store() -> dict[str, Any]:
             # [v2.1.4] The dividend receipt reconciliation registry —
             # the Agenda events the user marked received/confirmed with
             # the ACTUAL credit date + amount (default: presumed paid).
-            "prov_receipts": []}
+            "prov_receipts": [],
+            # [v2.1.5] The 🥧 Alocação's 🎯 Meta weights — the user's
+            # target % per ticker (the rebalance planner's own input;
+            # ticker → 0..100).
+            "alloc_targets": {}}
 
 
 class PortfolioStoreError(RuntimeError):
@@ -354,18 +358,24 @@ def _parse_store(data: Any) -> dict[str, Any]:
     # evaporated and the ⚠️ card re-alarmed on paid months. The guard
     # now accepts the ids the writer actually produces (non-empty
     # strings; a legacy int stays readable too — bools never pass).
+    # [v2.1.5] openai 5 — LENIENT PER-ENTRY, not wall-per-registry: the
+    # old top-level check rejected the WHOLE list when ANY member
+    # wasn't a dict (a hand-edited store with one null killed every
+    # valid record and degraded the store); the container check stays,
+    # the members drop individually.
     if "ir_darfs_paid" in data:
-        if not isinstance(data["ir_darfs_paid"], list) or any(
-                not isinstance(x, dict) for x in data["ir_darfs_paid"]):
+        if not isinstance(data["ir_darfs_paid"], list):
             raise ValueError("'ir_darfs_paid' deve ser uma lista de objetos")
         kept_paid: list[dict] = []
         seen_paid: set[tuple[Any, str]] = set()
         for p in data["ir_darfs_paid"]:
+            if not isinstance(p, dict):
+                continue
             month = str(p.get("month") or "")
             uid = p.get("user")
             uid_ok = ((isinstance(uid, str) and uid.strip())
-                     or (isinstance(uid, int)
-                         and not isinstance(uid, bool)))
+                      or (isinstance(uid, int)
+                          and not isinstance(uid, bool)))
             if (uid_ok and _ISO_YM_RE.match(month)
                     and (uid, month) not in seen_paid):
                 seen_paid.add((uid, month))
@@ -375,14 +385,22 @@ def _parse_store(data: Any) -> dict[str, Any]:
     # (a bad entry drops, never a corruption wall): every entry carries
     # id/user/month; amount may be null ("the estimate"); the receipt
     # sub-object stays optional (label + the server-side filename).
+    # [v2.1.5] openai 5 — the per-entry drop (same as above) +
+    # mistral O2a — DEDUP BY ID KEEPING THE LAST: two entries sharing
+    # an id used to both survive (attach_darf_payments' fsum
+    # double-counted the payment) until the next edit; the parse now
+    # keeps only the last occurrence per id. And the parse-side
+    # non-negative amount (openai 16) — the write boundary rejects
+    # negatives, a hand-edit planting one drops here too.
     if "ir_darf_payments" in data:
-        if not isinstance(data["ir_darf_payments"], list) or any(
-                not isinstance(x, dict)
-                for x in data["ir_darf_payments"]):
+        if not isinstance(data["ir_darf_payments"], list):
             raise ValueError(
                 "'ir_darf_payments' deve ser uma lista de objetos")
         kept_pay: list[dict] = []
+        by_pid: dict[str, dict] = {}
         for e in data["ir_darf_payments"]:
+            if not isinstance(e, dict):
+                continue
             month = str(e.get("month") or "")
             uid = e.get("user")
             uid_ok = ((isinstance(uid, str) and uid.strip())
@@ -394,48 +412,74 @@ def _parse_store(data: Any) -> dict[str, Any]:
                                      and not isinstance(amt, bool)
                                      and math.isfinite(float(amt))
                                      and 0 <= float(amt) < 1e12)
-            if (uid_ok and _ISO_YM_RE.match(month) and pid.strip()
-                    and amt_ok and e not in kept_pay):
-                out_e = {"id": pid, "user": uid, "month": month,
-                         "amount": (round(float(amt), 2)
-                                    if amt is not None else None)}
-                for k in ("date", "reference", "note"):
-                    if e.get(k) is not None:
-                        out_e[k] = str(e.get(k))[:120]
-                r = e.get("receipt")
-                if isinstance(r, dict) and str(r.get("file") or ""):
-                    out_e["receipt"] = {
-                        "file": str(r.get("file"))[:80],
-                        "label": str(r.get("label") or "comprovante")[:80]}
-                kept_pay.append(out_e)
+            if not (uid_ok and _ISO_YM_RE.match(month) and pid.strip()
+                    and amt_ok):
+                continue
+            out_e = {"id": pid, "user": uid, "month": month,
+                     "amount": (round(float(amt), 2)
+                                if amt is not None else None)}
+            for k in ("date", "reference", "note"):
+                if e.get(k) is not None:
+                    out_e[k] = str(e.get(k))[:120]
+            r = e.get("receipt")
+            if isinstance(r, dict) and str(r.get("file") or ""):
+                out_e["receipt"] = {
+                    "file": str(r.get("file"))[:80],
+                    "label": str(r.get("label") or "comprovante")[:80]}
+            by_pid[pid] = out_e          # the LAST one wins (dedup)
+        kept_pay = list(by_pid.values())
         store["ir_darf_payments"] = kept_pay
     # [v2.1.4] The prov receipts registry — same lenient shape (key:
     # the agenda event's deterministic key; status: confirmed/missing).
+    # [v2.1.5] openai 5/16 — the per-entry drop + the non-negative
+    # amount guard (a negative "confirmed" credit used to persist and
+    # reduce the received total).
     if "prov_receipts" in data:
-        if not isinstance(data["prov_receipts"], list) or any(
-                not isinstance(x, dict) for x in data["prov_receipts"]):
+        if not isinstance(data["prov_receipts"], list):
             raise ValueError(
                 "'prov_receipts' deve ser uma lista de objetos")
         kept_r: list[dict] = []
         seen_r: set[str] = set()
         for e in data["prov_receipts"]:
+            if not isinstance(e, dict):
+                continue
             key = str(e.get("key") or "")
             status = str(e.get("status") or "")
-            if (key.strip() and status in ("confirmed", "missing")
+            if not (key.strip() and status in ("confirmed", "missing")
                     and key not in seen_r):
-                seen_r.add(key)
-                out_e = {"key": key, "status": status}
-                if e.get("date") is not None:
-                    out_e["date"] = str(e.get("date"))[:10]
-                if e.get("amount") is not None and \
-                        isinstance(e.get("amount"), (int, float)) and \
-                        not isinstance(e.get("amount"), bool) and \
-                        math.isfinite(float(e.get("amount"))):
-                    out_e["amount"] = round(float(e.get("amount")), 2)
-                if e.get("note") is not None:
-                    out_e["note"] = str(e.get("note"))[:160]
-                kept_r.append(out_e)
+                continue
+            amt = e.get("amount")
+            amt_ok = (amt is not None and
+                      isinstance(amt, (int, float)) and
+                      not isinstance(amt, bool) and
+                      math.isfinite(float(amt)) and float(amt) >= 0)
+            seen_r.add(key)
+            out_e = {"key": key, "status": status}
+            if e.get("date") is not None:
+                out_e["date"] = str(e.get("date"))[:10]
+            if amt_ok:
+                out_e["amount"] = round(float(amt), 2)
+            if e.get("note") is not None:
+                out_e["note"] = str(e.get("note"))[:160]
+            kept_r.append(out_e)
         store["prov_receipts"] = kept_r
+    # [v2.1.5] The 🥧 Alocação's 🎯 Meta weights {ticker: 0..100} — the
+    # rebalance planner's own input. Lenient: a bad value drops (a
+    # hand-edited 42% stays, "abc" or 250 doesn't).
+    if "alloc_targets" in data:
+        src_t = data.get("alloc_targets")
+        if src_t is not None and not isinstance(src_t, dict):
+            raise ValueError("'alloc_targets' deve ser um objeto ticker → %")
+        out_t: dict[str, float] = {}
+        for tk, pct in (src_t or {}).items():
+            try:
+                v = float(pct)
+            except (TypeError, ValueError):
+                continue
+            tk = str(tk or "").strip().upper()[:12]
+            if tk and math.isfinite(v) and 0 <= v <= 100:
+                out_t[tk] = round(v, 2)
+        store["alloc_targets"] = out_t
     for t in store["txs"]:
         _reconcile_tx(t)
     for f in store["funds"]:
@@ -919,6 +963,9 @@ class PortfolioService:
                 # [v2.1.4] the Agenda's dividend receipt records.
                 "prov_receipts": [dict(e) for e in
                                    self._store.get("prov_receipts") or []],
+                # [v2.1.5] the 🎯 Meta allocation weights.
+                "alloc_targets": dict(
+                    self._store.get("alloc_targets") or {}),
                 "rev": self._rev,       # [v1.22.3] memoization key carrier
             }
 
@@ -3584,6 +3631,18 @@ class PortfolioService:
         """
         if not isinstance(month, str) or not _ISO_YM_RE.match(month or ""):
             raise ValueError("Mês inválido — use AAAA-MM.")
+        # [v2.1.5] openai 16 — the WRITE boundary rejects a negative
+        # amount (the parse-side guard drops it on reload — an accepted
+        # payment that vanishes after restart is worse than a no)
+        if amount is not None:
+            if (not isinstance(amount, (int, float))
+                    or isinstance(amount, bool)
+                    or not math.isfinite(float(amount))
+                    or float(amount) < 0):
+                raise ValueError("Valor pago inválido — informe um valor "
+                                 "positivo (ou vazio para assumir a "
+                                 "estimativa).")
+            amount = round(float(amount), 2)
         from webui.services.ir_helper import ir_report
         rep = ir_report("all")
         has_darf = any(
@@ -3650,31 +3709,50 @@ class PortfolioService:
             if entry is None:
                 raise ValueError("Pagamento não encontrado.")
             reg[:] = [e for e in reg if e.get("id") != payment_id]
+            # [v2.1.5] openai 17 — PERSIST FIRST, UNLINK AFTER: the old
+            # order unlinked the receipt before the atomic save — a
+            # failed save (disk full, permission) left the registry
+            # pointing at a file that was already gone. The registry is
+            # the truth; the file follows it.
+            self._save()
             if entry.get("receipt"):
                 try:
                     (self._receipts_dir()
                      / str(entry["receipt"].get("file") or "")).unlink()
                 except OSError:
                     pass
-            self._save()
         return {"ok": True}
 
     def darf_receipt_file(self, user_id: Any, month: str,
                          filename: str) -> tuple[Path, str]:
         """Serve a receipt — the file must belong to the (user, month)
-        pair's registry (no free-form path reads)."""
+        pair's registry (no free-form path reads).
+
+        [v2.1.5] openai 15 + mistral O2b — PATH CONTAINMENT: the
+        registry's filename is a stored string a hand-edit can plant
+        (``../x``, ``a/b``); the join now refuses separators and dot
+        segments and verifies the resolved path stays INSIDE the
+        receipts directory before serving.
+        """
+        fname = str(filename or "")
+        if (not fname or "/" in fname or "\\" in fname
+                or ".." in fname or fname in (".", "..")):
+            raise FileNotFoundError("Comprovante não registrado.")
         snap = self._snapshot()
         for e in snap.get("ir_darf_payments") or []:
             if (e.get("user") == user_id and e.get("month") == month
-                    and (e.get("receipt") or {}).get("file") == filename):
-                path = self._receipts_dir() / filename
+                    and (e.get("receipt") or {}).get("file") == fname):
+                rdir = self._receipts_dir().resolve()
+                path = (self._receipts_dir() / fname).resolve()
+                if rdir not in path.parents:
+                    raise FileNotFoundError("Comprovante não registrado.")
                 if not path.is_file():
                     raise FileNotFoundError("Arquivo não encontrado.")
                 mime = {
                     "pdf": "application/pdf", "png": "image/png",
                     "jpg": "image/jpeg", "jpeg": "image/jpeg",
                     "webp": "image/webp",
-                }.get(filename.rsplit(".", 1)[-1].lower(),
+                }.get(fname.rsplit(".", 1)[-1].lower(),
                       "application/octet-stream")
                 return path, mime
         raise FileNotFoundError("Comprovante não registrado.")
@@ -3705,6 +3783,16 @@ class PortfolioService:
             raise ValueError("Evento inválido.")
         if status not in ("confirmed", "missing", ""):
             raise ValueError("Status inválido.")
+        # [v2.1.5] openai 16 — a negative "confirmed" amount is not a
+        # credit; reject it at the write boundary (the parse side
+        # drops it too).
+        if (amount is not None
+                and (not isinstance(amount, (int, float))
+                     or isinstance(amount, bool)
+                     or not math.isfinite(float(amount))
+                     or float(amount) < 0)):
+            raise ValueError("Valor recebido inválido — informe um valor "
+                             "positivo.")
         with self._lock:
             self._maybe_reload()
             if self._load_error:
@@ -3726,6 +3814,49 @@ class PortfolioService:
                 reg.append(entry)
             self._save()
         return {"ok": True}
+
+    # ── [v2.1.5] THE 🥧 ALOCAÇÃO'S 🎯 META WEIGHTS ──────────────────────────
+    # The user's ask: "an editable target % per ticker or sector,
+    # current vs target deviation in p.p., estimated R$ to rebalance,
+    # a proposed buy/sell list through the existing what-if
+    # simulator" — the weights live in the portfolio store (ticker →
+    # 0..100); the planner itself reads them in portfolio_views.
+
+    def set_alloc_target(self, ticker: str, pct: float | None) -> dict[str, Any]:
+        """Set/remove ONE ticker's target weight (pct None/"" removes
+        it — back to "sem meta")."""
+        tk = str(ticker or "").strip().upper()
+        if not tk or len(tk) > 12:
+            raise ValueError("Ticker inválido.")
+        if pct is None or (isinstance(pct, str) and not pct.strip()):
+            pct_v = None
+        else:
+            try:
+                pct_v = round(float(str(pct).replace(",", ".")), 2)
+            except (TypeError, ValueError):
+                raise ValueError("Meta inválida — informe 0 a 100 (%).")
+            if not (0 <= pct_v <= 100):
+                raise ValueError("Meta inválida — informe 0 a 100 (%).")
+        with self._lock:
+            self._maybe_reload()
+            if self._load_error:
+                raise ValueError(self._load_error)
+            targets = self._store.setdefault("alloc_targets", {})
+            if pct_v is None:
+                targets.pop(tk, None)
+            else:
+                targets[tk] = pct_v
+                if sum(float(v) for v in targets.values()) > 100.0 + 1e-9:
+                    # roll the rejected write back — the store never
+                    # keeps a state the API just refused
+                    targets.pop(tk, None)
+                    raise ValueError("A soma das metas passaria de 100% — "
+                                     "revise as metas dos outros tickers "
+                                     "antes de aumentar esta.")
+            self._save()
+        return {"ok": True, "ticker": tk,
+                "target": (self._store.get("alloc_targets") or {}).get(tk)
+                if pct_v is not None else None}
 
     def state(self) -> dict:
         """Everything the manage UI + selectors need (no computation).

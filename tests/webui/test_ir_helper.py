@@ -438,8 +438,10 @@ def test_darf_attention_flags(svc):
 def test_exemption_is_acao_only_fii_stays_taxed(svc, monkeypatch):
     """openai 2 — the R$ 20k/month exemption (Lei 11.033) applies to
     AÇÃO sales only: a month with a small Ação sale (exempt) plus a
-    profitable FII sale keeps the FII result TAXED at 15% (the old
-    month-wide swing_vol let the FII ride the equity exemption)."""
+    profitable FII sale keeps the FII result TAXED at 20% (the old
+    month-wide swing_vol let the FII ride the equity exemption; the
+    v2.1.5 deepseek-P1 round also fixed the FII rate itself — the
+    fund-income 20%, not the ações/ETF/BDR 15%)."""
     # classify HGBS11 as FII (bdi 12) via the quote map
     ps = pfmod._portfolio_service
     ps._quotes = {"HGBS11": {"close": 110.0, "bdi_code": 12}}
@@ -466,9 +468,9 @@ def test_exemption_is_acao_only_fii_stays_taxed(svc, monkeypatch):
         assert m["acao_vol"] == 14000.0
         assert m["swing_vol"] == 19500.0
         assert m["exempt"] is True
-        # the Ação gain is exempt; the FII gain pays 15%
+        # the Ação gain is exempt; the FII gain pays 20% (v2.1.5)
         assert m["swing_res_br"] == "+2.500,00"
-        assert m["due_s_br"] == "75,00"          # 15% × 500
+        assert m["due_s_br"] == "100,00"         # 20% × 500
         # the by_class cells are SIGNED now (green/red/default)
         assert m["by_class"]["Ação"]["swing_res_br"] == "+2.000,00"
         assert m["by_class"]["FII"]["swing_res_br"] == "+500,00"
@@ -632,3 +634,120 @@ def test_v211_irrf_base_excludes_fii(svc, monkeypatch):
     m2 = _rows(svc, uid)["2026-04"]
     assert m2["swing_vol"] == 100000.0
     assert m2["irrf_s"] == 5.0
+
+
+# ── [v2.1.5] the round's own regressions ──────────────────────────────────────
+
+def test_scope_all_does_not_mix_users(svc):
+    """[v2.1.5] openai 1 + deepseek + mistral BUG#1 + minimax F1 + claude
+    — the round's headline bug (proven by execution twice): scope 'all'
+    walked EVERY account for EVERY user, so each user's month rows read
+    the combined book (the ⚠️ DARF card, the drill-down and the DARF
+    validation all inherited it). Each user now reads ONLY their own
+    accounts."""
+    u1, a1 = _ir_seed(svc, user="Ana")
+    u2, a2 = _ir_seed(svc, user="Bia")
+    # Ana sells 1.000 @ 12 → volume 12.000, gain 2.000 (exempt slice)
+    _ir_tx(svc, a1(), quantity=1000, price=10.0, date="2026-01-05")
+    _ir_tx(svc, a1(), type="sell", quantity=1000, price=12.0,
+           date="2026-02-10")
+    # Bia sells 1.000 @ 32 → volume 32.000, gain 12.000 (taxed)
+    _ir_tx(svc, a2(), quantity=1000, price=20.0, date="2026-01-05")
+    _ir_tx(svc, a2(), type="sell", quantity=1000, price=32.0,
+           date="2026-02-10")
+    out = ir_report("all")
+    assert out["ok"]
+    by_user = {u["user_id"]: u for u in out["users"]}
+    ana = {m["month"]: m for m in by_user[u1]["months"]}
+    bia = {m["month"]: m for m in by_user[u2]["months"]}
+    # each user reads ONLY their own book (the old bug: both 44.000)
+    assert ana["2026-02"]["swing_vol"] == 12000.0
+    assert bia["2026-02"]["swing_vol"] == 32000.0
+    # Ana is exempt (≤ 20k de ações); Bia is taxed
+    assert ana["2026-02"]["exempt"] is True
+    assert bia["2026-02"]["exempt"] is False
+    # the aggregate (Todos) still walks BOTH users
+    assert (ana["2026-02"]["swing_vol"] + bia["2026-02"]["swing_vol"]
+            == 44000.0)
+
+
+def test_darf_under_10_accumulates_to_next_month(svc):
+    """[v2.1.5] claude — DARFs under R$ 10,00 are not paid: they
+    accumulate into the next month's DARF (per código; December pays
+    the rest). The old code emitted a R$ 8,50 DARF and the ladder read
+    'vencido' forever for a tax that cannot be paid."""
+    import webui.services.ir_helper as irh
+    uid, acc = _ir_seed(svc)
+    aid = acc()
+    # gain of R$ 56,00 → 15% = R$ 8,40 (< 10 → accumulates)
+    _ir_tx(svc, aid, quantity=1000, price=49.944, date="2026-01-05")
+    _ir_tx(svc, aid, type="sell", quantity=1000, price=50.0,
+           date="2026-02-10")
+    rows = _rows(svc, uid)
+    m = rows["2026-02"]
+    assert 0.005 < m["swing_tax"] < 10.0
+    assert m["due_total"] == 0.0            # no DARF this month
+    assert m["no_darf_note"] is not None    # "sem DARF — acumula"
+    # the deferral reads the NET of tax − IRRF (5,90 = 8,40 − 2,50)
+    assert m["deferred_s"] == round(m["swing_tax"] - m["irrf_s"], 2)
+    # a second gain in March pays tax + the accumulated rest (≥ 10)
+    _ir_tx(svc, aid, quantity=100, price=200.0, date="2026-03-05")
+    _ir_tx(svc, aid, type="sell", quantity=100, price=260.0,
+           date="2026-03-10")
+    rows = _rows(svc, uid)
+    m_mar = rows["2026-03"]
+    assert m_mar["due_s"] >= 10.0
+    assert m_mar["defer_in_br"] is not None  # carries February's rest
+    # December always pays whatever accumulated
+    assert irh.DARF_MIN == 10.0
+
+
+def test_irrf_credit_carries_to_next_month(svc):
+    """[v2.1.5] deepseek P2 — IRRF is an anticipation: the excess over
+    the month's tax is a CREDIT carried into the next month's DARF (the
+    old max(0, tax − irrf) silently discarded it)."""
+    uid, acc = _ir_seed(svc)
+    aid = acc()
+    # big IRRF month: sell 100k of ações at a small gain →
+    # IRRF 0,005% × 100.000 = R$ 5,00 vs 15% × 300 = R$ 45,00 → due 40
+    _ir_tx(svc, aid, quantity=10000, price=10.0, date="2026-01-05")
+    _ir_tx(svc, aid, type="sell", quantity=10000, price=10.03,
+           date="2026-02-10")
+    rows = _rows(svc, uid)
+    assert rows["2026-02"]["irrf_s"] == 5.02
+    # small IRRF month: sell 100k at break-even + a prior carry... use
+    # a tiny taxed gain instead: sell 40k of ações, gain 10 →
+    # tax R$ 1,50 − IRRF R$ 2,00 → credit R$ 0,50 (withheld > tax)
+    _ir_tx(svc, aid, quantity=4000, price=10.0, date="2026-02-05")
+    _ir_tx(svc, aid, type="sell", quantity=4000, price=10.0025,
+           date="2026-03-10")
+    rows = _rows(svc, uid)
+    m_mar = rows["2026-03"]
+    # acreditado: IRRF 0,005% × 40.000 = R$ 2,00 > tax R$ 1,50 →
+    # no DARF, credit R$ 0,50 rides the row
+    assert m_mar["due_s"] == 0.0
+    assert m_mar["irrf_credit"] > 0.0
+    assert m_mar["irrf_credit_br"] is not None
+
+
+def test_in_progress_month_carries_exempt_margin(svc, monkeypatch):
+    """[v2.1.5] the user's ask — the in-progress month's row carries the
+    running R$ 20k exemption margin ("se vender até R$ X até o fim do
+    mês"); closed months read None."""
+    import datetime as _dt
+    uid, acc = _ir_seed(svc)
+    aid = acc()
+    # AÇÃO sales of R$ 12.400 in the CURRENT month
+    _ir_tx(svc, aid, quantity=1000, price=31.0, date="2026-01-05")
+    _ir_tx(svc, aid, type="sell", quantity=400, price=31.0,
+           date=_dt.date.today().isoformat())
+    rows = _rows(svc, uid)
+    cur = _dt.date.today().strftime("%Y-%m")
+    m = rows.get(cur)
+    assert m is not None and m["in_progress"] is True
+    assert m["acao_vol"] == 12400.0
+    assert m["exempt_margin"] == 7600.0
+    assert m["exempt_margin_br"] == "7.600,00"
+    # a closed month reads None (no margin to speak of)
+    if "2026-01" in rows:
+        assert rows["2026-01"]["exempt_margin"] is None

@@ -267,6 +267,6 @@ def test_static_version_bumped():
     [v2.0.17] external-review round: pure-short Alocação rows, the
     Agenda's 30-day lower bound, the PT-BR validation strings)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=126" in base
-    assert "app.js?v=126" in base
+    assert "app.css?v=127" in base
+    assert "app.js?v=127" in base
     assert "?v=102" not in base

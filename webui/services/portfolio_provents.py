@@ -781,10 +781,25 @@ def agenda_report(scope: str) -> dict[str, Any]:
                 # default: "funds went to my account". A "conferido"
                 # row lands in the RECEBIMENTOS block below (the
                 # reconciliation history rides its own key).
+                # [v2.1.5] openai 13 + mistral BUG#2 + minimax F3 —
+                # THE KEY MISMATCH (proven by execution twice): this
+                # lookup built the key with an EMPTY account id while
+                # every row (and every UI mark) writes the
+                # ACCOUNT-SCOPED key — a "não recebi" mark stored
+                # under the real key was invisible here and the row
+                # VANISHED past the grace window (the registry still
+                # held the mark; the alarm was gone). The check now
+                # matches ANY account's key sharing the same
+                # ticker|ex|pay|rate|type suffix — the mark the user
+                # made through the UI is what keeps the row alive.
                 if pay:
-                    _rk = _row_key("", tk, ex, pay, float(rate or 0),
-                                   str(ev.get("type_key") or ""))
-                    _st = receipts.get(_rk, {}).get("status")
+                    _suffix = _row_key("", tk, ex, pay, float(rate or 0),
+                                       str(ev.get("type_key") or ""))
+                    _suffix = "|" + _suffix.split("|", 1)[1]
+                    _st = next(
+                        (receipts[k].get("status")
+                         for k in receipts if k.endswith(_suffix)),
+                        None)
                     if (not ex or pay < _past_due_cutoff) \
                             and _st not in ("missing", "confirmed"):
                         continue    # credited long ago (or undated) — off
@@ -959,6 +974,19 @@ def agenda_report(scope: str) -> dict[str, Any]:
                      and (r.get("receipt") or {}).get("status") != "missing"]
     received_rows.sort(key=lambda r: (r["pay"], r["ticker"], r["account"]),
                        reverse=True)
+    # [v2.1.5] openai 14 — the RECEBIDO (30d) KPI reads the COMPLETE
+    # set (the old code truncated to 50 BEFORE the KPI math — a busy
+    # book undercounted its own receipts) and the 30-day window keys
+    # on the ACTUAL credit date for confirmed records (the expected
+    # pay date used to move a late-credited payment out of the window
+    # it actually landed in).
+    def _credit_date(r: dict) -> str:
+        rec = r.get("receipt") or {}
+        if rec.get("status") == "confirmed" and rec.get("date"):
+            return str(rec["date"])
+        return str(r.get("pay") or "")
+    _recv30_all_full = [r for r in received_rows
+                        if _past_due_cutoff <= _credit_date(r)]
     received_rows = received_rows[:50]
     _received_keys = {r["key"] for r in received_rows}
     rows = [r for r in rows
@@ -1081,22 +1109,23 @@ def agenda_report(scope: str) -> dict[str, Any]:
     # [v2.1.4] THE RECEBIDO KPI — the last 30 days' credits (presumed by
     # default; the user's "conferido" amounts when recorded — the
     # actual wins). The grace window is the reconcile workflow now.
-    _recv30 = [r for r in received_rows
-               if _past_due_cutoff <= r.get("pay", "")
+    # [v2.1.5] openai 14 — the window rides the FULL set + the ACTUAL
+    # credit date (see _recv30_all_full above), never the truncated
+    # display list keyed on the expected pay date.
+    _recv30 = [r for r in _recv30_all_full
+               if _past_due_cutoff <= _credit_date(r)
                and (r.get("receipt") or {}).get("amount") is not None]
-    _recv30_all = [r for r in received_rows
-                   if _past_due_cutoff <= r.get("pay", "")]
-    if _recv30_all:
+    if _recv30_all_full:
         kpis.append({
             "label": "Recebido (30d)",
             "value": _brl(math.fsum(
                 (r["receipt"]["amount"] if (r.get("receipt") or {})
                  .get("amount") is not None else r["net"])
-                for r in _recv30_all)),
+                for r in _recv30_all_full)),
             "tooltip": "Os créditos dos últimos 30 dias — RECEBIDO por "
                        "padrão (o valor esperado; o valor CONFERIDO "
                        "quando você registrou o que caiu de verdade). "
-                       f"{len(_recv30)} de {len(_recv30_all)} "
+                       f"{len(_recv30)} de {len(_recv30_all_full)} "
                        "conferido(s) — confira na 📥 agenda de "
                        "recebimentos abaixo."})
 
@@ -1114,6 +1143,59 @@ def agenda_report(scope: str) -> dict[str, Any]:
         notes.insert(0, "Sem eventos no dividends.db — sincronize a fonte "
                         "dividendos (B3) e a ddm-dividends (agenda) na "
                         "página Sincronização.")
+
+    # ── [v2.1.5] THE PREVISÃO DE CAIXA — the calendário the user asked
+    # for: "every expected dividend/JCP/FII payment in the next 30/60/90
+    # days with the entitled quantity and the paid/pending status
+    # (firm/estimado flagged), per account" — one table answering
+    # "when does money land in the next quarter, and how much". The
+    # same agenda rows (one payload, a new subtab's read): the dated
+    # rows sorted by payment date + the 30/60/90 window KPIs.
+    def _fc_row(r: dict) -> dict:
+        rec = r.get("receipt") or {}
+        return {
+            "pay": r.get("pay"), "pay_br": r.get("pay_br"),
+            "ex_br": r.get("ex_br"),
+            "ticker": r.get("ticker"), "name": r.get("name"),
+            "type": r.get("type"), "type_key": r.get("type_key"),
+            "account": r.get("account"),
+            "qty_br": r.get("qty_br"), "rate_br": r.get("rate_br"),
+            "gross_br": r.get("gross_br"), "net_br": r.get("net_br"),
+            "net": r.get("net"), "firm": r.get("firm"),
+            "short": bool(r.get("short")),
+            "status": r.get("status"),
+            "receipt_status": (rec.get("status") or None),
+        }
+    _fc_all = [_fc_row(r) for r in dated]
+    _fc_all.sort(key=lambda r: (str(r.get("pay") or "9999"),
+                                str(r.get("ticker") or ""),
+                                str(r.get("account") or "")))
+    _fc_windows = {}
+    for _wd in (30, 60, 90):
+        _horizon = (date.today() + timedelta(days=_wd)).isoformat()
+        _in = [r for r in _fc_all
+               if not r.get("short")
+               and today <= str(r.get("pay") or "9999") <= _horizon]
+        _fc_windows[str(_wd)] = {
+            "days": _wd,
+            "count": len(_in),
+            "net": round(math.fsum(r["net"] for r in _in), 2),
+            "net_br": _brl(math.fsum(r["net"] for r in _in)),
+            "firm": sum(1 for r in _in if r.get("firm")),
+        }
+    _fc_overdue = [r for r in _fc_all
+                   if not r.get("short")
+                   and str(r.get("pay") or "9999") < today]
+    forecast = {
+        "rows": _fc_all[:150],
+        "rows_total": len(_fc_all),
+        "windows": _fc_windows,
+        "overdue": {
+            "count": len(_fc_overdue),
+            "net": round(math.fsum(r["net"] for r in _fc_overdue), 2),
+            "net_br": _brl(math.fsum(r["net"] for r in _fc_overdue)),
+        },
+    }
 
     return {
         "ok": True,
@@ -1142,6 +1224,10 @@ def agenda_report(scope: str) -> dict[str, Any]:
             "net": r["net"],
             "receipt": r.get("receipt"),
         } for r in received_rows],
+        # [v2.1.5] the 🪙 Proventos "Previsão" subtab — the cash
+        # calendar (30/60/90-day windows, firm vs estimado, per
+        # account).
+        "forecast": forecast,
         # [v2.0.11] the Tipo badge palette (the user's ask: the Agenda's
         # ticker + Tipo columns wear the schemes).
         "type_colors": _prov_palette(),
@@ -1245,4 +1331,275 @@ def position_detail(scope: str, ticker: str) -> dict[str, Any]:
         "proventos": prov_rows[:60],
         "proventos_total": round(prov_total, 2),
         "proventos_total_br": _brl(prov_total),
+    }
+
+
+# ── [v2.1.5] 🏢 CENTRAL DE EVENTOS CORPORATIVOS — the audit timeline ─────────
+#    The user's ask: "one audit timeline of splits/groupings/bonuses/
+#    inplits/rights with before/after qty+PM, cost-basis preservation
+#    check and warnings for suspicious factors" — the corp txs the
+#    engine already replays (its own math is the audit), surfaced as
+#    the list you can hand your accountant.
+
+_CORP_LABEL = {
+    "split": "Desdobramento",
+    "group": "Grupamento",
+    "bonus": "Bonificação",
+    "inplit": "Grupamento com troca de ticker",
+    "rights": "Direitos de subscrição",
+}
+
+
+def corp_events_report(scope: str) -> dict[str, Any]:
+    """Every corporate action that touched this scope's PM — one row
+    per event: what it was, the qty/PM before → after, the custo total
+    preservation check, and the warnings (a factor that breaks the
+    cost invariance is a wrong-factor entry; a corp on a flat position
+    is a no-op that deserves a look)."""
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    accounts = _scope_accounts(snap, scope)
+    if not snap["users"]:
+        return {"ok": True, "empty": "no_users"}
+    if not accounts:
+        return {"ok": True, "empty": "no_accounts"}
+    account_ids = {a["id"] for a in accounts}
+    txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
+    if not txs:
+        return {"ok": True, "empty": "no_txs"}
+    user_by_id = {u["id"]: u for u in snap["users"]}
+
+    # the (account, ticker) pairs that own corp txs — plus the inplit
+    # TARGET tickers (their arrival is part of the story)
+    pairs: set[tuple[str, str]] = set()
+    for t in txs:
+        if t.get("type") != "corp":
+            continue
+        aid = t.get("account_id") or ""
+        pairs.add((aid, str(t.get("ticker") or "").upper()))
+        if t.get("action") == "inplit" and t.get("new_ticker"):
+            pairs.add((aid, str(t.get("new_ticker") or "").upper()))
+    if not pairs:
+        return {"ok": True, "empty": "no_events",
+                "scope_label": _scope_label(snap, scope), "rows": [],
+                "notes": ["Nenhum evento corporativo registrado — os "
+                          "desdobramentos/grupamentos/bonificações que "
+                          "você registrar nas transações aparecem aqui."]}
+
+    rows: list[dict[str, Any]] = []
+    for aid, tk in sorted(pairs):
+        acc = next((a for a in accounts if a.get("id") == aid), None)
+        if acc is None:
+            continue
+        acc_txs = [t for t in txs if t.get("account_id") == aid]
+        ladder = svc._ticker_ladder(acc_txs, tk)
+        if not ladder:
+            continue
+        user = user_by_id.get(acc.get("user_id"))
+        label = " · ".join(x for x in (
+            user["name"] if user else None, acc.get("name")) if x)
+        prev: dict[str, Any] = {"run_qty": 0.0, "run_pm": 0.0}
+        for r in ladder:
+            if r.get("type") != "corp":
+                prev = r
+                continue
+            action = str(r.get("action") or "")
+            factor = r.get("factor")
+            f = float(factor or 0.0)
+            qb, pb = float(prev.get("run_qty") or 0.0), \
+                float(prev.get("run_pm") or 0.0)
+            qa, pa = float(r.get("run_qty") or 0.0), \
+                float(r.get("run_pm") or 0.0)
+            cost_b = qb * pb
+            cost_a = qa * pa
+            # the cost-preservation check: a split/group/bonus keeps
+            # qty×PM invariant (rights ADD zero-cost shares on
+            # purpose — its invariance is the cost itself; inplit
+            # migrates it to the target ticker).
+            keeps = None
+            if action in ("split", "group", "bonus"):
+                keeps = (abs(cost_b - cost_a)
+                         <= max(0.01, abs(cost_b) * 0.005)
+                         if abs(qb) > 1e-9 else None)
+            warns: list[str] = []
+            if action in ("split", "group", "bonus") and abs(qb) > 1e-9:
+                if keeps is False:
+                    warns.append("O custo total MUDOU no evento — "
+                                 "confira o fator (o custo qty×PM é "
+                                 "invariante em desdobramento/"
+                                 "grupamento/bonificação).")
+                if factor is not None and round(f, 4) != f:
+                    warns.append("Fator com mais de 3 decimais — parece "
+                                 "digitado; confira o comunicado.")
+            if action == "rights":
+                keeps = True
+            if abs(qb) <= 1e-9 and action != "inplit":
+                warns.append("Evento sobre posição ZERADA — não alterou "
+                             "nada (confira a data/ticker).")
+            ratio_br = ""
+            if action == "split" and f > 0:
+                ratio_br = (f"1 ação virou {fmt_num(f, decimals=2)}"
+                            .replace(".", ","))
+            elif action == "group" and f > 0:
+                ratio_br = (f"{fmt_num(1.0 / f, decimals=2)}"
+                            " viraram 1" if f < 1 else
+                            fmt_num(f, decimals=2) + ":1")
+            elif action == "bonus":
+                ratio_br = (f"+{fmt_num((f - 1) * 100, decimals=1)}% "
+                            "de graça")
+            elif action == "inplit":
+                ratio_br = (f"fator {fmt_num(f, decimals=4)} → "
+                            + str(r.get("new_ticker") or ""))
+            elif action == "rights":
+                ratio_br = (f"{fmt_num(float(r.get('qty') or 0), decimals=0)}"
+                            " ações a R$ 0,00")
+            rows.append({
+                "date": r.get("date") or "",
+                "date_br": _fmt_date(str(r.get("date") or "")),
+                "ticker": tk,
+                "action": action,
+                "action_label": _CORP_LABEL.get(action, action),
+                "ratio_br": ratio_br,
+                "account": label,
+                "account_id": aid,
+                "new_ticker": r.get("new_ticker"),
+                "factor": factor,
+                "qty_before": round(qb, 2),
+                "pm_before": round(pb, 4),
+                "qty_after": round(qa, 2),
+                "pm_after": round(pa, 4),
+                "qty_before_br": fmt_num(qb, decimals=0)
+                if float(qb).is_integer() else fmt_num(qb, decimals=2),
+                "qty_after_br": fmt_num(qa, decimals=0)
+                if float(qa).is_integer() else fmt_num(qa, decimals=2),
+                "pm_before_br": "R$ " + fmt_num(pb, decimals=4),
+                "pm_after_br": "R$ " + fmt_num(pa, decimals=4),
+                "cost_before": round(cost_b, 2),
+                "cost_after": round(cost_a, 2),
+                "cost_before_br": _brl(cost_b) if abs(cost_b) > 1e-9 else None,
+                "cost_after_br": _brl(cost_a) if abs(cost_a) > 1e-9 else None,
+                "keeps_cost": keeps,
+                "warnings": warns,
+                "note": r.get("note") or "",
+            })
+            prev = r
+    rows.sort(key=lambda r: (r["date"], r["ticker"], r["account"]))
+    rows.reverse()
+    n_warn = sum(1 for r in rows if r["warnings"])
+    return {
+        "ok": True,
+        "empty": None,
+        "scope_label": _scope_label(snap, scope),
+        "rows": rows[:200],
+        "rows_total": len(rows),
+        "warn_count": n_warn,
+        "notes": [
+            "O custo total (quantidade × PM) é INVARIANTE em "
+            "desdobramento, grupamento e bonificação — a linha mostra o "
+            "antes/depois e o ✓/⚠ da preservação.",
+            "Fatores com muitos decimais ou eventos sobre posição zerada "
+            "ganham ⚠ — confira o comunicado da empresa antes de "
+            "confiar no número.",
+        ],
+    }
+
+
+# ── [v2.1.5] SUSTENTABILIDADE DE PROVENTOS — the Carteira read ──────────────
+#    The user's ask: the 🪙 Proventos "Sustentabilidade" view — every
+#    currently-held payer wearing the coverage badge ("distribui dentro
+#    do que ganha" vs "pagando mais do que lucra"), payout vs lucro vs
+#    FCO, weighted by the position (a red badge on 2% of the book is
+#    not the same as on 25%).
+
+def sustainability_report(scope: str) -> dict[str, Any]:
+    """Per-ticker payout sustainability for the currently-HELD book:
+    the valuation walk's payout/cobertura numbers (cached per ticker)
+    + the position weight + what each name paid in the last 12 months
+    (the same memoized received-12m map the Posições column reads)."""
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    accounts = _scope_accounts(snap, scope)
+    if not snap["users"]:
+        return {"ok": True, "empty": "no_users"}
+    if not accounts:
+        return {"ok": True, "empty": "no_accounts"}
+    account_ids = {a["id"] for a in accounts}
+    txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
+    if not txs:
+        return {"ok": True, "empty": "no_txs"}
+
+    merged: dict[str, float] = {}
+    for acc in accounts:
+        acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
+        if not acc_txs:
+            continue
+        raw = svc._replay_for(acc["id"], acc_txs)[0]
+        for tk, p in raw.items():
+            if p.get("qty", 0.0) > 1e-9:
+                merged[tk] = merged.get(tk, 0.0) + p["qty"]
+    if not merged:
+        return {"ok": True, "empty": "no_positions"}
+
+    svc._refresh_quotes(set(merged))
+    quotes_ok = bool(svc._quotes_ok)
+    values: dict[str, float] = {}
+    missing: list[str] = []
+    for tk in sorted(merged):
+        q = svc._quote(tk)
+        px = q.get("close") if q else None
+        if px is None:
+            missing.append(tk)
+            continue
+        values[tk] = px * merged[tk]
+    total_long = math.fsum(values.values())
+
+    from webui.services.valuation import ValuationService
+    vs = ValuationService()
+    recv12 = received_12m_by_ticker(scope)
+    rows: list[dict[str, Any]] = []
+    any_data = False
+    for tk, v in sorted(values.items(),
+                        key=lambda kv: -kv[1]):
+        w = v / total_long if total_long > 1e-9 else None
+        s = vs.sustainability(tk)
+        if not isinstance(s, dict):
+            s = {}
+        has = "_error" not in s and s.get("payout") is not None
+        any_data = any_data or has
+        rows.append({
+            "ticker": tk,
+            "name": (snap["tickers"].get(tk) or {}).get("name") or tk,
+            "weight": w,
+            "weight_br": _pct_br(w),
+            "value_br": _brl(v),
+            "badge": s.get("badge"),
+            "payout_br": s.get("payout_br"),
+            "payout": s.get("payout"),
+            "cobertura_fco_br": s.get("cobertura_fco_br"),
+            "lucro_liquido_br": s.get("lucro_liquido_br"),
+            "fco_br": s.get("fco_br"),
+            "distribuicao_est_br": s.get("distribuicao_est_br"),
+            "recv12_br": (_brl(recv12.get(tk))
+                          if recv12.get(tk) is not None else None),
+            "note": s.get("note") or s.get("_error") or "—",
+            "has_data": has,
+        })
+    n_red = sum(1 for r in rows if r["badge"] == "vermelho")
+    n_green = sum(1 for r in rows if r["badge"] == "verde")
+    return {
+        "ok": True,
+        "empty": None if any_data else "no_data",
+        "scope_label": _scope_label(snap, scope),
+        "rows": rows,
+        "counts": {"vermelho": n_red, "verde": n_green,
+                   "total": len(rows)},
+        "missing_quotes": missing,
+        "notes": [
+            "Payout = DPA ÷ LPA (os últimos 12 meses do valuation); a "
+            "cobertura de caixa = a distribuição estimada ÷ FCO — uma "
+            "empresa pode pagar mais do que lucra por um tempo, usando "
+            "caixa antigo ou dívida.",
+            "O peso é o da POSIÇÃO na carteira (o badge vermelho em 2% "
+            "do patrimônio não é o mesmo risco que em 25%).",
+        ],
     }

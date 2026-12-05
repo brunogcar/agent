@@ -1124,6 +1124,33 @@ class ProventosService:
         if ipe_rows:
             sections.append(self._ipe_section(ipe_rows))
 
+        # ── [v2.1.5] SUSTENTABILIDADE — payout vs lucro vs FCO + the
+        # coverage badge (the user's ask: "payout vs. lucro/FCO, DPA
+        # history vs. earnings growth, a per-ticker coverage badge ...
+        # each payer wears a badge — 'distribui dentro do que ganha' vs
+        # 'pagando mais do que lucra'"). The same cached read the
+        # Carteira's Sustentabilidade view wears (one derivation, two
+        # surfaces — they can never disagree); a section type the
+        # client renders as the badge strip.
+        try:
+            from webui.services.valuation import ValuationService
+            s = ValuationService().sustainability(tk)
+            if isinstance(s, dict) and "_error" not in s \
+                    and s.get("payout") is not None:
+                sections.append({
+                    "type": "sustentabilidade",
+                    "title": "Sustentabilidade dos proventos",
+                    "badge": s.get("badge"),
+                    "payout_br": s.get("payout_br"),
+                    "cobertura_fco_br": s.get("cobertura_fco_br"),
+                    "lucro_liquido_br": s.get("lucro_liquido_br"),
+                    "fco_br": s.get("fco_br"),
+                    "distribuicao_est_br": s.get("distribuicao_est_br"),
+                    "note": s.get("note") or "",
+                })
+        except Exception:
+            pass
+
         return {"ticker": tk, "status": "ok", "kpis": kpis, "sections": sections}
 
     # ── [v1.26.1] IPE announcements (CVM) ──────────────────────────────────

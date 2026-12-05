@@ -298,7 +298,9 @@ def ratios(company: str = "") -> dict:
                             "unit_ticker": unit_ticker,
                             "note": ("Financials unavailable: no data from "
                                      "calculations engines" + diag)}
-        if total_shares and total_shares > 0:
+        if not unit_ticker and total_shares and total_shares > 0:
+            # [v2.1.5] deepseek VF-4 — UNIT guard applies on the partial path
+            # too (same overstated price x issuer-wide shares problem).
             result["ratios"]["market_cap"] = price * total_shares
             result["ratios"]["market_cap_source"] = "computed"
         if total_shares:
@@ -328,8 +330,19 @@ def ratios(company: str = "") -> dict:
         "annual_dividends": annual_dividends,
     }
 
-    # [v2.4] Market cap resolution — price x total_shares (brapi removed)
-    if total_shares and total_shares > 0:
+    # [v2.4] Market cap resolution — price x total_shares (brapi removed).
+    # [v2.1.5] deepseek VF-4 + qwen V1 — the UNIT market-cap guard RESTORED
+    # (the v1.0.9–v1.0.13 fix, lost when the v2.2/v2.4 rounds removed the
+    # investsite/brapi resolvers): FRE total_shares is ISSUER-WIDE (ON+PN),
+    # so unit price x total_shares overstates the market cap ~3–5x —
+    # test_integration's KLBN11 regression pins exactly this. No
+    # units-outstanding resolver exists, so for UNIT tickers market_cap
+    # stays honest: None (source "none"). unit_ticker metadata is kept.
+    if unit_ticker:
+        market_cap = None
+        ratios_result["market_cap"] = None
+        ratios_result["market_cap_source"] = "none"
+    elif total_shares and total_shares > 0:
         market_cap = price * total_shares
         ratios_result["market_cap"] = market_cap
         ratios_result["market_cap_source"] = "computed"
@@ -340,9 +353,10 @@ def ratios(company: str = "") -> dict:
 
     # [v2.2] investsite fallback REMOVED — investsite started forcing login
     # (token rotation), making it unreliable as an automated fallback.
-    # [v2.4] brapi market_cap REMOVED — paid API. P/L, P/VPA, and market_cap
-    # are now ALWAYS computed from price x total_shares + fundamentals
-    # (the "computed" path above).
+    # [v2.4] brapi market_cap REMOVED — paid API. market_cap is computed
+    # from price x total_shares (the "computed" path above) — EXCEPT for
+    # UNIT tickers, where no honest shares count exists ([v2.1.5] guard
+    # above): P/L, P/VPA and EV stay None rather than fabricated.
 
     # EPS + VPA (per-individual-share, informational)
     eps = _safe_div(lucro_liquido, total_shares)
@@ -356,12 +370,15 @@ def ratios(company: str = "") -> dict:
     ratios_result["p_l_source"] = "computed"
 
     # EV = Market Cap + Debt - Cash
+    # [v2.1.5] minimax VF-3 + qwen V3 — the EV fallback to market_cap is
+    # GONE: with net debt incomplete (divida_bruta OR caixa missing), ev
+    # silently became market_cap — a fabricated UNLEVERED EV that flowed
+    # into ev_ebitda/ev_sales/ev_fcf downstream as if it were the real
+    # thing. EV only exists when both sides of the net-debt identity do.
     divida_liquida = None
     if market_cap is not None and divida_bruta is not None and caixa is not None:
         divida_liquida = divida_bruta - caixa
         ratios_result["ev"] = market_cap + divida_liquida
-    elif market_cap is not None:
-        ratios_result["ev"] = market_cap
     else:
         ratios_result["ev"] = None
 
@@ -400,12 +417,23 @@ def ratios(company: str = "") -> dict:
     calc_ratios = compute_all_ratios(ticker, today)
     ratios_result.update(calc_ratios)
 
+    # [v2.1.5] minimax VF-5 + openai V2 — the registry's Type-1 metrics
+    # arrive under the METRIC names (lpa/vpa/dpa/rps carry the PRICE
+    # RATIOS), and the per-share restore below overwrites them — the old
+    # comment claimed the ratios were "available under their own keys
+    # (pvpa, dy, pe, psr)" but those keys were NEVER written. Capture the
+    # P/L · P/VPA · DY · P/S ratios BEFORE the overwrite so they survive.
+    for _m, _rk in (("vpa", "pvpa"), ("lpa", "pe"),
+                    ("dpa", "dy"), ("rps", "ps")):
+        if _m in calc_ratios:
+            ratios_result[_rk] = calc_ratios[_m]
+
     # [v1.5] Preserve manual per-share values that compute_all_ratios overwrites.
     # compute_all_ratios calls ratio_fn (not per_share_fn) for Type 1 metrics,
     # so "vpa" gets P/VPA (ratio), "dpa" gets Div Yield (ratio), "lpa" gets P/E
     # (ratio), and "rps" gets P/S (ratio). But the manual code above sets these
-    # to their per-share values. Restore them -- the ratios are available under
-    # their own keys (pvpa, dy, pe, psr) from the registry.
+    # to their per-share values. Restore them -- the ratios are preserved under
+    # the registry's own ratio keys (pvpa, dy, pe, ps) by the capture above.
     ratios_result["vpa"] = vpa  # per-share VPA (PL / shares)
     ratios_result["dpa"] = dpa_ttm  # per-share DPA (dividends per share TTM)
     ratios_result["lpa"] = eps  # per-share LPA (earnings / shares)

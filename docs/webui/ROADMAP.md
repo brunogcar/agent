@@ -15,6 +15,37 @@
 >   - **O que muda** — what gets built (backend + frontend, one line);
 >   - **Resultado** — what YOU will see/do when it ships.
 >
+> **[v2.1.5] — THE ACCOUNTING** (the user's rule: every round
+> states what landed and what stays open). What LANDED with
+> **v2.1.5** (the LLM-review round — openai · deepseek · mistral ·
+> minimax · claude, all five read): the headline IR fix (scope
+> `Todos` walked EVERY user's accounts into EVERY user's CPF rows —
+> proven by execution twice; now each user reads only their own
+> book) + FII swing gains at the REAL 20% rate + the IRRF credit
+> carried month to month + DARFs under R$ 10 accumulating into the
+> next month (December pays the rest) + the in-progress month's
+> "se vender até R$ X" exemption margin; the Valuation Red Flags
+> cluster (negative equity/EBITDA/EBIT/lucro now WARN instead of
+> reading "Sem dado"/"✓ OK", the unit-ticker market cap guard, the
+> EV never silently equal to market cap, the price-freshness row,
+> engine failures on stderr, percentile edge cases); the liquidez
+> average over the MARKET's sessions (a paper printing 1 day in 5
+> read 5× too liquid) with the "negociou em N de M pregões"
+> disclosure; the receipt-mark key fix (a "não recebi" no longer
+> vanishes past the 30-day grace); the Painel grid polish (touch
+> drag, ♻️ restaurar padrão, ↩️ desfazer, 📋/📥 copiar/colar layout,
+> ✕ hide, the ⠿ grip on the LEFT, the packer overlap fix); the
+> per-widget `opts` (🃏 ranking rows 5/10); the 📅 widgets reading
+> every ANNOUNCED provento (ex OR pay still ahead — the old SQL
+> dropped past-ex/future-pay rows) and the demonstrações TODOS
+> scoped to real B3 ações (SHARES · EQUITY-CASH); and the Carteira
+> features: 🔮 Previsão (the 30/60/90-day cash calendar), 🌱
+> Sustentabilidade (payout badges per held payer — also on the
+> company Proventos tab), 🏢 Eventos (the corporate-action audit
+> timeline), 🧮 Atribuição (the per-ticker price/realizado/
+> proventos split), 🎯 Meta (target weights + the rebalance list
+> feeding the "e se" simulator) and the 🔥 heatmap drill-down +
+> type pills. Nine ROADMAP items below SHIPPED and left this list.
 > **[v2.1.4] — THE ACCOUNTING, UPDATED** (the user's rule: every round
 > states what landed and what stays open). What LANDED with **v2.1.4**:
 > the proventos visão geral in MONTHLY granularity (Composição Mensal
@@ -48,16 +79,6 @@
 
 ## 🖥️ Painel
 
-- [ ] **Grid Painel polish** (source: the grid rounds' follow-ups)
-  - **Onde**: the Painel's grid (every card) + the ⚙️ Gerenciar Painel box.
-  - **O que muda**: touch drag (the pointer events never fire on touch — the ◢/⠿ grips stay mouse-only today), a "restaurar padrão" button in ⚙️ (clears painel.layout back to the fresh seed), and the ⚙️-level layout undo/clipboard (↩️ desfazer a última alteração + 📋 copiar / 📥 colar o layout — the drag-level cancel already ships).
-  - **Resultado**: you can rearrange by touch on a tablet, reset the whole grid to the default in one click, and copy/paste layouts between sessions.
-
-- [ ] **Proventos futuros — calendário de caixa** (openai + minimax F1, ~90% reuse)
-  - **Onde**: Carteira → 🏦 conta → 🪙 Proventos (a new "Previsão" subtab beside the events/heatmap).
-  - **O que muda**: every expected dividend/JCP/FII payment in the next 30/60/90 days with the entitled quantity and the paid/pending status (the agenda_report rows already carry pay dates, firm/estimado and net values — a new table view on the same payload).
-  - **Resultado**: one table answers "when does money land in the next quarter, and how much" — firm vs estimado flagged, per account.
-
 - [ ] **Carteira widget on the Painel** (mistral, ~70% reuse)
   - **Onde**: the Painel (a new grid card family — add via ⚙️).
   - **O que muda**: one card: patrimônio total, resultado do dia, resultado do mês, caixa disponível per scope (positions() and portfolio_perf already compute them; a fifth widget family + one catalog entry is the new part).
@@ -82,16 +103,6 @@
   - **Onde**: the Painel's ⚠️ Avisos family (a fifth alert kind) + the Configurações (the rule form).
   - **O que muda**: rule storage + evaluation over the SGS series and the live quotes chain ("IPCA 12m > 5%", "Selic mudou", "BOVA11 cai > 3%").
   - **Resultado**: the Painel alarms on MARKET conditions, not just your own book.
-
-- [ ] **Previsão de DARF do mês em curso** (claude, S)
-  - **Onde**: Carteira → 👤 usuário → 🧾 IR (the ⏳ in-progress month row).
-  - **O que muda**: the in-progress item shows the running estimate with a "se vender X até o fim do mês" note on the R$ 20k exemption margin (both halves are already computed by the IR walk).
-  - **Resultado**: before selling anything else this month you see what it does to the DARF — the exemption margin in reais.
-
-- [ ] **Per-widget options inside the layout entry** (minimax F4 + claude 5 + qwen flags)
-  - **Onde**: the grid's layout entry (⚙️ box + the packer/settings coercion both sides).
-  - **O que muda**: an `opts` passthrough per entry (row counts, range selectors — "this card 5 rows, that one 10"); the v2.1.1 round-trip {id, section, row, col, width, height} grows one key, consciously.
-  - **Resultado**: per-card settings without forking widgets — the same ranking card with 5 rows on one card and 10 on another.
 
 - [ ] **Layouts por breakpoint / "Salvar como…"** (claude + minimax flags)
   - **Onde**: the ⚙️ Gerenciar Painel box (a layout switcher).
@@ -129,16 +140,6 @@
   - **Onde**: Carteira → 🏦 conta → Posições (the position drawer — the 🔍 detail panel).
   - **O que muda**: "venda de N ações hoje = R$ V — com as vendas swing de ações deste mês (R$ M) você fica isento / passa o teto de R$ 20 mil em R$ X, IR estimado R$ Y" (the app computes both halves today, never joins them at decision time).
   - **Resultado**: before selling, the drawer answers "does THIS sale cost me tax?" in one line.
-
-- [ ] **Target allocation + rebalance planner** (source: the v2.1.x reviews, ~85–90% reuse)
-  - **Onde**: Carteira → 🏦 conta → 🥧 Alocação (a "🎯 Meta" section under 🎯 Por ativo).
-  - **O que muda**: an editable target % per ticker or sector, current vs target deviation in p.p., estimated R$ to rebalance, a proposed buy/sell list through the existing what-if simulator.
-  - **Resultado**: the Alocação tells you what to BUY/SELL to reach your own target weights — in reais, per ticker.
-
-- [ ] **Return attribution by ticker**
-  - **Onde**: Carteira → 🏦 conta → 📈 Evolução (a "Atribuição" subtab).
-  - **O que muda**: total return split into price, realized gains, dividends/JCP and fees per ticker (R$ and p.p. contribution), reconciled to the portfolio total.
-  - **Resultado**: "who made me money this year?" answered per ticker — price vs dividends vs fees.
 
 - [ ] **90-day cash-flow projection**
   - **Onde**: Carteira → 🏦 conta → 💰 Caixa (a "Projeção" subtab).
@@ -200,16 +201,6 @@
   - **O que muda**: how much of the book rides each index (IBOV/SMLL), holdings shared across indices, membership changes between snapshots (rank_history carries them).
   - **Resultado**: "am I really diversified?" — the index-overlap view.
 
-- [ ] **Sustentabilidade de proventos**
-  - **Onde**: Carteira → 🪙 Proventos (a "Sustentabilidade" read) + the company pages' Proventos tab.
-  - **O que muda**: payout vs. lucro/FCO, DPA history vs. earnings growth, a per-ticker coverage badge (the ratios, the DVA/DRE/DFC and the proventos history all exist).
-  - **Resultado**: each payer wears a badge — "distribui dentro do que ganha" vs "pagando mais do que lucra".
-
-- [ ] **Central de eventos corporativos**
-  - **Onde**: Carteira → a new "🏢 Eventos" view (beside Agenda).
-  - **O que muda**: one audit timeline of splits/groupings/bonuses/inplits/rights with before/after qty+PM, cost-basis preservation check and warnings for suspicious factors.
-  - **Resultado**: every corporate action that touched your PM in one auditable list — the math you can hand your accountant.
-
 - [ ] **Reinvestimento what-if**
   - **Onde**: Carteira → 📈 Evolução (a "DRIP" toggle on the simulator).
   - **O que muda**: the same book with every provento reinvested at the pay-date close (the replay engine + the price-by-date lookup already exist).
@@ -219,11 +210,6 @@
   - **Onde**: Carteira → 📈 Evolução (a benchmark line).
   - **O que muda**: the book's total return against its own target allocation held passively (pairs with the target-allocation item; the benchmark pair math exists).
   - **Resultado**: "am I beating my own plan?" — the passive-me line beside the real one.
-
-- [ ] **Heatmap drill-down + por tipo**
-  - **Onde**: Carteira → 🪙 Proventos (the 🔥 heatmap + the events table).
-  - **O que muda**: clicking a 🔥 cell filters the events table to that month; Dividendo·JCP·Rendimento·Restituição filter pills over the heatmap/bars (the events rows carry type_key).
-  - **Resultado**: the heatmap becomes a filter — click March, see March's events; the pills cut them by type.
 
 - [ ] **52-week range bar on the LIVE cards**
   - **Onde**: the Painel's ⭐ observados + ticker cards (the live-quote variant).

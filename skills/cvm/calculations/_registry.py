@@ -57,6 +57,7 @@ also produce bonus ratios (e.g., dpa produces DPA + DY + Payout).
 from __future__ import annotations
 
 import importlib
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -322,6 +323,14 @@ def compute_all_ratios(
     """
     from skills._base import engine_cache_scope
 
+    # [v2.1.5] openai VF-6 + qwen V4 — the per-metric timing print was
+    # STDOUT spam: 37 lines on EVERY compute_all_ratios call (one per
+    # WebUI page load, since ratios() calls this per subtab). Now gated
+    # behind AGENT_VERBOSE_RATIOS (default OFF — set it to profile the
+    # walk). Same treatment for the datetime scaffolding: no now() calls
+    # per metric when silent.
+    verbose = bool(os.environ.get("AGENT_VERBOSE_RATIOS"))
+
     result: dict[str, float | None] = {}
     exclude_set = set(exclude or [])
 
@@ -345,23 +354,33 @@ def compute_all_ratios(
         # each engine ONCE. Net result: sequential is FASTER for compute-heavy
         # metrics that share engines.
         #
-        # Show EVERY metric name + elapsed time so we can identify bottlenecks.
+        # Show EVERY metric name + elapsed time so we can identify bottlenecks
+        # (only when AGENT_VERBOSE_RATIOS is set — see the gate above).
         from datetime import datetime as _dt
         _r_t0 = _dt.now()
         computed = 0
         for name, spec in metrics_to_compute:
             computed += 1
-            _m_t0 = _dt.now()
+            _m_t0 = _dt.now() if verbose else None
             try:
                 result[name] = spec.ratio_fn(company, date)
-            except Exception:
+            except Exception as exc:
+                # [v2.1.5] openai VF-6 + qwen V4 — same policy as
+                # valuation.helpers._safe_call: the swallow STAYS (one
+                # failing metric must not poison the rest of the walk)
+                # but the failure is now visible on stderr instead of
+                # reading as a silent "no data" miss.
+                import sys
+                print(f"[ratios] metric {name!r} failed: {exc!r}",
+                      file=sys.stderr)
                 result[name] = None
-            _m_elapsed = (_dt.now() - _m_t0).total_seconds()
-            _r_elapsed = (_dt.now() - _r_t0).total_seconds()
-            _val = result[name]
-            _val_str = f"{_val:.4f}" if isinstance(_val, float) else str(_val)
-            print(f"  [ratios] {computed}/{total} {name} ({_m_elapsed:.2f}s, total {_r_elapsed:.1f}s) = {_val_str}",
-                  flush=True)
+            if verbose:
+                _m_elapsed = (_dt.now() - _m_t0).total_seconds()
+                _r_elapsed = (_dt.now() - _r_t0).total_seconds()
+                _val = result[name]
+                _val_str = f"{_val:.4f}" if isinstance(_val, float) else str(_val)
+                print(f"  [ratios] {computed}/{total} {name} ({_m_elapsed:.2f}s, total {_r_elapsed:.1f}s) = {_val_str}",
+                      flush=True)
 
     return result
 

@@ -262,32 +262,64 @@ def allocation_report(scope: str) -> dict[str, Any]:
     # position's value as a % of the 20/60-day average traded value,
     # with estimated liquidation days at 5/10/20% participation — the
     # thin-B3-name exit risk the weights never show"). One cotahist
-    # connection walks every LONG ticker: the à-vista daily volume
-    # (lote padrão + the fracionário twin — symbol + symbol+'F',
-    # market_type 10/20/70), the last 20 and 60 SESSIONS with volume,
-    # averaged. The exit days ride the 20-day window (the CURRENT
-    # regime — the tooltip says so).
+    # connection walks every LONG ticker: the à-vista daily FINANCIAL
+    # volume (R$ — lote padrão + the fracionário twin: symbol +
+    # symbol+'F', market_type 10/20; [v2.1.5] openai 2 hardening: 70
+    # (leilão) left the set — a single big auction print could inflate
+    # the average) over the last 20 and 60 MARKET SESSIONS.
+    # [v2.1.5] claude 2 — THE SESSION-BASED AVERAGE: the old
+    # per-ticker "last N sessions WITH volume" average divided by the
+    # days the ticker itself traded — a paper that prints on 1 day in
+    # 5 read an average 5× too high exactly on the thin names the
+    # table exists for. The window is now the MARKET's sessions (the
+    # calendar from cotahist's own dates): zero-volume days count as
+    # ZERO, and the row discloses "negociou em X de N pregões".
+    # (deepseek 1 + minimax F2 claimed the volume column was a share
+    # COUNT — verified against the real DB it is FINANCIAL R$ on both
+    # markets (volume/contracts ≈ price), so the position-value ÷
+    # volume ratio stays dimensionally right; their "proofs" seeded
+    # fake volume-as-shares fixtures.)
     liq_rows: list[dict[str, Any]] = []
     liq_note = ""
     try:
         from data_sources.b3.cotahist.catalog import connect as _cot_connect
         _lc = _cot_connect(read_only=True)
         try:
+            # the market session calendar — the last ~65 sessions from
+            # the table's own distinct dates (idx_cotahist_refdate
+            # range scan over the recent window only).
+            _dates = [r[0] for r in _lc.execute(
+                "SELECT DISTINCT refdate FROM cotahist"
+                " WHERE refdate >= date((SELECT MAX(refdate) FROM"
+                "  cotahist), '-100 days')"
+                " ORDER BY refdate DESC LIMIT 60").fetchall()]
+            _n20 = min(20, len(_dates))
+            _n60 = min(60, len(_dates))
+            _cut20 = _dates[_n20 - 1] if _n20 else ""
+            _cut60 = _dates[_n60 - 1] if _n60 else ""
             for tk in sorted(values):
                 v = values[tk]
                 _avgs = {}
-                for _win, _n in (("20", 20), ("60", 60)):
+                _traded = {}
+                for _win, _n, _cut in (("20", _n20, _cut20),
+                                       ("60", _n60, _cut60)):
+                    if not _cut or _n <= 0:
+                        _avgs[_win] = None
+                        _traded[_win] = None
+                        continue
                     _row = _lc.execute(
-                        "SELECT AVG(v) FROM ("
-                        "  SELECT SUM(volume) AS v FROM cotahist"
-                        "  WHERE symbol IN (?, ?)"
-                        "    AND market_type IN (10, 20, 70)"
-                        "    AND volume > 0"
-                        "  GROUP BY refdate ORDER BY refdate DESC"
-                        "  LIMIT ?)",
-                        (tk, tk + "F", _n)).fetchone()
-                    _avgs[_win] = (float(_row[0])
+                        "SELECT SUM(volume), COUNT(DISTINCT refdate)"
+                        " FROM cotahist"
+                        " WHERE symbol IN (?, ?)"
+                        "   AND market_type IN (10, 20)"
+                        "   AND refdate >= ?",
+                        (tk, tk + "F", _cut)).fetchone()
+                    # the session-based average: the window's whole
+                    # financial volume ÷ the MARKET's session count
+                    # (zero-volume days read as zero, not skipped).
+                    _avgs[_win] = (float(_row[0]) / _n
                                    if _row and _row[0] else None)
+                    _traded[_win] = (int(_row[1]) if _row else 0)
                 vol20 = _avgs.get("20")
                 vol60 = _avgs.get("60")
                 pct20 = (v / vol20) if vol20 else None
@@ -301,6 +333,15 @@ def allocation_report(scope: str) -> dict[str, Any]:
                     "value_br": _brl(v),
                     "vol20_br": _vol_br(vol20),
                     "vol60_br": _vol_br(vol60),
+                    # claude 2 — the honest liquidity disclosure:
+                    # how many of the window's sessions the paper
+                    # actually printed on.
+                    "traded20": (_traded.get("20")
+                                 if _traded.get("20") is not None else None),
+                    "traded20_br": (f"{_traded.get('20')} de "
+                                   f"{_n20} pregões"
+                                   if _traded.get("20") is not None
+                                   else "—"),
                     "pct20_br": _pct_br(pct20),
                     "pct60_br": _pct_br(pct60),
                     "days5_br": (f"{days[5]:.1f}".replace(".", ",")
@@ -334,13 +375,83 @@ def allocation_report(scope: str) -> dict[str, Any]:
             "label": "Prazo de saída (10%)",
             "value": worst["days10_br"] + "d",
             "tooltip": "A posição que MAIS dias leva para sair vendendo "
-                       "até 10% do volume médio diário (20 pregões) — "
+                       "até 10% do volume financeiro médio diário (20 "
+                       "pregões do mercado) — "
                        + worst["ticker"] + ". O peso na carteira não "
                        "mostra este risco: um papel fino pode levar "
                        "dias para sair sem esmagar o preço."
                        + (f" {thin_count} posição(ões) acima de 1 dia "
                           "de volume." if thin_count else ""),
         })
+
+    # ── [v2.1.5] 🎯 META — the target allocation + rebalance planner
+    # (the user's ask: "an editable target % per ticker, current vs
+    # target deviation in p.p., estimated R$ to rebalance, a proposed
+    # buy/sell list"). The weights live in the store's alloc_targets
+    # (ticker → 0..100); the planner reads them against the live long
+    # weights and proposes the delta in R$ (+ a qty hint at the live
+    # price — the what-if simulator's own inputs).
+    targets: dict[str, float] = {
+        str(k).upper(): float(v)
+        for k, v in (snap.get("alloc_targets") or {}).items()}
+    meta_rows: list[dict[str, Any]] = []
+    if total_long > 1e-9 and (targets or False):
+        _sum_target = math.fsum(targets.values())
+        _leftover_pct = 100.0 - _sum_target
+        _quotes = {tk: svc._quote(tk) for tk in values}
+        for tk, v in sorted(values.items(),
+                            key=lambda kv: -kv[1]):
+            w = v / total_long
+            t = targets.get(tk)
+            dev = (t / 100.0 - w) * 100.0 if t is not None else None
+            delta = ((t / 100.0 - w) * total_long
+                     if t is not None else None)
+            q = _quotes.get(tk)
+            px = q.get("close") if q else None
+            qty_hint = (delta / px
+                        if (delta is not None and px) else None)
+            meta_rows.append({
+                "ticker": tk,
+                "target": t,
+                "target_br": (fmt_num(t, decimals=1) + "%"
+                              if t is not None else "—"),
+                "current_br": _pct_br(w),
+                "dev_pp": (round(dev, 1) if dev is not None else None),
+                "dev_pp_br": (("+" if dev > 0.05 else "")
+                              + fmt_num(dev, decimals=1)
+                              + " p.p." if dev is not None else "—"),
+                "delta": (round(delta, 2) if delta is not None else None),
+                "delta_br": (_p_signed_brl(delta)
+                             if delta is not None else "—"),
+                "qty_hint": (round(qty_hint, 0) if qty_hint is not None
+                             else None),
+                "qty_hint_br": (fmt_num(round(qty_hint, 0), decimals=0)
+                                if qty_hint is not None else "—"),
+                "action": ("comprar" if (delta or 0) > 0 else "vender"
+                           if delta is not None and delta < 0 else "—"),
+            })
+        # the buys/sells summary (the proposed rebalance list)
+        _buys = [r for r in meta_rows
+                 if (r.get("delta") or 0) > 0.5]
+        _sells = [r for r in meta_rows
+                  if r.get("delta") is not None and r["delta"] < -0.5]
+        meta = {
+            "rows": meta_rows,
+            "sum_target_br": fmt_num(_sum_target, decimals=1) + "%",
+            "leftover_pct": round(_leftover_pct, 1),
+            "leftover_pct_br": fmt_num(_leftover_pct, decimals=1) + "%",
+            "buy_total": round(math.fsum(r["delta"] for r in _buys), 2),
+            "buy_total_br": _brl2(math.fsum(r["delta"] for r in _buys)),
+            "sell_total": round(math.fsum(-r["delta"] for r in _sells), 2),
+            "sell_total_br": _brl2(math.fsum(-r["delta"]
+                                             for r in _sells)),
+            "note": ("A meta é POR TICKER e o resto fica \"sem meta\" "
+                     "(o desvio é só um guia — o valor exato depende "
+                     "do preço do dia). A lista proposta alimenta o "
+                     "simulador \"e se\" com um clique."),
+        }
+    else:
+        meta = None
 
     payload: dict[str, Any] = {
         "ok": True,
@@ -351,6 +462,9 @@ def allocation_report(scope: str) -> dict[str, Any]:
         # [v2.1.4] the liquidity table's own rows (sorted by the exit
         # days at 10% participation — the thinnest names first).
         "liquidity": {"rows": liq_rows, "note": liq_note},
+        # [v2.1.5] the 🎯 Meta planner (None until the user sets the
+        # first target weight).
+        "meta": meta,
         "concentration": _conc_label(hhi),
         "chart": {
             # doughnut over the sector weights (the client mounts it

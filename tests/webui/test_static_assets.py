@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=126" in _BASE
-    assert "app.css?v=126" in _BASE
+    assert "app.js?v=127" in _BASE
+    assert "app.css?v=127" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -206,8 +206,10 @@ def test_roadmap_honest_state():
     for item in ("Agent chat tab", "Deferred / Out of Scope",
                  "i18n honesty pass"):
         assert item in _ROADMAP, f"{item} lost from the roadmap"
-    # the grid-painel future plan + the per-reviewer attributions gone
-    assert "Grid Painel" in _ROADMAP
+        # [v2.1.5] "Grid Painel polish" SHIPPED (touch drag +
+        # restaurar padrão + undo/copy/paste + ✕ hide) — the pin
+        # moves to a genuinely-open grid item.
+        assert "Layouts por breakpoint" in _ROADMAP
     assert "roadmap candidates" not in _ROADMAP.lower()
 
 
@@ -265,7 +267,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=126" in base and "app.css?v=126" in base
+    assert "app.js?v=127" in base and "app.css?v=127" in base
     assert "v1.28.6" in base
 
 
@@ -626,7 +628,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=126" in base and "app.css?v=126" in base
+    assert "app.js?v=127" in base and "app.css?v=127" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -685,7 +687,9 @@ def test_v210_client_contracts_present():
     assert "data-painel-id" in src
     assert "packPainelLayout(work, cols, true)" in src
     assert "function painelFirstFreeFrom(others, cols, span, rspan, target)" in src
-    assert "function painelCellFromPointer(e)" in src
+    # [v2.1.5] the signature grew the optional drag-start layout
+    # (openai 21 — the stale-preview maxRow fix)
+    assert "function painelCellFromPointer(e, layout)" in src
     assert "'painel.layout': layout" in src
     # the retired height math is GONE (the buckets own the sizes)
     assert "function syncPainelHeights" not in src
@@ -826,10 +830,11 @@ def test_v212_client_contracts_present():
     assert "moveBtns(st.alerts, i, 'a')" not in src
     assert "moveBtns(st.watchCols, i, 'w')" in src
     # (4) openai 1.2 — BOTH size selects initialize a fresh grid first
-    # (two sites: the width handler + the height handler)
+    # (three sites now: the width + height handlers + the [v2.1.5] 🃏
+    # rows-select opts mutation)
     assert src.count(
         "if (!(st.layout && st.layout.length)) syncLayoutFromLists();"
-    ) == 2
+    ) == 3
     # openai 1.5 — the packer clones its input (no mutation contract)
     assert "entries = (entries || []).map(function(e) {" in src
     assert "return Object.assign({}, e);" in src

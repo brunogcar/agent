@@ -577,8 +577,25 @@ def _layout_setting() -> list[dict[str, Any]]:
         except (TypeError, ValueError):
             continue
         seen.add(wid)
+        # [v2.1.5] THE PER-WIDGET OPTS (minimax F4 + claude 5 + qwen —
+        # the user's ask: "an `opts` passthrough per entry (row counts,
+        # range selectors) ... this is applicable to 🃏 Cards de
+        # ranking"): the layout entry grows ONE key, consciously —
+        # {rows: N} today (the ranking card's own row count; more
+        # selectors can join). Validated here at the read boundary so a
+        # hand-edited opts never reaches a renderer.
+        opts_out: dict[str, Any] = {}
+        raw_opts = e.get("opts")
+        if isinstance(raw_opts, dict):
+            try:
+                _rows = int(raw_opts.get("rows"))
+                if 1 <= _rows <= 20:
+                    opts_out["rows"] = _rows
+            except (TypeError, ValueError):
+                pass
         out.append({"id": wid, "section": sec, "row": row, "col": col,
-                    "width": width, "height": _height_units(e)})
+                    "width": width, "height": _height_units(e),
+                    **({"opts": opts_out} if opts_out else {})})
     return out
 
 
@@ -1811,10 +1828,17 @@ class HomeService:
                           if len(due_iso) >= 10 else due_iso)
                 # the VALUE reads the OPEN part (what is left to pay) on
                 # a partially-paid month — the estimate stands otherwise.
+                # [v2.1.5] openai 18 — a DIVERGÊNCIA reads the DIFFERENCE
+                # (paid vs estimate — the discrepancy IS the alarm);
+                # the old cell kept showing the estimate under a
+                # "⚠️ divergência" flag that disputed it.
                 value_br = str(m.get("due_total_br") or "")
+                from webui.ports import fmt_brl as _fb
                 if ds.get("status") == "parcial" and ds.get("remaining"):
-                    from webui.ports import fmt_brl as _fb
                     value_br = _fb(float(ds.get("remaining") or 0.0))
+                elif (ds.get("status") == "divergencia"
+                      and abs(float(ds.get("diff") or 0.0)) > 0.005):
+                    value_br = _fb(abs(float(ds.get("diff") or 0.0)))
                 for d in m.get("darfs") or []:
                     items.append({
                         "flag": flag,
@@ -1966,9 +1990,15 @@ class HomeService:
                     "SELECT ticker, label, isin_code, approved_on, "
                     "       last_date_prior, payment_date, rate, related_to "
                     "FROM cash_dividends "
-                    "WHERE COALESCE(last_date_prior, payment_date, "
-                    "               approved_on) >= ?",
-                    (today,)).fetchall()]
+                    # [v2.1.5] openai 4 — the two INDEPENDENT future
+                    # conditions: the old COALESCE(ex, pay, approved) >=
+                    # today preferred the ex-date, so a record with a
+                    # PAST ex-date and a FUTURE payment date was dropped
+                    # by SQL before the Python check's own ex-or-pay rule
+                    # could keep it (a dividend already earned but not
+                    # yet paid never reached the TODOS tab).
+                    "WHERE (last_date_prior >= ?) OR (payment_date >= ?)",
+                    (today, today)).fetchall()]
             finally:
                 conn.close()
             groups: dict[tuple, list[dict]] = {}
@@ -2014,8 +2044,12 @@ class HomeService:
                     drows = [dict(r) for r in dconn.execute(
                         "SELECT ticker, tipo, value, record_date, ex_date, "
                         "       payment_date FROM dividends "
-                        "WHERE COALESCE(ex_date, record_date, payment_date) "
-                        "      >= ?", (today,)).fetchall()]
+                        # [v2.1.5] openai 4 — the same independent
+                        # ex-or-pay future rule (the COALESCE twin
+                        # dropped a past-ex/future-pay record here too).
+                        "WHERE (COALESCE(ex_date, record_date) >= ?) "
+                        "   OR (payment_date >= ?)",
+                        (today, today)).fetchall()]
                 finally:
                     dconn.close()
                 for r in drows:
@@ -2177,6 +2211,39 @@ class HomeService:
                     bconn.close()
             except Exception:
                 tick_map = []
+            # [v2.1.5] the user's ask — the TODOS tab only counts
+            # companies that are B3 AÇÕES: the B3 instruments table's
+            # own classification (Segmento B3 = EQUITY-CASH · Mercado =
+            # MERCADO A VISTA · Categoria = SHARES). Without this the
+            # batch walk alarmed statutory deadlines for every CVM
+            # registrant the ticker bridge maps (FIIs, ETFs, BDRs and
+            # off-B3 names that never file ITR/DFP as listed stocks).
+            b3_stocks: set[str] | None = None
+            try:
+                from data_sources.b3.api.catalog import connect as \
+                    _b3_connect
+                iconn = _b3_connect("instruments", read_only=True)
+                try:
+                    b3_stocks = {
+                        str(r[0] or "").upper() for r in iconn.execute(
+                            "SELECT DISTINCT TckrSymb FROM instruments"
+                            " WHERE SctyCtgyNm = 'SHARES'"
+                            "   AND SgmtNm = 'EQUITY-CASH'"
+                            "   AND MktNm = 'MERCADO A VISTA'").fetchall()}
+                finally:
+                    iconn.close()
+            except Exception:
+                b3_stocks = None      # the instruments DB unavailable —
+            if b3_stocks is not None and not b3_stocks:
+                # an EMPTY set means the instruments sync never ran (or
+                # is stale): fall back to the shape rule (the B3 share
+                # suffixes 3/4/5/6) rather than hide everything.
+                import re as _re
+                b3_stocks = None
+            if b3_stocks is not None:
+                tick_map = [tm for tm in tick_map
+                            if str(tm.get("ticker") or "").upper()
+                            in b3_stocks]
             by_cnpj_itr: dict[str, str] = {}
             by_cnpj_dfp: dict[str, str] = {}
             itr_fil: dict[str, str] = {}

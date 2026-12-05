@@ -1089,7 +1089,12 @@ class ValuationService:
         # [v2.1.3] v3 — the Red Flags round changed the rows' shape (the
         # tri-state ℹ Não aplicável/Não verificável statuses, the DFC row,
         # the BPP relabel): same pattern as the financials twin.
-        return self._cached_payload("valuation_red_flags_v3", ticker,
+        # [v2.1.5] v4 — the dead-branch round changed the rows again (the
+        # raw-input ⚠ warnings, the P/L sem-sentido guard, the new Cotação
+        # row) + the payload gained price_date_br/price_source: bump or a
+        # user with an unchanged fingerprint keeps the old dead-branch
+        # payload forever.
+        return self._cached_payload("valuation_red_flags_v4", ticker,
                                     lambda: self._build_red_flags(ticker))
 
     def _build_red_flags(self, ticker: str) -> dict[str, Any]:
@@ -1134,6 +1139,45 @@ class ValuationService:
 
         rows: list[list[Any]] = []
 
+        # ── 0. Cotação (the price every read below hangs on) ──
+        # [v2.1.5] minimax VF-2 + deepseek V5 — the ratios payload already
+        # carried price_date + price_source (hidden in _SKIP_KEYS from the
+        # all-metrics walk); Red Flags had no read on HOW STALE the price
+        # under every multiple is. ≤ 7 dias = atualizada; older = defasada
+        # (N dias); absent = sem cotação.
+        _price_date = r.get("price_date")
+        _price_source = r.get("price_source")
+        _pd_br: str | None = None
+        _age_days: int | None = None
+        if isinstance(_price_date, str) and _price_date:
+            try:
+                from datetime import datetime as _dt
+                _pd = _dt.fromisoformat(_price_date).date()
+                _pd_br = _pd.strftime("%d/%m/%Y")
+                _age_days = (date.today() - _pd).days
+            except ValueError:
+                _pd_br = _price_date
+        _src_labels = {"b3_trades": "negócios B3", "cotahist": "COTAHIST"}
+        _src_lbl = _src_labels.get(str(_price_source),
+                                    str(_price_source or "?"))
+        if _pd_br is None or _age_days is None:
+            rows.append(_row(
+                "Cotação", "price", None, "—", "— Sem cotação",
+                "Sem data de cotação: os múltiplos desta aba não têm lastro "
+                "de preço — sincronize cotações (B3/COTAHIST) antes de ler "
+                "qualquer verificação."))
+        else:
+            rows.append(_row(
+                "Cotação", "price", None, f"{_pd_br} · {_src_lbl}",
+                "✓ atualizada" if _age_days <= 7
+                else f"⚠ Preço defasado ({_age_days} dias)",
+                "A cotação que sustenta todos os múltiplos desta aba. Mais "
+                "de 7 dias e P/L, P/VPA e EV carregam um preço velho — "
+                "sincronize cotações para renovar as leituras."
+                if _age_days > 7 else
+                "A data do último preço usado nos múltiplos desta aba "
+                "(fonte: " + _src_lbl + ")."))
+
         # ── 1. Lucro por ação (the root read every multiple hangs on) ──
         lpa = _num("lpa")
         rows.append(_row(
@@ -1151,11 +1195,24 @@ class ValuationService:
 
         # ── 2. P/L ──
         pl = _num("p_l")
+        lucro = _num("lucro_liquido")
         if lpa is not None and lpa <= 0:
             rows.append(_row("P/L", "p_l", None, "—", "— Sem sentido",
                              "Com prejuízo, o P/L sai da leitura (números "
                              "negativos ou absurdos) — as casas de análise "
                              "o publicam como 'NM' (não significativo)."))
+        elif (pl is not None and pl < 0
+              or (pl is None and lucro is not None and lucro < 0)):
+            # [v2.1.5] minimax VF-1c + mistral V3 — dead-branch fix: with
+            # lpa absent (sem shares / UNIT ticker sem market cap), a
+            # NEGATIVE p_l fell through to "✓ OK" — the loss read as
+            # healthy. Negative P/L — or P/L missing with a known loss
+            # underneath (the UNIT case) — is "sem sentido", never OK.
+            rows.append(_row(
+                "P/L", "p_l", None, "—", "— Sem sentido (prejuízo)",
+                "P/L negativo ou sem base (prejuízo): preço ÷ prejuízo não "
+                "diz nada — a leitura corrente é 'NM' (não significativo), "
+                "como as casas de análise publicam."))
         else:
             rows.append(_row(
                 "P/L", "p_l", pl,
@@ -1170,62 +1227,118 @@ class ValuationService:
                 if pl is not None else "Sem P/L disponível."))
 
         # ── 3. P/VPA (equity) ──
+        # [v2.1.5] minimax VF-1a + mistral V3 — dead-branch fix: ratios.py
+        # None-guards p_vpa when PL <= 0, so "pvpa < 0" NEVER fired — the
+        # negative-equity company read "— Sem dado" instead of the warning
+        # this row was written to flag. Read the RAW patrimonio_liquido.
         pvpa = _num("p_vpa")
-        rows.append(_row(
-            "P/VPA", "p_vpa", pvpa,
-            None if pvpa is None else _rf_x(pvpa),
-            NODATA if pvpa is None else
-            ("⚠ Patrimônio negativo" if pvpa < 0 else OK),
-            "P/VPA negativo = patrimônio líquido negativo (passivo maior "
-            "que ativo — reservas consumidas, prejuízos acumulados ou "
-            "recompras acima do PL). O ROE perde o sentido junto."
-            if pvpa is not None and pvpa < 0 else
-            "Preço sobre o valor patrimonial por ação."
-            if pvpa is not None else "Sem P/VPA disponível."))
+        pl_bpp = _num("patrimonio_liquido")
+        if pl_bpp is not None and pl_bpp <= 0:
+            rows.append(_row(
+                "P/VPA", "p_vpa", None, _rf_brl(pl_bpp),
+                "⚠ Patrimônio negativo",
+                "P/VPA negativo = patrimônio líquido negativo (passivo maior "
+                "que ativo — reservas consumidas, prejuízos acumulados ou "
+                "recompras acima do PL). O ROE perde o sentido junto."))
+        elif pvpa is None:
+            rows.append(_row(
+                "P/VPA", "p_vpa", None, "—", NODATA,
+                "Sem P/VPA disponível."))
+        else:
+            rows.append(_row(
+                "P/VPA", "p_vpa", pvpa, _rf_x(pvpa), OK,
+                "Preço sobre o valor patrimonial por ação."))
 
         # ── 4. EV/EBITDA (operational) ──
+        # [v2.1.5] minimax VF-1d + mistral V3 — dead-branch fix: the
+        # registry None-guards ev_ebitda when EBITDA <= 0, so the
+        # "⚠ EBITDA negativo" branch NEVER fired (the row read "— Sem
+        # dado"). Read the RAW ebitda the ratios dict carries.
         ev_ebitda = _num("ev_ebitda")
         ebitda = _num("ebitda")
-        rows.append(_row(
-            "EV/EBITDA", "ev_ebitda", ev_ebitda,
-            None if ev_ebitda is None else _rf_x(ev_ebitda),
-            NODATA if ev_ebitda is None else
-            ("⚠ EBITDA negativo" if ebitda is not None and ebitda < 0
-             else OK),
-            "EBITDA negativo = a operação em si queima caixa antes de "
-            "juros, impostos e depreciação — o EV/EBITDA sai da leitura e "
-            "a dívida passa a ser medida contra receita e caixa."
-            if ebitda is not None and ebitda < 0 else
-            "O valor da firma em múltiplos do resultado operacional."
-            if ev_ebitda is not None else "Sem EV/EBITDA disponível."))
+        if ebitda is not None and ebitda <= 0:
+            rows.append(_row(
+                "EV/EBITDA", "ev_ebitda", None, _rf_brl(ebitda),
+                "⚠ EBITDA negativo",
+                "EBITDA negativo = a operação em si queima caixa antes de "
+                "juros, impostos e depreciação — o EV/EBITDA sai da leitura e "
+                "a dívida passa a ser medida contra receita e caixa."))
+        elif ev_ebitda is None:
+            rows.append(_row(
+                "EV/EBITDA", "ev_ebitda", None, "—", NODATA,
+                "Sem EV/EBITDA disponível."))
+        else:
+            rows.append(_row(
+                "EV/EBITDA", "ev_ebitda", ev_ebitda, _rf_x(ev_ebitda), OK,
+                "O valor da firma em múltiplos do resultado operacional."))
 
         # ── 5. Dívida líquida / EBITDA ──
-        dl = _num("divida_liquida_ebitda")
-        rows.append(_row(
-            "Dívida líquida / EBITDA", "divida_liquida_ebitda", dl,
-            None if dl is None else _rf_x(dl),
-            NODATA if dl is None else
-            (WARN if dl > 3.0 else OK),
-            "Acima de 3×, anos inteiros de resultado operacional pagam a "
-            "dívida — o caixa vira refém dos credores antes dos "
-            "acionistas (a régua usual do mercado: >3 pesada, >4 grave)."
-            if dl is not None and dl > 3.0 else
-            "Dívida líquida em anos de EBITDA."
-            if dl is not None else "Sem dívida líquida/EBITDA disponível."))
+        # [v2.1.5] minimax VF-1e + mistral V3 — dead-branch fix: negative
+        # EBITDA × positive net debt = a NEGATIVE ratio that only failed
+        # the > 3.0 threshold → "✓ OK" — the most leveraged read of all.
+        # The row now reads the registry's net_debt_ebitda (correctly None
+        # when EBITDA <= 0) + the RAW ebitda/net-debt; the > 3.0 threshold
+        # applies only when EBITDA > 0.
+        dl = _num("net_debt_ebitda")
+        if dl is None and ebitda is not None and ebitda > 0:
+            dl = _num("divida_liquida_ebitda")
+        _db, _cx = _num("divida_bruta"), _num("caixa")
+        net_debt = (_db - _cx) if (_db is not None and _cx is not None) else None
+        if ebitda is not None and ebitda <= 0:
+            if net_debt is not None and net_debt > 0:
+                rows.append(_row(
+                    "Dívida líquida / EBITDA", "net_debt_ebitda", None,
+                    _rf_brl(net_debt), "⚠ EBITDA ≤ 0 com dívida líquida",
+                    "Dívida líquida com EBITDA não positivo: não há resultado "
+                    "operacional para pagá-la — a régua muda para caixa, "
+                    "receita e cobertura de juros."))
+            else:
+                rows.append(_row(
+                    "Dívida líquida / EBITDA", "net_debt_ebitda", None,
+                    _rf_brl(net_debt) if net_debt is not None else "—",
+                    "— Sem sentido (EBITDA não positivo)",
+                    "EBITDA não positivo: a razão dívida/EBITDA perde o "
+                    "sentido (divisão por zero ou negativo)."))
+        elif dl is None:
+            rows.append(_row(
+                "Dívida líquida / EBITDA", "net_debt_ebitda", dl, "—", NODATA,
+                "Sem dívida líquida/EBITDA disponível."))
+        else:
+            rows.append(_row(
+                "Dívida líquida / EBITDA", "net_debt_ebitda", dl, _rf_x(dl),
+                WARN if dl > 3.0 else OK,
+                "Acima de 3×, anos inteiros de resultado operacional pagam a "
+                "dívida — o caixa vira refém dos credores antes dos "
+                "acionistas (a régua usual do mercado: >3 pesada, >4 grave)."
+                if dl > 3.0 else
+                "Dívida líquida em anos de EBITDA."))
 
         # ── 6. Cobertura de juros ──
+        # [v2.1.5] minimax VF-1f + mistral V3 — dead-branch fix: the
+        # registry None-guards interest_coverage when EBIT <= 0, so the
+        # "abaixo de 1×" copy was unreachable (the row read "— Sem
+        # dado"). Read the RAW ebit.
         cov = _num("interest_coverage")
-        rows.append(_row(
-            "Cobertura de juros", "interest_coverage", cov,
-            None if cov is None else _rf_x(cov),
-            NODATA if cov is None else
-            (WARN if cov < 2.0 else OK),
-            "EBIT/juros abaixo de 2×: o resultado operacional mal cobre "
-            "os juros — qualquer queda na margem engole o lucro (abaixo "
-            "de 1×, a operação não paga nem os juros)."
-            if cov is not None and cov < 2.0 else
-            "Quantas vezes o resultado operacional paga os juros."
-            if cov is not None else "Sem cobertura de juros disponível."))
+        ebit_v = _num("ebit")
+        if ebit_v is not None and ebit_v <= 0:
+            rows.append(_row(
+                "Cobertura de juros", "interest_coverage", None,
+                _rf_brl(ebit_v), "⚠ EBIT ≤ 0 (juros não cobertos)",
+                "EBIT não positivo: o resultado operacional não paga nem "
+                "os juros — a cobertura é negativa por definição, e cada "
+                "juro vira prejuízo direto no resultado."))
+        else:
+            rows.append(_row(
+                "Cobertura de juros", "interest_coverage", cov,
+                None if cov is None else _rf_x(cov),
+                NODATA if cov is None else
+                (WARN if cov < 2.0 else OK),
+                "EBIT/juros abaixo de 2×: o resultado operacional mal cobre "
+                "os juros — qualquer queda na margem engole o lucro (abaixo "
+                "de 1×, a operação não paga nem os juros)."
+                if cov is not None and cov < 2.0 else
+                "Quantas vezes o resultado operacional paga os juros."
+                if cov is not None else "Sem cobertura de juros disponível."))
 
         # ── 7. Liquidez corrente ──
         # [v2.0.15] Explicit None fallback (the openai review's P2): the
@@ -1265,17 +1378,28 @@ class ValuationService:
             if z is not None else "Sem Altman Z disponível."))
 
         # ── 9. ROE ──
+        # [v2.1.5] minimax VF-1b + mistral V3 — dead-branch fix: the
+        # registry None-guards roe when earnings <= 0, so "ROE negativo"
+        # NEVER fired. Read the RAW lucro_liquido.
         roe = _num("roe")
-        rows.append(_row(
-            "ROE", "roe", roe,
-            None if roe is None else _rf_pct(roe),
-            NODATA if roe is None else
-            (WARN if roe < 0 else OK),
-            "Retorno negativo sobre o patrimônio — o PL encolhe ano a ano "
-            "na taxa do ROE."
-            if roe is not None and roe < 0 else
-            "O retorno que o patrimônio gera."
-            if roe is not None else "Sem ROE disponível."))
+        if lucro is not None and lucro < 0:
+            rows.append(_row(
+                "ROE", "roe", None, _rf_brl(lucro),
+                "⚠ Prejuízo (ROE sem sentido)",
+                "Prejuízo líquido: o retorno sobre o patrimônio não se lê "
+                "(o PL encolhe — o sinal carrega a leitura, não a "
+                "magnitude do ROE)."))
+        else:
+            rows.append(_row(
+                "ROE", "roe", roe,
+                None if roe is None else _rf_pct(roe),
+                NODATA if roe is None else
+                (WARN if roe < 0 else OK),
+                "Retorno negativo sobre o patrimônio — o PL encolhe ano a ano "
+                "na taxa do ROE."
+                if roe is not None and roe < 0 else
+                "O retorno que o patrimônio gera."
+                if roe is not None else "Sem ROE disponível."))
 
         # ── 10. Margem líquida ──
         # [v2.0.15] Explicit None fallback (same class as the liquidez
@@ -1339,12 +1463,21 @@ class ValuationService:
             if fcf is not None else "Sem FCF disponível."))
 
         # ── 14. Preço vs valor intrínseco (DCF) ──
+        # [v2.1.5] minimax VF-1g + mistral V3 — every mos >= 0 read "OK";
+        # a margin ABOVE 100% prices the intrinsic value at MORE THAN
+        # DOUBLE the price — an implausible model, worth its own flag.
         mos = _num("dcf_margin_of_safety")
         rows.append(_row(
             "Preço vs valor intrínseco (DCF)", "dcf_margin_of_safety",
             mos, None if mos is None else _rf_pct(mos),
             NODATA if mos is None else
-            (WARN if mos < 0 else OK),
+            ("⚠ Modelo implausível (margem > 100%)" if mos > 1.0 else
+             WARN if mos < 0 else OK),
+            "Margem de segurança acima de 100%: o DCF estima o valor "
+            "intrínseco MAIS QUE O DOBRO do preço — WACC terminal baixo "
+            "demais ou fluxos otimistas; o modelo perde credibilidade antes "
+            "de virar tese."
+            if mos is not None and mos > 1.0 else
             "Margem de segurança negativa: o preço está ACIMA do valor "
             "intrínseco do DCF — o mercado já embute crescimento (ou o "
             "WACC caído) além do que o modelo calcula."
@@ -1355,7 +1488,10 @@ class ValuationService:
             "Sem DCF disponível para este ticker."))
 
         n_warn = sum(1 for row in rows if str(row[2]).startswith("⚠"))
-        n_ok = sum(1 for row in rows if row[2] == OK)
+        # [v2.1.5] minimax VF-2 — "✓ atualizada" (the new Cotação row's
+        # fresh status) is a ✓ verdict too: counting only the literal
+        # "✓ OK" left it in the "Sem dado" remainder bucket.
+        n_ok = sum(1 for row in rows if str(row[2]).startswith("✓"))
 
         # [v2.0.16] mistral F-O2 (carried from Round F) — the trio did
         # not sum: "— Sem dado"/"— Sem sentido" rows left Com atenção +
@@ -1389,7 +1525,14 @@ class ValuationService:
                            "prejuízo). Sincronize CVM (DFP/ITR) para "
                            "renovar os dados."})
 
-        return {"ticker": tk, "status": "ok", "kpis": kpis, "sections": [{
+        return {"ticker": tk, "status": "ok",
+                # [v2.1.5] minimax VF-2 + deepseek V5 — price provenance,
+                # first-class on the payload (price_date_br dd/mm/aaaa +
+                # the raw source key) so the client can show where/when
+                # the price under every multiple came from.
+                "price_date_br": _pd_br,
+                "price_source": _price_source if _price_source else None,
+                "kpis": kpis, "sections": [{
             "type": "table",
             "title": "Red Flags de Valuation e Risco",
             "description": (
@@ -1410,3 +1553,75 @@ class ValuationService:
         }]}
 
 
+
+    # ── [v2.1.5] THE SUSTENTABILIDADE DE PROVENTOS read ─────────────────────
+    # The user's ask: "payout vs. lucro/FCO, DPA history vs. earnings
+    # growth, a per-ticker coverage badge ... each payer wears a badge —
+    # 'distribui dentro do que ganha' vs 'pagando mais do que lucra'".
+    # One cached read per ticker shared by TWO surfaces: the company
+    # Proventos tab and the Carteira's 🪙 Proventos Sustentabilidade
+    # (the same numbers, one derivation — they can never disagree).
+    def sustainability(self, ticker: str) -> dict[str, Any]:
+        """Payout vs lucro vs FCO + the coverage badge (cached, the
+        ratios walk's own numbers — payout = DPA/LPA, distribuição
+        estimada = payout × lucro, cobertura de caixa = distribuição ÷
+        FCO)."""
+        tk = (ticker or "").upper()
+        return self._cached_payload(
+            "valuation_sust_v1", tk,
+            lambda: self._build_sustainability(tk))
+
+    def _build_sustainability(self, tk: str) -> dict[str, Any]:
+        out: dict[str, Any] = {"ticker": tk}
+        from skills._base import engine_cache_scope
+        with engine_cache_scope():
+            r = self._ratios(tk)
+            if "_error" in r:
+                return {"ticker": tk, "_error": r["_error"]}
+            payout = r.get("payout")
+            lucro = r.get("lucro_liquido")
+            fco = r.get("fco")
+            dpa = r.get("dpa")
+            lpa = r.get("lpa")
+        out["payout"] = payout
+        out["payout_br"] = _rf_pct(payout) if payout is not None else None
+        out["lucro_liquido"] = lucro
+        out["lucro_liquido_br"] = (_rf_brl(lucro)
+                                   if lucro is not None else None)
+        out["fco"] = fco
+        out["fco_br"] = _rf_brl(fco) if fco is not None else None
+        # a distribuição estimada (payout × lucro — o DVA total
+        # aproximado pelo próprio payout que o DVA/LPA produz)
+        dist = (payout * lucro
+                if (payout is not None and lucro is not None) else None)
+        out["distribuicao_est"] = dist
+        out["distribuicao_est_br"] = (_rf_brl(dist)
+                                      if dist is not None else None)
+        cover = (dist / fco if (dist is not None and fco) else None)
+        out["cobertura_fco"] = cover
+        out["cobertura_fco_br"] = (_rf_pct(cover)
+                                   if cover is not None else None)
+        # the badge — the one-line answer a daily investor reads first
+        if payout is None:
+            badge = None
+            note = "Sem dados de payout (DVA/LPA) — sincronize as fontes CVM."
+        elif payout > 1.0:
+            badge = "vermelho"
+            if cover is not None and cover > 1.0:
+                note = ("⚠️ Pagando MAIS do que lucra E mais do que o "
+                        "caixa operacional gera — a distribuição vem de "
+                        "caixa antigo ou dívida.")
+            else:
+                note = "⚠️ Pagando mais do que lucra — a distribuição excede o resultado."
+        elif payout > 0.9:
+            badge = "amarelo"
+            note = ("No limite — distribui quase tudo o que lucra "
+                    "(payout acima de 90%).")
+        else:
+            badge = "verde"
+            note = "✓ Distribui dentro do que ganha."
+        out["badge"] = badge
+        out["note"] = note
+        out["dpa"] = dpa
+        out["lpa"] = lpa
+        return out

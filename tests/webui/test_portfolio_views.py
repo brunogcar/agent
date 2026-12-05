@@ -264,3 +264,126 @@ def test_allocation_outros_slice_names_its_tickers(svc):
         ["T0154", "T0164", "T0174", "T0184", "T0194"]
     # a book under the cap ships the EMPTY list (no Outros slice)
     assert len(rep["chart_ticker"]["labels"]) == 16
+
+
+# ── [v2.1.5] the 🎯 Meta planner + the new views ─────────────────────────────
+
+def test_v2015_meta_planner_reads_targets(svc, monkeypatch):
+    # [v2.1.5] the deterministic-singleton pin (the ir_helper
+    # suite's own pattern): the module singleton's mtime
+    # reload can miss same-stamp writes on coarse-mtime
+    # filesystems — the report reads OUR service.
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+    """[v2.1.5] the target allocation + rebalance planner: set a target
+    via the service, the allocation payload reads current vs target,
+    the p.p. deviation and the R$ delta (+ the qty hint at the live
+    price)."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="VALE3", quantity=50, price=60.0,
+        date="2026-01-06")
+    svc._test_quotes.update({"PETR4": 10.0, "VALE3": 12.0})
+    for tk in ("PETR4", "VALE3"):
+        svc._test_refdates[tk] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    from webui.services.portfolio_views import allocation_report
+    rep = allocation_report("all")
+    assert rep["meta"] is None          # no targets yet — the hint line
+    # set PETR4's target at 60% (long book: PETR4 1000 + VALE3 600)
+    svc.set_alloc_target("PETR4", 60.0)
+    rep = allocation_report("all")
+    meta = rep["meta"]
+    assert meta is not None
+    petr = next(r for r in meta["rows"] if r["ticker"] == "PETR4")
+    vale = next(r for r in meta["rows"] if r["ticker"] == "VALE3")
+    # PETR4: current 62,5% vs target 60% → −2,5 p.p. (vender ~R$ 30)
+    assert petr["target"] == 60.0
+    assert petr["dev_pp"] == pytest.approx(-2.5, abs=0.1)
+    assert petr["delta"] == pytest.approx(-40.0, abs=1.0)
+    assert petr["action"] == "vender"
+    assert petr["qty_hint"] == pytest.approx(-4.0, abs=0.1)
+    # VALE3 has no target — reads "—" but stays in the planner list
+    assert vale["target"] is None
+    assert vale["action"] == "—"
+    # the >100% guard: 60 (PETR4) + 40 (VALE3) fills the book; going
+    # past 100 must fail (and leave the store as it was)
+    svc.set_alloc_target("VALE3", 40.0)
+    with pytest.raises(ValueError):
+        svc.set_alloc_target("PETR4", 70.0)
+    # remove → the planner keeps the rows but reads "—" everywhere
+    svc.set_alloc_target("PETR4", None)
+    svc.set_alloc_target("VALE3", None)
+    rep = allocation_report("all")
+    # every target gone → the planner section itself stands down
+    assert rep["meta"] is None
+
+
+def test_v2015_corp_events_audit(svc, monkeypatch):
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+    """[v2.1.5] a Central de eventos corporativos: one split → the
+    before/after read, the cost-preservation ✓ and the ratio line."""
+    from webui.services.portfolio_provents import corp_events_report
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=30.0,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="PETR4", type="corp", action="split",
+        factor=2.0, date="2026-02-01")
+    rep = corp_events_report("all")
+    assert rep["ok"] and rep["rows_total"] == 1
+    row = rep["rows"][0]
+    assert row["action"] == "split"
+    assert row["qty_before"] == 100.0 and row["qty_after"] == 200.0
+    assert row["pm_before"] == pytest.approx(30.0)
+    assert row["pm_after"] == pytest.approx(15.0)
+    # the cost-basis preservation: qty × PM invariant (3000 → 3000)
+    assert row["keeps_cost"] is True
+    assert row["cost_before"] == pytest.approx(3000.0)
+    assert row["cost_after"] == pytest.approx(3000.0)
+    assert row["warnings"] == []
+    assert "1 ação virou 2,00" in row["ratio_br"]
+
+
+def test_v2015_attribution_reconciles(svc, monkeypatch):
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+    """[v2.1.5] the per-ticker return split: price + realizado +
+    proventos, reconciled to the portfolio total by construction."""
+    from tests.webui.conftest import _fake_events
+    from webui.services import portfolio_perf as pf
+    _, aid = _seed(svc)
+    # PETR4: buy 100 @ 10, still holding → price return at 12 = +200
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2026-01-05")
+    # VALE3: buy 50 @ 20, sell 50 @ 24 → realized +200 (flat now)
+    _tx(svc, aid, ticker="VALE3", quantity=50, price=20.0,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="VALE3", type="sell", quantity=50, price=24.0,
+        date="2026-03-05")
+    svc._test_quotes.update({"PETR4": 12.0, "VALE3": 30.0})
+    for tk in ("PETR4", "VALE3"):
+        svc._test_refdates[tk] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": "2026-02-10", "pay_date": "2026-02-20",
+         "event_date": "2026-02-01", "type": "Dividendo",
+         "type_key": "div", "rate": 1.0, "future": False,
+         "source": "b3"}]})
+    rep = pf.attribution_report("all")
+    assert rep["ok"]
+    petr = next(r for r in rep["rows"] if r["ticker"] == "PETR4")
+    vale = next(r for r in rep["rows"] if r["ticker"] == "VALE3")
+    assert petr["price_ret"] == pytest.approx(200.0)
+    assert petr["prov"] == pytest.approx(100.0)
+    assert petr["total"] == pytest.approx(300.0)
+    assert vale["price_ret"] is None or vale["price_ret"] == 0.0
+    assert vale["realized"] == pytest.approx(200.0)
+    t = rep["totals"]
+    assert t["price"] == pytest.approx(200.0)
+    assert t["realized"] == pytest.approx(200.0)
+    assert t["prov"] == pytest.approx(100.0)
+    assert t["total"] == pytest.approx(500.0)
