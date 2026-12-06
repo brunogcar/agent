@@ -31,12 +31,7 @@
   - **What changes**: an editable target price per watched ticker + a badge when the quote crosses it (one settings key + one column).
   - **Result**: the watchlist tells you when a ticker hits your own number — the badge flags the crossing.
 
-- [ ] **Business-day recurrence booking** (mistral, ~60% reuse)
-  - **Where**: Carteira → 🔁 schedules (the rule form) — an optional "move to next business day" per rule.
-  - **What changes**: an occurrence landing on a weekend/holiday books at the next B3 session's close (the cotahist session calendar is already queried everywhere).
-  - **Result**: your monthly buys never again book on a closed day — the occurrence rides the next real session.
-
-- [ ] **Market threshold alert** (claude, S–M)
+- [ ] **Portfolio widget on the Painel** (mistral, ~70% reuse)
   - **Where**: the Painel's ⚠️ alerts family (a fifth alert kind) + the Settings (the rule form).
   - **What changes**: rule storage + evaluation over the SGS series and the live quotes chain ("IPCA 12m > 5%", "Selic changed", "BOVA11 fell > 3%").
   - **Result**: the Painel alarms on MARKET conditions, not just your own book.
@@ -70,6 +65,11 @@
   - **Where**: Painel → ⭐ watched tickers + the ⚠️ alerts card.
   - **What changes**: a price/dividend threshold per watched ticker, surfaced on the Painel.
   - **Result**: the watchlist alarms you — "PETR4 crossed 38", "VALE3 ex-date tomorrow".
+
+- [ ] **Company → Opções — the next round's focus** (the user's call)
+  - **Where**: the company page (its own tab, beside Financeiro).
+  - **What changes**: the options chain (B3 derivatives data the sync already carries) — strikes, vencimentos, prima/volume, the payoff read for covered positions.
+  - **Result**: the derivative view of your companies in the same house the fundamentalist family lives.
 
 ## 💼 Carteira (portfolio)
 
@@ -107,11 +107,6 @@
   - **Where**: Carteira → Positions → the position drawer (a free-text note + target price field).
   - **What changes**: a note + target price per ticker in the drawer, with "distance to target %".
   - **Result**: your investment thesis lives next to the position — not in a separate file.
-
-- [ ] **Sector concentration drill-down**
-  - **Where**: Carteira → 🥧 Allocation (the 🏭 by-sector ring + table).
-  - **What changes**: clicking a sector ring slice filters the 🎯 by-asset table and the KPIs to that sector (client-side; `by_sector` already carries the tickers).
-  - **Result**: the donut becomes a filter — click "Energy" and everything reads Energy-only.
 
 - [ ] **Portfolio backup / restore**
   - **Where**: Settings (a "💾 Backup" section).
@@ -188,7 +183,27 @@
   - **What changes**: the benchmarks beyond CDI/IBOV (any ticker or a custom mix).
   - **Result**: compare your book against whatever you consider your real benchmark.
 
+- [ ] **Proventos numerical-integrity pass** (the v2.1.7 review's Priority-0 leftovers — deepseek · mistral · claude · openai all flagged the family)
+  - **Where**: company → Proventos (the Anual/Consistência aggregations + the yield charts).
+  - **What changes**: split-adjusted DPA (a ≥2× step is an event, not a −90% month), the ON/PN share-count basis for the R$ totals (class rate × issuer-wide shares overstates ~3×), the consistência calendar-year coverage (a skipped year is not "estável"), the DDM rate enrichment when B3 carries no rate, and income vs capital-return separation (restituição ≠ renda).
+  - **Result**: the reliability numbers a daily income investor leans on are computed on one share basis, one event basis — plausible numbers stop lying.
+
 ## 🧰 Tooling / polish
+
+- [ ] **Renda futura da carteira** (openai's v2.1.7 review, ~85–90% reuse)
+  - **Where**: Carteira → 🪙 Proventos (a "Renda" read) + a Painel card.
+  - **What changes**: the announced events × the positions = expected money per month (gross, net JCP, confirmed vs estimated, actual receipts vs announced).
+  - **Result**: "what lands in my account next quarter" — the announcement-to-cash translation.
+
+- [ ] **Radar de resultados e surpresas** (openai's v2.1.7 review, ~80–85% reuse)
+  - **Where**: the Painel (an alert card) + the company Resultados section.
+  - **What changes**: each new ITR/DFP filing auto-compared against the previous (revenue/margin/ROE deltas, Red Flags triggered or resolved, dividend announcements following results).
+  - **Result**: a filing moves the numbers across your whole book the day it lands — not when you happen to open the page.
+
+- [ ] **Source filter on the company Histórico** (mistral's v2.1.7 review, ~95% reuse)
+  - **Where**: company → Proventos → Histórico (a Todas · B3 · Agenda pill).
+  - **What changes**: the events already carry `source` — a client-side filter exposes what each source alone knows.
+  - **Result**: the IPE cross-check workflow one click shorter.
 
 - [ ] **Stress-test lab**
   - **Where**: Ferramentas (its own page section, beside the Screener).

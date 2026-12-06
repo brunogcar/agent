@@ -602,8 +602,188 @@ class IndexesService:
         )
         tbl["sortable"] = True
 
+        # ── [v2.1.8] THE DAILY-DRIFT RANK — the user's insight (“i know
+        # officially the indexes are updated every 3 months, but daily
+        # the weight of the companies change depending on their prices
+        # rising or falling, and it does make the position on the rank
+        # to change”): the official snapshot's theoretical quantities ×
+        # each day's closes recompute the weights every pregão since the
+        # snapshot, and the rank rides the recomputed weights — the
+        # evolution chart renders from ONE snapshot + cotahist, no
+        # second b3-index sync needed (the sync-based pair above still
+        # owns the per-snapshot story).
+        try:
+            daily_secs = self._daily_drift_sections(code, constituents, ref)
+        except Exception:
+            daily_secs = []
+
         return {"status": "ok", "kpis": kpis,
-                "sections": [full, by_type, tbl, *rank_secs]}
+                "sections": [full, by_type, tbl, *daily_secs, *rank_secs]}
+
+    @staticmethod
+    def _daily_drift_sections(code: str, constituents: list[dict[str, Any]],
+                              ref: str) -> list[dict[str, Any]]:
+        """The daily price-driven rank evolution (v2.1.8 — see _view).
+
+        Method (honest and disclosed): the LATEST official snapshot is
+        the anchor — each member's theoretical quantity q_i rides
+        straight from B3 (theorical_qty) or, when the qty is missing,
+        from participation ÷ the anchor-day close (the units cancel;
+        only the RELATIVE drift matters). For every trading day since
+        the snapshot, W_i(t) ∝ q_i × P_i(t) (the last close ≤ t — a day
+        the paper didn't print keeps yesterday's price), the rank sorts
+        the W's, and the chart draws the 8 biggest rank movers with the
+        y axis REVERSED (rank 1 on top — a line rising on screen = a
+        company rising in the index). A ≥2× price step inside the window
+        is a corp-action artifact — that member drops from the chart
+        (the note names it; the same bar the v2.1.8 Correlação guard
+        rides). Renders only when the window spans ≥ 2 sessions.
+        """
+        if not constituents or not ref:
+            return []
+        from datetime import date as _d, timedelta as _td
+        try:
+            anchor_from = (_d.fromisoformat(ref)
+                           - _td(days=10)).isoformat()
+        except ValueError:
+            return []
+        from data_sources.b3.cotahist.query_engine import (
+            daily_closes as _daily_closes,
+        )
+        res = _daily_closes([str(c.get("ticker") or "")
+                             for c in constituents], anchor_from)
+        if not isinstance(res, dict) or res.get("status") != "ok":
+            return []
+        closes: dict[str, dict[str, float]] = res.get("symbols") or {}
+        # the anchor price P_i(t0): the member's last close ON/before the
+        # snapshot day (a member with no anchor drops — honestly listed)
+        anchor: dict[str, float] = {}
+        for tk, series in closes.items():
+            for d in sorted(series):
+                if d <= ref:
+                    anchor[tk] = series[d]
+                else:
+                    break
+        q: dict[str, float] = {}
+        for c in constituents:
+            tk = str(c.get("ticker") or "")
+            if tk not in anchor or not anchor[tk] > 0:
+                continue
+            qty = c.get("theorical_qty") or 0
+            part = c.get("participation") or 0.0
+            if isinstance(qty, (int, float)) and qty > 0:
+                q[tk] = float(qty)
+            elif isinstance(part, (int, float)) and part > 0:
+                q[tk] = float(part) / anchor[tk]
+        if len(q) < 2:
+            return []
+        # every trading day since the snapshot (any member's prints are
+        # the session calendar), the anchor day first
+        dates = sorted({ref} | {d for tk in q for d in closes.get(tk, {})
+                                if d >= ref})
+        if len(dates) < 2:
+            return []
+        # the weights + ranks per day (a member that stops printing
+        # keeps its last close — its weight freezes; the ranks still
+        # move around it)
+        last_p = dict(anchor)
+        rank_by: dict[str, dict[str, int]] = {tk: {} for tk in q}
+        for d in dates:
+            w: dict[str, float] = {}
+            for tk in q:
+                px = closes.get(tk, {}).get(d)
+                if px is not None and px > 0:
+                    last_p[tk] = px
+                w[tk] = q[tk] * last_p[tk]
+            order = sorted(w, key=lambda tk: -w[tk])
+            for i, tk in enumerate(order):
+                rank_by[tk][d] = i + 1
+        r0 = {tk: rank_by[tk][dates[0]] for tk in q}
+        r1 = {tk: rank_by[tk][dates[-1]] for tk in q}
+        moved = sorted(((tk, r0[tk] - r1[tk]) for tk in q),
+                       key=lambda kv: (-abs(kv[1]), kv[0]))
+        # the corp-action guard: a ≥2× step is a desdobramento — that
+        # member's line would be the EVENT, not the drift
+        split_tks: list[str] = []
+        for tk in q:
+            prev = anchor[tk]
+            for d in dates:
+                px = closes.get(tk, {}).get(d)
+                if px is None or not px > 0:
+                    continue
+                if px / prev >= 2.0 or px / prev <= 0.5:
+                    split_tks.append(tk)
+                    break
+                prev = px
+        chart_tks = [tk for tk, _ in moved if tk not in split_tks][:8]
+        if not chart_tks:
+            return []
+        palette = ["#0d9488", "#dc2626", "#f59e0b", "#7c3aed",
+                   "#0369a1", "#65a30d", "#be185d", "#475569"]
+        ds = []
+        for i, tk in enumerate(chart_tks):
+            ds.append({
+                "label": tk,
+                "data": [rank_by[tk].get(d) for d in dates],
+                "backgroundColor": palette[i % len(palette)],
+                "borderColor": palette[i % len(palette)],
+                "borderWidth": 2, "pointRadius": 0,
+                "tension": 0.15, "fill": False,
+                "spanGaps": True,
+            })
+        cd = {
+            "type": "line",
+            "data": {"labels": dates, "datasets": ds},
+            "options": {
+                "scales": {
+                    "y": {"reverse": True,
+                          "title": {"display": True,
+                                    "text": "Rank (1 = topo)"}},
+                },
+                "plugins": {"legend": {"display": True,
+                                       "position": "top"}},
+            },
+        }
+        # ISO labels (not pre-formatted) so the range selector's
+        # lexicographic slicing works — renderValChart formats the
+        # ticks dd/mm/yyyy itself. The honest disclosures (the anchor,
+        # the corp-action drops, the members without closes) ride the
+        # DESCRIPTION — chart sections render no separate note.
+        notes: list[str] = [
+            "⚖️ Ancorado na carteira oficial de " + _fmt_date(ref)
+            + " — a quantidade teórica de cada papel é FIXA e o peso "
+            "deriva só com o preço (a B3 recalcula a participação todo "
+            "pregão); antes do rebalanceamento trimestral a composição "
+            "era outra."
+        ]
+        if split_tks:
+            notes.append(
+                "⚠️ Fora do gráfico (degrau ≥ 2× no fechamento dentro da "
+                "janela — desdobramento/grupamento provável): "
+                + ", ".join(split_tks) + ".")
+        missing = [str(c.get("ticker") or "") for c in constituents
+                   if str(c.get("ticker") or "") not in q]
+        if missing:
+            notes.append(
+                "Sem cotações no cotahist (ficam de fora do drift): "
+                + ", ".join(missing) + ".")
+        sec = chart_section(
+            "Evolução diária do rank (drift por preço)",
+            cd,
+            description=(
+                f"O rank de cada papel recalculado A CADA PREGÃO desde a "
+                f"carteira oficial de {_fmt_date(ref)}: a quantidade "
+                "teórica de cada constituinte × o fechamento do dia (o "
+                "peso anda com o preço — a composição oficial muda a "
+                "cada trimestre, o peso TODO DIA). O eixo y é INVERTIDO "
+                "(rank 1 no topo): linha subindo na tela = papel "
+                "SUBINDO no índice. Os " + str(len(chart_tks))
+                + " papéis que mais moveram; um pregão por ponto. "
+                + " ".join(notes)
+            ),
+        )
+        sec["price_range_selector"] = True
+        return [sec]
 
     def ibov(self) -> dict[str, Any]:
         """Ibovespa — a carteira das 78+ maiores da B3."""

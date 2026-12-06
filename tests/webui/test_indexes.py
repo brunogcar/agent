@@ -311,3 +311,50 @@ def test_view_delta_column_survives_identical_ranks(tmp_path, monkeypatch):
     # the movers chart stays hidden (nobody moved)
     assert not [s for s in out["sections"]
                 if "maiores movimentos" in s["title"]]
+
+
+def test_view_ships_the_daily_drift_chart(index_db, monkeypatch):
+    """[v2.1.8] THE DAILY-DRIFT RANK — the user's insight ("i know
+    officially the indexes are updated every 3 months, but daily the
+    weight of the companies change depending on their prices rising or
+    falling, and it does make the position on the rank to change"): the
+    latest snapshot's theoretical quantities × each day's closes
+    recompute the weights per pregão — the chart renders from ONE
+    snapshot + cotahist (no second b3-index sync needed), the y axis is
+    REVERSED (rank 1 on top) and the ISO labels ride the range
+    selector's contract."""
+    import data_sources.b3.cotahist.query_engine as qe
+
+    def _fake_daily(symbols, date_from):
+        return {"status": "ok", "symbols": {
+            "PETR4": {"2026-12-02": 35.0, "2026-12-03": 34.0,
+                      "2026-12-04": 33.0},
+            "VALE3": {"2026-12-02": 30.0, "2026-12-03": 32.0,
+                      "2026-12-04": 34.0},
+            "BBAS3": {"2026-12-02": 20.0, "2026-12-03": 20.0,
+                      "2026-12-04": 20.0},
+        }, "date_from": date_from}
+
+    monkeypatch.setattr(qe, "daily_closes", _fake_daily)
+    from webui.services.indexes import IndexesService
+    out = IndexesService()._view("IBOV")
+    daily = [s for s in out["sections"]
+             if s["title"] == "Evolução diária do rank (drift por preço)"]
+    assert daily, "the daily drift chart renders from one snapshot + closes"
+    sec = daily[0]
+    cd = sec["chart_data"]
+    # the y axis is REVERSED — rank 1 on top (the sync chart's own rule)
+    assert cd["options"]["scales"]["y"]["reverse"] is True
+    # ISO labels ride the range selector's lexicographic contract
+    assert cd["data"]["labels"] == ["2026-12-02", "2026-12-03",
+                                    "2026-12-04"]
+    assert sec["price_range_selector"] is True
+    # the qty-equal fixture makes the weights ∝ the prices: VALE3 rises
+    # 2→1 (weight 30000→34000 passing PETR4's 35000→33000), PETR4 falls
+    # 1→2, BBAS3 holds 3 — the honest per-pregão rank read
+    by_tk = {ds["label"]: ds["data"] for ds in cd["data"]["datasets"]}
+    assert by_tk["VALE3"] == [2, 2, 1]
+    assert by_tk["PETR4"] == [1, 1, 2]
+    assert by_tk["BBAS3"] == [3, 3, 3]
+    # the anchor disclosure names the official snapshot
+    assert "carteira oficial de 02/12/2026" in sec["description"]

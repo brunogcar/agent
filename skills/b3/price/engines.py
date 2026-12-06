@@ -105,6 +105,74 @@ def last_close_on_or_before(ticker: str, date_to: str) -> dict | None:
         return None
 
 
+# [v2.1.8] THE B3 SESSION CALENDAR — the recurrence "dia útil" rules (the
+# user's pick: an occurrence landing on a weekend/holiday books at the
+# NEXT session, at that session's close). cotahist's own DISTINCT
+# refdates ARE the calendar (every session the sync ever saw); a 60s
+# memo keeps the materializer's per-occurrence lookups cheap (the
+# calendar is one query per minute, not one per occurrence).
+_SESSIONS_MEMO: dict = {"t": 0.0, "dates": []}
+_SESSIONS_TTL = 60.0
+_SESSIONS_LIMIT = 500
+
+
+def _recent_sessions() -> list[str]:
+    """The last B3 sessions (refdate DESC, market_type=10) — memoized.
+
+    [] when cotahist is unreadable/empty (the callers degrade honestly:
+    a dia-útil rule books at its RAW day rather than stalling forever).
+    """
+    import time as _time
+    now = _time.time()
+    if _SESSIONS_MEMO["dates"] and now - _SESSIONS_MEMO["t"] < _SESSIONS_TTL:
+        return _SESSIONS_MEMO["dates"]
+    try:
+        conn = _connect()
+        try:
+            rows = conn.execute(
+                """SELECT DISTINCT refdate FROM cotahist
+                   WHERE market_type = 10
+                   ORDER BY refdate DESC LIMIT ?""",
+                (_SESSIONS_LIMIT,),
+            ).fetchall()
+        finally:
+            conn.close()
+        dates = [str(r[0]) for r in rows]
+    except Exception:
+        return []
+    _SESSIONS_MEMO.update({"t": now, "dates": dates})
+    return dates
+
+
+def sessions_available() -> bool:
+    """Whether the session calendar can answer at all (cotahist non-empty)."""
+    return bool(_recent_sessions())
+
+
+def next_session_on_or_after(day_iso: str) -> str | None:
+    """The first B3 session ≥ ``day_iso`` (""-safe, ISO[:10]).
+
+    None when every known session is BEFORE the day (a weekend/holiday
+    the calendar cannot see yet — the next session hasn't happened or
+    hasn't synced) or when there is no calendar at all (the caller
+    distinguishes the two via sessions_available()).
+    """
+    day = str(day_iso or "")[:10]
+    sessions = _recent_sessions()
+    for s in reversed(sessions):          # ASC walk — the first ≥ day
+        if s >= day:
+            return s
+    return None
+
+
+def is_session(day_iso: str) -> bool | None:
+    """True/False on the known calendar; None when it can't answer."""
+    sessions = _recent_sessions()
+    if not sessions:
+        return None
+    return str(day_iso or "")[:10] in set(sessions)
+
+
 def latest_quote(ticker: str) -> dict | None:
     """Get the latest available quote for a ticker."""
     try:

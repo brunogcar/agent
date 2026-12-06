@@ -183,6 +183,12 @@ def allocation_report(scope: str) -> dict[str, Any]:
             # read red while a WINNING one read yellow).
             "profit_br": (_p_signed_brl(v - merged[tk]["cost"])
                            if pure_leg else None),
+            # [v2.1.8] the RAW floats ride the row too (the 🥧 sector
+            # drill-down re-derives the filtered KPIs client-side from
+            # them — the BR strings stay for the table cells).
+            "cost": (merged[tk]["cost"] if pure_leg else None),
+            "profit": ((v - merged[tk]["cost"])
+                        if pure_leg else None),
         })
 
     # HHI over the long weights (Σ w², w as 0-1 fractions → ×10.000

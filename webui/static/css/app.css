@@ -1452,6 +1452,10 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   font-variant-numeric: tabular-nums; white-space: nowrap;
   min-width: 58px;
 }
+/* [v2.1.8] the significance cue (claude 5): a cell whose |r| is under
+   2/√n — the ~95% bar the server computed per cell — renders MUTED:
+   the color stays, the number says "this could be noise". */
+.corr-matrix .corr-cell.corr-cell-muted { opacity: 0.45; }
 .corr-matrix .cart-name { font-family: var(--font-mono); font-weight: 600; }
 
 /* ── [v1.7.1 fix1] Trajetória + Tendência shared Anual/Trimestral toggle ──
@@ -2398,27 +2402,36 @@ tr.liq-thin td {
   font-size: 11.5px;
   white-space: nowrap;
 }
-/* [v2.1.1 · the ratio rework] The Painel's ⚠️ card own "✓ marcar pago"
-   twin — the management right where the alarm is (the same POST the
-   IR table's button makes; the card refreshes and the paid month
-   leaves the alarm). */
-.home-alert-pay {
-  justify-self: end;
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 2px 8px;
+/* [v2.1.8] the recurrence form's dia-útil checkbox (the rule's own
+   "próximo pregão" toggle) — a plain flex row beside its label. */
+.cart-check-row {
+  display: flex; align-items: flex-start; gap: 8px;
+  font-weight: 400; cursor: pointer; line-height: 1.35;
+}
+.cart-check-row input[type="checkbox"] { margin-top: 2px; flex: none; }
+/* [v2.1.8] THE SECTOR DRILL-DOWN — the 🏭 by-sector rows are clickable
+   (the donut becomes a filter: click "Energia" and everything reads
+   Energia-only), and the active filter wears its own chip on the 🎯
+   by-asset pane. */
+.cart-sector-row { cursor: pointer; }
+.cart-sector-row:hover {
+  background: color-mix(in srgb, var(--color-text, #475569) 7%, transparent);
+}
+.alloc-filter-chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  margin: 0 0 var(--space-2) 0; padding: 4px 10px;
   border: 1px solid var(--color-border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--color-text-sec);
-  cursor: pointer;
-  white-space: nowrap;
+  border-radius: 999px;
+  font-size: 12.5px; font-weight: 600;
+  background: color-mix(in srgb, var(--color-brand, #0d9488) 10%, transparent);
 }
-.home-alert-pay:hover {
-  border-color: var(--color-success, #15803d);
-  color: var(--color-success, #15803d);
+.alloc-filter-chip button {
+  border: none; background: transparent; cursor: pointer;
+  font-size: 13px; padding: 0 2px; color: inherit;
 }
-.home-alert-pay[disabled] { opacity: 0.5; cursor: wait; }
+/* [v2.1.8] the ⚠️ card's own "✓ marcar pago" button left with the card
+   (the round that removed the DARF widget) — the IR table's own toggle
+   keeps managing the months. The .ir-paid-btn chip treatment stays. */
 /* [v2.1.1] the ⚙️ box's height select — the narrow twin of the width
    select (the two read side by side on every row). */
 .hm-size-sel.hm-h-sel { min-width: 0; padding-left: 4px; padding-right: 4px; }

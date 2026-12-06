@@ -446,6 +446,17 @@ function bootPageTabs() {
 // KEEPING the query string. Middle/ctrl/shift clicks fall through to the
 // plain href (open in a new tab — the deep-link params ride along).
 var _toolsNavSilent = false;
+// [v2.1.8] THE TAB-HIGHLIGHT FIX — the user's report ("when i click on
+// the other tabs — Screener, Backtest, Correlação — Comparação keeps
+// highlighed as selected one"): the pill's active class is rendered
+// SERVER-side by Jinja (the /webui/tools route boots Comparação), but
+// the family switch is CLIENT-side — toolsFamilyNav used to swap the
+// Alpine panel + pushState without ever touching the class, so the
+// pill that was active at page load stayed highlighted forever. The
+// same _syncSubActive helper the mercado/macro pages ride (v2.0.2's
+// no-reload pass) now syncs the tools bar too — one choke point for
+// the real click, the popstate restore (toolsPop re-clicks the pill)
+// and the deep-link boots (?s=/?b=/?c=).
 window.toolsFamilyNav = function(fam, after, ev) {
   if (ev && !(ev.ctrlKey || ev.metaKey || ev.shiftKey ||
              ev.button === 1)) ev.preventDefault();
@@ -455,6 +466,8 @@ window.toolsFamilyNav = function(fam, after, ev) {
     // treat the null state as its own and re-fetch the whole page.
     history.pushState({ webuiNav: 'self' }, '', '/webui/tools' + (fam === 'comparacao' ? '' : '/' + fam) + location.search);
   }
+  var _toolsRoot = document.getElementById('tools-root');
+  if (_toolsRoot) _syncSubActive(_toolsRoot, 'data-family', fam);
   if (typeof after === 'function') after();
 };
 
@@ -2078,7 +2091,8 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
       ((wc && wc.coe != null ? wc.coe * 100 : 15).toFixed(1)) + '"></label>' +
     '<label>Kd %<input type="number" id="wacc-kd" step="0.1" min="0" max="100" value="' +
       ((wc && wc.kd != null ? wc.kd * 100 : 10).toFixed(1)) + '"></label>' +
-    '<label>IR %<input type="number" id="wacc-tax" step="0.5" min="0" max="100" value="34.0"></label>' +
+    '<label>IR %<input type="number" id="wacc-tax" step="0.5" min="0" max="100" value="' +
+      ((wc && wc.tax != null ? wc.tax * 100 : 34.0).toFixed(1)) + '"></label>' +
     '<label>% Dívida<input type="number" id="wacc-dw" step="1" min="0" max="100" value="' +
       ((wc && wc.d_weight != null ? wc.d_weight * 100 : 0).toFixed(0)) + '"></label>' +
     '</div>';
@@ -5065,7 +5079,7 @@ window.valChartRange = function(btn) {
 // mais do que lucra"; no verdict (no valuation data for the ticker)
 // reads the muted "sem dados". Soft color-mix tints over the theme's
 // own success/warning/danger vars — never the bright solid fills
-// (the .ir-paid-btn / .home-alert-pay chip treatment).
+// (the .ir-paid-btn chip treatment).
 function sustBadgeHtml(badge, note) {
   var VOCAB = {
     verde: 'distribui dentro do que ganha',
@@ -7866,7 +7880,10 @@ function initCorrelacaoTool() {
     }
   });
   corrRenderChips();
-  if (corrState.tickers.length >= 2) corrLoad(); else corrShowEmpty();
+  // [v2.1.8] ONE ticker is enough (the user's ask: "whi its needed to
+  // have 2 tickers to be coorelated with macro? we can start with just
+  // 1, up to 4") — the macro columns are the point.
+  if (corrState.tickers.length >= 1) corrLoad(); else corrShowEmpty();
 }
 
 function corrDropRender(drop, items) {
@@ -7906,7 +7923,10 @@ window.corrRemoveTicker = function(tk) {
   var i = corrState.tickers.indexOf(tk);
   if (i >= 0) corrState.tickers.splice(i, 1);
   corrRenderChips();
-  if (corrState.tickers.length >= 2) corrLoad(); else corrShowEmpty();
+  // [v2.1.8] one is enough — and the empty-state transition bumps the
+  // generation token too (openai's v2.1.8 review: an in-flight previous
+  // response could render the old matrix over the empty state).
+  if (corrState.tickers.length >= 1) corrLoad(); else corrShowEmpty();
 };
 
 function corrRenderChips() {
@@ -7923,8 +7943,11 @@ function corrRenderChips() {
 function corrShowEmpty() {
   var box = document.getElementById('corr-result');
   if (!box) return;
-  var empty = document.getElementById('corr-empty');
+  // [v2.1.8] the switch-to-empty invalidates any in-flight response
+  // (a late-landing matrix would render over the empty state).
+  corrState.gen = (corrState.gen || 0) + 1;
   box.innerHTML = '';
+  var empty = document.getElementById('corr-empty');
   if (empty) box.appendChild(empty);
 }
 
@@ -7937,7 +7960,7 @@ function corrSetWindow(w) {
 function corrLoad() {
   var box = document.getElementById('corr-result');
   if (!box) return;
-  if (corrState.tickers.length < 2) { corrShowEmpty(); return; }
+  if (corrState.tickers.length < 1) { corrShowEmpty(); return; }
   var gen = ++corrState.gen;
   box.innerHTML = '<span class="loading">⏳ Calculando correlações…</span>';
   fetch('/api/webui/tools/correlacao?tickers=' +
@@ -7980,7 +8003,7 @@ function corrRender(j) {
     [1, 2, 3, 5].map(function(w) {
       return '<button type="button" class="prov-pill' +
         (j.window === w ? ' active' : '') + '" onclick="corrSetWindow(' + w + ')"' +
-        ' title="Janela de ' + (w === 5 ? 'tudo (5A+)' : w + ' ano(s)') + '">' +
+        ' title="Janela de ' + w + ' ano(s) — retornos mensais">' +
         (w === 5 ? '5A' : w + 'A') + '</button>';
     }).join('') + '</div></div>';
   html += '<div class="cart-table-wrap"><table class="val-table corr-matrix"><thead><tr><th>' +
@@ -7998,12 +8021,17 @@ function corrRender(j) {
       '</td>';
     (j.matrix[ri] || []).forEach(function(cell) {
       var r = cell.r;
-      html += '<td class="val-val corr-cell" style="' +
+      // [v2.1.8] claude 5 — the significance cue: a cell whose |r| is
+      // under 2/√n (the ~95% bar the server computed) renders MUTED —
+      // the color stays, the number says "this could be noise".
+      var muted = (r !== null && r !== undefined && cell.sig === false);
+      html += '<td class="val-val corr-cell' + (muted ? ' corr-cell-muted' : '') + '" style="' +
         (r !== null && r !== undefined
            ? 'background:' + corrCellBg(r) + ';color:' +
              (Math.abs(r) > 0.55 ? '#fff' : 'inherit') + ';'
            : '') + '" title="r = ' + valEsc(cell.text) + ' · ' +
-        (cell.n || 0) + ' meses em comum">' +
+        (cell.n || 0) + ' meses em comum' +
+        (muted ? ' · abaixo do ruído (|r| < 2/√n)' : '') + '">' +
         valEsc(cell.text) + '</td>';
     });
     html += '</tr>';
@@ -9991,29 +10019,23 @@ function homeAlertBodyHtml(card, list) {
   var items = (list && list.items) || [];
   if (items.length) {
     var h = '<div class="home-card-scroll">' + items.map(function(it) {
-      // [v2.1.4] the date reads AS SHIPPED (the old hard 'vence '
-      // prefix assumed a DARF on every row — the 📅 rows ship their
-      // own "com dd/mm" / "até dd/mm · Nd"); the user + 'vence' pair
-      // stays a DARF-row thing (it.month marks one).
-      var due = (it.month ? 'vence ' : '') + valEsc(it.due_br || '—') +
+      // [v2.1.4] the date reads AS SHIPPED (each card's rows carry
+      // their own "com dd/mm" / "em Nd" / "próx. dd/mm" strings).
+      // [v2.1.8] the DARF-only "vence " prefix and the ✓ pago button
+      // left with the card that carried them (this round's removal —
+      // the IR table's own toggle keeps managing the months).
+      var due = valEsc(it.due_br || '—') +
         (it.show_user ? ' · ' + valEsc(it.user || '') : '');
-      var payBtn = (it.month && it.user_id != null)
-        ? ('<button class="home-alert-pay" data-pay-user="' +
-            valEsc(String(it.user_id != null ? it.user_id : '')) +
-            '" data-pay-month="' + valEsc(String(it.month || '')) +
-            '" title="Marcar o mês como PAGO — o DARF sai do alerta">✓ pago</button>')
-        : '';
       return '<div class="home-alert-row">' +
         '<a class="home-alert-item" href="' +
         (card.href || '/webui/carteira') + '" title="' +
-        valEsc((it.month_br || '') + ' — DARF ' + (it.code || '') + ' · ' +
-               (it.value_br || '')) + '">' +
+        valEsc((it.code || '') + ' · ' + (it.value_br || '') +
+               (it.due_br ? ' · ' + it.due_br : '')) + '">' +
         '<span>' + (it.flag || '') + '</span>' +
         '<span class="alert-code">' + valEsc(it.code || '') + '</span>' +
         '<span class="alert-val">' + valEsc(it.value_br || '—') + '</span>' +
         '<span class="alert-due">' + due + '</span>' +
         '</a>' +
-        payBtn +
         '</div>';
     }).join('') + '</div>';
     if (list && list.extra_br) {
@@ -10867,54 +10889,14 @@ function initPainelDrag() {
       .catch(function() { painelOrderMsg('⚠️ Erro de rede ao ocultar o widget'); });
   });
 
-  // [v2.1.1 · the ratio rework] THE ⚠️ CARD'S OWN "✓ marcar pago" — the
-  // user's report ("i dont see… no place to manage that"): the same
-  // POST /ir/darf_paid the IR table's button makes, right on the alarm
-  // line. The card refetches (the paid month leaves the alarm; the ⚠️
-  // stays honest). A click never opens the line's link (the button is
-  // the row's sibling, but the click guard is explicit).
-  document.body.addEventListener('click', function(e) {
-    var btn = e.target && e.target.closest
-      ? e.target.closest('.home-alert-pay') : null;
-    if (!btn || btn.disabled) return;
-    e.preventDefault();
-    e.stopPropagation();
-    var user = btn.getAttribute('data-pay-user') || '';
-    var month = btn.getAttribute('data-pay-month') || '';
-    if (!user || !month) return;
-    btn.disabled = true;
-    // the api() helper lives in the carteira closure — the raw fetch
-    // with the same base the portfolio routes mount under.
-    fetch('/api/webui/portfolio/ir/darf_paid', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user: user, month: month, paid: true })
-    })
-      .then(function(r) { return r.json(); })
-      .then(function(j) {
-        btn.disabled = false;
-        if (j && j.ok) {
-          // the Painel's memo busts — the card re-reads the registry on
-          // the refetch and the paid month never alarms again.
-          _homeReq = null;
-          loadHomeData();
-        } else {
-          var em = (j && (j._error ||
-                  (j.errors && j.errors._error))) || 'Erro.';
-          painelOrderMsg('⚠️ ' + em);
-        }
-      })
-      .catch(function(err) {
-        btn.disabled = false;
-        painelOrderMsg('⚠️ Erro: ' + err.message);
-      });
-  });
-
   // [v2.1.4] THE 📅 CARDS' TAB SWITCH — Minha carteira ↔ Todos, client
   // side (both lists ship in the one home payload; the choice rides
   // _alertTabState and survives re-renders). The switch re-renders just
   // THIS card's own body from window._homeData's card data — no
   // refetch, no grid re-pack.
+  // [v2.1.8] the ⚠️ card's own ✓ pago button left with the card (this
+  // round's removal) — the IR table's own toggle keeps managing the
+  // months, one home.
   document.body.addEventListener('click', function(e) {
     var btn = e.target && e.target.closest
       ? e.target.closest('.home-alert-tab') : null;
@@ -11770,13 +11752,26 @@ function initCarteiraPage() {
     // [v2.0.19] The year filter rides the request (the Tudo/ano
     // selector; st.irYear persists across opens).
     var year = st.irYear || '';
+    // [v2.1.8] openai 1.7 — THE STALE-RESPONSE GUARD: the request
+    // carries its generation + the scope/year it was fired for; a
+    // response that lands after a user/scope/year switch (the
+    // out-of-order loser of the race) renders NOTHING — the old code
+    // let a slow FIRST user's IR overwrite the SECOND user's pane
+    // (the backend isolation was sound; the frontend rendered the
+    // wrong payload).
+    var gen = (st.irGen = (st.irGen || 0) + 1);
+    var wantScope = scopeStr();
+    var wantYear = st.irYear || '';
     api('GET', '/ir?scope=' + encodeURIComponent(scopeStr()) +
         (year ? '&year=' + encodeURIComponent(year) : ''))
       .then(function(res) {
+        if (gen !== st.irGen || scopeStr() !== wantScope ||
+            (st.irYear || '') !== wantYear) return;
         if (res.ok && res.j && !res.j._error) renderIR(res.j);
         else box.innerHTML = '<div class="error">' +
           esc((res.j && res.j._error) || 'Erro ao carregar o IR.') + '</div>';
       }).catch(function(err) {
+        if (gen !== st.irGen) return;
         box.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
       });
   }
@@ -13788,6 +13783,9 @@ function initCarteiraPage() {
     if (endIso === false) return;
     // [v2.0.11] ✏️ edit mode → PUT the whole rule (the server keeps
     // last_done unless the schedule moved back); else the POST create.
+    // [v2.1.8] the dia-útil rule rides both bodies (PUT + POST).
+    var _bdayF = $('cart-fund-repeat-bday');
+    var _bdayFv = !!(_bdayF && _bdayF.checked);
     var call = st.editRec
       ? api('PUT', '/recurrences/' + encodeURIComponent(st.editRec.id), {
           kind: 'fund',
@@ -13797,6 +13795,7 @@ function initCarteiraPage() {
           day_of_month: parseInt($('cart-fund-repeat-day').value, 10) || 0,
           start_date: iso,
           end_date: endIso || '',
+          business_day: _bdayFv,
           note: $('cart-fund-note').value,
         })
       : api('POST', '/recurrences', {
@@ -13807,6 +13806,7 @@ function initCarteiraPage() {
           day_of_month: parseInt($('cart-fund-repeat-day').value, 10) || 0,
           start_date: iso,
           end_date: endIso || '',
+          business_day: _bdayFv,
           note: $('cart-fund-note').value,
         });
     call.then(function(res) {
@@ -14148,6 +14148,12 @@ function initCarteiraPage() {
     if (day) day.value = String(r.day_of_month || 0);
     var endEl = $(prefix + '-repeat-end');
     if (endEl) endEl.value = r.end_date ? isoToBr(r.end_date) : '';
+    // [v2.1.8] the dia-útil rule rides the edit prefill (and the field
+    // shows with the rest of the monthly block).
+    var bdayEl = $(prefix + '-repeat-bday');
+    if (bdayEl) bdayEl.checked = !!r.business_day;
+    var bdayField = $(prefix + '-repeat-bday-field');
+    if (bdayField) bdayField.hidden = false;
     ['repeat-day-field', 'repeat-end-field'].forEach(function(id) {
       var el = $(prefix + '-' + id);
       if (el) el.hidden = false;
@@ -14714,12 +14720,24 @@ function initCarteiraPage() {
     // REAL fix rides the LOADER (destroyChartsIn as its first
     // statement — before the swap), and this block is retired.
     var tab = st.allocTab || 'setor';
+    // [v2.1.8] THE SECTOR DRILL-DOWN — the payload is STASHED (the 🏭
+    // donut/table clicks re-render CLIENT-SIDE, no refetch — the
+    // st.provLast precedent) and the sector filter rides st.allocSector
+    // (click a sector slice/row → the 🎯 by-asset pane + the KPIs read
+    // that sector only).
+    st.allocLast = j;
     var pill = function(key, label, tip) {
       return '<button class="cart-pill' + (tab === key ? ' is-active' : '') +
         '" data-alloctab="' + key + '" title="' + esc(tip) + '">' + label +
         '</button>';
     };
-    var html = kpiCardsHtml(j.kpis);
+    var kpis = j.kpis;
+    if (st.allocSector) {
+      var _fk = allocSectorKpis(j, st.allocSector);
+      if (_fk) kpis = _fk;
+      else st.allocSector = '';   // the sector left the book — unfilter
+    }
+    var html = kpiCardsHtml(kpis);
     if (j.quotes_note) html += '<div class="home-note">' + esc(j.quotes_note) + '</div>';
     // [v2.0.13] the short-only book's honest line (deepseek 1): the
     // KPIs show the short exposure while both rings stay empty — the
@@ -14752,15 +14770,39 @@ function initCarteiraPage() {
         var want = b.getAttribute('data-alloctab');
         if (want === (st.allocTab || 'setor')) return;
         st.allocTab = want;
+        // [v2.1.8] the sector filter belongs to the 🎯 by-asset pane —
+        // a pill switch clears it (everything reads whole-book again).
+        st.allocSector = '';
         loadAlloc();
       });
     });
     var pane = $('cart-alloc-' + tab);
-    if (pane) pane.innerHTML = allocPaneHtml(tab, j);
+    if (pane) {
+      pane.innerHTML = allocPaneHtml(tab, j);
+      // [v2.1.8] the drill-down wiring: 🏭 sector rows (and the ring's
+      // slices, at mount below) jump to the 🎯 by-asset pane filtered
+      // to that sector; the ✕ chip on the ativo pane clears it.
+      pane.querySelectorAll('[data-sector]').forEach(function(tr) {
+        tr.addEventListener('click', function() {
+          allocSectorFilter(tr.getAttribute('data-sector') || '');
+        });
+      });
+      var _chipX = pane.querySelector('[data-allocsec-clear]');
+      if (_chipX) _chipX.addEventListener('click', function() {
+        st.allocSector = '';
+        renderAlloc(st.allocLast);
+      });
+    }
 
     // the active pane's own mount/wire pass (charts + meta inputs).
     if (tab === 'setor') {
-      mountAllocDonut('cart-alloc-sector-chart', j.chart);
+      // [v2.1.8] the ring's slices filter the 🎯 pane (the donut
+      // becomes a filter — click "Energia" and everything reads
+      // Energia-only).
+      mountAllocDonut('cart-alloc-sector-chart', j.chart, null,
+                      function(label) {
+                        if (label) allocSectorFilter(String(label));
+                      });
     } else if (tab === 'ativo') {
       // [v2.0.13] the ativo ring names its Outros slice's contents (the
       // other_tickers tooltip — mistral D-S2).
@@ -14804,6 +14846,65 @@ function initCarteiraPage() {
     }
   }
 
+  // [v2.1.8] THE SECTOR DRILL-DOWN — the user's pick ("clicking a
+  // sector ring slice filters the 🎯 by-asset table and the KPIs to
+  // that sector"): the 🏭 ring's slices and table rows are the filter,
+  // the re-render rides the STASHED payload (no refetch), and the KPIs
+  // re-derive client-side from the raw value/weight/cost/profit
+  // floats the payload carries.
+  function allocSectorFilter(sector) {
+    if (!st.allocLast) return;
+    st.allocSector = (st.allocSector === sector) ? '' : String(sector || '');
+    st.allocTab = 'ativo';
+    renderAlloc(st.allocLast);
+  }
+
+  function allocSectorKpis(j, sector) {
+    var rows = (j.by_ticker || []).filter(function(r) {
+      return r.sector === sector;
+    });
+    if (!rows.length) return null;
+    var total = 0, wsum = 0, profit = null;
+    rows.forEach(function(r) {
+      if (typeof r.value === 'number') total += r.value;
+      if (typeof r.weight === 'number') wsum += r.weight;
+      if (typeof r.profit === 'number') profit = (profit || 0) + r.profit;
+    });
+    var ws = rows.map(function(r) {
+      return (typeof r.weight === 'number' && r.weight > 0) ? r.weight : 0;
+    }).sort(function(a, b) { return b - a; });
+    var hhi = 0;
+    if (wsum > 0) {
+      rows.forEach(function(r) {
+        var w = (typeof r.weight === 'number' && r.weight > 0) ? r.weight : 0;
+        hhi += (w / wsum) * (w / wsum);
+      });
+      hhi *= 10000;
+    }
+    function pct(v) { return (v * 100).toFixed(2).replace('.', ',') + '%'; }
+    return [
+      { label: 'Setor', value: sector,
+        tooltip: 'O filtro de setor da Alocação — clique ✕ no chip acima do 🎯 Por ativo para limpar.' },
+      { label: 'Patrimônio no setor', value: fmtBRL(total),
+        tooltip: 'A soma dos valores de mercado das posições do setor.' },
+      { label: 'Peso no patrimônio', value: pct(wsum),
+        tooltip: 'A fatia do patrimônio long que o setor representa.' },
+      { label: 'Ativos', value: String(rows.length),
+        tooltip: 'Os tickers do setor na carteira.' },
+      { label: 'Maior posição (no setor)',
+        value: ws.length && wsum > 0 ? pct(ws[0] / wsum) : '—',
+        tooltip: 'O maior peso DENTRO do setor (renormalizado).' },
+      { label: 'HHI (no setor)',
+        value: hhi ? Math.round(hhi).toLocaleString('pt-BR') : '—',
+        tooltip: 'A concentração Herfindahl-Hirschman dos pesos DENTRO do setor (10.000 = um ativo só).' },
+      { label: 'Lucro no setor',
+        value: profit === null ? '—'
+          : signedHtml((profit > 0 ? '+' : profit < 0 ? '−' : '')
+                       + fmtBRL(Math.abs(profit))),
+        tooltip: 'O resultado (valor de mercado − custo) somado do setor.' },
+    ];
+  }
+
   // [v2.1.6] the ACTIVE pane's HTML (one builder per sub-tab — the
   // old single-flow sections, each its own function now).
   function allocPaneHtml(tab, j) {
@@ -14821,7 +14922,9 @@ function initCarteiraPage() {
           '<th>Setor</th><th class="th-num">Valor</th><th class="th-num">Peso</th>' +
           '<th class="th-num">Ativos</th></tr></thead><tbody>' +
           j.by_sector.map(function(s) {
-            return '<tr><td class="cart-sector" title="' + esc(s.tickers.join(', ')) + '">' +
+            return '<tr class="cart-sector-row" data-sector="' + esc(s.sector) + '"' +
+              ' title="Clique para ver só este setor no 🎯 Por ativo">' +
+              '<td class="cart-sector" title="' + esc(s.tickers.join(', ')) + '">' +
               esc(s.sector) + '</td>' +
               '<td class="val-val">' + valNumHtml(s.value_br) + '</td>' +
               '<td class="val-val">' + esc(s.weight_br || '—') + '</td>' +
@@ -14832,7 +14935,19 @@ function initCarteiraPage() {
     }
     if (tab === 'ativo') {
       var h2 = '';
-      if ((j.by_ticker || []).length) {
+      // [v2.1.8] the drill-down: with a sector filter active the table
+      // reads that sector only + the filter chip clears it.
+      var rowsAll = j.by_ticker || [];
+      var rows = st.allocSector
+        ? rowsAll.filter(function(r) { return r.sector === st.allocSector; })
+        : rowsAll;
+      if (st.allocSector) {
+        h2 += '<div class="alloc-filter-chip">🏭 ' + esc(st.allocSector) +
+          ' — ' + rows.length + ' de ' + rowsAll.length + ' ativos' +
+          '<button type="button" data-allocsec-clear' +
+          ' title="Limpar o filtro" aria-label="Limpar o filtro do setor">✕</button></div>';
+      }
+      if (rows.length) {
         h2 += '<div class="cart-alloc-row">' +
           '<div class="cart-alloc-chart"><canvas id="cart-alloc-ticker-chart" height="200"></canvas></div>' +
           '<div class="cart-table-wrap cart-scroll-y"><table class="val-table cart-table"><thead><tr>' +
@@ -14842,7 +14957,7 @@ function initCarteiraPage() {
           // weight: the doughnut math is long-only).
           '<th class="th-num" title="Peso: só posições compradas (positivas) entram nos pesos — um ticker só vendido a descoberto lê «—»">Peso ⓘ</th>' +
           '<th class="th-num">Lucro</th></tr></thead><tbody>' +
-          j.by_ticker.map(function(r) {
+          rows.map(function(r) {
             return '<tr>' +
               '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
                 tkPillHtml(r.ticker) + '</a></td>' +
@@ -15011,7 +15126,7 @@ function initCarteiraPage() {
 
   // [v2.0.12] One doughnut per canvas (the v2.0.10 leak fix rides —
   // destroy the previous instance before a fresh mount).
-  function mountAllocDonut(id, chart, otherTickers) {
+  function mountAllocDonut(id, chart, otherTickers, onSlice) {
     var cv = $(id);
     if (!cv || !chart || !chart.labels || !chart.labels.length ||
         typeof Chart === 'undefined') return;
@@ -15038,6 +15153,14 @@ function initCarteiraPage() {
       },
       options: {
         responsive: true, maintainAspectRatio: false, cutout: '45%',
+        // [v2.1.8] an optional SLICE CLICK (the 🏭 sector ring's own
+        // drill-down — the donut becomes a filter).
+        onClick: (typeof onSlice === 'function') ? function(evt, elems) {
+          if (elems && elems.length && chart.labels &&
+              chart.labels[elems[0].index] != null) {
+            onSlice(chart.labels[elems[0].index]);
+          }
+        } : undefined,
         plugins: {
           legend: { position: 'bottom', labels: { color: th.text,
                                                   boxWidth: 12 } },
@@ -16029,6 +16152,9 @@ function initCarteiraPage() {
     // [v2.0.11] ✏️ edit mode → PUT the whole rule; else the POST create
     // (both carry the same body; the server keeps last_done unless the
     // schedule moved back).
+    // [v2.1.8] the dia-útil rule rides the body (the server's
+    // business_day flag — see run_recurrences).
+    var _bdayEl = $('cart-tx-repeat-bday');
     var body = {
       kind: 'tx',
       account_id: $('cart-tx-account').value,
@@ -16041,6 +16167,7 @@ function initCarteiraPage() {
       day_of_month: parseInt($('cart-tx-repeat-day').value, 10) || 0,
       start_date: iso,
       end_date: endIso || '',
+      business_day: !!(_bdayEl && _bdayEl.checked),
       note: $('cart-tx-note').value,
     };
     var call = st.editRec
@@ -17249,7 +17376,9 @@ function initCarteiraPage() {
     modeEl.addEventListener('change', function() {
       var on = modeEl.value === 'monthly';
       [$(prefix + '-repeat-day-field'),
-       $(prefix + '-repeat-end-field')].forEach(function(el) {
+       $(prefix + '-repeat-end-field'),
+       // [v2.1.8] the dia-útil rule reveals with the monthly block
+       $(prefix + '-repeat-bday-field')].forEach(function(el) {
         if (el) el.hidden = !on;
       });
       if (hasPriceMode) {
@@ -18551,8 +18680,20 @@ function initHomeManage() {
     }
     h += '</section>';
 
-    // [v2.1.0] ⚠️ Avisos — the grid's fourth family (the ⚠️ DARF card
-    // first). The catalog rides the home payload (alert_catalog).
+    // [v2.1.0] ⚠️ Avisos — the grid's fourth family. The catalog rides
+    // the home payload (alert_catalog).
+    // [v2.1.8] STALE IDS NEVER SHOW (and never ride a re-save): the
+    // three retired alert widgets (⚠️ DARFs · 📅 Próximos proventos ·
+    // 💰 Últimos proventos) can still live in a SAVED painel.layout —
+    // the server drops them at resolve; the ⚙️ box prunes them here
+    // too (no phantom rows, and the next save writes the clean list).
+    if (st.alertCatalog.length) {
+      var _knownAlerts = {};
+      st.alertCatalog.forEach(function(c) { _knownAlerts[c.key] = true; });
+      st.alerts = st.alerts.filter(function(k) {
+        return _knownAlerts[k];
+      });
+    }
     var alertTitle = function(k) {
       for (var i = 0; i < st.alertCatalog.length; i++) {
         if (st.alertCatalog[i].key === k) return st.alertCatalog[i].title;
@@ -18563,11 +18704,11 @@ function initHomeManage() {
       .map(function(c) { return c.key; })
       .filter(function(k) { return st.alerts.indexOf(k) < 0; });
     h += '<section class="cart-manage-sec" data-hm-sec="alerts"><h4>⚠️ Avisos</h4>' +
-      '<p class="cart-muted">💡 Os cards de atenção do Painel — o ⚠️ DARFs ' +
-      'em aberto (estimativas do 🧾 IR: 🚨 vencido sem pagamento ' +
-      'registrado · ⏰ a vencer · ⏳ o mês em curso). Cada linha do card ' +
-      'carrega o botão ✓ pago (o mesmo do 🧾 IR da Carteira) — marcou, ' +
-      'saiu do alerta. Arraste no grid para onde fizer sentido.</p>';
+      '<p class="cart-muted">💡 Os cards de demonstrações do Painel — 📅 ' +
+      'Próximas (os prazos regulamentares CVM: ITR 45d · DFP 90d) e 🧾 ' +
+      'Últimas (o período mais recente que cada empresa entregou), cada ' +
+      'um nas abas Minha carteira ↔ Todos. Arraste no grid para onde ' +
+      'fizer sentido.</p>';
     h += st.alerts.length
       ? '<ul class="cart-manage-list" data-hm-list="alerts">' + st.alerts.map(function(k, i) {
           return '<li data-hm-key="' + esc(k) + '">' + dragHandle() +

@@ -179,14 +179,14 @@ def test_v210_painel_layout_coerce(tmp_path, monkeypatch):
     res = svc.update({"painel.layout":
                       "macro:tr,macro,1,1,small\n"
                       "ranking:ibov,ranking,2,1,medium\n"
-                      "alert:darfs,alert,3,1,full"})
+                      "alert:dfp,alert,3,1,full"})
     assert res["ok"], res.get("errors")
     assert res["values"]["painel.layout"] == [
         {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
          "width": "small", "height": 1},
         {"id": "ranking:ibov", "section": "ranking", "row": 2, "col": 1,
          "width": "medium", "height": 4.5},
-        {"id": "alert:darfs", "section": "alert", "row": 3, "col": 1,
+        {"id": "alert:dfp", "section": "alert", "row": 3, "col": 1,
          "width": "full", "height": 2},
     ]
 

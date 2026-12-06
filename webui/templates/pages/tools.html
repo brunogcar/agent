@@ -225,10 +225,12 @@ simulator. #}
   </div>
 
   {# ── [v2.1.7] Correlação tool panel — the ativos × macro matrix.
-     Picker: the comparison's own pattern (search + chips, 2–4 tickers);
-     the window pills (1A · 2A · 3A · 5A) re-fetch server-side; the
+     Picker: the comparison's own pattern (search + chips, 1–4 tickers
+     — [v2.1.8] ONE is enough: the macro columns are the point); the
+     window pills (1A · 2A · 3A · 5A) re-fetch server-side; the
      matrix renders as a heatmap table (teal = positivo, vermelho =
-     negativo, a intensidade = |r|). #}
+     negativo, a intensidade = |r|; células apagadas = r abaixo do
+     ruído). #}
   <div x-show="family === 'correlacao'" id="family-correlacao" style="display: none;">
     <div class="cmp-picker" id="corr-picker">
       <div class="cmp-picker-inputwrap">
@@ -244,13 +246,13 @@ simulator. #}
     <div id="corr-result" class="cmp-result">
       <div class="cmp-empty" id="corr-empty">
         <div class="cmp-empty-icon">🔗</div>
-        <p class="cmp-empty-title">Escolha de 2 a 4 ativos para correlacionar</p>
+        <p class="cmp-empty-title">Escolha de 1 a 4 ativos para correlacionar</p>
         <p class="cmp-empty-hint">
-          Busque por ticker acima. A correlação cruza os retornos mensais
-          dos ativos escolhidos com o próprio par e com as séries macro
-          já sincronizadas (Selic · CDI · IPCA · IGP-M · USD/BRL ·
-          EUR/BRL) em janelas de 1 a 5 anos — o que anda junto com o quê,
-          número por número.
+          Busque por ticker acima — um só já basta (a matriz cruza os
+          retornos mensais do ativo com as séries macro já sincronizadas:
+          Selic · CDI · IPCA · IGP-M · USD/BRL · EUR/BRL, em janelas de 1
+          a 5 anos) e com os outros ativos escolhidos — o que anda junto
+          com o quê, número por número.
         </p>
       </div>
     </div>

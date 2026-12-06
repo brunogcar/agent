@@ -431,7 +431,14 @@ def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
 
     rows = sorted(per_ticker.values(),
                   key=lambda r: -r["received"])
-    events_out.sort(key=lambda e: e["ex_date"], reverse=True)
+    # [v2.1.8] deepseek 4 — the RECEIPTS table sorts by the PAYMENT date
+    # (the cash that landed — what "Eventos recebidos" means and what
+    # the year selector filters), ex-date as the fallback: the old
+    # ex-date sort put a late-ex/early-pay event ABOVE one paid later.
+    events_out.sort(
+        key=lambda e: (str(e.get("pay_date") or ""),
+                       str(e.get("ex_date") or "")),
+        reverse=True)
     total_received = math.fsum(r["received"] for r in rows)
     total_pending = math.fsum(r["pending"] for r in rows)
     total_pending_pay = math.fsum(r["pending_pay"] for r in rows)

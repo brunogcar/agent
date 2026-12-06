@@ -464,7 +464,9 @@ _ROW_HEIGHT = {"macro": 1, "ticker": 3, "ranking": 4.5, "alert": 2}
 # 📅 tabbed cards need the tab bar + 5 single-line rows — 3 row units
 # fit them whole with no scroll (the user's ask: "make it fit on that
 # box, it has scroll bar that is not needed").
-_ALERT_KEY_HEIGHT = {"prov": 3, "dfp": 3, "prov_last": 3, "dfp_last": 3}
+# [v2.1.8] the proventos keys left with the cards they sized; the
+# demonstrações pair keeps its 3.
+_ALERT_KEY_HEIGHT = {"dfp": 3, "dfp_last": 3}
 
 
 def _valid_width(width: Any) -> Any:
@@ -508,17 +510,21 @@ def _width_span(width: Any, cols: int) -> int:
 # attention surface; ids ride as alert:<key>).
 # [v2.1.3] the two 📅 cards (the user's ask: "i want to create a widget
 # to upcoming proventos and upcoming financial statements (demonstrações
-# financeiras)") — the Agenda's own proventos walk + the statutory ITR/DFP
-# deadlines of the held tickers.
-# [v2.1.7] the two LAST twins (the user's ask: "we can add new widget
-# for last provents as well" + "for last financil statements as well,
-# the last ones released") — the most recent PAID proventos and the most
-# recent FILED statements, the mirror reads of the two 📅 cards.
+# financeiras)") — the statutory ITR/DFP deadlines of the held tickers
+# + each company's most recent filed period.
+# [v2.1.8] THE SLIM-DOWN (the user's report: the ⚠️ Avisos, 📅 Próximos
+# proventos and 💰 Últimos proventos cards "didnt work as i expected,
+# and just to load them, was making the entire grid to have to wait
+# like 30+ seconds, we can remove them") — the DARF card (a FULL IR
+# replay of every user's whole history per build) and the two
+# proventos cards (each walked a FRESH ProventosService per held
+# ticker, self-heal network syncs included, twice) are GONE from the
+# catalog, the seed and the payload; a saved layout still naming them
+# drops at resolve (the grid renders what it knows). The proventos
+# reads live where they belong — the 🪙 Proventos pages + the company
+# page. The two demonstrações cards stay (local CVM reads only).
 _ALERT_CATALOG: list[tuple[str, str]] = [
-    ("darfs", "⚠️ DARFs a pagar"),
-    ("prov", "📅 Próximos proventos"),
     ("dfp", "📅 Próximas demonstrações"),
-    ("prov_last", "💰 Últimos proventos"),
     ("dfp_last", "🧾 Últimas demonstrações"),
 ]
 
@@ -1740,173 +1746,22 @@ class HomeService:
     # (openai 1.1) — never "nenhum DARF a pagar" over a broken store.
     @staticmethod
     def _alert_cards(keys: set[str]) -> list[dict[str, Any]]:
-        def _empty_card(items: list[dict[str, Any]],
-                        error: str | None = None) -> dict[str, Any]:
-            card: dict[str, Any] = {
-                "key": "darfs", "title": "⚠️ DARFs em aberto",
-                "subtitle": "Estimativa — marque os pagos no 🧾 IR",
-                "href": "/webui/carteira",
-                "items": items,
-                "empty": "Nenhum DARF em aberto — nada vencido ou a "
-                         "vencer sem pagamento registrado. Os DARFs "
-                         "estimados de cada mês aparecem aqui quando o "
-                         "vencimento chega; os pagos saem ao marcar o "
-                         "mês no 🧾 IR da Carteira.",
-                "tooltip": "Os DARFs estimados do 🧾 IR (mês a mês) "
-                           "EM ABERTO: 🚨 vencido e não marcado como "
-                           "pago · ⏰ vence nos próximos 10 dias · ⏳ o "
-                           "mês em curso ainda se move. Os meses "
-                           "marcados como pagos no 🧾 IR da Carteira "
-                           "saem daqui. Clique para abrir a Carteira → "
-                           "👤 usuário → 🧾 IR."}
-            if error:
-                card["error"] = error
-            return card
+        """[v2.1.8] The demonstrações pair only — the ⚠️ DARF card and the
+        two proventos cards left with the round that removed them (the
+        30s-grid-stall report; see _ALERT_CATALOG's note)."""
         cards: list[dict[str, Any]] = []
-        if "darfs" in keys:
-            cards.append(HomeService._darf_alert_card(_empty_card))
-        if "prov" in keys:
-            cards.append(HomeService._prov_alert_card())
         if "dfp" in keys:
             cards.append(HomeService._dfp_alert_card())
-        # [v2.1.7] the two LAST twins ("we can add new widget for last
-        # provents as well" + "for last financil statements as well")
-        if "prov_last" in keys:
-            cards.append(HomeService._prov_last_card())
         if "dfp_last" in keys:
             cards.append(HomeService._dfp_last_card())
         return cards
 
-    @staticmethod
-    def _darf_alert_card(_empty_card) -> dict[str, Any]:
-        try:
-            from webui.services.ir_helper import attach_darf_payments, ir_report
-            rep = ir_report("all")
-        except Exception:
-            # a store-less / broken IR walk NEVER reads as "zero open
-            # DARFs" (openai 1.1 — a calculation failure is not a
-            # successful empty calculation): the degraded card asks the
-            # user to check the IR.
-            return _empty_card([], error="Não foi possível consultar "
-                                        "os DARFs — verifique o 🧾 IR "
-                                        "na Carteira.")
-        # the paid registry (user_id → paid month set) — the same
-        # key the IR table's toggle writes — + [v2.1.4] the FULL
-        # LIFECYCLE payments (one derived status per month: aguardando ·
-        # pago parcialmente · divergência · vencido · pago — the same
-        # read the IR table's rows and the 💳 dialog ship).
-        paid_by_user: dict[Any, set[str]] = {}
-        payments: dict[tuple[Any, str], list[dict]] = {}
-        try:
-            from webui.services.portfolio import portfolio_service
-            _psvc = portfolio_service()
-            paid_by_user = _psvc.ir_darfs_paid()
-            payments = _psvc.ir_darf_payments()
-        except Exception:
-            pass
-        try:
-            attach_darf_payments(rep, paid_by_user, payments)
-        except Exception:
-            pass
-        items: list[dict[str, Any]] = []
-        overdue_extra = 0
-        multi = len(rep.get("users") or []) > 1
-        for u in rep.get("users") or []:
-            for m in u.get("months") or []:
-                if not m.get("darfs"):
-                    continue
-                month = str(m.get("month") or "")
-                # [v2.1.4] the DERIVED status decides (the ✓ flag AND
-                # the payments — one ladder everywhere): a month the
-                # payments cover never alarms again.
-                ds = m.get("darf_status") or {}
-                if ds.get("status") == "pago":
-                    continue
-                # only the months that ASK for attention: overdue 🚨 /
-                # soon ⏰ + the month still in progress ⏳ + [v2.1.4]
-                # a PARTIAL payment (something paid, something open —
-                # the remaining is the alarm) or a DIVERGÊNCIA.
-                att = m.get("darf_attention")
-                partial = ds.get("status") in ("parcial", "divergencia")
-                if (att not in ("overdue", "soon") and
-                        not m.get("in_progress") and not partial):
-                    continue
-                flag = ("🟡" if ds.get("status") == "parcial" else
-                        "⚠️" if ds.get("status") == "divergencia" else
-                        "🚨" if att == "overdue"
-                        else "⏰" if att == "soon" else "⏳")
-                due_iso = str(m.get("due_date") or "")
-                due_br = (f"{due_iso[8:10]}/{due_iso[5:7]}/{due_iso[:4]}"
-                          if len(due_iso) >= 10 else due_iso)
-                # the VALUE reads the OPEN part (what is left to pay) on
-                # a partially-paid month — the estimate stands otherwise.
-                # [v2.1.5] openai 18 — a DIVERGÊNCIA reads the DIFFERENCE
-                # (paid vs estimate — the discrepancy IS the alarm);
-                # the old cell kept showing the estimate under a
-                # "⚠️ divergência" flag that disputed it.
-                value_br = str(m.get("due_total_br") or "")
-                from webui.ports import fmt_brl as _fb
-                if ds.get("status") == "parcial" and ds.get("remaining"):
-                    value_br = _fb(float(ds.get("remaining") or 0.0))
-                elif (ds.get("status") == "divergencia"
-                      and abs(float(ds.get("diff") or 0.0)) > 0.005):
-                    value_br = _fb(abs(float(ds.get("diff") or 0.0)))
-                for d in m.get("darfs") or []:
-                    items.append({
-                        "flag": flag,
-                        "code": str(d.get("code") or ""),
-                        "value_br": value_br,
-                        "due_br": due_br,
-                        "month_br": str(m.get("month_br") or ""),
-                        "user": str(u.get("user_name") or ""),
-                        "show_user": multi,
-                        # [v2.1.1 · the ratio rework] the machine pair
-                        # the ✓ marcar pago button on THIS card posts
-                        # (the same POST /ir/darf_paid the IR table's
-                        # own button makes — the management right where
-                        # the alarm is).
-                        "user_id": u.get("user_id"),
-                        "month": month,
-                        # ⏳/⏰ first (soonest due), then 🚨 (most
-                        # RECENT overdue first — the actionable one):
-                        # rank 0 asc by due date, rank 1 desc (the
-                        # 9999-complement inverts the ISO string).
-                        "sort": (0 if flag != "🚨" else 1,
-                                 due_iso if flag != "🚨"
-                                 else _date_desc_key(due_iso),
-                                 str(d.get("code") or "")),
-                    })
-        items.sort(key=lambda x: x["sort"])
-        # cap at 5 — the dropped ones name themselves (the honest
-        # overflow, not a silent cut).
-        # [v2.1.2] mistral L-O4 — the overflow copy is NEUTRAL: the sort
-        # reads ⏳/⏰ first, so the hidden tail is 🚨 only when ≥5
-        # in-progress items filled the card — "+N em atraso" mislabeled
-        # ⏳ months as overdue. The line names them what they are: open
-        # DARFs of any flag.
-        shown = items[:5]
-        if len(items) > 5:
-            overdue_extra = len(items) - 5
-        card = _empty_card(shown)
-        if overdue_extra:
-            card["extra_br"] = (f"+{overdue_extra} outros DARFs em aberto "
-                                f"— marque os pagos no 🧾 IR")
-        return card
-
-    # ── [v2.1.3] 📅 PRÓXIMOS PROVENTOS. [v2.1.4] THE DPA + TABS REWORK
-    #    (the user's asks: "make it display just DPA - not total amount
-    #    $ that i will get by date - just ticker and if dividend or jpc,
-    #    etc / DPA / Ex-date" + "make tab it to ALL tickers and My
-    #    assets, that way i can see upcoming DVA for the companyes i own
-    #    and all others as well"): the card now ships TWO tabbed lists —
-    #    MINHA CARTEIRA (the CURRENTLY-HELD tickers only — the same
-    #    owned-only rule the demonstrações card got: sold tickers stay
-    #    out) and TODOS (every ticker in the dividends DBs — B3 +
-    #    DDM-agenda — with an announced DPA still to come), each row
-    #    reading TICKER · TIPO | DPA | DATA COM. No position math on the
-    #    rows (the DPA is the same number for everyone); the net-value
-    #    walk lives on the 📅 Agenda da Carteira, where the positions
-    #    belong.
+    # ── [v2.1.4] THE HELD-TICKERS READ — the CURRENTLY-OWNED set the
+    #    two demonstrações cards' Minha carteira tabs walk (the sold
+    #    tickers stay out). [v2.1.8] the two proventos cards that also
+    #    read it were REMOVED (the grid's 30s stall — see
+    #    _ALERT_CATALOG's note); the proventos reads live where the
+    #    caching belongs — the 🪙 Proventos pages + the company page.
     @staticmethod
     def _held_tickers() -> set[str]:
         """[v2.1.4] The tickers the book CURRENTLY OWNS (long, > 0) —
@@ -1953,224 +1808,6 @@ class HomeService:
                 conn.close()
         except Exception:
             return None
-
-    _PROV_SHORT_TYPE = {"div": "DIV", "jcp": "JCP", "rend": "REND",
-                        "at_monetaria": "ATM", "rest": "REST"}
-
-    @staticmethod
-    def _prov_alert_card() -> dict[str, Any]:
-        card: dict[str, Any] = {
-            "key": "prov", "title": "📅 Próximos proventos",
-            "subtitle": "DPA anunciados · por data com",
-            "href": "/webui/carteira",
-            "tabs": [],
-            "empty": "Nenhum provento anunciado a caminho — os eventos "
-                     "com data com (ou pagamento) futura aparecem aqui.",
-            "tooltip": "Os próximos proventos ANUNCIADOS (DPA por ação, "
-                       "agrupados pela data com): a aba MINHA CARTEIRA "
-                       "mostra só o que os tickers que você MANTÉM hoje "
-                       "anunciaram; a aba TODOS mostra o mercado inteiro "
-                       "(dividendo, JCP, rendimento… de qualquer ticker "
-                       "com evento futuro gravado). O valor líquido da "
-                       "SUA posição fica na 📅 Agenda da Carteira.",
-        }
-        today = date.today().isoformat()
-
-        def _row(tk: str, ev: dict[str, Any]) -> dict[str, Any] | None:
-            rate = ev.get("rate")
-            if rate is None:
-                return None
-            ex = str(ev.get("ex_date") or "")
-            pay = str(ev.get("pay_date") or "")
-            # upcoming = entitlement (data com) or payment still to come
-            if not ((ex and ex >= today) or (pay and pay >= today)):
-                return None
-            tkey = str(ev.get("type_key") or "")
-            tlabel = HomeService._PROV_SHORT_TYPE.get(tkey, "OUTROS")
-            dpa = (fmt_num(rate, decimals=4 if rate < 1 else 2))
-            # [v2.1.7] the row reads the ACTIONABLE date (a past ex-date
-            # with a future payment reads "paga dd/mm" — "com 26/03/2025"
-            # on an upcoming card was the v2.1.5 ex-or-pay rows' own
-            # confusion); the sort reads it too.
-            if ex and ex >= today:
-                due, sort_date = f"com {_fmt_date(ex)}", ex
-            elif pay:
-                due, sort_date = f"paga {_fmt_date(pay)}", pay
-            else:
-                due, sort_date = "anunciado", ""
-            return {
-                "flag": "💰",
-                "code": f"{tk} · {tlabel}",
-                "value_br": f"R$ {dpa}",
-                "due_br": due,
-                "sort": (sort_date, tk, tkey),
-            }
-
-        # ── tab 1: MINHA CARTEIRA — the held tickers' own events ──
-        mine: list[dict[str, Any]] = []
-        try:
-            from webui.services.proventos import ProventosService
-            svc = ProventosService()
-            for tk in sorted(HomeService._held_tickers()):
-                try:
-                    for ev in svc.events_for(tk):
-                        r = _row(tk, ev)
-                        if r:
-                            mine.append(r)
-                except Exception:
-                    continue
-        except Exception:
-            mine = []
-        mine.sort(key=lambda x: x["sort"])
-        # ── tab 2: TODOS — every ticker's upcoming events (B3 + DDM) ──
-        all_rows: list[dict[str, Any]] = []
-        try:
-            from webui.services.proventos import ProventosService
-            from webui.services.proventos import _TYPES
-            from data_sources.b3.dividends.catalog import connect
-            conn = connect(read_only=True)
-            try:
-                rows = [dict(r) for r in conn.execute(
-                    "SELECT ticker, label, isin_code, approved_on, "
-                    "       last_date_prior, payment_date, rate, related_to "
-                    "FROM cash_dividends "
-                    # [v2.1.5] openai 4 — the two INDEPENDENT future
-                    # conditions: the old COALESCE(ex, pay, approved) >=
-                    # today preferred the ex-date, so a record with a
-                    # PAST ex-date and a FUTURE payment date was dropped
-                    # by SQL before the Python check's own ex-or-pay rule
-                    # could keep it (a dividend already earned but not
-                    # yet paid never reached the TODOS tab).
-                    "WHERE (last_date_prior >= ?) OR (payment_date >= ?)",
-                    (today, today)).fetchall()]
-            finally:
-                conn.close()
-            groups: dict[tuple, list[dict]] = {}
-            order: list[tuple] = []
-            for r in rows:
-                key = (r.get("ticker"), r.get("label"), r.get("approved_on"),
-                       r.get("last_date_prior"), r.get("payment_date"),
-                       r.get("related_to"))
-                if key not in groups:
-                    groups[key] = []
-                    order.append(key)
-                groups[key].append(r)
-            b3_seen: set[tuple] = set()
-            for key in order:
-                grp = groups[key]
-                tk = str(key[0] or "")
-                keep = (ProventosService._pick_class_row(grp, tk)
-                        if len(grp) > 1 else grp[0])
-                label_raw = (keep.get("label") or "").strip().upper()
-                tkey = _TYPES.get(label_raw, ("", "outros"))[1]
-                rate = keep.get("rate")
-                try:
-                    rate = float(rate) if rate is not None else None
-                except (TypeError, ValueError):
-                    rate = None
-                ex = str(keep.get("last_date_prior") or "")
-                pay = str(keep.get("payment_date") or "")
-                if rate is None or not tk:
-                    continue
-                if not ((ex and ex >= today) or (pay and pay >= today)):
-                    continue
-                b3_seen.add((tk, tkey, ex))
-                all_rows.append({
-                    "ticker": tk, "type_key": tkey, "rate": rate,
-                    "ex": ex, "pay": pay})
-            # the DDM agenda twins (the second source the per-ticker walk
-            # merges — no per-ticker walk here, so the merge is inline)
-            try:
-                from data_sources.ddm.dividends.catalog import \
-                    connect as ddm_connect
-                dconn = ddm_connect(read_only=True)
-                try:
-                    drows = [dict(r) for r in dconn.execute(
-                        "SELECT ticker, tipo, value, record_date, ex_date, "
-                        "       payment_date FROM dividends "
-                        # [v2.1.5] openai 4 — the same independent
-                        # ex-or-pay future rule (the COALESCE twin
-                        # dropped a past-ex/future-pay record here too).
-                        "WHERE (COALESCE(ex_date, record_date) >= ?) "
-                        "   OR (payment_date >= ?)",
-                        (today, today)).fetchall()]
-                finally:
-                    dconn.close()
-                for r in drows:
-                    tk = str(r.get("ticker") or "")
-                    tipo = (r.get("tipo") or "").strip()
-                    tmap = {"Dividendo": "div", "JCP": "jcp",
-                            "Rendimento": "rend",
-                            "Atualização Monetária": "at_monetaria",
-                            "Restituição": "rest"}
-                    tkey = tmap.get(tipo, "outros")
-                    try:
-                        rate = float(r.get("value"))
-                    except (TypeError, ValueError):
-                        continue
-                    ex = str(r.get("ex_date") or r.get("record_date") or "")[:10]
-                    pay = str(r.get("payment_date") or "")[:10]
-                    if not tk or rate is None:
-                        continue
-                    if not ((ex and ex >= today) or (pay and pay >= today)):
-                        continue
-                    # dedupe against the B3 rows (the 5-day/2% rule)
-                    dup = any(tk == s[0] and tkey == s[1]
-                              and s[2] and ex and abs(
-                                  (date.fromisoformat(s[2]) -
-                                   date.fromisoformat(ex)).days) <= 5
-                              for s in b3_seen)
-                    if dup:
-                        continue
-                    all_rows.append({
-                        "ticker": tk, "type_key": tkey, "rate": rate,
-                        "ex": ex, "pay": pay})
-            except Exception:
-                pass
-            all_rows = sorted(all_rows,
-                              key=lambda r: (
-                                  # [v2.1.7] the actionable date owns the
-                                  # sort (the past-ex/future-pay record
-                                  # sorts by its PAYMENT, not its past ex).
-                                  (r["ex"]
-                                   if (r["ex"] and r["ex"] >= today) else
-                                   (r["pay"] or r["ex"])),
-                                  r["ticker"]))
-        except Exception:
-            all_rows = []
-        for tab_key, label, rows in (("mine", "Minha carteira", mine),
-                                    ("all", "Todos", [])):
-            if tab_key == "all":
-                rows = [{
-                    "flag": "💰",
-                    "code": f"{r['ticker']} · "
-                            + HomeService._PROV_SHORT_TYPE.get(
-                                r["type_key"], "OUTROS"),
-                    "value_br": "R$ " + fmt_num(
-                        r["rate"], decimals=4 if r["rate"] < 1 else 2),
-                    # [v2.1.7] the actionable-date read (com when the ex
-                    # is still ahead, paga when only the credit remains).
-                    "due_br": ((f"com {_fmt_date(r['ex'])}"
-                                if (r["ex"] and r["ex"] >= today)
-                                else (f"paga {_fmt_date(r['pay'])}"
-                                      if r["pay"] else "anunciado"))),
-                } for r in all_rows]
-            # [v2.1.6] THE FULL LIST (the user's ask: "I want them all
-            # to be displayed in this widget" — the "+N outros
-            # anunciados" cap hid exactly what the widget exists to
-            # show). The card's own scroll area owns the height; the
-            # count rides the tab for the badge.
-            tab: dict[str, Any] = {"key": tab_key, "label": label,
-                                   "items": rows}
-            if not rows:
-                tab["empty"] = (
-                    "Nenhum provento anunciado para os tickers que você "
-                    "MANTÉM — a aba TODOS mostra o mercado inteiro."
-                    if tab_key == "mine" else
-                    "Nenhum provento futuro gravado — sincronize a fonte "
-                    "dividendos (B3) na página Sincronização.")
-            card["tabs"].append(tab)
-        return card
 
     # ── [v2.1.3] 📅 PRÓXIMAS DEMONSTRAÇÕES. [v2.1.4] THE TABS REWORK
     #    (the user's asks: "make it fit on the box, side scroll bar isnt
@@ -2284,6 +1921,7 @@ class HomeService:
             # puts it in; the filter only lifts when BOTH sources are
             # unreadable.
             b3_stocks: set[str] = set()
+            b3_readable = False
             try:
                 from data_sources.b3.api.catalog import connect as \
                     _b3_connect
@@ -2295,12 +1933,25 @@ class HomeService:
                             " WHERE SctyCtgyNm = 'SHARES'"
                             "   AND SgmtNm = 'EQUITY-CASH'"
                             "   AND MktNm = 'MERCADO A VISTA'").fetchall()}
+                    b3_readable = True
                 finally:
                     iconn.close()
             except Exception:
                 pass
-            b3_stocks |= (HomeService._b3_stocks_by_cotahist() or set())
-            if b3_stocks:
+            # [v2.1.8] openai 1.2 — THE READABILITY, NOT THE COUNT:
+            # two readable-but-EMPTY sources (an instruments DB that
+            # opens but carries no SHARES rows + a synced cotahist
+            # with no bdi-2 prints) used to lift the filter entirely
+            # — the empty union read as "no data" and the TODOS tab
+            # showed the whole CVM universe. The filter now rides
+            # whenever EITHER source ANSWERED: an empty union is a
+            # real (empty) B3-ações universe, only both being
+            # UNREADABLE lifts the filter.
+            _cot_stocks = HomeService._b3_stocks_by_cotahist()
+            if _cot_stocks is not None:
+                b3_stocks |= _cot_stocks
+                b3_readable = True
+            if b3_readable:
                 tick_map = [tm for tm in tick_map
                             if str(tm.get("ticker") or "").upper()
                             in b3_stocks]
@@ -2362,197 +2013,6 @@ class HomeService:
                         c.close()
                 except Exception:
                     pass
-        return card
-
-    # ── [v2.1.7] 💰 ÚLTIMOS PROVENTOS — the mirror of the 📅 Próximos
-    #    card (the user's ask: "we can add new widget for last provents
-    #    as well"): the most recent PAID events, newest credit first.
-    #    Same two tabs (Minha carteira — only what the book currently
-    #    OWNS — and Todos — the market), same row shape (TICKER · TIPO |
-    #    DPA | pago dd/mm), the 30-day window the "last" read owns
-    #    (deeper history lives on the company page + the 🔥 heatmap).
-    _PROV_LAST_WINDOW_DAYS = 30
-
-    @staticmethod
-    def _prov_last_card() -> dict[str, Any]:
-        card: dict[str, Any] = {
-            "key": "prov_last", "title": "💰 Últimos proventos",
-            "subtitle": "Pagos nos últimos 30 dias · mais recentes primeiro",
-            "href": "/webui/carteira",
-            "tabs": [],
-            "empty": "Nenhum provento pago nos últimos 30 dias — os "
-                     "créditos recentes aparecem aqui.",
-            "tooltip": "Os proventos PAGOS recentemente (janela de 30 "
-                       "dias, o crédito mais recente primeiro): a aba "
-                       "MINHA CARTEIRA lista o que os tickers que você "
-                       "MANTÉM hoje pagaram; a aba TODOS o mercado "
-                       "inteiro (dividendo, JCP, rendimento…). O valor "
-                       "líquido da SUA posição e o histórico completo "
-                       "ficam na 📅 Agenda e na aba Proventos da empresa.",
-        }
-        today = date.today()
-        window_start = (today - timedelta(
-            days=HomeService._PROV_LAST_WINDOW_DAYS)).isoformat()
-
-        def _row(tk: str, ev: dict[str, Any]) -> dict[str, Any] | None:
-            rate = ev.get("rate")
-            if rate is None:
-                return None
-            ex = str(ev.get("ex_date") or "")[:10]
-            pay = str(ev.get("pay_date") or "")[:10]
-            # the CREDIT date decides (pay when known, ex otherwise) —
-            # inside the window and already landed.
-            credit = pay or ex
-            if not credit or credit >= today.isoformat():
-                return None
-            if credit < window_start:
-                return None
-            tkey = str(ev.get("type_key") or "")
-            tlabel = HomeService._PROV_SHORT_TYPE.get(tkey, "OUTROS")
-            return {
-                "flag": "💰",
-                "code": f"{tk} · {tlabel}",
-                "value_br": "R$ " + fmt_num(
-                    rate, decimals=4 if rate < 1 else 2),
-                "due_br": (f"pago {_fmt_date(pay)}" if pay
-                           else f"com {_fmt_date(ex)}"),
-                "sort": (_date_desc_key(credit), tk, tkey),
-            }
-
-        # ── tab 1: MINHA CARTEIRA — the held tickers' recent credits ──
-        mine: list[dict[str, Any]] = []
-        try:
-            from webui.services.proventos import ProventosService
-            svc = ProventosService()
-            for tk in sorted(HomeService._held_tickers()):
-                try:
-                    for ev in svc.events_for(tk):
-                        r = _row(tk, ev)
-                        if r:
-                            mine.append(r)
-                except Exception:
-                    continue
-        except Exception:
-            mine = []
-        mine.sort(key=lambda x: x["sort"])
-
-        # ── tab 2: TODOS — the market's recent credits (B3 + DDM) ──
-        all_rows: list[dict[str, Any]] = []
-        try:
-            from data_sources.b3.dividends.catalog import connect
-            conn = connect(read_only=True)
-            try:
-                rows = [dict(r) for r in conn.execute(
-                    "SELECT ticker, label, isin_code, approved_on, "
-                    "       last_date_prior, payment_date, rate, related_to "
-                    "FROM cash_dividends "
-                    # the CREDIT (payment) date owns the window; rows
-                    # without one never read as "paid".
-                    "WHERE payment_date IS NOT NULL"
-                    "   AND payment_date < ? AND payment_date >= ?",
-                    (today.isoformat(), window_start)).fetchall()]
-            finally:
-                conn.close()
-            groups: dict[tuple, list[dict]] = {}
-            order: list[tuple] = []
-            for r in rows:
-                key = (r.get("ticker"), r.get("label"), r.get("approved_on"),
-                       r.get("last_date_prior"), r.get("payment_date"),
-                       r.get("related_to"))
-                if key not in groups:
-                    groups[key] = []
-                    order.append(key)
-                groups[key].append(r)
-            from webui.services.proventos import ProventosService, _TYPES
-            b3_seen: set[tuple] = set()
-            for key in order:
-                grp = groups[key]
-                tk = str(key[0] or "")
-                keep = (ProventosService._pick_class_row(grp, tk)
-                        if len(grp) > 1 else grp[0])
-                label_raw = (keep.get("label") or "").strip().upper()
-                tkey = _TYPES.get(label_raw, ("", "outros"))[1]
-                try:
-                    rate = float(keep.get("rate"))
-                except (TypeError, ValueError):
-                    continue
-                pay = str(keep.get("payment_date") or "")[:10]
-                ex = str(keep.get("last_date_prior") or "")[:10]
-                if not tk or not pay:
-                    continue
-                b3_seen.add((tk, tkey, pay))
-                all_rows.append({
-                    "ticker": tk, "type_key": tkey, "rate": rate,
-                    "ex": ex, "pay": pay})
-            # the DDM agenda twins (same window, same dedupe rule)
-            try:
-                from data_sources.ddm.dividends.catalog import \
-                    connect as ddm_connect
-                dconn = ddm_connect(read_only=True)
-                try:
-                    drows = [dict(r) for r in dconn.execute(
-                        "SELECT ticker, tipo, value, record_date, ex_date, "
-                        "       payment_date FROM dividends "
-                        "WHERE payment_date IS NOT NULL"
-                        "   AND payment_date < ? AND payment_date >= ?",
-                        (today.isoformat(), window_start)).fetchall()]
-                finally:
-                    dconn.close()
-                tmap = {"Dividendo": "div", "JCP": "jcp",
-                        "Rendimento": "rend",
-                        "Atualização Monetária": "at_monetaria",
-                        "Restituição": "rest"}
-                for r in drows:
-                    tk = str(r.get("ticker") or "")
-                    tkey = tmap.get((r.get("tipo") or "").strip(), "outros")
-                    try:
-                        rate = float(r.get("value"))
-                    except (TypeError, ValueError):
-                        continue
-                    pay = str(r.get("payment_date") or "")[:10]
-                    ex = str(r.get("ex_date") or r.get("record_date")
-                             or "")[:10]
-                    if not tk or not pay:
-                        continue
-                    dup = any(tk == s[0] and tkey == s[1]
-                              and abs((date.fromisoformat(s[2]) -
-                                       date.fromisoformat(pay)).days) <= 5
-                              for s in b3_seen)
-                    if dup:
-                        continue
-                    all_rows.append({
-                        "ticker": tk, "type_key": tkey, "rate": rate,
-                        "ex": ex, "pay": pay})
-            except Exception:
-                pass
-        except Exception:
-            all_rows = []
-        tab_all: list[dict[str, Any]] = []
-        for r in sorted(all_rows,
-                        key=lambda r: (_date_desc_key(r["pay"]),
-                                       r["ticker"])):
-            tab_all.append({
-                "flag": "💰",
-                "code": f"{r['ticker']} · " + HomeService._PROV_SHORT_TYPE
-                    .get(r["type_key"], "OUTROS"),
-                "value_br": "R$ " + fmt_num(
-                    r["rate"], decimals=4 if r["rate"] < 1 else 2),
-                "due_br": f"pago {_fmt_date(r['pay'])}",
-            })
-        for tab_key, label, rows in (("mine", "Minha carteira", mine),
-                                     ("all", "Todos", tab_all)):
-            tab: dict[str, Any] = {"key": tab_key, "label": label,
-                                   "items": rows}
-            if not rows:
-                tab["empty"] = (
-                    "Nenhum provento pago nos últimos 30 dias para os "
-                    "tickers que você MANTÉM — a aba TODOS mostra o "
-                    "mercado inteiro."
-                    if tab_key == "mine" else
-                    "Nenhum provento pago nos últimos 30 dias gravado — "
-                    "sincronize a fonte dividendos (B3) na página "
-                    "Sincronização.")
-            card["tabs"].append(tab)
         return card
 
     @staticmethod
@@ -2780,6 +2240,7 @@ class HomeService:
             except Exception:
                 tick_map = []
             b3_stocks: set[str] = set()
+            b3_readable = False
             try:
                 from data_sources.b3.api.catalog import connect as \
                     _b3_connect
@@ -2791,12 +2252,25 @@ class HomeService:
                             " WHERE SctyCtgyNm = 'SHARES'"
                             "   AND SgmtNm = 'EQUITY-CASH'"
                             "   AND MktNm = 'MERCADO A VISTA'").fetchall()}
+                    b3_readable = True
                 finally:
                     iconn.close()
             except Exception:
                 pass
-            b3_stocks |= (HomeService._b3_stocks_by_cotahist() or set())
-            if b3_stocks:
+            # [v2.1.8] openai 1.2 — THE READABILITY, NOT THE COUNT:
+            # two readable-but-EMPTY sources (an instruments DB that
+            # opens but carries no SHARES rows + a synced cotahist
+            # with no bdi-2 prints) used to lift the filter entirely
+            # — the empty union read as "no data" and the TODOS tab
+            # showed the whole CVM universe. The filter now rides
+            # whenever EITHER source ANSWERED: an empty union is a
+            # real (empty) B3-ações universe, only both being
+            # UNREADABLE lifts the filter.
+            _cot_stocks = HomeService._b3_stocks_by_cotahist()
+            if _cot_stocks is not None:
+                b3_stocks |= _cot_stocks
+                b3_readable = True
+            if b3_readable:
                 tick_map = [tm for tm in tick_map
                             if str(tm.get("ticker") or "").upper()
                             in b3_stocks]

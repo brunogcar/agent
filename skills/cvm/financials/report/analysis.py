@@ -230,8 +230,23 @@ def build_red_flags_section(
                 continue
             s0, s1 = stock[d_prev], stock[d_cur]
             f0, f1 = flow[d_prev], flow[d_cur]
-            if s0 <= 0 or f0 <= 0:
+            # [v2.1.8] claude 1 (reproduced with the real helper): CVM's
+            # DRE 3.02 (custo) is normally a NEGATIVE figure — the old
+            # `f0 <= 0` guard skipped every negative-cost pair, so the
+            # estoques × custo check NEVER ran for the common convention
+            # ("estoques +40% vs custo +5%" returned no pairs at all). A
+            # flow now pairs on its OWN sign (the growth reads the same
+            # both ways); a sign FLIP or a zero base still skips (the
+            # growth would be meaningless). The stock side (BPA) stays
+            # positive-only. claude's verify note rides too: ANNUAL pairs
+            # only — the same-month guard keeps a Dec-31 BPA from pairing
+            # with a Mar-31 (quarterly) DRE of the next year.
+            if s0 <= 0 or s1 <= 0:
                 continue
+            if f0 == 0 or f1 == 0 or (f0 > 0) != (f1 > 0):
+                continue
+            if d_prev[5:7] != d_cur[5:7]:
+                continue          # annual pairs read the same month-end
             out.append((d_cur, s1 / s0 - 1.0, f1 / f0 - 1.0))
         return out
 
@@ -297,6 +312,16 @@ def build_red_flags_section(
     for i in range(1, len(margins)):
         d_prev, m_prev = margins[i - 1]
         d_cur, m_cur = margins[i]
+        # [v2.1.8] deepseek 1 / mistral 5 — the CONSECUTIVE-YEAR guard the
+        # two sibling checks above already wear: a missing DFP year used
+        # to pair a 2022 margin with a 2024 one and fire a "YoY" warning
+        # for what is ordinary two-year drift (the gap is visible in the
+        # detail line, but the warning already fired).
+        try:
+            if int(d_cur[:4]) != int(d_prev[:4]) + 1:
+                continue
+        except ValueError:
+            continue
         delta_bps = (m_cur - m_prev) * 10000.0
         if abs(delta_bps) > 500:
             margin_warn.append(

@@ -656,12 +656,14 @@ def tools_comparison_medians(ticker: str = Query("")):
 # [v2.1.7] Correlação — the ativos × macro correlation matrix (the
 # Ferramentas tool's own endpoint; the payload rides its own
 # webui_payloads cache on the tickers+window+sources fingerprint).
+# [v2.1.8] ONE ticker is enough (the user's ask) — the macro columns
+# are the point; 5A is truly 5 years.
 @router.get("/tools/correlacao")
 def tools_correlacao(tickers: str = Query(""), window: int = Query(2)):
     """Pearson over monthly returns: the picked tickers × each other
     × the macro series the SGS sync carries (Selic · CDI · IPCA ·
-    IGP-M · USD/BRL · EUR/BRL), windows 1A/2A/3A/5A. Validation errors
-    (fewer than 2, more than 4, bad shape) answer the canonical
+    IGP-M · USD/BRL · EUR/BRL), windows 1A/2A/3A/5A (1-4 tickers).
+    Validation errors (zero tickers, bad shape) answer the canonical
     {"status": "error", …} payload.
     """
     data = _correlate([t for t in (tickers or "").split(",") if t],

@@ -759,7 +759,45 @@ class ProventosService:
                       f"De {years[0]} a {years[-1]}." if years else ""),
         ]
 
-        # ── Resumo two_column ──
+        # ── [v2.1.8] THE HEAD PAIR — Sustentabilidade ∥ Consistência ──
+        # the user's ask ("make Sustentabilidade dos proventos and
+        # Consistência dos proventos be side by side and at the top of
+        # the page below the KPIs and above Último pagamento realizado"):
+        # the two reliability badge cards read FIRST (the verdict
+        # before the calendar), wrapped in ONE .val-pair-grid
+        # (pair_with_next — the flag only rides when BOTH exist, else
+        # the pair would swallow whatever section follows; a lone one
+        # renders alone).
+        head_secs: list[dict] = []
+        try:
+            from webui.services.valuation import ValuationService
+            s = ValuationService().sustainability(tk)
+            if isinstance(s, dict) and "_error" not in s \
+                    and s.get("payout") is not None:
+                head_secs.append({
+                    "type": "sustentabilidade",
+                    "title": "Sustentabilidade dos proventos",
+                    "badge": s.get("badge"),
+                    "payout_br": s.get("payout_br"),
+                    "cobertura_fco_br": s.get("cobertura_fco_br"),
+                    "lucro_liquido_br": s.get("lucro_liquido_br"),
+                    "fco_br": s.get("fco_br"),
+                    "distribuicao_est_br": s.get("distribuicao_est_br"),
+                    "note": s.get("note") or "",
+                })
+        except Exception:
+            pass
+        try:
+            cons = self._consistencia(year_totals, complete_years,
+                                      self._type_totals(events))
+            if cons:
+                head_secs.append(cons)
+        except Exception:
+            pass
+        if len(head_secs) == 2:
+            head_secs[0]["pair_with_next"] = True
+
+        # ── Resumo two_column (now below the badge pair) ──
         # [v1.28.10] The three scheme-missing values wear their chips:
         # Tipo carries the proventos badge palette (the same pastels the
         # histórico's badges wear), Valor por ação the DPA ladder, Yield
@@ -785,7 +823,7 @@ class ProventosService:
                              "chip": _divyield_chip(ev["yield_ex"])})
             return rows
 
-        sections: list[dict] = [{
+        sections: list[dict] = [*head_secs, {
             "type": "two_column",
             "left_title": "Último pagamento realizado",
             "left_rows": _ev_rows(last_ev),
@@ -1124,47 +1162,10 @@ class ProventosService:
         if ipe_rows:
             sections.append(self._ipe_section(ipe_rows))
 
-        # ── [v2.1.5] SUSTENTABILIDADE — payout vs lucro vs FCO + the
-        # coverage badge (the user's ask: "payout vs. lucro/FCO, DPA
-        # history vs. earnings growth, a per-ticker coverage badge ...
-        # each payer wears a badge — 'distribui dentro do que ganha' vs
-        # 'pagando mais do que lucra'"). The same cached read the
-        # Carteira's Sustentabilidade view wears (one derivation, two
-        # surfaces — they can never disagree); a section type the
-        # client renders as the badge strip.
-        try:
-            from webui.services.valuation import ValuationService
-            s = ValuationService().sustainability(tk)
-            if isinstance(s, dict) and "_error" not in s \
-                    and s.get("payout") is not None:
-                sections.append({
-                    "type": "sustentabilidade",
-                    "title": "Sustentabilidade dos proventos",
-                    "badge": s.get("badge"),
-                    "payout_br": s.get("payout_br"),
-                    "cobertura_fco_br": s.get("cobertura_fco_br"),
-                    "lucro_liquido_br": s.get("lucro_liquido_br"),
-                    "fco_br": s.get("fco_br"),
-                    "distribuicao_est_br": s.get("distribuicao_est_br"),
-                    "note": s.get("note") or "",
-                })
-        except Exception:
-            pass
-
-        # ── [v2.1.7] CONSISTÊNCIA — the "é pagador confiável?" read (openai's
-        # v2.1.1 pick, ~95% reuse): CAGR 3A/5A over the annual totals, the
-        # consecutive paying streak, the volatility (CV of the last 5
-        # event-bearing years), the Dividendo × JCP mix and the
-        # classification badge (crescimento consistente · estável ·
-        # irregular · redução) — everything computed from the same
-        # year_totals the KPIs above already read.
-        try:
-            cons = self._consistencia(year_totals, complete_years,
-                                      self._type_totals(events))
-            if cons:
-                sections.append(cons)
-        except Exception:
-            pass
+        # ── [v2.1.5 → v2.1.8] SUSTENTABILIDADE + [v2.1.7] CONSISTÊNCIA
+        # now ride the HEAD PAIR above (the user's layout ask) — the
+        # two blocks MOVED to before the two_column; nothing renders
+        # here at the tail anymore.
 
         return {"ticker": tk, "status": "ok", "kpis": kpis, "sections": sections}
 

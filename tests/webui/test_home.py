@@ -1336,19 +1336,16 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     out = svc._compute()
     lay = out["layout"]
     # the seed keeps the user's order + the family defaults
+    # [v2.1.8] the alert band slimmed to the demonstrações pair (the
+    # ⚠️ DARF + the two proventos cards left with the round that
+    # removed them — the grid's 30s stall).
     assert [(e["id"], e["section"], e["width"]) for e in lay] == [
         ("macro:usd_brl", "macro", "small"),
         ("macro:tr", "macro", "small"),
         ("ticker:BOVA11", "ticker", "medium"),
         ("ranking:ibov", "ranking", "medium"),
         ("ranking:baixas", "ranking", "medium"),
-        ("alert:darfs", "alert", "medium"),
-        ("alert:prov", "alert", "medium"),
         ("alert:dfp", "alert", "medium"),
-        # [v2.1.7] the two LAST twins join the seed's alert band (the
-        # 💰 últimos proventos + the 🧾 últimas demonstrações cards —
-        # 3 row units, the tabbed cards' own default).
-        ("alert:prov_last", "alert", "medium"),
         ("alert:dfp_last", "alert", "medium"),
     ]
     # [v2.1.1 · the ratio rework] the seed rides UNPLACED (row/col 0 =
@@ -1364,24 +1361,54 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     # + the 5 compact rows fit whole — "make it fit on that box"); the
     # DARF card keeps the 2.
     assert [(e["row"], e["col"]) for e in lay] == [
-        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
-        (0, 0), (0, 0), (0, 0), (0, 0)]
-    assert [e["height"] for e in lay] == [1, 1, 3, 4.5, 4.5, 2, 3, 3, 3, 3]
-    # the alert family rides the payload (the ⚠️ DARF + 📅 cards + the
-    # [v2.1.7] 💰/🧾 LAST twins — all five seed in, their empty states
-    # render in this isolated fixture) + catalog
+        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]
+    assert [e["height"] for e in lay] == [1, 1, 3, 4.5, 4.5, 3, 3]
+    # the alert family rides the payload (the two demonstrações cards
+    # seed in, their empty states render in this isolated fixture)
+    # + catalog
     assert [c["key"] for c in out["alert_cards"]] == [
-        "darfs", "prov", "dfp", "prov_last", "dfp_last"]
+        "dfp", "dfp_last"]
     assert out["alert_catalog"] == [
-        {"key": "darfs", "title": "⚠️ DARFs a pagar"},
-        {"key": "prov", "title": "📅 Próximos proventos"},
         {"key": "dfp", "title": "📅 Próximas demonstrações"},
-        # [v2.1.7] the LAST twins join the catalog (⇢ ⚙️ add/hide reads
-        # the same list).
-        {"key": "prov_last", "title": "💰 Últimos proventos"},
         {"key": "dfp_last", "title": "🧾 Últimas demonstrações"}]
     # the sync-stamp line is GONE (the live-chain note stays None-safe)
     assert "kpis_freshness" not in out
+
+
+def test_v218_retired_alert_widgets_leave_the_grid(tmp_path, monkeypatch):
+    """[v2.1.8] THE SLIM-DOWN — the three retired alert widgets (⚠️
+    DARFs · 📅 Próximos proventos · 💰 Últimos proventos — the user's
+    "just to load them, was making the entire grid to have to wait
+    like 30+ seconds") are out of the catalog; a SAVED layout still
+    naming them drops the ids at resolve (the grid renders what it
+    knows) and the payload's alert family answers only the pair."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(homemod, "_market_snapshot", _snap_fixture)
+    monkeypatch.setattr(homemod, "_query_index",
+                        lambda code: {"status": "error"})
+    from webui.services.settings import settings_service
+    assert settings_service().update({"painel.layout": [
+        {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
+         "width": "small"},
+        {"id": "alert:darfs", "section": "alert", "row": 2, "col": 1,
+         "width": "medium"},
+        {"id": "alert:prov", "section": "alert", "row": 2, "col": 2,
+         "width": "medium"},
+        {"id": "alert:prov_last", "section": "alert", "row": 2,
+         "col": 3, "width": "medium"},
+        {"id": "alert:dfp_last", "section": "alert", "row": 2, "col": 4,
+         "width": "medium"},
+    ]})["ok"]
+    from webui.services.home import HomeService
+    svc = HomeService()
+    svc._kpis = lambda keys=None: ([{"key": k, "label": k, "value": "1"}
+                                    for k in keys], None, None, None)
+    out = svc._compute()
+    # the retired ids never resolve (no phantom widgets, no builders)
+    assert [e["id"] for e in out["layout"]] == [
+        "macro:tr", "alert:dfp_last"]
+    assert [c["key"] for c in out["alert_cards"]] == ["dfp_last"]
+    assert [c["key"] for c in out["alert_catalog"]] == ["dfp", "dfp_last"]
 
 
 def test_v210_grid_packing_the_row_major_first_fit():
@@ -1426,7 +1453,7 @@ def test_v210_saved_layout_drives_the_widgets(tmp_path, monkeypatch):
          "width": "large"},
         {"id": "ranking:ibov", "section": "ranking", "row": 2, "col": 1,
          "width": "medium"},
-        {"id": "alert:darfs", "section": "alert", "row": 3, "col": 1,
+        {"id": "alert:dfp", "section": "alert", "row": 3, "col": 1,
          "width": "full"},
         {"id": "macro:nope", "section": "macro", "row": 9, "col": 9,
          "width": "small"},          # unknown — drops at resolve
@@ -1453,12 +1480,12 @@ def test_v210_saved_layout_drives_the_widgets(tmp_path, monkeypatch):
         ("macro:tr", "small", 1, 1),
         ("ticker:PETR4", "large", 1, 2),
         ("ranking:ibov", "medium", 2, 1),
-        ("alert:darfs", "full", 3, 1),
+        ("alert:dfp", "full", 3, 1),
     ]
     # the widgets follow their slices
     assert [t["ticker"] for t in out["ticker_cards"]] == ["PETR4"]
     assert [c["key"] for c in out["cards"]] == ["ibov"]
-    assert [c["key"] for c in out["alert_cards"]] == ["darfs"]
+    assert [c["key"] for c in out["alert_cards"]] == ["dfp"]
 
 
 def test_v210_layout_change_busts_the_memo(tmp_path, monkeypatch):
@@ -1479,51 +1506,6 @@ def test_v210_layout_change_busts_the_memo(tmp_path, monkeypatch):
     second = svc.overview()
     assert second is not first       # recomputed, not the cached object
     assert [e["id"] for e in second["layout"]] == ["macro:tr"]
-
-
-def test_v210_darf_card_lists_the_attention_months(tmp_path, monkeypatch):
-    """mistral's ⚠️ DARF card (~100% reuse of the IR payload): a taxed
-    month's DARF rides the card with its 🚨/⏰/⏳ flag + code + value +
-    vencimento (the user name when more than one user); an old,
-    unflagged, concluded month's DARF is noise and stays out; a store
-    without any IR data renders the honest empty card."""
-    from core.config import cfg
-    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
-    import webui.services.portfolio as pfmod
-    monkeypatch.setattr(pfmod, "_quotes_for",
-                        lambda tickers: {"status": "ok",
-                                         "session_date": "2026-11-21",
-                                         "symbols": []})
-    pf = pfmod.PortfolioService()
-    monkeypatch.setattr(pfmod, "_portfolio_service", pf)
-
-    from webui.services.home import HomeService
-    card = HomeService._alert_cards({"darfs"})[0]
-    assert card["key"] == "darfs"
-    assert card["items"] == []           # nothing yet — the quiet card
-    assert card["empty"]
-
-    # a taxed month: buy 1000@20 + sell 1000@25 (fev/2026) → DARF 6015
-    u = pf.create_user({"name": "Ana"})
-    assert u["ok"]
-    aid = pf.create_account({"user_id": u["user"]["id"], "name": "P"})["account"]["id"]
-    for body in (
-        {"account_id": aid, "ticker": "PETR4", "type": "buy",
-         "quantity": 1000, "price": 20.0, "fees": 0.0, "date": "2026-01-05"},
-        {"account_id": aid, "ticker": "PETR4", "type": "sell",
-         "quantity": 1000, "price": 25.0, "fees": 0.0, "date": "2026-02-10"},
-    ):
-        assert pf.create_tx(body)["ok"], body
-
-    card = HomeService._alert_cards({"darfs"})[0]
-    assert len(card["items"]) == 1
-    it = card["items"][0]
-    assert it["code"] == "6015"
-    assert it["value_br"] == "748,75"
-    assert it["due_br"]                  # the vencimento, BR-formatted
-    assert it["flag"] in ("🚨", "⏰", "⏳")   # overdue / soon / in progress
-    assert it["user"] == "Ana"
-    assert it["show_user"] is False      # one user — names stay out
 
 
 # ═══ [v2.1.1] THE GRID MADE FREE — the occupancy + heights suite ═════════════
@@ -1626,12 +1608,12 @@ def test_v211_heights_ride_the_layout_entries(tmp_path, monkeypatch):
          "width": "medium", "height": 99},     # out of range → 3
         {"id": "ranking:ibov", "section": "ranking", "row": 2, "col": 1,
          "width": "medium"},                    # missing → 4,5
-        {"id": "alert:darfs", "section": "alert", "row": 3, "col": 1,
+        {"id": "alert:dfp", "section": "alert", "row": 3, "col": 1,
          "width": "medium", "height": "x"},     # unparseable → 2
     ]})["ok"]
     got = [(e["id"], e["height"]) for e in _layout_setting()]
     assert got == [("macro:tr", 2), ("ticker:PETR4", 3),
-                   ("ranking:ibov", 4.5), ("alert:darfs", 2)]
+                   ("ranking:ibov", 4.5), ("alert:dfp", 2)]
 
     # the previous cut's saved defaults upgrade on read (the
     # default-evolution: a CUSTOM height rides verbatim)
@@ -1640,12 +1622,12 @@ def test_v211_heights_ride_the_layout_entries(tmp_path, monkeypatch):
          "width": "medium", "height": 6},      # the old default → 4,5
         {"id": "ranking:smll", "section": "ranking", "row": 2, "col": 1,
          "width": "medium", "height": 5},      # custom → rides verbatim
-        {"id": "alert:darfs", "section": "alert", "row": 3, "col": 1,
+        {"id": "alert:dfp", "section": "alert", "row": 3, "col": 1,
          "width": "medium", "height": 3},      # the old default → 2
     ]})["ok"]
     got2 = [(e["id"], e["height"]) for e in _layout_setting()]
     assert got2 == [("ranking:ibov", 4.5), ("ranking:smll", 5),
-                    ("alert:darfs", 2)]
+                    ("alert:dfp", 2)]
 
     # the 0,5 steps snap (a 4,2 read rounds to 4,0; "4,5" parses in the
     # settings page's own string form)
@@ -1654,94 +1636,6 @@ def test_v211_heights_ride_the_layout_entries(tmp_path, monkeypatch):
          "width": "medium", "height": 4.2},
     ]})["ok"]
     assert _layout_setting()[0]["height"] == 4.0
-
-
-def test_v211_darf_card_skips_paid_months(tmp_path, monkeypatch):
-    """The user's ask ("have on carteira a way to set that those old
-    ones were paid"): a month marked paid in the registry NEVER rides
-    the ⚠️ card again — 🚨 means genuinely open; the cap names its
-    overflow ("+N em atraso") instead of cutting silently."""
-    from core.config import cfg
-    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
-    import webui.services.portfolio as pfmod
-    monkeypatch.setattr(pfmod, "_quotes_for",
-                        lambda tickers: {"status": "ok",
-                                         "session_date": "2026-11-21",
-                                         "symbols": []})
-    pf = pfmod.PortfolioService()
-    monkeypatch.setattr(pfmod, "_portfolio_service", pf)
-    u = pf.create_user({"name": "Ana"})["user"]
-    aid = pf.create_account({"user_id": u["id"], "name": "P"})["account"]["id"]
-    # 5 taxable months (out/2025..fev/2026 by ex-month buckets → due
-    # dates long past → overdue) + the in-progress month
-    for i, (d_buy, d_sell) in enumerate([
-            ("2025-09-05", "2025-10-10"), ("2025-10-06", "2025-11-10"),
-            ("2025-11-04", "2025-12-10"), ("2025-12-03", "2026-01-12"),
-            ("2026-01-07", "2026-02-11"), ("2026-03-04", "2026-03-20")]):
-        for body in (
-            {"account_id": aid, "ticker": "PETR4", "type": "buy",
-             "quantity": 1000, "price": 20.0, "fees": 0.0, "date": d_buy},
-            {"account_id": aid, "ticker": "PETR4", "type": "sell",
-             "quantity": 1000, "price": 25.0, "fees": 0.0, "date": d_sell},
-        ):
-            assert pf.create_tx(body)["ok"], body
-
-    from webui.services.home import HomeService
-    card = HomeService._alert_cards({"darfs"})[0]
-    flags = [it["flag"] for it in card["items"]]
-    # before any payment: 5 overdue (capped) + the in-progress ⏳ — the
-    # overflow names itself
-    assert len(card["items"]) == 5
-    assert card["extra_br"].startswith("+")
-    assert "🚨" in flags or "⏳" in flags
-    # [v2.1.2] mistral L-O4 — the overflow copy is NEUTRAL ("outros
-    # DARFs em aberto"): the sort reads ⏳/⏰ first, so the hidden tail
-    # is 🚨 only when ≥5 in-progress items filled the card — the old
-    # "+N em atraso" mislabeled ⏳ months as overdue.
-    assert "outros DARFs em aberto" in card["extra_br"]
-    assert "em atraso" not in card["extra_br"]
-
-    # mark the OLDEST overdue months paid → they leave the card (the
-    # newest, most actionable overdue ones survive the cap)
-    from webui.services.ir_helper import ir_report
-    rep = ir_report("all")
-    months = [m for mu in rep["users"] if mu["user_id"] == u["id"]
-              for m in mu["months"] if m.get("darfs")]
-    two_oldest = sorted(m["month"] for m in months
-                        if m.get("darf_attention") == "overdue")[:2]
-    assert len(two_oldest) == 2
-    for month in two_oldest:
-        assert pf.set_darf_paid(u["id"], month, True)["ok"]
-    card2 = HomeService._alert_cards({"darfs"})[0]
-    by_br = {m["month_br"]: m["month"] for m in months}
-    months_now = {it["month_br"] for it in card2["items"]}
-    # the paid months never ride the card
-    for br in months_now:
-        assert by_br[br] not in two_oldest
-    # the unmark restores it (the toggle is its own undo)
-    assert pf.set_darf_paid(u["id"], two_oldest[0], False)["ok"]
-    assert two_oldest[0] not in pf.ir_darfs_paid().get(u["id"], set())
-    card3 = HomeService._alert_cards({"darfs"})[0]
-    assert two_oldest[0] in {by_br[it["month_br"]] for it in card3["items"]}
-
-
-def test_v211_darf_card_error_state_never_reads_empty(tmp_path, monkeypatch):
-    """openai 1.1 — a FAILED IR walk is a DEGRADED card, never
-    "nenhum DARF a pagar" (a calculation failure is not a successful
-    empty calculation)."""
-    import webui.services.home as homemod
-
-    def _boom():
-        raise RuntimeError("store corrompido")
-
-    monkeypatch.setattr(homemod, "ir_report", _boom, raising=False)
-    # _alert_cards imports ir_report lazily from the module — patch the
-    # source module the import reads
-    import webui.services.ir_helper as irmod
-    monkeypatch.setattr(irmod, "ir_report", _boom, raising=False)
-    card = homemod.HomeService._alert_cards({"darfs"})[0]
-    assert card["items"] == []
-    assert "Não foi possível consultar" in card["error"]
 
 
 def test_v211_alert_walk_gated_by_the_layout(tmp_path, monkeypatch):

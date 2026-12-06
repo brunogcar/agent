@@ -286,13 +286,27 @@
                    placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
             <em class="cart-err" data-err="repeat_end" hidden></em>
           </label>
+          {# [v2.1.8] THE DIA-ÚTIL RULE (the user's pick): an occurrence
+             landing on a weekend/holiday books at the NEXT B3 session,
+             at that session's close — the session calendar is cotahist's
+             own distinct dates. #}
+          <div class="cart-field" id="cart-tx-repeat-bday-field" hidden>
+            <span>Caiu fora do pregão?</span>
+            <label class="cart-check-row">
+              <input type="checkbox" id="cart-tx-repeat-bday">
+              <span>Ajustar para o <b>próximo pregão</b> (fim de
+                semana/feriado — e o preço do pregão)</span>
+            </label>
+          </div>
         </div>
         <div id="cart-tx-repeat-hint" class="cart-hints" hidden>
           💡 <b>Agendamento</b> — nada é lançado agora: no dia escolhido de
           cada mês a transação é registrada automaticamente (com o preço
           do mercado na data, ou o fixo). A data acima vira a
           <b>primeira data</b>; acompanhe, pause, <b>edite</b> (✏️) ou
-          exclua na aba 📅 Agenda.
+          exclua na aba 📅 Agenda. O ajuste «próximo pregão» lê o
+          calendário de sessões do próprio cotahist (sem cotações
+          sincronizadas, a ocorrência cai no dia bruto).
         </div>
       </div>
       <label class="cart-field">
@@ -381,12 +395,24 @@
                    placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
             <em class="cart-err" data-err="repeat_end" hidden></em>
           </label>
+          {# [v2.1.8] the Movimentação's own dia-útil twin — same contract
+             as the tx block above. #}
+          <div class="cart-field" id="cart-fund-repeat-bday-field" hidden>
+            <span>Caiu fora do pregão?</span>
+            <label class="cart-check-row">
+              <input type="checkbox" id="cart-fund-repeat-bday">
+              <span>Ajustar para o <b>próximo pregão</b> (fim de
+                semana/feriado — a data que vale)</span>
+            </label>
+          </div>
         </div>
         <div id="cart-fund-repeat-hint" class="cart-hints" hidden>
           💡 <b>Agendamento</b> — nada é lançado agora: no dia escolhido de
           cada mês o aporte/retirada é registrado automaticamente. A data
           acima vira a <b>primeira data</b>; acompanhe, pause, <b>edite</b>
-          (✏️) ou exclua na aba 📅 Agenda.
+          (✏️) ou exclua na aba 📅 Agenda. O ajuste «próximo pregão» lê o
+          calendário de sessões do próprio cotahist (sem cotações
+          sincronizadas, a ocorrência cai no dia bruto).
         </div>
       </div>
       <label class="cart-field">

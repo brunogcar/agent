@@ -179,8 +179,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=129" in _BASE
-    assert "app.css?v=129" in _BASE
+    assert "app.js?v=130" in _BASE
+    assert "app.css?v=130" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -268,7 +268,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=129" in base and "app.css?v=129" in base
+    assert "app.js?v=130" in base and "app.css?v=130" in base
     assert "v1.28.6" in base
 
 
@@ -629,7 +629,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=129" in base and "app.css?v=129" in base
+    assert "app.js?v=130" in base and "app.css?v=130" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -745,7 +745,6 @@ def test_v211_client_contracts_present():
     # spans 9 tracks; the ✓ marcar pago button rides the ⚠️ card too)
     assert "grid-auto-rows: var(--painel-row, 38px)" in css
     assert ".home-card-scroll" in css
-    assert "home-alert-pay" in css and "data-pay-month" in src
     assert "home-alert-row" in css
     # (2) the placement drag
     assert "_pnlDrag.dropped = true" in src
@@ -845,3 +844,45 @@ def test_v212_client_contracts_present():
     # (5) mistral L-O5 — the drag commit PUTs the legacy seed slices
     assert "'home.cards': layout.filter" in src
     assert "'home.ticker_kpis': layout.filter" in src
+
+
+def test_v218_client_contracts_present():
+    """[v2.1.8] The round's client contracts: (1) THE TAB-HIGHLIGHT SYNC
+    (the Ferramentas family pills — Comparação used to stay highlighted
+    forever); (2) the Correlação single-ticker gate + the muted
+    significance cell; (3) the 🥧 sector drill-down (clickable rows +
+    donut slices + the filter chip); (4) the 🔁 dia-útil rule's
+    checkbox on both repeat blocks; (5) the IR stale-response guard;
+    (6) the WACC what-if's tax pre-fill; (7) the retired alert widgets'
+    cleanup (no pay button, the stale-id prune in the ⚙️ box)."""
+    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+        encoding="utf-8")
+    css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
+        encoding="utf-8")
+    carteira = (REPO / "webui" / "templates" / "pages"
+                / "carteira.html").read_text(encoding="utf-8")
+    # (1) the tools family pills sync their active class client-side
+    assert "var _toolsRoot = document.getElementById('tools-root');" in src
+    assert "_syncSubActive(_toolsRoot, 'data-family', fam)" in src
+    # (2) one ticker is enough + the muted cell (the sig cue)
+    assert "corrState.tickers.length >= 1" in src
+    assert "corr-cell-muted" in src and "corr-cell-muted" in css
+    # (3) the sector drill-down
+    assert "function allocSectorFilter(sector)" in src
+    assert "function allocSectorKpis(j, sector)" in src
+    assert "data-allocsec-clear" in src
+    assert "cart-sector-row" in src and "cart-sector-row" in css
+    assert ".alloc-filter-chip" in css
+    # (4) the dia-útil rule — both repeat blocks + the save bodies
+    assert 'id="cart-tx-repeat-bday"' in carteira
+    assert 'id="cart-fund-repeat-bday"' in carteira
+    assert "business_day" in src
+    # (5) the IR stale-response guard (the generation + scope check)
+    assert "st.irGen" in src
+    # (6) the WACC what-if's IR pre-fills from the engine's own tax
+    assert "wc.tax != null" in src
+    # (7) the retired alert widgets — the button, the handler and the
+    # CSS left; the ⚙️ box prunes the stale ids a saved layout carries
+    assert "home-alert-pay" not in src and "home-alert-pay" not in css
+    assert "data-pay-month" not in src
+    assert "_knownAlerts[k]" in src

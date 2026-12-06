@@ -323,6 +323,11 @@ def wacc_history(company: str, date_from: str, date_to: str) -> list[dict]:
             "wacc": wacc,
             "coe": coe,
             "kd": kd,
+            # [v2.1.8] the effective tax the row itself used (the 25%
+            # fallback included) — the WebUI's WACC what-if pre-fills
+            # its IR input with it (openai 1.9: a hardcoded 34% baseline
+            # disagreed with the official number before any input).
+            "tax": tax_eff,
             "weights": weights,
         })
 

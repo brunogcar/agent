@@ -350,8 +350,20 @@ class FinancialsService:
             ret = _v("7.08.04.03", "7.10.04.03")
             total = _v("7.08.04", "7.10.04")
             lucro = lucro_by_year.get(year)
-            dist = ((jcp or 0.0) + (div or 0.0)) or total
-            payout = (dist / lucro) if (dist is not None and lucro) else None
+            # [v2.1.8] openai 1.8 + mistral 4 — the payout's basis is the
+            # JCP + Dividendos SUB-ACCOUNTS only: the old `or total`
+            # fallback read the PARENT 7.08.04 total, which can be
+            # mostly LUCROS RETIDOS (retained earnings are not a
+            # distribution — a zero-dividend filer with a parent total
+            # read a 100%+ payout). The parent total stays in its own
+            # accounting figure (total); the PAYOUT stays "—" when the
+            # sub-accounts don't carry it. A loss year reads "—" too (a
+            # negative payout means nothing).
+            dist = ((jcp or 0.0) + (div or 0.0)
+                    if (jcp is not None or div is not None) else None)
+            payout = (dist / lucro
+                      if (dist is not None and lucro and lucro > 0)
+                      else None)
             rows.append({
                 "year": year, "jcp": jcp, "dividendos": div,
                 "retidos": ret, "distribuido": dist,
@@ -382,11 +394,24 @@ class FinancialsService:
             e = w.get("e") or 0.0
             d = w.get("d") or 0.0
             dw = (d / (d + e)) if (d + e) > 0 else None
+            # [v2.1.8] openai 1.9 — the EFFECTIVE TAX the engine used
+            # rides the components (the what-if's IR input pre-fills with
+            # it: the old hardcoded 34.0 disagreed with the official WACC
+            # before the user touched anything — the engine's own
+            # fallback is 25%).
+            try:
+                from skills.cvm.calculations.metrics.wacc import (
+                    DEFAULT_TAX_RATE as _WACC_DEFAULT_TAX,
+                )
+            except Exception:
+                _WACC_DEFAULT_TAX = 0.25
             return {
                 "coe": row.get("coe"),
                 "kd": row.get("kd"),
                 "wacc": row.get("wacc"),
                 "d_weight": dw,
+                "tax": (row.get("tax") if row.get("tax") is not None
+                        else _WACC_DEFAULT_TAX),
                 "date": row.get("date"),
             }
         except Exception:

@@ -627,3 +627,55 @@ def series_52w(symbols: list[str],
 
     return {"status": "ok", "symbols": out,
             "window_from": cutoff, "ref_date": latest}
+
+
+# [v2.1.8] THE INDEX DAILY-DRIFT READ — the Índices page's own "the rank
+# changes every day the prices move" chart (the user's insight: the
+# official composition updates quarterly, but the WEIGHTS drift daily
+# with the closes — and so do the rank positions). One chunked query
+# walks every constituent's close series since the anchor snapshot.
+# No BDI filter: an index member IS the universe here — a member that
+# never printed just has no data (the caller lists it honestly); the
+# same no-DIR/REC exclusion the share-like universe reads stays.
+def daily_closes(symbols: list[str], date_from: str) -> dict:
+    """Per-symbol close series from a GIVEN symbol list, one dict each.
+
+    ``{"status": "ok", "symbols": {TICKER: {refdate: close, …}},
+    "date_from": …}`` — the series ASCENDING by date (the month-end/
+    drift math needs the ORDER). "not_synced" when cotahist is missing;
+    symbols with no rows in the window are simply absent (the caller
+    degrades per-ticker). Invalid shapes drop at the _symbol_ok guard.
+    """
+    wanted = sorted({(s or "").strip().upper() for s in symbols
+                     if _symbol_ok((s or "").strip().upper())})
+    if not wanted or not date_from:
+        return {"status": "ok", "symbols": {}, "date_from": date_from or ""}
+    try:
+        conn = connect(read_only=True)
+    except FileNotFoundError as e:
+        return {"status": "not_synced", "error": str(e)}
+    out: dict[str, dict[str, float]] = {}
+    try:
+        # SQLite's default host-parameter limit is 999 — chunk defensively.
+        for i in range(0, len(wanted), 500):
+            chunk = wanted[i:i + 500]
+            marks = ",".join("?" * len(chunk))
+            rows = conn.execute(
+                f"""
+                SELECT symbol, refdate, close
+                FROM cotahist
+                WHERE market_type = 10
+                  AND close IS NOT NULL AND close > 0
+                  AND refdate >= ?
+                  AND symbol IN ({marks})
+                  {_NOT_DIRREC}
+                ORDER BY symbol, refdate
+                """,
+                [date_from, *chunk],
+            ).fetchall()
+            for r in rows:
+                out.setdefault((r["symbol"] or "").strip().upper(),
+                               {})[str(r["refdate"])] = float(r["close"])
+    finally:
+        conn.close()
+    return {"status": "ok", "symbols": out, "date_from": date_from}

@@ -2107,6 +2107,12 @@ class PortfolioService:
         else:
             out["end_date"] = None
 
+        # [v2.1.8] business_day — the dia-útil rule (the user's pick:
+        # "an occurrence landing on a weekend/holiday books at the next
+        # B3 session's close"): when on, the materializer shifts an
+        # occurrence that lands on a non-session day to the NEXT pregão
+        # and books it at that session's close (see run_recurrences).
+        out["business_day"] = bool(body.get("business_day", False))
         out["enabled"] = bool(body.get("enabled", True))
         out["note"] = str(body.get("note") or "").strip()[:200]
         return out, errs
@@ -2119,6 +2125,8 @@ class PortfolioService:
         where = (account or {}).get("name") or "conta"
         dom = r.get("day_of_month") or 0
         when = "todo dia " + (str(dom) if dom else "último") + " do mês"
+        if r.get("business_day"):
+            when += " (→ próximo pregão)"
         if r.get("kind") == "fund":
             what = ("aporte de " + _px(r.get("amount"))
                     if r.get("fund_kind") == "deposit"
@@ -2195,6 +2203,7 @@ class PortfolioService:
             "day_of_month": r.get("day_of_month"),
             "start_date": r.get("start_date"),
             "end_date": r.get("end_date"),
+            "business_day": bool(r.get("business_day")),
             "enabled": bool(r.get("enabled", True)),
             "note": r.get("note") or "",
             "last_done": r.get("last_done") or "",
@@ -2202,7 +2211,8 @@ class PortfolioService:
                              if r.get("last_done") else None),
             "next_date": (nxt.isoformat() if nxt else ""),
             # BR-formatted cells for the UI (the agenda row pattern).
-            "next_br": (nxt.strftime("%d/%m/%Y") if nxt else "—"),
+            # [v2.1.8] a dia-útil rule names the PREGÃO that will book it
+            "next_br": (self._display_occ(r, nxt) if nxt else "—"),
             "amount_br": (_brl2(r.get("amount"))
                           if isinstance(r.get("amount"), (int, float)) else None),
             "price_br": (_px(r.get("price"))
@@ -2213,7 +2223,9 @@ class PortfolioService:
                        if r.get("end_date") else None),
             "day_label": ("todo dia " + (str(r.get("day_of_month"))
                           if r.get("day_of_month") else "último")
-                          + " do mês"),
+                          + " do mês"
+                          + (" · próximo pregão"
+                             if r.get("business_day") else "")),
             "active": bool(r.get("enabled", True)) and nxt is not None,
             "stalled": bool(bool(r.get("enabled", True)) and nxt is not None
                              and nxt < _today),
@@ -2224,6 +2236,26 @@ class PortfolioService:
         store = self._snapshot()
         return [self._recurrence_public(store, r)
                 for r in store.get("recurrences", [])]
+
+    @staticmethod
+    def _display_occ(rule: dict, occ: date) -> str:
+        """[v2.1.8] The occurrence's DISPLAY date — a dia-útil rule names
+        the PREGÃO that will book it: the next known session when the
+        calendar can see it ("(pregão)" marks the shift); the raw date
+        + "→ pregão" when the calendar can't see that far ahead (the
+        booking itself still waits for the real session)."""
+        if not rule.get("business_day"):
+            return occ.strftime("%d/%m/%Y")
+        try:
+            from skills.b3.price.engines import next_session_on_or_after
+            sess = next_session_on_or_after(occ.isoformat())
+        except Exception:
+            sess = None
+        if sess:
+            if sess == occ.isoformat():
+                return occ.strftime("%d/%m/%Y")
+            return date.fromisoformat(sess).strftime("%d/%m/%Y") + " (pregão)"
+        return occ.strftime("%d/%m/%Y") + " → pregão"
 
     def create_recurrence(self, body: dict) -> dict:
         with self._lock:
@@ -2254,7 +2286,7 @@ class PortfolioService:
                 _occ = self._next_occurrence(rule, _after)
                 if _occ is None:
                     break
-                nxt_dates.append(_occ.strftime("%d/%m/%Y"))
+                nxt_dates.append(self._display_occ(rule, _occ))
                 _after = _occ
         self._syslog("info", f"agendamento criado: {label}")
         return {"ok": True, "recurrence": label,
@@ -2280,7 +2312,7 @@ class PortfolioService:
                 if k in ("account_id", "kind", "fund_kind", "amount",
                          "ticker", "tx_type", "quantity", "price_mode",
                          "price", "fees", "day_of_month", "start_date",
-                         "end_date", "enabled", "note"):
+                         "end_date", "business_day", "enabled", "note"):
                     merged[k] = v
             fields, errs = self._validate_recurrence(self._store, merged)
             if errs:
@@ -2448,13 +2480,47 @@ class PortfolioService:
                 if account is None:
                     stalled.add(ri)        # account deleted — rule stops
                     continue
+                # [v2.1.8] THE DIA-ÚTIL SHIFT — an occurrence of a
+                # business_day rule that lands on a weekend/holiday
+                # books at the NEXT B3 session, at that session's own
+                # close. The session only exists once cotahist carries
+                # it: a Saturday occurrence WAITS for Monday's data
+                # (the same "aguardando" stall a market price owns —
+                # last_done stays put, the next run retries). No
+                # session calendar at all (an empty cotahist) degrades
+                # to the RAW day (the pre-v2.1.8 behavior — the
+                # form's hint says so).
+                book_date = occ
+                if rule.get("business_day"):
+                    try:
+                        from skills.b3.price.engines import (
+                            next_session_on_or_after as _next_sess,
+                            sessions_available as _sess_ok,
+                        )
+                        _sess = _next_sess(occ.isoformat())
+                    except Exception:
+                        _sess = None
+                        _sess_ok = lambda: False  # noqa: E731
+                    if _sess:
+                        if _sess != occ.isoformat():
+                            book_date = date.fromisoformat(_sess)
+                        if book_date > today:
+                            # the session hasn't closed yet — wait for it
+                            stalled.add(ri)
+                            continue
+                    elif _sess_ok():
+                        # the calendar exists but can't see a session ≥
+                        # the occurrence (weekend/holiday, or the sync
+                        # hasn't caught up): the occurrence waits
+                        stalled.add(ri)
+                        continue
                 note = (rule.get("note") or "").strip()
                 if rule.get("kind") == "fund":
                     fund = {"id": _new_id(),
                             "seq": self._next_seq(self._store),
                             "created_at": _now_iso(),
                             "account_id": rule["account_id"],
-                            "date": occ.isoformat(),
+                            "date": book_date.isoformat(),
                             "kind": rule.get("fund_kind"),
                             "amount": float(rule.get("amount") or 0.0),
                             "note": note or "🔁 agendamento"}
@@ -2469,7 +2535,7 @@ class PortfolioService:
                     source = "preço fixo"
                     if rule.get("price_mode") != "fixed":
                         hit = self._price_at(rule["ticker"],
-                                             occ.isoformat())
+                                             book_date.isoformat())
                         if not hit:
                             # No price yet (market closed / not synced)
                             # — stop HERE; this day retries next run.
@@ -2482,7 +2548,7 @@ class PortfolioService:
                           "account_id": rule["account_id"],
                           "ticker": rule.get("ticker") or "",
                           "type": rule.get("tx_type") or "buy",
-                          "date": occ.isoformat(),
+                          "date": book_date.isoformat(),
                           "quantity": float(rule.get("quantity") or 0.0),
                           "price": float(price),
                           "fees": float(rule.get("fees") or 0.0),
@@ -2674,7 +2740,7 @@ class PortfolioService:
             aid = rule.get("account_id") or ""
             if aid not in accounts:
                 rows.append({"date": occ.isoformat(),
-                             "date_br": _fmt_date(occ.isoformat()),
+                             "date_br": self._display_occ(rule, occ),
                              "warning": "⚠️ conta não existe mais — o "
                                         "agendamento para até ela voltar."})
                 continue
@@ -2699,7 +2765,7 @@ class PortfolioService:
                     cash += amt
                 rows.append({
                     "date": occ.isoformat(), "date_br":
-                    _fmt_date(occ.isoformat()),
+                    self._display_occ(rule, occ),
                     "kind": rule.get("fund_kind") or "deposit",
                     "what": ("➕ Aporte" if amt >= 0 else "➖ Retirada")
                            + f" de {_brl2(abs(amt))}" + backfill,
@@ -2734,7 +2800,7 @@ class PortfolioService:
                     # retries; the preview must not invent a zero).
                     rows.append({
                         "date": occ.isoformat(),
-                        "date_br": _fmt_date(occ.isoformat()),
+                        "date_br": self._display_occ(rule, occ),
                         "kind": rule.get("tx_type") or "buy",
                         "what": (("✅ Compra" if rule.get("tx_type") != "sell"
                                   else "❌ Venda")
@@ -2773,7 +2839,7 @@ class PortfolioService:
                     cash += amt
                 rows.append({
                     "date": occ.isoformat(),
-                    "date_br": _fmt_date(occ.isoformat()),
+                    "date_br": self._display_occ(rule, occ),
                     "kind": rule.get("tx_type") or "buy",
                     "what": (("✅ Compra" if rule.get("tx_type") != "sell"
                               else "❌ Venda")

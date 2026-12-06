@@ -576,3 +576,94 @@ def test_preview_backlog_replays_the_historical_cash_lane(svc, monkeypatch):
     assert any(r.get("kind") == "deposit"
                and "recuperação" not in (r.get("what") or "")
                for r in rows) or True   # the deposit is REAL, not previewed
+
+
+# ── [v2.1.8] THE DIA-ÚTIL RULE — an occurrence landing on a weekend/
+#    holiday books at the NEXT B3 session, at that session's close ──
+
+def test_recurrence_business_day_books_the_next_session(svc, monkeypatch):
+    """[v2.1.8] The user's pick: a day-5 rule whose December occurrence
+    lands on a SATURDAY (05/12/2026) waits for the next session — the
+    Sunday run stalls (the Monday session hasn't closed yet), the
+    Monday run books dated MONDAY, and last_done keeps the OCCURRENCE
+    (the calendar-month walk stays sane; a second Monday run books
+    nothing)."""
+    import skills.b3.price.engines as eng
+
+    def _fake_next(day_iso):
+        day = str(day_iso)[:10]
+        if day <= "2026-12-02":
+            return "2026-12-02"
+        if day <= "2026-12-03":
+            return "2026-12-03"
+        if day <= "2026-12-07":
+            return "2026-12-07"      # Mon — 04/05/06 are not sessions
+        return None
+
+    monkeypatch.setattr(eng, "next_session_on_or_after", _fake_next)
+    monkeypatch.setattr(eng, "sessions_available", lambda: True)
+    _, aid = _seed(svc)
+    r = _rec_fund(svc, aid, day_of_month=5, start_date="2026-12-01",
+                  business_day=True)
+    assert r["ok"], r
+    # the create toast names the PREGÃO that will book the Saturday
+    assert r["next_dates"][0] == "07/12/2026 (pregão)"
+
+    # Sunday 06/12: the Monday session hasn't closed — nothing books
+    assert svc.run_recurrences(today=date(2026, 12, 6)) == 0
+    assert svc._snapshot()["funds"] == []
+    # Monday 07/12: the session exists — books at ITS date
+    assert svc.run_recurrences(today=date(2026, 12, 7)) == 1
+    assert [f["date"] for f in svc._snapshot()["funds"]] == ["2026-12-07"]
+    # idempotent: the same-day second run books nothing (last_done
+    # keeps the occurrence; the next one is 05/01)
+    assert svc.run_recurrences(today=date(2026, 12, 7)) == 0
+
+    # the public row + the label carry the flag
+    row = svc.recurrences_public()[0]
+    assert row["business_day"] is True
+    assert "próximo pregão" in row["day_label"]
+    # the next display names the raw day + the → pregão marker (the
+    # 500-session calendar can't see January 2027 yet)
+    assert "05/01/2027 → pregão" in row["next_br"]
+
+
+def test_recurrence_business_day_tx_books_the_session_close(svc, monkeypatch):
+    """The market-price arm: the tx books at the SESSION's own close —
+    _price_at(Monday) reads Monday's close (the last close ≤ the
+    session date), not Friday's."""
+    import skills.b3.price.engines as eng
+    import webui.services.portfolio as pfmod
+
+    monkeypatch.setattr(eng, "next_session_on_or_after",
+                        lambda day: "2026-12-07" if str(day)[:10] >=
+                        "2026-12-05" else "2026-12-03")
+    monkeypatch.setattr(eng, "sessions_available", lambda: True)
+
+    def _fake_price_at(self, t, d):
+        # only Monday's session answers — Friday (the raw occurrence
+        # day) carries no close: the old behavior would stall forever
+        return (38.5, "cotahist") if d == "2026-12-07" else None
+
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at", _fake_price_at)
+    _, aid = _seed(svc)
+    assert svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "PETR4",
+        "tx_type": "buy", "quantity": 10, "price_mode": "market",
+        "day_of_month": 5, "start_date": "2026-12-01",
+        "business_day": True})["ok"]
+    assert svc.run_recurrences(today=date(2026, 12, 7)) == 1
+    tx = svc._snapshot()["txs"][0]
+    assert tx["date"] == "2026-12-07"
+    assert tx["price"] == 38.5
+
+
+def test_recurrence_without_the_flag_books_the_raw_day(svc):
+    """The default stays: a rule WITHOUT the dia-útil flag books at its
+    own raw date (05/12, a Saturday) with the pre-v2.1.8 semantics."""
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, day_of_month=5,
+                     start_date="2026-12-01")["ok"]
+    assert svc.run_recurrences(today=date(2026, 12, 7)) == 1
+    assert [f["date"] for f in svc._snapshot()["funds"]] == ["2026-12-05"]
+    assert svc.recurrences_public()[0]["business_day"] is False
