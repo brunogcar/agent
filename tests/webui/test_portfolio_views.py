@@ -291,7 +291,15 @@ def test_v2015_meta_planner_reads_targets(svc, monkeypatch):
     svc._quotes_seen = set()
     from webui.services.portfolio_views import allocation_report
     rep = allocation_report("all")
-    assert rep["meta"] is None          # no targets yet — the hint line
+    # [v2.1.11] THE FIRST-META PLACE (the user's report: "we need to set
+    # meta at posições or some place"): with ZERO targets the pane now
+    # still renders the holdings' rows + inputs (the chicken-and-egg
+    # gone) — meta is None only for a book with no positions at all.
+    zero = rep["meta"]
+    assert zero is not None
+    assert {r["ticker"] for r in zero["rows"]} == {"PETR4", "VALE3"}
+    assert all(r["target"] is None for r in zero["rows"])
+    assert zero["sum_target_br"] == "0,0%"
     # set PETR4's target at 60% (long book: PETR4 1000 + VALE3 600)
     svc.set_alloc_target("PETR4", 60.0)
     rep = allocation_report("all")
@@ -316,9 +324,14 @@ def test_v2015_meta_planner_reads_targets(svc, monkeypatch):
     # remove → the planner keeps the rows but reads "—" everywhere
     svc.set_alloc_target("PETR4", None)
     svc.set_alloc_target("VALE3", None)
+    # [v2.1.11] every target gone → the rows stay (the pane is the
+    # place to set the first meta — targets all read "—" again and the
+    # leftover goes back to 100%)
     rep = allocation_report("all")
-    # every target gone → the planner section itself stands down
-    assert rep["meta"] is None
+    assert rep["meta"]["rows"]
+    assert all(r["target"] is None for r in rep["meta"]["rows"])
+    assert rep["meta"]["sum_target_br"] == "0,0%"
+    assert rep["meta"]["leftover_pct"] == pytest.approx(100.0)
 
 
 def test_v2015_corp_events_audit(svc, monkeypatch):

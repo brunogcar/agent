@@ -705,8 +705,16 @@ def cash_projection(scope: str) -> dict[str, Any]:
             end = horizon
         # the tx cash impact needs a price
         price = None
+        # [v2.1.11] mistral 4 — the recurrence's own price MODE decides
+        # the estimated flag: a market-price buy/sell books TODAY's
+        # last close (an estimate by the rule's own docs), while a
+        # fixed price is the contract's own number. The old
+        # ``price is None`` at the append was DEAD code — the ``break``
+        # above it already guaranteed a price.
+        est_price = True
         if r.get("kind") == "tx":
             if r.get("price_mode") == "fixed":
+                est_price = False
                 try:
                     price = float(r.get("price"))
                 except (TypeError, ValueError):
@@ -741,7 +749,12 @@ def cash_projection(scope: str) -> dict[str, Any]:
                 else:
                     signed = qty * price - fees
                     label = f"Venda recorrente {r.get('ticker') or ''}"
-                events.append((iso, signed, label, price is None))
+                # [v2.1.11] the market-price occurrences read
+                # "(estimado)" — the same honest flag the dividend
+                # branch carries (the label + the flag agree now).
+                if est_price:
+                    label += " (estimado)"
+                events.append((iso, signed, label, est_price))
             after = occ
 
     # ── 2. the dated dividend receipts (the pending Agenda rows) ──────

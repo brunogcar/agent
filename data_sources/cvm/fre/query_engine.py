@@ -139,8 +139,22 @@ def free_float(company: str = "") -> dict:
             return {"status": "not_found", "error": not_found_message(company)}
 
         cnpj = cnpjs[0]
+        # [v2.1.11] openai 1.3 — the HIGHEST VERSION per reference date
+        # wins: a company can RE-FILE the same data_referencia with a
+        # higher Versao (an amended FRE), and the old "every row, by
+        # date" read plotted BOTH the superseded and the amended values
+        # at the same date (duplicate chart points + an ambiguous
+        # "latest" row). The window function picks max(versao) per
+        # data_referencia — the same amendment rule shareholders()
+        # already applies to posicao_acionaria.
         rows = conn.execute(
-            """SELECT * FROM distribuicao_capital WHERE cnpj=? ORDER BY data_referencia DESC""",
+            """SELECT * FROM distribuicao_capital dc
+               WHERE cnpj=?
+                 AND versao = (
+                     SELECT MAX(versao) FROM distribuicao_capital d2
+                     WHERE d2.cnpj = dc.cnpj
+                       AND d2.data_referencia = dc.data_referencia)
+               ORDER BY data_referencia DESC""",
             (cnpj,),
         ).fetchall()
 

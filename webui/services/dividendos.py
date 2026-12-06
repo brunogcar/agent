@@ -122,7 +122,7 @@ def _agenda() -> list[dict[str, Any]] | None:
     per-ticker b3-dividends sync answers for BDRs — MSFT34 et al).
     The family's agenda is now DDM (the natives' window — payments
     of the current month) ∪ the B3 cash_dividends BDR rows in a
-    comparable window (upcoming + the last 30 days), deduped by the
+    comparable window (upcoming + the last 12 months), deduped by the
     5-day/2% rule — every subtab (Visão Geral's counts, BDRs, Por
     Empresa, Calendário) reads ONE coherent agenda.
     [v2.1.10] THE FAILURE-MASK FIX (openai 1.5): a broken DDM result
@@ -157,7 +157,7 @@ def _agenda() -> list[dict[str, Any]] | None:
     return merged or None
 
 
-# [v2.1.9] the B3-side BDR window: upcoming + the last 30 days (the
+# [v2.1.9] the B3-side BDR window: upcoming + the last 365 days (the
 # DDM agenda's own "current month" window has no BDR twin; this window
 # shows the BDR payment stream — the recent credits and what's coming).
 # [v2.1.10] WIDENED TO 365 DAYS (the user's report: "is only displaying
@@ -586,9 +586,11 @@ class DividendosService:
                 "BDRs pagam em R$ na B3, mas o valor por recibo reflete "
                 "o dividendo da ação estrangeira — não comparável "
                 "direto com o por ação das empresas brasileiras. "
-                "[v2.1.10] A janela cobre os próximos 12 meses + os "
-                "últimos 30 dias (a sincronização da fonte dividends "
-                "agora cobre os constituintes do BDRX).",
+                "[v2.1.10 → v2.1.11] A janela cobre os próximos 12 "
+                "meses + os últimos 12 meses (a sincronização da fonte "
+                "dividends agora cobre os constituintes do BDRX; a "
+                "janela de leitura é a mesma da sincronização — 365 "
+                "dias).",
             ),
         ]
 
@@ -805,7 +807,11 @@ class DividendosService:
         ]
 
         # [v1.28.6 fix 1] DPA chips on the value columns (same scheme as
-        # the agenda table); the payers column keeps its inline text.
+        # the agenda table); [v2.1.11] the payers column joins the
+        # schemes (the user's ask: "apply company name and DPA color
+        # schemes to those") — each payer rides as {tk, val_br, dpa}
+        # and the client paints the tkPill + the DPA chip (the same
+        # pair the widgets/tables wear, one vocabulary).
         from skills._colors.dpa import dpa_range_color
 
         def _dpa_cell(v) -> Any:
@@ -816,10 +822,22 @@ class DividendosService:
             except (TypeError, ValueError):
                 return "—"
 
+        def _payers_cell(pairs: list[tuple[str, Any]]) -> Any:
+            if not pairs:
+                return "—"
+            out = []
+            for t, v in pairs:
+                try:
+                    fv = float(v)
+                except (TypeError, ValueError):
+                    continue
+                out.append({"tk": str(t), "val_br": _brl(fv),
+                            "dpa": dpa_range_color(fv)})
+            return {"payers": out} if out else "—"
+
         rows: list[list[Any]] = []
         for d in reversed(days):                     # newest first
-            payers = " · ".join(
-                f"{t} ({_brl(v)})" for t, v in d["payers"])
+            payers_cell = _payers_cell(d["payers"])
             tip = " · ".join(f"{t}: {_brl(v)}" for t, v in d["payers"])
             rows.append([
                 {"text": _fmt_data(d["date"]),
@@ -828,7 +846,7 @@ class DividendosService:
                 _int(d["bdr_events"]),
                 _dpa_cell(d["value"]),
                 _dpa_cell(d["bdr_value"]),
-                payers or "—",
+                payers_cell,
             ])
         tbl = table_section(
             "Calendário de Pagamentos",

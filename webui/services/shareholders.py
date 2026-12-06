@@ -153,14 +153,27 @@ class ShareholdersService:
 
     def _ff_charts(self, periods: list[dict]) -> list[dict[str, Any]]:
         """The two evolution charts (free float % + acionistas counts),
-        chronological order. Only drawn with 2+ periods — a single filing
-        has no evolution to show (the static dashboard shipped a one-row
-        table; here the table carries that case)."""
+        chronological order. Only drawn with 2+ DATED periods — a single
+        filing has no evolution to show (the static dashboard shipped a
+        one-row table; here the table carries that case).
+        [v2.1.11] deepseek 1 — ONE filing with a null data_referencia
+        used to kill BOTH charts for the whole history (the old
+        ``not all(labels)`` gate); the undated periods are now simply
+        omitted (the dated majority keeps its evolution).
+        [v2.1.11] openai 1.3 — the PF/PJ/Inst chart is no longer a
+        3-way STACK: CVM's FRE guidance has institutional investors
+        INSIDE the PJ count (a third stacked population double-counted
+        them). The chart reads PF + PJ stacked with the institucionais
+        as a LINE on a second axis (% dos PJ) — the composition answer
+        without the inflated total."""
         out: list[dict[str, Any]] = []
         chron = list(reversed(periods))  # query returns DESC
-        labels = [p.get("data_referencia") or "" for p in chron]
-        if len(chron) < 2 or not all(labels):
+        # deepseek 1 — keep only the DATED periods (one null date must
+        # not erase the whole evolution)
+        chron = [p for p in chron if p.get("data_referencia")]
+        if len(chron) < 2:
             return out
+        labels = [p.get("data_referencia") or "" for p in chron]
 
         has_pct = any(p.get("pct_total_circulacao") is not None
                       or p.get("pct_on_circulacao") is not None
@@ -209,7 +222,7 @@ class ShareholdersService:
                          for p in chron)
         if has_counts:
             out.append(chart_section(
-                "Evolução de Acionistas (PF/PJ/Inst.)",
+                "Evolução de Acionistas (PF/PJ + institucionais)",
                 {
                     "type": "bar",
                     "data": {
@@ -217,52 +230,90 @@ class ShareholdersService:
                         "datasets": [
                             {"label": "PF", "data": [p.get("qtd_acionistas_pf")
                                                      for p in chron],
-                             "backgroundColor": _COLOR_PF},
-                            {"label": "PJ", "data": [p.get("qtd_acionistas_pj")
-                                                     for p in chron],
-                             "backgroundColor": _COLOR_PJ},
-                            {"label": "Institucionais", "data": [
-                                p.get("qtd_acionistas_inst") for p in chron],
-                             "backgroundColor": _COLOR_INST},
+                             "backgroundColor": _COLOR_PF,
+                             "yAxisID": "y", "order": 2},
+                            {"label": "PJ (inclui institucionais)",
+                             "data": [p.get("qtd_acionistas_pj")
+                                      for p in chron],
+                             "backgroundColor": _COLOR_PJ,
+                             "yAxisID": "y", "order": 1},
+                            {"label": "Institucionais (% dos PJ)",
+                             "type": "line",
+                             "data": [
+                                 (round(
+                                     (p.get("qtd_acionistas_inst") or 0)
+                                     / (p.get("qtd_acionistas_pj") or 0)
+                                     * 100.0, 1)
+                                 if p.get("qtd_acionistas_pj") else None)
+                                 for p in chron],
+                             "borderColor": _COLOR_INST, "borderWidth": 2,
+                             "pointRadius": 1.5, "tension": 0.15,
+                             "spanGaps": True, "yAxisID": "y1", "order": 0},
                         ],
                     },
                     "options": {"scales": {
                         "x": {"stacked": True},
                         "y": {"stacked": True, "beginAtZero": True,
+                              "position": "left",
                               "title": {"display": True,
                                         "text": "Acionistas"}},
+                        "y1": {"position": "right", "beginAtZero": True,
+                               "grid": {"drawOnChartArea": False},
+                               "title": {"display": True,
+                                         "text": "% dos PJ"}},
                     }},
                 },
                 description=(
-                    "Quantidade de acionistas por data de referência: "
-                    "pessoas físicas (PF), jurídicas (PJ) e investidores "
-                    "institucionais, empilhados."
+                    "Acionistas PF + PJ por data de referência (barras "
+                    "empilhadas, eixo esquerdo) e os investidores "
+                    "institucionais como LINHA no eixo direito — a "
+                    "contagem institucional é um SUBCONJUNTO dos PJ "
+                    "(orientação da CVM ao FRE), não uma terceira "
+                    "população empilhada: somar PF + PJ + inst. "
+                    "contaria os institucionais duas vezes."
                 ),
             ))
         return out
 
     def _ff_kpis(self, latest: dict) -> list[dict[str, Any]]:
-        """The free float KPI trio + total acionistas (latest period)."""
+        """The free float KPI trio + total acionistas (latest period).
+        [v2.1.11] openai 1.3 — the TOTAL is PF + PJ (the CVM FRE
+        guidance counts institucionais INSIDE PJ; the old PF+PJ+Inst
+        sum double-counted them). deepseek 4 — a missing component
+        now DISCLOSES itself ("+ PF não declarado") instead of
+        silently reading as zero."""
         pf = latest.get("qtd_acionistas_pf")
         pj = latest.get("qtd_acionistas_pj")
         inst = latest.get("qtd_acionistas_inst")
+        missing = [lbl for lbl, v in (("PF", pf), ("PJ", pj))
+                   if v is None]
         total = None
-        if any(v is not None for v in (pf, pj, inst)):
-            total = (pf or 0) + (pj or 0) + (inst or 0)
+        if pf is not None or pj is not None:
+            total = (pf or 0) + (pj or 0)
         ref = _fmt_date(latest.get("data_referencia"))
+        total_tip = ("Acionistas PF + PJ na última declaração — os "
+                     "institucionais JÁ estão dentro dos PJ (orientação "
+                     "CVM ao FRE), somar os três contaria dois vezes"
+                     + ("" if not missing else
+                        "; " + " e ".join(missing) + " não declarado(s) "
+                        "nesta data — o total lê só o que foi declarado")
+                     + (f" (ref: {ref})." if ref and ref != "-" else "."))
         return [
             kpi("% Free Float", _pct(latest.get("pct_total_circulacao")),
                 "% das ações em circulação (ON+PN) conforme o FRE"
                 + (f" (ref: {ref})." if ref and ref != "-" else ".")),
-            kpi("Total Acionistas", fmt_int(total),
-                "Acionistas PF + PJ + institucionais na última declaração"
-                + (f" (ref: {ref})." if ref and ref != "-" else ".")),
+            kpi("Total Acionistas",
+                (fmt_int(total) if total is not None else "—")
+                + (" ⁺" if missing else ""),
+                total_tip),
             kpi("Acionistas PF", fmt_int(pf),
                 "Pessoas físicas com posição declarada."),
             kpi("Acionistas PJ", fmt_int(pj),
-                "Pessoas jurídicas com posição declarada."),
+                "Pessoas jurídicas com posição declarada (os "
+                "institucionais estão aqui dentro)."),
             kpi("Acionistas Inst.", fmt_int(inst),
-                "Investidores institucionais com posição declarada."),
+                "Investidores institucionais — um SUBCONJUNTO dos PJ, "
+                "não uma população separada."),
         ]
 
     def _ff_table(self, periods: list[dict]) -> dict[str, Any]:
@@ -336,8 +387,15 @@ class ShareholdersService:
         declared percentages leave room (clamped at 0 — amended filings can
         double-count classes, the static dashboard's doughnut summed past
         100% with no explanation). Duplicate names get a CNPJ tail so the
-        legend disambiguates them."""
-        top = shareholders[:5]
+        legend disambiguates them.
+        [v2.1.11] deepseek 5 — holders with a NULL/zero declared % Total
+        no longer enter the ring as phantom 0% slices with their name on
+        the legend (the old ``or 0`` read a missing declaration as a
+        declared zero); the ring shows only what was declared."""
+        # keep the declared-% holders, in the FRE's own order (the list
+        # is already ordered by size)
+        top = [s for s in shareholders[:5]
+               if s.get("pct_total") not in (None, 0)]
         if not top:
             return None
         names: list[str] = []
@@ -351,6 +409,9 @@ class ShareholdersService:
             seen[nm] = 1
             names.append(nm)
         values = [round(float(s.get("pct_total") or 0), 2) for s in top]
+        # a name dropped for a missing declaration still counts as
+        # undeclared remainder — the "Outros" slice absorbs it honestly
+        dropped = len(shareholders[:5]) - len(top)
         declared = sum(values)
         remainder = round(100.0 - declared, 2)
         if remainder > 0.005:
@@ -374,6 +435,8 @@ class ShareholdersService:
             },
             description=(
                 "Top 5 acionistas por % Total do capital (ON+PN). "
+                + (f"{dropped} acionista(s) do top sem % declarado ficam "
+                   "fora do anel (fatia \"Outros\"). " if dropped else "")
                 + ("A fatia \"Outros / free float\" é o restante até 100%."
                    if remainder > 0.005 else
                    "Percentuais declarados somam 100% ou mais (declarações "
@@ -419,9 +482,11 @@ class ShareholdersService:
         pf, pj, inst = (latest_ff.get("qtd_acionistas_pf"),
                         latest_ff.get("qtd_acionistas_pj"),
                         latest_ff.get("qtd_acionistas_inst"))
+        # [v2.1.11] openai 1.3 — PF + PJ (the institucionais live
+        # INSIDE the PJ count; the old triple sum double-counted them)
         total_owners = None
-        if any(v is not None for v in (pf, pj, inst)):
-            total_owners = (pf or 0) + (pj or 0) + (inst or 0)
+        if pf is not None or pj is not None:
+            total_owners = (pf or 0) + (pj or 0)
         ff_ref = _fmt_date(latest_ff.get("data_referencia"))
 
         accounts = ((eq["periods"][0].get("accounts") or {})
@@ -461,7 +526,9 @@ class ShareholdersService:
                 + (f" (ref: {ff_ref})." if ff_ref not in ("-", None, "")
                    else ".")),
             kpi("Total Acionistas", fmt_int(total_owners),
-                "Acionistas PF + PJ + institucionais na última declaração"
+                "Acionistas PF + PJ na última declaração (os "
+                "institucionais já estão dentro dos PJ — orientação "
+                "CVM ao FRE)"
                 + (f" (ref: {ff_ref})." if ff_ref not in ("-", None, "")
                    else ".")),
             kpi("PL Total", fmt_brl(pl_total),

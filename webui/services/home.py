@@ -1851,6 +1851,21 @@ class HomeService:
     _PROV_SHORT_TYPE = {"div": "DIV", "jcp": "JCP", "rend": "REND",
                         "at_monetaria": "ATM", "rest": "REST"}
 
+    @staticmethod
+    def _prov_dpa(rate: float | None) -> dict[str, Any]:
+        """[v2.1.11] The DPA chip payload for a proventos-widget row —
+        the SAME salmon → blues range scheme every Proventos table
+        wears (skills/_colors/dpa.py, single source of truth), so the
+        widget value reads at a glance like every other DPA surface
+        (the user's ask: "apply company color scheme and DPA to company
+        names and proventos")."""
+        try:
+            from skills._colors.dpa import dpa_range_color
+            return dpa_range_color(
+                float(rate) if rate is not None else None)
+        except Exception:
+            return {"bg": "", "color": "", "range": "-"}
+
     # [v2.1.9] the "Últimos" pair's 30-day window (deeper history lives
     # on the company page + the 🔥 heatmap).
     _PROV_LAST_WINDOW_DAYS = 30
@@ -1915,10 +1930,15 @@ class HomeService:
                 # the client renders the type as the SAME pastel badge
                 # the company Proventos tab / the Mercado DVA family
                 # wear (prov-badge-<tkey>, one vocabulary).
+                # [v2.1.11] the VALUE carries the DPA chip payload (the
+                # user's ask: "apply company color scheme and DPA to
+                # company names and proventos") — the client paints the
+                # R$ as the same salmon → blues chip the tables wear.
                 "ticker": tk,
                 "type_key": tkey,
                 "type_label": tlabel,
                 "value_br": f"R$ {dpa}",
+                "dpa": HomeService._prov_dpa(rate),
                 "due_br": due,
                 "sort": (sort_date, tk, tkey),
             }
@@ -1989,7 +2009,7 @@ class HomeService:
                     continue
                 if not ((ex and ex >= today) or (pay and pay >= today)):
                     continue
-                b3_seen.add((tk, tkey, ex))
+                b3_seen.add((tk, tkey, ex, rate))
                 all_rows.append({
                     "ticker": tk, "type_key": tkey, "rate": rate,
                     "ex": ex, "pay": pay})
@@ -2026,12 +2046,20 @@ class HomeService:
                         continue
                     if not ((ex and ex >= today) or (pay and pay >= today)):
                         continue
-                    # dedupe against the B3 rows (the 5-day rule)
-                    dup = any(tk == s[0] and tkey == s[1]
-                              and s[2] and ex and abs(
-                                  (date.fromisoformat(s[2]) -
-                                   date.fromisoformat(ex)).days) <= 5
-                              for s in b3_seen)
+                    # dedupe against the B3 rows — [v2.1.11] openai 5.5:
+                    # the SAME rule the shared Proventos event service
+                    # applies (5-day window AND the per-share rates within
+                    # 2%, the 0.0005 floor): the old inline test matched
+                    # only ticker+type+date, so two DISTINCT same-type
+                    # declarations close together collapsed into one.
+                    dup = any(
+                        tk == s[0] and tkey == s[1] and s[2] and ex
+                        and abs((date.fromisoformat(s[2])
+                                 - date.fromisoformat(ex)).days) <= 5
+                        and (s[3] is None
+                             or abs(float(s[3]) - rate)
+                             <= max(0.0005, abs(float(s[3])) * 0.02))
+                        for s in b3_seen)
                     if dup:
                         continue
                     all_rows.append({
@@ -2060,6 +2088,7 @@ class HomeService:
                         r["type_key"], "OUTROS"),
                     "value_br": "R$ " + fmt_num(
                         r["rate"], decimals=4 if r["rate"] < 1 else 2),
+                    "dpa": HomeService._prov_dpa(r["rate"]),
                     # [v2.1.7] the actionable-date read (com when the ex
                     # is still ahead, paga when only the credit remains).
                     "due_br": ((f"com {_fmt_date(r['ex'])}"
@@ -2128,6 +2157,9 @@ class HomeService:
                 "type_label": tlabel,
                 "value_br": "R$ " + fmt_num(
                     rate, decimals=4 if rate < 1 else 2),
+                # [v2.1.11] the DPA chip payload (the same scheme every
+                # Proventos table wears) — see _prov_dpa.
+                "dpa": HomeService._prov_dpa(rate),
                 "due_br": (f"pago {_fmt_date(pay)}" if pay
                            else f"com {_fmt_date(ex)}"),
                 "sort": (_date_desc_key(credit), tk, tkey),
@@ -2251,6 +2283,7 @@ class HomeService:
                     r["type_key"], "OUTROS"),
                 "value_br": "R$ " + fmt_num(
                     r["rate"], decimals=4 if r["rate"] < 1 else 2),
+                "dpa": HomeService._prov_dpa(r["rate"]),
                 "due_br": f"pago {_fmt_date(r['pay'])}",
             })
         for tab_key, label, rows in (("mine", "Minha carteira", mine),
@@ -2373,7 +2406,7 @@ class HomeService:
                      "histórico por papel).",
             "tooltip": "Cada ticker MANTIDO com ≥2 anos de histórico de "
                        "eventos: a mediana dos intervalos entre pagamentos "
-                       "é a cadência própria — quando a lacunga desde o "
+                       "é a cadência própria — quando a lacuna desde o "
                        "último evento passa de 1,5× essa cadência, o papel "
                        "acende aqui (a data-com base, B3 + DDM offline).",
             "items": [],
@@ -2409,12 +2442,18 @@ class HomeService:
                               else (gaps[n // 2 - 1] + gaps[n // 2]) / 2)
                 since_last = (today - dts[-1]).days
                 if since_last > max(45.0, 1.5 * median_gap):
+                    # [v2.1.11] mistral 5 — the PT-BR plural ("1 meses"
+                    # read wrong on both sides of the card).
+                    _ms = max(1, int(since_last // 30))
+                    _mc = max(1, int(round(median_gap / 30)))
                     items.append({
                         "flag": "⏸️",
                         "code": tk,
-                        "value_br": f"{since_last // 30} meses",
-                        "due_br": (f"sem provento · cadência ~"
-                                   f"{max(1, round(median_gap / 30))} meses"),
+                        "value_br": (f"{_ms} "
+                                     + ("mês" if _ms == 1 else "meses")),
+                        "due_br": ("sem provento · cadência ~"
+                                   f"{_mc} "
+                                   + ("mês" if _mc == 1 else "meses")),
                         "sort": (-since_last, tk),
                     })
             items.sort(key=lambda x: x["sort"])
@@ -2453,11 +2492,24 @@ class HomeService:
             # the heatmap body rides the card (the client renders the
             # same 🔥 grid the Proventos tab wears); items stay empty —
             # the custom body owns the real estate.
+            # [v2.1.11] openai 5.3 — the intensity MAX is recomputed
+            # over the SIX years actually shown (the old all-years max
+            # compressed the visible scale when an older out-of-range
+            # year held the biggest month).
+            _years6 = years[:6]
+            _max6 = heat.get("max")
+            try:
+                _vals = [v for y in _years6
+                         for v in (cells.get(y) or [])
+                         if v is not None]
+                _max6 = max(_vals) if _vals else heat.get("max")
+            except Exception:
+                _max6 = heat.get("max")
             card["heatmap"] = {
-                "years": years[:6],
+                "years": _years6,
                 "cells": {y: cells.get(y) or [None] * 12
-                          for y in years[:6]},
-                "max": heat.get("max"),
+                          for y in _years6},
+                "max": _max6,
                 "months": _BR_MONTHS,
             }
             card["note"] = "Quanto mais escuro, mais recebeu no mês."
@@ -2483,7 +2535,9 @@ class HomeService:
                        "patrimônio = Σ quantidade × último fechamento; "
                        "resultado do dia = Σ quantidade × (fechamento − "
                        "fech. anterior); resultado ~1 mês = o mesmo vs o "
-                       "fechamento de ~1 mês atrás (a série 52 semanas); "
+                       "fechamento de 21 pregões atrás (uma leitura de "
+                       "variação das posições ATUAIS, não um resultado "
+                       "histórico da carteira); "
                        "caixa disponível = o saldo do 💰 Caixa (aportes − "
                        "retiradas + proventos creditados − compras + "
                        "vendas). A leitura completa vive na Carteira.",
@@ -2513,34 +2567,56 @@ class HomeService:
                 return card
             svc._refresh_quotes(set(held))
             value = day_res = month_res = 0.0
+            # [v2.1.11] mistral 1 — THE "~1 MÊS" BASELINE WAS THE
+            # RESAMPLED SPARKLINE's pts[-5]: a 52-week series resampled
+            # to 40 points puts pts[-5] ~31 pregões (~6 weeks) back for
+            # a liquid ticker and ~5 pregões (~1 week) for a thin one,
+            # both summed into one "Resultado ~1 mês". The baseline now
+            # reads the RAW daily closes — the close exactly 21 pregões
+            # (~1 mês de pregões) back per ticker, one consistent
+            # window for every name.
             month_close: dict[str, float] = {}
             try:
                 from data_sources.b3.cotahist.query_engine import (
-                    series_52w as _s52,
+                    daily_closes as _daily_closes,
                 )
-                res = _s52(sorted(held))
+                from datetime import date as _d, timedelta as _td
+                _from = (_d.today() - _td(days=120)).isoformat()
+                res = _daily_closes(sorted(held), _from)
                 if res.get("status") == "ok":
-                    for s in res.get("symbols") or []:
-                        pts = s.get("points") or []
-                        if len(pts) >= 6:
-                            month_close[str(s.get("ticker") or "")] = \
-                                pts[-5]
+                    for tk, series in (res.get("symbols")
+                                      or {}).items():
+                        closes = sorted((series or {}).items())
+                        if len(closes) >= 22:
+                            month_close[str(tk)] = closes[-22][1]
             except Exception:
                 month_close = {}
             complete = True
+            # [v2.1.11] openai 2.1 — the day/month reads own their OWN
+            # completeness flags (a missing prev_close/baseline used to
+            # silently shrink the sum while the label still read as the
+            # full result).
+            day_complete = True
+            month_complete = True
             for tk, qty in held.items():
                 q = svc._quote(tk)
                 if not q or q.get("close") is None:
                     complete = False
+                    day_complete = False
+                    month_complete = False
                     continue
                 close = float(q["close"])
                 value += close * qty
                 prev = q.get("prev_close")
                 if prev is not None:
                     day_res += (close - float(prev)) * qty
+                else:
+                    day_complete = False
                 m0 = month_close.get(tk)
                 if m0 is not None and m0 > 0:
                     month_res += (close - m0) * qty
+                else:
+                    month_complete = False
             cash = 0.0
             try:
                 led = cash_ledger("all")
@@ -2553,11 +2629,16 @@ class HomeService:
                  "due_br": ("último pregão com cotação" if complete
                             else "cotação incompleta")},
                 {"flag": "📈", "code": "Resultado do dia",
-                 "value_br": _signed_brl(day_res),
-                 "due_br": "vs fech. anterior", "signed": True},
+                 "value_br": _signed_brl(day_res) if day_complete else "—",
+                 "due_br": ("vs fech. anterior" if day_complete
+                            else "fech. anterior incompleto"),
+                 "signed": day_complete},
                 {"flag": "🗓️", "code": "Resultado ~1 mês",
-                 "value_br": _signed_brl(month_res),
-                 "due_br": "vs ~1 mês atrás", "signed": True},
+                 "value_br": _signed_brl(month_res) if month_complete
+                 else "—",
+                 "due_br": ("vs 21 pregões atrás" if month_complete
+                            else "série 21 pregões incompleta"),
+                 "signed": month_complete},
                 {"flag": "💰", "code": "Caixa disponível",
                  "value_br": "R$ " + fmt_num(cash),
                  "due_br": "💰 Caixa da Carteira"},

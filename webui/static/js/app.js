@@ -5478,6 +5478,28 @@ function valSectionHtml(sec) {
             ' na Evolução diária do rank"' +
             ' aria-label="Mostrar ' + valEsc(cell.rs.tk || '') +
             ' no gráfico de drift"></td>';
+        } else if (cell && typeof cell === 'object' && cell.payers) {
+          // [v2.1.11] PAYERS cells — the Calendário de Pagamentos'
+          // "Principais Pagadores" column (the user's ask: "apply
+          // company name and DPA color schemes to those"): each payer
+          // renders as the tkPill (the ending's hue — the company
+          // scheme) beside the DPA chip (the payload's own
+          // {bg, color, range} from skills/_colors/dpa.py), the same
+          // pair the proventos widgets wear.
+          var ph = '<td class="payers-cell">';
+          (cell.payers || []).forEach(function(p, pi) {
+            if (pi > 0) ph += ' <span class="payers-sep">·</span> ';
+            ph += tkPillHtml(p.tk);
+            if (p.dpa && p.dpa.bg) {
+              ph += ' <span class="dpa-chip" style="background:' +
+                safeColor(p.dpa.bg) + ';color:' + safeColor(p.dpa.color) +
+                '" title="Faixa de valor (DPA): ' + valEsc(p.dpa.range || '') +
+                '">' + valEsc(p.val_br || '—') + '</span>';
+            } else {
+              ph += ' <span class="payers-val">' + valEsc(p.val_br || '—') + '</span>';
+            }
+          });
+          h += ph + '</td>';
         } else if (cell && typeof cell === 'object' && cell.prov) {
           // [v1.28.6 fix 1] PROVENTOS type badges — the user's
           // proventos.png pastels (Dividendo peach · JCP/JRS pink ·
@@ -10301,19 +10323,32 @@ function homeAlertBodyHtml(card, list) {
       // pastel prov-badge the company Proventos tab and the DVA
       // family wear (one color vocabulary) — no per-row 💰, no
       // "TK · TIPO" composite; the date keeps its own slot.
+      // [v2.1.11] THE SCHEMES ARRIVE (the user's ask: "apply company
+      // color scheme and DPA to company names and proventos"): the
+      // ticker wears the tkPill (the ending's hue — the same pill
+      // every table in the app wears) and the value wears the DPA
+      // chip (the payload's own {bg, color, range} from
+      // skills/_colors/dpa.py — the salmon → blues range ranking).
       if (it.ticker) {
         var tkey = String(it.type_key || 'outros');
         var tkCss = 'prov-badge prov-badge-' +
           valEsc(tkey === 'atm' ? 'at_monetaria' : tkey);
+        var valCell = valEsc(it.value_br || '—');
+        if (it.dpa && it.dpa.bg) {
+          valCell = '<span class="dpa-chip alert-dpa-chip" style="background:' +
+            safeColor(it.dpa.bg) + ';color:' + safeColor(it.dpa.color) +
+            '" title="Faixa de valor (DPA): ' + valEsc(it.dpa.range || '') +
+            '">' + valCell + '</span>';
+        }
         return '<div class="home-alert-row">' +
           '<a class="home-alert-item" href="' +
           (card.href || '/webui/carteira') + '" title="' +
           valEsc(it.ticker + ' · ' + (it.value_br || '') +
                  (it.due_br ? ' · ' + it.due_br : '')) + '">' +
-          '<span class="alert-code">' + valEsc(it.ticker) + '</span>' +
+          '<span class="alert-tk">' + tkPillHtml(it.ticker) + '</span>' +
           '<span class="alert-type"><span class="' + tkCss + '">' +
           valEsc(it.type_label || '') + '</span></span>' +
-          '<span class="alert-val">' + valEsc(it.value_br || '—') + '</span>' +
+          '<span class="alert-val">' + valCell + '</span>' +
           '<span class="alert-due">' + valEsc(it.due_br || '—') + '</span>' +
           '</a>' +
           '</div>';
@@ -13805,44 +13840,122 @@ function initCarteiraPage() {
         ' pagamento(s) com data já passada ainda não confirmado(s) — ' +
         valNumHtml(od.net_br) + ' (confira em 📅 Agenda → 📥 Recebimentos).</div>';
     }
-    // the dated table (sorted by payment date — the payload's own order).
-    html += '<div class="cart-sec-head"><h3>📅 Próximos pagamentos' +
+    // [v2.1.11] the table is SORTABLE (the user's ask: "make this
+    // table sortable") — the sort state rides st.fcSort {key, dir};
+    // the payload's own order (payment date) is the default. The
+    // [v2.1.11] column rework rides here too (the user's asks: "split
+    // type (dividendos, jcp) into a new column and move them both to
+    // before Data pagamento" + "apply DPA column the DPA color
+    // scheme"): Ticker · Tipo · Data pagamento · Conta · Qtd · DPA
+    // (chip) · Líquido · Situação.
+    st.provFc = j;
+    html += fcTableHtml(fc);
+    pane.innerHTML = html;
+    wireFcSort(pane);
+  }
+
+  // [v2.1.11] The sortable 📅 Próximos pagamentos table — the header
+  // click re-sorts the payload's rows and re-renders just the table.
+  function fcTableHtml(fc) {
+    var rows = (fc.rows || []).slice(0);
+    var sk = st.fcSort && st.fcSort.key;
+    var dir = st.fcSort ? st.fcSort.dir : 1;
+    if (sk) {
+      var val = function(r) {
+        if (sk === 'ticker') return String(r.ticker || '');
+        if (sk === 'type') return String(r.type || '');
+        if (sk === 'pay') return String(r.pay || '9999') + '|' +
+          String(r.ticker || '');
+        if (sk === 'account') return String(r.account || '');
+        if (sk === 'qty') return parseFloat(r.qty) || 0;
+        if (sk === 'rate') return parseFloat(r.rate) || 0;
+        if (sk === 'net') return parseFloat(r.net) || 0;
+        return String(r.status || '');
+      };
+      rows.sort(function(a, b) {
+        var va = val(a), vb = val(b);
+        if (va < vb) return -1 * dir;
+        if (va > vb) return 1 * dir;
+        return 0;
+      });
+    }
+    var h = '<div class="cart-sec-head"><h3>📅 Próximos pagamentos' +
       (fc.rows_total > fc.rows.length
         ? ' <span class="muted">(mostrando ' + fc.rows.length + ' de ' +
           fc.rows_total + ')</span>' : '') + '</h3></div>' +
       '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-      '<th>Data pagamento</th><th>Ticker</th><th>Conta</th>' +
-      '<th class="th-num">Quantidade</th><th class="th-num">DPA</th>' +
-      '<th class="th-num">Líquido</th><th>Situação</th></tr></thead><tbody>' +
-      fc.rows.map(function(r) {
-        // the Líquido: net_br arrives "R$ X,XX" (a short's payable can
-        // read "R$ -X,XX") — valNumHtml already paints the negative red;
-        // a SHORT's own row reads the warm tint + the A PAGAR status.
-        var net = valNumHtml(r.net_br);
-        var stCell;
-        if (r.short) {
-          stCell = '<b class="val-neg" title="' + valEsc(r.status ||
-            'Vendido a descoberto na data com — quem está short PAGA o provento') +
-            '">A PAGAR (short)</b>';
-        } else if (r.firm) {
-          stCell = '<span title="' + valEsc(r.status ||
-            'Direito garantido — a data com já passou') + '">✅ direito garantido</span>';
-        } else {
-          stCell = '<span class="muted" title="' + valEsc(r.status ||
-            'Estimado — aguardando assembleia/publicação') + '">🔵 estimado</span>';
+      '<th class="fc-sortable" data-fc-sort="ticker">Ticker</th>' +
+      '<th class="fc-sortable" data-fc-sort="type">Tipo</th>' +
+      '<th class="fc-sortable" data-fc-sort="pay">Data pagamento</th>' +
+      '<th class="fc-sortable" data-fc-sort="account">Conta</th>' +
+      '<th class="th-num fc-sortable" data-fc-sort="qty">Quantidade</th>' +
+      '<th class="th-num fc-sortable" data-fc-sort="rate">DPA</th>' +
+      '<th class="th-num fc-sortable" data-fc-sort="net">Líquido</th>' +
+      '<th class="fc-sortable" data-fc-sort="status">Situação</th></tr></thead><tbody>';
+    rows.forEach(function(r) {
+      // the Líquido: net_br arrives "R$ X,XX" (a short's payable can
+      // read "R$ -X,XX") — valNumHtml already paints the negative red;
+      // a SHORT's own row reads the warm tint + the A PAGAR status.
+      var net = valNumHtml(r.net_br);
+      var stCell;
+      if (r.short) {
+        stCell = '<b class="val-neg" title="' + valEsc(r.status ||
+          'Vendido a descoberto na data com — quem está short PAGA o provento') +
+          '">A PAGAR (short)</b>';
+      } else if (r.firm) {
+        stCell = '<span title="' + valEsc(r.status ||
+          'Direito garantido — a data com já passou') + '">✅ direito garantido</span>';
+      } else {
+        stCell = '<span class="muted" title="' + valEsc(r.status ||
+          'Estimado — aguardando assembleia/publicação') + '">🔵 estimado</span>';
+      }
+      // [v2.1.11] the DPA column wears the chip (the payload's own
+      // {bg, color, range} — the same scheme every proventos table
+      // wears); a payload without colors falls back to plain text.
+      var dpaCell = esc(r.rate_br || '—');
+      if (r.dpa && r.dpa.bg) {
+        dpaCell = '<span class="dpa-chip" style="background:' +
+          safeColor(r.dpa.bg) + ';color:' + safeColor(r.dpa.color) +
+          '" title="Faixa de valor (DPA): ' + valEsc(r.dpa.range || '') +
+          '">' + dpaCell + '</span>';
+      }
+      h += '<tr' + (r.short ? ' class="liq-thin"' : '') + '>' +
+        '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+          tkPillHtml(r.ticker) + '</a></td>' +
+        '<td>' + provTypeBadge(st.provFc, r.type_key, r.type) + '</td>' +
+        '<td><b>' + esc(r.pay_br || r.pay || '—') + '</b></td>' +
+        '<td class="cart-name" title="' + esc(r.account) + '">' + esc(r.account) + '</td>' +
+        '<td class="val-val">' + esc(r.qty_br) + '</td>' +
+        '<td class="val-val">' + dpaCell + '</td>' +
+        '<td class="val-val">' + net + '</td>' +
+        '<td>' + stCell + '</td></tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+  function wireFcSort(pane) {
+    if (!pane) return;
+    pane.querySelectorAll('[data-fc-sort]').forEach(function(th) {
+      th.addEventListener('click', function() {
+        var key = th.getAttribute('data-fc-sort');
+        var cur = st.fcSort || {};
+        st.fcSort = (cur.key === key)
+          ? { key: key, dir: -(cur.dir || 1) }
+          : { key: key, dir: 1 };
+        var fc = (st.provFc && st.provFc.forecast) || null;
+        if (!fc) return;
+        var old = pane.querySelector('.cart-table-wrap');
+        if (old) {
+          // the re-render swaps ONLY the table-wrap node — fcTableHtml
+          // ships TWO top-level nodes (sec-head + table-wrap) and the
+          // old replaceWith(firstChild) silently dropped the table.
+          var wrap = document.createElement('div');
+          wrap.innerHTML = fcTableHtml(fc);
+          var fresh = wrap.querySelector('.cart-table-wrap');
+          if (fresh) old.replaceWith(fresh);
         }
-        return '<tr' + (r.short ? ' class="liq-thin"' : '') + '>' +
-          '<td><b>' + esc(r.pay_br || r.pay || '—') + '</b></td>' +
-          '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
-            tkPillHtml(r.ticker) + '</a> ' +
-            provTypeBadge(j, r.type_key, r.type) + '</td>' +
-          '<td class="cart-name" title="' + esc(r.account) + '">' + esc(r.account) + '</td>' +
-          '<td class="val-val">' + esc(r.qty_br) + '</td>' +
-          '<td class="val-val">' + esc(r.rate_br) + '</td>' +
-          '<td class="val-val">' + net + '</td>' +
-          '<td>' + stCell + '</td></tr>';
-      }).join('') + '</tbody></table></div>';
-    pane.innerHTML = html;
+        wireFcSort(pane);
+      });
+    });
   }
 
   // ── [v2.1.5] 🌱 Proventos → Sustentabilidade sub-tab — the payout ×
@@ -14125,10 +14238,17 @@ function initCarteiraPage() {
     // the chart mounts only while the pane is visible (the perf precedent)
     var cv = $('cart-proj-chart');
     if (!cv || typeof Chart === 'undefined' || !j.chart) return;
+    // [v2.1.11] mistral 7 — the house destroy guard every other chart
+    // wears: a Movimentações/Projeção toggle or a scope re-fetch left
+    // the old instance registered (leaking its canvas + data), because
+    // the pane's innerHTML swap detached the old canvas BEFORE the
+    // by-id destroy could find it. Kill the stashed instance itself.
+    if (st.projChart) { try { st.projChart.destroy(); } catch (e) {} }
+    st.projChart = null;
     var th = chartTheme();
     var ds = (j.chart.data.datasets || [])[0] || {};
     var labels = j.chart.data.labels || [];
-    new Chart(cv.getContext('2d'), {
+    st.projChart = new Chart(cv.getContext('2d'), {
       type: 'line',
       data: {
         labels: labels,

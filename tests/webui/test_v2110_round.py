@@ -173,9 +173,19 @@ class TestNewCards:
         # 100 × R$ 10.00; day: prev 9.50 → +50; cash: no funds → 0
         svc._test_quotes["PETR4"] = 10.00
         svc._test_refdates["PETR4"] = "2026-12-05"
+        # [v2.1.11] the day/month reads own their OWN completeness now
+        # (openai 2.1): the quote fake carries a prev_close so the day
+        # result reads the honest +50 (the old code silently summed
+        # what it had); the month baseline reads the cotahist stub
+        # (not_synced) → the "Resultado ~1 mês" row discloses "—" with
+        # its own why instead of a partial sum.
+        import webui.services.portfolio as pfmod
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 10.00,
+                         "prev_close": 9.50, "refdate": "2026-12-05"}]})
         # the card reads the module SINGLETON — point it at the fixture
         # (the singleton's own quote cache outlives tests)
-        import webui.services.portfolio as pfmod
         monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
         card = homemod.HomeService._portfolio_card()
         assert card["key"] == "port"
@@ -184,8 +194,11 @@ class TestNewCards:
         assert codes == ["Patrimônio", "Resultado do dia",
                          "Resultado ~1 mês", "Caixa disponível"]
         assert card["items"][0]["value_br"] == "R$ 1.000,00"
-        assert card["items"][1]["value_br"].startswith("+")
+        assert card["items"][1]["value_br"] == "+R$ 50,00"
         assert card["items"][1]["signed"] is True
+        # the month read DISCLOSES its own gap (no cotahist in the
+        # sandbox → no 21-pregões baseline) — never a partial sum
+        assert card["items"][2]["value_br"] == "—"
         assert card["items"][3]["value_br"] == "R$ 0,00"
 
     def test_portfolio_card_empty_without_a_book(self, tmp_path,
@@ -483,9 +496,12 @@ class TestIndexesDriftColumn:
         titles = [s["title"] for s in out["sections"]]
         tbl = [s for s in out["sections"]
                if s["type"] == "table"][0]
-        # the drift chart rides BEFORE the table (the toggled chart above
-        # the boxes that toggle it)
-        assert titles.index("Evolução diária do rank") < titles.index(
+        # [v2.1.11] the drift chart rides AFTER the table AGAIN (the
+        # user's call: "you also moved the chart to be along side 2
+        # ring charts, i didnt ask for that, revert") — the v2.1.9
+        # story: rings → table → drift; the table's checkboxes still
+        # wire into that chart below it (one shared pick).
+        assert titles.index("Evolução diária do rank") > titles.index(
             "Todos os constituintes (2)")
         # the Drift column header + the checkbox cells (the row reads
         # Rank · Ticker · Drift · Empresa… — no Δ history in this fixture)

@@ -253,36 +253,50 @@ class InsiderService:
         return sec
 
     def _monthly_chart(self, monthly: list[dict]) -> dict[str, Any] | None:
-        """Bar chart of net volume per month (teal = compra líquida,
-        red = venda líquida), chronological. None when there's nothing
-        with a non-null net to draw."""
+        """[v2.1.11] THE GROSS BARS + NET LINE (openai 1.2 + mistral 8 +
+        deepseek 2, all three right): the chart used to plot ONLY
+        net_volume — a month with R$ 50 mi bought and R$ 49 mi sold
+        read as a quiet R$ 1 mi (the exact netting class the old
+        short-debit finding had). The honest chart: Vol Comprado
+        (teal bars) + Vol Vendido (red bars) side by side + the NET as
+        a dark line — the same three-series pattern the by_role
+        subtab already draws. None when there's nothing to draw."""
         chron = list(reversed(monthly))  # engine returns DESC
         labels: list[str] = []
-        values: list[float] = []
-        colors: list[str] = []
+        bought: list[float] = []
+        sold: list[float] = []
+        net: list[float] = []
         for m in chron:
-            net = m.get("net_volume")
-            if net is None:
+            nb = m.get("net_volume")
+            if nb is None:
                 continue
-            v = float(net)
             labels.append(_br_month(m.get("month")))
-            values.append(round(v, 2))
-            colors.append(_COLOR_BUY if v >= 0 else _COLOR_SELL)
+            bought.append(round(float(m.get("volume_bought") or 0), 2))
+            sold.append(round(float(m.get("volume_sold") or 0), 2))
+            net.append(round(float(nb), 2))
         if len(labels) < 2:
             return None
         return chart_section(
-            "Volume Líquido Mensal (R$)",
+            "Volume Mensal — comprado × vendido × líquido (R$)",
             {
                 "type": "bar",
                 "data": {
                     "labels": labels,
-                    "datasets": [{
-                        "label": "Net Volume (R$)",
-                        "data": values,
-                        "backgroundColor": colors,
-                        "borderColor": colors,
-                        "borderWidth": 1,
-                    }],
+                    "datasets": [
+                        {"label": "Vol Comprado (R$)", "type": "bar",
+                         "data": bought,
+                         "backgroundColor": _COLOR_BUY, "borderWidth": 0,
+                         "order": 2},
+                        {"label": "Vol Vendido (R$)", "type": "bar",
+                         "data": sold,
+                         "backgroundColor": _COLOR_SELL, "borderWidth": 0,
+                         "order": 1},
+                        {"label": "Líquido (R$)", "type": "line",
+                         "data": net,
+                         "borderColor": "#334155", "borderWidth": 2,
+                         "pointRadius": 1.5, "tension": 0.15,
+                         "spanGaps": True, "order": 0},
+                    ],
                 },
                 "options": {"scales": {
                     "y": {"beginAtZero": True, "title": {
@@ -291,10 +305,13 @@ class InsiderService:
                 }},
             },
             description=(
-                "Compras menos vendas por mês (R$) nos últimos 24 meses. "
-                "Barras verdes indicam meses de compra líquida; vermelhas, "
-                "meses de venda líquida. Meses com apenas posse/desligamento "
-                "aparecem em R$ 0,00."
+                "Volume COMPRADO (barras verdes) e VENDIDO (barras "
+                "vermelhas) por mês nos últimos 24 meses, com a LINHA "
+                "escura = o líquido (compras − vendas). Um mês com "
+                "compras E vendas grandes não mais lê como silêncio — "
+                "as barras brutas contam a atividade que o líquido "
+                "esconde. Posse/desligamento (sem volume) ficam em "
+                "R$ 0,00."
             ),
         )
 

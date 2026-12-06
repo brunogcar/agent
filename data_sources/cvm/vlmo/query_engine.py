@@ -257,6 +257,11 @@ def _query_summary(conn, cnpj: str, company: str) -> dict:
            FROM vlmo_movements
            WHERE REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', '') = ?
              AND Data_Movimentacao IS NOT NULL
+             /* [v2.1.11] openai 1.4 — the 24 rows were the 24 months
+                WITH events, which for an infrequently-traded company
+                spanned several YEARS while the KPIs said "24 meses".
+                The window is now the last 24 CALENDAR months. */
+             AND Data_Movimentacao >= date('now', 'start of month', '-23 months')
            GROUP BY substr(Data_Movimentacao, 1, 7)
            ORDER BY month DESC
            LIMIT 24""",

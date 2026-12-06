@@ -520,10 +520,16 @@ def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
                 "label": "Meta de renda passiva",
                 "value": f"{_brl(_avg)} de {_brl(_goal)}/mês · "
                          f"{_pct_txt}",
-                "tooltip": "A média mensal dos proventos dos últimos 12 "
-                           "meses (" + _brl(received_12m) + " no ano) "
-                           "sobre a meta — configure em Configurações → "
-                           "Carteira → Meta de renda passiva.",
+                # [v2.1.11] openai 5.4 — the convention is named: the
+                # average follows the Proventos report's BRUTO JCP /
+                # posição comprada basis (not net-of-IRFF cash), and
+                # the label says so.
+                "tooltip": "A média mensal BRUTA dos proventos dos "
+                           "últimos 12 meses (" + _brl(received_12m)
+                           + " no ano; JCP pelo valor declarado, antes "
+                           "do IRRF de 15%) sobre a meta — configure em "
+                           "Configurações → Carteira → Meta de renda "
+                           "passiva.",
             })
     except Exception:
         income_goal = None
@@ -944,6 +950,7 @@ def agenda_report(scope: str) -> dict[str, Any]:
                         fmt_num(qty, decimals=2),
                         "rate_br": fmt_num(rate,
                                            decimals=4 if rate < 1 else 2),
+                        "rate": float(rate),
                         "net": round(net, 2),
                         "gross_br": _brl(gross),
                         "net_br": _brl(net),
@@ -1026,6 +1033,7 @@ def agenda_report(scope: str) -> dict[str, Any]:
                     if float(qty).is_integer() else
                     fmt_num(qty, decimals=2),
                     "rate_br": fmt_num(rate, decimals=4 if rate < 1 else 2),
+                    "rate": float(rate),
                     "net": round(net, 2),
                     "gross_br": _brl(gross),
                     "net_br": _brl(net),
@@ -1243,13 +1251,24 @@ def agenda_report(scope: str) -> dict[str, Any]:
     # rows sorted by payment date + the 30/60/90 window KPIs.
     def _fc_row(r: dict) -> dict:
         rec = r.get("receipt") or {}
+        # [v2.1.11] the DPA chip payload (the user's ask: "apply DPA
+        # column the DPA color scheme") — the same salmon → blues
+        # range every proventos table wears, computed server-side from
+        # the raw rate (single source of truth).
+        try:
+            from skills._colors.dpa import dpa_range_color
+            _dpa = dpa_range_color(r.get("rate"))
+        except Exception:
+            _dpa = {"bg": "", "color": "", "range": "-"}
         return {
             "pay": r.get("pay"), "pay_br": r.get("pay_br"),
             "ex_br": r.get("ex_br"),
             "ticker": r.get("ticker"), "name": r.get("name"),
             "type": r.get("type"), "type_key": r.get("type_key"),
             "account": r.get("account"),
-            "qty_br": r.get("qty_br"), "rate_br": r.get("rate_br"),
+            "qty_br": r.get("qty_br"), "qty": r.get("qty"),
+            "rate_br": r.get("rate_br"),
+            "rate": r.get("rate"), "dpa": _dpa,
             "gross_br": r.get("gross_br"), "net_br": r.get("net_br"),
             "net": r.get("net"), "firm": r.get("firm"),
             "short": bool(r.get("short")),

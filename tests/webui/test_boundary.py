@@ -155,6 +155,11 @@ INVENTORY: dict[str, set[str]] = {
                            # [v2.0.20] the ⭐ fundamentals DPA column's
                            # ladder chip (portfolio._fund_chip).
                            "webui.services.portfolio",
+                           # [v2.1.11] the proventos widgets' DPA chips
+                           # (home._prov_dpa) + the 📅 Próximos
+                           # pagamentos DPA column (portfolio_provents).
+                           "webui.services.home",
+                           "webui.services.portfolio_provents",
                            "webui.services.proventos",
                            "webui.services.valuation"},
     "skills._colors.eventos": {"webui.services.proventos"},

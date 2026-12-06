@@ -1215,12 +1215,17 @@ class OptionsService:
 
         sections: list[dict[str, Any]] = []
 
-        # ── chart 1 [v2.1.10]: the workbook's MAIN chart — nº de séries
-        #    (eixo esquerdo) × cotação + PMCs + banda (eixo direito).
+        # ── chart 1 [v2.1.10 → v2.1.11]: the workbook's MAIN chart — nº
+        #    de séries (eixo esquerdo) × cotação + PMCs (eixo direito).
         #    The user's opcoes.png: calls = BARRAS AZUIS, puts = ÁREA
         #    AMARELA ESCALONADA (só o contorno + o preenchimento leve —
-        #    as duas leituras convivem); no eixo direito a cotação, o
-        #    PM composto por lado e a banda ±2σ seguem como estavam.
+        #    as duas leituras convivem); no eixo direito a cotação e o
+        #    PM composto por lado seguem como estavam.
+        #    [v2.1.11] THE BAND LINES LEFT (the user's call: "you can
+        #    remove the legends banda +2σ, banda −2σ and média 20
+        #    pregões and their lines") — the KPI "Banda ±2σ" and the
+        #    Histórico table's UB · LB column keep the workbook's
+        #    statistics alive; the chart reads clean.
         labels = [r["date"] for r in rows]
         sec1 = chart_section(
             f"Strike médio composto × Cotação — {u}",
@@ -1253,21 +1258,6 @@ class OptionsService:
                      "borderColor": "#334155", "pointRadius": 0,
                      "tension": 0.15, "spanGaps": True, "borderWidth": 2.5,
                      "yAxisID": "y1", "order": 0},
-                    {"label": "Banda +2σ", "type": "line",
-                     "data": [r["ub"] for r in rows],
-                     "borderColor": "#94a3b8", "borderDash": [6, 4],
-                     "borderWidth": 1, "pointRadius": 0, "tension": 0.15,
-                     "spanGaps": True, "yAxisID": "y1", "order": 5},
-                    {"label": "Média 20 pregões", "type": "line",
-                     "data": [r["av"] for r in rows],
-                     "borderColor": "#94a3b8", "borderDash": [2, 3],
-                     "borderWidth": 1, "pointRadius": 0, "tension": 0.15,
-                     "spanGaps": True, "yAxisID": "y1", "order": 6},
-                    {"label": "Banda −2σ", "type": "line",
-                     "data": [r["lb"] for r in rows],
-                     "borderColor": "#94a3b8", "borderDash": [6, 4],
-                     "borderWidth": 1, "pointRadius": 0, "tension": 0.15,
-                     "spanGaps": True, "yAxisID": "y1", "order": 7},
                 ]},
                 "options": {"scales": {
                     "y": {"beginAtZero": True, "position": "left",
@@ -1281,21 +1271,21 @@ class OptionsService:
             description=(
                 "Nº de séries com posição (barras azuis = calls, área "
                 "amarela = puts, eixo esquerdo) × cotação e strike "
-                "médio COMPOSTO por lado em R$ (eixo direito); cinza "
-                "tracejado = média ±2σ dos últimos 20 fechamentos."
+                "médio COMPOSTO por lado em R$ (eixo direito)."
             ),
         )
         sec1["price_range_selector"] = True
         sections.append(sec1)
 
-        # ── chart 2 [v2.1.10]: the workbook's RATIO chart (the user's
-        #    ratio.png) — the count-based diff chart (v2.1.9's chart 2)
-        #    is GONE (the user's call: "we dont need this chart"); the
-        #    razão owns the LEFT axis now, color-coded (>1 verde, =1
-        #    amarela, <1 vermelha — as colunas H/I/J da planilha), and
-        #    the RIGHT axis carries the two diffs: o COMPOSTO em R$
-        #    (linha sólida) e o de SÉRIES (nº calls − nº puts, linha
-        #    tracejada). O PM simples (obsoleto) segue fora.
+        # ── chart 2 [v2.1.10 → v2.1.11]: the workbook's RATIO chart (the
+        #    user's ratio.png) — the razão owns the LEFT axis,
+        #    color-coded (>1 verde, =1 amarela, <1 vermelha — as colunas
+        #    H/I/J da planilha), and the RIGHT axis carries o COMPOSTO em
+        #    R$ (linha sólida = PMC calls − PMC puts). O PM simples
+        #    (obsoleto) segue fora. [v2.1.11] THE COUNT-DIFF LINE LEFT
+        #    (the user's call: "you can remove diff series and its
+        #    line") — the color-coded bars already tell the calls-vs-puts
+        #    balance; a R$-weighted read stays on the right axis.
         sections.append(chart_section(
             f"Razão Call/Put — {u}",
             {
@@ -1325,13 +1315,6 @@ class OptionsService:
                      "yAxisID": "y1", "order": 1, "pointRadius": 0,
                      "pointHoverRadius": 3, "borderWidth": 2,
                      "spanGaps": True},
-                    {"label": "Diff séries", "type": "line",
-                     "data": [r["call_count"] - r["put_count"]
-                              for r in rows],
-                     "borderColor": _COLOR_DIFF_ALT,
-                     "borderDash": [5, 4], "yAxisID": "y1", "order": 0,
-                     "pointRadius": 0, "borderWidth": 1.5,
-                     "spanGaps": True},
                 ]},
                 "options": {"scales": {
                     "x": {"ticks": {"maxTicksLimit": 12}},
@@ -1341,14 +1324,13 @@ class OptionsService:
                     "y1": {"position": "right",
                            "grid": {"drawOnChartArea": False},
                            "title": {"display": True,
-                                     "text": "Diferença"}},
+                                     "text": "Diferença (R$)"}},
                 }},
             },
             description=(
                 "Razão nº de séries calls ÷ puts (eixo esquerdo: verde "
-                "> 1, amarela = 1, vermelha < 1) e as diferenças (eixo "
-                "direito: sólida = PMC calls − PMC puts em R$; "
-                "tracejada = nº calls − nº puts)."
+                "> 1, amarela = 1, vermelha < 1) e a diferença "
+                "COMPOSTA em R$ (eixo direito: PMC calls − PMC puts)."
             ),
         ))
 

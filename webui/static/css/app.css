@@ -47,6 +47,15 @@
   --sidebar-collapsed: 56px;
 }
 
+/* [v2.1.11] NATIVE CONTROLS RIDE THE THEME (the 🗂️ Empresas dropdown's
+   white-on-dark report): color-scheme tells the browser to paint the
+   UA-native surfaces (checkboxes, <input type=search> caret/field,
+   scrollbars) with the theme's own light/dark — the panel/cards paint
+   themselves via the variables above, but the NATIVE widgets inside
+   them used to answer light until now. */
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+
 /* ── [v2.0.7] THE ACCENT PALETTES (the roadmap's "theme accent color" —
    ui.accent, cookie-backed like ui.theme, <html data-accent>) ──
    ONE override per hue × theme: the brand/accent primitives only —
@@ -984,17 +993,18 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   background: var(--color-brand-dim); color: var(--color-brand);
   border-color: var(--color-brand); font-weight: 600;
 }
-/* [v2.1.10] THE ROW COLUMNS REWORKED (the user's widgets.png: "adjust
-   the column sizes properly to make it fit 2 and 3 cols") — the
-   proventos rows read TICKER · BADGE · VALOR · DATA on four slots
-   whose minimums let a 2-column card show the WHOLE date (the
-   v2.1.9 ellipsis truncated "pago 27/11/20…"); the date never
-   truncates — a card too narrow for it WRAPS it instead of hiding
-   it (the badge is the pastel vocabulary the company Proventos tab
-   + the DVA family wear). */
+/* [v2.1.10 → v2.1.11] THE ROW COLUMNS REWORKED (the user's widgets.png:
+   "adjust the column sizes properly to make it fit 2 and 3 cols"; the
+   follow-up: "spacing between columns still a bit odd"). [v2.1.11]
+   the ticker wears the tkPill and the value the DPA chip — both
+   self-sizing pills, so the four slots read AUTO · AUTO · AUTO · 1fr:
+   ticker pill · type badge · DPA chip · data (a card too narrow for
+   the date WRAPS it instead of hiding it). The gap shrinks to 6px so
+   the pill row keeps the 30px compact height without crowding. */
 .home-alert-tabbed .home-alert-item {
-  grid-template-columns: minmax(46px, auto) minmax(34px, auto)
-                         minmax(58px, auto) minmax(0, 1fr);
+  grid-template-columns: minmax(44px, auto) minmax(30px, auto)
+                         minmax(52px, auto) minmax(0, 1fr);
+  column-gap: 6px;
   min-height: 30px;
   padding: 4px var(--space-3);
 }
@@ -1005,6 +1015,17 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.home-alert-tabbed .home-alert-item .alert-tk .v-pill {
+  /* the compact pill twin: the widget row's 30px height wants the
+     1px/6px padding, not the table's 1px/8px */
+  padding: 1px 6px;
+  font-size: 10.5px;
+}
+.home-alert-tabbed .home-alert-item .alert-val .dpa-chip {
+  padding: 1px 6px;
+  font-size: 10.5px;
+}
+.home-alert-tabbed .home-alert-item .alert-val:empty { display: none; }
 .home-alert-tabbed .home-alert-item .alert-due {
   font-size: 11px;
   white-space: normal;          /* the date NEVER truncates */
@@ -1910,6 +1931,21 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   accent-color: var(--color-accent, #0d9488); margin: 0;
   cursor: pointer; width: 14px; height: 14px;
 }
+/* [v2.1.11] PAYERS CELLS — the Calendário de Pagamentos' Principais
+   Pagadores column: each payer reads tkPill + DPA chip (the user's
+   ask: "apply company name and DPA color schemes to those"); the
+   trio wraps on narrow screens, the · separator stays muted. */
+.val-table td.payers-cell {
+  text-align: left; white-space: normal; line-height: 1.9;
+  min-width: 180px;
+}
+.val-table td.payers-cell .payers-sep {
+  color: var(--color-text-sec); margin: 0 1px;
+}
+.val-table td.payers-cell .v-pill,
+.val-table td.payers-cell .dpa-chip {
+  vertical-align: middle;
+}
 
 /* [WebUI v1.8] Opções — maturity pill bar (chain/activity/iv): reuses the
    prov-pill chips with a muted label; wraps on narrow screens (B3 lists
@@ -1927,6 +1963,11 @@ a.tab-btn, .subtab-nav a.subtab-btn {
    same accent as the proventos sortable headers. */
 .val-table th.val-sortable { cursor: pointer; user-select: none; }
 .val-table th.val-sortable:hover { color: var(--color-accent); }
+/* [v2.1.11] The 📅 Próximos pagamentos table's own sortable headers
+   (the user's ask: "make this table sortable") — the same cursor +
+   hover the val-sortable headers wear. */
+.val-table th.fc-sortable { cursor: pointer; user-select: none; }
+.val-table th.fc-sortable:hover { color: var(--color-accent); }
 
 /* [v2.0.20] The ⭐ Tickers Observados header — click sorts, drag
    reorders (the user's asks: "make all the columns sortable" +

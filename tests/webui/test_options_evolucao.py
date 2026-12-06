@@ -87,8 +87,10 @@ class TestEvolucaoPayload:
         """[v2.1.10] The user's opcoes.png: LEFT axis = the counts (calls
         = BLUE BARS, puts = the YELLOW STEPPED AREA — outline + light
         fill, so both readings coexist); RIGHT axis (R$) = Cotação + the
-        PMC lines + the banda ("as it is"). The band math stays the
-        population σ of the closes ON/BEFORE each day."""
+        PMC lines. [v2.1.11] THE BAND LINES LEFT (the user's call:
+        "remove the legends banda +2σ, banda −2σ and media 20 pregoes
+        and their lines") — the banda stays alive on the KPI + the
+        Histórico table, OFF the chart."""
         from webui.services.options import OptionsService
         out = OptionsService().evolution("PETR4")
         sec = out["sections"][0]
@@ -118,24 +120,21 @@ class TestEvolucaoPayload:
         assert ds["PMC Calls"]["yAxisID"] == "y1"
         assert ds["PMC Puts"]["data"] == [40.5, 41.0]
         assert ds["PMC Puts"]["yAxisID"] == "y1"
+        # [v2.1.11] the band/mean lines are GONE from the chart (the
+        # user's call) — only the five workbook datasets remain
+        assert set(ds) == {"Séries Calls", "Séries Puts", "PMC Puts",
+                           "PMC Calls", "Cotação"}
         # the axes: LEFT = nº de séries (beginAtZero), RIGHT = R$
         assert cd["options"]["scales"]["y"]["position"] == "left"
         assert cd["options"]["scales"]["y"]["title"]["text"] == "Nº de séries"
         assert cd["options"]["scales"]["y"]["beginAtZero"] is True
         assert cd["options"]["scales"]["y1"]["position"] == "right"
         assert cd["options"]["scales"]["y1"]["title"]["text"] == "R$"
-        # the band math (the workbook's AVERAGE + STDEV.P on the closes
-        # ON/BEFORE each day): day 1 mean(41.0, 41.2)=41.1, σ=0.1
-        assert ds["Média 20 pregões"]["data"][0] == pytest.approx(41.1)
-        assert ds["Banda +2σ"]["data"][0] == pytest.approx(41.3)
-        assert ds["Banda −2σ"]["data"][0] == pytest.approx(40.9)
-        # day 2: mean(41.0, 41.2, 41.4)=41.2, σ=sqrt(0.08/3)≈0.16330
-        assert ds["Média 20 pregões"]["data"][1] == pytest.approx(41.2)
-        assert ds["Banda +2σ"]["data"][1] == pytest.approx(41.2 + 2 * 0.1632993)
-        assert ds["Banda −2σ"]["data"][1] == pytest.approx(41.2 - 2 * 0.1632993)
         # [v2.1.10] the chart text is SHORT (the user's ask)
         assert len(sec["description"]) < 220
         assert "barras azuis" in sec["description"]
+        # [v2.1.11] the banda copy left the description with the lines
+        assert "±2σ" not in sec["description"]
 
     def test_the_standalone_diff_chart_is_gone(self, evolucao_mocks):
         """[v2.1.10] the user's call: "-- Diferença composta (Calls −
@@ -152,8 +151,10 @@ class TestEvolucaoPayload:
         """[v2.1.10] The user's ratio.png: LEFT = the razão as COLOR-
         CODED columns (green > 1, yellow = 1, red < 1 — the workbook's
         H/I/J columns, one dataset per color, data only when the
-        condition holds); RIGHT = the two diffs (composto in R$ solid,
-        nº calls − nº puts dashed)."""
+        condition holds); RIGHT = the composto diff in R$ (solid).
+        [v2.1.11] THE COUNT-DIFF LINE LEFT (the user's call: "remove
+        diff series and its line") — the color-coded bars already tell
+        the calls-vs-puts balance."""
         from webui.services.options import OptionsService
         out = OptionsService().evolution("PETR4")
         sec = out["sections"][1]
@@ -168,16 +169,16 @@ class TestEvolucaoPayload:
         assert ds["=1"]["backgroundColor"] == "#F1C232"
         assert ds["<1"]["data"] == [None, None]
         assert ds["<1"]["backgroundColor"] == "#CC0000"
-        # the diffs on the RIGHT axis: composto (solid) + séries (dashed)
+        # the diff on the RIGHT axis: composto in R$ (solid) — the ONLY
+        # diff line now (the séries count-diff left, the user's call)
         assert ds["Diff composto"]["data"] == [7.0, 7.0]
         assert ds["Diff composto"]["yAxisID"] == "y1"
-        assert ds["Diff séries"]["data"] == [1, 1]   # calls − puts
-        assert ds["Diff séries"]["yAxisID"] == "y1"
-        assert ds["Diff séries"]["borderDash"] == [5, 4]
+        assert "Diff séries" not in ds
         # the axes: LEFT = razão (C/P), RIGHT = diferença
         assert cd["options"]["scales"]["y"]["title"]["text"] == "Razão (C/P)"
-        assert cd["options"]["scales"]["y1"]["title"]["text"] == "Diferença"
+        assert cd["options"]["scales"]["y1"]["title"]["text"] == "Diferença (R$)"
         assert len(sec["description"]) < 220
+        assert "tracejada" not in sec["description"]
 
     def test_chart2_the_ratio_colors_split_by_count(self, evolucao_mocks,
                                                     monkeypatch):

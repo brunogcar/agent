@@ -240,3 +240,109 @@ def test_adapters_manifest_endpoint(client):
     # the manifest mirrors the registry's own snapshot exactly
     from webui.adapters import adapter_keys
     assert keys == sorted(adapter_keys())
+
+
+# ── [v2.1.11] THE MONTHLY GROSS/NET CHART + THE 24-CALENDAR-MONTH WINDOW ────
+
+def _recent_vlmo_root(tmp_path, monkeypatch, months_back):
+    """A VLMO db whose rows sit INSIDE the last 24 calendar months
+    (dynamic dates — the window test would rot with hardcoded ones):
+    two months with two-sided activity — month1 buys R$ 10.000 + sells
+    R$ 9.500 (the NETTING case the chart used to hide), month2 a clean
+    buy."""
+    import sqlite3
+    from datetime import date
+    from tests.webui.test_insiders import _bridge
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    cvm = tmp_path / "cvm"
+    cvm.mkdir(parents=True, exist_ok=True)
+    _bridge(tmp_path, [("TEST4", TEST)])
+    v = sqlite3.connect(str(cvm / "vlmo.db"))
+    v.executescript(VLMO_SCHEMA)
+    m0 = (date.today().replace(day=1))
+    from datetime import timedelta
+    m1 = (m0 - timedelta(days=1)).replace(day=10)   # the previous month
+    m2 = (m0 - timedelta(days=40)).replace(day=5)   # two months back
+    rows = [
+        # month1: bought 10.000 AND sold 9.500 — net reads a quiet
+        # 500; the gross bars must tell the real activity
+        (m1.isoformat(), "Diretor ou Vinculado", "Compra à vista",
+         "AÇÕES", 1000, 10.0, 10000.0),
+        (m1.isoformat(), "Diretor ou Vinculado", "Venda à vista",
+         "AÇÕES", 500, 19.0, 9500.0),
+        (m2.isoformat(), "Diretor ou Vinculado", "Compra à vista",
+         "AÇÕES", 200, 10.5, 2100.0),
+    ]
+    for dt, cargo, tipo, ativo, qty, price, vol in rows:
+        v.execute("""INSERT INTO vlmo_movements (CNPJ_Companhia,
+                     Data_Movimentacao, Tipo_Cargo, Tipo_Movimentacao,
+                     Tipo_Ativo, Quantidade, Preco_Unitario, Volume)
+                     VALUES (?,?,?,?,?,?,?,?)""",
+                  (TEST, dt, cargo, tipo, ativo, qty, price, vol))
+    v.commit()
+    v.close()
+    return tmp_path
+
+
+def test_monthly_chart_gross_bars_plus_net_line(tmp_path, monkeypatch):
+    """[v2.1.11] openai 1.2 + mistral 8 + deepseek 2 (all three right):
+    the chart used to plot ONLY net_volume — a R$ 10.000-bought /
+    R$ 9.500-sold month read as a quiet R$ 500. The honest chart is
+    Vol Comprado (teal bars) + Vol Vendido (red bars) + the NET line;
+    the data was already in the monthly rows."""
+    _recent_vlmo_root(tmp_path, monkeypatch, 2)
+    from webui.services.insiders import InsiderService
+    out = InsiderService().monthly("TEST4")
+    assert out["status"] == "ok"
+    charts = [s for s in out["sections"] if s.get("type") == "chart"]
+    mc = [c for c in charts
+          if "comprado" in c.get("title", "").lower()
+          and "líquido" in c.get("title", "").lower()][0]
+    ds = {d["label"]: d for d in mc["chart_data"]["data"]["datasets"]}
+    # the three series: gross bought + gross sold (bars, LEFT axis)
+    # + the net LINE (the same axis, a dark line)
+    assert set(ds) == {"Vol Comprado (R$)", "Vol Vendido (R$)",
+                       "Líquido (R$)"}
+    assert ds["Vol Comprado (R$)"]["type"] == "bar"
+    assert ds["Vol Vendido (R$)"]["type"] == "bar"
+    assert ds["Líquido (R$)"]["type"] == "line"
+    # the netting month: bought 10.000 / sold 9.500 / net 500 — ALL
+    # three numbers visible (the old chart showed only the 500)
+    bought = ds["Vol Comprado (R$)"]["data"]
+    sold = ds["Vol Vendido (R$)"]["data"]
+    net = ds["Líquido (R$)"]["data"]
+    assert 10000.0 in bought and 9500.0 in sold
+    assert 500.0 in net and 2100.0 in net
+    # the two-sided month never reads as silence
+    i = bought.index(10000.0)
+    assert sold[i] == 9500.0 and net[i] == 500.0
+    # the description tells the gross story
+    assert "COMPRADO" in mc["description"]
+    assert "esconde" in mc["description"]
+
+
+def test_monthly_window_is_24_calendar_months(tmp_path, monkeypatch):
+    """[v2.1.11] openai 1.4 — the 24 rows used to be the 24 months
+    WITH events (several YEARS for an infrequent issuer, all labeled
+    "últimos 24 meses"). The engine now cuts at 24 calendar months:
+    a 30-month-old movement never enters the window."""
+    import sqlite3
+    from datetime import date, timedelta
+    root = _recent_vlmo_root(tmp_path, monkeypatch, 2)
+    old = (date.today() - timedelta(days=30 * 31)).isoformat()
+    v = sqlite3.connect(str(root / "cvm" / "vlmo.db"))
+    v.execute("""INSERT INTO vlmo_movements (CNPJ_Companhia,
+                 Data_Movimentacao, Tipo_Cargo, Tipo_Movimentacao,
+                 Tipo_Ativo, Quantidade, Preco_Unitario, Volume)
+                 VALUES (?,?,?,?,?,?,?,?)""",
+              (TEST, old, "Diretor ou Vinculado", "Compra à vista",
+               "AÇÕES", 100, 100.0, 10000.0))
+    v.commit()
+    v.close()
+    from data_sources.cvm.vlmo.query_engine import query
+    r = query(company="TEST4", summary=True)
+    assert r["status"] == "ok"
+    months = {m["month"] for m in r["monthly"]}
+    assert old[:7] not in months          # outside the 24m window
+    assert len(months) == 2               # the two recent months stay

@@ -413,11 +413,20 @@ def allocation_report(scope: str) -> dict[str, Any]:
     # (ticker → 0..100); the planner reads them against the live long
     # weights and proposes the delta in R$ (+ a qty hint at the live
     # price — the what-if simulator's own inputs).
+    # [v2.1.11] THE PLACE TO SET THE FIRST META (the user's report:
+    # "🥧 Alocação > 🎯 Meta — we need to set meta at posições or some
+    # place"): the pane used to render NOTHING until the first target
+    # existed (a chicken-and-egg — the inputs only appeared after you
+    # saved a meta, and there was no other place to save one). The
+    # rows now build from the HOLDINGS ∪ targets union ALWAYS: with
+    # zero targets every held ticker still gets its row + input
+    # (target "—", the "Metas" summary reading 0,0% / sem meta 100%),
+    # so the 🎯 Meta pane itself is the place to set them.
     targets: dict[str, float] = {
         str(k).upper(): float(v)
         for k, v in (snap.get("alloc_targets") or {}).items()}
     meta_rows: list[dict[str, Any]] = []
-    if total_long > 1e-9 and (targets or False):
+    if total_long > 1e-9:
         _sum_target = math.fsum(targets.values())
         _leftover_pct = 100.0 - _sum_target
         # [v2.1.6] openai 11 — TARGETS ∪ HOLDINGS. The planner used to

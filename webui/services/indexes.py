@@ -562,11 +562,16 @@ class IndexesService:
         # evolution chart renders from ONE snapshot + cotahist, no
         # second b3-index sync needed (the sync-based pair above still
         # owns the per-snapshot story).
-        # [v2.1.10] MOVED UP (the table below needs the drift's
-        # chartable members — the user's standing ask: "a chart with
-        # selection boxes in front of each company in the Todos os
-        # constituintes table"); the drift chart now renders BEFORE
-        # the reference table it toggles.
+        # [v2.1.10] computed BEFORE the table (the constituents table's
+        # Drift checkbox column needs the drift's chartable members —
+        # the user's standing ask: "a chart with selection boxes in
+        # front of each company in the Todos os constituintes table").
+        # [v2.1.11] RENDERED AFTER THE TABLE AGAIN (the user's call:
+        # "you also moved the chart to be along side 2 ring charts, i
+        # didnt ask for that, revert") — the section ORDER goes back to
+        # the v2.1.9 story (rings → table → drift), while the PAYLOAD
+        # computation stays above (the checkbox column still wires into
+        # this chart below it).
         try:
             daily_secs = self._daily_drift_sections(code, constituents, ref)
         except Exception:
@@ -631,7 +636,7 @@ class IndexesService:
                                     + " (↑ subiu / ↓ caiu)."})
         cols.extend(["Ticker", {"text": "Drift",
                                 "tooltip": "Marca esta empresa no gráfico "
-                                           "Evolução diária do rank acima "
+                                           "Evolução diária do rank abaixo "
                                            "(a mesma escolha da caixa 🗂️ "
                                            "— fica guardada por índice)."},
                      "Empresa", "Tipo", "Qtde", "Part. %"])
@@ -646,7 +651,8 @@ class IndexesService:
                    "anterior. " if has_delta else "")
                 + "O ticker carrega a cor da sua classe (ON/PN/UNIT/BDR). "
                 "A coluna Drift liga/desliga a linha da empresa no "
-                "gráfico acima (o mesmo 🗂️, em cada linha). "
+                "gráfico Evolução diária do rank abaixo (o mesmo 🗂️, "
+                "em cada linha). "
                 "Clique no cabeçalho para ordenar."
             ),
         )
@@ -660,7 +666,10 @@ class IndexesService:
         tbl["collapsed"] = True
 
         return {"status": "ok", "kpis": kpis,
-                "sections": [full, by_type, *daily_secs, tbl, *rank_secs]}
+                # [v2.1.11] the drift chart rides AFTER the constituents
+                # table again (the v2.1.9 story — the user's "revert"):
+                # rings → table → drift → the sync-based pair.
+                "sections": [full, by_type, tbl, *daily_secs, *rank_secs]}
 
     @staticmethod
     def _daily_drift_sections(code: str, constituents: list[dict[str, Any]],

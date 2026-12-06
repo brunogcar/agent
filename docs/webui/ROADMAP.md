@@ -21,10 +21,20 @@
   - **What changes**: one card listing every dated cash event (recurrence occurrences, dividend pay dates, DARF due dates) with the projected balance after each.
   - **Result**: a 30-day cash calendar on the Painel — "what lands and what leaves, in order".
 
-- [ ] **Portfolio widget on the Painel** (mistral, ~70% reuse)
-  - **Where**: the Painel's ⚠️ alerts family (a fifth alert kind) + the Settings (the rule form).
-  - **What changes**: rule storage + evaluation over the SGS series and the live quotes chain ("IPCA 12m > 5%", "Selic changed", "BOVA11 fell > 3%").
+- [ ] **Market-threshold alerts on the Painel** (mistral's v2.1.10 review — the mislabeled leftover fixed: the "portfolio widget" heading kept this body's text and the real widget already shipped as 💼)
+  - **Where**: the Painel's ⚠️ alerts family (a new alert kind) + the Settings (the rule form).
+  - **What changes**: rule storage + evaluation over the SGS series and the live quotes chain ("IPCA 12m > 5%", "Selic changed", "BOVA11 fell > 3%") — a SEPARATE card family from Alertas dos ⭐ (market conditions, not your own book).
   - **Result**: the Painel alarms on MARKET conditions, not just your own book.
+
+- [ ] **Insider cluster-buy alert on held tickers** (openai + mistral + deepseek, all three reviews — ~90% reuse)
+  - **Where**: the Painel's ⚠️ alerts family (a new card reading the VLMO DB).
+  - **What changes**: for each held ticker, the last N days' compra-records clustered by week — a "≥N registros de compra na mesma semana" flag (the honest label: REGISTROS DE COMPRA, never "N insiders" — the VLMO table carries no stable person identifier; mistral's F1/deepseek's F1).
+  - **Result**: "five purchase records by administrators of a company I own, same week" — the highest-conviction signal the app's own data carries, surfaced without opening the company page per ticker.
+
+- [ ] **FRE/VLMO freshness stamps** (mistral's F5 — ~95% reuse)
+  - **Where**: company → 🏛️ Governança → Acionistas + Insiders (one KPI tooltip line per tab).
+  - **What changes**: "último FRE tem X meses" / "última movimentação declarada há Y dias" honest-aging notes — data_referencia already rides both payloads.
+  - **Result**: both tabs stop presenting annual data as if it were current — the trust read (how stale is this?) needs no mental arithmetic.
 
 - [ ] **Layouts per breakpoint / "Save as…"** (claude + minimax flags)
   - **Where**: the ⚙️ Manage Painel box (a layout switcher).
@@ -148,6 +158,56 @@
   - **What changes**: split-adjusted DPA (a ≥2× step is an event, not a −90% month), the ON/PN share-count basis for the R$ totals (class rate × issuer-wide shares overstates ~3×), the consistência calendar-year coverage (a skipped year is not "estável"), the DDM rate enrichment when B3 carries no rate, and income vs capital-return separation (restituição ≠ renda).
   - **Result**: the reliability numbers a daily income investor leans on are computed on one share basis, one event basis — plausible numbers stop lying.
 
+- [ ] **Account-level cash projection** (openai's v2.1.10 review, high confidence — the projection's two omissions)
+  - **Where**: Carteira → 💰 Caixa → 🔮 Projeção 90d (the walk + the overdraft flag).
+  - **What changes**: the cash ledger walks each account separately, but the projection consolidates one balance — account A's cash can silently fund account B's scheduled purchase. Per-account projected balances derive the warning from the MINIMUM account balance (the consolidated curve stays as a separate view), and signed quantities carry short distributions through the walk (a short's dividend debit currently never appears).
+  - **Result**: "safe cash" never again means "one account deep in overdraft while the other has the money" — the 90d warning reads the real funding constraint.
+
+- [ ] **PM ajustado on an honest basis** (openai's v2.1.10 review — the two caveats)
+  - **Where**: Carteira → Positions (the PM AJUSTADO column + the position drawer's twin) + the ⚙️ Settings label.
+  - **What changes**: (a) lot/quantity attribution — today a partial sale (100 bought, 90 sold) credits the remaining 10 shares with the ENTIRE historical proventos of the 100; the walk needs per-lot attribution or an honest rename to a cumulative-return metric; (b) the JCP leg reads gross rate while the cash ledger books net-of-IRFF — a net-cash PM uses the 15%-net rate (openai 1.5).
+  - **Result**: "real cost after dividends paid me back" is either true per-lot or clearly labeled as the book's cumulative-return read — never a plausible-looking number that is neither.
+
+- [ ] **⭐ Alvo direction** (openai's v2.1.10 review)
+  - **Where**: Carteira → ⭐ observados (the Alvo column) + the Painel's 🎯 card.
+  - **What changes**: a direction field (acima/abaixo) per target — the hit test is close >= target today, so a BUY target below the current price reads "alvo alcançado" immediately.
+  - **Result**: a downside buy-target and an upside sell-target both behave — the alert means what you meant when you set it.
+
+## 🏛️ Governança (Acionistas · Insiders)
+
+*The v2.1.10 three-review round's deep look — the FRE/VLMO data the app
+already syncs, read the ways an owner actually reads it.*
+
+- [ ] **Who entered/left the top shareholders** (openai + mistral + deepseek — ~85% reuse)
+  - **Where**: company → 🏛️ Governança → Acionistas → Posição Acionária (a "Mudanças vs o formulário anterior" block above the table).
+  - **What changes**: `posicao_acionaria` retains EVERY filing (keyed by id_documento — verified by two reviews); resolve the 2nd-latest (data_referencia, versao), diff by normalized CPF/CNPJ, and classify Entrou / Saiu / Aumentou / Reduziu with the Δ in p.p. of % Total — never comparing raw quantities across filings (an inplit between FREs would fabricate a mass sell-off), and never calling a below-threshold exit "vendeu tudo".
+  - **Result**: the snapshot tells you who owns the company today; the diff tells the story — a controller reducing, an institution building — without a new data source.
+
+- [ ] **Insider disclosure-lag read** (openai 1.4 + mistral + deepseek — ~80% reuse)
+  - **Where**: company → 🏛️ Governança → Insiders (a "declarado em" column + a lag histogram on the monthly view).
+  - **What changes**: `vlmo_documents.Data_Entrega` joins the movements on (CNPJ_Companhia + Data_Referencia + Versao) — the market reacts to the DELIVERY, not the movement date; earliest Data_Entrega wins (a reapresentação is not the reaction day).
+  - **Result**: "moved on the 3rd, the market could only know on the 9th" — the timing read the current sort-by-movement-date hides.
+
+- [ ] **Inplit/desdobramento annotation on the share-count series** (deepseek 6 + F5 — ~100% data already)
+  - **Where**: company → 🏛️ Governança → Acionistas → Free Float (the table's Qtde columns + a note).
+  - **What changes**: consecutive `qtd_acoes_total` values change > 50% → "provável inplit/desdobramento" (the % series is immune — scale-free — but the quantity read jumps 10× with no explanation today).
+  - **Result**: a "1,2 bi → 12 bi" jump reads as the corporate action it is, not as a 10× issuance.
+
+- [ ] **Free-float value read — "does my position fit the float?"** (mistral's F4 — ~90% reuse)
+  - **Where**: company → 🏛️ Governança → Acionistas → Visão Geral (one KPI row).
+  - **What changes**: float market value = % Total Circulação × qtd_acoes_total × last close, with YOUR position as a % of the float.
+  - **Result**: the exit-liquidity awareness a single daily user holding mid/small caps needs — nothing in the app says it today.
+
+- [ ] **% of capital by investor type** (deepseek F4 — data-dependent)
+  - **Where**: company → 🏛️ Governança → Acionistas → Free Float (beside the counts chart).
+  - **What changes**: the FRE's `distribuicao_capital` carries COUNTS by PF/PJ/Institucionais (now charted with the % dos PJ line, v2.1.11); the CAPITAL share per type needs a quantity-by-type field — check whether the FRE carries it before building.
+  - **Result**: "who OWNS the float" (capital), not just "how many owners" (counts) — the question the tab's own subtitle asks.
+
+- [ ] **Free-float drop decoration** (openai's compromise — a cell read, NOT a Painel card)
+  - **Where**: company → 🏛️ Governança → Acionistas → Free Float (the table's latest-row cell).
+  - **What changes**: a "▼ X p.p. vs ano anterior" decoration on the latest filing's % Total Circ. cell — an annual FRE alert card would fire at most once a year with a 12-month lag (openai's own reasoning against the card).
+  - **Result**: the quiet float shrink reads where the number lives.
+
 ## 🧰 Tooling / polish
 
 - [ ] **Renda futura da carteira** (openai's v2.1.7 review, ~85–90% reuse)
@@ -224,6 +284,16 @@
   - **Where**: Carteira → 📈 Evolution (the reinvestment what-if's little brother).
   - **What changes**: every dividend reinvested in the same ticker at the pay-date close (the replay engine + the price lookup already exist).
   - **Result**: the per-ticker "if I had always reinvested" number.
+
+- [ ] **Opções: the exact ON/PN share class** (openai's v2.1.10 review)
+  - **Where**: company → Opções (the whole tab) + the Evolução subtab.
+  - **What changes**: PETR3 and PETR4 both collapse to the root "PETR" today (`TckrSymb LIKE 'PETR%'`) — a PETR3 page can show the mixed PETR3/PETR4 option history. Preserve the exact underlying class using the B3 instrument metadata (UndrlygTckrSymb1), and the "Volume" column reads "Volume financeiro (R$)" (the COTAHIST volume is BRL, not contracts) with held contracts pinned independently of the top-30 liquidity cap.
+  - **Result**: a dual-class issuer's option market reads its OWN class — the composite strike, the counts and the ratio all stop mixing two books.
+
+- [ ] **BDRX seed status exposure** (openai's v2.1.10 review)
+  - **Where**: Mercado → Proventos → BDRs (a note line) + the sync status page.
+  - **What changes**: `_bdrx_tickers()` silently returns [] when the BDRX index is unavailable/unsynced — a successful sync can be mistaken for complete BDR coverage. Expose the seed count (or the honest "BDRX indisponível — sem os constituintes") on the BDRs subtab.
+  - **Result**: "only AAPL34 again" reads as the seed failure it is, not as "the BDRs dried up".
 
 ## 🔮 Planned (later)
 
