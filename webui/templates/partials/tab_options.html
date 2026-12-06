@@ -30,6 +30,12 @@ questions, not queries):
   8 expiries (the static 615×291 wall was unreadable).
 - Posições: OI walls + coverage KPIs + CALL/PUT position tables (top 50
   by OI, sortable, side by side).
+- [v2.1.9] Evolução: the user's "PETR4 - 17.0" workbook as a subtab — one
+  row per retained RptDt: the strike médio COMPOSTO per side (Σ(strike ×
+  posições) / Σ(posições) — the sheet's PM C; the simpler count-based PM is
+  obsolete), the diff composta, the nº-de-séries razão and the 20-pregões
+  mean ± 2σ band over the underlying's closes (the sheet's AV/SD/UB/LB) +
+  the per-day histórico table (newest first, sortable).
 
 Data: OptionsService (webui/services/options.py) over the same query
 layer as the skill's static dashboard (cotahist_derivatives +
@@ -55,6 +61,9 @@ refetches /sections/options:<sub>?maturity=YYYY-MM-DD.
     <a class="subtab-btn{{ ' active' if subtab == 'positions' else '' }}"
        data-nav-sub="positions"
        href="/webui/company/{{ ticker }}/opcoes/posicoes">Posições</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'evolucao' else '' }}"
+       data-nav-sub="evolucao"
+       href="/webui/company/{{ ticker }}/opcoes/evolucao">Evolução</a>
   </nav>
 
   {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}
@@ -79,6 +88,14 @@ refetches /sections/options:<sub>?maturity=YYYY-MM-DD.
 
   {# ── Posições ── #}
   <div x-show="subtab === 'positions'"{{ ' style="display: none;"' if (subtab or 'overview') != 'positions' else '' }} id="tab-opt-positions" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── [v2.1.9] Evolução — the user's workbook as a subtab (one row per
+     retained RptDt: the composite strike médio + razão + the 20-pregões
+     banda; loads through the same generic /sections/options:evolucao
+     endpoint as every other subtab) ── #}
+  <div x-show="subtab === 'evolucao'"{{ ' style="display: none;"' if (subtab or 'overview') != 'evolucao' else '' }} id="tab-opt-evolucao" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
 </div>

@@ -358,3 +358,114 @@ def test_view_ships_the_daily_drift_chart(index_db, monkeypatch):
     assert by_tk["BBAS3"] == [3, 3, 3]
     # the anchor disclosure names the official snapshot
     assert "carteira oficial de 02/12/2026" in sec["description"]
+
+
+# ── [v2.1.9] THE COLLAPSED TABLE + THE DRIFT SELECTOR + THE ONE BASIS ─────────
+
+def test_v219_constituents_table_collapsed_by_default(index_db):
+    """[v2.1.9] The user's ask: "for all the indices make the table Todos
+    os constituintes collapsed by default" — the ~80-row reference ledger
+    starts CLOSED (the <details> summary carries the count)."""
+    from webui.services.indexes import IndexesService
+    out = IndexesService()._view("IBOV")
+    tbl = [s for s in out["sections"]
+           if s["title"].startswith("Todos os constituintes")][0]
+    assert tbl.get("collapsed") is True
+    assert len(tbl["rows"]) == len(_CONS_D2)
+
+
+def test_v219_drift_ships_every_member_and_the_selector_payload(
+        index_db, monkeypatch):
+    """[v2.1.9] The user's ask: "add a box to select which companies i
+    want from each index to show on the Evolução diária do rank" — the
+    chart carries EVERY chartable member (the movers visible, the rest
+    hidden at dataset level) + the rank_selector payload (the localStorage
+    key, the movers default, the full member list in rank-move order)."""
+    import data_sources.b3.cotahist.query_engine as qe
+
+    # 10 members — the first 8 (by |Δrank|) are the default movers, the
+    # last 2 ride HIDDEN until the user picks them.
+    cons = []
+    for i in range(10):
+        cons.append({"ticker": f"T{i:02d}3", "company_name": f"C{i}",
+                     "type": "ON  N1", "theorical_qty": 1000,
+                     "participation": 1.0, "rank": i + 1})
+    import webui.services.indexes as ixmod
+    monkeypatch.setattr(ixmod, "_index_data", lambda code: {
+        "status": "ok", "name": "Ibovespa", "description": "d",
+        "ref_date": "2026-12-02", "constituents": cons})
+
+    def _fake_daily(symbols, date_from):
+        syms = {}
+        for j, tk in enumerate(symbols):
+            # every member walks a distinct drift so the movers order is
+            # deterministic (T00 falls the most, T09 does not move)
+            syms[tk] = {"2026-12-02": 100.0,
+                        "2026-12-03": 100.0 * (1.0 - 0.02 * j),
+                        "2026-12-04": 100.0 * (1.0 - 0.04 * j)}
+        return {"status": "ok", "symbols": syms, "date_from": date_from}
+
+    monkeypatch.setattr(qe, "daily_closes", _fake_daily)
+    out = ixmod.IndexesService()._view("IBOV")
+    sec = [s for s in out["sections"]
+           if s["title"] == "Evolução diária do rank (drift por preço)"][0]
+    cd = sec["chart_data"]
+    # EVERY member rides the chart (10 datasets — the box's own universe)
+    labels = [ds["label"] for ds in cd["data"]["datasets"]]
+    assert len(labels) == 10
+    # the selector payload: the per-index key, the movers default, the
+    # full member list
+    rs = sec["rank_selector"]
+    assert rs["key"] == "IBOV-drift"
+    assert sorted(rs["tickers"]) == sorted(labels)
+    assert len(rs["movers"]) == 8
+    # the default view: the movers VISIBLE, the rest hidden at the
+    # dataset level (Chart.js honors the flag; the box flips it)
+    hidden = {ds["label"]: ds.get("hidden") for ds in cd["data"]["datasets"]}
+    assert all(hidden[tk] is False for tk in rs["movers"])
+    assert all(hidden[tk] for tk in labels if tk not in rs["movers"])
+    assert "🗂️" in sec["description"]
+
+
+def test_v219_drift_never_mixes_weight_bases(index_db, monkeypatch):
+    """[v2.1.9] deepseek 2 / mistral 3 — theorical_qty is SHARES;
+    participation ÷ the anchor close is a percent-per-price. The old
+    per-member fallback MIXED them, pinning the qty-less member at ~1e-9
+    of the others' weights (a wrong number that reads as a rank). The
+    basis is now ONE for the whole book: a member without the chosen
+    basis falls into the missing disclosure instead of a foreign scale."""
+    import data_sources.b3.cotahist.query_engine as qe
+    import webui.services.indexes as ixmod
+
+    # A: qty + participation · B: qty, NO participation · C: NO qty,
+    # participation — the qty basis is NOT full (C lacks it), so the
+    # participation basis owns; B has no participation → the honest
+    # missing note (NOT its shares-scale weight).
+    cons = [
+        {"ticker": "AAAA3", "company_name": "A", "type": "ON  N1",
+         "theorical_qty": 1000, "participation": 6.0, "rank": 1},
+        {"ticker": "BBBB3", "company_name": "B", "type": "ON  N1",
+         "theorical_qty": 900, "participation": None, "rank": 2},
+        {"ticker": "CCCC3", "company_name": "C", "type": "ON  N1",
+         "theorical_qty": None, "participation": 4.0, "rank": 3},
+    ]
+    monkeypatch.setattr(ixmod, "_index_data", lambda code: {
+        "status": "ok", "name": "Ibovespa", "description": "d",
+        "ref_date": "2026-12-02", "constituents": cons})
+
+    def _fake_daily(symbols, date_from):
+        syms = {tk: {"2026-12-02": 10.0, "2026-12-03": 11.0}
+                for tk in symbols}
+        return {"status": "ok", "symbols": syms, "date_from": date_from}
+
+    monkeypatch.setattr(qe, "daily_closes", _fake_daily)
+    out = ixmod.IndexesService()._view("IBOV")
+    sec = [s for s in out["sections"]
+           if s["title"] == "Evolução diária do rank (drift por preço)"]
+    assert sec, "the chart still renders on the participation basis"
+    labels = [ds["label"] for ds in sec[0]["chart_data"]["data"]["datasets"]]
+    # AAAA3 + CCCC3 ride the ONE basis; BBBB3 (no participation under the
+    # part basis) falls into the missing disclosure — never a mixed-scale
+    # weight that would pin it at the bottom rank forever
+    assert labels == ["AAAA3", "CCCC3"]
+    assert "BBBB3" in sec[0]["description"]

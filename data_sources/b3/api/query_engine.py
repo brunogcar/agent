@@ -315,6 +315,15 @@ def open_positions(underlying: str = "") -> dict:
                 from collections import Counter
                 refdate = Counter(dates).most_common(1)[0][0]
 
+        # [v2.1.9] THE MULTI-DATE AGGREGATE FIX (openai's B / deepseek's
+        # confirmation): the sync engine RETAINS older reporting dates,
+        # and this function read every one of them — the KPIs, strike
+        # walls and coverage totals summed N days of positions as one.
+        # The rows are now CONSTRAINED to the chosen refdate (the one-
+        # snapshot contract the docstring always promised).
+        if refdate and "RptDt" in all_cols:
+            rows = [r for r in rows if r["RptDt"] == refdate] or rows
+
         # ── Load instruments index (graceful: None if missing) ──────────
         instr_index = _load_instruments_index()
 
@@ -441,6 +450,121 @@ def open_positions(underlying: str = "") -> dict:
             "by_strike":      by_strike,
             "detail":         detail,
         }
+    finally:
+        conn.close()
+
+
+def open_positions_history(underlying: str = "") -> dict:
+    """[v2.1.9] Per-reporting-date open-position aggregates — the
+    Opções EVOLUÇÃO data (the user's workbook: the OPT sheet's R1:U7
+    summary block computed PER DAY).
+
+    The workbook's original Google formulas (the xlsx export kept them
+    as ``__xludf.DUMMYFUNCTION``):
+
+        PM C (Call) = SUMPRODUCT((tipo="Call"), strike, TtlPos)
+                      / SUMIF(tipo="Call", TtlPos)
+
+    — the COMPOSITE MEDIUM strike (strike médio composto): each series'
+    exercise price weighted by its TOTAL open position (Coberta +
+    Travada + Descoberta). The count-based simple average (the sheet's
+    PM) is obsolete — only the composite ships here.
+
+    One row per retained RptDt (the sync engine keeps every reporting
+    date it has synced — the history ACCRUES one snapshot per day the
+    user syncs b3_derivatives):
+
+        {"status": "ok", "underlying": "PETR", "days": [
+            {"date": "2026-12-03",
+             "call_count": 1000, "put_count": 964,      # séries c/ posição
+             "call_pmc": 47.53, "put_pmc": 40.61,       # strike médio composto
+             "call_diff": ..., "call_oi": N, "put_oi": N,
+             "joined_call": 998, "joined_put": 960},     # strike-joined series
+         … ascending by date],
+         "instruments_ok": bool}
+
+    Strike joins come from instruments.db (ExrcPric); a series without
+    a join drops from the WEIGHTED sums (disclosed by the joined_*
+    counts — a partial instruments sync shows a lower coverage, never a
+    silent wrong number). "not_synced" when derivatives.db is missing.
+    """
+    if not underlying:
+        return {"status": "error", "error": "underlying is required"}
+    u = _strip_trailing_digits(underlying)
+    if not u:
+        return {"status": "error", "error": f"invalid underlying: {underlying}"}
+
+    try:
+        conn = connect("derivatives", read_only=True)
+    except FileNotFoundError as e:
+        return {"status": "not_synced", "error": str(e)}
+    except Exception as e:
+        return {"status": "error", "error": f"{type(e).__name__}: {e}"}
+
+    try:
+        col_rows = conn.execute("PRAGMA table_info(derivatives)").fetchall()
+        all_cols = {r["name"] for r in col_rows if r["name"] != "_ingested_at"}
+        if "TckrSymb" not in all_cols or "RptDt" not in all_cols:
+            return {"status": "error",
+                    "error": "derivatives table lacks TckrSymb/RptDt "
+                             "(sync may be partial)"}
+
+        like_pattern = f"{u}%"
+        sql = (
+            "SELECT TckrSymb, SgmtNm, TtlPos, RptDt FROM derivatives "
+            "WHERE TckrSymb LIKE ? "
+            "AND (SgmtNm = 'EQUITY CALL' OR SgmtNm = 'EQUITY PUT')"
+            " ORDER BY RptDt"
+        )
+        rows = conn.execute(sql, (like_pattern,)).fetchall()
+        if not rows:
+            return {"status": "not_found", "underlying": u,
+                    "error": f"no open positions for {u} in derivatives.db"}
+
+        instr_index = _load_instruments_index()
+
+        # per (date, side): count of series with TtlPos > 0 + the weighted
+        # strike sums (strike-joined series only) + total position weight
+        agg: dict[str, dict[str, dict[str, float]]] = {}
+        for r in rows:
+            date = (r["RptDt"] or "").strip()
+            if not date:
+                continue
+            sgmt = (r["SgmtNm"] or "").strip().upper()
+            side = "CALL" if "CALL" in sgmt else "PUT" if "PUT" in sgmt else ""
+            if not side:
+                continue
+            ttl = _to_int(r["TtlPos"]) if "TtlPos" in r.keys() else 0
+            if ttl <= 0:
+                continue
+            day = agg.setdefault(date, {"CALL": {"n": 0, "joined": 0,
+                                                 "w": 0.0, "wt": 0},
+                                        "PUT": {"n": 0, "joined": 0,
+                                                "w": 0.0, "wt": 0}})
+            a = day[side]
+            a["n"] += 1
+            if instr_index is not None:
+                instr = instr_index.get((r["TckrSymb"] or "").strip().upper())
+                strike = _to_float(instr.get("ExrcPric")) if instr else None
+                if strike is not None and strike > 0:
+                    a["joined"] += 1
+                    a["w"] += strike * ttl
+                    a["wt"] += ttl
+
+        days = []
+        for date in sorted(agg):
+            day = {"date": date}
+            for side in ("CALL", "PUT"):
+                a = agg[date][side]
+                day[f"{side.lower()}_count"] = int(a["n"])
+                day[f"{side.lower()}_oi"] = int(a["wt"])
+                day[f"joined_{side.lower()}"] = int(a["joined"])
+                day[f"{side.lower()}_pmc"] = (
+                    round(a["w"] / a["wt"], 4) if a["wt"] > 0 else None)
+            days.append(day)
+
+        return {"status": "ok", "underlying": u, "days": days,
+                "instruments_ok": instr_index is not None}
     finally:
         conn.close()
 

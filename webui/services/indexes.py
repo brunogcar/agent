@@ -601,6 +601,13 @@ class IndexesService:
             ),
         )
         tbl["sortable"] = True
+        # [v2.1.9] COLLAPSED BY DEFAULT (the user's ask: "for all the
+        # indices make the table Todos os constituintes collapsed by
+        # default") — the ~80-row table is a reference ledger, not a
+        # first-fold read; the <details> summary carries the count so
+        # the user knows what's inside before opening (the same
+        # val-collapse convention the Histórico mensal table wears).
+        tbl["collapsed"] = True
 
         # ── [v2.1.8] THE DAILY-DRIFT RANK — the user's insight (“i know
         # officially the indexes are updated every 3 months, but daily
@@ -665,13 +672,27 @@ class IndexesService:
                 else:
                     break
         q: dict[str, float] = {}
-        for c in constituents:
+        # [v2.1.9] ONE BASIS FOR EVERY MEMBER (deepseek 2 / mistral 3): a
+        # qty-based weight is ∝ SHARES; a participation ÷ anchor weight
+        # is ∝ shares/Σ(qty·P) — MIXING the two (the old per-member
+        # fallback) put the fallback members at ~1e-9 of the qty
+        # members' weights, pinned at the bottom rank forever. The basis
+        # is chosen ONCE by coverage: theorical_qty when EVERY anchored
+        # member carries it, participation otherwise; a member without
+        # the chosen basis falls into the missing disclosure (the
+        # honest gap) instead of a foreign-scale weight.
+        anchored = [c for c in constituents
+                    if str(c.get("ticker") or "") in anchor
+                    and anchor[str(c.get("ticker") or "")] > 0]
+        _qty_ok = [c for c in anchored
+                   if isinstance(c.get("theorical_qty") or 0, (int, float))
+                   and (c.get("theorical_qty") or 0) > 0]
+        use_qty = bool(anchored) and len(_qty_ok) == len(anchored)
+        for c in anchored:
             tk = str(c.get("ticker") or "")
-            if tk not in anchor or not anchor[tk] > 0:
-                continue
             qty = c.get("theorical_qty") or 0
             part = c.get("participation") or 0.0
-            if isinstance(qty, (int, float)) and qty > 0:
+            if use_qty:
                 q[tk] = float(qty)
             elif isinstance(part, (int, float)) and part > 0:
                 q[tk] = float(part) / anchor[tk]
@@ -715,9 +736,19 @@ class IndexesService:
                     split_tks.append(tk)
                     break
                 prev = px
-        chart_tks = [tk for tk, _ in moved if tk not in split_tks][:8]
+        chart_tks = [tk for tk, _ in moved if tk not in split_tks]
         if not chart_tks:
             return []
+        # [v2.1.9] THE SELECTOR (the user's ask: "add a box to select
+        # which companies i want from each index to show on the
+        # Evolução diária do rank"): the chart ships EVERY chartable
+        # member's line, the TOP MOVERS stay the default view (the
+        # first 8 — the chart's own v2.1.8 story) and every other
+        # member rides HIDDEN (Chart.js dataset-level ``hidden``); the
+        # client's checkbox box flips per-member visibility and keeps
+        # the pick in localStorage (per index). The payload names the
+        # movers so "padrão" restores the default view.
+        movers = chart_tks[:8]
         palette = ["#0d9488", "#dc2626", "#f59e0b", "#7c3aed",
                    "#0369a1", "#65a30d", "#be185d", "#475569"]
         ds = []
@@ -730,6 +761,7 @@ class IndexesService:
                 "borderWidth": 2, "pointRadius": 0,
                 "tension": 0.15, "fill": False,
                 "spanGaps": True,
+                "hidden": tk not in movers,
             })
         cd = {
             "type": "line",
@@ -777,12 +809,27 @@ class IndexesService:
                 "peso anda com o preço — a composição oficial muda a "
                 "cada trimestre, o peso TODO DIA). O eixo y é INVERTIDO "
                 "(rank 1 no topo): linha subindo na tela = papel "
-                "SUBINDO no índice. Os " + str(len(chart_tks))
-                + " papéis que mais moveram; um pregão por ponto. "
+                "SUBINDO no índice. "
+                # [v2.1.9] the selector's own disclosure rides the
+                # description (the box + the default view).
+                + ("O PADRÃO mostra os " + str(len(movers))
+                   + " papéis que mais moveram — use a caixa 🗂️ para "
+                     "escolher QUAIS empresas ver (a escolha fica "
+                     "guardada por índice). " if len(chart_tks) > len(movers)
+                   else "Os papéis que mais moveram. ")
+                + "Um pregão por ponto. "
                 + " ".join(notes)
             ),
         )
         sec["price_range_selector"] = True
+        # [v2.1.9] the company-selector payload: key (the localStorage
+        # slot), the default movers, and every chartable member IN
+        # RANK-MOVE ORDER (the checkbox list's own order).
+        sec["rank_selector"] = {
+            "key": f"{code}-drift",
+            "movers": movers,
+            "tickers": chart_tks,
+        }
         return [sec]
 
     def ibov(self) -> dict[str, Any]:

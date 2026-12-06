@@ -262,18 +262,24 @@ class ProventosService:
 
     # ── shared: all events, deduped + enriched + cached ─────────────────────
 
-    def events_for(self, ticker: str) -> list[dict]:
+    def events_for(self, ticker: str, offline: bool = False) -> list[dict]:
         """[v1.22.3] PUBLIC read of ``_events`` for the Carteira join
         (proventos per position / yield-on-cost) — same deduped,
         normalized, cached events; an empty list on any failure (the
-        Carteira view degrades to "sem proventos", never an error)."""
+        Carteira view degrades to "sem proventos", never an error).
+
+        [v2.1.9] ``offline=True`` skips the self-heal network sync —
+        the Painel's two proventos cards ride it (the grid must never
+        wait on the network: the v2.1.8 30s-grid-stall report; the
+        per-ticker walk stays local-SQL and the sync happens where the
+        user asked for it — the Sincronização page / the company page)."""
         try:
-            return self._events(ticker)
+            return self._events(ticker, offline=offline)
         except Exception as e:
             _log_err("proventos events_for", e)
             return []
 
-    def _events(self, ticker: str) -> list[dict]:
+    def _events(self, ticker: str, offline: bool = False) -> list[dict]:
         """All cash provents for `ticker` — deduped, normalized, enriched.
 
         Each event: {ex_date, pay_date, approved_on, event_date, year, type,
@@ -286,6 +292,9 @@ class ProventosService:
         B3SA3 pre-fix), ONE b3-dividends sync runs per ticker per process
         (the free B3 provents API), then the read retries. The
         per-process flag keeps a data-less ticker from re-firing.
+        [v2.1.9] ``offline=True`` (the Painel grid's ask) NEVER fires the
+        network sync — a data-less ticker answers empty and fast; the
+        per-ticker page loads keep the self-heal.
         """
         tk = ticker.upper()
         hit = self._events_cache.get(tk)
@@ -297,7 +306,8 @@ class ProventosService:
         # CVM_SKIP_SYNC escape hatch (the established convention — tests
         # stay hermetic, no network from the suite).
         _heal_allowed = (
-            os.environ.get("CVM_SKIP_SYNC") != "1"
+            not offline
+            and os.environ.get("CVM_SKIP_SYNC") != "1"
             and "PYTEST_CURRENT_TEST" not in os.environ
         )
         if not events and _heal_allowed and not self._selfheal_tried.get(tk):

@@ -68,20 +68,22 @@ INVENTORY: dict[str, set[str]] = {
                                     "webui.services.preflight",
                                     "webui.services.settings"},
     "data_sources.b3.api.query_engine": {"webui.services.options"},
-    # [v2.1.5] home's 📅 demonstrações TODOS filter — the B3
-    # instruments table's own classification (SHARES /
-    # EQUITY-CASH / MERCADO A VISTA) scopes the statutory-deadline
-    # walk to companies that are B3 ações.
-    "data_sources.b3.api.catalog": {"webui.services.home"},
+    # [v2.1.9] home's b3.api.catalog import left with the demonstrações
+    # cards it fed (the proventos pair now reads through
+    # ProventosService's own ddm/b3 dividends catalogs — the offline +
+    # shared rework of the restored pair).
     "data_sources.b3.cotahist.derivatives_query": {"webui.services.options"},
     "data_sources.b3.cotahist.query_engine": {"webui.services.home",
                                               "webui.services.correlacao",
                                               "webui.services.indexes",
+                                              "webui.services.options",
                                               "webui.services.portfolio"},
-    "data_sources.b3.cotahist.catalog": {"webui.services.home",
-                                         "webui.services.correlacao",
+    "data_sources.b3.cotahist.catalog": {"webui.services.correlacao",
                                          "webui.services.portfolio_views"},
-    "data_sources.b3.dividends.catalog": {                                          "webui.services.proventos",
+    "data_sources.b3.dividends.catalog": {
+                                          "webui.services.dividendos",
+                                          "webui.services.home",
+                                          "webui.services.proventos",
                                           "webui.services.screener"},
     "data_sources.b3.dividends.sync_engine": {"webui.services.proventos"},
     "data_sources.b3.index.catalog": {"webui.services.indexes"},
@@ -95,11 +97,11 @@ INVENTORY: dict[str, set[str]] = {
     # [v2.1.3] the 📅 demonstrações alert card — the ticker → empresa
     # resolution + the last filed period per DB (the home render
     # reads the ITR/DFP DBs read-only; auto_sync OFF).
-    "data_sources.cvm._bridge": {"webui.services.home",
-                                  "webui.services.proventos"},
+    # [v2.1.9] home's consumer left with the demonstrações cards (the
+    # restored proventos pair reads through ProventosService only).
+    "data_sources.cvm._bridge": {"webui.services.proventos"},
     "data_sources.cvm._db": {"webui.services.company",
                              "webui.services.comparison",
-                             "webui.services.home",
                              "webui.services.proventos",
                              "webui.services.screener"},
     "data_sources.cvm.cgvn": {"webui.services.governance"},
@@ -108,7 +110,9 @@ INVENTORY: dict[str, set[str]] = {
     "data_sources.cvm.vlmo.query_engine": {"webui.services.insiders"},
     "data_sources.ddm.acoes.catalog": {"webui.app"},
     "data_sources.ddm.acoes.query_engine": {"webui.services.acoes"},
-    "data_sources.ddm.dividends.catalog": {                                            "webui.services.proventos"},
+    "data_sources.ddm.dividends.catalog": {
+                                          "webui.services.home",
+                                          "webui.services.proventos"},
     "data_sources.ddm.dividends.query_engine": {"webui.services.dividendos"},
     "data_sources.ddm.fluxo.query_engine": {"webui.services.fluxo"},
     "data_sources.ddm.focus.query_engine": {"webui.services.focus"},

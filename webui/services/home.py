@@ -464,9 +464,11 @@ _ROW_HEIGHT = {"macro": 1, "ticker": 3, "ranking": 4.5, "alert": 2}
 # 📅 tabbed cards need the tab bar + 5 single-line rows — 3 row units
 # fit them whole with no scroll (the user's ask: "make it fit on that
 # box, it has scroll bar that is not needed").
-# [v2.1.8] the proventos keys left with the cards they sized; the
-# demonstrações pair keeps its 3.
-_ALERT_KEY_HEIGHT = {"dfp": 3, "dfp_last": 3}
+# [v2.1.9] THE SWAP (the user's correction): the two 📅/💰 proventos
+# cards are BACK (offline + shared — see _ALERT_CATALOG's note) and
+# the demonstrações pair LEFT with the round that removed them; the
+# two tabbed cards keep their 3.
+_ALERT_KEY_HEIGHT = {"prov": 3, "prov_last": 3}
 
 
 def _valid_width(width: Any) -> Any:
@@ -512,20 +514,24 @@ def _width_span(width: Any, cols: int) -> int:
 # to upcoming proventos and upcoming financial statements (demonstrações
 # financeiras)") — the statutory ITR/DFP deadlines of the held tickers
 # + each company's most recent filed period.
-# [v2.1.8] THE SLIM-DOWN (the user's report: the ⚠️ Avisos, 📅 Próximos
-# proventos and 💰 Últimos proventos cards "didnt work as i expected,
-# and just to load them, was making the entire grid to have to wait
-# like 30+ seconds, we can remove them") — the DARF card (a FULL IR
-# replay of every user's whole history per build) and the two
-# proventos cards (each walked a FRESH ProventosService per held
-# ticker, self-heal network syncs included, twice) are GONE from the
-# catalog, the seed and the payload; a saved layout still naming them
-# drops at resolve (the grid renders what it knows). The proventos
-# reads live where they belong — the 🪙 Proventos pages + the company
-# page. The two demonstrações cards stay (local CVM reads only).
+# [v2.1.8] the slim-down: the DARF card (a FULL IR replay per build) and
+# the two proventos cards (a FRESH ProventosService per held ticker per
+# card — self-heal network syncs included, TWICE) left over the 30s
+# grid-stall report; the demonstrações pair stayed.
+# [v2.1.9] THE CORRECTION (the user's call — "i actually wanted to remove
+# 📅 Próximas demonstrações / 🧾 Últimas demonstrações, those are the
+# ones making grid loading for long"): the proventos pair is BACK and
+# the demonstrações pair is the one that LEFT (the CVM per-ticker walk
+# was the slow pair). The proventos cards return OFFLINE + SHARED — one
+# module-level ProventosService for both cards (each ticker walked ONCE
+# per 60s, not once per card) and events_for(offline=True) (the grid
+# NEVER waits on the b3-dividends self-heal network sync again — the
+# sync happens where the user asks for it: the Sincronização page or
+# the company page). A saved layout still naming dfp/dfp_last drops at
+# resolve (the grid renders what it knows; the ⚙️ box prunes stale ids).
 _ALERT_CATALOG: list[tuple[str, str]] = [
-    ("dfp", "📅 Próximas demonstrações"),
-    ("dfp_last", "🧾 Últimas demonstrações"),
+    ("prov", "📅 Próximos proventos"),
+    ("prov_last", "💰 Últimos proventos"),
 ]
 
 
@@ -539,6 +545,26 @@ def _date_desc_key(iso: str) -> str:
         return f"{9999 - y:04d}-{12 - m:02d}-{31 - d:02d}"
     except (ValueError, IndexError):
         return iso
+
+
+# ── [v2.1.9] THE SHARED PROVENTOS SERVICE — the Painel's two proventos
+#    cards walk ONE instance (the v2.1.8 stall's root cause: each card
+#    built a FRESH ProventosService per held ticker — the per-INSTANCE
+#    60s events cache and per-INSTANCE self-heal flags multiplied the
+#    whole walk per card). One module-level instance = each held ticker
+#    walked ONCE per 60s for BOTH cards; the b3-dividends self-heal is
+#    disabled on this path (events_for(offline=True)) — the grid waits
+#    on local SQLite only, and the network sync stays where the user
+#    asks for it (the Sincronização page / the company page).
+_PROV_SERVICE: Any = None
+
+
+def _proventos_service() -> Any:
+    global _PROV_SERVICE
+    if _PROV_SERVICE is None:
+        from webui.services.proventos import ProventosService
+        _PROV_SERVICE = ProventosService()
+    return _PROV_SERVICE
 
 
 def _height_units(e: dict[str, Any]) -> float:
@@ -1746,14 +1772,15 @@ class HomeService:
     # (openai 1.1) — never "nenhum DARF a pagar" over a broken store.
     @staticmethod
     def _alert_cards(keys: set[str]) -> list[dict[str, Any]]:
-        """[v2.1.8] The demonstrações pair only — the ⚠️ DARF card and the
-        two proventos cards left with the round that removed them (the
-        30s-grid-stall report; see _ALERT_CATALOG's note)."""
+        """[v2.1.9] the proventos pair back (offline + shared — see
+        _ALERT_CATALOG's note); the demonstrações pair left with the
+        round that removed them (the user's correction: THAT pair was
+        the 30s one)."""
         cards: list[dict[str, Any]] = []
-        if "dfp" in keys:
-            cards.append(HomeService._dfp_alert_card())
-        if "dfp_last" in keys:
-            cards.append(HomeService._dfp_last_card())
+        if "prov" in keys:
+            cards.append(HomeService._prov_alert_card())
+        if "prov_last" in keys:
+            cards.append(HomeService._prov_last_card())
         return cards
 
     # ── [v2.1.4] THE HELD-TICKERS READ — the CURRENTLY-OWNED set the
@@ -1785,552 +1812,446 @@ class HomeService:
         except Exception:
             return set()
 
+    # ── [v2.1.4] THE HELD-TICKERS READ — the CURRENTLY-OWNED set the
+    #    proventos cards' Minha carteira tabs walk (the sold tickers
+    #    stay out). [v2.1.9] the proventos pair is BACK (offline +
+    #    shared — see _ALERT_CATALOG's note) and reads it again.
     @staticmethod
-    def _b3_stocks_by_cotahist() -> set[str] | None:
-        """[v2.1.6] openai 12 — the COTAHIST BDI fallback for the 📅
-        TODOS universe. Every ticker that PRINTED as bdi 2 (ação à
-        vista — the same class the instruments table's
-        SHARES·EQUITY-CASH·MERCADO A VISTA trio selects) joined against
-        the bridge's tickers; None when cotahist is unavailable (the
-        caller then falls through to the suffix rule).
+    def _held_tickers() -> set[str]:
+        """[v2.1.4] The tickers the book CURRENTLY OWNS (long, > 0) —
+        across every user/account (the sold tickers stay out: "dont
+        include ones i have sold already, just what i current own")."""
+        try:
+            from webui.services.portfolio import portfolio_service
+            snap = portfolio_service()._snapshot()
+            svc = portfolio_service()
+            held: set[str] = set()
+            for acc in snap["accounts"]:
+                acc_txs = [t for t in snap["txs"]
+                           if t.get("account_id") == acc["id"]]
+                if not acc_txs:
+                    continue
+                raw, _shorts = svc._replay_for(acc["id"], acc_txs)
+                for tk, pos in raw.items():
+                    if pos.get("qty", 0.0) > 1e-9:
+                        held.add(tk)
+            return held
+        except Exception:
+            return set()
+
+    # [v2.1.9] the compact type badge the cards' rows wear (DIV · JCP…).
+    _PROV_SHORT_TYPE = {"div": "DIV", "jcp": "JCP", "rend": "REND",
+                        "at_monetaria": "ATM", "rest": "REST"}
+
+    # [v2.1.9] the "Últimos" pair's 30-day window (deeper history lives
+    # on the company page + the 🔥 heatmap).
+    _PROV_LAST_WINDOW_DAYS = 30
+
+    @staticmethod
+    def _prov_alert_card() -> dict[str, Any]:
+        """📅 Próximos proventos — RESTORED [v2.1.9] (offline + shared).
+
+        The v2.1.8 removal walked a FRESH ProventosService per held
+        ticker PER CARD — the b3-dividends self-heal network syncs
+        included, twice (the 30s grid). The pair is back reading the
+        ONE module-level service (``_proventos_service()``) with
+        ``events_for(tk, offline=True)`` — a ticker with no local data
+        answers empty in local-SQL time; the grid never waits on the
+        network again. Everything else is the card's own v2.1.7 shape:
+        two tabs (MINHA CARTEIRA — the held tickers' own events — and
+        TODOS — the market's announced agenda, B3 + DDM read straight
+        from SQLite), the actionable date rule (com when the ex-date is
+        still ahead, paga when only the credit remains).
         """
-        try:
-            from data_sources.b3.cotahist.catalog import connect as _cc
-            conn = _cc(read_only=True)
-            try:
-                return {str(r[0] or "").upper() for r in conn.execute(
-                    "SELECT DISTINCT symbol FROM cotahist"
-                    " WHERE bdi_code = 2 AND market_type IN (10, 20)"
-                    "   AND (spec_code IS NULL OR"
-                    "        UPPER(TRIM(spec_code)) NOT LIKE 'DIR/REC%')"
-                ).fetchall()}
-            finally:
-                conn.close()
-        except Exception:
-            return None
-
-    # ── [v2.1.3] 📅 PRÓXIMAS DEMONSTRAÇÕES. [v2.1.4] THE TABS REWORK
-    #    (the user's asks: "make it fit on the box, side scroll bar isnt
-    #    wanted here and we have plenty of space" + "make tab to ALL
-    #    tickers and My Assets as well, and to my Assets dont include
-    #    ones i have sold already, just what i current own witn my
-    #    users/accounts"): the card ships TWO tabbed lists — MINHA
-    #    CARTEIRA (only the tickers the book currently OWNS across every
-    #    user/account — the sold ones stay out) and TODOS (every ticker
-    #    with CVM data — the batch SQL walk over the ticker_map bridge).
-    #    The deadlines stay the PRAZO REGULAMENTAR (CVM: ITR até 45 dias
-    #    após o trimestre · DFP até 90 dias após o exercício — a
-    #    previsão legal, not a company-confirmed date).
-    @staticmethod
-    def _dfp_alert_card() -> dict[str, Any]:
         card: dict[str, Any] = {
-            "key": "dfp", "title": "📅 Próximas demonstrações",
-            "subtitle": "Prazos regulamentares (CVM) — ITR 45d · DFP 90d",
+            "key": "prov", "title": "📅 Próximos proventos",
+            "subtitle": "DPA anunciados · por data com",
             "href": "/webui/carteira",
             "tabs": [],
-            "empty": "Nenhuma empresa com demonstrações no radar — os "
-                     "prazos regulamentares aparecem aqui para cada "
-                     "ticker com dados CVM.",
-            "tooltip": "Os PRAZOS REGULAMENTARES (previsão legal CVM, "
-                       "não datas confirmadas pela empresa) da próxima "
-                       "demonstração: ITR até 45 dias após o fim do "
-                       "trimestre (1T/2T/3T) · DFP até 90 dias após "
-                       "31/12. A última entrega gravada decide qual é "
-                       "a próxima (uma entrega já feita não vira "
-                       "alerta). FIIs, ETFs e BDRs não entregam ITR/DFP "
-                       "e ficam de fora.",
+            "empty": "Nenhum provento anunciado a caminho — os eventos "
+                     "com data com (ou pagamento) futura aparecem aqui.",
+            "tooltip": "Os próximos proventos ANUNCIADOS (DPA por ação, "
+                       "agrupados pela data com): a aba MINHA CARTEIRA "
+                       "mostra só o que os tickers que você MANTÉM hoje "
+                       "anunciaram; a aba TODOS mostra o mercado inteiro "
+                       "(dividendo, JCP, rendimento… de qualquer ticker "
+                       "com evento futuro gravado). O valor líquido da "
+                       "SUA posição fica na 📅 Agenda da Carteira.",
         }
-        today = date.today()
+        today = date.today().isoformat()
 
-        def _build(items: list[dict[str, Any]],
-                  tab_key: str = "") -> dict[str, Any]:
-            items.sort(key=lambda x: x["sort"])
-            # [v2.1.6] THE FULL LIST (the user's ask: every company on
-            # the widget — the "+N outras empresas" cap hid exactly
-            # what the card exists to list). The card's own scroll
-            # area owns the height.
-            tab: dict[str, Any] = {
-                "key": tab_key, "label": "",
-                "items": [{"flag": i["flag"], "code": i["code"],
-                           "value_br": i["value_br"],
-                           "due_br": i["due_br"]} for i in items]}
-            if not items:
-                tab["empty"] = (
-                    "Nenhuma empresa que você MANTÉM tem entrega no radar "
-                    "— só o que você possui HOJE aparece nesta aba."
-                    if tab_key == "mine" else
-                    "Nenhuma empresa com dados CVM no radar — sincronize "
-                    "as fontes CVM (ITR/DFP) na página Sincronização.")
-            return tab
-
-        # ── tab 1: MINHA CARTEIRA — the currently-OWNED tickers only ──
-        try:
-            mine_tickers = sorted(HomeService._held_tickers())
-        except Exception:
-            mine_tickers = []
-        from data_sources.cvm._db import connect_dfp, connect_itr
-        try:
-            itr_conn = connect_itr(read_only=True)
-        except Exception:
-            itr_conn = None
-        try:
-            dfp_conn = connect_dfp(read_only=True)
-        except Exception:
-            dfp_conn = None
-        try:
-            if itr_conn or dfp_conn:
-                mine_items = HomeService._dfp_alert_walk(
-                    itr_conn, dfp_conn, mine_tickers, today)
-                mine_tab = _build(mine_items, "mine")
-                mine_tab["label"] = "Minha carteira"
-                card["tabs"].append(mine_tab)
-
-            # ── tab 2: TODOS — the batch walk over the ticker bridge ──
-            # No per-ticker resolve (the per-ticker walk over the whole
-            # B3 universe would be thousands of resolve chains): TWO SQL
-            # queries carry the per-CNPJ last-filed periods, the bridge's
-            # ticker_map maps CNPJ → tickers, and the same pure deadline
-            # ladder computes each ticker's next statutory date.
-            all_items: list[dict[str, Any]] = []
-            try:
-                from data_sources.cvm._db import connect_bridge
-                bconn = connect_bridge(read_only=True)
-                try:
-                    tick_map = [dict(r) for r in bconn.execute(
-                        "SELECT ticker, cnpj FROM ticker_map "
-                        "ORDER BY ticker").fetchall()]
-                finally:
-                    bconn.close()
-            except Exception:
-                tick_map = []
-            # [v2.1.5] the user's ask — the TODOS tab only counts
-            # companies that are B3 AÇÕES: the B3 instruments table's
-            # own classification (Segmento B3 = EQUITY-CASH · Mercado =
-            # MERCADO A VISTA · Categoria = SHARES). Without this the
-            # batch walk alarmed statutory deadlines for every CVM
-            # registrant the ticker bridge maps (FIIs, ETFs, BDRs and
-            # off-B3 names that never file ITR/DFP as listed stocks).
-            # [v2.1.6] openai 12 — THE UNION, NEVER FAIL-OPEN. Two
-            # holes closed: (a) an EMPTY/unavailable instruments DB
-            # used to SKIP the filter entirely (the TODOS tab showed
-            # the unfiltered universe — the user's report); (b) a
-            # PARTIALLY-synced instruments DB under-filtered to its
-            # own fragment. Both sources now UNION — either one proving
-            # a ticker traded as a B3 ação (the instruments trio or a
-            # cotahist bdi-2 print — the user's own synced cotahist)
-            # puts it in; the filter only lifts when BOTH sources are
-            # unreadable.
-            b3_stocks: set[str] = set()
-            b3_readable = False
-            try:
-                from data_sources.b3.api.catalog import connect as \
-                    _b3_connect
-                iconn = _b3_connect("instruments", read_only=True)
-                try:
-                    b3_stocks |= {
-                        str(r[0] or "").upper() for r in iconn.execute(
-                            "SELECT DISTINCT TckrSymb FROM instruments"
-                            " WHERE SctyCtgyNm = 'SHARES'"
-                            "   AND SgmtNm = 'EQUITY-CASH'"
-                            "   AND MktNm = 'MERCADO A VISTA'").fetchall()}
-                    b3_readable = True
-                finally:
-                    iconn.close()
-            except Exception:
-                pass
-            # [v2.1.8] openai 1.2 — THE READABILITY, NOT THE COUNT:
-            # two readable-but-EMPTY sources (an instruments DB that
-            # opens but carries no SHARES rows + a synced cotahist
-            # with no bdi-2 prints) used to lift the filter entirely
-            # — the empty union read as "no data" and the TODOS tab
-            # showed the whole CVM universe. The filter now rides
-            # whenever EITHER source ANSWERED: an empty union is a
-            # real (empty) B3-ações universe, only both being
-            # UNREADABLE lifts the filter.
-            _cot_stocks = HomeService._b3_stocks_by_cotahist()
-            if _cot_stocks is not None:
-                b3_stocks |= _cot_stocks
-                b3_readable = True
-            if b3_readable:
-                tick_map = [tm for tm in tick_map
-                            if str(tm.get("ticker") or "").upper()
-                            in b3_stocks]
-            by_cnpj_itr: dict[str, str] = {}
-            by_cnpj_dfp: dict[str, str] = {}
-            itr_fil: dict[str, str] = {}
-            try:
-                if itr_conn:
-                    for r in itr_conn.execute(
-                            "SELECT e.cnpj AS cnpj, MAX(c.data_fim_exerc) "
-                            "AS fim, COUNT(DISTINCT c.id_empresa) AS n "
-                            "FROM contas c JOIN empresas e "
-                            "ON e.id = c.id_empresa GROUP BY e.cnpj"):
-                        if r[1]:
-                            by_cnpj_itr[str(r[0] or "")] = str(r[1])
-                            itr_fil[str(r[0] or "")] = True
-            except Exception:
-                pass
-            try:
-                if dfp_conn:
-                    for r in dfp_conn.execute(
-                            "SELECT e.cnpj AS cnpj, MAX(c.data_fim_exerc) "
-                            "AS fim FROM contas c JOIN empresas e "
-                            "ON e.id = c.id_empresa GROUP BY e.cnpj"):
-                        if r[1]:
-                            by_cnpj_dfp[str(r[0] or "")] = str(r[1])
-            except Exception:
-                pass
-            for tm in tick_map:
-                tk = str(tm.get("ticker") or "")
-                cnpj = str(tm.get("cnpj") or "")
-                if not tk or not cnpj:
-                    continue
-                next_ = HomeService._dfp_next_deadline(
-                    by_cnpj_itr.get(cnpj, ""), by_cnpj_dfp.get(cnpj, ""),
-                    bool(itr_fil.get(cnpj)), today)
-                if next_ is None:
-                    continue
-                deadline, doc, label = next_
-                days = (deadline - today).days
-                iso = deadline.isoformat()
-                # [v2.1.7] THE DATE FIRST (the same rework the mine walk
-                # got): value = the estimated release date; the countdown
-                # rides the muted slot.
-                all_items.append({
-                    "flag": "🧾" if doc == "DFP" else "📊",
-                    "code": f"{tk} · {label}",
-                    "value_br": f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}",
-                    "due_br": (f"em {days}d" if days > 0 else "hoje"),
-                    "sort": (iso, tk),
-                })
-            all_tab = _build(all_items, "all")
-            all_tab["label"] = "Todos"
-            card["tabs"].append(all_tab)
-        finally:
-            for c in (itr_conn, dfp_conn):
-                try:
-                    if c:
-                        c.close()
-                except Exception:
-                    pass
-        return card
-
-    @staticmethod
-    def _dfp_next_deadline(last_itr: str, last_dfp: str, files_itr: bool,
-                           today: date) -> tuple[date, str, str] | None:
-        """[v2.1.4] The PURE statutory ladder (extracted from the walk
-        so the TODOS tab can compute deadlines WITHOUT a per-ticker
-        resolve): the next ITR/DFP deadline given the last filed periods
-        — the same rules the walk applies (an already-filed report never
-        alarms; a non-ITR filer's DFP-only calendar)."""
-        y = today.year
-        cands: list[tuple[str, str, date, date]] = []
-        for qe in (date(y, 3, 31), date(y, 6, 30), date(y, 9, 30),
-                   date(y + 1, 3, 31), date(y + 1, 6, 30),
-                   date(y + 1, 9, 30)):
-            # [v2.1.7] the labels ship FULLY-QUALIFIED ("ITR 3T26" ·
-            # "DFP 2026") — the rows print them as-is (the v2.1.4 code
-            # printed "· {doc} {label}" on top of an already-qualified
-            # DFP label and read "DFP DFP 2026").
-            cands.append(("ITR", f"ITR {qe.month // 3}T{str(qe.year)[-2:]}",
-                          qe, qe + timedelta(days=45)))
-        for ye in (date(y - 1, 12, 31), date(y, 12, 31)):
-            cands.append(("DFP", f"DFP {ye.year}", ye,
-                          ye + timedelta(days=90)))
-        best: tuple[date, str, str] | None = None
-        for doc, label, period_end, deadline in cands:
-            if deadline < today:
-                continue
-            if doc == "ITR" and not files_itr:
-                continue
-            if doc == "ITR" and last_itr and \
-                    period_end.isoformat() <= last_itr:
-                continue
-            if doc == "DFP" and last_dfp and \
-                    period_end.isoformat() <= last_dfp:
-                continue
-            if best is None or deadline < best[0]:
-                best = (deadline, doc, label)
-        return best
-
-    # [v2.1.7] hoisted from the walk so the 🧾 Últimas card reads the
-    # same per-ticker resolve pair (one definition, no forked reads).
-    @staticmethod
-    def _cvm_last_end(conn, ticker: str) -> str:
-        """The ticker's LAST filed period end in one CVM DB ("" = none)."""
-        try:
-            from data_sources.cvm._bridge import resolve_company
-            ids, _name = resolve_company(conn, ticker, auto_sync=False)
-            if not ids:
-                return ""
-            marks = ",".join("?" for _ in ids)
-            row = conn.execute(
-                f"SELECT MAX(data_fim_exerc) FROM contas "
-                f"WHERE id_empresa IN ({marks})", tuple(ids)).fetchone()
-            return str(row[0] or "") if row else ""
-        except Exception:
-            return ""
-
-    @staticmethod
-    def _cvm_has_itr(itr_conn, ticker: str) -> bool:
-        """Whether the ticker ever filed an ITR (the quarterly filer test)."""
-        if not itr_conn:
-            return False
-        try:
-            from data_sources.cvm._bridge import resolve_company
-            ids, _name = resolve_company(itr_conn, ticker, auto_sync=False)
-            if not ids:
-                return False
-            marks = ",".join("?" for _ in ids)
-            row = itr_conn.execute(
-                f"SELECT 1 FROM contas WHERE id_empresa IN ({marks}) "
-                f"LIMIT 1", tuple(ids)).fetchone()
-            return bool(row)
-        except Exception:
-            return False
-
-    @staticmethod
-    def _dfp_alert_walk(itr_conn, dfp_conn, tickers: list[str],
-                        today: date) -> list[dict[str, Any]]:
-        """[v2.1.3] The held-tickers deadline walk (unchanged rules):
-        one next statutory deadline per company."""
-        items: list[dict[str, Any]] = []
-        for tk in tickers:
-            last_itr = (HomeService._cvm_last_end(itr_conn, tk)
-                        if itr_conn else "")
-            last_dfp = (HomeService._cvm_last_end(dfp_conn, tk)
-                        if dfp_conn else "")
-            if not last_dfp and not last_itr:
-                continue        # no CVM data at all — not an equities filer
-            files_itr = HomeService._cvm_has_itr(itr_conn, tk)
-            next_ = HomeService._dfp_next_deadline(
-                last_itr, last_dfp, files_itr, today)
-            if next_ is None:
-                continue
-            deadline, doc, label = next_
-            days = (deadline - today).days
-            iso = deadline.isoformat()
-            # [v2.1.7] THE DATE FIRST (the user's ask: "we need date of
-            # estimated release of financial statements not time untill
-            # 31/03/2027") — the mono value column reads the ESTIMATED
-            # RELEASE DATE itself; the days-until countdown moved to the
-            # muted right slot (still one glance, no longer the headline).
-            items.append({
-                "flag": "🧾" if doc == "DFP" else "📊",
-                "code": f"{tk} · {label}",
-                "value_br": f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}",
-                "due_br": (f"em {days}d" if days > 0 else "hoje"),
-                "sort": (iso, tk),
-            })
-        return items
-
-    # ── [v2.1.7] 🧾 ÚLTIMAS DEMONSTRAÇÕES — the mirror of the 📅 Próximas
-    #    card (the user's ask: "we can add new widget for last financil
-    #    statements as well, the last ones released"): each company's
-    #    MOST RECENT FILED period (ITR or DFP — whichever ended later),
-    #    newest period first. The exercise-end date is the best recency
-    #    proxy the CVM databases carry (they hold no filing timestamp) —
-    #    the tooltip says so honestly. Rows read TICKER · ITR 3T26 |
-    #    30/09/2026 | próx. até dd/mm/aa (the same statutory ladder).
-    @staticmethod
-    def _dfp_period_label(doc: str, iso_end: str) -> str:
-        """ITR quarter label ("3T26") / DFP year label ("DFP 2026")."""
-        try:
-            y, m = int(iso_end[:4]), int(iso_end[5:7])
-        except (ValueError, IndexError):
-            return doc
-        if doc == "DFP":
-            return f"DFP {y}"
-        return f"ITR {(m + 2) // 3}T{str(y)[-2:]}"
-
-    @staticmethod
-    def _dfp_last_card() -> dict[str, Any]:
-        card: dict[str, Any] = {
-            "key": "dfp_last", "title": "🧾 Últimas demonstrações",
-            "subtitle": "Últimos períodos entregues · mais recentes primeiro",
-            "href": "/webui/carteira",
-            "tabs": [],
-            "empty": "Nenhuma demonstração entregue no radar — os "
-                     "períodos mais recentes de cada empresa aparecem "
-                     "aqui.",
-            "tooltip": "O período MAIS RECENTE que cada empresa entregou "
-                       "(ITR ou DFP — o que terminou por último), o mais "
-                       "recente primeiro: a aba MINHA CARTEIRA só o que "
-                       "você MANTÉM hoje; a aba TODOS as ações da B3 com "
-                       "dados CVM. O banco CVM não grava a data de "
-                       "entrega — a recência lê o FIM do período "
-                       "entregue (o 3T26 é o mais recente até que o DFP "
-                       "2026 chegue). A data da DIREITA é o próximo "
-                       "prazo regulamentar da mesma empresa.",
-        }
-        today = date.today()
-
-        def _row(tk: str, doc: str, iso_end: str,
-                 next_: tuple[date, str, str] | None) -> dict[str, Any]:
-            nd = next_ or (None, None, None)
-            nxt = ""
-            if nd[0] is not None:
-                ni = nd[0].isoformat()
-                nxt = (f"próx. {ni[8:10]}/{ni[5:7]}/{ni[2:4]} · "
-                       + (f"{(nd[0] - today).days}d"
-                          if (nd[0] - today).days > 0 else "hoje"))
+        def _row(tk: str, ev: dict[str, Any]) -> dict[str, Any] | None:
+            rate = ev.get("rate")
+            if rate is None:
+                return None
+            ex = str(ev.get("ex_date") or "")
+            pay = str(ev.get("pay_date") or "")
+            # upcoming = entitlement (data com) or payment still to come
+            if not ((ex and ex >= today) or (pay and pay >= today)):
+                return None
+            tkey = str(ev.get("type_key") or "")
+            tlabel = HomeService._PROV_SHORT_TYPE.get(tkey, "OUTROS")
+            dpa = (fmt_num(rate, decimals=4 if rate < 1 else 2))
+            # [v2.1.7] the row reads the ACTIONABLE date (a past ex-date
+            # with a future payment reads "paga dd/mm"); the sort too.
+            if ex and ex >= today:
+                due, sort_date = f"com {_fmt_date(ex)}", ex
+            elif pay:
+                due, sort_date = f"paga {_fmt_date(pay)}", pay
+            else:
+                due, sort_date = "anunciado", ""
             return {
-                "flag": "🧾" if doc == "DFP" else "📊",
-                "code": f"{tk} · {HomeService._dfp_period_label(doc, iso_end)}",
-                "value_br": f"{iso_end[8:10]}/{iso_end[5:7]}/{iso_end[:4]}",
-                "due_br": nxt or "—",
-                "sort": (_date_desc_key(iso_end), tk),
+                "flag": "💰",
+                "code": f"{tk} · {tlabel}",
+                "value_br": f"R$ {dpa}",
+                "due_br": due,
+                "sort": (sort_date, tk, tkey),
             }
 
-        # ── tab 1: MINHA CARTEIRA — the held tickers' latest filings ──
+        # ── tab 1: MINHA CARTEIRA — the held tickers' own events ──
+        # [v2.1.9] the SHARED OFFLINE walk: one service for both cards,
+        # each ticker walked ONCE per 60s (the v2.1.7 pair walked one
+        # fresh service per ticker per card — the 30s grid).
+        mine: list[dict[str, Any]] = []
         try:
-            mine_tickers = sorted(HomeService._held_tickers())
-        except Exception:
-            mine_tickers = []
-        from data_sources.cvm._db import connect_dfp, connect_itr
-        itr_conn = dfp_conn = None
-        try:
-            try:
-                itr_conn = connect_itr(read_only=True)
-            except Exception:
-                itr_conn = None
-            try:
-                dfp_conn = connect_dfp(read_only=True)
-            except Exception:
-                dfp_conn = None
-            mine: list[dict[str, Any]] = []
-            if itr_conn or dfp_conn:
-                for tk in mine_tickers:
-                    last_itr = (HomeService._cvm_last_end(itr_conn, tk)
-                                if itr_conn else "")
-                    last_dfp = (HomeService._cvm_last_end(dfp_conn, tk)
-                                if dfp_conn else "")
-                    if not last_itr and not last_dfp:
-                        continue
-                    doc, iso_end = (
-                        ("ITR", last_itr) if last_itr >= last_dfp
-                        else ("DFP", last_dfp))
-                    files_itr = (HomeService._cvm_has_itr(itr_conn, tk)
-                                 if itr_conn else False)
-                    next_ = HomeService._dfp_next_deadline(
-                        last_itr, last_dfp, files_itr, today)
-                    mine.append(_row(tk, doc, iso_end, next_))
-            mine.sort(key=lambda x: x["sort"])
-            mine_tab: dict[str, Any] = {"key": "mine",
-                                        "label": "Minha carteira",
-                                        "items": mine}
-            if not mine:
-                mine_tab["empty"] = (
-                    "Nenhuma empresa que você MANTÉM tem entrega gravada "
-                    "— só o que você possui HOJE aparece nesta aba.")
-            card["tabs"].append(mine_tab)
-
-            # ── tab 2: TODOS — the market's latest filings, batch ──
-            # (the same ticker_map + by-CNPJ walk the 📅 Próximas TODOS
-            # tab runs; the B3-ações union filter applies identically.)
-            try:
-                from data_sources.cvm._db import connect_bridge
-                bconn = connect_bridge(read_only=True)
+            svc = _proventos_service()
+            for tk in sorted(HomeService._held_tickers()):
                 try:
-                    tick_map = [dict(r) for r in bconn.execute(
-                        "SELECT ticker, cnpj FROM ticker_map "
-                        "ORDER BY ticker").fetchall()]
-                finally:
-                    bconn.close()
-            except Exception:
-                tick_map = []
-            b3_stocks: set[str] = set()
-            b3_readable = False
-            try:
-                from data_sources.b3.api.catalog import connect as \
-                    _b3_connect
-                iconn = _b3_connect("instruments", read_only=True)
-                try:
-                    b3_stocks |= {
-                        str(r[0] or "").upper() for r in iconn.execute(
-                            "SELECT DISTINCT TckrSymb FROM instruments"
-                            " WHERE SctyCtgyNm = 'SHARES'"
-                            "   AND SgmtNm = 'EQUITY-CASH'"
-                            "   AND MktNm = 'MERCADO A VISTA'").fetchall()}
-                    b3_readable = True
-                finally:
-                    iconn.close()
-            except Exception:
-                pass
-            # [v2.1.8] openai 1.2 — THE READABILITY, NOT THE COUNT:
-            # two readable-but-EMPTY sources (an instruments DB that
-            # opens but carries no SHARES rows + a synced cotahist
-            # with no bdi-2 prints) used to lift the filter entirely
-            # — the empty union read as "no data" and the TODOS tab
-            # showed the whole CVM universe. The filter now rides
-            # whenever EITHER source ANSWERED: an empty union is a
-            # real (empty) B3-ações universe, only both being
-            # UNREADABLE lifts the filter.
-            _cot_stocks = HomeService._b3_stocks_by_cotahist()
-            if _cot_stocks is not None:
-                b3_stocks |= _cot_stocks
-                b3_readable = True
-            if b3_readable:
-                tick_map = [tm for tm in tick_map
-                            if str(tm.get("ticker") or "").upper()
-                            in b3_stocks]
-            by_cnpj_itr: dict[str, str] = {}
-            by_cnpj_dfp: dict[str, str] = {}
-            itr_fil: dict[str, bool] = {}
-            try:
-                if itr_conn:
-                    for r in itr_conn.execute(
-                            "SELECT e.cnpj AS cnpj, MAX(c.data_fim_exerc) "
-                            "AS fim, COUNT(DISTINCT c.id_empresa) AS n "
-                            "FROM contas c JOIN empresas e "
-                            "ON e.id = c.id_empresa GROUP BY e.cnpj"):
-                        if r[1]:
-                            by_cnpj_itr[str(r[0] or "")] = str(r[1])
-                            itr_fil[str(r[0] or "")] = True
-            except Exception:
-                pass
-            try:
-                if dfp_conn:
-                    for r in dfp_conn.execute(
-                            "SELECT e.cnpj AS cnpj, MAX(c.data_fim_exerc) "
-                            "AS fim FROM contas c JOIN empresas e "
-                            "ON e.id = c.id_empresa GROUP BY e.cnpj"):
-                        if r[1]:
-                            by_cnpj_dfp[str(r[0] or "")] = str(r[1])
-            except Exception:
-                pass
-            all_items: list[dict[str, Any]] = []
-            for tm in tick_map:
-                tk = str(tm.get("ticker") or "")
-                cnpj = str(tm.get("cnpj") or "")
-                if not tk or not cnpj:
-                    continue
-                last_itr = by_cnpj_itr.get(cnpj, "")
-                last_dfp = by_cnpj_dfp.get(cnpj, "")
-                if not last_itr and not last_dfp:
-                    continue
-                doc, iso_end = (
-                    ("ITR", last_itr) if last_itr >= last_dfp
-                    else ("DFP", last_dfp))
-                next_ = HomeService._dfp_next_deadline(
-                    last_itr, last_dfp, bool(itr_fil.get(cnpj)), today)
-                all_items.append(_row(tk, doc, iso_end, next_))
-            all_items.sort(key=lambda x: x["sort"])
-            all_tab: dict[str, Any] = {"key": "all", "label": "Todos",
-                                       "items": all_items}
-            if not all_items:
-                all_tab["empty"] = (
-                    "Nenhuma empresa com dados CVM no radar — sincronize "
-                    "as fontes CVM (ITR/DFP) na página Sincronização.")
-            card["tabs"].append(all_tab)
-        finally:
-            for c in (itr_conn, dfp_conn):
-                try:
-                    if c:
-                        c.close()
+                    for ev in svc.events_for(tk, offline=True):
+                        r = _row(tk, ev)
+                        if r:
+                            mine.append(r)
                 except Exception:
-                    pass
+                    continue
+        except Exception:
+            mine = []
+        mine.sort(key=lambda x: x["sort"])
+        # ── tab 2: TODOS — every ticker's upcoming events (B3 + DDM) ──
+        all_rows: list[dict[str, Any]] = []
+        try:
+            from webui.services.proventos import ProventosService
+            from webui.services.proventos import _TYPES
+            from data_sources.b3.dividends.catalog import connect
+            conn = connect(read_only=True)
+            try:
+                rows = [dict(r) for r in conn.execute(
+                    "SELECT ticker, label, isin_code, approved_on, "
+                    "       last_date_prior, payment_date, rate, related_to "
+                    "FROM cash_dividends "
+                    # [v2.1.5] the two INDEPENDENT future conditions
+                    # (a dividend already earned but not yet paid never
+                    # reached the TODOS tab under the old COALESCE).
+                    "WHERE (last_date_prior >= ?) OR (payment_date >= ?)",
+                    (today, today)).fetchall()]
+            finally:
+                conn.close()
+            groups: dict[tuple, list[dict]] = {}
+            order: list[tuple] = []
+            for r in rows:
+                key = (r.get("ticker"), r.get("label"), r.get("approved_on"),
+                       r.get("last_date_prior"), r.get("payment_date"),
+                       r.get("related_to"))
+                if key not in groups:
+                    groups[key] = []
+                    order.append(key)
+                groups[key].append(r)
+            b3_seen: set[tuple] = set()
+            for key in order:
+                grp = groups[key]
+                tk = str(key[0] or "")
+                keep = (ProventosService._pick_class_row(grp, tk)
+                        if len(grp) > 1 else grp[0])
+                label_raw = (keep.get("label") or "").strip().upper()
+                tkey = _TYPES.get(label_raw, ("", "outros"))[1]
+                rate = keep.get("rate")
+                try:
+                    rate = float(rate) if rate is not None else None
+                except (TypeError, ValueError):
+                    rate = None
+                ex = str(keep.get("last_date_prior") or "")
+                pay = str(keep.get("payment_date") or "")
+                if rate is None or not tk:
+                    continue
+                if not ((ex and ex >= today) or (pay and pay >= today)):
+                    continue
+                b3_seen.add((tk, tkey, ex))
+                all_rows.append({
+                    "ticker": tk, "type_key": tkey, "rate": rate,
+                    "ex": ex, "pay": pay})
+            # the DDM agenda twins (the second source the per-ticker walk
+            # merges — no per-ticker walk here, so the merge is inline)
+            try:
+                from data_sources.ddm.dividends.catalog import \
+                    connect as ddm_connect
+                dconn = ddm_connect(read_only=True)
+                try:
+                    drows = [dict(r) for r in dconn.execute(
+                        "SELECT ticker, tipo, value, record_date, ex_date, "
+                        "       payment_date FROM dividends "
+                        "WHERE (COALESCE(ex_date, record_date) >= ?) "
+                        "   OR (payment_date >= ?)",
+                        (today, today)).fetchall()]
+                finally:
+                    dconn.close()
+                for r in drows:
+                    tk = str(r.get("ticker") or "")
+                    tipo = (r.get("tipo") or "").strip()
+                    tmap = {"Dividendo": "div", "JCP": "jcp",
+                            "Rendimento": "rend",
+                            "Atualização Monetária": "at_monetaria",
+                            "Restituição": "rest"}
+                    tkey = tmap.get(tipo, "outros")
+                    try:
+                        rate = float(r.get("value"))
+                    except (TypeError, ValueError):
+                        continue
+                    ex = str(r.get("ex_date") or r.get("record_date") or "")[:10]
+                    pay = str(r.get("payment_date") or "")[:10]
+                    if not tk or rate is None:
+                        continue
+                    if not ((ex and ex >= today) or (pay and pay >= today)):
+                        continue
+                    # dedupe against the B3 rows (the 5-day rule)
+                    dup = any(tk == s[0] and tkey == s[1]
+                              and s[2] and ex and abs(
+                                  (date.fromisoformat(s[2]) -
+                                   date.fromisoformat(ex)).days) <= 5
+                              for s in b3_seen)
+                    if dup:
+                        continue
+                    all_rows.append({
+                        "ticker": tk, "type_key": tkey, "rate": rate,
+                        "ex": ex, "pay": pay})
+            except Exception:
+                pass
+            all_rows = sorted(all_rows,
+                              key=lambda r: (
+                                  # [v2.1.7] the actionable date owns the
+                                  # sort (a past-ex/future-pay record
+                                  # sorts by its PAYMENT, not its past ex).
+                                  (r["ex"]
+                                   if (r["ex"] and r["ex"] >= today) else
+                                   (r["pay"] or r["ex"])),
+                                  r["ticker"]))
+        except Exception:
+            all_rows = []
+        for tab_key, label, rows in (("mine", "Minha carteira", mine),
+                                     ("all", "Todos", [])):
+            if tab_key == "all":
+                rows = [{
+                    "flag": "💰",
+                    "code": f"{r['ticker']} · "
+                            + HomeService._PROV_SHORT_TYPE.get(
+                                r["type_key"], "OUTROS"),
+                    "value_br": "R$ " + fmt_num(
+                        r["rate"], decimals=4 if r["rate"] < 1 else 2),
+                    # [v2.1.7] the actionable-date read (com when the ex
+                    # is still ahead, paga when only the credit remains).
+                    "due_br": ((f"com {_fmt_date(r['ex'])}"
+                                if (r["ex"] and r["ex"] >= today)
+                                else (f"paga {_fmt_date(r['pay'])}"
+                                      if r["pay"] else "anunciado"))),
+                } for r in all_rows]
+            # [v2.1.6] THE FULL LIST (the card's own scroll area owns
+            # the height; the count rides the tab for the badge).
+            tab: dict[str, Any] = {"key": tab_key, "label": label,
+                                   "items": rows}
+            if not rows:
+                tab["empty"] = (
+                    "Nenhum provento anunciado para os tickers que você "
+                    "MANTÉM — a aba TODOS mostra o mercado inteiro."
+                    if tab_key == "mine" else
+                    "Nenhum provento futuro gravado — sincronize a fonte "
+                    "dividendos (B3) na página Sincronização.")
+            card["tabs"].append(tab)
         return card
+
+    @staticmethod
+    def _prov_last_card() -> dict[str, Any]:
+        """💰 Últimos proventos — RESTORED [v2.1.9] (offline + shared;
+        see _prov_alert_card). The recent-credits twin: the 30-day
+        payment window, the most recent credit first, the same two
+        tabs (MINHA CARTEIRA / TODOS — B3 + DDM straight from SQLite).
+        """
+        card: dict[str, Any] = {
+            "key": "prov_last", "title": "💰 Últimos proventos",
+            "subtitle": "Pagos nos últimos 30 dias · mais recentes primeiro",
+            "href": "/webui/carteira",
+            "tabs": [],
+            "empty": "Nenhum provento pago nos últimos 30 dias — os "
+                     "créditos recentes aparecem aqui.",
+            "tooltip": "Os proventos PAGOS recentemente (janela de 30 "
+                       "dias, o crédito mais recente primeiro): a aba "
+                       "MINHA CARTEIRA lista o que os tickers que você "
+                       "MANTÉM hoje pagaram; a aba TODOS o mercado "
+                       "inteiro (dividendo, JCP, rendimento…). O valor "
+                       "líquido da SUA posição e o histórico completo "
+                       "ficam na 📅 Agenda e na aba Proventos da empresa.",
+        }
+        today = date.today()
+        window_start = (today - timedelta(
+            days=HomeService._PROV_LAST_WINDOW_DAYS)).isoformat()
+
+        def _row(tk: str, ev: dict[str, Any]) -> dict[str, Any] | None:
+            rate = ev.get("rate")
+            if rate is None:
+                return None
+            ex = str(ev.get("ex_date") or "")[:10]
+            pay = str(ev.get("pay_date") or "")[:10]
+            # the CREDIT date decides (pay when known, ex otherwise) —
+            # inside the window and already landed.
+            credit = pay or ex
+            if not credit or credit >= today.isoformat():
+                return None
+            if credit < window_start:
+                return None
+            tkey = str(ev.get("type_key") or "")
+            tlabel = HomeService._PROV_SHORT_TYPE.get(tkey, "OUTROS")
+            return {
+                "flag": "💰",
+                "code": f"{tk} · {tlabel}",
+                "value_br": "R$ " + fmt_num(
+                    rate, decimals=4 if rate < 1 else 2),
+                "due_br": (f"pago {_fmt_date(pay)}" if pay
+                           else f"com {_fmt_date(ex)}"),
+                "sort": (_date_desc_key(credit), tk, tkey),
+            }
+
+        # ── tab 1: MINHA CARTEIRA — the held tickers' recent credits ──
+        mine: list[dict[str, Any]] = []
+        try:
+            svc = _proventos_service()
+            for tk in sorted(HomeService._held_tickers()):
+                try:
+                    for ev in svc.events_for(tk, offline=True):
+                        r = _row(tk, ev)
+                        if r:
+                            mine.append(r)
+                except Exception:
+                    continue
+        except Exception:
+            mine = []
+        mine.sort(key=lambda x: x["sort"])
+
+        # ── tab 2: TODOS — the market's recent credits (B3 + DDM) ──
+        all_rows: list[dict[str, Any]] = []
+        try:
+            from data_sources.b3.dividends.catalog import connect
+            conn = connect(read_only=True)
+            try:
+                rows = [dict(r) for r in conn.execute(
+                    "SELECT ticker, label, isin_code, approved_on, "
+                    "       last_date_prior, payment_date, rate, related_to "
+                    "FROM cash_dividends "
+                    # the CREDIT (payment) date owns the window; rows
+                    # without one never read as "paid".
+                    "WHERE payment_date IS NOT NULL"
+                    "   AND payment_date < ? AND payment_date >= ?",
+                    (today.isoformat(), window_start)).fetchall()]
+            finally:
+                conn.close()
+            groups: dict[tuple, list[dict]] = {}
+            order: list[tuple] = []
+            for r in rows:
+                key = (r.get("ticker"), r.get("label"), r.get("approved_on"),
+                       r.get("last_date_prior"), r.get("payment_date"),
+                       r.get("related_to"))
+                if key not in groups:
+                    groups[key] = []
+                    order.append(key)
+                groups[key].append(r)
+            from webui.services.proventos import ProventosService, _TYPES
+            b3_seen: set[tuple] = set()
+            for key in order:
+                grp = groups[key]
+                tk = str(key[0] or "")
+                keep = (ProventosService._pick_class_row(grp, tk)
+                        if len(grp) > 1 else grp[0])
+                label_raw = (keep.get("label") or "").strip().upper()
+                tkey = _TYPES.get(label_raw, ("", "outros"))[1]
+                try:
+                    rate = float(keep.get("rate"))
+                except (TypeError, ValueError):
+                    continue
+                pay = str(keep.get("payment_date") or "")[:10]
+                ex = str(keep.get("last_date_prior") or "")[:10]
+                if not tk or not pay:
+                    continue
+                b3_seen.add((tk, tkey, pay))
+                all_rows.append({
+                    "ticker": tk, "type_key": tkey, "rate": rate,
+                    "ex": ex, "pay": pay})
+            # the DDM agenda twins (same window, same dedupe rule)
+            try:
+                from data_sources.ddm.dividends.catalog import \
+                    connect as ddm_connect
+                dconn = ddm_connect(read_only=True)
+                try:
+                    drows = [dict(r) for r in dconn.execute(
+                        "SELECT ticker, tipo, value, record_date, ex_date, "
+                        "       payment_date FROM dividends "
+                        "WHERE payment_date IS NOT NULL"
+                        "   AND payment_date < ? AND payment_date >= ?",
+                        (today.isoformat(), window_start)).fetchall()]
+                finally:
+                    dconn.close()
+                tmap = {"Dividendo": "div", "JCP": "jcp",
+                        "Rendimento": "rend",
+                        "Atualização Monetária": "at_monetaria",
+                        "Restituição": "rest"}
+                for r in drows:
+                    tk = str(r.get("ticker") or "")
+                    tkey = tmap.get((r.get("tipo") or "").strip(), "outros")
+                    try:
+                        rate = float(r.get("value"))
+                    except (TypeError, ValueError):
+                        continue
+                    pay = str(r.get("payment_date") or "")[:10]
+                    ex = str(r.get("ex_date") or r.get("record_date")
+                             or "")[:10]
+                    if not tk or not pay:
+                        continue
+                    dup = any(tk == s[0] and tkey == s[1]
+                              and abs((date.fromisoformat(s[2]) -
+                                       date.fromisoformat(pay)).days) <= 5
+                              for s in b3_seen)
+                    if dup:
+                        continue
+                    all_rows.append({
+                        "ticker": tk, "type_key": tkey, "rate": rate,
+                        "ex": ex, "pay": pay})
+            except Exception:
+                pass
+        except Exception:
+            all_rows = []
+        tab_all: list[dict[str, Any]] = []
+        for r in sorted(all_rows,
+                        key=lambda r: (_date_desc_key(r["pay"]),
+                                       r["ticker"])):
+            tab_all.append({
+                "flag": "💰",
+                "code": f"{r['ticker']} · " + HomeService._PROV_SHORT_TYPE
+                    .get(r["type_key"], "OUTROS"),
+                "value_br": "R$ " + fmt_num(
+                    r["rate"], decimals=4 if r["rate"] < 1 else 2),
+                "due_br": f"pago {_fmt_date(r['pay'])}",
+            })
+        for tab_key, label, rows in (("mine", "Minha carteira", mine),
+                                     ("all", "Todos", tab_all)):
+            tab: dict[str, Any] = {"key": tab_key, "label": label,
+                                   "items": rows}
+            if not rows:
+                tab["empty"] = (
+                    "Nenhum provento pago nos últimos 30 dias para os "
+                    "tickers que você MANTÉM — a aba TODOS mostra o "
+                    "mercado inteiro."
+                    if tab_key == "mine" else
+                    "Nenhum provento pago nos últimos 30 dias gravado — "
+                    "sincronize a fonte dividendos (B3) na página "
+                    "Sincronização.")
+            card["tabs"].append(tab)
+        return card
+
 
     # ── the landing payload ─────────────────────────────────────────────────
     def __init__(self) -> None:

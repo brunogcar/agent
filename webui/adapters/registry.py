@@ -329,6 +329,14 @@ def _register_builtins() -> None:
              family="options", label="Opções — Vol. Implícita")
     register("options:positions", _bind(OptionsService, "positions"),
              family="options", label="Opções — Posições")
+    # [v2.1.9] Evolução — the user's workbook ("PETR4 - 17.0") as a
+    # subtab: one row per retained RptDt — the strike médio COMPOSTO
+    # per side (Σ(strike × posições) / Σ(posições) — the workbook's PM
+    # C; the count-based simple PM is obsolete), the diff composta, the
+    # nº-de-séries razão and the 20-pregões ±2σ banda over the
+    # underlying's closes (open_positions_history in the query engine).
+    register("options:evolucao", _bind(OptionsService, "evolution"),
+             family="options", label="Opções — Evolução")
 
     # [v1.9] Acionistas — the reorganized shareholders dashboard (reference:
     # skills/cvm/shareholders static report + PETR4_shareholders_dashboard

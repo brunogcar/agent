@@ -46,6 +46,11 @@ from data_sources.b3.cotahist.derivatives_query import (
     volume_by_strike,
 )
 from data_sources.b3.api.query_engine import open_positions as _open_positions
+# [v2.1.9] the per-RptDt history (the Evolução subtab — the user's
+# workbook's daily row: one composite-medium snapshot per reporting date).
+from data_sources.b3.api.query_engine import (
+    open_positions_history as _open_positions_history,
+)
 from skills.b3.options.helpers import (
     format_brl,
     format_int,
@@ -983,6 +988,364 @@ class OptionsService:
             sec["sortable"] = True
             sec["pair_with_next"] = True  # CALL | PUT side by side
             sections.append(sec)
+
+        return {"ticker": tk, "status": "ok", "kpis": kpis,
+                "sections": sections}
+
+    # ── 6/6: Evolução ──────────────────────────────────────────────────────
+
+    # The rolling band window: the user's original Google formula takes
+    # the last 20 non-null closes (AVERAGE/STDEV.P of QUERY(... Limit
+    # 20)) — the workbook's AV/SD/UB/LB columns.
+    _BAND_WINDOW = 20
+
+    @staticmethod
+    def _rolling_band(closes: list[tuple[str, float]], upto: str
+                      ) -> tuple[float | None, float | None]:
+        """The workbook's AV/SD at date `upto`: the mean + population
+        stdev of the last ≤20 closes ON or before `upto` (ascending
+        input). Returns (av, sd) — sd None with fewer than 2 prints
+        (a single close has no dispersion; the band would degenerate
+        to a line)."""
+        win = [c for d, c in closes if d <= upto][-OptionsService._BAND_WINDOW:]
+        if not win:
+            return None, None
+        av = sum(win) / len(win)
+        if len(win) < 2:
+            return av, None
+        var = sum((c - av) ** 2 for c in win) / len(win)  # population σ
+        return av, var ** 0.5
+
+    def evolution(self, ticker: str) -> dict[str, Any]:
+        """[v2.1.9] THE EVOLUÇÃO SUBTAB — the user's workbook as a tab.
+
+        The user tracks PETR4's options POSITION MARKET in a Google
+        Sheet ("PETR4 - 17.0": the OPT sheet = one day's raw B3 open-
+        position report + the R1:U7 summary block; the Opções sheet =
+        one row per day). This subtab rebuilds that daily row from the
+        app's own synced data — one snapshot per RptDt retained in
+        derivatives.db (the history accrues one point per day the user
+        syncs b3_derivatives — the índices rank-matrix story):
+
+          Cotação     the underlying's close (cotahist)
+          PMC Calls   STRIKE MÉDIO COMPOSTO das calls =
+                      Σ(strike × posições) / Σ(posições)  — the original
+                      SUMPRODUCT((tipo="Call"), strike, TtlPos) /
+                      SUMIF(tipo="Call", TtlPos)
+          PMC Puts    the same for puts
+          Diff Comp   PMC Calls − PMC Puts
+          Razão       nº de séries calls / nº de séries puts
+          Banda       média dos últimos 20 fechamentos ± 2 desvios
+                      (the workbook's AV/SD/UB/LB — AVERAGE + STDEV.P
+                      of QUERY(últimos 20, Limit 20))
+
+        The count-based simple PM (the sheet's PM column — strike
+        average over the NUMBER of series) is deliberately NOT built:
+        the user's call — "we just add composite medium, the other
+        simpler one is obsolete".
+        """
+        tk = (ticker or "").upper()
+        u = _underlying(tk)
+
+        # ── the per-day position aggregates (derivatives.db history) ──
+        hist = _safe(_open_positions_history, underlying=u)
+        days = hist.get("days") or [] if hist.get("status") == "ok" else []
+        if not days:
+            return error_payload(
+                tk, "Sem histórico de posições — sincronize a fonte "
+                    "b3_derivatives (posição de opções da B3); o histórico "
+                    "cresce um ponto por dia sincronizado.")
+        instr_ok = bool(hist.get("instruments_ok"))
+
+        # ── the close series (cotahist) — the exact class first, then
+        #    the root's 4/3 candidates (the _fetch_spot_price order) ───
+        dates = [d["date"] for d in days]
+        try:
+            from datetime import timedelta as _td
+            band_from = (_dt.date.fromisoformat(dates[0])
+                         - _td(days=60)).isoformat()
+        except ValueError:
+            band_from = dates[0]
+        closes: list[tuple[str, float]] = []
+        close_tk = ""
+        from data_sources.b3.cotahist.query_engine import (
+            daily_closes as _daily_closes,
+        )
+        for cand in (tk, f"{u}4", f"{u}3"):
+            if not cand or cand == close_tk:
+                continue
+            res = _daily_closes([cand], band_from)
+            series = ((res.get("symbols") or {}).get(cand)
+                      if isinstance(res, dict) else None)
+            if series:
+                closes = sorted(series.items())
+                close_tk = cand
+                break
+
+        # per-snapshot rows: close ON/before the day + the rolling band
+        rows: list[dict[str, Any]] = []
+        for d in days:
+            day = d["date"]
+            close = None
+            for cd, c in closes:
+                if cd <= day:
+                    close = c
+                else:
+                    break
+            av, sd = (self._rolling_band(closes, day)
+                      if closes else (None, None))
+            cp, pp = d.get("call_pmc"), d.get("put_pmc")
+            ratio = (d["call_count"] / d["put_count"]
+                     if d.get("put_count") else None)
+            rows.append({
+                "date": day, "close": close,
+                "av": av, "sd": sd,
+                "ub": (av + 2 * sd) if (av is not None and sd is not None)
+                      else None,
+                "lb": (av - 2 * sd) if (av is not None and sd is not None)
+                      else None,
+                "call_count": d.get("call_count", 0),
+                "put_count": d.get("put_count", 0),
+                "call_pmc": cp, "put_pmc": pp,
+                "diff": (cp - pp) if (cp is not None and pp is not None)
+                        else None,
+                "ratio": ratio,
+                "joined_call": d.get("joined_call", 0),
+                "joined_put": d.get("joined_put", 0),
+            })
+        last = rows[-1]
+
+        # ── KPIs ──────────────────────────────────────────────────────
+        kpis = [
+            kpi("Strike médio Calls",
+                format_brl(last["call_pmc"]) if last["call_pmc"] else "-",
+                "COMPOSTO das calls: Σ(strike × posições) / Σ(posições) — "
+                "cada série pesada pelo seu interesse aberto (ref: "
+                + _fmt_date(last["date"]) + ")."),
+            kpi("Strike médio Puts",
+                format_brl(last["put_pmc"]) if last["put_pmc"] else "-",
+                "COMPOSTO das puts: Σ(strike × posições) / Σ(posições) — "
+                "o mesmo cálculo da coluna 'PM C' da planilha original "
+                "(ref: " + _fmt_date(last["date"]) + ")."),
+            kpi("Diferença composta",
+                format_brl(last["diff"]) if last["diff"] is not None
+                else "-",
+                "Strike médio composto das CALLS − o das PUTS. Valores "
+                "positivos = as posições em calls se concentram em "
+                "strikes mais altos (leitura bullish); negativos = puts "
+                "mais alto (bearish)."),
+            kpi("Cotação",
+                format_brl(last["close"]) if last["close"] else "-",
+                "Último fechamento do ativo-objeto em ou antes do "
+                "snapshot (" + close_tk + ", cotahist)." if close_tk else
+                "Último fechamento do ativo-objeto (cotahist)."),
+            kpi("Nº de séries",
+                (format_int(last["call_count"]) + " · "
+                 + format_int(last["put_count"])) if rows else "-",
+                "Séries com posição aberta (calls · puts) no último "
+                "snapshot — as mesmas contagens das colunas Call/Put "
+                "da planilha original."),
+            kpi("Banda ±2σ",
+                ((format_brl(last["ub"]) + " · " + format_brl(last["lb"]))
+                 if last["ub"] is not None else "-"),
+                "Média dos últimos 20 fechamentos ± 2 desvios-padrão "
+                "(populacional) — a banda UB/LB da planilha original "
+                "(AVERAGE + STDEV.P dos últimos 20 fechamentos)."),
+        ]
+
+        # ── honest disclosures (the accrual + the strike coverage) ────
+        notes: list[str] = []
+        if len(rows) == 1:
+            notes.append("⏳ Só UM snapshot por enquanto ("
+                         + _fmt_date(rows[0]["date"]) + ") — o snapshot "
+                         "de cada dia sincronizado já está sendo SALVO; "
+                         "sincronize a fonte b3_derivatives em outro dia "
+                         "e a evolução aparece aqui automaticamente.")
+        else:
+            notes.append(f"{len(rows)} snapshots ("
+                         + _fmt_date(rows[0]["date"]) + " → "
+                         + _fmt_date(rows[-1]["date"])
+                         + ") — cada sincronização da fonte b3_derivatives "
+                           "registra o snapshot do dia; a evolução cresce "
+                           "um ponto por dia sincronizado.")
+        tot_j = sum(r["joined_call"] + r["joined_put"] for r in rows)
+        tot_c = sum(r["call_count"] + r["put_count"] for r in rows)
+        if tot_c and tot_j < tot_c:
+            pct = tot_j / tot_c * 100.0
+            notes.append(f"Cobertura de strikes: {tot_j}/{tot_c} séries "
+                         f"({format_pct(pct / 100.0)}) — séries sem join "
+                         "no instruments.db ficam de fora do composto; "
+                         "sincronize a fonte b3_instruments para a "
+                         "cobertura completa.")
+        if not closes:
+            notes.append("Sem fechamentos do ativo-objeto no cotahist "
+                         "para o período — a linha de cotação e a banda "
+                         "±2σ precisam da fonte b3_cotahist; os strikes "
+                         "compostos seguem sozinhos.")
+        if not instr_ok:
+            notes.append("Sem strike por série (b3_instruments) — "
+                         "sincronize a base de instrumentos para o "
+                         "strike médio composto.")
+        note = " ".join(notes)
+
+        sections: list[dict[str, Any]] = []
+
+        # ── chart 1: the composite strikes × cotação + banda ────────
+        labels = [r["date"] for r in rows]
+        sec1 = chart_section(
+            f"Strike médio composto × Cotação — {u}",
+            {
+                "type": "line",
+                "data": {"labels": labels, "datasets": [
+                    {"label": "PMC Calls", "data": [r["call_pmc"]
+                                                   for r in rows],
+                     "borderColor": _COLOR_CALL, "pointRadius": 0,
+                     "tension": 0.15, "spanGaps": True},
+                    {"label": "PMC Puts", "data": [r["put_pmc"]
+                                                  for r in rows],
+                     "borderColor": _COLOR_PUT, "pointRadius": 0,
+                     "tension": 0.15, "spanGaps": True},
+                    {"label": "Cotação", "data": [r["close"] for r in rows],
+                     "borderColor": "#334155", "pointRadius": 0,
+                     "tension": 0.15, "spanGaps": True, "borderWidth": 2.5},
+                    {"label": "Banda +2σ", "data": [r["ub"] for r in rows],
+                     "borderColor": "#94a3b8", "borderDash": [6, 4],
+                     "borderWidth": 1, "pointRadius": 0, "tension": 0.15,
+                     "spanGaps": True},
+                    {"label": "Média 20 pregões", "data": [r["av"]
+                                                          for r in rows],
+                     "borderColor": "#94a3b8", "borderDash": [2, 3],
+                     "borderWidth": 1, "pointRadius": 0, "tension": 0.15,
+                     "spanGaps": True},
+                    {"label": "Banda −2σ", "data": [r["lb"] for r in rows],
+                     "borderColor": "#94a3b8", "borderDash": [6, 4],
+                     "borderWidth": 1, "pointRadius": 0, "tension": 0.15,
+                     "spanGaps": True},
+                ]},
+                "options": {"scales": {
+                    "y": {"title": {"display": True, "text": "R$"}},
+                }},
+            },
+            description=(
+                "O strike médio COMPOSTO por lado — Σ(strike × posições) / "
+                "Σ(posições), cada série pesada pelo seu interesse aberto "
+                "(a fórmula PM C da planilha do usuário; o PM simples, "
+                "por nº de séries, é obsoleto). Verdes = calls, "
+                "vermelhos = puts, linha escura = cotação do ativo-objeto; "
+                "cinza tracejado = média dos últimos 20 fechamentos e a "
+                "banda ±2 desvios (AV/UB/LB da planilha original)."
+                + (" " + note if note else "")
+            ),
+        )
+        sec1["price_range_selector"] = True
+        sections.append(sec1)
+
+        # ── chart 2: the composite difference (signed bars) ─────────
+        sections.append(chart_section(
+            f"Diferença composta (Calls − Puts) — {u}",
+            {
+                "type": "bar",
+                "data": {"labels": labels, "datasets": [
+                    {"label": "Diff composto",
+                     "data": [r["diff"] for r in rows],
+                     "backgroundColor": [
+                         _COLOR_CALL if (r["diff"] or 0) >= 0
+                         else _COLOR_PUT for r in rows],
+                     "borderWidth": 0},
+                ]},
+                "options": {"scales": {"y": {
+                    "title": {"display": True, "text": "R$"}}}},
+            },
+            description=(
+                "Strike médio composto das CALLS − o das PUTS, por dia "
+                "de snapshot (a coluna Diff Comp da planilha). Barras "
+                "verdes = as calls compostas acima das puts (posições "
+                "de compra concentram strikes maiores — leitura "
+                "bullish); vermelhas = puts acima (bearish)."
+            ),
+        ))
+
+        # ── chart 3: séries com posição + a razão (the P/C chart
+        #    pattern from Visão Geral, on the series counts) ───────────
+        sections.append(chart_section(
+            f"Séries com posição e razão Call/Put — {u}",
+            {
+                "type": "bar",
+                "data": {"labels": labels, "datasets": [
+                    {"label": "Séries Calls", "type": "bar",
+                     "data": [r["call_count"] for r in rows],
+                     "backgroundColor": _COLOR_CALL,
+                     "yAxisID": "y", "order": 3, "borderWidth": 0},
+                    {"label": "Séries Puts", "type": "bar",
+                     "data": [r["put_count"] for r in rows],
+                     "backgroundColor": _COLOR_PUT,
+                     "yAxisID": "y", "order": 2, "borderWidth": 0},
+                    {"label": "Razão séries", "type": "line",
+                     "data": [r["ratio"] for r in rows],
+                     "borderColor": _COLOR_RATIO,
+                     "backgroundColor": _COLOR_RATIO,
+                     "yAxisID": "y1", "order": 1,
+                     "pointRadius": 0, "pointHoverRadius": 3,
+                     "borderWidth": 1.5, "tension": 0.2, "spanGaps": True},
+                    {"label": "Referência (1,0)", "type": "line",
+                     "data": [1.0] * len(labels),
+                     "borderColor": _COLOR_REF,
+                     "borderDash": [6, 4], "borderWidth": 1.2,
+                     "yAxisID": "y1", "order": 0, "pointRadius": 0},
+                ]},
+                "options": {"scales": {
+                    "x": {"ticks": {"maxTicksLimit": 12}},
+                    "y": {"beginAtZero": True, "position": "left",
+                          "title": {"display": True,
+                                    "text": "Nº de séries"}},
+                    "y1": {"position": "right", "beginAtZero": True,
+                           "grid": {"drawOnChartArea": False},
+                           "title": {"display": True,
+                                     "text": "Razão (C/P)"}},
+                }},
+            },
+            description=(
+                "Séries com posição aberta (verde = calls, vermelha = "
+                "puts, eixo esquerdo) + a razão nº de séries calls / "
+                "puts (azul, eixo direito) — a razão das colunas "
+                "Call/Put da planilha original. Acima de 1,0 = mais "
+                "séries de calls que puts."
+            ),
+        ))
+
+        # ── the histórico table (newest first, sortable) ──────────────
+        hist_rows = []
+        for r in reversed(rows):
+            hist_rows.append([
+                _fmt_date(r["date"]),
+                format_brl(r["close"]) if r["close"] else "-",
+                format_int(r["call_count"]),
+                format_brl(r["call_pmc"]) if r["call_pmc"] else "-",
+                format_int(r["put_count"]),
+                format_brl(r["put_pmc"]) if r["put_pmc"] else "-",
+                format_value(r["ratio"], "ratio"),
+                format_brl(r["diff"]) if r["diff"] is not None else "-",
+                (format_brl(r["ub"]) + " · " + format_brl(r["lb"]))
+                if r["ub"] is not None else "-",
+            ])
+        tbl = table_section(
+            f"Histórico — snapshots por data — {u}",
+            ["Data", "Cotação", "Nº Calls", "Strike Calls (C)",
+             "Nº Puts", "Strike Puts (C)", "Razão séries",
+             "Diff composto", "Banda ±2σ"],
+            hist_rows,
+            description=(
+                "Uma linha por dia de snapshot no derivatives.db (mais "
+                "recentes primeiro). Strike (C) = strike médio COMPOSTO "
+                "— Σ(strike × posições) / Σ(posições); Razão = nº de "
+                "séries calls / puts; Banda = média 20 pregões ± 2 "
+                "desvios (UB · LB). Clique nos cabeçalhos para ordenar."
+                + (" " + note if note else "")
+            ),
+        )
+        tbl["sortable"] = True
+        tbl["collapsed"] = True
+        sections.append(tbl)
 
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections}

@@ -65,7 +65,7 @@ Data conventions (v1.8 fix1 / v1.9–v1.17 lineage):
 """
 from __future__ import annotations
 
-from datetime import datetime as _dt
+from datetime import date as _date, datetime as _dt, timedelta as _td
 from typing import Any
 
 from webui.adapters.contract import (
@@ -113,15 +113,139 @@ _C_BDR = "#94a3b8"
 
 # ── helpers ─────────────────────────────────────────────────────────────────
 def _agenda() -> list[dict[str, Any]] | None:
-    """The full agenda (Valor DESC); None on any failure."""
+    """The full agenda (Valor DESC); None on any failure.
+
+    [v2.1.9] THE BDR UNION — the DDM agenda page (checked live: 126
+    rows, ZERO *34 — payments of the current month, natives only)
+    does NOT carry BDR proventos, so the BDRs subtab read "Sem BDRs
+    na agenda" while the B3 dividends source DOES carry them (the
+    per-ticker b3-dividends sync answers for BDRs — MSFT34 et al).
+    The family's agenda is now DDM (the natives' window — payments
+    of the current month) ∪ the B3 cash_dividends BDR rows in a
+    comparable window (upcoming + the last 30 days), deduped by the
+    5-day/2% rule — every subtab (Visão Geral's counts, BDRs, Por
+    Empresa, Calendário) reads ONE coherent agenda.
+    """
     try:
         res = _dividends_list(order_by="value", direction="desc")
     except Exception:
-        return None
-    if res.get("status") != "ok":
-        return None
-    divs = res.get("dividends") or []
-    return divs or None
+        res = None
+    divs = (res or {}).get("dividends") if isinstance(res, dict) else None
+    if divs is None:
+        # an unreadable DDM source still answers None (the family's own
+        # error path) — the B3 union never masks a broken agenda
+        if isinstance(res, dict) and res.get("status") == "not_synced":
+            return None
+        divs = []
+    merged = list(divs) + _bdr_b3_union(
+        [d for d in divs if _is_bdr(d.get("ticker", ""))])
+
+    def _vkey(d: dict) -> float:
+        try:
+            return float(d.get("value") or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    merged.sort(key=_vkey, reverse=True)
+    return merged or None
+
+
+# [v2.1.9] the B3-side BDR window: upcoming + the last 30 days (the
+# DDM agenda's own "current month" window has no BDR twin; this window
+# shows the BDR payment stream — the recent credits and what's coming).
+_BDR_UNION_WINDOW_DAYS = 30
+
+
+def _bdr_b3_union(ddm_bdrs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The B3 cash_dividends BDR rows the DDM agenda misses.
+
+    Reads the b3-dividends source (the per-ticker sync the company page
+    fires) for *34/35/36 tickers, windows to upcoming + the last 30
+    days, dedupes the share classes (ProventosService._pick_class_row's
+    own rule) and the DDM rows themselves (the 5-day/2% merge rule the
+    per-ticker walk rides). Any failure answers [] — the DDM story
+    stays, never a broken page.
+    """
+    today = _date.today()
+    window = (today - _td(days=_BDR_UNION_WINDOW_DAYS)).isoformat()
+    try:
+        from data_sources.b3.dividends.catalog import \
+            connect as _b3_connect
+        conn = _b3_connect(read_only=True)
+        try:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT ticker, label, isin_code, approved_on, "
+                "       last_date_prior, payment_date, rate, related_to "
+                "FROM cash_dividends "
+                "WHERE (ticker LIKE '%34' OR ticker LIKE '%35' "
+                "   OR ticker LIKE '%36')"
+                "  AND ((payment_date IS NOT NULL AND payment_date >= ?)"
+                "    OR (last_date_prior IS NOT NULL"
+                "        AND last_date_prior >= ?))",
+                (window, window)).fetchall()]
+        finally:
+            conn.close()
+    except Exception:
+        return []
+    if not rows:
+        return []
+    from webui.services.proventos import _TYPES
+    from webui.services.proventos import ProventosService
+
+    groups: dict[tuple, list[dict]] = {}
+    order: list[tuple] = []
+    for r in rows:
+        key = (r.get("ticker"), r.get("label"), r.get("approved_on"),
+               r.get("last_date_prior"), r.get("payment_date"),
+               r.get("related_to"))
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(r)
+    out: list[dict[str, Any]] = []
+    for key in order:
+        grp = groups[key]
+        tk = str(key[0] or "")
+        keep = (ProventosService._pick_class_row(grp, tk)
+                if len(grp) > 1 else grp[0])
+        try:
+            rate = float(keep.get("rate"))
+        except (TypeError, ValueError):
+            continue
+        if not tk or rate is None:
+            continue
+        tipo = _TYPES.get((keep.get("label") or "").strip().upper(),
+                          ("Dividendo", "div"))[0]
+        ex = str(keep.get("last_date_prior") or "")[:10]
+        pay = str(keep.get("payment_date") or "")[:10]
+        # the DDM rows WIN on collision (the same 5-day/2% merge rule
+        # the per-ticker events walk rides — no double counting)
+        dup = False
+        for d in ddm_bdrs:
+            if str(d.get("ticker") or "").upper() != tk:
+                continue
+            d_ex = str(d.get("ex_date") or d.get("record_date") or "")[:10]
+            d_pay = str(d.get("payment_date") or "")[:10]
+            near = any(bool(a and b and abs((_date.fromisoformat(a)
+                    - _date.fromisoformat(b)).days) <= 5)
+                       for a, b in ((d_ex, ex), (d_pay, pay)) if a and b)
+            try:
+                dv = float(d.get("value"))
+                close_rate = abs(dv - rate) <= max(0.0005, abs(dv) * 0.02)
+            except (TypeError, ValueError):
+                close_rate = False
+            if near and (close_rate or d.get("value") is None):
+                dup = True
+                break
+        if dup:
+            continue
+        out.append({
+            "ticker": tk, "tipo": tipo, "value": rate,
+            "record_date": str(keep.get("approved_on") or "")[:10],
+            "ex_date": ex, "payment_date": pay,
+            "source": "b3",
+        })
+    return out
 
 
 def _plain_pct(v: float, decimals: int = 1) -> str:

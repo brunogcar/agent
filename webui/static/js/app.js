@@ -4919,6 +4919,12 @@ function valSectionsHtml(sections, panel) {
            '<div class="reg-title">' + valEsc(sec.title || '') + '</div></div>';
       if (sec.description) h += '<div class="val-desc">' + valEsc(sec.description) + '</div>';
       if (sec.price_range_selector) h += valRangeBarHtml();
+      // [v2.1.9] the índices drift chart's COMPANY SELECTOR (the user's
+      // ask: "add a box to select which companies i want from each index
+      // to show on the Evolução diária do rank") — every member rides
+      // the chart config (the movers visible, the rest hidden); the box
+      // flips per-member visibility client-side from the stashed chart.
+      if (sec.rank_selector) h += valRankSelHtml(sec.rank_selector);
       // [v2.0.10] The section's own chart height (px) — a server-side
       // ask ("increase the height of charts X and Y by 50%") that
       // rides as data instead of a new CSS rule per chart.
@@ -4989,6 +4995,169 @@ function valRangeBarHtml() {
   });
   return h + '</div>';
 }
+
+// ── [v2.1.9] THE ÍNDICES DRIFT SELECTOR — the checkbox box that picks
+// which members ride the Evolução diária do rank. The chart ships every
+// member (movers visible, others hidden at dataset level); the box flips
+// per-member visibility (chart.setDatasetVisibility) from the client, no
+// refetch, and keeps the pick in localStorage per index ("a escolha fica
+// guardada por índice"). The Padrão button restores the movers view.
+function valRankSelHtml(rs) {
+  var tickers = rs.tickers || [];
+  var movers = rs.movers || [];
+  var count = movers.length;
+  var h = '<div class="val-rank-sel" data-rs-key="' + valEsc(rs.key || '') + '"' +
+         ' data-rs-movers="' + valEsc(movers.join(',')) + '">' +
+    '<button type="button" class="range-btn val-rank-btn" onclick="valRankSelToggle(this)"' +
+    ' aria-expanded="false">🗂️ Empresas <span class="val-rank-count">' + count +
+    '</span> ▾</button>' +
+    '<div class="val-rank-panel" hidden>' +
+    '<input type="search" class="val-rank-search" placeholder="Buscar ticker…"' +
+    ' oninput="valRankSelSearch(this)">' +
+    '<div class="val-rank-list">';
+  tickers.forEach(function(tk, i) {
+    var on = movers.indexOf(tk) >= 0;
+    h += '<label class="val-rank-item" data-rs-tk="' + valEsc(tk) + '">' +
+      '<input type="checkbox" data-rs-tk="' + valEsc(tk) + '"' +
+      (on ? ' checked' : '') + ' onchange="valRankSelApply(this)">' +
+      '<span class="val-rank-tk">' + valEsc(tk) + '</span>' +
+      (on ? '<span class="val-rank-star" title="Um dos maiores movimentos (padrão)">★</span>' : '') +
+      '</label>';
+  });
+  h += '</div>' +
+    '<div class="val-rank-foot">' +
+    '<button type="button" class="range-btn" onclick="valRankSelDefault(this)">' +
+    'Padrão: ' + count + ' maiores movimentos</button>' +
+    '</div></div></div>';
+  return h;
+}
+
+function valRankSelChart(wrap) {
+  var card = wrap.closest('.chart-section');
+  return card ? card.querySelector('canvas') : null;
+}
+
+window.valRankSelToggle = function(btn) {
+  var wrap = btn.closest('.val-rank-sel');
+  if (!wrap) return;
+  var panel = wrap.querySelector('.val-rank-panel');
+  var open = panel.hasAttribute('hidden');
+  if (open) {
+    document.querySelectorAll('.val-rank-panel').forEach(function(p) {
+      if (p !== panel) p.setAttribute('hidden', '');
+    });
+    panel.removeAttribute('hidden');
+    var s = wrap.querySelector('.val-rank-search');
+    if (s) { s.value = ''; valRankSelFilterList(wrap, ''); }
+    btn.setAttribute('aria-expanded', 'true');
+  } else {
+    panel.setAttribute('hidden', '');
+    btn.setAttribute('aria-expanded', 'false');
+  }
+};
+
+function valRankSelFilterList(wrap, q) {
+  q = String(q || '').trim().toUpperCase();
+  wrap.querySelectorAll('.val-rank-item').forEach(function(it) {
+    var tk = it.getAttribute('data-rs-tk') || '';
+    it.style.display = (!q || String(tk).toUpperCase().indexOf(q) >= 0) ? '' : 'none';
+  });
+}
+
+window.valRankSelSearch = function(input) {
+  var wrap = input.closest('.val-rank-sel');
+  if (wrap) valRankSelFilterList(wrap, input.value);
+};
+
+function valRankSelSet(wrap, set, save) {
+  var cv = valRankSelChart(wrap);
+  var ch = cv && cv._chart;
+  var count = 0;
+  wrap.querySelectorAll('input[data-rs-tk]').forEach(function(cb) {
+    var on = set ? set.indexOf(cb.getAttribute('data-rs-tk')) >= 0 : false;
+    cb.checked = on;
+    if (on) count++;
+  });
+  if (ch) {
+    (ch.data.datasets || []).forEach(function(_ds, i) {
+      ch.setDatasetVisibility(i, false);
+    });
+    (ch.data.datasets || []).forEach(function(ds, i) {
+      if (set.indexOf(ds.label) >= 0) ch.setDatasetVisibility(i, true);
+    });
+    // the legend lists ONLY the visible lines (85 members would be a
+    // wall of chips)
+    try {
+      ch.options.plugins.legend.labels = ch.options.plugins.legend.labels || {};
+      ch.options.plugins.legend.labels.filter = function(item) {
+        return ch.isDatasetVisible(item.datasetIndex);
+      };
+    } catch (e) { /* legend config missing — Chart.js default */ }
+    ch.update();
+  }
+  var cnt = wrap.querySelector('.val-rank-count');
+  if (cnt) cnt.textContent = String(count);
+  if (save !== false) {
+    try {
+      localStorage.setItem('val-drift-sel:' +
+        (wrap.getAttribute('data-rs-key') || ''), JSON.stringify(set));
+    } catch (e) { /* private mode — the pick lives for the render */ }
+  }
+}
+
+window.valRankSelApply = function(input) {
+  var wrap = input.closest('.val-rank-sel');
+  if (!wrap) return;
+  var set = [];
+  wrap.querySelectorAll('input[data-rs-tk]').forEach(function(cb) {
+    if (cb.checked) set.push(cb.getAttribute('data-rs-tk'));
+  });
+  valRankSelSet(wrap, set, true);
+};
+
+window.valRankSelDefault = function(btn) {
+  var wrap = btn.closest('.val-rank-sel');
+  if (!wrap) return;
+  var movers = (wrap.getAttribute('data-rs-movers') || '').split(',')
+    .filter(Boolean);
+  valRankSelSet(wrap, movers, true);
+};
+
+// the persisted pick + the legend filter, applied at mount (mountValCharts
+// calls this for every canvas living inside a .val-rank-sel card).
+function valRankSelInit(wrap) {
+  if (!wrap || wrap._rsInit) return;
+  wrap._rsInit = true;
+  var saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem('val-drift-sel:' +
+      (wrap.getAttribute('data-rs-key') || '')) || 'null');
+  } catch (e) { saved = null; }
+  if (Array.isArray(saved) && saved.length) {
+    var known = {};
+    wrap.querySelectorAll('input[data-rs-tk]').forEach(function(cb) {
+      known[cb.getAttribute('data-rs-tk')] = true;
+    });
+    var set = saved.filter(function(tk) { return known[tk]; });
+    if (set.length) valRankSelSet(wrap, set, false);
+  } else {
+    var movers = (wrap.getAttribute('data-rs-movers') || '').split(',')
+      .filter(Boolean);
+    valRankSelSet(wrap, movers, false);
+  }
+}
+
+// close any open selector on an outside click (one global listener).
+document.addEventListener('click', function(e) {
+  if (!document.querySelector('.val-rank-panel:not([hidden])')) return;
+  if (e.target.closest && e.target.closest('.val-rank-sel')) return;
+  document.querySelectorAll('.val-rank-panel').forEach(function(p) {
+    p.setAttribute('hidden', '');
+  });
+  document.querySelectorAll('.val-rank-btn').forEach(function(b) {
+    b.setAttribute('aria-expanded', 'false');
+  });
+});
 
 // [v1.7.2] Client-side range filter for the history charts. The full data
 // lives on the canvas (cv._valFull, stashed at mount) — clicking a range
@@ -5509,6 +5678,11 @@ function mountValCharts(panel) {
       };
     }
     renderValChart(cv, cfg);
+    // [v2.1.9] the drift selector's persisted pick + the legend filter
+    // apply AFTER the chart exists (setDatasetVisibility needs it).
+    var _rsWrap = cv.closest('.chart-section');
+    _rsWrap = _rsWrap && _rsWrap.querySelector('.val-rank-sel');
+    if (_rsWrap) valRankSelInit(_rsWrap);
   });
 }
 
@@ -18682,11 +18856,13 @@ function initHomeManage() {
 
     // [v2.1.0] ⚠️ Avisos — the grid's fourth family. The catalog rides
     // the home payload (alert_catalog).
-    // [v2.1.8] STALE IDS NEVER SHOW (and never ride a re-save): the
-    // three retired alert widgets (⚠️ DARFs · 📅 Próximos proventos ·
-    // 💰 Últimos proventos) can still live in a SAVED painel.layout —
-    // the server drops them at resolve; the ⚙️ box prunes them here
-    // too (no phantom rows, and the next save writes the clean list).
+    // [v2.1.8] STALE IDS NEVER SHOW (and never ride a re-save): a
+    // retired alert widget can still live in a SAVED painel.layout —
+    // the server drops it at resolve; the ⚙️ box prunes it here too
+    // (no phantom rows, and the next save writes the clean list).
+    // [v2.1.9] the PROVENTOS pair is back (offline + shared — see the
+    // home.py catalog note); the demonstrações pair retired THIS time
+    // (the user's correction — that pair was the 30s one).
     if (st.alertCatalog.length) {
       var _knownAlerts = {};
       st.alertCatalog.forEach(function(c) { _knownAlerts[c.key] = true; });
@@ -18704,10 +18880,11 @@ function initHomeManage() {
       .map(function(c) { return c.key; })
       .filter(function(k) { return st.alerts.indexOf(k) < 0; });
     h += '<section class="cart-manage-sec" data-hm-sec="alerts"><h4>⚠️ Avisos</h4>' +
-      '<p class="cart-muted">💡 Os cards de demonstrações do Painel — 📅 ' +
-      'Próximas (os prazos regulamentares CVM: ITR 45d · DFP 90d) e 🧾 ' +
-      'Últimas (o período mais recente que cada empresa entregou), cada ' +
-      'um nas abas Minha carteira ↔ Todos. Arraste no grid para onde ' +
+      '<p class="cart-muted">💡 Os cards de proventos do Painel — 📅 ' +
+      'Próximos (os DPA anunciados a caminho) e 💰 Últimos (os créditos ' +
+      'dos últimos 30 dias), cada um nas abas Minha carteira ↔ Todos. ' +
+      'Leitura local (sem sincronizar pela rede) — sincronize os ' +
+      'proventos na página Sincronização. Arraste no grid para onde ' +
       'fizer sentido.</p>';
     h += st.alerts.length
       ? '<ul class="cart-manage-list" data-hm-list="alerts">' + st.alerts.map(function(k, i) {

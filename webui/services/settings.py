@@ -237,7 +237,7 @@ SCHEMA: list[dict[str, Any]] = [
                 "formato id,seção,linha,coluna,tamanho[,altura] (ex.: "
                 "macro:selic_aa,macro,1,1,small,1 · ticker:PETR4,"
                 "ticker,2,1,medium,3 · ranking:ibov,ranking,4,1,"
-                "medium,4,5 · alert:darfs,alert,5,1,medium,2). Tamanhos: "
+                "medium,4,5 · alert:prov,alert,5,1,medium,3). Tamanhos: "
                 "small (1 coluna) · medium (2) · large (3) · full "
                 "(linha inteira); altura = linhas do grid (1,0–9,0 em "
                 "passos de 0,5 — o padrão por família: macro 1 · "

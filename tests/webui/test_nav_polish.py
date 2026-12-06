@@ -269,6 +269,6 @@ def test_static_version_bumped():
     sub-tab, the 🌱 Payout ladder + Distribuição 12m, the 🧰 Correlação
     matrix)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=130" in base
-    assert "app.js?v=130" in base
+    assert "app.css?v=131" in base
+    assert "app.js?v=131" in base
     assert "?v=102" not in base

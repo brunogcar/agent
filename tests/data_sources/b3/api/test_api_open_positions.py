@@ -306,3 +306,234 @@ class TestLookupOptionPositions:
         result = lookup_option_positions(ticker="petrg38")
         assert result["status"] == "ok"
         assert result["ticker"] == "PETRG38"
+
+
+# ── [v2.1.9] THE EVOLUÇÃO FIXTURE — TWO retained RptDt days ──────────────────
+#
+# The user's workbook ("PETR4 - 17.0": the Opções sheet = one row per
+# day) rebuilt from the app's own derivatives.db: the sync engine
+# RETAINS every reporting date it has synced, so the history accrues
+# one snapshot per synced day. Day 1 (2026-01-14) carries an extra call
+# strike (PETRG44) with NO instruments join — the composite drops it
+# from the weighted sums and the joined_* count discloses the gap (the
+# honest coverage, never a silently wrong number).
+
+@pytest.fixture
+def b3_open_pos_hist_db(tmp_path, monkeypatch):
+    b3_dir = tmp_path / "b3"
+    b3_dir.mkdir(parents=True, exist_ok=True)
+
+    deriv_path = b3_dir / B3_TABLES["derivatives"]["db_file"]
+    conn = sqlite3.connect(str(deriv_path))
+    conn.row_factory = sqlite3.Row
+    deriv_cols = [
+        "RptDt", "TckrSymb", "Asst", "ISIN", "SgmtNm",
+        "OpnIntrst", "VartnOpnIntrst", "CvrdQty", "TtlBlckdPos",
+        "UcvrdQty", "TtlPos", "BrrwrQty", "LndrQty", "FwdPric",
+        "OptnStyle", "XprtnDt", "UndrlygTckrSymb",
+    ]
+    ensure_schema(conn, "derivatives", deriv_cols)
+
+    def _row(date, tckr, sgmt, ttl):
+        return (date, tckr, "PETR", "BRPETRACNPR6", sgmt,
+                str(ttl), "0", "0", "0", "0", str(ttl), "0", "0",
+                "38,40", "AMER", "2026-08-17", "PETR4")
+
+    # day 1 — 2026-01-14: the smaller book + the UNJOINED strike-44 call
+    hist_samples = [
+        _row("2026-01-14", "PETRG36", "EQUITY CALL", 10_000),
+        _row("2026-01-14", "PETRG38", "EQUITY CALL", 20_000),
+        _row("2026-01-14", "PETRG40", "EQUITY CALL", 30_000),
+        _row("2026-01-14", "PETRG44", "EQUITY CALL", 4_000),   # no join
+        _row("2026-01-14", "PETRS36", "EQUITY PUT", 6_000),
+        _row("2026-01-14", "PETRS38", "EQUITY PUT", 12_000),
+        _row("2026-01-14", "PETRS40", "EQUITY PUT", 20_000),
+    ]
+    # day 2 — 2026-01-15: the same book as b3_open_pos_db (4+4 strikes)
+    for date, tckr, sgmt, ttl in [
+        ("2026-01-15", "PETRG36", "EQUITY CALL", 12_000),
+        ("2026-01-15", "PETRG38", "EQUITY CALL", 30_000),
+        ("2026-01-15", "PETRG40", "EQUITY CALL", 50_000),
+        ("2026-01-15", "PETRG42", "EQUITY CALL", 20_000),
+        ("2026-01-15", "PETRS36", "EQUITY PUT", 8_000),
+        ("2026-01-15", "PETRS38", "EQUITY PUT", 22_000),
+        ("2026-01-15", "PETRS40", "EQUITY PUT", 38_000),
+        ("2026-01-15", "PETRS42", "EQUITY PUT", 15_000),
+    ]:
+        hist_samples.append(_row(date, tckr, sgmt, ttl))
+
+    for row in hist_samples:
+        conn.execute(
+            "INSERT INTO derivatives (" + ", ".join(deriv_cols) + ", _ingested_at) "
+            "VALUES (" + ", ".join(["?"] * (len(deriv_cols) + 1)) + ")",
+            row + ("2026-01-15T12:00:00",),
+        )
+    conn.execute(
+        "INSERT INTO sync_state (table_name, date, synced_at, row_count, page_count) "
+        "VALUES ('derivatives', '2026-01-15', '2026-01-15T12:00:00', 15, 1)"
+    )
+    conn.commit()
+    conn.close()
+
+    # instruments.db — PETRG44 deliberately MISSING (the unjoined series)
+    instr_path = b3_dir / B3_TABLES["instruments"]["db_file"]
+    conn = sqlite3.connect(str(instr_path))
+    conn.row_factory = sqlite3.Row
+    instr_cols = [
+        "RptDt", "TckrSymb", "ISIN", "SgmtNm", "CrpnNm",
+        "ExrcPric", "XprtnDt", "OptnStyle", "OptnTp", "UndrlygTckrSymb1",
+    ]
+    ensure_schema(conn, "instruments", instr_cols)
+    for ticker, exrc in [
+        ("PETRG36", "36,00"), ("PETRG38", "38,00"), ("PETRG40", "40,00"),
+        ("PETRG42", "42,00"),
+        ("PETRS36", "36,00"), ("PETRS38", "38,00"), ("PETRS40", "40,00"),
+        ("PETRS42", "42,00"),
+    ]:
+        conn.execute(
+            "INSERT INTO instruments (RptDt, TckrSymb, CrpnNm, ExrcPric, XprtnDt, "
+            "OptnStyle, OptnTp, UndrlygTckrSymb1, _ingested_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("2026-01-15", ticker, "PETROLEO BRASILEIRO S.A. PETROBRAS",
+             exrc, "2026-08-17", "AMER",
+             "Call" if "G" in ticker else "Put", "PETR4",
+             "2026-01-15T12:00:00"),
+        )
+    conn.execute(
+        "INSERT INTO sync_state (table_name, date, synced_at, row_count, page_count) "
+        "VALUES ('instruments', '2026-01-15', '2026-01-15T12:00:00', 8, 1)"
+    )
+    conn.commit()
+    conn.close()
+
+    def mock_db_path(table_name):
+        return b3_dir / B3_TABLES[table_name]["db_file"]
+
+    def mock_connect(table_name, read_only=True):
+        path = b3_dir / B3_TABLES[table_name]["db_file"]
+        if not path.exists() and read_only:
+            raise FileNotFoundError(f"B3 {table_name} database not found at {path}")
+        if read_only:
+            c = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        else:
+            c = sqlite3.connect(str(path))
+        c.row_factory = sqlite3.Row
+        return c
+
+    monkeypatch.setattr("data_sources.b3.api.catalog.db_path", mock_db_path)
+    monkeypatch.setattr("data_sources.b3.api.catalog.connect", mock_connect)
+    monkeypatch.setattr("data_sources.b3.api.query_engine.connect", mock_connect)
+    monkeypatch.setattr("data_sources.b3.api.query_engine.db_path", mock_db_path)
+    return b3_dir
+
+
+class TestOpenPositionsHistory:
+    """[v2.1.9] open_positions_history — the Opções Evolução data layer.
+
+    One row per retained RptDt: the series counts + the COMPOSITE strike
+    médio per side (Σ(strike × TtlPos) / Σ(TtlPos) — the user's workbook
+    PM C; the count-based simple PM is obsolete and NOT built).
+    """
+
+    def test_history_two_days_ascending(self, b3_open_pos_hist_db):
+        from data_sources.b3.api.query_engine import open_positions_history
+        result = open_positions_history(underlying="PETR")
+        assert result["status"] == "ok"
+        assert result["underlying"] == "PETR"
+        assert result["instruments_ok"] is True
+        days = result["days"]
+        assert [d["date"] for d in days] == ["2026-01-14", "2026-01-15"]
+
+    def test_history_composite_medium_math(self, b3_open_pos_hist_db):
+        """The workbook's PM C formula per day and side.
+
+        Day 2 (2026-01-15) calls: (36·12k + 38·30k + 40·50k + 42·20k)/112k
+        = 4 412 000 / 112 000 = 39.3928571…
+        Day 2 puts: (36·8k + 38·22k + 40·38k + 42·15k)/83k = 3 274 000/83k
+        = 39.4457831…
+        """
+        from data_sources.b3.api.query_engine import open_positions_history
+        days = open_positions_history(underlying="PETR")["days"]
+        d2 = days[1]
+        assert d2["call_count"] == 4
+        assert d2["put_count"] == 4
+        assert d2["joined_call"] == 4
+        assert d2["joined_put"] == 4
+        assert d2["call_pmc"] == pytest.approx(4_412_000 / 112_000, abs=1e-4)
+        assert d2["put_pmc"] == pytest.approx(3_274_000 / 83_000, abs=1e-4)
+        assert d2["call_oi"] == 112_000
+        assert d2["put_oi"] == 83_000
+
+    def test_history_unjoined_series_drops_from_composite(
+            self, b3_open_pos_hist_db):
+        """Day 1's PETRG44 has NO instruments join — the composite drops
+        it from the weighted sums (joined_call discloses the gap: 3 of 4).
+
+        Day 1 calls (joined only): (36·10k + 38·20k + 40·30k)/60k
+        = 2 320 000/60 000 = 38.6666…
+        """
+        from data_sources.b3.api.query_engine import open_positions_history
+        days = open_positions_history(underlying="PETR")["days"]
+        d1 = days[0]
+        assert d1["call_count"] == 4          # the strike-44 series HAS position
+        assert d1["joined_call"] == 3          # but NO strike join
+        assert d1["call_pmc"] == pytest.approx(2_320_000 / 60_000, abs=1e-4)
+        # puts: all 3 joined — (36·6k + 38·12k + 40·20k)/38k = 1 472 000/38k
+        assert d1["put_pmc"] == pytest.approx(1_472_000 / 38_000, abs=1e-4)
+
+    def test_history_normalizes_ticker(self, b3_open_pos_hist_db):
+        from data_sources.b3.api.query_engine import open_positions_history
+        assert open_positions_history(
+            underlying="PETR4")["underlying"] == "PETR"
+
+    def test_history_not_synced(self, tmp_path, monkeypatch):
+        from data_sources.b3.api.query_engine import open_positions_history
+
+        b3_dir = tmp_path / "b3"
+        b3_dir.mkdir(parents=True, exist_ok=True)
+
+        def mock_db_path(table_name):
+            return b3_dir / B3_TABLES[table_name]["db_file"]
+
+        def mock_connect(table_name, read_only=True):
+            path = b3_dir / B3_TABLES[table_name]["db_file"]
+            if not path.exists() and read_only:
+                raise FileNotFoundError(
+                    f"B3 {table_name} database not found at {path}")
+            c = sqlite3.connect(str(path))
+            c.row_factory = sqlite3.Row
+            return c
+
+        monkeypatch.setattr("data_sources.b3.api.catalog.db_path", mock_db_path)
+        monkeypatch.setattr("data_sources.b3.api.catalog.connect",
+                            mock_connect)
+        monkeypatch.setattr(
+            "data_sources.b3.api.query_engine.connect", mock_connect)
+        monkeypatch.setattr(
+            "data_sources.b3.api.query_engine.db_path", mock_db_path)
+        assert open_positions_history(
+            underlying="PETR")["status"] == "not_synced"
+
+    def test_history_no_underlying(self, b3_open_pos_hist_db):
+        from data_sources.b3.api.query_engine import open_positions_history
+        assert open_positions_history(underlying="")["status"] == "error"
+
+
+class TestOpenPositionsMultiDateFix:
+    """[v2.1.9] The multi-date aggregate fix — open_positions reads ONLY
+    the chosen refdate's rows (the retained older RptDt days must never
+    leak into the one-day KPIs/walls/totals — openai's B / deepseek's
+    confirmation)."""
+
+    def test_open_positions_reads_only_the_latest_refdate(
+            self, b3_open_pos_hist_db):
+        from data_sources.b3.api.query_engine import open_positions
+        result = open_positions(underlying="PETR")
+        assert result["status"] == "ok"
+        assert result["refdate"] == "2026-01-15"
+        # ONLY day 2's book: 8 series (not 15 rows / 12 series across days)
+        assert result["count"] == 8
+        summary = result["summary"]
+        assert summary["CALL"]["oi"] == 112_000   # day 2 only
+        assert summary["PUT"]["oi"] == 83_000
+

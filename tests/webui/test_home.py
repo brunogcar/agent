@@ -1336,17 +1336,17 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     out = svc._compute()
     lay = out["layout"]
     # the seed keeps the user's order + the family defaults
-    # [v2.1.8] the alert band slimmed to the demonstrações pair (the
-    # ⚠️ DARF + the two proventos cards left with the round that
-    # removed them — the grid's 30s stall).
+    # [v2.1.9] THE SWAP: the proventos pair is back (offline + shared)
+    # and the demonstrações pair left (the user's correction — THAT
+    # pair was the 30s one).
     assert [(e["id"], e["section"], e["width"]) for e in lay] == [
         ("macro:usd_brl", "macro", "small"),
         ("macro:tr", "macro", "small"),
         ("ticker:BOVA11", "ticker", "medium"),
         ("ranking:ibov", "ranking", "medium"),
         ("ranking:baixas", "ranking", "medium"),
-        ("alert:dfp", "alert", "medium"),
-        ("alert:dfp_last", "alert", "medium"),
+        ("alert:prov", "alert", "medium"),
+        ("alert:prov_last", "alert", "medium"),
     ]
     # [v2.1.1 · the ratio rework] the seed rides UNPLACED (row/col 0 =
     # never placed): the client flows the flat order at the LIVE column
@@ -1363,25 +1363,26 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     assert [(e["row"], e["col"]) for e in lay] == [
         (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]
     assert [e["height"] for e in lay] == [1, 1, 3, 4.5, 4.5, 3, 3]
-    # the alert family rides the payload (the two demonstrações cards
-    # seed in, their empty states render in this isolated fixture)
+    # the alert family rides the payload (the two proventos cards
+    # seed in, their empty states render in this isolated fixture —
+    # offline + shared, no network ever on the grid path)
     # + catalog
     assert [c["key"] for c in out["alert_cards"]] == [
-        "dfp", "dfp_last"]
+        "prov", "prov_last"]
     assert out["alert_catalog"] == [
-        {"key": "dfp", "title": "📅 Próximas demonstrações"},
-        {"key": "dfp_last", "title": "🧾 Últimas demonstrações"}]
+        {"key": "prov", "title": "📅 Próximos proventos"},
+        {"key": "prov_last", "title": "💰 Últimos proventos"}]
     # the sync-stamp line is GONE (the live-chain note stays None-safe)
     assert "kpis_freshness" not in out
 
 
-def test_v218_retired_alert_widgets_leave_the_grid(tmp_path, monkeypatch):
-    """[v2.1.8] THE SLIM-DOWN — the three retired alert widgets (⚠️
-    DARFs · 📅 Próximos proventos · 💰 Últimos proventos — the user's
-    "just to load them, was making the entire grid to have to wait
-    like 30+ seconds") are out of the catalog; a SAVED layout still
-    naming them drops the ids at resolve (the grid renders what it
-    knows) and the payload's alert family answers only the pair."""
+def test_v219_retired_alert_widgets_leave_the_grid(tmp_path, monkeypatch):
+    """[v2.1.9] THE SWAP — the demonstrações pair (📅 Próximas /
+    🧾 Últimas — the user's correction: THAT pair was the 30s grid
+    stall, not the proventos one) and the older ⚠️ DARFs card are out
+    of the catalog; a SAVED layout still naming them drops the ids at
+    resolve (the grid renders what it knows) and the payload's alert
+    family answers the RESTORED proventos pair."""
     homemod = _isolated_settings(tmp_path, monkeypatch)
     monkeypatch.setattr(homemod, "_market_snapshot", _snap_fixture)
     monkeypatch.setattr(homemod, "_query_index",
@@ -1392,12 +1393,12 @@ def test_v218_retired_alert_widgets_leave_the_grid(tmp_path, monkeypatch):
          "width": "small"},
         {"id": "alert:darfs", "section": "alert", "row": 2, "col": 1,
          "width": "medium"},
-        {"id": "alert:prov", "section": "alert", "row": 2, "col": 2,
+        {"id": "alert:dfp", "section": "alert", "row": 2, "col": 2,
          "width": "medium"},
-        {"id": "alert:prov_last", "section": "alert", "row": 2,
+        {"id": "alert:dfp_last", "section": "alert", "row": 2,
          "col": 3, "width": "medium"},
-        {"id": "alert:dfp_last", "section": "alert", "row": 2, "col": 4,
-         "width": "medium"},
+        {"id": "alert:prov_last", "section": "alert", "row": 2,
+         "col": 4, "width": "medium"},
     ]})["ok"]
     from webui.services.home import HomeService
     svc = HomeService()
@@ -1406,9 +1407,40 @@ def test_v218_retired_alert_widgets_leave_the_grid(tmp_path, monkeypatch):
     out = svc._compute()
     # the retired ids never resolve (no phantom widgets, no builders)
     assert [e["id"] for e in out["layout"]] == [
-        "macro:tr", "alert:dfp_last"]
-    assert [c["key"] for c in out["alert_cards"]] == ["dfp_last"]
-    assert [c["key"] for c in out["alert_catalog"]] == ["dfp", "dfp_last"]
+        "macro:tr", "alert:prov_last"]
+    assert [c["key"] for c in out["alert_cards"]] == ["prov_last"]
+    assert [c["key"] for c in out["alert_catalog"]] == ["prov", "prov_last"]
+
+
+def test_v219_proventos_cards_share_one_offline_service(tmp_path,
+                                                        monkeypatch):
+    """[v2.1.9] THE PERF CONTRACT — the restored pair walks ONE shared
+    ProventosService (not a fresh one per card) with
+    events_for(tk, offline=True) (the b3-dividends self-heal NEVER
+    fires from the grid: the v2.1.8 30s stall was per-card fresh
+    services + network syncs, twice)."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    calls: list[tuple[str, bool]] = []
+
+    class _FakeSvc:
+        def events_for(self, tk, offline=False):
+            calls.append((tk, offline))
+            return [{"rate": 1.0, "ex_date": "2099-01-01",
+                     "pay_date": "2099-02-01", "type_key": "div"}]
+
+    fake = _FakeSvc()
+    monkeypatch.setattr(homemod, "_proventos_service", lambda: fake)
+    monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                        staticmethod(lambda: {"PETR4"}), raising=False)
+    card = homemod.HomeService._prov_alert_card()
+    last = homemod.HomeService._prov_last_card()
+    # every walk is OFFLINE and every walk rides the SAME instance
+    assert calls and all(off is True for _tk, off in calls), calls
+    assert all(c[0] == "PETR4" for c in calls)
+    # the upcoming card lists the future event; the 30-day window
+    # card's mine tab walks the same offline path
+    mine = [t for t in card["tabs"] if t["key"] == "mine"][0]
+    assert [i["code"] for i in mine["items"]] == ["PETR4 · DIV"]
 
 
 def test_v210_grid_packing_the_row_major_first_fit():
@@ -1453,7 +1485,7 @@ def test_v210_saved_layout_drives_the_widgets(tmp_path, monkeypatch):
          "width": "large"},
         {"id": "ranking:ibov", "section": "ranking", "row": 2, "col": 1,
          "width": "medium"},
-        {"id": "alert:dfp", "section": "alert", "row": 3, "col": 1,
+        {"id": "alert:prov", "section": "alert", "row": 3, "col": 1,
          "width": "full"},
         {"id": "macro:nope", "section": "macro", "row": 9, "col": 9,
          "width": "small"},          # unknown — drops at resolve
@@ -1480,12 +1512,12 @@ def test_v210_saved_layout_drives_the_widgets(tmp_path, monkeypatch):
         ("macro:tr", "small", 1, 1),
         ("ticker:PETR4", "large", 1, 2),
         ("ranking:ibov", "medium", 2, 1),
-        ("alert:dfp", "full", 3, 1),
+        ("alert:prov", "full", 3, 1),
     ]
     # the widgets follow their slices
     assert [t["ticker"] for t in out["ticker_cards"]] == ["PETR4"]
     assert [c["key"] for c in out["cards"]] == ["ibov"]
-    assert [c["key"] for c in out["alert_cards"]] == ["dfp"]
+    assert [c["key"] for c in out["alert_cards"]] == ["prov"]
 
 
 def test_v210_layout_change_busts_the_memo(tmp_path, monkeypatch):
@@ -1608,12 +1640,12 @@ def test_v211_heights_ride_the_layout_entries(tmp_path, monkeypatch):
          "width": "medium", "height": 99},     # out of range → 3
         {"id": "ranking:ibov", "section": "ranking", "row": 2, "col": 1,
          "width": "medium"},                    # missing → 4,5
-        {"id": "alert:dfp", "section": "alert", "row": 3, "col": 1,
+        {"id": "alert:prov", "section": "alert", "row": 3, "col": 1,
          "width": "medium", "height": "x"},     # unparseable → 2
     ]})["ok"]
     got = [(e["id"], e["height"]) for e in _layout_setting()]
     assert got == [("macro:tr", 2), ("ticker:PETR4", 3),
-                   ("ranking:ibov", 4.5), ("alert:dfp", 2)]
+                   ("ranking:ibov", 4.5), ("alert:prov", 2)]
 
     # the previous cut's saved defaults upgrade on read (the
     # default-evolution: a CUSTOM height rides verbatim)
@@ -1622,12 +1654,12 @@ def test_v211_heights_ride_the_layout_entries(tmp_path, monkeypatch):
          "width": "medium", "height": 6},      # the old default → 4,5
         {"id": "ranking:smll", "section": "ranking", "row": 2, "col": 1,
          "width": "medium", "height": 5},      # custom → rides verbatim
-        {"id": "alert:dfp", "section": "alert", "row": 3, "col": 1,
+        {"id": "alert:prov", "section": "alert", "row": 3, "col": 1,
          "width": "medium", "height": 3},      # the old default → 2
     ]})["ok"]
     got2 = [(e["id"], e["height"]) for e in _layout_setting()]
     assert got2 == [("ranking:ibov", 4.5), ("ranking:smll", 5),
-                    ("alert:dfp", 2)]
+                    ("alert:prov", 2)]
 
     # the 0,5 steps snap (a 4,2 read rounds to 4,0; "4,5" parses in the
     # settings page's own string form)
@@ -1670,36 +1702,8 @@ def test_v211_alert_walk_gated_by_the_layout(tmp_path, monkeypatch):
 
 
 # ── [v2.1.6] THE REVIEW ROUND — the B3 universe + the full widget lists ──────
-
-def test_v2116_dfp_todos_b3_filter_never_fails_open(cotahist_db,
-                                                     monkeypatch):
-    """[v2.1.6] openai 12 + the user's report — the TODOS demonstrações
-    tab's B3-stocks filter used to read `b3_stocks = None` when the
-    instruments DB was empty/unavailable and SKIP the filter entirely
-    (the unfiltered universe showed; a partially-synced instruments DB
-    under-filtered to its own fragment). The UNION now holds: either
-    source proving a ticker traded as a B3 ação puts it IN; only both
-    being unreadable lifts the filter. The cotahist BDI read (bdi 2 —
-    the user's own synced cotahist) is the fallback."""
-    import sqlite3
-    import webui.services.home as homemod
-    conn = sqlite3.connect(str(cotahist_db))
-    for sym, bdi, spec in (("PETR4", 2, "PN"), ("HGBS11", 12, "CI"),
-                          ("BOVA11", 14, "CI"), ("VALE3", 2, "ON"),
-                          ("PETR4", 2, "DIR/REC"), ("KLBN11", 2, "UNT")):
-        conn.execute(
-            "INSERT INTO cotahist (regtype, refdate, symbol, bdi_code,"
-            " market_type, corp_name, spec_code, close, volume)"
-            " VALUES (10, '2026-06-20', ?, ?, 10, 'X', ?, 10.0, 1000.0)",
-            (sym, bdi, spec))
-    conn.commit()
-    conn.close()
-    out = homemod.HomeService._b3_stocks_by_cotahist()
-    # bdi 2 rows only (a true unit KLBN11 counts — it IS a B3 ação à
-    # vista); FIIs (12) and ETFs (14) stay out; the DIR/REC right out
-    assert out == {"PETR4", "VALE3", "KLBN11"}
-    # unreadable cotahist → None (the caller's union decides the rest)
-    monkeypatch.setattr(
-        "data_sources.b3.cotahist.catalog.connect",
-        lambda read_only=True: (_ for _ in ()).throw(FileNotFoundError()))
-    assert homemod.HomeService._b3_stocks_by_cotahist() is None
+# [v2.1.9] the dfp TODOS B3-filter test left with the demonstrações cards
+# (the filter served THAT pair's TODOS tab; the proventos cards read the
+# dividends DBs directly — the union's cotahist fallback has no reader
+# anymore). The v2.1.6 union rule itself stays pinned by the retired-ids
+# + seed contracts above.

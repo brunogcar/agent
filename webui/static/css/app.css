@@ -1787,6 +1787,48 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 }
 .val-range-bar { display: flex; gap: var(--space-1); flex-wrap: wrap; margin: var(--space-2) 0; }
 
+/* [WebUI v2.1.9] The índices drift chart's COMPANY SELECTOR (the user's
+   ask: "add a box to select which companies i want from each index to
+   show on the Evolução diária do rank") — a 🗂️ button opens a checkbox
+   dropdown (search + one checkbox per member + the Padrão reset); the
+   pick persists in localStorage per index. Same button skin as the
+   range bar's, so the two bars over the same chart read as one family. */
+.val-rank-sel { position: relative; display: inline-block; margin: var(--space-2) 0; }
+.val-rank-btn .val-rank-count {
+  font-weight: 700; margin: 0 2px;
+  padding: 0 5px; border-radius: 999px;
+  background: var(--color-accent, #0d9488); color: #fff;
+}
+.val-rank-panel {
+  position: absolute; z-index: 40; top: calc(100% + 6px); left: 0;
+  min-width: 230px; max-width: min(92vw, 340px);
+  background: var(--color-bg-panel, #fff);
+  border: 1px solid var(--color-border, #d8d4cf);
+  border-radius: 10px; box-shadow: 0 10px 28px rgba(15, 23, 42, .18);
+  padding: var(--space-2);
+}
+.val-rank-search {
+  width: 100%; box-sizing: border-box; margin-bottom: var(--space-2);
+  padding: 6px 8px; border-radius: 8px; font-size: 12px;
+  border: 1px solid var(--color-border, #d8d4cf);
+  background: var(--color-bg-input, #faf9f7); color: inherit;
+}
+.val-rank-list {
+  max-height: 264px; overflow-y: auto;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 2px var(--space-2);
+}
+.val-rank-item {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; padding: 3px 4px; border-radius: 6px;
+  cursor: pointer; white-space: nowrap;
+}
+.val-rank-item:hover { background: rgba(13, 148, 136, .10); }
+.val-rank-item input[type="checkbox"] { accent-color: var(--color-accent, #0d9488); margin: 0; }
+.val-rank-tk { font-weight: 600; }
+.val-rank-star { color: #f59e0b; font-size: 10px; }
+.val-rank-foot { margin-top: var(--space-2); display: flex; justify-content: flex-start; }
+@media (max-width: 640px) { .val-rank-list { grid-template-columns: 1fr; } }
+
 /* [WebUI v1.8] Opções — maturity pill bar (chain/activity/iv): reuses the
    prov-pill chips with a muted label; wraps on narrow screens (B3 lists
    monthlies + weeklies, the server caps at the nearest 12). */

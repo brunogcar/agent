@@ -160,6 +160,11 @@ COMPANY_TABS: list[dict] = [
          {"id": "activity", "slug": "volume-e-exercicios", "label": "Volume & Exercícios"},
          {"id": "iv", "slug": "vol-implicita", "label": "Vol. Implícita"},
          {"id": "positions", "slug": "posicoes", "label": "Posições"},
+         # [v2.1.9] the user's workbook as a subtab — the daily composite
+         # strike médio + razão + 20-pregões banda (the "Opções" sheet
+         # of "PETR4 - 17.0": one row per day, the PM C composite —
+         # the count-based simple PM is obsolete).
+         {"id": "evolucao", "slug": "evolucao", "label": "Evolução"},
      ]},
     {"id": "shareholders", "slug": "acionistas", "label": "Acionistas",
      "subs": [
