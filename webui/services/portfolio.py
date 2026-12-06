@@ -4434,12 +4434,21 @@ class PortfolioService:
         # per ticker (every PAID event — the same entitlement join, no
         # cutoff window) drives PM ajustado = PM − (recebido ÷ qtd) and
         # the yield-on-cost over the ADJUSTED basis.
+        # [v2.1.12] THE HONEST BASIS (openai's v2.1.10 caveats, green-lit
+        # this round): the book-total division credited the remaining
+        # shares with the ENTIRE historical proventos (a 100-bought/
+        # 90-sold book read its 10 survivors as if they had pocketed the
+        # cash of all 100) and the JCP leg read GROSS while the ledger
+        # books NET-of-IRFF. The PER-LOT walk (portfolio_provents.
+        # adjusted_cost_by_ticker) attributes every PAID event to the
+        # lots ALIVE at the ex-date (JCP at ×0.85), sells remove lots
+        # FIFO — the survivors carry only their OWN received cash.
         try:
             from webui.services.portfolio_provents import \
-                received_total_by_ticker as _recvtot_map
-            _recvtot = _recvtot_map(scope)
+                adjusted_cost_by_ticker as _adjcost_map
+            _adjcost = _adjcost_map(scope)
         except Exception:
-            _recvtot = {}
+            _adjcost = {}
         rows: list[dict[str, Any]] = []
         for tk in sorted(held):
             m = merged[tk]
@@ -4478,17 +4487,25 @@ class PortfolioService:
             _cost = m["cost"] if not mixed else None
             _yoc12 = (float(_r12) / _cost
                       if _r12 and _cost and _cost > 1e-9 else None)
-            # [v2.1.10] PM ajustado — average price − (proventos recebidos
-            # ÷ quantidade); the yield rides the ADJUSTED basis (the
-            # shares' REAL cost after the dividends paid you back). Only
-            # a long, un-mixed book with a received history qualifies.
-            _rt = _recvtot.get(tk) if not mixed else None
-            _pm_adj = (m["cost"] / m["qty"] - _rt / m["qty"]
-                       if _rt and m["qty"] > 1e-9
-                       and m["cost"] - _rt > 1e-9 else None)
-            _yoc_adj = (float(_rt) / (m["cost"] - _rt)
-                        if _rt and _pm_adj is not None
-                        and (m["cost"] - _rt) > 1e-9 else None)
+            # [v2.1.12] PM ajustado — PER-LOT (the honest basis): the
+            # walk's surviving lots' own cost − their own received cash
+            # (JCP líquido de IRRF 15%), ÷ their qty. "The real cost
+            # after the dividends paid me back" now reads TRUE PER LOT.
+            # Infeasible books (shorts, inplit arrivals — a lot history
+            # that lives in another ticker's timeline) and walks that
+            # drift from the engine's own position read "—".
+            _adj = _adjcost.get(tk) if not mixed else None
+            _adj_ok = bool(
+                _adj and _adj.get("ok")
+                and abs(float(_adj.get("qty") or 0.0) - m["qty"]) <= 1e-6)
+            _rt = (float(_adj.get("recv_net") or 0.0)
+                   if _adj_ok and _adj.get("recv_net") else None)
+            _pm_adj = (float(_adj["pm_adj"])
+                       if _adj_ok and _adj.get("pm_adj") is not None
+                       else None)
+            _yoc_adj = (float(_adj["yoc_adj"])
+                        if _adj_ok and _adj.get("yoc_adj") is not None
+                        else None)
             row = {
                 "ticker": tk,
                 "name": meta.get("name") or (q.get("name") if q else "") or tk,
@@ -5040,17 +5057,39 @@ class PortfolioService:
             # [v2.1.10] THE TARGET CELLS (the Alvo column): the raw
             # value, the pre-formatted read (target + distance) and the
             # hit flag (the quote reached the user's number).
+            # [v2.1.12] openai's ⭐ Alvo direction: the target owns a
+            # SIDE — "acima" reads 🎯 when the close RISES to it (a
+            # sell target), "abaixo" when the close FALLS to it (a buy
+            # target). The old `close >= target` hit test lit a BUY
+            # target below the current price on day one. A bare number
+            # (the legacy shape) infers the side from the close each
+            # render (target above = sell target, below = buy target).
             try:
                 _tg = _targets.get(tk)
                 _close = (q.get("close") if q else None)
+                _dir: str | None = None
+                if isinstance(_tg, dict):
+                    _p = _tg.get("price")
+                    _d = str(_tg.get("dir") or "").strip().lower()
+                    if _d in ("acima", "abaixo"):
+                        _dir = _d
+                    _tg = _p if isinstance(
+                        _p, (int, float)) and not isinstance(_p, bool) \
+                        else None
                 if isinstance(_tg, (int, float)) and _tg > 0:
                     tk_rows[-1]["target_raw"] = float(_tg)
                     tk_rows[-1]["target_br"] = _brl2(float(_tg))
                     if _close is not None:
+                        if _dir is None:
+                            _dir = ("acima" if float(_tg) >= _close
+                                    else "abaixo")
+                        tk_rows[-1]["target_dir"] = _dir
                         tk_rows[-1]["target_dist_pct"] = _signed_pct(
                             _close / float(_tg) - 1.0)
                         tk_rows[-1]["target_hit"] = bool(
-                            _close >= float(_tg) - 1e-9)
+                            _close >= float(_tg) - 1e-9
+                            if _dir == "acima"
+                            else _close <= float(_tg) + 1e-9)
             except Exception:
                 pass
         tk_rows = [r for r in tk_rows if r["ticker"]]

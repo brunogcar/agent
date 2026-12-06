@@ -272,7 +272,9 @@ def test_proventos_anual_yield_column_wears_the_divyield_chip():
     assert tbl["columns"][-1] == "Yield no ano"
     rows = {row[0]: row for row in tbl["rows"]}
     # 2026: total 1.13 ÷ close 10.0 = 0.113 → the 0.10-0.20 pale-blue band
-    y26 = rows["2026"]
+    # [v2.1.12] the CURRENT calendar year reads "(parcial)" (mistral 1 —
+    # a running total never wears a bare year label)
+    y26 = rows[f"{date.today().year} (parcial)"]
     assert y26[-1] == {"text": "11,30%",
                        "chip": {"bg": "#C9DAF8", "color": "#000",
                                 "range": "0,10 < X ≤ 0,20 — Alto"}}
@@ -512,11 +514,19 @@ def test_mensal_year_selector_payload():
 
 def test_anual_yoy_compares_with_the_previous_calendar_year():
     """2025 (2,00) vs 2024 (1,00) → +100% — the old code compared 2025
-    with the NEWER 2026 and printed -33%."""
+    with the NEWER 2026 and printed -33%.
+    [v2.1.12] the CURRENT calendar year reads "(parcial)" and its Δ%
+    stays "—" (mistral 1 + deepseek 4 — a running total never compares
+    against a full year); the fixture's years all sit in the past/future
+    so only the newest of them wears the flag when it IS the current
+    year — here the tests use year+1 (future) so no flag fires."""
     from webui.services.proventos import ProventosService
     import time as _t
     svc = ProventosService()
-    year = date.today().year + 1                      # a "future" 3rd year
+    # [v2.1.12] all three years sit in the FUTURE — none of them is the
+    # current calendar year, so none wears the "(parcial)" flag (the
+    # partial-year read has its own dedicated test below)
+    year = date.today().year + 3
     events = [_prov_event(f"{y}-06-01", f"{y}-06-30", float(yi))
               for yi, y in enumerate((year - 2, year - 1, year), 1)]
     svc._events_cache["TEST4"] = (_t.monotonic(), events)
@@ -531,6 +541,27 @@ def test_anual_yoy_compares_with_the_previous_calendar_year():
     assert by_year[str(year - 1)][6] == "100,00%"
     # the oldest year has no previous → "—"
     assert by_year[str(year - 2)][6] == "—"
+
+
+def test_anual_current_year_is_parcial_with_no_yoy():
+    """[v2.1.12] mistral 1 + deepseek 4 — the CURRENT calendar year is a
+    running total: the row reads "(parcial)" and the Δ% reads "—"
+    (never a half-built year against the previous full one)."""
+    from webui.services.proventos import ProventosService
+    import time as _t
+    svc = ProventosService()
+    today = date.today()
+    events = [_prov_event(f"{y}-06-01", f"{y}-06-30", float(yi))
+              for yi, y in enumerate(
+                  (today.year - 2, today.year - 1, today.year), 1)]
+    svc._events_cache["TEST4P"] = (_t.monotonic(), events)
+    svc._price_map = lambda *a, **k: ([], [])
+    tbl = svc.anual("TEST4P")["sections"][0]
+    by_year = {r[0]: r for r in tbl["rows"]}
+    cur = by_year[f"{today.year} (parcial)"]
+    assert cur[6] == "—"
+    # the PREVIOUS full year keeps its honest YoY
+    assert by_year[str(today.year - 1)][6] == "100,00%"
 
 
 # ── the 5A average + the last PAID event (the v2.0.9 round) ───────────────────

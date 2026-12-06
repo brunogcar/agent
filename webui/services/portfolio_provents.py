@@ -524,12 +524,16 @@ def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
                 # average follows the Proventos report's BRUTO JCP /
                 # posição comprada basis (not net-of-IRFF cash), and
                 # the label says so.
+                # [v2.1.12] mistral 2 — "no ano" read as year-to-date
+                # but the window is the trailing 365 days: the number
+                # says "nos últimos 12 meses" now (the KPI card's own
+                # label was already right).
                 "tooltip": "A média mensal BRUTA dos proventos dos "
                            "últimos 12 meses (" + _brl(received_12m)
-                           + " no ano; JCP pelo valor declarado, antes "
-                           "do IRRF de 15%) sobre a meta — configure em "
-                           "Configurações → Carteira → Meta de renda "
-                           "passiva.",
+                           + " nos últimos 12 meses; JCP pelo valor "
+                           "declarado, antes do IRRF de 15%) sobre a "
+                           "meta — configure em Configurações → Carteira "
+                           "→ Meta de renda passiva.",
             })
     except Exception:
         income_goal = None
@@ -682,6 +686,186 @@ def received_12m_by_ticker(scope: str) -> dict[str, float]:
 def received_total_by_ticker(scope: str) -> dict[str, float]:
     """{ticker: proventos TOTALMENTE recebidos} for a scope (all paid)."""
     return _received_by_ticker(scope, "")
+
+
+# ── [v2.1.12] THE HONEST ADJUSTED COST — per-lot attribution ────────────────
+#    (openai's v2.1.10 PM-ajustado caveats, green-lit this round).
+#
+# The v2.1.10 column divided the BOOK's total received cash by the
+# CURRENT qty — a 100-bought/90-sold position read its 10 survivors as
+# if they had pocketed the cash of all 100 (openai: "a partial sale
+# credits the remaining shares with the ENTIRE historical proventos").
+# And the JCP leg read the GROSS rate while the cash ledger books
+# NET-of-IRFF (openai 1.5) — a gross leg overstates the payback by the
+# 15% it never saw.
+#
+# The honest walk (per account, per ticker — the SAME ladders every
+# other surface replays):
+#   • every BUY opens a lot {qty, unit_cost, recv};
+#   • every PAID event (ex + payment dates passed) pays rate_net per
+#     share to every lot ALIVE at the ex-date — rate_net = rate × 0.85
+#     for JCP (the 15% IRRF the ledger books), rate otherwise;
+#   • every SELL removes lots FIFO — a lot's accumulated cash LEAVES
+#     with it (realized payback, never a credit to the survivors);
+#   • corp factors transform the lots (qty × f, unit_cost ÷ f — the
+#     cash already received does not multiply); a rights bonus opens a
+#     zero-cost lot; an inplit ORIGIN empties the lots;
+#   • an inplit ARRIVAL (the position came from another ticker) or a
+#     walk that ever goes SHORT is INFEASIBLE per-lot (the arrival's
+#     lot history lives in the origin's own timeline) — the caller
+#     suppresses the read honestly instead of inventing a number.
+#
+# Result: PM ajustado = (Σ lot cost − Σ lot recv_net) ÷ Σ lot qty —
+# "the real cost after the dividends paid me back" is TRUE PER LOT.
+_JCP_IRRF = 0.15
+
+_ADJ_CACHE: dict[str, tuple[float, dict[str, dict[str, Any]]]] = {}
+_ADJ_TTL = 60.0
+
+
+def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
+    """{ticker: {ok, qty, cost, recv_net, pm_adj, yoc_adj}} — the
+    per-lot adjusted-cost read (see the block comment above).
+
+    ``pm_adj``/``yoc_adj`` are None whenever the honest basis can't be
+    derived (an infeasible walk, or the proventos ate the whole cost).
+    """
+    import time as _time
+    now = _time.monotonic()
+    hit = _ADJ_CACHE.get(scope)
+    if hit and now - hit[0] < _ADJ_TTL:
+        return hit[1]
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    accounts = _scope_accounts(snap, scope)
+    out: dict[str, dict[str, Any]] = {}
+    today = date.today().isoformat()
+    if accounts:
+        ids = {a["id"] for a in accounts}
+        txs = [t for t in snap["txs"] if t.get("account_id") in ids]
+        by_acc: dict[str, list[dict]] = {}
+        for t in txs:
+            by_acc.setdefault(t.get("account_id") or "", []).append(t)
+        tickers = sorted({t.get("ticker") for t in txs if t.get("ticker")})
+        for tk in tickers:
+            # every account's SURVIVING lots pool together at the end
+            # (each account walks its OWN lots — one account's events
+            # never pay another account's lots)
+            pool: list[dict[str, float]] = []
+            ok = True
+            for acc in accounts:
+                lots: list[dict[str, float]] = []
+                rows = svc._ticker_ladder(by_acc.get(acc["id"]) or [], tk)
+                if not rows:
+                    continue
+                # the PAID events (entitlement earned AND cash landed)
+                events = [
+                    ev for ev in _events(tk)
+                    if (ev.get("ex_date") and ev.get("pay_date")
+                        and ev.get("rate") is not None
+                        and str(ev.get("ex_date")) <= today
+                        and str(ev.get("pay_date")) <= today)]
+                # one merged stream, by date; a tx dated <= the ex-date
+                # is IN the entitlement (the same rule _qty_at applies)
+                # — txs sort before same-date events.
+                stream: list[tuple[str, str, Any]] = [
+                    ("tx", str(r.get("date") or ""), r) for r in rows]
+                stream += [("ev", str(ev.get("ex_date")), ev)
+                           for ev in events]
+                stream.sort(key=lambda x: (x[1],
+                                          0 if x[0] == "tx" else 1))
+
+                def _attribute(ev: dict) -> None:
+                    """Pay one event to every lot alive NOW (at its ex)."""
+                    rate = float(ev.get("rate"))
+                    rate_net = (
+                        rate * (1.0 - _JCP_IRRF)
+                        if str(ev.get("type_key") or "") == "jcp"
+                        else rate)
+                    for lot in lots:
+                        lot["r"] += rate_net * lot["q"]
+
+                for kind, _d, payload in stream:
+                    if kind == "ev":
+                        if lots:
+                            _attribute(payload)
+                        continue
+                    r = payload
+                    rtype = str(r.get("type") or "")
+                    if rtype == "corp":
+                        action = str(r.get("action") or "")
+                        f = float(r.get("factor") or 1.0)
+                        if action == "inplit":
+                            if (str(r.get("new_ticker") or "")
+                                    .upper() == tk):
+                                # the position ARRIVED from another
+                                # ticker — its lots' history lives in
+                                # the origin's own timeline
+                                ok = False
+                            else:
+                                lots = []   # the origin: the lots left
+                        elif action == "rights":
+                            q = float(r.get("qty") or 0.0)
+                            if q > 0:
+                                lots.append({"q": q, "c": 0.0, "r": 0.0})
+                        elif f and f > 0 and lots:
+                            # split / group / bonus — the engine's own
+                            # qty×f · pm÷f transform, per lot (the cash
+                            # already received does not multiply)
+                            for lot in lots:
+                                lot["q"] *= f
+                                lot["c"] = (lot["c"] / f
+                                            if lot["c"] else 0.0)
+                        continue
+                    q = float(r.get("qty") or 0.0)
+                    p = float(r.get("price") or 0.0)
+                    fees = float(r.get("fees") or 0.0)
+                    if rtype == "buy":
+                        held = math.fsum(lot["q"] for lot in lots)
+                        if held >= -1e-9:
+                            unit = ((q * p + fees) / q) if q > 0 else 0.0
+                            lots.append({"q": q, "c": unit, "r": 0.0})
+                        else:
+                            ok = False      # a buy covering a short
+                    elif rtype == "sell":
+                        held = math.fsum(lot["q"] for lot in lots)
+                        if held < -1e-9 or q > held + 1e-9:
+                            ok = False      # shorting / overselling
+                            continue
+                        rem = q
+                        for lot in lots:
+                            if rem <= 1e-9:
+                                break
+                            take = min(lot["q"], rem)
+                            # the cash the SOLD shares earned rides out
+                            # with them (realized payback) — a partial
+                            # sell inside a lot removes its proportional
+                            # share of the lot's accumulated cash
+                            if lot["q"] > 1e-9:
+                                lot["r"] -= lot["r"] * (take / lot["q"])
+                            lot["q"] -= take
+                            rem -= take
+                        lots = [lot for lot in lots if lot["q"] > 1e-9]
+                pool.extend(lots)
+            if not ok:
+                out[tk] = {"ok": False, "qty": 0.0, "cost": 0.0,
+                           "recv_net": 0.0, "pm_adj": None,
+                           "yoc_adj": None}
+                continue
+            lots = pool
+            qty = math.fsum(lot["q"] for lot in lots) if lots else 0.0
+            cost = math.fsum(lot["q"] * lot["c"] for lot in lots) \
+                if lots else 0.0
+            recv = math.fsum(lot["r"] for lot in lots) if lots else 0.0
+            pm_adj = ((cost - recv) / qty
+                      if qty > 1e-9 and cost - recv > 1e-9 else None)
+            yoc_adj = (recv / (cost - recv)
+                       if recv and cost - recv > 1e-9 else None)
+            out[tk] = {"ok": bool(lots), "qty": qty, "cost": cost,
+                       "recv_net": round(recv, 2), "pm_adj": pm_adj,
+                       "yoc_adj": yoc_adj}
+    _ADJ_CACHE[scope] = (_time.monotonic(), out)
+    return out
 
 
 def _received_by_ticker(scope: str, cutoff: str) -> dict[str, float]:

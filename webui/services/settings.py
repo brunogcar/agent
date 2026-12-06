@@ -615,7 +615,13 @@ class SettingsService:
             # positive numbers; junk keys/values DROP individually
             # (never fail the whole save on one bad cell), the cap is
             # 200 entries.
-            out: dict[str, float] = {}
+            # [v2.1.12] openai's ⭐ Alvo direction: a value may be
+            # {"price": n, "dir": "acima"|"abaixo"} (the target's own
+            # SIDE — a BUY target below the current price reads 🎯 when
+            # the price FALLS to it, a SELL target above when it RISES).
+            # A bare number stays valid (the reader infers the side
+            # from the current close).
+            out: dict[str, Any] = {}
             if isinstance(value, dict):
                 items: list[tuple[str, Any]] = list(value.items())
             elif isinstance(value, str):
@@ -633,6 +639,15 @@ class SettingsService:
                 return False, "Esperado um mapa ticker: valor."
             for k, v in items:
                 ks = str(k).strip().upper()[:12]
+                # [v2.1.12] the {price, dir} shape unwraps here — "dir"
+                # reads acima/abaixo (junk falls back to the reader's
+                # inference at read time)
+                direction: str | None = None
+                if isinstance(v, dict):
+                    _d = str(v.get("dir") or "").strip().lower()
+                    if _d in ("acima", "abaixo"):
+                        direction = _d
+                    v = v.get("price")
                 vs = (str(v).strip().replace(",", ".")
                       if isinstance(v, str) else v)
                 # ticker-ish keys only (A-Z0-9 — "PETR4", "BOVA11";
@@ -645,7 +660,10 @@ class SettingsService:
                     continue
                 if fv <= 0 or fv > 1e9:
                     continue
-                out[ks] = round(fv, 4)
+                if direction:
+                    out[ks] = {"price": round(fv, 4), "dir": direction}
+                else:
+                    out[ks] = round(fv, 4)
             if len(out) > 200:
                 return False, "Máximo de 200 entradas."
             return True, out

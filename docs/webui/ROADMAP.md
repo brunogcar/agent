@@ -13,6 +13,14 @@
 >     it modifies);
 >   - **What changes** — what gets built (backend + frontend, one line);
 >   - **Result** — what you will see/do when it ships.
+>
+> **The next review round's question** (the standing ask, one thing
+> ONLY — the v2.1.12 round's owner call): the other LLMs review the
+> **🏛️ Governança (Acionistas + Insiders) and the Informações
+> Periódicas** pages — the FRE/VLMO/ITR/DFP reads as they render
+> TODAY (the entered/left diff, the disclosure-lag pair, the float
+> reads and everything the v2.1.12 round shipped), not the previous
+> round's answers.
 
 ## 🖥️ Painel (dashboard widgets)
 
@@ -153,60 +161,65 @@
   - **What changes**: the benchmarks beyond CDI/IBOV (any ticker or a custom mix).
   - **Result**: compare your book against whatever you consider your real benchmark.
 
-- [ ] **Proventos numerical-integrity pass** (the v2.1.7 review's Priority-0 leftovers — deepseek · mistral · claude · openai all flagged the family)
-  - **Where**: company → Proventos (the Anual/Consistência aggregations + the yield charts).
-  - **What changes**: split-adjusted DPA (a ≥2× step is an event, not a −90% month), the ON/PN share-count basis for the R$ totals (class rate × issuer-wide shares overstates ~3×), the consistência calendar-year coverage (a skipped year is not "estável"), the DDM rate enrichment when B3 carries no rate, and income vs capital-return separation (restituição ≠ renda).
+- [ ] **Proventos numerical-integrity pass** (the open-work family — deepseek · mistral · claude · openai; the v2.1.11 three-review round's SPECIAL ASK sharpened it)
+  - **Where**: company → Proventos (the Anual/Consistência aggregations + the yield charts) + `skills/cvm/calculations/engines/shares.py`.
+  - **What changes**: split-adjusted DPA (the v2.1.11 reviews' P0 — a ≥2× step is an event, not a −90% month; openai's design: a cumulative factor chain from `stock_dividends.factor`, `adjusted_rate = rate ÷ Π(factor for every stock-dividend with last_date_prior ≥ E)` — one helper, ~30 lines, the data is already synced and read by exactly ONE display-only surface today); the ON/PN share-count basis for the R$ totals (class rate × issuer-wide shares overstates ~3×); `shares_at()` reading FREE-FLOAT (`distribuicao_capital`) where it should read ISSUED shares (`capital_social` — openai P0 3.1: LPA/payout/every shares_at consumer) and resolving the FRE version (max versao per data_referencia — openai P1 3.2); unit tickers (`…11`) falling through to the highest class rate instead of the combined per-unit rate (deepseek 2 — TAEE11's yield understated ~3×); the consistência calendar-year coverage; the DDM rate enrichment when B3 carries no rate (B3 null + DDM valid must ENRICH, not discard — openai P1 1.4); and income vs capital-return separation (restituição ≠ renda — the KPI/payout read income only).
   - **Result**: the reliability numbers a daily income investor leans on are computed on one share basis, one event basis — plausible numbers stop lying.
+
+- [ ] **True 21-market-session baseline** (openai P1 3.3 — the v2.1.11 review)
+  - **Where**: the Painel's 💼 positions card (the 21-pregões baseline).
+  - **What changes**: `closes[-22]` reads the ticker's 22nd PRINT, not the 21st preceding B3 SESSION — a thinly traded security's "21 pregões" can span months. The fix walks a market-wide session calendar (any constituent's prints), takes each ticker's last close ON/before that session, and staleness-flags the ones that don't reach.
+  - **Result**: the day/month variation baselines measure the same 21 sessions for every ticker — not "whenever this one happened to print".
+
+- [ ] **Composição da renda recebida por tipo** (mistral's v2.1.11 proposal 1, ~40–60 lines)
+  - **Where**: Carteira → 🪙 Proventos (beside the Meta bar / the KPI row).
+  - **What changes**: a small donut + riders on the last 12 months' receipts — X% dividendos / Y% JCP bruto / Z% restituição / W% outros, and the "dos quais R$ X em restituição de capital" rider (the honest-labeling half of the income-vs-capital-return question, rendered once instead of per-tooltip).
+  - **Result**: the user's own income MIX has a surface — cash that is return of capital stops reading as income.
+
+- [ ] **"No ritmo de" — the YTD pace twin for the Meta** (mistral's proposal 2, ~20 lines)
+  - **Where**: Carteira → 🪙 Proventos → the Meta de renda passiva tooltip/caption.
+  - **What changes**: YTD received ÷ months elapsed × 12 vs the meta ("no ritmo de R$ X/mês — YTD R$ Y em Z meses") — the walk already produces per-payment-date rows, one more fsum gated on `pay >= Jan 1`.
+  - **Result**: "am I on pace THIS year?" — the structural fix for the trailing-window-vs-calendar-year confusion (the v2.1.12 round reworded the tooltip; this closes it for real).
+
+- [ ] **DPA-cut flag on held tickers** (mistral's proposal 3 — GATED on the split chain)
+  - **Where**: the Painel's ⚠️ Alertas family (a ⭐-family rule).
+  - **What changes**: an alert when a held ticker's latest DPA lands >X% below its trailing-4-events average ("seu pagador cortou o dividendo").
+  - **Result**: for an income investor a cut is THE event — visible today only by noticing the chip got redder.
+  - **Dependency**: build AFTER the split-adjusted DPA chain (the numerical-integrity item) — otherwise every inplit fires a false "cut".
+
+- [ ] **Ciclo ex→pagamento on Próximos pagamentos** (mistral's proposal 4, ~15 lines)
+  - **Where**: Carteira → 🪙 Proventos → 📅 Próximos pagamentos (a derived column/sort).
+  - **What changes**: "dinheiro em N dias" — days from today to the pay date, "sem data" events sorted last and flagged.
+  - **Result**: the planning read (when does cash land, which firm rights are slowest to pay) without mental arithmetic per row.
 
 - [ ] **Account-level cash projection** (openai's v2.1.10 review, high confidence — the projection's two omissions)
   - **Where**: Carteira → 💰 Caixa → 🔮 Projeção 90d (the walk + the overdraft flag).
   - **What changes**: the cash ledger walks each account separately, but the projection consolidates one balance — account A's cash can silently fund account B's scheduled purchase. Per-account projected balances derive the warning from the MINIMUM account balance (the consolidated curve stays as a separate view), and signed quantities carry short distributions through the walk (a short's dividend debit currently never appears).
   - **Result**: "safe cash" never again means "one account deep in overdraft while the other has the money" — the 90d warning reads the real funding constraint.
 
-- [ ] **PM ajustado on an honest basis** (openai's v2.1.10 review — the two caveats)
-  - **Where**: Carteira → Positions (the PM AJUSTADO column + the position drawer's twin) + the ⚙️ Settings label.
-  - **What changes**: (a) lot/quantity attribution — today a partial sale (100 bought, 90 sold) credits the remaining 10 shares with the ENTIRE historical proventos of the 100; the walk needs per-lot attribution or an honest rename to a cumulative-return metric; (b) the JCP leg reads gross rate while the cash ledger books net-of-IRFF — a net-cash PM uses the 15%-net rate (openai 1.5).
-  - **Result**: "real cost after dividends paid me back" is either true per-lot or clearly labeled as the book's cumulative-return read — never a plausible-looking number that is neither.
-
-- [ ] **⭐ Alvo direction** (openai's v2.1.10 review)
-  - **Where**: Carteira → ⭐ observados (the Alvo column) + the Painel's 🎯 card.
-  - **What changes**: a direction field (acima/abaixo) per target — the hit test is close >= target today, so a BUY target below the current price reads "alvo alcançado" immediately.
-  - **Result**: a downside buy-target and an upside sell-target both behave — the alert means what you meant when you set it.
-
 ## 🏛️ Governança (Acionistas · Insiders)
 
 *The v2.1.10 three-review round's deep look — the FRE/VLMO data the app
-already syncs, read the ways an owner actually reads it.*
+already syncs, read the ways an owner actually reads it. The v2.1.12
+Governança batch shipped the entered/left diff, the disclosure-lag pair
+("Declarado em" + the lag histogram), the inplit annotation on the Qtde
+Circ. column, the free-float value KPI pair, and the float-drop cell
+decoration (see CHANGELOG).*
 
-- [ ] **Who entered/left the top shareholders** (openai + mistral + deepseek — ~85% reuse)
-  - **Where**: company → 🏛️ Governança → Acionistas → Posição Acionária (a "Mudanças vs o formulário anterior" block above the table).
-  - **What changes**: `posicao_acionaria` retains EVERY filing (keyed by id_documento — verified by two reviews); resolve the 2nd-latest (data_referencia, versao), diff by normalized CPF/CNPJ, and classify Entrou / Saiu / Aumentou / Reduziu with the Δ in p.p. of % Total — never comparing raw quantities across filings (an inplit between FREs would fabricate a mass sell-off), and never calling a below-threshold exit "vendeu tudo".
-  - **Result**: the snapshot tells you who owns the company today; the diff tells the story — a controller reducing, an institution building — without a new data source.
-
-- [ ] **Insider disclosure-lag read** (openai 1.4 + mistral + deepseek — ~80% reuse)
-  - **Where**: company → 🏛️ Governança → Insiders (a "declarado em" column + a lag histogram on the monthly view).
-  - **What changes**: `vlmo_documents.Data_Entrega` joins the movements on (CNPJ_Companhia + Data_Referencia + Versao) — the market reacts to the DELIVERY, not the movement date; earliest Data_Entrega wins (a reapresentação is not the reaction day).
-  - **Result**: "moved on the 3rd, the market could only know on the 9th" — the timing read the current sort-by-movement-date hides.
-
-- [ ] **Inplit/desdobramento annotation on the share-count series** (deepseek 6 + F5 — ~100% data already)
-  - **Where**: company → 🏛️ Governança → Acionistas → Free Float (the table's Qtde columns + a note).
-  - **What changes**: consecutive `qtd_acoes_total` values change > 50% → "provável inplit/desdobramento" (the % series is immune — scale-free — but the quantity read jumps 10× with no explanation today).
-  - **Result**: a "1,2 bi → 12 bi" jump reads as the corporate action it is, not as a 10× issuance.
-
-- [ ] **Free-float value read — "does my position fit the float?"** (mistral's F4 — ~90% reuse)
-  - **Where**: company → 🏛️ Governança → Acionistas → Visão Geral (one KPI row).
-  - **What changes**: float market value = % Total Circulação × qtd_acoes_total × last close, with YOUR position as a % of the float.
-  - **Result**: the exit-liquidity awareness a single daily user holding mid/small caps needs — nothing in the app says it today.
-
-- [ ] **% of capital by investor type** (deepseek F4 — data-dependent)
+- [ ] **% of capital by investor type** (deepseek F4 — data-dependent; CHECKED in v2.1.12: the FRE does NOT carry it)
   - **Where**: company → 🏛️ Governança → Acionistas → Free Float (beside the counts chart).
-  - **What changes**: the FRE's `distribuicao_capital` carries COUNTS by PF/PJ/Institucionais (now charted with the % dos PJ line, v2.1.11); the CAPITAL share per type needs a quantity-by-type field — check whether the FRE carries it before building.
+  - **What changes**: the FRE's `distribuicao_capital` carries COUNTS by PF/PJ/Institucionais only — the CAPITAL share per type needs a quantity-by-type field the FRE does not have (verified against the synced schema in v2.1.12). Building it needs a different source (a custody/agent-level data set) or stays unbuilt — an honest "unknown", not a fabricated split.
   - **Result**: "who OWNS the float" (capital), not just "how many owners" (counts) — the question the tab's own subtitle asks.
 
-- [ ] **Free-float drop decoration** (openai's compromise — a cell read, NOT a Painel card)
-  - **Where**: company → 🏛️ Governança → Acionistas → Free Float (the table's latest-row cell).
-  - **What changes**: a "▼ X p.p. vs ano anterior" decoration on the latest filing's % Total Circ. cell — an annual FRE alert card would fire at most once a year with a 12-month lag (openai's own reasoning against the card).
-  - **Result**: the quiet float shrink reads where the number lives.
+- [ ] **Insider cluster read beyond the alert** (deepseek's Part-2 #5 — the tab-side twin of the Painel's cluster alert)
+  - **Where**: company → 🏛️ Governança → Insiders (a "Clusters" section on the overview).
+  - **What changes**: week-bucketed distinct-insider buy counts + total volume (the VLMO rows carry identity and date — no new source).
+  - **Result**: one sale is noise, five buyers in a week is a signal — the read next to the movements it comes from.
+
+- [ ] **Shareholders % basis bridge** (deepseek's Part-2 #4 / Part-1 #7 — the two "% Total" columns)
+  - **Where**: company → 🏛️ Governança → Acionistas (the holders table + the Free Float KPIs).
+  - **What changes**: the holders table's "% Total" reads the total EMITIDO while the free-float KPIs read the CIRCULAÇÃO — a 25% holder of the total reads "40% do free float" with no reconciliation. One "% do Free Float" column (pct_total ÷ free_float) or one bridging tooltip.
+  - **Result**: the two percentage reads stop asking "which 100% is this?"
 
 ## 🧰 Tooling / polish
 

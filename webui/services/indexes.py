@@ -786,13 +786,21 @@ class IndexesService:
         # [v2.1.9] THE SELECTOR (the user's ask: "add a box to select
         # which companies i want from each index to show on the
         # Evolução diária do rank"): the chart ships EVERY chartable
-        # member's line, the TOP MOVERS stay the default view (the
-        # first 8 — the chart's own v2.1.8 story) and every other
-        # member rides HIDDEN (Chart.js dataset-level ``hidden``); the
-        # client's checkbox box flips per-member visibility and keeps
-        # the pick in localStorage (per index). The payload names the
-        # movers so "padrão" restores the default view.
-        movers = chart_tks[:8]
+        # member's line, the default view stays the movers-era idea of
+        # a small starting set and every other member rides HIDDEN
+        # (Chart.js dataset-level ``hidden``); the client's checkbox
+        # box flips per-member visibility and keeps the pick in
+        # localStorage (per index). The payload names the default set so
+        # "padrão" restores it.
+        # [v2.1.12] THE DEFAULT IS THE TOP 5 OF THE RANK (the user's
+        # ask: "by default select top 5 from rank, but we should be
+        # able to unselect it as well") — the 8-biggest-movers default
+        # picked by MOVEMENT, which surprised the reader when the
+        # wanted names (PETR4, VALE3…) weren't the ones lit; the
+        # default now lights the 5 BEST-RANKED members (r1 = the rank
+        # on the latest session; the palette covers every pick).
+        movers = sorted(chart_tks, key=lambda t: (r1.get(t) or 10**9),
+                        )[:5]
         palette = ["#0d9488", "#dc2626", "#f59e0b", "#7c3aed",
                    "#0369a1", "#65a30d", "#be185d", "#475569"]
         ds = []
@@ -854,18 +862,25 @@ class IndexesService:
                 "cada trimestre, o peso TODO DIA). O eixo y é INVERTIDO "
                 "(rank 1 no topo): linha subindo na tela = papel "
                 "SUBINDO no índice. "
-                # [v2.1.9] the selector's own disclosure rides the
-                # description (the box + the default view).
-                + ("O PADRÃO mostra os " + str(len(movers))
-                   + " papéis que mais moveram — use a caixa 🗂️ para "
-                     "escolher QUAIS empresas ver (a escolha fica "
-                     "guardada por índice). " if len(chart_tks) > len(movers)
-                   else "Os papéis que mais moveram. ")
+                # [v2.1.12] the default reads the RANK now, not the
+                # movement (the user's call: "by default select top 5
+                # from rank") — and the ★ stops meaning "maior
+                # movimento" (it means "um dos 5 primeiros do rank").
+                + ("O PADRÃO mostra os 5 PRIMEIROS do rank — use a "
+                   "caixa 🗂️ para escolher QUAIS empresas ver (a "
+                   "escolha fica guardada por índice). "
+                   if len(chart_tks) > len(movers)
+                   else "Os 5 primeiros do rank. ")
                 + "Um pregão por ponto. "
                 + " ".join(notes)
             ),
         )
         sec["price_range_selector"] = True
+        # [v2.1.12] THE 2× HEIGHT (the user's ask: "make the actual
+        # chart 2x bigger height") — the section-level chart_height
+        # rides the renderer (the v2.0.10 contract); 600px = 2× the
+        # 300px default every other chart card wears.
+        sec["chart_height"] = 600
         # [v2.1.9] the company-selector payload: key (the localStorage
         # slot), the default movers, and every chartable member IN
         # RANK-MOVE ORDER (the checkbox list's own order).

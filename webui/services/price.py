@@ -274,7 +274,16 @@ class PriceService:
             return {"_error": "erro ao carregar volume"}
 
     def fibonacci(self, ticker: str) -> dict[str, Any]:
-        """Fibonacci data for the Fibonacci subtab: swing extremes + levels + trade setups."""
+        """Fibonacci data for the Fibonacci subtab: swing extremes + levels + trade setups.
+
+        [v2.1.12] The payload also ships the FULL OHLC series once
+        (``series``) — the six EVOLUTION charts (COMPRA + VENDA ×
+        4/12/52 semanas, the user's Swing-examples ask) recompute their
+        rolling Mín/Máx + Entrada/Alvo/Stop lines client-side from it
+        (one series, three windows — no per-swing duplication). The
+        per-swing ``_dates``/``_closes`` stay (the static tables' own
+        window reads).
+        """
         try:
             from skills.b3.price.engines import (
                 find_swing_extremes,
@@ -290,6 +299,21 @@ class PriceService:
             highs = [p.get("high") for p in ohlcv]
             lows = [p.get("low") for p in ohlcv]
             current_price = closes[-1] if closes else None
+
+            # [v2.1.12] the evolution charts' series — the FULL history
+            # with None high/low degraded to the close (a day without
+            # the extreme still carries its close; the rolling Mín/Máx
+            # never gaps on a missing print).
+            series = {
+                "dates": list(dates),
+                "closes": [c if c is not None else 0.0 for c in closes],
+                "highs": [h if isinstance(h, (int, float)) and h
+                          else (closes[i] if closes[i] is not None else 0.0)
+                          for i, h in enumerate(highs)],
+                "lows": [l if isinstance(l, (int, float)) and l
+                         else (closes[i] if closes[i] is not None else 0.0)
+                         for i, l in enumerate(lows)],
+            }
 
             # [v1.5] Anchor windows on the LAST DATA DATE (was date.today():
             # stale cotahist silently shrank the 4/12/52-week windows).
@@ -320,6 +344,7 @@ class PriceService:
                 "swings": swings,
                 "dividend_adjustments": div_adjustments,
                 "current_price": current_price,
+                "series": series,
             }
         except Exception as e:
             _log_err(f"fibonacci({ticker})", e)

@@ -127,6 +127,90 @@ def shareholders(company: str = "", limit: int = 50) -> dict:
         conn.close()
 
 
+def shareholders_filings(company: str = "", filings: int = 2,
+                        limit_per_filing: int = 200) -> dict:
+    """Query the N LATEST DISTINCT shareholder filings for a company.
+
+    [v2.1.12] The "who entered/left the top shareholders" read (the
+    v2.1.12 Governança round): ``posicao_acionaria`` retains EVERY
+    filing (keyed by id_documento), so the 2 latest — each resolved to
+    ONE id_documento (the max (data_referencia, versao) pair, the same
+    amendment rule shareholders() applies) — can be diffed by the
+    caller. ``filings`` defaults to 2 (the latest + the previous);
+    ``limit_per_filing`` caps the rows per filing (the FRE's own
+    declared-holder lists run long on complex structures).
+    """
+    if not company:
+        return {"status": "error", "error": "company is required"}
+
+    conn = connect_fre(read_only=True)
+    try:
+        cnpjs, company_name = _resolve_fre_company(conn, company)
+        if not cnpjs:
+            return {"status": "not_found", "error": not_found_message(company)}
+
+        cnpj = cnpjs[0]
+        # the N latest DISTINCT filings (data_referencia, versao), one
+        # id_documento each (newest first) — amended filings resolve to
+        # the highest versao of their reference date
+        doc_rows = conn.execute(
+            """SELECT data_referencia, versao, id_documento
+               FROM posicao_acionaria
+               WHERE cnpj = ?
+               GROUP BY data_referencia, versao
+               ORDER BY data_referencia DESC, versao DESC
+               LIMIT ?""",
+            (cnpj, filings),
+        ).fetchall()
+        if not doc_rows:
+            return {"status": "not_found",
+                    "error": f"No shareholder data found for '{company}'"}
+
+        out_filings: list[dict] = []
+        first_name = ""
+        for doc in doc_rows:
+            rows = conn.execute(
+                """SELECT acionista, cpf_cnpj_acionista, tipo_pessoa,
+                          acionista_controlador, pct_on, pct_pn, pct_total,
+                          qtd_on, qtd_pn, qtd_total, nome_companhia
+                   FROM posicao_acionaria
+                   WHERE cnpj = ? AND id_documento = ?
+                   ORDER BY pct_total DESC
+                   LIMIT ?""",
+                (cnpj, doc["id_documento"], limit_per_filing),
+            ).fetchall()
+            if rows:
+                if not first_name:
+                    first_name = rows[0]["nome_companhia"] or company_name
+                out_filings.append({
+                    "data_referencia": doc["data_referencia"],
+                    "versao": doc["versao"],
+                    "shareholders": [{
+                        "acionista": r["acionista"],
+                        "cpf_cnpj": r["cpf_cnpj_acionista"],
+                        "tipo_pessoa": r["tipo_pessoa"],
+                        "controlador": r["acionista_controlador"],
+                        "pct_on": r["pct_on"],
+                        "pct_pn": r["pct_pn"],
+                        "pct_total": r["pct_total"],
+                        "qtd_on": r["qtd_on"],
+                        "qtd_pn": r["qtd_pn"],
+                        "qtd_total": r["qtd_total"],
+                    } for r in rows],
+                })
+        if not out_filings:
+            return {"status": "not_found",
+                    "error": f"No shareholder data found for '{company}'"}
+        return {
+            "status": "ok",
+            "company": first_name or company_name,
+            "cnpj": cnpj,
+            "filings": out_filings,
+        }
+    finally:
+        conn.close()
+
+
 def free_float(company: str = "") -> dict:
     """Query free float / shareholder distribution for a company."""
     if not company:

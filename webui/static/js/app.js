@@ -1686,6 +1686,12 @@ function renderFibonacciTab(tab, ticker, data) {
   tab._fibCurrent = current;
   tab._fibLabels = swingLabels;
   tab._fibDivAdj = data.dividend_adjustments || [];
+  // [v2.1.12] the EVOLUTION charts' series (the full OHLC history —
+  // the six charts' rolling Mín/Máx + Entrada/Alvo/Stop lines recompute
+  // from it on every recalc). A fresh fetch invalidates the rolling
+  // memo (the cached windows belonged to the OLD series).
+  tab._fibSeries = data.series || null;
+  tab._fibRoll = null;
 
   html += '<div id="fib-content"></div>';
   tab.innerHTML = html;
@@ -1746,6 +1752,12 @@ function recalcFib() {
     html += '<tr><td>Sa\u00edda 2 (' + e2.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(compraS2) + '</td><td class="pct">' + fmtPctColored(current ? (compraS2 - current) / current : null) + '</td></tr>';
     html += '<tr><td>STOP (' + (stopBuf * 100).toFixed(0) + '%)</td><td class="val">' + fmtBRL(compraStop) + '</td><td class="pct">' + fmtPctColored(current ? (compraStop - current) / current : null) + '</td></tr>';
     html += '</table>';
+    // [v2.1.12] THE EVOLUTION CHART under the COMPRA table (the user's
+    // buy52/sell52 examples) — cotação + the period's OWN rolling
+    // Mín/Máx + Entrada 1/2 + Alvo 1/2 + Stop (no min/max 12 mixing —
+    // each set focuses on its own period).
+    html += '<div class="fib-chart-title">Evolu\u00e7\u00e3o \u2014 COMPRA (' + label + ')</div>';
+    html += '<div class="chart-container fib-evol-chart"><canvas id="fib-ch-' + lb + '-c"></canvas></div>';
     html += '</div>';
 
     // VENDA table
@@ -1758,6 +1770,10 @@ function recalcFib() {
     html += '<tr><td>Sa\u00edda 2 (' + e2.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(vendaS2) + '</td><td class="pct">' + fmtPctColored(current ? (vendaS2 - current) / current : null) + '</td></tr>';
     html += '<tr><td>STOP (' + (stopBuf * 100).toFixed(0) + '%)</td><td class="val">' + fmtBRL(vendaStop) + '</td><td class="pct">' + fmtPctColored(current ? (vendaStop - current) / current : null) + '</td></tr>';
     html += '</table>';
+    // [v2.1.12] the VENDA twin under its table (six charts in total —
+    // COMPRA + VENDA × 4/12/52 semanas).
+    html += '<div class="fib-chart-title">Evolu\u00e7\u00e3o \u2014 VENDA (' + label + ')</div>';
+    html += '<div class="chart-container fib-evol-chart"><canvas id="fib-ch-' + lb + '-v"></canvas></div>';
     html += '</div>';
 
     html += '</div>';
@@ -1780,6 +1796,142 @@ function recalcFib() {
   }
 
   content.innerHTML = html;
+  // [v2.1.12] mount the six evolution charts after the DOM lands.
+  mountFibEvolutionCharts(tab, e1, e2, stopBuf);
+}
+
+// [v2.1.12] THE FIBONACCI EVOLUTION CHARTS (the user's buy52/sell52
+// examples, from the Google Sheet): each period's chart reads cotação +
+// the period's OWN rolling Mín/Máx (min/max of the trailing 4/12/52
+// semanas ending at each date — the examples' min/max lines, WITHOUT
+// the min12/max12 mixing: "each set of buy and sell should just focus
+// on their time period") + Entrada 1/Entrada 2 + Alvo 1/Alvo 2 + Stop
+// computed from those ROLLING extremes with the CURRENT selects (the
+// same formulas the tables read — the lines step as the window rolls,
+// exactly like the sheet's per-row formulas did).
+function mountFibEvolutionCharts(tab, e1, e2, stopBuf) {
+  var s = tab._fibSeries;
+  if (!s || !s.dates || !s.dates.length) return;
+  var th = chartTheme();
+  var dates = s.dates, closes = s.closes, highs = s.highs, lows = s.lows;
+  var n = dates.length;
+  if (!tab._fibCharts) tab._fibCharts = {};
+  var labels = tab._fibLabels || {};
+
+  // trailing-extreme helpers over the last P days ending at index i
+  function rollExt(i, days) {
+    var lim = i > 0 ? new Date(dates[i]) : null;
+    var mn = Infinity, mx = -Infinity, j = i;
+    while (j >= 0) {
+      if (lim && (new Date(dates[j])).getTime() < lim.getTime() - days * 86400000) break;
+      if (lows[j] < mn) mn = lows[j];
+      if (highs[j] > mx) mx = highs[j];
+      j--;
+    }
+    return { mn: mn, mx: mx };
+  }
+
+  // the rolling window series for period lb (one pass, memoized per lb)
+  function rollingFor(lb) {
+    if (!tab._fibRoll) tab._fibRoll = {};
+    if (tab._fibRoll[lb + '']) return tab._fibRoll[lb + ''];
+    // the chart window = the last lb calendar days (the tables' own
+    // window); each point's extremes look BACK lb days (full history).
+    var last = new Date(dates[n - 1]);
+    var start = last.getTime() - lb * 86400000;
+    var w = { labels: [], closes: [], mn: [], mx: [] };
+    for (var i = 0; i < n; i++) {
+      if ((new Date(dates[i])).getTime() < start) continue;
+      var r = rollExt(i, lb);
+      if (!isFinite(r.mn) || !isFinite(r.mx)) continue;
+      w.labels.push(dates[i]);
+      w.closes.push(closes[i]);
+      w.mn.push(r.mn);
+      w.mx.push(r.mx);
+    }
+    tab._fibRoll[lb + ''] = w;
+    return w;
+  }
+
+  var dot = [2, 3], dash = [7, 4];
+
+  function lineDs(label, data, color, style, width, order) {
+    return { type: 'line', label: label, data: data,
+             borderColor: color, backgroundColor: color,
+             borderWidth: width || 1.5, borderDash: style || [],
+             pointRadius: 0, tension: 0, spanGaps: true,
+             fill: false, order: order == null ? 1 : order };
+  }
+
+  (tab._fibSwings || []).forEach(function(sw) {
+    var lb = sw.lookback_days;
+    ['c', 'v'].forEach(function(side) {
+      var cv = document.getElementById('fib-ch-' + lb + '-' + side);
+      if (!cv) return;
+      var w = rollingFor(lb);
+      if (w.labels.length < 2) return;
+      var range = [], e1a = [], e2a = [], a1 = [], a2 = [], stp = [];
+      for (var i = 0; i < w.labels.length; i++) {
+        var rg = w.mx[i] - w.mn[i];
+        range.push(rg);
+        if (side === 'c') {
+          // COMPRA: entra na queda (máx − retração), alvo acima do máx
+          e1a.push(w.mx[i] - rg * e1);
+          e2a.push(w.mx[i] - rg * e2);
+          a1.push(w.mx[i] + rg * e1);
+          a2.push(w.mx[i] + rg * e2);
+          stp.push(w.mx[i] - rg * e2 - rg * stopBuf);
+        } else {
+          // VENDA: entra na alta (mín + retração), alvo abaixo do mín
+          e1a.push(w.mn[i] + rg * e1);
+          e2a.push(w.mn[i] + rg * e2);
+          a1.push(w.mn[i] - rg * e1);
+          a2.push(w.mn[i] - rg * e2);
+          stp.push(w.mn[i] + rg * e2 + rg * stopBuf);
+        }
+      }
+      var period = labels[lb] || ('Swing ' + lb);
+      var cfg = {
+        type: 'line',
+        data: { labels: w.labels, datasets: [
+          lineDs('Cota\u00e7\u00e3o', w.closes, '#334155', [], 2.5, 0),
+          lineDs('M\u00edn (' + period + ')', w.mn, '#dc2626', dash),
+          lineDs('M\u00e1x (' + period + ')', w.mx, '#16a34a', dash),
+          lineDs('Entrada 1', e1a, '#f5c211', dot),
+          lineDs('Entrada 2', e2a, '#f5c211', dash),
+          lineDs('Alvo 1', a1, '#3b82f6', dot),
+          lineDs('Alvo 2', a2, '#3b82f6', dash),
+          lineDs('Stop', stp, '#a855f7', dot),
+        ]},
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          scales: {
+            x: { grid: { color: th.grid }, ticks: { color: th.text,
+                 maxTicksLimit: 8, callback: function(v) {
+                   return fmtDate(this.getLabelForValue(v)); } } },
+            y: { grid: { color: th.grid }, ticks: { color: th.text,
+                 callback: function(v) { return 'R$ ' + Number(v).toFixed(2).replace('.', ','); } },
+                 title: { display: true, text: 'R$' } },
+          },
+          plugins: {
+            legend: { display: true, position: 'top',
+                      labels: { color: th.text, boxWidth: 14 } },
+            tooltip: { callbacks: {
+              title: function(items) { return fmtDate(items[0].label); },
+              label: function(ctx) {
+                return ctx.dataset.label + ': R$ ' +
+                  Number(ctx.parsed.y).toFixed(2).replace('.', ',');
+              },
+            }},
+          },
+        },
+      };
+      var key = lb + '-' + side;
+      if (tab._fibCharts[key]) { try { tab._fibCharts[key].destroy(); } catch (err) {} }
+      tab._fibCharts[key] = new Chart(cv.getContext('2d'), cfg);
+    });
+  });
 }
 
 window.recalcFib = recalcFib;
@@ -5001,7 +5153,9 @@ function valRangeBarHtml() {
 // member (movers visible, others hidden at dataset level); the box flips
 // per-member visibility (chart.setDatasetVisibility) from the client, no
 // refetch, and keeps the pick in localStorage per index ("a escolha fica
-// guardada por índice"). The Padrão button restores the movers view.
+// guardada por índice"). The Padrão button restores the default view.
+// [v2.1.12] THE DEFAULT = TOP 5 DO RANK (the user's ask: "by default
+// select top 5 from rank") — the button label + the ★ title say so.
 function valRankSelHtml(rs) {
   var tickers = rs.tickers || [];
   var movers = rs.movers || [];
@@ -5025,13 +5179,13 @@ function valRankSelHtml(rs) {
       ' data-rs-tk="' + valEsc(tk) + '"' +
       (on ? ' checked' : '') + ' onchange="valRankSelApply(this)">' +
       '<span class="val-rank-tk">' + valEsc(tk) + '</span>' +
-      (on ? '<span class="val-rank-star" title="Um dos maiores movimentos (padrão)">★</span>' : '') +
+      (on ? '<span class="val-rank-star" title="Um dos 5 primeiros do rank (padrão)">★</span>' : '') +
       '</label>';
   });
   h += '</div>' +
     '<div class="val-rank-foot">' +
     '<button type="button" class="range-btn" onclick="valRankSelDefault(this)">' +
-    'Padrão: ' + count + ' maiores movimentos</button>' +
+    'Padrão: top 5 do rank</button>' +
     '</div></div></div>';
   return h;
 }
@@ -5091,6 +5245,11 @@ function valRankSelSet(wrap, set, save) {
   var cv = valRankSelChart(wrap);
   var ch = cv && cv._chart;
   var key = wrap.getAttribute('data-rs-key') || '';
+  // [v2.1.12] THE TRACKED SET — the wrap carries the CURRENT pick (every
+  // apply/default/init path updates it), so a toggle can ADD or REMOVE
+  // one ticker decisively (the union read could not remove a member
+  // checked on another surface).
+  wrap._rsSet = (set || []).slice();
   var count = 0;
   var seenT = {};
   rsInputsFor(key).forEach(function(cb) {
@@ -5127,10 +5286,17 @@ function valRankSelSet(wrap, set, save) {
 }
 
 window.valRankSelApply = function(input) {
-  // [v2.1.10] works from EITHER surface — the wrap is found by the
-  // shared key (the table's boxes have no .val-rank-sel ancestor),
-  // and the set is read from ALL boxes with that key (panel + table)
-  // so the two surfaces can never disagree.
+  // [v2.1.12] THE UNSELECT FIX (the user's report: "i can select new
+  // tickers, but cant unselect the default ones") — the old apply
+  // rebuilt the set as the UNION of every checked rs-cb on the page
+  // (the 🗂️ panel AND the constituents table's Drift column). A default
+  // member is CHECKED ON BOTH SURFACES, so unchecking it on one still
+  // read it checked on the other — the union kept it in the set, the
+  // apply re-checked the box the user had just cleared, and a default
+  // could NEVER leave. The toggle now acts on the TRACKED SET
+  // (wrap._rsSet — the one source of truth every path updates): one
+  // click ADDS or REMOVES the ticker, BOTH surfaces re-render from
+  // the result, and the pick persists exactly as the user sees it.
   var key = input.getAttribute('data-rs-key') || '';
   var wrap = null;
   try {
@@ -5139,15 +5305,14 @@ window.valRankSelApply = function(input) {
   } catch (e) { wrap = null; }
   if (!wrap) wrap = input.closest('.val-rank-sel');
   if (!wrap) return;
-  var set = [];
-  var seen = {};
-  rsInputsFor(key).forEach(function(cb) {
-    if (cb.checked) {
-      var tk = cb.getAttribute('data-rs-tk');
-      if (tk && !seen[tk]) { seen[tk] = 1; set.push(tk); }
-    }
-  });
-  valRankSelSet(wrap, set, true);
+  var tk = input.getAttribute('data-rs-tk') || '';
+  var cur = Array.isArray(wrap._rsSet) ? wrap._rsSet.slice()
+    : (wrap.getAttribute('data-rs-movers') || '').split(',')
+        .filter(Boolean);
+  var idx = cur.indexOf(tk);
+  if (input.checked && idx < 0) cur.push(tk);
+  else if (!input.checked && idx >= 0) cur.splice(idx, 1);
+  valRankSelSet(wrap, cur, true);
 };
 
 window.valRankSelDefault = function(btn) {
@@ -13041,11 +13206,13 @@ function initCarteiraPage() {
     var head = '<tr>' +
       '<th class="val-sortable">Ticker</th><th>Nome</th><th>Setor</th>' +
       '<th class="th-num val-sortable" title="ℹ️ Preço médio de compra">PM</th>' +
-      // [v2.1.10] PM AJUSTADO (roadmap): o PM − (proventos recebidos ÷
-      // quantidade) — o custo REAL das ações depois do que os
-      // dividendos já pagaram de volta; o tooltip da célula carrega o
-      // yield sobre o custo ajustado.
-      '<th class="th-num val-sortable" title="PM − proventos recebidos ÷ quantidade — o custo real após os dividendos">PM Ajustado</th>' +
+      // [v2.1.10] PM AJUSTADO (roadmap): o custo REAL das ações depois
+      // do que os dividendos já pagaram de volta.
+      // [v2.1.12] THE HONEST BASIS (openai's v2.1.10 caveats): lote a
+      // lote — cada lote carrega SÓ o provento que recebeu enquanto
+      // existiu (vendas removem lotes FIFO com o seu caixa) e o JCP
+      // conta LÍQUIDO do IRRF de 15% (como o caixa que caiu na conta).
+      '<th class="th-num val-sortable" title="Custo real por ação, lote a lote: o custo dos lotes remanescentes − o provento que ELES receberam (JCP líquido de IRRF 15%) ÷ a quantidade">PM Ajustado</th>' +
       '<th class="th-num val-sortable">Valor Hoje</th>' +
       '<th class="th-num val-sortable">Qtd</th>' +
       '<th class="th-num val-sortable">Total Original</th>' +
@@ -13076,14 +13243,17 @@ function initCarteiraPage() {
       // YOC on the tooltip (the same divyield ladder chip the YOC 12m
       // column wears would crowd the table — the number rides plain,
       // the yield on hover).
+      // [v2.1.12] the tooltip names the honest basis (per-lot + JCP
+      // líquido) — the "—" says WHY it can't be derived (shorts /
+      // inplit arrivals have no honest per-lot history here).
       var pmAdjCell = r.pm_adj == null
-        ? '<span class="muted" title="' + esc('Sem proventos recebidos' +
-            (r.mixed ? ' consolidáveis (posição mista)' : '') +
-            ' — o PM ajustado precisa de histórico de proventos.') + '">—</span>'
+        ? '<span class="muted" title="' + esc('Sem base por lote' +
+            (r.mixed ? ' consolidável (posição mista)' : '') +
+            ' — o PM ajustado precisa de um histórico simples: lotes comprados e vendidos, sem short nem inplit (a história dos lotes migrados vive no ticker de origem).') + '">—</span>'
         : '<span class="val-adj-pm" title="' + valEsc(
-            'Recebido: ' + (r.recv_total_br || '—') +
-            ' · Yield s/ custo ajustado: ' + (r.yoc_adj_br || '—') +
-            ' — proventos ÷ (custo − proventos recebidos)') + '" ' +
+            'Lote a lote · recebido pelos lotes remanescentes: ' + (r.recv_total_br || '—') +
+            ' (JCP líquido de IRRF 15%) · Yield s/ custo ajustado: ' + (r.yoc_adj_br || '—') +
+            ' — proventos recebidos pelos lotes ÷ (custo deles − o que receberam)') + '" ' +
             'data-sort-value="' + esc(String(r.pm_adj_raw)) + '">' +
             valNumHtml(r.pm_adj) + '</span>';
       // [v1.22.3] Illiquid paper: the quote is from an OLDER session —
@@ -18420,6 +18590,12 @@ function watchCellHtml(t, col) {
   // place (click → prompt → PUT settings → reload), with 🎯 when the
   // quote reaches it and the distance beside (green when the price
   // is at/above the target, red when it still has to climb).
+  // [v2.1.12] openai's ⭐ Alvo direction: the target owns a SIDE —
+  // ↑ acima (a sell target: hits when the price RISES to it) /
+  // ↓ abaixo (a buy target: hits when the price FALLS to it). The
+  // arrow rides beside the number; the distance colors by HIT, not
+  // by sign (a buy target below reads red while the price is still
+  // above it, exactly like a sell target above reads red below).
   if (col === 'target') {
     if (t.target_br == null) {
       return '<td class="val-val watch-target-cell" data-wt="' +
@@ -18427,12 +18603,17 @@ function watchCellHtml(t, col) {
         ' — clique para editar">+ alvo</td>';
     }
     var d = t.target_dist_pct;
-    var dCls = t.target_hit ? 'val-pos' : (d && d.charAt(0) === '-' ? 'val-neg' : 'val-zero');
+    var arrow = t.target_dir === 'abaixo' ? ' ↓' : ' ↑';
+    var dCls = t.target_hit ? 'val-pos' : 'val-neg';
     return '<td class="val-val watch-target-cell" data-wt="' + esc(t.ticker) +
-      '" title="Alvo: ' + esc(t.target_br) + ' · cotação ' +
-      esc(t.price || '—') + ' (' + (d || '—') + ') — clique para editar">' +
+      '" title="Alvo ' + esc(t.target_br) + (t.target_dir === 'abaixo'
+        ? ' ABAIXO (compra: acende quando a cotação CAIR até o alvo)'
+        : ' ACIMA (venda: acende quando a cotação SUBIR até o alvo)') +
+      ' · cotação ' + esc(t.price || '—') + ' (' + (d || '—') +
+      ') — clique para editar">' +
       (t.target_hit ? '<span class="val-pos">🎯</span> ' : '') +
       valNumHtml(t.target_br) +
+      '<span class="muted" style="font-size:10px">' + arrow + '</span>' +
       (d ? ' <span class="' + dCls + '" style="font-size:10px">' + esc(d) + '</span>' : '') +
       '</td>';
   }
@@ -18584,6 +18765,11 @@ function renderPortfolioWidget(d) {
       // prompt, one settings PUT (portfolio.watch_targets), one widget
       // reload — the user's own number, right in the cell. An empty
       // answer REMOVES the target.
+      // [v2.1.12] openai's ⭐ Alvo direction: a SECOND prompt takes the
+      // SIDE — acima (vender quando SUBIR até o alvo) / abaixo
+      // (comprar quando CAIR até o alvo); Enter accepts the inferred
+      // default (the target vs the current close). The settings value
+      // is {price, dir}; a bare number (legacy) still reads fine.
       box.querySelectorAll('.watch-target-cell').forEach(function(td) {
         td.addEventListener('click', function(ev) {
           ev.stopPropagation();
@@ -18592,6 +18778,7 @@ function renderPortfolioWidget(d) {
           var row = (WATCH_WIDGET.ovData && WATCH_WIDGET.ovData.tickers || [])
             .filter(function(t) { return t.ticker === tk; })[0];
           var cur = row && row.target_raw != null ? String(row.target_raw) : '';
+          var curDir = row && row.target_dir || null;
           var ans = window.prompt('Preço-alvo de ' + tk +
             ' (vazio = remover o alvo):', cur);
           if (ans === null) return;           // cancelled — no change
@@ -18599,7 +18786,9 @@ function renderPortfolioWidget(d) {
           (WATCH_WIDGET.ovData && WATCH_WIDGET.ovData.tickers || [])
             .forEach(function(t) {
               if (t.target_raw != null && t.target_raw > 0)
-                map[t.ticker] = t.target_raw;
+                map[t.ticker] = t.target_dir
+                  ? {price: t.target_raw, dir: t.target_dir}
+                  : t.target_raw;
             });
           var v = String(ans).trim().replace(',', '.');
           if (v === '') { delete map[tk]; }
@@ -18609,7 +18798,25 @@ function renderPortfolioWidget(d) {
               alert('Valor inválido — informe um número positivo (ex.: 38,50).');
               return;
             }
-            map[tk] = n;
+            // the SIDE — the inferred default rides the prompt
+            var px = row && row.price_raw;
+            var defDir = (curDir || (px != null
+              ? (n >= px ? 'acima' : 'abaixo') : 'acima'));
+            var ans2 = window.prompt('O alvo de ' + tk + ' é para ONDE?\n' +
+              'acima = vender quando a cotação SUBIR até R$ ' +
+              String(n).replace('.', ',') + '\n' +
+              'abaixo = comprar quando a cotação CAIR até R$ ' +
+              String(n).replace('.', ','), defDir);
+            if (ans2 === null) return;        // cancelled — no change
+            var dir = String(ans2).trim().toLowerCase();
+            if (!dir) dir = defDir;
+            // acima / cima / c / a-c… → acima · abaixo / baixo / b / ab… → abaixo
+            if (dir === 'abaixo' || dir === 'baixo' || dir === 'b'
+              || dir === 'ab') dir = 'abaixo';
+            else if (dir === 'acima' || dir === 'cima' || dir === 'c'
+              || dir === 'ac') dir = 'acima';
+            else dir = defDir;
+            map[tk] = {price: n, dir: dir === 'abaixo' ? 'abaixo' : 'acima'};
           }
           fetch('/api/webui/settings', {
             method: 'PUT',

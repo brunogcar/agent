@@ -1277,38 +1277,37 @@ class OptionsService:
         sec1["price_range_selector"] = True
         sections.append(sec1)
 
-        # ── chart 2 [v2.1.10 → v2.1.11]: the workbook's RATIO chart (the
-        #    user's ratio.png) — the razão owns the LEFT axis,
-        #    color-coded (>1 verde, =1 amarela, <1 vermelha — as colunas
-        #    H/I/J da planilha), and the RIGHT axis carries o COMPOSTO em
-        #    R$ (linha sólida = PMC calls − PMC puts). O PM simples
-        #    (obsoleto) segue fora. [v2.1.11] THE COUNT-DIFF LINE LEFT
-        #    (the user's call: "you can remove diff series and its
-        #    line") — the color-coded bars already tell the calls-vs-puts
-        #    balance; a R$-weighted read stays on the right axis.
+        # ── chart 2 [v2.1.10 → v2.1.11 → v2.1.12]: the workbook's RATIO
+        #    chart — the razão owns the LEFT axis and the RIGHT axis
+        #    carries o COMPOSTO em R$ (linha sólida = PMC calls − PMC
+        #    puts). O PM simples (obsoleto) segue fora.
+        #    [v2.1.12] THE SHEET'S 3-COLUMN LIMIT GONE (the user's ask:
+        #    "on googlesheet i had to place 3 columns green, yellow,
+        #    red as googlesheet chart limitation but here we can set
+        #    just one column with the rule, verde > 1, amarela = 1,
+        #    vermelha < 1 — that will make this chart better than
+        #    original"): ONE dataset, ONE column per day, and the RULE
+        #    paints each column (a per-point backgroundColor array —
+        #    Chart.js does natively what the sheet needed 3 columns
+        #    for). The count split still drives the color (a 1:1 day
+        #    reads yellow).
         sections.append(chart_section(
             f"Razão Call/Put — {u}",
             {
                 "type": "bar",
                 "data": {"labels": labels, "datasets": [
-                    {"label": ">1", "type": "bar",
-                     "data": [r["ratio"] if r["ratio"] is not None
-                              and r["call_count"] > r["put_count"]
-                              else None for r in rows],
-                     "backgroundColor": _COLOR_RATIO_G,
+                    {"label": "Razão (C/P)", "type": "bar",
+                     "data": [r["ratio"] for r in rows],
+                     "backgroundColor": [
+                         (_COLOR_RATIO_G
+                          if r["ratio"] is not None
+                          and r["call_count"] > r["put_count"]
+                          else _COLOR_RATIO_Y
+                          if r["ratio"] is not None
+                          and r["call_count"] == r["put_count"]
+                          else _COLOR_RATIO_R)
+                         for r in rows],
                      "yAxisID": "y", "order": 5, "borderWidth": 0},
-                    {"label": "=1", "type": "bar",
-                     "data": [r["ratio"] if r["ratio"] is not None
-                              and r["call_count"] == r["put_count"]
-                              else None for r in rows],
-                     "backgroundColor": _COLOR_RATIO_Y,
-                     "yAxisID": "y", "order": 4, "borderWidth": 0},
-                    {"label": "<1", "type": "bar",
-                     "data": [r["ratio"] if r["ratio"] is not None
-                              and r["call_count"] < r["put_count"]
-                              else None for r in rows],
-                     "backgroundColor": _COLOR_RATIO_R,
-                     "yAxisID": "y", "order": 3, "borderWidth": 0},
                     {"label": "Diff composto", "type": "line",
                      "data": [r["diff"] for r in rows],
                      "borderColor": _COLOR_DIFF,
@@ -1328,9 +1327,10 @@ class OptionsService:
                 }},
             },
             description=(
-                "Razão nº de séries calls ÷ puts (eixo esquerdo: verde "
-                "> 1, amarela = 1, vermelha < 1) e a diferença "
-                "COMPOSTA em R$ (eixo direito: PMC calls − PMC puts)."
+                "Uma coluna por dia na COR DA REGRA (verde > 1, amarela "
+                "= 1, vermelha < 1 — nº de séries calls ÷ puts, eixo "
+                "esquerdo) e a diferença COMPOSTA em R$ (eixo direito: "
+                "PMC calls − PMC puts)."
             ),
         ))
 

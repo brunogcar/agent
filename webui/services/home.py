@@ -2345,18 +2345,39 @@ class HomeService:
                 q = svc._quote(tk)
                 price = (q.get("close") if q else None)
                 tgt = targets.get(tk)
+                # [v2.1.12] openai's ⭐ Alvo direction: the target owns
+                # a SIDE — {"price", "dir"} from the settings (a bare
+                # number infers the side from the close). "acima" hits
+                # when the close RISES to the target, "abaixo" when it
+                # FALLS to it — a BUY target below the price no longer
+                # reads "alvo alcançado" on day one.
+                tgtdir: str | None = None
+                if isinstance(tgt, dict):
+                    _p = tgt.get("price")
+                    _d = str(tgt.get("dir") or "").strip().lower()
+                    if _d in ("acima", "abaixo"):
+                        tgtdir = _d
+                    tgt = _p if isinstance(
+                        _p, (int, float)) and not isinstance(_p, bool) \
+                        else None
                 if (price is not None
-                        and isinstance(tgt, (int, float)) and tgt > 0
-                        and price >= float(tgt) - 1e-9):
-                    dist = price / float(tgt) - 1.0
-                    items.append({
-                        "flag": "🎯",
-                        "code": tk,
-                        "value_br": "R$ " + fmt_num(price),
-                        "due_br": (f"alvo {fmt_num(float(tgt))} · "
-                                   + fmt_pct(dist)),
-                        "sort": (0, -abs(dist), tk),
-                    })
+                        and isinstance(tgt, (int, float)) and tgt > 0):
+                    if tgtdir is None:
+                        tgtdir = ("acima" if float(tgt) >= price
+                                  else "abaixo")
+                    hit = (price >= float(tgt) - 1e-9 if tgtdir == "acima"
+                           else price <= float(tgt) + 1e-9)
+                    if hit:
+                        dist = price / float(tgt) - 1.0
+                        items.append({
+                            "flag": "🎯",
+                            "code": tk,
+                            "value_br": "R$ " + fmt_num(price),
+                            "due_br": (f"alvo {fmt_num(float(tgt))} "
+                                       + ("↑" if tgtdir == "acima" else "↓")
+                                       + " · " + fmt_pct(dist)),
+                            "sort": (0, -abs(dist), tk),
+                        })
                 try:
                     for ev in _proventos_service().events_for(
                             tk, offline=True):

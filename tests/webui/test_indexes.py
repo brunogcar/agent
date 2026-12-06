@@ -378,13 +378,17 @@ def test_v219_drift_ships_every_member_and_the_selector_payload(
         index_db, monkeypatch):
     """[v2.1.9] The user's ask: "add a box to select which companies i
     want from each index to show on the Evolução diária do rank" — the
-    chart carries EVERY chartable member (the movers visible, the rest
-    hidden at dataset level) + the rank_selector payload (the localStorage
-    key, the movers default, the full member list in rank-move order)."""
+    chart carries EVERY chartable member (the default set visible, the
+    rest hidden at dataset level) + the rank_selector payload (the
+    localStorage key, the default set, the full member list).
+    [v2.1.12] THE DEFAULT IS THE TOP 5 OF THE RANK (the user's ask: "by
+    default select top 5 from rank, but we should be able to unselect
+    it as well") — the 8-biggest-movers era ended; the default lights
+    the 5 BEST-RANKED members on the latest session."""
     import data_sources.b3.cotahist.query_engine as qe
 
-    # 10 members — the first 8 (by |Δrank|) are the default movers, the
-    # last 2 ride HIDDEN until the user picks them.
+    # 10 members — the 5 best-ranked light by default, the rest ride
+    # HIDDEN until the user picks them.
     cons = []
     for i in range(10):
         cons.append({"ticker": f"T{i:02d}3", "company_name": f"C{i}",
@@ -398,8 +402,8 @@ def test_v219_drift_ships_every_member_and_the_selector_payload(
     def _fake_daily(symbols, date_from):
         syms = {}
         for j, tk in enumerate(symbols):
-            # every member walks a distinct drift so the movers order is
-            # deterministic (T00 falls the most, T09 does not move)
+            # every member walks a distinct drift so the ranks move
+            # (T00 holds the top price, T09 falls the most)
             syms[tk] = {"2026-12-02": 100.0,
                         "2026-12-03": 100.0 * (1.0 - 0.02 * j),
                         "2026-12-04": 100.0 * (1.0 - 0.04 * j)}
@@ -413,18 +417,24 @@ def test_v219_drift_ships_every_member_and_the_selector_payload(
     # EVERY member rides the chart (10 datasets — the box's own universe)
     labels = [ds["label"] for ds in cd["data"]["datasets"]]
     assert len(labels) == 10
-    # the selector payload: the per-index key, the movers default, the
+    # the selector payload: the per-index key, the default set, the
     # full member list
     rs = sec["rank_selector"]
     assert rs["key"] == "IBOV-drift"
     assert sorted(rs["tickers"]) == sorted(labels)
-    assert len(rs["movers"]) == 8
-    # the default view: the movers VISIBLE, the rest hidden at the
+    # [v2.1.12] the DEFAULT = the 5 best-ranked members on the LATEST
+    # session (the smallest price drop ranks 1st in this fixture: T003)
+    assert len(rs["movers"]) == 5
+    assert rs["movers"][0] == "T003"
+    # the default view: the picked 5 VISIBLE, the rest hidden at the
     # dataset level (Chart.js honors the flag; the box flips it)
     hidden = {ds["label"]: ds.get("hidden") for ds in cd["data"]["datasets"]}
     assert all(hidden[tk] is False for tk in rs["movers"])
     assert all(hidden[tk] for tk in labels if tk not in rs["movers"])
     assert "🗂️" in sec["description"]
+    # [v2.1.12] THE 2× HEIGHT (the user's ask: "make the actual chart
+    # 2x bigger height") — 600px = 2× the 300px default.
+    assert sec["chart_height"] == 600
 
 
 def test_v219_drift_never_mixes_weight_bases(index_db, monkeypatch):

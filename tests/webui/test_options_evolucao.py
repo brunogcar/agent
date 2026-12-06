@@ -149,42 +149,40 @@ class TestEvolucaoPayload:
 
     def test_chart2_the_ratio_columns_and_the_diff_lines(self, evolucao_mocks):
         """[v2.1.10] The user's ratio.png: LEFT = the razão as COLOR-
-        CODED columns (green > 1, yellow = 1, red < 1 — the workbook's
-        H/I/J columns, one dataset per color, data only when the
-        condition holds); RIGHT = the composto diff in R$ (solid).
+        CODED columns; RIGHT = the composto diff in R$ (solid).
         [v2.1.11] THE COUNT-DIFF LINE LEFT (the user's call: "remove
-        diff series and its line") — the color-coded bars already tell
-        the calls-vs-puts balance."""
+        diff series and its line").
+        [v2.1.12] THE SHEET'S 3-COLUMN LIMIT GONE (the user's ask:
+        "here we can set just one column with the rule, verde > 1,
+        amarela = 1, vermelha < 1 — better than original"): ONE dataset
+        carries the ratio, and the RULE paints each column via a
+        per-point backgroundColor array."""
         from webui.services.options import OptionsService
         out = OptionsService().evolution("PETR4")
         sec = out["sections"][1]
         cd = sec["chart_data"]
         assert cd["type"] == "bar"
         ds = {d["label"]: d for d in cd["data"]["datasets"]}
-        # day 1: 2 calls > 1 put → green 2.0; day 2: 3 > 2 → green 1.5
-        assert ds[">1"]["data"] == [2.0, 1.5]
-        assert ds[">1"]["backgroundColor"] == "#6AA84F"
-        # never > 1 in the fixture → the yellow/red columns read nulls
-        assert ds["=1"]["data"] == [None, None]
-        assert ds["=1"]["backgroundColor"] == "#F1C232"
-        assert ds["<1"]["data"] == [None, None]
-        assert ds["<1"]["backgroundColor"] == "#CC0000"
+        assert set(ds) == {"Razão (C/P)", "Diff composto"}
+        # day 1: 2 calls > 1 put → 2.0 green; day 2: 3 > 2 → 1.5 green
+        assert ds["Razão (C/P)"]["data"] == [2.0, 1.5]
+        assert ds["Razão (C/P)"]["backgroundColor"] == \
+            ["#6AA84F", "#6AA84F"]
+        assert ds["Razão (C/P)"]["yAxisID"] == "y"
         # the diff on the RIGHT axis: composto in R$ (solid) — the ONLY
         # diff line now (the séries count-diff left, the user's call)
         assert ds["Diff composto"]["data"] == [7.0, 7.0]
         assert ds["Diff composto"]["yAxisID"] == "y1"
-        assert "Diff séries" not in ds
         # the axes: LEFT = razão (C/P), RIGHT = diferença
         assert cd["options"]["scales"]["y"]["title"]["text"] == "Razão (C/P)"
         assert cd["options"]["scales"]["y1"]["title"]["text"] == "Diferença (R$)"
         assert len(sec["description"]) < 220
-        assert "tracejada" not in sec["description"]
 
-    def test_chart2_the_ratio_colors_split_by_count(self, evolucao_mocks,
-                                                    monkeypatch):
-        """The color split follows the COUNTS (call_count vs put_count),
-        not float comparisons on the razão — a 1:1 day reads the yellow
-        column, a put-heavy day the red one."""
+    def test_chart2_the_ratio_rule_colors_each_column(self, evolucao_mocks,
+                                                       monkeypatch):
+        """[v2.1.12] One column per day, the RULE in the color (the
+        count split still drives it — a 1:1 day reads yellow, a
+        put-heavy day red): green > 1, yellow = 1, red < 1."""
         import webui.services.options as optmod
         days = [
             {"date": "2026-12-02", "call_count": 2, "put_count": 2,
@@ -200,9 +198,10 @@ class TestEvolucaoPayload:
         out = OptionsService().evolution("PETR4")
         ds = {d["label"]: d for d in
               out["sections"][1]["chart_data"]["data"]["datasets"]}
-        assert ds[">1"]["data"] == [None, None]
-        assert ds["=1"]["data"] == [1.0, None]     # 2 == 2 on day 1
-        assert ds["<1"]["data"] == [None, 1 / 3]   # 1 < 3 on day 2
+        # day 1: 2 == 2 → yellow 1.0; day 2: 1 < 3 → red 1/3
+        assert ds["Razão (C/P)"]["data"] == [1.0, 1 / 3]
+        assert ds["Razão (C/P)"]["backgroundColor"] == \
+            ["#F1C232", "#CC0000"]
 
     def test_the_historico_table_newest_first(self, evolucao_mocks):
         from webui.services.options import OptionsService

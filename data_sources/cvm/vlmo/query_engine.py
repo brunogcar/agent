@@ -95,19 +95,63 @@ def _resolve_company_cnpj(conn, company: str) -> str | None:
 
 
 def _query_history(conn, cnpj: str, company: str, limit: int) -> dict:
-    """Recent insider transactions, newest-first."""
+    """Recent insider transactions, newest-first.
+
+    [v2.1.12] THE DISCLOSURE-LAG READ (the v2.1.12 Governança round —
+    openai 1.4 + mistral + deepseek): ``vlmo_documents.Data_Entrega``
+    joins each movement on (CNPJ_Companhia + Data_Referencia + Versao),
+    MIN(Data_Entrega) among the matching docs — the market reacts to
+    the DELIVERY, not the movement date, and a reapresentação is not
+    the reaction day (the earliest delivery wins). The join is a LEFT
+    JOIN built defensively: a vlmo.db synced before the documents table
+    (or a documents file the zip didn't carry) degrades to
+    Data_Entrega = NULL and the callers disclose the honest "—".
+    """
     # Normalize CNPJ for comparison (VLMO may have formatted CNPJs)
-    rows = conn.execute(
-        """SELECT Data_Movimentacao, Tipo_Cargo, Empresa, Tipo_Movimentacao,
-                  Tipo_Ativo, Quantidade, Preco_Unitario, Volume,
-                  Descricao_Movimentacao, Intermediario, Tipo_Operacao,
-                  Caracteristica_Valor_Mobiliario, Data_Referencia
-           FROM vlmo_movements
-           WHERE REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', '') = ?
-           ORDER BY Data_Movimentacao DESC
-           LIMIT ?""",
-        (cnpj, limit),
-    ).fetchall()
+    select_sql = """SELECT m.Data_Movimentacao, m.Tipo_Cargo, m.Empresa,
+                         m.Tipo_Movimentacao, m.Tipo_Ativo, m.Quantidade,
+                         m.Preco_Unitario, m.Volume,
+                         m.Descricao_Movimentacao, m.Intermediario,
+                         m.Tipo_Operacao, m.Caracteristica_Valor_Mobiliario,
+                         m.Data_Referencia"""
+    where_sql = """
+            WHERE REPLACE(REPLACE(REPLACE(m.CNPJ_Companhia, '.', ''), '/', ''), '-', '') = ?
+         """
+    order_sql = """
+            ORDER BY m.Data_Movimentacao DESC
+            LIMIT ?"""
+    try:
+        # the delivery join: the earliest Data_Entrega per filing key
+        # (CNPJ + Data_Referencia + Versao) — a movement re-presented
+        # later keeps the ORIGINAL delivery as its reaction day
+        delivery_join = """
+            LEFT JOIN (
+                    SELECT REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''),
+                                           '/', ''), '-', '') AS cnpj_n,
+                           Data_Referencia, Versao,
+                           MIN(Data_Entrega) AS Data_Entrega
+                    FROM vlmo_documents
+                    WHERE Data_Entrega IS NOT NULL
+                    GROUP BY cnpj_n, Data_Referencia, Versao
+                 ) d ON d.cnpj_n = REPLACE(
+                            REPLACE(REPLACE(m.CNPJ_Companhia, '.', ''),
+                                    '/', ''), '-', '')
+                    AND d.Data_Referencia = m.Data_Referencia
+                    AND d.Versao = m.Versao"""
+        rows = conn.execute(
+            select_sql.replace("m.Data_Referencia",
+                               "m.Data_Referencia, d.Data_Entrega")
+            + " FROM vlmo_movements m" + delivery_join + where_sql
+            + order_sql,
+            (cnpj, limit),
+        ).fetchall()
+    except Exception:
+        # a vlmo.db without the documents table (older sync) — the
+        # movements alone, no delivery column (callers disclose "—")
+        rows = conn.execute(
+            select_sql + " FROM vlmo_movements m" + where_sql + order_sql,
+            (cnpj, limit),
+        ).fetchall()
 
     if not rows:
         return {"status": "not_found", "error": f"No insider movements for '{company}'",

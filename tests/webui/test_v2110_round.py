@@ -83,8 +83,11 @@ class TestWatchTargets:
         svc._test_refdates["PETR4"] = "2026-12-05"
         # the watchlist + the target
         assert svc.add_watch({"ticker": "PETR4"})["ok"]
-        from webui.services.settings import SettingsService
-        ss = SettingsService()
+        # [v2.1.12] the SINGLETON owns the writes (the production path —
+        # a fresh instance's same-tick atomic write can share the
+        # singleton's st_mtime_ns baseline and read stale)
+        from webui.services.settings import settings_service
+        ss = settings_service()
         assert ss.update(
             {"portfolio.watch_targets": {"PETR4": 38.0}})["ok"]
         # home's watch card reads the portfolio SINGLETON — point it at
@@ -95,12 +98,26 @@ class TestWatchTargets:
 
         out = svc.overview()
         row = [t for t in out["tickers"] if t["ticker"] == "PETR4"][0]
-        # the target cell's payload: the raw + the hit flag (price 40 ≥
-        # target 38) + the distance read
+        # the target cell's payload: the raw + the direction + the hit
+        # flag + the distance read.
+        # [v2.1.12] openai's Alvo direction: a bare 38 under a 40 close
+        # infers "abaixo" (a BUY target) — it reads 🎯 only when the
+        # price FALLS to it, so 40 > 38 is NOT a hit (the old >= test
+        # lit it on day one — exactly the caveat the direction field
+        # fixes).
         assert row["target_raw"] == 38.0
         assert row["target_br"] == "R$ 38,00"
-        assert row["target_hit"] is True
+        assert row["target_dir"] == "abaixo"
+        assert row["target_hit"] is False
         assert "%" in (row["target_dist_pct"] or "")
+        # a 41 target under the same close infers "acima" — and hits
+        # when the price rises to it
+        assert ss.update(
+            {"portfolio.watch_targets": {"PETR4": 41.0}})["ok"]
+        row = [t for t in svc.overview()["tickers"]
+               if t["ticker"] == "PETR4"][0]
+        assert row["target_dir"] == "acima"
+        assert row["target_hit"] is False
         # the catalog carries the Alvo column (after var_52, before pl)
         import webui.services.portfolio as pfmod
         keys = [k for k, _ in pfmod._WATCH_COLUMNS]
@@ -121,17 +138,29 @@ class TestWatchTargets:
         monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
         from webui.services.settings import SettingsService
         ss = SettingsService()
+        # [v2.1.12] a 38 target under a 40 close is a BUY target
+        # ("abaixo") — the card fires when the price FALLS to it
         assert ss.update(
             {"portfolio.watch_targets": {"PETR4": 38.0}})["ok"]
         # a shared offline proventos service: no events (quiet ex-date)
         monkeypatch.setattr(
             homemod, "_proventos_service", lambda: _NoEventsSvc())
         card = homemod.HomeService._watch_alert_card()
+        assert not [i for i in card["items"] if i["flag"] == "🎯"]
+        # the price at the target → the 🎯 fires (with the ↓ side named)
+        svc._test_quotes["PETR4"] = 38.00
+        svc._quotes = None
+        svc._quotes_seen = set()
+        card = homemod.HomeService._watch_alert_card()
         assert card["key"] == "watch"
         assert [i["flag"] for i in card["items"]] == ["🎯"]
         hit = card["items"][0]
         assert hit["code"] == "PETR4"
         assert "38" in hit["due_br"]
+        # [v2.1.12] the side is named — the price sits AT the target, so
+        # the bare number infers "acima" (tgt >= close) and the ↑ fires
+        # (the explicit ↓ read has its own v2.1.12 test)
+        assert "↑" in hit["due_br"]
         # a near ex-date joins (tomorrow's data com)
         monkeypatch.setattr(
             homemod, "_proventos_service", lambda: _ExDateSvc())
@@ -324,6 +353,9 @@ class TestAdjustedCost:
         monkeypatch.setattr(pp, "_events", lambda tk: [
             {"rate": 2.0, "ex_date": "2026-06-01",
              "pay_date": "2026-06-10", "type_key": "div"}])
+        # [v2.1.12] the per-lot walk's cache is module-level — a prior
+        # test's "all" entry must not outlive this fixture's store
+        pp._ADJ_CACHE.clear()
         out = svc.positions("all")
         row = out["positions"][0]
         assert row["pm"] == "10,0000" or row["pm"] == "10,00"

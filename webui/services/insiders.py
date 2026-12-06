@@ -213,7 +213,15 @@ class InsiderService:
         The date cell keeps the cargo + tipo context tooltip; the tipo
         pill carries the movement vocabulary.
         [v1.28.6] Ativo joins them in a pill too (ativo_color — Ações,
-        Debêntures, Opção de Compra/Venda, Outros, …)."""
+        Debêntures, Opção de Compra/Venda, Outros, …).
+        [v2.1.12] THE DISCLOSURE-LAG PAIR (openai 1.4 + mistral +
+        deepseek): "Declarado em" (the filing's Data_Entrega — the
+        MIN per (CNPJ + Data_Referencia + Versao), the earliest
+        delivery: a reapresentação is not the reaction day) + the lag
+        in days (entrega − movimentação) — "moved on the 3rd, the
+        market could only know on the 9th": the timing read the
+        sort-by-movement-date hides. A NULL Data_Entrega (a vlmo.db
+        synced without the documents table) reads the honest "—"."""
         rows: list[list[Any]] = []
         for m in movements:
             data = m.get("Data_Movimentacao") or "—"
@@ -221,6 +229,21 @@ class InsiderService:
             tipo = m.get("Tipo_Movimentacao") or "—"
             ativo = m.get("Tipo_Ativo") or "—"
             tip = _movimentacao_tooltip(tipo)
+            entrega = m.get("Data_Entrega")
+            lag: Any = "—"
+            lag_tip = "Sem a data de entrega no vlmo.db sincronizado " \
+                      "(tabela vlmo_documents ausente)."
+            if entrega:
+                lag_days = self._lag_days(data, entrega)
+                if lag_days is not None:
+                    lag = ("hoje" if lag_days == 0
+                           else f"+{lag_days}d" if lag_days > 0
+                           else f"{lag_days}d")
+                    lag_tip = (f"Declarado {lag_days} dia(s) DEPOIS da "
+                               f"movimentação — o mercado só podia "
+                               f"saber em {_fmt_date(entrega)}.")
+                else:
+                    lag_tip = "Data de entrega sem formato legível."
             rows.append([
                 {"text": _fmt_date(data),
                  "tooltip": f"{cargo} — {tipo}"
@@ -232,20 +255,46 @@ class InsiderService:
                 fmt_int(m.get("Quantidade")),
                 fmt_brl(m.get("Preco_Unitario"), suffix=False),
                 fmt_brl(m.get("Volume")),
+                {"text": _fmt_date(entrega) if entrega else "—",
+                 "tooltip": (f"Data de ENTREGA do formulário VLMO "
+                              f"({_fmt_date(entrega)}) — a primeira "
+                              "entrega daquele (CNPJ, data de referência, "
+                              "versão); uma reapresentação não conta como "
+                              "dia de reação." if entrega else
+                              "vlmo_documents sem data para esta "
+                              "movimentação.")},
+                {"text": lag, "tooltip": lag_tip},
             ])
         return rows
+
+    @staticmethod
+    def _lag_days(moved: Any, delivered: Any) -> int | None:
+        """entrega − movimentação, in whole days (None when either date
+        doesn't parse — the caller discloses the honest "—")."""
+        from datetime import date as _date
+        try:
+            return (_date.fromisoformat(str(delivered)[:10])
+                    - _date.fromisoformat(str(moved)[:10])).days
+        except (ValueError, TypeError):
+            return None
 
     def _tx_table(self, movements: list[dict], title: str,
                   note: str) -> dict[str, Any]:
         sec = table_section(
             title,
-            ["Data", "Cargo", "Tipo", "Ativo", "Qtd", "Preço", "Volume"],
+            ["Data", "Cargo", "Tipo", "Ativo", "Qtd", "Preço", "Volume",
+             "Declarado em", "Lag"],
             self._tx_rows(movements),
             description=(
                 "Movimentações declaradas à CVM por administradores e "
                 "acionistas relevantes (VLMO), mais recente primeiro. "
                 "\"Posse\"/\"Desligamento\" são eventos de posição — sem "
-                "preço nem volume. Volume = Qtd × Preço, quando declarados."
+                "preço nem volume. Volume = Qtd × Preço, quando declarados. "
+                "[v2.1.12] \"Declarado em\" = a data de ENTREGA do "
+                "formulário (a primeira daquele CNPJ + data de "
+                "referência + versão) e \"Lag\" = quantos dias depois da "
+                "movimentação o mercado pôde saber — o mercado reage à "
+                "ENTREGA, não à data da movimentação."
             ),
             note=note,
         )
@@ -312,6 +361,67 @@ class InsiderService:
                 "as barras brutas contam a atividade que o líquido "
                 "esconde. Posse/desligamento (sem volume) ficam em "
                 "R$ 0,00."
+            ),
+        )
+
+    def _lag_histogram(self, movements: list[dict]) -> dict[str, Any] | None:
+        """[v2.1.12] THE DISCLOSURE-LAG HISTOGRAM (openai 1.4 + mistral +
+        deepseek): how many days pass between the MOVEMENT and the
+        DELIVERY that tells the market — the buckets (no dia, 1–2 dias,
+        3–5, 6–10, > 10) over the fetched movements with both dates.
+        None when no movement carries a delivery date (a vlmo.db
+        synced without the documents table — the honest skip)."""
+        buckets = ["no dia", "1–2 dias", "3–5 dias", "6–10 dias",
+                   "> 10 dias"]
+        counts = [0] * len(buckets)
+        n = 0
+        for m in movements:
+            lag = self._lag_days(m.get("Data_Movimentacao"),
+                                 m.get("Data_Entrega"))
+            if lag is None:
+                continue
+            n += 1
+            if lag <= 0:
+                counts[0] += 1
+            elif lag <= 2:
+                counts[1] += 1
+            elif lag <= 5:
+                counts[2] += 1
+            elif lag <= 10:
+                counts[3] += 1
+            else:
+                counts[4] += 1
+        if not n:
+            return None
+        return chart_section(
+            "Atraso de divulgação — entrega vs movimentação",
+            {
+                "type": "bar",
+                "data": {
+                    "labels": buckets,
+                    "datasets": [{
+                        "label": "Movimentações",
+                        "data": counts,
+                        "backgroundColor": [
+                            "#0d9488", "#f59e0b", "#ea580c",
+                            "#dc2626", "#7f1d1d"][:len(buckets)],
+                        "borderWidth": 0,
+                    }],
+                },
+                "options": {"scales": {
+                    "y": {"beginAtZero": True,
+                          "title": {"display": True,
+                                    "text": "Movimentações"}},
+                    "x": {"ticks": {"maxTicksLimit": 6}},
+                }},
+            },
+            description=(
+                "Quantos dias depois da MOVIMENTAÇÃO o formulário foi "
+                "ENTREGUE (o que o mercado podia reagir): a data de "
+                "entrega vem do vlmo_documents (a primeira entrega daquele "
+                "CNPJ + data de referência + versão — uma reapresentação "
+                "não conta como dia de reação). "
+                f"{n} movimentação(ões) com as duas datas na janela exibida."
             ),
         )
 
@@ -426,6 +536,12 @@ class InsiderService:
             chart = self._monthly_chart(monthly)
             if chart:
                 sections.append(chart)
+            # [v2.1.12] the disclosure-lag histogram rides the monthly
+            # view (the user's ask: "a lag histogram on the monthly
+            # view") — delivery vs movement over the fetched window.
+            hist = self._lag_histogram(movements)
+            if hist:
+                sections.append(hist)
         else:
             kpis = [
                 kpi("Sentimento (24m)", "—",

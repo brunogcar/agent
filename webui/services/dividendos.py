@@ -375,7 +375,10 @@ def _top_empresas_chart(title: str, empresas: list[dict[str, Any]],
     labels = [e["ticker"] for e in top]
     b3 = [round(key(e), 6) if not e["is_bdr"] else None for e in top]
     bdr = [round(key(e), 6) if e["is_bdr"] else None for e in top]
-    y_title = "Valor somado (R$)" if metric == "value" else "Nº de eventos"
+    # [v2.1.12] mistral 3 — the y-axis says what it sums: POR AÇÃO
+    # (the values are per-share rates summed across events, never cash).
+    y_title = "Valor somado por ação (R$)" if metric == "value" \
+        else "Nº de eventos"
     return chart_section(
         title,
         {
@@ -654,10 +657,10 @@ class DividendosService:
             _top_empresas_chart(
                 "Top 10 Empresas — Valor Total",
                 empresas, "value",
-                "As 10 maiores pagadoras por valor somado — cada barra "
-                "na cor da sua classe (B3 pêssego, BDR cinza): o topo do "
-                "ranking é dominado por BDRs, a leitura que a tabela "
-                "única escondia."),
+                "As 10 maiores pagadoras por VALOR SOMADO POR AÇÃO — "
+                "cada barra na cor da sua classe (B3 pêssego, BDR "
+                "cinza): o topo do ranking é dominado por BDRs, a "
+                "leitura que a tabela única escondia."),
             _top_empresas_chart(
                 "Top 10 Empresas — Nº de Eventos",
                 empresas, "events",
@@ -700,14 +703,15 @@ class DividendosService:
             ])
         tbl = table_section(
             "Todas as Empresas",
-            ["Empresa", "Classe", "Eventos", "Valor Total (R$)",
-             "Média (R$)", "Máximo (R$)", "Último Pagamento"],
+            ["Empresa", "Classe", "Eventos", "Valor Total (R$/ação)",
+             "Média (R$/ação)", "Máximo (R$/ação)", "Último Pagamento"],
             rows,
             description=(
                 f"A agenda agregada por empresa: {_int(len(empresas))} "
                 "pagadoras — eventos, valor total, média, máximo e o "
                 "último pagamento (padrão: Valor Total DESC; o ⓘ da "
-                "empresa explica a classe)."
+                "empresa explica a classe). Os valores são SOMAS DE "
+                "VALORES POR AÇÃO (DPA somado entre eventos), não caixa."
             ),
             note=(
                 "A coluna Tipo por evento (Dividendo/JCP) está na "
@@ -850,14 +854,15 @@ class DividendosService:
             ])
         tbl = table_section(
             "Calendário de Pagamentos",
-            ["Data", "Eventos", "BDRs", "Valor Total (R$)",
-             "Valor BDR (R$)", "Principais Pagadores"],
+            ["Data", "Eventos", "BDRs", "Valor Total (R$/ação)",
+             "Valor BDR (R$/ação)", "Principais Pagadores"],
             rows,
             description=(
                 "Um dia por linha: eventos, quantos são BDRs, o valor "
                 "total e os principais pagadores (o ⓘ da data carrega o "
-                "top-3 do dia). Mais recentes primeiro; clique no "
-                "cabeçalho para ordenar."
+                "top-3 do dia). Os valores são SOMAS DE VALORES POR AÇÃO "
+                "(DPA somado entre eventos do dia), não caixa. Mais "
+                "recentes primeiro; clique no cabeçalho para ordenar."
             ),
             note=(
                 "A janela cobre o mês corrente da agenda — datas sem "

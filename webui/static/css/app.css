@@ -1001,9 +1001,21 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    ticker pill · type badge · DPA chip · data (a card too narrow for
    the date WRAPS it instead of hiding it). The gap shrinks to 6px so
    the pill row keeps the 30px compact height without crowding. */
+/* [v2.1.12] THE BALANCED ROW (the user's ask: "there still a bit gap in
+   the columns sizes, last column is huge and the first 3 just have
+   their absolutely needed to fit sizes"): the v2.1.11 auto-sized first
+   three columns left ALL the leftover width to the fourth (minmax(0,
+   1fr)) — a tiny "com dd/mm" date swimming in a huge last column. The
+   row now sizes ALL FOUR columns to content and distributes the
+   leftover as EVEN GAPS between them (justify-content: space-between):
+   ticker pill hugs the left edge, the date hugs the right edge, and
+   the badge/DPA chips sit between — no single column owns the slack. A
+   card too narrow for everything degrades as before (the date wraps —
+   white-space: normal below — instead of hiding). */
 .home-alert-tabbed .home-alert-item {
   grid-template-columns: minmax(44px, auto) minmax(30px, auto)
-                         minmax(52px, auto) minmax(0, 1fr);
+                         minmax(52px, auto) auto;
+  justify-content: space-between;
   column-gap: 6px;
   min-height: 30px;
   padding: 4px var(--space-3);
@@ -1674,6 +1686,20 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .fib-full-table td { padding: 3px 6px; }
 .fib-row-setup td:nth-child(4), .fib-row-setup td:nth-child(7) { color: var(--color-brand); font-weight: 500; }
 .fib-row-info td { color: var(--color-text-sec); font-style: italic; }
+/* [v2.1.12] THE SWING EVOLUTION CHARTS (the user's buy52/sell52
+   examples) — one under each COMPRA and VENDA table (six in total).
+   The .chart-container base owns the layout contract (position:
+   relative + maintainAspectRatio:false); this only tunes the height so
+   three stacked reads stay compact inside the setup card. */
+.fib-chart-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--color-text-sec);
+  margin: var(--space-3) 0 var(--space-2);
+}
+.fib-evol-chart { height: 230px; margin-top: var(--space-1); }
 .range-btn {
   padding: var(--space-1) var(--space-3); background: var(--color-bg); border: 1px solid var(--color-border);
   border-radius: var(--radius-sm); color: var(--color-text-sec); cursor: pointer; font-size: 12px;

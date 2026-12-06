@@ -753,8 +753,10 @@ class ProventosService:
 
         next_val = _fmt_rate(next_ev["rate"]) if next_ev else "—"
         kpis = [
-            self._kpi("Dividend Yield (TTM)", yield_ttm, "pct", "pct",
-                      "Yield TTM = proventos por ação nos últimos 12 meses ÷ preço atual.",
+            # [v2.1.12] openai's PT-BR leftover — "Dividend Yield (TTM)"
+            # was the only English KPI label on a PT-BR tab.
+            self._kpi("Yield de Proventos (12M)", yield_ttm, "pct", "pct",
+                      "Yield 12M = proventos por ação nos últimos 12 meses ÷ preço atual.",
                       chip=_divyield_chip(yield_ttm)),
             self._kpi("Payout (TTM)", payout_ttm, "pct", "pct",
                       "Payout TTM = proventos por ação nos últimos 12 meses ÷ LPA (12M) — "
@@ -1590,10 +1592,18 @@ class ProventosService:
             total = totals_by_year.get(y, 0.0)
             n_events = events_by_year.get(y, 0)
             prev = totals_by_year.get(y - 1)
-            delta = ((total - prev) / prev) if prev else None
+            # [v2.1.12] mistral 1 + deepseek 4 — the CURRENT calendar
+            # year is a RUNNING total: its Δ% vs the previous year's
+            # FINAL number fabricated a YoY crash for ~11 months every
+            # year ("2026 · R$ 1,02 · Δ% −58%" in February is 2 months
+            # of data against 12). The row now flags "(parcial)" and
+            # the Δ% reads "—".
+            partial = (y == date.today().year)
+            delta = None if partial else (
+                ((total - prev) / prev) if prev else None)
             yld = self._year_end_yield(events, dates, closes, y) if closes else None
             rows.append([
-                str(y),
+                f"{y} (parcial)" if partial else str(y),
                 n_events,
                 _dpa_cell(totals.get("div")),
                 _dpa_cell(totals.get("jcp")),

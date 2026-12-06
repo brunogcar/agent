@@ -269,6 +269,6 @@ def test_static_version_bumped():
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=133" in base
-    assert "app.js?v=133" in base
+    assert "app.css?v=134" in base
+    assert "app.js?v=134" in base
     assert "?v=102" not in base
