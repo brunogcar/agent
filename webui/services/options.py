@@ -73,6 +73,18 @@ _COLOR_CALL = "#22c55e"   # green — calls
 _COLOR_PUT = "#ef4444"    # red   — puts
 _COLOR_REF = "#9ca3af"    # gray  — reference line at 1.0
 _COLOR_RATIO = "#3b82f6"  # blue  — P/C ratio line
+# [v2.1.10] The Evolução workbook chart's own hexes (the user's
+# opcoes.png/ratio.png — read straight from the Google Sheets export:
+# the counts pair #6FA8DC blue bars + #F1C232 yellow stepped area; the
+# ratio columns #6AA84F / #F1C232 / #CC0000; the diff lines dark).
+_COLOR_COUNT_CALL = "#6FA8DC"          # Séries Calls — blue bars
+_COLOR_COUNT_PUT = "#F1C232"           # Séries Puts — yellow stepped area
+_COLOR_COUNT_PUT_FILL = "rgba(241, 195, 50, 0.22)"
+_COLOR_RATIO_G = "#6AA84F"             # razão > 1 — green column
+_COLOR_RATIO_Y = "#F1C232"             # razão = 1 — yellow column
+_COLOR_RATIO_R = "#CC0000"             # razão < 1 — red column
+_COLOR_DIFF = "#334155"                # diff composto — solid dark line
+_COLOR_DIFF_ALT = "#64748b"            # diff séries — dashed gray-blue line
 
 # Chain tables: top-N rows by volume (the static dashboard dumps every
 # row — 151 calls + 124 puts straight into a 3.2 MB HTML file; the WebUI
@@ -148,7 +160,11 @@ class OptionsService:
         if not mats:  # all expired (stale sync) → fall back to the last one
             all_m = sorted({m["maturity"] for m in res.get("maturities", [])
                             if m.get("maturity")})
-            return (all_m[-1:], all_m[0]) if all_m else ([], "")
+            # [v2.1.10] deepseek 1 — the bar showed the LATEST pill but
+            # selected the EARLIEST maturity (all_m[0]): a stale sync
+            # opened the OLDEST chain with no pill highlighted. Both
+            # ends now read the SAME (latest) maturity.
+            return (all_m[-1:], all_m[-1]) if all_m else ([], "")
         return mats[:_MATURITY_PILL_CAP], mats[0]
 
     @staticmethod
@@ -1019,6 +1035,15 @@ class OptionsService:
     def evolution(self, ticker: str) -> dict[str, Any]:
         """[v2.1.9] THE EVOLUÇÃO SUBTAB — the user's workbook as a tab.
 
+        [v2.1.10] THE WORKBOOK'S OWN CHARTS: chart 1 became the
+        planilha's main combo (nº de séries calls = BARRAS AZUIS and
+        puts = ÁREA AMARELA ESCALONADA on the LEFT axis; cotação +
+        PMC calls/puts + banda ±2σ on the RIGHT axis); the standalone
+        "Diferença composta" chart LEFT (the user's call); and the
+        second chart became the ratio chart (the planilha's H/I/J
+        color-coded columns + the two diff lines — composto em R$ and
+        nº calls − nº puts).
+
         The user tracks PETR4's options POSITION MARKET in a Google
         Sheet ("PETR4 - 17.0": the OPT sheet = one day's raw B3 open-
         position report + the R1:U7 summary block; the Opções sheet =
@@ -1190,126 +1215,140 @@ class OptionsService:
 
         sections: list[dict[str, Any]] = []
 
-        # ── chart 1: the composite strikes × cotação + banda ────────
+        # ── chart 1 [v2.1.10]: the workbook's MAIN chart — nº de séries
+        #    (eixo esquerdo) × cotação + PMCs + banda (eixo direito).
+        #    The user's opcoes.png: calls = BARRAS AZUIS, puts = ÁREA
+        #    AMARELA ESCALONADA (só o contorno + o preenchimento leve —
+        #    as duas leituras convivem); no eixo direito a cotação, o
+        #    PM composto por lado e a banda ±2σ seguem como estavam.
         labels = [r["date"] for r in rows]
         sec1 = chart_section(
             f"Strike médio composto × Cotação — {u}",
-            {
-                "type": "line",
-                "data": {"labels": labels, "datasets": [
-                    {"label": "PMC Calls", "data": [r["call_pmc"]
-                                                   for r in rows],
-                     "borderColor": _COLOR_CALL, "pointRadius": 0,
-                     "tension": 0.15, "spanGaps": True},
-                    {"label": "PMC Puts", "data": [r["put_pmc"]
-                                                  for r in rows],
-                     "borderColor": _COLOR_PUT, "pointRadius": 0,
-                     "tension": 0.15, "spanGaps": True},
-                    {"label": "Cotação", "data": [r["close"] for r in rows],
-                     "borderColor": "#334155", "pointRadius": 0,
-                     "tension": 0.15, "spanGaps": True, "borderWidth": 2.5},
-                    {"label": "Banda +2σ", "data": [r["ub"] for r in rows],
-                     "borderColor": "#94a3b8", "borderDash": [6, 4],
-                     "borderWidth": 1, "pointRadius": 0, "tension": 0.15,
-                     "spanGaps": True},
-                    {"label": "Média 20 pregões", "data": [r["av"]
-                                                          for r in rows],
-                     "borderColor": "#94a3b8", "borderDash": [2, 3],
-                     "borderWidth": 1, "pointRadius": 0, "tension": 0.15,
-                     "spanGaps": True},
-                    {"label": "Banda −2σ", "data": [r["lb"] for r in rows],
-                     "borderColor": "#94a3b8", "borderDash": [6, 4],
-                     "borderWidth": 1, "pointRadius": 0, "tension": 0.15,
-                     "spanGaps": True},
-                ]},
-                "options": {"scales": {
-                    "y": {"title": {"display": True, "text": "R$"}},
-                }},
-            },
-            description=(
-                "O strike médio COMPOSTO por lado — Σ(strike × posições) / "
-                "Σ(posições), cada série pesada pelo seu interesse aberto "
-                "(a fórmula PM C da planilha do usuário; o PM simples, "
-                "por nº de séries, é obsoleto). Verdes = calls, "
-                "vermelhos = puts, linha escura = cotação do ativo-objeto; "
-                "cinza tracejado = média dos últimos 20 fechamentos e a "
-                "banda ±2 desvios (AV/UB/LB da planilha original)."
-                + (" " + note if note else "")
-            ),
-        )
-        sec1["price_range_selector"] = True
-        sections.append(sec1)
-
-        # ── chart 2: the composite difference (signed bars) ─────────
-        sections.append(chart_section(
-            f"Diferença composta (Calls − Puts) — {u}",
-            {
-                "type": "bar",
-                "data": {"labels": labels, "datasets": [
-                    {"label": "Diff composto",
-                     "data": [r["diff"] for r in rows],
-                     "backgroundColor": [
-                         _COLOR_CALL if (r["diff"] or 0) >= 0
-                         else _COLOR_PUT for r in rows],
-                     "borderWidth": 0},
-                ]},
-                "options": {"scales": {"y": {
-                    "title": {"display": True, "text": "R$"}}}},
-            },
-            description=(
-                "Strike médio composto das CALLS − o das PUTS, por dia "
-                "de snapshot (a coluna Diff Comp da planilha). Barras "
-                "verdes = as calls compostas acima das puts (posições "
-                "de compra concentram strikes maiores — leitura "
-                "bullish); vermelhas = puts acima (bearish)."
-            ),
-        ))
-
-        # ── chart 3: séries com posição + a razão (the P/C chart
-        #    pattern from Visão Geral, on the series counts) ───────────
-        sections.append(chart_section(
-            f"Séries com posição e razão Call/Put — {u}",
             {
                 "type": "bar",
                 "data": {"labels": labels, "datasets": [
                     {"label": "Séries Calls", "type": "bar",
                      "data": [r["call_count"] for r in rows],
-                     "backgroundColor": _COLOR_CALL,
-                     "yAxisID": "y", "order": 3, "borderWidth": 0},
-                    {"label": "Séries Puts", "type": "bar",
+                     "backgroundColor": _COLOR_COUNT_CALL,
+                     "yAxisID": "y", "order": 4, "borderWidth": 0},
+                    {"label": "Séries Puts", "type": "line",
                      "data": [r["put_count"] for r in rows],
-                     "backgroundColor": _COLOR_PUT,
-                     "yAxisID": "y", "order": 2, "borderWidth": 0},
-                    {"label": "Razão séries", "type": "line",
-                     "data": [r["ratio"] for r in rows],
-                     "borderColor": _COLOR_RATIO,
-                     "backgroundColor": _COLOR_RATIO,
-                     "yAxisID": "y1", "order": 1,
-                     "pointRadius": 0, "pointHoverRadius": 3,
-                     "borderWidth": 1.5, "tension": 0.2, "spanGaps": True},
-                    {"label": "Referência (1,0)", "type": "line",
-                     "data": [1.0] * len(labels),
-                     "borderColor": _COLOR_REF,
-                     "borderDash": [6, 4], "borderWidth": 1.2,
-                     "yAxisID": "y1", "order": 0, "pointRadius": 0},
+                     "stepped": True, "fill": True,
+                     "borderColor": _COLOR_COUNT_PUT,
+                     "backgroundColor": _COLOR_COUNT_PUT_FILL,
+                     "borderWidth": 1.5, "pointRadius": 0,
+                     "yAxisID": "y", "order": 3, "spanGaps": True},
+                    {"label": "PMC Puts", "type": "line",
+                     "data": [r["put_pmc"] for r in rows],
+                     "borderColor": _COLOR_PUT, "pointRadius": 0,
+                     "tension": 0.15, "spanGaps": True,
+                     "yAxisID": "y1", "order": 2},
+                    {"label": "PMC Calls", "type": "line",
+                     "data": [r["call_pmc"] for r in rows],
+                     "borderColor": _COLOR_CALL, "pointRadius": 0,
+                     "tension": 0.15, "spanGaps": True,
+                     "yAxisID": "y1", "order": 1},
+                    {"label": "Cotação", "type": "line",
+                     "data": [r["close"] for r in rows],
+                     "borderColor": "#334155", "pointRadius": 0,
+                     "tension": 0.15, "spanGaps": True, "borderWidth": 2.5,
+                     "yAxisID": "y1", "order": 0},
+                    {"label": "Banda +2σ", "type": "line",
+                     "data": [r["ub"] for r in rows],
+                     "borderColor": "#94a3b8", "borderDash": [6, 4],
+                     "borderWidth": 1, "pointRadius": 0, "tension": 0.15,
+                     "spanGaps": True, "yAxisID": "y1", "order": 5},
+                    {"label": "Média 20 pregões", "type": "line",
+                     "data": [r["av"] for r in rows],
+                     "borderColor": "#94a3b8", "borderDash": [2, 3],
+                     "borderWidth": 1, "pointRadius": 0, "tension": 0.15,
+                     "spanGaps": True, "yAxisID": "y1", "order": 6},
+                    {"label": "Banda −2σ", "type": "line",
+                     "data": [r["lb"] for r in rows],
+                     "borderColor": "#94a3b8", "borderDash": [6, 4],
+                     "borderWidth": 1, "pointRadius": 0, "tension": 0.15,
+                     "spanGaps": True, "yAxisID": "y1", "order": 7},
+                ]},
+                "options": {"scales": {
+                    "y": {"beginAtZero": True, "position": "left",
+                          "title": {"display": True,
+                                    "text": "Nº de séries"}},
+                    "y1": {"position": "right",
+                           "grid": {"drawOnChartArea": False},
+                           "title": {"display": True, "text": "R$"}},
+                }},
+            },
+            description=(
+                "Nº de séries com posição (barras azuis = calls, área "
+                "amarela = puts, eixo esquerdo) × cotação e strike "
+                "médio COMPOSTO por lado em R$ (eixo direito); cinza "
+                "tracejado = média ±2σ dos últimos 20 fechamentos."
+            ),
+        )
+        sec1["price_range_selector"] = True
+        sections.append(sec1)
+
+        # ── chart 2 [v2.1.10]: the workbook's RATIO chart (the user's
+        #    ratio.png) — the count-based diff chart (v2.1.9's chart 2)
+        #    is GONE (the user's call: "we dont need this chart"); the
+        #    razão owns the LEFT axis now, color-coded (>1 verde, =1
+        #    amarela, <1 vermelha — as colunas H/I/J da planilha), and
+        #    the RIGHT axis carries the two diffs: o COMPOSTO em R$
+        #    (linha sólida) e o de SÉRIES (nº calls − nº puts, linha
+        #    tracejada). O PM simples (obsoleto) segue fora.
+        sections.append(chart_section(
+            f"Razão Call/Put — {u}",
+            {
+                "type": "bar",
+                "data": {"labels": labels, "datasets": [
+                    {"label": ">1", "type": "bar",
+                     "data": [r["ratio"] if r["ratio"] is not None
+                              and r["call_count"] > r["put_count"]
+                              else None for r in rows],
+                     "backgroundColor": _COLOR_RATIO_G,
+                     "yAxisID": "y", "order": 5, "borderWidth": 0},
+                    {"label": "=1", "type": "bar",
+                     "data": [r["ratio"] if r["ratio"] is not None
+                              and r["call_count"] == r["put_count"]
+                              else None for r in rows],
+                     "backgroundColor": _COLOR_RATIO_Y,
+                     "yAxisID": "y", "order": 4, "borderWidth": 0},
+                    {"label": "<1", "type": "bar",
+                     "data": [r["ratio"] if r["ratio"] is not None
+                              and r["call_count"] < r["put_count"]
+                              else None for r in rows],
+                     "backgroundColor": _COLOR_RATIO_R,
+                     "yAxisID": "y", "order": 3, "borderWidth": 0},
+                    {"label": "Diff composto", "type": "line",
+                     "data": [r["diff"] for r in rows],
+                     "borderColor": _COLOR_DIFF,
+                     "yAxisID": "y1", "order": 1, "pointRadius": 0,
+                     "pointHoverRadius": 3, "borderWidth": 2,
+                     "spanGaps": True},
+                    {"label": "Diff séries", "type": "line",
+                     "data": [r["call_count"] - r["put_count"]
+                              for r in rows],
+                     "borderColor": _COLOR_DIFF_ALT,
+                     "borderDash": [5, 4], "yAxisID": "y1", "order": 0,
+                     "pointRadius": 0, "borderWidth": 1.5,
+                     "spanGaps": True},
                 ]},
                 "options": {"scales": {
                     "x": {"ticks": {"maxTicksLimit": 12}},
                     "y": {"beginAtZero": True, "position": "left",
                           "title": {"display": True,
-                                    "text": "Nº de séries"}},
-                    "y1": {"position": "right", "beginAtZero": True,
+                                    "text": "Razão (C/P)"}},
+                    "y1": {"position": "right",
                            "grid": {"drawOnChartArea": False},
                            "title": {"display": True,
-                                     "text": "Razão (C/P)"}},
+                                     "text": "Diferença"}},
                 }},
             },
             description=(
-                "Séries com posição aberta (verde = calls, vermelha = "
-                "puts, eixo esquerdo) + a razão nº de séries calls / "
-                "puts (azul, eixo direito) — a razão das colunas "
-                "Call/Put da planilha original. Acima de 1,0 = mais "
-                "séries de calls que puts."
+                "Razão nº de séries calls ÷ puts (eixo esquerdo: verde "
+                "> 1, amarela = 1, vermelha < 1) e as diferenças (eixo "
+                "direito: sólida = PMC calls − PMC puts em R$; "
+                "tracejada = nº calls − nº puts)."
             ),
         ))
 

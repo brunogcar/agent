@@ -208,7 +208,7 @@ from data_sources.ddm.juros.query_engine import juros_history as _juros_hist
 # contract.price_pill() builder (one definition, every surface).
 from data_sources.ddm.juros.query_engine import last_value as _juros_last
 
-from webui.ports import fmt_brl, fmt_num
+from webui.ports import fmt_brl, fmt_num, fmt_pct
 
 # ── the skill's display helpers (no forked numerics) ────────────────────────
 from skills.b3.index.helpers import format_pct as _fmt_weight  # "10,886%"
@@ -468,7 +468,11 @@ _ROW_HEIGHT = {"macro": 1, "ticker": 3, "ranking": 4.5, "alert": 2}
 # cards are BACK (offline + shared — see _ALERT_CATALOG's note) and
 # the demonstrações pair LEFT with the round that removed them; the
 # two tabbed cards keep their 3.
-_ALERT_KEY_HEIGHT = {"prov": 3, "prov_last": 3}
+# [v2.1.10] the new ⚠️/🔥/💼 cards: the watch + stopped pair read as
+# compact 2-unit strips (a handful of rows); the 📅-shaped pair
+# (heatmap + portfolio resumo) ride 3 like the tabbed cards.
+_ALERT_KEY_HEIGHT = {"prov": 3, "prov_last": 3, "div_heat": 3,
+                     "port": 3}
 
 
 def _valid_width(width: Any) -> Any:
@@ -532,6 +536,16 @@ def _width_span(width: Any, cols: int) -> int:
 _ALERT_CATALOG: list[tuple[str, str]] = [
     ("prov", "📅 Próximos proventos"),
     ("prov_last", "💰 Últimos proventos"),
+    # [v2.1.10] THE ROUND'S FOUR NEW CARDS (the roadmap batch):
+    #  · watch — the ⭐ tickers' own alarms (target crossings + ex-dates)
+    #  · div_stopped — payers that quietly stopped paying
+    #  · div_heat — the 🔥 ano × mês heatmap as a grid card
+    #  · port — the portfolio's headline numbers (the Carteira's
+    #    patrimônio/day/month/cash read, no click into the Carteira)
+    ("watch", "⚠️ Alertas dos ⭐"),
+    ("div_stopped", "⚠️ Proventos que pararam"),
+    ("div_heat", "🔥 Proventos ano × mês"),
+    ("port", "💼 Carteira (resumo)"),
 ]
 
 
@@ -545,6 +559,13 @@ def _date_desc_key(iso: str) -> str:
         return f"{9999 - y:04d}-{12 - m:02d}-{31 - d:02d}"
     except (ValueError, IndexError):
         return iso
+
+
+def _signed_brl(v: float | None) -> str:
+    """[v2.1.10] The 💼 card's signed compact BRL ("+R$ 1,23 mi")."""
+    if v is None:
+        return "—"
+    return (("+" if v >= 0 else "−") + fmt_brl(abs(v)))
 
 
 # ── [v2.1.9] THE SHARED PROVENTOS SERVICE — the Painel's two proventos
@@ -1775,47 +1796,34 @@ class HomeService:
         """[v2.1.9] the proventos pair back (offline + shared — see
         _ALERT_CATALOG's note); the demonstrações pair left with the
         round that removed them (the user's correction: THAT pair was
-        the 30s one)."""
+        the 30s one).
+        [v2.1.10] the round's four new cards join (see the catalog):
+        watch (🎯 alvos + 📅 datas com), div_stopped (⏸️ pagadores que
+        pararam), div_heat (🔥 ano × mês) and port (💼 resumo da
+        carteira) — every one reads local SQLite (offline walks), the
+        same grid-speed contract the prov pair restored."""
         cards: list[dict[str, Any]] = []
         if "prov" in keys:
             cards.append(HomeService._prov_alert_card())
         if "prov_last" in keys:
             cards.append(HomeService._prov_last_card())
+        if "watch" in keys:
+            cards.append(HomeService._watch_alert_card())
+        if "div_stopped" in keys:
+            cards.append(HomeService._div_stopped_card())
+        if "div_heat" in keys:
+            cards.append(HomeService._div_heat_card())
+        if "port" in keys:
+            cards.append(HomeService._portfolio_card())
         return cards
-
-    # ── [v2.1.4] THE HELD-TICKERS READ — the CURRENTLY-OWNED set the
-    #    two demonstrações cards' Minha carteira tabs walk (the sold
-    #    tickers stay out). [v2.1.8] the two proventos cards that also
-    #    read it were REMOVED (the grid's 30s stall — see
-    #    _ALERT_CATALOG's note); the proventos reads live where the
-    #    caching belongs — the 🪙 Proventos pages + the company page.
-    @staticmethod
-    def _held_tickers() -> set[str]:
-        """[v2.1.4] The tickers the book CURRENTLY OWNS (long, > 0) —
-        across every user/account (the sold tickers stay out: "dont
-        include ones i have sold already, just what i current own")."""
-        try:
-            from webui.services.portfolio import portfolio_service
-            snap = portfolio_service()._snapshot()
-            svc = portfolio_service()
-            held: set[str] = set()
-            for acc in snap["accounts"]:
-                acc_txs = [t for t in snap["txs"]
-                           if t.get("account_id") == acc["id"]]
-                if not acc_txs:
-                    continue
-                raw, _shorts = svc._replay_for(acc["id"], acc_txs)
-                for tk, pos in raw.items():
-                    if pos.get("qty", 0.0) > 1e-9:
-                        held.add(tk)
-            return held
-        except Exception:
-            return set()
 
     # ── [v2.1.4] THE HELD-TICKERS READ — the CURRENTLY-OWNED set the
     #    proventos cards' Minha carteira tabs walk (the sold tickers
     #    stay out). [v2.1.9] the proventos pair is BACK (offline +
     #    shared — see _ALERT_CATALOG's note) and reads it again.
+    #    [v2.1.10] the ⏸️ stopped-payers card reads it too. (The v2.1.7
+    #    era's DUPLICATE definition below the first one — a dead first
+    #    copy the round left behind — left with it.)
     @staticmethod
     def _held_tickers() -> set[str]:
         """[v2.1.4] The tickers the book CURRENTLY OWNS (long, > 0) —
@@ -1901,8 +1909,15 @@ class HomeService:
             else:
                 due, sort_date = "anunciado", ""
             return {
-                "flag": "💰",
-                "code": f"{tk} · {tlabel}",
+                # [v2.1.10] the row reads TICKER + TIPO as SEPARATE
+                # slots (the user's widgets.png: "split DIV and JCP from
+                # company name column") — the 💰-per-row emoji LEFT and
+                # the client renders the type as the SAME pastel badge
+                # the company Proventos tab / the Mercado DVA family
+                # wear (prov-badge-<tkey>, one vocabulary).
+                "ticker": tk,
+                "type_key": tkey,
+                "type_label": tlabel,
                 "value_br": f"R$ {dpa}",
                 "due_br": due,
                 "sort": (sort_date, tk, tkey),
@@ -2039,10 +2054,10 @@ class HomeService:
                                      ("all", "Todos", [])):
             if tab_key == "all":
                 rows = [{
-                    "flag": "💰",
-                    "code": f"{r['ticker']} · "
-                            + HomeService._PROV_SHORT_TYPE.get(
-                                r["type_key"], "OUTROS"),
+                    "ticker": r["ticker"],
+                    "type_key": r["type_key"],
+                    "type_label": HomeService._PROV_SHORT_TYPE.get(
+                        r["type_key"], "OUTROS"),
                     "value_br": "R$ " + fmt_num(
                         r["rate"], decimals=4 if r["rate"] < 1 else 2),
                     # [v2.1.7] the actionable-date read (com when the ex
@@ -2108,8 +2123,9 @@ class HomeService:
             tkey = str(ev.get("type_key") or "")
             tlabel = HomeService._PROV_SHORT_TYPE.get(tkey, "OUTROS")
             return {
-                "flag": "💰",
-                "code": f"{tk} · {tlabel}",
+                "ticker": tk,
+                "type_key": tkey,
+                "type_label": tlabel,
                 "value_br": "R$ " + fmt_num(
                     rate, decimals=4 if rate < 1 else 2),
                 "due_br": (f"pago {_fmt_date(pay)}" if pay
@@ -2229,9 +2245,10 @@ class HomeService:
                         key=lambda r: (_date_desc_key(r["pay"]),
                                        r["ticker"])):
             tab_all.append({
-                "flag": "💰",
-                "code": f"{r['ticker']} · " + HomeService._PROV_SHORT_TYPE
-                    .get(r["type_key"], "OUTROS"),
+                "ticker": r["ticker"],
+                "type_key": r["type_key"],
+                "type_label": HomeService._PROV_SHORT_TYPE.get(
+                    r["type_key"], "OUTROS"),
                 "value_br": "R$ " + fmt_num(
                     r["rate"], decimals=4 if r["rate"] < 1 else 2),
                 "due_br": f"pago {_fmt_date(r['pay'])}",
@@ -2250,6 +2267,305 @@ class HomeService:
                     "sincronize a fonte dividendos (B3) na página "
                     "Sincronização.")
             card["tabs"].append(tab)
+        return card
+
+    # ── [v2.1.10] THE ROUND'S FOUR NEW CARDS ─────────────────────────────
+
+    @staticmethod
+    def _watch_alert_card() -> dict[str, Any]:
+        """⚠️ Alertas dos ⭐ (roadmap: target + watchlist alerts) — the
+        watched tickers' own alarms: 🎯 when a quote reaches the user's
+        target price (portfolio.watch_targets — the ⭐ table's Alvo
+        column) and 📅 when an ex-date is close (the next 30 days of
+        data-com dates, offline from the shared proventos service)."""
+        card: dict[str, Any] = {
+            "key": "watch", "title": "⚠️ Alertas dos ⭐",
+            "subtitle": "Alvos atingidos · datas com chegando",
+            "href": "/webui",
+            "empty": "Nenhum alarme — defina preços-alvo na coluna Alvo "
+                     "da tabela ⭐ Tickers Observados; datas com dos "
+                     "tickers observados aparecem até 30 dias antes.",
+            "tooltip": "Os alarmes dos tickers OBSERVADOS: 🎯 a cotação "
+                       "atingiu o seu preço-alvo (a coluna Alvo da tabela "
+                       "⭐ — clique na célula para definir); 📅 a data com "
+                       "de um provento chega nos próximos 30 dias.",
+            "items": [],
+        }
+        try:
+            from webui.services.portfolio import portfolio_service
+            from webui.services.settings import settings_service
+            svc = portfolio_service()
+            snap = svc._snapshot()
+            watch = sorted({str(w.get("ticker") or "").upper()
+                            for w in snap.get("watchlist", [])
+                            if w.get("ticker")})
+            if not watch:
+                card["empty"] = ("Nenhum ticker observado ainda — adicione "
+                                 "⭐ na tabela do Painel (⚙️ Gerenciar ⭐).")
+                return card
+            targets = settings_service().get(
+                "portfolio.watch_targets") or {}
+            svc._refresh_quotes(set(watch))
+            items: list[dict[str, Any]] = []
+            today = date.today()
+            for tk in watch:
+                q = svc._quote(tk)
+                price = (q.get("close") if q else None)
+                tgt = targets.get(tk)
+                if (price is not None
+                        and isinstance(tgt, (int, float)) and tgt > 0
+                        and price >= float(tgt) - 1e-9):
+                    dist = price / float(tgt) - 1.0
+                    items.append({
+                        "flag": "🎯",
+                        "code": tk,
+                        "value_br": "R$ " + fmt_num(price),
+                        "due_br": (f"alvo {fmt_num(float(tgt))} · "
+                                   + fmt_pct(dist)),
+                        "sort": (0, -abs(dist), tk),
+                    })
+                try:
+                    for ev in _proventos_service().events_for(
+                            tk, offline=True):
+                        ex = str(ev.get("ex_date") or "")
+                        rate = ev.get("rate")
+                        if not ex or rate is None:
+                            continue
+                        if today.isoformat() <= ex <= (
+                                today + timedelta(days=30)).isoformat():
+                            days = (date.fromisoformat(ex)
+                                    - today).days
+                            when = ("amanhã" if days == 1
+                                    else f"em {days} dias"
+                                    if days > 1 else "hoje")
+                            items.append({
+                                "flag": "📅",
+                                "code": tk,
+                                "value_br": "R$ " + fmt_num(
+                                    rate, decimals=4 if rate < 1 else 2),
+                                "due_br": f"data com {_fmt_date(ex)} ({when})",
+                                "sort": (1, ex, tk),
+                            })
+                except Exception:
+                    continue
+            items.sort(key=lambda x: x["sort"])
+            del items[12:]
+            card["items"] = items
+            if not items:
+                card["empty"] = ("Nada por agora — os ⭐ com alvo definido "
+                                 "acendem 🎯 quando a cotação chega lá.")
+        except Exception:
+            card["items"] = []
+        return card
+
+    @staticmethod
+    def _div_stopped_card() -> dict[str, Any]:
+        """⚠️ Proventos que pararam (roadmap) — a payer that quietly
+        stopped paying gets a card before you notice by accident: for
+        each held ticker with ≥2 years of event history, flag the gap
+        when it exceeds ~1.5× the ticker's own median cadence."""
+        card: dict[str, Any] = {
+            "key": "div_stopped", "title": "⚠️ Proventos que pararam",
+            "subtitle": "Lacuna > 1,5× a cadência própria",
+            "href": "/webui/carteira",
+            "empty": "Nenhum pagador parou — os tickers mantidos seguem na "
+                     "cadência esperada (a leitura exige ≥2 anos de "
+                     "histórico por papel).",
+            "tooltip": "Cada ticker MANTIDO com ≥2 anos de histórico de "
+                       "eventos: a mediana dos intervalos entre pagamentos "
+                       "é a cadência própria — quando a lacunga desde o "
+                       "último evento passa de 1,5× essa cadência, o papel "
+                       "acende aqui (a data-com base, B3 + DDM offline).",
+            "items": [],
+        }
+        try:
+            svc = _proventos_service()
+            items: list[dict[str, Any]] = []
+            today = date.today()
+            for tk in sorted(HomeService._held_tickers()):
+                events = []
+                try:
+                    events = svc.events_for(tk, offline=True)
+                except Exception:
+                    continue
+                dates = sorted({str(e.get("ex_date") or e.get("pay_date")
+                                     or "")[:10]
+                                for e in events
+                                if (e.get("ex_date") or e.get("pay_date"))})
+                if len(dates) < 4:
+                    continue
+                try:
+                    dts = [date.fromisoformat(d) for d in dates]
+                except ValueError:
+                    continue
+                span_days = (dts[-1] - dts[0]).days
+                if span_days < 730:      # the ≥2y coverage rule
+                    continue
+                gaps = [(dts[i + 1] - dts[i]).days
+                        for i in range(len(dts) - 1)]
+                gaps.sort()
+                n = len(gaps)
+                median_gap = (gaps[n // 2] if n % 2
+                              else (gaps[n // 2 - 1] + gaps[n // 2]) / 2)
+                since_last = (today - dts[-1]).days
+                if since_last > max(45.0, 1.5 * median_gap):
+                    items.append({
+                        "flag": "⏸️",
+                        "code": tk,
+                        "value_br": f"{since_last // 30} meses",
+                        "due_br": (f"sem provento · cadência ~"
+                                   f"{max(1, round(median_gap / 30))} meses"),
+                        "sort": (-since_last, tk),
+                    })
+            items.sort(key=lambda x: x["sort"])
+            del items[10:]
+            card["items"] = items
+        except Exception:
+            card["items"] = []
+        return card
+
+    @staticmethod
+    def _div_heat_card() -> dict[str, Any]:
+        """🔥 Proventos ano × mês (roadmap) — the Carteira's own 🔥
+        heatmap as a grid-native card (the which-months-pay-me read,
+        without the click into the 🪙 Proventos tab)."""
+        card: dict[str, Any] = {
+            "key": "div_heat", "title": "🔥 Proventos ano × mês",
+            "subtitle": "Recebido por mês · consolidado",
+            "href": "/webui/carteira",
+            "empty": "Sem proventos recebidos ainda — a heatmap preenche "
+                     "com os pagamentos creditados (a 🪙 Proventos da "
+                     "Carteira carrega a leitura completa).",
+            "tooltip": "Os proventos RECEBIDOS (data de pagamento) por "
+                       "mês e ano — a mesma 🔥 heatmap da aba 🪙 "
+                       "Proventos da Carteira, escopo consolidado: quais "
+                       "meses pagam você.",
+            "items": [],
+        }
+        try:
+            from webui.services.portfolio_provents import proventos_report
+            rep = proventos_report("all")
+            heat = rep.get("heatmap") or {}
+            years = heat.get("years") or []
+            cells = heat.get("cells") or {}
+            if not years:
+                return card
+            # the heatmap body rides the card (the client renders the
+            # same 🔥 grid the Proventos tab wears); items stay empty —
+            # the custom body owns the real estate.
+            card["heatmap"] = {
+                "years": years[:6],
+                "cells": {y: cells.get(y) or [None] * 12
+                          for y in years[:6]},
+                "max": heat.get("max"),
+                "months": _BR_MONTHS,
+            }
+            card["note"] = "Quanto mais escuro, mais recebeu no mês."
+        except Exception:
+            pass
+        return card
+
+    @staticmethod
+    def _portfolio_card() -> dict[str, Any]:
+        """💼 Carteira (resumo) (roadmap — mistral ~70% reuse) — the
+        portfolio's headline numbers ON the Painel: patrimônio, day
+        result, month result and available cash, no click into the
+        Carteira. The positions/perf engines own every number; the card
+        is the compact read (the roadmap's "fifth widget" landing as
+        an alert-family card)."""
+        card: dict[str, Any] = {
+            "key": "port", "title": "💼 Carteira (resumo)",
+            "subtitle": "Patrimônio · dia · ~1 mês · caixa",
+            "href": "/webui/carteira",
+            "empty": "Sem carteira ainda — crie um usuário e uma conta na "
+                     "aba Carteira e registre a primeira compra.",
+            "tooltip": "Os números de cabeceira da CARTEIRA consolidada: "
+                       "patrimônio = Σ quantidade × último fechamento; "
+                       "resultado do dia = Σ quantidade × (fechamento − "
+                       "fech. anterior); resultado ~1 mês = o mesmo vs o "
+                       "fechamento de ~1 mês atrás (a série 52 semanas); "
+                       "caixa disponível = o saldo do 💰 Caixa (aportes − "
+                       "retiradas + proventos creditados − compras + "
+                       "vendas). A leitura completa vive na Carteira.",
+            "items": [],
+        }
+        try:
+            from webui.services.portfolio import portfolio_service
+            from webui.services.portfolio_perf import cash_ledger
+            svc = portfolio_service()
+            snap = svc._snapshot()
+            if not snap["users"] or not snap["accounts"] \
+                    or not snap["txs"]:
+                return card
+            held: dict[str, float] = {}
+            for acc in snap["accounts"]:
+                acc_txs = [t for t in snap["txs"]
+                           if t.get("account_id") == acc["id"]]
+                if not acc_txs:
+                    continue
+                raw, _shorts = svc._replay_for(acc["id"], acc_txs)
+                for tk, pos in raw.items():
+                    if abs(pos.get("qty", 0.0)) > 1e-9:
+                        held[tk] = held.get(tk, 0.0) + pos["qty"]
+            if not held:
+                card["empty"] = ("Posição zerada — a resumo acende com a "
+                                 "primeira posição aberta.")
+                return card
+            svc._refresh_quotes(set(held))
+            value = day_res = month_res = 0.0
+            month_close: dict[str, float] = {}
+            try:
+                from data_sources.b3.cotahist.query_engine import (
+                    series_52w as _s52,
+                )
+                res = _s52(sorted(held))
+                if res.get("status") == "ok":
+                    for s in res.get("symbols") or []:
+                        pts = s.get("points") or []
+                        if len(pts) >= 6:
+                            month_close[str(s.get("ticker") or "")] = \
+                                pts[-5]
+            except Exception:
+                month_close = {}
+            complete = True
+            for tk, qty in held.items():
+                q = svc._quote(tk)
+                if not q or q.get("close") is None:
+                    complete = False
+                    continue
+                close = float(q["close"])
+                value += close * qty
+                prev = q.get("prev_close")
+                if prev is not None:
+                    day_res += (close - float(prev)) * qty
+                m0 = month_close.get(tk)
+                if m0 is not None and m0 > 0:
+                    month_res += (close - m0) * qty
+            cash = 0.0
+            try:
+                led = cash_ledger("all")
+                cash = float(led.get("balance_today") or 0.0)
+            except Exception:
+                cash = 0.0
+            items = [
+                {"flag": "💼", "code": "Patrimônio",
+                 "value_br": ("R$ " + fmt_num(value)) if complete else "—",
+                 "due_br": ("último pregão com cotação" if complete
+                            else "cotação incompleta")},
+                {"flag": "📈", "code": "Resultado do dia",
+                 "value_br": _signed_brl(day_res),
+                 "due_br": "vs fech. anterior", "signed": True},
+                {"flag": "🗓️", "code": "Resultado ~1 mês",
+                 "value_br": _signed_brl(month_res),
+                 "due_br": "vs ~1 mês atrás", "signed": True},
+                {"flag": "💰", "code": "Caixa disponível",
+                 "value_br": "R$ " + fmt_num(cash),
+                 "due_br": "💰 Caixa da Carteira"},
+            ]
+            card["items"] = items
+            card["port_kind"] = True
+        except Exception:
+            card["items"] = []
         return card
 
 

@@ -652,6 +652,253 @@ def funds_report(scope: str) -> dict[str, Any]:
     }
 
 
+# ── [v2.1.10] THE 90-DAY CASH-FLOW PROJECTION (roadmap) ─────────────────────
+#    The 💰 Caixa's "Projeção" read: the projected balance for the next
+#    90 days — the recurrence sweep (aportes/retiradas + compras/vendas
+#    agendadas), the DATED dividend receipts (payment already announced)
+#    and the announced agenda (ex-date still ahead, estimated), walked
+#    day by day over the current balance. The overdraft shows BEFORE it
+#    happens.
+
+_PROJECTION_DAYS = 90
+
+
+def cash_projection(scope: str) -> dict[str, Any]:
+    """The 90-day projected balance walk for a scope (see the block
+    comment). Returns the day-by-day curve, the dated events, the
+    minimum balance + its date and the 90-day end balance."""
+    from datetime import timedelta
+
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    if not snap["users"]:
+        return {"ok": True, "empty": "no_users"}
+    accounts = _scope_accounts(snap, scope)
+    if not accounts:
+        return {"ok": True, "empty": "no_accounts"}
+    account_ids = {a["id"] for a in accounts}
+    led = cash_ledger(scope)
+    balance = float(led.get("balance_today") or 0.0)
+
+    today = date.today()
+    horizon = today + timedelta(days=_PROJECTION_DAYS)
+    # (iso date, signed cash, label, estimated?)
+    events: list[tuple[str, float, str, bool]] = []
+
+    # ── 1. the recurrence sweep (funds + scheduled buys/sells) ─────────
+    for r in snap.get("recurrences", []):
+        if not r.get("enabled", True):
+            continue
+        if r.get("account_id") not in account_ids:
+            continue
+        try:
+            after = date.fromisoformat(r["last_done"]) \
+                if r.get("last_done") else (
+                    date.fromisoformat(r["start_date"])
+                    - timedelta(days=1))
+        except (ValueError, KeyError, TypeError):
+            after = today - timedelta(days=1)
+        try:
+            end = (date.fromisoformat(r["end_date"]) if r.get("end_date")
+                   else horizon)
+        except ValueError:
+            end = horizon
+        # the tx cash impact needs a price
+        price = None
+        if r.get("kind") == "tx":
+            if r.get("price_mode") == "fixed":
+                try:
+                    price = float(r.get("price"))
+                except (TypeError, ValueError):
+                    price = None
+            if price is None:
+                q = svc._quote(str(r.get("ticker") or ""))
+                price = (q.get("close") if q else None)
+        for _ in range(4):                       # ≤ 4 monthly occurrences
+            occ = svc._next_occurrence(r, after)
+            if occ is None or occ > horizon or occ > end:
+                break
+            iso = occ.isoformat()
+            if r.get("kind") == "fund":
+                if not isinstance(r.get("amount"), (int, float)):
+                    break
+                amt = float(r["amount"])
+                signed = amt if r.get("fund_kind") == "deposit" else -amt
+                label = ("Aporte recorrente" if signed > 0
+                         else "Retirada recorrente")
+                events.append((iso, signed, label, False))
+            else:
+                try:
+                    qty = float(r.get("quantity") or 0.0)
+                except (TypeError, ValueError):
+                    break
+                fees = float(r.get("fees") or 0.0)
+                if price is None or qty <= 0:
+                    break
+                if r.get("tx_type") == "buy":
+                    signed = -(qty * price + fees)
+                    label = f"Compra recorrente {r.get('ticker') or ''}"
+                else:
+                    signed = qty * price - fees
+                    label = f"Venda recorrente {r.get('ticker') or ''}"
+                events.append((iso, signed, label, price is None))
+            after = occ
+
+    # ── 2. the dated dividend receipts (the pending Agenda rows) ──────
+    #      Every event with a KNOWN payment date inside the window: the
+    #      already-entitled ones (data com passada, JCP net of IRRF) are
+    #      solid; the still-future data-com ones ride the current qty
+    #      (estimated — honestly flagged).
+    try:
+        txs = [t for t in snap["txs"]
+               if t.get("account_id") in account_ids]
+        tickers = sorted({t.get("ticker") for t in txs if t.get("ticker")})
+        held_qty: dict[str, float] = {}
+        for tk in tickers:
+            qty = 0.0
+            for acc in accounts:
+                acc_txs = [t for t in txs
+                           if t.get("account_id") == acc["id"]]
+                pos = svc._replay_for(acc["id"], acc_txs)[0].get(tk)
+                if pos:
+                    qty += pos["qty"]
+            if qty > 1e-9:
+                held_qty[tk] = qty
+        from webui.services.portfolio_provents import \
+            _events as _prov_events
+        for tk in sorted(held_qty):
+            try:
+                evs = _prov_events(tk)
+            except Exception:
+                continue
+            for ev in evs:
+                pay = str(ev.get("pay_date") or "")[:10]
+                ex = str(ev.get("ex_date") or "")[:10]
+                rate = ev.get("rate")
+                if not pay or rate is None:
+                    continue
+                try:
+                    pay_d = date.fromisoformat(pay)
+                    ex_d = date.fromisoformat(ex) if ex else today
+                except ValueError:
+                    continue
+                if not today < pay_d <= horizon:
+                    continue
+                try:
+                    tkey = str(ev.get("type_key") or "div")
+                except Exception:
+                    tkey = "div"
+                # the qty at the DATA COM is the honest basis; a future
+                # data com rides TODAY's qty (estimated).
+                qty_at = None
+                if ex_d <= today:
+                    for acc in accounts:
+                        acc_txs = [t for t in txs
+                                   if t.get("account_id") == acc["id"]]
+                        rows = svc._ticker_ladder(acc_txs, tk)
+                        if rows:
+                            from webui.services.portfolio_provents import \
+                                _qty_at as _qat
+                            q0 = _qat(rows, [r_["date"] for r_ in rows], ex)
+                            qty_at = (qty_at or 0.0) + q0
+                if qty_at is None:
+                    qty_at = held_qty[tk]
+                    estimated = True
+                else:
+                    estimated = False
+                if qty_at <= 1e-9:
+                    continue
+                gross = float(rate) * qty_at
+                net = gross * 0.85 if tkey == "jcp" else gross
+                events.append((pay, net,
+                               f"Provento {tk}"
+                               + (" (estimado)" if estimated else ""),
+                               estimated))
+    except Exception:
+        pass
+
+    # ── the walk: day by day, the running projected balance ───────────
+    events.sort(key=lambda e: e[0])
+    by_day: dict[str, list[tuple[float, str, bool]]] = {}
+    for iso, signed, label, est in events:
+        by_day.setdefault(iso, []).append((signed, label, est))
+    points: list[tuple[str, float]] = []
+    table_rows: list[dict[str, Any]] = []
+    run = balance
+    min_bal, min_day = balance, today.isoformat()
+    d = today
+    for _ in range(_PROJECTION_DAYS + 1):
+        iso = d.isoformat()
+        for signed, label, est in by_day.get(iso, []):
+            run += signed
+            table_rows.append({
+                "date": iso, "date_br": _fmt_date(iso),
+                "label": label,
+                "signed_br": (("+" if signed >= 0 else "−")
+                              + _brl2(abs(signed))),
+                "signed": round(signed, 2),
+                "balance_br": _brl2(run),
+                "balance": round(run, 2),
+                "estimated": est,
+            })
+        if by_day.get(iso) or not points:
+            points.append((iso, round(run, 2)))
+        if run < min_bal:
+            min_bal, min_day = run, iso
+        d += timedelta(days=1)
+    end_bal = points[-1][1] if points else run
+    kpis = [
+        {"label": "Saldo atual", "value": _brl2(balance),
+         "tooltip": "O saldo consolidado do 💰 Caixa hoje (aportes − "
+                    "retiradas + proventos creditados − compras + vendas)."},
+        {"label": "Saldo projetado (90d)",
+         "value": _brl2(end_bal),
+         "tooltip": "O saldo projetado para daqui a 90 dias: o saldo "
+                    "atual + as recorrências (aportes, retiradas, compras "
+                    "e vendas agendadas) + os proventos com data de "
+                    "pagamento anunciada na janela."},
+        {"label": "Mínimo projetado",
+         "value": _brl2(min_bal),
+         "tooltip": "O menor saldo da janela — em "
+                    + _fmt_date(min_day) + ". Um mínimo negativo é o "
+                    "estouro ANTES de acontecer."},
+    ]
+    notes = [
+        "Compras agendadas a PREÇO DE MERCADO usam o último fechamento "
+        "sincronizado; regras com preço fixo usam o próprio preço.",
+        "Proventos com data com ainda futura contam pela quantidade "
+        "ATUAL (estimado — a data com pode mudar a posição).",
+    ]
+    chart = {
+        "type": "line",
+        "data": {
+            "labels": [p[0] for p in points],
+            "datasets": [{
+                "label": "Saldo projetado",
+                "data": [p[1] for p in points],
+                "borderColor": "#0d9488", "backgroundColor": "#0d9488",
+                "pointRadius": 0, "tension": 0.1, "spanGaps": True,
+                "fill": False,
+            }],
+        },
+        "options": {
+            "scales": {"y": {"title": {"display": True, "text": "R$"}}},
+            "plugins": {"legend": {"display": False}},
+        },
+    }
+    return {
+        "ok": True, "empty": None,
+        "balance_today_br": _brl2(balance),
+        "end_br": _brl2(end_bal),
+        "min_br": _brl2(min_bal), "min_date": min_day,
+        "min_date_br": _fmt_date(min_day),
+        "overdraft": min_bal < 0,
+        "kpis": kpis, "chart": chart,
+        "events": table_rows,
+        "notes": notes,
+    }
+
+
 # ── the report ───────────────────────────────────────────────────────────────
 
 def performance_report(scope: str) -> dict[str, Any]:

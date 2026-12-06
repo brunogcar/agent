@@ -263,12 +263,12 @@ def test_tablist_keyboard_and_sync(client):
 
 
 def test_static_version_bumped():
-    """The ?v= cache-bust follows the asset round (128 → 129 — the
-    [v2.1.7] review-picks round: the índices' rank-evolution union, the
-    📅 widgets' inner scroll + the 💰/🧾 Últimos twins, the 💼 IR
-    sub-tab, the 🌱 Payout ladder + Distribuição 12m, the 🧰 Correlação
-    matrix)."""
+    """The ?v= cache-bust follows the asset round (131 → 132 — the
+    [v2.1.10] workbook-charts + BDR-coverage + roadmap-batch round:
+    the Evolução's own charts, the proventos widgets' badge split, the
+    índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
+    column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=131" in base
-    assert "app.js?v=131" in base
+    assert "app.css?v=132" in base
+    assert "app.js?v=132" in base
     assert "?v=102" not in base

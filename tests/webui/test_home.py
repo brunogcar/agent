@@ -1339,6 +1339,10 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     # [v2.1.9] THE SWAP: the proventos pair is back (offline + shared)
     # and the demonstrações pair left (the user's correction — THAT
     # pair was the 30s one).
+    # [v2.1.10] the round's four new cards join the seed (the catalog's
+    # own order — a SAVED layout on an existing install is the widget
+    # truth and never auto-adds anything; the fresh grid just shows
+    # them).
     assert [(e["id"], e["section"], e["width"]) for e in lay] == [
         ("macro:usd_brl", "macro", "small"),
         ("macro:tr", "macro", "small"),
@@ -1347,6 +1351,10 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
         ("ranking:baixas", "ranking", "medium"),
         ("alert:prov", "alert", "medium"),
         ("alert:prov_last", "alert", "medium"),
+        ("alert:watch", "alert", "medium"),
+        ("alert:div_stopped", "alert", "medium"),
+        ("alert:div_heat", "alert", "medium"),
+        ("alert:port", "alert", "medium"),
     ]
     # [v2.1.1 · the ratio rework] the seed rides UNPLACED (row/col 0 =
     # never placed): the client flows the flat order at the LIVE column
@@ -1361,17 +1369,24 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     # + the 5 compact rows fit whole — "make it fit on that box"); the
     # DARF card keeps the 2.
     assert [(e["row"], e["col"]) for e in lay] == [
-        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]
-    assert [e["height"] for e in lay] == [1, 1, 3, 4.5, 4.5, 3, 3]
+        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
+        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]
+    assert [e["height"] for e in lay] == [
+        1, 1, 3, 4.5, 4.5, 3, 3, 2, 2, 3, 3]
     # the alert family rides the payload (the two proventos cards
     # seed in, their empty states render in this isolated fixture —
-    # offline + shared, no network ever on the grid path)
+    # offline + shared, no network ever on the grid path) + the
+    # [v2.1.10] four (their empty states in this fixture too)
     # + catalog
     assert [c["key"] for c in out["alert_cards"]] == [
-        "prov", "prov_last"]
+        "prov", "prov_last", "watch", "div_stopped", "div_heat", "port"]
     assert out["alert_catalog"] == [
         {"key": "prov", "title": "📅 Próximos proventos"},
-        {"key": "prov_last", "title": "💰 Últimos proventos"}]
+        {"key": "prov_last", "title": "💰 Últimos proventos"},
+        {"key": "watch", "title": "⚠️ Alertas dos ⭐"},
+        {"key": "div_stopped", "title": "⚠️ Proventos que pararam"},
+        {"key": "div_heat", "title": "🔥 Proventos ano × mês"},
+        {"key": "port", "title": "💼 Carteira (resumo)"}]
     # the sync-stamp line is GONE (the live-chain note stays None-safe)
     assert "kpis_freshness" not in out
 
@@ -1409,7 +1424,12 @@ def test_v219_retired_alert_widgets_leave_the_grid(tmp_path, monkeypatch):
     assert [e["id"] for e in out["layout"]] == [
         "macro:tr", "alert:prov_last"]
     assert [c["key"] for c in out["alert_cards"]] == ["prov_last"]
-    assert [c["key"] for c in out["alert_catalog"]] == ["prov", "prov_last"]
+    # [v2.1.10] the catalog grew the round's four cards (the retired
+    # dfp/dfp_last ids still never resolve)
+    assert [c["key"] for c in out["alert_catalog"]] == [
+        "prov", "prov_last", "watch", "div_stopped", "div_heat", "port"]
+    assert all(c["key"] not in ("darfs", "dfp", "dfp_last")
+               for c in out["alert_catalog"])
 
 
 def test_v219_proventos_cards_share_one_offline_service(tmp_path,
@@ -1440,7 +1460,12 @@ def test_v219_proventos_cards_share_one_offline_service(tmp_path,
     # the upcoming card lists the future event; the 30-day window
     # card's mine tab walks the same offline path
     mine = [t for t in card["tabs"] if t["key"] == "mine"][0]
-    assert [i["code"] for i in mine["items"]] == ["PETR4 · DIV"]
+    # [v2.1.10] the row splits TICKER + TIPO (the widgets.png ask) —
+    # no 💰-per-row flag, no "TK · TIPO" composite code
+    assert [(i["ticker"], i["type_key"], i["type_label"])
+            for i in mine["items"]] == [("PETR4", "div", "DIV")]
+    assert all("flag" not in i and "code" not in i
+               for i in mine["items"])
 
 
 def test_v210_grid_packing_the_row_major_first_fit():

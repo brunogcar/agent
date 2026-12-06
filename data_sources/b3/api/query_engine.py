@@ -306,14 +306,22 @@ def open_positions(underlying: str = "") -> dict:
             return {"status": "not_found", "underlying": u,
                     "error": f"no open positions for {u} in derivatives.db"}
 
-        # Determine the reference date (most common RptDt across rows).
+        # Determine the reference date (the LATEST RptDt across rows).
         refdate = ""
         if "RptDt" in all_cols and rows:
             dates = [r["RptDt"] for r in rows if r["RptDt"]]
             if dates:
-                # Pick the most frequent date (in case of multi-date sync).
-                from collections import Counter
-                refdate = Counter(dates).most_common(1)[0][0]
+                # [v2.1.10] THE LATEST, NOT THE MOST FREQUENT (openai 1.3
+                # + deepseek 2 + claude 1 — the v2.1.9 three-review
+                # finding): the sync RETAINS older reporting dates, and
+                # after a monthly expiry the newer snapshot can carry
+                # FEWER series than the pre-expiry day — the frequency
+                # heuristic then pinned the Posições tab to the OLDER,
+                # busier snapshot while a newer one sat in the DB (a tie
+                # wasn't deterministic either — no ORDER BY behind
+                # Counter). max() is the one-snapshot contract: the
+                # newest retained reporting date owns the view.
+                refdate = max(dates)
 
         # [v2.1.9] THE MULTI-DATE AGGREGATE FIX (openai's B / deepseek's
         # confirmation): the sync engine RETAINS older reporting dates,
@@ -609,13 +617,27 @@ def lookup_option_positions(ticker: str = "") -> dict:
         wanted = ["TckrSymb", "OpnIntrst", "VartnOpnIntrst", "CvrdQty",
                   "TtlBlckdPos", "UcvrdQty", "TtlPos", "BrrwrQty", "LndrQty",
                   "FwdPric"]
+        # [v2.1.10] RptDt joins the wanted set when the table carries it
+        # (openai 1.1 — the dormant-API debt the review flagged): the
+        # sync RETAINS older reporting dates, so a bare LIMIT 1 read an
+        # ARBITRARY historical snapshot. The newest reporting date for
+        # that ticker owns the row now (deterministic + current).
+        if "RptDt" in all_cols:
+            wanted = ["RptDt"] + wanted
         select_cols = [c for c in wanted if c in all_cols]
         select_str = ", ".join(select_cols)
 
-        row = conn.execute(
-            f"SELECT {select_str} FROM derivatives WHERE TckrSymb = ? LIMIT 1",
-            (t,),
-        ).fetchone()
+        if "RptDt" in all_cols:
+            row = conn.execute(
+                f"SELECT {select_str} FROM derivatives WHERE TckrSymb = ? "
+                "ORDER BY RptDt DESC LIMIT 1",
+                (t,),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                f"SELECT {select_str} FROM derivatives WHERE TckrSymb = ? LIMIT 1",
+                (t,),
+            ).fetchone()
 
         if not row:
             return {"status": "not_found", "ticker": t,

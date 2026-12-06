@@ -168,6 +168,34 @@ def _acoes_tickers() -> list[str]:
         return []
 
 
+def _bdrx_tickers() -> list[str]:
+    """[v2.1.10] Seed list: the BDRX constituents (~76-100 BDR tickers).
+
+    The user's report — "mercado/proventos/bdrs is only displaying
+    AAPL34... on previous versions of that tool, there were tons of
+    BDRs with proventos": the DDM agenda stopped carrying BDR rows
+    (checked live: 126 rows, ZERO *34), so the BDRs subtab's only B3
+    side was the per-ticker sync the company page fires — and only
+    the visited pages ever synced. The BDRX index constituents (the
+    b3-index source's own DB) are the app's complete BDR universe:
+    seeding them into sync_all's targets makes ONE dividends sync
+    carry EVERY BDR's proventos — the "tons of BDRs" back without a
+    per-company walk.
+    """
+    try:
+        from data_sources.b3.index.query_engine import index as _b3_index
+        res = _b3_index("BDRX")
+        if not isinstance(res, dict) or res.get("status") != "ok":
+            return []
+        return sorted({
+            str(c.get("ticker") or "").upper()
+            for c in res.get("constituents") or []
+            if c.get("ticker")
+        })
+    except Exception:
+        return []
+
+
 def sync_all(
     force: bool = True,
     trace_id: str = "",
@@ -181,9 +209,13 @@ def sync_all(
 
       1. Targets = tickers in sync_state (seeded from acoes.db when the
          table is empty).
-      2. Re-fetches each (force=True default — freshness comes from the
+      2. [v2.1.10] The BDRX constituents join the targets EVERY run
+         (deduped) — the BDRs subtab's full coverage (the DDM agenda
+         no longer carries BDR rows; only the per-ticker B3 source
+         answers for them, and only visited company pages ever synced).
+      3. Re-fetches each (force=True default — freshness comes from the
          LAST sync_state row, so a no-op run must still write rows).
-      3. Reports per-ticker progress via the optional on_progress
+      4. Reports per-ticker progress via the optional on_progress
          callback: {"ticker", "status", "done", "total"}.
 
     Returns {"status": "ok"|"error", "total", "ok", "errors", ...}.
@@ -193,6 +225,14 @@ def sync_all(
     if not targets:
         targets = _acoes_tickers()
         seeded = bool(targets)
+    # [v2.1.10] THE BDRX UNIVERSE — union with whatever is already
+    # tracked (first run adds ~90 BDR tickers; later runs only pick
+    # the quarterly rebalance's newcomers).
+    seen = {t.upper() for t in targets}
+    bdr_new = [t for t in _bdrx_tickers() if t not in seen]
+    if bdr_new:
+        targets = sorted(set(targets) | set(bdr_new))
+        seeded = True
 
     if not targets:
         return {

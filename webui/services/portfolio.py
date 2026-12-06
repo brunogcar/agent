@@ -171,6 +171,11 @@ _WATCH_COLUMNS: tuple[tuple[str, str], ...] = (
     ("low_52", "Mín (52)"),
     ("high_52", "Máx (52)"),
     ("var_52", "Var. (52)"),
+    # [v2.1.10] THE TARGET COLUMN (roadmap — mistral, ~85% reuse): the
+    # user's own price target per watched ticker (settings key
+    # portfolio.watch_targets), editable in the cell; 🎯 when the quote
+    # reaches it.
+    ("target", "Alvo"),
     # [v2.0.19] The FUNDAMENTALS block (the user's ask): P/L, LPA,
     # P/VP, VPA, ROE, ROA, ROIC, Margem Líquida, Margem EBITDA,
     # Dividend Yield, DPA, Liquidez Corrente, Liquidez Imediata and
@@ -4425,6 +4430,16 @@ class PortfolioService:
             _recv12 = _recv12_map(scope)
         except Exception:
             _recv12 = {}
+        # [v2.1.10] THE ADJUSTED-COST COLUMN (roadmap): the TOTAL received
+        # per ticker (every PAID event — the same entitlement join, no
+        # cutoff window) drives PM ajustado = PM − (recebido ÷ qtd) and
+        # the yield-on-cost over the ADJUSTED basis.
+        try:
+            from webui.services.portfolio_provents import \
+                received_total_by_ticker as _recvtot_map
+            _recvtot = _recvtot_map(scope)
+        except Exception:
+            _recvtot = {}
         rows: list[dict[str, Any]] = []
         for tk in sorted(held):
             m = merged[tk]
@@ -4463,6 +4478,17 @@ class PortfolioService:
             _cost = m["cost"] if not mixed else None
             _yoc12 = (float(_r12) / _cost
                       if _r12 and _cost and _cost > 1e-9 else None)
+            # [v2.1.10] PM ajustado — average price − (proventos recebidos
+            # ÷ quantidade); the yield rides the ADJUSTED basis (the
+            # shares' REAL cost after the dividends paid you back). Only
+            # a long, un-mixed book with a received history qualifies.
+            _rt = _recvtot.get(tk) if not mixed else None
+            _pm_adj = (m["cost"] / m["qty"] - _rt / m["qty"]
+                       if _rt and m["qty"] > 1e-9
+                       and m["cost"] - _rt > 1e-9 else None)
+            _yoc_adj = (float(_rt) / (m["cost"] - _rt)
+                        if _rt and _pm_adj is not None
+                        and (m["cost"] - _rt) > 1e-9 else None)
             row = {
                 "ticker": tk,
                 "name": meta.get("name") or (q.get("name") if q else "") or tk,
@@ -4485,6 +4511,14 @@ class PortfolioService:
                 # _signed_pct takes the FRACTION (×100 inside)
                 "yoc_12m_br": _signed_pct(_yoc12),
                 "yoc_12m_chip": _dy_chip(_yoc12),
+                # [v2.1.10] the adjusted-cost column's own cells + sort keys.
+                "recv_total": _rt,
+                "recv_total_br": _brl_auto(float(_rt)) if _rt else None,
+                "pm_adj": (_px(_pm_adj) if _pm_adj is not None else None),
+                "pm_adj_raw": _pm_adj,
+                "yoc_adj": _yoc_adj,
+                "yoc_adj_br": _signed_pct(_yoc_adj),
+                "yoc_adj_chip": _dy_chip(_yoc_adj),
                 "qty": _qty(m["qty"]),
                 "raw_qty": m["qty"],
                 "short": m["qty"] < -1e-9,
@@ -4919,6 +4953,11 @@ class PortfolioService:
         # Var. (dia) · Mín (52) · Máx (52) · Var. (52).
         r52: dict[str, dict[str, Any]] = {}
         s52: dict[str, list[float]] = {}
+        # [v2.1.10] THE TARGETS (portfolio.watch_targets — the Alvo
+        # column's own settings map, edited from the cell itself).
+        from webui.services.settings import settings_service as _ssvc
+        _targets: dict[str, float] = _ssvc().get(
+            "portfolio.watch_targets") or {}
         if watch_tickers:
             res = _range_52w(sorted(set(watch_tickers)))
             if res.get("status") == "ok":
@@ -4998,6 +5037,22 @@ class PortfolioService:
                                   if q else None),
                 "var_52_raw": var_52 * 100.0 if var_52 is not None else None,
             })
+            # [v2.1.10] THE TARGET CELLS (the Alvo column): the raw
+            # value, the pre-formatted read (target + distance) and the
+            # hit flag (the quote reached the user's number).
+            try:
+                _tg = _targets.get(tk)
+                _close = (q.get("close") if q else None)
+                if isinstance(_tg, (int, float)) and _tg > 0:
+                    tk_rows[-1]["target_raw"] = float(_tg)
+                    tk_rows[-1]["target_br"] = _brl2(float(_tg))
+                    if _close is not None:
+                        tk_rows[-1]["target_dist_pct"] = _signed_pct(
+                            _close / float(_tg) - 1.0)
+                        tk_rows[-1]["target_hit"] = bool(
+                            _close >= float(_tg) - 1e-9)
+            except Exception:
+                pass
         tk_rows = [r for r in tk_rows if r["ticker"]]
 
         # [v2.0.18] The ⭐ COLUMN manager payload (the user's ask): the

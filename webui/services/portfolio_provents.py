@@ -489,6 +489,44 @@ def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
          "tooltip": "Total recebido ÷ custo das posições ainda abertas "
                     "(yield-on-cost)."},
     ]
+
+    # ── [v2.1.10] THE PASSIVE-INCOME GOAL (roadmap, mistral ~90% reuse):
+    #    one settings key (portfolio.income_goal, R$/mês — 0 = off) and
+    #    the progress read the user is actually working toward — the
+    #    monthly average of the last 12 months' proventos vs the goal,
+    #    as a 5th KPI + the progress bar payload the client renders.
+    income_goal: dict[str, Any] | None = None
+    try:
+        from webui.services.settings import settings_service as _ss
+        _goal = _ss().get("portfolio.income_goal", 0) or 0
+        try:
+            _goal = float(_goal)
+        except (TypeError, ValueError):
+            _goal = 0.0
+        if _goal > 0:
+            _avg = received_12m / 12.0
+            # the PERCENT number (the client bar's 0-100 scale; capped so
+            # a tiny goal never renders a 10.000% read)
+            _pct = min(1000.0, _avg / _goal * 100.0)
+            _pct_txt = f"{_pct:.1f}".replace(".", ",") + "%"
+            income_goal = {
+                "goal": _goal, "monthly_avg": round(_avg, 2),
+                "received_12m": round(received_12m, 2),
+                "pct": round(_pct, 1),
+                "goal_br": _brl(_goal), "avg_br": _brl(_avg),
+                "pct_br": _pct_txt,
+            }
+            kpis.append({
+                "label": "Meta de renda passiva",
+                "value": f"{_brl(_avg)} de {_brl(_goal)}/mês · "
+                         f"{_pct_txt}",
+                "tooltip": "A média mensal dos proventos dos últimos 12 "
+                           "meses (" + _brl(received_12m) + " no ano) "
+                           "sobre a meta — configure em Configurações → "
+                           "Carteira → Meta de renda passiva.",
+            })
+    except Exception:
+        income_goal = None
     month_rows = [{"month": m, "total_br": _brl(v)}
                   for m, v in sorted(monthly.items(), reverse=True)]
 
@@ -596,6 +634,7 @@ def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
         "empty": None,
         "scope_label": _scope_label(snap, scope),
         "kpis": kpis,
+        "income_goal": income_goal,
         "by_ticker": rows,
         "events": events_out[:_MAX_EVENT_ROWS],
         "events_total": len(events_out),
@@ -616,7 +655,7 @@ def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
 #    (60s — the same TTL the provents tab rides) so the Carteira page
 #    does not re-walk every ladder on every load.
 
-_RECV12_CACHE: dict[str, tuple[float, dict[str, float]]] = {}
+_RECV12_CACHE: dict[tuple[str, str], tuple[float, dict[str, float]]] = {}
 _RECV12_TTL = 60.0
 
 
@@ -628,9 +667,23 @@ def received_12m_by_ticker(scope: str) -> dict[str, float]:
     long legs only — the same reading the 🪙 Proventos view's
     "Últimos 12 meses" card makes, per ticker.
     """
+    return _received_by_ticker(scope, (date.today() - timedelta(days=365)).isoformat())
+
+
+# [v2.1.10] THE TOTAL RECEIVED TWIN (the roadmap's adjusted-cost
+# column: "average price − (dividends received ÷ qty) per position")
+# — the same entitlement join, NO cutoff window (every PAID event).
+def received_total_by_ticker(scope: str) -> dict[str, float]:
+    """{ticker: proventos TOTALMENTE recebidos} for a scope (all paid)."""
+    return _received_by_ticker(scope, "")
+
+
+def _received_by_ticker(scope: str, cutoff: str) -> dict[str, float]:
+    """The entitlement join behind both received maps (see callers)."""
     import time as _time
+    cache_key = (scope, cutoff)
     now = _time.monotonic()
-    hit = _RECV12_CACHE.get(scope)
+    hit = _RECV12_CACHE.get(cache_key)
     if hit and now - hit[0] < _RECV12_TTL:
         return hit[1]
     svc = portfolio_service()
@@ -638,7 +691,6 @@ def received_12m_by_ticker(scope: str) -> dict[str, float]:
     accounts = _scope_accounts(snap, scope)
     out: dict[str, float] = {}
     today = date.today().isoformat()
-    cutoff = (date.today() - timedelta(days=365)).isoformat()
     if accounts:
         ids = {a["id"] for a in accounts}
         txs = [t for t in snap["txs"] if t.get("account_id") in ids]
@@ -659,7 +711,8 @@ def received_12m_by_ticker(scope: str) -> dict[str, float]:
                     pay = ev.get("pay_date") or ""
                     rate = ev.get("rate")
                     if (not ex or ex > today or not pay or rate is None
-                            or not cutoff <= pay <= today):
+                            or not (cutoff <= pay <= today if cutoff
+                                    else pay <= today)):
                         continue
                     qty = _qty_at(rows, dates, ex)
                     if qty > 1e-9:
@@ -667,7 +720,7 @@ def received_12m_by_ticker(scope: str) -> dict[str, float]:
                         total += rate * qty
             if any_event:
                 out[tk] = round(total, 2)
-    _RECV12_CACHE[scope] = (_time.monotonic(), out)
+    _RECV12_CACHE[cache_key] = (_time.monotonic(), out)
     return out
 
 
@@ -1348,6 +1401,16 @@ def position_detail(scope: str, ticker: str) -> dict[str, Any]:
     pm = merged["cost"] / merged["qty"] if abs(merged["qty"]) > 1e-9 else None
     prov_total = math.fsum(
         r.get("valor", 0.0) for r in prov_rows if not r["future"])
+    # [v2.1.10] the adjusted-cost pair the drawer shows beside the PM —
+    # PM ajustado = PM − (proventos recebidos ÷ quantidade); the yield
+    # rides the ADJUSTED cost (the shares' real cost after the payback).
+    pm_adj = (pm - prov_total / merged["qty"]
+              if pm is not None and merged["qty"] > 1e-9
+              and prov_total > 0
+              and merged["cost"] - prov_total > 1e-9 else None)
+    yoc_adj = (prov_total / (merged["cost"] - prov_total)
+               if pm_adj is not None
+               and (merged["cost"] - prov_total) > 1e-9 else None)
     return {
         "ok": True,
         "ticker": tk,
@@ -1359,6 +1422,9 @@ def position_detail(scope: str, ticker: str) -> dict[str, Any]:
         "short": merged["qty"] < -1e-9,
         "pm_br": fmt_num(pm, decimals=4 if (pm or 0) < 1 else 2)
         if pm is not None else None,
+        "pm_adj_br": fmt_num(pm_adj, decimals=4 if (pm_adj or 0) < 1 else 2)
+        if pm_adj is not None else None,
+        "yoc_adj_pct": _pct_br(yoc_adj * 100.0) if yoc_adj else None,
         "cost_br": _brl(merged["cost"]) if abs(merged["cost"]) > 1e-9 else None,
         "price_br": fmt_num(price, decimals=4 if (price or 0) < 1 else 2)
         if price is not None else None,

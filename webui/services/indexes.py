@@ -552,6 +552,30 @@ class IndexesService:
             matrix["sortable"] = True
             rank_secs.append(matrix)
 
+        # ── [v2.1.8] THE DAILY-DRIFT RANK — the user's insight (“i know
+        # officially the indexes are updated every 3 months, but daily
+        # the weight of the companies change depending on their prices
+        # rising or falling, and it does make the position on the rank
+        # to change”): the official snapshot's theoretical quantities ×
+        # each day's closes recompute the weights every pregão since the
+        # snapshot, and the rank rides the recomputed weights — the
+        # evolution chart renders from ONE snapshot + cotahist, no
+        # second b3-index sync needed (the sync-based pair above still
+        # owns the per-snapshot story).
+        # [v2.1.10] MOVED UP (the table below needs the drift's
+        # chartable members — the user's standing ask: "a chart with
+        # selection boxes in front of each company in the Todos os
+        # constituintes table"); the drift chart now renders BEFORE
+        # the reference table it toggles.
+        try:
+            daily_secs = self._daily_drift_sections(code, constituents, ref)
+        except Exception:
+            daily_secs = []
+        drift_rs = ((daily_secs[0].get("rank_selector") or {})
+                    if daily_secs else {})
+        drift_tks = {str(t) for t in drift_rs.get("tickers") or []}
+        drift_movers = {str(t) for t in drift_rs.get("movers") or []}
+
         # Full table — EVERY constituent (user request: was top-20).
         # [v2.0.11] The Ticker column wears the suffix PILL (the user's
         # color-scheme ask) and a Δ column rides beside Rank when the
@@ -570,6 +594,22 @@ class IndexesService:
             lab = _tk_suffix_label(tk)
             if lab:
                 tk_cell["tooltip"] = lab
+            # [v2.1.10] THE DRIFT CHECKBOX (the user's standing ask):
+            # a first-column checkbox wired to the drift chart above
+            # (the SAME data-rs-key/data-rs-tk contract the 🗂️ panel
+            # carries — the two surfaces share one pick). Members the
+            # drift chart can't draw (no closes / corp-action guard)
+            # read a muted dash with the honest why.
+            if drift_rs:
+                cb: Any = (
+                    {"rs": {"key": str(drift_rs.get("key") or ""),
+                            "tk": tk, "on": tk in drift_movers}}
+                    if tk in drift_tks else
+                    {"text": "—", "tooltip": "Fora do gráfico de drift "
+                     "(sem cotações no cotahist ou degrau ≥ 2× — "
+                     "desdobramento provável)."})
+            else:
+                cb = ""
             row: list[Any] = [str(c.get("rank", ""))]
             if has_delta:
                 d = delta_by_ticker.get(tk)
@@ -578,6 +618,9 @@ class IndexesService:
                         _fmt_type(c.get("type")),
                         _fmt_qty(c.get("theorical_qty")),
                         _fmt_pct(c.get("participation"))])
+            # [v2.1.10] the checkbox rides RIGHT AFTER the ticker (the
+            # columns' own order: Rank · Δ · Ticker · Drift · Empresa…).
+            row.insert(3 if has_delta else 2, cb)
             rows.append(row)
         cols: list[Any] = ["Rank"]
         if has_delta:
@@ -586,7 +629,12 @@ class IndexesService:
                                     + (prev_date and _fmt_date(prev_date)
                                        or "—")
                                     + " (↑ subiu / ↓ caiu)."})
-        cols.extend(["Ticker", "Empresa", "Tipo", "Qtde", "Part. %"])
+        cols.extend(["Ticker", {"text": "Drift",
+                                "tooltip": "Marca esta empresa no gráfico "
+                                           "Evolução diária do rank acima "
+                                           "(a mesma escolha da caixa 🗂️ "
+                                           "— fica guardada por índice)."},
+                     "Empresa", "Tipo", "Qtde", "Part. %"])
         tbl = table_section(
             f"Todos os constituintes ({len(constituents)})",
             cols,
@@ -597,6 +645,8 @@ class IndexesService:
                 + ("A coluna Δ mostra o movimento do rank vs o snapshot "
                    "anterior. " if has_delta else "")
                 + "O ticker carrega a cor da sua classe (ON/PN/UNIT/BDR). "
+                "A coluna Drift liga/desliga a linha da empresa no "
+                "gráfico acima (o mesmo 🗂️, em cada linha). "
                 "Clique no cabeçalho para ordenar."
             ),
         )
@@ -609,23 +659,8 @@ class IndexesService:
         # val-collapse convention the Histórico mensal table wears).
         tbl["collapsed"] = True
 
-        # ── [v2.1.8] THE DAILY-DRIFT RANK — the user's insight (“i know
-        # officially the indexes are updated every 3 months, but daily
-        # the weight of the companies change depending on their prices
-        # rising or falling, and it does make the position on the rank
-        # to change”): the official snapshot's theoretical quantities ×
-        # each day's closes recompute the weights every pregão since the
-        # snapshot, and the rank rides the recomputed weights — the
-        # evolution chart renders from ONE snapshot + cotahist, no
-        # second b3-index sync needed (the sync-based pair above still
-        # owns the per-snapshot story).
-        try:
-            daily_secs = self._daily_drift_sections(code, constituents, ref)
-        except Exception:
-            daily_secs = []
-
         return {"status": "ok", "kpis": kpis,
-                "sections": [full, by_type, tbl, *daily_secs, *rank_secs]}
+                "sections": [full, by_type, *daily_secs, tbl, *rank_secs]}
 
     @staticmethod
     def _daily_drift_sections(code: str, constituents: list[dict[str, Any]],

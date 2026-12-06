@@ -5018,7 +5018,11 @@ function valRankSelHtml(rs) {
   tickers.forEach(function(tk, i) {
     var on = movers.indexOf(tk) >= 0;
     h += '<label class="val-rank-item" data-rs-tk="' + valEsc(tk) + '">' +
-      '<input type="checkbox" data-rs-tk="' + valEsc(tk) + '"' +
+      // [v2.1.10] the panel boxes join the SHARED contract (class rs-cb
+      // + data-rs-key) — the constituents table's Drift column carries
+      // the same attributes, so one key owns BOTH surfaces' state.
+      '<input type="checkbox" class="rs-cb" data-rs-key="' + valEsc(rs.key || '') + '"' +
+      ' data-rs-tk="' + valEsc(tk) + '"' +
       (on ? ' checked' : '') + ' onchange="valRankSelApply(this)">' +
       '<span class="val-rank-tk">' + valEsc(tk) + '</span>' +
       (on ? '<span class="val-rank-star" title="Um dos maiores movimentos (padrão)">★</span>' : '') +
@@ -5069,14 +5073,31 @@ window.valRankSelSearch = function(input) {
   if (wrap) valRankSelFilterList(wrap, input.value);
 };
 
+// [v2.1.10] THE SHARED SELECTOR STATE — every checkbox surface (the
+// 🗂️ panel AND the constituents table's Drift column) carries
+// class="rs-cb" + data-rs-key + data-rs-tk; this one lookup owns them
+// all, so the two surfaces can never disagree (a toggle on either one
+// flips the same chart line).
+function rsInputsFor(key) {
+  var sel = 'input.rs-cb[data-rs-key="' + String(key).replace(/["\\\]]/g, '') + '"]';
+  try {
+    return document.querySelectorAll(sel);
+  } catch (e) {
+    return [];
+  }
+}
+
 function valRankSelSet(wrap, set, save) {
   var cv = valRankSelChart(wrap);
   var ch = cv && cv._chart;
+  var key = wrap.getAttribute('data-rs-key') || '';
   var count = 0;
-  wrap.querySelectorAll('input[data-rs-tk]').forEach(function(cb) {
-    var on = set ? set.indexOf(cb.getAttribute('data-rs-tk')) >= 0 : false;
+  var seenT = {};
+  rsInputsFor(key).forEach(function(cb) {
+    var tk = cb.getAttribute('data-rs-tk');
+    var on = set ? set.indexOf(tk) >= 0 : false;
     cb.checked = on;
-    if (on) count++;
+    if (on && !seenT[tk]) { seenT[tk] = 1; count++; }
   });
   if (ch) {
     (ch.data.datasets || []).forEach(function(_ds, i) {
@@ -5106,11 +5127,25 @@ function valRankSelSet(wrap, set, save) {
 }
 
 window.valRankSelApply = function(input) {
-  var wrap = input.closest('.val-rank-sel');
+  // [v2.1.10] works from EITHER surface — the wrap is found by the
+  // shared key (the table's boxes have no .val-rank-sel ancestor),
+  // and the set is read from ALL boxes with that key (panel + table)
+  // so the two surfaces can never disagree.
+  var key = input.getAttribute('data-rs-key') || '';
+  var wrap = null;
+  try {
+    wrap = document.querySelector('.val-rank-sel[data-rs-key="' +
+      String(key).replace(/["\\\]]/g, '') + '"]');
+  } catch (e) { wrap = null; }
+  if (!wrap) wrap = input.closest('.val-rank-sel');
   if (!wrap) return;
   var set = [];
-  wrap.querySelectorAll('input[data-rs-tk]').forEach(function(cb) {
-    if (cb.checked) set.push(cb.getAttribute('data-rs-tk'));
+  var seen = {};
+  rsInputsFor(key).forEach(function(cb) {
+    if (cb.checked) {
+      var tk = cb.getAttribute('data-rs-tk');
+      if (tk && !seen[tk]) { seen[tk] = 1; set.push(tk); }
+    }
   });
   valRankSelSet(wrap, set, true);
 };
@@ -5133,13 +5168,18 @@ function valRankSelInit(wrap) {
     saved = JSON.parse(localStorage.getItem('val-drift-sel:' +
       (wrap.getAttribute('data-rs-key') || '')) || 'null');
   } catch (e) { saved = null; }
-  if (Array.isArray(saved) && saved.length) {
+  // [v2.1.10] openai 1.2 — an intentionally EMPTY selection is a
+  // VALID saved choice: the old `&& saved.length` read [] as "no
+  // saved choice" and resurrected the default movers after a reload
+  // that had deliberately hidden every line. Array.isArray now owns
+  // the decision; only a missing key (null) falls to the default.
+  if (Array.isArray(saved)) {
     var known = {};
-    wrap.querySelectorAll('input[data-rs-tk]').forEach(function(cb) {
+    rsInputsFor(wrap.getAttribute('data-rs-key') || '').forEach(function(cb) {
       known[cb.getAttribute('data-rs-tk')] = true;
     });
     var set = saved.filter(function(tk) { return known[tk]; });
-    if (set.length) valRankSelSet(wrap, set, false);
+    valRankSelSet(wrap, set, false);
   } else {
     var movers = (wrap.getAttribute('data-rs-movers') || '').split(',')
       .filter(Boolean);
@@ -5421,6 +5461,23 @@ function valSectionHtml(sec) {
           // ano column wears the dividend-yield ladder this way.
           h += '<td' + (ci > 0 ? ' class="val-val"' : '') + '>' +
             valChipHtml(cell.chip, cell.text) + '</td>';
+        } else if (cell && typeof cell === 'object' && cell.rs) {
+          // [v2.1.10] DRIFT-CHECKBOX cells — the constituents table's
+          // Drift column: the SAME checkbox contract the 🗂️ selector
+          // panel carries (class rs-cb + data-rs-key + data-rs-tk +
+          // onchange=valRankSelApply), so one toggle flips that
+          // company's line on the drift chart and both surfaces stay
+          // in sync (the pick persists in localStorage per index).
+          h += '<td class="rs-cell">' +
+            '<input type="checkbox" class="rs-cb" data-rs-key="' +
+            valEsc(cell.rs.key || '') + '" data-rs-tk="' +
+            valEsc(cell.rs.tk || '') + '"' +
+            (cell.rs.on ? ' checked' : '') +
+            ' onchange="valRankSelApply(this)"' +
+            ' title="Mostrar ' + valEsc(cell.rs.tk || '') +
+            ' na Evolução diária do rank"' +
+            ' aria-label="Mostrar ' + valEsc(cell.rs.tk || '') +
+            ' no gráfico de drift"></td>';
         } else if (cell && typeof cell === 'object' && cell.prov) {
           // [v1.28.6 fix 1] PROVENTOS type badges — the user's
           // proventos.png pastels (Dividendo peach · JCP/JRS pink ·
@@ -10190,6 +10247,47 @@ function homeAlertBodyHtml(card, list) {
   if (card.error) {
     return '<div class="home-card-error">' + valEsc(card.error) + '</div>';
   }
+  // [v2.1.10] THE 🔥 HEATMAP BODY (roadmap — the Painel's grid-native
+  // year × month card): the same heat grid the 🪙 Proventos tab wears,
+  // rendered from the card's own {years, cells, max, months} payload —
+  // the intensity walks 0 → max over the brand's own dim ramp, empty
+  // months stay muted.
+  if (list && list.heatmap && list.heatmap.years
+      && list.heatmap.years.length) {
+    var hm = list.heatmap;
+    var hmax = parseFloat(hm.max) || 0;
+    var months = hm.months || ['jan', 'fev', 'mar', 'abr', 'mai', 'jun',
+                               'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+    var hh = '<div class="home-card-scroll"><div class="home-heat">' +
+      '<table class="home-heat-table"><thead><tr><th></th>' +
+      months.map(function(m) { return '<th>' + valEsc(m) + '</th>'; }).join('') +
+      '</tr></thead><tbody>';
+    hm.years.forEach(function(y) {
+      var row = (hm.cells && hm.cells[y]) || [];
+      hh += '<tr><td class="home-heat-year">' + valEsc(String(y)) + '</td>';
+      for (var mi = 0; mi < 12; mi++) {
+        var v = row[mi];
+        if (v === null || v === undefined) {
+          hh += '<td class="home-heat-cell is-empty">·</td>';
+          continue;
+        }
+        var t = hmax > 0 ? Math.max(0.06, v / hmax) : 0.06;
+        var vBr = String(Math.round(v * 100) / 100).replace('.', ',');
+        hh += '<td class="home-heat-cell" style="background:' +
+          'color-mix(in srgb, var(--color-accent, #0d9488) ' +
+          Math.round(10 + t * 62) + '%, transparent)"' +
+          ' title="' + valEsc(months[mi] + '/' + String(y) + ': R$ ' + vBr) +
+          '">' + (v >= 0.005 ? vBr : '0') + '</td>';
+      }
+      hh += '</tr>';
+    });
+    hh += '</tbody></table></div></div>';
+    if (list.note) {
+      hh += '<div class="home-card-sub home-alert-extra">' +
+        valEsc(list.note) + '</div>';
+    }
+    return hh;
+  }
   var items = (list && list.items) || [];
   if (items.length) {
     var h = '<div class="home-card-scroll">' + items.map(function(it) {
@@ -10198,8 +10296,38 @@ function homeAlertBodyHtml(card, list) {
       // [v2.1.8] the DARF-only "vence " prefix and the ✓ pago button
       // left with the card that carried them (this round's removal —
       // the IR table's own toggle keeps managing the months).
+      // [v2.1.10] THE PROVENTOS ROW SPLIT (the user's widgets.png):
+      // rows carrying {ticker, type_key} render TICKER + the SAME
+      // pastel prov-badge the company Proventos tab and the DVA
+      // family wear (one color vocabulary) — no per-row 💰, no
+      // "TK · TIPO" composite; the date keeps its own slot.
+      if (it.ticker) {
+        var tkey = String(it.type_key || 'outros');
+        var tkCss = 'prov-badge prov-badge-' +
+          valEsc(tkey === 'atm' ? 'at_monetaria' : tkey);
+        return '<div class="home-alert-row">' +
+          '<a class="home-alert-item" href="' +
+          (card.href || '/webui/carteira') + '" title="' +
+          valEsc(it.ticker + ' · ' + (it.value_br || '') +
+                 (it.due_br ? ' · ' + it.due_br : '')) + '">' +
+          '<span class="alert-code">' + valEsc(it.ticker) + '</span>' +
+          '<span class="alert-type"><span class="' + tkCss + '">' +
+          valEsc(it.type_label || '') + '</span></span>' +
+          '<span class="alert-val">' + valEsc(it.value_br || '—') + '</span>' +
+          '<span class="alert-due">' + valEsc(it.due_br || '—') + '</span>' +
+          '</a>' +
+          '</div>';
+      }
       var due = valEsc(it.due_br || '—') +
         (it.show_user ? ' · ' + valEsc(it.user || '') : '');
+      // [v2.1.10] SIGNED values color their sign (the 💼 resumo card's
+      // +/− results read green/red like every other signed read).
+      var vb = valEsc(it.value_br || '—');
+      if (it.signed && it.value_br) {
+        vb = '<span class="' + (String(it.value_br).charAt(0) === '+'
+          ? 'val-pos' : (String(it.value_br).charAt(0) === '−'
+          ? 'val-neg' : 'val-zero')) + '">' + vb + '</span>';
+      }
       return '<div class="home-alert-row">' +
         '<a class="home-alert-item" href="' +
         (card.href || '/webui/carteira') + '" title="' +
@@ -10207,7 +10335,7 @@ function homeAlertBodyHtml(card, list) {
                (it.due_br ? ' · ' + it.due_br : '')) + '">' +
         '<span>' + (it.flag || '') + '</span>' +
         '<span class="alert-code">' + valEsc(it.code || '') + '</span>' +
-        '<span class="alert-val">' + valEsc(it.value_br || '—') + '</span>' +
+        '<span class="alert-val">' + vb + '</span>' +
         '<span class="alert-due">' + due + '</span>' +
         '</a>' +
         '</div>';
@@ -10234,6 +10362,7 @@ function homeAlertCard(card, width) {
   }
   var list = active || card;
   var h = '<div class="home-card' + (tabs ? ' home-alert-tabbed' : '') +
+    (card.port_kind ? ' home-alert-port' : '') +
     ' painel-w-' + valEsc(width || 'medium') +
     '" data-painel-key="' + esc(String(card.key != null ? card.key : '')) +
     '" data-painel-id="alert:' + esc(String(card.key != null ? card.key : '')) +
@@ -12877,6 +13006,11 @@ function initCarteiraPage() {
     var head = '<tr>' +
       '<th class="val-sortable">Ticker</th><th>Nome</th><th>Setor</th>' +
       '<th class="th-num val-sortable" title="ℹ️ Preço médio de compra">PM</th>' +
+      // [v2.1.10] PM AJUSTADO (roadmap): o PM − (proventos recebidos ÷
+      // quantidade) — o custo REAL das ações depois do que os
+      // dividendos já pagaram de volta; o tooltip da célula carrega o
+      // yield sobre o custo ajustado.
+      '<th class="th-num val-sortable" title="PM − proventos recebidos ÷ quantidade — o custo real após os dividendos">PM Ajustado</th>' +
       '<th class="th-num val-sortable">Valor Hoje</th>' +
       '<th class="th-num val-sortable">Qtd</th>' +
       '<th class="th-num val-sortable">Total Original</th>' +
@@ -12903,6 +13037,20 @@ function initCarteiraPage() {
             ? 'Sem PM consolidado — o mesmo ticker está comprado em uma conta e vendido em outra.'
             : 'Sem cotação') + '">—</span>'
         : valNumHtml(r.pm);
+      // [v2.1.10] the adjusted-cost cell: PM ajustado + the adjusted
+      // YOC on the tooltip (the same divyield ladder chip the YOC 12m
+      // column wears would crowd the table — the number rides plain,
+      // the yield on hover).
+      var pmAdjCell = r.pm_adj == null
+        ? '<span class="muted" title="' + esc('Sem proventos recebidos' +
+            (r.mixed ? ' consolidáveis (posição mista)' : '') +
+            ' — o PM ajustado precisa de histórico de proventos.') + '">—</span>'
+        : '<span class="val-adj-pm" title="' + valEsc(
+            'Recebido: ' + (r.recv_total_br || '—') +
+            ' · Yield s/ custo ajustado: ' + (r.yoc_adj_br || '—') +
+            ' — proventos ÷ (custo − proventos recebidos)') + '" ' +
+            'data-sort-value="' + esc(String(r.pm_adj_raw)) + '">' +
+            valNumHtml(r.pm_adj) + '</span>';
       // [v1.22.3] Illiquid paper: the quote is from an OLDER session —
       // say so next to the price ("cotação de 21/11").
       var staleFlag = r.stale_quote && r.quote_date
@@ -12928,6 +13076,7 @@ function initCarteiraPage() {
         '<td class="cart-name">' + esc(r.name) + '</td>' +
         '<td class="cart-sector" title="' + esc(r.sector) + '">' + esc(r.sector) + '</td>' +
         '<td class="val-val">' + pmCell + '</td>' +
+        '<td class="val-val">' + pmAdjCell + '</td>' +
         '<td class="val-val">' + priceCell + '</td>' +
         '<td class="val-val">' + qtyCell + '</td>' +
         '<td class="val-val">' + valNumHtml(r.cost) + '</td>' +
@@ -12952,7 +13101,7 @@ function initCarteiraPage() {
 
     var t = d.totals || {};
     var foot = '<tr class="cart-total">' +
-      '<td colspan="7">Total</td>' +
+      '<td colspan="8">Total</td>' +
       '<td class="val-val">' + valNumHtml(t.value) + '</td>' +
       '<td class="val-val">' + valNumHtml(t.profit) + '</td>' +
       '<td class="val-val">' + signedHtml(t.profit_pct) + '</td>' +
@@ -13323,6 +13472,25 @@ function initCarteiraPage() {
     var pane = $('cart-prov-eventos');
     if (!pane) return;
     var html = kpiCardsHtml(j.kpis);
+    // [v2.1.10] THE PASSIVE-INCOME GOAL BAR (roadmap, ~90% reuse): the
+    // server computes the read (12m monthly average ÷ the user's goal,
+    // settings key portfolio.income_goal); the bar carries the progress
+    // and the KPI beside it names the numbers.
+    if (j.income_goal && j.income_goal.goal > 0) {
+      var ig = j.income_goal;
+      var pctFill = Math.max(0, Math.min(100, ig.pct));
+      html += '<div class="prov-goal" title="Média mensal dos últimos 12 ' +
+        'meses (' + valEsc(ig.avg_br) + ') rumo à meta de ' +
+        valEsc(ig.goal_br) + '/mês — configure em Configurações → Carteira">' +
+        '<div class="prov-goal-head"><span>🎯 Meta de renda passiva</span>' +
+        '<span class="prov-goal-read">' + valEsc(ig.avg_br) + ' de ' +
+        valEsc(ig.goal_br) + '/mês · ' + valEsc(ig.pct_br) + '</span></div>' +
+        '<div class="prov-goal-bar" role="progressbar" aria-valuemin="0" ' +
+        'aria-valuemax="100" aria-valuenow="' + pctFill + '"' +
+        ' aria-label="Progresso da meta de renda passiva">' +
+        '<div class="prov-goal-fill' + (ig.pct >= 100 ? ' is-done' : '') +
+        '" style="width:' + pctFill + '%"></div></div></div>';
+    }
     if ((j.by_ticker || []).length) {
       html += '<div class="cart-sec-head"><h3>🪙 Por ativo</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
@@ -13823,6 +13991,35 @@ function initCarteiraPage() {
         '<p>Registre transações para ver o caixa da conta.</p></div>';
       return;
     }
+    // [v2.1.10] THE PROJEÇÃO SUBTAB (roadmap — the 90-day cash-flow
+    // projection): the same pill bar the Evolução view wears, the
+    // movements pane untouched + the lazy 🔮 Projeção pane (the chart
+    // mounts only while visible — the perf-tab precedent).
+    var tab = st.caixaTab || 'mov';
+    var pill = function(key, label, tip) {
+      return '<button class="cart-pill' + (tab === key ? ' is-active' : '') +
+        '" data-caixatab="' + key + '" title="' + esc(tip) + '">' + label + '</button>';
+    };
+    box.innerHTML =
+      '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Caixa">' +
+      pill('mov', '💳 Movimentações',
+        'Aportes e retiradas registradas + o saldo do caixa') +
+      pill('proj', '🔮 Projeção 90d',
+        'O saldo projetado para os próximos 90 dias: recorrências agendadas + proventos com data de pagamento') +
+      '</div></div>' +
+      '<div id="cart-caixa-mov" class="cart-view"' +
+        (tab === 'mov' ? '' : ' hidden') + '></div>' +
+      '<div id="cart-caixa-proj" class="cart-view"' +
+        (tab === 'proj' ? '' : ' hidden') + '></div>';
+    box.querySelectorAll('[data-caixatab]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        if (b.getAttribute('data-caixatab') === (st.caixaTab || 'mov')) return;
+        st.caixaTab = b.getAttribute('data-caixatab');
+        loadCaixa();
+      });
+    });
+    var pane = $('cart-caixa-mov');
+    if (!pane) return;
     var html = kpiCardsHtml(j.kpis);
     // Stash the rows for the edit modal (id → row).
     st.fundRows = {};
@@ -13859,7 +14056,103 @@ function initCarteiraPage() {
         j.notes.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
         '</ul>';
     }
-    box.innerHTML = html;
+    pane.innerHTML = html;
+    if (tab === 'proj') loadCaixaProj();
+  }
+
+  // [v2.1.10] THE 🔮 PROJEÇÃO pane's own fetch + render — the 90-day
+  // projected balance walk (GET /projection), the same lazy-view cadence.
+  function loadCaixaProj() {
+    var pane = $('cart-caixa-proj');
+    if (!pane) return;
+    var gen = (st.caixaProjGen = (st.caixaProjGen || 0) + 1);
+    pane.innerHTML = '<span class="loading">⏳ Projetando os próximos 90 dias…</span>';
+    api('GET', '/projection?scope=' + encodeURIComponent(scopeStr()))
+      .then(function(res) {
+        if (gen !== st.caixaProjGen) return;
+        renderCaixaProj(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
+      })
+      .catch(function(err) {
+        if (gen !== st.caixaProjGen) return;
+        renderCaixaProj({ _error: 'Erro: ' + err.message });
+      });
+  }
+
+  function renderCaixaProj(j) {
+    var pane = $('cart-caixa-proj');
+    if (!pane) return;
+    if (j._error) {
+      pane.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+      return;
+    }
+    if (j.empty) {
+      pane.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
+        '<p>Registre transações ou movimentações para projetar o saldo.</p></div>';
+      return;
+    }
+    var html = kpiCardsHtml(j.kpis);
+    if (j.overdraft) {
+      html += '<div class="home-note">⚠️ Estouro projetado: o saldo chega a ' +
+        '<b>' + valEsc(j.min_br) + '</b> em ' + esc(j.min_date_br) +
+        ' — uma retirada/aporte cobre antes da data.</div>';
+    }
+    if ((j.events || []).length) {
+      html += '<div class="cart-sec-head"><h3>🔮 Saldo projetado — 90 dias</h3></div>' +
+        '<div class="cart-chart-box"><canvas id="cart-proj-chart" height="120"></canvas></div>' +
+        '<div class="cart-sec-head"><h3>📅 Eventos projetados</h3></div>' +
+        '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<th>Data</th><th>Evento</th><th class="th-num">Valor</th>' +
+        '<th class="th-num">Saldo após</th></tr></thead><tbody>' +
+        j.events.map(function(e) {
+          var cls = e.signed >= 0 ? 'val-pos' : 'val-neg';
+          return '<tr>' +
+            '<td>' + esc(e.date_br) + '</td>' +
+            '<td class="cart-name">' + esc(e.label) + '</td>' +
+            '<td class="val-val"><span class="' + cls + '">' + esc(e.signed_br) +
+              '</span></td>' +
+            '<td class="val-val">' + valNumHtml(e.balance_br) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    } else {
+      html += '<div class="cart-empty"><h3>Nada agendado na janela</h3>' +
+        '<p>Nenhuma recorrência ativa nem provento com data de pagamento nos ' +
+        'próximos 90 dias — o saldo segue em ' + valEsc(j.balance_today_br) +
+        '.</p></div>';
+    }
+    html += '<ul class="cart-notes-list">' +
+      (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+      '</ul>';
+    pane.innerHTML = html;
+    // the chart mounts only while the pane is visible (the perf precedent)
+    var cv = $('cart-proj-chart');
+    if (!cv || typeof Chart === 'undefined' || !j.chart) return;
+    var th = chartTheme();
+    var ds = (j.chart.data.datasets || [])[0] || {};
+    var labels = j.chart.data.labels || [];
+    new Chart(cv.getContext('2d'), {
+      type: 'line',
+      data: {
+        labels: labels,
+        datasets: [{
+          label: 'Saldo projetado',
+          data: ds.data || [],
+          borderColor: '#0d9488', backgroundColor: '#0d9488',
+          pointRadius: 0, tension: 0.1, spanGaps: true, fill: false,
+        }],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: {
+            grid: { color: th.grid }, ticks: { color: th.text, maxTicksLimit: 8,
+              callback: function(v) { return fmtDate(this.getLabelForValue(v)); } },
+          },
+          y: { grid: { color: th.grid },
+               ticks: { color: th.text,
+                        callback: function(v) { return 'R$ ' + Number(v).toLocaleString('pt-BR'); } } },
+        },
+      },
+    });
   }
 
   // The aporte/retirada modal — the tx modal's own pattern (account
@@ -15395,6 +15688,11 @@ function initCarteiraPage() {
     var facts = '<div class="cart-drawer-facts">' +
       '<span>Qtd: <b>' + esc(j.qty_br) + '</b></span>' +
       '<span>PM: <b>' + (j.pm_br ? esc(j.pm_br) : '—') + '</b></span>' +
+      // [v2.1.10] PM ajustado + o yield sobre o custo ajustado (o
+      // custo REAL após o que os proventos pagaram de volta).
+      '<span title="PM − proventos recebidos ÷ quantidade — o custo real após os dividendos' +
+        (j.yoc_adj_pct ? ' · Yield s/ custo ajustado: ' + valEsc(j.yoc_adj_pct) : '') +
+        '">PM ajust.: <b>' + (j.pm_adj_br ? esc(j.pm_adj_br) : '—') + '</b></span>' +
       '<span>Custo: <b>' + (j.cost_br ? esc(j.cost_br) : '—') + '</b></span>' +
       '<span>Hoje: <b>' + (j.price_br ? esc(j.price_br) : '—') + '</b></span>' +
       '<span>Valor: <b>' + (j.value_br ? esc(j.value_br) : '—') + '</b></span>' +
@@ -17851,6 +18149,10 @@ var WATCH_COLUMNS = {
   low_52:   { title: 'Mín (52)',        num: true },
   high_52:  { title: 'Máx (52)',        num: true },
   var_52:   { title: 'Var. (52)',       num: true },
+  // [v2.1.10] THE TARGET COLUMN (roadmap — the user's own number per
+  // watched ticker; click the cell to edit, 🎯 when the quote reaches
+  // it — settings key portfolio.watch_targets).
+  target:   { title: 'Alvo',            num: true },
   // [v2.0.19] The FUNDAMENTALS block (the user's ask): P/L, LPA, P/VP,
   // VPA, ROE, ROA, ROIC, Margem Líquida, Margem EBITDA, Dividend Yield,
   // DPA, Liquidez Corrente, Liquidez Imediata, DL/EBITDA — TTM ratios
@@ -17993,6 +18295,26 @@ function watchCellHtml(t, col) {
     return '<td class="val-val">' + (v
       ? '<span class="' + cls + '">' + esc(v) + '</span>'
       : '<span class="muted">—</span>') + '</td>';
+  }
+  // [v2.1.10] THE TARGET CELL: the user's own number, editable in
+  // place (click → prompt → PUT settings → reload), with 🎯 when the
+  // quote reaches it and the distance beside (green when the price
+  // is at/above the target, red when it still has to climb).
+  if (col === 'target') {
+    if (t.target_br == null) {
+      return '<td class="val-val watch-target-cell" data-wt="' +
+        esc(t.ticker) + '" title="Definir preço-alvo de ' + esc(t.ticker) +
+        ' — clique para editar">+ alvo</td>';
+    }
+    var d = t.target_dist_pct;
+    var dCls = t.target_hit ? 'val-pos' : (d && d.charAt(0) === '-' ? 'val-neg' : 'val-zero');
+    return '<td class="val-val watch-target-cell" data-wt="' + esc(t.ticker) +
+      '" title="Alvo: ' + esc(t.target_br) + ' · cotação ' +
+      esc(t.price || '—') + ' (' + (d || '—') + ') — clique para editar">' +
+      (t.target_hit ? '<span class="val-pos">🎯</span> ' : '') +
+      valNumHtml(t.target_br) +
+      (d ? ' <span class="' + dCls + '" style="font-size:10px">' + esc(d) + '</span>' : '') +
+      '</td>';
   }
   // the plain numeric columns — Fech. Anterior, Abertura, Mín/Máx (dia/52)
   var val = t[col];
@@ -18138,6 +18460,52 @@ function renderPortfolioWidget(d) {
       }
 
       box.innerHTML = html;
+      // [v2.1.10] THE TARGET EDIT (the Alvo column's own click): one
+      // prompt, one settings PUT (portfolio.watch_targets), one widget
+      // reload — the user's own number, right in the cell. An empty
+      // answer REMOVES the target.
+      box.querySelectorAll('.watch-target-cell').forEach(function(td) {
+        td.addEventListener('click', function(ev) {
+          ev.stopPropagation();
+          var tk = td.getAttribute('data-wt');
+          if (!tk) return;
+          var row = (WATCH_WIDGET.ovData && WATCH_WIDGET.ovData.tickers || [])
+            .filter(function(t) { return t.ticker === tk; })[0];
+          var cur = row && row.target_raw != null ? String(row.target_raw) : '';
+          var ans = window.prompt('Preço-alvo de ' + tk +
+            ' (vazio = remover o alvo):', cur);
+          if (ans === null) return;           // cancelled — no change
+          var map = {};
+          (WATCH_WIDGET.ovData && WATCH_WIDGET.ovData.tickers || [])
+            .forEach(function(t) {
+              if (t.target_raw != null && t.target_raw > 0)
+                map[t.ticker] = t.target_raw;
+            });
+          var v = String(ans).trim().replace(',', '.');
+          if (v === '') { delete map[tk]; }
+          else {
+            var n = parseFloat(v);
+            if (!isFinite(n) || n <= 0) {
+              alert('Valor inválido — informe um número positivo (ex.: 38,50).');
+              return;
+            }
+            map[tk] = n;
+          }
+          fetch('/api/webui/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 'portfolio.watch_targets': map }),
+          }).then(function(r) { return r.json(); }).then(function(j) {
+            if (j && j.errors && j.errors['portfolio.watch_targets']) {
+              alert('Erro: ' + j.errors['portfolio.watch_targets']);
+              return;
+            }
+            loadPortfolioWidget(true);
+          }).catch(function() {
+            alert('Erro ao salvar o alvo — tente de novo.');
+          });
+        });
+      });
       box.querySelectorAll('[data-acc]').forEach(function(tr) {
         tr.addEventListener('click', function() {
           // [fix 2] ONE-SHOT deep link: entering Carteira via the
@@ -18382,9 +18750,14 @@ function initHomeManage() {
     // 0,5 steps — the ⚙️ select's own language): the family defaults
     // carry the user's ratio sheet — macro 1 · ticker 3 · ranking 4,5 ·
     // alert 2 (the ranking's "extra space for top 10" is gone).
+    // [v2.1.10] the per-KEY alert heights mirror the server's
+    // _ALERT_KEY_HEIGHT: the two 📅-shaped bodies (🔥 heatmap + 💼
+    // resumo) ride 3 like the tabbed cards, the compact ⚠️ pair rides 2.
+    var ALERT_H = { prov: 3, prov_last: 3, div_heat: 3, port: 3 };
     var dflt = id.indexOf('macro:') === 0 ? 1 :
       (id.indexOf('ranking:') === 0 ? 4.5 :
-       (id.indexOf('alert:') === 0 ? 2 : 3));
+       (id.indexOf('alert:') === 0
+         ? (ALERT_H[id.slice(6)] || 2) : 3));
     for (var i = 0; i < st.layout.length; i++) {
       if (st.layout[i] && st.layout[i].id === id) {
         var h = parseFloat(st.layout[i].height);

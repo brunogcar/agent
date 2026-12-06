@@ -959,38 +959,67 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   padding: 8px var(--space-4) 0;
   border-bottom: 1px solid var(--color-border);
 }
+/* [v2.1.10] THE TAB PILLS JOIN THE WEBUI PATTERN (the user's ask:
+   "Minha carteira and Todos dont follow same patter as rest of
+   webui") — the .prov-pill chip treatment (the Anual/Trimestral
+   toggle's own look): same padding, same radius, same active state
+   (brand-dim fill + brand text + brand border). */
 .home-alert-tab {
   font: inherit;
   font-size: 11px;
-  font-weight: 600;
-  padding: 3px 10px;
+  font-weight: 500;
+  padding: 4px 12px;
   border-radius: 999px;
   border: 1px solid var(--color-border);
-  background: transparent;
-  color: var(--color-text-sec);
+  background: var(--color-bg-sec); color: var(--color-text-sec);
   cursor: pointer;
   white-space: nowrap;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
 }
-.home-alert-tab:hover { border-color: var(--color-text-sec); color: var(--color-text); }
-.home-alert-tab.is-active {
-  background: var(--color-bg-sec);
-  border-color: var(--color-text-sec);
+.home-alert-tab:hover {
   color: var(--color-text);
+  border-color: var(--color-text-sec);
 }
+.home-alert-tab.is-active {
+  background: var(--color-brand-dim); color: var(--color-brand);
+  border-color: var(--color-brand); font-weight: 600;
+}
+/* [v2.1.10] THE ROW COLUMNS REWORKED (the user's widgets.png: "adjust
+   the column sizes properly to make it fit 2 and 3 cols") — the
+   proventos rows read TICKER · BADGE · VALOR · DATA on four slots
+   whose minimums let a 2-column card show the WHOLE date (the
+   v2.1.9 ellipsis truncated "pago 27/11/20…"); the date never
+   truncates — a card too narrow for it WRAPS it instead of hiding
+   it (the badge is the pastel vocabulary the company Proventos tab
+   + the DVA family wear). */
 .home-alert-tabbed .home-alert-item {
-  grid-template-columns: 20px minmax(0, 1.15fr) minmax(0, 0.85fr) minmax(0, 0.95fr);
+  grid-template-columns: minmax(46px, auto) minmax(34px, auto)
+                         minmax(58px, auto) minmax(0, 1fr);
   min-height: 30px;
   padding: 4px var(--space-3);
 }
 .home-alert-tabbed .home-alert-item .alert-code,
-.home-alert-tabbed .home-alert-item .alert-val,
-.home-alert-tabbed .home-alert-item .alert-due {
+.home-alert-tabbed .home-alert-item .alert-val {
   font-size: 11.5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.home-alert-tabbed .home-alert-item .alert-due {
+  font-size: 11px;
+  white-space: normal;          /* the date NEVER truncates */
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
 .home-alert-tabbed .home-alert-item .alert-val { font-size: 12px; }
+.home-alert-tabbed .home-alert-item .alert-type {
+  min-width: 0;
+}
+.home-alert-tabbed .home-alert-item .alert-type .prov-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  font-size: 9.5px;
+}
 /* [v2.1.1] The "+N em atraso" overflow line — the card's honest cap
    disclosure (pinned under the scroll wrapper, not scrolling with the
    items). */
@@ -998,6 +1027,39 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   padding: var(--space-2) var(--space-4) var(--space-3);
   border-top: 1px solid var(--color-border);
 }
+/* [v2.1.10] THE 💼 RESUMO CARD's own columns — the label column needs
+   more than the DARF code's 52px ("Resultado ~1 mês"), and the value
+   reads mono right like every signed number. */
+.home-alert-port .home-alert-item {
+  grid-template-columns: 26px minmax(0, 1fr)
+                        minmax(78px, auto) minmax(84px, auto);
+}
+.home-alert-port .home-alert-item .alert-code {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+}
+/* [v2.1.10] THE 🔥 HEATMAP CARD's grid — one row per year, twelve
+   compact month cells, the brand-dim intensity ramp (empty months
+   muted), mono figures. The table stays COMPACT (10px mono, tight
+   padding) so a 2-column card fits all twelve months whole; narrower
+   cards scroll horizontally instead of truncating. */
+.home-heat { padding: var(--space-3) var(--space-2); overflow-x: auto; }
+.home-heat-table { border-collapse: collapse; width: 100%; font-size: 10px; }
+.home-heat-table th {
+  font-weight: 600; color: var(--color-text-sec);
+  padding: 2px 1px; text-align: center; white-space: nowrap;
+  font-size: 9.5px;
+}
+.home-heat-year {
+  font-weight: 700; color: var(--color-text-sec);
+  padding: 2px 3px 2px 1px; text-align: right; font-size: 10px;
+}
+.home-heat-cell {
+  text-align: center; padding: 2px 1px; border-radius: 3px;
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  white-space: nowrap; min-width: 23px; font-size: 9.5px;
+}
+.home-heat-cell.is-empty { color: var(--color-text-sec); opacity: .45; }
 
 /* One ticker row — the [v1.28.3] STANDARD: ticker · info · price
    · variação. The info slot carries the card's context (peso, negócios,
@@ -1802,17 +1864,25 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .val-rank-panel {
   position: absolute; z-index: 40; top: calc(100% + 6px); left: 0;
   min-width: 230px; max-width: min(92vw, 340px);
-  background: var(--color-bg-panel, #fff);
-  border: 1px solid var(--color-border, #d8d4cf);
-  border-radius: 10px; box-shadow: 0 10px 28px rgba(15, 23, 42, .18);
+  /* [v2.1.10] the dark-theme fix (the user's report: "the selection
+     box doesnt match webui theme, im on dark theme and its all
+     white, so i cant read the companies names"): the fallbacks were
+     hardcoded LIGHT values (#fff / #faf9f7) and the theme files
+     never defined --color-bg-panel/--color-bg-input — the panel
+     rode white on dark. The card/secondary THEME tokens now own it. */
+  background: var(--color-bg-card);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: 10px; box-shadow: 0 10px 28px rgba(15, 23, 42, .28);
   padding: var(--space-2);
 }
 .val-rank-search {
   width: 100%; box-sizing: border-box; margin-bottom: var(--space-2);
   padding: 6px 8px; border-radius: 8px; font-size: 12px;
-  border: 1px solid var(--color-border, #d8d4cf);
-  background: var(--color-bg-input, #faf9f7); color: inherit;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-sec); color: var(--color-text);
 }
+.val-rank-search::placeholder { color: var(--color-text-sec); }
 .val-rank-list {
   max-height: 264px; overflow-y: auto;
   display: grid; grid-template-columns: 1fr 1fr; gap: 2px var(--space-2);
@@ -1828,6 +1898,18 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .val-rank-star { color: #f59e0b; font-size: 10px; }
 .val-rank-foot { margin-top: var(--space-2); display: flex; justify-content: flex-start; }
 @media (max-width: 640px) { .val-rank-list { grid-template-columns: 1fr; } }
+/* [v2.1.10] THE CONSTITUENTS TABLE'S DRIFT CHECKBOXES (the user's
+   standing ask: "a chart with selection boxes in front of each
+   company in the Todos os constituintes table") — the first column
+   of the table carries the SAME checkbox the 🗂️ panel carries (the
+   same data-rs-key/data-rs-tk contract, the same localStorage pick)
+   — toggling a row flips that company's line on the drift chart
+   above and keeps the two surfaces in sync. */
+.val-table td.rs-cell { text-align: center; padding: 4px 6px; }
+.val-table td.rs-cell input[type="checkbox"] {
+  accent-color: var(--color-accent, #0d9488); margin: 0;
+  cursor: pointer; width: 14px; height: 14px;
+}
 
 /* [WebUI v1.8] Opções — maturity pill bar (chain/activity/iv): reuses the
    prov-pill chips with a muted label; wraps on narrow screens (B3 lists
@@ -2027,6 +2109,38 @@ td[title], .kpi-card[title] { cursor: help; }
 .prov-badge-inline { display: inline-block; padding: 2px 8px; border-radius: 999px;
   font-size: 10px; font-weight: 600; letter-spacing: 0.02em;
   white-space: nowrap; cursor: default; }
+
+/* [v2.1.10] THE PASSIVE-INCOME GOAL BAR (roadmap, ~90% reuse — the
+   🪙 Proventos view's progress read under the KPI cards): the track
+   rides the theme's own card + border tokens; the fill is the brand
+   accent and flips to the success green once the goal is reached. */
+.prov-goal {
+  margin: var(--space-3) 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-sec);
+}
+.prov-goal-head {
+  display: flex; justify-content: space-between; align-items: baseline;
+  gap: var(--space-3); margin-bottom: var(--space-2);
+  font-size: 12px; color: var(--color-text-sec);
+}
+.prov-goal-head span:first-child { font-weight: 700; color: var(--color-text); }
+.prov-goal-read {
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+.prov-goal-bar {
+  height: 10px; border-radius: 999px; overflow: hidden;
+  background: var(--color-border);
+}
+.prov-goal-fill {
+  height: 100%; border-radius: 999px;
+  background: var(--color-accent, #0d9488);
+  transition: width 0.4s ease;
+}
+.prov-goal-fill.is-done { background: var(--color-success, #22c55e); }
 
 /* [v2.1.5] 🌱 SUSTENTABILIDADE badges — the payout-coverage chips (the
    Carteira's Proventos → Sustentabilidade sub-tab table AND the company

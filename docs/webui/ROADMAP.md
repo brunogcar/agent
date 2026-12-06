@@ -16,20 +16,10 @@
 
 ## 🖥️ Painel (dashboard widgets)
 
-- [ ] **Portfolio widget on the Painel** (mistral, ~70% reuse)
-  - **Where**: the Painel (a new grid card family — add via ⚙️).
-  - **What changes**: one card: total equity, day result, month result, available cash per scope (positions() and portfolio_perf already compute them; a fifth widget family + one catalog entry is the new part).
-  - **Result**: your portfolio's headline numbers live on the Painel next to the macro cards — no click into the Carteira.
-
 - [ ] **30-day cash agenda** (minimax F1's other half)
   - **Where**: the Painel's ⚠️ alerts family (a new card).
   - **What changes**: one card listing every dated cash event (recurrence occurrences, dividend pay dates, DARF due dates) with the projected balance after each.
   - **Result**: a 30-day cash calendar on the Painel — "what lands and what leaves, in order".
-
-- [ ] **Target price on the watchlist** (mistral, ~85% reuse)
-  - **Where**: Painel → ⭐ watched tickers (a new "Target" column).
-  - **What changes**: an editable target price per watched ticker + a badge when the quote crosses it (one settings key + one column).
-  - **Result**: the watchlist tells you when a ticker hits your own number — the badge flags the crossing.
 
 - [ ] **Portfolio widget on the Painel** (mistral, ~70% reuse)
   - **Where**: the Painel's ⚠️ alerts family (a fifth alert kind) + the Settings (the rule form).
@@ -61,11 +51,6 @@
   - **What changes**: the `data_sources/quotes` LIVE chain (Yahoo → TradingView → Binance → Stooq → brapi, with the cookie bootstrap, the parallel phases and the negative cache) currently covers indices, crypto and commodities; extending it to B3 tickers (PETR4 etc.).
   - **Result**: the watchlist prices move DURING the session — the cotahist close stays the audit source.
 
-- [ ] **Watchlist alerts**
-  - **Where**: Painel → ⭐ watched tickers + the ⚠️ alerts card.
-  - **What changes**: a price/dividend threshold per watched ticker, surfaced on the Painel.
-  - **Result**: the watchlist alarms you — "PETR4 crossed 38", "VALE3 ex-date tomorrow".
-
 - [ ] **Company → Opções — the next round's focus** (the user's call)
   - **Where**: the company page (its own tab, beside Financeiro).
   - **What changes**: the options chain (B3 derivatives data the sync already carries) — strikes, vencimentos, prima/volume, the payoff read for covered positions.
@@ -78,25 +63,10 @@
   - **What changes**: "selling N shares today = R$ V — with this month's swing sales (R$ M) you stay exempt / cross the R$ 20k ceiling by R$ X, estimated tax R$ Y" (the app computes both halves today, never joins them at decision time).
   - **Result**: before selling, the drawer answers "does THIS sale cost me tax?" in one line.
 
-- [ ] **90-day cash-flow projection**
-  - **Where**: Carteira → 🏦 account → 💰 Cash (a "Projection" subtab).
-  - **What changes**: scheduled deposits/withdrawals, recurring buys/sells and dated dividend receipts projected per account (the balance walk, the recurrence sweep and the Agenda rows already exist).
-  - **Result**: the projected account balance for the next 90 days — overdraft before it happens.
-
-- [ ] **"Dividends that stopped" alert**
-  - **Where**: the Painel's ⚠️ alerts family (a new card) — reading the 📅 Agenda's history.
-  - **What changes**: for each held ticker with ≥2 years of history, flag "no dividends for X months (previous cadence: ~Y months)" when the gap exceeds ~1.5× its cadence.
-  - **Result**: a payer that quietly stopped paying gets a card on the Painel — before you notice by accident.
-
 - [ ] **Compare accounts table**
   - **Where**: Carteira → 🏦 account → 📈 Evolution (a read-only table at the bottom).
   - **What changes**: value, profit, cash, 12m TWR and XIRR per account on one table (the engines are already scope-parameterized).
   - **Result**: the "which broker is doing better" answer without clicking account to account.
-
-- [ ] **Adjusted-cost column**
-  - **Where**: Carteira → 🏦 account → Positions (a new column + the drawer).
-  - **What changes**: average price − (dividends received ÷ qty) per position, with the resulting yield-on-cost.
-  - **Result**: the positions table shows what your shares REALLY cost after the dividends paid you back.
 
 - [ ] **Real return (IPCA-deflated) on Performance**
   - **Where**: Carteira → 🏦 account → 📈 Evolution (a "Real (IPCA)" toggle).
@@ -162,16 +132,6 @@
   - **Where**: Carteira → Positions (a "covered cost" column).
   - **What changes**: accumulated dividends ÷ cost (the years-to-payback tooltip).
   - **Result**: "how many years until the dividends paid the whole position" per line.
-
-- [ ] **Painel card: dividends year×month** (mistral, ~70% reuse)
-  - **Where**: the Painel (a `ranking:`-family card).
-  - **What changes**: the 🔥 heatmap as a grid-native card.
-  - **Result**: the seasonality heatmap lives on the Painel, not only inside the Carteira.
-
-- [ ] **Passive-income goal** (mistral, ~90% reuse)
-  - **Where**: Carteira → 🪙 Dividends (a progress KPI) + one settings key.
-  - **What changes**: the passive-income progress read ("R$ 812 of R$ 1,000 · 81%").
-  - **Result**: your passive-income goal with a progress bar — the number you are actually working toward.
 
 - [ ] **Tax-loss harvesting helper** (qwen)
   - **Where**: Carteira → 🧾 Tax (beside the loss-pool strip).

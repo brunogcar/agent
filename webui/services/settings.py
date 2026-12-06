@@ -266,6 +266,26 @@ SCHEMA: list[dict[str, Any]] = [
                 "do dia, variação do dia, mín/máx/var de 52 semanas). "
                 "Gerencie pelo ⚙️ no canto superior direito do Painel.",
     },
+    # ── Carteira ── [v2.1.10] the roadmap's portfolio keys
+    {
+        "key": "portfolio.income_goal", "section": "Carteira",
+        "label": "Meta de renda passiva",
+        "type": "number", "default": 0, "min": 0, "max": 10000000,
+        "unit": "R$/mês",
+        "help": "A meta de renda passiva que você está construindo — o "
+                "progresso (a média mensal dos últimos 12 meses de "
+                "proventos ÷ a meta) aparece como barra na aba 🪙 "
+                "Proventos da Carteira. 0 = desligado.",
+    },
+    {
+        "key": "portfolio.watch_targets", "section": "Carteira",
+        "label": "Preços-alvo dos ⭐",
+        "type": "map", "default": {},
+        "help": "Preço-alvo por ticker observado (ex.: PETR4: 38) — a "
+                "coluna Alvo da tabela ⭐ e o alerta 🎯 no Painel quando "
+                "a cotação cruza o alvo. Edite direto na célula da "
+                "tabela (clique na coluna Alvo).",
+    },
     # ── Aparência (cookie-backed — o cookie continua a fonte da verdade) ──
     {
         "key": "ui.theme", "section": "Aparência",
@@ -586,6 +606,49 @@ class SettingsService:
         if t == "string":
             s = str(value)[:200]
             return True, s
+        if t == "map":
+            # [v2.1.10] A {key: number} map (portfolio.watch_targets — the
+            # ⭐ watchlist's per-ticker target prices). Accepts a real
+            # dict (the table's per-cell edit) or a compact string
+            # ("PETR4: 38, VALE3: 62,50" — the settings page's fallback
+            # text input; pt-BR comma decimals ride). Values must be
+            # positive numbers; junk keys/values DROP individually
+            # (never fail the whole save on one bad cell), the cap is
+            # 200 entries.
+            out: dict[str, float] = {}
+            if isinstance(value, dict):
+                items: list[tuple[str, Any]] = list(value.items())
+            elif isinstance(value, str):
+                items = []
+                # pairs split on ;/newline ONLY — the comma is the
+                # pt-BR decimal inside the values ("129,90")
+                for part in re.split(r"[;\n]+", value):
+                    if not part.strip():
+                        continue
+                    if ":" not in part:
+                        continue
+                    k, v = part.split(":", 1)
+                    items.append((k, v))
+            else:
+                return False, "Esperado um mapa ticker: valor."
+            for k, v in items:
+                ks = str(k).strip().upper()[:12]
+                vs = (str(v).strip().replace(",", ".")
+                      if isinstance(v, str) else v)
+                # ticker-ish keys only (A-Z0-9 — "PETR4", "BOVA11";
+                # junk cells like "BAD!" drop individually)
+                if not ks or not ks.isalnum():
+                    continue
+                try:
+                    fv = float(vs)
+                except (TypeError, ValueError):
+                    continue
+                if fv <= 0 or fv > 1e9:
+                    continue
+                out[ks] = round(fv, 4)
+            if len(out) > 200:
+                return False, "Máximo de 200 entradas."
+            return True, out
         if t == "list":
             # [v1.28.3] Ordered list of short strings. Accepts a real list
             # (the dedicated manage UI) or a comma/space-separated string

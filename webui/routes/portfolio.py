@@ -285,6 +285,19 @@ def get_funds(scope: str = "all"):
     return JSONResponse(funds_report(scope))
 
 
+# [v2.1.10] THE 90-DAY CASH-FLOW PROJECTION (roadmap — the 💰 Caixa's
+# Projeção subtab): the projected balance walk (recurrences + dated
+# dividend receipts) for the scope.
+@router.get("/projection")
+def get_projection(scope: str = "all"):
+    if not _SCOPE_RE.match(scope or ""):
+        return JSONResponse(
+            {"_error": "Escopo inválido — use all, user:<id> ou "
+                       "account:<id>."}, status_code=400)
+    from webui.services.portfolio_perf import cash_projection
+    return JSONResponse(cash_projection(scope))
+
+
 @router.post("/funds")
 async def create_fund(request: Request):
     body = await _json_body(request)

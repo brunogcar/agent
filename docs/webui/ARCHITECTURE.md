@@ -503,3 +503,29 @@ DRE, DFC, DVA, P/L, P/VPA, ROE, EBITDA, CNPJ, CD CVM — these are proper nouns 
 ```
 
 **The MCP server (`server.py`) is unchanged.** LM Studio / Claude Desktop continue to use the MCP stdio protocol. The WebUI is a separate HTTP entry point that shares the same Python codebase (skills, data_sources, calculations) but serves browser clients.
+
+### 16. The Roadmap Batch — Reuse-First Features Over New Engines (v2.1.10)
+
+The roadmap's reuse-heavy items (portfolio resumo, target price, watchlist
+alerts, adjusted-cost, the heatmap card, the passive-income goal, the
+stopped-payers read, the 90-day projection) all shipped as **payload + card
+contracts over the existing engines** — no new calculation engine, no new
+data source:
+
+- **Painel cards** ride the alert family (`_ALERT_CATALOG` + the generic
+  `homeAlertCard` renderer): 💼 resumo (the positions/cash_ledger reads),
+  ⚠️ watch (portfolio.watch_targets + the offline proventos walk), ⏸️
+  stopped (the ≥2-year cadence read), 🔥 heatmap (the 🪙 Proventos walk,
+  custom body kind `list.heatmap`).
+- **Settings keys** follow the schema-driven store (§15):
+  `portfolio.income_goal` (number) and `portfolio.watch_targets` (the new
+  `map` type — {ticker: price}, edited from the ⭐ table's Alvo cell).
+- **PM ajustado** is a column + drawer fields over the SAME entitlement
+  join the 🪙 Proventos walk owns (`received_total_by_ticker` — the
+  `_received_by_ticker(scope, cutoff)` core with no cutoff).
+- **The 90-day projection** (`GET /projection`) walks the recurrence
+  sweep (`_next_occurrence`) + the dated dividend receipts over the
+  cash ledger's balance — the overdraft surfaces BEFORE it happens.
+
+**The rule**: a roadmap item that can be answered by joining payloads the
+engines already compute ships as a read; a new engine is a last resort.

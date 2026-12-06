@@ -273,6 +273,44 @@ class TestOpenPositions:
         result = open_positions(underlying="PETR")
         assert result["status"] == "not_synced"
 
+    def test_open_positions_picks_the_LATEST_rptdt_not_the_busiest(
+            self, b3_open_pos_db):
+        """[v2.1.10] the three-review finding (openai 1.3 + deepseek 2 +
+        claude 1): the sync RETAINS older reporting dates, and after a
+        monthly expiry the NEWER snapshot can carry FEWER series — the
+        old frequency heuristic (Counter.most_common) pinned the view to
+        the OLDER, busier snapshot. max(RptDt) owns the one-snapshot
+        contract now: a newer-but-thinner snapshot WINS."""
+        import data_sources.b3.api.query_engine as qe
+        from data_sources.b3.api.catalog import B3_TABLES
+        path = b3_open_pos_db / B3_TABLES["derivatives"]["db_file"]
+        conn = sqlite3.connect(str(path))
+        # the NEWER day carries only ONE call series (a post-expiry
+        # read): 9 older rows vs 1 newer row — the frequency heuristic
+        # would read the older day.
+        conn.execute(
+            "INSERT INTO derivatives (RptDt, TckrSymb, Asst, ISIN, SgmtNm, "
+            "OpnIntrst, VartnOpnIntrst, CvrdQty, TtlBlckdPos, UcvrdQty, "
+            "TtlPos, BrrwrQty, LndrQty, FwdPric, OptnStyle, XprtnDt, "
+            "UndrlygTckrSymb, _ingested_at) VALUES (?,?,?,?,?,?,?,?,?,?,"
+            "?,?,?,?,?,?,?,?)",
+            ("2026-02-10", "PETRG38", "PETR", "BRPETRACNPR6",
+             "EQUITY CALL", "9.000", "0", "3.000", "1.000", "5.000",
+             "9.000", "5.000", "4.000", "38,40", "AMER", "2026-08-17",
+             "PETR4", "2026-02-10T12:00:00"))
+        conn.commit()
+        conn.close()
+
+        result = qe.open_positions(underlying="PETR")
+        assert result["status"] == "ok"
+        # the chosen refdate is the LATEST day, not the most frequent
+        assert result["refdate"] == "2026-02-10"
+        # and the rows are constrained to it (one call series only)
+        assert result["summary"]["CALL"]["oi"] == 9_000
+        assert result["summary"]["PUT"]["oi"] == 0
+        assert len(result["detail"]) == 1
+        assert result["detail"][0]["ticker"] == "PETRG38"
+
 
 class TestLookupOptionPositions:
     def test_lookup_basic(self, b3_open_pos_db):
@@ -287,6 +325,32 @@ class TestLookupOptionPositions:
         assert result["holders"] == 18_000
         assert result["writers"] == 12_000
         assert result["forward"] == 38.40
+
+    def test_lookup_reads_the_latest_rptdt(self, b3_open_pos_db):
+        """[v2.1.10] openai 1.1 — the single-ticker lookup used to be a
+        bare ``LIMIT 1`` over every retained reporting date (an
+        ARBITRARY historical snapshot). The newest reporting date for
+        that ticker owns the row now."""
+        from data_sources.b3.api.catalog import B3_TABLES
+        import data_sources.b3.api.query_engine as qe
+        path = b3_open_pos_db / B3_TABLES["derivatives"]["db_file"]
+        conn = sqlite3.connect(str(path))
+        # a NEWER snapshot for the SAME ticker (the post-expiry read)
+        conn.execute(
+            "INSERT INTO derivatives (RptDt, TckrSymb, Asst, ISIN, SgmtNm, "
+            "OpnIntrst, VartnOpnIntrst, CvrdQty, TtlBlckdPos, UcvrdQty, "
+            "TtlPos, BrrwrQty, LndrQty, FwdPric, OptnStyle, XprtnDt, "
+            "UndrlygTckrSymb, _ingested_at) VALUES (?,?,?,?,?,?,?,?,?,?,"
+            "?,?,?,?,?,?,?,?)",
+            ("2026-02-10", "PETRG38", "PETR", "BRPETRACNPR6",
+             "EQUITY CALL", "7.000", "0", "2.000", "1.000", "4.000",
+             "7.000", "4.000", "3.000", "38,40", "AMER", "2026-08-17",
+             "PETR4", "2026-02-10T12:00:00"))
+        conn.commit()
+        conn.close()
+        result = qe.lookup_option_positions(ticker="PETRG38")
+        assert result["status"] == "ok"
+        assert result["oi"] == 7_000       # the NEWEST snapshot's row
 
     def test_lookup_not_found(self, b3_open_pos_db):
         """lookup_option_positions('XXXX') → not_found."""

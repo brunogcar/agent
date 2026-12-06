@@ -125,6 +125,12 @@ def _agenda() -> list[dict[str, Any]] | None:
     comparable window (upcoming + the last 30 days), deduped by the
     5-day/2% rule — every subtab (Visão Geral's counts, BDRs, Por
     Empresa, Calendário) reads ONE coherent agenda.
+    [v2.1.10] THE FAILURE-MASK FIX (openai 1.5): a broken DDM result
+    (exception OR any non-ok status) now answers None — the whole
+    family reads its own error path instead of a BDR-only partial
+    agenda masquerading as "the agenda" (the B3 union NEVER masks
+    a broken source; the OTHER direction stays graceful — a failing
+    optional B3 side never breaks a valid DDM agenda).
     """
     try:
         res = _dividends_list(order_by="value", direction="desc")
@@ -132,9 +138,10 @@ def _agenda() -> list[dict[str, Any]] | None:
         res = None
     divs = (res or {}).get("dividends") if isinstance(res, dict) else None
     if divs is None:
-        # an unreadable DDM source still answers None (the family's own
-        # error path) — the B3 union never masks a broken agenda
-        if isinstance(res, dict) and res.get("status") == "not_synced":
+        # [v2.1.10] non-ok DDM = the family's own error path — None
+        # (never an empty agenda the B3 union could silently fill)
+        if (res is None or not isinstance(res, dict)
+                or res.get("status") != "ok"):
             return None
         divs = []
     merged = list(divs) + _bdr_b3_union(
@@ -153,7 +160,14 @@ def _agenda() -> list[dict[str, Any]] | None:
 # [v2.1.9] the B3-side BDR window: upcoming + the last 30 days (the
 # DDM agenda's own "current month" window has no BDR twin; this window
 # shows the BDR payment stream — the recent credits and what's coming).
-_BDR_UNION_WINDOW_DAYS = 30
+# [v2.1.10] WIDENED TO 365 DAYS (the user's report: "is only displaying
+# AAPL34 which is odd as there are some BDRs specifically for
+# dividends, on previous versions of that tool, there were tons of
+# BDRs with proventos") — the per-receipt stream pays quarterly or
+# semiannually, so a 30-day window holds a handful of payers at best;
+# a year of upcoming + recent payments reads the BDR universe the
+# subtab was split off to show.
+_BDR_UNION_WINDOW_DAYS = 365
 
 
 def _bdr_b3_union(ddm_bdrs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -511,8 +525,12 @@ class DividendosService:
         _natives, bdrs = _split(agenda)
         if not bdrs:
             return error_payload(
-                "", "Sem BDRs na agenda atual — a janela pode estar sem "
-                "eventos *34; sincronize a fonte ddm-dividends.")
+                "", "Sem BDRs na agenda atual — a janela (próximos 12 "
+                "meses) não tem eventos *34 gravados. Sincronize a "
+                "fonte dividends (B3) na página Sincronização — a "
+                "sincronização agora COBRE os constituintes do BDRX "
+                "(só os BDRs que você abriu na página da empresa "
+                "eram sincronizados antes).")
         summ = _summarize(bdrs)
         b = _bucketize(bdrs)
 
@@ -567,7 +585,10 @@ class DividendosService:
                 "ordenável, padrão Valor DESC.",
                 "BDRs pagam em R$ na B3, mas o valor por recibo reflete "
                 "o dividendo da ação estrangeira — não comparável "
-                "direto com o por ação das empresas brasileiras.",
+                "direto com o por ação das empresas brasileiras. "
+                "[v2.1.10] A janela cobre os próximos 12 meses + os "
+                "últimos 30 dias (a sincronização da fonte dividends "
+                "agora cobre os constituintes do BDRX).",
             ),
         ]
 

@@ -232,7 +232,9 @@ class ProventosService:
 
     def __init__(self) -> None:
         # ticker → (fetched_at_monotonic, events list)
-        self._events_cache: dict[str, tuple[float, list[dict]]] = {}
+        # [v2.1.10] the entry carries the OFFLINE flag (claude 2 — see
+        # _events' cache-read rule).
+        self._events_cache: dict[str, tuple[float, list[dict], bool]] = {}
         # [v1.28.6 fix 1] tickers whose b3-dividends self-heal already ran
         # (one network attempt per ticker per process — a data-less ticker
         # must not re-fire on every visit).
@@ -299,8 +301,18 @@ class ProventosService:
         tk = ticker.upper()
         hit = self._events_cache.get(tk)
         if hit and time.monotonic() - hit[0] < _EVENTS_TTL:
-            return hit[1]
-
+            # [v2.1.10] claude 2 — an OFFLINE-EMPTY result never blocks
+            # the self-heal path: the Painel grid (offline=True) cached
+            # ``[]`` for the full 60s TTL, so opening that ticker's own
+            # Proventos page right after read the cached empty list and
+            # the "Nenhum provento encontrado" wall — the self-heal
+            # the offline walk was supposed to leave alone never ran.
+            # The entry is served when it carries EVENTS or was written
+            # by a NON-offline read (a heal already ran — a verdict);
+            # an offline-empty entry is only served to another offline
+            # read (which never heals anyway).
+            if hit[1] or not hit[2] or offline:
+                return hit[1]
         events = self._fetch_events(tk)
         # [v1.28.6 fix 1] The self-heal NEVER fires under pytest or the
         # CVM_SKIP_SYNC escape hatch (the established convention — tests
@@ -320,7 +332,11 @@ class ProventosService:
             except Exception as e:
                 print(f"[webui] proventos self-heal({tk}) skipped: {e}",
                       file=sys.stderr)
-        self._events_cache[tk] = (time.monotonic(), events)
+        # [v2.1.10] an OFFLINE EMPTY result is not cached as a verdict
+        # (the self-heal path re-reads on the next call); everything
+        # else caches under the same 60s TTL.
+        if events or not offline:
+            self._events_cache[tk] = (time.monotonic(), events, offline)
         return events
 
     @staticmethod
