@@ -2086,3 +2086,61 @@ class TestAlvoDirection:
         hit = [i for i in card["items"] if i["flag"] == "🎯"]
         assert hit and "↓" in hit[0]["due_br"]
 
+
+
+# ════════════════════════════════════════════════════════════════════════
+# FROM the v2.1.13 CARTEIRA VIEW URLS (the account level's subtabs are
+# URLs now — /webui/carteira/conta/{id}/transacoes … — same contract as
+# the other pages; reload lands on the right tab, links can point at a
+# specific view).
+# ════════════════════════════════════════════════════════════════════════
+
+class TestCarteiraViewUrls:
+    """The route layer: the slug map, the 302s, and the data-view
+    attribute the boot's readView() consumes (app.js's switchView/
+    carteiraPop carry the client side — these tests pin the SERVER
+    contract)."""
+
+    _SLUGS = {"posicoes": "positions", "transacoes": "txs", "caixa": "caixa",
+              "proventos": "proventos", "agenda": "agenda",
+              "eventos": "events", "evolucao": "perf", "alocacao": "alloc"}
+
+    def test_the_slug_map_covers_every_view_id(self):
+        """The route's map ↔ app.js's CART_VIEW_IDS must never drift (the
+        two maps are the URL contract's two ends)."""
+        from webui.routes.pages import _CARTEIRA_VIEW_SLUGS
+        assert _CARTEIRA_VIEW_SLUGS == self._SLUGS
+
+    def test_unknown_view_redirects_to_the_conta_url(self, client):
+        r = client.get("/webui/carteira/conta/acc1/naoexiste",
+                       follow_redirects=False)
+        assert r.status_code == 302
+        assert r.headers["location"].endswith("/webui/carteira/conta/acc1")
+
+    def test_default_view_redirects_to_the_clean_conta_url(self, client):
+        """positions is the default — the redundant /posicoes segment
+        302s to the canonical URL."""
+        r = client.get("/webui/carteira/conta/acc1/posicoes",
+                       follow_redirects=False)
+        assert r.status_code == 302
+        assert r.headers["location"].endswith("/webui/carteira/conta/acc1")
+
+    def test_view_deep_link_renders_the_shell_with_data_view(self, client):
+        """Every non-default slug renders the SAME shell carrying
+        data-goto=account:{id} + data-view={slug} — readLevel()/readView()
+        consume the pair on boot."""
+        for slug in ("transacoes", "caixa", "proventos", "agenda",
+                     "eventos", "evolucao", "alocacao"):
+            r = client.get(f"/webui/carteira/conta/acc1/{slug}")
+            assert r.status_code == 200, slug
+            body = r.text
+            assert 'data-goto="account:acc1"' in body, slug
+            assert f'data-view="{slug}"' in body, slug
+
+    def test_the_plain_conta_url_carries_no_view(self, client):
+        """The canonical conta URL seeds NO view attribute (positions is
+        the default readView() fallthrough)."""
+        r = client.get("/webui/carteira/conta/acc1")
+        assert r.status_code == 200
+        assert 'data-goto="account:acc1"' in r.text
+        assert "data-view=" not in r.text

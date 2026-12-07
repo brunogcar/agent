@@ -42,6 +42,14 @@
      (and 0-height) when nothing degrades. #}
   <div id="home-notes" class="home-notes"></div>
 
+  {# [v2.1.13] THE WHAT-CHANGED DIGEST — the top-of-page box answering
+     "what happened while I was away" in one glance: proventos
+     announced since the last visit, corporate events processed,
+     payments inside the confirmation window and the day's biggest
+     movers. renderHome fills it from data.digest; it stays hidden
+     when nothing changed. #}
+  <div id="home-digest" class="home-digest" hidden></div>
+
   <div id="home-grid" class="home-painel-grid">
     {% include "partials/_pane_loading.html" %}
   </div>

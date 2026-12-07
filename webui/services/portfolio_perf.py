@@ -659,11 +659,78 @@ def funds_report(scope: str) -> dict[str, Any]:
 #    and the announced agenda (ex-date still ahead, estimated), walked
 #    day by day over the current balance. The overdraft shows BEFORE it
 #    happens.
+#    [v2.1.13] THE PAINEL'S 30-DAY CALENDAR (minimax F1's other half):
+#    ``days=30`` + ``include_darfs=True`` — the DARF due dates join the
+#    walk (the IR month table's OPEN months), TTL-cached so the Painel
+#    grid never replays the IR walk per build (the v2.1.8 lesson — the
+#    DARF card left over exactly that).
 
 _PROJECTION_DAYS = 90
 
+# [v2.1.13] the DARF walk's module-level TTL cache: the IR replay is
+# the one heavy read in the projection (it replays every user's whole
+# history); the Painel card reads it through this 5-minute window so a
+# grid build pays it at most once per TTL. The cache stores the
+# post-attach month rows ONLY (the open DARFs' due dates + remaining).
+_DARF_CACHE_TTL = 300.0
+_darf_cache: dict[str, Any] = {"when": 0.0, "rows": []}
 
-def cash_projection(scope: str) -> dict[str, Any]:
+
+def _open_darf_events() -> list[dict[str, Any]]:
+    """The OPEN DARF months (any user) — [{month, due_date, value,
+    value_br, user}] — TTL-cached (see _DARF_CACHE_TTL)."""
+    import time as _time
+    now = _time.monotonic()
+    if _darf_cache["rows"] and now - _darf_cache["when"] < _DARF_CACHE_TTL:
+        return _darf_cache["rows"]
+    rows: list[dict[str, Any]] = []
+    try:
+        from webui.services.ir_helper import (
+            attach_darf_payments,
+            ir_report,
+        )
+        rep = ir_report("all")
+        paid_by_user: dict[Any, set[str]] = {}
+        payments: dict[tuple[Any, str], list[dict]] = {}
+        try:
+            from webui.services.portfolio import portfolio_service
+            _psvc = portfolio_service()
+            paid_by_user = _psvc.ir_darfs_paid()
+            payments = _psvc.ir_darf_payments()
+        except Exception:
+            pass
+        try:
+            attach_darf_payments(rep, paid_by_user, payments)
+        except Exception:
+            pass
+        for u in rep.get("users") or []:
+            uname = str(u.get("name") or "")
+            for m in u.get("months") or []:
+                if not m.get("darfs"):
+                    continue
+                ds = m.get("darf_status") or {}
+                if ds.get("status") == "pago":
+                    continue
+                value = float(ds.get("remaining") or m.get("due_total") or 0.0)
+                if value <= 0.005:
+                    continue
+                from webui.ports import fmt_brl as _fb
+                rows.append({
+                    "month": str(m.get("month") or ""),
+                    "due_date": str(m.get("due_date") or ""),
+                    "value": round(value, 2),
+                    "value_br": _fb(value),
+                    "user": uname,
+                })
+    except Exception:
+        return _darf_cache["rows"]      # stale is better than nothing
+    _darf_cache["when"] = now
+    _darf_cache["rows"] = rows
+    return rows
+
+
+def cash_projection(scope: str, days: int = 90,
+                    include_darfs: bool = False) -> dict[str, Any]:
     """The 90-day projected balance walk for a scope (see the block
     comment). Returns the day-by-day curve, the dated events, the
     minimum balance + its date and the 90-day end balance."""
@@ -681,7 +748,8 @@ def cash_projection(scope: str) -> dict[str, Any]:
     balance = float(led.get("balance_today") or 0.0)
 
     today = date.today()
-    horizon = today + timedelta(days=_PROJECTION_DAYS)
+    days = max(1, min(365, int(days or _PROJECTION_DAYS)))
+    horizon = today + timedelta(days=days)
     # (iso date, signed cash, label, estimated?)
     events: list[tuple[str, float, str, bool]] = []
 
@@ -830,6 +898,29 @@ def cash_projection(scope: str) -> dict[str, Any]:
     except Exception:
         pass
 
+    # ── 3. [v2.1.13] the OPEN DARF months (the IR walk, TTL-cached) ───
+    #      A month with an open DARF bills on its due date (the last
+    #      business day of the following month); the value reads the
+    #      OPEN part (the paid registry + the payments' own ladder).
+    if include_darfs:
+        try:
+            for d in _open_darf_events():
+                iso = str(d.get("due_date") or "")[:10]
+                if not iso:
+                    continue
+                try:
+                    if not today < date.fromisoformat(iso) <= horizon:
+                        continue
+                except ValueError:
+                    continue
+                m_ = str(d.get("month") or "")
+                mm = f"{m_[5:7]}/{m_[:4]}" if len(m_) >= 7 else m_
+                who = (f" · {d['user']}" if d.get("user") else "")
+                events.append((iso, -float(d.get("value") or 0.0),
+                               f"DARF IR {mm}{who}", False))
+        except Exception:
+            pass
+
     # ── the walk: day by day, the running projected balance ───────────
     events.sort(key=lambda e: e[0])
     by_day: dict[str, list[tuple[float, str, bool]]] = {}
@@ -840,7 +931,7 @@ def cash_projection(scope: str) -> dict[str, Any]:
     run = balance
     min_bal, min_day = balance, today.isoformat()
     d = today
-    for _ in range(_PROJECTION_DAYS + 1):
+    for _ in range(days + 1):
         iso = d.isoformat()
         for signed, label, est in by_day.get(iso, []):
             run += signed
@@ -864,12 +955,14 @@ def cash_projection(scope: str) -> dict[str, Any]:
         {"label": "Saldo atual", "value": _brl2(balance),
          "tooltip": "O saldo consolidado do 💰 Caixa hoje (aportes − "
                     "retiradas + proventos creditados − compras + vendas)."},
-        {"label": "Saldo projetado (90d)",
+        {"label": f"Saldo projetado ({days}d)",
          "value": _brl2(end_bal),
-         "tooltip": "O saldo projetado para daqui a 90 dias: o saldo "
-                    "atual + as recorrências (aportes, retiradas, compras "
-                    "e vendas agendadas) + os proventos com data de "
-                    "pagamento anunciada na janela."},
+         "tooltip": "O saldo projetado para daqui a "
+                    + str(days) + " dias: o saldo atual + as recorrências "
+                    "(aportes, retiradas, compras e vendas agendadas) + os "
+                    "proventos com data de pagamento anunciada na janela"
+                    + (" + os DARFs em aberto (replay a cada 5 min)"
+                       if include_darfs else "") + "."},
         {"label": "Mínimo projetado",
          "value": _brl2(min_bal),
          "tooltip": "O menor saldo da janela — em "

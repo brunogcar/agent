@@ -61,10 +61,15 @@ def test_rates_mode(monkeypatch):
     assert res["mode"] == "rates"
     # 5 KPIs: Selic, CDI, TR, Meta Copom, Selic acumulada
     assert len(res["kpis"]) == 5
-    # First KPI is Selic (annualized from % a.d. -> % a.a.).
+    # First KPI is Selic (annualized % a.d. -> % a.a.).
     selic_kpi = res["kpis"][0]
     assert selic_kpi["unit"] == "% a.a."
-    assert abs(selic_kpi["raw"] - 0.001235 * 252.0) < 1e-9
+    # [v2.0.8] Compound base-252 annualization, percent-in/percent-out:
+    # ((1 + d/100)^252 - 1) * 100 (the old simple daily*252 pin was stale,
+    # and so was the plain-fraction formula the first fix tried).
+    from skills.bcb.macro.helpers import annualize_rate
+    assert abs(selic_kpi["raw"] - annualize_rate(0.001235)) < 1e-12
+    assert abs(selic_kpi["raw"] - ((1 + 0.001235 / 100) ** 252 - 1) * 100) < 1e-12
     # Chart sections have chart_data (not labels/values).
     chart_secs = [s for s in res["sections"] if s.get("type") == "chart"]
     assert len(chart_secs) >= 1

@@ -116,10 +116,19 @@ def create_app():
 
     # -- Startup guard (P0-2) -------------------------------------------------
     secret = (getattr(cfg, "gateway_secret", None) or "").strip() or "changeme"
-    env = getattr(cfg, "env", "dev")
+    # [v2.1.13] cfg.env's documented default is "development" (.env.example:
+    # ENV=development) and cfg.is_dev is the config's own single dev flag
+    # (core/config_backend/security.py: `cfg.is_dev = cfg.env == "development"`).
+    # The old literal `env != "dev"` never matched the default — a stock .env
+    # hard-stopped the gateway (and every gateway test) with the default
+    # secret. Dev-ness now reads the config's own flag.
+    is_dev = bool(
+        getattr(cfg, "is_dev", str(getattr(cfg, "env", "dev")).strip().lower()
+                in ("dev", "development"))
+    )
 
     if secret == "changeme":
-        if env != "dev":
+        if not is_dev:
             # Hard stop in production -- do not start with default secret
             print(
                 "[FATAL] GATEWAY_SECRET is 'changeme'. "

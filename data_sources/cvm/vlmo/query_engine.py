@@ -116,6 +116,15 @@ def _query_history(conn, cnpj: str, company: str, limit: int) -> dict:
                          m.Data_Referencia"""
     where_sql = """
             WHERE REPLACE(REPLACE(REPLACE(m.CNPJ_Companhia, '.', ''), '/', ''), '-', '') = ?
+            AND NOT EXISTS (
+                    SELECT 1 FROM vlmo_movements m2
+                    WHERE REPLACE(REPLACE(REPLACE(m2.CNPJ_Companhia, '.',
+                                                  ''), '/', ''), '-', '')
+                          = REPLACE(REPLACE(REPLACE(m.CNPJ_Companhia, '.',
+                                                    ''), '/', ''), '-', '')
+                      AND m2.Data_Referencia = m.Data_Referencia
+                      AND CAST(m2.Versao AS INTEGER) > CAST(m.Versao AS INTEGER)
+                 )
          """
     order_sql = """
             ORDER BY m.Data_Movimentacao DESC
@@ -145,7 +154,15 @@ def _query_history(conn, cnpj: str, company: str, limit: int) -> dict:
             + order_sql,
             (cnpj, limit),
         ).fetchall()
-    except Exception:
+    except Exception as _e:
+        # [v2.1.13] mistral special-ask 4c — the PRECISE catch: only a
+        # missing documents TABLE (an older sync) falls back to the
+        # movements alone; any other SQL error re-raises (a broad
+        # except would disguise a schema failure as "no documents").
+        import sqlite3 as _sq
+        if not (isinstance(_e, _sq.OperationalError)
+                and "no such table" in str(_e)):
+            raise
         # a vlmo.db without the documents table (older sync) — the
         # movements alone, no delivery column (callers disclose "—")
         rows = conn.execute(
@@ -157,12 +174,33 @@ def _query_history(conn, cnpj: str, company: str, limit: int) -> dict:
         return {"status": "not_found", "error": f"No insider movements for '{company}'",
                 "cnpj": cnpj}
 
+    # [v2.1.13] mistral special-ask 4a — THE DELIVERY SANITY CLAMP: a
+    # typo'd early Data_Entrega on ANY document sharing the filing key
+    # became the whole filing's reaction day (MIN is unforgiving). A
+    # delivery MORE than 30 days BEFORE the movement's own declared
+    # date reads as data quality, not a reaction day — the delivery
+    # drops to NULL (the honest "—") for that row.
+    from datetime import date as _d
+    out_rows: list[dict] = []
+    for r in rows:
+        m = dict(r)
+        mov = str(m.get("Data_Movimentacao") or "")[:10]
+        ent = str(m.get("Data_Entrega") or "")[:10]
+        if mov and ent:
+            try:
+                if (_d.fromisoformat(ent)
+                        - _d.fromisoformat(mov)).days < -30:
+                    m["Data_Entrega"] = None
+            except ValueError:
+                pass
+        out_rows.append(m)
+
     return {
         "status": "ok",
         "company": company,
         "cnpj": cnpj,
-        "count": len(rows),
-        "movements": [dict(r) for r in rows],
+        "count": len(out_rows),
+        "movements": out_rows,
     }
 
 

@@ -1665,7 +1665,11 @@ function renderFibonacciTab(tab, ticker, data) {
   var current = data.current_price;
   var html = '';
 
+  // [v2.1.13] SHORT legend labels for the six evolution charts (the
+  // user's ask: the legend does not need "Swing 4 semanas" — "4 sem."
+  // says it); the TABLES keep the full names.
   var swingLabels = { 30: 'Swing 4 semanas', 90: 'Swing 12 semanas', 365: 'Swing 52 semanas' };
+  var swingShort = { 30: '4 sem.', 90: '12 sem.', 365: '52 sem.' };
   var levelOptions = [0.236, 0.309, 0.382, 0.500, 0.618, 0.786, 1.000, 1.618, 2.618, 3.618, 4.236];
 
   // Global controls
@@ -1685,6 +1689,7 @@ function renderFibonacciTab(tab, ticker, data) {
   tab._fibSwings = swings;
   tab._fibCurrent = current;
   tab._fibLabels = swingLabels;
+  tab._fibShort = swingShort;
   tab._fibDivAdj = data.dividend_adjustments || [];
   // [v2.1.12] the EVOLUTION charts' series (the full OHLC history —
   // the six charts' rolling Mín/Máx + Entrada/Alvo/Stop lines recompute
@@ -1817,6 +1822,9 @@ function mountFibEvolutionCharts(tab, e1, e2, stopBuf) {
   var n = dates.length;
   if (!tab._fibCharts) tab._fibCharts = {};
   var labels = tab._fibLabels || {};
+  // [v2.1.13] the SHORT period names ride the evolution charts' legend
+  // (the user's ask: "Mín (4 sem.)", not "Mín (Swing 4 semanas)").
+  var shortLabels = tab._fibShort || {};
 
   // trailing-extreme helpers over the last P days ending at index i
   function rollExt(i, days) {
@@ -1890,7 +1898,7 @@ function mountFibEvolutionCharts(tab, e1, e2, stopBuf) {
           stp.push(w.mn[i] + rg * e2 + rg * stopBuf);
         }
       }
-      var period = labels[lb] || ('Swing ' + lb);
+      var period = shortLabels[lb] || labels[lb] || ('Swing ' + lb);
       var cfg = {
         type: 'line',
         data: { labels: w.labels, datasets: [
@@ -3731,7 +3739,26 @@ function renderIpeEvents(panel, data) {
   var h = '<div class="gov-card">' +
     '<div class="gov-ev-head"><strong>' + esc(data.nome || ipeEv.ticker) + '</strong>' +
     ' · <span class="gov-ev-total">' + Number(data.total || 0).toLocaleString('pt-BR') +
-    ' evento(s) com os filtros atuais</span></div>';
+    ' evento(s) com os filtros atuais</span>' +
+    // [v2.1.13] mistral 4 — THE IPE FRESHNESS READ: "no new filings" and
+    // "not synced for months" must NOT render identically — the newest
+    // delivery's date + age rides the header (the payload already
+    // carries data_entrega on every event).
+    (function() {
+      var evs = data.events || [];
+      var last = '';
+      evs.forEach(function(e) {
+        var d = String(e.data_entrega || '').slice(0, 10);
+        if (d > last) last = d;
+      });
+      if (!last) return '';
+      var days = Math.floor((Date.now() - new Date(last + 'T12:00:00').getTime()) / 86400000);
+      var age = days <= 0 ? 'hoje' : (days === 1 ? 'há 1 dia' : 'há ' + days + ' dias');
+      if (days >= 60) age = 'há ' + Math.round(days / 30) + ' mês(es)';
+      return ' · <span class="gov-ev-fresh muted">última entrega: ' +
+        last.slice(8, 10) + '/' + last.slice(5, 7) + '/' + last.slice(0, 4) +
+        ' (' + age + ')</span>';
+    })() + '</div>';
   if (chipHtml) h += '<div class="gov-chips">' + chipHtml + '</div>';
   h += '<div class="gov-filterbar">' +
     '<label class="gov-fl">Categoria ' + catSel + '</label>' +
@@ -5265,14 +5292,16 @@ function valRankSelSet(wrap, set, save) {
     (ch.data.datasets || []).forEach(function(ds, i) {
       if (set.indexOf(ds.label) >= 0) ch.setDatasetVisibility(i, true);
     });
-    // the legend lists ONLY the visible lines (85 members would be a
-    // wall of chips)
-    try {
-      ch.options.plugins.legend.labels = ch.options.plugins.legend.labels || {};
-      ch.options.plugins.legend.labels.filter = function(item) {
-        return ch.isDatasetVisible(item.datasetIndex);
-      };
-    } catch (e) { /* legend config missing — Chart.js default */ }
+    // [v2.1.13] THE LEGEND LISTS ONLY THE VISIBLE LINES — and the
+    // filter CANNOT be set here: a post-construction write through
+    // Chart.js 4's options proxy (options.plugins.legend.labels.filter
+    // = fn) SILENTLY fails (verified in-browser: the proxy hands back
+    // a throwaway resolved object per access, so the assignment never
+    // reached the live options — the drift chart's legend kept listing
+    // EVERY member, the user's "massing and ugly to see"). The filter
+    // installs AT CONSTRUCTION in renderValChart (the one path that
+    // works — see the _rankSelLegend block there); setDatasetVisibility
+    // + update() here is what makes it re-read the visibility.
     ch.update();
   }
   var cnt = wrap.querySelector('.val-rank-count');
@@ -6034,6 +6063,22 @@ function renderValChart(canvas, cd) {
         function(v) { return _axisFmt(this.getLabelForValue(v)); };
     }
     var plugins = { legend: { display: true, position: 'top', labels: { color: th.text } } };
+    // [v2.1.13] THE RANK-SELECTOR LEGEND FILTER — a chart living inside a
+    // rank-selector card (the índices drift chart — its section carries a
+    // .val-rank-sel) lists ONLY THE VISIBLE members in its legend. This
+    // is the ONE working path for a Chart.js legend filter: AT
+    // CONSTRUCTION (a post-construction options write silently fails on
+    // Chart.js 4's options proxy — see valRankSelSet). The closure reads
+    // the canvas's OWN _chart lazily: the first buildLabels pass runs
+    // inside new Chart, BEFORE cv._chart exists, and must degrade to
+    // "show all" (the post-construction update() applies the filter).
+    var _rsCard = canvas.closest ? canvas.closest('.chart-section') : null;
+    if (_rsCard && _rsCard.querySelector('.val-rank-sel')) {
+      plugins.legend.labels.filter = function(item) {
+        var c = canvas._chart;
+        return c ? c.isDatasetVisible(item.datasetIndex) : true;
+      };
+    }
     if (dateAxis) {
       plugins.tooltip = { callbacks: { title: function(i) { return _axisFmt(i[0].label); } } };
     }
@@ -6042,11 +6087,16 @@ function renderValChart(canvas, cd) {
     // Histórico 5A band charts draw the mín–máx band as TWO datasets
     // (the fill runs from one to the other); one legend entry tells
     // the story, the second line would only duplicate it.
+    // [v2.1.13] COMPOSED with the rank-selector filter above — Chart.js
+    // takes ONE filter (the last assignment would silently win, so the
+    // rank filter keeps riding first and this block wraps it).
     var _hideDs = (cd.data.datasets || []).map(function(d) {
       return !!(d && d.hideLegend);
     });
     if (_hideDs.some(function(h) { return h; })) {
+      var _prevFilter = plugins.legend.labels.filter || null;
       plugins.legend.labels.filter = function(item) {
+        if (_prevFilter && !_prevFilter(item)) return false;
         return !(_hideDs && _hideDs[item.datasetIndex]);
       };
     }
@@ -7347,6 +7397,48 @@ function initSettingsPage() {
       }).join('');
       return '<select class="set-select" data-key="' + s.key + '">' + opts + '</select>';
     }
+    // [v2.1.13] THE MARKET-RULES editor — a list of {metric, op, value}
+    // rules (the Painel's 🌐 Alertas de mercado card): the saved rules
+    // as removable chips + one add-row (metric select + op select +
+    // value input + the ➕ button). The add/remove writes the setting's
+    // whole array (data-rules-key) — the generic [data-key] listeners
+    // never see these sub-controls (they carry no data-key).
+    if (s.type === 'rules') {
+      var METRICS = [
+        ['ipca_12m', 'IPCA 12m (%)'], ['igpm_12m', 'IGP-M 12m (%)'],
+        ['selic_aa', 'Selic (a.a. %)'], ['meta_selic', 'Meta Selic (%)'],
+        ['cdi_aa', 'CDI (a.a. %)'], ['usd_brl', 'USD/BRL (R$)'],
+        ['eur_brl', 'EUR/BRL (R$)'], ['quote:BOVA11', 'BOVA11 (cotação)'],
+        ['quote:SMAL11', 'SMAL11 (cotação)'], ['quote:IVVB11', 'IVVB11 (cotação)']];
+      var OPS = [
+        ['>', 'acima de'], ['>=', 'acima de ou igual a'],
+        ['<', 'abaixo de'], ['<=', 'abaixo de ou igual a'],
+        ['changed', 'mudou (vs anterior)'], ['rose', 'subiu % ou mais'],
+        ['fell', 'caiu % ou mais']];
+      var rules = Array.isArray(v) ? v : [];
+      var hR = '<div class="rules-editor" data-rules-key="' + esc(s.key) + '">' +
+        '<div class="rules-list">' +
+        (rules.length ? rules.map(function(r, i) {
+          var mLabel = (METRICS.filter(function(m) { return m[0] === r.metric; })[0] || [r.metric, r.metric])[1];
+          var oLabel = (OPS.filter(function(o) { return o[0] === r.op; })[0] || [r.op, r.op])[1];
+          var vTxt = (r.value != null ? ' ' + String(r.value).replace('.', ',') : '');
+          return '<span class="rule-chip" data-rule-idx="' + i + '">' +
+            esc(mLabel + ' ' + oLabel + vTxt) +
+            ' <button type="button" class="rule-del" data-rule-idx="' + i +
+            '" title="Remover esta regra" aria-label="Remover regra ' + (i + 1) + '">✕</button></span>';
+        }).join('') : '<span class="muted rules-empty">Nenhuma regra — adicione abaixo.</span>') +
+        '</div><div class="rules-add">' +
+        '<select class="set-select rule-metric" aria-label="Métrica">' +
+        METRICS.map(function(m) { return '<option value="' + esc(m[0]) + '">' + esc(m[1]) + '</option>'; }).join('') +
+        '</select><select class="set-select rule-op" aria-label="Condição">' +
+        OPS.map(function(o) { return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>'; }).join('') +
+        '</select><input type="text" class="set-input rule-value" inputmode="decimal"' +
+        ' placeholder="valor" aria-label="Valor" style="max-width:110px">' +
+        '<button type="button" class="settings-btn rule-add-btn">➕ Adicionar</button>' +
+        '</div><div class="rules-hint muted">Métricas de cotação aceitam qualquer ticker: edite como quote:SEUTICKER (ex.: quote:PETR4). Valor em % para subiu/caiu (3 = 3%).</div>' +
+        '</div>';
+      return hR;
+    }
     // [v2.1.0] THE GRID LAYOUT fallback editor — one line per widget
     // ("id,seção,linha,coluna,tamanho"); the ⚙️ Gerenciar Painel box and
     // the grid's own drag are the primary editors.
@@ -7481,6 +7573,54 @@ function initSettingsPage() {
     root.querySelectorAll('input[data-key], select[data-key], textarea[data-key]').forEach(function(el) {
       el.addEventListener('input', onEdit);
       el.addEventListener('change', onEdit);
+    });
+    // [v2.1.13] THE RULES EDITOR's own events — the add button reads the
+    // three sub-controls, the ✕ chips remove by index; both write the
+    // WHOLE rules array to the setting's state + mark it dirty (a
+    // re-render refreshes the chips). The sub-controls carry NO
+    // data-key — the generic listeners never see them.
+    root.querySelectorAll('.rules-editor').forEach(function(ed) {
+      var key = ed.getAttribute('data-rules-key');
+      function setRules(arr) {
+        state.values[key] = arr;
+        state.dirty[key] = true;
+        render();
+        var fresh = root.querySelector('.rules-editor[data-rules-key="' + key + '"]');
+        if (fresh) {
+          var rrow = fresh.closest('.setting-row');
+          if (rrow) rrow.classList.add('is-dirty');
+          fresh.scrollIntoView({ block: 'nearest' });
+        }
+      }
+      var addBtn = ed.querySelector('.rule-add-btn');
+      if (addBtn) addBtn.addEventListener('click', function() {
+        var mSel = ed.querySelector('.rule-metric');
+        var oSel = ed.querySelector('.rule-op');
+        var vIn = ed.querySelector('.rule-value');
+        var metric = mSel ? mSel.value : '';
+        var op = oSel ? oSel.value : '';
+        var vRaw = vIn ? String(vIn.value || '').trim().replace(',', '.') : '';
+        var hasV = vRaw !== '' && isFinite(parseFloat(vRaw));
+        // comparisons need a value — the honest inline refusal
+        if (['>', '>=', '<', '<='].indexOf(op) >= 0 && !hasV) {
+          if (vIn) { vIn.classList.add('set-input-err'); vIn.focus(); }
+          return;
+        }
+        var cur = Array.isArray(state.values[key]) ? state.values[key].slice() : [];
+        var rule = { metric: metric, op: op };
+        if (hasV) rule.value = parseFloat(vRaw);
+        cur.push(rule);
+        setRules(cur);
+      });
+      Array.prototype.forEach.call(ed.querySelectorAll('.rule-del'), function(btn) {
+        btn.addEventListener('click', function() {
+          var i = parseInt(btn.getAttribute('data-rule-idx'), 10);
+          var cur = Array.isArray(state.values[key]) ? state.values[key].slice() : [];
+          if (!isFinite(i) || i < 0 || i >= cur.length) return;
+          cur.splice(i, 1);
+          setRules(cur);
+        });
+      });
     });
     var save = document.getElementById('settings-save');
     var reset = document.getElementById('settings-reset');
@@ -10528,15 +10668,22 @@ function homeAlertBodyHtml(card, list) {
           ? 'val-pos' : (String(it.value_br).charAt(0) === '−'
           ? 'val-neg' : 'val-zero')) + '">' + vb + '</span>';
       }
+      // [v2.1.13] the cash agenda's own cell — the projected balance
+      // AFTER the event lands (the walk's running read).
+      var bal = it.bal_br
+        ? '<span class="alert-bal" title="Saldo projetado depois deste evento">' +
+          valEsc(it.bal_br) + '</span>' : '';
       return '<div class="home-alert-row">' +
         '<a class="home-alert-item" href="' +
         (card.href || '/webui/carteira') + '" title="' +
         valEsc((it.code || '') + ' · ' + (it.value_br || '') +
-               (it.due_br ? ' · ' + it.due_br : '')) + '">' +
+               (it.due_br ? ' · ' + it.due_br : '') +
+               (it.bal_br ? ' · saldo ' + it.bal_br : '')) + '">' +
         '<span>' + (it.flag || '') + '</span>' +
         '<span class="alert-code">' + valEsc(it.code || '') + '</span>' +
         '<span class="alert-val">' + vb + '</span>' +
         '<span class="alert-due">' + due + '</span>' +
+        bal +
         '</a>' +
         '</div>';
     }).join('') + '</div>';
@@ -10631,6 +10778,45 @@ function renderHome(grid, data) {
   // bottom of the page, invisible exactly when it mattered — and an
   // EMPTY notes child would become a phantom grid item floating in a
   // gap). The template carries the div; the renderer fills it.
+  // [v2.1.13] THE WHAT-CHANGED DIGEST — the top-of-page box ("what
+  // happened while I was away"): one row per group (proventos
+  // anunciados · pagamentos na janela · eventos corporativos · os
+  // maiores do dia), each with its flag, title and compact items.
+  // Hidden when no group has anything to say (the first visit says so
+  // itself — the next one reads against this one's stamp).
+  (function renderDigest() {
+    var box = document.getElementById('home-digest');
+    if (!box) return;
+    var d = data.digest;
+    if (!d || !d.groups || !d.groups.length) {
+      box.hidden = true; box.innerHTML = '';
+      return;
+    }
+    var since = d.since && d.since.length >= 10
+      ? ' · desde ' + valEsc(d.since.slice(8, 10) + '/' + d.since.slice(5, 7) + '/' + d.since.slice(0, 4))
+      : (d.first ? ' · primeira visita' : '');
+    var h = '<div class="home-digest-head"><span class="home-digest-title">' +
+      '🕰️ O que mudou' + since + '</span></div><div class="home-digest-body">';
+    d.groups.forEach(function(g) {
+      h += '<div class="home-digest-group">' +
+        '<span class="home-digest-group-flag">' + valEsc(g.flag || '') + '</span>' +
+        '<span class="home-digest-group-title">' + valEsc(g.title || '') +
+        (g.note ? ' <span class="home-digest-group-note">— ' + valEsc(g.note) + '</span>' : '') +
+        '</span><span class="home-digest-items">' +
+        (g.items || []).map(function(it) {
+          if (it.more) return '<span class="home-digest-more">+' + valEsc(String(it.more)) + '</span>';
+          return '<span class="home-digest-item">' +
+            '<b>' + valEsc(it.code || '') + '</b>' +
+            (it.value_br ? ' ' + valEsc(it.value_br) : '') +
+            (it.due_br ? ' <span class="muted">' + valEsc(it.due_br) + '</span>' : '') +
+            '</span>';
+        }).join('') + '</span></div>';
+    });
+    h += '</div>';
+    box.hidden = false;
+    box.innerHTML = h;
+  })();
+
   var notes = '';
   if (data.kpis_note) {
     notes += '<div class="home-note home-note-line">' + valEsc(data.kpis_note) + '</div>';
@@ -11804,6 +11990,18 @@ function initValTableSort() {
 // initCarteiraPage's whole st — the filters stay put).
 var _provFilterState = { type: '', month: '' };
 
+// [v2.1.13] CARTEIRA VIEW URLS — the account level's subtabs are URLs
+// now (/webui/carteira/conta/{id}/transacoes, …/proventos, …/evolucao …),
+// the same contract the other pages already have (the user's ask: reload
+// lands on the right tab, and a link can point at a specific view).
+// slug ↔ view id (slug is what the URL carries; id is st.view's value).
+var CART_VIEW_IDS = { posicoes: 'positions', transacoes: 'txs', caixa: 'caixa',
+                       proventos: 'proventos', agenda: 'agenda', eventos: 'events',
+                       evolucao: 'perf', alocacao: 'alloc' };
+var CART_VIEW_SLUGS = { positions: 'posicoes', txs: 'transacoes', caixa: 'caixa',
+                        proventos: 'proventos', agenda: 'agenda', events: 'eventos',
+                        perf: 'evolucao', alloc: 'alocacao' };
+
 function initCarteiraPage() {
   var root = document.getElementById('carteira-root');
   if (!root || root._booted) return;
@@ -11814,7 +12012,7 @@ function initCarteiraPage() {
     dir: null,          // GET /directory — users/user levels
     pos: null,          // GET /positions?scope=account:ID — account level
     level: readLevel(),
-    view: 'positions',
+    view: readView(),
     // [v1.22.3] the ledger's own page + filters (GET /txs) — the
     // positions payload ships only page-1 + the count.
     txRows: null, txPage: 1, txPages: 1, txTotal: 0,
@@ -11895,10 +12093,30 @@ function initCarteiraPage() {
 
   // [WebUI 2.0.1] The level's URL — 👥 /webui/carteira · 👤
   // /webui/carteira/usuario/{id} · 🏦 /webui/carteira/conta/{id}.
+  // [v2.1.13] + the account level's VIEW segment — the active subtab
+  // rides the URL (…/conta/{id}/transacoes); the default (positions)
+  // carries NO segment (the canonical conta URL stays clean).
   function levelUrl(level) {
     if (level.kind === 'user') return '/webui/carteira/usuario/' + encodeURIComponent(level.id);
     if (level.kind === 'account') return '/webui/carteira/conta/' + encodeURIComponent(level.id);
     return '/webui/carteira';
+  }
+
+  function viewUrl(v) {
+    var base = levelUrl(st.level);
+    if (st.level.kind !== 'account') return base;
+    var s = CART_VIEW_SLUGS[v];
+    return (s && s !== 'posicoes') ? base + '/' + s : base;
+  }
+
+  // [v2.1.13] The boot's one-shot view (the route's data-view attribute,
+  // consumed FIRST — same contract as data-goto above). An unknown slug
+  // degrades to positions (the route already 302s unknown slugs, this
+  // is the belt-and-braces).
+  function readView() {
+    var v = (root.getAttribute('data-view') || '').trim();
+    root.removeAttribute('data-view');
+    return CART_VIEW_IDS[v] || 'positions';
   }
 
   var _carteiraSilent = false;  // popstate switches WITHOUT pushing
@@ -11925,15 +12143,29 @@ function initCarteiraPage() {
 
   // [WebUI 2.0.1] back/forward between the level URLs — parses the
   // path and switches WITHOUT pushing (the _carteiraSilent flag).
+  // [v2.1.13] The path now carries the VIEW segment too: a pop within
+  // the SAME account (…/conta/1/proventos → …/conta/1/evolucao) only
+  // switches the pane; a level change re-points the level and lands
+  // on the URL's view (goto's positions-reset is overridden AFTER the
+  // call — the async render reads st.view when the payload resolves).
   function carteiraPop() {
     if (!document.getElementById('carteira-root')) return;  // not on the page
     var m = location.pathname.match(/^\/webui\/carteira\/usuario\/([^/]+)$/i);
-    var a = location.pathname.match(/^\/webui\/carteira\/conta\/([^/]+)$/i);
+    var a = location.pathname.match(/^\/webui\/carteira\/conta\/([^/]+)(?:\/([a-z]+))?$/i);
     var kind = m ? 'user' : a ? 'account' : 'users';
     var id = m ? m[1] : a ? a[1] : null;
-    if (st.level.kind === kind && (kind === 'users' || String(st.level.id) === String(id))) return;
+    var vid = (a && a[2] && CART_VIEW_IDS[a[2]]) || 'positions';
+    var sameLevel = st.level.kind === kind &&
+      (kind === 'users' || String(st.level.id) === String(id));
+    if (sameLevel) {
+      if (st.view !== vid) switchView(vid);
+      return;
+    }
     _carteiraSilent = true;
-    try { goto(kind, id); } finally { _carteiraSilent = false; }
+    try {
+      goto(kind, id);
+      if (kind === 'account' && vid !== 'positions') st.view = vid;
+    } finally { _carteiraSilent = false; }
   }
   // The listener is registered ONCE per process; the HANDLER is always the
   // CURRENT boot's closure (a no-reload re-entry re-boots initCarteiraPage
@@ -12128,6 +12360,39 @@ function initCarteiraPage() {
     if (st.level.kind === 'users') renderUsersPage();
     else if (st.level.kind === 'user') renderUserPage();
     else renderAccountPage();
+  }
+
+  // [v2.1.13] switchView — the ONE view-switch path (the click pill and
+  // carteiraPop both land here): sets st.view, lights the pill, un-hides
+  // the pane and runs the lazy loaders. [v2.0.10] FIX heritage (the
+  // user's "Carteira and Agenda dont display anything"): the map lists
+  // EVERY view container — an unlisted pane stayed hidden forever.
+  function switchView(v) {
+    if (!CART_VIEW_SLUGS[v]) v = 'positions';
+    st.view = v;
+    root.querySelectorAll('.cart-pill').forEach(function(p) {
+      p.classList.toggle('is-active', p.getAttribute('data-view') === v);
+    });
+    var views = { positions: 'cart-positions', txs: 'cart-txs',
+                  proventos: 'cart-proventos', perf: 'cart-perf',
+                  alloc: 'cart-alloc',
+                  caixa: 'cart-caixa', agenda: 'cart-agenda',
+                  events: 'cart-events' };
+    Object.keys(views).forEach(function(k) {
+      var node = $(views[k]);
+      if (node) node.hidden = k !== v;
+    });
+    // [v1.22.4] the notas registry rides the Transações view.
+    var notas = $('cart-notas');
+    if (notas) notas.hidden = v !== 'txs';
+    if (v === 'txs' && st.txRows === null) loadTxs();
+    if (v === 'txs') loadNotas();
+    if (v === 'caixa') loadCaixa();
+    if (v === 'proventos') loadProventos();
+    if (v === 'agenda') loadAgenda();
+    if (v === 'events') loadEvents();
+    if (v === 'perf') loadPerf();
+    if (v === 'alloc') loadAlloc();
   }
 
   // ── 👥 L0: the users landing (cards with their accounts' totals) ───────
@@ -17948,38 +18213,16 @@ function initCarteiraPage() {
       return;
     }
     if (el.hasAttribute('data-view')) {
-      st.view = el.getAttribute('data-view');
-      root.querySelectorAll('.cart-pill').forEach(function(p) {
-        p.classList.toggle('is-active', p === el);
-      });
-      // [v1.22.3] five views — the lazy ones fetch on first open.
-      // [v2.0.10] FIX (the user's "Carteira and Agenda dont display
-      // anything"): the v2.0.9 Caixa/Agenda containers ship `hidden` (the
-      // initial view decides which one starts visible) but the map below
-      // never listed them — the click handler un-hides only the mapped
-      // containers, so clicking 💰 Caixa or 📅 Agenda changed the active
-      // pill and ran the loader, but the selected pane stayed hidden
-      // (openai's review 1.1, the same finding). Both views join the map.
-      var views = { positions: 'cart-positions', txs: 'cart-txs',
-                    proventos: 'cart-proventos', perf: 'cart-perf',
-                    alloc: 'cart-alloc',
-                    caixa: 'cart-caixa', agenda: 'cart-agenda',
-                    events: 'cart-events' };
-      Object.keys(views).forEach(function(v) {
-        var node = $(views[v]);
-        if (node) node.hidden = v !== st.view;
-      });
-      // [v1.22.4] the notas registry rides the Transações view.
-      var notas = $('cart-notas');
-      if (notas) notas.hidden = st.view !== 'txs';
-      if (st.view === 'txs' && st.txRows === null) loadTxs();
-      if (st.view === 'txs') loadNotas();
-      if (st.view === 'caixa') loadCaixa();
-      if (st.view === 'proventos') loadProventos();
-      if (st.view === 'agenda') loadAgenda();
-      if (st.view === 'events') loadEvents();
-      if (st.view === 'perf') loadPerf();
-      if (st.view === 'alloc') loadAlloc();
+      // [v2.1.13] switchView() runs the pane/lazy-loader logic (the same
+      // extraction carteiraPop uses) + the view URL follows (a history
+      // entry per subtab — reload lands on the right tab, the user's ask).
+      switchView(el.getAttribute('data-view'));
+      if (!_carteiraSilent && st.level.kind === 'account' &&
+          location.pathname !== viewUrl(st.view)) {
+        try { history.pushState({ webuiNav: 'self' }, '',
+                                viewUrl(st.view) + location.search); }
+        catch (err) { /* noop */ }
+      }
       return;
     }
     if (el.hasAttribute('data-pd')) { openPositionDetail(el.getAttribute('data-pd')); return; }

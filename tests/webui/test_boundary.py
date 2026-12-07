@@ -107,7 +107,11 @@ INVENTORY: dict[str, set[str]] = {
     "data_sources.cvm.cgvn": {"webui.services.governance"},
     "data_sources.cvm.fre.query_engine": {"webui.services.shareholders"},
     "data_sources.cvm.ipe": {"webui.services.ipe"},
-    "data_sources.cvm.vlmo.query_engine": {"webui.services.insiders"},
+    # [v2.1.13] home.py joined — the Painel's insider cluster-buy card
+    # reads the VLMO movements directly (the same query the Insiders
+    # tab reads; SPINOFF.md's table updated in step).
+    "data_sources.cvm.vlmo.query_engine": {"webui.services.home",
+                                           "webui.services.insiders"},
     "data_sources.ddm.acoes.catalog": {"webui.app"},
     "data_sources.ddm.acoes.query_engine": {"webui.services.acoes"},
     "data_sources.ddm.dividends.catalog": {

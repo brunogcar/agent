@@ -36,7 +36,11 @@
    sessionStorage Painel deep link stays as a fallback), goto() in
    app.js pushState's the level URL, and the window-level popstate
    handler switches back. #}
-<div class="page-carteira" id="carteira-root" data-goto="{{ carteira_goto or '' }}">
+{# [v2.1.13] + the VIEW segment: /webui/carteira/conta/{id}/transacoes (the
+   same ask one level down — reload lands on the right subtab; the route
+   renders data-view below, readView() consumes it on boot, the pill
+   pushes/pops the segment via switchView/carteiraPop in app.js). #}
+<div class="page-carteira" id="carteira-root" data-goto="{{ carteira_goto or '' }}"{% if carteira_view %} data-view="{{ carteira_view }}"{% endif %}>
   <div class="cart-head">
     <div class="cart-head-title">
       <h1>💼 {{ t("nav.carteira") }}</h1>

@@ -132,6 +132,12 @@ class TestGatewayEndpoints:
         monkeypatch.setattr(factory_mod, "_warmup_memory", lambda *args, **kwargs: None)
         import core.config_validation
         monkeypatch.setattr(core.config_validation, "validate_config", lambda: None)
+        # [v2.1.13] Hermetic secret guard: an operator's production .env
+        # (ENV=production + a real GATEWAY_SECRET) or a stock one (default
+        # secret) must not leak into the test boot — pin the test values.
+        monkeypatch.setattr(config_mod.cfg, "gateway_secret", "test-secret")
+        monkeypatch.setattr(config_mod.cfg, "env", "development")
+        monkeypatch.setattr(config_mod.cfg, "is_dev", True)
 
         # 2. Create the app
         app = factory_mod.create_app()
@@ -236,6 +242,10 @@ class TestReportRoutes:
         monkeypatch.setattr(factory_mod, "_warmup_memory", lambda *args, **kwargs: None)
         import core.config_validation
         monkeypatch.setattr(core.config_validation, "validate_config", lambda: None)
+        # [v2.1.13] Hermetic secret guard (same as the client fixture).
+        monkeypatch.setattr(config_mod.cfg, "gateway_secret", "test-secret")
+        monkeypatch.setattr(config_mod.cfg, "env", "development")
+        monkeypatch.setattr(config_mod.cfg, "is_dev", True)
 
         # Point cfg to tmp_path for reports and logs
         monkeypatch.setattr(config_mod.cfg, "workspace_root", tmp_path)

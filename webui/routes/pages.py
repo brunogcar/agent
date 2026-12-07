@@ -412,6 +412,47 @@ def carteira_account_page(request: Request, account_id: str):
     )
 
 
+# [v2.1.13] The conta level's VIEW slugs (the URL's segment ↔ st.view's id
+# in app.js's CART_VIEW_IDS — the two maps must never drift). The default
+# (positions) carries NO segment: the canonical conta URL stays clean and
+# /posicoes 302s to it.
+_CARTEIRA_VIEW_SLUGS: dict[str, str] = {
+    "posicoes": "positions",
+    "transacoes": "txs",
+    "caixa": "caixa",
+    "proventos": "proventos",
+    "agenda": "agenda",
+    "eventos": "events",
+    "evolucao": "perf",
+    "alocacao": "alloc",
+}
+
+
+@router.get("/carteira/conta/{account_id}/{view}", response_class=HTMLResponse)
+def carteira_account_view_page(request: Request, account_id: str, view: str):
+    """[v2.1.13] Carteira 🏦 conta + VIEW deep link —
+    /webui/carteira/conta/{id}/transacoes, …/proventos, …/evolucao …
+
+    The user's ask: reload lands on the RIGHT tab and a link can point at
+    a specific subtab (the same URL contract companies/macros/mercados
+    already have). Unknown view → the canonical conta URL; the default
+    (positions / posicoes) → the clean conta URL (no redundant segment).
+    The route renders the same shell with data-goto + data-view; boot's
+    readView() consumes the attribute and the pill pushes/pops the
+    segment (see initCarteiraPage's switchView/carteiraPop).
+    """
+    vid = _CARTEIRA_VIEW_SLUGS.get(view)
+    if not vid or vid == "positions":
+        return RedirectResponse(
+            url=f"/webui/carteira/conta/{account_id}", status_code=302)
+    return templates.TemplateResponse(
+        request, "pages/carteira.html",
+        _ctx(request, active_tab="carteira",
+             carteira_goto=f"account:{account_id}",
+             carteira_view=view),
+    )
+
+
 @router.get("/sync", response_class=HTMLResponse)
 def sync_page(request: Request):
     # [v2.0.10] settings_stale_hours — the "Sincronizar tudo" tooltip

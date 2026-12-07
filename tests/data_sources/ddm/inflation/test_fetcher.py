@@ -88,6 +88,14 @@ SAMPLE_HISTORICAL_HTML = """
     <tr><td>Jun/2026</td><td>0,18</td><td>2,13</td><td>7,03</td></tr>
     <tr><td>Mai/2026</td><td>-0,12</td><td>1,94</td><td>8,21</td></tr>
     <tr><td>Abr/2026</td><td>0,32</td><td>2,06</td><td>8,66</td></tr>
+    <tr><td>Mar/2026</td><td>0,27</td><td>1,74</td><td>9,02</td></tr>
+    <tr><td>Fev/2026</td><td>0,19</td><td>1,47</td><td>9,31</td></tr>
+    <tr><td>Jan/2026</td><td>0,14</td><td>1,28</td><td>9,61</td></tr>
+    <tr><td>Dez/2025</td><td>0,21</td><td>7,89</td><td>9,90</td></tr>
+    <tr><td>Nov/2025</td><td>0,39</td><td>7,67</td><td>9,68</td></tr>
+    <tr><td>Out/2025</td><td>0,28</td><td>7,27</td><td>9,71</td></tr>
+    <tr><td>Set/2025</td><td>0,44</td><td>6,98</td><td>9,88</td></tr>
+    <tr><td>Ago/2025</td><td>0,24</td><td>6,53</td><td>10,05</td></tr>
   </tbody>
 </table>
 """
@@ -139,20 +147,53 @@ def test_parse_data_value_dash_dash_is_none():
 # ────────────────────────────────────────────────────────────────────────
 
 def test_parse_historical_table_returns_ascending():
-    """DDM rows are DESC (Jul/2026 first); parser must reverse to ASC."""
+    """DDM rows are DESC (Jul/2026 first); parser must reverse to ASC.
+
+    [v2.1.13] The sample now spans Ago/2025..Jul/2026 — 12 consecutive
+    months — so the Jul/2026 row carries BOTH a valid 12m window and a
+    January-starting YTD chain (the v2.0.9-v2.0.11 continuity guards
+    pass through real values only then).
+    """
     rows = parse_historical_table(SAMPLE_PAGE_HTML)
-    assert len(rows) == 4
+    assert len(rows) == 12
     ref_dates = [r["ref_date"] for r in rows]
-    assert ref_dates == ["2026-04", "2026-05", "2026-06", "2026-07"]
+    assert ref_dates[0] == "2025-08"
+    assert ref_dates[-1] == "2026-07"
+    assert ref_dates == sorted(ref_dates)
 
 
 def test_parse_historical_table_fields():
+    """A row with a full 12-month window + a January-starting YTD chain
+    KEEPS the site's acumulados (they are honest on that window)."""
     rows = parse_historical_table(SAMPLE_PAGE_HTML)
     latest = rows[-1]  # Jul/2026 after ascending sort
     assert latest["ref_date"] == "2026-07"
     assert latest["month_value"] == -1.16
     assert latest["year_acumulado"] == 0.94
     assert latest["acumulado_12m"] == 5.88
+
+
+def test_parse_historical_table_short_window_acumulado_is_none():
+    """[v2.0.10] The honesty contract on the shipped acumulados: a
+    year_acumulado whose year does not START IN JANUARY is None (absence,
+    not a bridged number). The site's 12m cell is only distrusted when
+    there are >= 12 observations AND they do not span 12 consecutive
+    months (the gap case) — with fewer observations the guard leaves the
+    site's own number (the old 4-row tests pinned bridged YTD values —
+    the user's local run caught the stale expectations)."""
+    rows = parse_historical_table(SAMPLE_PAGE_HTML)
+    by_date = {r["ref_date"]: r for r in rows}
+    # Ago/2025: the 2025 YTD chain starts in August, not January ->
+    # the site's 6,53 is a bridged year, not a year-to-date -> None.
+    assert by_date["2025-08"]["year_acumulado"] is None
+    # ...and its 12m cell (10,05) rides only 1 observation — the guard
+    # does not fabricate distrust for windows it cannot check.
+    assert by_date["2025-08"]["acumulado_12m"] == 10.05
+    # Jan/2026: YTD chain is January-starting and consecutive -> the
+    # site's 1,28 stays; 12m window spans 6 observations (< 12 to check)
+    # -> the site's 9,61 stays as shipped.
+    assert by_date["2026-01"]["year_acumulado"] == 1.28
+    assert by_date["2026-01"]["acumulado_12m"] == 9.61
 
 
 def test_parse_historical_table_empty_html():

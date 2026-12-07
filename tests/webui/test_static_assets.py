@@ -209,8 +209,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=134" in _BASE
-    assert "app.css?v=134" in _BASE
+    assert "app.js?v=135" in _BASE
+    assert "app.css?v=135" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -298,7 +298,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=134" in base and "app.css?v=134" in base
+    assert "app.js?v=135" in base and "app.css?v=135" in base
     assert "v1.28.6" in base
 
 
@@ -659,7 +659,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=134" in base and "app.css?v=134" in base
+    assert "app.js?v=135" in base and "app.css?v=135" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1172,8 +1172,8 @@ def test_static_version_bumped():
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=134" in base
-    assert "app.js?v=134" in base
+    assert "app.css?v=135" in base
+    assert "app.js?v=135" in base
     assert "?v=102" not in base
 
 
@@ -1352,3 +1352,91 @@ def test_export_pair_endpoints_and_template():
     assert 'href="/api/webui/company/{{ ticker }}/report"' in company
     assert "Exportar .xlsx" in _JS
     assert "/export" in _JS
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM the v2.1.13 round — the legend filter, the digest box, the carteira
+# view URLs' client side, the rules editor, the fresh CSS.
+# ══════════════════════════════════════════════════════════════════════════
+
+def test_the_v2113_legend_filter_installs_at_construction():
+    """[v2.1.13] THE DRIFT CHART'S LEGEND LISTS ONLY THE SELECTED LINES
+    (the user's ask): a post-construction options write silently fails on
+    Chart.js 4's options proxy (verified in-browser — the proxy hands
+    back a throwaway resolved object per access), so the filter installs
+    AT CONSTRUCTION in renderValChart — the one working path. The broken
+    post-construction set in valRankSelSet is GONE (the comment points
+    at the construction block)."""
+    # the construction-time block, with the lazy closure over the
+    # canvas's own _chart (the first buildLabels pass runs inside
+    # `new Chart`, BEFORE cv._chart exists — it must degrade to "show
+    # all" there)
+    assert "THE RANK-SELECTOR LEGEND FILTER" in _JS
+    assert re.search(
+        r"plugins\.legend\.labels\.filter = function\(item\) \{\s*"
+        r"var c = canvas\._chart;\s*"
+        r"return c \? c\.isDatasetVisible\(item\.datasetIndex\) : true;",
+        _JS), "the construction-time filter closure is gone"
+    # the silently-broken post-construction write is GONE
+    assert "ch.options.plugins.legend.labels.filter = function" not in _JS
+    # the hideLegend filter COMPOSES with it (one filter — the last
+    # assignment would silently win)
+    assert "_prevFilter && !_prevFilter(item)) return false" in _JS
+
+
+def test_the_v2113_digest_box_pins():
+    """The what-changed digest: the template's #home-digest div + the
+    renderer (renderDigest inside renderHome) + the CSS class."""
+    dashboard = (REPO / "webui" / "templates" / "pages"
+                  / "dashboard.html").read_text(encoding="utf-8")
+    assert 'id="home-digest"' in dashboard
+    assert "renderDigest" in _JS
+    assert "O que mudou" in _JS
+    css = (REPO / "webui" / "static" / "css" / "app.css"
+           ).read_text(encoding="utf-8")
+    assert ".home-digest {" in css
+    assert ".home-digest-group {" in css
+
+
+def test_the_v2113_carteira_view_url_client_pins():
+    """The carteira view URLs' client side: the two slug maps, readView,
+    switchView (the ONE view-switch path), the pill's pushState and
+    carteiraPop's view parse."""
+    assert "var CART_VIEW_IDS = {" in _JS
+    assert "var CART_VIEW_SLUGS = {" in _JS
+    assert "function readView()" in _JS
+    assert "function switchView(v)" in _JS
+    assert "function viewUrl(v)" in _JS
+    # the default (positions) carries NO segment
+    assert "s !== 'posicoes'" in _JS
+
+
+def test_the_v2113_rules_editor_pins():
+    """The ⚙️ Configurações' market-rules editor: the chips, the add-row,
+    the add/remove handlers writing the WHOLE array."""
+    assert "data-rules-key" in _JS
+    assert "rule-chip" in _JS
+    assert "rule-add-btn" in _JS
+    assert "rule-del" in _JS
+    css = (REPO / "webui" / "static" / "css" / "app.css"
+           ).read_text(encoding="utf-8")
+    assert ".rules-editor {" in css
+    assert ".rule-chip {" in css
+
+
+def test_the_v2113_fib_short_legend_labels():
+    """The Fibonacci evolution charts' legend: 'Mín (4 sem.)', not 'Mín
+    (Swing 4 semanas)' (the user's ask — the TABLES keep the full
+    names)."""
+    assert "var swingShort = { 30: '4 sem.', 90: '12 sem.', 365: '52 sem.' }" in _JS
+    assert "var period = shortLabels[lb] || labels[lb]" in _JS
+
+
+def test_the_v2113_alert_bal_cell():
+    """The cash agenda's projected-balance cell (alert-bal) + the IPE
+    freshness line in the gov-ev-head."""
+    assert "alert-bal" in _JS
+    assert ".home-alert-item .alert-bal {" in (REPO / "webui" / "static"
+       / "css" / "app.css").read_text(encoding="utf-8")
+    assert "gov-ev-fresh" in _JS
+    assert "última entrega:" in _JS

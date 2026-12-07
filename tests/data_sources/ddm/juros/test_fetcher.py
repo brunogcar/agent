@@ -233,17 +233,24 @@ def test_flatten_matrix_to_observations_media_12m_full_window():
 
 
 def test_flatten_matrix_to_observations_media_12m_short_window():
-    """media_12m for the first 11 months uses available months (not None).
+    """[v2.0.10] media_12m needs EXACTLY 12 consecutive months — a short
+    window at the start of the series is None (absence, not a partial
+    mean).
 
-    For Jan/2025: window = [Jan/2025] only -> media_12m = 12.15.
-    For Feb/2025: window = [Jan, Feb] -> avg = (12.15+12.25)/2.
+    The old test pinned the partial means (12.15 for a 1-month window —
+    the Google-Sheet-faithful behavior the v2.0.10 review fix retired);
+    the user's local run caught the stale expectation.
     """
     result = parse_matrix_only(SAMPLE_JUROS_HTML)
     obs = flatten_matrix_to_observations(result)
     by_date = {o["ref_date"]: o for o in obs}
 
-    assert by_date["2025-01"]["media_12m"] == 12.15
-    assert abs(by_date["2025-02"]["media_12m"] - (12.15 + 12.25) / 2) < 1e-9
+    assert by_date["2025-01"]["media_12m"] is None
+    assert by_date["2025-02"]["media_12m"] is None
+    # The first honest 12-month mean: Dez/2025 (window = Jan..Dez/2025).
+    vals_2025 = [12.15, 12.25, 11.75, 11.25, 11.25, 11.25,
+                 11.25, 11.25, 11.25, 11.75, 12.25, 12.75]
+    assert abs(by_date["2025-12"]["media_12m"] - (sum(vals_2025) / 12)) < 1e-9
 
 
 def test_flatten_matrix_to_observations_media_12m_crosses_year_boundary():

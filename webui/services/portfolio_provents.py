@@ -715,8 +715,12 @@ def received_total_by_ticker(scope: str) -> dict[str, float]:
 #     lot history lives in the origin's own timeline) — the caller
 #     suppresses the read honestly instead of inventing a number.
 #
-# Result: PM ajustado = (Σ lot cost − Σ lot recv_net) ÷ Σ lot qty —
-# "the real cost after the dividends paid me back" is TRUE PER LOT.
+# Result: PM ajustado = (CUSTO DO LIVRO − Σ recv_net dos lotes
+# sobreviventes) ÷ qty do livro — "the real cost after the dividends
+# paid me back" on the SAME average-cost basis the PM column itself
+# reads (the walk attributes the cash per lot; the basis is the
+# engine's — [v2.1.13] claude 2, the FIFO-basis PM read HIGHER than
+# the book PM right after a dividend).
 _JCP_IRRF = 0.15
 
 _ADJ_CACHE: dict[str, tuple[float, dict[str, dict[str, Any]]]] = {}
@@ -753,11 +757,32 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
             # never pay another account's lots)
             pool: list[dict[str, float]] = []
             ok = True
+            # [v2.1.13] claude 2 — THE ENGINE BASIS rides the walk: the
+            # book's PM is AVERAGE cost, the walk's lots are FIFO —
+            # computing pm_adj from the FIFO lots made the "adjusted" PM
+            # read HIGHER than the book PM right after a dividend (buy
+            # 100@10 + 100@20, sell 100: the book PM 15,00, the walk
+            # 19,00). The walk now only ATTRIBUTES the received cash to
+            # the surviving lots (its whole purpose); the cost basis is
+            # the engine's own (Σ pm×qty per account — the same number
+            # every other surface calls PM).
+            eng_cost = 0.0
+            eng_qty = 0.0
             for acc in accounts:
                 lots: list[dict[str, float]] = []
                 rows = svc._ticker_ladder(by_acc.get(acc["id"]) or [], tk)
                 if not rows:
                     continue
+                try:
+                    _raw, _sh = svc._replay_for(
+                        acc["id"],
+                        by_acc.get(acc["id"]) or [])
+                    _pos = _raw.get(tk) or {}
+                    if float(_pos.get("qty") or 0.0) > 1e-9:
+                        eng_cost += float(_pos.get("qty") or 0.0)                             * float(_pos.get("pm") or 0.0)
+                        eng_qty += float(_pos.get("qty") or 0.0)
+                except Exception:
+                    pass
                 # the PAID events (entitlement earned AND cash landed)
                 events = [
                     ev for ev in _events(tk)
@@ -854,14 +879,19 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
                 continue
             lots = pool
             qty = math.fsum(lot["q"] for lot in lots) if lots else 0.0
-            cost = math.fsum(lot["q"] * lot["c"] for lot in lots) \
-                if lots else 0.0
             recv = math.fsum(lot["r"] for lot in lots) if lots else 0.0
+            # [v2.1.13] claude 2 — the cost basis reads the ENGINE (the
+            # average-cost book the PM column itself is), the received
+            # cash reads the WALK (the per-lot attribution). The FIFO
+            # lots' own cost never reaches the output again.
+            cost = round(eng_cost, 2) if eng_qty > 1e-9 else 0.0
+            qty = eng_qty if eng_qty > 1e-9 else qty
             pm_adj = ((cost - recv) / qty
                       if qty > 1e-9 and cost - recv > 1e-9 else None)
             yoc_adj = (recv / (cost - recv)
                        if recv and cost - recv > 1e-9 else None)
-            out[tk] = {"ok": bool(lots), "qty": qty, "cost": cost,
+            out[tk] = {"ok": bool(lots) and eng_qty > 1e-9, "qty": qty,
+                       "cost": cost,
                        "recv_net": round(recv, 2), "pm_adj": pm_adj,
                        "yoc_adj": yoc_adj}
     _ADJ_CACHE[scope] = (_time.monotonic(), out)

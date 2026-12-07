@@ -493,16 +493,24 @@ def test_worker_exception_degrades_not_raises(monkeypatch):
 
 def test_second_phase_gets_the_deadline_remainder(monkeypatch):
     """[v2.0.20] openai 1 + mistral K-O1 — ONE whole-call budget: the
-    first phase burning the 15s (a stalled Yahoo) leaves NO fresh
-    allowance for the tail (the TradingView batch is skipped with the
-    honest log line; the tail marks its keys prazo-esgotado). The old
-    code granted each _parallel() its own fresh 15s."""
+    first phase burning the whole budget (a stalled Yahoo) leaves NO
+    fresh allowance for the tail (the TradingView batch is skipped with
+    the honest log line; the tail marks its keys prazo-esgotado). The old
+    code granted each _parallel() its own fresh 15s.
+
+    [v2.1.13] THE SPEED FIX: the test used to burn the REAL 15s budget
+    with a literal sleep(15.5) — the single slowest test in the suite
+    (the user's ask: tests taking really long are not necessary). The
+    budget logic is deadline-agnostic: a 0.25s monkeypatched deadline
+    + a 0.4s stall exercises the identical remainder arithmetic.
+    """
     import time as _time
-    t0 = {"v": None}
+
+    monkeypatch.setattr(live, "_DEADLINE", 0.25)
 
     def stall_yahoo(sym):
-        # burn the whole 15s budget in phase 1
-        _time.sleep(15.5)
+        # burn the WHOLE budget in phase 1 (sleeps past the deadline)
+        _time.sleep(0.40)
         return None, "stalled"
 
     live._cache.clear()
@@ -518,9 +526,10 @@ def test_second_phase_gets_the_deadline_remainder(monkeypatch):
     start = _time.monotonic()
     res = live.quotes(["ibov", "btc"])
     took = _time.monotonic() - start
-    # the CALL returns near its own 15s budget — not 2×15s
+    # the CALL returns near its own budget — not 2× the budget (the old
+    # bug granted phase 2 a fresh allowance)
     assert took < 2 * live._DEADLINE, took
-    # the tail keys degrade (or land via binance on its own 4s call)
+    # the tail keys degrade (prazo-esgotado), never a fresh 4s call
     assert res["status"] == "ok"
     assert "ibov" in res["missing"]
 

@@ -1052,8 +1052,13 @@ class TestAdjustedCostPerLot:
         lot = pp.adjusted_cost_by_ticker("all")["PETR4"]
         assert lot["qty"] == pytest.approx(50.0)                # lot 2 half
         assert lot["recv_net"] == pytest.approx(50.0)           # 1.0 × 50
-        # PM ajustado = (50×20 − 50) ÷ 50 = 19.00
-        assert lot["pm_adj"] == pytest.approx(19.0)
+        # [v2.1.13] claude 2 — THE ENGINE BASIS: the book's PM is
+        # AVERAGE cost (100@10 + 100@20, sell 100 → PM 15,00), so the
+        # honest PM ajustado = (15 × 50 − 50) ÷ 50 = 14.00 (the FIFO
+        # lot basis read 19,00 — HIGHER than the book PM right after a
+        # dividend, the exact bug the round retired).
+        assert lot["pm_adj"] == pytest.approx(14.0)
+        assert lot["cost"] == pytest.approx(750.0)   # 50 × the book PM 15
 
     def test_short_walk_reads_infeasible(self, svc, tmp_path, monkeypatch):
         """A walk that ever goes SHORT has no honest per-lot basis —

@@ -286,6 +286,34 @@ SCHEMA: list[dict[str, Any]] = [
                 "a cotação cruza o alvo. Edite direto na célula da "
                 "tabela (clique na coluna Alvo).",
     },
+    # [v2.1.13] THE MARKET-THRESHOLD RULES (mistral's v2.1.10 review —
+    # the Painel's 🌐 Alertas de mercado card family): conditions over
+    # the SGS macro series and the live quotes chain, a SEPARATE family
+    # from the ⭐ (market conditions, not your own book).
+    {
+        "key": "painel.market_alerts", "section": "Painel",
+        "label": "Alertas de mercado (regras)",
+        "type": "rules", "default": [],
+        "help": "Regras que acendem o cartão 🌐 Alertas de mercado no "
+                "Painel: métrica + operação + valor (ex.: IPCA 12m "
+                "acima de 5; Meta Selic mudou; BOVA11 caiu mais de 3). "
+                "Métricas: as séries SGS (IPCA/IGP-M 12m, Selic, CDI, "
+                "Meta Selic, USD/BRL, EUR/BRL) + cotações "
+                "(quote:BOVA11). Operações: >, ≥, <, ≤, mudou, subiu "
+                "%, caiu %.",
+    },
+    # [v2.1.13] the digest's ONE new state — the last-visit stamp the
+    # what-changed box diffs against (written by the Painel per request;
+    # never edited by hand).
+    {
+        "key": "painel.last_visit", "section": "Painel",
+        "label": "Última visita (carimbo do Painel)",
+        "type": "string", "default": "",
+        "help": "O carimbo da última visita ao Painel — o resumo de "
+                "mudanças no topo da página lê esta data. Escrito "
+                "automaticamente a cada visita; limpar força o resumo "
+                "a tratar a próxima visita como a primeira.",
+    },
     # ── Aparência (cookie-backed — o cookie continua a fonte da verdade) ──
     {
         "key": "ui.theme", "section": "Aparência",
@@ -667,6 +695,55 @@ class SettingsService:
             if len(out) > 200:
                 return False, "Máximo de 200 entradas."
             return True, out
+        if t == "rules":
+            # [v2.1.13] THE MARKET-THRESHOLD RULES (the Painel's 🌐
+            # card): a list of {metric, op, value?, label?} dicts.
+            # Metrics: the SGS whitelist + quote:TICKER; ops: the
+            # comparison + movement set. Invalid rules DROP individually
+            # (never fail the whole save on one bad row); the cap is 40
+            # rules. A comparison op REQUIRES a numeric value; the
+            # movement ops (mudou/subiu/caiu) take the % threshold
+            # (0 = any move).
+            _METRICS = {"ipca_12m", "igpm_12m", "selic_aa", "meta_selic",
+                        "cdi_aa", "usd_brl", "eur_brl"}
+            _OPS = {">", ">=", "<", "<=", "changed", "rose", "fell"}
+            if not isinstance(value, list):
+                return False, "Esperado uma lista de regras."
+            out_r: list[dict[str, Any]] = []
+            for r in value:
+                if not isinstance(r, dict):
+                    continue
+                metric = str(r.get("metric") or "").strip()
+                if metric.startswith("quote:"):
+                    tk = metric[6:].strip().upper()
+                    if not tk or not tk.isalnum() or len(tk) > 12:
+                        continue
+                    metric = "quote:" + tk
+                elif metric not in _METRICS:
+                    continue
+                op = str(r.get("op") or "").strip()
+                if op not in _OPS:
+                    continue
+                label = str(r.get("label") or "").strip()[:60]
+                v = r.get("value")
+                if isinstance(v, str):
+                    v = v.strip().replace(",", ".")
+                try:
+                    fv = float(v) if v not in (None, "") else None
+                except (TypeError, ValueError):
+                    fv = None
+                if op in (">", ">=", "<", "<="):
+                    if fv is None:
+                        continue          # comparison needs a value
+                rule: dict[str, Any] = {"metric": metric, "op": op}
+                if fv is not None:
+                    rule["value"] = round(fv, 4)
+                if label:
+                    rule["label"] = label
+                out_r.append(rule)
+            if len(out_r) > 40:
+                return False, "Máximo de 40 regras."
+            return True, out_r
         if t == "list":
             # [v1.28.3] Ordered list of short strings. Accepts a real list
             # (the dedicated manage UI) or a comma/space-separated string

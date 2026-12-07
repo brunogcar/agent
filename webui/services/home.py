@@ -543,6 +543,13 @@ _ALERT_CATALOG: list[tuple[str, str]] = [
     #  · port — the portfolio's headline numbers (the Carteira's
     #    patrimônio/day/month/cash read, no click into the Carteira)
     ("watch", "⚠️ Alertas dos ⭐"),
+    # [v2.1.13] the round's three cards — the cash calendar (minimax
+    # F1's other half), the MARKET-threshold rules (mistral's v2.1.10
+    # leftover — SEPARATE family from the ⭐) and the insider
+    # cluster-buy (openai+mistral+deepseek, ~90% reuse).
+    ("cash", "📅 Caixa — próximos 30 dias"),
+    ("market", "🌐 Alertas de mercado"),
+    ("insider_cluster", "🏢 Registros de compra (insiders)"),
     ("div_stopped", "⚠️ Proventos que pararam"),
     ("div_heat", "🔥 Proventos ano × mês"),
     ("port", "💼 Carteira (resumo)"),
@@ -1809,6 +1816,15 @@ class HomeService:
             cards.append(HomeService._prov_last_card())
         if "watch" in keys:
             cards.append(HomeService._watch_alert_card())
+        # [v2.1.13] the round's three cards: the 30-day cash calendar,
+        # the market-threshold rules (a family SEPARATE from the ⭐) and
+        # the insider cluster-buy read (REGISTROS DE COMPRA).
+        if "cash" in keys:
+            cards.append(HomeService._cash_agenda_card())
+        if "market" in keys:
+            cards.append(HomeService._market_alert_card())
+        if "insider_cluster" in keys:
+            cards.append(HomeService._insider_cluster_card())
         if "div_stopped" in keys:
             cards.append(HomeService._div_stopped_card())
         if "div_heat" in keys:
@@ -2362,19 +2378,46 @@ class HomeService:
                         else None
                 if (price is not None
                         and isinstance(tgt, (int, float)) and tgt > 0):
+                    # [v2.1.13] claude 1 — THE LEGACY BARE-NUMBER
+                    # CROSSING. Inferring the side from the CURRENT
+                    # close and then testing the side against the same
+                    # close made the two always DISAGREE (a legacy alvo
+                    # fired only at the exact price — 38,00 hit at
+                    # 38,00 and nothing else). A bare number now reads
+                    # as a CROSSING: prev_close on one side of the
+                    # target, the close on the other (or the exact
+                    # level). The {price, dir} shape keeps its own side
+                    # (saved with the target — the go-forward form).
                     if tgtdir is None:
-                        tgtdir = ("acima" if float(tgt) >= price
-                                  else "abaixo")
-                    hit = (price >= float(tgt) - 1e-9 if tgtdir == "acima"
-                           else price <= float(tgt) + 1e-9)
+                        prev = (q or {}).get("prev_close")
+                        prev = (float(prev)
+                                if isinstance(prev, (int, float))
+                                else None)
+                        t = float(tgt)
+                        if prev is not None:
+                            hit = ((prev < t <= price)
+                                   or (prev > t >= price))
+                        else:
+                            hit = abs(price - t) <= 1e-9
+                    else:
+                        hit = (price >= float(tgt) - 1e-9
+                               if tgtdir == "acima"
+                               else price <= float(tgt) + 1e-9)
                     if hit:
-                        dist = price / float(tgt) - 1.0
+                        _t = float(tgt)
+                        # the arrow names the side (the {price,dir}
+                        # target's own; a legacy bare number names the
+                        # side the price CROSSED TO)
+                        _up = (tgtdir == "acima"
+                               if tgtdir is not None
+                               else price >= _t)
+                        dist = price / _t - 1.0
                         items.append({
                             "flag": "🎯",
                             "code": tk,
                             "value_br": "R$ " + fmt_num(price),
-                            "due_br": (f"alvo {fmt_num(float(tgt))} "
-                                       + ("↑" if tgtdir == "acima" else "↓")
+                            "due_br": (f"alvo {fmt_num(_t)} "
+                                       + ("↑" if _up else "↓")
                                        + " · " + fmt_pct(dist)),
                             "sort": (0, -abs(dist), tk),
                         })
@@ -2408,6 +2451,361 @@ class HomeService:
             if not items:
                 card["empty"] = ("Nada por agora — os ⭐ com alvo definido "
                                  "acendem 🎯 quando a cotação chega lá.")
+        except Exception:
+            card["items"] = []
+        return card
+
+    # ── [v2.1.13] THE ROUND'S THREE NEW CARDS ─────────────────────────────
+    #    minimax F1's other half (the 30-day cash calendar over the 💰
+    #    Caixa's own projection walk + the DARFs), mistral's v2.1.10
+    #    leftover (the MARKET-threshold alerts — a family SEPARATE from
+    #    Alertas dos ⭐: market conditions, not your own book) and the
+    #    openai+mistral+deepseek insider cluster-buy (the VLMO DB read
+    #    for held tickers — REGISTROS DE COMPRA, the honest label: the
+    #    VLMO table carries no stable person identifier).
+
+    @staticmethod
+    def _cash_agenda_card() -> dict[str, Any]:
+        """📅 Caixa — próximos 30 dias (minimax F1's other half): every
+        dated cash event of the next 30 days in ONE order — recurrence
+        occurrences (aportes/compras/vendas agendadas), dividend pay
+        dates and the OPEN DARF months — each row carrying the
+        PROJECTED BALANCE after it lands (the 💰 Caixa's own projection
+        walk, 30-day window; the DARF replay rides a 5-min TTL cache —
+        the v2.1.8 grid-stall lesson)."""
+        card: dict[str, Any] = {
+            "key": "cash", "title": "📅 Caixa — próximos 30 dias",
+            "subtitle": "O que entra e o que sai, em ordem",
+            "href": "/webui/carteira",
+            "empty": "Nada datado nos próximos 30 dias — sem "
+                     "proventos com pagamento anunciado, recorrências "
+                     "ou DARFs na janela.",
+            "tooltip": "A agenda de CAIXA dos próximos 30 dias: as "
+                       "ocorrências das recorrências (aportes, "
+                       "retiradas, compras e vendas agendadas), os "
+                       "proventos com data de pagamento anunciada e os "
+                       "DARFs em aberto — cada linha mostra o saldo "
+                       "PROJETADO depois do evento (a mesma conta da "
+                       "Projeção da aba 💰 Caixa). O mínimo negativo é "
+                       "o estouro ANTES de acontecer.",
+            "items": [],
+        }
+        try:
+            from webui.services.portfolio_perf import cash_projection
+            rep = cash_projection("all", days=30, include_darfs=True)
+            if not rep.get("ok"):
+                if rep.get("empty"):
+                    card["empty"] = {
+                        "no_users": "Sem usuários na carteira — crie a "
+                                    "estrutura em 💼 Carteira.",
+                        "no_accounts": "Sem contas na carteira — adicione "
+                                       "uma conta em 💼 Carteira.",
+                        "no_txs": "Sem transações — a agenda nasce com a "
+                                  "primeira carteira.",
+                    }.get(str(rep.get("empty")), card["empty"])
+                return card
+            items: list[dict[str, Any]] = []
+            for r in rep.get("rows") or []:
+                signed = float(r.get("signed") or 0.0)
+                items.append({
+                    "flag": ("💰" if signed >= 0 else "💸"),
+                    "code": str(r.get("label") or "Evento"),
+                    "value_br": str(r.get("signed_br") or "—"),
+                    "due_br": _fmt_date(str(r.get("date") or "")),
+                    "bal_br": str(r.get("balance_br") or "—"),
+                    "signed": True,
+                    "sort": (str(r.get("date") or ""), str(r.get("label") or "")),
+                })
+            card["items"] = items
+            min_bal = rep.get("kpis") or []
+            min_row = next((k for k in min_bal
+                            if "Mínimo" in str(k.get("label") or "")), None)
+            if items:
+                sub = " · ".join(
+                    k.get("value") or "" for k in min_bal
+                    if str(k.get("label") or "").startswith("Saldo"))
+                if min_row is not None:
+                    sub += " · mínimo " + str(min_row.get("value") or "")
+                if sub:
+                    card["subtitle"] = sub
+            if not items:
+                card["empty"] = ("Nada datado nos próximos 30 dias — "
+                                 "proventos anunciados, recorrências e "
+                                 "DARFs aparecem aqui.")
+        except Exception:
+            card["items"] = []
+        return card
+
+    # the market-threshold rules' metric whitelist — the rule form's own
+    # options + the evaluator's dispatch (a rule with an unknown metric
+    # degrades honestly, never errors the card).
+    _MARKET_METRICS: list[tuple[str, str, str]] = [
+        ("ipca_12m", "IPCA acumulado 12m (%)", "sgs"),
+        ("igpm_12m", "IGP-M acumulado 12m (%)", "sgs"),
+        ("selic_aa", "Selic (a.a. %)", "sgs"),
+        ("meta_selic", "Meta Selic (%)", "sgs"),
+        ("cdi_aa", "CDI (a.a. %)", "sgs"),
+        ("usd_brl", "USD/BRL (R$)", "sgs"),
+        ("eur_brl", "EUR/BRL (R$)", "sgs"),
+    ]
+
+    @staticmethod
+    def _market_metric_value(metric: str) -> tuple[float | None,
+                                                   float | None,
+                                                   str]:
+        """(last, previous, unit) for a whitelist metric — None→None when
+        the source is down (the rule degrades to "sem dados", never to a
+        false fire). The SGS reads ride the macro service's own helpers
+        (the rolling 12m acumulado for the inflation indexes, the
+        compounded annualization for the daily rates); the quote:*
+        metrics read the cotahist snapshot (close + prev close — the
+        day's own move)."""
+        try:
+            if metric.startswith("quote:"):
+                tk = metric[6:].strip().upper()
+                snap = _market_snapshot()
+                if not snap or snap.get("status") != "ok":
+                    return None, None, "R$"
+                row = next((r for r in snap.get("symbols", [])
+                            if r.get("ticker") == tk), None)
+                if not row:
+                    return None, None, "R$"
+                last = row.get("close")
+                prev = row.get("prev_close")
+                return (float(last) if isinstance(last, (int, float))
+                        else None,
+                        float(prev) if isinstance(prev, (int, float))
+                        else None, "R$")
+            from webui.services.macro import (
+                CDI_DAILY, EUR_BRL, IGPM_MENSAL, IPCA_MENSAL,
+                META_COPOM, SELIC_DAILY, USD_BRL,
+                _annualize, _observations, _rolling_12m,
+            )
+            code_map = {
+                "ipca_12m": (IPCA_MENSAL, "roll"),
+                "igpm_12m": (IGPM_MENSAL, "roll"),
+                "selic_aa": (SELIC_DAILY, "annualize"),
+                "meta_selic": (META_COPOM, "step"),
+                "cdi_aa": (CDI_DAILY, "annualize"),
+                "usd_brl": (USD_BRL, "last"),
+                "eur_brl": (EUR_BRL, "last"),
+            }
+            entry = code_map.get(metric)
+            if not entry:
+                return None, None, ""
+            code, mode = entry
+            unit = "R$" if mode == "last" else "%"
+            if mode == "roll":
+                obs = _observations(code, rows=400)
+                roll = [v for v in _rolling_12m(obs) if v is not None]
+                if not roll:
+                    return None, None, unit
+                return (float(roll[-1]),
+                        float(roll[-2]) if len(roll) >= 2 else None,
+                        unit)
+            obs = _observations(code, rows=30)
+            vals = [float(o.get("value"))
+                    for o in obs if o.get("value") is not None]
+            if not vals:
+                return None, None, unit
+            if mode == "annualize":
+                last = _annualize(vals[-1])
+                prev = _annualize(vals[-2]) if len(vals) >= 2 else None
+            else:                              # "step" / "last"
+                last = vals[-1]
+                prev = vals[-2] if len(vals) >= 2 else None
+            return (last, prev, unit)
+        except Exception:
+            return None, None, ""
+
+    @staticmethod
+    def _market_alert_card() -> dict[str, Any]:
+        """🌐 Alertas de mercado (mistral's v2.1.10 review — the mislabeled
+        leftover, now its own family): THRESHOLD RULES over the macro
+        series and the live quotes chain ("IPCA 12m > 5%", "Selic mudou",
+        "BOVA11 caiu > 3%") — market CONDITIONS, a SEPARATE card family
+        from Alertas dos ⭐ (the ⭐ card alarms on YOUR OWN book). The
+        rules live in painel.market_alerts (the ⚙️ Configurações form)."""
+        card: dict[str, Any] = {
+            "key": "market", "title": "🌐 Alertas de mercado",
+            "subtitle": "Condições de mercado, não a sua carteira",
+            "href": "/webui/settings",
+            "empty": "Nenhuma regra definida — crie regras em ⚙️ "
+                     "Configurações → Alertas de mercado (ex.: IPCA 12m "
+                     "acima de 5, Selic mudou, BOVA11 caiu mais de 3%).",
+            "tooltip": "Regras de MERCADO sobre as séries do SGS e as "
+                       "cotações (ex.: IPCA 12m acima de 5, Meta Selic "
+                       "mudou, BOVA11 caiu mais de 3%) — uma família "
+                       "SEPARADA dos Alertas dos ⭐ (que lêem o seu "
+                       "livro). Gerencie as regras em ⚙️ Configurações.",
+            "items": [],
+        }
+        try:
+            from webui.services.settings import settings_service
+            rules = settings_service().get("painel.market_alerts") or []
+            if not rules:
+                return card
+            items: list[dict[str, Any]] = []
+            ops = {
+                ">": lambda a, b: a > b,
+                ">=": lambda a, b: a >= b,
+                "<": lambda a, b: a < b,
+                "<=": lambda a, b: a <= b,
+            }
+            for r in rules:
+                metric = str(r.get("metric") or "")
+                op = str(r.get("op") or "")
+                thr = r.get("value")
+                last, prev, unit = HomeService._market_metric_value(metric)
+                name = next((t for m, t, _k
+                             in HomeService._MARKET_METRICS
+                             if m == metric), metric)
+                if metric.startswith("quote:"):
+                    name = metric[6:].upper()
+                # the row label: the user's own label, else the friendly
+                # metric name (never the raw key)
+                label = str(r.get("label") or "") or name
+                fired, why = False, ""
+                if last is None:
+                    # the honest degrade — a rule without data never
+                    # fires and never reads "ok"
+                    items.append({
+                        "flag": "🛰️", "code": label,
+                        "value_br": "—",
+                        "due_br": "sem dados hoje",
+                        "sort": (2, label),
+                    })
+                    continue
+                if op in ops and isinstance(thr, (int, float)):
+                    fired = ops[op](last, float(thr))
+                    why = (f"{name} {fmt_num(last)} "
+                           f"{'>' if op == '>' else op} "
+                           f"{fmt_num(float(thr))}")
+                elif op == "changed" and prev is not None:
+                    fired = abs(last - prev) > 1e-12
+                    why = (f"{name} mudou: "
+                           f"{fmt_num(prev)} → {fmt_num(last)}")
+                elif op in ("rose", "fell") and prev:
+                    try:
+                        var = (last / prev - 1.0) * 100.0
+                    except ZeroDivisionError:
+                        var = 0.0
+                    if op == "rose":
+                        thr_n = float(thr) if isinstance(
+                            thr, (int, float)) else 0.0
+                        fired = var >= thr_n
+                        why = (f"{name} +{fmt_num(var)}% "
+                               f"(≥ {fmt_num(thr_n)}%)")
+                    else:
+                        thr_n = -(float(thr) if isinstance(
+                            thr, (int, float)) else 0.0)
+                        fired = var <= thr_n
+                        why = (f"{name} {fmt_num(var)}% "
+                               f"(≤ {fmt_num(thr_n)}%)")
+                if not fired:
+                    continue
+                items.append({
+                    "flag": "🌐", "code": label,
+                    "value_br": fmt_num(last) + (unit if unit else ""),
+                    "due_br": why,
+                    "sort": (0, label),
+                })
+            items.sort(key=lambda x: x["sort"])
+            del items[12:]
+            card["items"] = items
+            if not items:
+                card["empty"] = ("Nenhuma regra disparando — as "
+                                 "condições definidas não foram "
+                                 "atingidas hoje.")
+        except Exception:
+            card["items"] = []
+        return card
+
+    # the cluster alert's honest constants: the window read (90 days of
+    # declared movements) + the cluster bar (≥3 compra-records in the
+    # SAME week — REGISTROS DE COMPRA, never "N insiders": the VLMO
+    # table carries no stable person identifier)
+    _INSIDER_WINDOW_DAYS = 90
+    _INSIDER_CLUSTER_MIN = 3
+
+    @staticmethod
+    def _insider_cluster_card() -> dict[str, Any]:
+        """🏢 Registros de compra (insiders) — the openai+mistral+deepseek
+        cluster-buy alert: for each HELD ticker, the last
+        _INSIDER_WINDOW_DAYS days of compra-records from the VLMO DB,
+        clustered by week — a "≥N registros de compra na mesma semana"
+        flag (the honest label: REGISTROS DE COMPRA — the VLMO table
+        carries no stable person identifier, so counts are of RECORDS,
+        not of people)."""
+        card: dict[str, Any] = {
+            "key": "insider_cluster",
+            "title": "🏢 Registros de compra (insiders)",
+            "subtitle": "Compras de administradores nos papéis mantidos",
+            "href": "/webui/carteira",
+            "empty": "Nenhum registro de compra de insider nos últimos "
+                     f"{HomeService._INSIDER_WINDOW_DAYS} dias nos "
+                     "papéis mantidos.",
+            "tooltip": "Para cada papel MANTIDO, os REGISTROS DE COMPRA "
+                       "de administradores declarados na VLMO (CVM) nos "
+                       f"últimos {HomeService._INSIDER_WINDOW_DAYS} "
+                       "dias, agrupados por semana: "
+                       f"≥{HomeService._INSIDER_CLUSTER_MIN} registros "
+                       "na mesma semana acendem aqui. O rótulo é "
+                       "REGISTROS, não insiders — a tabela VLMO não "
+                       "identifica a pessoa, então a contagem é de "
+                       "registros declarados.",
+            "items": [],
+        }
+        try:
+            from data_sources.cvm.vlmo.query_engine import (
+                query as _vlmo_q,
+            )
+            today = date.today()
+            window_start = (today
+                            - timedelta(days=HomeService._INSIDER_WINDOW_DAYS)).isoformat()
+            items: list[dict[str, Any]] = []
+            for tk in sorted(HomeService._held_tickers()):
+                try:
+                    res = _vlmo_q(company=tk, limit=200)
+                except Exception:
+                    continue
+                if not isinstance(res, dict) or res.get("status") != "ok":
+                    continue
+                # week-key → [count, volume, first_date]
+                weeks: dict[str, dict[str, Any]] = {}
+                for m in res.get("movements") or []:
+                    tipo = str(m.get("Tipo_Movimentacao") or "").strip()
+                    if not tipo.lower().startswith("compra"):
+                        continue
+                    mov = str(m.get("Data_Movimentacao") or "")[:10]
+                    if not mov or mov < window_start:
+                        continue
+                    try:
+                        d = date.fromisoformat(mov)
+                    except ValueError:
+                        continue
+                    wk = (d - timedelta(days=d.weekday())).isoformat()
+                    w = weeks.setdefault(wk, {"count": 0, "vol": 0.0,
+                                              "first": mov})
+                    w["count"] += 1
+                    try:
+                        w["vol"] += float(m.get("Volume") or 0.0)
+                    except (TypeError, ValueError):
+                        pass
+                for wk, w in weeks.items():
+                    if w["count"] < HomeService._INSIDER_CLUSTER_MIN:
+                        continue
+                    items.append({
+                        "flag": "🏢",
+                        "code": tk,
+                        "value_br": (f"{w['count']} registros · "
+                                     + fmt_brl(w["vol"])),
+                        "due_br": f"semana de {_fmt_date(wk)}",
+                        "sort": (-w["count"], tk, wk),
+                    })
+            items.sort(key=lambda x: x["sort"])
+            del items[12:]
+            card["items"] = items
         except Exception:
             card["items"] = []
         return card
@@ -2684,6 +3082,154 @@ class HomeService:
         # immediately, not after the TTL).
         self._cache_settings: tuple[Any, ...] | None = None
 
+    # ── [v2.1.13] THE WHAT-CHANGED DIGEST ─────────────────────────────────
+    #    The top-of-Painel box answering "what happened while I was away"
+    #    in one glance: proventos ANNOUNCED since the last visit, corporate
+    #    events PROCESSED in the ledger, payments that LANDED inside the
+    #    confirmation window and the day's biggest movers. The ONLY new
+    #    state is the painel.last_visit stamp (one settings key, written
+    #    after each read — the next build diffs against it).
+
+    @staticmethod
+    def _digest(snap: dict | None) -> dict[str, Any]:
+        from datetime import datetime
+        from webui.services.settings import settings_service
+
+        now = datetime.now()
+        now_iso = now.strftime("%Y-%m-%dT%H:%M")
+        stamp = str(settings_service().get("painel.last_visit") or "")
+        since = stamp[:10] if len(stamp) >= 10 else ""
+        today = date.today().isoformat()
+        first = not since
+        groups: list[dict[str, Any]] = []
+
+        held = HomeService._held_tickers()
+        if held and since:
+            # 1) proventos ANNOUNCED for held tickers since the stamp
+            ann: list[dict[str, Any]] = []
+            pay_in: list[dict[str, Any]] = []
+            try:
+                svc = _proventos_service()
+                for tk in sorted(held):
+                    try:
+                        evs = svc.events_for(tk, offline=True)
+                    except Exception:
+                        continue
+                    for ev in evs:
+                        rate = ev.get("rate")
+                        ap = str(ev.get("approved_on") or "")[:10]
+                        pd_ = str(ev.get("pay_date") or "")[:10]
+                        ex = str(ev.get("ex_date") or "")[:10]
+                        if (rate is not None and ap and since <= ap
+                                and ap <= today):
+                            ann.append((ap, tk, rate,
+                                        str(ev.get("type_key") or "")))
+                        if (rate is not None and pd_ and since <= pd_
+                                and pd_ <= today and (not ex or ex <= today)):
+                            pay_in.append((pd_, tk, rate,
+                                           str(ev.get("type_key") or "")))
+            except Exception:
+                pass
+            ann.sort(key=lambda x: (x[0], x[1]))
+            pay_in.sort(key=lambda x: (x[0], x[1]))
+            if ann[:5]:
+                groups.append({
+                    "flag": "💰", "title": "Proventos anunciados",
+                    "note": f"desde {_fmt_date(since)}",
+                    "items": [{"code": tk,
+                               "value_br": "R$ " + fmt_num(
+                                   float(r), decimals=6
+                                   if float(r) < 1 else 4),
+                               "due_br": _fmt_date(ap)}
+                              for ap, tk, r, _t in ann[:5]]
+                              + ([{"more": len(ann) - 5}] if len(ann) > 5
+                                 else []),
+                })
+            if pay_in[:5]:
+                groups.append({
+                    "flag": "✅", "title": "Pagamentos na janela",
+                    "note": "conferir se caíram na conta",
+                    "items": [{"code": tk,
+                               "value_br": "R$ " + fmt_num(
+                                   float(r), decimals=6
+                                   if float(r) < 1 else 4),
+                               "due_br": _fmt_date(pd_)}
+                              for pd_, tk, r, _t in pay_in[:5]]
+                              + ([{"more": len(pay_in) - 5}]
+                                 if len(pay_in) > 5 else []),
+                })
+
+        # 2) corporate events PROCESSED in the ledger since the stamp
+        if since:
+            try:
+                from webui.services.portfolio import portfolio_service
+                psnap = portfolio_service()._snapshot()
+                corps = []
+                for t in psnap.get("txs") or []:
+                    d = str(t.get("date") or "")[:10]
+                    if (t.get("type") == "corp" and d
+                            and since < d <= today):
+                        tk = str(t.get("ticker") or "")
+                        act = str((t.get("meta") or {}).get("action")
+                                  or t.get("action") or "")
+                        factor = (t.get("meta") or {}).get("factor")
+                        corps.append((d, tk, act, factor))
+                corps.sort(key=lambda x: (x[0], x[1]))
+                if corps[:5]:
+                    groups.append({
+                        "flag": "🏢", "title": "Eventos corporativos",
+                        "note": "processados no livro",
+                        "items": [{"code": tk,
+                                   "value_br": (act or "evento")
+                                       + (f" ×{factor}" if factor else ""),
+                                   "due_br": _fmt_date(d)}
+                                  for d, tk, act, factor in corps[:5]]
+                                  + ([{"more": len(corps) - 5}]
+                                     if len(corps) > 5 else []),
+                    })
+            except Exception:
+                pass
+
+        # 3) the day's biggest movers (a DAY read, not since-visit)
+        try:
+            if snap and snap.get("status") == "ok":
+                movers = []
+                for r in snap.get("symbols") or []:
+                    try:
+                        c = float(r.get("close") or 0)
+                        p = float(r.get("prev_close") or 0)
+                    except (TypeError, ValueError):
+                        continue
+                    if c <= 0 or p <= 0:
+                        continue
+                    if abs(c / p - 1.0) <= 1e-9:
+                        continue        # a no-move is not a mover
+                    movers.append((abs(c / p - 1.0), c / p - 1.0,
+                                    str(r.get("ticker") or "")))
+                movers.sort(reverse=True)
+                if movers[:3]:
+                    groups.append({
+                        "flag": "📈", "title": "Os maiores do dia",
+                        "note": "variação vs fechamento anterior",
+                        "items": [{"code": tk,
+                                   "value_br": fmt_pct(var),
+                                   "due_br": ""}
+                                  for _a, var, tk in movers[:3]],
+                    })
+        except Exception:
+            pass
+
+        out: dict[str, Any] = {"since": stamp, "generated": now_iso,
+                              "groups": groups}
+        if first:
+            out["first"] = True
+        try:
+            settings_service().update(
+                {"painel.last_visit": now_iso})
+        except Exception:
+            pass
+        return out
+
     def overview(self) -> dict[str, Any]:
         """One call, one screen: THE GRID — every widget on one flat
         layout (macro KPIs + ticker cards + ranking cards + alert
@@ -2707,12 +3253,29 @@ class HomeService:
             if (self._cache is not None
                     and current == self._cache_settings
                     and time.monotonic() - self._cached_at < current[1]):
-                return self._cache
+                # [v2.1.13] the digest rides EVERY answer (fresh per
+                # request — the memo-hit path included; see the note by
+                # the miss path)
+                try:
+                    fresh = dict(self._cache)
+                    fresh["digest"] = self._digest(_market_snapshot())
+                    return fresh
+                except Exception:
+                    return self._cache
             payload = self._compute()
             self._cache = payload
             self._cached_at = time.monotonic()
             self._cache_settings = current
-            return payload
+            # [v2.1.13] the what-changed digest is computed OUTSIDE the
+            # memo: fresh per REQUEST (the "since" is the previous
+            # visit's stamp — THIS request's read rewrites it, so the
+            # next diff is vs now); the rest of the payload stays cached.
+            try:
+                fresh = dict(payload)
+                fresh["digest"] = self._digest(_market_snapshot())
+                return fresh
+            except Exception:
+                return payload
 
     def bust(self) -> None:
         """[v2.1.1 · the ratio rework] Drop the memo NOW — the DARF
@@ -2801,7 +3364,11 @@ class HomeService:
         alert_all = self._alert_cards(set(alert_keys)) if alert_keys else []
         alert_cards = [c for c in alert_all if c["key"] in alert_keys]
 
-        out: dict[str, Any] = {"status": "ok", "kpis": kpis,
+        # [v2.1.13] the what-changed digest rides the payload (the
+        # top-of-page box — computed against the previous visit's stamp,
+        # which THIS build rewrites: the next diff is vs now)
+        out: dict[str, Any] = {
+            "status": "ok", "kpis": kpis,
                                "kpi_catalog": [{"key": k, "title": t}
                                                 for k, t in _KPI_CATALOG],
                                "ticker_cards": ticker_cards,

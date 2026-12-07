@@ -243,18 +243,19 @@ def test_flatten_matrix_to_observations_acumulado_12m_uses_SUM_full_window():
 
 
 def test_flatten_matrix_to_observations_acumulado_12m_uses_SUM_short_window():
-    """acumulado_12m for the first 11 months uses available months (not None)
-    and uses SUM (NOT AVERAGE).
+    """[v2.0.10] acumulado_12m needs EXACTLY 12 consecutive months — a
+    short window at the start of the series is None (absence, not a
+    partial SUM).
 
-    For Jan/2025: window = [Jan/2025] only -> acumulado_12m = 0.55.
-    For Feb/2025: window = [Jan, Feb] -> SUM = 0.55+0.56.
+    The old test pinned the partial SUMs (0.55 for a 1-month window);
+    the user's local run caught the stale expectation.
     """
     result = parse_matrix_only(SAMPLE_POUPANCA_HTML)
     obs = flatten_matrix_to_observations(result)
     by_date = {o["ref_date"]: o for o in obs}
 
-    assert by_date["2025-01"]["acumulado_12m"] == 0.55
-    assert abs(by_date["2025-02"]["acumulado_12m"] - (0.55 + 0.56)) < 1e-9
+    assert by_date["2025-01"]["acumulado_12m"] is None
+    assert by_date["2025-02"]["acumulado_12m"] is None
 
 
 def test_flatten_matrix_to_observations_acumulado_12m_crosses_year_boundary():

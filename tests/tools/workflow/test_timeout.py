@@ -56,11 +56,16 @@ class TestTimeoutFires:
     """timeout>0 + slow invoke -> timed out error."""
 
     def test_timeout_fires(self, mock_tracer):
-        """timeout=1, graph.invoke sleeps 5s -> result has 'timed out' error."""
+        """timeout=0.2, graph.invoke sleeps 2s -> result has 'timed out' error.
+
+        [v2.1.13] timeout lowered 1 -> 0.2 (join() accepts floats; the old
+        pair cost 2s of pure wall-clock per run — "really long" per the
+        user). The daemon thread keeps sleeping but never blocks the test.
+        """
         mock_research = MagicMock()
         mock_graph = MagicMock()
         def slow_invoke(state):
-            time.sleep(5)
+            time.sleep(2)
             return {"status": "success"}
         mock_graph.invoke.side_effect = slow_invoke
         mock_research.build_research_graph.return_value = mock_graph
@@ -68,18 +73,21 @@ class TestTimeoutFires:
             result = run_workflow(
                 workflow_type="research",
                 goal="test", trace_id="t-timeout-fires",
-                timeout=1,
+                timeout=0.2,
             )
         assert result["status"] == "failed"
         assert "timed out" in result["error"].lower()
         assert result["trace_id"] == "t-timeout-fires"
 
     def test_timeout_saves_checkpoint(self, mock_tracer):
-        """timeout=1, slow invoke -> save_checkpoint called with node='timeout'."""
+        """timeout=0.2, slow invoke -> save_checkpoint called with node='timeout'.
+
+        [v2.1.13] Same 1 -> 0.2 lowering as test_timeout_fires.
+        """
         mock_research = MagicMock()
         mock_graph = MagicMock()
         def slow_invoke(state):
-            time.sleep(5)
+            time.sleep(2)
             return {"status": "success"}
         mock_graph.invoke.side_effect = slow_invoke
         mock_research.build_research_graph.return_value = mock_graph
@@ -88,7 +96,7 @@ class TestTimeoutFires:
             result = run_workflow(
                 workflow_type="research",
                 goal="test", trace_id="t-timeout-save",
-                timeout=1,
+                timeout=0.2,
             )
         assert result["status"] == "failed"
         mock_save.assert_called()

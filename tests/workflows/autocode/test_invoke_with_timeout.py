@@ -27,13 +27,15 @@ class TestInvokeWithTimeout:
             mock_graph = MagicMock()
             # Simulate a slow invoke that exceeds timeout
             def slow_invoke(state):
-                time.sleep(10)
+                time.sleep(2)
                 return {"status": "success"}
             mock_graph.invoke.side_effect = slow_invoke
             mock_gg.return_value = mock_graph
             with patch("workflows.autocode_impl.graph.request_cancellation") as mock_cancel:
                 with patch("core.config.cfg") as mock_cfg:
-                    mock_cfg.autocode_graph_timeout = 1
+                    # [v2.1.13] 1 -> 0.2 (join() accepts floats — the old
+                    # pair cost 2s of pure wall-clock per run)
+                    mock_cfg.autocode_graph_timeout = 0.2
                     mock_cfg.autocode_adaptive_timeout = False
                     result = invoke_with_timeout({"trace_id": "t1"})
                 assert "timed out" in result["error"].lower()

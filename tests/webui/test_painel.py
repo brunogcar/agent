@@ -1372,6 +1372,11 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
         ("alert:prov", "alert", "medium"),
         ("alert:prov_last", "alert", "medium"),
         ("alert:watch", "alert", "medium"),
+        # [v2.1.13] the round's three cards (cash calendar · market
+        # rules · insider cluster-buy)
+        ("alert:cash", "alert", "medium"),
+        ("alert:market", "alert", "medium"),
+        ("alert:insider_cluster", "alert", "medium"),
         ("alert:div_stopped", "alert", "medium"),
         ("alert:div_heat", "alert", "medium"),
         ("alert:port", "alert", "medium"),
@@ -1388,22 +1393,31 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     # [v2.1.4] the two 📅 TABBED cards seed at 3 row units (the tab bar
     # + the 5 compact rows fit whole — "make it fit on that box"); the
     # DARF card keeps the 2.
+    # [v2.1.13] + the round's three alert cards (cash · market ·
+    # insider_cluster) — every entry seeds unplaced at the alert band's
+    # own 2-row height.
     assert [(e["row"], e["col"]) for e in lay] == [
         (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
-        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]
+        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
+        (0, 0)]
     assert [e["height"] for e in lay] == [
-        1, 1, 3, 4.5, 4.5, 3, 3, 2, 2, 3, 3]
+        1, 1, 3, 4.5, 4.5, 3, 3, 2, 2, 2, 2, 2, 3, 3]
     # the alert family rides the payload (the two proventos cards
     # seed in, their empty states render in this isolated fixture —
     # offline + shared, no network ever on the grid path) + the
     # [v2.1.10] four (their empty states in this fixture too)
     # + catalog
     assert [c["key"] for c in out["alert_cards"]] == [
-        "prov", "prov_last", "watch", "div_stopped", "div_heat", "port"]
+        "prov", "prov_last", "watch", "cash", "market",
+        "insider_cluster", "div_stopped", "div_heat", "port"]
     assert out["alert_catalog"] == [
         {"key": "prov", "title": "📅 Próximos proventos"},
         {"key": "prov_last", "title": "💰 Últimos proventos"},
         {"key": "watch", "title": "⚠️ Alertas dos ⭐"},
+        {"key": "cash", "title": "📅 Caixa — próximos 30 dias"},
+        {"key": "market", "title": "🌐 Alertas de mercado"},
+        {"key": "insider_cluster",
+         "title": "🏢 Registros de compra (insiders)"},
         {"key": "div_stopped", "title": "⚠️ Proventos que pararam"},
         {"key": "div_heat", "title": "🔥 Proventos ano × mês"},
         {"key": "port", "title": "💼 Carteira (resumo)"}]
@@ -1447,7 +1461,8 @@ def test_v219_retired_alert_widgets_leave_the_grid(tmp_path, monkeypatch):
     # [v2.1.10] the catalog grew the round's four cards (the retired
     # dfp/dfp_last ids still never resolve)
     assert [c["key"] for c in out["alert_catalog"]] == [
-        "prov", "prov_last", "watch", "div_stopped", "div_heat", "port"]
+        "prov", "prov_last", "watch", "cash", "market",
+        "insider_cluster", "div_stopped", "div_heat", "port"]
     assert all(c["key"] not in ("darfs", "dfp", "dfp_last")
                for c in out["alert_catalog"])
 
@@ -1869,3 +1884,255 @@ class _FixedEventsSvc:
 
     def events_for(self, tk, offline=False):
         return list(self.by_ticker.get(tk, []))
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM the v2.1.13 round — the three new cards (cash calendar · market
+# rules · insider cluster-buy) + the what-changed digest.
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2113CashAgendaCard:
+    """📅 Caixa — próximos 30 dias (minimax F1's other half): every
+    dated cash event with the projected balance after each (the 💰
+    Caixa's own projection walk, 30-day window)."""
+
+    def test_catalog_entry(self):
+        from webui.services.home import _ALERT_CATALOG
+        keys = [k for k, _t in _ALERT_CATALOG]
+        assert "cash" in keys and "market" in keys \
+            and "insider_cluster" in keys
+
+    def test_empty_book_reads_the_honest_empty(self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        card = homemod.HomeService._cash_agenda_card()
+        assert card["key"] == "cash"
+        assert card["items"] == []
+        assert "carteira" in card["empty"].lower() \
+            or "30 dias" in card["empty"]
+
+    def test_a_dated_payment_walks_with_the_balance(self, svc, tmp_path,
+                                                    monkeypatch):
+        """A future-dated provento payment lands as a row carrying the
+        projected balance AFTER it (the walk's running read)."""
+        from datetime import date, timedelta
+        from tests.webui.conftest import _isolated_settings, _seed, _tx
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]           # 100 PETR4 @ 10
+        # the card imports cash_projection at call time — patch the
+        # portfolio_perf module's own function (the one import reads)
+        from webui.services import portfolio_perf
+        monkeypatch.setattr(portfolio_perf, "cash_projection",
+                            lambda scope, days=90, include_darfs=False: {
+                                "ok": True,
+                                "rows": [{"date": (date.today()
+                                                   + timedelta(days=5)
+                                                   ).isoformat(),
+                                          "date_br": "05/12/2026",
+                                          "label": "Provento PETR4",
+                                          "signed_br": "+R$ 100,00",
+                                          "signed": 100.0,
+                                          "balance_br": "R$ 100,00",
+                                          "balance": 100.0,
+                                          "estimated": False}],
+                                "kpis": [{"label": "Saldo atual",
+                                          "value": "R$ 0,00"},
+                                         {"label": "Saldo projetado (30d)",
+                                          "value": "R$ 100,00"}]})
+        card = homemod.HomeService._cash_agenda_card()
+        assert card["items"], "the dated payment should walk"
+        row = card["items"][0]
+        assert row["code"] == "Provento PETR4"
+        assert row["bal_br"] == "R$ 100,00"
+
+
+class TestV2113MarketAlertsCard:
+    """🌐 Alertas de mercado — THRESHOLD RULES over SGS + quotes (a
+    SEPARATE family from the ⭐: market conditions, not your own book)."""
+
+    def test_no_rules_reads_the_settings_pointer(self, tmp_path,
+                                                 monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        card = homemod.HomeService._market_alert_card()
+        assert card["key"] == "market"
+        assert card["items"] == []
+        assert "Configura" in card["empty"]
+
+    def test_a_rule_over_a_metric_reads_the_real_value(
+            self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        # a stubbed metric: IPCA 12m at 5.4% (prev 5.1%)
+        monkeypatch.setattr(
+            homemod.HomeService, "_market_metric_value",
+            staticmethod(lambda metric: (
+                {"ipca_12m": (5.4, 5.1, "%")}.get(metric,
+                                                  (None, None, "")))))
+        from webui.services.settings import SettingsService
+        assert SettingsService().update({"painel.market_alerts": [
+            {"metric": "ipca_12m", "op": ">", "value": 5},
+            {"metric": "ipca_12m", "op": "<", "value": 5},
+        ]})["ok"]
+        card = homemod.HomeService._market_alert_card()
+        assert [i["code"] for i in card["items"]] == [
+            "IPCA acumulado 12m (%)"]
+        assert "5,40" in card["items"][0]["value_br"]
+
+    def test_a_changed_rule_reads_the_move(self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        monkeypatch.setattr(
+            homemod.HomeService, "_market_metric_value",
+            staticmethod(lambda metric: (14.75, 14.25, "%")))
+        from webui.services.settings import SettingsService
+        assert SettingsService().update({"painel.market_alerts": [
+            {"metric": "meta_selic", "op": "changed"}]})["ok"]
+        card = homemod.HomeService._market_alert_card()
+        assert card["items"] and "mudou" in card["items"][0]["due_br"]
+
+    def test_a_quote_rule_reads_the_snapshot_fell(
+            self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        monkeypatch.setattr(
+            homemod, "_market_snapshot",
+            lambda: {"status": "ok",
+                     "symbols": [{"ticker": "BOVA11", "close": 100.0,
+                                  "prev_close": 110.0}]})
+        from webui.services.settings import SettingsService
+        assert SettingsService().update({"painel.market_alerts": [
+            {"metric": "quote:BOVA11", "op": "fell", "value": 3}]})["ok"]
+        card = homemod.HomeService._market_alert_card()
+        assert card["items"] and "BOVA11" in card["items"][0]["code"]
+
+    def test_a_downed_source_reads_sem_dados_never_a_false_fire(
+            self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        monkeypatch.setattr(
+            homemod.HomeService, "_market_metric_value",
+            staticmethod(lambda metric: (None, None, "")))
+        from webui.services.settings import SettingsService
+        assert SettingsService().update({"painel.market_alerts": [
+            {"metric": "usd_brl", "op": ">", "value": 6}]})["ok"]
+        card = homemod.HomeService._market_alert_card()
+        assert [i["flag"] for i in card["items"]] == ["🛰️"]
+        assert "sem dados" in card["items"][0]["due_br"]
+
+
+class TestV2113InsiderClusterCard:
+    """🏢 Registros de compra (insiders) — the VLMO compra-records of the
+    HELD tickers clustered by week (the honest label: REGISTROS, never
+    insiders — the VLMO table carries no stable person identifier)."""
+
+    def test_no_book_reads_empty(self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        card = homemod.HomeService._insider_cluster_card()
+        assert card["key"] == "insider_cluster"
+        assert card["items"] == []
+
+    def test_a_weekly_cluster_of_compra_records_fires(
+            self, svc, tmp_path, monkeypatch):
+        from datetime import date, timedelta
+        from tests.webui.conftest import _isolated_settings, _seed, _tx
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]            # PETR4 held
+        d0 = date.today() - timedelta(days=3)
+        movements = [
+            {"Data_Movimentacao": (d0 + timedelta(days=i)).isoformat(),
+             "Tipo_Movimentacao": "Compra à vista", "Tipo_Cargo": "Diretor",
+             "Tipo_Ativo": "Ações", "Quantidade": 1000,
+             "Volume": 30000.0 + i}
+            for i in range(3)
+        ] + [
+            # old (outside the window) + a venda (not a compra)
+            {"Data_Movimentacao": (date.today() - timedelta(days=120)
+                                   ).isoformat(),
+             "Tipo_Movimentacao": "Compra", "Tipo_Cargo": "Diretor",
+             "Tipo_Ativo": "Ações", "Quantidade": 1, "Volume": 30.0},
+            {"Data_Movimentacao": (d0 + timedelta(days=1)).isoformat(),
+             "Tipo_Movimentacao": "Venda", "Tipo_Cargo": "Diretor",
+             "Tipo_Ativo": "Ações", "Quantidade": 1, "Volume": 30.0},
+        ]
+        import webui.services.home as _h
+        monkeypatch.setattr(
+            _h, "HomeService", type(
+                "HS", (homemod.HomeService,), {
+                    "_held_tickers": staticmethod(lambda: {"PETR4"})}))
+        from data_sources.cvm import vlmo as _vl
+        monkeypatch.setattr(
+            _vl.query_engine, "query",
+            lambda company, limit=50, **kw: {
+                "status": "ok", "company": company,
+                "movements": movements})
+        card = _h.HomeService._insider_cluster_card()
+        assert card["items"], "the 3-record weekly cluster should fire"
+        row = card["items"][0]
+        assert row["code"] == "PETR4"
+        assert "3 registros" in row["value_br"]
+        assert "semana de" in row["due_br"]
+
+    def test_two_records_do_not_fire(self, tmp_path, monkeypatch):
+        """The bar is ≥3 in the SAME week — two is noise."""
+        from datetime import date, timedelta
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        import webui.services.home as _h
+        monkeypatch.setattr(
+            _h, "HomeService", type(
+                "HS", (homemod.HomeService,), {
+                    "_held_tickers": staticmethod(lambda: {"PETR4"})}))
+        d0 = date.today() - timedelta(days=2)
+        movements = [
+            {"Data_Movimentacao": (d0 + timedelta(days=i)).isoformat(),
+             "Tipo_Movimentacao": "Compra", "Tipo_Cargo": "Diretor",
+             "Tipo_Ativo": "Ações", "Quantidade": 1, "Volume": 1.0}
+            for i in range(2)
+        ]
+        from data_sources.cvm import vlmo as _vl
+        monkeypatch.setattr(
+            _vl.query_engine, "query",
+            lambda company, limit=50, **kw: {
+                "status": "ok", "company": company,
+                "movements": movements})
+        card = _h.HomeService._insider_cluster_card()
+        assert card["items"] == []
+
+
+class TestV2113Digest:
+    """🕰️ The what-changed digest — computed against the previous
+    visit's stamp (painel.last_visit, the ONLY new state), which each
+    read rewrites."""
+
+    def test_first_visit_flags_itself_and_writes_the_stamp(
+            self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        d = homemod.HomeService._digest(None)
+        assert d["first"] is True
+        assert d["groups"] == []
+        assert d["since"] == ""
+        assert d["generated"], "the stamp writes on every read"
+        from webui.services.settings import SettingsService
+        assert SettingsService().get("painel.last_visit") == d["generated"]
+
+    def test_the_day_movers_group_reads_the_snapshot(self, tmp_path,
+                                                     monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        homemod.HomeService._digest(None)      # write the stamp
+        snap = {"status": "ok", "symbols": [
+            {"ticker": "AAA1", "close": 110.0, "prev_close": 100.0},
+            {"ticker": "BBB2", "close": 90.0, "prev_close": 100.0},
+            {"ticker": "CCC3", "close": 100.0, "prev_close": 100.0},
+        ]}
+        d = homemod.HomeService._digest(snap)
+        titles = [g["title"] for g in d["groups"]]
+        assert "Os maiores do dia" in titles
+        movers = next(g for g in d["groups"]
+                      if g["title"] == "Os maiores do dia")
+        assert [i["code"] for i in movers["items"]] == ["AAA1", "BBB2"]

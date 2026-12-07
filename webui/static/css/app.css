@@ -4525,3 +4525,75 @@ ul.cart-manage-list > li.hm-dragging {
 @media (max-width: 720px) {
   .scr-filter-count { margin-left: 0; width: 100%; }
 }
+
+/* ══ [v2.1.13] THE WHAT-CHANGED DIGEST — the Painel's top-of-page box ══ */
+.home-digest {
+  display: flex; flex-direction: column; gap: 6px;
+  margin: 0 0 14px; padding: 10px 14px;
+  background: var(--color-bg-sec); border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-accent, #0d9488);
+  border-radius: var(--radius-sm); font-size: 12px;
+}
+.home-digest-head { display: flex; align-items: baseline; gap: 8px; }
+.home-digest-title {
+  font-size: 10px; font-weight: 700; letter-spacing: 0.5px;
+  text-transform: uppercase; color: var(--color-text-sec);
+}
+.home-digest-body { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.home-digest-group {
+  display: flex; align-items: baseline; gap: 6px;
+  white-space: nowrap; min-width: 0;
+}
+.home-digest-group-flag { font-size: 13px; }
+.home-digest-group-title { font-weight: 600; color: var(--color-text); }
+.home-digest-group-note { color: var(--color-text-sec); font-size: 11px; }
+.home-digest-items {
+  display: inline-flex; flex-wrap: wrap; gap: 4px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.home-digest-item b { font-weight: 700; }
+.home-digest-item .muted { color: var(--color-text-sec); }
+.home-digest-more {
+  color: var(--color-text-sec); font-size: 11px;
+  border: 1px dashed var(--color-border); border-radius: 999px;
+  padding: 0 7px;
+}
+@media (max-width: 720px) {
+  .home-digest-body { flex-direction: column; }
+  .home-digest-group { white-space: normal; }
+}
+
+/* ── [v2.1.13] the cash agenda's projected-balance cell (one per row,
+   the walk's running read — right-aligned, muted, the value columns
+   stay the story) ── */
+.home-alert-item .alert-bal {
+  margin-left: auto; color: var(--color-text-sec);
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  font-size: 11px; padding-left: 8px;
+}
+
+/* ── [v2.1.13] THE MARKET-RULES editor (the ⚙️ Configurações' form) ── */
+.rules-editor {
+  display: flex; flex-direction: column; gap: 8px;
+  max-width: 640px;
+}
+.rules-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.rule-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 8px; font-size: 12px;
+  background: var(--color-bg-sec);
+  border: 1px solid var(--color-border); border-radius: 999px;
+}
+.rule-chip .rule-del {
+  border: none; background: none; cursor: pointer;
+  color: var(--color-text-sec); font-size: 11px; line-height: 1;
+  padding: 2px;
+}
+.rule-chip .rule-del:hover { color: #ef4444; }
+.rules-empty { font-size: 12px; }
+.rules-add {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+}
+.rules-add .rule-value { flex: 0 1 110px; }
+.rules-hint { font-size: 11px; line-height: 1.4; }
+.set-input-err { border-color: #ef4444 !important; }

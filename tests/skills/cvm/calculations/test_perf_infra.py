@@ -405,11 +405,20 @@ class TestSyncGuard:
     """
 
     def test_ensure_fresh_skips_when_fresh(self, monkeypatch):
-        """Fresh source → no sync called."""
+        """Fresh source → no sync called.
+
+        [v2.1.13] CVM sources ALWAYS get the HEAD check ([v2.1] of the
+        sync guard) — the old test mocked only _source_last_sync, so dfp
+        took a REAL HTTP HEAD (5s timeout each, environment-dependent:
+        403 in restricted sandboxes, passes only on a machine whose local
+        CVM DB is up to date). Mock _cvm_has_new_data_cached → hermetic +
+        instant.
+        """
         from datetime import datetime
         monkeypatch.delenv("CVM_SKIP_SYNC", raising=False)
         recent = datetime.now().isoformat()
         monkeypatch.setattr("skills._base.sync_guard._source_last_sync", lambda s: recent)
+        monkeypatch.setattr("skills._base.sync_guard._cvm_has_new_data_cached", lambda s, y: False)
         sync_called = []
         monkeypatch.setattr("skills._base.sync_guard._trigger_sync",
                             lambda s, company=None, trace_id="": sync_called.append(s) or {"status": "ok", "source": s})
@@ -528,10 +537,13 @@ class TestRouteSyncGuard:
     def test_route_attaches_sync_report(self, monkeypatch):
         """route() with required_sources attaches _sync to result."""
         monkeypatch.delenv("CVM_SKIP_SYNC", raising=False)
-        # [v4] CVM sources use _cvm_has_new_data (HEAD check), not _source_is_stale.
-        # Monkeypatch both so dfp is treated as fresh/no-new-data.
+        # [v4] CVM sources use the HEAD check, not _source_is_stale.
+        # [v2.1.13] The flow calls _cvm_has_new_data_CACHED (the TTL
+        # wrapper) — the old mock targeted the raw _cvm_has_new_data, so the
+        # cached wrapper still took a REAL HTTP HEAD. Mock the wrapper so dfp
+        # is treated as no-new-data: hermetic + instant.
         monkeypatch.setattr("skills._base.sync_guard._source_is_stale", lambda s, h=24: False)
-        monkeypatch.setattr("skills._base.sync_guard._cvm_has_new_data", lambda s, y: False)
+        monkeypatch.setattr("skills._base.sync_guard._cvm_has_new_data_cached", lambda s, y: False)
         from skills._base import make_route, make_registry
         MODES, register_mode = make_registry()
 

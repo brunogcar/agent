@@ -651,8 +651,7 @@ _VLMO_ROWS = [
 ]
 
 
-@pytest.fixture()
-def vlmo_root(tmp_path, monkeypatch):
+def _vlmo_root(tmp_path, monkeypatch):
     from core.config import cfg
     monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
     cvm = tmp_path / "cvm"
@@ -669,6 +668,11 @@ def vlmo_root(tmp_path, monkeypatch):
     v.commit()
     v.close()
     return tmp_path
+
+
+@pytest.fixture()
+def vlmo_root(tmp_path, monkeypatch):
+    return _vlmo_root(tmp_path, monkeypatch)
 
 
 # ── 1. The cargo/tipo color vocabulary ───────────────────────────────────────
@@ -1129,11 +1133,16 @@ class TestDisclosureLag:
             {"Data_Movimentacao": "2026-06-01", "Data_Entrega": "2026-06-02"},
             {"Data_Movimentacao": "2026-05-01", "Data_Entrega": "2026-05-13"},
             {"Data_Movimentacao": "2026-04-01", "Data_Entrega": None},
+            # [v2.1.13] deepseek 5 + mistral 5 — a delivery BEFORE the
+            # declared movement (a corrected date at the source) reads
+            # its OWN bucket now, not "no dia".
+            {"Data_Movimentacao": "2026-06-20", "Data_Entrega": "2026-06-05"},
         ]
         hist = InsiderService()._lag_histogram(movements)
         assert hist is not None
         ds = hist["chart_data"]["data"]["datasets"][0]["data"]
-        assert ds == [1, 1, 0, 0, 1]       # no dia · 1–2 · 3–5 · 6–10 · >10
+        assert ds == [1, 1, 1, 0, 0, 1]
+        # antes · no dia · 1–2 · 3–5 · 6–10 · >10
         assert "entrega" in hist["title"].lower() or "Atraso" in hist["title"]
 
     def test_no_documents_no_histogram(self):
@@ -1143,3 +1152,275 @@ class TestDisclosureLag:
         movements = [{"Data_Movimentacao": "2026-06-01",
                       "Data_Entrega": None}]
         assert InsiderService()._lag_histogram(movements) is None
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM the v2.1.13 review-fix round (openai + deepseek + mistral + claude
+# on v2.1.12) — the shareholders diff's integrity fixes, the freshness
+# stamps, the % basis bridge and the VLMO dedupe.
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2113ChangesBlockFixes:
+
+    def test_the_same_holder_s_two_rows_sum(self):
+        """openai 1 / deepseek 1 / claude G1 — a holder with MULTIPLE
+        rows in one filing (ON + PN) SUMS into one key: the old
+        first-row-wins compared only the smaller row and could miss a
+        real change."""
+        from webui.services.shareholders import ShareholdersService
+        filings = [
+            {"data_referencia": "2026-12-31", "shareholders": [
+                _sh("Dupla ON", "111", 6.0),
+                _sh("Dupla PN", "111", 4.0),      # same doc: 10% TOTAL
+            ]},
+            {"data_referencia": "2025-12-31", "shareholders": [
+                _sh("Dupla ON", "111", 3.0),
+            ]},
+        ]
+        sec = ShareholdersService._changes_block(filings)
+        assert sec is not None
+        row = [r for r in sec["rows"] if r[0]["text"].startswith("Dupla")][0]
+        assert row[1] == "🟢 Aumentou"
+        assert row[3] == "+7,00 p.p."      # (6+4) − 3, not 6 − 3
+
+    def test_the_masked_document_keys_on_visible_digits_plus_name(self):
+        """claude 3 — a masked CPF (***.456.789-**) digits down to
+        "456789", which neither matches the same person's full form nor
+        stays unique between two masked holders. The masked form keys on
+        the visible digits + the normalized name — the same person
+        across filings reads ONE key (a false Saiu+Entrou pair is the
+        bug)."""
+        from webui.services.shareholders import ShareholdersService
+        filings = [
+            {"data_referencia": "2026-12-31", "shareholders": [
+                _sh("Previ", "***.456.789-**", 10.0),
+            ]},
+            {"data_referencia": "2025-12-31", "shareholders": [
+                _sh("PREVI", "123.456.789-01", 8.0),
+            ]},
+        ]
+        # different masked/full forms with DIFFERENT names still read
+        # as distinct keys (the masked key includes the name)
+        sec = ShareholdersService._changes_block(filings)
+        assert sec is not None
+        names = [r[0]["text"] for r in sec["rows"]]
+        assert len(names) == 2
+        assert any("Saiu" in r[1] for r in sec["rows"])
+        assert any("Entrou" in r[1] for r in sec["rows"])
+        # the SAME name in both filings reads ONE key — no pair
+        filings2 = [
+            {"data_referencia": "2026-12-31", "shareholders": [
+                _sh("Previ", "***.456.789-**", 10.0),
+            ]},
+            {"data_referencia": "2025-12-31", "shareholders": [
+                _sh("Previ", "***456789**", 8.0),
+            ]},
+        ]
+        sec2 = ShareholdersService._changes_block(filings2)
+        assert sec2 is not None
+        assert len(sec2["rows"]) == 1
+        assert sec2["rows"][0][3] == "+2,00 p.p."
+
+    def test_entrou_rows_rank_by_their_own_pct(self):
+        """claude 4 — a 12% NEWCOMER ranks ABOVE a +0,10 p.p. mover
+        (the old magnitude parse read Entrou's "—" as 0)."""
+        from webui.services.shareholders import ShareholdersService
+        filings = [
+            {"data_referencia": "2026-12-31", "shareholders": [
+                _sh("Novato Grande", "111", 12.0),
+                _sh("Movimento Pequeno", "222", 10.10),
+            ]},
+            {"data_referencia": "2025-12-31", "shareholders": [
+                _sh("Movimento Pequeno", "222", 10.00),
+                _sh("Saiu Qualquer", "333", 1.0),
+            ]},
+        ]
+        sec = ShareholdersService._changes_block(filings)
+        assert sec is not None
+        assert sec["rows"][0][0]["text"] == "Novato Grande"
+
+    def test_the_dilution_sentence_rides_the_description(self):
+        """deepseek 2 — 'Aumentou/Reduziu' never says whether it was a
+        trade or a dilution; the description now does."""
+        from webui.services.shareholders import ShareholdersService
+        filings = [
+            {"data_referencia": "2026-12-31",
+             "shareholders": [_sh("A", "1", 10.0)]},
+            {"data_referencia": "2025-12-31",
+             "shareholders": [_sh("A", "1", 9.0)]},
+        ]
+        sec = ShareholdersService._changes_block(filings)
+        assert "emissão ou recompra" in sec["description"]
+
+
+def test_v2113_fre_filings_two_distinct_dates(tmp_path, monkeypatch):
+    """mistral 1 — the selection bug: GROUP BY (data_referencia,
+    versao) made a REAPRESENTED filing occupy both slots (v2 + v1 of
+    the SAME reference date), so the changes block diffed a filing
+    against ITSELF. The engine now reads the two latest DISTINCT
+    dates, each at its max versao."""
+    import sqlite3
+    from data_sources.cvm.fre.catalog import SCHEMA_SQL as FRE_SCHEMA
+    root = _vlmo_root(tmp_path, monkeypatch)    # the bridge + the cvm dir
+    cnpj = TEST                        # TEST4's root (the bridge fixture)
+    db = sqlite3.connect(str(root / "cvm" / "fre.db"))
+    db.executescript(FRE_SCHEMA)
+    # the bridge resolves TEST4 → the CNPJ; the FRE's own documentos
+    # table confirms the company has FRE data (the resolution contract)
+    db.execute(
+        """INSERT INTO documentos (id_doc, cnpj, cd_cvm, nome, categ_doc,
+               dt_receb, dt_refer, versao, link_doc, ano_origem)
+           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (1, cnpj, "1023", "TESTE4", "FRE", "2027-02-01", "2026-12-31",
+         2, "", 2027))
+    # two reference dates; the latest carries TWO versions (a
+    # reapresentação) — only the max version counts for that date
+    for ref, ver, doc, pct in [
+            ("2026-12-31", 1, "d261-a", 11.0),
+            ("2026-12-31", 2, "d261-b", 12.0),
+            ("2025-12-31", 1, "d251", 10.0)]:
+        db.execute(
+            """INSERT INTO posicao_acionaria (
+                   cnpj, data_referencia, versao, id_documento,
+                   acionista, cpf_cnpj_acionista, tipo_pessoa,
+                   pct_on, pct_pn, pct_total,
+                   qtd_on, qtd_pn, qtd_total)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (cnpj, ref, ver, doc, "Fundação X", "11122233344", "PJ",
+             None, None, pct, None, None, 1_000_000))
+    db.commit()
+    db.close()
+    from data_sources.cvm.fre.query_engine import shareholders_filings
+    res = shareholders_filings(company="TEST4", filings=2)
+    assert res["status"] == "ok", res
+    fl = res["filings"]
+    assert len(fl) == 2
+    # the two latest DISTINCT dates — NOT v2+v1 of the same one
+    assert fl[0]["data_referencia"] == "2026-12-31"
+    assert fl[0]["versao"] == 2           # the max version
+    assert fl[1]["data_referencia"] == "2025-12-31"
+    # and the diff reads the AMENDED numbers vs the PREVIOUS FILING
+    assert fl[0]["shareholders"][0]["pct_total"] == 12.0
+
+
+def test_v2113_vlmo_max_versao_dedupe(tmp_path, monkeypatch):
+    """claude 5 — the same declared movement re-presented in a v2
+    filing must read ONCE (the max-versao rule the FRE engine already
+    applies), not double-count in the history."""
+    import sqlite3
+    root = _vlmo_root(tmp_path, monkeypatch)
+    cnpj = TEST                        # TEST4's own root (the bridge)
+    db = sqlite3.connect(str(root / "cvm" / "vlmo.db"))
+    for versao in (1, 2):
+        db.execute(
+            """INSERT INTO vlmo_movements (
+                   CNPJ_Companhia, Data_Movimentacao, Tipo_Cargo,
+                   Empresa, Tipo_Movimentacao, Tipo_Ativo, Quantidade,
+                   Preco_Unitario, Volume, Data_Referencia, Versao)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (cnpj, "2026-06-01", "Diretor", "Diretor X", "Compra à vista",
+             "AÇÕES", 1000, 10.0, 10000.0, "2026-06-30", versao))
+    db.commit()
+    db.close()
+    from data_sources.cvm.vlmo.query_engine import query
+    r = query(company="TEST4", limit=50)
+    assert r["status"] == "ok"
+    # the fixture's own rows ride along; MY movement (2026-06-01) reads
+    # ONCE — the v1 copy is gone, the v2 copy stays
+    mine = [m for m in r["movements"]
+            if m.get("Data_Movimentacao") == "2026-06-01"]
+    assert len(mine) == 1, "the re-presented movement must read ONCE"
+
+
+def test_v2113_vlmo_delivery_clamp(tmp_path, monkeypatch):
+    """mistral special-ask 4a — a typo'd early Data_Entrega (> 30 days
+    BEFORE the movement) reads as data quality, not a reaction day: the
+    delivery drops to NULL (the honest "—")."""
+    import sqlite3
+    root = _vlmo_root(tmp_path, monkeypatch)
+    cnpj = TEST
+    mov, ent = "2026-06-01", "2026-03-01"      # 92 days BEFORE
+    db = sqlite3.connect(str(root / "cvm" / "vlmo.db"))
+    db.execute(
+        """INSERT INTO vlmo_movements (
+               CNPJ_Companhia, Data_Movimentacao, Tipo_Cargo, Empresa,
+               Tipo_Movimentacao, Tipo_Ativo, Quantidade,
+               Preco_Unitario, Volume, Data_Referencia, Versao)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (cnpj, mov, "Diretor", "Diretor X", "Compra à vista", "AÇÕES",
+         1000, 10.0, 10000.0, "2026-06-30", 1))
+    db.execute(
+        """INSERT INTO vlmo_documents (
+               CNPJ_Companhia, Data_Referencia, Versao, Data_Entrega)
+           VALUES (?,?,?,?)""",
+        (cnpj, "2026-06-30", 1, ent))
+    db.commit()
+    db.close()
+    from data_sources.cvm.vlmo.query_engine import query
+    r = query(company="TEST4", limit=50)
+    assert r["status"] == "ok"
+    m = r["movements"][0]
+    assert m.get("Data_Entrega") is None, \
+        "a delivery 92 days before the movement is data quality, " \
+        "not a reaction day"
+
+
+def test_v2113_fre_freshness_stamp(monkeypatch):
+    """mistral F5 — the % Free Float KPI's tooltip carries the AGE of
+    the latest FRE ('último FRE ... há N mês(es)'), so annual data
+    stops presenting itself as current."""
+    from datetime import date, timedelta
+    import webui.services.shareholders as shm
+    from webui.services.shareholders import ShareholdersService
+
+    ff = {"status": "ok", "periods": [{
+        "data_referencia": (date.today() - timedelta(days=95)).isoformat(),
+        "pct_on_circulacao": None, "pct_pn_circulacao": None,
+        "pct_total_circulacao": 40.0, "qtd_total_circulacao": None,
+        "qtd_acionistas_pf": 100, "qtd_acionistas_pj": 10,
+        "qtd_acionistas_inst": 2, "data_ultima_assembleia": None}]}
+    monkeypatch.setattr(shm, "_fre_free_float", lambda **k: ff)
+    monkeypatch.setattr(shm, "_fre_shareholders",
+                        lambda **k: {"status": "not_synced"})
+    monkeypatch.setattr(shm, "_dfp_equity_structure",
+                        lambda **k: {"status": "not_synced"})
+    monkeypatch.setattr(shm, "_fre_capital",
+                        lambda **k: {"status": "not_synced"})
+    out = ShareholdersService().overview("PETR4")
+    tip = next(k for k in out["kpis"]
+               if k["label"] == "% Free Float")["tooltip"]
+    assert "último FRE" in tip
+    assert "há 3 mês(es)" in tip
+
+
+def test_v2113_percent_of_free_float_bridge(monkeypatch):
+    """deepseek Part-2 #4 — the holders table carries the BRIDGE
+    column: the declared % of the total ÷ the same filing's % in
+    circulation (the two '100%' bases reconcile in the tooltip)."""
+    import webui.services.shareholders as shm
+    from webui.services.shareholders import ShareholdersService
+    sh = {"status": "ok",
+          "data_referencia": "2026-12-31",
+          "shareholders": [_sh("Previ", "111", 25.0)]}
+    ff = {"status": "ok", "periods": [{
+        "data_referencia": "2026-12-31", "pct_on_circulacao": None,
+        "pct_pn_circulacao": None, "pct_total_circulacao": 62.5,
+        "qtd_total_circulacao": None, "qtd_acionistas_pf": None,
+        "qtd_acionistas_pj": None, "qtd_acionistas_inst": None,
+        "data_ultima_assembleia": None}]}
+    monkeypatch.setattr(shm, "_fre_shareholders", lambda **k: sh)
+    monkeypatch.setattr(shm, "_fre_free_float", lambda **k: ff)
+    monkeypatch.setattr(shm, "_fre_shareholders_filings",
+                        lambda **k: {"status": "not_synced"})
+    monkeypatch.setattr(shm, "_dfp_equity_structure",
+                        lambda **k: {"status": "not_synced"})
+    monkeypatch.setattr(shm, "_fre_capital",
+                        lambda **k: {"status": "not_synced"})
+    out = ShareholdersService().holders("PETR4")
+    sec = next(s for s in out["sections"]
+               if s.get("title", "").startswith("Posição Acionária"))
+    assert any("Free Float" in str(c) for c in sec["columns"])
+    row = sec["rows"][0]
+    cell = row[6]
+    assert cell["text"] == "40,00%"       # 25 ÷ 62,5 × 100
+    assert "62,50%" in cell["tooltip"]

@@ -181,7 +181,15 @@ def _is_sell(tipo: Any) -> bool:
 
 
 def _sentiment(bought: float, sold: float) -> str:
-    """PT-BR sentiment label over the aggregated volumes (24m window)."""
+    """PT-BR sentiment label over the aggregated volumes (24m window).
+    [v2.1.13] claude G4 — the NEUTRAL BAND: "COMPRANDO" for any
+    bought > sold read a R$ 1 net as a conviction call. A ≤ 2% net
+    imbalance is noise — the label stays NEUTRO until the imbalance
+    clears the band."""
+    net = bought - sold
+    base = bought + sold
+    if base > 0 and abs(net) / base <= 0.02:
+        return "NEUTRO"
     if bought > sold:
         return "COMPRANDO"
     if sold > bought:
@@ -239,9 +247,18 @@ class InsiderService:
                     lag = ("hoje" if lag_days == 0
                            else f"+{lag_days}d" if lag_days > 0
                            else f"{lag_days}d")
-                    lag_tip = (f"Declarado {lag_days} dia(s) DEPOIS da "
-                               f"movimentação — o mercado só podia "
-                               f"saber em {_fmt_date(entrega)}.")
+                    # [v2.1.13] mistral 5 — a NEGATIVE lag is a
+                    # data-quality case (a delivery BEFORE the declared
+                    # movement — a corrected date at the source), not a
+                    # contradictory "−5 dia(s) DEPOIS".
+                    lag_tip = ((
+                        "Data de entrega ANTERIOR à movimentação "
+                        "declarada (correção de data na fonte — conferir "
+                        "antes de ler)."
+                        if lag_days < 0 else
+                        f"Declarado {lag_days} dia(s) DEPOIS da "
+                        f"movimentação — o mercado só podia "
+                        f"saber em {_fmt_date(entrega)}."))
                 else:
                     lag_tip = "Data de entrega sem formato legível."
             rows.append([
@@ -371,8 +388,13 @@ class InsiderService:
         3–5, 6–10, > 10) over the fetched movements with both dates.
         None when no movement carries a delivery date (a vlmo.db
         synced without the documents table — the honest skip)."""
-        buckets = ["no dia", "1–2 dias", "3–5 dias", "6–10 dias",
-                   "> 10 dias"]
+        # [v2.1.13] deepseek 5 + mistral 5 — THE NEGATIVE-LAG BUCKET: a
+        # delivery BEFORE the declared movement date (a corrected date in
+        # the source) used to fold into "no dia" while the table's lag
+        # cell showed "−Nd" — the two surfaces disagreed and the
+        # data-quality case disappeared. It reads its own bucket now.
+        buckets = ["antes da movimentação (conferir)", "no dia",
+                   "1–2 dias", "3–5 dias", "6–10 dias", "> 10 dias"]
         counts = [0] * len(buckets)
         n = 0
         for m in movements:
@@ -381,16 +403,18 @@ class InsiderService:
             if lag is None:
                 continue
             n += 1
-            if lag <= 0:
+            if lag < 0:
                 counts[0] += 1
-            elif lag <= 2:
+            elif lag == 0:
                 counts[1] += 1
-            elif lag <= 5:
+            elif lag <= 2:
                 counts[2] += 1
-            elif lag <= 10:
+            elif lag <= 5:
                 counts[3] += 1
-            else:
+            elif lag <= 10:
                 counts[4] += 1
+            else:
+                counts[5] += 1
         if not n:
             return None
         return chart_section(
@@ -403,7 +427,7 @@ class InsiderService:
                         "label": "Movimentações",
                         "data": counts,
                         "backgroundColor": [
-                            "#0d9488", "#f59e0b", "#ea580c",
+                            "#7c3aed", "#0d9488", "#f59e0b", "#ea580c",
                             "#dc2626", "#7f1d1d"][:len(buckets)],
                         "borderWidth": 0,
                     }],
@@ -420,8 +444,13 @@ class InsiderService:
                 "ENTREGUE (o que o mercado podia reagir): a data de "
                 "entrega vem do vlmo_documents (a primeira entrega daquele "
                 "CNPJ + data de referência + versão — uma reapresentação "
-                "não conta como dia de reação). "
-                f"{n} movimentação(ões) com as duas datas na janela exibida."
+                "não conta como dia de reação). A primeira coluna são "
+                "entregas ANTERIORES à data declarada (correção de data "
+                "na fonte — conferir antes de ler). "
+                "[v2.1.13] A janela é a das MOVIMENTAÇÕES exibidas "
+                "(a subaba Movimentações), não a dos 24 meses do gráfico "
+                "mensal ao lado."
+                f" {n} movimentação(ões) com as duas datas na janela."
             ),
         )
 
@@ -556,12 +585,26 @@ class InsiderService:
         if movements:
             m0 = movements[0]
             last_mv = _fmt_date(m0.get("Data_Movimentacao"))
+            # [v2.1.13] mistral F5 — THE VLMO FRESHNESS STAMP: "última
+            # movimentação declarada há Y dias" (how stale is this data?
+            # needs no mental arithmetic).
+            _age_d = None
+            try:
+                from datetime import date as _d
+                _age_d = (_d.today()
+                          - _d.fromisoformat(
+                              str(m0.get("Data_Movimentacao") or "")[:10])).days
+            except ValueError:
+                _age_d = None
             last_tip = (f"{m0.get('Tipo_Movimentacao') or '—'} — "
                         f"{m0.get('Tipo_Cargo') or '—'} · "
                         f"{fmt_int(m0.get('Quantidade'))} "
                         f"{m0.get('Tipo_Ativo') or ''}"
                         + (f" · {fmt_brl(m0.get('Volume'))}"
-                           if m0.get("Volume") is not None else ""))
+                           if m0.get("Volume") is not None else "")
+                        + (f" · última movimentação declarada há "
+                           f"{_age_d} dia(s)" if _age_d is not None
+                           else ""))
         elif monthly:
             last_mv = str(monthly[0].get("month") or "—")
             last_tip = "Mês mais recente com movimentações declaradas."
@@ -573,8 +616,89 @@ class InsiderService:
                 f"Últimas Movimentações ({min(len(movements), _TX_PREVIEW)})",
                 "Preview — a lista completa e o volume acumulado estão na "
                 "subaba Movimentações."))
+        # [v2.1.13] THE CLUSTERS SECTION (deepseek Part-2 #5 — the tab-side
+        # twin of the Painel's cluster card): the compra-records clustered
+        # by WEEK over the last 90 days — "one sale is noise, five buyers
+        # in a week is a signal". The label stays REGISTROS DE COMPRA (the
+        # VLMO table carries no stable person identifier — the Painel
+        # card's own honest rule).
+        try:
+            clusters = self._buy_clusters(movements)
+            if clusters:
+                sections.append(clusters)
+        except Exception:
+            pass
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections}
+
+    # the clusters' own window + bar (aligned with the Painel card's
+    # constants — one read, two surfaces)
+    _CLUSTER_WINDOW_DAYS = 90
+    _CLUSTER_MIN = 3
+
+    def _buy_clusters(self, movements: list[dict]) -> dict[str, Any] | None:
+        """[v2.1.13] The week-bucketed compra-record clusters — a table
+        (Semana | Registros | Volume Total) over the last
+        _CLUSTER_WINDOW_DAYS days, the weeks with ≥ _CLUSTER_MIN
+        compra-records flagged. None when nothing clusters in the
+        window (the section simply does not render)."""
+        from datetime import date as _date, timedelta as _td
+        cutoff = (_date.today()
+                  - _td(days=self._CLUSTER_WINDOW_DAYS)).isoformat()
+        weeks: dict[str, dict[str, Any]] = {}
+        for m in movements or []:
+            if not _is_buy(m.get("Tipo_Movimentacao")):
+                continue
+            d = str(m.get("Data_Movimentacao") or "")[:10]
+            if not d or d < cutoff:
+                continue
+            try:
+                dd = _date.fromisoformat(d)
+            except ValueError:
+                continue
+            wk = (dd - _td(days=dd.weekday())).isoformat()
+            w = weeks.setdefault(wk, {"n": 0, "vol": 0.0})
+            w["n"] += 1
+            try:
+                w["vol"] += float(m.get("Volume") or 0.0)
+            except (TypeError, ValueError):
+                pass
+        if not weeks:
+            return None
+        rows = sorted(weeks.items())
+        cols: list[Any] = [
+            {"text": "Semana",
+             "tooltip": "Semana civil (segunda-feira) dos registros de compra."},
+            {"text": "Registros",
+             "tooltip": "Quantos REGISTROS de compra foram declarados na "
+                        "semana (registros, não pessoas — a VLMO não "
+                        "identifica o declarante)."},
+            {"text": "Volume Total",
+             "tooltip": "Soma dos volumes declarados dos registros de "
+                        "compra da semana (R$)."},
+        ]
+        table_rows: list[list[Any]] = []
+        for wk, w in rows:
+            flag = w["n"] >= self._CLUSTER_MIN
+            table_rows.append([
+                f"{'⚠️ ' if flag else ''}semana de {_fmt_date(wk)}",
+                (f"**{w['n']}" if flag else str(w["n"])),
+                fmt_brl(w["vol"]),
+            ])
+        clustered = [w for _k, w in rows if w["n"] >= self._CLUSTER_MIN]
+        return table_section(
+            "Clusters de compra (semanas)",
+            cols,
+            table_rows,
+            description=(
+                f"Os registros de compra dos últimos "
+                f"{self._CLUSTER_WINDOW_DAYS} dias agrupados por semana "
+                f"civil — {self._CLUSTER_MIN} ou mais registros na mesma "
+                "semana acendem ⚠️ (a leitura é de REGISTROS declarados à "
+                "CVM, não de pessoas: a tabela VLMO não identifica o "
+                "declarante). Um registro é ruído; vários na mesma "
+                "semana é o sinal que vale abrir."),
+        )
 
     # ── 2/4: Movimentações ────────────────────────────────────────────────
 

@@ -123,6 +123,20 @@ def _pct(v: Any) -> str:
     return fmt_pct(v, already_percent=True)
 
 
+def _age_months(iso: str | None) -> int | None:
+    """[v2.1.13] Whole months since an ISO date (None when unparsable) —
+    the FRE/VLMO freshness stamps' own math (mistral F5: "último FRE tem
+    X meses" — how stale is this? needs no mental arithmetic)."""
+    try:
+        from datetime import date as _d
+        d = _d.fromisoformat(str(iso or "")[:10])
+        t = _d.today()
+        return (t.year - d.year) * 12 + (t.month - d.month) - (
+            1 if t.day < d.day else 0)
+    except ValueError:
+        return None
+
+
 def _trunc(s: str, n: int = 26) -> str:
     """Truncate long shareholder names for chart labels / KPI values."""
     s = (s or "").strip()
@@ -157,8 +171,21 @@ class ShareholdersService:
         """[v2.1.12] The diff key between two filings — the NORMALIZED
         CPF/CNPJ (digits only; the FRE stores both masked and raw
         forms). A holder with no document falls back to the normalized
-        name (upper, whitespace-stripped) — never the raw quantity."""
-        d = _re.sub(r"\D", "", str(s.get("cpf_cnpj") or ""))
+        name (upper, whitespace-stripped) — never the raw quantity.
+        [v2.1.13] claude 3 — THE MASKED FORM: a masked document
+        (***.456.789-**) digits down to "456789", which neither matches
+        the same person's full form (12345678900) nor stays unique
+        between two masked holders — the same person read as a false
+        Saiu+Entrou pair. A document carrying * keys on the VISIBLE
+        digits + the normalized name; a full document still keys on
+        the digits alone."""
+        raw = str(s.get("cpf_cnpj") or "")
+        if "*" in raw:
+            d = _re.sub(r"\D", "", raw)
+            n = _re.sub(r"\s+", " ",
+                        str(s.get("acionista") or "").strip().upper())
+            return f"m:{d}|{n}"
+        d = _re.sub(r"\D", "", raw)
         if d:
             return d
         return _re.sub(r"\s+", " ",
@@ -187,26 +214,59 @@ class ShareholdersService:
         if len(filings) < 2:
             return None
         latest, prev = filings[0], filings[1]
-        lmap: dict[str, dict] = {}
-        for s in latest.get("shareholders") or []:
-            k = cls._holder_key(s)
-            if k and k not in lmap:
-                lmap[k] = s
-        pmap: dict[str, dict] = {}
-        for s in prev.get("shareholders") or []:
-            k = cls._holder_key(s)
-            if k and k not in pmap:
-                pmap[k] = s
-        rows: list[list[Any]] = []
+
+        # [v2.1.13] openai 1 + deepseek 1 + claude G1 — AGGREGATE BY KEY,
+        # not first-row-wins: the same holder can ride multiple rows of
+        # one filing (ON + PN rows, amended declarations — the schema's
+        # UNIQUE(id_documento, cpf_cnpj_acionista) makes it rare but not
+        # impossible across the join); the first-row pick compared the
+        # smaller row and missed real changes. The % Total SUMS across
+        # the key's rows (the table's own % Total reads the same sum),
+        # the name reads the first row, and the ON/PN split reads the
+        # key's own rows.
+        def _agg(filing: dict) -> dict[str, dict]:
+            out: dict[str, dict] = {}
+            for s in filing.get("shareholders") or []:
+                k = cls._holder_key(s)
+                if not k:
+                    continue
+                if k not in out:
+                    out[k] = {"name": s.get("acionista"),
+                              "pct": 0.0, "any_pct": False,
+                              "pct_on": 0.0, "pct_pn": 0.0}
+                pt = s.get("pct_total")
+                if isinstance(pt, (int, float)):
+                    out[k]["pct"] += float(pt)
+                    out[k]["any_pct"] = True
+                po, pp = s.get("pct_on"), s.get("pct_pn")
+                if isinstance(po, (int, float)):
+                    out[k]["pct_on"] += float(po)
+                if isinstance(pp, (int, float)):
+                    out[k]["pct_pn"] += float(pp)
+            return out
+
+        lmap = _agg(latest)
+        pmap = _agg(prev)
+        # [v2.1.13] the rows build WITH their sort magnitude (claude 4 —
+        # the old _mag parsed the rendered "—" of Entrou/Saiu rows as 0,
+        # so a 12% NEWCOMER ranked below a +0,10 p.p. mover; the
+        # entered/left rows now sort by their OWN % too).
+        packed: list[tuple[float, list[Any]]] = []
+
+        def _fmt_pp(v: float) -> str:
+            return (f"{abs(v):,.2f}".replace(",", "X")
+                    .replace(".", ",").replace("X", ".")) + " p.p."
+
         for k, s in lmap.items():
             p = pmap.get(k)
-            name = _trunc(str(s.get("acionista") or "—"), 40)
-            pct_now = s.get("pct_total")
+            name = _trunc(str(s.get("name") or "—"), 40)
+            pct_now = s["pct"] if s["any_pct"] else None
             if p is None:
                 # above the declaration threshold now — was below (or
                 # absent) before: ENTERED the declared list
-                rows.append([
-                    {"text": name, "tooltip": str(s.get("acionista") or "")},
+                packed.append((abs(float(pct_now or 0.0)), [
+                    {"text": name,
+                     "tooltip": str(s.get("name") or "")},
                     "🟢 Entrou",
                     _pct(pct_now),
                     "—",
@@ -214,59 +274,59 @@ class ShareholdersService:
                     "referência (antes abaixo do limite de declaração "
                     "ou ausente) — não significa que comprou tudo de "
                     "uma vez.",
-                ])
+                ]))
                 continue
-            pct_was = p.get("pct_total")
-            if (pct_now is None or pct_was is None
-                    or not isinstance(pct_now, (int, float))
-                    or not isinstance(pct_was, (int, float))):
+            pct_was = p["pct"] if p["any_pct"] else None
+            if pct_now is None or pct_was is None:
                 continue        # no honest % on both sides — skip
             d = float(pct_now) - float(pct_was)
             if abs(d) < 0.005:
                 continue        # unchanged — no row
-            rows.append([
-                {"text": name, "tooltip": str(s.get("acionista") or "")},
+            # [v2.1.13] R14 — the CLASS-LEVEL Δ rides the Leitura
+            # tooltip (a holder swapping ON↔PN at constant % Total
+            # reads as "no change" by pct_total alone — the split's own
+            # move is the story there).
+            cls_tip = ""
+            if s["pct_on"] or s["pct_pn"] or p["pct_on"] or p["pct_pn"]:
+                if (s["pct_on"] or s["pct_pn"]) and (p["pct_on"] or p["pct_pn"]):
+                    cls_tip = (f" · % ON: {_pct(p['pct_on'])} → "
+                               f"{_pct(s['pct_on'])} · % PN: "
+                               f"{_pct(p['pct_pn'])} → "
+                               f"{_pct(s['pct_pn'])}")
+            packed.append((abs(d), [
+                {"text": name, "tooltip": str(s.get("name") or "")},
                 ("🟢 Aumentou" if d > 0 else "🔴 Reduziu"),
                 _pct(pct_now),
-                ("+" if d > 0 else "−")
-                + f"{abs(d):,.2f}".replace(",", "X").replace(
-                    ".", ",").replace("X", ".") + " p.p.",
+                ("+" if d > 0 else "−") + _fmt_pp(d),
                 f"% Total: {_pct(pct_was)} → {_pct(pct_now)} "
                 "(variação em pontos percentuais do total de ações "
                 "ON+PN — nunca quantidades absolutas entre "
-                "formulários).",
-            ])
+                "formulários" + cls_tip + ").",
+            ]))
         for k, s in pmap.items():
             if k in lmap:
                 continue
             # in the previous filing, absent now: LEFT the declared
             # list — below the threshold, not "sold everything"
-            rows.append([
-                {"text": _trunc(str(s.get("acionista") or "—"), 40),
-                 "tooltip": str(s.get("acionista") or "")},
+            pct_was = s["pct"] if s["any_pct"] else None
+            packed.append((abs(float(pct_was or 0.0)), [
+                {"text": _trunc(str(s.get("name") or "—"), 40),
+                 "tooltip": str(s.get("name") or "")},
                 "🔴 Saiu",
                 "—",
-                ("−" + f"{float(s['pct_total']):,.2f}".replace(
-                    ",", "X").replace(".", ",").replace("X", ".")
-                 + " p.p.")
-                if isinstance(s.get("pct_total"), (int, float))
-                else "—",
+                (("−" + _fmt_pp(float(pct_was)))
+                 if pct_was is not None else "—"),
                 "saiu da LISTA DECLARADA — o FRE só lista quem está "
                 "acima do próprio limite de declaração: pode ter "
                 "reduzido abaixo do limite, não necessariamente "
                 "vendido tudo.",
-            ])
-        if not rows:
+            ]))
+        if not packed:
             return None
-        # the movers first (biggest |Δ p.p.|), the entered/left after
-        def _mag(r: list) -> float:
-            try:
-                return abs(float(str(r[3]).replace(" p.p.", "")
-                                  .replace("+", "").replace("−", "-")
-                                  .replace(",", ".")))
-            except ValueError:
-                return 0.0
-        rows.sort(key=_mag, reverse=True)
+        # the movers first (biggest |Δ p.p.|), the entered/left by
+        # their own % (never below a real mover)
+        packed.sort(key=lambda t: t[0], reverse=True)
+        rows = [r for _m, r in packed]
         sec = table_section(
             f"Mudanças vs o formulário anterior ({_fmt_date(latest.get('data_referencia'))})",
             ["Acionista", "Situação", "% Total agora", "Δ p.p.", "Leitura"],
@@ -278,10 +338,13 @@ class ShareholdersService:
                 "CPF/CNPJ normalizado: quem entrou, saiu, aumentou ou "
                 "reduziu — a variação em PONTOS PERCENTUAIS do % Total "
                 "(nunca quantidades absolutas: um inplit entre "
-                "formulários fabricaria uma saída em massa). \"Saiu\" "
+                "formulários fabricaria uma saída em massa). Saiu "
                 "significa saiu da LISTA declarada (o FRE só lista "
                 "quem passa do próprio limite de declaração) — não "
-                "significa que vendeu tudo."
+                "significa que vendeu tudo. Uma emissão ou recompra "
+                "entre os formulários também move o % sem negociação "
+                "alguma (diluição — o detentor nem precisou negociar "
+                "para o % mudar)."
             ),
             note=f"{len(rows)} mudança(s) entre {_fmt_date(prev.get('data_referencia'))} "
                  f"e {_fmt_date(latest.get('data_referencia'))} — FRE, "
@@ -492,16 +555,36 @@ class ShareholdersService:
         lag).
         """
         chron = list(periods)          # newest first
-        # the >50% quantity jumps, keyed by the LATER filing of each pair
+        # [v2.1.13] deepseek 3 + mistral 3 + claude G2 — THE HONEST
+        # JUMP DETECTOR: the bar drops to 1,5×/0,667× (a 3:2 inplit reads
+        # 1,5× and the old ≥2× never flagged it) and the WORDING stops
+        # committing to one cause — a follow-on/emissão doubles the
+        # float at least as often as an inplit (economically the OPPOSITE
+        # story). The split read stays split-only when |Δ% Total| < 3 p.p.
+        # (a reclassification moves the %, a split does not); otherwise
+        # the note names both causes.
+        # the jumps, keyed by the LATER filing of each pair
         jumps: dict[str, bool] = {}
         for i in range(len(chron) - 1):
             now_q = chron[i].get("qtd_total_circulacao")
             was_q = chron[i + 1].get("qtd_total_circulacao")
-            if (isinstance(now_q, (int, float)) and now_q
-                    and isinstance(was_q, (int, float)) and was_q
-                    and (now_q / was_q >= 2.0 or now_q / was_q <= 0.5)):
-                jumps[str(chron[i].get("data_referencia") or "")] = True
-        # the latest DATED row's % Total Circ. drop vs the previous one
+            now_p = chron[i].get("pct_total_circulacao")
+            was_p = chron[i + 1].get("pct_total_circulacao")
+            if not (isinstance(now_q, (int, float)) and now_q
+                    and isinstance(was_q, (int, float)) and was_q):
+                continue
+            ratio = now_q / was_q
+            if ratio >= 1.5 or ratio <= 1.0 / 1.5:
+                pct_moved = not (
+                    isinstance(now_p, (int, float))
+                    and isinstance(was_p, (int, float))
+                    and abs(float(now_p) - float(was_p)) < 3.0)
+                jumps[str(chron[i].get("data_referencia") or "")] = pct_moved
+        # the latest DATED row's % Total Circ. move vs the previous one
+        # [v2.1.13] mistral 2 + claude F2 — the real-signal thresholds:
+        # 1 p.p. (the old 0,05 fired on rounding noise — "CAIU" on every
+        # latest row), and the ▲ twin renders too (a float GROWING is as
+        # worth a look as one shrinking).
         drop_tip = ""
         drop_txt = ""
         if len(chron) >= 2:
@@ -510,12 +593,15 @@ class ShareholdersService:
             if (isinstance(now_p, (int, float))
                     and isinstance(was_p, (int, float))):
                 d = float(now_p) - float(was_p)
-                if d < -0.05:
-                    drop_txt = (" ▼ " + f"{abs(d):,.2f}".replace(
+                if abs(d) >= 1.0:
+                    sign = "▼" if d < 0 else "▲"
+                    word = "CAIU" if d < 0 else "SUBIU"
+                    drop_txt = (" " + sign + " " + f"{abs(d):,.2f}".replace(
                         ",", "X").replace(".", ",").replace("X", ".")
                         + " p.p.")
-                    drop_tip = (f"O free float declarado CAIU {abs(d):.2f} "
-                                "pontos percentuais vs o formulário de "
+                    drop_tip = (f"O free float declarado {word} "
+                                f"{abs(d):.2f} pontos percentuais vs o "
+                                "formulário de "
                                 + str(_fmt_date(chron[1].get(
                                     "data_referencia"))) + ".")
         rows: list[list[Any]] = []
@@ -523,12 +609,21 @@ class ShareholdersService:
             key = str(p.get("data_referencia") or "")
             qty_cell: Any = fmt_int(p.get("qtd_total_circulacao"))
             if key in jumps:
+                moved = jumps.get(key)
+                # [v2.1.13] the honest wording: % IMUNE → split-only;
+                # % MOVED → the composition changed (emissão/mudança de
+                # bloco) — never a single-cause claim.
                 qty_cell = {
                     "text": fmt_int(p.get("qtd_total_circulacao")) + " ⚠️",
-                    "tooltip": "Salto > 2× na quantidade em circulação vs o "
-                               "formulário anterior — provável "
-                               "inplit/desdobramento (os % são imunes: sem "
-                               "escala; a quantidade bruta não é)."}
+                    "tooltip": (
+                        "Salto ≥ 1,5× na quantidade em circulação vs o "
+                        "formulário anterior — provável "
+                        + ("inplit/desdobramento (os % são imunes: sem "
+                           "escala; a quantidade bruta não é)."
+                           if not moved
+                           else "EMISSÃO de ações ou mudança de composição "
+                                "do bloco de controle (o % Total Circ. "
+                                "também moveu — um inplit puro não move)."))}
             pct_cell: Any = _pct(p.get("pct_total_circulacao"))
             if drop_txt and p is periods[0]:
                 pct_cell = {
@@ -548,8 +643,8 @@ class ShareholdersService:
         note = (f"{len(periods)} período(s) — FRE, tabela "
                 "distribuicao_capital.")
         if jumps:
-            note += (" ⚠️ Salto(s) ≥ 2× na Qtde Circ. — provável "
-                     "inplit/desdobramento em "
+            note += (" ⚠️ Salto(s) ≥ 1,5× na Qtde Circ. — provável "
+                     "inplit/desdobramento OU emissão de ações em "
                      + ", ".join(_fmt_date(k) for k in jumps if k) + ".")
         sec = table_section(
             "Free Float / Distribuição de Acionistas",
@@ -561,9 +656,10 @@ class ShareholdersService:
                 "Todas as datas de referência do FRE (mais recente "
                 "primeiro). % Circulação = fração das ações da classe em "
                 "mercado (exclui o bloco de controle); Qtde Circ. = ações "
-                "ON+PN em circulação — um salto ≥ 2× entre formulários "
-                "consecutivos lê ⚠️ provável inplit/desdobramento (o "
-                "percentual é imune à escala; a quantidade não é)."
+                "ON+PN em circulação — um salto ≥ 1,5× entre formulários "
+                "consecutivos lê ⚠️ provável inplit/desdobramento ou "
+                "emissão de ações (o percentual é imune à escala; a "
+                "quantidade não é)."
                 + (" A última linha carrega a variação do % Total Circ. vs "
                    "o formulário anterior (▼ = queda)." if drop_txt else "")
             ),
@@ -573,35 +669,62 @@ class ShareholdersService:
         return sec
 
     @staticmethod
-    def _sh_rows(shareholders: list[dict]) -> list[list[Any]]:
+    def _sh_rows(shareholders: list[dict],
+                 ff_pct: float | None = None) -> list[list[Any]]:
         """FRE posição acionária rows — name keeps a tooltip with the full
-        name (names run long); CPF/CNPJ gets the punctuation mask."""
-        return [
-            [{"text": _trunc(s.get("acionista", ""), 40),
-              "tooltip": s.get("acionista", "")},
-             _fmt_cnpj_cpf(s.get("cpf_cnpj")) or "—",
-             s.get("tipo_pessoa") or "—",
-             _pct(s.get("pct_on")),
-             _pct(s.get("pct_pn")),
-             _pct(s.get("pct_total")),
-             fmt_int(s.get("qtd_total")),
-             "Sim" if s.get("controlador") else "Não"]
-            for s in shareholders
-        ]
+        name (names run long); CPF/CNPJ gets the punctuation mask.
+        [v2.1.13] deepseek Part-2 #4 — THE % DO FREE FLOAT BRIDGE: the
+        table's % Total reads the total EMITIDO while the free-float KPIs
+        read the CIRCULAÇÃO — a 25% holder of the total read "40% do free
+        float" with no reconciliation. The bridge column divides the
+        declared % by the same filing's % Total Circ. (both 0–100, so
+        pct/ff×100 is the % of the float), with the two 100%s bridged in
+        the column's own tooltip."""
+        rows: list[list[Any]] = []
+        for s in shareholders:
+            pct = s.get("pct_total")
+            ff_cell: Any = "—"
+            if (ff_pct and isinstance(pct, (int, float))
+                    and ff_pct > 0):
+                ff_cell = {
+                    "text": _pct(float(pct) / ff_pct * 100.0),
+                    "tooltip": f"{_pct(pct)} do total emitido dividido por "
+                               f"{_pct(ff_pct)} em circulação = "
+                               f"{_pct(float(pct) / ff_pct * 100.0)} do "
+                               "free float (os dois 100% são bases "
+                               "diferentes: emitido e circulação)."}
+            rows.append([
+                {"text": _trunc(s.get("acionista", ""), 40),
+                 "tooltip": s.get("acionista", "")},
+                _fmt_cnpj_cpf(s.get("cpf_cnpj")) or "—",
+                s.get("tipo_pessoa") or "—",
+                _pct(s.get("pct_on")),
+                _pct(s.get("pct_pn")),
+                _pct(s.get("pct_total")),
+                ff_cell,
+                fmt_int(s.get("qtd_total")),
+                "Sim" if s.get("controlador") else "Não",
+            ])
+        return rows
 
-    def _sh_table(self, shareholders: list[dict], ref: Any) -> dict[str, Any]:
+    def _sh_table(self, shareholders: list[dict], ref: Any,
+                  ff_pct: float | None = None) -> dict[str, Any]:
         shown = shareholders[:_HOLDERS_CAP]
         sec = table_section(
             "Posição Acionária (FRE)",
             ["Acionista", "CPF/CNPJ", "Tipo", "% ON", "% PN", "% Total",
-             "Qtde Total", "Controlador"],
-            self._sh_rows(shown),
+             "% do Free Float", "Qtde Total", "Controlador"],
+            self._sh_rows(shown, ff_pct),
             description=(
                 "Posição acionária declarada no Formulário de Referência. "
                 "% ON / % PN = fração de CADA CLASSE detida pelo acionista; "
-                "% Total = fração do total de ações (ON+PN). Um mesmo nome "
-                "pode aparecer em mais de uma linha (declarações distintas "
-                "por CPF/CNPJ)."
+                "% Total = fração do total de ações (ON+PN); "
+                "[v2.1.13] % do Free Float = o % Total ÷ a fração em "
+                "circulação do MESMO formulário — o mesmo acionista lido "
+                "nas DUAS bases (os KPIs do topo leem a circulação, a "
+                "coluna % Total lê o emitido). Um mesmo nome pode aparecer "
+                "em mais de uma linha (declarações distintas por "
+                "CPF/CNPJ)."
             ),
             note=(f"Data de referência: {_fmt_date(ref)}. "
                   + (f"Exibindo {len(shown)} de {len(shareholders)} "
@@ -643,8 +766,14 @@ class ShareholdersService:
         dropped = len(shareholders[:5]) - len(top)
         declared = sum(values)
         remainder = round(100.0 - declared, 2)
+        # [v2.1.13] deepseek 7 — the honest label: the remainder slice
+        # absorbs BOTH the non-top-5 declared holders AND the true free
+        # float (two very different things — "Outros / free float = 60%"
+        # could not say which was which). The label names both parts and
+        # the description carries the out-of-top-5 count.
+        out_top5 = max(0, len(shareholders) - 5)
         if remainder > 0.005:
-            names.append("Outros / free float")
+            names.append("Outros acionistas + free float")
             values.append(remainder)
         colors = _DOUGHNUT_COLORS[: len(values)]
         return chart_section(
@@ -665,8 +794,12 @@ class ShareholdersService:
             description=(
                 "Top 5 acionistas por % Total do capital (ON+PN). "
                 + (f"{dropped} acionista(s) do top sem % declarado ficam "
-                   "fora do anel (fatia \"Outros\"). " if dropped else "")
-                + ("A fatia \"Outros / free float\" é o restante até 100%."
+                   "fora do anel (fatia de remanescente). " if dropped else "")
+                + (f"{out_top5} acionista(s) declarado(s) fora do top 5 "
+                   "somam-se ao free float na fatia de remanescente. "
+                   if out_top5 else "")
+                + ("A fatia Outros acionistas + free float é o restante "
+                   "até 100%."
                    if remainder > 0.005 else
                    "Percentuais declarados somam 100% ou mais (declarações "
                    "por classe podem sobrepor) — sem fatia de remanescente.")
@@ -749,11 +882,18 @@ class ShareholdersService:
                     "Maior posição por quantidade declarada (qtd_total), "
                     "excluindo a linha agregada \"Outros\" (free float).")
 
+        # [v2.1.13] mistral F5 — THE FRE FRESHNESS STAMP: the ref
+        # date alone asks for mental arithmetic; the age in months
+        # rides the same tooltip ("último FRE tem X meses" — annual
+        # data stops presenting itself as current).
+        _ff_age = _age_months(latest_ff.get("data_referencia"))
         kpis = [
             kpi("% Free Float", _pct(latest_ff.get("pct_total_circulacao")),
                 "% das ações em circulação (ON+PN) conforme o FRE"
-                + (f" (ref: {ff_ref})." if ff_ref not in ("-", None, "")
-                   else ".")),
+                + (f" (último FRE: {ff_ref}"
+                   + (f" · há {_ff_age} mês(es)" if _ff_age else "")
+                   + ")."
+                   if ff_ref not in ("-", None, "") else ".")),
             kpi("Total Acionistas", fmt_int(total_owners),
                 "Acionistas PF + PJ na última declaração (os "
                 "institucionais já estão dentro dos PJ — orientação "
@@ -790,7 +930,13 @@ class ShareholdersService:
                     from webui.services.portfolio import \
                         portfolio_service as _ps
                     _psvc = _ps()
-                    _psvc._refresh_quotes({tk})
+                    # [v2.1.13] mistral special-ask 3b — the CACHED
+                    # quote, never a refresh in the render path: the
+                    # Governança tab was the only company surface whose
+                    # first paint waited on the live-quote chain (every
+                    # other tab reads svc._quote() from cache; a cold
+                    # chain added seconds to an otherwise pure-SQLite
+                    # tab — the next Painel/company visit warms it).
                     _q = _psvc._quote(tk)
                     _close = (_q.get("close") if _q else None)
                     if _close:
@@ -799,9 +945,12 @@ class ShareholdersService:
                             fmt_brl(float_qty * float(_close)),
                             f"{_pct(_ffp)} do capital × "
                             f"{fmt_int(qtd_total_sh)} ações emitidas × o "
-                            f"último fechamento ({fmt_brl(_close)}) — o "
-                            "valor de mercado em circulação (exclui o "
-                            "bloco de controle e a tesouraria)."))
+                            f"último fechamento sincronizado "
+                            f"({fmt_brl(_close)}) — o valor de mercado em "
+                            "circulação (exclui o bloco de controle; "
+                            "para papéis com mais de uma classe o valor "
+                            "usa o fechamento DESTE papel como aproximação "
+                            "para todas as classes)."))
                         _held = self._held_qty(tk)
                         if _held:
                             _posp = _held / float_qty * 100.0
@@ -1014,7 +1163,16 @@ class ShareholdersService:
             block = self._changes_block(fl["filings"])
             if block:
                 sections.append(block)
-        sections.append(self._sh_table(sh, res.get("data_referencia")))
+        # [v2.1.13] the bridge basis: the same filling's own % Total Circ.
+        # (the Free Float tab's basis — the two "100%"s reconcile)
+        ff_res = _safe(_fre_free_float, company=tk)
+        ff_pct = None
+        if ff_res.get("status") == "ok" and ff_res.get("periods"):
+            _ffp = ff_res["periods"][0].get("pct_total_circulacao")
+            if isinstance(_ffp, (int, float)) and _ffp > 0:
+                ff_pct = float(_ffp)
+        sections.append(self._sh_table(sh, res.get("data_referencia"),
+                                      ff_pct))
         doughnut = self._top5_doughnut(sh)
         if doughnut:
             sections.append(doughnut)

@@ -8,6 +8,21 @@ the gateway won't start. This test catches that early.
 """
 from __future__ import annotations
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_gateway_secret(monkeypatch):
+    """[v2.1.13] Pin the startup-guard inputs regardless of the operator's
+    .env: a production .env (ENV=production) must not hard-stop create_app
+    inside these tests, and a stock one (default secret) must not depend
+    on the dev-flag semantics of the moment.
+    """
+    import core.config as config_mod
+    monkeypatch.setattr(config_mod.cfg, "gateway_secret", "test-secret")
+    monkeypatch.setattr(config_mod.cfg, "env", "development")
+    monkeypatch.setattr(config_mod.cfg, "is_dev", True)
+
 
 def test_create_app_importable():
     """Assert that core.gateway.create_app can be imported (the uvicorn string reference)."""

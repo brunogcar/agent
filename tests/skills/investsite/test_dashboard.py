@@ -71,6 +71,12 @@ def _mock_fetches(monkeypatch):
     monkeypatch.setattr("skills.investsite.modes.indicators.fetch_page", fake_fetch_page)
     monkeypatch.setattr("skills.investsite.modes.events.fetch_page", fake_fetch_page)
     monkeypatch.setattr("skills.investsite.modes.statements.fetch_page", fake_fetch_page)
+    # [v2.1.13] THE SPEED FIX: dashboard() itself fetches the SHARES page
+    # through its own `from skills.investsite.fetcher import fetch_page`
+    # binding — the three patches above never covered it, so every
+    # dashboard test made a REAL network attempt (~1.4s each, and a
+    # flaky dependency on the sandbox's DNS). Mocked like its siblings.
+    monkeypatch.setattr("skills.investsite.modes.dashboard.fetch_page", fake_fetch_page)
     monkeypatch.setattr("skills.investsite.modes.indicators.parse_indicators", fake_parse_indicators)
     monkeypatch.setattr("skills.investsite.modes.events.parse_events", fake_parse_events)
     monkeypatch.setattr("skills.investsite.modes.statements.parse_statement", fake_parse_statement)
@@ -121,6 +127,9 @@ class TestDashboardMode:
         monkeypatch.setattr("skills.investsite.modes.indicators.fetch_page", boom)
         monkeypatch.setattr("skills.investsite.modes.events.fetch_page", boom)
         monkeypatch.setattr("skills.investsite.modes.statements.fetch_page", boom)
+        # [v2.1.13] Same binding the basic-shape fix covered: dashboard()'s
+        # own SHARES fetch must fail fast here too, not hit the network.
+        monkeypatch.setattr("skills.investsite.modes.dashboard.fetch_page", boom)
         r = dashboard(ticker="PETR4")
         assert r["status"] == "ok"
         assert len(r["tabs"]) == 11

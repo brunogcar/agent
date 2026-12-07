@@ -150,18 +150,35 @@ def shareholders_filings(company: str = "", filings: int = 2,
             return {"status": "not_found", "error": not_found_message(company)}
 
         cnpj = cnpjs[0]
-        # the N latest DISTINCT filings (data_referencia, versao), one
-        # id_documento each (newest first) — amended filings resolve to
-        # the highest versao of their reference date
-        doc_rows = conn.execute(
-            """SELECT data_referencia, versao, id_documento
+        # [v2.1.13] mistral 1 — THE TWO-DISTINCT-DATES FIX: the old
+        # GROUP BY (data_referencia, versao) made a REAPRESENTED filing
+        # occupy BOTH slots (v2 then v1 of the same reference date), so
+        # the "Mudanças vs o formulário anterior" block diffed a filing
+        # against ITSELF whenever the latest FRE was re-presented (and
+        # the bare id_documento pick was SQLite-arbitrary per group).
+        # The selection now reads the N latest DISTINCT reference
+        # dates, each resolved to its MAX versao — the amendment rule
+        # shareholders() already applies, at selection level.
+        date_rows = conn.execute(
+            """SELECT data_referencia, MAX(versao) AS versao
                FROM posicao_acionaria
                WHERE cnpj = ?
-               GROUP BY data_referencia, versao
-               ORDER BY data_referencia DESC, versao DESC
+               GROUP BY data_referencia
+               ORDER BY data_referencia DESC
                LIMIT ?""",
             (cnpj, filings),
         ).fetchall()
+        doc_rows = []
+        for dr in date_rows:
+            row = conn.execute(
+                """SELECT data_referencia, versao, id_documento
+                   FROM posicao_acionaria
+                   WHERE cnpj = ? AND data_referencia = ? AND versao = ?
+                   LIMIT 1""",
+                (cnpj, dr["data_referencia"], dr["versao"]),
+            ).fetchone()
+            if row:
+                doc_rows.append(row)
         if not doc_rows:
             return {"status": "not_found",
                     "error": f"No shareholder data found for '{company}'"}

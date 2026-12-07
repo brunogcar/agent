@@ -58,4 +58,5 @@ def test_search_tr_series(sgs_db):
 def test_summary_returns_all_series(sgs_db):
     res = query_engine.summary()
     assert res["status"] == "ok"
-    assert res["count"] == 11
+    # [v2.1.13] 12 series in the catalog (21620 EUR/BRL joined in v2.1.3).
+    assert res["count"] == 12
