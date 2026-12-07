@@ -716,6 +716,10 @@ class SettingsService:
                 metric = str(r.get("metric") or "").strip()
                 if metric.startswith("quote:"):
                     tk = metric[6:].strip().upper()
+                    # [v2.1.13.1] the editor's own placeholder option
+                    # never survives a save (hand-edited settings file).
+                    if tk == "__OTHER__":
+                        continue
                     if not tk or not tk.isalnum() or len(tk) > 12:
                         continue
                     metric = "quote:" + tk

@@ -343,6 +343,18 @@ def browse(
             ).fetchone()
             nome = r["nome"] if r else ""
 
+        # [v2.1.13.1] openai P2 — the UNFILTERED latest delivery: the
+        # header's "última entrega" stamp must read the company's own
+        # newest filing, not the current FILTERED page (an older-year
+        # filter or page 2 used to age the stamp — and an empty filter
+        # result made it vanish). Same cnpj, no facet conditions.
+        latest_row = conn.execute(
+            "SELECT data_entrega FROM eventos WHERE cnpj = ? "
+            "ORDER BY data_entrega DESC, id DESC LIMIT 1", (cnpj,),
+        ).fetchone()
+        latest_data_entrega = (latest_row["data_entrega"]
+                               if latest_row else None)
+
         return {
             "status": "ok",
             "cnpj": cnpj,
@@ -351,6 +363,7 @@ def browse(
             "page": page,
             "pages": pages,
             "per_page": per_page,
+            "latest_data_entrega": latest_data_entrega,
             "events": [{
                 "data_entrega": r["data_entrega"],
                 "data_referencia": r["data_referencia"],

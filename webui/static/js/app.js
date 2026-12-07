@@ -3742,15 +3742,20 @@ function renderIpeEvents(panel, data) {
     ' evento(s) com os filtros atuais</span>' +
     // [v2.1.13] mistral 4 — THE IPE FRESHNESS READ: "no new filings" and
     // "not synced for months" must NOT render identically — the newest
-    // delivery's date + age rides the header (the payload already
-    // carries data_entrega on every event).
+    // delivery's date + age rides the header.
+    // [v2.1.13.1] openai P2 — the stamp reads the payload's UNFILTERED
+    // latest_data_entrega (the company's own newest filing), not the
+    // current filtered/paginated page's events (an older filter or page
+    // 2 used to age it; an empty filter used to hide it).
     (function() {
-      var evs = data.events || [];
-      var last = '';
-      evs.forEach(function(e) {
-        var d = String(e.data_entrega || '').slice(0, 10);
-        if (d > last) last = d;
-      });
+      var last = String(data.latest_data_entrega || '').slice(0, 10);
+      if (!last) {
+        var evs = data.events || [];
+        evs.forEach(function(e) {
+          var d = String(e.data_entrega || '').slice(0, 10);
+          if (d > last) last = d;
+        });
+      }
       if (!last) return '';
       var days = Math.floor((Date.now() - new Date(last + 'T12:00:00').getTime()) / 86400000);
       var age = days <= 0 ? 'hoje' : (days === 1 ? 'há 1 dia' : 'há ' + days + ' dias');
@@ -7409,7 +7414,8 @@ function initSettingsPage() {
         ['selic_aa', 'Selic (a.a. %)'], ['meta_selic', 'Meta Selic (%)'],
         ['cdi_aa', 'CDI (a.a. %)'], ['usd_brl', 'USD/BRL (R$)'],
         ['eur_brl', 'EUR/BRL (R$)'], ['quote:BOVA11', 'BOVA11 (cotação)'],
-        ['quote:SMAL11', 'SMAL11 (cotação)'], ['quote:IVVB11', 'IVVB11 (cotação)']];
+        ['quote:SMAL11', 'SMAL11 (cotação)'], ['quote:IVVB11', 'IVVB11 (cotação)'],
+        ['quote:__other__', 'Outro ticker…']];
       var OPS = [
         ['>', 'acima de'], ['>=', 'acima de ou igual a'],
         ['<', 'abaixo de'], ['<=', 'abaixo de ou igual a'],
@@ -7419,7 +7425,12 @@ function initSettingsPage() {
       var hR = '<div class="rules-editor" data-rules-key="' + esc(s.key) + '">' +
         '<div class="rules-list">' +
         (rules.length ? rules.map(function(r, i) {
-          var mLabel = (METRICS.filter(function(m) { return m[0] === r.metric; })[0] || [r.metric, r.metric])[1];
+          // [v2.1.13.1] a quote:* rule outside the three ETFs reads as
+          // "PETR4 (cotação)", not the raw key
+          var _hit = METRICS.filter(function(m) { return m[0] === r.metric; })[0];
+          var mLabel = _hit ? _hit[1] :
+            (String(r.metric).indexOf('quote:') === 0
+              ? String(r.metric).slice(6) + ' (cotação)' : r.metric);
           var oLabel = (OPS.filter(function(o) { return o[0] === r.op; })[0] || [r.op, r.op])[1];
           var vTxt = (r.value != null ? ' ' + String(r.value).replace('.', ',') : '');
           return '<span class="rule-chip" data-rule-idx="' + i + '">' +
@@ -7434,8 +7445,15 @@ function initSettingsPage() {
         OPS.map(function(o) { return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>'; }).join('') +
         '</select><input type="text" class="set-input rule-value" inputmode="decimal"' +
         ' placeholder="valor" aria-label="Valor" style="max-width:110px">' +
+        // [v2.1.13.1] openai P2 — THE "OUTRO TICKER" CONTROL: the hint
+        // promised quote:PETR4 but no control could type it (the editor
+        // only offered the three ETFs). Selecting the special option
+        // reveals the ticker input; the add builds quote:TICKER itself.
+        '<input type="text" class="set-input rule-ticker" hidden' +
+        ' placeholder="TICKER (ex.: PETR4)" aria-label="Ticker" style="max-width:120px"' +
+        ' maxlength="12">' +
         '<button type="button" class="settings-btn rule-add-btn">➕ Adicionar</button>' +
-        '</div><div class="rules-hint muted">Métricas de cotação aceitam qualquer ticker: edite como quote:SEUTICKER (ex.: quote:PETR4). Valor em % para subiu/caiu (3 = 3%).</div>' +
+        '</div><div class="rules-hint muted">Valor em % para subiu/caiu (3 = 3%). Cotações de QUALQUER papel: escolha "Outro ticker…" e digite (ex.: PETR4, VALE3, MSFT34).</div>' +
         '</div>';
       return hR;
     }
@@ -7593,12 +7611,34 @@ function initSettingsPage() {
         }
       }
       var addBtn = ed.querySelector('.rule-add-btn');
+      // [v2.1.13.1] openai P2 — the "Outro ticker" reveal: the special
+      // option shows/hides the ticker input on change.
+      var mSelEl = ed.querySelector('.rule-metric');
+      var tIn = ed.querySelector('.rule-ticker');
+      function _tkReveal() {
+        if (!mSelEl || !tIn) return;
+        tIn.hidden = mSelEl.value !== 'quote:__other__';
+      }
+      if (mSelEl) mSelEl.addEventListener('change', _tkReveal);
+      if (tIn) tIn.addEventListener('input', function() {
+        tIn.classList.remove('set-input-err');
+      });
       if (addBtn) addBtn.addEventListener('click', function() {
         var mSel = ed.querySelector('.rule-metric');
         var oSel = ed.querySelector('.rule-op');
         var vIn = ed.querySelector('.rule-value');
         var metric = mSel ? mSel.value : '';
         var op = oSel ? oSel.value : '';
+        // the special option resolves to quote:TICKER (uppercase, the
+        // B3 pattern — the honest inline refusal on a bad ticker)
+        if (metric === 'quote:__other__') {
+          var tk = (tIn ? String(tIn.value || '') : '').trim().toUpperCase();
+          if (!/^[A-Z][A-Z0-9]{3,5}\d{1,2}[A-Z]?$/.test(tk)) {
+            if (tIn) { tIn.classList.add('set-input-err'); tIn.focus(); }
+            return;
+          }
+          metric = 'quote:' + tk;
+        }
         var vRaw = vIn ? String(vIn.value || '').trim().replace(',', '.') : '';
         var hasV = vRaw !== '' && isFinite(parseFloat(vRaw));
         // comparisons need a value — the honest inline refusal
@@ -19960,6 +20000,14 @@ function initHomeManage() {
     // home payload — warm from the pane's own load, one fetch cold.
     // [v2.1.0] …and so do the ALERT catalog + the RESOLVED layout
     // (the server's seed when nothing is saved).
+    // [v2.1.13.1] THE STALL FIX: the cold path no longer fetches the
+    // FULL /api/webui/home (a stuck home build — the round's
+    // b3-dividends self-heal — hung the ⚙️ box itself at "Carregando
+    // configurações…", the ONE screen that could disable the offending
+    // card). The catalogs + the resolved layout come from the
+    // LIGHTWEIGHT /api/webui/home/layout (settings reads only), and
+    // the fetch carries a 12s abort so even a dead server opens the
+    // box with the honest retry instead of hanging forever.
     var cat = (window._homeData && window._homeData.card_catalog) || null;
     var kcat = (window._homeData && window._homeData.kpi_catalog) || null;
     var acat = (window._homeData && window._homeData.alert_catalog) || null;
@@ -19971,9 +20019,15 @@ function initHomeManage() {
       if (!st.layout.length && rlayout && rlayout.length) st.layout = rlayout;
       done();
     } else {
-      fetch('/api/webui/home?_t=' + Date.now())
+      var _hmCtl = (typeof AbortController !== 'undefined')
+        ? new AbortController() : null;
+      var _hmTmr = _hmCtl
+        ? setTimeout(function() { _hmCtl.abort(); }, 12000) : null;
+      fetch('/api/webui/home/layout?_t=' + Date.now(),
+            _hmCtl ? { signal: _hmCtl.signal } : {})
         .then(function(r) { return r.json(); })
         .then(function(d) {
+          if (_hmTmr) clearTimeout(_hmTmr);
           st.catalog = d.card_catalog || [];
           st.kpiCatalog = d.kpi_catalog || [];
           st.alertCatalog = d.alert_catalog || [];
@@ -19982,8 +20036,13 @@ function initHomeManage() {
           }
           done();
         })
-        .catch(function() { st.catalog = []; st.kpiCatalog = [];
-                            st.alertCatalog = []; done(); });
+        .catch(function() {
+          if (_hmTmr) clearTimeout(_hmTmr);
+          st.catalog = []; st.kpiCatalog = [];
+          st.alertCatalog = []; st.layout = [];
+          st.loadError = true;
+          done();
+        });
     }
     fetch('/api/webui/portfolio/state?_t=' + Date.now())
       .then(function(r) { return r.json(); })

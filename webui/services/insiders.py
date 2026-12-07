@@ -622,8 +622,16 @@ class InsiderService:
         # in a week is a signal". The label stays REGISTROS DE COMPRA (the
         # VLMO table carries no stable person identifier — the Painel
         # card's own honest rule).
+        # [v2.1.13.1] openai P2 — the clusters read their OWN window now:
+        # the preview's 20 rows understated any ticker with more
+        # movements than that in the 90 days (the weekly counts were
+        # silently capped); a dedicated 400-row read walks the whole
+        # window the section claims to cover.
         try:
-            clusters = self._buy_clusters(movements)
+            hist_all = _safe(_vlmo_query, company=tk, limit=400)
+            _mv_all = (hist_all.get("movements")
+                       if hist_all.get("status") == "ok" else None)
+            clusters = self._buy_clusters(_mv_all or movements)
             if clusters:
                 sections.append(clusters)
         except Exception:
@@ -680,9 +688,12 @@ class InsiderService:
         table_rows: list[list[Any]] = []
         for wk, w in rows:
             flag = w["n"] >= self._CLUSTER_MIN
+            # [v2.1.13.1] mistral's 🟡 — the "**" markdown never renders
+            # (the table cell path escapes text; the ⚠️ in the week cell
+            # already carries the flag): a plain count, no stray "**".
             table_rows.append([
                 f"{'⚠️ ' if flag else ''}semana de {_fmt_date(wk)}",
-                (f"**{w['n']}" if flag else str(w["n"])),
+                str(w["n"]),
                 fmt_brl(w["vol"]),
             ])
         clustered = [w for _k, w in rows if w["n"] >= self._CLUSTER_MIN]

@@ -257,17 +257,47 @@ def _focus_error_payload() -> dict[str, Any]:
            "focus (BCB Focus — Olinda OData) na página Sincronização.")
 
 
+def _macro_freshness(parts: list[dict[str, Any]]) -> str | None:
+    """[v2.1.13.1] mistral F4 + openai P2 — THE MACRO FRESHNESS LINE.
+
+    The client branch has waited since v2.0.10 (``renderMacroSubtab``
+    renders ``data.freshness``; the comment there even says "the
+    per-slug payloads carry it since this round") but no macro payload
+    ever shipped the field — a stale sgs.db presented itself as current
+    data with no "última observação / último sync" cue. Every subtab
+    now wires the same freshness_line() the Painel wears, built from
+    the ref dates each payload already has in hand. A failure answers
+    None (the line is a disclosure, never a blocker)."""
+    try:
+        from webui.services.freshness import freshness_line
+        from skills._freshness import get_freshness
+        return freshness_line(parts, get_freshness())
+    except Exception:
+        return None
+
+
 # ── chart helpers ────────────────────────────────────────────────────────────
 def _line_ds(label: str, data: list[Any], color: str, *,
              dash: bool = False, width: int = 2,
-             point_radius: int = 0) -> dict[str, Any]:
-    """One line dataset (server styling is honored by renderValChart)."""
+             point_radius: int = 0, stepped: bool = False,
+             span_gaps: bool = False) -> dict[str, Any]:
+    """One line dataset (server styling is honored by renderValChart).
+
+    [v2.1.13.1] deepseek P1 + mistral F7 — ``stepped`` (policy-rate
+    steps) and ``span_gaps`` (bridge isolated/forward-filled points)
+    ride the dataset itself; renderValChart copies every dataset key
+    through to Chart.js, so no contract change is needed."""
     ds: dict[str, Any] = {
         "label": label, "data": data,
         "borderColor": color, "backgroundColor": color,
         "borderWidth": width, "pointRadius": point_radius,
         "pointHoverRadius": 4, "tension": 0.25, "fill": False,
     }
+    if stepped:
+        ds["stepped"] = True
+        ds["tension"] = 0.0
+    if span_gaps:
+        ds["spanGaps"] = True
     if dash:
         ds["borderDash"] = [4, 4]
         ds["borderWidth"] = 1
@@ -426,6 +456,13 @@ class MacroService:
         # wear the inflation ladders, the TR keeps its own. A {text,
         # chip} cell (the generic chip-cell contract — the TR row's own
         # shape) paints it.
+        # [v2.1.13.1] deepseek P2 — THE UNIDADE COLUMN + THE DAILY-ROW
+        # FOLD: the old table mixed four units in one "Valor" column
+        # ("0,05%" three rows above "13,42%") and repeated each rate
+        # twice (anualizada + diária). Every row now carries its own
+        # unit, and the daily read folds into the annualized row's
+        # tooltip (the number the user READS names its kind, and the
+        # duplicate rows stop padding the table).
         def _chip_cell(text: str, color: dict | None) -> Any:
             c = _chip(color)
             return {"text": text, "chip": c} if c else text
@@ -434,17 +471,28 @@ class MacroService:
             """A % a.a. level read → the juros ladder cell."""
             return _chip_cell(_pct(v), _juros_color(v))
 
+        def _tip_cell(v: Any, tip: str) -> Any:
+            """A {text, tooltip} cell — the value keeps its unit note."""
+            return {"text": v, "tooltip": tip} if v != "-" else v
+
+        _s_daily = _pct(selic.get("value"), 6) \
+            if selic.get("value") is not None else "-"
+        _c_daily = _pct(cdi.get("value"), 6) \
+            if cdi.get("value") is not None else "-"
+
         rows: list[list[Any]] = []
-        for label, res, fmt in [
+        for label, res, fmt, unit in [
             ("Selic (anualizada)", selic,
-             lambda v: _jcell(_annualize(v))),
-            ("Selic diária", selic, lambda v: _pct(v, 6)),
+             lambda v: _tip_cell(_jcell(_annualize(v)),
+                                 f"Diária: {_s_daily} % a.d. (base 252)"),
+             "% a.a."),
             ("CDI (anualizada)", cdi,
-             lambda v: _jcell(_annualize(v))),
-            ("CDI diária", cdi, lambda v: _pct(v, 6)),
-            ("Meta Selic (Copom)", meta, _jcell),
+             lambda v: _tip_cell(_jcell(_annualize(v)),
+                                 f"Diária: {_c_daily} % a.d. (base 252)"),
+             "% a.a."),
+            ("Meta Selic (Copom)", meta, _jcell, "% a.a."),
             ("IPCA (mês)", ipca,
-             lambda v: _chip_cell(_pct(v), _imes_color(v))),
+             lambda v: _chip_cell(_pct(v), _imes_color(v)), "% a.m."),
             # Synthetic rows for the computed acumulado 12m values —
             # "status": "ok" is REQUIRED (the loop's ok-check is what
             # decides value vs "-"; the None check below still degrades
@@ -452,39 +500,54 @@ class MacroService:
             ("IPCA (acumulado 12m)", {"status": "ok",
                                       "value": ipca_12m,
                                       "ref_date": ipca.get("ref_date")},
-             lambda v: _chip_cell(_pct(v), _iacum_color(v))),
+             lambda v: _chip_cell(_pct(v), _iacum_color(v)), "% 12m"),
             ("IGP-M (mês)", _last(IGPM_MENSAL),
-             lambda v: _chip_cell(_pct(v), _imes_color(v))),
+             lambda v: _chip_cell(_pct(v), _imes_color(v)), "% a.m."),
             ("IGP-M (acumulado 12m)", {"status": "ok",
                                        "value": igpm_12m,
                                        "ref_date": _last(IGPM_MENSAL).get("ref_date")},
-             lambda v: _chip_cell(_pct(v), _iacum_color(v))),
-            ("USD/BRL (ptax)", fx, _brl4),
+             lambda v: _chip_cell(_pct(v), _iacum_color(v)), "% 12m"),
+            ("USD/BRL (ptax)", fx, _brl4, "R$"),
             # [v2.0.13] The TR cell carries the TR's own ladder chip (the
             # user's ask — apply the TR scheme everywhere the TR shows):
             # a {text, chip} cell (the generic chip-cell contract), the
             # range riding the chip's own "Faixa" tooltip.
-            ("TR (Taxa Referencial)", _last(TR_DAILY), _tr_cell),
-            ("Salário mínimo", _last(SALARIO_MIN), _brl2),
+            ("TR (Taxa Referencial)", _last(TR_DAILY), _tr_cell, "%"),
+            ("Salário mínimo", _last(SALARIO_MIN), _brl2, "R$/mês"),
         ]:
             if res.get("status") == "ok" and res.get("value") is not None:
-                rows.append([label, fmt(res["value"]),
+                rows.append([label, fmt(res["value"]), unit,
                              _fmt_date(res.get("ref_date"))])
             else:
-                rows.append([label, "-", "-"])
+                rows.append([label, "-", unit, "-"])
 
         sections = [
             table_section(
                 "Indicadores Atuais",
-                ["Indicador", "Valor", "Data Ref."],
+                ["Indicador", "Valor", "Unidade", "Data Ref."],
                 rows,
-                description="Última observação de cada série — BCB SGS.",
+                description="Última observação de cada série — BCB SGS "
+                            "(a leitura diária da Selic/CDI vai no "
+                            "tooltip da linha anualizada).",
                 note=("Detalhes e histórico por indicador nas abas: "
                       "Juros, Inflação, Câmbio, Atividade, Retorno Real, "
                       "Focus e Curva de Juros."),
             ),
         ]
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.1.13.1] mistral F4 — the freshness line the client branch
+        # has rendered since v2.0.10 (see _macro_freshness).
+        parts = [{"label": "BCB SGS", "sync": "sgs",
+                  "last_obs": str(selic.get("ref_date") or ""),
+                  "monthly": False},
+                 {"label": "IPCA", "sync": "sgs",
+                  "last_obs": str(ipca.get("ref_date") or ""),
+                  "monthly": True},
+                 {"label": "IGP-M", "sync": "sgs",
+                  "last_obs": str(_last(IGPM_MENSAL).get("ref_date")
+                                  or ""),
+                  "monthly": True}]
+        return {"status": "ok", "kpis": kpis, "sections": sections,
+                "freshness": _macro_freshness(parts)}
 
     # ── Juros ───────────────────────────────────────────────────────────────
     def juros(self) -> dict[str, Any]:
@@ -541,9 +604,10 @@ class MacroService:
                 f"Ref: {_fmt_date(m_last.get('ref_date'))}.",
                 _juros_color(m_last.get("value"))),
             tr_kpi,
-            _kpi_chip("Selic acumulada no mês (base 252)",
+            _kpi_chip("Selic acumulada no mês (a.a., base 252)",
                 _pct(a_last.get("value")),
-                "Selic acumulada no mês, anualizada. "
+                "Selic acumulada no mês, anualizada (base 252) — o valor "
+                "é % a.a., não % no mês. "
                 f"Ref: {_fmt_date(a_last.get('ref_date'))}.",
                 _juros_color(a_last.get("value"))),
         ]
@@ -556,19 +620,35 @@ class MacroService:
         by_date_m = {o["ref_date"]: o.get("value")
                      for o in meta.get("observations", [])}
         labels = [o["ref_date"] for o in s_obs]
+        # [v2.1.13.1] deepseek P1 + mistral F7 — THE META FORWARD-FILL +
+        # THE STEP RENDER: the Meta series carries a row only on each
+        # Copom DECISION date, so the exact-date join against Selic's
+        # daily labels left >99% of the meta points None — the chart's
+        # advertised third line was effectively INVISIBLE (and any gap
+        # visually ended it: no spanGaps). A policy rate HOLDS between
+        # meetings: the value carries forward to the next decision and
+        # renders as the STEP it is.
+        m_series: list[Any] = []
+        _last_m: float | None = None
+        for d in labels:
+            v = by_date_m.get(d)
+            if v is not None:
+                _last_m = float(v)
+            m_series.append(_last_m)
         sections.append(_history_chart(
             "Juros básicos — Selic vs CDI vs Meta Copom (% a.a.)",
             [
                 _line_ds("Selic", [_annualize(o.get("value")) for o in s_obs],
-                         _C_SELIC),
+                         _C_SELIC, span_gaps=True),
                 _line_ds("CDI", [_annualize(by_date_c.get(d)) for d in labels],
-                         _C_CDI),
-                _line_ds("Meta Copom", [by_date_m.get(d) for d in labels],
-                         _C_META, width=1),
+                         _C_CDI, span_gaps=True),
+                _line_ds("Meta Copom", m_series,
+                         _C_META, width=1, stepped=True, span_gaps=True),
             ],
             labels, y_title="% a.a.",
             description="Taxas diárias anualizadas (base 252); a Meta Copom "
-                        "é a taxa-alvo (degraus).",
+                        "é a taxa-alvo — degraus vigentes entre reuniões "
+                        "do Copom.",
         ))
 
         # Chart 2 — TR.
@@ -597,19 +677,22 @@ class MacroService:
                                       acum.get("error", "sem dados")))
 
         # Monthly tables — annualized month-end for the % a.d. series.
-        for code, res, label, annualize in [
-            (SELIC_DAILY, selic, "Selic", True),
-            (CDI_DAILY, cdi, "CDI", True),
-            (META_COPOM, meta, "Meta Copom", False),
-            (TR_DAILY, tr, "TR", False),
-            (SELIC_ACUM, acum, "Selic acumulada (base 252)", False),
+        # [v2.1.13.1] deepseek P2 — the SELIC_ACUM table's own unit: the
+        # series is ALREADY annualized (% a.a., base 252) — the old
+        # "Valor (%)" header let "13,42" read as the month's own rate.
+        for code, res, label, annualize, unit in [
+            (SELIC_DAILY, selic, "Selic", True, "% a.a."),
+            (CDI_DAILY, cdi, "CDI", True, "% a.a."),
+            (META_COPOM, meta, "Meta Copom", False, "% a.a."),
+            (TR_DAILY, tr, "TR", False, "%"),
+            (SELIC_ACUM, acum, "Selic acumulada (a.a., base 252)",
+             False, "% a.a."),
         ]:
             if res.get("status") != "ok":
                 continue
             monthly = _month_end_series(res.get("observations", []))[
                 -_MONTHS_TABLE:]
             monthly.reverse()   # newest first
-            unit = "% a.a." if annualize else "%"
             rows = [[_br_month(m["ref_date"]),
                      _pct(_annualize(m["value"]) if annualize else m["value"])]
                     for m in monthly]
@@ -624,7 +707,21 @@ class MacroService:
             # one responsive grid row in valSectionsHtml.
             tbl["layout"] = "side-by-side"
             sections.append(tbl)
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.1.13.1] mistral F4 — the freshness line (see
+        # _macro_freshness): the subtab's own five series, one line.
+        _fr_parts = [
+            {"label": "Selic", "sync": "sgs",
+             "last_obs": str(s_last.get("ref_date") or ""),
+             "monthly": False},
+            {"label": "CDI", "sync": "sgs",
+             "last_obs": str(c_last.get("ref_date") or ""),
+             "monthly": False},
+            {"label": "Meta Copom", "sync": "sgs",
+             "last_obs": str(m_last.get("ref_date") or ""),
+             "monthly": False},
+        ]
+        return {"status": "ok", "kpis": kpis, "sections": sections,
+                "freshness": _macro_freshness(_fr_parts)}
 
     # ── Inflação ────────────────────────────────────────────────────────────
     def inflacao(self) -> dict[str, Any]:
@@ -668,7 +765,7 @@ class MacroService:
         labels = [o["ref_date"] for o in i_obs]
         g_map = {o["ref_date"]: o.get("value") for o in g_obs}
         sections.append(_history_chart(
-            "IPCA vs IGP-M — variação mensal (%)",
+            "IPCA vs IGP-M — variação mensal (% ao mês)",
             [
                 _line_ds("IPCA", [o.get("value") for o in i_obs], _C_IPCA),
                 _line_ds("IGP-M", [g_map.get(d) for d in labels], _C_IGPM),
@@ -678,15 +775,25 @@ class MacroService:
         ))
 
         # Chart 2 — rolling 12-month acumulado.
+        # [v2.1.13.1] mistral F2/openai — THE DATE-MAP JOIN: both series
+        # are their OWN most-recent-60-observation windows, and IGP-M
+        # publishes ~a week before IPCA each month — during that gap
+        # (or after any ever-missed month) the two windows' ends
+        # differ, and the old POSITIONAL plot shifted the whole IGP-M
+        # 12m line one month left against IPCA's labels — fabricating a
+        # lead/lag on the chart whose job IS the comparison. Chart 1's
+        # own date-map method, applied here verbatim.
+        labels12 = [r["ref_date"] for r in i_enr]
+        g12_map = {r["ref_date"]: r.get("acum_12m") for r in g_enr}
         sections.append(_history_chart(
-            "IPCA vs IGP-M — acumulado 12 meses (%)",
+            "IPCA vs IGP-M — acumulado 12 meses (% em 12m)",
             [
                 _line_ds("IPCA 12m", [r.get("acum_12m") for r in i_enr],
                          _C_IPCA),
-                _line_ds("IGP-M 12m", [r.get("acum_12m") for r in g_enr],
+                _line_ds("IGP-M 12m", [g12_map.get(d) for d in labels12],
                          _C_IGPM),
             ],
-            [r["ref_date"] for r in i_enr], y_title="%",
+            labels12, y_title="%",
             description="Acumulado composto das variações dos últimos 12 meses (janela "
                         "móvel) — a leitura de inflação que o BCB acompanha "
                         "para a meta.",
@@ -711,7 +818,18 @@ class MacroService:
             # [v2.0.10] Same side-by-side contract as the juros tables.
             tbl["layout"] = "side-by-side"
             sections.append(tbl)
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.1.13.1] mistral F4 — the freshness line (see
+        # _macro_freshness); both series are monthly.
+        _fr_parts = [
+            {"label": "IPCA", "sync": "sgs",
+             "last_obs": str(i_last.get("ref_date") or ""),
+             "monthly": True},
+            {"label": "IGP-M", "sync": "sgs",
+             "last_obs": str(g_last.get("ref_date") or ""),
+             "monthly": True},
+        ]
+        return {"status": "ok", "kpis": kpis, "sections": sections,
+                "freshness": _macro_freshness(_fr_parts)}
 
     # ── Câmbio ──────────────────────────────────────────────────────────────
     def cambio(self) -> dict[str, Any]:
@@ -733,11 +851,16 @@ class MacroService:
         m_last = monthly[-1] if monthly else {}
 
         # 12-month window stats over daily observations.
+        # [v2.1.13.1] deepseek P2 — the window DISCLOSES its own bounds:
+        # "últimos 12 meses" is a rolling month-anchored window (same
+        # month-day last year → today), not a calendar-year stat.
+        _win_start = f"{_dt.now().year - 1}-{'%02d' % _dt.now().month}-01"
         year_obs = [o for o in obs
-                    if o.get("ref_date", "") >=
-                    f"{_dt.now().year - 1}-{'%02d' % _dt.now().month}-01"]
+                    if o.get("ref_date", "") >= _win_start]
         vals_12m = [o.get("value") for o in year_obs
                     if o.get("value") is not None]
+        _win_note = (f"janela {_fmt_date(_win_start)} a hoje — móvel, "
+                     "não ano-calendário")
 
         kpis = [
             kpi("USD/BRL (ptax)", _brl4(last.get("value")),
@@ -749,16 +872,25 @@ class MacroService:
             kpi("Média do último mês", _brl4(m_last.get("value")),
                 f"Média diária de {_fmt_month(m_last.get('ref_date'))}."),
             kpi("Máxima 12m", _brl4(max(vals_12m) if vals_12m else None),
-                "Maior ptax dos últimos 12 meses."),
+                "Maior ptax dos últimos 12 meses (" + _win_note + ")."),
             kpi("Mínima 12m", _brl4(min(vals_12m) if vals_12m else None),
-                "Menor ptax dos últimos 12 meses."),
+                "Menor ptax dos últimos 12 meses (" + _win_note + ")."),
         ]
 
         fx_datasets = [_line_ds("USD/BRL", [o.get("value") for o in obs],
-                                _C_FX)]
+                                _C_FX, span_gaps=True)]
+        # [v2.1.13.1] mistral F3 — THE EUR DATE-MAP: the two series sync
+        # independently and cap at their own last N rows; the old
+        # POSITIONAL plot spread EUR's ~N values over USD's first N
+        # labels whenever the counts differed — the whole euro line
+        # displaced wholesale in time. The value joins by ref_date now
+        # (a missing day reads None, spanGaps bridges).
         if eur_obs:
+            _eur_map = {o["ref_date"]: o.get("value") for o in eur_obs}
             fx_datasets.append(_line_ds(
-                "EUR/BRL", [o.get("value") for o in eur_obs], "#a855f7"))
+                "EUR/BRL", [_eur_map.get(d) for d in
+                             [o["ref_date"] for o in obs]],
+                "#a855f7", span_gaps=True))
         sections = [
             _history_chart(
                 "Câmbio ptax — diária (R$)",
@@ -785,7 +917,18 @@ class MacroService:
                 description=f"Últimos {_FX_TABLE} meses (média das ptax "
                             "diárias).",
             ))
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.1.13.1] mistral F4 — the freshness line (see
+        # _macro_freshness); both FX series are daily.
+        _fr_parts = [
+            {"label": "USD/BRL", "sync": "sgs",
+             "last_obs": str(last.get("ref_date") or ""),
+             "monthly": False},
+            {"label": "EUR/BRL", "sync": "sgs",
+             "last_obs": str(eur_last.get("ref_date") or ""),
+             "monthly": False},
+        ]
+        return {"status": "ok", "kpis": kpis, "sections": sections,
+                "freshness": _macro_freshness(_fr_parts)}
 
     # ── Atividade ───────────────────────────────────────────────────────────
     def atividade(self) -> dict[str, Any]:
@@ -864,7 +1007,18 @@ class MacroService:
         else:
             sections.append(_err_note("Salário mínimo",
                                       sal.get("error", "sem dados")))
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.1.13.1] mistral F4 — the freshness line (see
+        # _macro_freshness).
+        _fr_parts = [
+            {"label": "PIB", "sync": "sgs",
+             "last_obs": str(p_last.get("ref_date") or ""),
+             "monthly": False},
+            {"label": "Salário mínimo", "sync": "sgs",
+             "last_obs": str(s_last.get("ref_date") or ""),
+             "monthly": False},
+        ]
+        return {"status": "ok", "kpis": kpis, "sections": sections,
+                "freshness": _macro_freshness(_fr_parts)}
 
     # ── Retorno Real (Fisher) ───────────────────────────────────────────────
     def retorno_real(self) -> dict[str, Any]:
@@ -922,7 +1076,11 @@ class MacroService:
                 [
                     _line_ds("Retorno real", real_series, _C_REAL),
                     _line_ds("Selic nominal", selic_aa, _C_CDI, dash=True),
-                    _line_ds("IPCA 12m", ipca_joined, _C_IPCA, dash=True),
+                    # [v2.1.13.1] openai — the monthly IPCA 12m reads
+                    # as the STEP it is (a smooth curve suggests daily
+                    # inflation updates that never happened).
+                    _line_ds("IPCA 12m", ipca_joined, _C_IPCA, dash=True,
+                             stepped=True, span_gaps=True),
                 ],
                 labels, y_title="% a.a.",
                 description="Retorno real = (1 + Selic) / (1 + IPCA 12m) − 1 "
@@ -945,7 +1103,18 @@ class MacroService:
             description="Fim do mês: Selic anualizada, IPCA acumulado 12m e "
                         "o retorno real de Fisher.",
         ))
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.1.13.1] mistral F4 — the freshness line (see
+        # _macro_freshness).
+        _fr_parts = [
+            {"label": "Selic", "sync": "sgs",
+             "last_obs": str(s_last.get("ref_date") or ""),
+             "monthly": False},
+            {"label": "IPCA", "sync": "sgs",
+             "last_obs": str(i_last.get("ref_date") or ""),
+             "monthly": True},
+        ]
+        return {"status": "ok", "kpis": kpis, "sections": sections,
+                "freshness": _macro_freshness(_fr_parts)}
 
     # ── Expectativas Focus ──────────────────────────────────────────────────
     def focus(self) -> dict[str, Any]:
@@ -968,6 +1137,9 @@ class MacroService:
         kpis: list[dict[str, Any]] = []
         sections: list[dict[str, Any]] = []
         any_ok = False
+        # [v2.1.13.1] mistral F4 — the newest survey date across the
+        # panels (the freshness line's own last observation).
+        _f_latest: str = ""
 
         for indicador, frequency, unit, color, desc in panels:
             res = _safe_focus(indicador, frequency)
@@ -987,6 +1159,9 @@ class MacroService:
                 continue
 
             latest = obs[0]     # sorted DESC by survey date
+            _fd = str(latest.get("data") or "")
+            if _fd > _f_latest:
+                _f_latest = _fd
             # [v2.0.14] The median KPIs wear the family ladders where one
             # reads the value: the IPCA expectations are 12-month-ahead
             # accumulated reads → the inflation accumulated ladder; the
@@ -999,7 +1174,7 @@ class MacroService:
             kpis.append(_kpi_chip(
                 f"{indicador} (mediana)",
                 _fmt_focus(latest.get("mediana"), unit),
-                f"Ref: {latest.get('data_referencia', '-')} · "
+                f"Ref: {_fmt_month(latest.get('data_referencia'))} · "
                 f"{latest.get('numero_respondentes', '-')} respondentes · "
                 f"pesquisa de {_fmt_date(latest.get('data'))}.",
                 _med_color))
@@ -1023,7 +1198,8 @@ class MacroService:
             ))
 
             show = obs[:15]
-            rows = [[_fmt_date(o.get("data")), o.get("data_referencia", "-"),
+            rows = [[_fmt_date(o.get("data")),
+                     _fmt_month(o.get("data_referencia")),
                      _fmt_focus(o.get("media"), unit),
                      _fmt_focus(o.get("mediana"), unit),
                      _fmt_focus(o.get("minimo"), unit),
@@ -1041,7 +1217,13 @@ class MacroService:
 
         if not any_ok:
             return _focus_error_payload()
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.1.13.1] mistral F4 — the freshness line (see
+        # _macro_freshness); Focus rides its own sync key.
+        _fr_parts = [{"label": "BCB Focus", "sync": "focus",
+                      "last_obs": str(_f_latest or ""),
+                      "monthly": False}]
+        return {"status": "ok", "kpis": kpis, "sections": sections,
+                "freshness": _macro_freshness(_fr_parts)}
 
     # ── Curva de Juros ──────────────────────────────────────────────────────
     def curva(self) -> dict[str, Any]:
@@ -1113,9 +1295,10 @@ class MacroService:
         p_long = next((p for p in points if p.get("data_referencia") ==
                        long_year), None) or points[-1]
         kpis.append(_kpi_chip(
-            f"Selic longo prazo ({p_long.get('data_referencia')})",
+            f"Selic longo prazo ({_fmt_month(p_long.get('data_referencia'))})",
             _pct(p_long.get("mediana")),
-            f"Mediana Focus. Ref: {p_long.get('data_referencia')}. "
+            f"Mediana Focus. Ref: "
+            f"{_fmt_month(p_long.get('data_referencia'))}. "
             f"Pesquisa de {_fmt_date(p_long.get('data'))}.",
             _juros_color(p_long.get("mediana"))))
 
@@ -1159,7 +1342,14 @@ class MacroService:
                 description="Última expectativa registrada para cada ano.",
             ),
         ]
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.1.13.1] mistral F4 — the freshness line (see
+        # _macro_freshness); the curve reads the same Focus source.
+        _fr_parts = [{"label": "BCB Focus", "sync": "focus",
+                      "last_obs": str((obs[0].get("data") or "")
+                                      if obs else ""),
+                      "monthly": False}]
+        return {"status": "ok", "kpis": kpis, "sections": sections,
+                "freshness": _macro_freshness(_fr_parts)}
 
 
 # ── module-level helpers ─────────────────────────────────────────────────────

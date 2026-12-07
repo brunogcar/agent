@@ -1199,14 +1199,16 @@ class TestV2113ChangesBlockFixes:
                 _sh("PREVI", "123.456.789-01", 8.0),
             ]},
         ]
-        # different masked/full forms with DIFFERENT names still read
-        # as distinct keys (the masked key includes the name)
+        # [v2.1.13.1] mistral F8 — the reconciliation contract: a
+        # masked doc whose visible digits live in the other filing's
+        # full doc + the SAME name (case-insensitive) is ONE person —
+        # no false Saiu+Entrou pair, the Aumentou row carries it.
         sec = ShareholdersService._changes_block(filings)
         assert sec is not None
-        names = [r[0]["text"] for r in sec["rows"]]
-        assert len(names) == 2
-        assert any("Saiu" in r[1] for r in sec["rows"])
-        assert any("Entrou" in r[1] for r in sec["rows"])
+        sit = [str(r) for r in sec["rows"]]
+        assert len(sec["rows"]) == 1
+        assert "Aumentou" in sit[0]
+        assert "Entrou" not in sit[0] and "Saiu" not in sit[0]
         # the SAME name in both filings reads ONE key — no pair
         filings2 = [
             {"data_referencia": "2026-12-31", "shareholders": [
@@ -1424,3 +1426,86 @@ def test_v2113_percent_of_free_float_bridge(monkeypatch):
     cell = row[6]
     assert cell["text"] == "40,00%"       # 25 ÷ 62,5 × 100
     assert "62,50%" in cell["tooltip"]
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM the v2.1.13.1 round — mistral F8 (masked↔full reconciliation) +
+# openai P2 (%FF controlador safeguard).
+# ══════════════════════════════════════════════════════════════════════════
+class TestV21131ShareholderReconciliation:
+    """mistral F8 — the masked↔full document reconciliation: the same
+    holder with a full doc in one filing and a masked one in the other
+    must read as ONE person, not a false Saiu+Entrou pair."""
+
+    def test_a_masked_new_filing_links_to_the_full_old_one(self):
+        from webui.services.shareholders import ShareholdersService
+        cls = ShareholdersService
+        filings = [
+            {"data_referencia": "2026-09-30",
+             "shareholders": [
+                 {"acionista": "João da Silva",
+                  "cpf_cnpj": "123.456.789-00", "pct_total": 10.0},
+             ]},
+            {"data_referencia": "2025-12-31",
+             "shareholders": [
+                 {"acionista": "João da Silva",
+                  "cpf_cnpj": "123.456.789-00", "pct_total": 10.0},
+             ]},
+        ]
+        block = cls._changes_block(filings)
+        # no fabricated Saiu/Entrou pair — the two filings link by the
+        # full doc; the pct is unchanged so no row at all
+        rows = (block or {}).get("rows") or []
+        for r in rows:
+            txt = str(r)
+            assert "Entrou" not in txt and "Saiu" not in txt, \
+                "same person + same % must not read as a move"
+
+    def test_a_masked_doc_links_by_visible_digits_and_name(self):
+        """The masked form (***.456.789-**) links to the full
+        123.456.789-00 when the visible digits + the name agree."""
+        from webui.services.shareholders import ShareholdersService
+        cls = ShareholdersService
+        filings = [
+            {"data_referencia": "2026-09-30",
+             "shareholders": [
+                 {"acionista": "João da Silva",
+                  "cpf_cnpj": "***.456.789-**", "pct_total": 12.0},
+             ]},
+            {"data_referencia": "2025-12-31",
+             "shareholders": [
+                 {"acionista": "João da Silva",
+                  "cpf_cnpj": "123.456.789-00", "pct_total": 10.0},
+             ]},
+        ]
+        block = cls._changes_block(filings)
+        assert block is not None
+        rows = (block or {}).get("rows") or []
+        joined = " | ".join(str(r) for r in rows)
+        assert "Entrou" not in joined and "Saiu" not in joined, \
+            "the masked↔full pair is ONE person — the Aumentou row " \
+            "carries the story, not a false exit+entry"
+        assert "Aumentou" in joined
+
+    def test_controlador_rows_do_not_carry_a_ff_pct(self):
+        """openai P2 — the % do Free Float bridge column: a controlling
+        block is outside the float by definition; the cell reads the
+        honest '—', never a nonsensical 150%."""
+        from webui.services.shareholders import ShareholdersService
+        rows = ShareholdersService._sh_rows(
+            [{"acionista": "Controle", "cpf_cnpj": "",
+              "tipo_pessoa": "PJ", "pct_on": None, "pct_pn": None,
+              "pct_total": 45.0, "qtd_total": 1000,
+              "controlador": True},
+             {"acionista": "Minoritário", "cpf_cnpj": "",
+              "tipo_pessoa": "PF", "pct_on": None, "pct_pn": None,
+              "pct_total": 5.0, "qtd_total": 100,
+              "controlador": False}],
+            ff_pct=30.0)
+        # col 6 = the % FF bridge cell
+        ctl_ff = rows[0][6]
+        assert isinstance(ctl_ff, dict) and ctl_ff["text"] == "—"
+        assert "controle" in ctl_ff["tooltip"].lower()
+        # the minority holder keeps the bridge number
+        min_ff = rows[1][6]
+        assert isinstance(min_ff, dict) and "free float" in \
+            str(min_ff.get("tooltip", "")).lower()

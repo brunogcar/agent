@@ -125,7 +125,7 @@ def test_proventos_entitlement_after_inplit(svc, monkeypatch):
     svc.create_tx({"account_id": aid, "ticker": "RAIZ4", "type": "corp",
                    "action": "inplit", "factor": 0.01,
                    "new_ticker": "RAIZ55", "date": "2026-02-01"})
-    monkeypatch.setattr(pp, "_events", lambda tk: (
+    monkeypatch.setattr(pp, "_events", lambda tk, offline=False: (
         [{"ex_date": "2026-04-10", "pay_date": "2026-05-01", "rate": 1.0,
           "type": "Dividendo"}] if tk == "RAIZ55" else []))
     rep = pp.proventos_report("all")
@@ -906,7 +906,7 @@ class TestAdjustedCost:
         svc._test_quotes["PETR4"] = 10.00
         svc._test_refdates["PETR4"] = "2026-12-05"
         # R$ 200 in paid proventos → PM ajustado 10 − 200/100 = 8.00
-        monkeypatch.setattr(pp, "_events", lambda tk: [
+        monkeypatch.setattr(pp, "_events", lambda tk, offline=False: [
             {"rate": 2.0, "ex_date": "2026-06-01",
              "pay_date": "2026-06-10", "type_key": "div"}])
         # [v2.1.12] the per-lot walk's cache is module-level — a prior
@@ -946,7 +946,7 @@ class TestIncomeGoal:
         svc._test_quotes["PETR4"] = 10.00
         svc._test_refdates["PETR4"] = "2026-12-05"
         # no events → no goal numbers at all until the user sets one
-        monkeypatch.setattr(pp, "_events", lambda tk: [])
+        monkeypatch.setattr(pp, "_events", lambda tk, offline=False: [])
         rep = pp.proventos_report("all")
         assert rep["income_goal"] is None
         from webui.services.settings import SettingsService
@@ -955,7 +955,7 @@ class TestIncomeGoal:
         ss = SettingsService()
         assert ss.update(
             {"portfolio.income_goal": 100})["ok"]
-        monkeypatch.setattr(pp, "_events", lambda tk: [
+        monkeypatch.setattr(pp, "_events", lambda tk, offline=False: [
             {"rate": 1.0, "ex_date": "2026-06-01",
              "pay_date": "2026-06-10", "type_key": "div"}])
         rep = pp.proventos_report("all")
@@ -996,7 +996,7 @@ class TestAdjustedCostPerLot:
                    date="2026-06-05")["ok"]
         svc._test_quotes["PETR4"] = 12.00
         svc._test_refdates["PETR4"] = "2026-12-05"
-        monkeypatch.setattr(pp, "_events", lambda tk: [
+        monkeypatch.setattr(pp, "_events", lambda tk, offline=False: [
             # ex BEFORE the sell: the 100 held earn 1.0/share = R$ 100
             {"rate": 1.0, "ex_date": "2026-01-10",
              "pay_date": "2026-01-30", "type_key": "div"}])
@@ -1021,7 +1021,7 @@ class TestAdjustedCostPerLot:
         assert _tx(svc, aid, date="2025-06-05")["ok"]          # 100 @ 10
         svc._test_quotes["PETR4"] = 12.00
         svc._test_refdates["PETR4"] = "2026-12-05"
-        monkeypatch.setattr(pp, "_events", lambda tk: [
+        monkeypatch.setattr(pp, "_events", lambda tk, offline=False: [
             {"rate": 2.0, "ex_date": "2026-06-01",
              "pay_date": "2026-06-30", "type_key": "jcp"}])
         pp._ADJ_CACHE.clear()
@@ -1045,7 +1045,7 @@ class TestAdjustedCostPerLot:
                    date="2026-06-05")["ok"]
         svc._test_quotes["PETR4"] = 25.00
         svc._test_refdates["PETR4"] = "2026-12-05"
-        monkeypatch.setattr(pp, "_events", lambda tk: [
+        monkeypatch.setattr(pp, "_events", lambda tk, offline=False: [
             {"rate": 1.0, "ex_date": "2026-01-10",
              "pay_date": "2026-01-30", "type_key": "div"}])
         pp._ADJ_CACHE.clear()
@@ -1070,7 +1070,7 @@ class TestAdjustedCostPerLot:
                    date="2025-06-05")["ok"]
         svc._test_quotes["PETR4"] = 12.00
         svc._test_refdates["PETR4"] = "2026-12-05"
-        monkeypatch.setattr(pp, "_events", lambda tk: [])
+        monkeypatch.setattr(pp, "_events", lambda tk, offline=False: [])
         pp._ADJ_CACHE.clear()
         out = pp.adjusted_cost_by_ticker("all")
         assert out["PETR4"]["ok"] is False
@@ -1089,7 +1089,7 @@ class TestAdjustedCostPerLot:
         assert _tx(svc, aid, date="2025-06-05")["ok"]
         svc._test_quotes["PETR4"] = 12.00
         svc._test_refdates["PETR4"] = "2026-12-05"
-        monkeypatch.setattr(pp, "_events", lambda tk: [
+        monkeypatch.setattr(pp, "_events", lambda tk, offline=False: [
             {"rate": 2.0, "ex_date": "2026-06-01",
              "pay_date": "2026-06-30", "type_key": "jcp"}])
         pp._ADJ_CACHE.clear()

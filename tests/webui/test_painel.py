@@ -1239,7 +1239,7 @@ def test_macro_page_kpis_wear_the_family_ladders(monkeypatch):
     assert by3["CDI (a.a.)"]["chip"]["bg"] == "#F70D0D"
     assert by3["Meta Selic (Copom)"]["chip"]["bg"] == "#F70D0D"
     assert by3["TR"]["chip"]["bg"] == "#BDDDB6"
-    assert by3["Selic acumulada no mês (base 252)"]["chip"]["bg"] == "#F70D0D"
+    assert by3["Selic acumulada no mês (a.a., base 252)"]["chip"]["bg"] == "#F70D0D"
 
     # ── inflação: (mês) → the monthly ladder; (12m) → the accumulated one
     rep2 = svc.inflacao()
@@ -1864,7 +1864,8 @@ class TestPortfolioCards:
                 "cells": {"2026": [10.0] + [None] * 11}}
         monkeypatch.setattr(
             "webui.services.portfolio_provents.proventos_report",
-            lambda scope: {"kpis": [], "heatmap": heat})
+            lambda scope, year="", offline=False:
+                {"kpis": [], "heatmap": heat})
         card = homemod.HomeService._div_heat_card()
         assert card["key"] == "div_heat"
         assert card["heatmap"]["years"] == ["2026"]
@@ -1921,21 +1922,26 @@ class TestV2113CashAgendaCard:
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]           # 100 PETR4 @ 10
         # the card imports cash_projection at call time — patch the
-        # portfolio_perf module's own function (the one import reads)
+        # portfolio_perf module's own function (the one import reads).
+        # [v2.1.13.1] openai P1 — the mock now uses the PRODUCTION
+        # contract (``events``, not ``rows``: the v2.1.13 mock masked
+        # the empty-card bug), and the signature carries the new
+        # ``offline`` kwarg the card passes.
         from webui.services import portfolio_perf
         monkeypatch.setattr(portfolio_perf, "cash_projection",
-                            lambda scope, days=90, include_darfs=False: {
+                            lambda scope, days=90, include_darfs=False,
+                            offline=True: {
                                 "ok": True,
-                                "rows": [{"date": (date.today()
-                                                   + timedelta(days=5)
-                                                   ).isoformat(),
-                                          "date_br": "05/12/2026",
-                                          "label": "Provento PETR4",
-                                          "signed_br": "+R$ 100,00",
-                                          "signed": 100.0,
-                                          "balance_br": "R$ 100,00",
-                                          "balance": 100.0,
-                                          "estimated": False}],
+                                "events": [{
+                                    "date": (date.today()
+                                             + timedelta(days=5)).isoformat(),
+                                    "date_br": "05/12/2026",
+                                    "label": "Provento PETR4",
+                                    "signed_br": "+R$ 100,00",
+                                    "signed": 100.0,
+                                    "balance_br": "R$ 100,00",
+                                    "balance": 100.0,
+                                    "estimated": False}],
                                 "kpis": [{"label": "Saldo atual",
                                           "value": "R$ 0,00"},
                                          {"label": "Saldo projetado (30d)",
@@ -1968,8 +1974,8 @@ class TestV2113MarketAlertsCard:
         monkeypatch.setattr(
             homemod.HomeService, "_market_metric_value",
             staticmethod(lambda metric: (
-                {"ipca_12m": (5.4, 5.1, "%")}.get(metric,
-                                                  (None, None, "")))))
+                {"ipca_12m": (5.4, 5.1, "%", "2026-10-31")}.get(
+                    metric, (None, None, "", "")))))
         from webui.services.settings import SettingsService
         assert SettingsService().update({"painel.market_alerts": [
             {"metric": "ipca_12m", "op": ">", "value": 5},
@@ -1985,7 +1991,8 @@ class TestV2113MarketAlertsCard:
         homemod = _isolated_settings(tmp_path, monkeypatch)
         monkeypatch.setattr(
             homemod.HomeService, "_market_metric_value",
-            staticmethod(lambda metric: (14.75, 14.25, "%")))
+            staticmethod(lambda metric: (14.75, 14.25, "%",
+                                          "2026-11-20")))
         from webui.services.settings import SettingsService
         assert SettingsService().update({"painel.market_alerts": [
             {"metric": "meta_selic", "op": "changed"}]})["ok"]
@@ -2013,7 +2020,7 @@ class TestV2113MarketAlertsCard:
         homemod = _isolated_settings(tmp_path, monkeypatch)
         monkeypatch.setattr(
             homemod.HomeService, "_market_metric_value",
-            staticmethod(lambda metric: (None, None, "")))
+            staticmethod(lambda metric: (None, None, "", "")))
         from webui.services.settings import SettingsService
         assert SettingsService().update({"painel.market_alerts": [
             {"metric": "usd_brl", "op": ">", "value": 6}]})["ok"]
@@ -2136,3 +2143,147 @@ class TestV2113Digest:
         movers = next(g for g in d["groups"]
                       if g["title"] == "Os maiores do dia")
         assert [i["code"] for i in movers["items"]] == ["AAA1", "BBB2"]
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM the v2.1.13.1 round — THE GRID-STALL FIX ROUND (the user's report:
+# "added some of the new cards to Aviso and now grid isnt opening…
+# 3 min… [b3_div] Fetching CCRO3… is new… cant open ⚙️ Gerenciar Painel")
+# + the four LLM reviews' fixes (roll bug · events contract · RAPT4 TTM
+# memo · layout payload · masked-key merge · %FF controlador).
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV21131GridStallFixes:
+    """The stall's root cause — the cash card's dividend walk rode
+    events_for(offline=False) and fired the b3-dividends self-heal
+    network sync per data-less held ticker (30s httpx timeout EACH) —
+    plus the ⚙️ box's own hang (it borrowed the FULL home payload for
+    its catalogs)."""
+
+    def test_cash_projection_never_self_heals(self, svc, tmp_path,
+                                              monkeypatch):
+        """[THE STALL FIX] cash_projection's dividend walk passes
+        offline=True — the grid NEVER waits on the b3-dividends network
+        sync again (the v2.1.9 contract, now honored by every walk the
+        projection owns)."""
+        from datetime import date, timedelta
+        from tests.webui.conftest import _isolated_settings, _seed, _tx
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]            # PETR4 held
+
+        calls: list[bool] = []
+        from webui.services import portfolio_provents as pp
+
+        def _spy(ticker, offline=False):
+            calls.append(bool(offline))
+            # a pay-dated future event so the walk has work
+            return [{"ex_date": (date.today() - timedelta(days=1)
+                                 ).isoformat(),
+                     "pay_date": (date.today()
+                                  + timedelta(days=5)).isoformat(),
+                     "rate": 1.0, "type_key": "div"}]
+        monkeypatch.setattr(pp, "_events", _spy)
+        from webui.services import portfolio_perf
+        rep = portfolio_perf.cash_projection("all", days=30,
+                                             include_darfs=True)
+        assert rep["ok"]
+        assert calls and all(calls), \
+            "every events read on the projection path must be offline"
+
+    def test_cash_card_reads_the_events_contract(self, svc, tmp_path,
+                                                 monkeypatch):
+        """[openai P1] the card consumes cash_projection's REAL output
+        key (``events``) — the v2.1.13 card read ``rows`` and rendered
+        the honest-empty forever."""
+        from datetime import date, timedelta
+        from tests.webui.conftest import _isolated_settings, _seed, _tx
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+
+        from webui.services import portfolio_provents as pp
+        monkeypatch.setattr(pp, "_events", lambda ticker, offline=False: [
+            {"ex_date": (date.today() - timedelta(days=1)).isoformat(),
+             "pay_date": (date.today() + timedelta(days=5)).isoformat(),
+             "rate": 1.0, "type_key": "div"}])
+        card = homemod.HomeService._cash_agenda_card()
+        assert card["items"], "the real-contract payment should walk"
+        assert "Provento" in card["items"][0]["code"]
+
+    def test_the_roll_metric_reads_acum_12m_not_dicts(
+            self, tmp_path, monkeypatch):
+        """[mistral 🔴 / openai P1 — THE ROLL BUG, proven by execution]
+        _rolling_12m returns DICTS; the old ``float(roll[-1])`` raised
+        TypeError inside the broad except → (None, None, "") → every
+        ipca_12m/igpm_12m rule was "sem dados" FOREVER. The read now
+        extracts acum_12m exactly like macro.py's own overview."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        from webui.services import macro as macromod
+        # healthy monthly observations → healthy rolling dicts
+        monkeypatch.setattr(
+            macromod, "_observations",
+            lambda code, rows: [
+                {"ref_date": f"2026-{m:02d}-01", "value": 0.5}
+                for m in range(1, 14)])   # 13 months → 2 windows
+        last, prev, unit, as_of = \
+            homemod.HomeService._market_metric_value("ipca_12m")
+        assert last is not None, "the roll metric must evaluate"
+        assert last > 0
+        assert prev is not None
+        assert unit == "%"
+        assert as_of[:4] == "2026"
+
+    def test_the_roll_metric_with_no_data_degrades_honestly(
+            self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        from webui.services import macro as macromod
+        monkeypatch.setattr(macromod, "_observations",
+                            lambda code, rows: [])
+        last, prev, unit, as_of = \
+            homemod.HomeService._market_metric_value("ipca_12m")
+        assert last is None and prev is None
+
+    def test_layout_payload_answers_without_the_card_bodies(
+            self, tmp_path, monkeypatch):
+        """[THE ⚙️ FIX] the lightweight payload: the three catalogs +
+        the resolved layout, NOTHING else — the ⚙️ box no longer waits
+        on the full home build (the stall's other half)."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        payload = homemod.HomeService.layout_payload()
+        assert payload["status"] == "ok"
+        assert payload["card_catalog"], "the ranking catalog rides"
+        assert payload["kpi_catalog"], "the macro KPI catalog rides"
+        assert payload["alert_catalog"], "the alert catalog rides"
+        assert payload["layout"], "the resolved layout rides"
+        # the CARD BODIES never ride this payload (the whole point)
+        for absent in ("cards", "ticker_cards", "alert_cards", "kpis"):
+            assert absent not in payload
+
+    def test_a_raising_builder_degrades_not_kills_the_grid(
+            self, tmp_path, monkeypatch):
+        """The diagnosis tool — the timed builders map: a card builder
+        that RAISES renders its honest error card (the user keeps the
+        grid + the ⚙️ box to disable the offender) — never a dead
+        payload."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+
+        def _boom():
+            raise RuntimeError("synthetic card failure")
+        monkeypatch.setattr(homemod.HomeService, "_market_alert_card",
+                            staticmethod(_boom))
+        cards = homemod.HomeService._alert_cards({"market"})
+        assert len(cards) == 1, "the family survives a broken builder"
+        assert cards[0]["key"] == "market"
+        assert cards[0]["items"] == []
+        assert "Erro ao montar" in cards[0]["empty"]
+
+    def test_the_family_answers_empty_on_no_keys(self, tmp_path,
+                                                 monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        assert homemod.HomeService._alert_cards(set()) == []

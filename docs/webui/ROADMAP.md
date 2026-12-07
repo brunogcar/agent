@@ -15,34 +15,14 @@
 >   - **Result** — what you will see/do when it ships.
 >
 > **The next review round's question** (the standing ask, one thing
-> ONLY — the v2.1.12 round's owner call): the other LLMs review the
-> **🏛️ Governança (Acionistas + Insiders) and the Informações
-> Periódicas** pages — the FRE/VLMO/ITR/DFP reads as they render
-> TODAY (the entered/left diff, the disclosure-lag pair, the float
-> reads and everything the v2.1.12 round shipped), not the previous
-> round's answers.
+> ONLY — the v2.1.13.1 round's owner call): the other LLMs review the
+> **📊 Mercado** pages in general — every family (Índices, Juros,
+> Inflação, Câmbio, Proventos, Opções, BDRs, ações/market movers) as
+> they render TODAY: the charts, the tables, the UX/UI, the loading
+> and degradation states and everything the last rounds shipped — not
+> the previous round's answers.
 
 ## 🖥️ Painel (dashboard widgets)
-
-- [ ] **30-day cash agenda** (minimax F1's other half)
-  - **Where**: the Painel's ⚠️ alerts family (a new card).
-  - **What changes**: one card listing every dated cash event (recurrence occurrences, dividend pay dates, DARF due dates) with the projected balance after each.
-  - **Result**: a 30-day cash calendar on the Painel — "what lands and what leaves, in order".
-
-- [ ] **Market-threshold alerts on the Painel** (mistral's v2.1.10 review — the mislabeled leftover fixed: the "portfolio widget" heading kept this body's text and the real widget already shipped as 💼)
-  - **Where**: the Painel's ⚠️ alerts family (a new alert kind) + the Settings (the rule form).
-  - **What changes**: rule storage + evaluation over the SGS series and the live quotes chain ("IPCA 12m > 5%", "Selic changed", "BOVA11 fell > 3%") — a SEPARATE card family from Alertas dos ⭐ (market conditions, not your own book).
-  - **Result**: the Painel alarms on MARKET conditions, not just your own book.
-
-- [ ] **Insider cluster-buy alert on held tickers** (openai + mistral + deepseek, all three reviews — ~90% reuse)
-  - **Where**: the Painel's ⚠️ alerts family (a new card reading the VLMO DB).
-  - **What changes**: for each held ticker, the last N days' compra-records clustered by week — a "≥N registros de compra na mesma semana" flag (the honest label: REGISTROS DE COMPRA, never "N insiders" — the VLMO table carries no stable person identifier; mistral's F1/deepseek's F1).
-  - **Result**: "five purchase records by administrators of a company I own, same week" — the highest-conviction signal the app's own data carries, surfaced without opening the company page per ticker.
-
-- [ ] **FRE/VLMO freshness stamps** (mistral's F5 — ~95% reuse)
-  - **Where**: company → 🏛️ Governança → Acionistas + Insiders (one KPI tooltip line per tab).
-  - **What changes**: "último FRE tem X meses" / "última movimentação declarada há Y dias" honest-aging notes — data_referencia already rides both payloads.
-  - **Result**: both tabs stop presenting annual data as if it were current — the trust read (how stale is this?) needs no mental arithmetic.
 
 - [ ] **Layouts per breakpoint / "Save as…"** (claude + minimax flags)
   - **Where**: the ⚙️ Manage Painel box (a layout switcher).
@@ -73,6 +53,21 @@
   - **Where**: the company page (its own tab, beside Financeiro).
   - **What changes**: the options chain (B3 derivatives data the sync already carries) — strikes, vencimentos, prima/volume, the payoff read for covered positions.
   - **Result**: the derivative view of your companies in the same house the fundamentalist family lives.
+
+- [ ] **Digest: event-ID tracking instead of day stamps** (openai's v2.1.13 review P2)
+  - **Where**: the Painel's 🕰️ "O que mudou" digest.
+  - **What changes**: the v2.1.13.1 round made the three groups' same-day semantics CONSISTENT (day-granularity, inclusive); the full fix tracks the event IDENTIFIERS already shown, so a same-day revisit never repeats a row (day stamps repeat by design today).
+  - **Result**: "since your last visit" is exactly that — no re-announced rows within the day.
+
+- [ ] **Market alerts: stale-value marking** (openai's v2.1.13 review P2)
+  - **Where**: the Painel's 🌐 Alertas de mercado card.
+  - **What changes**: the v2.1.13.1 round carries each metric's ref-date on the fired row ("· ref 25/11"); the full version marks rules whose SOURCE is stale (sync older than X days) with their own ⚠️ state instead of a clean fire.
+  - **Result**: a fired rule from a month-old sync never reads like today's market read.
+
+- [ ] **Recurrence sweep atomicity audit** (qwen's v2.1.13 review A)
+  - **Where**: webui/services/portfolio.py — the recurrence sweep.
+  - **What changes**: a verification pass + regression test that `run_recurrences` marks every due occurrence processed ATOMICALLY within the lock (no double-materialization across boot/hourly/read triggers); the sweep was reworked in v2.1.13 without a dedicated idempotency test.
+  - **Result**: a restart mid-sweep can never duplicate an aporte.
 
 ## 💼 Carteira (portfolio)
 
@@ -197,6 +192,26 @@
   - **What changes**: the cash ledger walks each account separately, but the projection consolidates one balance — account A's cash can silently fund account B's scheduled purchase. Per-account projected balances derive the warning from the MINIMUM account balance (the consolidated curve stays as a separate view), and signed quantities carry short distributions through the walk (a short's dividend debit currently never appears).
   - **Result**: "safe cash" never again means "one account deep in overdraft while the other has the money" — the 90d warning reads the real funding constraint.
 
+- [ ] **IRPF tax optimization advisor** (qwen's v2.1.13 review)
+  - **Where**: Carteira → IR mês-a-mês (a "Sugestões" card) or its own 🎯 Otimização Fiscal tab.
+  - **What changes**: tax-loss harvesting candidates respecting the 30-day wash-sale rule (positions, cost basis and tx history already exist), with the 15/17.5/20% bracket logic the IR walk already owns.
+  - **Result**: before year-end the app names the sales that legally shrink the bill.
+
+- [ ] **Dividend reinvestment planner (DRIP)** (qwen's v2.1.13 review)
+  - **Where**: the 📅 Agenda rows (a "💡 Reinvestir?" affordance) + a Proventos summary card.
+  - **What changes**: upcoming dividends ÷ current price = shares buyable, with the PM impact preview (announced proventos + live closes + positions all exist).
+  - **Result**: "R$ 500 arriving → 12 PETR4 shares → PM moves to X" without a spreadsheet.
+
+- [ ] **Recurring income 12-month projection** (qwen's v2.1.13 review — extends the 🔮 Planned "Renda futura")
+  - **Where**: the 📅 Agenda (a "📊 Projeção 12m" tab) + a Painel card.
+  - **What changes**: per-position payment-pattern history → projected monthly income with low/high confidence bands (seasonality included).
+  - **Result**: the dividend calendar answers "how much per month NEXT year".
+
+- [ ] **IRPF export** (qwen's v2.1.13 review)
+  - **Where**: Carteira → 📄 Exportar para IRPF (beside the CSV export).
+  - **What changes**: the Receita's importable Bens e Direitos / Rendimentos Isentos / Rendimentos Tributáveis rows from the tx + proventos + position data (the asset-code mapping is the real work).
+  - **Result**: hours of manual transcription into the IRPF program become one file.
+
 ## 🏛️ Governança (Acionistas · Insiders)
 
 *The v2.1.10 three-review round's deep look — the FRE/VLMO data the app
@@ -211,15 +226,10 @@ decoration (see CHANGELOG).*
   - **What changes**: the FRE's `distribuicao_capital` carries COUNTS by PF/PJ/Institucionais only — the CAPITAL share per type needs a quantity-by-type field the FRE does not have (verified against the synced schema in v2.1.12). Building it needs a different source (a custody/agent-level data set) or stays unbuilt — an honest "unknown", not a fabricated split.
   - **Result**: "who OWNS the float" (capital), not just "how many owners" (counts) — the question the tab's own subtitle asks.
 
-- [ ] **Insider cluster read beyond the alert** (deepseek's Part-2 #5 — the tab-side twin of the Painel's cluster alert)
-  - **Where**: company → 🏛️ Governança → Insiders (a "Clusters" section on the overview).
-  - **What changes**: week-bucketed distinct-insider buy counts + total volume (the VLMO rows carry identity and date — no new source).
-  - **Result**: one sale is noise, five buyers in a week is a signal — the read next to the movements it comes from.
-
-- [ ] **Shareholders % basis bridge** (deepseek's Part-2 #4 / Part-1 #7 — the two "% Total" columns)
-  - **Where**: company → 🏛️ Governança → Acionistas (the holders table + the Free Float KPIs).
-  - **What changes**: the holders table's "% Total" reads the total EMITIDO while the free-float KPIs read the CIRCULAÇÃO — a 25% holder of the total reads "40% do free float" with no reconciliation. One "% do Free Float" column (pct_total ÷ free_float) or one bridging tooltip.
-  - **Result**: the two percentage reads stop asking "which 100% is this?"
+- [ ] **Masked-doc reconciliation beyond the pair** (mistral's F8 residual)
+  - **Where**: company → 🏛️ Governança → Acionistas (the changes block).
+  - **What changes**: the v2.1.13.1 round links masked↔full documents by visible digits + name WITHIN the two-filing window; the fuller version pre-normalizes the key map across ALL filings (a masked holder that appears in three filings with evolving names), plus a %FF reference-date match between the holder row and the float period.
+  - **Result**: the entered/left diff survives the messiest FRE document forms.
 
 ## 🧰 Tooling / polish
 
@@ -252,6 +262,46 @@ decoration (see CHANGELOG).*
   - **Where**: the whole WebUI (a one-time sweep).
   - **What changes**: externalize app.js strings via `window.I18N` OR document pt-BR as the content language.
   - **Result**: the language contract is explicit — no mixed-language surprises.
+
+- [ ] **Focus charts: one question per chart** (openai's v2.1.13 review P1)
+  - **Where**: Macro → Focus (the three expectation charts + the KPI selection).
+  - **What changes**: the charts currently mix forecast HORIZONS into one time series (a single survey date appearing repeatedly, median/min/max connecting different target periods); decide per chart — historical forecast evolution needs ONE fixed horizon over survey dates, the latest forecast curve reads reference periods on the x-axis with ONE snapshot. The KPI's `latest = obs[0]` also needs a deterministic horizon pick.
+  - **Result**: the Focus lines stop telling two stories at once — the page becomes safe to plan forward with.
+
+- [ ] **Macro Visão Geral: the combined snapshot** (openai's #3 of the v2.1.13 round)
+  - **Where**: Macro → Visão Geral (a chart under the KPI row).
+  - **What changes**: a small-multiples / rebased-indexed visualization of the policy + inflation + FX families (never one axis mixing rates, inflation and currency); the table keeps the reference role.
+  - **Result**: the landing tab is a macro SNAPSHOT, not only a table.
+
+- [ ] **Macro ↔ Mercado source disclosure + cross-links** (deepseek's P2 — the twins problem)
+  - **Where**: Macro's header + Mercado's Juros/Inflação/Focus headers.
+  - **What changes**: the same labels (Selic, IPCA, Focus) render from DIFFERENT databases (SGS oficial vs DDM scrape) with no authority note and no link in either direction; one source line per page + a link to the twin tab.
+  - **Result**: two pages can disagree without either lying — the user knows which base each reads.
+
+- [ ] **Inflation charts: union of dates** (openai's v2.1.13 note — the date-map's next step)
+  - **Where**: Macro → Inflação (both charts).
+  - **What changes**: the v2.1.13.1 round date-mapped the IGP-M series onto IPCA's labels (the positional bug); the union version preserves IGP-M-ONLY observations too (a null on the IPCA side instead of dropping the row).
+  - **Result**: a month one index missed still shows on the comparison.
+
+- [ ] **Mixed long-short donut: gross-exposure labeling** (qwen's v2.1.13 review D)
+  - **Where**: Carteira → 🥥/Alocação (the allocation donut).
+  - **What changes**: a book with longs + shorts renders percentages over |long| + |short| (gross exposure), which reads wrong for equity-vs-exposure questions; either label the basis explicitly or compute the equity-base read beside it.
+  - **Result**: a mixed book's donut stops reading "33% VALE3" on a −100% drag position.
+
+- [ ] **CDI benchmark: internal-gap detection** (qwen's v2.1.13 review C)
+  - **Where**: the CDI daily series read the performance benchmark consumes.
+  - **What changes**: the ≥90% coverage guard doesn't check for internal gaps (missing consecutive business days compound as if consecutive); add a gap scan that degrades to the monthly fallback or logs the warning.
+  - **Result**: a silently-gapped CDI window never understates the benchmark.
+
+- [ ] **Carteira Back/Forward: the first account entry** (openai's v2.1.13 review P2)
+  - **Where**: the Carteira view's history handling.
+  - **What changes**: the initial account entry can fall through to a full-page restore on Back/Forward (the global deep-nav handler doesn't own Carteira paths); preserve the Carteira-owned state for account routes.
+  - **Result**: navigating back to the first account view is a local subtab switch — no reload flicker.
+
+- [ ] **Sheet-import: both-separator forms** (qwen's v2.1.13 review B — verify then fix)
+  - **Where**: the 📥 sheet import number parser.
+  - **What changes**: verify "1.500,00" (both separators) parses as 1500.00 through the 3-digit-thousands rule (rightmost separator wins); add the explicit table case if it doesn't.
+  - **Result**: pasted planilha numbers parse the way the sheet wrote them.
 
 - [ ] **Time axis for the Ações evolution chart**
   - **Where**: Mercado → Ações (the evolution chart).

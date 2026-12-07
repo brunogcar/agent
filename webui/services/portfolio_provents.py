@@ -61,12 +61,12 @@ _MAX_EVENT_ROWS = 300          # the events table cap (newest first)
 _prov_svc = None
 
 
-def _events(ticker: str) -> list[dict]:
+def _events(ticker: str, offline: bool = False) -> list[dict]:
     global _prov_svc
     if _prov_svc is None:
         from webui.services.proventos import ProventosService
         _prov_svc = ProventosService()
-    return _prov_svc.events_for(ticker)
+    return _prov_svc.events_for(ticker, offline=offline)
 
 
 def _brl(v: float | None) -> str | None:
@@ -133,8 +133,15 @@ def _scope_label(snap: dict, scope: str) -> str:
 
 # ── proventos per position (roadmap 2) ───────────────────────────────────────
 
-def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
+def proventos_report(scope: str, year: str = "",
+                     offline: bool = False) -> dict[str, Any]:
     """The 🪙 Proventos view payload for a scope.
+
+    [v2.1.13.1] ``offline=True`` (the Painel's 🔥 heatmap card's own
+    ask — the v2.1.9 grid contract): the per-ticker events reads NEVER
+    fire the b3-dividends self-heal network sync; a data-less ticker
+    answers empty in local-SQL time. The deliberate pages (the
+    Carteira's own 🪙 Proventos tab) keep the heal.
 
     [v2.0.19] ``year`` (YYYY) filters the 📋 Eventos recebidos table to
     one PAYMENT year (the Tudo/ano selector that replaced the inner
@@ -230,7 +237,7 @@ def proventos_report(scope: str, year: str = "") -> dict[str, Any]:
                     short_seen = True
         mixed = long_seen and short_seen
 
-        events = _events(tk)
+        events = _events(tk, offline=offline)
         if events:
             any_db = True
         received = 0.0

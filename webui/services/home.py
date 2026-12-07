@@ -119,6 +119,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 import threading
 import time
 from datetime import date, timedelta
@@ -1808,29 +1809,61 @@ class HomeService:
         watch (🎯 alvos + 📅 datas com), div_stopped (⏸️ pagadores que
         pararam), div_heat (🔥 ano × mês) and port (💼 resumo da
         carteira) — every one reads local SQLite (offline walks), the
-        same grid-speed contract the prov pair restored."""
+        same grid-speed contract the prov pair restored.
+        [v2.1.13.1] THE CARD TIMING LOG — the user's diagnosis ask
+        ("be able to load one by one to identify which one is the
+        problem"): every card build is timed; anything over 1s prints
+        ``[webui] slow card …`` to the server log, so a future stall
+        names its own offender in the first line of the report."""
+        import time as _time
+        builders: dict[str, Any] = {
+            "prov": HomeService._prov_alert_card,
+            "prov_last": HomeService._prov_last_card,
+            "watch": HomeService._watch_alert_card,
+            # [v2.1.13] the round's three cards: the 30-day cash
+            # calendar, the market-threshold rules (a family SEPARATE
+            # from the ⭐) and the insider cluster-buy read (REGISTROS
+            # DE COMPRA).
+            "cash": HomeService._cash_agenda_card,
+            "market": HomeService._market_alert_card,
+            "insider_cluster": HomeService._insider_cluster_card,
+            "div_stopped": HomeService._div_stopped_card,
+            "div_heat": HomeService._div_heat_card,
+            "port": HomeService._portfolio_card,
+        }
         cards: list[dict[str, Any]] = []
-        if "prov" in keys:
-            cards.append(HomeService._prov_alert_card())
-        if "prov_last" in keys:
-            cards.append(HomeService._prov_last_card())
-        if "watch" in keys:
-            cards.append(HomeService._watch_alert_card())
-        # [v2.1.13] the round's three cards: the 30-day cash calendar,
-        # the market-threshold rules (a family SEPARATE from the ⭐) and
-        # the insider cluster-buy read (REGISTROS DE COMPRA).
-        if "cash" in keys:
-            cards.append(HomeService._cash_agenda_card())
-        if "market" in keys:
-            cards.append(HomeService._market_alert_card())
-        if "insider_cluster" in keys:
-            cards.append(HomeService._insider_cluster_card())
-        if "div_stopped" in keys:
-            cards.append(HomeService._div_stopped_card())
-        if "div_heat" in keys:
-            cards.append(HomeService._div_heat_card())
-        if "port" in keys:
-            cards.append(HomeService._portfolio_card())
+        for k in ("prov", "prov_last", "watch", "cash", "market",
+                  "insider_cluster", "div_stopped", "div_heat", "port"):
+            if k not in keys:
+                continue
+            _t0 = _time.monotonic()
+            try:
+                cards.append(builders[k]())
+            except Exception as _e:      # pragma: no cover — the safety net
+                # ONE broken card must never kill the whole grid (the
+                # user keeps every OTHER card + the ⚙️ box to disable
+                # the offender): the card renders its honest error row.
+                print(f"[webui] card error: alert:{k}: "
+                      f"{type(_e).__name__}: {_e}", file=sys.stderr)
+                title = next((t for _k, t in _ALERT_CATALOG
+                              if _k == k), k)
+                cards.append({
+                    "key": k, "title": title,
+                    "subtitle": "Este card falhou ao carregar",
+                    "href": "/webui/settings",
+                    "empty": (f"Erro ao montar este card "
+                              f"({type(_e).__name__}) — os demais "
+                              "seguem normais; desative-o ou recarregue "
+                              "pelo ⚙️ Gerenciar Painel."),
+                    "tooltip": "O card falhou ao montar — o erro está "
+                               "no log do servidor ([webui] card error).",
+                    "items": [],
+                })
+            finally:
+                _dt = _time.monotonic() - _t0
+                if _dt > 1.0:
+                    print(f"[webui] slow card: alert:{k} "
+                          f"took {_dt:.1f}s", file=sys.stderr)
         return cards
 
     # ── [v2.1.4] THE HELD-TICKERS READ — the CURRENTLY-OWNED set the
@@ -2505,7 +2538,12 @@ class HomeService:
                     }.get(str(rep.get("empty")), card["empty"])
                 return card
             items: list[dict[str, Any]] = []
-            for r in rep.get("rows") or []:
+            # [v2.1.13.1] openai P1 — the card read ``rep["rows"]`` but
+            # cash_projection returns the events under ``"events"`` (the
+            # v2.1.13 test mocked the WRONG contract and masked the
+            # empty card). Both keys accepted so a future rename can't
+            # blank the card again.
+            for r in (rep.get("events") or rep.get("rows") or []):
                 signed = float(r.get("signed") or 0.0)
                 items.append({
                     "flag": ("💰" if signed >= 0 else "💸"),
@@ -2552,30 +2590,44 @@ class HomeService:
     @staticmethod
     def _market_metric_value(metric: str) -> tuple[float | None,
                                                    float | None,
-                                                   str]:
-        """(last, previous, unit) for a whitelist metric — None→None when
-        the source is down (the rule degrades to "sem dados", never to a
-        false fire). The SGS reads ride the macro service's own helpers
-        (the rolling 12m acumulado for the inflation indexes, the
-        compounded annualization for the daily rates); the quote:*
-        metrics read the cotahist snapshot (close + prev close — the
-        day's own move)."""
+                                                   str, str]:
+        """(last, previous, unit, as_of) for a whitelist metric —
+        None→None when the source is down (the rule degrades to "sem
+        dados", never to a false fire). The SGS reads ride the macro
+        service's own helpers (the rolling 12m acumulado for the
+        inflation indexes, the compounded annualization for the daily
+        rates); the quote:* metrics read the cotahist snapshot (close +
+        prev close — the day's own move).
+
+        [v2.1.13.1] TWO review fixes ride this read:
+        · mistral's 🔴/openai's P1 — the ROLL BUG: ``_rolling_12m``
+          returns DICTS ({"ref_date", "value", "acum_12m"}), and the old
+          ``float(roll[-1])`` raised TypeError inside the broad
+          except → ``(None, None, "")`` → every ipca_12m/igpm_12m rule
+          was "sem dados hoje" FOREVER with perfectly healthy SGS data
+          (proven by execution: 6.17 vs None). The read now extracts
+          ``acum_12m`` exactly like macro.py's own overview.
+        · openai's P2 — the as_of disclosure: the metric carries its
+          LAST OBSERVATION's ref-date so the card can show how fresh
+          the number is (a monthly IPCA read is a month-old by
+          definition; a stale sync must not read like today's)."""
         try:
             if metric.startswith("quote:"):
                 tk = metric[6:].strip().upper()
                 snap = _market_snapshot()
                 if not snap or snap.get("status") != "ok":
-                    return None, None, "R$"
+                    return None, None, "R$", ""
                 row = next((r for r in snap.get("symbols", [])
                             if r.get("ticker") == tk), None)
                 if not row:
-                    return None, None, "R$"
+                    return None, None, "R$", ""
                 last = row.get("close")
                 prev = row.get("prev_close")
                 return (float(last) if isinstance(last, (int, float))
                         else None,
                         float(prev) if isinstance(prev, (int, float))
-                        else None, "R$")
+                        else None, "R$",
+                        str(snap.get("session_date") or ""))
             from webui.services.macro import (
                 CDI_DAILY, EUR_BRL, IGPM_MENSAL, IPCA_MENSAL,
                 META_COPOM, SELIC_DAILY, USD_BRL,
@@ -2592,31 +2644,38 @@ class HomeService:
             }
             entry = code_map.get(metric)
             if not entry:
-                return None, None, ""
+                return None, None, "", ""
             code, mode = entry
             unit = "R$" if mode == "last" else "%"
             if mode == "roll":
                 obs = _observations(code, rows=400)
-                roll = [v for v in _rolling_12m(obs) if v is not None]
+                # the ROLL BUG fix — dicts in, acum_12m out (the old
+                # ``float(dict)`` raised and every roll rule died as
+                # "sem dados"; rows with a None acum_12m drop).
+                roll = [r for r in _rolling_12m(obs)
+                        if r.get("acum_12m") is not None]
                 if not roll:
-                    return None, None, unit
-                return (float(roll[-1]),
-                        float(roll[-2]) if len(roll) >= 2 else None,
-                        unit)
+                    return None, None, unit, ""
+                return (float(roll[-1]["acum_12m"]),
+                        (float(roll[-2]["acum_12m"])
+                         if len(roll) >= 2 else None),
+                        unit, str(roll[-1].get("ref_date") or ""))
             obs = _observations(code, rows=30)
-            vals = [float(o.get("value"))
-                    for o in obs if o.get("value") is not None]
-            if not vals:
-                return None, None, unit
+            dated = [(float(o.get("value")), str(o.get("ref_date") or ""))
+                     for o in obs if o.get("value") is not None]
+            if not dated:
+                return None, None, unit, ""
+            vals = [v for v, _d in dated]
+            as_of = dated[-1][1]
             if mode == "annualize":
                 last = _annualize(vals[-1])
                 prev = _annualize(vals[-2]) if len(vals) >= 2 else None
             else:                              # "step" / "last"
                 last = vals[-1]
                 prev = vals[-2] if len(vals) >= 2 else None
-            return (last, prev, unit)
+            return (last, prev, unit, as_of)
         except Exception:
-            return None, None, ""
+            return None, None, "", ""
 
     @staticmethod
     def _market_alert_card() -> dict[str, Any]:
@@ -2656,7 +2715,8 @@ class HomeService:
                 metric = str(r.get("metric") or "")
                 op = str(r.get("op") or "")
                 thr = r.get("value")
-                last, prev, unit = HomeService._market_metric_value(metric)
+                last, prev, unit, as_of = \
+                    HomeService._market_metric_value(metric)
                 name = next((t for m, t, _k
                              in HomeService._MARKET_METRICS
                              if m == metric), metric)
@@ -2665,6 +2725,12 @@ class HomeService:
                 # the row label: the user's own label, else the friendly
                 # metric name (never the raw key)
                 label = str(r.get("label") or "") or name
+                # [v2.1.13.1] openai P2 — the STALE-VALUE DISCLOSURE: the
+                # row carries the observation's own ref-date ("ref
+                # 25/11"), so a monthly IPCA or a stale sync never reads
+                # like today's market read.
+                ref = (" · ref " + _fmt_date(as_of)
+                       if len(as_of) >= 10 else "")
                 fired, why = False, ""
                 if last is None:
                     # the honest degrade — a rule without data never
@@ -2680,11 +2746,11 @@ class HomeService:
                     fired = ops[op](last, float(thr))
                     why = (f"{name} {fmt_num(last)} "
                            f"{'>' if op == '>' else op} "
-                           f"{fmt_num(float(thr))}")
+                           f"{fmt_num(float(thr))}{ref}")
                 elif op == "changed" and prev is not None:
                     fired = abs(last - prev) > 1e-12
                     why = (f"{name} mudou: "
-                           f"{fmt_num(prev)} → {fmt_num(last)}")
+                           f"{fmt_num(prev)} → {fmt_num(last)}{ref}")
                 elif op in ("rose", "fell") and prev:
                     try:
                         var = (last / prev - 1.0) * 100.0
@@ -2902,7 +2968,7 @@ class HomeService:
         }
         try:
             from webui.services.portfolio_provents import proventos_report
-            rep = proventos_report("all")
+            rep = proventos_report("all", offline=True)
             heat = rep.get("heatmap") or {}
             years = heat.get("years") or []
             cells = heat.get("cells") or {}
@@ -3038,7 +3104,7 @@ class HomeService:
                     month_complete = False
             cash = 0.0
             try:
-                led = cash_ledger("all")
+                led = cash_ledger("all", offline=True)
                 cash = float(led.get("balance_today") or 0.0)
             except Exception:
                 cash = 0.0
@@ -3165,10 +3231,19 @@ class HomeService:
                 from webui.services.portfolio import portfolio_service
                 psnap = portfolio_service()._snapshot()
                 corps = []
+                # [v2.1.13.1] openai P2 — SAME-DAY CONSISTENCY: the
+                # proventos walks read ``since <= date`` while the corp
+                # events read ``since < date`` — an event PROCESSED on
+                # the visit's own day could be missed forever (the next
+                # visit's stamp already moved past it). Every group now
+                # uses the SAME day-granularity rule: dated ON or after
+                # the last visit's day shows (a same-day repeat is the
+                # honest cost of date-only stamps — the alternative was
+                # losing the event entirely).
                 for t in psnap.get("txs") or []:
                     d = str(t.get("date") or "")[:10]
                     if (t.get("type") == "corp" and d
-                            and since < d <= today):
+                            and since <= d <= today):
                         tk = str(t.get("ticker") or "")
                         act = str((t.get("meta") or {}).get("action")
                                   or t.get("action") or "")
@@ -3285,16 +3360,14 @@ class HomeService:
         with self._lock:
             self._cache = None
 
-    def _compute(self) -> dict[str, Any]:
-        # ── [v2.1.0] THE GRID RESOLUTION ──────────────────────────────────
-        # The flat layout is the widget truth when saved: its ids drive
-        # WHICH cards build and their order (the per-section slices of the
-        # flat list, in flat order). Unset/empty → the ONE-TIME MIGRATION
-        # seeds from the three legacy lists (the user's order kept) +
-        # the alert cards appended — the seed the renderer re-packs at
-        # the live column count when the window is narrower than the
-        # packed 8. Unknown ids in a saved layout drop at resolve (a
-        # removed ticker / a renamed card never breaks the grid).
+    @staticmethod
+    def _resolve_layout() -> tuple[list[dict[str, Any]], list[str],
+                                    list[str], list[str], list[str]]:
+        """[v2.1.13.1] The saved-or-seeded flat layout + its four
+        per-section slices — the resolution BOTH the full grid build
+        and the lightweight layout_payload() share (a saved layout's
+        unknown ids drop at resolve; a missing one seeds from the
+        legacy lists — see _compute's own note)."""
         layout_stored = _layout_setting()
         if layout_stored:
             macro_keys = [e["id"][len("macro:"):]
@@ -3302,8 +3375,8 @@ class HomeService:
                          if e["id"].startswith("macro:")
                          and e["id"][len("macro:"):] in _KPI_TITLES]
             ticker_ids = [e["id"][len("ticker:"):]
-                         for e in layout_stored
-                         if e["id"].startswith("ticker:")]
+                          for e in layout_stored
+                          if e["id"].startswith("ticker:")]
             card_keys = [e["id"][len("ranking:"):]
                          for e in layout_stored
                          if e["id"].startswith("ranking:")
@@ -3318,17 +3391,59 @@ class HomeService:
                      | {f"ranking:{k}" for k in card_keys}
                      | {f"alert:{k}" for k in alert_keys})
             layout = [dict(e) for e in layout_stored if e["id"] in known]
-        else:
-            # the seed — the legacy lists (order kept) + the alerts
-            layout = _seed_layout()
-            macro_keys = [e["id"][len("macro:"):] for e in layout
-                          if e["id"].startswith("macro:")]
-            ticker_ids = [e["id"][len("ticker:"):] for e in layout
-                          if e["id"].startswith("ticker:")]
-            card_keys = [e["id"][len("ranking:"):] for e in layout
-                         if e["id"].startswith("ranking:")]
-            alert_keys = [e["id"][len("alert:"):] for e in layout
-                          if e["id"].startswith("alert:")]
+            return layout, macro_keys, ticker_ids, card_keys, alert_keys
+        # the seed — the legacy lists (order kept) + the alerts
+        layout = _seed_layout()
+        macro_keys = [e["id"][len("macro:"):] for e in layout
+                      if e["id"].startswith("macro:")]
+        ticker_ids = [e["id"][len("ticker:"):] for e in layout
+                      if e["id"].startswith("ticker:")]
+        card_keys = [e["id"][len("ranking:"):] for e in layout
+                     if e["id"].startswith("ranking:")]
+        alert_keys = [e["id"][len("alert:"):] for e in layout
+                      if e["id"].startswith("alert:")]
+        return layout, macro_keys, ticker_ids, card_keys, alert_keys
+
+    @staticmethod
+    def layout_payload() -> dict[str, Any]:
+        """[v2.1.13.1] The ⚙️ Gerenciar Painel box's OWN lightweight
+        payload — the three catalogs + the resolved layout, NOTHING
+        else.
+
+        The v2.1.13 stall report's other half: the box's loadState()
+        borrowed the FULL /api/webui/home payload for its catalogs
+        (window._homeData, or a cold fetch when the pane hadn't
+        answered yet), so a stuck home build hung the ⚙️ box itself at
+        "Carregando configurações…" — the ONE screen that could have
+        disabled the offending card. This read answers in
+        settings-read time: no quotes, no card bodies, no proventos
+        walks — the ⚙️ box ALWAYS opens, stall or no stall."""
+        layout, _mk, _tk, _ck, _ak = HomeService._resolve_layout()
+        return {
+            "status": "ok",
+            "kpi_catalog": [{"key": k, "title": t}
+                            for k, t in _KPI_CATALOG],
+            "card_catalog": [{"key": k, "title": t}
+                             for k, t in _CARD_CATALOG],
+            "alert_catalog": [{"key": k, "title": t}
+                              for k, t in _ALERT_CATALOG],
+            "layout": layout,
+        }
+
+    def _compute(self) -> dict[str, Any]:
+        # ── [v2.1.0] THE GRID RESOLUTION ──────────────────────────────────
+        # The flat layout is the widget truth when saved: its ids drive
+        # WHICH cards build and their order (the per-section slices of the
+        # flat list, in flat order). Unset/empty → the ONE-TIME MIGRATION
+        # seeds from the three legacy lists (the user's order kept) +
+        # the alert cards appended — the seed the renderer re-packs at
+        # the live column count when the window is narrower than the
+        # packed 8. Unknown ids in a saved layout drop at resolve (a
+        # removed ticker / a renamed card never breaks the grid).
+        # [v2.1.13.1] the resolution moved to _resolve_layout() (the
+        # lightweight ⚙️ payload shares it verbatim).
+        layout, macro_keys, ticker_ids, card_keys, alert_keys = \
+            self._resolve_layout()
 
         # [v2.1.0] the BCB/DDM sync-stamp line is GONE from the Painel
         # (the user's report: "no need for that here") — the freshness

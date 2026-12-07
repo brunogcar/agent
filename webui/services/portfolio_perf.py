@@ -352,12 +352,15 @@ def _qty_at(rows: list[dict], dates: list[str], when: str) -> float:
 
 
 def _dividend_cashflows(accounts: list[dict], txs: list[dict],
-                        today: str
+                        today: str, offline: bool = False
                         ) -> tuple[list[tuple[str, float, str]], dict]:
     """[(payment_date, net_cash, account_id)] — every provento this
     scope was ENTITLED to (ex-date join) and has been PAID
     (payment-date cash), JCP net of the IRRF, attributed PER ACCOUNT
     ([v2.0.10] — the account-isolated ledger's lanes).
+    [v2.1.13.1] ``offline=True`` never fires the b3-dividends
+    self-heal (the Painel's 💼 port card's ask — the v2.1.9 grid
+    contract: the grid waits on local SQLite only).
     [v2.0.11] An event with NO payment date creates NO cashflow — the
     external reviews' P1 (openai 1.2): the old ``pay or ex`` fallback
     credited the cash on the ex-date while Proventos correctly showed
@@ -382,7 +385,7 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
         if not ladders:
             continue
         try:
-            events = _prov_events(tk)
+            events = _prov_events(tk, offline=offline)
         except Exception:
             continue
         for ev in events:
@@ -439,7 +442,7 @@ _MOV_ORDER = {"deposit": 0, "dividend": 1, "sell": 2, "buy": 3,
               "withdraw": 4}
 
 
-def cash_ledger(scope: str) -> dict[str, Any]:
+def cash_ledger(scope: str, offline: bool = False) -> dict[str, Any]:
     """The caixa: ONE chronological walk over aportes/retiradas +
     proventos (payment-dated, net) + buys/sells, with IMPLICIT DEPOSITS
     filling every uncovered buy (the money must come from somewhere —
@@ -487,7 +490,8 @@ def cash_ledger(scope: str) -> dict[str, Any]:
         else:
             movs.append((t.get("date") or today, q * p - fees, "sell",
                          t.get("account_id") or ""))
-    divs, div_meta = _dividend_cashflows(accounts, txs, today)
+    divs, div_meta = _dividend_cashflows(accounts, txs, today,
+                                        offline=offline)
     # [v2.0.10] Per-account dividend cashflows (see _dividend_cashflows):
     # each (date, cash, account_id) credits/debits its OWN account's lane
     # — the account that held the position at the cum-date.
@@ -730,10 +734,22 @@ def _open_darf_events() -> list[dict[str, Any]]:
 
 
 def cash_projection(scope: str, days: int = 90,
-                    include_darfs: bool = False) -> dict[str, Any]:
+                    include_darfs: bool = False,
+                    offline: bool = True) -> dict[str, Any]:
     """The 90-day projected balance walk for a scope (see the block
     comment). Returns the day-by-day curve, the dated events, the
-    minimum balance + its date and the 90-day end balance."""
+    minimum balance + its date and the 90-day end balance.
+
+    [v2.1.13.1] ``offline=True`` BY DEFAULT — the v2.1.13 Painel
+    💰-agenda card's stall report ("the grid never opened, 3 min"):
+    the dividend walk rode ``events_for(offline=False)`` and fired
+    the b3-dividends SELF-HEAL network sync per data-less held
+    ticker (the new ``[b3_div] Fetching CCRO3...`` lines — a 30s
+    httpx timeout EACH, sequentially). The projection is a LOCAL
+    read everywhere now (the Painel card AND the 💰 Caixa tab);
+    the sync stays where the user asks for it (Sincronização / the
+    company page) — the v2.1.9 grid contract, finally honored by
+    every walk this function owns."""
     from datetime import timedelta
 
     svc = portfolio_service()
@@ -744,7 +760,7 @@ def cash_projection(scope: str, days: int = 90,
     if not accounts:
         return {"ok": True, "empty": "no_accounts"}
     account_ids = {a["id"] for a in accounts}
-    led = cash_ledger(scope)
+    led = cash_ledger(scope, offline=offline)
     balance = float(led.get("balance_today") or 0.0)
 
     today = date.today()
@@ -849,7 +865,7 @@ def cash_projection(scope: str, days: int = 90,
             _events as _prov_events
         for tk in sorted(held_qty):
             try:
-                evs = _prov_events(tk)
+                evs = _prov_events(tk, offline=offline)
             except Exception:
                 continue
             for ev in evs:

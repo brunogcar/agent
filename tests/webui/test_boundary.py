@@ -271,6 +271,9 @@ INVENTORY: dict[str, set[str]] = {
     "skills._freshness": {"webui.services.historical", "webui.services.home",
                           "webui.services.inflation",
                           "webui.services.juros",
+                          # [v2.1.13.1] the macro freshness line (mistral
+                          # F4 — every subtab payload now carries it)
+                          "webui.services.macro",
                           "webui.services.poupanca",
                           "webui.services.preflight",
                           "webui.services.sync"},

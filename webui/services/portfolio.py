@@ -204,6 +204,18 @@ _WATCH_TITLES: dict[str, str] = dict(_WATCH_COLUMNS)
 # the watchlist tuple (an add/remove changes the key), 15-min TTL.
 _FUND_MEMO: dict[tuple, tuple[float, dict]] = {}
 _FUND_TTL = 900.0
+# [v2.1.13.1] THE FINANCEIRO-TTM FALLBACK'S OWN MEMO — the user's
+# report ("RAPT4, we always recalculate … the other tickers in that
+# list dont need to be recalculated all the time"): the ⭐ map's
+# fallback runs the WHOLE TTM engine walk (quarterly fetch + compute)
+# for every ticker the ratios walk blanks, on every watch_fundamentals
+# miss (fresh process / 15-min memo expiry) — RAPT4's "Fetching
+# quarterly data" lines every single boot. A statement read changes
+# QUARTERLY; a per-ticker 24h memo is generous by an order of
+# magnitude, and a failed compute still caches as {} so a broken
+# ticker can't re-fire the walk every load either.
+_FIN_TTM_MEMO: dict[str, tuple[float, dict]] = {}
+_FIN_TTM_TTL = 86400.0
 
 
 def _watch_columns_setting() -> list[str]:
@@ -5226,17 +5238,33 @@ class PortfolioService:
         }
 
         def _fin_ttm_ratios(tk: str) -> dict[str, Any]:
+            # [v2.1.13.1] the per-ticker memo (see _FIN_TTM_MEMO's
+            # note) — the whole walk (quarterly fetch + TTM compute)
+            # runs ONCE per ticker per day, not once per
+            # watch_fundamentals miss. A SUCCESS caches for 24h; a
+            # failure/blank caches for 10 min (a transient engine
+            # hiccup self-heals on the next load — a broken ticker
+            # still can't re-fire the walk every single page).
+            _now = time.monotonic()
+            _hit = _FIN_TTM_MEMO.get(tk)
+            if _hit:
+                _ttl = _FIN_TTM_TTL if _hit[1] else 600.0
+                if _now - _hit[0] < _ttl:
+                    return _hit[1]
+            out: dict[str, Any] = {}
             try:
                 from skills.cvm.financials.modes.ttm import ttm as _ttm_mode
                 from skills._base import engine_cache_scope as _ecs
                 with _ecs():
                     data = _ttm_mode(company=tk, periods=1)
-                if data.get("status") != "ok":
-                    return {}
-                periods = data.get("periods") or []
-                return (periods[-1].get("ratios") or {}) if periods else {}
+                if data.get("status") == "ok":
+                    periods = data.get("periods") or []
+                    out = ((periods[-1].get("ratios") or {})
+                           if periods else {})
             except Exception:
-                return {}
+                out = {}
+            _FIN_TTM_MEMO[tk] = (_now, out)
+            return out
 
         try:
             from webui.services.valuation import ValuationService

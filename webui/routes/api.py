@@ -254,6 +254,20 @@ def home_overview():
     return JSONResponse(_home_service.overview())
 
 
+@router.get("/home/layout")
+def home_layout_only():
+    """[v2.1.13.1] The ⚙️ Gerenciar Painel box's lightweight payload —
+    the three catalogs + the resolved layout, NOTHING else.
+
+    The v2.1.13 stall report: the box borrowed the FULL /api/webui/home
+    payload for its catalogs, so a stuck home build (the round's
+    b3-dividends self-heal) hung the ⚙️ box itself at "Carregando
+    configurações…" — the ONE screen that could disable the offending
+    card. This endpoint reads settings only (no quotes, no card bodies,
+    no proventos walks): the box ALWAYS opens, stall or no stall."""
+    return JSONResponse(_home_service.layout_payload())
+
+
 @router.get("/search", response_class=HTMLResponse)
 def search(request: Request, q: str = Query("")):
     """Ticker search — returns HTML fragment for HTMX swap."""

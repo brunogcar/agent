@@ -247,6 +247,45 @@ class ShareholdersService:
 
         lmap = _agg(latest)
         pmap = _agg(prev)
+
+        # [v2.1.13.1] mistral F8 — THE MASKED↔FULL RECONCILIATION: the
+        # SAME holder can ride a full document in one filing and a
+        # masked one in the other (both forms occur in FRE data), and
+        # the key mismatch fabricated a false "Saiu" (old, full doc)
+        # + "Entrou" (new, masked doc) pair — often with identical %.
+        # A masked key links to a full key when the VISIBLE digits are
+        # contained in the full document AND the normalized names
+        # match; one linked pair, one honest row.
+        def _norm_name(v: Any) -> str:
+            return _re.sub(r"\s+", " ", str(v or "").strip().upper())
+
+        def _relink(a: dict[str, dict], b: dict[str, dict]) -> None:
+            for mk in [k for k in list(a) if k.startswith("m:")]:
+                try:
+                    vis, name = mk[2:].split("|", 1)
+                except ValueError:
+                    continue
+                if not vis or not name:
+                    continue
+                for fk, fv in b.items():
+                    if fk.startswith("m:") or vis not in fk:
+                        continue
+                    if _norm_name(fv.get("name")) != name:
+                        continue
+                    if fk in a:            # merge into the existing row
+                        a[fk]["pct"] += a[mk]["pct"]
+                        a[fk]["any_pct"] = (a[fk]["any_pct"]
+                                           or a[mk]["any_pct"])
+                        a[fk]["pct_on"] += a[mk]["pct_on"]
+                        a[fk]["pct_pn"] += a[mk]["pct_pn"]
+                        del a[mk]
+                    else:                   # rekey: same person, one key
+                        a[fk] = a.pop(mk)
+                    break
+
+        _relink(lmap, pmap)
+        _relink(pmap, lmap)
+
         # [v2.1.13] the rows build WITH their sort magnitude (claude 4 —
         # the old _mag parsed the rendered "—" of Entrou/Saiu rows as 0,
         # so a 12% NEWCOMER ranked below a +0,10 p.p. mover; the
@@ -684,7 +723,18 @@ class ShareholdersService:
         for s in shareholders:
             pct = s.get("pct_total")
             ff_cell: Any = "—"
-            if (ff_pct and isinstance(pct, (int, float))
+            # [v2.1.13.1] openai P2 — the CONTROLADOR SAFEGUARD: a
+            # controlling block is by definition OUTSIDE the free float
+            # (the % Circ. denominator excludes it), so pct/ff reads a
+            # nonsensical "150% do free float". The controlador row
+            # keeps the honest "— com a nota" instead of a wrong number.
+            if s.get("controlador"):
+                ff_cell = {
+                    "text": "—",
+                    "tooltip": "Bloco de controle — fora do free float por "
+                               "definição (a base de circulação o exclui); "
+                               "o % do free float não se aplica."}
+            elif (ff_pct and isinstance(pct, (int, float))
                     and ff_pct > 0):
                 ff_cell = {
                     "text": _pct(float(pct) / ff_pct * 100.0),

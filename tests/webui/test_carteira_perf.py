@@ -1489,7 +1489,7 @@ class TestProjection:
         # a dated dividend receipt 10 days out: R$ 100
         from datetime import date, timedelta
         pay = (date.today() + timedelta(days=10)).isoformat()
-        monkeypatch.setattr(pp, "_events", lambda tk: [
+        monkeypatch.setattr(pp, "_events", lambda tk, offline=False: [
             {"rate": 1.0, "ex_date": "2026-12-01",
              "pay_date": pay, "type_key": "div"}])
         out = perf.cash_projection("all")

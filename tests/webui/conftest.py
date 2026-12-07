@@ -294,9 +294,13 @@ def _fake_prices(monkeypatch, series):
 
 
 def _fake_events(monkeypatch, events):
-    """portfolio_provents._events over hand-set {ticker: [event]}."""
+    """portfolio_provents._events over hand-set {ticker: [event]}.
+    [v2.1.13.1] the fake accepts the offline kwarg (the grid paths now
+    read events_for(offline=True) — see the v2.1.13.1 stall fix)."""
     import webui.services.portfolio_provents as pp
-    monkeypatch.setattr(pp, "_events", lambda tk: events.get(tk, []))
+    monkeypatch.setattr(
+        pp, "_events",
+        lambda tk, offline=False: events.get(tk, []))
 
 
 @pytest.fixture()
