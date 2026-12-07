@@ -1212,6 +1212,103 @@ class TestV2115LiveEngine:
         r3 = livemod.b3_quotes(["PETR4", "HGLG11"])
         assert calls["n"] == 2      # both cache states hold
 
+    def test_b3_quotes_walks_the_whole_book_not_just_40(self, monkeypatch):
+        """[v2.1.15.1] deepseek 2 + mistral F1 + claude 6 — the 40-cap
+        was a SILENT truncation: a 45-ticker book served tickers 41-45
+        never, and they rode neither ``symbols`` nor ``missing`` (no
+        quote was indistinguishable from never-asked). _B3_MAX is a
+        CHUNK size now — the whole book walks."""
+        import data_sources.quotes.live as livemod
+
+        def _fake_yahoo_b3(tk):
+            return ({"ticker": tk, "close": 10.0, "prev_close": 9.9,
+                      "day_high": 10.5, "day_low": 9.8, "open": 9.9,
+                      "refdate": "2026-12-08", "live": True,
+                      "source": "yahoo", "as_of": None}, None)
+
+        monkeypatch.setattr(livemod, "_yahoo_b3", _fake_yahoo_b3)
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        monkeypatch.setattr(
+            livemod, "_tradingview_batch",
+            lambda syms: ({}, "stubbed"))
+        wanted = [f"TKA{i:02d}" for i in range(45)]
+        res = livemod.b3_quotes(wanted)
+        assert res["missing"] == []
+        served = {s["ticker"] for s in res["symbols"]}
+        assert served == set(wanted)      # the 45th rides, no silence
+        # the cached row carries the variation too (deepseek 7)
+        with livemod._lock:
+            cached = livemod._B3_CACHE["TKA44"][1]
+        assert cached["variation_pct"] is not None
+
+    def test_b3_quotes_stragglers_cache_after_the_deadline(
+            self, monkeypatch):
+        """[v2.1.15.1] F6 (openai P1 + deepseek 1 + claude 5) — a
+        Yahoo answer that lands AFTER the whole-call budget still
+        caches (every straggler carries the done callback): the old
+        bare ``pass`` dropped it on the floor, so each 60s refresh
+        re-paid the same slow fetch."""
+        import time as _time
+        import data_sources.quotes.live as livemod
+
+        def _fake_yahoo_b3(tk):
+            return ({"ticker": tk, "close": 10.0, "prev_close": 9.9,
+                      "day_high": 10.5, "day_low": 9.8, "open": 9.9,
+                      "refdate": "2026-12-08", "live": True,
+                      "source": "yahoo", "as_of": None}, None)
+
+        monkeypatch.setattr(livemod, "_yahoo_b3", _fake_yahoo_b3)
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        monkeypatch.setattr(
+            livemod, "_tradingview_batch",
+            lambda syms: ({}, "stubbed"))
+
+        def _boom(futs, timeout=None):
+            raise TimeoutError()
+            yield  # pragma: no cover
+
+        monkeypatch.setattr(livemod, "as_completed", _boom)
+        res = livemod.b3_quotes(["PETR4"])
+        # the call answered inside its budget with nothing inline…
+        assert res["symbols"] == []
+        assert res["missing"] == ["PETR4"]
+        # …but the straggler's done callback published it into the
+        # cache in the background (the next call serves it free)
+        deadline = _time.monotonic() + 2.0
+        while _time.monotonic() < deadline:
+            with livemod._lock:
+                if "PETR4" in livemod._B3_CACHE:
+                    break
+            _time.sleep(0.01)
+        assert "PETR4" in livemod._B3_CACHE
+
+    def test_b3_quotes_tv_refdate_none_never_wipes_the_base(
+            self, monkeypatch):
+        """[v2.1.15.1] mistral F3 — the TradingView fallback row used
+        to carry refdate "" (not None): the portfolio merge's only-None
+        guard let the empty string WIPE the base row's synced refdate.
+        The fallback now ships None — the merge keeps the base's own
+        value."""
+        import data_sources.quotes.live as livemod
+
+        def _no_yahoo(tk):
+            return None, "sem preço"
+
+        def _fake_tv(syms):
+            return ({syms[0]: {"value": 42.5, "prev_close": 41.0,
+                              "as_of": None}}, None)
+
+        monkeypatch.setattr(livemod, "_yahoo_b3", _no_yahoo)
+        monkeypatch.setattr(livemod, "_tradingview_batch", _fake_tv)
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        res = livemod.b3_quotes(["PETR4"])
+        row = res["symbols"][0]
+        assert row["source"] == "tradingview"
+        assert "refdate" not in row or row["refdate"] is None
+
     def test_intraday_series_shapes_the_day_walk(self, monkeypatch):
         """intraday_series() answers per-symbol {date, prev_close,
         times, closes} — the Diário pane's own fetch (15-minute bars)."""

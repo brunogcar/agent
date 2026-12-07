@@ -324,6 +324,12 @@ decoration (see CHANGELOG).*
 
 ## 🔮 Planned (later)
 
+### v2.1.15.1 round — the honest residuals
+- [ ] **The 🎯 Meta feature, retried another way** (the user's own call)
+  - **Where**: Carteira → 🥧 Alocação (the retired pane's home).
+  - **What changes**: the v2.1.5→v2.1.15 target-allocation metas (% → R$ + side) were RETIRED at the user's call ("i actually didnt like this meta feature at all, we can retry to add in another way someother day") — the pane, the planner, the route and the write path are gone; the store still tolerates the dormant `alloc_targets` key so old books load unchanged. A future retry designs fresh (target prices per position drawer? a separate planner page?) — it does not resurrect the old model.
+  - **Result**: whatever ships next carries its own design, not the removed one.
+
 ### v2.1.15 round — the honest residuals
 - [ ] **The company page's live price** (the overlay's coverage edge)
   - **Where**: Empresa → the header quote + the 📊 Preço tab.

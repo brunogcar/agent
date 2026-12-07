@@ -2303,6 +2303,132 @@ class TestV2115LiveOverlay:
         assert row["live_quote"] is False
         assert "10,00" in row["price"]
 
+    def test_a_dead_cotahist_does_not_disable_the_live_overlay(
+            self, svc, monkeypatch):
+        """[v2.1.15.1] F2 (openai P1) — the live chain refreshes
+        INDEPENDENTLY of COTAHIST: the old flow returned before the
+        overlay call exactly when the base read failed, so Yahoo/
+        TradingView stayed unreachable on a historical-database
+        outage (a live quote must never require a successful
+        historical read)."""
+        import webui.services.portfolio as pfmod
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-01-05")
+
+        def _dead_base(tickers):
+            return {"status": "error", "symbols": [],
+                    "missing": list(tickers)}
+
+        def _fake_live(tickers):
+            return {"status": "ok", "symbols": [{
+                "ticker": "PETR4", "close": 42.5, "prev_close": 41.0,
+                "variation_pct": 3.66, "day_high": 43.0,
+                "day_low": 42.0, "open": 42.1,
+                "refdate": "2026-12-08", "live": True,
+                "source": "yahoo",
+                "as_of": "2026-12-08T14:00-03:00"}], "missing": []}
+
+        monkeypatch.setattr(pfmod, "_quotes_for", _dead_base)
+        monkeypatch.setattr(pfmod, "_live_b3", _fake_live)
+        pos = svc.positions("all")
+        row = next(r for r in pos["positions"]
+                   if r["ticker"] == "PETR4")
+        # the LIVE read answers although COTAHIST is dead
+        assert row["live_quote"] is True
+        assert "42,50" in row["price"]
+
+    def test_a_stale_live_row_never_beats_a_newer_synced_close(
+            self, svc, monkeypatch):
+        """[v2.1.15.1] claude 1 — a live row is applied only while
+        the chain answers AND its own session is not OLDER than the
+        base's: a Monday intraday price must not masquerade as
+        Wednesday's current quote while Yahoo is blocked."""
+        import webui.services.portfolio as pfmod
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-01-05")
+        svc._test_quotes.update({"PETR4": 43.55})
+        svc._test_refdates["PETR4"] = "2026-12-09"
+        svc._quotes = None
+        svc._quotes_seen = set()
+
+        def _stale_live(tickers):
+            return {"status": "ok", "symbols": [{
+                "ticker": "PETR4", "close": 42.10, "prev_close": 41.0,
+                "refdate": "2026-12-07", "live": True,
+                "source": "yahoo",
+                "as_of": "2026-12-07T10:00-03:00"}], "missing": []}
+
+        monkeypatch.setattr(pfmod, "_live_b3", _stale_live)
+        pos = svc.positions("all")
+        q = svc._quote("PETR4")
+        # the stale Monday intraday read loses to Wednesday's close
+        assert q["close"] == 43.55
+        assert not q.get("live")
+        row = next(r for r in pos["positions"]
+                   if r["ticker"] == "PETR4")
+        assert row["live_quote"] is False
+        assert "43,55" in row["price"]
+
+    def test_a_dead_chain_retires_the_old_overlay_rows(
+            self, svc, monkeypatch):
+        """[v2.1.15.1] claude 1 — the overlay never outlives a dead
+        chain: past the max age the rows RETIRE (the synced close
+        answers) instead of freezing an intraday price as current."""
+        import webui.services.portfolio as pfmod
+        import time as _time
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-01-05")
+        svc._test_quotes.update({"PETR4": 43.55})
+        svc._test_refdates["PETR4"] = "2026-12-08"
+        svc._quotes = None
+        svc._quotes_seen = set()
+
+        def _fake_live(tickers):
+            return {"status": "ok", "symbols": [{
+                "ticker": "PETR4", "close": 42.10, "prev_close": 41.0,
+                "refdate": "2026-12-08", "live": True,
+                "source": "yahoo",
+                "as_of": "2026-12-08T10:00-03:00"}], "missing": []}
+
+        monkeypatch.setattr(pfmod, "_live_b3", _fake_live)
+        svc.positions("all")            # warms the overlay
+        assert svc._quote("PETR4")["close"] == 42.10   # live wins
+        # age the overlay past the max age (SAME refdate as the base —
+        # only the AGE retires it)
+        svc._live_at = _time.monotonic() - (svc._LIVE_MAX_AGE + 10.0)
+        q = svc._quote("PETR4")
+        assert q["close"] == 43.55      # the synced close answers
+        assert not q.get("live")
+
+    def test_the_overlay_walks_the_held_book_in_priority(
+            self, svc, monkeypatch):
+        """[v2.1.15.1] mistral F1 + claude 6 — the want list is
+        PRIORITY-ordered: the CURRENT tickers never get cut (the old
+        alphabetical 40-cap starved the late-alphabet tail of a >40
+        book) and the subset guard saturates on the full request, so
+        a big book's reads stop re-entering the overlay on every call."""
+        import webui.services.portfolio as pfmod
+        held = {f"TKA{i:02d}" for i in range(45)}
+        got = {}
+
+        def _fake_live(tickers):
+            got["want"] = list(tickers)
+            return {"status": "ok", "symbols": [], "missing": []}
+
+        monkeypatch.setattr(pfmod, "_live_b3", _fake_live)
+        svc._maybe_refresh_live(held)
+        assert set(got["want"]) == held         # every held name walks
+        assert held.issubset(svc._live_seen)    # the guard saturates
+        # a seen tail (sold/⭐ tickers) never displaces the book
+        svc._live_seen |= {f"ZZA{i:02d}" for i in range(10)}
+        svc._live_at = 0.0                      # force past the TTL
+        svc._maybe_refresh_live(held)
+        assert set(held).issubset(set(got["want"]))
+        assert not any(t.startswith("ZZA") for t in got["want"])
+
     def test_px_two_decimals_for_centavo_landing_quotes(self):
         """[v2.1.15] the user's report: "valor hj column displays
         0,9500 if value is under 1 real, but there is no quotes with

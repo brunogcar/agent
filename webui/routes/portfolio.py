@@ -895,66 +895,10 @@ def get_allocation(scope: str = "all"):
     return _report(allocation_report, scope)
 
 
-# [v2.1.5] 🎯 Meta — the target allocation weights (the 🥧 Alocação's
-# planner: an editable target % per ticker; the rebalance list reads
-# them against the live weights).
-@router.put("/allocation/target")
-async def set_alloc_target(request: Request):
-    """Set/remove ONE ticker's allocation meta — [v2.1.15] THE VALUE +
-    SIDE MODEL (the user's ask: "make it in value instead of %, and
-    select buy or sell before meta column"): {ticker, side:
-    buy|sell, value: R$} (value null/empty removes). The legacy
-    {ticker, target: 0..100} shape still answers (converted at read).
-    """
-    body = await _json_body(request)
-    if body is None:
-        return _bad({"_error": "Corpo inválido — esperado um objeto "
-                               "JSON {ticker, side, value}."})
-    tk = str(body.get("ticker") or "")
-    if "target" in body and "value" not in body:
-        # ── the legacy % shape (the old client / old automations)
-        target = body.get("target")
-        if target is not None and not isinstance(target, (int, float, str)):
-            return _bad({"_error": "Meta inválida — informe 0 a 100 (%) "
-                                  "ou vazio para remover."})
-        target_v = None
-        if target is not None and str(target).strip() != "":
-            try:
-                target_v = float(str(target).replace(",", "."))
-            except (TypeError, ValueError):
-                return _bad({"_error": "Meta inválida — informe 0 a 100 (%)."})
-        try:
-            res = await run_in_threadpool(
-                _svc.set_alloc_target, tk, target_v)
-        except ValueError as e:
-            return _bad({"_error": str(e)}, status_code=400)
-        return res if res.get("ok") else _bad(res, status_code=400)
-
-    side = str(body.get("side") or "buy").strip().lower()
-    if side not in ("buy", "sell"):
-        return _bad({"_error": "Lado inválido — use \"buy\" (compra) "
-                               "ou \"sell\" (venda)."})
-    value = body.get("value")
-    if value is not None and not isinstance(value, (int, float, str)):
-        return _bad({"_error": "Meta inválida — informe um valor em R$ "
-                              "ou vazio para remover."})
-    value_v = None
-    if value is not None and str(value).strip() != "":
-        try:
-            value_v = float(str(value).replace(",", "."))
-        except (TypeError, ValueError):
-            return _bad({"_error": "Meta inválida — informe um valor "
-                                   "em R$."})
-        if not math.isfinite(value_v) or value_v < 0:
-            return _bad({"_error": "Meta inválida — informe um valor "
-                                   "em R$ (não negativo)."})
-    try:
-        res = await run_in_threadpool(
-            _svc.set_alloc_target, tk, side=side, value=value_v)
-    except ValueError as e:
-        return _bad({"_error": str(e)}, status_code=400)
-    return res if res.get("ok") else _bad(res, status_code=400)
-
+# [v2.1.15.1] THE 🎯 META ROUTE IS RETIRED (the user's call: "i
+# actually didnt like this meta feature at all, we can retry to add in
+# another way someother day, but lets remove it for now") — the pane,
+# the planner and the write path are all gone this round.
 
 # [v2.1.15] 📅 Evolução → Diário — the intraday patrimônio walk (the
 # user's ask: "a chart to follow how carteira evolves intra day and by

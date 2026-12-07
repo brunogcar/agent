@@ -12133,11 +12133,17 @@ function initCarteiraPage() {
     txFilters: { ticker: '', type: '', from: '', to: '', q: '' },
     editUser: null, editAccount: null, editTx: null, editFund: null,
     editRec: null,        // [v2.0.11] id → the 🔁 rule being EDITED via the modal
+    // [v2.1.15.1] the deep link's SUBTAB lands here (readView ran
+    // before st existed — see its own comment)
+    _perfSub: (root.getAttribute('data-perfsub') || ''),
     fundRows: null,        // [v2.0.9] id → movement row (the edit modal)
     storeError: null,   // [v1.22] degraded-store banner (corrupt file)
     pendingNote: null,  // [v1.22] {text, until} — post-mutation warnings
     undoTimer: null,    // [v1.22.3] the undo toast's expiry timer
   };
+  // [v2.1.15.1] the deep link's SUBTAB (readView stashed it above —
+  // st didn't exist yet at that point); applied now, stash cleared.
+  if (st._perfSub) { st.perfTab = st._perfSub; st._perfSub = ''; }
 
   function $(id) { return document.getElementById(id); }
 
@@ -12231,8 +12237,14 @@ function initCarteiraPage() {
     var v = (root.getAttribute('data-view') || '').trim();
     root.removeAttribute('data-view');
     // [v2.1.15] a dash-slug arms its SUBTAB (evolucao-diario → the
-    // perf view with the 📅 Diário pane pre-selected).
-    if (v === 'evolucao-diario') st.perfTab = 'diario';
+    // perf view with the 📅 Diário pane pre-selected). [v2.1.15.1]
+    // FIX (the deep-link crash): readView runs INSIDE the st literal
+    // — ``st`` is still undefined here, and the v2.1.15 direct write
+    // threw "Cannot set properties of undefined (setting 'perfTab')"
+    // on the /evolucao-diario landing, killing the WHOLE carteira
+    // boot. The subtab rides the root's own attribute now; the boot
+    // applies it right after st exists.
+    if (v === 'evolucao-diario') root.setAttribute('data-perfsub', 'diario');
     return CART_VIEW_IDS[v] || 'positions';
   }
 
@@ -16140,13 +16152,17 @@ function initCarteiraPage() {
 
   // ── 🥧 Alocação: weights + HHI (roadmap 6) ────────────────────────────
   
-  // ── [v2.1.15] 📅 Evolução → Diário — the intraday patrimônio walk ───
+    // ── [v2.1.15] 📅 Evolução → Diário — the intraday patrimônio walk ────
   // The user's ask: "a chart to follow how carteira evolves intra day
   // and by patrimonio we can calculate and compare with IBOV and
-  // SP500 — as we did in 📈 Curva we can get profit and estimate how it
-  // was if applied to IBOV and SP500 as well". The SP500 line wears a
-  // light-blue AREA under it (the user's own example chart: "make its
-  // area a bit lighter blue than the line to sp500 profit").
+  // SP500". [v2.1.15.1] THE DAILY.PNG REDRAW (the user's ask: "i
+  // actually want it to be more like the image i uploaded — bar to
+  // Carteira (ganho do dia), stepped area for IBOV and SP500, also
+  // remove se aplicado"): the Carteira's day gain wears COLUMNS (the
+  // reference's own Ganho bars) and the index twins wear STEPPED
+  // AREAS — and the grid measures ONLY the B3 regular session
+  // ("should just measure during working hours of the stock market,
+  // pointless if the stocks never change value").
   function loadPerfDiario() {
     var pane = $('cart-perf-diario');
     if (!pane) return;
@@ -16167,11 +16183,44 @@ function initCarteiraPage() {
       });
   }
 
+  // [v2.1.15.1] F4 (openai P2) — the refresh toolbar + the 60s timer
+  // ride EVERY retryable state (the old flow installed them after the
+  // early returns, so a no_live pane — exactly the state that needs
+  // the retry — never armed them; the user had to navigate away to
+  // recover). One builder, wired by every path that can recover.
+  function diarioRetryKit() {
+    return '<div class="cart-toolbar"><button class="cart-btn" id="cart-diario-refresh" ' +
+      'title="Recarregar as cotações agora">🔄 Atualizar</button>' +
+      '<span class="muted" style="align-self:center;margin-left:var(--space-3);font-size:12.5px">' +
+      'auto-atualiza a cada 60s</span></div>';
+  }
+
+  function diarioArmRetry() {
+    var rbtn = $('cart-diario-refresh');
+    if (rbtn) rbtn.addEventListener('click', loadPerfDiario);
+    // the auto-refresh: 60s while the pane stays mounted (any re-render
+    // or tab switch clears st.perfDiarioTimer — loadPerf's own first
+    // statement).
+    st.perfDiarioTimer = setInterval(function() {
+      var p = $('cart-perf-diario');
+      if (!p || p.hidden || !document.body.contains(p)) {
+        if (st.perfDiarioTimer) clearInterval(st.perfDiarioTimer);
+        st.perfDiarioTimer = null;
+        return;
+      }
+      loadPerfDiario();
+    }, 60000);
+  }
+
   function renderPerfDiario(j) {
     var pane = $('cart-perf-diario');
     if (!pane) return;
     if (j._error) {
-      pane.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+      // [v2.1.15.1] a transient API error is RETRYABLE — the toolbar
+      // + the 60s timer ride it too.
+      pane.innerHTML = '<div class="error">' + esc(j._error) + '</div>' +
+        diarioRetryKit();
+      diarioArmRetry();
       return;
     }
     if (j.empty) {
@@ -16180,14 +16229,20 @@ function initCarteiraPage() {
       return;
     }
     if (j.no_live) {
+      // [v2.1.15.1] THE RETRY LIVES HERE NOW (openai F4): the honest
+      // degrade keeps the manual refresh AND the 60s auto-retry — a
+      // temporary network/Yahoo hiccup recovers by itself instead of
+      // demanding a page reload.
       pane.innerHTML = '<div class="cart-empty"><h3>📡 Cotação ao vivo indisponível</h3>' +
-        '<p>' + esc(j.note || 'A série intradiária não respondeu agora.') + '</p></div>';
+        '<p>' + esc(j.note || 'A série intradiária não respondeu agora.') + '</p></div>' +
+        diarioRetryKit();
+      diarioArmRetry();
       return;
     }
     var html = kpiCardsHtml(j.kpis);
     if (j.session_date) {
       html += '<p class="cart-note-line">Pregão de ' + esc(fmtDate(j.session_date)) +
-        ' · cotações ao vivo, barras de 15 minutos.</p>';
+        ' · cotações ao vivo, barras de 15 minutos · pregão da B3 (10:00–17:00).</p>';
     }
     if (((j.chart || {}).labels || []).length > 1) {
       html += '<div class="cart-sec-head"><h3>📅 Ganho do dia — carteira × IBOV × S&P 500</h3></div>' +
@@ -16196,44 +16251,48 @@ function initCarteiraPage() {
     html += '<ul class="cart-notes-list">' +
       (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
       '</ul>';
-    html += '<div class="cart-toolbar"><button class="cart-btn" id="cart-diario-refresh" ' +
-      'title="Recarregar as cotações agora">🔄 Atualizar</button>' +
-      '<span class="muted" style="align-self:center;margin-left:var(--space-3);font-size:12.5px">' +
-      'auto-atualiza a cada 60s</span></div>';
+    html += diarioRetryKit();
     pane.innerHTML = html;
-    var rbtn = $('cart-diario-refresh');
-    if (rbtn) rbtn.addEventListener('click', loadPerfDiario);
+    diarioArmRetry();
 
     var cv = $('cart-perf-diario-chart');
     if (!cv || typeof Chart === 'undefined' || !j.chart) return;
     if (cv._chart) { cv._chart.destroy(); cv._chart = null; }
     var th = chartTheme();
     var labels = j.chart.labels || [];
+    // [v2.1.15.1] THE DAILY.PNG PALETTE — the carteira's day gain as
+    // gold COLUMNS (the reference's Ganho bars); the index twins as
+    // STEPPED AREAS (IBOV green, S&P 500 the light-blue the user
+    // picked in the last round).
+    var GOLD = '#d97706';
     var SP_BLUE = '#3b82f6';
     var ds = (j.chart.datasets || []).map(function(d) {
-      // the S&P 500 twin wears the light-blue AREA (the user's ask);
-      // the carteira line stays green (the Curva's own patrimônio
-      // color), IBOV amber-dashed (the Curva's CDI slot).
-      if (d.area) {
+      if (d.bar) {
         return { label: d.label || '', data: d.data || [],
-                 borderColor: SP_BLUE, backgroundColor: 'rgba(59,130,246,0.14)',
+                 type: 'bar', backgroundColor: 'rgba(234,179,8,0.72)',
+                 borderColor: GOLD, borderWidth: 1, borderRadius: 2,
+                 maxBarThickness: 26, yAxisID: 'y', order: 3,
+                 spanGaps: true };
+      }
+      if (d.step) {
+        var isSp = /S&P/.test(d.label || '');
+        return { label: d.label || '', data: d.data || [],
+                 type: 'line', borderColor: isSp ? SP_BLUE : '#16a34a',
+                 backgroundColor: isSp ? 'rgba(59,130,246,0.16)'
+                                       : 'rgba(22,163,74,0.16)',
                  borderWidth: 2, pointRadius: 0, pointHoverRadius: 4,
-                 tension: 0.25, fill: true, spanGaps: true };
+                 stepped: true, fill: true, spanGaps: true,
+                 yAxisID: 'y', order: isSp ? 1 : 2 };
       }
-      if (d.main) {
-        return { label: d.label || '', data: d.data || [],
-                 borderColor: '#16a34a', backgroundColor: '#16a34a',
-                 borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4,
-                 tension: 0.25, fill: false, spanGaps: true };
-      }
+      // a legacy/unknown dataset rides a plain line
       return { label: d.label || '', data: d.data || [],
                borderColor: '#f59e0b', backgroundColor: '#f59e0b',
                borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 4,
-               borderDash: [5, 3], tension: 0.25, fill: false,
-               spanGaps: true };
+               tension: 0.25, fill: false, spanGaps: true,
+               yAxisID: 'y', order: 4 };
     });
     cv._chart = new Chart(cv, {
-      type: 'line',
+      type: 'bar',
       data: { labels: labels, datasets: ds },
       options: {
         responsive: true, maintainAspectRatio: false,
@@ -16249,26 +16308,18 @@ function initCarteiraPage() {
           },
         },
         scales: {
-          x: { ticks: { color: th.text, maxTicksLimit: 14 },
-               grid: { color: th.grid } },
+          x: { stacked: false,
+               ticks: { color: th.text, maxTicksLimit: 14 },
+               grid: { display: false } },
+          // ONE R$ axis — the columns and both stepped areas read the
+          // same ganho-do-dia basis (the daily.png's dual axes served
+          // its patrimônio curves; ours has none).
           y: { ticks: { color: th.text,
                         callback: function(v) { return fmtCompact(v); } },
                grid: { color: th.grid } },
         },
       },
     });
-    // the auto-refresh: 60s while the pane stays mounted (any re-render
-    // or tab switch clears st.perfDiarioTimer — loadPerf's own first
-    // statement).
-    st.perfDiarioTimer = setInterval(function() {
-      var p = $('cart-perf-diario');
-      if (!p || p.hidden || !document.body.contains(p)) {
-        if (st.perfDiarioTimer) clearInterval(st.perfDiarioTimer);
-        st.perfDiarioTimer = null;
-        return;
-      }
-      loadPerfDiario();
-    }, 60000);
   }
 
 function loadAlloc() {
@@ -16324,6 +16375,10 @@ function loadAlloc() {
     // REAL fix rides the LOADER (destroyChartsIn as its first
     // statement — before the swap), and this block is retired.
     var tab = st.allocTab || 'setor';
+    // [v2.1.15.1] the 🎯 Meta pane is retired with the feature (the
+    // user's call) — a stale in-memory tab selection falls back to
+    // the default pane instead of an empty mount.
+    if (tab === 'meta') tab = 'setor';
     // [v2.1.8] THE SECTOR DRILL-DOWN — the payload is STASHED (the 🏭
     // donut/table clicks re-render CLIENT-SIDE, no refetch — the
     // st.provLast precedent) and the sector filter rides st.allocSector
@@ -16357,20 +16412,17 @@ function loadAlloc() {
         'O peso de cada setor (B3) no patrimônio — donut + tabela') +
       pill('ativo', '🎯 Por ativo',
         'O peso de cada ticker — donut + tabela') +
-      pill('meta', '🎯 Meta',
-        'Metas % por ticker + o plano de rebalanceamento (comprar/vender)') +
       pill('liq', '💧 Liquidez / prazo de saída',
         'Cada posição como % do volume negociado + os dias para sair') +
       '</div></div>';
-    // the four panes — only the ACTIVE one gets its content (a hidden
+    // the three panes — only the ACTIVE one gets its content (a hidden
     // canvas can't size itself; the switch re-renders through
-    // loadAlloc).
+    // loadAlloc). [v2.1.15.1] the 🎯 Meta pane left with the feature
+    // (the user's call: "retry to add in another way someother day").
     html += '<div id="cart-alloc-setor" class="cart-view"' +
         (tab === 'setor' ? '' : ' hidden') + '></div>' +
       '<div id="cart-alloc-ativo" class="cart-view"' +
         (tab === 'ativo' ? '' : ' hidden') + '></div>' +
-      '<div id="cart-alloc-meta" class="cart-view"' +
-        (tab === 'meta' ? '' : ' hidden') + '></div>' +
       '<div id="cart-alloc-liq" class="cart-view"' +
         (tab === 'liq' ? '' : ' hidden') + '></div>';
     box.innerHTML = html;
@@ -16417,64 +16469,6 @@ function loadAlloc() {
       // other_tickers tooltip — mistral D-S2).
       mountAllocDonut('cart-alloc-ticker-chart', j.chart_ticker,
                       (j.chart_ticker || {}).other_tickers || []);
-    } else if (tab === 'meta') {
-      // [v2.1.5] 🎯 META wiring — each input's change (Enter/blur) PUTs
-      // /allocation/target ({ticker, target} — empty value ships JSON
-      // null = REMOVE) and the whole view re-reads (loadAlloc — the
-      // planner, the KPIs and the rings all re-derive from the one
-      // store).
-      // [v2.1.15] THE VALUE + SIDE SAVE — {ticker, side, value} (the
-      // user's ask: the meta column reads R$ now and a buy/sell select
-      // rides before it; a sell meta is a short/protection target that
-      // GAINS if the stock falls). Empty value removes the meta.
-      var _metaRow = function(tk) {
-        return (st.allocLast && (st.allocLast.meta || {}).rows || [])
-          .filter(function(r) { return r.ticker === tk; })[0] || {};
-      };
-      var _metaSave = function(tk, side, value, btn) {
-        api('PUT', '/allocation/target', { ticker: tk, side: side, value: value })
-          .then(function(res) {
-            if (!res.ok) {
-              if (btn) btn.disabled = false;
-              window.alert((res.j && res.j._error) || 'Erro ao salvar a meta.');
-              return;
-            }
-            loadAlloc();
-          })
-          .catch(function() {
-            if (btn) btn.disabled = false;
-            window.alert('Erro de rede.');
-          });
-      };
-      pane.querySelectorAll('.meta-input').forEach(function(inp) {
-        inp.addEventListener('change', function() {
-          var tk = inp.getAttribute('data-meta-tk');
-          var raw = String(inp.value || '').trim();
-          var value = raw === '' ? null : parseFloat(raw.replace(',', '.'));
-          if (value !== null && (isNaN(value) || value < 0)) {
-            window.alert('Meta inválida — informe um valor em R$ (não negativo).');
-            return;
-          }
-          var row = _metaRow(tk);
-          inp.disabled = true;
-          _metaSave(tk, row.side || 'buy', value, inp);
-        });
-      });
-      pane.querySelectorAll('.meta-side').forEach(function(sel) {
-        sel.addEventListener('change', function() {
-          var tk = sel.getAttribute('data-meta-tk');
-          var row = _metaRow(tk);
-          var raw = String((pane.querySelector('.meta-input[data-meta-tk="' +
-            (tk || '') + '"]') || {}).value || '').trim();
-          var value = raw === '' ? null : parseFloat(raw.replace(',', '.'));
-          sel.disabled = true;
-          _metaSave(tk, sel.value, (isNaN(value) || value < 0) ? null : value, sel);
-        });
-      });
-      var simBtn = pane.querySelector('[data-metasim]');
-      if (simBtn) simBtn.addEventListener('click', function() {
-        metaSimWhatIf(j.meta);
-      });
     }
   }
 
@@ -16601,81 +16595,6 @@ function loadAlloc() {
       }
       return h2;
     }
-    if (tab === 'meta') {
-      var meta = j.meta || null;
-      if (meta && (meta.rows || []).length) {
-        var mtRows = meta.rows;
-        var mt = meta;   // the one-letter alias the summary line reads
-        var h3 = '<div class="home-note"><b>Metas compra: ' + valNumHtml(mt.sum_buy_br) + '</b>' +
-          (mt.over_book
-            ? ' <span class="val-neg" title="A soma das metas compra supera o patrimônio long atual">⚠ acima do patrimônio</span>'
-            : ' · Sem meta: ' + valNumHtml(mt.leftover_br)) +
-          ' · Comprar ' + valNumHtml(mt.buy_total_br) +
-          ' · Vender ' + valNumHtml(mt.sell_total_br) +
-          ((mt.short_total_br && mt.short_total_br !== 'R$ 0,00')
-            ? ' · Ajuste short/proteção ' + valNumHtml(mt.short_total_br)
-            : '') + '</div>' +
-          '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-          '<th>Ticker</th>' +
-          // [v2.1.15] THE SIDE SELECT (the user's ask: "make it possible
-          // to select buy or sell before meta column, as sell can be
-          // gaining meta for short position or a protection if stock
-          // falls").
-          '<th class="th-num" title="O lado da meta: 📈 compra = o valor-alvo da posição comprada; 📉 venda = o valor-alvo vendido/proteção (ganha se o papel cair — short ou proteção)">Lado ⓘ</th>' +
-          '<th class="th-num" title="O valor-alvo da posição em R$. Vazio remove a meta">Meta (R$)</th>' +
-          '<th class="th-num" title="O valor ATUAL no lado da meta (posição comprada para compra; posição vendida para venda)">Atual</th>' +
-          '<th class="th-num" title="Meta − atual (R$)">Ajuste</th>' +
-          '<th class="th-num" title="A quantidade aproximada na cotação de agora">Qtd aprox</th>' +
-          '<th>Ação</th></tr></thead><tbody>' +
-          mtRows.map(function(r) {
-            var action;
-            if (r.action === 'comprar' || r.action === 'vender a descoberto') {
-              action = '<span class="cart-type is-buy" title="' + esc('A operação para encostar na meta: ' +
-                (r.action === 'comprar' ? 'comprar' : 'vender a descoberto (short)')) + '">' + esc(r.action) + '</span>';
-            } else if (r.action === 'vender' || r.action === 'cobrir (comprar)') {
-              action = '<span class="cart-type is-sell" title="' + esc('A operação para encostar na meta: ' +
-                (r.action === 'vender' ? 'vender' : 'comprar para cobrir o short')) + '">' + esc(r.action) + '</span>';
-            } else {
-              action = '<span class="muted">—</span>';
-            }
-            // [v2.1.6] openai 11 — a target on a ticker the book no
-            // longer holds still shows (current 0, a proposed move):
-            // the row names itself instead of hiding from the sum.
-            var unheld = r.unheld
-              ? ' <span class="cart-flag" title="Sem posição hoje — a meta continua visível; vazio na Meta (R$) remove">📌</span>'
-              : '';
-            var side = r.side || 'buy';
-            return '<tr' + (r.unheld ? ' class="liq-thin"' : '') + '>' +
-              '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
-                tkPillHtml(r.ticker) + '</a>' + unheld + '</td>' +
-              '<td class="val-val"><select class="meta-side" data-meta-tk="' + esc(r.ticker) + '"' +
-                ' title="O lado da meta: compra (posição longa) ou venda (short/proteção — ganha se o papel cair)">' +
-                '<option value="buy"' + (side === 'buy' ? ' selected' : '') + '>📈 Compra</option>' +
-                '<option value="sell"' + (side === 'sell' ? ' selected' : '') + '>📉 Venda</option>' +
-              '</select></td>' +
-              '<td class="val-val"><input type="number" min="0" step="0.01" ' +
-                'class="meta-input" data-meta-tk="' + esc(r.ticker) + '" inputmode="decimal" ' +
-                'placeholder="—"' +
-                (r.target === null || r.target === undefined
-                  ? '' : ' value="' + esc(String(r.target)) + '"') +
-                ' title="Edite o valor-alvo da posição (R$) e Enter/blur salva; vazio remove a meta"></td>' +
-              '<td class="val-val">' + valNumHtml(r.current_br || '—') + '</td>' +
-              '<td class="val-val">' + (r.delta_br && r.delta_br !== '—'
-                ? signedHtml(r.delta_br) : '<span class="muted">—</span>') + '</td>' +
-              '<td class="val-val">' + esc(r.qty_hint_br || '—') + '</td>' +
-              '<td>' + action + '</td></tr>';
-          }).join('') + '</tbody></table></div>' +
-          (mt.note ? '<p class="cart-note-line">' + esc(mt.note) + '</p>' : '') +
-          '<div class="cart-toolbar" style="margin-top:var(--space-3)">' +
-          '<button class="cart-btn" data-metasim="1" ' +
-            'title="Abrir o simulador \u201ce se\u201d com as operações propostas pré-preenchidas — informe os preços e simule (nada é lançado)">' +
-            '▶ Simular no \u201ce se\u201d</button></div>';
-        return h3;
-      }
-      // the payload carries no targets yet — the hint line invites the
-      // first one right where the inputs will appear.
-      return '<p class="cart-note-line">🎯 Defina a primeira meta de um ticker acima (lado + valor em R$) para montar o plano de rebalanceamento.</p>';
-    }
     if (tab === 'liq') {
       var liq = j.liquidity || {};
       if (!((liq.rows || []).length)) return '';
@@ -16747,37 +16666,6 @@ function loadAlloc() {
   // modal's own msg line says so. The simulator is a MODAL, not a
   // section of this page — "scroll to it and prefill its rows" is
   // exactly what this does: opens it filled.
-  function metaSimWhatIf(meta) {
-    if (!meta || !(meta.rows || []).length) return;
-    var rows = [];
-    meta.rows.forEach(function(r) {
-      // [v2.1.15] the new action vocabulary: comprar/vender stay; the
-      // SELL-side metas add "vender a descoberto" (open/increase the
-      // short) and "cobrir (comprar)" (buy to close it).
-      if (r.action !== 'comprar' && r.action !== 'vender' &&
-          r.action !== 'vender a descoberto' &&
-          r.action !== 'cobrir (comprar)') return;
-      if (!r.qty_hint) return;
-      rows.push({
-        ticker: r.ticker,
-        type: (r.action === 'comprar' || r.action === 'cobrir (comprar)')
-          ? 'buy' : 'sell',
-        qty: String(Math.abs(r.qty_hint)),
-        price: ''
-      });
-    });
-    if (!rows.length) {
-      window.alert('Nenhum ajuste proposto — as metas já estão em linha com a carteira.');
-      return;
-    }
-    openSimModal();          // builds the modal + one blank row…
-    st.simRows = rows;       // …the plan replaces it…
-    renderSimForm();          // …and re-renders the form rows.
-    var msg = $('cart-sim-msg');
-    if (msg) msg.textContent = 'Plano da 🎯 Meta: ' + rows.length +
-      ' operação(ões) pré-preenchidas — informe o PREÇO de cada linha e simule (nada é lançado).';
-  }
-
   // [v2.0.12] One doughnut per canvas (the v2.0.10 leak fix rides —
   // destroy the previous instance before a fresh mount).
   function mountAllocDonut(id, chart, otherTickers, onSlice) {

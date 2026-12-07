@@ -2122,27 +2122,48 @@ def attribution_report(scope: str) -> dict[str, Any]:
 # ── [v2.1.15] 📅 Evolução → Diário — the intraday patrimônio walk ────────────
 # The user's ask: "now that we get LIVE quotes for carteira we can set a
 # chart to follow how carteira evolves intra day and by patrimonio we
-# can calculate and compare with IBOV and SP500 — and as we did in
-# 📈 Curva we can get profit and estimate how it was if applied to
-# IBOV and SP500 as well."
+# can calculate and compare with IBOV and SP500".
+#
+# [v2.1.15.1] THE DAILY.PNG REDRAW (the user's ask: "i actually want
+# it to be more like the image i uploaded: bar to Carteira (ganho do
+# dia), stepped area for IBOV and SP500, also remove se aplicado"):
+#   · the Carteira's day gain wears COLUMNS (the daily.png's own
+#     Ganho bars);
+#   · the index twins wear STEPPED AREAS (the daily.png's IBOV step
+#     area) — plain "IBOV"/"S&P 500", the "se aplicado" label retired;
+#   · the session clock: the grid measures ONLY the B3 regular pregão
+#     (10:00–17:05 BRT — the user's ask: "should just measure during
+#     working hours of the stock market, pointless if the stocks never
+#     change value"); a not-yet-open index sits FLAT at its previous
+#     close (zero gain) until its own first bar — the walk opens at
+#     the BOOK's first bar, never at the S&P's (US winter opens it
+#     11:30 BRT — it must not cut B3's 10:00 lane).
 #
 # ONE walk, honest by construction:
 #   · the held book (signed quantities — shorts subtract) × the 15-min
 #     LIVE bars (Yahoo .SA via data_sources.quotes.live.intraday_series);
 #   · the day's baseline is the PREVIOUS SESSION's close (Σ qty ×
 #     prev_close) — the same "Var. (dia)" basis every B3 read uses;
-#   · the benchmarks are the same NET baseline applied to ^BVSP and
-#     ^GSPC ("se aplicado ao IBOV/S&P 500") — the Curva's own concept
-#     compressed into the session;
-#   · a ticker the chain can't serve rides the payload's missing list
-#     and stays OUT of the walk (the note names it — no fabricated bar).
+#   · a ticker the chain can't serve (or serves WITHOUT a previous
+#     close — a new listing; a zero baseline would book the whole
+#     position as phantom day-gain) rides the payload's missing lists
+#     and stays OUT of the walk (the notes name both classes).
 
 _IBOV_SYM = "^BVSP"
 _SP500_SYM = "^GSPC"
 
+# [v2.1.15.1] THE SESSION CLOCK — B3's regular session is the book's
+# own clock (São Paulo, no DST): 10:00–17:00 with the closing auction
+# stamped 17:00 — the 17:05 bound catches it; the after-market
+# (17:25+) stays out. Times are the payload's own BRT "HH:MM" stamps,
+# so a lexicographic clamp is exact.
+_SESSION_OPEN = "10:00"
+_SESSION_CLOSE = "17:05"
+
 
 def intraday_report(scope: str) -> dict[str, Any]:
-    """The DAY's carteira: profit per 15-minute bar + the indexed twins."""
+    """The DAY's carteira: the day gain per 15-minute bar (columns) +
+    the IBOV/S&P 500 stepped twins."""
     svc = portfolio_service()
     snap = svc._snapshot()
     accounts = _scope_accounts(snap, scope)
@@ -2173,18 +2194,34 @@ def intraday_report(scope: str) -> dict[str, Any]:
     res = intraday_series(syms, interval="15m")
     series = res.get("series") or {}
 
-    # split: the held tickers vs the index twins
+    # split: the held tickers vs the index twins.
+    # [v2.1.15.1] F1 (openai P1 + claude 2 + deepseek 2 + mistral F2):
+    # a ticker served WITHOUT a valid previous close must NEVER join
+    # the walk — the old ``or 0.0`` zeroed its baseline term while its
+    # bars carried the full price, booking the whole position as a
+    # phantom day-gain. Such a ticker rides ``no_prev`` (its own note)
+    # and stays out of BOTH the baseline and the walk.
     tk_series: dict[str, dict] = {}
     missing: list[str] = []
+    no_prev: list[str] = []
     for tk in sorted(held):
         s = series.get(f"{tk}.SA")
-        if s and s.get("closes") and s.get("times"):
-            tk_series[tk] = s
-        else:
+        if not (s and s.get("closes") and s.get("times")):
             missing.append(tk)
+            continue
+        prev = s.get("prev_close")
+        try:
+            prev_v = float(prev)
+        except (TypeError, ValueError):
+            prev_v = 0.0
+        if not (math.isfinite(prev_v) and prev_v > 0.0):
+            no_prev.append(tk)
+        else:
+            tk_series[tk] = s
+
     ibov = series.get(_IBOV_SYM) or {}
     sp500 = series.get(_SP500_SYM) or {}
-    if not tk_series or not (ibov.get("closes") and sp500.get("closes")):
+    if not tk_series:
         # [v2.1.15] the honest degrade: no live series (market closed
         # on a fresh sync machine, network blocked, Yahoo down) — the
         # pane says so instead of an empty chart.
@@ -2195,49 +2232,85 @@ def intraday_report(scope: str) -> dict[str, Any]:
                          "fechado, a 📈 Curva segue sendo a leitura "
                          "completa.")
                 + ("" if not missing else
-                   " Sem série para: " + ", ".join(missing) + ".")}
+                   " Sem série para: " + ", ".join(missing) + ".")
+                + ("" if not no_prev else
+                   " Sem fechamento anterior para: " +
+                   ", ".join(no_prev) + ".")}
 
-    # the grid: the union of every served ticker's timestamps
+    # [v2.1.15.1] THE BOOK'S OWN SESSION DATE IS THE REFERENCE — a
+    # twin from another trading day (a B3/US holiday mismatch: range=1d
+    # serves each symbol's LAST session) is never paired with today's
+    # B3 bars; it's omitted with its note (claude 4).
+    book_date = ""
+    for s in tk_series.values():
+        if s.get("date"):
+            book_date = max(book_date, s["date"])
+
+    def _bench_ok(s: dict) -> bool:
+        if not (s.get("closes") and s.get("times")):
+            return False
+        prev = s.get("prev_close")
+        try:
+            return math.isfinite(float(prev)) and float(prev) > 0.0
+        except (TypeError, ValueError):
+            return False
+
+    # [v2.1.15.1] INDEPENDENT BENCHMARK AVAILABILITY (openai B-2): the
+    # old all-or-nothing guard dropped the whole pane when ONE index
+    # failed; now the walk renders whenever the BOOK answers, and each
+    # twin rides only when its own series does — a dead (or
+    # off-session) twin is omitted and named, never the chart.
+    bench: dict[str, dict] = {}
+    bench_off: list[str] = []
+    bench_dead: list[str] = []
+    for name, s in (("IBOV", ibov), ("S&P 500", sp500)):
+        if not _bench_ok(s):
+            bench_dead.append(name)
+        elif book_date and s.get("date") and s["date"] != book_date:
+            bench_off.append(f"{name} (pregão de {s['date']})")
+        else:
+            bench[name] = s
+
+    # the grid: the union of every served series' timestamps, CLAMPED
+    # to the B3 regular session (the working-hours ask) — the walk
+    # opens at the earliest served bar (min, never the old max: the
+    # S&P's 10:30/11:30 BRT open must not cut B3's opening lane).
     times: list[str] = []
     seen_t = set()
-    for s in list(tk_series.values()) + [ibov, sp500]:
+    for s in list(tk_series.values()) + list(bench.values()):
         for t in s.get("times") or []:
-            if t not in seen_t:
+            if (_SESSION_OPEN <= t <= _SESSION_CLOSE
+                    and t not in seen_t):
                 seen_t.add(t)
                 times.append(t)
     times.sort()
+    if not times:
+        return {"ok": True, "empty": None, "no_live": True,
+                "note": ("Sem barras dentro do pregão da B3 "
+                         "(10:00–17:00 de Brasília) — a série ao vivo "
+                         "não serve o horário regular. Tente recarregar "
+                         "em alguns instantes.")}
 
     # per-ticker ffill maps + the prev-close baseline
     def _ffill(s: dict) -> tuple[dict[str, float], float]:
         m = dict(zip(s["times"], s["closes"]))
-        return m, (float(s.get("prev_close") or 0.0) or 0.0)
+        return m, float(s["prev_close"])
 
     maps: dict[str, dict[str, float]] = {}
     prevs: dict[str, float] = {}
     for tk, s in tk_series.items():
         maps[tk], prevs[tk] = _ffill(s)
-    ibov_m, ibov_prev = _ffill(ibov)
-    sp500_m, sp500_prev = _ffill(sp500)
 
-    # the walk only starts where every served ticker has a price
-    def _first_time(m: dict[str, float]) -> str:
-        return min(m.keys()) if m else "99:99"
-
-    start = max([_first_time(m) for m in maps.values()]
-                + [_first_time(ibov_m), _first_time(sp500_m)])
-    grid = [t for t in times if t >= start]
-
-    # [v2.1.15] THE FFILL GRID — the S&P 500 opens 10:30 BRT and the B3
-    # bar stamps drift from the index stamps; every series carries its
-    # own LAST KNOWN value forward on the union grid (the standard
-    # intraday treatment — a B3 ticker past its last bar holds its
-    # price instead of collapsing to prev_close, and an index KPI reads
-    # its OWN last close, never the grid's tail).
+    # [v2.1.15] THE FFILL GRID — every series carries its own LAST
+    # KNOWN value forward on the union grid (the standard intraday
+    # treatment: a not-yet-open index holds its previous close = zero
+    # gain until its first bar; a B3 ticker past its last bar holds
+    # its price instead of collapsing to prev_close).
     def _ffill_grid(m: dict[str, float], t0: float
                     ) -> dict[str, float]:
         out: dict[str, float] = {}
         last = t0
-        for t in grid:
+        for t in times:
             v = m.get(t)
             if v is not None:
                 last = v
@@ -2247,50 +2320,45 @@ def intraday_report(scope: str) -> dict[str, Any]:
     tk_ff: dict[str, dict[str, float]] = {}
     for tk, m in maps.items():
         tk_ff[tk] = _ffill_grid(m, prevs[tk])
-    ibov_ff = _ffill_grid(ibov_m, ibov_prev)
-    sp500_ff = _ffill_grid(sp500_m, sp500_prev)
+    bench_ff: dict[str, dict[str, float]] = {}
+    bench_prev: dict[str, float] = {}
+    for name, s in bench.items():
+        m, prev = _ffill(s)
+        bench_ff[name] = _ffill_grid(m, prev)
+        bench_prev[name] = prev
 
     base_prev = math.fsum(held[tk] * prevs[tk] for tk in tk_series)
     if abs(base_prev) < 1e-9:
-        base_prev = math.fsum(held[tk] * tk_ff[tk][grid[0]]
-                              for tk in tk_series if grid) or 1.0
+        base_prev = math.fsum(held[tk] * tk_ff[tk][times[0]]
+                              for tk in tk_series) or 1.0
 
     profit: list[float] = []
-    ibov_gain: list[float] = []
-    sp500_gain: list[float] = []
+    bench_gain: dict[str, list[float]] = {n: [] for n in bench}
     value_now = base_prev
-    for t in grid:
+    for t in times:
         v = math.fsum(held[tk] * tk_ff[tk].get(t, prevs[tk])
                       for tk in tk_series)
         value_now = v
         profit.append(round(v - base_prev, 2))
-        if ibov_prev > 0:
-            iv = ibov_ff.get(t)
-            ig = (iv / ibov_prev - 1.0) * base_prev if iv else 0.0
-        else:
-            ig = 0.0
-        ibov_gain.append(round(ig, 2))
-        if sp500_prev > 0:
-            sv = sp500_ff.get(t)
-            sg = (sv / sp500_prev - 1.0) * base_prev if sv else 0.0
-        else:
-            sg = 0.0
-        sp500_gain.append(round(sg, 2))
+        for n in bench:
+            iv = bench_ff[n].get(t)
+            g = ((iv / bench_prev[n] - 1.0) * base_prev
+                 if iv else 0.0)
+            bench_gain[n].append(round(g, 2))
 
     # the KPIs read each series' OWN last value on the grid
-    ibov_last = ibov_ff.get(grid[-1]) if grid else None
-    sp500_last = sp500_ff.get(grid[-1]) if grid else None
+    ibov_last = (bench_ff.get("IBOV", {}).get(times[-1])
+                 if "IBOV" in bench else None)
+    sp500_last = (bench_ff.get("S&P 500", {}).get(times[-1])
+                  if "S&P 500" in bench else None)
+    ibov_prev = bench_prev.get("IBOV")
+    sp500_prev = bench_prev.get("S&P 500")
     ibov_pct = ((ibov_last / ibov_prev - 1.0) * 100.0
                 if ibov_last and ibov_prev else None)
     sp500_pct = ((sp500_last / sp500_prev - 1.0) * 100.0
                  if sp500_last and sp500_prev else None)
     day_pct = ((value_now / base_prev - 1.0) * 100.0
                if base_prev else None)
-
-    session_date = ""
-    for s in list(tk_series.values()) + [ibov, sp500]:
-        if s.get("date"):
-            session_date = max(session_date, s["date"])
 
     def _pct_txt(v: float | None) -> str:
         return ("—" if v is None
@@ -2314,38 +2382,67 @@ def intraday_report(scope: str) -> dict[str, Any]:
     ]
 
     notes = [
-        "Cotações ao vivo (Yahoo), barras de 15 minutos; a linha é o "
-        "GANHO do dia em R$ sobre o fechamento anterior — a mesma "
-        "leitura da 📈 Curva comprimida no pregão.",
-        "As linhas IBOV e S&P 500 são o mesmo patrimônio de partida "
-        "APLICADO em cada índice (variação % × o valor de abertura do "
-        "dia) — o \"e se\" do dia.",
+        "Cotações ao vivo (Yahoo), barras de 15 minutos DENTRO do "
+        "pregão da B3 (10:00–17:00 de Brasília) — as COLUNAS são o "
+        "ganho do dia da carteira em R$ sobre o fechamento anterior.",
+        "IBOV e S&P 500 em DEGRAUS: o mesmo patrimônio de partida "
+        "(fechamento anterior, líquido) aplicado em cada índice — "
+        "planos até o índice abrir (o S&P só entra no pregão ~10:30/"
+        "11:30 de Brasília, conforme o horário de verão dos EUA).",
     ]
     if missing:
         notes.append("Sem cotação ao vivo para " + ", ".join(missing)
                      + " — fora do gráfico (o Valor agora não inclui "
                        "esses papéis).")
+    if no_prev:
+        notes.append("Sem fechamento anterior na série do Yahoo para "
+                     + ", ".join(no_prev)
+                     + " — fora da linha de base e do gráfico "
+                       "(recém-listado ou retomado de leilão).")
+    for n in bench_dead:
+        notes.append(f"Sem série ao vivo do {n} agora — fora do "
+                     "gráfico nesta atualização.")
+    for n in bench_off:
+        notes.append(f"{n} — fora do gráfico (cada curva lê o seu "
+                     "próprio pregão; a carteira lê o de "
+                     + (book_date or "hoje") + ").")
     if any(q < 0 for q in held.values()):
         notes.append("O livro tem posições vendidas — as quantidades "
-                     "negativas subtraem do patrimônio e o \"aplicado "
-                     "nos índices\" lê sobre o valor LÍQUIDO de partida.")
+                     "negativas subtraem do patrimônio e a leitura "
+                     "aplicada nos índices lê sobre o valor LÍQUIDO "
+                     "de partida.")
+    # [v2.1.15.1] claude 7 — a tx dated TODAY is valued as if held
+    # since the previous close (a tx carries no time): the honest
+    # disclosure instead of a silent whole-day move.
+    if book_date and any(t.get("date") == book_date for t in txs):
+        notes.append("Há transações com data deste pregão — o ganho do "
+                     "dia as lê como se mantidas desde o fechamento "
+                     "anterior (a transação não carrega hora).")
+
+    # [v2.1.15.1] THE DAILY.PNG CONTRACT — the carteira's day gain as
+    # COLUMNS + the index twins as STEPPED AREAS, no "se aplicado"
+    # labels (the same-money concept rides the note above).
+    datasets: list[dict[str, Any]] = [
+        {"label": "Carteira (ganho do dia)", "data": profit,
+         "bar": True, "main": True},
+    ]
+    if "IBOV" in bench:
+        datasets.append({"label": "IBOV", "data": bench_gain["IBOV"],
+                         "step": True})
+    if "S&P 500" in bench:
+        datasets.append({"label": "S&P 500",
+                         "data": bench_gain["S&P 500"], "step": True})
 
     return {
         "ok": True,
         "empty": None,
-        "session_date": session_date or None,
-        "chart": {
-            "labels": grid,
-            "datasets": [
-                {"label": "Carteira (ganho do dia)", "data": profit,
-                 "main": True},
-                {"label": "IBOV (se aplicado)", "data": ibov_gain,
-                 "dash": True},
-                {"label": "S&P 500 (se aplicado)", "data": sp500_gain,
-                 "area": True},
-            ],
-        },
+        "session_date": book_date or None,
+        "chart": {"labels": times, "datasets": datasets},
         "kpis": kpis,
         "notes": notes,
         "missing": missing,
+        # [v2.1.15.1] the two missing-data classes, named separately:
+        # no series at all vs. a series WITHOUT a previous close (the
+        # F1 class — off the baseline, never a phantom day-gain).
+        "no_prev": no_prev,
     }

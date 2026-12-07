@@ -209,8 +209,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=138" in _BASE
-    assert "app.css?v=138" in _BASE
+    assert "app.js?v=139" in _BASE
+    assert "app.css?v=139" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -298,7 +298,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=138" in base and "app.css?v=138" in base
+    assert "app.js?v=139" in base and "app.css?v=139" in base
     assert "v1.28.6" in base
 
 
@@ -659,7 +659,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=138" in base and "app.css?v=138" in base
+    assert "app.js?v=139" in base and "app.css?v=139" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1172,8 +1172,8 @@ def test_static_version_bumped():
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=138" in base
-    assert "app.js?v=138" in base
+    assert "app.css?v=139" in base
+    assert "app.js?v=139" in base
     assert "?v=102" not in base
 
 
@@ -1440,3 +1440,33 @@ def test_the_v2113_alert_bal_cell():
        / "css" / "app.css").read_text(encoding="utf-8")
     assert "gov-ev-fresh" in _JS
     assert "última entrega:" in _JS
+
+
+def test_the_v2115151_deep_link_boot_pin():
+    """[v2.1.15.1] the /evolucao-diario deep-link crash fix (found in
+    the E2E browser pass): readView() runs INSIDE the st literal — the
+    v2.1.15 direct write ``st.perfTab = 'diario'`` hit an undefined st
+    and threw "Cannot set properties of undefined (setting 'perfTab')",
+    killing the WHOLE carteira boot on the deep link. The subtab now
+    rides the root's data-perfsub attribute (stashed by readView,
+    applied by the boot once st exists) — this pin holds the pattern.
+    """
+    import re
+    # readView stashes; it never writes to st directly
+    rv = re.search(r"function readView\(\) \{.*?\n  \}", _JS, re.S)
+    assert rv, "readView() not found"
+    assert "data-perfsub" in rv.group(0)
+    assert "st.perfTab" not in rv.group(0)
+    # the boot applies the stash right after the st literal
+    assert "if (st._perfSub) { st.perfTab = st._perfSub;" in _JS
+    assert "_perfSub: (root.getAttribute('data-perfsub') || '')," in _JS
+    # and the Diário retry kit + the daily.png render ride the pane
+    assert "diarioRetryKit" in _JS
+    assert "maxBarThickness: 26" in _JS
+    assert "stepped: true" in _JS
+    assert 'backgroundColor: \'rgba(234,179,8,0.72)\'' in _JS
+    # the Meta feature is gone from the client
+    assert "metaSimWhatIf" not in _JS
+    assert "data-metasim" not in _JS
+    assert "cart-alloc-meta" not in _JS
+    assert "'/allocation/target'" not in _JS

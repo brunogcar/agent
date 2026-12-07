@@ -639,7 +639,13 @@ _B3_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _B3_NEG: dict[str, tuple[float, str]] = {}
 _B3_TTL = 60.0
 _B3_NEG_TTL = 120.0
-_B3_MAX = 40          # held-ticker cap (a bigger book walks in 2+ calls)
+# [v2.1.15.1] the cap was a silent truncation all along (deepseek 2 +
+# mistral F1 + claude 6): a 41st held ticker never entered the walk
+# and never rode ``missing`` either — "no quote" was indistinguishable
+# from "never asked". It is a CHUNK size now: the whole book walks
+# (the Yahoo futures in chunks of this size, the TradingView batch in
+# chunked POSTs), all inside the same 15s whole-call budget.
+_B3_MAX = 40
 
 
 def _yahoo_b3(tk: str) -> tuple[dict[str, Any] | None, str | None]:
@@ -728,7 +734,6 @@ def b3_quotes(tickers: list[str], ttl: float | None = None) -> dict:
         if tk and tk not in seen:
             seen.add(tk)
             wanted.append(tk)
-    wanted = wanted[:_B3_MAX]
     if not wanted:
         return {"status": "ok", "symbols": [], "missing": []}
     ttl = _B3_TTL if ttl is None else max(0.0, float(ttl))
@@ -753,6 +758,16 @@ def b3_quotes(tickers: list[str], ttl: float | None = None) -> dict:
             row, diag = res
             with _lock:
                 if row:
+                    # [v2.1.15.1] deepseek 7: variation_pct rides the
+                    # CACHED row too (the returned copy used to carry
+                    # a field the cache never did — a future reader of
+                    # the cache got a row missing what the docstring
+                    # promises).
+                    v, p = row.get("close"), row.get("prev_close")
+                    row = dict(row)
+                    row["variation_pct"] = (
+                        (v / p - 1.0) * 100.0
+                        if v is not None and p not in (None, 0) else None)
                     _B3_CACHE[tk] = (time.monotonic(), row)
                 else:
                     _B3_NEG[tk] = (time.monotonic(),
@@ -764,9 +779,31 @@ def b3_quotes(tickers: list[str], ttl: float | None = None) -> dict:
                 return row, []
             return None, [f"yahoo failed: {err}"] if err else []
 
+        # [v2.1.15.1] F6 (openai P1 + deepseek 1 + claude 5): the
+        # timeout branch used to drop the stragglers on the floor — a
+        # slow Yahoo answer that landed after the 15s budget never
+        # passed through _b3_done, so the next 60s refresh re-paid the
+        # same slow fetch. Every future now carries the done callback
+        # (the quotes() chain's own _parallel discipline): a straggler
+        # that lands publishes itself into the cache in the background.
+        def _straggler(fut, _tk: str) -> None:
+            try:
+                if fut.cancelled() or fut.exception() is not None:
+                    _b3_done(_tk, (None, ["fallback cancelado"]))
+                else:
+                    _b3_done(_tk, fut.result())
+            except Exception:                     # noqa: BLE001
+                pass
+
         ex = ThreadPoolExecutor(max_workers=_MAX_WORKERS)
         try:
-            futs = {ex.submit(_b3_yahoo, tk): tk for tk in to_fetch}
+            # [v2.1.15.1] chunked walk — _B3_MAX at a time, all
+            # futures inside the SAME whole-call budget (the deadline
+            # bounds the wait, never the universe).
+            futs: dict[Any, str] = {}
+            for i in range(0, len(to_fetch), _B3_MAX):
+                for tk in to_fetch[i:i + _B3_MAX]:
+                    futs[ex.submit(_b3_yahoo, tk)] = tk
             budget = _DEADLINE - (time.monotonic() - t0)
             for fut in as_completed(futs, timeout=max(budget, 0.001)):
                 tk = futs[fut]
@@ -780,27 +817,39 @@ def b3_quotes(tickers: list[str], ttl: float | None = None) -> dict:
                 else:
                     _b3_done(tk, res)
         except TimeoutError:
-            pass                    # stragglers cache in the background
+            # stragglers cache in the background via their callback
+            for fut, tk in futs.items():
+                if tk not in fresh:
+                    fut.add_done_callback(
+                        lambda f, _tk=tk: _straggler(f, _tk))
         finally:
             ex.shutdown(wait=False)
 
-        # ── the TradingView batch — ONE POST for the Yahoo misses ────
+        # ── the TradingView batch — chunked POSTs for the Yahoo misses
+        # ([v2.1.15.1] the whole book walks — never a silent tail cut)
         tv_need = [tk for tk in to_fetch if tk not in fresh]
-        if tv_need and _DEADLINE - (time.monotonic() - t0) > _TIMEOUT:
-            tv_syms = [f"BMFBOVESPA:{tk}" for tk in tv_need]
+        while tv_need and _DEADLINE - (time.monotonic() - t0) > _TIMEOUT:
+            chunk, tv_need = tv_need[:_B3_MAX], tv_need[_B3_MAX:]
+            tv_syms = [f"BMFBOVESPA:{tk}" for tk in chunk]
             tv_rows, tv_err = _tradingview_batch(tv_syms)
             if tv_err:
                 _log(f"tradingview B3 failed ({len(tv_syms)} tickers): "
                      f"{tv_err}")
-            for tk in tv_need:
+            for tk in chunk:
                 hit = (tv_rows.get(f"BMFBOVESPA:{tk}")
                        if not tv_err else None)
                 if hit:
+                    # [v2.1.15.1] refdate None (mistral F3): "" is not
+                    # None — the portfolio merge would WIPE the base
+                    # row's synced refdate ("" reads back as falsy) and
+                    # the price-alert table lost its legit quote date.
+                    # None means "this fallback doesn't own the key" —
+                    # the merge keeps the base row's own value.
                     row = {"ticker": tk,
                            "close": hit.get("value"),
                            "prev_close": hit.get("prev_close"),
                            "day_high": None, "day_low": None,
-                           "open": None, "refdate": "", "live": True,
+                           "open": None, "refdate": None, "live": True,
                            "source": "tradingview",
                            "as_of": hit.get("as_of")}
                     fresh[tk] = row

@@ -1127,18 +1127,23 @@ class PortfolioService:
                     self._quotes = MappingProxyType({})
                 self._quotes_ok = False
                 self._quotes_at = time.monotonic()
-                return
-            quotes = dict(self._quotes or {})
-            for s in res.get("symbols", []):
-                quotes[s["ticker"]] = s
-            self._quotes = MappingProxyType(quotes)
-            self._quotes_seen = set(quotes.keys()) | set(tickers)
-            self._quotes_ok = True
-            self._quotes_at = time.monotonic()
-            self._session_date = res.get("session_date") or ""
+            else:
+                quotes = dict(self._quotes or {})
+                for s in res.get("symbols", []):
+                    quotes[s["ticker"]] = s
+                self._quotes = MappingProxyType(quotes)
+                self._quotes_seen = set(quotes.keys()) | set(tickers)
+                self._quotes_ok = True
+                self._quotes_at = time.monotonic()
+                self._session_date = res.get("session_date") or ""
         # [v2.1.15] THE LIVE OVERLAY rides the same call — see
         # _maybe_refresh_live (its own 60s TTL + inflight dedup; the
         # network runs OUTSIDE this lock).
+        # [v2.1.15.1] F2 (openai P1): a historical-database outage must
+        # NOT disable a working real-time provider — the overlay
+        # refreshes on the FAILED path too (the old early return used
+        # to skip it, so Yahoo/TradingView stayed unreachable exactly
+        # when the base read failed).
         self._maybe_refresh_live(tickers)
 
     # ── [v2.1.15] THE LIVE QUOTE OVERLAY ───────────────────────────────────
@@ -1156,6 +1161,15 @@ class PortfolioService:
     # base stays when the chain can't answer (the honest degrade — a
     # blocked network reads the synced close, never "—").
     _LIVE_TTL = 60.0
+    # [v2.1.15.1] claude 1 — a live row is only trusted while the
+    # chain answers: the overlay never outlives 3 refresh cycles of
+    # silence (a Monday intraday price must not masquerade as
+    # Wednesday's current quote while Yahoo is blocked).
+    _LIVE_MAX_AGE = 3 * 60.0
+    # [v2.1.15.1] the SEEN-TAIL cap (the ⭐/sold tickers beyond the
+    # current book): b3_quotes walks the whole list in chunks, so
+    # this bounds only the tail — the CURRENT tickers never get cut.
+    _LIVE_TAIL_MAX = 40
 
     def _maybe_refresh_live(self, tickers: set[str]) -> None:
         """Overlay refresh — own TTL, inflight-deduped, never raises.
@@ -1165,7 +1179,16 @@ class PortfolioService:
         lock every portfolio read takes); the apply pass re-locks and
         swaps a NEW immutable map (the _refresh_quotes discipline). A
         failed chain leaves the old overlay in place (staleness beats
-        absence — the base row still answers).
+        absence — the base row still answers, and _quote's own age
+        guard retires a row the chain stopped refreshing).
+
+        [v2.1.15.1] F1 (mistral F1 + claude 6 + deepseek 2): the want
+        list is PRIORITY-ordered — the CURRENT tickers first (a
+        41-ticker book never starves its own held names again), the
+        seen tail after them (the ⭐/sold tickers keep their overlay
+        warm while there's room). The subset guard saturates on the
+        full requested set (it never did with the alphabetical 40-cap:
+        a >40 book re-entered the overlay on every single read).
         """
         if not tickers:
             return
@@ -1178,8 +1201,14 @@ class PortfolioService:
             if self._live_inflight and now - self._live_inflight < 30.0:
                 return      # another thread is mid-fetch; next read merges
             self._live_inflight = now
-            want = sorted({t for t in (tickers | set(self._live_seen))
-                           if _TICKER_RE.match(t or "")})[:40]
+            cur = sorted({t for t in tickers
+                          if _TICKER_RE.match(t or "")})
+            tail = sorted({t for t in (set(self._live_seen) - tickers)
+                           if _TICKER_RE.match(t or "")})
+            # current tickers NEVER get cut; the seen tail fills the
+            # remainder of the walk window (the cap bounds the tail,
+            # never the book — b3_quotes walks any length in chunks).
+            want = cur + tail[:max(0, self._LIVE_TAIL_MAX - len(cur))]
         try:
             if not want:
                 return
@@ -1198,7 +1227,10 @@ class PortfolioService:
             for tk, r in rows.items():
                 live[tk] = r
             self._live_map = MappingProxyType(live)
-            self._live_seen = set(live) | set(want)
+            # the seen set carries the FULL requested universe — the
+            # TTL guard saturates even when the tail was capped
+            self._live_seen = (set(live) | set(tickers)
+                               | set(self._live_seen))
             self._live_at = time.monotonic()
 
     def _quote(self, ticker: str) -> dict[str, Any] | None:
@@ -1207,15 +1239,34 @@ class PortfolioService:
         The overlay row carries only the keys it owns (close, prev_close,
         variation_pct, day range, refdate, live, source, as_of) — the
         merge never Nones a base field a fallback read owns.
+
+        [v2.1.15.1] claude 1 — THE STALE GUARD: a live row is applied
+        only while (a) the chain still answers (the overlay's last
+        refresh is within a few TTLs — a dead chain's rows retire
+        instead of freezing as "current") and (b) the live row's own
+        session is not OLDER than the base row's (a Monday intraday
+        quote never overrides Wednesday's synced close).
         """
         base = (self._quotes or {}).get(ticker)
         live = (self._live_map or {}).get(ticker)
         if live is not None:
-            merged = dict(base) if base else {}
-            for key, val in live.items():
-                if val is not None:
-                    merged[key] = val
-            return merged
+            with self._q_lock:
+                fresh = (self._live_at > 0.0
+                         and time.monotonic() - self._live_at
+                         <= self._LIVE_MAX_AGE)
+            live_date = str(live.get("refdate") or "").strip()
+            base_date = str((base or {}).get("refdate") or "").strip()
+            if fresh and (not base_date or not live_date
+                          or live_date >= base_date):
+                merged = dict(base) if base else {}
+                for key, val in live.items():
+                    # [v2.1.15.1] mistral F3: "" is not None — an
+                    # empty-string field (the TradingView row's old
+                    # refdate) must not wipe a base value the fallback
+                    # doesn't own.
+                    if val is not None and val != "":
+                        merged[key] = val
+                return merged
         return base
 
     # ── ticker metadata (name + CVM sector, cached) ─────────────────────────
@@ -4050,105 +4101,12 @@ class PortfolioService:
             self._save()
         return {"ok": True}
 
-    # ── [v2.1.5] THE 🥧 ALOCAÇÃO'S 🎯 META WEIGHTS ──────────────────────────
-    # The user's ask: "an editable target % per ticker or sector,
-    # current vs target deviation in p.p., estimated R$ to rebalance,
-    # a proposed buy/sell list through the existing what-if
-    # simulator" — the weights live in the portfolio store (ticker →
-    # 0..100); the planner itself reads them in portfolio_views.
-
-    def set_alloc_target(self, ticker: str, pct: float | None = None,
-                         side: str = "buy",
-                         value: float | None = None) -> dict[str, Any]:
-        """Set/remove ONE ticker's allocation meta.
-
-        [v2.1.15] THE VALUE + SIDE MODEL (the user's ask: "make it in
-        value instead of %, and also make it possible to select buy or
-        sell before meta column, as sell can be gaining meta for short
-        position or a protection if stock falls"): the meta is now a
-        TARGET R$ POSITION with a side — "buy" (a long target) or
-        "sell" (a short/protection target that GAINS if the stock
-        falls). The store carries {side, value}; value None removes.
-
-        The legacy ``pct`` path (0..100 with the ≤100% sum guard)
-        survives for the old callers — the planner reads a bare float
-        as a buy-side % of the current long book and converts it to
-        the R$ equivalent at read time.
-        """
-        tk = str(ticker or "").strip().upper()
-        if not tk or len(tk) > 12:
-            raise ValueError("Ticker inválido.")
-        side = str(side or "buy").strip().lower()
-        if side not in ("buy", "sell"):
-            raise ValueError("Lado inválido — use compra ou venda.")
-
-        if pct is not None:
-            # ── the legacy % path (unchanged semantics + the sum guard)
-            if isinstance(pct, str):
-                if not pct.strip():
-                    pct_v = None
-                else:
-                    try:
-                        pct_v = round(float(pct.replace(",", ".")), 2)
-                    except (TypeError, ValueError):
-                        raise ValueError("Meta inválida — informe 0 a 100 (%).")
-            else:
-                pct_v = round(float(pct), 2)
-            if pct_v is not None and not (0 <= pct_v <= 100):
-                raise ValueError("Meta inválida — informe 0 a 100 (%).")
-            with self._lock:
-                self._maybe_reload()
-                if self._load_error:
-                    raise ValueError(self._load_error)
-                targets = self._store.setdefault("alloc_targets", {})
-                if pct_v is None:
-                    targets.pop(tk, None)
-                else:
-                    # [v2.1.6] openai 10 — SAVE THE PREVIOUS TARGET FIRST.
-                    _prev = targets.get(tk)
-                    targets[tk] = pct_v
-                    if sum(float(v) if not isinstance(v, dict) else 0.0
-                           for v in targets.values()) > 100.0 + 1e-9:
-                        if _prev is None:
-                            targets.pop(tk, None)
-                        else:
-                            targets[tk] = _prev
-                        raise ValueError("A soma das metas passaria de 100% — "
-                                         "revise as metas dos outros tickers "
-                                         "antes de aumentar esta.")
-                self._save()
-            cur = (self._store.get("alloc_targets") or {}).get(tk)
-            return {"ok": True, "ticker": tk, "target": cur}
-
-        # ── the value + side path
-        if value is None or (isinstance(value, str)
-                             and not value.strip()):
-            value_v = None
-        else:
-            try:
-                value_v = round(
-                    float(str(value).replace(",", ".")), 2)
-            except (TypeError, ValueError):
-                raise ValueError("Meta inválida — informe um valor em R$.")
-            if not math.isfinite(value_v) or value_v < 0:
-                raise ValueError("Meta inválida — informe um valor em R$.")
-        with self._lock:
-            self._maybe_reload()
-            if self._load_error:
-                raise ValueError(self._load_error)
-            targets = self._store.setdefault("alloc_targets", {})
-            if value_v is None:
-                targets.pop(tk, None)
-            else:
-                targets[tk] = {"side": side, "value": value_v}
-            self._save()
-        cur = (self._store.get("alloc_targets") or {}).get(tk)
-        return {"ok": True, "ticker": tk,
-                "side": (cur.get("side") if isinstance(cur, dict)
-                         else ("buy" if cur is not None else None)),
-                "value": (cur.get("value") if isinstance(cur, dict)
-                          else cur),
-                "target": cur}
+    # [v2.1.15.1] THE 🎯 META FEATURE IS RETIRED (the user's call:
+    # "i actually didnt like this meta feature at all, we can retry to
+    # add in another way someother day, but lets remove it for now") —
+    # the pane, the planner and the write path are gone; the STORE keeps
+    # tolerating the dormant ``alloc_targets`` key so an old book loads
+    # unchanged (nothing reads it until the feature returns).
 
     def state(self) -> dict:
         """Everything the manage UI + selectors need (no computation).
