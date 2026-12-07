@@ -861,3 +861,135 @@ def test_v2116_fii_day_gain_taxes_at_fii_rate(svc):
         ps._quotes_seen = set()
         irh._class_memo.clear()
 
+
+# ═══ [v2.1.14] THE DARF WRITE-PATH ID VALIDATION (qwen v2.1.13.1) ═══════════
+#
+# The registries key on STRING ids (the store's user uuid hexes, the
+# payment ids), but both POST handlers COERCED with str(body.get(...)
+# or "") — a numeric id from a hand-crafted POST (or mirroring a
+# hand-edited webui_portfolio.json) was silently REPAIRED into "7"
+# instead of refused, leaving the write-safety to downstream
+# membership checks that only 400 by accident. The boundary now
+# rejects: the id must be present AND a non-empty string.
+
+def _v2114_darf_month(client):
+    """One user + the taxed swing month every test below writes
+    against (buy 1000@20, sell 1000@25 → DARF 6015 of 748,75 in
+    2026-02 — the v2.1.1 roundtrip seed). Returns (uid, month)."""
+    r = client.post("/api/webui/portfolio/users", json={"name": "Ana"})
+    uid = r.json()["user"]["id"]
+    r = client.post("/api/webui/portfolio/accounts",
+                    json={"user_id": uid, "name": "X"})
+    aid = r.json()["account"]["id"]
+    for body in (
+        {"account_id": aid, "ticker": "PETR4", "type": "buy",
+         "quantity": 1000, "price": 20.0, "fees": 0.0, "date": "2026-01-05"},
+        {"account_id": aid, "ticker": "PETR4", "type": "sell",
+         "quantity": 1000, "price": 25.0, "fees": 0.0, "date": "2026-02-10"},
+    ):
+        assert client.post("/api/webui/portfolio/txs",
+                          json=body).json()["ok"]
+    ir = client.get("/api/webui/portfolio/ir").json()
+    month = next(m["month"] for u in ir["users"] for m in u["months"]
+                 if m["darfs"])
+    return uid, month
+
+
+def test_v2114_darf_paid_rejects_non_string_ids(client):
+    """The ✓ toggle's write path: a numeric/missing user id (or a
+    numeric month — the registry key's other half) is a 400 JSON
+    error, never a str()-repaired write; the valid string id persists
+    and /ir reads it."""
+    uid, month = _v2114_darf_month(client)
+    # numeric user → 400 (the old coercion sent "7" to the service)
+    r = client.post("/api/webui/portfolio/ir/darf_paid",
+                    json={"user": 7, "month": month, "paid": True})
+    assert r.status_code == 400
+    assert "_error" in r.json()
+    # missing user → 400
+    r = client.post("/api/webui/portfolio/ir/darf_paid",
+                    json={"month": month, "paid": True})
+    assert r.status_code == 400
+    assert "_error" in r.json()
+    # numeric month → 400 (the key's other half, same rule)
+    r = client.post("/api/webui/portfolio/ir/darf_paid",
+                    json={"user": uid, "month": 202602, "paid": True})
+    assert r.status_code == 400
+    assert "_error" in r.json()
+    # nothing was written by the refused posts
+    ir = client.get("/api/webui/portfolio/ir").json()
+    m = next(mmu for u in ir["users"] for mmu in u["months"]
+             if mmu["month"] == month)
+    assert m["darf_paid"] is False
+    # the valid string id persists
+    r = client.post("/api/webui/portfolio/ir/darf_paid",
+                    json={"user": uid, "month": month, "paid": True})
+    assert r.status_code == 200 and r.json()["ok"]
+    ir2 = client.get("/api/webui/portfolio/ir").json()
+    m2 = next(mmu for u in ir2["users"] for mmu in u["months"]
+              if mmu["month"] == month)
+    assert m2["darf_paid"] is True
+    # the registry row is a STRING (user, month) pair — no numeric id
+    # ever landed
+    ps = pfmod._portfolio_service
+    snap = ps._snapshot()
+    paid = [p for p in snap["ir_darfs_paid"] if p["month"] == month]
+    assert paid == [{"user": uid, "month": month}]
+    assert isinstance(paid[0]["user"], str)
+
+
+def test_v2114_darf_payment_rejects_non_string_ids(client):
+    """The 💳 registry's write path: a numeric user, or a numeric/
+    missing payment id on "remove", is a 400 JSON error BEFORE any
+    write — a hand-edited store with a numeric id can never be
+    written against through this boundary. The valid string flow
+    persists both ways: the add's server-built id rides /ir, and the
+    remove with that string id takes it out."""
+    uid, month = _v2114_darf_month(client)
+    # numeric user on add → 400
+    r = client.post("/api/webui/portfolio/ir/darf_payment",
+                    json={"user": 7, "month": month, "action": "add",
+                          "amount": None})
+    assert r.status_code == 400
+    assert "_error" in r.json()
+    # numeric payment id on remove → 400
+    r = client.post("/api/webui/portfolio/ir/darf_payment",
+                    json={"user": uid, "month": month,
+                          "action": "remove", "id": 12345})
+    assert r.status_code == 400
+    assert "_error" in r.json()
+    # missing payment id on remove → 400 (not the old silent "not
+    # found" — the id is the contract, it must be present)
+    r = client.post("/api/webui/portfolio/ir/darf_payment",
+                    json={"user": uid, "month": month,
+                          "action": "remove"})
+    assert r.status_code == 400
+    assert "_error" in r.json()
+    # nothing written by the refused posts
+    ir = client.get("/api/webui/portfolio/ir").json()
+    m = next(mmu for u in ir["users"] for mmu in u["months"]
+             if mmu["month"] == month)
+    assert m["darf_payments"] == []
+    # the valid string write persists: add (the estimate covered)
+    r = client.post("/api/webui/portfolio/ir/darf_payment",
+                    json={"user": uid, "month": month, "action": "add",
+                          "amount": 748.75})
+    assert r.status_code == 200 and r.json()["ok"]
+    pid = r.json()["payment"]["id"]
+    assert isinstance(pid, str) and pid
+    ir2 = client.get("/api/webui/portfolio/ir").json()
+    m2 = next(mmu for u in ir2["users"] for mmu in u["months"]
+              if mmu["month"] == month)
+    assert [p["id"] for p in m2["darf_payments"]] == [pid]
+    assert m2["darf_paid"] is True          # 748,75 covers the estimate
+    # and the removal with the VALID string id persists too
+    r = client.post("/api/webui/portfolio/ir/darf_payment",
+                    json={"user": uid, "month": month,
+                          "action": "remove", "id": pid})
+    assert r.status_code == 200 and r.json()["ok"]
+    ir3 = client.get("/api/webui/portfolio/ir").json()
+    m3 = next(mmu for u in ir3["users"] for mmu in u["months"]
+              if mmu["month"] == month)
+    assert m3["darf_payments"] == []
+    assert m3["darf_paid"] is False
+

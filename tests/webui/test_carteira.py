@@ -660,6 +660,91 @@ def test_exposure_cards_absent_when_long_only(svc):
     assert "Exposição long" not in labels
 
 
+# ── 6b. [v2.1.14] The allocation donut's basis labeling (qwen's
+# v2.1.13 review D) — the gross/net reads BESIDE the long base ────────────────
+
+def test_v2114_allocation_mixed_book_labels_the_donut_basis(svc):
+    """[v2.1.14] A long+short book renders the 🥧 Alocação donut over
+    the LONG base (a short paints no slice — the weights are long-only
+    BY DESIGN), which reads wrong for equity-vs-exposure questions
+    unless labeled. The fix is LABELING, not re-basing: the payload
+    grows ``donut_basis`` (the one-line disclosure) and two KPIs sit
+    right after "Exposição short" — the GROSS exposure (|long| +
+    |short|) and the NET equity (long − short) — while every weight
+    stays divided by the long base. Hand case: PETR4 1000 + VALE3 500
+    long, ITUB4 −2000 short → bruta 3.500, líquido −500."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="VALE3", quantity=50, price=60.0,
+        date="2026-01-06")
+    _tx(svc, aid, ticker="ITUB4", type="sell", quantity=200, price=30.0,
+        date="2026-01-07")            # short 200 ITUB4
+    svc._test_quotes.update({"PETR4": 10.0, "VALE3": 10.0, "ITUB4": 10.0})
+    for tk in ("PETR4", "VALE3", "ITUB4"):
+        svc._test_refdates[tk] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    from webui.services.portfolio_views import allocation_report
+    rep = allocation_report("all")
+    # the disclosure line exists and names both alternative bases with
+    # the module's own BRL formatting (1500 + 2000 · 1500 − 2000)
+    assert "donut_basis" in rep
+    assert rep["donut_basis"].startswith("Base dos pesos: patrimônio long")
+    assert "Exposição bruta (|long| + |short|): R$ 3.500,00" \
+        in rep["donut_basis"]
+    assert "Patrimônio líquido: R$ -500,00" in rep["donut_basis"]
+    # the two new KPIs sit RIGHT AFTER "Exposição short" — same
+    # complete-quotes formatting as their siblings
+    labels = [k["label"] for k in rep["kpis"]]
+    assert labels[:5] == ["Patrimônio long", "Exposição short",
+                          "Exposição bruta", "Patrimônio líquido", "HHI"]
+    bruta = next(k for k in rep["kpis"] if k["label"] == "Exposição bruta")
+    liquido = next(k for k in rep["kpis"]
+                   if k["label"] == "Patrimônio líquido")
+    assert bruta["value"] == "R$ 3.500,00"
+    assert "EXPOSIÇÃO (gross)" in bruta["tooltip"]
+    assert liquido["value"] == "R$ -500,00"
+    assert "base LONG" in liquido["tooltip"]
+    # THE DONUT'S BASIS IS UNTOUCHED: the weights still sum over the
+    # long base (1000/1500 + 500/1500 = 1; the short never a weight)
+    petr = next(r for r in rep["by_ticker"] if r["ticker"] == "PETR4")
+    vale = next(r for r in rep["by_ticker"] if r["ticker"] == "VALE3")
+    itub = next(r for r in rep["by_ticker"] if r["ticker"] == "ITUB4")
+    assert petr["weight"] == pytest.approx(1000 / 1500)
+    assert vale["weight"] == pytest.approx(500 / 1500)
+    assert itub["weight"] is None
+    assert petr["weight"] + vale["weight"] == pytest.approx(1.0)
+    # the rings stay long-only — the short paints no slice
+    assert "ITUB4" not in rep["chart_ticker"]["labels"]
+
+
+def test_v2114_allocation_long_only_book_reads_as_before(svc):
+    """[v2.1.14] The backward-compat half: a long-only book renders
+    EXACTLY as before — no ``donut_basis`` key (the long base IS the
+    whole book there; the line would be noise) and none of the two
+    new KPIs (there is no second base to disclose)."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="VALE3", quantity=50, price=60.0,
+        date="2026-01-06")
+    svc._test_quotes.update({"PETR4": 10.0, "VALE3": 10.0})
+    for tk in ("PETR4", "VALE3"):
+        svc._test_refdates[tk] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    from webui.services.portfolio_views import allocation_report
+    rep = allocation_report("all")
+    assert "donut_basis" not in rep
+    labels = {k["label"] for k in rep["kpis"]}
+    assert "Exposição bruta" not in labels
+    assert "Patrimônio líquido" not in labels
+    # the KPI row order is the v2.1.13 shape (no splice happened)
+    assert [k["label"] for k in rep["kpis"][:3]] == \
+        ["Patrimônio long", "Exposição short", "HHI"]
+
+
 # ── 7. Boot meta backfill + the header fallback (v1.22.4) ────────────────────
 
 def test_backfill_targets_incomplete_meta(tmp_path, monkeypatch):

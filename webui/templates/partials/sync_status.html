@@ -6,6 +6,11 @@ so this must be HTML, not JSON). Each row: source, last sync (DD/MM/YYYY
 HH:MM), fresh/stale badge, and a "Sincronizar" button for sources in the
 sync_guard allow-list. Button clicks are handled by the delegated listener
 in app.js (initSyncStatus); live progress lands in the SSE log.
+
+[v2.1.14] An optional row.note renders as a muted line UNDER its own
+row — the b3_dividends row carries the live BDRX seed count there
+(roadmap: "semente BDRX: N tickers" / "BDRX indisponível" — the
+coverage the bulk sync will run with).
 #}
 <table class="sync-table">
   <thead>
@@ -30,6 +35,13 @@ in app.js (initSyncStatus); live progress lands in the SSE log.
         {% endif %}
       </td>
     </tr>
+    {# [v2.1.14] the muted disclosure line under its own row (see the
+       header note) — only rows that carry one render it. #}
+    {% if row.note %}
+    <tr class="sync-row-note" data-source="{{ row.source }}">
+      <td colspan="4" class="muted sync-note-line">{{ row.note }}</td>
+    </tr>
+    {% endif %}
     {% endfor %}
   </tbody>
 </table>

@@ -85,7 +85,14 @@ INVENTORY: dict[str, set[str]] = {
                                           "webui.services.home",
                                           "webui.services.proventos",
                                           "webui.services.screener"},
-    "data_sources.b3.dividends.sync_engine": {"webui.services.proventos"},
+    # [v2.1.14] + webui.services.dividendos (the BDRs subtab's BDRX seed
+    # disclosure — roadmap) + webui.routes.sync (the sync status page's
+    # live seed line under the b3_dividends row). Both read the OFFLINE
+    # seed list only (sync_engine._bdrx_tickers — no network, guarded);
+    # the SPINOFF.md table row needs the doc owner's twin update.
+    "data_sources.b3.dividends.sync_engine": {"webui.routes.sync",
+                                               "webui.services.dividendos",
+                                               "webui.services.proventos"},
     "data_sources.b3.index.catalog": {"webui.services.indexes"},
     "data_sources.b3.index.query_engine": {"webui.services.home",
                                             "webui.services.indexes"},
@@ -268,7 +275,14 @@ INVENTORY: dict[str, set[str]] = {
     # [v2.0.10] freshness.py itself joins (the per-subtab lines read
     # _parse_sync_ts through skills._base.sync_guard for the UTC→local
     # stamp conversion).
-    "skills._freshness": {"webui.services.historical", "webui.services.home",
+    # [v2.1.14] + the four Mercado families that got their own 🛰️ line
+    # (deepseek/openai freshness round — fluxo, focus, ações, dividendos
+    # join juros/inflação/poupança's overview payloads).
+    "skills._freshness": {"webui.services.acoes",
+                          "webui.services.dividendos",
+                          "webui.services.fluxo",
+                          "webui.services.focus",
+                          "webui.services.historical", "webui.services.home",
                           "webui.services.inflation",
                           "webui.services.juros",
                           # [v2.1.13.1] the macro freshness line (mistral

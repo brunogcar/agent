@@ -1380,6 +1380,9 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
         ("alert:div_stopped", "alert", "medium"),
         ("alert:div_heat", "alert", "medium"),
         ("alert:port", "alert", "medium"),
+        # [v2.1.14] the round's card — the 12-month income projection
+        # (the Agenda's own 📊 Projeção 12m tab, one walk two surfaces).
+        ("alert:proj12", "alert", "medium"),
     ]
     # [v2.1.1 · the ratio rework] the seed rides UNPLACED (row/col 0 =
     # never placed): the client flows the flat order at the LIVE column
@@ -1399,9 +1402,9 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     assert [(e["row"], e["col"]) for e in lay] == [
         (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
         (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
-        (0, 0)]
+        (0, 0), (0, 0)]
     assert [e["height"] for e in lay] == [
-        1, 1, 3, 4.5, 4.5, 3, 3, 2, 2, 2, 2, 2, 3, 3]
+        1, 1, 3, 4.5, 4.5, 3, 3, 2, 2, 2, 2, 2, 3, 3, 3]
     # the alert family rides the payload (the two proventos cards
     # seed in, their empty states render in this isolated fixture —
     # offline + shared, no network ever on the grid path) + the
@@ -1409,7 +1412,8 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     # + catalog
     assert [c["key"] for c in out["alert_cards"]] == [
         "prov", "prov_last", "watch", "cash", "market",
-        "insider_cluster", "div_stopped", "div_heat", "port"]
+        "insider_cluster", "div_stopped", "div_heat", "port",
+        "proj12"]
     assert out["alert_catalog"] == [
         {"key": "prov", "title": "📅 Próximos proventos"},
         {"key": "prov_last", "title": "💰 Últimos proventos"},
@@ -1420,7 +1424,9 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
          "title": "🏢 Registros de compra (insiders)"},
         {"key": "div_stopped", "title": "⚠️ Proventos que pararam"},
         {"key": "div_heat", "title": "🔥 Proventos ano × mês"},
-        {"key": "port", "title": "💼 Carteira (resumo)"}]
+        {"key": "port", "title": "💼 Carteira (resumo)"},
+        # [v2.1.14] the round's card — the 12m income projection.
+        {"key": "proj12", "title": "📊 Renda projetada 12m"}]
     # the sync-stamp line is GONE (the live-chain note stays None-safe)
     assert "kpis_freshness" not in out
 
@@ -1462,7 +1468,9 @@ def test_v219_retired_alert_widgets_leave_the_grid(tmp_path, monkeypatch):
     # dfp/dfp_last ids still never resolve)
     assert [c["key"] for c in out["alert_catalog"]] == [
         "prov", "prov_last", "watch", "cash", "market",
-        "insider_cluster", "div_stopped", "div_heat", "port"]
+        "insider_cluster", "div_stopped", "div_heat", "port",
+        # [v2.1.14] the round's card (the 12m income projection).
+        "proj12"]
     assert all(c["key"] not in ("darfs", "dfp", "dfp_last")
                for c in out["alert_catalog"])
 
@@ -2287,3 +2295,342 @@ class TestV21131GridStallFixes:
         from tests.webui.conftest import _isolated_settings
         homemod = _isolated_settings(tmp_path, monkeypatch)
         assert homemod.HomeService._alert_cards(set()) == []
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM the v2.1.14 round — MACRO (the [object Object] fix + the combined
+# snapshot + the union of dates + ONE question per Focus chart). The macro
+# page's own tests live HERE (the MacroService seam this file established
+# at test_macro_page_kpis_wear_the_family_ladders — _last/_sgs_series/
+# _safe_focus module attrs).
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2114MacroRound:
+    """The v2.1.14 macro page changes, pinned with hermetic SGS/Focus
+    fakes (the same module-attr seams the v2.0.14 ladder test uses)."""
+
+    def test_overview_rate_cells_are_the_flat_text_chip_tooltip(self,
+                                                                monkeypatch):
+        """[v2.1.14] THE FLAT CHIP+TOOLTIP CELL (the user's bug: "Selic
+        (anualizada) [object Object] ⓘ"): the v2.1.13.1 unit-column fold
+        nested a {text, chip} dict INSIDE a {text, tooltip} cell — the
+        generic renderer String()'s the inner dict (one unwrap level
+        only). The cell is now ONE flat dict: text is a STRING, chip and
+        tooltip ride the SAME level."""
+        import webui.services.macro as mm
+
+        def _fake_last(code):
+            val = {11: 0.05, 12: 0.05, 432: 13.75, 433: 0.14, 189: 1.47,
+                   1: 5.8889, 226: 0.1715, 1619: 1621.0}.get(code)
+            return ({"status": "ok", "value": val, "ref_date": "2026-11-20"}
+                    if val is not None else {"status": "not_synced"})
+
+        def _fake_series(code, days=3650):
+            # the rolling-12m reads need the monthly indices
+            if code in (433, 189):
+                monthly = {433: 0.14, 189: 1.47}[code]
+                return {"status": "ok", "observations": [
+                    {"ref_date": f"2026-{m:02d}-01", "value": monthly}
+                    for m in range(1, 13)]}
+            return {"status": "not_synced"}
+
+        monkeypatch.setattr(mm, "_last", _fake_last)
+        monkeypatch.setattr(mm, "_sgs_series", _fake_series)
+
+        rep = mm.MacroService().overview()
+        assert rep["status"] == "ok"
+        tbl = rep["sections"][0]                # Indicadores Atuais
+        assert tbl["title"] == "Indicadores Atuais"
+        by_label = {r[0]: r for r in tbl["rows"]}
+        for label in ("Selic (anualizada)", "CDI (anualizada)"):
+            cell = by_label[label][1]
+            # ONE flat dict — chip + tooltip in the SAME cell
+            assert isinstance(cell, dict)
+            assert set(cell) == {"text", "chip", "tooltip"}
+            assert isinstance(cell["text"], str) and cell["text"]
+            assert "Diária" in cell["tooltip"]
+            assert cell["chip"]["bg"]            # the juros ladder read
+        # no cell anywhere nests a dict under "text" (the [object Object]
+        # shape is gone from the whole table)
+        for row in tbl["rows"]:
+            for c in row:
+                assert not (isinstance(c, dict)
+                            and isinstance(c.get("text"), dict))
+
+    def test_overview_carries_the_three_snapshot_charts(self, monkeypatch):
+        """[v2.1.14] THE COMBINED SNAPSHOT: the landing tab was a table
+        only — three small-multiples charts now ride the sections (one
+        per FAMILY, each with its own axis/unit; exact titles)."""
+        import webui.services.macro as mm
+
+        def _obs_daily(code):
+            # two daily points in each of the last two months
+            return {"status": "ok", "observations": [
+                {"ref_date": "2026-10-20", "value": 0.05},
+                {"ref_date": "2026-11-20", "value": 0.05}]}
+
+        def _fake_series(code, days=3650):
+            if code in (11, 12):                 # Selic/CDI diárias
+                return _obs_daily(code)
+            if code == 432:                       # Meta Copom (a.a.)
+                return {"status": "ok", "observations": [
+                    {"ref_date": "2026-10-20", "value": 13.75},
+                    {"ref_date": "2026-11-20", "value": 13.75}]}
+            if code in (433, 189):                # índices mensais
+                monthly = {433: 0.14, 189: 1.47}[code]
+                return {"status": "ok", "observations": [
+                    {"ref_date": f"2026-{m:02d}-01", "value": monthly}
+                    for m in range(1, 13)]}
+            if code == 1:                        # USD/BRL ptax
+                return {"status": "ok", "observations": [
+                    {"ref_date": "2026-10-20", "value": 5.80},
+                    {"ref_date": "2026-11-20", "value": 5.89}]}
+            return {"status": "not_synced"}
+
+        def _fake_last(code):
+            val = {11: 0.05, 12: 0.05, 432: 13.75, 433: 0.14, 189: 1.47,
+                   1: 5.89}.get(code)
+            return ({"status": "ok", "value": val,
+                     "ref_date": "2026-11-20"}
+                    if val is not None else {"status": "not_synced"})
+
+        monkeypatch.setattr(mm, "_last", _fake_last)
+        monkeypatch.setattr(mm, "_sgs_series", _fake_series)
+
+        rep = mm.MacroService().overview()
+        assert rep["status"] == "ok"
+        titles = [s.get("title") for s in rep["sections"]]
+        # the three families, exact titles
+        assert "Juros básicos — Selic vs CDI vs Meta (% a.a.)" in titles
+        assert "Inflação — acumulado 12 meses (%)" in titles
+        assert "Câmbio — USD/BRL (média mensal, R$)" in titles
+        # each is a CHART after the reference table (never replacing it)
+        assert titles[0] == "Indicadores Atuais"
+        for t in ("Juros básicos — Selic vs CDI vs Meta (% a.a.)",
+                  "Inflação — acumulado 12 meses (%)",
+                  "Câmbio — USD/BRL (média mensal, R$)"):
+            sec = next(s for s in rep["sections"] if s.get("title") == t)
+            assert sec["type"] == "chart"
+            assert sec["price_range_selector"] is True
+
+    def test_inflacao_charts_ride_the_union_of_dates(self, monkeypatch):
+        """[v2.1.14] THE UNION OF DATES: the v2.1.13.1 date-map join
+        plotted IGP-M onto IPCA's label list and DROPPED every IGP-M-only
+        month (IGP-M publishes ~a week earlier). Both comparison charts
+        now ride the UNION — a month only one index published renders
+        with a None gap on the other line."""
+        import webui.services.macro as mm
+
+        def _fake_series(code, days=60):
+            if code == 433:      # IPCA: oct + dec (NO nov)
+                return {"status": "ok", "observations": [
+                    {"ref_date": "2026-10", "value": 0.50},
+                    {"ref_date": "2026-12", "value": 0.60}]}
+            if code == 189:      # IGP-M: nov + dec (NO oct)
+                return {"status": "ok", "observations": [
+                    {"ref_date": "2026-11", "value": 1.00},
+                    {"ref_date": "2026-12", "value": 1.10}]}
+            return {"status": "not_synced"}
+
+        monkeypatch.setattr(mm, "_sgs_series", _fake_series)
+        rep = mm.MacroService().inflacao()
+        assert rep["status"] == "ok"
+        monthly, acum = rep["sections"][0], rep["sections"][1]
+        union = ["2026-10", "2026-11", "2026-12"]
+
+        # chart 1 — variação mensal: labels are the UNION…
+        assert monthly["title"] == "IPCA vs IGP-M — variação mensal (% ao mês)"
+        labels = monthly["chart_data"]["data"]["labels"]
+        assert labels == union
+        ds = {d["label"]: d["data"] for d
+              in monthly["chart_data"]["data"]["datasets"]}
+        # …and each index carries None on the month it missed
+        assert ds["IPCA"] == [0.50, None, 0.60]     # None at 2026-11
+        assert ds["IGP-M"] == [None, 1.00, 1.10]    # None at 2026-10
+
+        # chart 2 — acumulado 12m: the SAME union join (an IGP-M-only
+        # month at either end keeps its row instead of being dropped)
+        assert acum["title"] == "IPCA vs IGP-M — acumulado 12 meses (% em 12m)"
+        assert acum["chart_data"]["data"]["labels"] == union
+
+    def test_focus_one_question_per_chart(self, monkeypatch):
+        """[v2.1.14] openai P1 — ONE QUESTION PER CHART: the old single
+        chart per indicator plotted EVERY horizon's survey rows on one
+        x-axis (survey dates repeating, medians connecting DIFFERENT
+        reference periods). Now: the KPI + an "— evolução · ref." chart
+        (ONE horizon over survey dates) AND a "— curva da pesquisa de"
+        chart (ONE survey date over reference months) — the old mixed
+        "IPCA — expectativas (%)" chart is GONE."""
+        import webui.services.macro as mm
+        from datetime import date as _date
+
+        today = _date.today()
+
+        def _ym_plus(k: int) -> str:
+            y, m = today.year + (today.month - 1 + k) // 12, \
+                (today.month - 1 + k) % 12 + 1
+            return f"{y:04d}-{m:02d}"
+
+        h1, h2 = _ym_plus(1), _ym_plus(2)     # the two nearest future months
+
+        def _obs(survey, ref, med):
+            return {"data": survey, "data_referencia": ref,
+                    "media": med, "mediana": med, "minimo": med - 0.2,
+                    "maximo": med + 0.2, "numero_respondentes": 50}
+
+        # DESC by survey date (the engine's own contract): the newest
+        # survey carries TWO reference periods; the older one carries h1.
+        observations = [
+            _obs("2026-12-05", h2, 4.80),
+            _obs("2026-12-05", h1, 4.50),
+            _obs("2026-11-05", h1, 4.40),
+        ]
+
+        def _fake_focus(indicador, frequency):
+            if indicador == "IPCA":
+                return {"status": "ok", "observations": observations}
+            return {"status": "not_synced"}   # Selic/Câmbio degrade
+
+        monkeypatch.setattr(mm, "_safe_focus", _fake_focus)
+        rep = mm.MacroService().focus()
+        assert rep["status"] == "ok"
+        titles = [s.get("title") for s in rep["sections"]]
+
+        # the KPI reads the SAME deterministic horizon (nearest future)
+        kpis = {k["label"]: k for k in rep["kpis"]}
+        ipca_kpi = next(k for lb, k in kpis.items()
+                        if lb.startswith("IPCA (mediana"))
+        assert "mediana · " in ipca_kpi["label"]
+        assert mm._fmt_month(h1) in ipca_kpi["label"]   # "mediana · jan/2027"
+        assert ipca_kpi["value"] == "4,50%"
+
+        # chart A — evolução: ONE horizon, labels are SURVEY dates
+        evo = next(t for t in titles if "— evolução · ref." in t)
+        assert mm._fmt_month(h1) in evo
+        evo_sec = next(s for s in rep["sections"]
+                       if s.get("title") == evo)
+        assert evo_sec["chart_data"]["data"]["labels"] == \
+            ["2026-11-05", "2026-12-05"]          # survey dates ASC
+        assert [d["data"] for d in
+                evo_sec["chart_data"]["data"]["datasets"]][0] == [4.40, 4.50]
+
+        # chart B — curva: ONE survey date, labels are reference months
+        curva = next(t for t in titles if "— curva da pesquisa de" in t)
+        assert "05/12/2026" in curva
+        curva_sec = next(s for s in rep["sections"]
+                         if s.get("title") == curva)
+        assert curva_sec["chart_data"]["data"]["labels"] == \
+            [mm._fmt_month(h1), mm._fmt_month(h2)]   # reference months
+
+        # the old mixed-horizon chart is GONE
+        assert "IPCA — expectativas (%)" not in titles
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM the v2.1.14 round — the 📊 Renda projetada 12m card + the cash
+# card's honest error (openai P2 — THE SWALLOW IS GONE).
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2114Proj12Card:
+    """📊 Renda projetada 12m — the Agenda's 📊 Projeção 12m tab's own
+    number as a grid card (one number per month, first three + the 12m
+    total in the subtitle)."""
+
+    def test_the_card_reads_the_projection_payload(self, tmp_path,
+                                                   monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        from webui.services import portfolio_provents as pp
+        monkeypatch.setattr(
+            pp, "projection_12m",
+            lambda scope: {
+                "ok": True,
+                "scope_label": "Tudo",
+                "kpis": [
+                    {"label": "Renda projetada 12m", "value": "R$ 1.200,00"},
+                    {"label": "Média mensal", "value": "R$ 100,00"},
+                    {"label": "Melhor mês", "value": "01/2027 · R$ 200,00"},
+                    {"label": "Pior mês", "value": "02/2027 · R$ 50,00"},
+                ],
+                "monthly": [
+                    {"label": f"{m:02d}/2027", "base_br": "R$ 100,00",
+                     "firm": False} for m in (1, 2, 3, 4)
+                ] + [{"label": "05/2027", "base_br": "R$ 400,00",
+                      "firm": True}],
+            })
+        card = homemod.HomeService._proj12_card()
+        assert card["key"] == "proj12"
+        assert card["title"] == "📊 Renda projetada 12m"
+        # the FIRST THREE months, one item each
+        assert [i["code"] for i in card["items"]] == \
+            ["01/2027", "02/2027", "03/2027"]
+        assert all(i["flag"] == "📅" for i in card["items"])
+        # the subtitle carries the 12m total (the headline read)
+        assert "Total 12m: R$ 1.200,00" in card["subtitle"]
+        assert "média R$ 100,00" in card["subtitle"]
+
+    def test_the_empty_projection_reads_the_payloads_own_note(
+            self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        from webui.services import portfolio_provents as pp
+        monkeypatch.setattr(
+            pp, "projection_12m",
+            lambda scope: {"ok": True, "empty": "no_positions",
+                           "note": "Sem posições compradas neste escopo — "
+                                   "nada a projetar."})
+        card = homemod.HomeService._proj12_card()
+        assert card["items"] == []
+        assert card["empty"] == ("Sem posições compradas neste escopo — "
+                                 "nada a projetar.")
+
+    def test_the_card_joins_the_alert_family(self, tmp_path, monkeypatch):
+        """The builder rides _alert_cards' own registry — the card is a
+        first-class Alertas-family member (not a ranking one)."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        from webui.services import portfolio_provents as pp
+        monkeypatch.setattr(
+            pp, "projection_12m",
+            lambda scope: {"ok": True, "empty": "no_positions",
+                           "note": "vazio"})
+        cards = homemod.HomeService._alert_cards({"proj12"})
+        assert len(cards) == 1 and cards[0]["key"] == "proj12"
+
+
+class TestV2114CashCardSwallow:
+    """[v2.1.14] openai P2 — THE SWALLOW IS GONE: a cash_projection
+    failure used to land in _cash_agenda_card as items=[] (the honest
+    empty state a VALID read wears). An exception is an ERROR now — the
+    card re-raises and _alert_cards' degradation renders the honest
+    "Este card falhou ao carregar" row."""
+
+    def test_a_raising_projection_propagates_out_of_the_card(
+            self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        from webui.services import portfolio_perf
+
+        import pytest
+
+        def _boom(scope, days=90, include_darfs=False, offline=True):
+            raise RuntimeError("synthetic projection failure")
+        monkeypatch.setattr(portfolio_perf, "cash_projection", _boom)
+        with pytest.raises(RuntimeError):
+            homemod.HomeService._cash_agenda_card()
+
+    def test_the_grid_renders_the_honest_error_card(self, tmp_path,
+                                                    monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        from webui.services import portfolio_perf
+
+        def _boom(scope, days=90, include_darfs=False, offline=True):
+            raise RuntimeError("synthetic projection failure")
+        monkeypatch.setattr(portfolio_perf, "cash_projection", _boom)
+        cards = homemod.HomeService._alert_cards({"cash"})
+        assert len(cards) == 1, "the family survives the broken builder"
+        assert cards[0]["key"] == "cash"
+        assert cards[0]["items"] == []
+        assert cards[0]["subtitle"] == "Este card falhou ao carregar"
+        assert "Erro ao montar" in cards[0]["empty"]

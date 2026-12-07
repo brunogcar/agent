@@ -238,7 +238,14 @@ página Sincronização; índices: b3-index (B3 indexProxy).
   </nav>
 
   {# ── Focus family panel ── #}
+  {# [v2.1.14] THE TWINS DISCLOSURE (deepseek P2) — this family and the
+     Macro page's Expectativas Focus tab read the SAME survey through
+     two sources (DDM scrape vs BCB Olinda): a small source line above
+     the pills names which twin this is and links the official one;
+     the Câmbio pointer rides here because this family's Câmbio subtab
+     is EXPECTATIONS — the spot PTAX rate lives on Macro. #}
   <div x-show="family === 'focus'" id="family-focus">
+    <p class="fin-source-note">Fonte: DDM — leitura de mercado (scrape diário). O gêmeo oficial BCB Focus (Olinda) está em <a href="/webui/macro/expectativas-focus">Macro → Expectativas Focus</a>. Câmbio à vista (PTAX) → <a href="/webui/macro/cambio">Macro → Câmbio</a>.</p>
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas do Focus">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
@@ -392,7 +399,11 @@ página Sincronização; índices: b3-index (B3 indexProxy).
   </div>
 
   {# ── Inflação family panel [v1.15] ── #}
+  {# [v2.1.14] THE TWINS DISCLOSURE (deepseek P2 — the Focus panel's
+     own note explains the pattern): this family reads the DDM scrape;
+     the official BCB SGS twin lives on Macro. #}
   <div x-show="family === 'inflacao'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'inflacao' else '' }} id="family-inflacao">
+    <p class="fin-source-note">Fonte: DDM — leitura de mercado (scrape diário). O gêmeo oficial BCB SGS está em <a href="/webui/macro/inflacao">Macro → Inflação</a>.</p>
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas da Inflação">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
@@ -430,7 +441,11 @@ página Sincronização; índices: b3-index (B3 indexProxy).
   </div>
 
   {# ── Juros family panel [v1.16] ── #}
+  {# [v2.1.14] THE TWINS DISCLOSURE (deepseek P2 — the Focus panel's
+     own note explains the pattern): this family reads the DDM scrape;
+     the official BCB SGS twin lives on Macro. #}
   <div x-show="family === 'juros'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'juros' else '' }} id="family-juros">
+    <p class="fin-source-note">Fonte: DDM — leitura de mercado (scrape diário). O gêmeo oficial BCB SGS está em <a href="/webui/macro/juros">Macro → Juros</a>.</p>
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Juros">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"

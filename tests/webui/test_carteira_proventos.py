@@ -1099,3 +1099,195 @@ class TestAdjustedCostPerLot:
         assert row["pm_adj_raw"] == pytest.approx(8.30)
         assert row["yoc_adj"] == pytest.approx(170.0 / 830.0)
 
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM the v2.1.14 round — the 📅 Agenda's "dinheiro em N dias" column
+# (mistral proposal 4) + THE RECURRING-INCOME 12-MONTH PROJECTION (qwen's
+# v2.1.13 review: per-position payment-pattern history → projected
+# monthly income, known-beats-pattern firm events, the Painel card's own
+# read).
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2114ForecastDaysToPay:
+    """[v2.1.14] the forecast rows carry the server-computed countdown
+    (days from TODAY to the pay date) + the "sem data" shape."""
+
+    def test_days_to_pay_column(self, svc, monkeypatch):
+        """A dated future row carries days_to_pay as an INT (pay −
+        today); the announced-without-a-date row (the 9999 sentinel)
+        stays on the Agenda's own rows with no_pay_date True, sorted
+        after every dated row."""
+        from webui.services.portfolio_provents import agenda_report
+        _, aid = _seed(svc)
+        _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+        today = date.today()
+        future_pay = (today + timedelta(days=40)).isoformat()
+        past_ex = (today - timedelta(days=10)).isoformat()
+        future_ex = (today + timedelta(days=10)).isoformat()
+        _fake_events(monkeypatch, {"PETR4": [
+            # past ex + FUTURE pay → the dated forecast row
+            {"ex_date": past_ex, "pay_date": future_pay,
+             "event_date": past_ex, "type": "Dividendo",
+             "type_key": "div", "rate": 1.0, "future": True,
+             "source": "b3"},
+            # future ex + NO pay date → the 9999 row (an announcement)
+            {"ex_date": future_ex, "pay_date": "",
+             "event_date": future_ex, "type": "Dividendo",
+             "type_key": "div", "rate": 0.8, "future": True,
+             "source": "b3"},
+        ]})
+        rep = agenda_report("all")
+        assert rep["ok"]
+
+        # the DATED row on the forecast: an int days_to_pay, no date flag
+        fc = rep["forecast"]["rows"]
+        # [v2.1.14] the forecast carries the "sem data" row too (sorted
+        # last, flagged) — the DATED row is the one that schedules money.
+        assert len(fc) == 2, "dated row + the flagged sem-data row"
+        assert fc[0]["no_pay_date"] is False and isinstance(fc[0]["days_to_pay"], int)
+        assert fc[-1]["no_pay_date"] is True and fc[-1]["days_to_pay"] is None
+        assert fc[-1]["pay"].startswith("9999")
+        row = fc[0]
+        assert row["ticker"] == "PETR4"
+        assert row["pay"] == future_pay
+        assert isinstance(row["days_to_pay"], int)
+        assert row["days_to_pay"] == 40
+        assert row["no_pay_date"] is False
+
+        # the no-date row (the 9999 sentinel): no_pay_date True, sorted
+        # AFTER every dated row on the Agenda's own table
+        nd = next(r for r in rep["rows"] if r.get("no_pay_date"))
+        assert nd["pay"] == "9999-12-31"
+        assert nd["pay_br"] == "—"
+        assert rep["rows"][-1]["pay"] == "9999-12-31"
+        # the 30/60/90 windows count only DATED money (the 9999 row
+        # has no date to schedule — it never lands in a window)
+        assert rep["forecast"]["windows"]["30"]["count"] == 0
+        assert rep["forecast"]["windows"]["60"]["count"] == 1
+        assert rep["forecast"]["windows"]["90"]["count"] == 1
+
+
+class TestV2114Projection12m:
+    """[v2.1.14] projection_12m — the payment-pattern read (monthly
+    seasonality × today's quantity, firm-announced beats pattern)."""
+
+    def _patch_prov_events(self, monkeypatch, events):
+        """The seam: ProventosService.events_for at the class level (the
+        _FixedEventsSvc shape the Painel suite established) — the
+        function-local `ProventosService()` reads it."""
+        from webui.services.proventos import ProventosService
+        monkeypatch.setattr(
+            ProventosService, "events_for",
+            lambda self, tk, offline=False: events.get(tk, []))
+
+    def test_the_pattern_projection_with_a_firm_event(self, svc,
+                                                      monkeypatch):
+        """A held ticker with monthly historical rates + ONE firm future
+        event: the 4 KPIs, the 12-month chart (base/piso/teto), the
+        by_ticker rows — and the firm month's base reads the ANNOUNCED
+        rate, not the pattern."""
+        from webui.services.portfolio_provents import projection_12m
+        _, aid = _seed(svc)
+        _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+        # a second held ticker with NO payment history — its months
+        # project 0 (and it never rides the by_ticker table)
+        _tx(svc, aid, ticker="VALE3", quantity=100, price=10.0,
+            date="2026-01-05")
+
+        # PETR4's pattern: 0,50 every January, 1,00 every February and
+        # a 0,30 March pattern the FIRM event below must override
+        self._patch_prov_events(monkeypatch, {"PETR4": [
+            {"type_key": "div", "rate": 0.50, "type": "Dividendo",
+             "ex_date": "2026-01-05", "pay_date": "2026-01-15"},
+            {"type_key": "div", "rate": 1.00, "type": "Dividendo",
+             "ex_date": "2026-02-05", "pay_date": "2026-02-15"},
+            {"type_key": "div", "rate": 0.30, "type": "Dividendo",
+             "ex_date": "2026-03-05", "pay_date": "2026-03-15"},
+            # the FIRM future event: an announced 2,00 with a pay date
+            # inside the projection window's March
+            {"type_key": "div", "rate": 2.00, "type": "Dividendo",
+             "ex_date": (date.today()
+                         + timedelta(days=20)).isoformat(),
+             "pay_date": self._march_pay_date()},
+        ], "VALE3": []})
+
+        rep = projection_12m("all")
+        assert rep["ok"] and not rep.get("empty")
+
+        # ── the KPI family ──────────────────────────────────────────
+        labels = [k["label"] for k in rep["kpis"]]
+        assert labels == ["Renda projetada 12m", "Média mensal",
+                          "Melhor mês", "Pior mês"]
+        by_label = {k["label"]: k for k in rep["kpis"]}
+        # jan 50 + fev 100 + firm mar 200 = 350,00 (VALE3 adds nothing)
+        assert by_label["Renda projetada 12m"]["value"] == "R$ 350,00"
+        assert by_label["Média mensal"]["value"] == "R$ 29,17"
+        assert by_label["Melhor mês"]["value"].endswith("R$ 200,00")
+        assert "R$ 0,00" in by_label["Pior mês"]["value"]
+
+        # ── the chart: 12 labels, the base/piso/teto datasets ───────
+        chart = rep["chart"]
+        assert len(chart["labels"]) == 12
+        ds = {d["label"]: d["data"] for d in chart["datasets"]}
+        assert set(ds) == {"Base (padrão)", "Piso (mín. histórico)",
+                           "Teto (máx. histórico)"}
+        base = ds["Base (padrão)"]
+        i_jan = self._month_index(chart["labels"], 1)
+        i_fev = self._month_index(chart["labels"], 2)
+        i_mar = self._month_index(chart["labels"], 3)
+        assert base[i_jan] == 50.0            # 100 × 0,50 (the pattern)
+        assert base[i_fev] == 100.0           # 100 × 1,00
+        assert base[i_mar] == 200.0            # the ANNOUNCED 2,00 —
+        #   NOT the pattern's 0,30 → 30,00 (known beats pattern)
+        # every pattern-less month projects 0 (VALE3's months too)
+        assert sum(base) == pytest.approx(350.0)
+        assert base.count(0.0) == 9
+        # the band: single-rate months carry piso == teto == base
+        assert ds["Piso (mín. histórico)"][i_jan] == 50.0
+        assert ds["Teto (máx. histórico)"][i_jan] == 50.0
+        # the firm money enters the band at its exact value
+        assert ds["Piso (mín. histórico)"][i_mar] == 200.0
+        assert ds["Teto (máx. histórico)"][i_mar] == 200.0
+
+        # ── the by_ticker table: PETR4 only (VALE3 has no history →
+        # its months project 0 and it never rides the table) ─────────
+        assert rep["by_ticker"]["columns"] == \
+            ["Ticker", "Quantidade", "Renda 12m (est.)", "Parte"]
+        rows = rep["by_ticker"]["rows"]
+        assert len(rows) == 1
+        assert rows[0][0] == "PETR4"
+        assert rows[0][1] == "100"
+        assert rows[0][2] == "R$ 350,00"
+        assert rows[0][3] == "100,0%"
+
+        # the monthly detail: the firm month is flagged
+        monthly = {m["label"]: m for m in rep["monthly"]}
+        firm_label = chart["labels"][i_mar]
+        assert monthly[firm_label]["firm"] is True
+        assert monthly[firm_label]["base_br"] == "R$ 200,00"
+
+    def test_a_no_positions_scope_answers_the_empty_note(self, svc,
+                                                          monkeypatch):
+        from webui.services.portfolio_provents import projection_12m
+        _, aid = _seed(svc)          # account with NO transactions
+        rep = projection_12m("all")
+        assert rep["empty"] == "no_positions"
+        assert "Sem posições" in rep["note"]
+
+    # ── helpers ─────────────────────────────────────────────────────
+    @staticmethod
+    def _march_pay_date() -> str:
+        """The pay date of the March INSIDE the projection window (the
+        current month + 11 forward always carries exactly one)."""
+        t = date.today()
+        delta = (3 - t.month) % 12
+        y = t.year + (t.month - 1 + delta) // 12
+        return f"{y:04d}-03-10"
+
+    @staticmethod
+    def _month_index(labels: list[str], month: int) -> int:
+        for i, lb in enumerate(labels):
+            if lb.startswith(f"{month:02d}/"):
+                return i
+        raise AssertionError(f"month {month} not in {labels}")

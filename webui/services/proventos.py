@@ -222,6 +222,149 @@ def _days_between(a: str, b: str) -> int:
     except ValueError:
         return 99999
 
+
+# ── [v2.1.14] the split chain + the share-class helpers ─────────────────────
+
+def _ticker_share_class(ticker: str) -> str | None:
+    """[v2.1.14] The ticker's OWN share class (the B3 suffix rule — the
+    same digit vocabulary _pick_class_row reads): …3 → "on"; …4–…8 →
+    "pn" (the PN classes A–D all share the FRE PN column); …11 and
+    anything else → None (units/ETFs/FIIs have no class of their own —
+    the issuer-wide basis stays, which _unit_refused already refuses
+    where it must)."""
+    tk = str(ticker or "").strip().upper()
+    if not tk or len(tk) < 2 or not tk[-1:].isdigit():
+        return None
+    if tk[-2:] == "11":
+        return None
+    d = tk[-1]
+    if d == "3":
+        return "on"
+    if d in "45678":
+        return "pn"
+    return None
+
+
+# [v2.1.14] Only the share-count MULTIPLIERS enter the chain. B3's
+# stock_dividends table also carries redemption-shaped labels (RESG
+# TOTAL RV · CIS RED CAP — rows that pay the holder OUT); those are
+# not share-multiplications and never adjust a per-share rate
+# (dividing a historical DPA by a redemption "factor" would invent a
+# precision the source does not carry).
+_SPLIT_ACTION_LABELS = ("DESDOBRAMENTO", "BONIFICACAO", "GRUPAMENTO",
+                        "INPLIT", "SPLIT")
+
+# [v2.1.14] ticker → [(effective_date, qty_multiplier)] — the in-module
+# per-ticker cache the per-year/per-month loops need (each anual()/
+# mensal() call adjusts EVERY event; one stock_dividends read per ticker
+# per process, not one per event). Stock dividends are rare, immutable
+# history — a process-lifetime cache is honest here.
+_SPLIT_FACTOR_CACHE: dict[str, list[tuple[str, float]]] = {}
+
+
+def _split_factor_chain(ticker: str) -> list[tuple[str, float]]:
+    """The ticker's split chain — [(effective_date, qty_multiplier)]
+    (new shares per old share), the B3 feed's per-ISIN duplicates
+    already folded.
+
+    B3's factor conventions (the v1.6 client note's own reading of the
+    live feed, confirmed against the synced rows: PETR4's 2008 2:1
+    desdobramento rides factor 100, its 1994 bonificação 33,33, its
+    2000 grupamento 100→1 rides 0,01):
+      - DESDOBRAMENTO / BONIFICAÇÃO ride the PERCENT-ON-POSITION form
+        → multiplier = 1 + f/100 (f=100 dobra a posição; f=33,33 → ×1,3333);
+      - GRUPAMENTO / INPLIT ride the DIRECT RATIO (new/old, < 1)
+        → multiplier = f (0,01 = grupamento 100→1); a defensive f > 1
+        reads as the inverse 1/f — the only grupamento shape that can
+        be meant by a number that size.
+    Effective date = COALESCE(last_date_prior, approved_on) — the
+    historico()'s own ordering convention (a stock dividend without an
+    ex-date still happened, anchored on its approval date).
+    Dedupe by (date, label, multiplier): the feed stores ONE row per
+    ISIN — PETR4's 2008 desdobramento rides TWO PETR4 rows (the ON +
+    the PN ISINs) and a naive chain would compound it 2×.
+    """
+    tk = str(ticker or "").strip().upper()
+    hit = _SPLIT_FACTOR_CACHE.get(tk)
+    if hit is not None:
+        return hit
+    chain: list[tuple[str, float]] = []
+    try:
+        from data_sources.b3.dividends.catalog import connect
+        conn = connect(read_only=True)
+        try:
+            rows = conn.execute(
+                "SELECT label, approved_on, last_date_prior, factor "
+                "FROM stock_dividends WHERE ticker = ?",
+                (tk,),
+            ).fetchall()
+        finally:
+            conn.close()
+        seen: set[tuple[str, str, float]] = set()
+        for r in rows:
+            label = (r["label"] or "").strip().upper()
+            if not any(k in label for k in _SPLIT_ACTION_LABELS):
+                continue          # the redemption family — see the note above
+            f = _num_or_none(r["factor"])
+            if f is None or f <= 0:
+                continue          # B3 ships the occasional factor-less row
+            if "GRUPAMENTO" in label or "INPLIT" in label:
+                m = f if f < 1 else 1.0 / f
+            else:
+                m = 1.0 + f / 100.0
+            eff = (r["last_date_prior"] or r["approved_on"] or "")[:10]
+            if not eff:
+                continue
+            key = (eff, label, round(m, 9))
+            if key in seen:
+                continue
+            seen.add(key)
+            chain.append((eff, m))
+        chain.sort()
+    except Exception as e:
+        # missing DB / missing table (the seeded fixtures carry only
+        # cash_dividends) / any read error → NO chain → the raw rates
+        # ride unchanged (an adjustment we cannot compute honestly is
+        # an adjustment we do not make).
+        _log_err("proventos split chain", e)
+        chain = []
+    _SPLIT_FACTOR_CACHE[tk] = chain
+    return chain
+
+
+def _split_adjusted_rate(ticker: str, ex_date: str | None,
+                         rate: float | None,
+                         as_of: str | None = None) -> float | None:
+    """[v2.1.14] The rate re-based onto a comparable per-share count.
+
+    adjusted = rate ÷ Π(multiplier of every split whose effective date
+    falls in ex_date ≤ eff ≤ as_of) — the cumulative chain: a dividend
+    paid before a 2:1 split was paid on PRE-split shares (1 old share
+    became 2), so its per-share value halves on today's count. `as_of`
+    bounds the chain: None (default) → today (the per-year DPA table,
+    Δ%, TTM reads — every year on ONE comparable basis); an explicit
+    date → the chain up to that date (the year-end YIELD divides by
+    THAT year's 31/12 close, so a LATER split must not discount it).
+    Events after the last split ride an empty chain — the no-op that
+    keeps the TTM reads safe (recent rates are already on current
+    shares; a split inside the window adjusts exactly the months
+    before it). No anchor date / no rate → the raw value stays (the
+    honest read beats an invented adjustment).
+    """
+    if rate is None:
+        return None
+    if not ex_date or len(str(ex_date)) < 10:
+        return rate
+    ex = str(ex_date)[:10]
+    cum = 1.0
+    for eff, m in _split_factor_chain(ticker):
+        if eff >= ex and (as_of is None or eff <= as_of):
+            cum *= m
+    if cum == 1.0:
+        return rate
+    return float(rate) / cum
+
+
 # [v2.1.1 · the trio rework] _quarter_end RETIRED — the TTM quarterly
 # series is gone (the overview now ships the Anual's own year-end
 # yield twin); nothing else sampled by quarter.
@@ -339,6 +482,35 @@ class ProventosService:
             self._events_cache[tk] = (time.monotonic(), events, offline)
         return events
 
+    # [v2.1.14] deepseek 2 — the composition disclosure the combined
+    # unit row carries on its remarks (the histórico shows it on the
+    # event; the honest caveat rides the number it qualifies).
+    _UNIT_COMPOSE_NOTE = ("composição 1 ON + 1 PN assumida — TAEE11 e "
+                          "KLBN11 têm 1 ON + 2 PN; sem o detalhe por "
+                          "unidade na fonte, a soma é a melhor "
+                          "estimativa honesta")
+
+    @staticmethod
+    def _unit_pair_rows(rows: list[dict]) -> tuple[dict, dict] | None:
+        """[v2.1.14] The (OR, PN) class pair of a unit's event group —
+        None when the group carries no dual-class pair, or carries the
+        unit's OWN row (the UN marker — the source of truth that wins
+        before any combine)."""
+        unit_row = on_row = pn_row = None
+        for r in rows:
+            marker = (r.get("isin_code") or "")[9:11]
+            if marker == "UN":
+                unit_row = r
+            elif marker == "OR" and on_row is None:
+                on_row = r
+            elif marker == "PR" and pn_row is None:
+                pn_row = r
+        if unit_row is not None:
+            return None                    # B3 carries the unit itself
+        if on_row is not None and pn_row is not None:
+            return on_row, pn_row
+        return None
+
     @staticmethod
     def _pick_class_row(rows: list[dict], ticker: str) -> dict:
         """When share classes carry DIFFERENT rates, pick the ticker's class.
@@ -351,9 +523,40 @@ class ProventosService:
         [v2.0.8] The old rule read ONLY the final digit and treated every
         even digit as PN — a '7' ticker (PNC, a preferred class) wrongly
         picked the ordinary row and an '11' unit wrongly picked ON (the
-        external review's P1 finding)."""
+        external review's P1 finding).
+        [v2.1.14] deepseek 2 — THE UNIT COMBINE: a …11 ticker's group
+        with the two CLASS rows and NO row for the unit itself reads
+        rate_on + rate_pn (the standard B3 unit is 1 ON + 1 PN — the
+        unit's holder receives BOTH shares' proventos; the old
+        highest-rate fallback kept ONE class's rate and understated the
+        unit ~2×). B3's own unit row (ISIN marker 'UN') still wins —
+        the source of truth; the 1 ON + 2 PN shapes (TAEE11, KLBN11)
+        are the disclosed exception (the combined row's remarks carry
+        the composition note).
+        """
         want = None
         if ticker and len(ticker) >= 2 and ticker[-2:] == "11":
+            # [v2.1.14] THE UNIT LANE — see docstring. B3's OWN unit row
+            # (ISIN marker 'UN') is the source of truth: it carries the
+            # unit's own per-unit rate and beats BOTH the combine and
+            # the highest-rate fallback (a ZZ tail with a bigger number
+            # is not the unit's provento).
+            un_row = next((r for r in rows
+                           if (r.get("isin_code") or "")[9:11] == "UN"), None)
+            if un_row is not None:
+                return un_row
+            pair = ProventosService._unit_pair_rows(rows)
+            if pair is not None:
+                on_row, pn_row = pair
+                r_on = _num_or_none(on_row.get("rate")) or 0.0
+                r_pn = _num_or_none(pn_row.get("rate")) or 0.0
+                combined = dict(on_row)
+                combined["rate"] = r_on + r_pn
+                base_rem = (on_row.get("remarks") or "").strip()
+                combined["remarks"] = (
+                    (base_rem + " · " if base_rem else "")
+                    + ProventosService._UNIT_COMPOSE_NOTE)
+                return combined
             want = None            # units → highest-rate fallback (above)
         elif ticker and ticker[-1:].isdigit():
             digit = ticker[-1]
@@ -420,7 +623,15 @@ class ProventosService:
             grp = groups[key]
             rates = {_num_or_none(r.get("rate")) for r in grp}
             rates.discard(None)
-            if len(rates) <= 1:
+            # [v2.1.14] deepseek 2 — a UNIT ticker's group resolves
+            # through _pick_class_row EVEN when the two class rates are
+            # EQUAL (the common case: 1,00 ON + 1,00 PN): the old
+            # len(rates) <= 1 branch kept grp[0] and understated the
+            # unit's provento 2× (the unit holds BOTH shares — the
+            # combine applies to equal rates just the same).
+            if len(rates) <= 1 and not (
+                    len(tk) >= 2 and tk[-2:] == "11"
+                    and self._unit_pair_rows(grp) is not None):
                 keep, classes = grp[0], len({r.get("isin_code") for r in grp})
             else:
                 keep, classes = self._pick_class_row(grp, tk), 1
@@ -538,6 +749,28 @@ class ProventosService:
                 close_rate = (ev_rate is not None and
                               abs(ev_rate - rate) <= max(0.0005, abs(ev_rate) * 0.02))
                 if near_date and (close_rate or ev_rate is None or rate == 0):
+                    # [v2.1.14] openai P1 1.4 — ENRICH, don't discard:
+                    # the B3 twin carries NO rate (ev_rate is None) while
+                    # the DDM row HAS one — "B3 wins" used to drop BOTH
+                    # (a B3 row with no per-share value AND the DDM row
+                    # that carried it). The B3 row keeps its approved_on /
+                    # remarks / share-class detail and GAINS the DDM rate
+                    # (+ its yield-at-ex, recomputed on the same price
+                    # map) — the merge's whole point is the two sources
+                    # disagreeing on COVERAGE, not on truth.
+                    if ev_rate is None and rate is not None and rate != 0:
+                        ev["rate"] = rate
+                        ev["rate_color"] = _dpa_color(rate)
+                        if dates and ex_date:
+                            px = self._last_close_before(dates, closes, ex_date)
+                            if px is not None and px > 0:
+                                ev["yield_ex"] = rate / px
+                                ev["yield_color"] = _divyield_chip(ev["yield_ex"])
+                        rem = (ev.get("remarks") or "").strip()
+                        if "Dados de Mercado" not in rem:
+                            ev["remarks"] = (
+                                (rem + " · " if rem else "")
+                                + "valor por ação: Dados de Mercado (agenda)")
                     dup = True
                     break
             if dup:
@@ -582,9 +815,30 @@ class ProventosService:
         return totals
 
     def _year_end_yield(self, events: list[dict], dates: list[str],
-                        closes: list[float], year: int) -> float | None:
-        """Total ex'd in `year` ÷ close at Dec-31 (or the year's last close)."""
-        total = sum(self._type_totals(events, year).values())
+                        closes: list[float], year: int,
+                        ticker: str = "") -> float | None:
+        """Total ex'd in `year` ÷ close at Dec-31 (or the year's last close).
+
+        [v2.1.14] TWO NUMERATOR CHANGES: (1) restituição ("rest") is OUT
+        — a yield on returned capital is not a yield (restituição is
+        return OF capital, not income); (2) the rates ride the split
+        chain BOUNDED at the year's own 31/12 (`as_of=f"{year}-12-31"`):
+        a 2:1 split mid-year halves the pre-split rates so the
+        numerator matches the post-split year-end close — and a split
+        in a LATER year must NOT discount this one (the unbounded
+        today-chain would understate every pre-split year against its
+        own year-end price). Empty `ticker` (the pre-v2.1.14 callers'
+        default) → no chain, no adjustment.
+        """
+        total = 0.0
+        for e in events:
+            if e["year"] != year or e["rate"] is None:
+                continue
+            if e.get("type_key") == "rest":
+                continue          # [v2.1.14] income only — see docstring
+            total += _split_adjusted_rate(
+                ticker, e.get("ex_date") or e.get("event_date"),
+                e["rate"], as_of=f"{year}-12-31") or 0.0
         if not total:
             return None
         ref = f"{year}-12-31"
@@ -619,9 +873,18 @@ class ProventosService:
         ref = ev.get("ex_date") or ev.get("event_date") or ""
         if not ref:
             return None
+        # [v2.1.14] THE CLASS BASIS: the rate a …3/…4–…8 ticker carries is
+        # its CLASS's own per-share value, so the count is the CLASS's
+        # (qtd_acoes_on/qtd_acoes_pn via the shares engine's class lane) —
+        # PETR4's DPA × the issuer-wide PETR3+PETR4 count overstated the
+        # R$ total ~3×. Units/ETFs/FIIs (…11, letters) keep the issuer-wide
+        # basis (their provento is quoted per UNIT — no class lane exists
+        # until a units-outstanding resolver does).
+        share_class = _ticker_share_class(tk)
         try:
             from skills.cvm.calculations.engines.shares import shares_at
-            sh = shares_at(tk, ref)
+            sh = (shares_at(tk, ref) if share_class is None
+                  else shares_at(tk, ref, share_class))
         except Exception as e:                    # pragma: no cover - engine guard
             _log_err("proventos shares_at", e)
             return None
@@ -700,17 +963,40 @@ class ProventosService:
         # shipped) used to enter the trailing window without an
         # ex-date to belong to it on. The fallback date stays for
         # display/ordering; the TTM window demands a real ex_date.
-        ttm_total = sum(e["rate"] for e in events
-                        if e["rate"] is not None
-                        and e.get("ex_date")
-                        and e["ex_date"] >= cutoff
-                        and e["ex_date"] <= today)
+        #
+        # [v2.1.14] INCOME ONLY + THE SPLIT CHAIN: (1) restituição
+        # (type_key "rest") is return OF capital, not income — the 12M
+        # card, the yield and the payout read INCOME ONLY now (a
+        # rest-heavy window used to fabricate payout > 100% and a
+        # "yield" that never was income); the CASH-PLANNING surfaces
+        # (sazonalidade, agenda, carteira events) keep ALL types —
+        # they're cash. A "Restituição 12M" card rides beside whenever
+        # the window carried any. (2) the rates ride the split chain —
+        # trivially safe here: a post-split event's chain is empty (a
+        # no-op), so only the pre-split months inside the window adjust,
+        # putting the whole 12M sum on the CURRENT share basis the
+        # last_price / LPA it divides against already wear.
+        ttm_income = 0.0
+        ttm_rest = 0.0
+        for e in events:
+            if (e["rate"] is None or not e.get("ex_date")
+                    or not (cutoff <= e["ex_date"] <= today)):
+                continue
+            adj = _split_adjusted_rate(tk, e["ex_date"], e["rate"]) or 0.0
+            if e.get("type_key") == "rest":
+                ttm_rest += adj
+            else:
+                ttm_income += adj
+        ttm_total = ttm_income
         yield_ttm = (ttm_total / last_price) if (last_price and last_price > 0) else None
 
         # [v1.28.9] Payout (TTM) = proventos por ação (12M) ÷ LPA (12M).
         # The numerator is THIS service's ttm_total (consistent with the
         # "Pago nos últimos 12M" card beside it); the LPA comes from the
         # earnings + shares engines (the same math payout_at uses).
+        # [v2.1.14] INCOME ONLY: the numerator is ttm_income — the same
+        # ttm_total the 12M card wears (restituição OUT; a rest-heavy
+        # year fabricated payout > 100%).
         payout_ttm = None
         if ttm_total:
             try:
@@ -726,8 +1012,20 @@ class ProventosService:
                 _log_err("proventos payout", e)
 
         # Annual totals per ex-year → média 5A + frequência
+        # [v2.1.14] the per-year totals ride the SPLIT CHAIN (the today
+        # basis — every year comparable; the 5A average, the CAGR/vol
+        # inside _consistencia and the anual table's Δ% are all
+        # cross-year reads). rest STAYS in these totals (the 5A card is
+        # "total anual por ação", the all-types cash read; only the
+        # yield/payout lanes are income-only).
         years = sorted({e["year"] for e in events if e["year"]})
-        year_totals = {y: sum(self._type_totals(events, y).values()) for y in years}
+        year_totals = {
+            y: math.fsum(
+                _split_adjusted_rate(tk, e.get("ex_date") or e.get("event_date"),
+                                     e["rate"]) or 0.0
+                for e in events
+                if e["year"] == y and e["rate"] is not None)
+            for y in years}
         complete_years = [y for y in years if y < today_dt.year]
         # [v2.0.9] The 5A average is over the EVENT-BEARING years (the
         # external review round's P2: a no-dividend year is not
@@ -756,16 +1054,23 @@ class ProventosService:
             # [v2.1.12] openai's PT-BR leftover — "Dividend Yield (TTM)"
             # was the only English KPI label on a PT-BR tab.
             self._kpi("Yield de Proventos (12M)", yield_ttm, "pct", "pct",
-                      "Yield 12M = proventos por ação nos últimos 12 meses ÷ preço atual.",
+                      "Yield 12M = proventos por ação nos últimos 12 meses ÷ preço atual. "
+                      "[v2.1.14] Renda apenas (exclui Restituição de Capital) e DPA "
+                      "ajustado por desdobramentos/grupamentos.",
                       chip=_divyield_chip(yield_ttm)),
             self._kpi("Payout (TTM)", payout_ttm, "pct", "pct",
                       "Payout TTM = proventos por ação nos últimos 12 meses ÷ LPA (12M) — "
-                      "quanto do lucro virou provento. Acima de 100% paga mais do que lucra.",
+                      "quanto do lucro virou provento. Acima de 100% paga mais do que lucra. "
+                      "[v2.1.14] Renda apenas — exclui Restituição de Capital "
+                      "(devolução de capital, não lucro).",
                       chip=_payout_chip(payout_ttm)),
             self._kpi("Proventos 12M (data-ex)", ttm_total, "brl_full", "BRL",
                       "Soma dos valores por ação com data-ex nos últimos 365 "
                       "dias — proventos com ex-data futura já anunciados "
-                      "ficam de fora (estão no Próximo Pagamento)."),
+                      "ficam de fora (estão no Próximo Pagamento). [v2.1.14] "
+                      "Renda apenas: exclui Restituição de Capital (devolução "
+                      "de capital, não renda — está no card ao lado quando "
+                      "houver); DPA ajustado por desdobramentos/grupamentos."),
             # [v2.0.9] The honest 5A label (the external review round's
             # finding): the average rides the EVENT-BEARING years (a
             # no-dividend year is indistinguishable from a coverage
@@ -776,7 +1081,8 @@ class ProventosService:
                       + ("; ".join(str(y) for y in last5) if last5 else "sem histórico")
                       + ") — anos sem distribuição não são zero (não dá "
                       "para distinguir de lacuna de cobertura), ficam "
-                      "fora da média."),
+                      "fora da média. [v2.1.14] DPA ajustado por "
+                      "desdobramentos/grupamentos."),
             self._kpi("Frequência",
                       f"{freq:.1f}".replace(".", ",") + " /ano" if freq else None,
                       "text", "", "Eventos por ano (média de todo o histórico)."),
@@ -786,6 +1092,22 @@ class ProventosService:
             self._kpi("Anos de Histórico", str(len(years)), "text", "",
                       f"De {years[0]} a {years[-1]}." if years else ""),
         ]
+        # [v2.1.14] THE "Restituição 12M" CARD — beside the income card
+        # whenever the trailing window carried ANY restituição (the cash
+        # is real and the reader deserves the number; it just isn't
+        # income — the yield/payout/12M cards above exclude it).
+        if ttm_rest > 0:
+            rest_card = self._kpi(
+                "Restituição 12M (data-ex)", ttm_rest, "brl_full", "BRL",
+                "Devolução de capital com data-ex nos últimos 365 dias — é "
+                "retorno DE capital (não entra no Yield/Payout ao lado, que "
+                "leem renda); DPA ajustado por desdobramentos/grupamentos.")
+            for i, k in enumerate(kpis):
+                if k["label"] == "Proventos 12M (data-ex)":
+                    kpis.insert(i + 1, rest_card)
+                    break
+            else:
+                kpis.append(rest_card)
 
         # ── [v2.1.8] THE HEAD PAIR — Sustentabilidade ∥ Consistência ──
         # the user's ask ("make Sustentabilidade dos proventos and
@@ -816,8 +1138,22 @@ class ProventosService:
         except Exception:
             pass
         try:
+            # [v2.1.14] the per-year FIRST EVENT MONTH rides along — the
+            # coverage note's data (a history that starts in mar/2023
+            # can't honestly read 2023 as a full year; the note names
+            # the month the data starts).
+            first_event_month: dict[int, int] = {}
+            for e in events:
+                if not e["year"]:
+                    continue
+                _m = (e.get("event_date") or "")[5:7]
+                if _m.isdigit() and 1 <= int(_m) <= 12:
+                    _y = e["year"]
+                    if _y not in first_event_month or int(_m) < first_event_month[_y]:
+                        first_event_month[_y] = int(_m)
             cons = self._consistencia(year_totals, complete_years,
-                                      self._type_totals(events))
+                                      self._type_totals(events),
+                                      first_event_month=first_event_month)
             if cons:
                 head_secs.append(cons)
         except Exception:
@@ -1202,7 +1538,8 @@ class ProventosService:
     @staticmethod
     def _consistencia(year_totals: dict[int, float],
                       complete_years: list[int],
-                      type_totals_all: dict[str, float]) -> dict | None:
+                      type_totals_all: dict[str, float],
+                      first_event_month: dict[int, int] | None = None) -> dict | None:
         """The reliability read of the payer's own history.
 
         - CAGR 3A/5A: (último ÷ ano-base)^(1/n) − 1 over CONSECUTIVE
@@ -1214,6 +1551,14 @@ class ProventosService:
         - classification: redução (CAGR 3A ≤ −10%) → crescimento
           consistente (3+ consecutive growing years) → irregular
           (CV ≥ 40% or a paying-year gap) → estável.
+
+        [v2.1.14] THE COVERAGE NOTE: the FIRST recorded year of the
+        window is partial whenever its first event lands after January
+        (the source's coverage starts there — a CAGR whose base year is
+        2023-with-10-months overstates the growth); the note names the
+        month the data starts, in the same nums line the CAGR/streak
+        chips ride. The complete_years guard stays untouched (the
+        current year is never complete).
         """
         import statistics as _st
         if not year_totals or not complete_years:
@@ -1306,6 +1651,19 @@ class ProventosService:
                         + " × "
                         + (f"{mix_jcp * 100:.0f}".replace(".", ",") + "% JCP"
                            if mix_jcp is not None else "—"))
+        # [v2.1.14] THE COVERAGE NOTE — the first recorded year whose
+        # data starts after January is a partial year for every
+        # CAGR/base-year read (see docstring); mid-history years with a
+        # late first event are just CADENCE (a quarterly payer starts
+        # in March every year) and never flag.
+        if first_event_month and year_totals:
+            first_year = min(year_totals)
+            m0 = first_event_month.get(first_year)
+            if m0 and m0 > 1:
+                mes = ["jan", "fev", "mar", "abr", "mai", "jun",
+                       "jul", "ago", "set", "out", "nov", "dez"][m0 - 1]
+                nums.append(f"{first_year} parcial — dados a partir de "
+                            f"{mes}/{first_year}")
         return {
             "type": "consistencia",
             "title": "Consistência dos proventos",
@@ -1540,6 +1898,21 @@ class ProventosService:
         today = date.today().isoformat()
         years = sorted({e["year"] for e in events if e["year"]})
 
+        # [v2.1.14] SPLIT-ADJUSTED RATES: the per-year reads (the table
+        # cells, the Δ% and the stacked composition below) re-base every
+        # historical rate onto the CURRENT share count — a pre-split
+        # R$ 2,00/share paid on half of today's shares reads R$ 1,00 on
+        # the one comparable basis (the table note says so). The RAW
+        # rates stay where the contemporaneous read is the point: the
+        # histórico list (what was actually paid per share at the time)
+        # and the R$ VALUE twin (raw rate × the CONtemporaneous share
+        # count = the actual R$ paid). The factor chain caches per
+        # ticker in-module — the per-year loop below never re-queries.
+        adj_events = [
+            {**e, "rate": _split_adjusted_rate(
+                tk, e.get("ex_date") or e.get("event_date"), e["rate"])}
+            for e in events]
+
         # Price context for year-end yields (graceful)
         try:
             dates, closes = self._price_map(tk, f"{years[0]}-01-01", today)
@@ -1584,11 +1957,27 @@ class ProventosService:
         totals_by_year: dict[int, float] = {}
         events_by_year: dict[int, int] = {}
         for y in years:
-            t = self._type_totals(events, y)
+            t = self._type_totals(adj_events, y)
             totals_by_year[y] = sum(t.values())
             events_by_year[y] = sum(1 for e in events if e["year"] == y)
+        # [v2.1.14] THE COVERAGE FLAG's data — the first recorded year
+        # whose first event lands after January is a partial-coverage
+        # year (the source's window starts there, not the payer's
+        # calendar): the row below reads "2023 (parcial — dados a
+        # partir de mar/2023)". Mid-history years with a late first
+        # event are just cadence and never flag.
+        first_event_month: dict[int, int] = {}
+        for e in events:
+            if not e["year"]:
+                continue
+            _m = (e.get("event_date") or "")[5:7]
+            if _m.isdigit() and 1 <= int(_m) <= 12:
+                _y = e["year"]
+                if _y not in first_event_month or int(_m) < first_event_month[_y]:
+                    first_event_month[_y] = int(_m)
+        first_year = years[0] if years else None
         for y in years:          # [v2.0.14] ASC — oldest → newest
-            totals = self._type_totals(events, y)
+            totals = self._type_totals(adj_events, y)
             total = totals_by_year.get(y, 0.0)
             n_events = events_by_year.get(y, 0)
             prev = totals_by_year.get(y - 1)
@@ -1601,9 +1990,20 @@ class ProventosService:
             partial = (y == date.today().year)
             delta = None if partial else (
                 ((total - prev) / prev) if prev else None)
-            yld = self._year_end_yield(events, dates, closes, y) if closes else None
+            # [v2.1.14] the yield reads the SPLIT-BOUNDED income chain
+            # (_year_end_yield's own [v2.1.14] round: rest OUT, the
+            # chain bounded at the year's 31/12).
+            yld = (self._year_end_yield(events, dates, closes, y, ticker=tk)
+                   if closes else None)
+            if partial:
+                label = f"{y} (parcial)"
+            elif (y == first_year and first_event_month.get(y, 1) > 1):
+                mes = self._MONTH_LABELS[first_event_month[y] - 1]
+                label = f"{y} (parcial — dados a partir de {mes}/{y})"
+            else:
+                label = str(y)
             rows.append([
-                f"{y} (parcial)" if partial else str(y),
+                label,
                 n_events,
                 _dpa_cell(totals.get("div")),
                 _dpa_cell(totals.get("jcp")),
@@ -1623,24 +2023,32 @@ class ProventosService:
             "title": "Proventos Recebidos por Ano (por data-ex)",
             "description": "Agregação anual por data-ex: eventos, "
                            "tipos e total por ação. Δ% vs ano anterior; "
-                           "Yield no ano = total ÷ fechamento de 31/12.",
+                           "Yield no ano = total ÷ fechamento de 31/12 "
+                           "(renda apenas — exclui Restituição de Capital).",
             "columns": columns,
             "rows": rows,
             "formats": {},
-            "note": f"{len(years)} anos · {len(events)} eventos no histórico.",
+            # [v2.1.14] the split-adjustment disclosure the per-year reads
+            # now carry (every year on the CURRENT share basis).
+            "note": f"{len(years)} anos · {len(events)} eventos no "
+                     "histórico · DPA ajustado por "
+                     "desdobramentos/grupamentos.",
         }]
 
         # ── chart: stacked per year ──
+        # [v2.1.14] the composition rides the SAME adjusted rates the
+        # table cells wear (one basis across the whole surface).
         by_type = {k: [] for k in ("div", "jcp", "rend", "at_monetaria", "rest", "outros")}
         for y in years:
-            totals = self._type_totals(events, y)
+            totals = self._type_totals(adj_events, y)
             for k in by_type:
                 by_type[k].append(round(totals.get(k, 0.0), 6))
         sections.append({
             "type": "chart",
             "title": "Composição Anual por Tipo (R$/ação)",
             "description": "Proventos por ação empilhados por tipo, "
-                           "por ano.",
+                           "por ano — DPA ajustado por "
+                           "desdobramentos/grupamentos.",
             "chart_data": {
                 "type": "bar",
                 "data": {
@@ -1668,10 +2076,13 @@ class ProventosService:
         })
 
         # ── chart: year-end yield (needs price) ──
+        # [v2.1.14] the yield's numerator is the year-bounded income
+        # chain (_year_end_yield: rest OUT, splits bounded at 31/12 — see
+        # its docstring); the note discloses both.
         y_labels: list[str] = []
         y_vals: list[float] = []
         for y in years:
-            yld = self._year_end_yield(events, dates, closes, y)
+            yld = self._year_end_yield(events, dates, closes, y, ticker=tk)
             if yld is not None:
                 y_labels.append(str(y))
                 y_vals.append(round(yld * 100, 4))
@@ -1679,7 +2090,10 @@ class ProventosService:
             sections.append({
                 "type": "chart",
                 "title": "Yield de cada ano (%)",
-                "description": "Total do ano ÷ fechamento de 31/12.",
+                "description": "Total do ano ÷ fechamento de 31/12 — renda "
+                               "apenas (exclui Restituição de Capital); DPA "
+                               "ajustado por desdobramentos/grupamentos "
+                               "até o 31/12 do próprio ano.",
                 "chart_data": {
                     "type": "line",
                     "data": {
@@ -1816,6 +2230,18 @@ class ProventosService:
         reads the SAME year's previous month (January has none);
         "Yield no mês" = the month's total ÷ the last close of the
         month (graceful "—" without a price).
+
+        [v2.1.14] SPLIT-ADJUSTED RATES: the per-month per-share reads
+        (the cells, the Δ%, the best month, the year summary and the
+        share-series chart) re-base every rate onto the CURRENT share
+        count — the same basis the anual table wears, so the two
+        surfaces never disagree. The month YIELD stays the
+        CONTEMPORANEOUS ratio (raw total ÷ the month's own close): a
+        yield is a rate-of-return, basis-invariant — adjusting the
+        numerator without the price would compare two different bases
+        (and raw÷raw ≡ adjusted÷adjusted-price anyway). The R$ VALUE
+        twin keeps the RAW rate × the CONtemporaneous share count —
+        the actual reais paid, not the re-based estimate.
         """
         tk = ticker.upper()
         try:
@@ -1869,13 +2295,21 @@ class ProventosService:
                        == f"{m:02d}" and e.get("rate") is not None]
                 if not evs:
                     continue
+                # [v2.1.14] the per-month cells ride the split chain
+                # (the today basis — same as anual()); the yield below
+                # re-reads the RAW totals (the contemporaneous ratio —
+                # see the docstring).
                 totals = {"div": 0.0, "jcp": 0.0, "rend": 0.0,
                           "at_monetaria": 0.0, "rest": 0.0, "outros": 0.0}
+                raw_total = 0.0
                 for e in evs:
                     key = e.get("type_key") or "outros"
                     if key not in totals:
                         key = "outros"
-                    totals[key] += float(e["rate"] or 0.0)
+                    totals[key] += _split_adjusted_rate(
+                        tk, e.get("ex_date") or e.get("event_date"),
+                        e["rate"]) or 0.0
+                    raw_total += float(e["rate"] or 0.0)
                 total = sum(totals.values())
                 # Δ% vs the SAME year's previous month (with events).
                 prev = None
@@ -1887,7 +2321,10 @@ class ProventosService:
                         break
                 if prev is not None:
                     prev_total = math.fsum(
-                        float(e["rate"] or 0.0) for e in events
+                        _split_adjusted_rate(
+                            tk, e.get("ex_date") or e.get("event_date"),
+                            e["rate"]) or 0.0
+                        for e in events
                         if e["year"] == y
                         and (e.get("event_date") or "")[5:7] == f"{prev:02d}"
                         and e.get("rate") is not None)
@@ -1895,9 +2332,10 @@ class ProventosService:
                              if prev_total else None)
                 else:
                     delta = None
-                # Yield no mês: the month's total ÷ the last close of
-                # the month (the reading "what the month paid over the
-                # price at its end").
+                # Yield no mês: the month's RAW total ÷ the last close
+                # of the month (the reading "what the month paid over
+                # the price at its end" — both contemporaneous, the
+                # [v2.1.14] basis-invariant ratio).
                 last_day = date(y, m, 1)
                 if m == 12:
                     nxt = date(y + 1, 1, 1)
@@ -1905,7 +2343,7 @@ class ProventosService:
                     nxt = date(y, m + 1, 1)
                 me_iso = (nxt - timedelta(days=1)).isoformat()
                 px = _last_close_le(me_iso) if me_iso <= today else None
-                yld = (total / px) if (px and px > 0) else None
+                yld = (raw_total / px) if (px and px > 0) else None
                 rows.append({
                     "m": m,
                     "label": self._MONTH_LABELS[m - 1],
@@ -1932,10 +2370,17 @@ class ProventosService:
                     best = (self._MONTH_LABELS[m - 1], total)
             months_out[str(y)] = rows
             n_ev = sum(1 for e in events if e["year"] == y)
+            # [v2.1.14] the year summary rides the SAME adjusted basis
+            # the anual table wears (the two surfaces must never
+            # disagree on a year total); the yield stays the
+            # year-bounded income chain.
             y_total = math.fsum(
-                float(e["rate"] or 0.0) for e in events
+                _split_adjusted_rate(
+                    tk, e.get("ex_date") or e.get("event_date"),
+                    e["rate"]) or 0.0
+                for e in events
                 if e["year"] == y and e.get("rate") is not None)
-            y_yld = (self._year_end_yield(events, dates, closes, y)
+            y_yld = (self._year_end_yield(events, dates, closes, y, ticker=tk)
                      if closes else None)
             year_summary[str(y)] = {
                 "year": str(y),
@@ -1972,12 +2417,25 @@ class ProventosService:
                 evs = [e for e in events
                        if e["year"] == y and e["rate"] is not None
                        and (e.get("event_date") or "")[5:7] == f"{m:02d}"]
-                dv = math.fsum(float(e["rate"]) for e in evs
-                               if (e.get("type_key") or "") == "div")
-                jc = math.fsum(float(e["rate"]) for e in evs
-                               if (e.get("type_key") or "") == "jcp")
-                rd = math.fsum(float(e["rate"]) for e in evs
-                               if (e.get("type_key") or "") == "rend")
+                # [v2.1.14] the share series rides the split chain (the
+                # today basis — the per-month cells' own basis); the
+                # VALUE twin below keeps the RAW rate × the
+                # CONtemporaneous count (the actual R$ paid).
+                dv = math.fsum(
+                    _split_adjusted_rate(
+                        tk, e.get("ex_date") or e.get("event_date"),
+                        e["rate"]) or 0.0
+                    for e in evs if (e.get("type_key") or "") == "div")
+                jc = math.fsum(
+                    _split_adjusted_rate(
+                        tk, e.get("ex_date") or e.get("event_date"),
+                        e["rate"]) or 0.0
+                    for e in evs if (e.get("type_key") or "") == "jcp")
+                rd = math.fsum(
+                    _split_adjusted_rate(
+                        tk, e.get("ex_date") or e.get("event_date"),
+                        e["rate"]) or 0.0
+                    for e in evs if (e.get("type_key") or "") == "rend")
                 hist_share.setdefault(str(y), {})[m] = {
                     "div": round(dv, 6), "jcp": round(jc, 6),
                     "rend": round(rd, 6)}

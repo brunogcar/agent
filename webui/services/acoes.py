@@ -549,7 +549,24 @@ class AcoesService:
         tbl["sortable"] = True
         sections.append(tbl)
 
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.1.14] the freshness line (the mercado freshness round —
+        # juros.py's own template): the snapshot's own ref_date + the
+        # last sync, above the KPIs. NOT monthly — the table is a live
+        # snapshot; the history grows one foto per sync (Evolução).
+        from webui.services.freshness import freshness_line
+        from skills._freshness import get_freshness
+        out = {"status": "ok", "kpis": kpis, "sections": sections}
+        try:
+            _fr = freshness_line([{"label": "DDM Ações",
+                                   "sync": "ddm-acoes",
+                                   "last_obs": (ref_date or None),
+                                   "monthly": False}],
+                                  get_freshness())
+            if _fr:
+                out["freshness"] = _fr
+        except Exception:
+            pass
+        return out
 
     # ── Evolução ───────────────────────────────────────────────────────────
     def evolucao(self) -> dict[str, Any]:

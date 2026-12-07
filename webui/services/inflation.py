@@ -199,12 +199,18 @@ def _last(obs: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _line_ds(label: str, data: list[Any], color: str, *,
              dash: list[int] | None = None) -> dict[str, Any]:
-    """One line dataset (server styling is honored by renderValChart)."""
+    """One line dataset (server styling is honored by renderValChart).
+
+    [v2.1.14] tension 0.25 → 0.0 (openai's v2.1.13.1 review P2 — the
+    juros.py twin fix): these are MONTHLY observations — a spline
+    between discrete monthly points overshoots and invents curvature
+    the source never published. Straight segments.
+    """
     ds: dict[str, Any] = {
         "label": label, "data": data,
         "borderColor": color, "backgroundColor": color,
         "borderWidth": 2, "pointRadius": 0,
-        "pointHoverRadius": 4, "tension": 0.25, "fill": False,
+        "pointHoverRadius": 4, "tension": 0.0, "fill": False,
     }
     if dash:
         ds["borderDash"] = dash

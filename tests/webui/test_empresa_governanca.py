@@ -1509,3 +1509,150 @@ class TestV21131ShareholderReconciliation:
         min_ff = rows[1][6]
         assert isinstance(min_ff, dict) and "free float" in \
             str(min_ff.get("tooltip", "")).lower()
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM the v2.1.14 round — masked-doc reconciliation BEYOND the pair: the
+# cross-filing key union (deeper evidence window + transitive chains) and
+# the %FF-consistency tolerance link.
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2114MaskedReconciliationBeyondThePair:
+    """[v2.1.14] A masked holder with EVOLVING names across >2 filings
+    reads as ONE continuous position: the full-doc identity can live in
+    ANY filing of the window (not just the pair), the union resolves the
+    transitive chain, and a stable stake (≤ 0.5 p.p. of % Total)
+    rescues the link the name check can no longer make."""
+
+    def test_masked_full_masked_chain_is_one_holder(self):
+        """The roadmap chain: filing N masked (name evolved once), N-1
+        FULL doc, N-2 masked again (name evolved twice) — the table
+        still diffs ONLY N vs N-1, but the transitive union makes all
+        three keys ONE: no fake Saiu+Entrou pair, one honest mover row,
+        and the N-2 filing never leaks a row of its own."""
+        from webui.services.shareholders import ShareholdersService
+        cls = ShareholdersService
+        filings = [
+            {"data_referencia": "2026-12-31", "shareholders": [
+                _sh("Acme Invest", "***.456.789-**", 10.30),
+            ]},
+            {"data_referencia": "2025-12-31", "shareholders": [
+                _sh("Acme Investimentos LTDA", "123.456.789-01", 10.00),
+            ]},
+            {"data_referencia": "2024-12-31", "shareholders": [
+                _sh("ACME", "***456789**", 9.90),
+            ]},
+        ]
+        sec = cls._changes_block(filings)
+        assert sec is not None
+        rows = sec["rows"]
+        joined = " | ".join(str(r) for r in rows)
+        # the holder MOVED (+0.30 p.p.) — exactly ONE row, a mover row
+        assert len(rows) == 1
+        assert "Aumentou" in joined
+        assert "+0,30 p.p." in joined
+        assert "Entrou" not in joined and "Saiu" not in joined, \
+            "the masked→full→masked chain is ONE person — a " \
+            "Saiu+Entrou pair is the bug"
+        # the table reads ONLY the two latest reference dates: the N-2
+        # filing is evidence, never a rendered row/date
+        assert "2024" not in (sec["note"] + sec["description"])
+
+    def test_the_full_identity_can_live_outside_the_pair_window(self):
+        """The payoff of the deeper window: BOTH table filings carry the
+        holder MASKED under different evolved names — no direct
+        masked↔masked edge exists; only the full doc in filing N-2
+        (outside the pair) proves they are one person."""
+        from webui.services.shareholders import ShareholdersService
+        cls = ShareholdersService
+        filings = [
+            {"data_referencia": "2026-12-31", "shareholders": [
+                _sh("Acme Invest", "***.456.789-**", 10.30),
+            ]},
+            {"data_referencia": "2025-12-31", "shareholders": [
+                _sh("Acme Investimentos", "***456789**", 10.10),
+            ]},
+            {"data_referencia": "2024-12-31", "shareholders": [
+                _sh("Acme Investimentos LTDA", "123.456.789-01", 10.00),
+            ]},
+        ]
+        sec = cls._changes_block(filings)
+        assert sec is not None
+        rows = sec["rows"]
+        joined = " | ".join(str(r) for r in rows)
+        assert len(rows) == 1
+        assert "Aumentou" in joined and "+0,20 p.p." in joined
+        assert "Entrou" not in joined and "Saiu" not in joined
+        # the counterfactual — WITHOUT the deeper window the same two
+        # latest filings read the FAKE pair (two masked keys, no full
+        # doc to link them): the N-2 filing is exactly what fixes it
+        sec2 = cls._changes_block(filings[:2])
+        joined2 = " | ".join(str(r) for r in sec2["rows"])
+        assert "Entrou" in joined2 and "Saiu" in joined2, \
+            "a shallow window cannot prove the identity — the fake " \
+            "pair is the honest shallow read"
+
+    def test_the_pct_tolerance_links_an_evolved_name(self):
+        """Same visible digits, EVOLVED name, stake stable within 0.5
+        p.p. → ONE holder: a rename with a stable stake is the same
+        position, not an exit+entry."""
+        from webui.services.shareholders import ShareholdersService
+        cls = ShareholdersService
+        filings = [
+            {"data_referencia": "2026-12-31", "shareholders": [
+                _sh("Previ Novo Nome", "***.456.789-**", 10.20),
+            ]},
+            {"data_referencia": "2025-12-31", "shareholders": [
+                _sh("Previ", "123.456.789-01", 10.00),
+            ]},
+        ]
+        sec = cls._changes_block(filings)
+        assert sec is not None
+        rows = sec["rows"]
+        joined = " | ".join(str(r) for r in rows)
+        assert len(rows) == 1
+        assert "Aumentou" in joined and "+0,20 p.p." in joined
+        assert "Entrou" not in joined and "Saiu" not in joined
+
+    def test_a_far_pct_with_different_names_does_not_link(self):
+        """Same digits window, different names, stake FAR apart
+        (> 0.5 p.p.): the window alone is not identity — two DIFFERENT
+        holders read as the honest Entrou + Saiu pair (a false merge
+        would be a lie, a false pair is merely annoying)."""
+        from webui.services.shareholders import ShareholdersService
+        cls = ShareholdersService
+        filings = [
+            {"data_referencia": "2026-12-31", "shareholders": [
+                _sh("Outra Pessoa", "***.456.789-**", 20.00),
+            ]},
+            {"data_referencia": "2025-12-31", "shareholders": [
+                _sh("João da Silva", "123.456.789-01", 5.00),
+            ]},
+        ]
+        sec = cls._changes_block(filings)
+        assert sec is not None
+        rows = sec["rows"]
+        joined = " | ".join(str(r) for r in rows)
+        assert len(rows) == 2
+        assert "Entrou" in joined and "Saiu" in joined
+
+    def test_an_undeclared_pct_cannot_carry_the_tolerance_link(self):
+        """A None % on either side is UNVERIFIABLE — it is not
+        'consistent' with anything, so an evolved name + a missing
+        declaration must NOT link (the tolerance needs both pcts)."""
+        from webui.services.shareholders import ShareholdersService
+        cls = ShareholdersService
+        filings = [
+            {"data_referencia": "2026-12-31", "shareholders": [
+                _sh("Previ Renomeado", "***.456.789-**", None),
+            ]},
+            {"data_referencia": "2025-12-31", "shareholders": [
+                _sh("Previ", "123.456.789-01", 10.00),
+            ]},
+        ]
+        sec = cls._changes_block(filings)
+        # no honest % on both sides → no mover row; the pair reads as
+        # Entrou + Saiu because nothing links the evolved name
+        assert sec is not None
+        joined = " | ".join(str(r) for r in sec["rows"])
+        assert "Entrou" in joined and "Saiu" in joined

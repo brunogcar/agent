@@ -1,7 +1,7 @@
 """engines/shares.py — FRE shares outstanding engine (+ B3 company_info fallback).
 
-Gets shares outstanding at any historical date from FRE distribuicao_capital
-+ capital_social tables.
+Gets shares outstanding at any historical date from FRE capital_social
++ distribuicao_capital tables.
 
 Standalone module: importable by historical skill + future backtest skill.
 
@@ -24,6 +24,25 @@ plain digits). When FRE misses:
     counts drift slowly, so the approximation is usually close; FRE-present
     behavior is unchanged.
 
+[v2.1.14] THE ISSUED-FIRST + VERSAO + CLASS ROUND (openai P0 3.1 +
+P1 3.2 + the ON/PN basis):
+  - capital_social (the ISSUED count, qtd_acoes_total) now reads FIRST;
+    distribuicao_capital (the FREE-FLOAT circulating count) is the
+    FALLBACK. The old order handed every issuer with a controlling
+    block — most of B3 — a free-float denominator: LPA, VPA, payout,
+    EV and market-cap divide by TOTAL ISSUED shares, so each read off
+    by the free-float fraction (live fre.db: PETR4 issued 13.136bi vs
+    circulating 8.405bi → LPA ~1.56× too high, market cap ~1.56× low).
+  - Both FRE queries resolve ONLY the MAX(versao) row per
+    data_referencia — the amendment rule query_engine.py applies to
+    distribuicao_capital and shareholders() to posicao_acionaria. A
+    REAPRESENTED filing no longer feeds shares_at/shares_periods a
+    superseded count (SQLite's arbitrary pick among same-date rows).
+  - Optional share_class ("on"/"pn") picks qtd_acoes_on/qtd_acoes_pn
+    (the circulacao twin as fallback) — the proventos R$ totals value
+    a CLASS rate against the CLASS's own share count (a class rate ×
+    issuer-wide shares overstated the R$ total ~3× for PETR4).
+
 Usage:
     from skills.cvm.calculations.engines.shares import shares_at
     s = shares_at("PETR4", "2024-06-30")  # → 13000000000
@@ -39,8 +58,55 @@ from skills._base import engine_cached  # [v1.8 F7]
 _YYYY_MM_DD = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-def _try_fre(cnpj: str, date: str) -> int | None:
-    """Try FRE distribuicao_capital + capital_social for shares at date."""
+def _fre_count(row, total_col: str, on_col: str, pn_col: str,
+               share_class: str | None = None) -> int | None:
+    """[v2.1.14] One FRE row → the count the caller asked for.
+
+    share_class=None → the row's TOTAL, falling back to its ON+PN sum
+    (the pre-v2.1.14 within-row semantics, kept verbatim); "on"/"pn"
+    → the class column ALONE — a class read never substitutes the
+    total or the other class (PETR3's count is not PETR4's), and a
+    missing class column falls through to the caller's next table
+    (the honest None beats a wrong-class denominator).
+    """
+    if row is None:
+        return None
+    if share_class == "on":
+        v = row[on_col]
+        return int(v) if v else None
+    if share_class == "pn":
+        v = row[pn_col]
+        return int(v) if v else None
+    total = row[total_col] if row[total_col] else None
+    if not total:
+        on = row[on_col] if row[on_col] else 0
+        pn = row[pn_col] if row[pn_col] else 0
+        if on or pn:
+            total = on + pn
+    return int(total) if total else None
+
+
+def _try_fre(cnpj: str, date: str, share_class: str | None = None) -> int | None:
+    """Try FRE capital_social (ISSUED) + distribuicao_capital (circulating)
+    for shares at `date` — the issuer TOTAL, or ONE class's own count.
+
+    [v2.1.14] openai P0 3.1 — ISSUED FIRST: capital_social's
+    qtd_acoes_total is read BEFORE distribuicao_capital's
+    qtd_total_circulacao (the FREE-FLOAT circulating count — see the
+    module header: LPA/VPA/payout/EV/market-cap divide by TOTAL
+    ISSUED shares; the circulating count understates every one of
+    those denominators by the free-float fraction). The circulating
+    read stays as the FALLBACK — issuers whose capital_social sync
+    is empty still resolve.
+
+    [v2.1.14] openai P1 3.2 — THE VERSAO GUARD: a company can RE-FILE
+    the same data_referencia with a higher Versao (an amended FRE) and
+    the plain "latest row" read could pick the SUPERSEDED version's
+    count (SQLite's arbitrary pick among same-date rows). Both
+    queries now resolve only the MAX(versao) row per data_referencia —
+    the same correlated-subselect amendment rule
+    data_sources/cvm/fre/query_engine.py applies (dc/d2 there).
+    """
     from data_sources.cvm._db import connect_fre
 
     try:
@@ -49,45 +115,49 @@ def _try_fre(cnpj: str, date: str) -> int | None:
         return None
 
     try:
-        # Try distribuicao_capital — check qtd_total, then ON+PN sum
-        row = conn.execute(
-            "SELECT qtd_total_circulacao, qtd_on_circulacao, qtd_pn_circulacao "
-            "FROM distribuicao_capital "
-            "WHERE REPLACE(REPLACE(REPLACE(cnpj, '.', ''), '/', ''), '-', '') = ? "
-            "AND data_referencia <= ? "
-            "ORDER BY data_referencia DESC LIMIT 1",
-            (cnpj, date),
-        ).fetchone()
-
-        if row:
-            total = row["qtd_total_circulacao"] if row["qtd_total_circulacao"] else None
-            if not total:
-                on = row["qtd_on_circulacao"] if row["qtd_on_circulacao"] else 0
-                pn = row["qtd_pn_circulacao"] if row["qtd_pn_circulacao"] else 0
-                if on or pn:
-                    total = on + pn
-            if total:
-                return int(total)
-
-        # Try capital_social — check qtd_acoes_total, then ON+PN sum
+        # [v2.1.14] ISSUED FIRST — capital_social's qtd_acoes_total. The
+        # versao subselect correlates on the RAW cnpj column of both
+        # sides (same-table correlation, the query_engine.py pattern;
+        # the REPLACE-mangled predicate above still scopes the outer
+        # rows — both see the same stored cnpj string).
         row = conn.execute(
             "SELECT qtd_acoes_total, qtd_acoes_on, qtd_acoes_pn "
             "FROM capital_social "
             "WHERE REPLACE(REPLACE(REPLACE(cnpj, '.', ''), '/', ''), '-', '') = ? "
             "AND data_referencia <= ? "
+            "AND versao = (SELECT MAX(versao) FROM capital_social t2 "
+            "WHERE t2.cnpj = capital_social.cnpj "
+            "AND t2.data_referencia = capital_social.data_referencia) "
             "ORDER BY data_referencia DESC LIMIT 1",
             (cnpj, date),
         ).fetchone()
 
         if row:
-            total = row["qtd_acoes_total"] if row["qtd_acoes_total"] else None
-            if not total:
-                on = row["qtd_acoes_on"] if row["qtd_acoes_on"] else 0
-                pn = row["qtd_acoes_pn"] if row["qtd_acoes_pn"] else 0
-                if on or pn:
-                    total = on + pn
-            if total:
-                return int(total)
+            issued = _fre_count(row, "qtd_acoes_total", "qtd_acoes_on",
+                                "qtd_acoes_pn", share_class)
+            if issued:
+                return issued
+
+        # FALLBACK — distribuicao_capital's FREE-FLOAT circulating
+        # count (qtd_total_circulacao, the class twins), its own versao
+        # guard riding the same amendment rule.
+        row = conn.execute(
+            "SELECT qtd_total_circulacao, qtd_on_circulacao, qtd_pn_circulacao "
+            "FROM distribuicao_capital "
+            "WHERE REPLACE(REPLACE(REPLACE(cnpj, '.', ''), '/', ''), '-', '') = ? "
+            "AND data_referencia <= ? "
+            "AND versao = (SELECT MAX(versao) FROM distribuicao_capital t2 "
+            "WHERE t2.cnpj = distribuicao_capital.cnpj "
+            "AND t2.data_referencia = distribuicao_capital.data_referencia) "
+            "ORDER BY data_referencia DESC LIMIT 1",
+            (cnpj, date),
+        ).fetchone()
+
+        if row:
+            circ = _fre_count(row, "qtd_total_circulacao", "qtd_on_circulacao",
+                              "qtd_pn_circulacao", share_class)
+            if circ:
+                return circ
 
         return None
     except Exception:
@@ -184,6 +254,23 @@ def _b3_company_info_shares(row) -> int | None:
     return total if total > 0 else None
 
 
+def _b3_company_info_class_shares(row, share_class: str) -> int | None:
+    """[v2.1.14] The CLASS lane of the B3 company_info fallback.
+
+    number_common_shares / number_preferred_shares are exactly the
+    on/pn counts the class lane needs; a missing class column is None
+    (the issuer total is NOT the class count — substituting it would
+    re-create the ~3× overstatement the class lane exists to remove).
+    The TOTAL lane's _b3_company_info_shares above stays untouched.
+    """
+    if row is None:
+        return None
+    col = "number_common_shares" if share_class == "on" \
+        else "number_preferred_shares"
+    v = _parse_share_count(row[col])
+    return v if v > 0 else None
+
+
 def _try_b3_company_info(ticker_or_company: str, cnpj: str) -> int | None:
     """[v1.28.7] Last-resort share count from the B3 dividends company_info.
 
@@ -223,13 +310,17 @@ def _unit_refused(company: str) -> bool:
         return False
 
 
-@engine_cached
-def shares_at(company: str, date: str) -> int | None:
-    """Get shares outstanding closest to date.
+def _shares_at_impl(company: str, date: str,
+                   share_class: str | None = None) -> int | None:
+    """[v2.1.14] The uncached shares_at body (both lanes run it).
 
-    Resolution order:
-    1. FRE distribuicao_capital (qtd_total or ON+PN) at or before date
-    2. FRE capital_social (qtd_acoes_total or ON+PN) at or before date
+    Resolution order (the TOTAL lane — the class lane picks the class
+    columns at each FRE step and the class column of the B3 fallback):
+    1. [v2.1.14] FRE capital_social — the ISSUED count (qtd_acoes_total,
+       MAX-versao row) at or before date, the class columns when a
+       share_class rides
+    2. FRE distribuicao_capital — the FREE-FLOAT circulating count, the
+       MAX-versao row (the [v2.1.14] FALLBACK — was the primary)
     3. [v1.28.7] B3 dividends company_info — the CURRENT count (parsed
        from total_number_shares TEXT, else ON+PN sum; ticker looked up
        directly or reverse-resolved from the CNPJ via the bridge)
@@ -237,13 +328,6 @@ def shares_at(company: str, date: str) -> int | None:
     [v2.2] investsite fallback removed. If FRE has no data, the B3
     company_info count is returned; if that's missing too, None (which
     cascades to None for P/L, P/VPA, market_cap, etc.).
-
-    Args:
-        company: Ticker, name, or CNPJ.
-        date: YYYY-MM-DD.
-
-    Returns:
-        Total shares outstanding as int, or None if not available.
     """
     # [v2.1.6] _unit_refused — see the helper above (the one guard the
     # whole per-share/market-cap family rides: a TRUE unit's honest
@@ -261,14 +345,21 @@ def shares_at(company: str, date: str) -> int | None:
     if not cnpj:
         return None
 
-    # Try FRE first (distribuicao_capital, then capital_social)
-    shares = _try_fre(cnpj, date)
+    # [v2.1.14] FRE first (capital_social's ISSUED count, then the
+    # circulating fallback) — the class columns when a share_class rides
+    shares = _try_fre(cnpj, date, share_class)
     if shares:
         return shares
 
-    # [v1.28.7] B3 dividends company_info fallback — FRE had nothing for
-    # this company; return the current count from the B3 listing data.
-    shares = _try_b3_company_info(company, cnpj)
+    # [v1.28.7] B3 dividends company_info fallback — FRE had nothing
+    # for this company; return the current count from the B3 listing
+    # data (the TOTAL lane verbatim; the class lane reads the class
+    # column — the issuer total is NOT the class count).
+    row = _b3_company_info_row(company, cnpj)
+    if share_class in ("on", "pn"):
+        shares = _b3_company_info_class_shares(row, share_class)
+    else:
+        shares = _b3_company_info_shares(row)
     if shares:
         return shares
 
@@ -276,18 +367,56 @@ def shares_at(company: str, date: str) -> int | None:
 
 
 @engine_cached
-def shares_periods(company: str) -> list[dict]:
-    """Get all shares outstanding periods for a company.
+def shares_at(company: str, date: str) -> int | None:
+    """Get shares outstanding (the ISSUER TOTAL) closest to date.
+
+    The decorated TOTAL lane — the name "shares_at" is load-bearing:
+    the engine registry's at_fn and the @engine_cached DB layer's
+    (engine_name, cnpj, date) key both bind it (see the rebind note at
+    the module tail for why the public 3-arg API dispatches AROUND
+    this lane instead of widening its signature).
+
+    Args:
+        company: Ticker, name, or CNPJ.
+        date: YYYY-MM-DD.
+
+    Returns:
+        Total shares outstanding as int, or None if not available.
+        ([v2.1.14] for the per-class count use shares_at(company, date,
+        "on"/"pn") — the public 3-arg API below.)
+    """
+    return _shares_at_impl(company, date, None)
+
+
+@engine_cached
+def shares_periods(company: str, share_class: str | None = None) -> list[dict]:
+    """Get all shares outstanding periods for a company — the issuer
+    TOTAL (share_class=None) or ONE class's own history ("on"/"pn").
 
     Returns: [{"date": "2024-12-31", "shares": 13000000000}, ...]
     Sorted oldest-first.
 
+    [v2.1.14] THE SAME ISSUED-FIRST + VERSAO + CLASS ROUND shares_at
+    got: capital_social (the ISSUED counts, qtd_acoes_total — the
+    class columns when a share_class rides) reads FIRST with the
+    MAX(versao)-per-data_referencia guard, the FREE-FLOAT circulating
+    counts (distribuicao_capital) are the FALLBACK, and the class lane
+    picks qtd_acoes_on/qtd_acoes_pn (the circulacao twins below) —
+    never the issuer total (a class LPA/VPA history on issuer-wide
+    counts is the same 3× misread the point reads carry). The
+    share_class arg rides POSITIONALLY in the cache lanes: a 2-arg
+    call lands on the multi-arg periods branch of @engine_cached,
+    which keys the DB row on ("shares_periods", cnpj,
+    args_suffix="on"/"pn") — a SEPARATE slot from the 1-arg total's
+    (no suffix), so the two lanes never cross-contaminate.
+
     [v1.28.7] When FRE yields NO points, ONE step point is synthesized
     from the B3 dividends company_info: date = quoted_per_share_since (if
     it parses as YYYY-MM-DD, else "2000-01-01"), shares = the parsed
-    current count. LAST-RESORT approximation — the current count applied
-    backwards — that unblocks LPA/VPA/EV/EBITDA/P/L history when FRE
-    lacks the company (B3SA3). FRE-present behavior is unchanged.
+    current count (the CLASS column when a share_class rides). LAST-RESORT
+    approximation — the current count applied backwards — that unblocks
+    LPA/VPA/EV/EBITDA/P/L history when FRE lacks the company (B3SA3).
+    FRE-present behavior is unchanged.
     """
     # [v2.1.6] _unit_refused — see shares_at's note: the history path
     # refuses true units the same way (a unit's LPA/VPA history on
@@ -309,44 +438,48 @@ def shares_periods(company: str) -> list[dict]:
 
         if conn:
             try:
-                # Try distribuicao_capital
+                # [v2.1.14] ISSUED FIRST — capital_social, the versao
+                # guard riding the same amendment rule _try_fre applies.
                 rows = conn.execute(
-                    "SELECT data_referencia, qtd_total_circulacao, qtd_on_circulacao, qtd_pn_circulacao "
-                    "FROM distribuicao_capital "
+                    "SELECT data_referencia, qtd_acoes_total, qtd_acoes_on, qtd_acoes_pn "
+                    "FROM capital_social "
                     "WHERE REPLACE(REPLACE(REPLACE(cnpj, '.', ''), '/', ''), '-', '') = ? "
+                    "AND versao = (SELECT MAX(versao) FROM capital_social t2 "
+                    "WHERE t2.cnpj = capital_social.cnpj "
+                    "AND t2.data_referencia = capital_social.data_referencia) "
                     "ORDER BY data_referencia ASC",
                     (cnpj,),
                 ).fetchall()
 
                 for r in rows:
-                    total = r["qtd_total_circulacao"] if r["qtd_total_circulacao"] else None
-                    if not total:
-                        on = r["qtd_on_circulacao"] if r["qtd_on_circulacao"] else 0
-                        pn = r["qtd_pn_circulacao"] if r["qtd_pn_circulacao"] else 0
-                        if on or pn:
-                            total = on + pn
-                    if total:
-                        periods.append({"date": r["data_referencia"], "shares": int(total)})
+                    issued = _fre_count(r, "qtd_acoes_total", "qtd_acoes_on",
+                                        "qtd_acoes_pn", share_class)
+                    if issued:
+                        periods.append({"date": r["data_referencia"],
+                                        "shares": int(issued)})
 
-                # If no distribuicao_capital, try capital_social
+                # FALLBACK — the FREE-FLOAT circulating counts
+                # (distribuicao_capital), the [pre-v2.1.14] primary.
                 if not periods:
                     rows = conn.execute(
-                        "SELECT data_referencia, qtd_acoes_total, qtd_acoes_on, qtd_acoes_pn "
-                        "FROM capital_social "
+                        "SELECT data_referencia, qtd_total_circulacao, "
+                        "qtd_on_circulacao, qtd_pn_circulacao "
+                        "FROM distribuicao_capital "
                         "WHERE REPLACE(REPLACE(REPLACE(cnpj, '.', ''), '/', ''), '-', '') = ? "
+                        "AND versao = (SELECT MAX(versao) FROM distribuicao_capital t2 "
+                        "WHERE t2.cnpj = distribuicao_capital.cnpj "
+                        "AND t2.data_referencia = distribuicao_capital.data_referencia) "
                         "ORDER BY data_referencia ASC",
                         (cnpj,),
                     ).fetchall()
 
                     for r in rows:
-                        total = r["qtd_acoes_total"] if r["qtd_acoes_total"] else None
-                        if not total:
-                            on = r["qtd_acoes_on"] if r["qtd_acoes_on"] else 0
-                            pn = r["qtd_acoes_pn"] if r["qtd_acoes_pn"] else 0
-                            if on or pn:
-                                total = on + pn
-                        if total:
-                            periods.append({"date": r["data_referencia"], "shares": int(total)})
+                        circ = _fre_count(r, "qtd_total_circulacao",
+                                          "qtd_on_circulacao",
+                                          "qtd_pn_circulacao", share_class)
+                        if circ:
+                            periods.append({"date": r["data_referencia"],
+                                            "shares": int(circ)})
             except Exception:
                 pass
             finally:
@@ -354,9 +487,13 @@ def shares_periods(company: str) -> list[dict]:
 
     if not periods:
         # [v1.28.7] LAST-RESORT approximation — see docstring. The current
-        # B3 count becomes ONE step point dated at the listing date.
+        # B3 count becomes ONE step point dated at the listing date (the
+        # CLASS column when a share_class rides — never the total).
         row = _b3_company_info_row(company, cnpj or "")
-        shares = _b3_company_info_shares(row)
+        if share_class in ("on", "pn"):
+            shares = _b3_company_info_class_shares(row, share_class)
+        else:
+            shares = _b3_company_info_shares(row)
         if row is not None and shares:
             since = (row["quoted_per_share_since"] or "").strip()
             if not _YYYY_MM_DD.match(since):
@@ -375,6 +512,41 @@ register_engine(EngineSpec(
     quantity="shares",
     at_fn=shares_at,
     periods_fn=shares_periods,
-    source="FRE (distribuicao_capital) + B3 dividends company_info fallback [v1.28.7]",
+    source="FRE capital_social (issued) + distribuicao_capital (circulating "
+           "fallback) + B3 dividends company_info fallback "
+           "[v1.28.7] · [v2.1.14] issued-first + MAX(versao) + class lane",
     category="shares",
 ))
+
+
+# ── [v2.1.14] THE PUBLIC 3-ARG shares_at — the class-lane dispatch ──────────
+# WHY A REBIND (and not a wider decorated signature): the @engine_cached
+# wrapper keys its PERSISTENT DB cache on (fn.__name__, cnpj, date) ONLY —
+# positional args past the second never reach the key (engine_cache.py's
+# at_fn branch reads company=args[0], date=args[1]). A decorated
+# shares_at(company, date, share_class) would store a CLASS count under
+# the TOTAL's cache slot and serve a cached TOTAL to class queries — the
+# exact cross-contamination this integrity round exists to remove. The
+# decorated TOTAL lane above therefore keeps the 2-arg shape (its
+# "shares_at" name still binds the registry's at_fn AND the DB cache's
+# engine_name → FRE fingerprint), and the PUBLIC module-level shares_at
+# rebinds to this thin dispatcher: share_class=None → the decorated
+# total lane (cache + registry semantics unchanged for every existing
+# caller); "on"/"pn" → the uncached class lane (per-event SQLite reads —
+# the same order of DB work the proventos per-event path already did
+# pre-v2.1.14; no persistent cache to poison).
+_shares_at_total = shares_at       # the decorated TOTAL lane (keep!)
+
+
+def shares_at(company: str, date: str, share_class: str | None = None) -> int | None:
+    """Shares outstanding closest to `date` — the issuer TOTAL
+    (share_class=None, default) or ONE class's own count
+    (share_class="on"/"pn" → qtd_acoes_on/qtd_acoes_pn, the
+    circulacao twins as fallback).
+
+    See the [v2.1.14] block above for why the class lane dispatches
+    around the cached total lane instead of widening its signature.
+    """
+    if share_class is None:
+        return _shares_at_total(company, date)
+    return _shares_at_impl(company, date, share_class)

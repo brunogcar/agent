@@ -4998,6 +4998,11 @@ function valSignedCellHtml(s) {
 }
 
 function valNumHtml(s) {
+  // [v2.1.14] THE OBJECT-CELL GUARD: a cell payload that arrives as a
+  // {text, ...} DICT (a server refactor slip) used to hit String(s)
+  // and render "[object Object]" (the Macro Selic/CDI bug's class).
+  // Unwrap .text when present — a dict never renders as garbage.
+  if (s && typeof s === 'object' && s.text !== undefined) s = s.text;
   var t = String(s === null || s === undefined ? '' : s).trim();
   if (!t || t === '—') return valEsc(t);
   // [v1.28.9] Direction glyphs in EVERY table (the Focus Comp. columns
@@ -5039,6 +5044,9 @@ function valNumHtml(s) {
 // chip (or empty bg) → the plain valNumHtml path, untouched.
 function valChipHtml(chip, value) {
   if (!chip || !chip.bg) return valNumHtml(value);
+  // [v2.1.14] Same object-cell guard as valNumHtml — a dict value
+  // unwraps its own .text instead of rendering "[object Object]".
+  if (value && typeof value === 'object' && value.text !== undefined) value = value.text;
   var txt = (value === undefined || value === null || value === '') ? '—' : String(value);
   // [v1.28.10] Range chips keep the "Faixa:" tooltip; a chip without a
   // range (the proventos Tipo badge pastel) falls back to its own tip
@@ -5658,8 +5666,15 @@ function valSectionHtml(sec) {
           // renders on the KPI cards / ratio grids / two_column rows,
           // now on table cells): the proventos Anual table's Yield no
           // ano column wears the dividend-yield ladder this way.
-          h += '<td' + (ci > 0 ? ' class="val-val"' : '') + '>' +
-            valChipHtml(cell.chip, cell.text) + '</td>';
+          // [v2.1.14] The cell's OWN tooltip rides the td too (the
+          // flat {text, chip, tooltip} shape the Macro Selic/CDI rows
+          // now ship — the unit-column fold's daily-rate note never
+          // rendered before because this branch dropped it).
+          var ctip = cell.tooltip || '';
+          h += '<td' + (ci > 0 ? ' class="val-val"' : '') +
+               (ctip ? ' title="' + valEsc(ctip) + '"' : '') + '>' +
+               valChipHtml(cell.chip, cell.text) +
+               (ctip ? ' <span class="val-info">ⓘ</span>' : '') + '</td>';
         } else if (cell && typeof cell === 'object' && cell.rs) {
           // [v2.1.10] DRIFT-CHECKBOX cells — the constituents table's
           // Drift column: the SAME checkbox contract the 🗂️ selector
@@ -5768,10 +5783,18 @@ function valSectionHtml(sec) {
                '</td>';
         } else if (cell && typeof cell === 'object') {
           var tip = cell.tooltip || '';
+          // [v2.1.14] Same object-cell guard: a nested {text,...} payload
+          // (the pre-v2.1.14 Macro Selic/CDI rows) unwraps instead of
+          // rendering "[object Object]" — the branch is defense for
+          // every older payload still in a cache.
+          var ctext = cell.text;
+          if (ctext && typeof ctext === 'object' && ctext.text !== undefined) {
+            ctext = ctext.text;
+          }
           // [v1.26.1] Optional link cell (the Proventos IPE announcements
           // date opens the CVM PDF) — renders as a same-tab-safe external
           // anchor; the tooltip stays on the td like every other col-0.
-          var inner = valEsc(cell.text || '—');
+          var inner = valEsc(ctext || '—');
           if (cell.link && typeof cell.link === 'string' &&
               /^https?:\/\//i.test(cell.link)) {
             inner = '<a href="' + valEsc(cell.link) + '" target="_blank" rel="noopener">' + inner + ' ↗</a>';
@@ -14341,6 +14364,13 @@ function initCarteiraPage() {
         if (sk === 'type') return String(r.type || '');
         if (sk === 'pay') return String(r.pay || '9999') + '|' +
           String(r.ticker || '');
+        // [v2.1.14] the countdown sort: server-computed days_to_pay;
+        // "sem data" rows sort LAST (the 9999 sentinel keeps them
+        // there in every direction).
+        if (sk === 'days') {
+          if (r.no_pay_date) return 999999;
+          return (typeof r.days_to_pay === 'number') ? r.days_to_pay : 999998;
+        }
         if (sk === 'account') return String(r.account || '');
         if (sk === 'qty') return parseFloat(r.qty) || 0;
         if (sk === 'rate') return parseFloat(r.rate) || 0;
@@ -14362,6 +14392,10 @@ function initCarteiraPage() {
       '<th class="fc-sortable" data-fc-sort="ticker">Ticker</th>' +
       '<th class="fc-sortable" data-fc-sort="type">Tipo</th>' +
       '<th class="fc-sortable" data-fc-sort="pay">Data pagamento</th>' +
+      // [v2.1.14] mistral proposal 4 — "dinheiro em N dias": the derived
+      // countdown column (days from today to the pay date; "sem data"
+      // sorts last and is flagged; overdue reads negative + red).
+      '<th class="th-num fc-sortable" data-fc-sort="days">💰 Em (dias)</th>' +
       '<th class="fc-sortable" data-fc-sort="account">Conta</th>' +
       '<th class="th-num fc-sortable" data-fc-sort="qty">Quantidade</th>' +
       '<th class="th-num fc-sortable" data-fc-sort="rate">DPA</th>' +
@@ -14394,11 +14428,31 @@ function initCarteiraPage() {
           '" title="Faixa de valor (DPA): ' + valEsc(r.dpa.range || '') +
           '">' + dpaCell + '</span>';
       }
+      // [v2.1.14] "dinheiro em N dias" — the planning read without
+      // mental arithmetic per row: hoje / em N dias / N dias atrás
+      // (overdue, red); "sem data" carries the muted badge.
+      var daysCell;
+      if (r.no_pay_date) {
+        daysCell = '<span class="muted" title="Evento sem data de ' +
+          'pagamento anunciada — ordenado no fim">sem data</span>';
+      } else if (typeof r.days_to_pay === 'number') {
+        if (r.days_to_pay === 0) {
+          daysCell = '<b class="val-zero">hoje</b>';
+        } else if (r.days_to_pay > 0) {
+          daysCell = '<span>em ' + r.days_to_pay + 'd</span>';
+        } else {
+          daysCell = '<b class="val-neg" title="Data de pagamento já ' +
+            'passou">' + (-r.days_to_pay) + 'd atrás</b>';
+        }
+      } else {
+        daysCell = '<span class="muted">—</span>';
+      }
       h += '<tr' + (r.short ? ' class="liq-thin"' : '') + '>' +
         '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
           tkPillHtml(r.ticker) + '</a></td>' +
         '<td>' + provTypeBadge(st.provFc, r.type_key, r.type) + '</td>' +
         '<td><b>' + esc(r.pay_br || r.pay || '—') + '</b></td>' +
+        '<td class="val-val">' + daysCell + '</td>' +
         '<td class="cart-name" title="' + esc(r.account) + '">' + esc(r.account) + '</td>' +
         '<td class="val-val">' + esc(r.qty_br) + '</td>' +
         '<td class="val-val">' + dpaCell + '</td>' +
@@ -14679,14 +14733,49 @@ function initCarteiraPage() {
       return;
     }
     var html = kpiCardsHtml(j.kpis);
-    if (j.overdraft) {
+    // [v2.1.14] THE ACCOUNT-LEVEL WARNING: the projection now walks
+    // each account separately — one account in overdraft while the
+    // consolidated curve stays positive is the real funding
+    // constraint (account A's cash never funded account B's scheduled
+    // buy, whatever the sum says).
+    if (j.warning_br) {
+      html += '<div class="home-note">' + esc(j.warning_br) + '</div>';
+    }
+    if (j.overdraft && !j.warning_br) {
       html += '<div class="home-note">⚠️ Estouro projetado: o saldo chega a ' +
         '<b>' + valEsc(j.min_br) + '</b> em ' + esc(j.min_date_br) +
         ' — uma retirada/aporte cobre antes da data.</div>';
     }
+    // [v2.1.14] the PER-ACCOUNT end-state table (one row per account:
+    // the projected end balance + the walk's minimum — the funding
+    // read per broker, not just the sum).
+    if ((j.per_account || []).length > 1) {
+      html += '<div class="cart-sec-head"><h3>🏦 Por conta — projeção 90d</h3></div>' +
+        '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<th>Conta</th><th class="th-num">Mínimo projetado</th>' +
+        '<th class="th-num">Data do mínimo</th>' +
+        '<th class="th-num">Saldo no fim</th></tr></thead><tbody>' +
+        j.per_account.map(function(a) {
+          var neg = (typeof a.min === 'number') && a.min < 0;
+          return '<tr' + (neg ? ' class="liq-thin"' : '') + '>' +
+            '<td class="cart-name">' + esc(a.account || '—') + '</td>' +
+            '<td class="val-val">' + (neg
+              ? '<b class="val-neg" title="Conta em descoberto na projeção">' +
+                esc(a.min_br) + '</b>'
+              : valNumHtml(a.min_br)) + '</td>' +
+            '<td>' + esc(a.min_date_br || '—') + '</td>' +
+            '<td class="val-val">' + valNumHtml(a.end_balance_br) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
     if ((j.events || []).length) {
       html += '<div class="cart-sec-head"><h3>🔮 Saldo projetado — 90 dias</h3></div>' +
         '<div class="cart-chart-box"><canvas id="cart-proj-chart" height="120"></canvas></div>' +
+        // [v2.1.14] the per-account lanes chart (one line per account;
+        // the consolidated curve stays the first chart).
+        ((j.chart_accounts && (j.chart_accounts.datasets || []).length)
+          ? '<div class="cart-sec-head"><h3>🏦 Saldo projetado por conta</h3></div>' +
+            '<div class="cart-chart-box"><canvas id="cart-proj-acc-chart" height="120"></canvas></div>'
+          : '') +
         '<div class="cart-sec-head"><h3>📅 Eventos projetados</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
         '<th>Data</th><th>Evento</th><th class="th-num">Valor</th>' +
@@ -14737,6 +14826,43 @@ function initCarteiraPage() {
       options: {
         responsive: true, maintainAspectRatio: false,
         plugins: { legend: { display: false } },
+        scales: {
+          x: {
+            grid: { color: th.grid }, ticks: { color: th.text, maxTicksLimit: 8,
+              callback: function(v) { return fmtDate(this.getLabelForValue(v)); } },
+          },
+          y: { grid: { color: th.grid },
+               ticks: { color: th.text,
+                        callback: function(v) { return 'R$ ' + Number(v).toLocaleString('pt-BR'); } } },
+        },
+      },
+    });
+    // [v2.1.14] The per-account lanes chart (chart_accounts) — one
+    // line per account, the same theme/destroy discipline as the
+    // consolidated curve (a lane dipping under zero is the account's
+    // own overdraft, however healthy the sum reads).
+    var accv = $('cart-proj-acc-chart');
+    if (!accv || typeof Chart === 'undefined' || !j.chart_accounts) return;
+    if (st.projAccChart) { try { st.projAccChart.destroy(); } catch (e) {} }
+    st.projAccChart = null;
+    var accPalette = ['#0d9488', '#b45309', '#7c3aed', '#dc2626', '#0369a1'];
+    st.projAccChart = new Chart(accv.getContext('2d'), {
+      type: 'line',
+      data: {
+        labels: j.chart_accounts.labels || [],
+        datasets: (j.chart_accounts.datasets || []).map(function(d, i) {
+          return {
+            label: d.label || ('Conta ' + (i + 1)),
+            data: d.data || [],
+            borderColor: accPalette[i % accPalette.length],
+            backgroundColor: accPalette[i % accPalette.length],
+            pointRadius: 0, tension: 0.1, spanGaps: true, fill: false,
+          };
+        }),
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: true, labels: { color: th.text } } },
         scales: {
           x: {
             grid: { color: th.grid }, ticks: { color: th.text, maxTicksLimit: 8,
@@ -14971,7 +15097,26 @@ function initCarteiraPage() {
           : 'Registre transações para ver a agenda de proventos.') + '</p></div>';
       return;
     }
-    var html = kpiCardsHtml(j.kpis);
+    // [v2.1.14] THE AGENDA'S OWN PILLS — the Agenda pane + the new 📊
+    // Projeção 12m tab (qwen's v2.1.13 review: the dividend calendar
+    // answers "how much per month NEXT year"). Same pill-bar pattern
+    // the 💰 Caixa view wears; the proj pane lazy-loads its own payload.
+    var tab = st.agendaTab || 'agenda';
+    var apill = function(key, label, tip) {
+      return '<button class="cart-pill' + (tab === key ? ' is-active' : '') +
+        '" data-agendatab="' + key + '" title="' + esc(tip) + '">' + label +
+        '</button>';
+    };
+    var html = '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Agenda">' +
+      apill('agenda', '📅 Agenda',
+        'Próximas datas com + pagamentos + recebimentos + agendamentos') +
+      apill('proj12', '📊 Projeção 12m',
+        'A renda recorrente projetada mês a mês: o padrão histórico de ' +
+        'pagamentos × a quantidade atual — com piso/teto') +
+      '</div></div>' +
+      '<div id="cart-agenda-main" class="cart-view"' +
+        (tab === 'agenda' ? '' : ' hidden') + '>';
+    html += kpiCardsHtml(j.kpis);
     if ((j.rows || []).length) {
       html += '<div class="cart-sec-head"><h3>📅 Próximas datas com e pagamentos' +
         (j.rows_total > j.rows.length
@@ -15148,11 +15293,147 @@ function initCarteiraPage() {
         j.notes.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
         '</ul>';
     }
+    // [v2.1.14] close the main pane + the lazy proj12 pane; the pill
+    // clicks swap visibility (the stash keeps the agenda render — no
+    // refetch for the tab you just left).
+    html += '</div>' +
+      '<div id="cart-agenda-proj12" class="cart-view"' +
+        (tab === 'proj12' ? '' : ' hidden') + '></div>';
     box.innerHTML = html;
+    box.querySelectorAll('[data-agendatab]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        var want = b.getAttribute('data-agendatab');
+        if (want === (st.agendaTab || 'agenda')) return;
+        st.agendaTab = want;
+        var main = $('cart-agenda-main'), proj = $('cart-agenda-proj12');
+        box.querySelectorAll('[data-agendatab]').forEach(function(x) {
+          x.classList.toggle('is-active',
+            x.getAttribute('data-agendatab') === want);
+        });
+        if (main) main.hidden = (want !== 'agenda');
+        if (proj) {
+          proj.hidden = (want !== 'proj12');
+          if (want === 'proj12') loadProj12();
+        }
+      });
+    });
+    if (tab === 'proj12') loadProj12();
   }
 
-  // [v2.0.10] 🔁 The agenda rule actions — pause/resume (PUT enabled)
-  // and delete (styled confirm + DELETE).
+  // [v2.1.14] 📊 Projeção 12m — the pane's own lazy fetch + render
+  // (GET /projecao12, the same walk the Painel card reads; the flight
+  // token discipline every lazy pane wears).
+  function loadProj12() {
+    var pane = $('cart-agenda-proj12');
+    if (!pane) return;
+    var gen = (st.proj12Gen = (st.proj12Gen || 0) + 1);
+    pane.innerHTML = '<span class="loading">⏳ Projetando os próximos 12 meses…</span>';
+    api('GET', '/projecao12?scope=' + encodeURIComponent(scopeStr()))
+      .then(function(res) {
+        if (gen !== st.proj12Gen) return;
+        renderProj12(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
+      })
+      .catch(function(err) {
+        if (gen !== st.proj12Gen) return;
+        renderProj12({ _error: 'Erro: ' + err.message });
+      });
+  }
+
+  function renderProj12(j) {
+    var pane = $('cart-agenda-proj12');
+    if (!pane) return;
+    if (j._error) {
+      pane.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+      return;
+    }
+    if (j.empty) {
+      pane.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
+        '<p>' + esc(j.note || 'Sem posições compradas para projetar.') + '</p></div>';
+      return;
+    }
+    var html = kpiCardsHtml(j.kpis);
+    html += '<div class="cart-sec-head"><h3>📊 Renda mensal projetada — 12 meses</h3></div>' +
+      '<div class="cart-chart-box"><canvas id="cart-proj12-chart" height="130"></canvas></div>';
+    // the monthly table: mês · piso · base · teto (the firm months
+    // marked — announced beats pattern).
+    if ((j.monthly || []).length) {
+      html += '<div class="cart-sec-head"><h3>📅 Mês a mês</h3></div>' +
+        '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<th>Mês</th><th class="th-num">Piso</th>' +
+        '<th class="th-num">Base (padrão)</th><th class="th-num">Teto</th>' +
+        '<th>Origem</th><th>Maiores contribuições</th></tr></thead><tbody>' +
+        j.monthly.map(function(m) {
+          return '<tr>' +
+            '<td><b>' + esc(m.label) + '</b></td>' +
+            '<td class="val-val">' + valNumHtml(m.low_br) + '</td>' +
+            '<td class="val-val">' + valNumHtml(m.base_br) + '</td>' +
+            '<td class="val-val">' + valNumHtml(m.high_br) + '</td>' +
+            '<td>' + (m.firm
+              ? '<span class="val-zero" title="Mês com evento já anunciado">✅ anunciado</span>'
+              : '<span class="muted" title="Padrão histórico">🔵 padrão</span>') + '</td>' +
+            '<td class="cart-name">' + ((m.top || []).map(function(t) {
+              return esc(t[0]) + ' (' + valEsc(fmtBRL(t[1])) + ')';
+            }).join(' · ') || '—') + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    // the per-ticker contribution table.
+    if (j.by_ticker && (j.by_ticker.rows || []).length) {
+      html += '<div class="cart-sec-head"><h3>🎯 Por ativo — renda 12m estimada</h3></div>' +
+        '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+        (j.by_ticker.columns || []).map(function(c) {
+          return '<th class="th-num">' + esc(c) + '</th>';
+        }).join('') + '</tr></thead><tbody>' +
+        j.by_ticker.rows.map(function(r) {
+          return '<tr>' + r.map(function(c, ci) {
+            return '<td' + (ci > 0 ? ' class="val-val"' : '') + '>' +
+              (ci === 0
+                ? '<a href="/webui/company/' + encodeURIComponent(c) + '">' +
+                  tkPillHtml(c) + '</a>'
+                : esc(String(c))) + '</td>';
+          }).join('') + '</tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    if (j.note) {
+      html += '<div class="cart-sec-head"></div><div class="home-note">' +
+        esc(j.note) + '</div>';
+    }
+    pane.innerHTML = html;
+    // the chart: base solid + piso/teto dashed (the same theme the
+    // caixa projection chart wears).
+    var cv = $('cart-proj12-chart');
+    if (!cv || typeof Chart === 'undefined' || !j.chart) return;
+    if (st.proj12Chart) { try { st.proj12Chart.destroy(); } catch (e) {} }
+    st.proj12Chart = null;
+    var th = chartTheme();
+    st.proj12Chart = new Chart(cv.getContext('2d'), {
+      type: 'line',
+      data: {
+        labels: j.chart.labels || [],
+        datasets: (j.chart.datasets || []).map(function(d, i) {
+          var main = i === 0;
+          return {
+            label: d.label || '',
+            data: d.data || [],
+            borderColor: main ? '#0d9488' : (i === 1 ? '#b45309' : '#0369a1'),
+            backgroundColor: main ? '#0d9488' : (i === 1 ? '#b45309' : '#0369a1'),
+            pointRadius: 0, tension: 0.1, spanGaps: true, fill: false,
+            borderDash: d.dash ? [4, 4] : undefined,
+            borderWidth: main ? 2 : 1,
+          };
+        }),
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: true, labels: { color: th.text } } },
+        scales: {
+          x: { grid: { color: th.grid }, ticks: { color: th.text } },
+          y: { grid: { color: th.grid }, beginAtZero: true,
+               ticks: { color: th.text,
+                        callback: function(v) { return 'R$ ' + Number(v).toLocaleString('pt-BR'); } } },
+        },
+      },
+    });
+  }
   function toggleRecurrence(id) {
     var r = (st.recRows || {})[id];
     if (!r) return;
@@ -15805,6 +16086,11 @@ function initCarteiraPage() {
     // KPIs show the short exposure while both rings stay empty — the
     // note names the reason.
     if (j.short_note) html += '<div class="home-note">' + esc(j.short_note) + '</div>';
+    // [v2.1.14] qwen D (gross-exposure labeling): a mixed long-short
+    // book's percentages read over the LONG base — the note names the
+    // basis AND the gross/net reads beside it, so "33% VALE3" on a
+    // −100% drag position stops reading wrong.
+    if (j.donut_basis) html += '<div class="home-note">' + esc(j.donut_basis) + '</div>';
     html += '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Alocação">' +
       pill('setor', '🏭 Por setor',
         'O peso de cada setor (B3) no patrimônio — donut + tabela') +

@@ -13,6 +13,17 @@ Index tickers (IBOV, IBRX, SMLL) are used as-is. Stock term contracts
 (BDI 26) are largely NOT in COTAHIST (B3 routes them to BTC -- Balcao
 Organizado); the error message suggests ticker='IBOV' for index term data
 (BDI 74, which IS in COTAHIST -- 134K+ rows of IBOV futures).
+
+[v2.1.14] THE EXACT UNDERLYING CLASS (openai's v2.1.10 review, the
+roadmap item): a PETR4 page used to read the MIXED PETR3+PETR4 book —
+every option query collapsed the ticker to the root (PETR) because the
+COTAHIST layout has no underlying-asset field (the class is lost at
+parse time). The B3 INSTRUMENTS metadata carries the exact underlying
+per option series (UndrlygTckrSymb1: PETRL260 -> PETR4), so when the
+caller passes a FULL class ticker (PETR4) the query resolves the option
+symbols of THAT class and filters on them. Degradation is explicit:
+instruments.db missing/empty for the class -> the ROOT book answers
+with "class_filter": "unavailable" (the caller says so on the page).
 """
 from __future__ import annotations
 
@@ -39,27 +50,111 @@ def _is_stock_ticker(ticker: str) -> bool:
     return bool(t) and t[-1].isdigit()
 
 
+# [v2.1.14] THE EXACT-CLASS RESOLVER -----------------------------------------
+
+# (root, class) -> symbol list | None — None means "instruments can't
+# answer for this pair" (missing DB, no UndrlygTckrSymb1 column, or no
+# series resolved: the caller keeps the ROOT book and discloses it).
+_CLASS_SYMBOLS_CACHE: dict[str, "list[str] | None"] = {}
+
+# SQLite's default host-parameter cap is 999; a dual-class blue chip
+# carries ~600-800 option series per class, but a guard is cheaper than
+# a surprise OperationalError on an unusually wide universe.
+_CLASS_SYMBOLS_MAX = 900
+
+
+def _class_symbols(root: str, class_ticker: str) -> "list[str] | None":
+    """Option symbols whose EXACT underlying is class_ticker.
+
+    Reads the B3 instruments metadata (UndrlygTckrSymb1 — e.g.
+    PETRL260 -> PETR4). None when instruments.db can't answer (the
+    caller keeps the root book and says so); [] is normalized to None
+    (an empty resolution is indistinguishable from a partial sync, so
+    it degrades rather than showing a fabricated "no options").
+    """
+    key = f"{root}|{class_ticker}"
+    if key in _CLASS_SYMBOLS_CACHE:
+        return _CLASS_SYMBOLS_CACHE[key]
+    syms: "list[str] | None" = None
+    try:
+        from data_sources.b3.api.catalog import connect as _api_connect
+        conn = _api_connect("instruments", read_only=True)
+        try:
+            col_rows = conn.execute(
+                "PRAGMA table_info(instruments)").fetchall()
+            cols = {r["name"] for r in col_rows}
+            if "TckrSymb" in cols and "UndrlygTckrSymb1" in cols:
+                rows = conn.execute(
+                    "SELECT TckrSymb FROM instruments "
+                    "WHERE UndrlygTckrSymb1 = ?",
+                    (class_ticker,)).fetchall()
+                found = sorted({(r["TckrSymb"] or "").strip().upper()
+                                for r in rows if r["TckrSymb"]})
+                syms = found if found else None
+        finally:
+            conn.close()
+    except Exception:
+        syms = None
+    if syms is not None and len(syms) > _CLASS_SYMBOLS_MAX:
+        syms = None   # too wide for one IN () — degrade to the root book
+    _CLASS_SYMBOLS_CACHE[key] = syms
+    return syms
+
+
+def _class_filter(underlying: str) -> tuple[str, "str | None",
+                                             "str | None", "str | None",
+                                             "list[str] | None"]:
+    """Resolve the exact-class query parts for an `underlying` argument.
+
+    Returns (root, class_ticker, where_extra, note, symbols):
+    * root            — the 4-letter root always used in the base WHERE;
+    * class_ticker    — "PETR4" when the arg carried one, else None;
+    * where_extra     — " AND symbol IN (?,?,...)" when the class
+                        resolved, "" otherwise ("" also for root-only);
+    * note            — "exact" | "unavailable" | None — the payload's
+                        own disclosure key (None = root-only, nothing to
+                        say);
+    * symbols         — the resolved symbol list (None = no filter).
+    """
+    t = (underlying or "").strip().upper()
+    root = _strip_trailing_digits(t)
+    cls = t if t and t != root else None
+    if not cls:
+        return root, None, "", None, None
+    syms = _class_symbols(root, cls)
+    if syms is None:
+        return root, cls, "", "unavailable", None
+    where = (" AND symbol IN ("
+             + ",".join("?" for _ in syms) + ")")
+    return root, cls, where, "exact", syms
+
+
+
 # -- Options queries ---------------------------------------------------------
 
 def options_chain(underlying: str = "", maturity: str = "", limit: int = 200) -> dict:
     """Get the options chain for an underlying + optional maturity.
 
     Args:
-        underlying: 4-letter code (e.g. "PETR"). Also accepts full tickers
-                    like "PETR4" -- the "4" is stripped automatically.
+        underlying: 4-letter code (e.g. "PETR") or FULL ticker ("PETR4") —
+                    [v2.1.14] a class suffix filters the chain to that
+                    class's own series (via the instruments metadata) when
+                    it can resolve; otherwise the root book answers with
+                    "class_filter": "unavailable".
         maturity:   YYYY-MM-DD expiration date (optional -- if empty, returns
                     the nearest maturity).
         limit:      Max results. Default 200.
 
     Returns:
-        {"status": "ok", "underlying": ..., "maturity": ..., "count": N,
+        {"status": "ok", "underlying": ..., "underlying_class": ...,
+         "class_filter": ..., "maturity": ..., "count": N,
          "options": [{symbol, bdi_code, option_type, strike, strike_parsed,
                       maturity, close, volume, best_bid, best_ask, ...}, ...]}
     """
     if not underlying:
         return {"status": "error", "error": "underlying is required"}
 
-    u = _strip_trailing_digits(underlying)
+    u, cls, _wx, _note, syms = _class_filter(underlying)
     if not u:
         return {"status": "error", "error": f"invalid underlying: {underlying}"}
 
@@ -67,6 +162,9 @@ def options_chain(underlying: str = "", maturity: str = "", limit: int = 200) ->
         conn = connect(read_only=True)
     except FileNotFoundError as e:
         return {"status": "not_synced", "error": str(e)}
+
+    def _cls_params(base: tuple) -> tuple:
+        return base + tuple(syms) if syms is not None else base
 
     try:
         if not maturity:
@@ -103,15 +201,18 @@ def options_chain(underlying: str = "", maturity: str = "", limit: int = 200) ->
             return {"status": "not_found", "underlying": u, "maturity": maturity,
                     "error": f"no data for {u} maturity {maturity}"}
 
+        # [v2.1.14] The class filter rides the same WHERE (symbol IN
+        # the class's own series) — a PETR4 chain shows PETR4 options.
         rows = conn.execute(
-            """SELECT symbol, bdi_code, market_type, corp_name, spec_code,
+            f"""SELECT symbol, bdi_code, market_type, corp_name, spec_code,
                       open, high, low, close, best_bid, best_ask,
                       trade_count, contracts, volume, strike, strike_parsed,
                       maturity, option_type, underlying, refdate
                FROM cotahist_derivatives
                WHERE underlying = ? AND maturity = ? AND refdate = ?
+               {_wx if syms is not None else ''}
                ORDER BY option_type, strike_parsed""",
-            (u, maturity, latest_date),
+            _cls_params((u, maturity, latest_date)),
         ).fetchall()
 
         if not rows:
@@ -119,7 +220,7 @@ def options_chain(underlying: str = "", maturity: str = "", limit: int = 200) ->
                     "error": f"no options for {u} maturity {maturity} on {latest_date}"}
 
         options = [dict(r) for r in rows]
-        return {
+        out = {
             "status": "ok",
             "underlying": u,
             "maturity": maturity,
@@ -127,16 +228,25 @@ def options_chain(underlying: str = "", maturity: str = "", limit: int = 200) ->
             "count": len(options),
             "options": options,
         }
+        if cls:
+            out["underlying_class"] = cls
+            out["class_filter"] = "exact" if syms is not None else "unavailable"
+        return out
     finally:
         conn.close()
 
 
 def available_maturities(underlying: str = "") -> dict:
-    """Get all available expiration dates for an underlying."""
+    """Get all available expiration dates for an underlying.
+
+    [v2.1.14] A full class ticker (PETR4) counts only that class's own
+    series (the class resolution from the instruments metadata; the
+    root fallback carries "class_filter": "unavailable").
+    """
     if not underlying:
         return {"status": "error", "error": "underlying is required"}
 
-    u = _strip_trailing_digits(underlying)
+    u, cls, _wx, _note, syms = _class_filter(underlying)
 
     try:
         conn = connect(read_only=True)
@@ -145,19 +255,24 @@ def available_maturities(underlying: str = "") -> dict:
 
     try:
         rows = conn.execute(
-            "SELECT maturity, COUNT(*) as count "
-            "FROM cotahist_derivatives WHERE underlying = ? AND maturity IS NOT NULL "
-            "GROUP BY maturity ORDER BY maturity ASC",
-            (u,),
+            f"""SELECT maturity, COUNT(*) as count
+            FROM cotahist_derivatives WHERE underlying = ? AND maturity IS NOT NULL
+            {_wx if syms is not None else ''}
+            GROUP BY maturity ORDER BY maturity ASC""",
+            ((u,) + tuple(syms)) if syms is not None else (u,),
         ).fetchall()
         if not rows:
             return {"status": "not_found", "underlying": u,
                     "error": f"no options found for {u}"}
-        return {
+        out = {
             "status": "ok",
             "underlying": u,
             "maturities": [{"maturity": r["maturity"], "count": r["count"]} for r in rows],
         }
+        if cls:
+            out["underlying_class"] = cls
+            out["class_filter"] = "exact" if syms is not None else "unavailable"
+        return out
     finally:
         conn.close()
 
@@ -167,11 +282,16 @@ def put_call_ratio(underlying: str = "", days: int = 90) -> dict:
 
     P/C ratio = total put volume / total call volume per day.
     High ratio (>1) = bearish sentiment. Low (<1) = bullish.
+
+    [v2.1.14] A full class ticker (PETR4) reads that class's OWN book
+    (the composite strike, the volumes and the ratio stop mixing two
+    books) via the instruments class resolution; the root fallback
+    carries "class_filter": "unavailable".
     """
     if not underlying:
         return {"status": "error", "error": "underlying is required"}
 
-    u = _strip_trailing_digits(underlying)
+    u, cls, _wx, _note, syms = _class_filter(underlying)
 
     try:
         conn = connect(read_only=True)
@@ -180,15 +300,17 @@ def put_call_ratio(underlying: str = "", days: int = 90) -> dict:
 
     try:
         rows = conn.execute(
-            """SELECT refdate,
+            f"""SELECT refdate,
                       SUM(CASE WHEN option_type = 'CALL' THEN volume ELSE 0 END) as call_vol,
                       SUM(CASE WHEN option_type = 'PUT'  THEN volume ELSE 0 END) as put_vol
                FROM cotahist_derivatives
                WHERE underlying = ?
+               {_wx if syms is not None else ''}
                GROUP BY refdate
                ORDER BY refdate DESC
                LIMIT ?""",
-            (u, days),
+            ((u,) + tuple(syms) + (days,)) if syms is not None
+            else (u, days),
         ).fetchall()
 
         if not rows:
@@ -207,22 +329,31 @@ def put_call_ratio(underlying: str = "", days: int = 90) -> dict:
                 "ratio": ratio,
             })
 
-        return {
+        out = {
             "status": "ok",
             "underlying": u,
             "count": len(observations),
             "observations": observations,
         }
+        if cls:
+            out["underlying_class"] = cls
+            out["class_filter"] = "exact" if syms is not None else "unavailable"
+        return out
     finally:
         conn.close()
 
 
 def volume_by_strike(underlying: str = "", maturity: str = "") -> dict:
-    """Get total volume per strike for an underlying + maturity."""
+    """Get total volume per strike for an underlying + maturity.
+
+    [v2.1.14] A full class ticker (PETR4) aggregates that class's own
+    strikes only (instruments class resolution; root fallback carries
+    "class_filter": "unavailable").
+    """
     if not underlying:
         return {"status": "error", "error": "underlying is required"}
 
-    u = _strip_trailing_digits(underlying)
+    u, cls, _wx, _note, syms = _class_filter(underlying)
 
     try:
         conn = connect(read_only=True)
@@ -264,16 +395,18 @@ def volume_by_strike(underlying: str = "", maturity: str = "") -> dict:
             return {"status": "not_found", "underlying": u, "maturity": maturity}
 
         rows = conn.execute(
-            """SELECT strike_parsed,
+            f"""SELECT strike_parsed,
                       SUM(CASE WHEN option_type = 'CALL' THEN volume ELSE 0 END) as call_vol,
                       SUM(CASE WHEN option_type = 'PUT'  THEN volume ELSE 0 END) as put_vol,
                       SUM(CASE WHEN option_type = 'CALL' THEN 1 ELSE 0 END) as call_count,
                       SUM(CASE WHEN option_type = 'PUT'  THEN 1 ELSE 0 END) as put_count
                FROM cotahist_derivatives
                WHERE underlying = ? AND maturity = ? AND refdate = ?
+               {_wx if syms is not None else ''}
                GROUP BY strike_parsed
                ORDER BY strike_parsed""",
-            (u, maturity, latest_date),
+            ((u, maturity, latest_date) + tuple(syms)) if syms is not None
+            else (u, maturity, latest_date),
         ).fetchall()
 
         strikes = [{
@@ -284,7 +417,7 @@ def volume_by_strike(underlying: str = "", maturity: str = "") -> dict:
             "put_count": r["put_count"],
         } for r in rows]
 
-        return {
+        out = {
             "status": "ok",
             "underlying": u,
             "maturity": maturity,
@@ -292,6 +425,10 @@ def volume_by_strike(underlying: str = "", maturity: str = "") -> dict:
             "count": len(strikes),
             "strikes": strikes,
         }
+        if cls:
+            out["underlying_class"] = cls
+            out["class_filter"] = "exact" if syms is not None else "unavailable"
+        return out
     finally:
         conn.close()
 
@@ -301,11 +438,15 @@ def exercise_summary(underlying: str = "", days: int = 90) -> dict:
 
     Exercise = when option holders exercise their right to buy (calls) or
     sell (puts) the underlying stock at the strike price.
+
+    [v2.1.14] A full class ticker (PETR4) reads that class's own
+    exercises (instruments class resolution; root fallback carries
+    "class_filter": "unavailable").
     """
     if not underlying:
         return {"status": "error", "error": "underlying is required"}
 
-    u = _strip_trailing_digits(underlying)
+    u, cls, _wx, _note, syms = _class_filter(underlying)
 
     try:
         conn = connect(read_only=True)
@@ -322,10 +463,12 @@ def exercise_summary(underlying: str = "", days: int = 90) -> dict:
                        SUM(CASE WHEN bdi_code = 42 THEN contracts ELSE 0 END) as put_ex_count
                 FROM cotahist_derivatives
                 WHERE underlying = ? AND bdi_code IN ({bdi_list})
+                {_wx if syms is not None else ''}
                 GROUP BY refdate
                 ORDER BY refdate DESC
                 LIMIT ?""",
-            (u, days),
+            ((u,) + tuple(syms) + (days,)) if syms is not None
+            else (u, days),
         ).fetchall()
 
         if not rows:
@@ -345,12 +488,16 @@ def exercise_summary(underlying: str = "", days: int = 90) -> dict:
                 "put_exercise_contracts": r["put_ex_count"] or 0,
             })
 
-        return {
+        out = {
             "status": "ok",
             "underlying": u,
             "count": len(observations),
             "observations": observations,
         }
+        if cls:
+            out["underlying_class"] = cls
+            out["class_filter"] = "exact" if syms is not None else "unavailable"
+        return out
     finally:
         conn.close()
 

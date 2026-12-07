@@ -288,31 +288,59 @@ class FluxoService:
         # Complete daily table — newest first (static convention), sortable.
         rows = []
         for o in reversed(obs):
-            total = sum(v for v in (o.get(f) for f, _l, _c in _INVESTORS)
-                        if v is not None)
+            # [v2.1.14] openai P2 — a GENUINE zero net-flow day is DATA
+            # ("R$ 0,00" — a perfectly balanced pregão), not a missing
+            # one: the old `total != 0 else None` folded it into the same
+            # "-" an all-None day renders. None survives only when NO
+            # investor value exists for the day.
+            vals = [o[f] for f, _l, _c in _INVESTORS
+                    if o.get(f) is not None]
+            total = sum(vals) if vals else None
             rows.append([
                 _fmt_date(o["ref_date"]),
                 *[_fmt_mi(o.get(f)) for f, _l, _c in _INVESTORS],
-                _fmt_mi(total if total != 0 else None),
+                _fmt_mi(total),
             ])
         tbl = table_section(
             "Tabela diária completa",
             ["Data", "Estrangeiro", "Institucional", "Pessoa física",
-             "Inst. Financeira", "Outros", "Total"],
+             "Inst. Financeira", "Outros", "Total (líquido)"],
             rows,
             description=(
                 "Todas as observações diárias (mais recentes primeiro). "
                 "Valores em milhões de R$. Clique no cabeçalho para "
                 "ordenar — a coluna Data ordena cronologicamente."
             ),
+            # [v2.1.14] openai P2 — the header says "líquido" and the
+            # note spells the arithmetic: Total = compras − vendas por
+            # investidor, NOT the session's negotiated financial volume.
             note=(f"{snap['row_count']} dias sincronizados — o acumulado "
                   "por mês e por ano está nas subabas Mensal e Anual; o "
-                  "recorte de cada tipo de investidor, em Por Investidor."),
+                  "recorte de cada tipo de investidor, em Por Investidor. "
+                  "Total = compras − vendas por investidor (fluxo líquido, "
+                  "não volume financeiro negociado)."),
         )
         tbl["sortable"] = True
         sections.append(tbl)
 
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.1.14] the freshness line (deepseek/openai freshness round —
+        # juros.py's own template): the source, the last observation +
+        # the last sync, above the KPIs. NOT monthly — one point per
+        # pregão, the latest ref_date in the observations.
+        from webui.services.freshness import freshness_line
+        from skills._freshness import get_freshness
+        out = {"status": "ok", "kpis": kpis, "sections": sections}
+        try:
+            _fr = freshness_line([{"label": "DDM Fluxo",
+                                   "sync": "ddm-fluxo",
+                                   "last_obs": (snap["last_date"] or None),
+                                   "monthly": False}],
+                                  get_freshness())
+            if _fr:
+                out["freshness"] = _fr
+        except Exception:
+            pass
+        return out
 
     # ── Mensal ──────────────────────────────────────────────────────────────
     def mensal(self) -> dict[str, Any]:

@@ -1104,3 +1104,31 @@ class TestBdrxSeed:
         assert sorted(set(called)) == ["AAPL34", "PETR4"]
         assert called.count("PETR4") == 1
 
+    def test_sync_all_discloses_the_bdrx_seed_state(self, tmp_path,
+                                                    monkeypatch):
+        """[v2.1.14] The seed count rides sync_all()'s result: the
+        "bdrx_seeded" key counts the NEW constituents this run pulled
+        in (0 when they were all tracked already — coverage complete),
+        and "bdrx_unavailable" is the honest key when the index read
+        came back empty."""
+        import data_sources.b3.dividends.sync_engine as se
+        monkeypatch.setattr(se, "_tracked_tickers", lambda: ["PETR4"])
+        monkeypatch.setattr(se, "_acoes_tickers", lambda: [])
+        monkeypatch.setattr(se, "sync",
+                            lambda **kw: {"status": "ok"})
+        # seeding happens: 2 new constituents join the targets
+        monkeypatch.setattr(se, "_bdrx_tickers",
+                            lambda: ["AAPL34", "MSFT34"])
+        res = se.sync_all(force=True)
+        assert res["bdrx_seeded"] == 2
+        assert "bdrx_unavailable" not in res
+        # the seed answers but nothing new: 0 (already fully covered)
+        monkeypatch.setattr(se, "_bdrx_tickers", lambda: ["PETR4"])
+        res2 = se.sync_all(force=True)
+        assert res2["bdrx_seeded"] == 0
+        # the index read came back empty: the honest unavailable key
+        monkeypatch.setattr(se, "_bdrx_tickers", lambda: [])
+        res3 = se.sync_all(force=True)
+        assert res3["bdrx_unavailable"] is True
+        assert "bdrx_seeded" not in res3
+

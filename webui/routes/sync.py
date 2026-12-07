@@ -49,18 +49,42 @@ def _fmt_ts(ts: str) -> str:
         return ts
 
 
+def _bdrx_seed_note() -> str:
+    """[v2.1.14] The live BDRX seed disclosure for the b3_dividends row
+    (roadmap): how many constituents the dividends bulk sync seeds from —
+    an OFFLINE index.db read (sync_engine._bdrx_tickers, the same list
+    sync_all unions its targets with). try/except guards: a broken
+    index db must never break the status table ("BDRX indisponível" is
+    the honest worst case, the same wording the BDRs subtab wears)."""
+    try:
+        from data_sources.b3.dividends.sync_engine import _bdrx_tickers
+        tks = _bdrx_tickers()
+    except Exception:
+        tks = []
+    if tks:
+        return f"semente BDRX: {len(tks)} tickers"
+    return "BDRX indisponível"
+
+
 def _status_rows() -> list[dict]:
     """Freshness rows for the status partial (source, badge, last sync)."""
     fresh = _sync_service.freshness()
     syncable = set(syncable_sources())
     rows = []
     for source, info in fresh.items():
-        rows.append({
+        row = {
             "source": source,
             "last_sync": _fmt_ts(info.get("last_sync", "")),
             "stale": bool(info.get("stale")),
             "can_sync": source in syncable,
-        })
+        }
+        # [v2.1.14] The b3_dividends row carries the live BDRX seed
+        # count as a muted line under it (the partial renders row.note)
+        # — the coverage the bulk sync will run with, visible before
+        # the first click.
+        if source == "b3_dividends":
+            row["note"] = _bdrx_seed_note()
+        rows.append(row)
     return rows
 
 

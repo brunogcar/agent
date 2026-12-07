@@ -569,7 +569,25 @@ class FocusService:
             tbl["sortable"] = True
             sections.append(tbl)
 
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.1.14] the freshness line (deepseek/openai freshness round —
+        # juros.py's own template): the source, the survey's reference
+        # date + the last sync, above the KPIs. NOT monthly — the
+        # Boletim is weekly; the KPI row already carries the survey
+        # date ("Data de referência"), the 🛰️ line adds the last sync.
+        from webui.services.freshness import freshness_line
+        from skills._freshness import get_freshness
+        out = {"status": "ok", "kpis": kpis, "sections": sections}
+        try:
+            _fr = freshness_line([{"label": "DDM Focus",
+                                   "sync": "ddm-focus",
+                                   "last_obs": (ref or None),
+                                   "monthly": False}],
+                                  get_freshness())
+            if _fr:
+                out["freshness"] = _fr
+        except Exception:
+            pass
+        return out
 
     # ── themed indicator subtabs (6) ────────────────────────────────────────
     def _group_subtab(self, group: str) -> dict[str, Any]:

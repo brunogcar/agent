@@ -601,3 +601,195 @@ class TestOpenPositionsMultiDateFix:
         assert summary["CALL"]["oi"] == 112_000   # day 2 only
         assert summary["PUT"]["oi"] == 83_000
 
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.1.14] THE EXACT ON/PN CLASS — open_positions/open_positions_history
+# filter the book to the class's own series when the caller passes a FULL
+# class ticker (via the instruments UndrlygTckrSymb1 metadata, the Asst
+# column as fallback), and disclose the resolution in the payload
+# ("underlying_class"/"class_filter"); the root read is unchanged.
+# ════════════════════════════════════════════════════════════════════════════
+
+@pytest.fixture
+def b3_class_pos_db(tmp_path, monkeypatch):
+    """derivatives.db + instruments.db with BOTH PETR classes.
+
+    The derivatives rows carry the ROOT Asst ('PETR' — the realistic CSV
+    shape), so the class separation must come from the instruments
+    metadata (UndrlygTckrSymb1):
+      PETR4-class (PN): PETRL36/PETRL38 calls + PETRW38 put
+      PETR3-class (ON): PETRJ36 call + PETRN38 put
+    """
+    b3_dir = tmp_path / "b3"
+    b3_dir.mkdir(parents=True, exist_ok=True)
+
+    # ── derivatives.db (Asst carries the ROOT — the class lives in
+    #    instruments only) ───────────────────────────────────────────────
+    deriv_path = b3_dir / B3_TABLES["derivatives"]["db_file"]
+    conn = sqlite3.connect(str(deriv_path))
+    conn.row_factory = sqlite3.Row
+    deriv_cols = [
+        "RptDt", "TckrSymb", "Asst", "ISIN", "SgmtNm",
+        "OpnIntrst", "VartnOpnIntrst", "CvrdQty", "TtlBlckdPos",
+        "UcvrdQty", "TtlPos", "BrrwrQty", "LndrQty", "FwdPric",
+        "OptnStyle", "XprtnDt", "UndrlygTckrSymb",
+    ]
+    ensure_schema(conn, "derivatives", deriv_cols)
+
+    # (tckr, sgmt, oi) — one RptDt, every TtlPos > 0
+    class_samples = [
+        # PETR4-class (PN) book
+        ("PETRL36", "EQUITY CALL", "12.000"),
+        ("PETRL38", "EQUITY CALL", "30.000"),
+        ("PETRW38", "EQUITY PUT",  "22.000"),
+        # PETR3-class (ON) book
+        ("PETRJ36", "EQUITY CALL", "5.000"),
+        ("PETRN38", "EQUITY PUT",  "7.000"),
+    ]
+    for tckr, sgmt, oi in class_samples:
+        conn.execute(
+            "INSERT INTO derivatives (" + ", ".join(deriv_cols)
+            + ", _ingested_at) VALUES ("
+            + ", ".join(["?"] * (len(deriv_cols) + 1)) + ")",
+            ("2026-01-15", tckr, "PETR", "BRPETRACNPR6", sgmt,
+             oi, "0", "0", "0", "0", oi, "0", "0", "38,40",
+             "AMER", "2026-08-17", "PETR4", "2026-01-15T12:00:00"))
+    conn.execute(
+        "INSERT INTO sync_state (table_name, date, synced_at, row_count, page_count) "
+        "VALUES ('derivatives', '2026-01-15', '2026-01-15T12:00:00', 5, 1)")
+    conn.commit()
+    conn.close()
+
+    # ── instruments.db: the class map (UndrlygTckrSymb1) ─────────────────
+    instr_path = b3_dir / B3_TABLES["instruments"]["db_file"]
+    conn = sqlite3.connect(str(instr_path))
+    conn.row_factory = sqlite3.Row
+    instr_cols = [
+        "RptDt", "TckrSymb", "CrpnNm", "ExrcPric", "XprtnDt",
+        "OptnStyle", "OptnTp", "UndrlygTckrSymb1",
+    ]
+    ensure_schema(conn, "instruments", instr_cols)
+    cls_map = {
+        "PETRL36": ("36,00", "Call", "PETR4"),
+        "PETRL38": ("38,00", "Call", "PETR4"),
+        "PETRW38": ("38,00", "Put",  "PETR4"),
+        "PETRJ36": ("36,00", "Call", "PETR3"),
+        "PETRN38": ("38,00", "Put",  "PETR3"),
+    }
+    for tckr, (exrc, optp, undr) in cls_map.items():
+        conn.execute(
+            "INSERT INTO instruments (RptDt, TckrSymb, CrpnNm, ExrcPric, "
+            "XprtnDt, OptnStyle, OptnTp, UndrlygTckrSymb1, _ingested_at) "
+            "VALUES (?, ?, 'PETROBRAS', ?, '2026-08-17', 'AMER', ?, ?, ?)",
+            ("2026-01-15", tckr, exrc, optp, undr,
+             "2026-01-15T12:00:00"))
+    conn.commit()
+    conn.close()
+
+    def mock_db_path(table_name):
+        return b3_dir / B3_TABLES[table_name]["db_file"]
+
+    def mock_connect(table_name, read_only=True):
+        path = b3_dir / B3_TABLES[table_name]["db_file"]
+        if not path.exists() and read_only:
+            raise FileNotFoundError(f"B3 {table_name} database not found at {path}")
+        if read_only:
+            c = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        else:
+            c = sqlite3.connect(str(path))
+        c.row_factory = sqlite3.Row
+        return c
+
+    monkeypatch.setattr("data_sources.b3.api.catalog.db_path", mock_db_path)
+    monkeypatch.setattr("data_sources.b3.api.catalog.connect", mock_connect)
+    monkeypatch.setattr("data_sources.b3.api.query_engine.connect", mock_connect)
+    monkeypatch.setattr("data_sources.b3.api.query_engine.db_path", mock_db_path)
+    return b3_dir
+
+
+class TestV2114OpenPositionsClass:
+
+    def test_class_ticker_filters_to_the_class_book(self, b3_class_pos_db):
+        """open_positions('PETR4') reads ONLY the PETR4-class series (the
+        instruments UndrlygTckrSymb1 resolution) and discloses it."""
+        from data_sources.b3.api.query_engine import open_positions
+        res = open_positions(underlying="PETR4")
+        assert res["status"] == "ok"
+        assert res["underlying"] == "PETR"
+        assert res["underlying_class"] == "PETR4"
+        assert res["class_filter"] == "exact"
+        tickers = {d["ticker"] for d in res["detail"]}
+        # the ON series (PETRJ36/PETRN38) never leak into the PN page
+        assert tickers == {"PETRL36", "PETRL38", "PETRW38"}
+        assert res["count"] == 3
+        # the summary reads the class's own book: 12k + 30k calls, 22k puts
+        assert res["summary"]["CALL"]["oi"] == 42_000
+        assert res["summary"]["PUT"]["oi"] == 22_000
+
+    def test_the_other_class_reads_its_own_book(self, b3_class_pos_db):
+        """The ON twin: open_positions('PETR3') — the filter is
+        symmetric, not a PETR4 hardcode."""
+        from data_sources.b3.api.query_engine import open_positions
+        res = open_positions(underlying="PETR3")
+        assert res["status"] == "ok"
+        assert res["underlying_class"] == "PETR3"
+        assert res["class_filter"] == "exact"
+        assert {d["ticker"] for d in res["detail"]} == {"PETRJ36", "PETRN38"}
+        assert res["summary"]["CALL"]["oi"] == 5_000
+        assert res["summary"]["PUT"]["oi"] == 7_000
+
+    def test_root_ticker_is_unchanged(self, b3_class_pos_db):
+        """open_positions('PETR') reads the mixed book with NO class
+        separation (the root read is unchanged)."""
+        from data_sources.b3.api.query_engine import open_positions
+        res = open_positions(underlying="PETR")
+        assert res["status"] == "ok"
+        assert res.get("underlying_class", None) is None
+        assert res.get("class_filter", None) is None
+        assert res["count"] == 5
+        assert res["summary"]["CALL"]["oi"] == 47_000   # both classes
+        assert res["summary"]["PUT"]["oi"] == 29_000
+
+    def test_the_legacy_fixture_reads_exact_through_instruments(
+            self, b3_open_pos_db):
+        """The v1.3 fixture maps every PETR series to PETR4 — a PETR4
+        call resolves exact and keeps the whole (PETR4-only) book."""
+        from data_sources.b3.api.query_engine import open_positions
+        res = open_positions(underlying="PETR4")
+        assert res["status"] == "ok"
+        assert res["class_filter"] == "exact"
+        assert res["underlying_class"] == "PETR4"
+        assert res["count"] == 8
+
+
+class TestV2114OpenPositionsHistoryClass:
+
+    def test_class_history_counts_only_the_class_series(
+            self, b3_class_pos_db):
+        """open_positions_history('PETR4') — the Evolução walk reads the
+        class's own book and discloses the resolution."""
+        from data_sources.b3.api.query_engine import open_positions_history
+        res = open_positions_history(underlying="PETR4")
+        assert res["status"] == "ok"
+        assert res["underlying_class"] == "PETR4"
+        assert res["class_filter"] == "exact"
+        days = res["days"]
+        assert len(days) == 1
+        # the PN book: 2 call series + 1 put series
+        assert days[0]["call_count"] == 2
+        assert days[0]["put_count"] == 1
+        assert days[0]["call_oi"] == 42_000
+        assert days[0]["put_oi"] == 22_000
+
+    def test_root_history_is_unchanged(self, b3_class_pos_db):
+        from data_sources.b3.api.query_engine import open_positions_history
+        res = open_positions_history(underlying="PETR")
+        assert res["status"] == "ok"
+        assert res.get("underlying_class", None) is None
+        assert res.get("class_filter", None) is None
+        days = res["days"]
+        assert len(days) == 1
+        # the mixed book: 3 call series + 2 put series
+        assert days[0]["call_count"] == 3
+        assert days[0]["put_count"] == 2

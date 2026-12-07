@@ -247,9 +247,16 @@ def open_positions(underlying: str = "") -> dict:
     Args:
         underlying: 4-letter code (e.g. "PETR") or full ticker ("PETR4").
                     Trailing digits are stripped automatically.
+                    [v2.1.14] A CLASS ticker (PETR4) filters the book to
+                    that class's own series — via the instruments metadata
+                    (UndrlygTckrSymb1), with a derivatives.Asst fallback;
+                    when neither can answer, the ROOT book answers with
+                    "class_filter": "unavailable" (a PETR4 page never
+                    silently reads the mixed PETR3+PETR4 book as PETR4's).
 
     Returns:
-        {"status": "ok", "underlying": <normalized>, "refdate": ...,
+        {"status": "ok", "underlying": <normalized>, "underlying_class": ...,
+         "class_filter": "exact"|"unavailable"|None, "refdate": ...,
          "summary": {CALL: {...}, PUT: {...}},
          "by_strike": [{strike, call_oi, put_oi, ...}, ...],
          "detail": [{ticker, type, strike, expiration, days_to_expiration,
@@ -266,9 +273,17 @@ def open_positions(underlying: str = "") -> dict:
     if not underlying:
         return {"status": "error", "error": "underlying is required"}
 
-    u = _strip_trailing_digits(underlying)
+    t = (underlying or "").strip().upper()
+    u = _strip_trailing_digits(t)
+    cls = t if (t and t != u) else None   # PETR4 → "PETR4"; PETR → None
     if not u:
         return {"status": "error", "error": f"invalid underlying: {underlying}"}
+
+    # [v2.1.14] THE EXACT-CLASS FILTER for the open-positions book: the
+    # B3 API CSV carries the class per series on the Asst column (live
+    # data reads Asst='PETR4') — when present, the SQL itself filters
+    # the class's rows. The instruments join below is the second
+    # filter (and the primary one when Asst carries the ROOT only).
 
     # ── Connect to derivatives.db ────────────────────────────────────────
     try:
@@ -300,7 +315,21 @@ def open_positions(underlying: str = "") -> dict:
             f"WHERE TckrSymb LIKE ? "
             f"AND (SgmtNm = 'EQUITY CALL' OR SgmtNm = 'EQUITY PUT')"
         )
-        rows = conn.execute(sql, (like_pattern,)).fetchall()
+        sql_params: list = [like_pattern]
+        # [v2.1.14] The Asst class filter (probe first — an Asst column
+        # that carries only roots must not empty the book).
+        asst_filtered = False
+        if cls and "Asst" in all_cols:
+            probe = conn.execute(
+                "SELECT COUNT(*) AS n FROM derivatives "
+                "WHERE TckrSymb LIKE ? AND Asst = ?"
+                " AND (SgmtNm = 'EQUITY CALL' OR SgmtNm = 'EQUITY PUT')",
+                (like_pattern, cls)).fetchone()
+            if probe and (probe["n"] or 0) > 0:
+                sql += " AND Asst = ?"
+                sql_params.append(cls)
+                asst_filtered = True
+        rows = conn.execute(sql, tuple(sql_params)).fetchall()
 
         if not rows:
             return {"status": "not_found", "underlying": u,
@@ -334,6 +363,30 @@ def open_positions(underlying: str = "") -> dict:
 
         # ── Load instruments index (graceful: None if missing) ──────────
         instr_index = _load_instruments_index()
+
+        # [v2.1.14] THE EXACT-CLASS FILTER, primary path: the instruments
+        # metadata names each series' own underlying (UndrlygTckrSymb1
+        # = 'PETR4') — when the class was requested and the index can
+        # answer, only the class's own rows survive (covers the
+        # Asst-empty/Asst-root data; when Asst already filtered, the
+        # two filters agree).
+        class_note: "str | None" = None
+        if cls:
+            if instr_index is not None:
+                _cls_syms = {
+                    tk for tk, meta in instr_index.items()
+                    if (meta.get("UndrlygTckrSymb1") or "").strip().upper() == cls
+                }
+                if _cls_syms:
+                    rows = [r for r in rows
+                            if (r["TckrSymb"] or "").strip().upper() in _cls_syms]
+                    class_note = "exact"
+                else:
+                    # instruments can't resolve the class — the Asst
+                    # filter above is the only class separation.
+                    class_note = "exact" if asst_filtered else "unavailable"
+            else:
+                class_note = "exact" if asst_filtered else "unavailable"
 
         # ── Build enriched detail rows + filter zero-position rows ──────
         from datetime import date as _date
@@ -451,6 +504,8 @@ def open_positions(underlying: str = "") -> dict:
         return {
             "status":         "ok",
             "underlying":     u,
+            "underlying_class": cls,
+            "class_filter":   class_note,
             "refdate":        refdate,
             "instruments_ok": instr_index is not None,
             "count":          len(detail),
@@ -498,7 +553,9 @@ def open_positions_history(underlying: str = "") -> dict:
     """
     if not underlying:
         return {"status": "error", "error": "underlying is required"}
-    u = _strip_trailing_digits(underlying)
+    t = (underlying or "").strip().upper()
+    u = _strip_trailing_digits(t)
+    cls = t if (t and t != u) else None
     if not u:
         return {"status": "error", "error": f"invalid underlying: {underlying}"}
 
@@ -524,12 +581,43 @@ def open_positions_history(underlying: str = "") -> dict:
             "AND (SgmtNm = 'EQUITY CALL' OR SgmtNm = 'EQUITY PUT')"
             " ORDER BY RptDt"
         )
-        rows = conn.execute(sql, (like_pattern,)).fetchall()
+        sql_params: list = [like_pattern]
+        # [v2.1.14] THE EXACT-CLASS FILTER (see open_positions): the
+        # Asst column first (probe — never empty the book on a
+        # root-only Asst), the instruments join below as the primary
+        # path. A PETR4 evolução reads the PETR4 book only.
+        asst_filtered = False
+        if cls and "Asst" in all_cols:
+            probe = conn.execute(
+                "SELECT COUNT(*) AS n FROM derivatives "
+                "WHERE TckrSymb LIKE ? AND Asst = ?"
+                " AND (SgmtNm = 'EQUITY CALL' OR SgmtNm = 'EQUITY PUT')",
+                (like_pattern, cls)).fetchone()
+            if probe and (probe["n"] or 0) > 0:
+                sql += " AND Asst = ?"
+                sql_params.append(cls)
+                asst_filtered = True
+        rows = conn.execute(sql, tuple(sql_params)).fetchall()
         if not rows:
             return {"status": "not_found", "underlying": u,
                     "error": f"no open positions for {u} in derivatives.db"}
 
         instr_index = _load_instruments_index()
+
+        # [v2.1.14] The instruments class set — the primary filter when
+        # Asst didn't answer (and a no-op when it did).
+        class_note: "str | None" = None
+        _cls_syms: set = set()
+        if cls:
+            if instr_index is not None:
+                _cls_syms = {
+                    tk for tk, meta in instr_index.items()
+                    if (meta.get("UndrlygTckrSymb1") or "").strip().upper() == cls
+                }
+                class_note = "exact" if (_cls_syms or asst_filtered) \
+                    else "unavailable"
+            else:
+                class_note = "exact" if asst_filtered else "unavailable"
 
         # per (date, side): count of series with TtlPos > 0 + the weighted
         # strike sums (strike-joined series only) + total position weight
@@ -537,6 +625,9 @@ def open_positions_history(underlying: str = "") -> dict:
         for r in rows:
             date = (r["RptDt"] or "").strip()
             if not date:
+                continue
+            _rtk = (r["TckrSymb"] or "").strip().upper()
+            if cls and _cls_syms and _rtk not in _cls_syms:
                 continue
             sgmt = (r["SgmtNm"] or "").strip().upper()
             side = "CALL" if "CALL" in sgmt else "PUT" if "PUT" in sgmt else ""
@@ -571,7 +662,10 @@ def open_positions_history(underlying: str = "") -> dict:
                     round(a["w"] / a["wt"], 4) if a["wt"] > 0 else None)
             days.append(day)
 
-        return {"status": "ok", "underlying": u, "days": days,
+        return {"status": "ok", "underlying": u,
+                "underlying_class": cls,
+                "class_filter": class_note,
+                "days": days,
                 "instruments_ok": instr_index is not None}
     finally:
         conn.close()

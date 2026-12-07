@@ -2047,3 +2047,152 @@ class TestIndexesDriftColumn:
         vale_row = [r for r in tbl["rows"]
                     if r[1].get("text") == "VALE3"][0]
         assert vale_row[2]["rs"]["on"] is False
+
+
+# ══════════════════════════════════════════════════════════════════════
+# [v2.1.14] THE MERCADO FAMILIES POLISH ROUND
+# (openai v2.1.13.1 review P2s + the freshness + roadmap BDRX picks)
+# ══════════════════════════════════════════════════════════════════════
+
+def test_fluxo_daily_table_genuine_zero_vs_all_none_day(monkeypatch):
+    """[v2.1.14] openai P2 — a GENUINE zero net-flow day is data: the
+    daily table renders "R$ 0,00" (a perfectly balanced pregão), while
+    an all-None day keeps its "-" — the old `total != 0 else None`
+    folded both into the same dash."""
+    import webui.services.fluxo as flx
+    from webui.services.fluxo import FluxoService
+    obs = [
+        # balanced day: estrangeiro +100 vs institucional −100 → net 0
+        {"ref_date": "2026-01-02", "estrangeiro": 100.0,
+         "institucional": -100.0, "pessoa_fisica": None,
+         "inst_financeira": None, "outros": None},
+        # no investor value at all → the honest dash
+        {"ref_date": "2026-01-05", "estrangeiro": None,
+         "institucional": None, "pessoa_fisica": None,
+         "inst_financeira": None, "outros": None},
+    ]
+    monkeypatch.setattr(flx, "_fluxo_data",
+                        lambda: {"status": "ok", "observations": obs})
+    monkeypatch.setattr(flx, "_summary", lambda: {
+        "status": "ok", "last_date": "2026-01-05",
+        "first_date": "2026-01-02", "row_count": 2})
+    r = FluxoService().overview()
+    assert r["status"] == "ok"
+    tbl = [s for s in r["sections"] if s["type"] == "table"][0]
+    # newest first: the all-None day is row 0, the balanced one row 1
+    assert tbl["rows"][0][6] == "-"                 # nothing to sum
+    assert "R$ 0,00" in tbl["rows"][1][6]           # the zero IS data
+    assert tbl["rows"][1][6] != "-"
+    # the header + the note spell the arithmetic (fluxo líquido, not
+    # volume financeiro)
+    assert "Total (líquido)" in tbl["columns"]
+    assert "compras − vendas" in tbl["note"]
+    # the freshness line rides the payload (the juros template)
+    assert "DDM Fluxo" in r.get("freshness", "")
+
+
+def test_monthly_line_datasets_draw_straight_segments(monkeypatch):
+    """[v2.1.14] openai v2.1.13.1 review P2 — the juros/inflação monthly
+    lines draw STRAIGHT segments (a spline invents curvature between
+    discrete monthly observations), and the Meta Selic's taxa do mês
+    rides STEPPED (the target moves at discrete Copom decisions — the
+    macro.py precedent)."""
+    from webui.services.inflation import _line_ds as infl_ds
+    from webui.services.juros import _line_ds as juros_ds
+    for ds in (juros_ds("x", [], "#000"), infl_ds("x", [], "#000")):
+        assert ds["tension"] == 0.0
+    # the Meta Selic's own view: the FIRST dataset (taxa do mês) steps,
+    # the averages stay plain lines
+    monkeypatch.setattr(jmod, "_juros_history", _juros_mock)
+    secs = jmod.JurosService().meta_selic()["sections"]
+    dss = secs[0]["chart_data"]["data"]["datasets"]
+    assert dss[0]["stepped"] is True
+    assert dss[0]["tension"] == 0.0
+    for d in dss[1:]:
+        assert "stepped" not in d
+        assert d["tension"] == 0.0
+
+
+def test_view_doughnut_caps_at_top15_plus_outros(monkeypatch):
+    """[v2.1.14] openai P2 — the composition ring was EVERY constituent
+    (78-136 sub-pixel slices in IBOV/SMLL): it now reads TOP 15 + one
+    "Outros (N)" aggregate slice (the sum of the remaining weights), the
+    by-type doughnut untouched, the full table below staying the legend."""
+    import webui.services.indexes as ixmod
+    constituents = [
+        {"ticker": f"T{i:02d}", "company_name": f"Co {i}", "rank": i + 1,
+         "type": "ON NM", "theorical_qty": 1000.0,
+         "participation": float(20 - i)}
+        for i in range(20)
+    ]
+    monkeypatch.setattr(ixmod, "_index_data", lambda code: {
+        "status": "ok", "name": "Ibovespa", "description": "d",
+        "ref_date": "2026-12-02", "constituents": constituents})
+    monkeypatch.setattr(ixmod, "_query_rank_history",
+                       lambda code: {"status": "error"})
+    monkeypatch.setattr(
+        ixmod.IndexesService, "_daily_drift_sections",
+        staticmethod(lambda code, cs, ref: []))
+    out = ixmod.IndexesService()._view("IBOV")
+    charts = {s["title"]: s for s in out["sections"]
+              if s["type"] == "chart"}
+    ring = charts["IBOV — composição (top 15 + Outros)"]
+    data = ring["chart_data"]["data"]
+    # TOP 15 slices + ONE aggregate — never the 20-slice wall
+    assert len(data["labels"]) == 16
+    assert data["labels"][-1] == "Outros (5)"
+    # the top-15 weights ride VERBATIM (rank order preserved)
+    assert data["datasets"][0]["data"][:15] == \
+        [float(20 - i) for i in range(15)]
+    # the aggregate = the sum of the 5 remaining (5+4+3+2+1)
+    assert data["datasets"][0]["data"][15] == pytest.approx(15.0)
+    # the by-type doughnut stays the full aggregation (one slice per
+    # spec prefix — nothing capped there)
+    by_type = charts["IBOV — por tipo de ativo"]
+    t_data = by_type["chart_data"]["data"]["datasets"][0]["data"]
+    assert sum(t_data) == pytest.approx(sum(20.0 - i for i in range(20)))
+
+
+def test_overview_names_missing_compositions(monkeypatch):
+    """[v2.1.14] openai P2 — a PARTIAL cross-index intersection must say
+    so: when some compositions fail to load while others succeed, the
+    "Presença em índices" note names the missing ones (a partial
+    intersection must never read as the full comparison); all loaded →
+    no extra note."""
+    import webui.services.indexes as ixmod
+
+    def _summ():
+        return {"status": "ok", "indices": [
+            {"code": "IBOV", "name": "Ibovespa", "active": True,
+             "constituent_count": 2, "last_date": "2026-12-01"},
+            {"code": "SMLL", "name": "Small Cap", "active": True,
+             "constituent_count": 2, "last_date": "2026-12-01"},
+        ]}
+
+    _cons = [
+        {"ticker": "PETR4", "company_name": "Petrobras", "rank": 1,
+         "type": "ON", "theorical_qty": 1, "participation": 5.0},
+        {"ticker": "VALE3", "company_name": "Vale", "rank": 2,
+         "type": "ON", "theorical_qty": 1, "participation": 4.0},
+    ]
+
+    monkeypatch.setattr(ixmod, "_summary", _summ)
+
+    def _half(code):
+        if code == "IBOV":
+            return {"status": "ok", "constituents": _cons}
+        return {"_error": "no composition"}
+
+    monkeypatch.setattr(ixmod, "_index_data", _half)
+    cross = [s for s in ixmod.IndexesService().overview()["sections"]
+             if s["title"] == "Presença em índices"][0]
+    assert "CARREGADOS" in cross["note"]
+    assert "SMLL" in cross["note"]
+
+    # every composition loads → the note stays silent about it
+    monkeypatch.setattr(ixmod, "_index_data",
+                        lambda code: {"status": "ok",
+                                     "constituents": _cons})
+    cross2 = [s for s in ixmod.IndexesService().overview()["sections"]
+              if s["title"] == "Presença em índices"][0]
+    assert "CARREGADOS" not in cross2["note"]

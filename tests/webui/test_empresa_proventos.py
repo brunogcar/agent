@@ -405,8 +405,19 @@ def test_pick_class_row_reads_the_full_suffix():
     for suffix in ("4", "5", "6", "7", "8"):
         assert ProventosService._pick_class_row(
             rows, f"TEST{suffix}") is rows[1], suffix
-    # 11 = UNIT → the documented highest-rate fallback, never ON
-    assert ProventosService._pick_class_row(rows, "BBSE11") is rows[2]
+    # [v2.1.14] deepseek 2 — 11 = UNIT with an OR+PR pair and no UN row
+    # → the COMBINED row (rate_on + rate_pn = 1,00 + 2,00 = 3,00, the
+    # standard 1 ON + 1 PN composition; the disclosure rides remarks).
+    # The old rule kept the highest single rate (rows[2], the ZZ tail).
+    combined = ProventosService._pick_class_row(rows, "BBSE11")
+    assert combined is not rows[2]
+    assert combined["rate"] == pytest.approx(3.0)
+    assert "1 ON + 1 PN" in combined["remarks"]
+    # a unit whose group carries B3's OWN unit row (ISIN …UN) keeps it —
+    # the source of truth beats the combine
+    unit_rows = _cls_rows() + [{"isin_code": "BRXXXXACNUN1", "rate": 2.50}]
+    assert ProventosService._pick_class_row(
+        unit_rows, "BBSE11")["isin_code"] == "BRXXXXACNUN1"
     # no digit → fallback
     assert ProventosService._pick_class_row(rows, "TEST") is rows[2]
 
@@ -536,7 +547,10 @@ def test_anual_yoy_compares_with_the_previous_calendar_year():
     stays "—" (mistral 1 + deepseek 4 — a running total never compares
     against a full year); the fixture's years all sit in the past/future
     so only the newest of them wears the flag when it IS the current
-    year — here the tests use year+1 (future) so no flag fires."""
+    year — here the tests use year+1 (future) so no flag fires.
+    [v2.1.14] the FIRST recorded year (events from June) now reads its
+    own COVERAGE flag "(parcial — dados a partir de jun/…)" — the
+    source's window starts there, not the payer's calendar."""
     from webui.services.proventos import ProventosService
     import time as _t
     svc = ProventosService()
@@ -551,13 +565,15 @@ def test_anual_yoy_compares_with_the_previous_calendar_year():
     res = svc.anual("TEST4")
     tbl = res["sections"][0]
     by_year = {r[0]: r for r in tbl["rows"]}
+    # [v2.1.14] the oldest year's key wears the coverage flag (its
+    # first event lands in June — the window's edge)
+    oldest = by_year[f"{year - 2} (parcial — dados a partir de jun/{year - 2})"]
+    assert oldest[6] == "—"          # no previous → still no YoY
     # newest first, delta vs the PREVIOUS calendar year (3.00 vs 2.00
     # → 50%; 2.00 vs 1.00 → 100% — the old code read −33%/+100% the
     # other way around, comparing with the NEWER year)
     assert by_year[str(year)][6] == "50,00%"
     assert by_year[str(year - 1)][6] == "100,00%"
-    # the oldest year has no previous → "—"
-    assert by_year[str(year - 2)][6] == "—"
 
 
 def test_anual_current_year_is_parcial_with_no_yoy():
@@ -973,7 +989,10 @@ def test_v212_mensal_history_value_twin(monkeypatch):
     # (that month rides a None — an honest gap, never a fake zero)
     real = {"count": 2_000_000}
 
-    def _shares(tk, ref):
+    # [v2.1.14] the class lane: TEST13 ends in '3' → _event_value asks
+    # for the ON count (shares_at(tk, ref, "on")) — the fake accepts
+    # the class arg (the [v2.1.14] 3-arg engine signature).
+    def _shares(tk, ref, share_class=None):
         return real["count"] if ref and ref >= f"{y}-01-01" else None
     monkeypatch.setattr(
         "skills.cvm.calculations.engines.shares.shares_at", _shares)
@@ -1516,3 +1535,474 @@ class TestPartialYearDelta:
         assert sec["rows"][1][0] == str(_d.today().year - 1)
         assert sec["rows"][1][6] == "100,00%"   # the pct spec has no sign
 
+
+
+# ══════════════════════════════════════════════════════════════════════
+# [v2.1.14] THE MERCADO → PROVENTOS POLISH ROUND
+# (openai P2 x3: the honest per-event DPA labels, the calendar axis and
+# the Último Pagamento fallback + the roadmap BDRX seed disclosure)
+# ══════════════════════════════════════════════════════════════════════
+
+# Two B3 natives (no *34) — the Visão Geral's own slice of the agenda.
+_DIV_NATIVES = [
+    {"ticker": "PETR4", "tipo": "Dividendo", "value": 1.0,
+     "record_date": "2026-11-05", "ex_date": "2026-11-10",
+     "payment_date": "2026-11-20"},
+    {"ticker": "VALE3", "tipo": "JCP", "value": 0.5,
+     "record_date": "2026-11-06", "ex_date": "2026-11-12",
+     "payment_date": "2026-11-25"},
+]
+
+
+class TestDividendosV2114:
+
+    def test_kpi_label_says_soma_de_dpa(self, monkeypatch):
+        """[v2.1.14] openai P2 — "Valor Total" summed per-share amounts
+        across events and read as cash: the label now says what it sums
+        (DPA por evento), and the tooltip keeps the per-share warning."""
+        import webui.services.dividendos as dmod
+        monkeypatch.setattr(dmod, "_agenda", lambda: list(_DIV_NATIVES))
+        import skills._freshness as fr
+        monkeypatch.setattr(fr, "get_freshness",
+                            lambda: {"ddm-dividends":
+                                     "2026-11-29T17:50:18"})
+        out = dmod.DividendosService().overview()
+        labels = [k["label"] for k in out["kpis"]]
+        assert "Soma de DPA (por evento)" in labels
+        assert "Valor Total" not in labels
+        k = [x for x in out["kpis"]
+             if x["label"] == "Soma de DPA (por evento)"][0]
+        assert "não se somam em caixa" in k["tooltip"]
+        # the freshness line: the freshest DDM record (registro) date +
+        # the last sync stamp (the juros template)
+        assert "DDM Dividendos" in out["freshness"]
+        assert "06/11/2026" in out["freshness"]
+        assert "29/11 17:50" in out["freshness"]
+
+    def test_calendar_axis_sums_dpa_per_share(self, monkeypatch):
+        """[v2.1.14] openai P2 — the daily bars SUM per-share amounts
+        across securities (DPA somado do dia), never cash paid: the
+        y-axis says what it measures."""
+        import webui.services.dividendos as dmod
+        monkeypatch.setattr(dmod, "_agenda", lambda: list(_DIV_NATIVES))
+        out = dmod.DividendosService().calendario()
+        chart = [s for s in out["sections"] if s["type"] == "chart"][0]
+        y = chart["chart_data"]["options"]["scales"]["y"]
+        assert y["title"]["text"] == "Soma de DPA (R$/ação)"
+
+    def test_ultimo_pagamento_fallback_when_no_upcoming(self, monkeypatch):
+        """[v2.1.14] openai P2 — with NO future dates left in the
+        window, days[-1] is the LAST day with an event (a paid one): the
+        KPI says "Último Pagamento" + the honest tooltip; a future-carrying
+        agenda keeps the "Próximo" label."""
+        import webui.services.dividendos as dmod
+        # far-past payments only → upcoming is empty
+        past = [dict(_DIV_NATIVES[0], payment_date="2020-01-10"),
+                dict(_DIV_NATIVES[1], payment_date="2020-02-15")]
+        monkeypatch.setattr(dmod, "_agenda", lambda: past)
+        k0 = dmod.DividendosService().calendario()["kpis"][0]
+        assert k0["label"] == "Último Pagamento"
+        assert "Sem pagamentos futuros na agenda" in k0["tooltip"]
+        assert k0["value"] == "15/02/2020"          # the LAST paid day
+        # upcoming exists → the plain "Próximo" label stays
+        future = [dict(_DIV_NATIVES[0], payment_date="2099-01-10")]
+        monkeypatch.setattr(dmod, "_agenda", lambda: future)
+        k0 = dmod.DividendosService().calendario()["kpis"][0]
+        assert k0["label"] == "Próximo Pagamento"
+        assert "Sem pagamentos futuros" not in k0["tooltip"]
+
+    def test_bdrs_carries_the_bdrx_seed_note(self, monkeypatch):
+        """[v2.1.14] roadmap BDRX — the BDRs subtab SAYS the coverage
+        state: the seed count when the index read answers (the agenda
+        covers the BDRX constituents), the softer "already-synced only"
+        when it doesn't."""
+        import webui.services.dividendos as dmod
+        agenda = list(_DIV_NATIVES) + [
+            {"ticker": "AAPL34", "tipo": "Dividendo", "value": 1.70,
+             "record_date": "2026-11-01", "ex_date": "2026-11-05",
+             "payment_date": "2026-11-15", "source": "b3"}]
+        monkeypatch.setattr(dmod, "_agenda", lambda: agenda)
+        # the seed answers: the count rides the agenda table's note
+        monkeypatch.setattr(
+            "data_sources.b3.dividends.sync_engine._bdrx_tickers",
+            lambda: ["AAPL34", "MSFT34"])
+        out = dmod.DividendosService().bdrs()
+        tbl = [s for s in out["sections"] if s["type"] == "table"][0]
+        assert "Semente BDRX: 2 tickers" in tbl["note"]
+        assert "Soma de DPA (BDR)" in [k["label"] for k in out["kpis"]]
+        # the seed read is down but the agenda HAS BDRs → the softer note
+        monkeypatch.setattr(
+            "data_sources.b3.dividends.sync_engine._bdrx_tickers",
+            lambda: [])
+        out2 = dmod.DividendosService().bdrs()
+        tbl2 = [s for s in out2["sections"] if s["type"] == "table"][0]
+        assert "BDRX indisponível neste momento" in tbl2["note"]
+
+    def test_bdrs_empty_agenda_names_the_blind_seed(self, monkeypatch):
+        """[v2.1.14] roadmap BDRX — an empty BDR agenda AND an empty
+        seed: the degradation message says the next sync may STILL miss
+        the universe (the honest "coverage may be incomplete")."""
+        import webui.services.dividendos as dmod
+        monkeypatch.setattr(dmod, "_agenda", lambda: list(_DIV_NATIVES))
+        monkeypatch.setattr(
+            "data_sources.b3.dividends.sync_engine._bdrx_tickers",
+            lambda: [])
+        out = dmod.DividendosService().bdrs()
+        assert "Sem BDRs na agenda atual" in out["_error"]
+        assert ("BDRX indisponível — sem os constituintes"
+                in out["_error"])
+        # the seed answering keeps the original message (the window is
+        # the why, not the coverage)
+        monkeypatch.setattr(
+            "data_sources.b3.dividends.sync_engine._bdrx_tickers",
+            lambda: ["AAPL34"])
+        out2 = dmod.DividendosService().bdrs()
+        assert "Sem BDRs na agenda atual" in out2["_error"]
+        assert "cobertura BDR pode estar incompleta" not in out2["_error"]
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.1.14] THE NUMERICAL-INTEGRITY ROUND — split-adjusted DPA, the rest ≠
+# renda split, the unit combine on the events path, the DDM enrichment of a
+# B3-null rate, the _event_value class basis and the consistência coverage
+# note.
+# ════════════════════════════════════════════════════════════════════════════
+
+from tests.webui.conftest import _seed_b3_events  # noqa: E402  (already imported — kept for the local seeders below)
+
+
+def _seed_b3_stock_dividends(tmp_path, monkeypatch, rows):
+    """[v2.1.14] A tiny b3 dividends.db carrying stock_dividends rows —
+    the split chain's own seeder ((label, approved, ldp, factor) tuples;
+    the conftest kit creates only cash_dividends)."""
+    p = tmp_path / "b3-dividends-sd.db"
+    conn = sqlite3.connect(p)
+    conn.row_factory = sqlite3.Row
+    conn.execute("""CREATE TABLE stock_dividends (
+        ticker TEXT, label TEXT, isin_code TEXT, approved_on TEXT,
+        last_date_prior TEXT, factor REAL, asset_issued TEXT,
+        remarks TEXT)""")
+    conn.executemany(
+        "INSERT INTO stock_dividends (ticker, label, isin_code, "
+        "approved_on, last_date_prior, factor, asset_issued, remarks) "
+        "VALUES (?,?,?,?,?,?,?,?)", rows)
+    conn.commit()
+    conn.close()
+
+    import data_sources.b3.dividends.catalog as b3cat
+
+    def _connect(read_only=True):
+        c = sqlite3.connect(p)
+        c.row_factory = sqlite3.Row
+        return c
+
+    monkeypatch.setattr(b3cat, "connect", _connect)
+    # the chain caches per ticker per process — every test re-seeds its
+    # own rows, so the cache must read them afresh
+    from webui.services import proventos as _ps
+    _ps._SPLIT_FACTOR_CACHE.clear()
+    return p
+
+
+def test_v2114_split_adjusted_rate_chain(tmp_path, monkeypatch):
+    """[v2.1.14] openai P0 — the split chain: a position-DOUBLING split
+    (B3 percent form: factor 100) with ex-date AFTER the dividend halves
+    the adjusted rate (the dividend was paid on pre-split shares); a
+    split BEFORE the ex-date does NOT (the rate is already on the
+    post-split count); the grupamento 0,01 (the direct-ratio form,
+    100→1) multiplies the adjusted rate ×100; the per-ISIN duplicate
+    rows fold (the chain compounds ONCE, not per row); the as_of bound
+    keeps a LATER split from discounting a year-end-bounded read."""
+    _seed_b3_stock_dividends(tmp_path, monkeypatch, [
+        # SPLT4: the doubling split ex 2024-06-01 — TWICE (the ON + PN
+        # ISIN twins under the same ticker) + a pre-2023 bonificação
+        # +33,33% (percent form) — both compound
+        ("SPLT4", "DESDOBRAMENTO", "BRSPLACNOR1", "2024-05-01",
+         "2024-06-01", 100.0, "BRSPLACNOR1", ""),
+        ("SPLT4", "DESDOBRAMENTO", "BRSPLACNPR1", "2024-05-01",
+         "2024-06-01", 100.0, "BRSPLACNPR1", ""),
+        ("SPLT4", "BONIFICACAO", "BRSPLACNOR1", "2022-05-01",
+         "2022-06-01", 33.333333333, "BRSPLACNOR1", ""),
+        # the redemption family — NEVER enters the chain
+        ("SPLT4", "RESG TOTAL RV", "BRSPLACNOR1", "2023-01-01",
+         "2023-02-01", 100.0, "BRSPLACNOR1", ""),
+        # GRUP4: the 100→1 grupamento (direct ratio), ex 2026-06-01
+        ("GRUP4", "GRUPAMENTO", "BRGRUPCNOR1", "2026-05-01",
+         "2026-06-01", 0.01, "BRGRUPCNOR1", ""),
+    ])
+    from webui.services.proventos import (
+        _split_factor_chain, _split_adjusted_rate)
+
+    # the chains themselves: the deduped multipliers in date order (the
+    # per-ISIN twins fold; the redemption row never rides)
+    assert _split_factor_chain("SPLT4") == [
+        ("2022-06-01", pytest.approx(1.3333333333)),
+        ("2024-06-01", pytest.approx(2.0)),
+    ]
+    assert _split_factor_chain("GRUP4") == [("2026-06-01", pytest.approx(0.01))]
+
+    # a dividend BEFORE the 2:1 split halves on today's count
+    assert _split_adjusted_rate("SPLT4", "2024-01-15", 2.00) == \
+        pytest.approx(1.00)
+    # a dividend AFTER it rides the empty chain (no-op)
+    assert _split_adjusted_rate("SPLT4", "2024-09-15", 2.00) == 2.00
+    # before BOTH the split and the +33,33% bonus: 2,00 ÷ 2 ÷ 1,3333
+    assert _split_adjusted_rate("SPLT4", "2021-01-15", 2.00) == \
+        pytest.approx(0.75)
+    # the grupamento (100→1): a pre-grupamento rate ×100 on today's
+    # count; a post-grupamento rate rides the empty chain
+    assert _split_adjusted_rate("GRUP4", "2025-01-15", 0.02) == \
+        pytest.approx(2.00)
+    assert _split_adjusted_rate("GRUP4", "2026-09-15", 2.00) == 2.00
+    # as_of BOUND: a 2023 read of SPLT4 sees ONLY the chain up to
+    # 2023-12-31 (the 2024 split must not discount it)
+    assert _split_adjusted_rate("SPLT4", "2022-01-15", 1.3333333333,
+                                as_of="2023-12-31") == \
+        pytest.approx(1.0)
+    # no rate / no anchor → the raw value stays (never an invented adj.)
+    assert _split_adjusted_rate("SPLT4", "2024-01-15", None) is None
+    assert _split_adjusted_rate("SPLT4", "", 2.00) == 2.00
+
+
+def test_v2114_anual_reads_the_split_adjusted_totals(tmp_path, monkeypatch):
+    """[v2.1.14] The anual table's per-year cells + Δ% + the stacked
+    composition ride the ADJUSTED rates (one comparable basis across
+    years), and the table note discloses it."""
+    import time as _t
+    year = date.today().year + 3
+    _seed_b3_stock_dividends(tmp_path, monkeypatch, [
+        # the doubling split BETWEEN the two event years
+        ("SPLT4", "DESDOBRAMENTO", "BRSPLACNOR1", f"{year - 1}-05-01",
+         f"{year - 1}-06-01", 100.0, "BRSPLACNOR1", ""),
+    ])
+    from webui.services.proventos import ProventosService
+    svc = ProventosService()
+    # year-2: two R$ 1,00 dividends PRE-split (→ 0,50 each adjusted,
+    # total 1,00); year-1: one R$ 1,00 POST-split (total 1,00). The
+    # adjusted Δ% reads 0,00% — the RAW read would show R$ 2,00 and
+    # −50,00% (a fake cut invented by the share-count change).
+    events = [_prov_event(f"{year - 2}-03-10", f"{year - 2}-03-30", 1.0),
+              _prov_event(f"{year - 2}-09-10", f"{year - 2}-09-30", 1.0),
+              _prov_event(f"{year - 1}-09-10", f"{year - 1}-09-30", 1.0)]
+    svc._events_cache["SPLT4"] = (_t.monotonic(), events)
+    svc._price_map = lambda *a, **k: ([], [])
+    res = svc.anual("SPLT4")
+    tbl = res["sections"][0]
+    by_year = {r[0]: r for r in tbl["rows"]}
+    # [v2.1.14] the first recorded year (first event in March) wears the
+    # COVERAGE flag — the same label rule the yoy test pins
+    y_first = f"{year - 2} (parcial — dados a partir de mar/{year - 2})"
+    assert by_year[y_first][5]["text"] == "R$ 1,000000"
+    assert by_year[str(year - 1)][5]["text"] == "R$ 1,000000"
+    assert by_year[str(year - 1)][6] == "0,00%"
+    # the note discloses the basis
+    assert "DPA ajustado por desdobramentos/grupamentos" in tbl["note"]
+    # the stacked composition rides the same basis (both years 1,00)
+    comp = next(s for s in res["sections"] if s.get("type") == "chart"
+                and "Composição Anual" in s["title"])
+    ds = {d["label"]: d["data"] for d in
+          comp["chart_data"]["data"]["datasets"]}
+    assert ds["Dividendo"][0] == pytest.approx(1.0)   # year-2 adjusted
+    assert ds["Dividendo"][1] == pytest.approx(1.0)   # year-1
+
+
+def test_v2114_rest_excluded_from_ttm_income_and_payout(monkeypatch):
+    """[v2.1.14] Restituição ≠ renda: the TTM card / yield / payout read
+    INCOME ONLY (a rest-heavy window used to fabricate payout > 100%);
+    the "Restituição 12M" card rides beside with the excluded cash; the
+    sazonalidade (cash planning) keeps ALL types; the year-end YIELD
+    excludes rest too (a yield on returned capital is not a yield)."""
+    from datetime import timedelta
+    import time as _t
+    from webui.services.proventos import ProventosService
+    svc = ProventosService()
+    today = date.today()
+    rest_ev = _prov_event((today - timedelta(days=100)).isoformat(),
+                          (today - timedelta(days=90)).isoformat(), 5.00)
+    rest_ev["type"], rest_ev["type_key"] = \
+        "Restituição de Capital", "rest"
+    div_ev = _prov_event((today - timedelta(days=80)).isoformat(),
+                         (today - timedelta(days=70)).isoformat(), 1.00)
+    for e in (rest_ev, div_ev):
+        e["event_date"] = e["ex_date"]
+    svc._events_cache["RSTT4"] = (_t.monotonic(), [rest_ev, div_ev])
+    svc._price_map = lambda *a, **k: ([], [])
+    monkeypatch.setattr(
+        "skills.cvm.calculations.engines.price.price_at",
+        lambda tk, d: 20.0)
+    # LPA (12M) = 10 ÷ 10 shares = R$ 1,00 → payout = income ÷ 1,00
+    monkeypatch.setattr(
+        "skills.cvm.calculations.engines.dre.earnings.ttm_earnings_at",
+        lambda tk, d: 10.0)
+    monkeypatch.setattr(
+        "skills.cvm.calculations.engines.shares.shares_at",
+        lambda tk, d, share_class=None: 10)
+
+    res = svc.overview("RSTT4")
+    by_label = {k["label"]: k for k in res["kpis"]}
+    # INCOME ONLY: 1,00 (the 5,00 rest stays out); yield 1,00 ÷ 20,00
+    assert by_label["Proventos 12M (data-ex)"]["value"] == "R$ 1,00"
+    assert by_label["Yield de Proventos (12M)"]["value"] == "5,00%"
+    # payout 100% — with the rest wrongly inside it would read 600%
+    assert by_label["Payout (TTM)"]["value"] == "100,00%"
+    # the "Restituição 12M" card rides BESIDE the income card
+    labels = [k["label"] for k in res["kpis"]]
+    assert "Restituição 12M (data-ex)" in labels
+    assert labels.index("Restituição 12M (data-ex)") == \
+        labels.index("Proventos 12M (data-ex)") + 1
+    assert by_label["Restituição 12M (data-ex)"]["value"] == "R$ 5,00"
+
+    # the sazonalidade (cash planning) keeps ALL types — the R$ VALUE
+    # chart (the shares fake answers 10) stacks the rest in: the
+    # Dividendo bucket carries 10,00 (1,00 × 10 ações) and the
+    # Restituição bucket 50,00 (5,00 × 10) — the rest NEVER vanishes
+    # from the cash view
+    saz = next(s for s in res["sections"] if s.get("type") == "chart"
+               and s["title"].startswith("Sazonalidade"))
+    ds = {d["label"]: d["data"] for d in
+          saz["chart_data"]["data"]["datasets"]}
+    assert sum(v for v in ds["Dividendo"] if v) == pytest.approx(10.0)
+    assert sum(v for v in ds["Restituição"] if v) == pytest.approx(50.0)
+
+    # the year-end YIELD excludes rest: 1,00 ÷ 10,00 (not 6,00 ÷ 10,00)
+    yld = svc._year_end_yield(
+        [dict(rest_ev, year=today.year), dict(div_ev, year=today.year)],
+        [f"{today.year}-12-31"], [10.0], today.year, ticker="RSTT4")
+    assert yld == pytest.approx(0.10)
+
+
+def test_v2114_unit_combines_class_rates_on_the_events_path(
+        tmp_path, monkeypatch):
+    """[v2.1.14] deepseek 2 — a …11 ticker whose group carries the two
+    CLASS rows (no UN row) combines even when the rates are EQUAL (the
+    common case: 1,00 ON + 1,00 PN = 2,00 per unit); the disclosure
+    rides the event's remarks."""
+    _seed_b3_events(tmp_path, monkeypatch, [
+        # the SAME event under the two class ISINs, EQUAL rates (the
+        # class marker sits at ISIN [9:11] — the 12-char codes: root
+        # padded so 'OR'/'PR' land at 9–10)
+        ("UNT11", "DIVIDENDO", "BRUNTTACNOR1", "2026-04-10",
+         "2026-05-02", 1.00, "", "2026-05-30", ""),
+        ("UNT11", "DIVIDENDO", "BRUNTTACNPR1", "2026-04-10",
+         "2026-05-02", 1.00, "", "2026-05-30", ""),
+    ])
+    from webui.services.proventos import ProventosService
+    monkeypatch.setattr(
+        ProventosService, "_price_map",
+        staticmethod(lambda tk, a, b: ([], [])))
+    svc = ProventosService()
+    events = svc._fetch_events("UNT11")
+    # ONE event, the combined unit rate (the old equal-rate path kept
+    # grp[0] and understated the unit 2×)
+    assert len(events) == 1
+    assert events[0]["rate"] == pytest.approx(2.00)
+    assert "1 ON + 1 PN" in events[0]["remarks"]
+    assert events[0]["classes"] == 1
+
+
+def test_v2114_ddm_enriches_a_b3_null_rate(tmp_path, monkeypatch):
+    """[v2.1.14] openai P1 1.4 — a B3 twin carrying NO rate + a DDM row
+    that HAS one: the B3 row is ENRICHED (rate + yield-at-ex + the
+    provenance remark) instead of both being discarded; the collision
+    rule otherwise stays (a true duplicate still drops the DDM row)."""
+    p = tmp_path / "ddm-dividends.db"
+    dconn = sqlite3.connect(p)
+    dconn.executescript(DDM_SCHEMA)
+    # (a) the ENRICH twin: the B3 JCP row has rate NULL; (b) a true
+    # duplicate of the B3 Dividendo row (same type, ±1 day, same rate)
+    dconn.executemany(
+        "INSERT INTO dividends (ticker, tipo, value, record_date, "
+        "ex_date, payment_date, synced_at) VALUES (?,?,?,?,?,?,?)",
+        [("PETR4", "JCP", 0.90, "2026-06-04", "2026-06-05",
+          "2026-06-30", "2026-11-01"),
+         ("PETR4", "Dividendo", 1.10, "2026-05-01", "2026-05-02",
+          "2026-05-30", "2026-11-01")])
+    dconn.commit()
+    dconn.close()
+
+    import data_sources.ddm.dividends.catalog as ddm_cat
+
+    def _ddm_connect(read_only=True):
+        c = sqlite3.connect(p)
+        c.row_factory = sqlite3.Row
+        return c
+
+    monkeypatch.setattr(ddm_cat, "connect", _ddm_connect)
+
+    _seed_b3_events(tmp_path, monkeypatch, [
+        # the rate-less B3 JCP twin (B3 knows the event, not the value)
+        ("PETR4", "JRS CAP PROPRIO", "BRPETRACNPR6", "2026-05-10",
+         "2026-06-04", None, "", "2026-06-30", ""),
+        # the valued B3 Dividendo (the DDM duplicate drops against it)
+        ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-04-10",
+         "2026-05-02", 1.10, "", "2026-05-30", ""),
+    ])
+    from webui.services.proventos import ProventosService
+    monkeypatch.setattr(
+        ProventosService, "_price_map",
+        staticmethod(lambda tk, a, b: (["2026-06-01"], [10.0])))
+    svc = ProventosService()
+    events = svc._fetch_events("PETR4")
+    by_type = {(e["type"], e["ex_date"]): e for e in events}
+    assert len(events) == 2
+    # (a) the B3 JCP twin GAINED the DDM rate (source stays b3 — the
+    # approved_on/remarks/class detail survive) + its yield-at-ex
+    jcp = by_type[("JCP", "2026-06-04")]
+    assert jcp["rate"] == pytest.approx(0.90)
+    assert jcp["source"] == "b3"
+    assert jcp["yield_ex"] == pytest.approx(0.09)   # 0,90 ÷ 10,00
+    assert "Dados de Mercado" in jcp["remarks"]
+    # (b) the true duplicate still drops (ONE Dividendo, B3's own rate)
+    assert by_type[("Dividendo", "2026-05-02")]["rate"] == \
+        pytest.approx(1.10)
+
+
+def test_v2114_event_value_passes_the_class_suffix(monkeypatch):
+    """[v2.1.14] _event_value asks the shares engine for the TICKER'S OWN
+    class count — …3 → "on", …4–…8 → "pn", …11/letters → the issuer-wide
+    basis (the 2-arg call) — a class rate × issuer-wide shares overstated
+    the R$ total ~3×."""
+    import skills.cvm.calculations.engines.shares as shares_mod
+    from webui.services.proventos import ProventosService
+    calls = []
+
+    def _spy(tk, ref, share_class=None):
+        calls.append((tk, ref, share_class))
+        return 100
+
+    monkeypatch.setattr(shares_mod, "shares_at", _spy)
+    svc = ProventosService()
+    ev = {"rate": 2.0, "ex_date": "2026-06-01", "event_date": "2026-06-01"}
+    assert svc._event_value("PETR4", ev) == 200.0
+    assert calls[-1] == ("PETR4", "2026-06-01", "pn")
+    assert svc._event_value("PETR3", ev) == 200.0
+    assert calls[-1] == ("PETR3", "2026-06-01", "on")
+    assert svc._event_value("KLBN7", ev) == 200.0      # PNC → pn
+    assert calls[-1] == ("KLBN7", "2026-06-01", "pn")
+    # units/ETFs/FIIs (…11) and letter tails keep the issuer-wide basis
+    assert svc._event_value("TAEE11", ev) == 200.0
+    assert calls[-1] == ("TAEE11", "2026-06-01", None)
+    assert svc._event_value("TEST", ev) == 200.0
+    assert calls[-1] == ("TEST", "2026-06-01", None)
+
+
+def test_v2114_consistencia_partial_year_coverage_note():
+    """[v2.1.14] The consistência card names the FIRST recorded year's
+    coverage edge ("2023 parcial — dados a partir de mar/2023") — a CAGR
+    whose base year is 2023-with-10-months overstates the growth; a
+    mid-history year with a late first event (2024's fevereiro) is just
+    cadence and never flags; a January start never flags."""
+    from webui.services.proventos import ProventosService
+    cons = ProventosService._consistencia(
+        {2023: 1.0, 2024: 2.0, 2025: 2.0}, [2023, 2024, 2025],
+        {"div": 5.0, "jcp": 0.0},
+        first_event_month={2023: 3, 2024: 2, 2025: 1})
+    assert cons is not None
+    # the coverage note rides the nums line (the client's chip strip)
+    assert "2023 parcial — dados a partir de mar/2023" in cons["nums"]
+    assert not any("2024 parcial" in n for n in cons["nums"])
+    # a January edge never flags (the window genuinely covers the year)
+    cons2 = ProventosService._consistencia(
+        {2023: 1.0, 2024: 2.0}, [2023, 2024], {"div": 3.0},
+        first_event_month={2023: 1, 2024: 1})
+    assert not any("parcial" in n for n in cons2["nums"])

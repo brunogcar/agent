@@ -576,6 +576,23 @@ def cash_ledger(scope: str, offline: bool = False) -> dict[str, Any]:
         "ok": True,
         "movements": funds_out,
         "balance_today": round(cash, 2),
+        # [v2.1.14] PER-ACCOUNT BALANCES (the account-level cash
+        # projection's starting lanes — roadmap "Account-level cash
+        # projection", the projection's omission #1): ``acc_cash`` is
+        # the per-account running balance the walk above already
+        # maintains, but the payload only ever shipped the consolidated
+        # sum — so cash_projection's 90-day walk started from ONE
+        # scalar and account A's cash silently funded account B's
+        # scheduled purchase. The projection now starts each account's
+        # walk from its OWN lane. Only accounts WITH movements get a
+        # key (a zero-activity account has no lane — the caller
+        # defaults it to 0.0); ``balance_today`` stays the
+        # consolidated sum for every existing consumer.
+        "accounts": {aid: round(v, 2) for aid, v in sorted(acc_cash.items())},
+        # the same lanes' names, trivially from the same snapshot — so
+        # consumers label per-account rows/lines without a second read.
+        "account_names": {a["id"]: str(a.get("name") or a["id"])
+                          for a in accounts},
         "balance_at": balance_at,
         "totals": {k: round(v, 2) for k, v in totals.items()},
         "implicit": {d: round(v, 2) for d, v in sorted(implicit.items())},
@@ -668,6 +685,19 @@ def funds_report(scope: str) -> dict[str, Any]:
 #    walk (the IR month table's OPEN months), TTL-cached so the Painel
 #    grid never replays the IR walk per build (the v2.1.8 lesson — the
 #    DARF card left over exactly that).
+#    [v2.1.14] ACCOUNT-LEVEL WALK (roadmap "Account-level cash
+#    projection" — openai's v2.1.10 review, "the projection's two
+#    omissions"): (1) the walk ran over ONE consolidated scalar, so
+#    account A's cash silently funded account B's scheduled purchase —
+#    each account now walks its OWN lane from its own ledger balance
+#    (cash_ledger's new ``accounts`` map) and the overdraft warning
+#    reads the MINIMUM ACCOUNT balance (the consolidated curve/chart/
+#    events/KPIs stay exactly as they were — the per-account lines ride
+#    NEW payload fields); (2) the dated-dividend step skipped every
+#    qty ≤ 0, so a SHORT position's distribution debit never appeared —
+#    quantities are now PER-ACCOUNT and SIGNED, mirroring the ledger's
+#    own _dividend_cashflows (a short held at the data com PAYS the
+#    distribution; the debit books on that account's walk).
 
 _PROJECTION_DAYS = 90
 
@@ -740,6 +770,21 @@ def cash_projection(scope: str, days: int = 90,
     comment). Returns the day-by-day curve, the dated events, the
     minimum balance + its date and the 90-day end balance.
 
+    [v2.1.14] ACCOUNT-LEVEL WALK: the same day-by-day walk now runs
+    PER ACCOUNT (each account starts from its own cash_ledger lane)
+    beside the consolidated curve — the payload adds ``per_account``
+    (one row per account), ``overdraft_account``/``warning_br`` (the
+    WORST account when any lane dips below zero — the consolidated
+    curve can stay positive while one account is deep in overdraft)
+    and ``chart_accounts`` (one line per account over the same date
+    grid). The ``overdraft`` flag reads the MINIMUM ACCOUNT balance
+    now (plus the consolidated minimum — the DARF case, see the walk)
+    so account A's cash can no longer silently fund account B's
+    scheduled purchase. The dated-dividend step books PER-ACCOUNT,
+    SIGNED quantities (a short held at the data com PAYS the
+    distribution — the debit lands on that account's walk), mirroring
+    the ledger's own _dividend_cashflows.
+
     [v2.1.13.1] ``offline=True`` BY DEFAULT — the v2.1.13 Painel
     💰-agenda card's stall report ("the grid never opened, 3 min"):
     the dividend walk rode ``events_for(offline=False)`` and fired
@@ -762,19 +807,56 @@ def cash_projection(scope: str, days: int = 90,
     account_ids = {a["id"] for a in accounts}
     led = cash_ledger(scope, offline=offline)
     balance = float(led.get("balance_today") or 0.0)
+    # [v2.1.14] the per-account lanes: each account's own 90-day walk
+    # starts from its OWN ledger lane (cash_ledger's ``accounts`` map —
+    # the acc_cash the ledger already maintained) instead of the
+    # consolidated scalar, so a scheduled buy on account A can only
+    # draw on A's cash. A zero-activity account has no lane in the
+    # map (no movements ever) — it starts at 0.0, the honest flat line.
+    led_accounts = led.get("accounts") or {}
+    acc_names = {a["id"]: str(a.get("name") or a["id"])
+                 for a in accounts}
+    acc_start: dict[str, float] = {
+        a["id"]: float(led_accounts.get(a["id"]) or 0.0)
+        for a in accounts}
 
     today = date.today()
     days = max(1, min(365, int(days or _PROJECTION_DAYS)))
     horizon = today + timedelta(days=days)
-    # (iso date, signed cash, label, estimated?)
-    events: list[tuple[str, float, str, bool]] = []
+    # (iso date, signed cash, label, estimated?, allocs, all_accounts)
+    #   allocs      — {account_id: signed}: the per-account lanes this
+    #                  event's cash hits (the SPLIT of the same money,
+    #                  never extra money — the consolidated walk books
+    #                  the full ``signed`` exactly as before);
+    #   all_accounts — a PORTFOLIO-LEVEL event (no account lane): it
+    #                  rides the consolidated walk once AND every
+    #                  account's walk (the account-less-recurrence
+    #                  convention below);
+    #   allocs == {} — a CONSOLIDATED-ONLY event (the DARF debit: a
+    #                  user-level IR obligation with no account).
+    events: list[tuple[str, float, str, bool,
+                       dict[str, float] | None, bool]] = []
 
     # ── 1. the recurrence sweep (funds + scheduled buys/sells) ─────────
     for r in snap.get("recurrences", []):
         if not r.get("enabled", True):
             continue
-        if r.get("account_id") not in account_ids:
+        # [v2.1.14] the account filter: a rule on an account OUT of this
+        # scope stays out (the old behavior — recurrences carry their
+        # account at creation and the materializer books on it). A
+        # rule with NO account cannot come from the CRUD (its own
+        # _validate_recurrence refuses an empty account) nor from the
+        # materializer (an account-less rule stalls forever, never
+        # booking) — it can only live in hand-edited store JSON, and
+        # the projection rides it as a PORTFOLIO-LEVEL event: the
+        # consolidated walk books it once and EVERY account's walk
+        # carries it (the v2.1.14 convention for legacy specs without
+        # an account lane — a fund/tx without an account is a
+        # portfolio-level event).
+        r_acc = r.get("account_id") or None
+        if r_acc and r_acc not in account_ids:
             continue
+        all_acc = r_acc is None
         try:
             after = date.fromisoformat(r["last_done"]) \
                 if r.get("last_done") else (
@@ -818,7 +900,9 @@ def cash_projection(scope: str, days: int = 90,
                 signed = amt if r.get("fund_kind") == "deposit" else -amt
                 label = ("Aporte recorrente" if signed > 0
                          else "Retirada recorrente")
-                events.append((iso, signed, label, False))
+                events.append((iso, signed, label, False,
+                               None if all_acc else {r_acc: signed},
+                               all_acc))
             else:
                 try:
                     qty = float(r.get("quantity") or 0.0)
@@ -838,7 +922,9 @@ def cash_projection(scope: str, days: int = 90,
                 # branch carries (the label + the flag agree now).
                 if est_price:
                     label += " (estimado)"
-                events.append((iso, signed, label, est_price))
+                events.append((iso, signed, label, est_price,
+                               None if all_acc else {r_acc: signed},
+                               all_acc))
             after = occ
 
     # ── 2. the dated dividend receipts (the pending Agenda rows) ──────
@@ -846,28 +932,61 @@ def cash_projection(scope: str, days: int = 90,
     #      already-entitled ones (data com passada, JCP net of IRRF) are
     #      solid; the still-future data-com ones ride the current qty
     #      (estimated — honestly flagged).
+    #      [v2.1.14] PER-ACCOUNT + SIGNED (the projection's omission #2,
+    #      mirroring the ledger's own _dividend_cashflows): the qty is
+    #      read PER ACCOUNT — each account books its own credit/debit,
+    #      so a long in A and a short in B no longer net into one
+    #      consolidated number — and a NEGATIVE qty (a short held at
+    #      the data com) books a DEBIT on that account's walk: a short
+    #      position PAYS the distribution. The old two skips (the
+    #      ``qty > 1e-9`` liveness prefilter and the ``qty_at <= 1e-9``
+    #      walk skip) made every short's debit vanish from the
+    #      projection while the ledger booked it. The consolidated
+    #      row stays ONE event per (ticker, pagamento) carrying the
+    #      NET across accounts — the walk's old shape and number for
+    #      long books.
     try:
         txs = [t for t in snap["txs"]
                if t.get("account_id") in account_ids]
         tickers = sorted({t.get("ticker") for t in txs if t.get("ticker")})
-        held_qty: dict[str, float] = {}
-        for tk in tickers:
-            qty = 0.0
-            for acc in accounts:
-                acc_txs = [t for t in txs
-                           if t.get("account_id") == acc["id"]]
-                pos = svc._replay_for(acc["id"], acc_txs)[0].get(tk)
-                if pos:
-                    qty += pos["qty"]
-            if qty > 1e-9:
-                held_qty[tk] = qty
+        # each account's TODAY qty, SIGNED — the future-data-com basis
+        # and the liveness prefilter below.
+        acc_today: dict[str, dict[str, float]] = {}
+        for acc in accounts:
+            acc_txs = [t for t in txs
+                       if t.get("account_id") == acc["id"]]
+            if not acc_txs:
+                continue
+            pos = svc._replay_for(acc["id"], acc_txs)[0]
+            acc_today[acc["id"]] = {
+                tk: float(p.get("qty") or 0.0)
+                for tk, p in pos.items()
+                if abs(float(p.get("qty") or 0.0)) > 1e-9}
         from webui.services.portfolio_provents import \
             _events as _prov_events
-        for tk in sorted(held_qty):
+        from webui.services.portfolio_provents import _qty_at as _qat
+        for tk in tickers:
+            # liveness: some account still HELD the paper today —
+            # |qty|, because a short-only book is live too (the old
+            # positive-only prefilter is exactly what hid the shorts).
+            if not any(abs(q.get(tk, 0.0)) > 1e-9
+                       for q in acc_today.values()):
+                continue
             try:
                 evs = _prov_events(tk, offline=offline)
             except Exception:
                 continue
+            # the per-account ladders, ONCE per ticker (the same
+            # entitlement source _dividend_cashflows rides — the qty
+            # at the data com is this account's own run_qty).
+            acc_ladder: dict[str, tuple[list[dict], list[str]]] = {}
+            for acc in accounts:
+                acc_txs = [t for t in txs
+                           if t.get("account_id") == acc["id"]]
+                rows = svc._ticker_ladder(acc_txs, tk)
+                if rows:
+                    acc_ladder[acc["id"]] = (
+                        rows, [r_["date"] for r_ in rows])
             for ev in evs:
                 pay = str(ev.get("pay_date") or "")[:10]
                 ex = str(ev.get("ex_date") or "")[:10]
@@ -887,30 +1006,35 @@ def cash_projection(scope: str, days: int = 90,
                     tkey = "div"
                 # the qty at the DATA COM is the honest basis; a future
                 # data com rides TODAY's qty (estimated).
-                qty_at = None
-                if ex_d <= today:
-                    for acc in accounts:
-                        acc_txs = [t for t in txs
-                                   if t.get("account_id") == acc["id"]]
-                        rows = svc._ticker_ladder(acc_txs, tk)
-                        if rows:
-                            from webui.services.portfolio_provents import \
-                                _qty_at as _qat
-                            q0 = _qat(rows, [r_["date"] for r_ in rows], ex)
-                            qty_at = (qty_at or 0.0) + q0
-                if qty_at is None:
-                    qty_at = held_qty[tk]
-                    estimated = True
-                else:
-                    estimated = False
-                if qty_at <= 1e-9:
+                estimated = ex_d > today
+                allocs: dict[str, float] = {}
+                # every account rides — an account that held at the
+                # data com keeps its entitlement even after selling the
+                # position later (the ladder at the ex-date is the
+                # basis; the old walk summed exactly these lanes).
+                for acc in accounts:
+                    aid = acc["id"]
+                    if estimated:
+                        q = acc_today.get(aid, {}).get(tk, 0.0)
+                    else:
+                        lad = acc_ladder.get(aid)
+                        q = _qat(lad[0], lad[1], ex) if lad else 0.0
+                    if abs(q) < 1e-9:
+                        continue   # this account not entitled at the cum-date
+                    net_acc = float(rate) * q \
+                        * (0.85 if tkey == "jcp" else 1.0)
+                    if abs(net_acc) >= 1e-9:
+                        allocs[aid] = allocs.get(aid, 0.0) + net_acc
+                net = math.fsum(allocs.values())
+                if abs(net) < 1e-9:
+                    # nothing for the consolidated walk (the lanes' net
+                    # is zero — per-account debits/credits that cancel;
+                    # the old walk skipped the same case).
                     continue
-                gross = float(rate) * qty_at
-                net = gross * 0.85 if tkey == "jcp" else gross
                 events.append((pay, net,
                                f"Provento {tk}"
                                + (" (estimado)" if estimated else ""),
-                               estimated))
+                               estimated, allocs, False))
     except Exception:
         pass
 
@@ -918,6 +1042,13 @@ def cash_projection(scope: str, days: int = 90,
     #      A month with an open DARF bills on its due date (the last
     #      business day of the following month); the value reads the
     #      OPEN part (the paid registry + the payments' own ladder).
+    #      [v2.1.14] A DARF is a USER-level obligation — the IR month
+    #      table maps per USER, not per account, and no honest split
+    #      across the user's accounts exists — so it stays a
+    #      CONSOLIDATED-ONLY event (empty allocs: it rides the
+    #      consolidated walk, not any account lane). The per-account
+    #      rows/charts disclose it via notes when it lands.
+    darf_landed = False
     if include_darfs:
         try:
             for d in _open_darf_events():
@@ -933,24 +1064,46 @@ def cash_projection(scope: str, days: int = 90,
                 mm = f"{m_[5:7]}/{m_[:4]}" if len(m_) >= 7 else m_
                 who = (f" · {d['user']}" if d.get("user") else "")
                 events.append((iso, -float(d.get("value") or 0.0),
-                               f"DARF IR {mm}{who}", False))
+                               f"DARF IR {mm}{who}", False, {}, False))
+                darf_landed = True
         except Exception:
             pass
 
     # ── the walk: day by day, the running projected balance ───────────
+    #      [v2.1.14] TWO walks in one pass: ``run`` — the consolidated
+    #      scalar, exactly the old curve (chart + events + KPIs read
+    #      it unchanged) — and ``acc_run`` — each account's OWN lane,
+    #      starting from its own ledger balance. Every event books its
+    #      full ``signed`` on the consolidated walk; ``allocs`` routes
+    #      the SAME money to the account lanes (a portfolio-level
+    #      event rides every lane; a DARF's empty allocs ride none —
+    #      the user-level IR obligation). An account's own movement
+    #      dates are a subset of the consolidated grid's dates, so the
+    #      per-account series sampled on that grid never miss a dip.
     events.sort(key=lambda e: e[0])
-    by_day: dict[str, list[tuple[float, str, bool]]] = {}
-    for iso, signed, label, est in events:
-        by_day.setdefault(iso, []).append((signed, label, est))
+    by_day: dict[str, list[tuple[float, str, bool,
+                                 dict[str, float] | None, bool]]] = {}
+    for ev in events:
+        by_day.setdefault(ev[0], []).append(ev[1:])
     points: list[tuple[str, float]] = []
+    acc_series: dict[str, list[float]] = {a["id"]: [] for a in accounts}
     table_rows: list[dict[str, Any]] = []
     run = balance
+    acc_run = dict(acc_start)
+    acc_min = dict(acc_start)
+    acc_min_day = {a["id"]: today.isoformat() for a in accounts}
     min_bal, min_day = balance, today.isoformat()
     d = today
     for _ in range(days + 1):
         iso = d.isoformat()
-        for signed, label, est in by_day.get(iso, []):
+        for signed, label, est, allocs, all_acc in by_day.get(iso, []):
             run += signed
+            if all_acc:
+                for k in acc_run:
+                    acc_run[k] += signed
+            elif allocs:
+                for k, v in allocs.items():
+                    acc_run[k] = acc_run.get(k, 0.0) + v
             table_rows.append({
                 "date": iso, "date_br": _fmt_date(iso),
                 "label": label,
@@ -963,10 +1116,54 @@ def cash_projection(scope: str, days: int = 90,
             })
         if by_day.get(iso) or not points:
             points.append((iso, round(run, 2)))
+            for aid in acc_series:
+                acc_series[aid].append(round(acc_run[aid], 2))
         if run < min_bal:
             min_bal, min_day = run, iso
+        for aid in acc_run:
+            if acc_run[aid] < acc_min[aid]:
+                acc_min[aid], acc_min_day[aid] = acc_run[aid], iso
         d += timedelta(days=1)
     end_bal = points[-1][1] if points else run
+
+    # [v2.1.14] THE PER-ACCOUNT READ: one row per account (its own end
+    # balance + its own minimum and the day it hits), and the WORST
+    # account when any lane dips below zero — the overdraft warning
+    # reads the MINIMUM ACCOUNT balance (the consolidated curve can
+    # stay positive while one account is deep in overdraft: B's cash
+    # was silently funding A's scheduled purchase).
+    per_account: list[dict[str, Any]] = []
+    worst_aid: str | None = None
+    for a in accounts:
+        aid = a["id"]
+        per_account.append({
+            "account": acc_names[aid], "account_id": aid,
+            "end_balance": round(acc_run[aid], 2),
+            "end_balance_br": _brl2(acc_run[aid]),
+            "min": round(acc_min[aid], 2),
+            "min_br": _brl2(acc_min[aid]),
+            "min_date": acc_min_day[aid],
+            "min_date_br": _fmt_date(acc_min_day[aid]),
+        })
+        if acc_min[aid] < 0.0 and (worst_aid is None
+                                  or acc_min[aid] < acc_min[worst_aid]):
+            worst_aid = aid
+    overdraft_account: dict[str, Any] | None = None
+    if worst_aid is not None:
+        overdraft_account = {
+            "account": acc_names[worst_aid], "account_id": worst_aid,
+            "min": round(acc_min[worst_aid], 2),
+            "min_br": _brl2(acc_min[worst_aid]),
+            "min_date": acc_min_day[worst_aid],
+            "min_date_br": _fmt_date(acc_min_day[worst_aid]),
+        }
+    warning_br: str | None = None
+    if overdraft_account:
+        warning_br = ("⚠️ Estouro na conta "
+                      f"{overdraft_account['account']}: mínimo "
+                      f"{overdraft_account['min_br']} em "
+                      f"{overdraft_account['min_date_br']} — o caixa "
+                      "consolidado não cobre por conta.")
     kpis = [
         {"label": "Saldo atual", "value": _brl2(balance),
          "tooltip": "O saldo consolidado do 💰 Caixa hoje (aportes − "
@@ -983,7 +1180,15 @@ def cash_projection(scope: str, days: int = 90,
          "value": _brl2(min_bal),
          "tooltip": "O menor saldo da janela — em "
                     + _fmt_date(min_day) + ". Um mínimo negativo é o "
-                    "estouro ANTES de acontecer."},
+                    "estouro ANTES de acontecer."
+                    # [v2.1.14] the worst ACCOUNT lane names itself when
+                    # one exists — the consolidated minimum alone can read
+                    # positive while a single account estoura.
+                    + (f" O pior saldo POR CONTA: "
+                       f"{overdraft_account['account']} — mínimo "
+                       f"{overdraft_account['min_br']} em "
+                       f"{overdraft_account['min_date_br']}."
+                       if overdraft_account else "")},
     ]
     notes = [
         "Compras agendadas a PREÇO DE MERCADO usam o último fechamento "
@@ -991,6 +1196,13 @@ def cash_projection(scope: str, days: int = 90,
         "Proventos com data com ainda futura contam pela quantidade "
         "ATUAL (estimado — a data com pode mudar a posição).",
     ]
+    # [v2.1.14] the DARF disclosure: the per-account rows/lines carry
+    # no account lane for the user-level IR obligation — the honest
+    # note when one landed in a multi-account scope.
+    if darf_landed and len(accounts) > 1:
+        notes.append("DARFs de IR são obrigação do usuário, sem conta "
+                     "— entram só na curva consolidada (as linhas por "
+                     "conta não os carregam).")
     chart = {
         "type": "line",
         "data": {
@@ -1008,13 +1220,41 @@ def cash_projection(scope: str, days: int = 90,
             "plugins": {"legend": {"display": False}},
         },
     }
+    # [v2.1.14] the PER-ACCOUNT chart: one line per account over the
+    # SAME date grid as the consolidated chart (day 0 + every event
+    # day — each account's own movement dates are a subset, so its
+    # dips always land on the grid). Minimal datasets on purpose: the
+    # client owns the palette/theme (the same contract the main chart
+    # rides, minus the styling the client re-applies anyway).
+    chart_accounts = {
+        "labels": [p[0] for p in points],
+        "datasets": [{"label": acc_names[a["id"]],
+                      "data": acc_series[a["id"]]}
+                     for a in accounts],
+    }
     return {
         "ok": True, "empty": None,
         "balance_today_br": _brl2(balance),
         "end_br": _brl2(end_bal),
         "min_br": _brl2(min_bal), "min_date": min_day,
         "min_date_br": _fmt_date(min_day),
-        "overdraft": min_bal < 0,
+        # [v2.1.14] the flag reads the MINIMUM ACCOUNT balance now (a
+        # lane below zero fires it even with the consolidated curve
+        # positive — B's cash can no longer silently fund A's buy),
+        # PLUS the consolidated minimum — the one case it fires alone
+        # is a DARF debit (a user-level obligation with no lane;
+        # without DARFs the consolidated curve is the day-end sum of
+        # the lanes, so a negative consolidated already implies a
+        # negative lane). Never more silent than v2.1.13, strictly
+        # louder where it matters.
+        "overdraft": bool(min_bal < 0 or overdraft_account is not None),
+        # [v2.1.14] the account-level reads (all additive — the client
+        # renders per_account's rows, the second chart from
+        # chart_accounts, and the warning line from warning_br).
+        "per_account": per_account,
+        "overdraft_account": overdraft_account,
+        "warning_br": warning_br,
+        "chart_accounts": chart_accounts,
         "kpis": kpis, "chart": chart,
         "events": table_rows,
         "notes": notes,

@@ -1472,6 +1472,21 @@ def agenda_report(scope: str) -> dict[str, Any]:
     # rows sorted by payment date + the 30/60/90 window KPIs.
     def _fc_row(r: dict) -> dict:
         rec = r.get("receipt") or {}
+        # [v2.1.14] mistral proposal 4 — "dinheiro em N dias": the days
+        # from TODAY to the pay date (the planning read — when does cash
+        # land — without mental arithmetic per row). "sem data" rows
+        # (the 9999 sentinel) carry no_pay_date and sort last (the
+        # existing pay-asc sort already puts them there).
+        _pay = r.get("pay")
+        _no_date = bool(r.get("no_pay_date")) \
+            or (not _pay) or str(_pay).startswith("9999")
+        _days: int | None = None
+        if not _no_date and _pay:
+            try:
+                _days = (date.fromisoformat(str(_pay)[:10])
+                         - date.today()).days
+            except ValueError:
+                _days = None
         # [v2.1.11] the DPA chip payload (the user's ask: "apply DPA
         # column the DPA color scheme") — the same salmon → blues
         # range every proventos table wears, computed server-side from
@@ -1484,6 +1499,8 @@ def agenda_report(scope: str) -> dict[str, Any]:
         return {
             "pay": r.get("pay"), "pay_br": r.get("pay_br"),
             "ex_br": r.get("ex_br"),
+            "days_to_pay": _days,
+            "no_pay_date": _no_date,
             "ticker": r.get("ticker"), "name": r.get("name"),
             "type": r.get("type"), "type_key": r.get("type_key"),
             "account": r.get("account"),
@@ -1496,7 +1513,17 @@ def agenda_report(scope: str) -> dict[str, Any]:
             "status": r.get("status"),
             "receipt_status": (rec.get("status") or None),
         }
-    _fc_all = [_fc_row(r) for r in dated]
+    # [v2.1.14] THE FORECAST CARRIES THE "SEM DATA" ROWS TOO (the
+    # roadmap: "'sem data' events sorted last and flagged"): the old
+    # `_fc_row(r) for r in dated` built the table from the DATED rows
+    # only — an announced event whose pay date the payer never
+    # published vanished from the Previsão table entirely (it rides
+    # the Agenda's own rows but never the cash forecast, the table the
+    # user plans with). The pay-asc sort already puts the 9999 sentinel
+    # last; the 30/60/90 windows' date guards already exclude it; the
+    # client's no_pay_date badge + last-sort finally have rows to
+    # paint. Shorts still ride (their debit IS the forecast).
+    _fc_all = [_fc_row(r) for r in rows]
     _fc_all.sort(key=lambda r: (str(r.get("pay") or "9999"),
                                 str(r.get("ticker") or ""),
                                 str(r.get("account") or "")))
@@ -1563,6 +1590,221 @@ def agenda_report(scope: str) -> dict[str, Any]:
         "type_colors": _prov_palette(),
         "notes": notes,
     }
+
+
+def projection_12m(scope: str) -> dict[str, Any]:
+    """[v2.1.14] qwen v2.1.13 review — THE RECURRING-INCOME 12-MONTH
+    PROJECTION (the 📅 Agenda's 📊 Projeção 12m tab + the Painel card).
+
+    Per-position payment-pattern history → projected monthly income:
+    for every held ticker, the split-adjusted rates it paid in each
+    CALENDAR month (the seasonality the company's own pattern carries)
+    drive next year's monthly projection at TODAY's quantity:
+
+    * base  = current qty × mean historical rate for that month-of-year;
+    * low   = current qty × min observed rate (0 when the month never
+              paid — an honest floor, not a fabricated one);
+    * high  = current qty × max observed rate;
+    * a FIRM future event already announced (the agenda's dated rows)
+              REPLACES the pattern for that month (known beats pattern).
+
+    Income types only (div/jcp/rend — restituição is return OF capital,
+    not income; the projection answers "renda", same rule the
+    Proventos TTM reads wear this round). Every number is a PATTERN
+    estimate, not a guarantee — the note says so.
+    """
+    from webui.services.proventos import ProventosService, \
+        _split_adjusted_rate
+
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    accounts = _scope_accounts(snap, scope)
+    account_ids = {a["id"] for a in accounts}
+    today = date.today()
+
+    held: dict[str, float] = {}
+    for acc in accounts:
+        acc_txs = [t for t in snap["txs"]
+                   if t.get("account_id") == acc["id"]]
+        if not acc_txs:
+            continue
+        raw, _shorts = svc._replay_for(acc["id"], acc_txs)
+        for tk, pos in raw.items():
+            held[tk] = held.get(tk, 0.0) + pos.get("qty", 0.0)
+    # Income rides LONG positions only (a short PAYS the distribution —
+    # a different sign the income projection deliberately doesn't mix).
+    held = {tk: q for tk, q in held.items() if q > 1e-9}
+    if not held:
+        return {"ok": True, "empty": "no_positions",
+                "scope_label": _scope_label(snap, scope),
+                "note": "Sem posições compradas neste escopo — nada a "
+                        "projetar."}
+
+    prov = ProventosService()
+
+    # The 12 projection months (current month + 11 forward — the month
+    # in course can still pay).
+    months: list[tuple[int, int]] = []
+    _y, _m = today.year, today.month
+    for i in range(12):
+        _yy, _mm = _y + ((_m - 1 + i) // 12), ((_m - 1 + i) % 12) + 1
+        months.append((_yy, _mm))
+    labels = [f"{_mm:02d}/{_yy}" for _yy, _mm in months]
+
+    # Per ticker: {month-of-year: [split-adjusted rates]} from history +
+    # the firm future events (announced pay dates inside the window).
+    per_ticker_month: dict[str, dict[int, list[float]]] = {}
+    firm_events: dict[tuple[int, int], dict[str, float]] = {}
+    for tk in sorted(held):
+        hist: dict[int, list[float]] = {}
+        try:
+            events = prov.events_for(tk, offline=True)
+        except Exception:
+            events = []
+        for e in events or []:
+            if e.get("type_key") not in ("div", "jcp", "rend"):
+                continue
+            rate = e.get("rate")
+            if rate is None:
+                continue
+            # [v2.1.14] split-adjusted (the integrity round's chain) —
+            # a 2020 pre-split rate must not read 3× today's share.
+            rate = _split_adjusted_rate(tk, e.get("ex_date"), rate)
+            if rate is None or rate <= 0:
+                continue
+            d = str(e.get("pay_date") or e.get("ex_date") or "")[:10]
+            try:
+                dt = date.fromisoformat(d)
+            except ValueError:
+                continue
+            if dt >= today:
+                # FIRM future event (announced) — known beats pattern.
+                if dt <= date(months[11][0], months[11][1], 28) \
+                        or (dt.year, dt.month) in set(months):
+                    key = (dt.year, dt.month)
+                    firm_events.setdefault(key, {})
+                    firm_events[key][tk] = \
+                        firm_events[key].get(tk, 0.0) + float(rate)
+                continue
+            hist.setdefault(dt.month, []).append(float(rate))
+        per_ticker_month[tk] = hist
+
+    # The projection grid.
+    base: list[float] = []
+    low: list[float] = []
+    high: list[float] = []
+    monthly_detail: list[dict] = []
+    for (yy, mm) in months:
+        b = l = h = 0.0
+        firm_total = 0.0
+        contrib: dict[str, float] = {}
+        firm = firm_events.get((yy, mm), {})
+        for tk, qty in held.items():
+            if tk in firm:
+                v = qty * firm[tk]
+                firm_total += v
+            else:
+                rates = per_ticker_month.get(tk, {}).get(mm, [])
+                if rates:
+                    v = qty * (sum(rates) / len(rates))
+                    l += qty * min(rates)
+                    h += qty * max(rates)
+                else:
+                    v = 0.0
+            if v > 0:
+                contrib[tk] = v
+        b = sum(contrib.values())
+        # The firm money is KNOWN — it enters the band at its exact
+        # value; only the pattern money carries its min/max band.
+        _lo = firm_total + l
+        _hi = firm_total + h
+        if b <= 0:
+            _lo = _hi = 0.0
+        base.append(round(b, 2))
+        low.append(round(min(_lo, b), 2))
+        high.append(round(max(_hi, b), 2))
+        monthly_detail.append({
+            "label": f"{mm:02d}/{yy}", "base_br": _brl(b),
+            "low_br": _brl(min(_lo, b)), "high_br": _brl(max(_hi, b)),
+            "firm": bool(firm),
+            "top": sorted(
+                ((tk, round(v, 2)) for tk, v in contrib.items()),
+                key=lambda x: -x[1])[:3],
+        })
+
+    total_12 = round(math.fsum(base), 2)
+    best = max(monthly_detail, key=lambda d: _num(d["base_br"]))
+    worst = min(monthly_detail, key=lambda d: _num(d["base_br"]))
+
+    # Per-ticker contribution table.
+    tk_total: dict[str, float] = {}
+    for tk in sorted(held):
+        t = 0.0
+        for (yy, mm) in months:
+            firm = firm_events.get((yy, mm), {})
+            if tk in firm:
+                t += held[tk] * firm[tk]
+            else:
+                rates = per_ticker_month.get(tk, {}).get(mm, [])
+                if rates:
+                    t += held[tk] * (sum(rates) / len(rates))
+        tk_total[tk] = round(t, 2)
+    rows = [[
+        tk,
+        fmt_num(held[tk], 0),
+        _brl(tk_total[tk]),
+        (f"{(tk_total[tk] / total_12 * 100):.1f}%".replace(".", ",")
+         if total_12 > 1e-9 else "—"),
+    ] for tk in sorted(tk_total, key=lambda k: -tk_total[k]) if
+        tk_total[tk] > 0.0]
+
+    return {
+        "ok": True,
+        "scope_label": _scope_label(snap, scope),
+        "kpis": [
+            {"label": "Renda projetada 12m",
+             "value": _brl(total_12),
+             "tooltip": "Soma dos 12 meses projetados (base = padrão "
+                        "histórico por mês do ano, quantidade atual)."},
+            {"label": "Média mensal",
+             "value": _brl(total_12 / 12 if total_12 else 0),
+             "tooltip": "Total 12m ÷ 12."},
+            {"label": "Melhor mês",
+             "value": f"{best['label']} · {best['base_br']}",
+             "tooltip": "O mês com a maior renda projetada (base)."},
+            {"label": "Pior mês",
+             "value": f"{worst['label']} · {worst['base_br']}",
+             "tooltip": "O mês com a menor renda projetada (base)."},
+        ],
+        "chart": {
+            "labels": labels,
+            "datasets": [
+                {"label": "Base (padrão)", "data": base},
+                {"label": "Piso (mín. histórico)", "data": low,
+                 "dash": True},
+                {"label": "Teto (máx. histórico)", "data": high,
+                 "dash": True},
+            ],
+        },
+        "monthly": monthly_detail,
+        "by_ticker": {"columns": ["Ticker", "Quantidade",
+                                  "Renda 12m (est.)", "Parte"],
+                      "rows": rows},
+        "note": ("Projeção de PADRÃO: histórico de pagamentos por mês do "
+                 "ano × quantidade atual (DPA ajustado por "
+                 "desdobramentos); eventos já anunciados substituem o "
+                 "padrão no mês. Não é garantia — é o planejamento "
+                 "honesto de quem a carteira já pagou."),
+    }
+
+
+def _num(brl_str: str) -> float:
+    """'R$ 1.234,56' → 1234.56 (the monthly_detail comparator)."""
+    try:
+        return float(str(brl_str).replace("R$", "").replace(".", "")
+                     .replace(",", ".").strip() or 0)
+    except ValueError:
+        return 0.0
 
 
 def position_detail(scope: str, ticker: str) -> dict[str, Any]:

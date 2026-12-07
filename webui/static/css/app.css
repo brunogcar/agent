@@ -1496,10 +1496,14 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .fin-trend-table th:first-child,
 .fin-trend-table td:first-child { width: 1%; white-space: nowrap; }
 /* [WebUI v1.3 fix 2] Statement-specific charts grid (per-view chart set,
-   mirroring the financials dashboard reference). */
+   mirroring the financials dashboard reference).
+   [v2.1.14] openai P2 — the 430px min track overflowed 375-414px phones
+   (the two charts squeezed into one 430px column that didn't fit);
+   min(min(100%, 430px), 1fr) lets the track shrink to the viewport while
+   keeping 430px when there's room. */
 .fin-charts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(430px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr));
   gap: var(--space-4);
   margin-bottom: var(--space-4);
 }
@@ -1736,6 +1740,14 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .sync-table tr:last-child td { border-bottom: none; }
 .sync-source { font-family: var(--font-mono); font-weight: 600; }
 .sync-ts { color: var(--color-text-sec); }
+/* [v2.1.14] The muted disclosure line UNDER a source's own row
+   (partials/sync_status.html — the b3_dividends row's live BDRX seed
+   count): tight padding, small type — a footnote, not a second row of
+   data. Rides its own <tr> so the badge/button columns stay aligned. */
+.sync-row-note td {
+  padding: 0 var(--space-3) var(--space-2);
+  font-size: 11px;
+}
 .badge {
   display: inline-block; padding: 2px 8px; border-radius: 10px;
   font-size: 11px; font-weight: 600;
@@ -2063,6 +2075,16 @@ td[title], .kpi-card[title] { cursor: help; }
   padding-top: var(--space-2); margin-top: var(--space-2);
   border-top: 1px solid var(--color-border);
 }
+/* [v2.1.14] The Mercado page's twins disclosure (deepseek P2) — a small
+   source line ABOVE the family's subtab pills naming the source and
+   linking the official Macro twin. Same muted conventions as .val-note
+   (small, secondary color) minus the border — it sits above the pills,
+   not under a table. */
+.fin-source-note {
+  font-size: 11.5px; color: var(--color-text-sec); line-height: 1.5;
+  margin: 0 0 var(--space-3);
+}
+.fin-source-note a { color: inherit; }
 
 /* Heatmap — server supplies per-cell bg/color inline; first col left-aligned */
 .val-heatmap td.val-heat { text-align: center; font-weight: 600; }

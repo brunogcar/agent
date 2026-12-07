@@ -264,7 +264,32 @@ def _bdr_b3_union(ddm_bdrs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _plain_pct(v: float, decimals: int = 1) -> str:
     """41.49 → '41,5%' (unsigned, PT-BR comma)."""
-    return f"{v:.{decimals}f}".replace(".", ",") + "%"
+    return f"{v:.{decimals}f}".replace(",", ".") + "%"
+
+
+def _last_obs(agenda: list[dict[str, Any]]) -> str | None:
+    """[v2.1.14] The agenda's freshest DDM record date — the freshness
+    line's "obs" stamp.
+
+    The DDM rows carry record_date (registro) — the observation the
+    sync actually wrote; the B3-union rows ride a "source": "b3" tag
+    and their approved_on dates are not DDM observations (the union
+    window also stretches a year into the future — a payment date
+    would lie as "last obs"). Fallback when no DDM row carries a
+    date: the first UPCOMING payment date in the whole agenda.
+    """
+    recs = [str(d.get("record_date") or "")[:10]
+            for d in agenda if d.get("source") != "b3"]
+    recs = [r for r in recs if r]
+    if recs:
+        return max(recs)
+    today = _dt.now().strftime("%Y-%m-%d")
+    pays = sorted({str(d.get("payment_date") or "")[:10]
+                   for d in agenda if d.get("payment_date")})
+    for p in pays:
+        if p >= today:
+            return p
+    return None
 
 
 def _split(agenda: list[dict[str, Any]]) -> tuple[list[dict], list[dict]]:
@@ -440,9 +465,13 @@ class DividendosService:
                 "terminados em 34) estão na subaba BDRs."),
             kpi("Empresas Pagadoras", _int(summ["tickers"]),
                 "Tickers B3 distintos com evento na agenda."),
-            kpi("Valor Total", _brl(summ["total_value"]),
-                "Soma dos valores por ação — empresas diferentes não se "
-                "somam em caixa; é a leitura de escala da agenda."),
+            kpi("Soma de DPA (por evento)", _brl(summ["total_value"]),
+                # [v2.1.14] openai P2 — the label says what it sums: DPA
+                # per event summed across the agenda (per-share values,
+                # never the cash paid — the tooltip's own warning).
+                "SOMA dos dividendos por ação (DPA) de cada evento — "
+                "empresas diferentes não se somam em caixa; é a leitura "
+                "de escala da agenda, não o valor pago."),
         ]
         if biggest.get("ticker"):
             kpis.append(kpi(
@@ -512,7 +541,24 @@ class DividendosService:
             ),
         ]
 
-        return {"status": "ok", "kpis": kpis, "sections": sections}
+        # [v2.1.14] the freshness line (the mercado freshness round —
+        # juros.py's own template): the source, the freshest DDM record
+        # date + the last sync, above the KPIs. NOT monthly — the
+        # agenda is a rolling window, no calendar cadence to check.
+        from webui.services.freshness import freshness_line
+        from skills._freshness import get_freshness
+        out = {"status": "ok", "kpis": kpis, "sections": sections}
+        try:
+            _fr = freshness_line([{"label": "DDM Dividendos",
+                                   "sync": "ddm-dividends",
+                                   "last_obs": _last_obs(agenda),
+                                   "monthly": False}],
+                                  get_freshness())
+            if _fr:
+                out["freshness"] = _fr
+        except Exception:
+            pass
+        return out
 
     # ── BDRs ────────────────────────────────────────────────────────────────
     def bdrs(self) -> dict[str, Any]:
@@ -526,14 +572,40 @@ class DividendosService:
         if agenda is None:
             return error_payload("", _ERR)
         _natives, bdrs = _split(agenda)
+        # [v2.1.14] THE BDRX SEED STATUS (roadmap): the BDR coverage
+        # rides the BDRX constituents seed (sync_engine._bdrx_tickers —
+        # an OFFLINE index.db read, the same list sync_all seeds from);
+        # the page now SAYS which state it is in instead of reading as
+        # a thin agenda with no why. try/except — a broken index db
+        # must never break this page ("unavailable" is the honest
+        # worst case).
+        try:
+            from data_sources.b3.dividends.sync_engine import _bdrx_tickers
+            bdrx_tks = _bdrx_tickers()
+        except Exception:
+            bdrx_tks = []
         if not bdrs:
-            return error_payload(
-                "", "Sem BDRs na agenda atual — a janela (próximos 12 "
-                "meses) não tem eventos *34 gravados. Sincronize a "
-                "fonte dividends (B3) na página Sincronização — a "
-                "sincronização agora COBRE os constituintes do BDRX "
-                "(só os BDRs que você abriu na página da empresa "
-                "eram sincronizados antes).")
+            msg = ("Sem BDRs na agenda atual — a janela (próximos 12 "
+                   "meses) não tem eventos *34 gravados. Sincronize a "
+                   "fonte dividends (B3) na página Sincronização — a "
+                   "sincronização agora COBRE os constituintes do BDRX "
+                   "(só os BDRs que você abriu na página da empresa "
+                   "eram sincronizados antes).")
+            if not bdrx_tks:
+                # [v2.1.14] the seed itself is down — the next sync may
+                # STILL miss the universe. Say so, or the re-sync will
+                # read as broken when it was blind.
+                msg += (" BDRX indisponível — sem os constituintes, a "
+                        "cobertura BDR pode estar incompleta.")
+            return error_payload("", msg)
+        # The note the healthy paths carry: full-coverage seed or the
+        # softer "already-synced only" when the index read is down.
+        if bdrx_tks:
+            bdrx_note = (f"Semente BDRX: {len(bdrx_tks)} tickers — a "
+                         "agenda BDR cobre os constituintes do índice.")
+        else:
+            bdrx_note = ("BDRX indisponível neste momento — agenda BDR "
+                         "limitada aos tickers já sincronizados.")
         summ = _summarize(bdrs)
         b = _bucketize(bdrs)
 
@@ -548,9 +620,13 @@ class DividendosService:
             kpi("Empresas Pagadoras (BDR)", _int(summ["tickers"]),
                 "Recibos *34 distintos com evento na agenda — cada BDR "
                 "é uma empresa estrangeira."),
-            kpi("Valor Total (BDR)", _brl(summ["total_value"]),
-                "Soma dos valores por recibo — pagamentos em R$ de "
-                "empresas estrangeiras via B3."),
+            kpi("Soma de DPA (BDR)", _brl(summ["total_value"]),
+                # [v2.1.14] openai P2 — the BDR twin of the Visão Geral's
+                # relabel: per-receipt values summed per event, never
+                # the cash paid.
+                "SOMA dos dividendos por recibo de cada evento — "
+                "pagamentos em R$ de empresas estrangeiras via B3; não é "
+                "o caixa pago."),
         ]
         if biggest.get("ticker"):
             kpis.append(kpi(
@@ -593,7 +669,7 @@ class DividendosService:
                 "meses + os últimos 12 meses (a sincronização da fonte "
                 "dividends agora cobre os constituintes do BDRX; a "
                 "janela de leitura é a mesma da sincronização — 365 "
-                "dias).",
+                "dias). " + bdrx_note,
             ),
         ]
 
@@ -745,13 +821,24 @@ class DividendosService:
         paid = [d for d in days if d["date"] < today]
         busiest = max(days, key=lambda d: d["events"])
         next_day = upcoming[0] if upcoming else days[-1]
+        # [v2.1.14] openai P2 — with NO upcoming dates left in the
+        # window, days[-1] is the LAST day with an event (a paid one):
+        # the KPI used to show it under a "Próximo" label. The label
+        # now says what it is ("Último Pagamento") and the tooltip
+        # says why — the entirely-empty agenda keeps its own error
+        # path above.
+        next_label = "Próximo Pagamento"
+        next_tip = (f"{_int(next_day['events'])} evento"
+                    f"{'s' if next_day['events'] != 1 else ''} · "
+                    f"{_brl(next_day['value'])} no dia.")
+        if not upcoming:
+            next_label = "Último Pagamento"
+            next_tip += (" Sem pagamentos futuros na agenda — mostrando "
+                         "o último dia com evento.")
 
         # ── KPIs (4) ────────────────────────────────────────────────────────
         kpis: list[dict[str, Any]] = [
-            kpi("Próximo Pagamento", _fmt_data(next_day["date"]),
-                f"{_int(next_day['events'])} evento"
-                f"{'s' if next_day['events'] != 1 else ''} · "
-                f"{_brl(next_day['value'])} no dia."),
+            kpi(next_label, _fmt_data(next_day["date"]), next_tip),
             kpi("A Pagar",
                 _int(sum(d["events"] for d in upcoming)),
                 f"{_brl(sum(d['value'] for d in upcoming))} em "
@@ -795,7 +882,13 @@ class DividendosService:
                                         "intersect": False},
                         "scales": {
                             "y": {"title": {"display": True,
-                                            "text": "Valor (R$)"},
+                                            # [v2.1.14] openai P2 — the
+                                            # daily bars SUM per-share
+                                            # amounts across securities
+                                            # (DPA somado do dia), not
+                                            # cash paid: the axis says
+                                            # what it measures.
+                                            "text": "Soma de DPA (R$/ação)"},
                                   "beginAtZero": True},
                         },
                         "tooltipUnit": " R$",

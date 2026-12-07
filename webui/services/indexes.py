@@ -212,6 +212,12 @@ class IndexesService:
             data = _index_data(i["code"])
             if "_error" not in data:
                 comps[i["code"]] = data["constituents"]
+        # [v2.1.14] openai P2 — a PARTIAL intersection must never read
+        # as the full comparison: when some compositions fail to load
+        # while others succeed, the failed names ride the cross view's
+        # note ("sem composição de: …") — silent absence would answer
+        # "PETR4 está em 1 índice" for a book it might ride in 3.
+        missing_comp = [i["code"] for i in indices if i["code"] not in comps]
 
         # Cross-index presence (ticker → indexes).
         presence: dict[str, dict[str, Any]] = {}
@@ -307,7 +313,10 @@ class IndexesService:
                 "alternar entre as abas de cada índice."
             ),
             note=("Ordenado por nº de índices e maior peso; a composição "
-                  "de cada índice individual está na sua sub-aba."),
+                  "de cada índice individual está na sua sub-aba."
+                  + ("" if not missing_comp else
+                     " Comparação entre índices CARREGADOS — sem composição "
+                     "de: " + ", ".join(missing_comp) + ".")),
         )
         cross["sortable"] = True
 
@@ -352,17 +361,34 @@ class IndexesService:
                             for g in groups) + "."),
         ]
 
-        # Chart 1 — the FULL composition doughnut (user request: was top-15 bar).
-        labels = [c["ticker"] for c in constituents]
-        weights = [c.get("participation") or 0.0 for c in constituents]
+        # Chart 1 — the composition doughnut: TOP 15 + one aggregate
+        # "Outros (N)" slice. [v2.1.14] openai P2 — the ring was EVERY
+        # constituent (78-136 slices in IBOV/SMLL): past the top weights
+        # each slice is thinner than a pixel and the ring reads as noise,
+        # so it now carries the 15 that are actually readable + the sum
+        # of the rest — and the complete sortable table below stays the
+        # full legend (the original top-15 bar complaint the every-ring
+        # fixed is answered by the TABLE, not by sub-pixel slices).
+        top_c = constituents[:15]
+        rest_c = constituents[15:]
+        labels = [c["ticker"] for c in top_c]
+        weights = [c.get("participation") or 0.0 for c in top_c]
+        if rest_c:
+            labels.append(f"Outros ({len(rest_c)})")
+            weights.append(round(sum(c.get("participation") or 0.0
+                                     for c in rest_c), 3))
         full = _doughnut(
-            f"{code} — composição completa",
+            f"{code} — composição (top 15 + Outros)",
             labels, weights,
             description=(
-                f"TODOS os {len(constituents)} constituintes, uma fatia por "
-                "peso (ordem de rank) — o tooltip identifica cada papel. "
-                "O gráfico do dashboard estático mostrava apenas o top 15 "
-                "em barras; a tabela completa abaixo é a legenda."
+                f"Os 15 maiores pesos do {code}"
+                + (f" + a fatia \"Outros\" somando os {len(rest_c)} "
+                   "constituintes restantes" if rest_c else
+                   f" — os {len(constituents)} constituintes cabem no "
+                   "topo sem agregação")
+                + "; o tooltip identifica cada fatia. A tabela completa "
+                "e ordenável abaixo é a legenda de TODOS os "
+                f"{len(constituents)} constituintes."
             ),
         )
 
@@ -453,7 +479,11 @@ class IndexesService:
                         "backgroundColor": palette[i % len(palette)],
                         "borderColor": palette[i % len(palette)],
                         "borderWidth": 2, "pointRadius": 2,
-                        "tension": 0.15, "fill": False,
+                        # [v2.1.14] openai P2 — straight segments between
+                        # sync snapshots (rank is an INTEGER that jumps
+                        # between fotos; a spline overshoots a rank the
+                        # book never held between two snapshots).
+                        "tension": 0.0, "fill": False,
                         "spanGaps": True,
                     })
                 cd = {
@@ -478,9 +508,10 @@ class IndexesService:
                         f"{_fmt_date(dates[0])} e {_fmt_date(dates[-1])} — "
                         "o eixo y é INVERTIDO (rank 1 no topo): linha "
                         "subindo na tela = empresa SUBINDO no índice. Um "
-                        "ponto por sincronização da fonte b3-index; "
-                        "linhas que começam no meio entraram no índice, "
-                        "linhas que terminam antes do fim saíram."
+                        "ponto por foto de sincronização da fonte "
+                        "b3-index (re-sincronizar no mesmo dia substitui "
+                        "a foto); linhas que começam no meio entraram no "
+                        "índice, linhas que terminam antes do fim saíram."
                     ),
                 ))
             # (b) The per-date rank MATRIX — one column per snapshot
@@ -811,7 +842,11 @@ class IndexesService:
                 "backgroundColor": palette[i % len(palette)],
                 "borderColor": palette[i % len(palette)],
                 "borderWidth": 2, "pointRadius": 0,
-                "tension": 0.15, "fill": False,
+                # [v2.1.14] openai P2 (the sync chart's twin) — straight
+                # segments: the rank is an INTEGER per pregão; a spline
+                # between daily closes bends through ranks the book
+                # never printed.
+                "tension": 0.0, "fill": False,
                 "spanGaps": True,
                 "hidden": tk not in movers,
             })

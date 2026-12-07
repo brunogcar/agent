@@ -195,12 +195,20 @@ def _last(obs: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _line_ds(label: str, data: list[Any], color: str, *,
              dash: list[int] | None = None) -> dict[str, Any]:
-    """One line dataset (server styling is honored by renderValChart)."""
+    """One line dataset (server styling is honored by renderValChart).
+
+    [v2.1.14] tension 0.25 → 0.0 (openai's v2.1.13.1 review P2): these
+    are MONTHLY observations — a spline between discrete monthly points
+    overshoots and invents curvature the source never published (the
+    dip between two Copom decisions that never happened). Straight
+    segments, the same call macro.py's own _line_ds makes for its
+    monthly series.
+    """
     ds: dict[str, Any] = {
         "label": label, "data": data,
         "borderColor": color, "backgroundColor": color,
         "borderWidth": 2, "pointRadius": 0,
-        "pointHoverRadius": 4, "tension": 0.25, "fill": False,
+        "pointHoverRadius": 4, "tension": 0.0, "fill": False,
     }
     if dash:
         ds["borderDash"] = dash
@@ -480,12 +488,22 @@ class JurosService:
                  "e CDI) quando a próxima meta já foi anunciada."
                  if slug == "meta-selic" else "")
 
+        # [v2.1.14] openai's v2.1.13.1 review P2 — the Meta Selic
+        # target changes at DISCRETE policy decisions: the taxa do mês
+        # dataset rides STEPPED (macro.py's _line_ds precedent for
+        # policy rates — stepped:true + tension 0.0), never a curve
+        # through the Copom's target.
+        mes_ds = _line_ds("Taxa do mês (% a.a.)",
+                          [o.get("month_value") for o in obs], color)
+        if slug == "meta-selic":
+            mes_ds["stepped"] = True
+            mes_ds["tension"] = 0.0
+
         sections: list[dict[str, Any]] = [
             _month_chart(
                 "Evolução mensal",
                 [
-                    _line_ds("Taxa do mês (% a.a.)",
-                             [o.get("month_value") for o in obs], color),
+                    mes_ds,
                     _line_ds("Média no ano (%)",
                              [o.get("media_no_ano") for o in obs],
                              _MEDIA_ANO_COLOR[slug], dash=[5, 5]),

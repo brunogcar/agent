@@ -210,6 +210,14 @@ class ShareholdersService:
             (a None on either side reads the Entrou/Saiu story, not a
             fabricated 0-to-X jump).
         None when there's no previous filing to diff (the first year).
+
+        [v2.1.14] The TABLE still reads ONLY filings[0] vs filings[1],
+        but the caller now passes a DEEPER window (holders() asks for
+        4 filings): the extra filings never render a single row — they
+        only carry EVIDENCE for the cross-filing key union below, so a
+        masked holder whose full-doc identity lives OUTSIDE the pair
+        still diffs as ONE continuous position (evolving names across
+        >2 filings no longer fabricate a Saiu+Entrou pair).
         """
         if len(filings) < 2:
             return None
@@ -245,8 +253,17 @@ class ShareholdersService:
                     out[k]["pct_pn"] += float(pp)
             return out
 
-        lmap = _agg(latest)
-        pmap = _agg(prev)
+        # [v2.1.14] THE DEEPER WINDOW'S OWN MAPS: EVERY filing the
+        # caller gave us gets aggregated — latest/prev render the
+        # table, filings[2:] exist ONLY as identity evidence. WHY:
+        # the masked↔full link needs the FULL doc, and the full doc can
+        # sit OUTSIDE the pair (a holder masked in BOTH latest filings
+        # under evolved names is only provable ONE person via a full
+        # doc two filings back); a shallower window (the engine caps at
+        # the N latest DISTINCT reference dates it actually has)
+        # simply yields less evidence, never an error.
+        agg_maps = [_agg(f) for f in filings]
+        lmap, pmap = agg_maps[0], agg_maps[1]
 
         # [v2.1.13.1] mistral F8 — THE MASKED↔FULL RECONCILIATION: the
         # SAME holder can ride a full document in one filing and a
@@ -259,32 +276,155 @@ class ShareholdersService:
         def _norm_name(v: Any) -> str:
             return _re.sub(r"\s+", " ", str(v or "").strip().upper())
 
-        def _relink(a: dict[str, dict], b: dict[str, dict]) -> None:
-            for mk in [k for k in list(a) if k.startswith("m:")]:
+        # ── [v2.1.14] THE CROSS-FILING KEY UNION ────────────────────
+        # A tiny union-find over HOLDER KEYS replaces the two fixed
+        # _relink(lmap, pmap) calls. WHY a union-find: the identity
+        # evidence is TRANSITIVE by nature — filing1 masked
+        # "m:123|ACME INVEST" ↔ filing2 full "123456…|ACME
+        # INVESTIMENTOS" and filing3 masked "m:123|ACME" are all ONE
+        # holder, and only a transitive closure chains filing3 through
+        # filing2's full doc; the fixed pair loop could never see past
+        # the two filings it was handed.
+        parent: dict[str, str] = {}
+
+        def _find(k: str) -> str:
+            parent.setdefault(k, k)   # lazy seed — unlinked keys own themselves
+            r = k
+            while parent[r] != r:
+                r = parent[r]
+            while parent[k] != r:     # path compression — the chains
+                parent[k], k = r, parent[k]   # stay flat however deep
+            return r
+
+        def _union(x: str, y: str) -> None:
+            rx, ry = _find(x), _find(y)
+            if rx != ry:
+                parent[ry] = rx
+
+        # [v2.1.14] THE %FF-CONSISTENCY TOLERANCE (0.5 p.p.): when the
+        # NAME check fails (evolving names — a renamed fund, a wedding,
+        # a corporate restructuring) but the visible digits match, a
+        # STABLE stake carries the link: a rename with the same % is
+        # the same position, not an exit+entry. WHY 0.5: the diff
+        # itself only renders moves ≥ 0.005 p.p. and the FRE declares
+        # to two decimals, so half a point comfortably rides a year of
+        # minor drift/dilution noise while staying an order below any
+        # stake change a reader would call a real move. The failure
+        # mode is deliberately conservative — when the name evolved AND
+        # the stake moved > 0.5 p.p. we DON'T merge: a false
+        # Saiu+Entrou pair is annoying but honest, a false merge is a
+        # lie.
+        pct_tol = 0.5
+
+        # pass 1 — pairwise evidence across EVERY ordered pair of
+        # filings (the [v2.1.13.1] _relink generalized: the masked key
+        # and the full key may ride ANY two filings of the window, not
+        # just the pair the table renders). Evidence is always
+        # CROSS-filing — two rows of the SAME filing never prove
+        # anything about each other on their own.
+        # The masked (mk → vis, name, row) tuples, the FULL-key lists
+        # and the normalized names are precomputed ONCE per map — WHY:
+        # the pair loop runs masked×full per filing pair, and a
+        # 200-holder filing must not pay regex calls or key-class
+        # re-checks inside it.
+        masked_per_map: list[list[tuple[str, str, str, dict]]] = []
+        fulls_per_map: list[list[tuple[str, dict, str]]] = []
+        for m in agg_maps:
+            entries: list[tuple[str, str, str, dict]] = []
+            fulls: list[tuple[str, dict, str]] = []
+            for mk, mv in m.items():
+                if not mk.startswith("m:"):
+                    # a full key is DIGITS ALONE — WHY isdigit: the
+                    # visible window must live inside a full DOCUMENT,
+                    # never inside a name-only key that merely spells
+                    # digits ("FUND 456" is a name, not a doc)
+                    if mk.isdigit():
+                        fulls.append((mk, mv, _norm_name(mv.get("name"))))
+                    continue
                 try:
                     vis, name = mk[2:].split("|", 1)
                 except ValueError:
                     continue
-                if not vis or not name:
-                    continue
-                for fk, fv in b.items():
-                    if fk.startswith("m:") or vis not in fk:
-                        continue
-                    if _norm_name(fv.get("name")) != name:
-                        continue
-                    if fk in a:            # merge into the existing row
-                        a[fk]["pct"] += a[mk]["pct"]
-                        a[fk]["any_pct"] = (a[fk]["any_pct"]
-                                           or a[mk]["any_pct"])
-                        a[fk]["pct_on"] += a[mk]["pct_on"]
-                        a[fk]["pct_pn"] += a[mk]["pct_pn"]
-                        del a[mk]
-                    else:                   # rekey: same person, one key
-                        a[fk] = a.pop(mk)
-                    break
+                if vis and name:
+                    entries.append((mk, vis, name, mv))
+            masked_per_map.append(entries)
+            fulls_per_map.append(fulls)
 
-        _relink(lmap, pmap)
-        _relink(pmap, lmap)
+        for mi in range(len(agg_maps)):
+            for pi in range(len(agg_maps)):
+                if mi == pi:
+                    continue
+                for mk, vis, name, mv in masked_per_map[mi]:
+                    for fk, fv, fname in fulls_per_map[pi]:
+                        if vis not in fk:
+                            continue
+                        if fname == name:
+                            _union(mk, fk)   # the v2.1.13.1 contract
+                            continue
+                        # [v2.1.14] the tolerance link: the name check
+                        # FAILED (evolved name) — the digits window plus
+                        # a stake stable within pct_tol carries it.
+                        # Both sides must DECLARE a % (a None is not
+                        # "consistent" with anything — unverifiable
+                        # never links). pct rides the agg rows already
+                        # (_agg sums pct_total; the ON/PN splits are
+                        # class-level and legitimately differ while
+                        # the holder's total holds, so only the TOTAL
+                        # is the signal).
+                        if (mv["any_pct"] and fv["any_pct"]
+                                and abs(mv["pct"] - fv["pct"]) <= pct_tol):
+                            _union(mk, fk)
+
+        # pass 2 — THE TRANSITIVE RESOLUTION is the union itself: every
+        # linked set collapses onto ONE canonical key, so a holder filed
+        # masked-then-full-then-masked-again under three names reads as
+        # ONE key in BOTH table maps. WHY a full-doc key wins the
+        # canonical pick: the full document is the STRONGEST identity
+        # (a masked window is only evidence ABOUT it); min() keeps the
+        # pick deterministic whatever the dict order.
+        _canon_cache: dict[str, str] = {}
+
+        def _canon(k: str) -> str:
+            r = _find(k)
+            if r not in _canon_cache:
+                # members scan — the sets are tiny (a handful of keys
+                # each); bookkeeping structures would cost more than
+                # they save here
+                members = [x for x in parent if _find(x) == r]
+                fulls = [x for x in members if x.isdigit()]
+                _canon_cache[r] = min(fulls) if fulls else min(members)
+            return _canon_cache[r]
+
+        def _rekey(m: dict[str, dict]) -> dict[str, dict]:
+            """Collapse one agg map onto its canonical keys — the
+            _relink merge/rekey semantics, generalized to any chain
+            depth. Rows already on their canonical key (the full-doc
+            rows) land FIRST, so a full row keeps its NAME when the
+            same filing also carries a masked row of the same holder;
+            a rekeyed masked row landing on an OCCUPIED canonical key
+            SUMS in — two rows of one holder in one filing are one
+            position (the v2.1.13.1 merge branch)."""
+            out: dict[str, dict] = {}
+            for k, row in m.items():
+                ck = _canon(k)
+                if ck == k:
+                    out[ck] = row
+            for k, row in m.items():
+                ck = _canon(k)
+                if ck == k:
+                    continue
+                if ck in out:
+                    t = out[ck]
+                    t["pct"] += row["pct"]
+                    t["any_pct"] = t["any_pct"] or row["any_pct"]
+                    t["pct_on"] += row["pct_on"]
+                    t["pct_pn"] += row["pct_pn"]
+                else:                   # rekey: same person, one key
+                    out[ck] = row
+            return out
+
+        lmap = _rekey(lmap)
+        pmap = _rekey(pmap)
 
         # [v2.1.13] the rows build WITH their sort magnitude (claude 4 —
         # the old _mag parsed the rendered "—" of Entrou/Saiu rows as 0,
@@ -1208,7 +1348,16 @@ class ShareholdersService:
         # snapshot): the diff of the two latest filings — Entrou / Saiu
         # / Aumentou / Reduziu in p.p. of % Total. Degrades silently on
         # the first filing year (nothing to diff).
-        fl = _safe(_fre_shareholders_filings, company=tk, filings=2)
+        # [v2.1.14] filings=4 — THE DEEPER EVIDENCE WINDOW: the table
+        # still diffs only the two latest (_changes_block reads
+        # filings[0] vs filings[1]), but the masked-doc key union needs
+        # the holder's full-doc identity wherever it lives. WHY not 2:
+        # a holder masked in BOTH latest filings under evolved names can
+        # only be proven ONE person by a full doc in filing N-2 — the
+        # engine returns the N latest DISTINCT reference dates it has,
+        # so a company with fewer filings simply yields a shallower
+        # map (same behavior as before), never an error.
+        fl = _safe(_fre_shareholders_filings, company=tk, filings=4)
         if fl.get("status") == "ok" and len(fl.get("filings") or []) >= 2:
             block = self._changes_block(fl["filings"])
             if block:

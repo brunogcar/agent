@@ -345,3 +345,148 @@ class TestMaturityPills:
         assert pills == ["2026-09-18"]
         assert active == "2026-09-18"
 
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM the v2.1.14 round — THE EXACT ON/PN CLASS (service layer): the
+# full ticker rides the engines (a PETR4 page reads the PETR4 book), the
+# Put/Call OI label reads the ratio the right way round, the chain's 📌
+# CART column + volume-financeiro header + the held-series pin beyond
+# the top-30 cap.
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2114ExactClassService:
+
+    def _patch_engines(self, monkeypatch, captured=None):
+        """[v2.1.14] the module-attr seam: the service calls
+        put_call_ratio/_open_positions/available_maturities/options_chain
+        through `_safe` with the ticker it resolved — a PETR4 page must
+        hand the engines the FULL ticker (the class resolution lives in
+        the engines, not in the service)."""
+        import webui.services.options as optmod
+        captured = {} if captured is None else captured
+        _FUTURE = "2099-01-15"          # always future → the pill bar picks it
+
+        def _pc(underlying="", days=90):
+            captured["put_call_ratio"] = underlying
+            return {"status": "ok", "underlying": "PETR",
+                    "count": 1, "observations": [
+                        {"ref_date": "2026-12-03", "call_volume": 1_000,
+                         "put_volume": 500, "ratio": 0.5}]}
+
+        def _op(underlying=""):
+            captured["open_positions"] = underlying
+            return {"status": "ok", "refdate": "2026-12-03",
+                    "summary": {
+                        "CALL": {"oi": 2_000, "var_oi": 0, "covered": 1_000,
+                                 "blocked": 0, "uncovered": 1_000,
+                                 "total": 2_000, "holders": 1_200,
+                                 "writers": 800, "covered_pct": 50.0,
+                                 "uncovered_pct": 50.0},
+                        "PUT": {"oi": 800, "var_oi": 0, "covered": 400,
+                                "blocked": 0, "uncovered": 400,
+                                "total": 800, "holders": 500,
+                                "writers": 300, "covered_pct": 50.0,
+                                "uncovered_pct": 50.0}},
+                    "by_strike": [], "detail": [],
+                    "underlying": "PETR", "underlying_class": "PETR4",
+                    "class_filter": "exact", "instruments_ok": True}
+
+        def _mats(underlying=""):
+            captured["available_maturities"] = underlying
+            return {"status": "ok", "underlying": "PETR",
+                    "maturities": [{"maturity": _FUTURE, "count": 5}]}
+
+        monkeypatch.setattr(optmod, "put_call_ratio", _pc)
+        monkeypatch.setattr(optmod, "_open_positions", _op)
+        monkeypatch.setattr(optmod, "available_maturities", _mats)
+        monkeypatch.setattr(optmod, "_fetch_spot_price",
+                            lambda u: (41.0, "2026-12-03"))
+        return captured
+
+    def test_overview_passes_the_full_ticker_to_the_engines(self,
+                                                            monkeypatch):
+        """[v2.1.14] overview('PETR4') hands the engines 'PETR4' — the
+        class resolution (PETR4's own book via instruments metadata)
+        lives in the engines; a root-collapsed call would silently read
+        the mixed PETR3+PETR4 book again."""
+        from webui.services.options import OptionsService
+        captured = self._patch_engines(monkeypatch)
+        out = OptionsService().overview("PETR4")
+        assert out["status"] == "ok"
+        assert captured["put_call_ratio"] == "PETR4"
+        assert captured["open_positions"] == "PETR4"
+        assert captured["available_maturities"] == "PETR4"
+
+    def test_overview_kpi_reads_put_call_oi(self, monkeypatch):
+        """[v2.1.14] openai P1 — the value IS put/call (put OI ÷ call OI);
+        the old 'Call/Put OI' label read the ratio backwards (a >1 read
+        as call-heavy when it meant put-heavy)."""
+        from webui.services.options import OptionsService
+        self._patch_engines(monkeypatch)
+        out = OptionsService().overview("PETR4")
+        labels = [k["label"] for k in out["kpis"]]
+        assert "Put/Call OI" in labels
+        assert "Call/Put OI" not in labels
+        by_label = {k["label"]: k for k in out["kpis"]}
+        # 800 puts / 2.000 calls = 0,4000 — read the right way round
+        assert by_label["Put/Call OI"]["value"] == "0,4000"
+
+    def test_chain_columns_and_the_held_pin_beyond_the_cap(self,
+                                                           monkeypatch):
+        """[v2.1.14] the chain's own columns: the CART. marker first (a
+        held series pins itself beyond the top-30 liquidity cap) + the
+        volume column is FINANCIAL (R$ — the B3 layout's own field)."""
+        import webui.services.options as optmod
+        from webui.services.options import OptionsService
+
+        # 30 liquid series + the held illiquid one (volume 100 — never
+        # in a top-by-volume cap)
+        options = [
+            {"symbol": f"PETRG{30 + i}", "option_type": "CALL",
+             "strike_parsed": float(30 + i), "maturity": "2099-01-15",
+             "close": 5.0, "volume": 1_000_000.0,
+             "best_bid": 4.9, "best_ask": 5.1}
+            for i in range(30)
+        ] + [
+            {"symbol": "PETRZ15", "option_type": "CALL",
+             "strike_parsed": 15.0, "maturity": "2099-01-15",
+             "close": 1.0, "volume": 100.0,
+             "best_bid": 0.9, "best_ask": 1.1},
+        ]
+        monkeypatch.setattr(
+            optmod, "options_chain",
+            lambda underlying="", maturity="", limit=200: {
+                "status": "ok", "underlying": "PETR",
+                "underlying_class": "PETR4", "class_filter": "exact",
+                "maturity": maturity or "2099-01-15",
+                "refdate": "2026-12-03", "count": len(options),
+                "options": options})
+        monkeypatch.setattr(
+            optmod, "_open_positions",
+            lambda underlying="": {"status": "not_found"})
+        monkeypatch.setattr(optmod, "_held_option_tickers",
+                            lambda u: {"PETRZ15"})
+
+        out = OptionsService().chain("PETR4")
+        assert out["status"] == "ok"
+        sec = next(s for s in out["sections"]
+                   if s["title"].startswith("Calls — PETR"))
+        # the columns: the 📌 CART. marker first + the FINANCIAL volume
+        assert sec["columns"][0] == "Cart."
+        assert "Volume financeiro (R$)" in sec["columns"]
+        # the held series is IN the ladder even beyond the top-30 cap
+        syms = [r[1] for r in sec["rows"]]
+        assert "PETRZ15" in syms
+        assert len(sec["rows"]) == 31            # 30 capped + the 1 pinned
+        pinned = next(r for r in sec["rows"] if r[1] == "PETRZ15")
+        assert pinned[0] == {"text": "📌", "pill": "#0d9488",
+                              "tooltip": "Série em carteira — pinada fora "
+                                         "do top por volume."}
+        # a regular (not held) row carries NO marker (the ladder is
+        # strike-sorted — PETRZ15 is simply the lowest strike)
+        regular = next(r for r in sec["rows"] if r[1] == "PETRG30")
+        assert regular[0] == ""
+        # the note discloses the cap + the pin
+        assert "📌" in sec["note"] and "pinada" in sec["note"]
+        assert "Mostrando 30 de 31" in sec["note"]

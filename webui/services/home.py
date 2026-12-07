@@ -472,8 +472,10 @@ _ROW_HEIGHT = {"macro": 1, "ticker": 3, "ranking": 4.5, "alert": 2}
 # [v2.1.10] the new ⚠️/🔥/💼 cards: the watch + stopped pair read as
 # compact 2-unit strips (a handful of rows); the 📅-shaped pair
 # (heatmap + portfolio resumo) ride 3 like the tabbed cards.
+# [v2.1.14] + proj12 (the 12-month income projection — the tab bar
+# + compact rows fit at the prov pair's own 3).
 _ALERT_KEY_HEIGHT = {"prov": 3, "prov_last": 3, "div_heat": 3,
-                     "port": 3}
+                     "port": 3, "proj12": 3}
 
 
 def _valid_width(width: Any) -> Any:
@@ -554,6 +556,10 @@ _ALERT_CATALOG: list[tuple[str, str]] = [
     ("div_stopped", "⚠️ Proventos que pararam"),
     ("div_heat", "🔥 Proventos ano × mês"),
     ("port", "💼 Carteira (resumo)"),
+    # [v2.1.14] qwen v2.1.13 review — the 12-month recurring-income
+    # projection card (the Agenda's own 📊 Projeção 12m tab, one number
+    # per month + the 12m total).
+    ("proj12", "📊 Renda projetada 12m"),
 ]
 
 
@@ -1830,10 +1836,13 @@ class HomeService:
             "div_stopped": HomeService._div_stopped_card,
             "div_heat": HomeService._div_heat_card,
             "port": HomeService._portfolio_card,
+            # [v2.1.14] the 12-month income projection card.
+            "proj12": HomeService._proj12_card,
         }
         cards: list[dict[str, Any]] = []
         for k in ("prov", "prov_last", "watch", "cash", "market",
-                  "insider_cluster", "div_stopped", "div_heat", "port"):
+                  "insider_cluster", "div_stopped", "div_heat", "port",
+                  "proj12"):
             if k not in keys:
                 continue
             _t0 = _time.monotonic()
@@ -2498,6 +2507,59 @@ class HomeService:
     #    VLMO table carries no stable person identifier).
 
     @staticmethod
+    def _proj12_card() -> dict[str, Any]:
+        """📊 Renda projetada 12m (qwen's v2.1.13 review): the monthly
+        income projection as a grid card — the next three months by
+        value + the 12m total + the monthly average in the subtitle.
+        Reads the SAME projection_12m the Agenda's own 📊 Projeção 12m
+        tab renders (one walk, two surfaces — they can never disagree);
+        fully offline (the events cache never heals from the grid)."""
+        card: dict[str, Any] = {
+            "key": "proj12", "title": "📊 Renda projetada 12m",
+            "subtitle": "Padrão histórico × quantidade atual",
+            "href": "/webui/carteira",
+            "empty": "Sem posições compradas — a projeção precisa de "
+                     "posições (e histórico de pagamentos) para ler.",
+            "tooltip": "A renda RECORRENTE projetada mês a mês: o padrão "
+                       "histórico de pagamentos de cada posição (DPA "
+                       "ajustado por desdobramentos) × a quantidade "
+                       "atual; eventos já anunciados substituem o padrão "
+                       "no mês. Estimativa de padrão, não garantia — o "
+                       "detalhe completo está na 📅 Agenda → 📊 Projeção "
+                       "12m.",
+            "items": [],
+        }
+        from webui.services.portfolio_provents import projection_12m
+        rep = projection_12m("all")
+        if rep.get("empty"):
+            card["empty"] = rep.get("note") or card["empty"]
+            return card
+        kpis = {str(k.get("label")): k for k in rep.get("kpis", [])}
+        total = next((k.get("value") for lb, k in kpis.items()
+                      if "12m" in lb), None)
+        avg = next((k.get("value") for lb, k in kpis.items()
+                    if "Média" in lb), None)
+        months = rep.get("monthly") or []
+        items = []
+        for m in months[:3]:
+            items.append({
+                "flag": "📅",
+                "code": str(m.get("label")),
+                "value_br": str(m.get("base_br") or "—"),
+                "due_br": ("anunciado" if m.get("firm") else "padrão"),
+                "signed": False,
+                "sort": (str(m.get("label")), ""),
+            })
+        card["items"] = items
+        if total:
+            card["subtitle"] = (f"Total 12m: {total}"
+                                + (f" · média {avg}" if avg else ""))
+        if not items:
+            card["empty"] = ("Nada projetado — as posições não têm "
+                             "histórico de pagamentos para ler o padrão.")
+        return card
+
+    @staticmethod
     def _cash_agenda_card() -> dict[str, Any]:
         """📅 Caixa — próximos 30 dias (minimax F1's other half): every
         dated cash event of the next 30 days in ONE order — recurrence
@@ -2523,55 +2585,58 @@ class HomeService:
                        "o estouro ANTES de acontecer.",
             "items": [],
         }
-        try:
-            from webui.services.portfolio_perf import cash_projection
-            rep = cash_projection("all", days=30, include_darfs=True)
-            if not rep.get("ok"):
-                if rep.get("empty"):
-                    card["empty"] = {
-                        "no_users": "Sem usuários na carteira — crie a "
-                                    "estrutura em 💼 Carteira.",
-                        "no_accounts": "Sem contas na carteira — adicione "
-                                       "uma conta em 💼 Carteira.",
-                        "no_txs": "Sem transações — a agenda nasce com a "
-                                  "primeira carteira.",
-                    }.get(str(rep.get("empty")), card["empty"])
-                return card
-            items: list[dict[str, Any]] = []
-            # [v2.1.13.1] openai P1 — the card read ``rep["rows"]`` but
-            # cash_projection returns the events under ``"events"`` (the
-            # v2.1.13 test mocked the WRONG contract and masked the
-            # empty card). Both keys accepted so a future rename can't
-            # blank the card again.
-            for r in (rep.get("events") or rep.get("rows") or []):
-                signed = float(r.get("signed") or 0.0)
-                items.append({
-                    "flag": ("💰" if signed >= 0 else "💸"),
-                    "code": str(r.get("label") or "Evento"),
-                    "value_br": str(r.get("signed_br") or "—"),
-                    "due_br": _fmt_date(str(r.get("date") or "")),
-                    "bal_br": str(r.get("balance_br") or "—"),
-                    "signed": True,
-                    "sort": (str(r.get("date") or ""), str(r.get("label") or "")),
-                })
-            card["items"] = items
-            min_bal = rep.get("kpis") or []
-            min_row = next((k for k in min_bal
-                            if "Mínimo" in str(k.get("label") or "")), None)
-            if items:
-                sub = " · ".join(
-                    k.get("value") or "" for k in min_bal
-                    if str(k.get("label") or "").startswith("Saldo"))
-                if min_row is not None:
-                    sub += " · mínimo " + str(min_row.get("value") or "")
-                if sub:
-                    card["subtitle"] = sub
-            if not items:
-                card["empty"] = ("Nada datado nos próximos 30 dias — "
-                                 "proventos anunciados, recorrências e "
-                                 "DARFs aparecem aqui.")
-        except Exception:
-            card["items"] = []
+        from webui.services.portfolio_perf import cash_projection
+        rep = cash_projection("all", days=30, include_darfs=True)
+        if not rep.get("ok"):
+            if rep.get("empty"):
+                card["empty"] = {
+                    "no_users": "Sem usuários na carteira — crie a "
+                                "estrutura em 💼 Carteira.",
+                    "no_accounts": "Sem contas na carteira — adicione "
+                                   "uma conta em 💼 Carteira.",
+                    "no_txs": "Sem transações — a agenda nasce com a "
+                              "primeira carteira.",
+                }.get(str(rep.get("empty")), card["empty"])
+            return card
+        items: list[dict[str, Any]] = []
+        # [v2.1.13.1] openai P1 — the card read ``rep["rows"]`` but
+        # cash_projection returns the events under ``"events"`` (the
+        # v2.1.13 test mocked the WRONG contract and masked the
+        # empty card). Both keys accepted so a future rename can't
+        # blank the card again.
+        for r in (rep.get("events") or rep.get("rows") or []):
+            signed = float(r.get("signed") or 0.0)
+            items.append({
+                "flag": ("💰" if signed >= 0 else "💸"),
+                "code": str(r.get("label") or "Evento"),
+                "value_br": str(r.get("signed_br") or "—"),
+                "due_br": _fmt_date(str(r.get("date") or "")),
+                "bal_br": str(r.get("balance_br") or "—"),
+                "signed": True,
+                "sort": (str(r.get("date") or ""), str(r.get("label") or "")),
+            })
+        card["items"] = items
+        min_bal = rep.get("kpis") or []
+        min_row = next((k for k in min_bal
+                        if "Mínimo" in str(k.get("label") or "")), None)
+        if items:
+            sub = " · ".join(
+                k.get("value") or "" for k in min_bal
+                if str(k.get("label") or "").startswith("Saldo"))
+            if min_row is not None:
+                sub += " · mínimo " + str(min_row.get("value") or "")
+            if sub:
+                card["subtitle"] = sub
+        if not items:
+            card["empty"] = ("Nada datado nos próximos 30 dias — "
+                             "proventos anunciados, recorrências e "
+                             "DARFs aparecem aqui.")
+        # [v2.1.14] openai P2 — THE SWALLOW IS GONE: a projection
+        # failure used to land here as items=[] ("Nada datado"), the
+        # empty state a VALID read wears — an exception is an ERROR,
+        # and _alert_cards' own degradation renders the honest
+        # "Este card falhou ao carregar" row instead. A card failure
+        # must never be rendered as a legitimate empty state.
         return card
 
     # the market-threshold rules' metric whitelist — the rule form's own

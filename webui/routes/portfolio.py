@@ -464,11 +464,25 @@ async def set_ir_darf_paid(request: Request):
     body = await _json_body(request)
     if body is None:
         return _bad({"_error": "Corpo inválido — esperado um objeto JSON."})
-    user = str(body.get("user") or "").strip()
-    month = str(body.get("month") or "").strip()
+    # [v2.1.14] qwen v2.1.13.1 verify — STRICT WRITE-PATH ID TYPING.
+    # The DARF registries key on STRING ids (the store's user uuids,
+    # the payment hexes), but the old ``str(body.get(...) or "")``
+    # REPAIRED a numeric id (7 → "7") instead of rejecting it — the
+    # boundary's own posture (garbage never reaches the store) was
+    # left to downstream membership checks that only 400 by accident.
+    # A hand-edited webui_portfolio.json with a numeric id (or a
+    # hand-crafted POST) now hits an explicit 400 BEFORE any write:
+    # the id/identifier must be present AND a non-empty string.
+    user = body.get("user")
+    month = body.get("month")
+    if not isinstance(user, str) or not user.strip():
+        return _bad({"_error": "Usuário inválido — o id deve ser um "
+                          "texto não vazio."})
+    if not isinstance(month, str) or not month.strip():
+        return _bad({"_error": "Mês inválido — use AAAA-MM."})
+    user = user.strip()
+    month = month.strip()
     paid = body.get("paid")
-    if not user:
-        return _bad({"_error": "Usuário inválido."})
     if paid is not True and paid is not False:
         return _bad({"_error": "Flag 'paid' deve ser true ou false."})
     try:
@@ -503,11 +517,19 @@ async def set_ir_darf_payment(request: Request):
     body = await _json_body(request)
     if body is None:
         return _bad({"_error": "Corpo inválido — esperado um objeto JSON."})
-    user = str(body.get("user") or "").strip()
-    month = str(body.get("month") or "").strip()
+    # [v2.1.14] qwen v2.1.13.1 verify — the same STRICT ID TYPING as
+    # /ir/darf_paid above (the registry keys on STRING ids; the old
+    # str() coercion repaired a numeric one instead of refusing it).
+    user = body.get("user")
+    month = body.get("month")
+    if not isinstance(user, str) or not user.strip():
+        return _bad({"_error": "Usuário inválido — o id deve ser um "
+                          "texto não vazio."})
+    if not isinstance(month, str) or not month.strip():
+        return _bad({"_error": "Mês inválido — use AAAA-MM."})
+    user = user.strip()
+    month = month.strip()
     action = str(body.get("action") or "").strip()
-    if not user or not month:
-        return _bad({"_error": "Usuário e mês são obrigatórios."})
     if action not in ("add", "remove"):
         return _bad({"_error": "action deve ser add ou remove."})
     amount = body.get("amount")
@@ -517,6 +539,16 @@ async def set_ir_darf_payment(request: Request):
                            .replace("R$", "").strip())
         except (TypeError, ValueError):
             return _bad({"_error": "Valor pago inválido."})
+    # [v2.1.14] …and the payment id itself: "remove" deletes BY id,
+    # so the id must be present AND a non-empty string (a numeric/
+    # missing id 400s here — never a str()-repaired lookup that
+    # writes against a corrupted registry row).
+    if action == "remove":
+        pid = body.get("id")
+        if not isinstance(pid, str) or not pid.strip():
+            return _bad({"_error": "Id do pagamento inválido — deve ser "
+                              "um texto não vazio."})
+        pid = pid.strip()
     try:
         if action == "add":
             res = await run_in_threadpool(
@@ -526,8 +558,7 @@ async def set_ir_darf_payment(request: Request):
                 str(body.get("receipt_filename") or ""))
         else:
             res = await run_in_threadpool(
-                _svc.remove_darf_payment, user,
-                str(body.get("id") or ""))
+                _svc.remove_darf_payment, user, pid)
     except ValueError as e:
         return _bad({"_error": str(e)})
     try:
@@ -762,6 +793,19 @@ def get_agenda(scope: str = "all"):
         data["recurrences"] = rules
         return JSONResponse(data)
     return res
+
+
+@router.get("/projecao12")
+def get_projecao12(scope: str = "all"):
+    """[v2.1.14] 📅 Agenda → 📊 Projeção 12m — the recurring-income
+    12-month projection (qwen's v2.1.13 review): per-position payment
+    pattern history → projected monthly income with low/high bands.
+    Same walk the Painel's 📊 Renda projetada 12m card reads."""
+    bad = _scope_or_400(scope)
+    if bad:
+        return bad
+    from webui.services.portfolio_provents import projection_12m
+    return _report(projection_12m, scope)
 
 
 # ── [v2.0.10] 🔁 recurrences — the monthly Movimentação/Transação rules ──────

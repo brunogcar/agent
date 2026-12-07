@@ -1511,3 +1511,301 @@ class TestProjection:
         assert out["end_br"] in [e["balance_br"] for e in out["events"]] \
             or out["end_br"] == "R$ 0,00"
 
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.1.14] THE ACCOUNT-LEVEL PROJECTION (roadmap "Account-level cash
+# projection" — the projection's two omissions): per-account starting
+# lanes (a scheduled buy on A can no longer ride B's cash silently),
+# SIGNED short distributions (a short held at the data com PAYS it), the
+# MIN-account overdraft warning, and the legacy account-less convention.
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2114ProjectionAccounts:
+    def test_scheduled_buy_estoura_only_its_own_account(self, svc,
+                                                     monkeypatch):
+        """The headline omission: account A's scheduled buy is bigger
+        than A's cash while B has plenty — the CONSOLIDATED curve stays
+        positive (B's cash masks the buy; the old flag read False), but
+        A's OWN lane dips and the warning names A with its min/day."""
+        from datetime import date, timedelta
+        import webui.services.portfolio as pfmod
+        from webui.services import portfolio_perf as perf
+        # the module-level reads (cash_ledger/cash_projection ride the
+        # module's own singleton) must see THIS test's service — the
+        # file's established pattern, and the only way to stay immune
+        # to the singleton's cross-test state
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        _uid, aid_a = _seed(svc, account="Principal")
+        aid_b = svc.create_account({"user_id": _uid, "name": "Reserva",
+                                    "broker": "BTG"})["account"]["id"]
+        # A: R$ 200 of cash; B: R$ 5.000 (the consolidated start 5.200)
+        assert svc.create_fund({"account_id": aid_a, "date": "2026-11-01",
+                                "kind": "deposit", "amount": 200.0})["ok"]
+        assert svc.create_fund({"account_id": aid_b, "date": "2026-11-01",
+                                "kind": "deposit", "amount": 5000.0})["ok"]
+        # the ledger exposes the per-account lanes the projection walks
+        led = perf.cash_ledger("all")
+        assert led["balance_today"] == 5200.0
+        assert led["accounts"] == {aid_a: 200.0, aid_b: 5000.0}
+        assert led["account_names"][aid_a] == "Principal"
+        assert led["account_names"][aid_b] == "Reserva"
+        # ONE scheduled buy on A, 10 days out: 100 PETR4 fixed @ 10
+        occ = date.today() + timedelta(days=10)
+        assert svc.create_recurrence({
+            "account_id": aid_a, "kind": "tx", "tx_type": "buy",
+            "ticker": "PETR4", "quantity": 100, "price_mode": "fixed",
+            "price": 10.0, "fees": 0.0, "day_of_month": occ.day,
+            "start_date": date.today().isoformat(),
+            "end_date": occ.isoformat()})["ok"]
+        out = perf.cash_projection("all")
+        assert out["ok"]
+        # the consolidated curve NEVER dips (5.200 → 4.200) — under the
+        # old flag this whole scenario read overdraft False
+        assert out["min_br"] == "R$ 4.200,00"
+        # …but A's OWN lane does: 200 − 1.000 = −800 on the buy's day
+        assert out["overdraft_account"]["account_id"] == aid_a
+        assert out["overdraft_account"]["account"] == "Principal"
+        assert out["overdraft_account"]["min_br"] == "R$ -800,00"
+        assert out["overdraft_account"]["min_date_br"] \
+            == occ.strftime("%d/%m/%Y")
+        # the flag reads the account lanes now — the silent funding is
+        # silent no more, even with the consolidated curve positive
+        assert out["overdraft"] is True
+        assert out["warning_br"] == (
+            "⚠️ Estouro na conta Principal: mínimo R$ -800,00 em "
+            + occ.strftime("%d/%m/%Y")
+            + " — o caixa consolidado não cobre por conta.")
+        # one row per account, each with its OWN end/min
+        rows = {r["account_id"]: r for r in out["per_account"]}
+        assert set(rows) == {aid_a, aid_b}
+        assert rows[aid_a]["end_balance_br"] == "R$ -800,00"
+        assert rows[aid_a]["min_br"] == "R$ -800,00"
+        assert rows[aid_b]["end_balance_br"] == "R$ 5.000,00"
+        assert rows[aid_b]["min_br"] == "R$ 5.000,00"
+        # the second chart: one line per account over the SAME grid as
+        # the consolidated chart (day 0 + the event day)
+        assert out["chart_accounts"]["labels"] \
+            == out["chart"]["data"]["labels"]
+        lanes = {ds["label"]: ds["data"]
+                 for ds in out["chart_accounts"]["datasets"]}
+        assert lanes["Principal"] == [200.0, -800.0]
+        assert lanes["Reserva"] == [5000.0, 5000.0]
+        # the events table (the consolidated walk) keeps its old shape
+        assert [(e["label"], e["signed"], e["balance_br"])
+                for e in out["events"]] == [
+            ("Compra recorrente PETR4", -1000.0, "R$ 4.200,00")]
+
+    def test_short_distribution_books_the_debit_on_the_walk(
+            self, svc, monkeypatch):
+        """The second omission: a short held at the data com PAYS the
+        distribution — the old ``qty ≤ 0`` skips made the debit vanish
+        from the projection (the ledger already booked it). The
+        negative qty books −|qty| × rate on that account's walk."""
+        from datetime import date, timedelta
+        from tests.webui.conftest import _fake_events
+        import webui.services.portfolio as pfmod
+        from webui.services import portfolio_perf as perf
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        _uid, aid = _seed(svc)
+        # short 100 PETR4 (sell without holding), 30 days back; the
+        # proceeds (+R$ 1.000) then leave via a retirada so the walk's
+        # dip is unambiguous
+        _tx(svc, aid, type="sell", quantity=100, price=10.0,
+            date=(date.today() - timedelta(days=30)).isoformat())
+        assert svc.create_fund({
+            "account_id": aid,
+            "date": (date.today() - timedelta(days=5)).isoformat(),
+            "kind": "withdraw", "amount": 1000.0})["ok"]
+        _fake_events(monkeypatch, {"PETR4": [{
+            "ex_date": (date.today() - timedelta(days=20)).isoformat(),
+            "pay_date": (date.today() + timedelta(days=15)).isoformat(),
+            "rate": 1.0, "type_key": "div"}]})
+        out = perf.cash_projection("all")
+        assert out["ok"]
+        assert out["balance_today_br"] == "R$ 0,00"   # 1.000 − 1.000
+        # the DEBIT row: −100 × R$ 1,00, dated at the payment
+        row = next(e for e in out["events"]
+                   if e["label"].startswith("Provento PETR4"))
+        assert row["signed"] == -100.0
+        assert row["estimated"] is False             # the data com passed
+        assert row["balance_br"] == "R$ -100,00"
+        # the account's walk dips — the lane min carries the debit
+        assert out["per_account"][0]["min_br"] == "R$ -100,00"
+        assert out["overdraft_account"]["account_id"] == aid
+        assert out["warning_br"] \
+            and "Estouro na conta Principal" in out["warning_br"]
+
+    def test_single_account_scope_behaves_as_before(self, svc, monkeypatch):
+        """Backward compat: a SINGLE-account scope keeps the old
+        numbers (its per-account walk IS the consolidated walk) and
+        only ADDS the trivial per-account payload."""
+        from datetime import date, timedelta
+        from tests.webui.conftest import _fake_events
+        import webui.services.portfolio as pfmod
+        from webui.services import portfolio_perf as perf
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, date="2026-01-05")["ok"]  # 100 PETR4 @ 10
+        wd = date.today() + timedelta(days=5)
+        assert svc.create_recurrence({
+            "account_id": aid, "kind": "fund", "fund_kind": "withdraw",
+            "amount": 500.0, "day_of_month": wd.day,
+            "start_date": date.today().isoformat(),
+            "end_date": wd.isoformat()})["ok"]
+        _fake_events(monkeypatch, {"PETR4": [{
+            "ex_date": "2026-12-01",
+            "pay_date": (date.today() + timedelta(days=10)).isoformat(),
+            "rate": 1.0, "type_key": "div"}]})
+        out = perf.cash_projection("all")
+        assert out["ok"]
+        # the walk's old numbers: 0 → −500 (day+5) → −400 (day+10)
+        assert out["balance_today_br"] == "R$ 0,00"
+        assert out["min_br"] == "R$ -500,00"
+        assert out["min_date_br"] == wd.strftime("%d/%m/%Y")
+        assert out["end_br"] == "R$ -400,00"
+        assert out["overdraft"] is True
+        labels = [e["label"] for e in out["events"]]
+        assert "Retirada recorrente" in labels
+        assert "Provento PETR4" in labels
+        # the additive payload: one row/one line for the one account
+        assert len(out["per_account"]) == 1
+        row = out["per_account"][0]
+        assert row["account_id"] == aid
+        assert row["end_balance_br"] == "R$ -400,00"
+        assert row["min_br"] == "R$ -500,00"
+        assert out["overdraft_account"]["account_id"] == aid
+        assert out["overdraft_account"]["min_br"] == "R$ -500,00"
+        assert "Estouro na conta Principal" in out["warning_br"]
+        # the per-account chart line mirrors the consolidated one
+        assert len(out["chart_accounts"]["datasets"]) == 1
+        assert out["chart_accounts"]["datasets"][0]["data"] \
+            == out["chart"]["data"]["datasets"][0]["data"]
+
+    def test_legacy_accountless_recurrence_rides_every_lane(
+            self, svc, monkeypatch):
+        """The account-less convention, pinned against the store's own
+        reality: the CRUD REFUSES an account-less rule and the
+        materializer stalls one forever — only hand-edited store JSON
+        can carry it, and the projection rides it as a PORTFOLIO-LEVEL
+        event: once on the consolidated walk, on EVERY account's walk."""
+        from datetime import date, timedelta
+        import webui.services.portfolio as pfmod
+        from webui.services import portfolio_perf as perf
+        # the module singleton reads THIS service's in-memory store
+        # (the hand-edited rule below never touches the file)
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        _uid, aid_a = _seed(svc, account="Principal")
+        aid_b = svc.create_account({"user_id": _uid, "name": "Reserva",
+                                    "broker": "BTG"})["account"]["id"]
+        assert svc.create_fund({"account_id": aid_a, "date": "2026-11-01",
+                                "kind": "deposit", "amount": 100.0})["ok"]
+        assert svc.create_fund({"account_id": aid_b, "date": "2026-11-01",
+                                "kind": "deposit", "amount": 50.0})["ok"]
+        # the CRUD refuses the account-less rule (the store's reality)
+        bad = svc.create_recurrence({
+            "kind": "fund", "fund_kind": "deposit", "amount": 50.0,
+            "day_of_month": 15, "start_date": date.today().isoformat()})
+        assert not bad["ok"]
+        assert "conta" in bad["errors"]["account_id"].lower()
+        # the hand-edited legacy spec: NO account_id, load-shape-valid
+        occ = date.today() + timedelta(days=7)
+        svc._store["recurrences"].append({
+            "id": "r-legacy", "kind": "fund", "fund_kind": "deposit",
+            "amount": 50.0, "day_of_month": occ.day,
+            "start_date": date.today().isoformat(),
+            "end_date": occ.isoformat(), "enabled": True})
+        out = perf.cash_projection("all")
+        assert out["ok"]
+        # ONE consolidated event (+R$ 50 ONCE, not once per account)
+        assert [(e["label"], e["signed"], e["balance_br"])
+                for e in out["events"]] == [
+            ("Aporte recorrente", 50.0, "R$ 200,00")]
+        # …and EVERY account's walk carries it
+        rows = {r["account_id"]: r for r in out["per_account"]}
+        assert rows[aid_a]["end_balance_br"] == "R$ 150,00"
+        assert rows[aid_b]["end_balance_br"] == "R$ 100,00"
+        lanes = {ds["label"]: ds["data"]
+                 for ds in out["chart_accounts"]["datasets"]}
+        assert lanes["Principal"] == [100.0, 150.0]
+        assert lanes["Reserva"] == [50.0, 100.0]
+
+    def test_darf_debit_stays_consolidated_only(self, svc, monkeypatch):
+        """A DARF is a USER-level obligation (the IR month table maps
+        per user, no account) — it rides the consolidated walk only:
+        the per-account rows/lines never carry it, the note says so,
+        and a DARF big enough to dip the CONSOLIDATED curve still
+        fires the flag (the one case the consolidated minimum fires
+        alone — never more silent than v2.1.13)."""
+        from datetime import date, timedelta
+        import webui.services.portfolio as pfmod
+        from webui.services import portfolio_perf as perf
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        _uid, aid_a = _seed(svc, account="Principal")
+        aid_b = svc.create_account({"user_id": _uid, "name": "Reserva",
+                                    "broker": "BTG"})["account"]["id"]
+        for aid in (aid_a, aid_b):
+            assert svc.create_fund({"account_id": aid, "date": "2026-11-01",
+                                    "kind": "deposit",
+                                    "amount": 1000.0})["ok"]
+        due = (date.today() + timedelta(days=10)).isoformat()
+        monkeypatch.setattr(perf, "_open_darf_events", lambda: [
+            {"month": "2026-11", "due_date": due, "value": 300.0,
+             "value_br": "R$ 300,00", "user": "Ana"}])
+        out = perf.cash_projection("all", days=30, include_darfs=True)
+        assert out["ok"]
+        # the consolidated event lands…
+        darf = next(e for e in out["events"]
+                    if e["label"].startswith("DARF IR"))
+        assert darf["signed"] == -300.0
+        assert darf["balance_br"] == "R$ 1.700,00"
+        # …but NO account lane carries it (both end at their aportes)
+        for r in out["per_account"]:
+            assert r["end_balance_br"] == "R$ 1.000,00"
+            assert r["min_br"] == "R$ 1.000,00"
+        assert out["overdraft_account"] is None
+        assert out["warning_br"] is None
+        assert out["overdraft"] is False
+        # the honest note (a multi-account scope)
+        assert any("DARF" in n for n in out["notes"])
+        # a DARF big enough to dip the CONSOLIDATED curve alone: the
+        # flag fires with NO account named (the DARF's own case)
+        monkeypatch.setattr(perf, "_open_darf_events", lambda: [
+            {"month": "2026-11", "due_date": due, "value": 2500.0,
+             "value_br": "R$ 2.500,00", "user": "Ana"}])
+        out2 = perf.cash_projection("all", days=30, include_darfs=True)
+        assert out2["overdraft"] is True
+        assert out2["overdraft_account"] is None
+        assert out2["min_br"] == "R$ -500,00"
+
+    def test_dividend_splits_per_account_lanes(self, svc, monkeypatch):
+        """A distribution held in TWO accounts: the consolidated events
+        table keeps ONE row (the NET across accounts — the old shape),
+        while each account's OWN walk credits its own qty."""
+        from datetime import date, timedelta
+        from tests.webui.conftest import _fake_events
+        import webui.services.portfolio as pfmod
+        from webui.services import portfolio_perf as perf
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        _uid, aid_a = _seed(svc, account="Principal")
+        aid_b = svc.create_account({"user_id": _uid, "name": "Reserva",
+                                    "broker": "BTG"})["account"]["id"]
+        assert _tx(svc, aid_a, quantity=100, price=10.0,
+                   date="2026-01-05")["ok"]
+        assert _tx(svc, aid_b, quantity=50, price=10.0,
+                   date="2026-01-05")["ok"]
+        _fake_events(monkeypatch, {"PETR4": [{
+            "ex_date": (date.today() - timedelta(days=3)).isoformat(),
+            "pay_date": (date.today() + timedelta(days=10)).isoformat(),
+            "rate": 1.0, "type_key": "div"}]})
+        out = perf.cash_projection("all")
+        assert out["ok"]
+        # ONE consolidated row with the NET qty (100 + 50) × R$ 1,00
+        assert [(e["label"], e["signed"], e["balance_br"])
+                for e in out["events"]] == [
+            ("Provento PETR4", 150.0, "R$ 150,00")]
+        # each lane credits its own qty (both buys were implicitly
+        # funded → the lanes start at 0)
+        rows = {r["account_id"]: r for r in out["per_account"]}
+        assert rows[aid_a]["end_balance_br"] == "R$ 100,00"
+        assert rows[aid_b]["end_balance_br"] == "R$ 50,00"
+

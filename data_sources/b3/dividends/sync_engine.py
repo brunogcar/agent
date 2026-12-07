@@ -228,15 +228,25 @@ def sync_all(
     # [v2.1.10] THE BDRX UNIVERSE — union with whatever is already
     # tracked (first run adds ~90 BDR tickers; later runs only pick
     # the quarterly rebalance's newcomers).
+    # [v2.1.14] The seed list is kept (not just its diff) so the
+    # result can disclose the coverage state — "bdrx_seeded": the
+    # count of NEW constituents this run pulled in, or
+    # "bdrx_unavailable" when the index read came back empty (the
+    # sync status page + the BDRs subtab read the same states).
+    bdrx_tks = _bdrx_tickers()
     seen = {t.upper() for t in targets}
-    bdr_new = [t for t in _bdrx_tickers() if t not in seen]
+    bdr_new = [t for t in bdrx_tks if t not in seen]
     if bdr_new:
         targets = sorted(set(targets) | set(bdr_new))
         seeded = True
 
     if not targets:
+        # bdrx_tks is necessarily empty here too (any constituent
+        # would have joined the targets above) — say it, so a zero-run
+        # never reads as "nothing to do" when the SEED was blind.
         return {
             "status": "ok", "total": 0, "ok": 0, "errors": 0,
+            "bdrx_unavailable": True,
             "detail": "nenhum ticker rastreado (abra uma empresa para "
                       "sincronizar dividends sob demanda)",
         }
@@ -266,13 +276,22 @@ def sync_all(
             time.sleep(pace)
 
     _progress(f"[b3_div] sync_all done: {ok} ok, {errors} errors")
-    return {
+    result = {
         "status": "ok" if errors < len(targets) else "error",
         "total": len(targets),
         "ok": ok,
         "errors": errors,
         "seeded": seeded,
     }
+    # [v2.1.14] The BDRX seed disclosure: how many constituents this
+    # run pulled in (0 when they were all tracked already — coverage
+    # complete), or the honest "unavailable" when the seed list came
+    # back empty.
+    if bdrx_tks:
+        result["bdrx_seeded"] = len(bdr_new)
+    else:
+        result["bdrx_unavailable"] = True
+    return result
 
 
 def _normalize_date(date_str: str | None) -> str | None:

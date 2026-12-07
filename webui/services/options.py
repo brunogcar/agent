@@ -128,6 +128,52 @@ def _underlying(ticker: str) -> str:
     return t if len(t) >= 4 else (ticker or "").upper()
 
 
+# [v2.1.14] THE EXACT ON/PN CLASS — the honest class disclosure for a
+# response from the class-aware engines: "exact" says the page reads its
+# OWN class's book; "unavailable" says the ROOT book answered (both
+# classes mixed) and the page must say so — never a silent mixed read.
+def _class_note(res: dict, u: str) -> str:
+    cf = res.get("class_filter") if isinstance(res, dict) else None
+    if cf == "exact":
+        c = res.get("underlying_class") or ""
+        return f" Livro da própria classe {c} (metadados B3 por série)."
+    if cf == "unavailable":
+        c = res.get("underlying_class") or ""
+        return (f" ⚠️ Classe {c} sem metadados — lendo o livro raiz {u} "
+                f"({u}3+{u}4 combinados), não só {c}.")
+    return ""
+
+
+# [v2.1.14] THE HELD-CONTRACT PIN — the user's option positions, from
+# the Carteira replay (offline store read; a failure pins nothing —
+# the pin is a bonus, never a blocker). Returns the HELD option tickers
+# whose root matches the company (PETRA215 → PETR).
+def _held_option_tickers(u: str) -> set[str]:
+    if not u:
+        return set()
+    try:
+        import re
+        from webui.services.portfolio import portfolio_service
+        snap = portfolio_service._snapshot()
+        accounts = snap.get("accounts", [])
+        held: set[str] = set()
+        for acc in accounts:
+            acc_txs = [t for t in snap.get("txs", [])
+                       if t.get("account_id") == acc.get("id")]
+            if not acc_txs:
+                continue
+            raw, _shorts = portfolio_service._replay_for(acc["id"], acc_txs)
+            for tk, pos in raw.items():
+                if abs(pos.get("qty", 0.0)) > 1e-9 and tk.startswith(u):
+                    held.add((tk or "").upper())
+        # Only OPTION tickers (PETRA215/PETRH36: root + month letter +
+        # strike digits) — not the share itself (PETR4).
+        pat = re.compile(rf"^{u}[A-X]\d{{2,3}}[05]?$")
+        return {t for t in held if pat.match(t)}
+    except Exception:
+        return set()
+
+
 def _err_section(title: str, message: str) -> dict[str, Any]:
     """A visible-but-graceful "this piece is unavailable" block — a table
     section with the message as description (the contract has no error
@@ -145,13 +191,16 @@ class OptionsService:
 
     # ── shared helpers ────────────────────────────────────────────────────
 
-    def _maturity_pills(self, u: str) -> tuple[list[str], str]:
+    def _maturity_pills(self, u: str, tk: str = "") -> tuple[list[str], str]:
         """Future expiries for the pill bar + the default (nearest).
 
         Returns (maturities, active). Empty list when the DB has none —
         callers then omit the pill bar entirely.
+        [v2.1.14] The full ticker rides the engine when given: the pill
+        counts read the class's own book (a PETR4 page's "12 séries"
+        means 12 PETR4 series, not the mixed PETR root count).
         """
-        res = _safe(available_maturities, underlying=u)
+        res = _safe(available_maturities, underlying=(tk or u))
         if res.get("status") != "ok":
             return [], ""
         today = _dt.date.today().isoformat()
@@ -249,12 +298,14 @@ class OptionsService:
             _log_err("overview spot", e)
 
         # P/C ratio (90 pregões) — the chart + today's KPI.
-        pc = _safe(put_call_ratio, underlying=u, days=90)
+        # [v2.1.14] The FULL ticker rides the engines: a PETR4 page
+        # reads the PETR4 book (the class resolution in the engines).
+        pc = _safe(put_call_ratio, underlying=tk, days=90)
         pc_ok = pc.get("status") == "ok" and pc.get("observations")
         obs = (pc.get("observations") or []) if pc_ok else []
 
         # Open positions (derivatives.db) — OI KPIs + CALL vs PUT resumo.
-        op = _safe(_open_positions, underlying=u)
+        op = _safe(_open_positions, underlying=tk)
         op_ok = op.get("status") == "ok"
         summary = op.get("summary", {}) if op_ok else {}
         by_strike = op.get("by_strike", []) if op_ok else []
@@ -271,7 +322,7 @@ class OptionsService:
         cov_pct = (cov / ttl * 100.0) if ttl > 0 else None
 
         # Next maturity + days to expiry.
-        mats, active = self._maturity_pills(u)
+        mats, active = self._maturity_pills(u, tk)
         days_to = ""
         if active:
             try:
@@ -303,7 +354,11 @@ class OptionsService:
                 format_int(total_oi) if op_ok else "-",
                 "Interesse aberto somado (calls + puts), do derivatives.db "
                 f"(ref: {_fmt_date(op_ref)})."),
-            kpi("Call/Put OI",
+            # [v2.1.14] openai P1 — RENAMED: the value IS put/call
+            # (put_oi / call_oi); the old "Call/Put OI" label read the
+            # ratio backwards (a >1 read as call-heavy when it meant
+            # put-heavy).
+            kpi("Put/Call OI",
                 format_value(cp_oi, "ratio") if cp_oi is not None else "-",
                 "OI de puts / OI de calls. > 1 = mais posições em puts "
                 "(bearish); < 1 = mais em calls (bullish)."),
@@ -322,6 +377,7 @@ class OptionsService:
                     "esquerdo + razão P/C (azul) no direito. 90 pregões. "
                     "Ratio > 1,0 = bearish (mais puts); < 1,0 = bullish "
                     "(mais calls). Linha tracejada cinza = referência 1,0."
+                    + _class_note(pc, u)
                 ),
                 # extra key: the client adds the Tudo/…/1M range bar
                 # and filters client-side from chart_data (v1.7.2 pattern).
@@ -366,7 +422,7 @@ class OptionsService:
                     "lastro em ação (covered); Travada = garantia em "
                     "cash/bloqueada (locked); Descoberta = sem lastro "
                     "(naked). Titulares = compradores; Lançadores = "
-                    "vendedores."
+                    "vendedores." + _class_note(op, u)
                 ),
             ))
         elif obs:
@@ -427,10 +483,15 @@ class OptionsService:
         tk = (ticker or "").upper()
         u = _underlying(tk)
 
-        mats, default_mat = self._maturity_pills(u)
+        mats, default_mat = self._maturity_pills(u, tk)
         active = maturity if maturity in mats else default_mat
 
-        res = _safe(options_chain, underlying=u, maturity=active)
+        # [v2.1.14] The FULL ticker rides the engines (class book) and
+        # the HELD option series pin themselves beyond the top-30 cap
+        # (the roadmap: "held contracts pinned independently of the
+        # top-30 liquidity cap") — a series the user owns never
+        # disappears from the ladder because it is illiquid TODAY.
+        res = _safe(options_chain, underlying=tk, maturity=active)
         if res.get("status") != "ok":
             return error_payload(
                 tk, "Sem dados de opções — sincronize a fonte b3_cotahist "
@@ -445,23 +506,36 @@ class OptionsService:
 
         # OI enrichment (graceful — derivatives.db is optional here).
         pos_map: dict[str, dict] = {}
-        op = _safe(_open_positions, underlying=u)
+        op = _safe(_open_positions, underlying=tk)
         if op.get("status") == "ok":
             for d in op.get("detail", []):
                 t = (d.get("ticker") or "").upper()
                 if t:
                     pos_map[t] = d
 
+        held_syms = _held_option_tickers(u)
+
         def _rows(opts: list[dict]) -> list[list]:
             rows = []
             for o in opts:
-                pos = pos_map.get((o.get("symbol") or "").upper())
+                sym = (o.get("symbol") or "").upper()
+                pos = pos_map.get(sym)
                 rows.append([
+                    # [v2.1.14] The 📌 CART marker on a held series (a
+                    # {pill} cell — the insiders vocabulary's own shape,
+                    # the same soft-hue pill the positions tables wear).
+                    ({"text": "📌", "pill": "#0d9488",
+                      "tooltip": "Série em carteira — pinada fora do "
+                                 "top por volume."}
+                     if sym in held_syms else ""),
                     o.get("symbol", ""),
                     format_brl(o.get("strike_parsed")),
                     _fmt_date(o.get("maturity", "")),
                     format_brl(o.get("close")),
-                    format_int(o.get("volume")),
+                    # [v2.1.14] The COTAHIST volume column is FINANCIAL
+                    # (R$ — the B3 layout's own field), not contracts —
+                    # the header now says what the number is.
+                    format_brl(o.get("volume")),
                     format_brl(o.get("best_bid")),
                     format_brl(o.get("best_ask")),
                     format_int(pos.get("oi")) if pos else "-",
@@ -470,7 +544,8 @@ class OptionsService:
                 ])
             return rows
 
-        columns = ["Papel", "Exercício", "Vencimento", "Último", "Volume",
+        columns = ["Cart.", "Papel", "Exercício", "Vencimento", "Último",
+                   "Volume financeiro (R$)",
                    "Bid", "Ask", "OI", "Coberta", "Descoberta"]
         sections: list[dict[str, Any]] = []
 
@@ -482,10 +557,24 @@ class OptionsService:
             total = len(side)
             capped = sorted(
                 side, key=lambda o: -(o.get("volume") or 0))[:_CHAIN_CAP]
+            # [v2.1.14] THE HELD PIN: a series the user owns joins the
+            # ladder even when it didn't make the top-30 by volume.
+            _capped_syms = {(o.get("symbol") or "").upper() for o in capped}
+            _pinned = [o for o in side
+                       if (o.get("symbol") or "").upper() in held_syms
+                       and (o.get("symbol") or "").upper() not in _capped_syms]
+            capped.extend(_pinned)
+            pinned_n = len(_pinned)
             capped.sort(key=lambda o: float(o.get("strike_parsed") or 0))
-            note = (f"Mostrando {len(capped)} de {total} — top por volume. "
-                    "Clique nos cabeçalhos para reordenar."
-                    if total > _CHAIN_CAP else "")
+            _cls_n = _class_note(res, u)
+            if total > _CHAIN_CAP or pinned_n:
+                note = (f"Mostrando {len(capped) - pinned_n} de {total} — top "
+                        f"por volume"
+                        + (f" + {pinned_n} 📌 pinada(s) em carteira"
+                           if pinned_n else "")
+                        + ". Clique nos cabeçalhos para reordenar.")
+            else:
+                note = ""
             sec = table_section(
                 f"{label} — {u} ({self._fmt_mat(mat_str)})",
                 columns, _rows(capped),
@@ -493,7 +582,8 @@ class OptionsService:
                     f"{total} {label.lower()} para o vencimento {_fmt_date(mat_str)} "
                     f"(ref: {_fmt_date(refdate)}). Colunas OI/Coberta/Descoberta vêm "
                     "do derivatives.db (B3 API CSV bulk download) quando "
-                    "disponível."
+                    "disponível. Volume financeiro em R$ (COTAHIST). 📌 = "
+                    "série em carteira." + _cls_n
                 ),
                 note=note,
             )
@@ -529,13 +619,13 @@ class OptionsService:
         u = _underlying(tk)
         sections: list[dict[str, Any]] = []
 
-        mats, default_mat = self._maturity_pills(u)
+        mats, default_mat = self._maturity_pills(u, tk)
         active = maturity if maturity in mats else default_mat
 
         any_ok = False
 
         # ── Volume por strike (maturity-scoped) ─────────────────────────
-        vbs = _safe(volume_by_strike, underlying=u, maturity=active)
+        vbs = _safe(volume_by_strike, underlying=tk, maturity=active)
         if vbs.get("status") == "ok" and vbs.get("strikes"):
             any_ok = True
             strikes = vbs["strikes"]
@@ -586,7 +676,7 @@ class OptionsService:
             sections.append(sec)
 
         # ── Exercícios (90 pregões, maturity-independent) ──────────────
-        ex = _safe(exercise_summary, underlying=u, days=90)
+        ex = _safe(exercise_summary, underlying=tk, days=90)
         if ex.get("status") == "ok" and ex.get("observations"):
             any_ok = True
             ex_obs = ex["observations"]
@@ -672,10 +762,10 @@ class OptionsService:
                 tk, "Não foi possível obter a taxa Selic (série 432 do "
                     "SGS). Rode o sync do bcb_sgs para popular o sgs.db.")
 
-        mats, default_mat = self._maturity_pills(u)
+        mats, default_mat = self._maturity_pills(u, tk)
         active = maturity if maturity in mats else default_mat
 
-        chain_res = _safe(options_chain, underlying=u, maturity=active)
+        chain_res = _safe(options_chain, underlying=tk, maturity=active)
         if chain_res.get("status") != "ok" or not chain_res.get("options"):
             return error_payload(
                 tk, "Sem cadeia de opções — sincronize a fonte b3_cotahist.")
@@ -783,7 +873,7 @@ class OptionsService:
                 if mat == mat_str and options:
                     opts_for_mat, mat_ref = options, refdate
                 else:
-                    r = _safe(options_chain, underlying=u, maturity=mat)
+                    r = _safe(options_chain, underlying=tk, maturity=mat)
                     if r.get("status") != "ok":
                         continue
                     opts_for_mat = r.get("options", [])
@@ -847,7 +937,7 @@ class OptionsService:
         tk = (ticker or "").upper()
         u = _underlying(tk)
 
-        res = _safe(_open_positions, underlying=u)
+        res = _safe(_open_positions, underlying=tk)
         if res.get("status") != "ok":
             return error_payload(
                 tk, "Sem dados de posições — sincronize a fonte "
@@ -874,7 +964,7 @@ class OptionsService:
         kpis = [
             kpi("OI Total", format_int(total_oi),
                 f"Interesse aberto somado (calls + puts) em {_fmt_date(refdate)}."),
-            kpi("Call/Put OI", format_value(cp_oi, "ratio")
+            kpi("Put/Call OI", format_value(cp_oi, "ratio")
                 if cp_oi is not None else "-",
                 "> 1 = mais posições em puts (bearish); < 1 = mais em "
                 "calls (bullish)."),
@@ -1073,7 +1163,7 @@ class OptionsService:
         u = _underlying(tk)
 
         # ── the per-day position aggregates (derivatives.db history) ──
-        hist = _safe(_open_positions_history, underlying=u)
+        hist = _safe(_open_positions_history, underlying=tk)
         days = hist.get("days") or [] if hist.get("status") == "ok" else []
         if not days:
             return error_payload(

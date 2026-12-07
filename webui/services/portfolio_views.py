@@ -234,6 +234,34 @@ def allocation_report(scope: str) -> dict[str, Any]:
          "value": _pct_br(top3) if top3 is not None else "—",
          "tooltip": "Peso somado dos 3 maiores ativos."},
     ]
+    # [v2.1.14] qwen v2.1.13 review D — THE MIXED BOOK'S OTHER TWO
+    # BASES, beside the short line. The donut and the table weights
+    # divide by ``total_long`` (the long-only base — a short has no
+    # "allocation", it's a bet against), which is the right math but
+    # an UNLABELED axis on a long+short book: "33% VALE3" reads over
+    # a base the equity-vs-exposure questions don't use. The two reads
+    # the donut can't show ride right after the short exposure so the
+    # gross (|long|+|short| — the leverage read) and the net equity
+    # (long−short — the account's actual worth) sit BESIDE the long
+    # base, not inside it (the weights themselves stay untouched —
+    # they're correct on the long base, and ``donut_basis`` below
+    # names it). A long-only book renders exactly as before (no noise
+    # KPIs for an axis that doesn't exist there).
+    if short_value > 1e-9:
+        _gross = total_long + short_value
+        _net = total_long - short_value
+        kpis[2:2] = [
+            {"label": "Exposição bruta",
+             "value": _brl(_gross) if complete else "—",
+             "tooltip": "Soma de |posições compradas| + |posições "
+                        "vendidas a descoberto| — a base de EXPOSIÇÃO "
+                        "(gross), não de patrimônio."},
+            {"label": "Patrimônio líquido",
+             "value": _brl(_net) if complete else "—",
+             "tooltip": "Long − short — a base de patrimônio (equity). "
+                        "Os pesos da tabela e do gráfico usam a base "
+                        "LONG, não esta."},
+        ]
 
     # [v2.0.12] The 🎯 Por ativo doughnut (the user's ask: "🏭 Por setor
     # nas its donut chart — create similar to 🎯 Por ativo"): EVERY
@@ -538,6 +566,21 @@ def allocation_report(scope: str) -> dict[str, Any]:
                                  "exposição vendida lê no KPI acima e "
                                  "nas linhas de Valor negativo da "
                                  "tabela 🎯 Por ativo).")
+    # [v2.1.14] qwen v2.1.13 review D — the donut's OWN basis line. A
+    # mixed book's slice percents are LONG-base numbers; the one-line
+    # disclosure names the base and carries both alternative reads so
+    # an equity-vs-exposure question has its number beside the ring
+    # (the ring itself never changes basis — a short paints no slice).
+    # Absent on a long-only book: there the long base IS the whole
+    # book and the line would be noise (backward compatible — the
+    # key simply doesn't exist).
+    if short_value > 1e-9:
+        payload["donut_basis"] = (
+            "Base dos pesos: patrimônio long (só posições compradas) · "
+            "Exposição bruta (|long| + |short|): "
+            + _brl(total_long + short_value)
+            + " · Patrimônio líquido: "
+            + _brl(total_long - short_value))
     if not quotes_ok:
         payload["quotes_note"] = ("Cotações indisponíveis — sincronize a "
                                   "fonte cotahist na página Sincronização.")

@@ -156,10 +156,7 @@
   - **What changes**: the benchmarks beyond CDI/IBOV (any ticker or a custom mix).
   - **Result**: compare your book against whatever you consider your real benchmark.
 
-- [ ] **Proventos numerical-integrity pass** (the open-work family — deepseek · mistral · claude · openai; the v2.1.11 three-review round's SPECIAL ASK sharpened it)
-  - **Where**: company → Proventos (the Anual/Consistência aggregations + the yield charts) + `skills/cvm/calculations/engines/shares.py`.
-  - **What changes**: split-adjusted DPA (the v2.1.11 reviews' P0 — a ≥2× step is an event, not a −90% month; openai's design: a cumulative factor chain from `stock_dividends.factor`, `adjusted_rate = rate ÷ Π(factor for every stock-dividend with last_date_prior ≥ E)` — one helper, ~30 lines, the data is already synced and read by exactly ONE display-only surface today); the ON/PN share-count basis for the R$ totals (class rate × issuer-wide shares overstates ~3×); `shares_at()` reading FREE-FLOAT (`distribuicao_capital`) where it should read ISSUED shares (`capital_social` — openai P0 3.1: LPA/payout/every shares_at consumer) and resolving the FRE version (max versao per data_referencia — openai P1 3.2); unit tickers (`…11`) falling through to the highest class rate instead of the combined per-unit rate (deepseek 2 — TAEE11's yield understated ~3×); the consistência calendar-year coverage; the DDM rate enrichment when B3 carries no rate (B3 null + DDM valid must ENRICH, not discard — openai P1 1.4); and income vs capital-return separation (restituição ≠ renda — the KPI/payout read income only).
-  - **Result**: the reliability numbers a daily income investor leans on are computed on one share basis, one event basis — plausible numbers stop lying.
+
 
 - [ ] **True 21-market-session baseline** (openai P1 3.3 — the v2.1.11 review)
   - **Where**: the Painel's 💼 positions card (the 21-pregões baseline).
@@ -182,15 +179,9 @@
   - **Result**: for an income investor a cut is THE event — visible today only by noticing the chip got redder.
   - **Dependency**: build AFTER the split-adjusted DPA chain (the numerical-integrity item) — otherwise every inplit fires a false "cut".
 
-- [ ] **Ciclo ex→pagamento on Próximos pagamentos** (mistral's proposal 4, ~15 lines)
-  - **Where**: Carteira → 🪙 Proventos → 📅 Próximos pagamentos (a derived column/sort).
-  - **What changes**: "dinheiro em N dias" — days from today to the pay date, "sem data" events sorted last and flagged.
-  - **Result**: the planning read (when does cash land, which firm rights are slowest to pay) without mental arithmetic per row.
 
-- [ ] **Account-level cash projection** (openai's v2.1.10 review, high confidence — the projection's two omissions)
-  - **Where**: Carteira → 💰 Caixa → 🔮 Projeção 90d (the walk + the overdraft flag).
-  - **What changes**: the cash ledger walks each account separately, but the projection consolidates one balance — account A's cash can silently fund account B's scheduled purchase. Per-account projected balances derive the warning from the MINIMUM account balance (the consolidated curve stays as a separate view), and signed quantities carry short distributions through the walk (a short's dividend debit currently never appears).
-  - **Result**: "safe cash" never again means "one account deep in overdraft while the other has the money" — the 90d warning reads the real funding constraint.
+
+
 
 - [ ] **IRPF tax optimization advisor** (qwen's v2.1.13 review)
   - **Where**: Carteira → IR mês-a-mês (a "Sugestões" card) or its own 🎯 Otimização Fiscal tab.
@@ -202,10 +193,7 @@
   - **What changes**: upcoming dividends ÷ current price = shares buyable, with the PM impact preview (announced proventos + live closes + positions all exist).
   - **Result**: "R$ 500 arriving → 12 PETR4 shares → PM moves to X" without a spreadsheet.
 
-- [ ] **Recurring income 12-month projection** (qwen's v2.1.13 review — extends the 🔮 Planned "Renda futura")
-  - **Where**: the 📅 Agenda (a "📊 Projeção 12m" tab) + a Painel card.
-  - **What changes**: per-position payment-pattern history → projected monthly income with low/high confidence bands (seasonality included).
-  - **Result**: the dividend calendar answers "how much per month NEXT year".
+
 
 - [ ] **IRPF export** (qwen's v2.1.13 review)
   - **Where**: Carteira → 📄 Exportar para IRPF (beside the CSV export).
@@ -226,10 +214,7 @@ decoration (see CHANGELOG).*
   - **What changes**: the FRE's `distribuicao_capital` carries COUNTS by PF/PJ/Institucionais only — the CAPITAL share per type needs a quantity-by-type field the FRE does not have (verified against the synced schema in v2.1.12). Building it needs a different source (a custody/agent-level data set) or stays unbuilt — an honest "unknown", not a fabricated split.
   - **Result**: "who OWNS the float" (capital), not just "how many owners" (counts) — the question the tab's own subtitle asks.
 
-- [ ] **Masked-doc reconciliation beyond the pair** (mistral's F8 residual)
-  - **Where**: company → 🏛️ Governança → Acionistas (the changes block).
-  - **What changes**: the v2.1.13.1 round links masked↔full documents by visible digits + name WITHIN the two-filing window; the fuller version pre-normalizes the key map across ALL filings (a masked holder that appears in three filings with evolving names), plus a %FF reference-date match between the holder row and the float period.
-  - **Result**: the entered/left diff survives the messiest FRE document forms.
+
 
 ## 🧰 Tooling / polish
 
@@ -263,30 +248,15 @@ decoration (see CHANGELOG).*
   - **What changes**: externalize app.js strings via `window.I18N` OR document pt-BR as the content language.
   - **Result**: the language contract is explicit — no mixed-language surprises.
 
-- [ ] **Focus charts: one question per chart** (openai's v2.1.13 review P1)
-  - **Where**: Macro → Focus (the three expectation charts + the KPI selection).
-  - **What changes**: the charts currently mix forecast HORIZONS into one time series (a single survey date appearing repeatedly, median/min/max connecting different target periods); decide per chart — historical forecast evolution needs ONE fixed horizon over survey dates, the latest forecast curve reads reference periods on the x-axis with ONE snapshot. The KPI's `latest = obs[0]` also needs a deterministic horizon pick.
-  - **Result**: the Focus lines stop telling two stories at once — the page becomes safe to plan forward with.
 
-- [ ] **Macro Visão Geral: the combined snapshot** (openai's #3 of the v2.1.13 round)
-  - **Where**: Macro → Visão Geral (a chart under the KPI row).
-  - **What changes**: a small-multiples / rebased-indexed visualization of the policy + inflation + FX families (never one axis mixing rates, inflation and currency); the table keeps the reference role.
-  - **Result**: the landing tab is a macro SNAPSHOT, not only a table.
 
-- [ ] **Macro ↔ Mercado source disclosure + cross-links** (deepseek's P2 — the twins problem)
-  - **Where**: Macro's header + Mercado's Juros/Inflação/Focus headers.
-  - **What changes**: the same labels (Selic, IPCA, Focus) render from DIFFERENT databases (SGS oficial vs DDM scrape) with no authority note and no link in either direction; one source line per page + a link to the twin tab.
-  - **Result**: two pages can disagree without either lying — the user knows which base each reads.
 
-- [ ] **Inflation charts: union of dates** (openai's v2.1.13 note — the date-map's next step)
-  - **Where**: Macro → Inflação (both charts).
-  - **What changes**: the v2.1.13.1 round date-mapped the IGP-M series onto IPCA's labels (the positional bug); the union version preserves IGP-M-ONLY observations too (a null on the IPCA side instead of dropping the row).
-  - **Result**: a month one index missed still shows on the comparison.
 
-- [ ] **Mixed long-short donut: gross-exposure labeling** (qwen's v2.1.13 review D)
-  - **Where**: Carteira → 🥥/Alocação (the allocation donut).
-  - **What changes**: a book with longs + shorts renders percentages over |long| + |short| (gross exposure), which reads wrong for equity-vs-exposure questions; either label the basis explicitly or compute the equity-base read beside it.
-  - **Result**: a mixed book's donut stops reading "33% VALE3" on a −100% drag position.
+
+
+
+
+
 
 - [ ] **CDI benchmark: internal-gap detection** (qwen's v2.1.13 review C)
   - **Where**: the CDI daily series read the performance benchmark consumes.
@@ -348,17 +318,65 @@ decoration (see CHANGELOG).*
   - **What changes**: every dividend reinvested in the same ticker at the pay-date close (the replay engine + the price lookup already exist).
   - **Result**: the per-ticker "if I had always reinvested" number.
 
-- [ ] **Opções: the exact ON/PN share class** (openai's v2.1.10 review)
-  - **Where**: company → Opções (the whole tab) + the Evolução subtab.
-  - **What changes**: PETR3 and PETR4 both collapse to the root "PETR" today (`TckrSymb LIKE 'PETR%'`) — a PETR3 page can show the mixed PETR3/PETR4 option history. Preserve the exact underlying class using the B3 instrument metadata (UndrlygTckrSymb1), and the "Volume" column reads "Volume financeiro (R$)" (the COTAHIST volume is BRL, not contracts) with held contracts pinned independently of the top-30 liquidity cap.
-  - **Result**: a dual-class issuer's option market reads its OWN class — the composite strike, the counts and the ratio all stop mixing two books.
 
-- [ ] **BDRX seed status exposure** (openai's v2.1.10 review)
-  - **Where**: Mercado → Proventos → BDRs (a note line) + the sync status page.
-  - **What changes**: `_bdrx_tickers()` silently returns [] when the BDRX index is unavailable/unsynced — a successful sync can be mistaken for complete BDR coverage. Expose the seed count (or the honest "BDRX indisponível — sem os constituintes") on the BDRs subtab.
-  - **Result**: "only AAPL34 again" reads as the seed failure it is, not as "the BDRs dried up".
+
+
 
 ## 🔮 Planned (later)
+
+### v2.1.14 review round — the honest leftovers (implemented items left this round)
+- [ ] **Rank evolution: relative-move measure** (openai's v2.1.13.1 review)
+  - **Where**: Mercado → Índices (the movers chart).
+  - **What changes**: the movers chart ranks by ABSOLUTE rank change (1→3 and 100→102 read the same); v2.1.14 straightened the segments + named the snapshots — the relative measure ("maiores mudanças relativas") is still open.
+  - **Result**: the movers read weights significance, not just steps.
+- [ ] **Fluxo: per-investor coverage disclosure** (openai's v2.1.13.1 review)
+  - **Where**: Mercado → Fluxo (monthly/annual cumulative charts).
+  - **What changes**: missing observations accumulate as zero (a missing day compounds as nothing); v2.1.14 fixed the genuine-zero day + net-basis label — the per-investor coverage disclosure ("dias sem dado por investidor") is open.
+  - **Result**: a partially-synced investor series never reads as a quiet period.
+- [ ] **Fluxo "Por Investidor": one selector, three charts** (openai's v2.1.13.1 review)
+  - **Where**: Mercado → Fluxo → Por Investidor (15 charts today).
+  - **What changes**: a single investor selector showing daily/monthly/annual together, comparison overview preserved.
+  - **Result**: 15 charts of vertical scroll become 3 + one click.
+- [ ] **Ações: the band-color note on the Top 10 chart** (openai's v2.1.13.1 review)
+  - **Where**: Mercado → Ações (the "Top 10 Mais Negociadas" chart).
+  - **What changes**: the bars carry the price-band colors (a useful cross-reference) but can read as a second price-distribution chart; an explicit note naming what the color encodes is open.
+  - **Result**: activity chart reads as activity, color as classification.
+- [ ] **BDR vs native agenda: period badges** (openai's v2.1.13.1 review)
+  - **Where**: Mercado → Proventos (both overviews).
+  - **What changes**: native events follow the current-month agenda, BDRs a rolling 365-day window; v2.1.14 exposed the BDRX seed count — the PERIOD badges (first/last dates used per summary) are open.
+  - **Result**: the two KPI sets stop inviting comparison as if same-window.
+- [ ] **Juros/Inflação overview: rates vs accumulated distinction** (openai's v2.1.13.1 review)
+  - **Where**: Mercado → Juros / Inflação (the overview comparison charts).
+  - **What changes**: the comparison chart's legend/tooltip must name the unit and calculation (monthly rate vs compounded 12m vs arithmetic mean) wherever the source provides different fields.
+  - **Result**: no false equivalence between incommensurable statistics.
+- [ ] **Juros/Inflação heatmap: None vs 0.00 visual distinction** (openai's v2.1.13.1 review)
+  - **Where**: the heatmaps' client rendering.
+  - **What changes**: a blank source month must not look like zero inflation/interest; the color/legend treatment for null cells is open.
+  - **Result**: "no data" never reads as "zero".
+- [ ] **Mercado: the Câmbio family + the Opções entry point** (deepseek's v2.1.13.1 review)
+  - **Where**: the Mercado landing's family map.
+  - **What changes**: v2.1.14 added the DDM↔SGS twin notes + the "Câmbio à vista → Macro" pointer inside Focus; a full Câmbio family (a thin wrapper over the Macro spot + Focus expectations) and an Opções entry (link or chain browser over cotahist_derivatives) are open.
+  - **Result**: FX and options are reachable from the market-level home.
+- [ ] **Painel Caixa card: the sync stamp** (deepseek's v2.1.13.1 review)
+  - **Where**: the 📅 Caixa — próximos 30 dias card's footer.
+  - **What changes**: the card reads offline data (the v2.1.13.1 stall fix); a "última sincronização" line (or a ⚠ when the cache age exceeds a threshold) via the freshness helper is open.
+  - **Result**: a stale forecast stops presenting as current.
+- [ ] **Recurrence preview: the underfunded-buy visual cue** (qwen's v2.1.13.1 review)
+  - **Where**: the 🔍 recurrence preview modal.
+  - **What changes**: an occurrence whose impact exceeds the projected cash gets the ⚠️ deficit row (the server's per-account overdraft walk from v2.1.14 has the numbers — the preview UI wiring is open).
+  - **Result**: the preview becomes a decision tool ("do I add caixa before this buy materializes?").
+- [ ] **DARF "mark as paid" two-step confirmation** (qwen's v2.1.13.1 review)
+  - **Where**: the DARF 💳 dialog + the ⚠️ card toggle.
+  - **What changes**: tax-compliance actions get a confirm dialog naming valor + vencimento + código before the toggle (the toggle is its own undo, but the mis-click risk is real).
+  - **Result**: no accidental "paid" on the tax registry.
+- [ ] **Macro side-by-side tables: the mobile tabbed view** (qwen's v2.1.13.1 review)
+  - **Where**: the side-by-side monthly table grids (Macro Juros/Inflação, Mercado twins).
+  - **What changes**: below ~720px the pairs stack vertically (losing the comparison context); the tabbed mobile pattern (IPCA | IGP-M buttons) is open.
+  - **Result**: the comparison survives the phone.
+- [ ] **DPA-cut flag on held tickers — the unit-composition residual** (deepseek 2 residual, v2.1.14)
+  - **Where**: the 📊 Projeção 12m + the proventos reads for unit tickers.
+  - **What changes**: v2.1.14 combines ON+PN rates for units (…11) with the disclosed 1+1 assumption; TAEE11/KLBN11-style 1 ON + 2 PN units still read ~1 PN-rate short (the B3 composition table is not synced).
+  - **Result**: the yield on units reads within one class-rate of truth — the composition source closes the rest.
 
 ### Agent integration
 - [ ] **Agent chat tab**
