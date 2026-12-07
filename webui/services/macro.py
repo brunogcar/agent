@@ -460,13 +460,20 @@ class MacroService:
             g = _sgs_series(code=IGPM_MENSAL, days=_days)
             g_enr = _rolling_12m(g.get("observations", [])) \
                 if g.get("status") == "ok" else []
+            # [v2.1.15] mistral F4 (the v2.1.14 review) — THE DATE
+            # UNION, not the IPCA label set: the old join took IPCA's
+            # own months and dropped an IGP-M-only month (it publishes
+            # ~a week earlier) silently; the union keeps both series'
+            # own months with a gap on the missing side — the same
+            # method inflacao()'s 12m chart wears.
+            i12_map = {r["ref_date"]: r.get("acum_12m") for r in i_enr}
             g_map = {r["ref_date"]: r.get("acum_12m") for r in g_enr}
-            labels = [r["ref_date"] for r in i_enr]
+            labels = sorted(set(i12_map) | set(g_map))
             out.append(_history_chart(
                 "Inflação — acumulado 12 meses (%)",
                 [
                     _line_ds("IPCA 12m",
-                             [r.get("acum_12m") for r in i_enr],
+                             [i12_map.get(d) for d in labels],
                              _C_IPCA, span_gaps=True),
                     _line_ds("IGP-M 12m",
                              [g_map.get(d) for d in labels],
@@ -474,7 +481,9 @@ class MacroService:
                 ],
                 labels, y_title="%",
                 description="Janela móvel composta de 12 meses — a "
-                            "leitura que o BCB acompanha para a meta.",
+                            "leitura que o BCB acompanha para a meta "
+                            "(união dos meses: um mês que só um índice "
+                            "publicou entra com lacuna na outra linha).",
             ))
 
         # 3) Câmbio — USD/BRL monthly average.
@@ -533,10 +542,31 @@ class MacroService:
                 f"Acumulado 12m: {_pct(ipca_12m)}. "
                 f"Ref: {_fmt_date(ipca.get('ref_date'))}.",
                 _imes_color(ipca.get("value"))),
-            kpi("USD/BRL (ptax)", _brl4(fx.get("value")),
-                "Dólar venda — taxa ptax. "
-                f"Ref: {_fmt_date(fx.get('ref_date'))}."),
         ]
+
+        # [v2.1.15] THE FX KPI READS LIVE FIRST (the user's ask: "USD/
+        # BRL (ptax) real time like the other KPIs") — the same
+        # live-first treatment the Painel's KPI row wears: Yahoo's
+        # USDBRL=X answers, the SGS ptax degrades honestly.
+        _fx_live = None
+        try:
+            from data_sources.quotes.live import quotes as _liveq
+            _fxr = _liveq(["usd_brl"])
+            if not _fxr.get("missing"):
+                _fx_live = (_fxr.get("quotes") or [{}])[0]
+        except Exception:
+            _fx_live = None
+        if _fx_live and _fx_live.get("value") is not None:
+            kpis.append(kpi(
+                "USD/BRL", _brl4(_fx_live.get("value")),
+                f"Dólar comercial ao vivo ({_fx_live.get('source')})"
+                + (f" — atualizado {_fx_live.get('as_of')}."
+                   if _fx_live.get("as_of") else "")))
+        else:
+            kpis.append(kpi(
+                "USD/BRL (ptax)", _brl4(fx.get("value")),
+                "Dólar venda — taxa ptax. "
+                f"Ref: {_fmt_date(fx.get('ref_date'))}."))
 
         # [v2.0.14] The Indicadores Atuais table rides the same chips
         # where a family ladder reads the row: the rate levels (% a.a.)

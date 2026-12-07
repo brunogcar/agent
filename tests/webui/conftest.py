@@ -126,6 +126,21 @@ def _bridge(root: Path, pairs: list[tuple[str, str]]) -> None:
 
 # ── the root kit ─────────────────────────────────────────────────────────────
 
+@pytest.fixture(autouse=True)
+def _no_live_overlay_network(monkeypatch):
+    """[v2.1.15] THE SUITE-WIDE NO-NETWORK GUARD for the live-quote
+    overlay: the PortfolioService's Yahoo chain is stubbed to the
+    honest empty answer for EVERY test — no suite run may depend on
+    (or wait on) the network. The dedicated overlay tests monkeypatch
+    their own fake in the test body (a later setattr wins over this
+    one); the intraday tests patch data_sources.quotes.live directly.
+    """
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(
+        pfmod, "_live_b3",
+        lambda t: {"status": "ok", "symbols": [], "missing": list(t)})
+
+
 @pytest.fixture()
 def memory_root(tmp_path, monkeypatch):
     """An isolated memory_root (no synced DBs — every section degrades

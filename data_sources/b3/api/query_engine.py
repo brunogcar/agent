@@ -335,7 +335,48 @@ def open_positions(underlying: str = "") -> dict:
             return {"status": "not_found", "underlying": u,
                     "error": f"no open positions for {u} in derivatives.db"}
 
-        # Determine the reference date (the LATEST RptDt across rows).
+        # ── Load instruments index (graceful: None if missing) ──────────
+        instr_index = _load_instruments_index()
+
+        # [v2.1.14] THE EXACT-CLASS FILTER, primary path: the instruments
+        # metadata names each series' own underlying (UndrlygTckrSymb1
+        # = 'PETR4') — when the class was requested and the index can
+        # answer, only the class's own rows survive (covers the
+        # Asst-empty/Asst-root data; when Asst already filtered, the
+        # two filters agree).
+        # [v2.1.15] openai P1 (the v2.1.14 review) — THE FILTER RUNS
+        # BEFORE THE RptDt PICK: the old order (refdate = max over the
+        # ROOT rows → constrain → filter the class) let PETR3's newer
+        # reporting date select the snapshot and then filter PETR4 out
+        # of it — an "empty but successful" class book. The class's own
+        # rows own every selection now.
+        class_note: "str | None" = None
+        if cls:
+            if instr_index is not None:
+                _cls_syms = {
+                    tk for tk, meta in instr_index.items()
+                    if (meta.get("UndrlygTckrSymb1") or "").strip().upper() == cls
+                }
+                if _cls_syms:
+                    rows = [r for r in rows
+                            if (r["TckrSymb"] or "").strip().upper() in _cls_syms]
+                    class_note = "exact"
+                else:
+                    # instruments can't resolve the class — the Asst
+                    # filter above is the only class separation.
+                    class_note = "exact" if asst_filtered else "unavailable"
+            else:
+                class_note = "exact" if asst_filtered else "unavailable"
+
+        if not rows:
+            return {"status": "not_found", "underlying": u,
+                    "underlying_class": cls, "class_filter": class_note,
+                    "error": f"no open positions for {u}"
+                             + (f" class {cls}" if cls else "")
+                             + " in derivatives.db"}
+
+        # Determine the reference date (the LATEST RptDt across the
+        # CLASS-FILTERED rows).
         refdate = ""
         if "RptDt" in all_cols and rows:
             dates = [r["RptDt"] for r in rows if r["RptDt"]]
@@ -360,33 +401,6 @@ def open_positions(underlying: str = "") -> dict:
         # snapshot contract the docstring always promised).
         if refdate and "RptDt" in all_cols:
             rows = [r for r in rows if r["RptDt"] == refdate] or rows
-
-        # ── Load instruments index (graceful: None if missing) ──────────
-        instr_index = _load_instruments_index()
-
-        # [v2.1.14] THE EXACT-CLASS FILTER, primary path: the instruments
-        # metadata names each series' own underlying (UndrlygTckrSymb1
-        # = 'PETR4') — when the class was requested and the index can
-        # answer, only the class's own rows survive (covers the
-        # Asst-empty/Asst-root data; when Asst already filtered, the
-        # two filters agree).
-        class_note: "str | None" = None
-        if cls:
-            if instr_index is not None:
-                _cls_syms = {
-                    tk for tk, meta in instr_index.items()
-                    if (meta.get("UndrlygTckrSymb1") or "").strip().upper() == cls
-                }
-                if _cls_syms:
-                    rows = [r for r in rows
-                            if (r["TckrSymb"] or "").strip().upper() in _cls_syms]
-                    class_note = "exact"
-                else:
-                    # instruments can't resolve the class — the Asst
-                    # filter above is the only class separation.
-                    class_note = "exact" if asst_filtered else "unavailable"
-            else:
-                class_note = "exact" if asst_filtered else "unavailable"
 
         # ── Build enriched detail rows + filter zero-position rows ──────
         from datetime import date as _date

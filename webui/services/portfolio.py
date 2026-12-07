@@ -132,6 +132,12 @@ from data_sources.b3.cotahist.query_engine import (  # noqa: E401
     range_52w as _range_52w,
     series_52w as _series_52w,
 )
+# [v2.1.15] THE LIVE OVERLAY's own chain (the user's ask: real-time
+# quotes on the carteira) — Yahoo .SA first, the TradingView BMFBOVESPA
+# scanner as fallback; a blocked network leaves the synced cotahist
+# close answering (never "—"). Module-level so the test suite stubs it
+# the same way it stubs _quotes_for.
+from data_sources.quotes.live import b3_quotes as _live_b3
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # [v2.1.1] the IR month key (YYYY-MM) — the DARF paid registry's own shape.
@@ -494,21 +500,47 @@ def _parse_store(data: Any) -> dict[str, Any]:
                 out_e["note"] = str(e.get("note"))[:160]
             kept_r.append(out_e)
         store["prov_receipts"] = kept_r
-    # [v2.1.5] The 🥧 Alocação's 🎯 Meta weights {ticker: 0..100} — the
-    # rebalance planner's own input. Lenient: a bad value drops (a
-    # hand-edited 42% stays, "abc" or 250 doesn't).
+    # [v2.1.5] The 🥧 Alocação's 🎯 Meta weights — the rebalance
+    # planner's own input. [v2.1.15] THE VALUE + SIDE MODEL: a meta is
+    # {side: buy|sell, value: R$} (the user's ask — "make it in value
+    # instead of %, and select buy or sell"); the LEGACY bare float
+    # (0..100 %) survives for old stores/imports. Lenient: a bad value
+    # drops (a hand-edited 42% stays, "abc" or 250 doesn't).
     if "alloc_targets" in data:
         src_t = data.get("alloc_targets")
         if src_t is not None and not isinstance(src_t, dict):
-            raise ValueError("'alloc_targets' deve ser um objeto ticker → %")
-        out_t: dict[str, float] = {}
-        for tk, pct in (src_t or {}).items():
+            raise ValueError("'alloc_targets' deve ser um objeto ticker "
+                             "→ meta")
+        out_t: dict[str, Any] = {}
+        for tk, val in (src_t or {}).items():
+            tk = str(tk or "").strip().upper()[:12]
+            if not tk:
+                continue
+            if isinstance(val, dict):
+                # [v2.1.15] the {side, value} shape — side defaults to
+                # buy; a value that isn't a finite non-negative number
+                # degrades to None (side preference survives).
+                side = str(val.get("side") or "buy").strip().lower()
+                if side not in ("buy", "sell"):
+                    side = "buy"
+                v = val.get("value")
+                if v is None or (isinstance(v, str) and not v.strip()):
+                    v_v = None
+                else:
+                    try:
+                        v_v = round(float(str(v).replace(",", ".")), 2)
+                    except (TypeError, ValueError):
+                        v_v = None
+                if v_v is not None and (not math.isfinite(v_v)
+                                        or v_v < 0):
+                    v_v = None
+                out_t[tk] = {"side": side, "value": v_v}
+                continue
             try:
-                v = float(pct)
+                v = float(val)
             except (TypeError, ValueError):
                 continue
-            tk = str(tk or "").strip().upper()[:12]
-            if tk and math.isfinite(v) and 0 <= v <= 100:
+            if math.isfinite(v) and 0 <= v <= 100:
                 out_t[tk] = round(v, 2)
         store["alloc_targets"] = out_t
     for t in store["txs"]:
@@ -649,14 +681,24 @@ def _new_id() -> str:
 
 
 def _px(v: float | None) -> str | None:
-    """Adaptive price decimals: >= 1 → 2 ('2,44'), < 1 → 4 ('0,0432').
+    """Adaptive price decimals: 2 by default ('2,44' · '0,95'); 4 only
+    when the value carries REAL sub-cent digits ('0,0432').
 
     COTAHIST closes carry 4+ decimals on penny stocks; the 2-decimal
-    _brl2 would round a R$ 0,0432 entry to R$ 0,04.
+    _brl2 would round a R$ 0,0432 entry to R$ 0,04. [v2.1.15] the
+    user's report closed the other side: a stock quote under R$ 1 that
+    LANDS on the centavo (0,95) read "0,9500" — "there is no quotes
+    with decimals with 4 digits to stocks" (B3 stocks tick at R$ 0,01,
+    so a 4-decimal stock quote is always the same number with phantom
+    zeros). The centavo-landing read now wears 2 decimals everywhere;
+    only a genuinely sub-cent value (a weighted PM, an odd instrument)
+    keeps the 4.
     """
     if v is None:
         return None
-    return fmt_num(v, decimals=2 if v >= 1.0 else 4)
+    if v >= 1.0 or abs(round(v, 2) - v) < 5e-9:
+        return fmt_num(v, decimals=2)
+    return fmt_num(v, decimals=4)
 
 
 def _qty(q: float) -> str:
@@ -797,6 +839,17 @@ class PortfolioService:
         self._quotes_seen: set[str] = set()
         self._session_date: str = ""
         self._quotes_ok: bool | None = None
+        # [v2.1.15] THE LIVE OVERLAY state (the user's ask: "i want to
+        # implement real time to carteira > contas as well"): the
+        # cotahist close stays the BASE (and the fallback); the Yahoo
+        # .SA chain OVERLAYS the held tickers' intraday reads — same
+        # MappingProxyType swap discipline as the base map. _live_at is
+        # its own TTL clock (60s); _live_seen covers the miss-memo so a
+        # dead chain never re-walks every read.
+        self._live_map: MappingProxyType | None = None
+        self._live_seen: set[str] = set()
+        self._live_at: float = 0.0
+        self._live_inflight: float = 0.0
         # Background ticker-metadata refreshes (dedup in-flight).
         self._meta_inflight: set[str] = set()
         # [v1.22.1] The inflight check-then-add raced: _ensure_ticker_meta
@@ -1083,9 +1136,87 @@ class PortfolioService:
             self._quotes_ok = True
             self._quotes_at = time.monotonic()
             self._session_date = res.get("session_date") or ""
+        # [v2.1.15] THE LIVE OVERLAY rides the same call — see
+        # _maybe_refresh_live (its own 60s TTL + inflight dedup; the
+        # network runs OUTSIDE this lock).
+        self._maybe_refresh_live(tickers)
+
+    # ── [v2.1.15] THE LIVE QUOTE OVERLAY ───────────────────────────────────
+    #
+    # The user's ask ("i want to implement real time to carteira > contas
+    # as well" + "now that we get LIVE quotes for carteira we can set a
+    # chart to follow how carteira evolves intra day"): the positions
+    # tables, the account cards and the patrimônio KPIs all read the
+    # cotahist close (EOD, whatever the last sync caught). The overlay
+    # serves the intraday price per held ticker (Yahoo .SA first, the
+    # TradingView BMFBOVESPA scanner as fallback — data_sources/quotes/
+    # live.b3_quotes) and MERGES it over the base row: close/prev_close/
+    # variation/day range/refdate become the live session's, the
+    # cotahist fields survive underneath (name, bdi_code) and the whole
+    # base stays when the chain can't answer (the honest degrade — a
+    # blocked network reads the synced close, never "—").
+    _LIVE_TTL = 60.0
+
+    def _maybe_refresh_live(self, tickers: set[str]) -> None:
+        """Overlay refresh — own TTL, inflight-deduped, never raises.
+
+        The check runs under _q_lock (the state read), the network call
+        strictly OUTSIDE it (a 4s Yahoo fetch must never hold the map
+        lock every portfolio read takes); the apply pass re-locks and
+        swaps a NEW immutable map (the _refresh_quotes discipline). A
+        failed chain leaves the old overlay in place (staleness beats
+        absence — the base row still answers).
+        """
+        if not tickers:
+            return
+        with self._q_lock:
+            now = time.monotonic()
+            if (self._live_map is not None
+                    and now - self._live_at < self._LIVE_TTL
+                    and tickers.issubset(self._live_seen)):
+                return
+            if self._live_inflight and now - self._live_inflight < 30.0:
+                return      # another thread is mid-fetch; next read merges
+            self._live_inflight = now
+            want = sorted({t for t in (tickers | set(self._live_seen))
+                           if _TICKER_RE.match(t or "")})[:40]
+        try:
+            if not want:
+                return
+            try:
+                res = _live_b3(want)
+            except Exception:
+                res = {"symbols": []}
+            rows = {r.get("ticker"): r
+                    for r in res.get("symbols", [])
+                    if r.get("ticker") and r.get("close")}
+        finally:
+            with self._q_lock:
+                self._live_inflight = 0.0
+        with self._q_lock:
+            live = dict(self._live_map or {})
+            for tk, r in rows.items():
+                live[tk] = r
+            self._live_map = MappingProxyType(live)
+            self._live_seen = set(live) | set(want)
+            self._live_at = time.monotonic()
 
     def _quote(self, ticker: str) -> dict[str, Any] | None:
-        return (self._quotes or {}).get(ticker)
+        """The base cotahist row with the LIVE overlay applied.
+
+        The overlay row carries only the keys it owns (close, prev_close,
+        variation_pct, day range, refdate, live, source, as_of) — the
+        merge never Nones a base field a fallback read owns.
+        """
+        base = (self._quotes or {}).get(ticker)
+        live = (self._live_map or {}).get(ticker)
+        if live is not None:
+            merged = dict(base) if base else {}
+            for key, val in live.items():
+                if val is not None:
+                    merged[key] = val
+            return merged
+        return base
 
     # ── ticker metadata (name + CVM sector, cached) ─────────────────────────
 
@@ -3926,53 +4057,98 @@ class PortfolioService:
     # simulator" — the weights live in the portfolio store (ticker →
     # 0..100); the planner itself reads them in portfolio_views.
 
-    def set_alloc_target(self, ticker: str, pct: float | None) -> dict[str, Any]:
-        """Set/remove ONE ticker's target weight (pct None/"" removes
-        it — back to "sem meta")."""
+    def set_alloc_target(self, ticker: str, pct: float | None = None,
+                         side: str = "buy",
+                         value: float | None = None) -> dict[str, Any]:
+        """Set/remove ONE ticker's allocation meta.
+
+        [v2.1.15] THE VALUE + SIDE MODEL (the user's ask: "make it in
+        value instead of %, and also make it possible to select buy or
+        sell before meta column, as sell can be gaining meta for short
+        position or a protection if stock falls"): the meta is now a
+        TARGET R$ POSITION with a side — "buy" (a long target) or
+        "sell" (a short/protection target that GAINS if the stock
+        falls). The store carries {side, value}; value None removes.
+
+        The legacy ``pct`` path (0..100 with the ≤100% sum guard)
+        survives for the old callers — the planner reads a bare float
+        as a buy-side % of the current long book and converts it to
+        the R$ equivalent at read time.
+        """
         tk = str(ticker or "").strip().upper()
         if not tk or len(tk) > 12:
             raise ValueError("Ticker inválido.")
-        if pct is None or (isinstance(pct, str) and not pct.strip()):
-            pct_v = None
+        side = str(side or "buy").strip().lower()
+        if side not in ("buy", "sell"):
+            raise ValueError("Lado inválido — use compra ou venda.")
+
+        if pct is not None:
+            # ── the legacy % path (unchanged semantics + the sum guard)
+            if isinstance(pct, str):
+                if not pct.strip():
+                    pct_v = None
+                else:
+                    try:
+                        pct_v = round(float(pct.replace(",", ".")), 2)
+                    except (TypeError, ValueError):
+                        raise ValueError("Meta inválida — informe 0 a 100 (%).")
+            else:
+                pct_v = round(float(pct), 2)
+            if pct_v is not None and not (0 <= pct_v <= 100):
+                raise ValueError("Meta inválida — informe 0 a 100 (%).")
+            with self._lock:
+                self._maybe_reload()
+                if self._load_error:
+                    raise ValueError(self._load_error)
+                targets = self._store.setdefault("alloc_targets", {})
+                if pct_v is None:
+                    targets.pop(tk, None)
+                else:
+                    # [v2.1.6] openai 10 — SAVE THE PREVIOUS TARGET FIRST.
+                    _prev = targets.get(tk)
+                    targets[tk] = pct_v
+                    if sum(float(v) if not isinstance(v, dict) else 0.0
+                           for v in targets.values()) > 100.0 + 1e-9:
+                        if _prev is None:
+                            targets.pop(tk, None)
+                        else:
+                            targets[tk] = _prev
+                        raise ValueError("A soma das metas passaria de 100% — "
+                                         "revise as metas dos outros tickers "
+                                         "antes de aumentar esta.")
+                self._save()
+            cur = (self._store.get("alloc_targets") or {}).get(tk)
+            return {"ok": True, "ticker": tk, "target": cur}
+
+        # ── the value + side path
+        if value is None or (isinstance(value, str)
+                             and not value.strip()):
+            value_v = None
         else:
             try:
-                pct_v = round(float(str(pct).replace(",", ".")), 2)
+                value_v = round(
+                    float(str(value).replace(",", ".")), 2)
             except (TypeError, ValueError):
-                raise ValueError("Meta inválida — informe 0 a 100 (%).")
-            if not (0 <= pct_v <= 100):
-                raise ValueError("Meta inválida — informe 0 a 100 (%).")
+                raise ValueError("Meta inválida — informe um valor em R$.")
+            if not math.isfinite(value_v) or value_v < 0:
+                raise ValueError("Meta inválida — informe um valor em R$.")
         with self._lock:
             self._maybe_reload()
             if self._load_error:
                 raise ValueError(self._load_error)
             targets = self._store.setdefault("alloc_targets", {})
-            if pct_v is None:
+            if value_v is None:
                 targets.pop(tk, None)
             else:
-                # [v2.1.6] openai 10 — SAVE THE PREVIOUS TARGET FIRST.
-                # The old flow overwrote targets[tk] and, on a rejected
-                # sum (>100%), popped the key — DELETING a previously
-                # valid target (PETR4 60% → try 70% → rejected → PETR4
-                # left with NO target). The rollback now restores the
-                # previous value; the key only pops when the rejected
-                # target was newly created.
-                _prev = targets.get(tk)
-                targets[tk] = pct_v
-                if sum(float(v) for v in targets.values()) > 100.0 + 1e-9:
-                    # roll the rejected write back to the last agreed
-                    # state — the store never keeps what the API
-                    # refused, and never loses what it had
-                    if _prev is None:
-                        targets.pop(tk, None)
-                    else:
-                        targets[tk] = _prev
-                    raise ValueError("A soma das metas passaria de 100% — "
-                                     "revise as metas dos outros tickers "
-                                     "antes de aumentar esta.")
+                targets[tk] = {"side": side, "value": value_v}
             self._save()
+        cur = (self._store.get("alloc_targets") or {}).get(tk)
         return {"ok": True, "ticker": tk,
-                "target": (self._store.get("alloc_targets") or {}).get(tk)
-                if pct_v is not None else None}
+                "side": (cur.get("side") if isinstance(cur, dict)
+                         else ("buy" if cur is not None else None)),
+                "value": (cur.get("value") if isinstance(cur, dict)
+                          else cur),
+                "target": cur}
 
     def state(self) -> dict:
         """Everything the manage UI + selectors need (no computation).
@@ -4531,8 +4707,19 @@ class PortfolioService:
                 # not a market price).
                 "price_pill": _pill(price),
                 "quote_date": qdate or None,
-                "stale_quote": bool(qdate and self._session_date
-                                    and qdate != self._session_date),
+                # [v2.1.15] a LIVE overlay read is never "stale" — the
+                # overlay's refdate is the last TRADE's own date, which
+                # during a session is TODAY while the synced session_date
+                # still reads yesterday's cotahist (the old compare
+                # flagged the freshest possible quote as stale).
+                "stale_quote": bool(
+                    qdate and self._session_date
+                    and qdate != self._session_date
+                    and not (q or {}).get("live")),
+                # the ao-vivo marker rides the row (🟢 next to Valor
+                # Hoje — the ⭐ live-quote vocabulary)
+                "live_quote": bool((q or {}).get("live")),
+                "live_as_of": (q or {}).get("as_of"),
                 "received_12m": _r12,
                 "received_12m_br": _brl_auto(float(_r12))
                 if _r12 else None,

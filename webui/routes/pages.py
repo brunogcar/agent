@@ -425,6 +425,9 @@ _CARTEIRA_VIEW_SLUGS: dict[str, str] = {
     "eventos": "events",
     "evolucao": "perf",
     "alocacao": "alloc",
+    # [v2.1.15] the 📅 Diário deep link — a SUBTAB of Evolução
+    # (evolucao/diario opens the perf view with st.perfTab armed).
+    "evolucao-diario": "perf:diario",
 }
 
 
@@ -445,6 +448,12 @@ def carteira_account_view_page(request: Request, account_id: str, view: str):
     if not vid or vid == "positions":
         return RedirectResponse(
             url=f"/webui/carteira/conta/{account_id}", status_code=302)
+    # [v2.1.15] a VIEW:SUBTAB slug (evolucao-diario) — the view rides
+    # the segment and the subtab rides carteira_view's own dash (boot's
+    # readView arms st.perfTab before the perf pane mounts).
+    if ":" in vid:
+        vid, sub = vid.split(":", 1)
+        view = f"{view.split('-')[0]}-{sub}"
     return templates.TemplateResponse(
         request, "pages/carteira.html",
         _ctx(request, active_tab="carteira",

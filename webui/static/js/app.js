@@ -5022,10 +5022,23 @@ function valNumHtml(s) {
   // dado"/"— Sem sentido" stays plain.
   if (t.indexOf('✓') === 0) return '<span class="val-pos">' + valEsc(t) + '</span>';
   if (t.indexOf('⚠') === 0) return '<span class="val-neg">' + valEsc(t) + '</span>';
-  // Must look numeric: optional sign, optional R$, optional sign, digit.
-  if (!/^-?\s*R?\$?\s*-?\s*\d/.test(t)) return valEsc(t);
+  // Must look numeric: optional sign, optional R$ / US$, optional
+  // sign, digit — [v2.1.15] the US$ prefix joins (the Focus externo
+  // tables' "US$ -60.000 mi" never matched the R$-only pattern and
+  // every negative US$ cell rendered plain — the user's ask: negative
+  // numbers must read red on /webui/mercado and every subfolder) and
+  // the U+2212 minus reads as a sign too (the app's own signed strings
+  // carry it: "−0,23 p.p.").
+  if (!/^[\-−+]?\s*(?:US)?\$?\s*[\-−+]?\s*\d/.test(t)) return valEsc(t);
   var isPct = t.indexOf('%') >= 0;
-  var neg = t.charAt(0) === '-' || t.indexOf('R$ -') >= 0 || t.indexOf('-R$') >= 0;
+  // [v2.1.15] neg reads the PREFIX before the first digit: any minus
+  // (ASCII or U+2212) between the start and the number is negative —
+  // "-0,23%" · "R$ -1.289,27 mi" · "US$ -60.000 mi" · "−0,23 p.p." ·
+  // "-R$ 45,10" all read red now.
+  var _di = t.search(/\d/);
+  var neg = (_di > 0 && /[\-−]/.test(t.slice(0, _di))) ||
+            t.charAt(0) === '-' || t.charAt(0) === '−' ||
+            t.indexOf('R$ -') >= 0 || t.indexOf('-R$') >= 0;
   var cls = '';
   if (neg) {
     cls = 'val-neg';
@@ -5794,7 +5807,11 @@ function valSectionHtml(sec) {
           // [v1.26.1] Optional link cell (the Proventos IPE announcements
           // date opens the CVM PDF) — renders as a same-tab-safe external
           // anchor; the tooltip stays on the td like every other col-0.
-          var inner = valEsc(ctext || '—');
+          // [v2.1.15] the value text rides valNumHtml — a negative
+          // {text, tooltip} cell (the macro/juros family's own shape)
+          // rendered plain before: the object branch bypassed the
+          // number coloring the plain-string cells get.
+          var inner = valNumHtml(ctext == null ? '—' : String(ctext));
           if (cell.link && typeof cell.link === 'string' &&
               /^https?:\/\//i.test(cell.link)) {
             inner = '<a href="' + valEsc(cell.link) + '" target="_blank" rel="noopener">' + inner + ' ↗</a>';
@@ -6655,12 +6672,21 @@ function provFmtRate(v) {
 function provRateCell(e) {
   if (e.rate === null || e.rate === undefined) return '<span class="muted">—</span>';
   var c = e.rate_color;
+  // [v2.1.15] deepseek 3 — a unit-combine rate carries the LOUD ⚠: the
+  // 1 ON + 1 PN assumption is a footnote no longer (TAEE11/KLBN11's
+  // true 1+2 shape reads ~33% low and the cell itself must say so).
+  var uflag = e.unit_composed
+    ? ' <span class="cart-flag" title="' + valEsc(
+        'Composição assumida 1 ON + 1 PN — B3 sem a linha da própria UN. ' +
+        'No formato 1 ON + 2 PN (TAEE11, KLBN11) o valor real é MAIOR — ' +
+        'confira a linha da UN quando a B3 publicar.') + '">⚠️</span>'
+    : '';
   if (c && c.bg) {
     return '<span class="dpa-chip" style="background:' + safeColor(c.bg) +
       ';color:' + safeColor(c.color) + '" title="Faixa de valor (DPA): ' +
-      valEsc(c.range || '') + '">' + provFmtRate(e.rate) + '</span>';
+      valEsc(c.range || '') + '">' + provFmtRate(e.rate) + '</span>' + uflag;
   }
-  return provFmtRate(e.rate);
+  return provFmtRate(e.rate) + uflag;
 }
 
 // [v1.28.10] The dividend-yield-range chip for the event's Yield Ex —
@@ -10301,15 +10327,33 @@ window.loadHomeData = function() {
   if (_homeReq && _homeReq.box === grid) return;   // this pane: in flight or done
   var req = { box: grid, done: false };
   _homeReq = req;
-  fetch('/api/webui/home?_t=' + Date.now())
+  // [v2.1.15] mistral F6 — THE 45s ABORT BUDGET: the home payload
+  // builds its cards sequentially, and a card that HANGS (no
+  // exception, just slow) used to spin the grid forever with no way to
+  // tell it apart from a dead server. The abort names the honest next
+  // step (the server keeps building in the background — the [webui]
+  // slow card log line tells the story; a retry collects the finished
+  // build from the payload cache).
+  var ctl = ('AbortController' in window) ? new AbortController() : null;
+  var kill = ctl ? setTimeout(function() {
+    try { ctl.abort(); } catch (e) { /* noop */ }
+  }, 45000) : null;
+  fetch('/api/webui/home?_t=' + Date.now(), ctl ? { signal: ctl.signal } : undefined)
     .then(function(r) { return r.json(); })
     .then(function(data) {
+      if (kill) clearTimeout(kill);
       req.done = true;
       renderHome(grid, data);
     })
     .catch(function(err) {
+      if (kill) clearTimeout(kill);
       if (_homeReq === req) _homeReq = null;   // allow a later trigger to retry
-      var msg = '<div class="error">Erro: ' + esc(err.message) + '</div>';
+      var msg = (err && err.name === 'AbortError')
+        ? '<div class="error">⏱️ O painel demorou mais de 45s para ' +
+          'responder — provavelmente um card lento (o 📜 Log do sistema ' +
+          'carrega a linha <b>[webui] slow card</b> com o culpado). ' +
+          '<button class="cart-btn" onclick="loadHomeData()">Tentar novamente</button></div>'
+        : '<div class="error">Erro: ' + esc(err.message) + '</div>';
       grid.innerHTML = msg;
     });
 };
@@ -12060,10 +12104,17 @@ var _provFilterState = { type: '', month: '' };
 // slug ↔ view id (slug is what the URL carries; id is st.view's value).
 var CART_VIEW_IDS = { posicoes: 'positions', transacoes: 'txs', caixa: 'caixa',
                        proventos: 'proventos', agenda: 'agenda', eventos: 'events',
-                       evolucao: 'perf', alocacao: 'alloc' };
+                       evolucao: 'perf', alocacao: 'alloc',
+                       // [v2.1.15] the 📅 Diário deep link — a SUBTAB of
+                       // Evolução (readView arms st.perfTab).
+                       'evolucao-diario': 'perf' };
 var CART_VIEW_SLUGS = { positions: 'posicoes', txs: 'transacoes', caixa: 'caixa',
                         proventos: 'proventos', agenda: 'agenda', events: 'eventos',
                         perf: 'evolucao', alloc: 'alocacao' };
+// [v2.1.15] the 📅 Diário is a SUBTAB of Evolução (not its own view) —
+// the URL deep link /evolucao/diario opens the perf view WITH the
+// diario subtab pre-armed (st.perfTab).
+var CART_SUBVIEW_SLUGS = { diario: 'diario' };
 
 function initCarteiraPage() {
   var root = document.getElementById('carteira-root');
@@ -12179,6 +12230,9 @@ function initCarteiraPage() {
   function readView() {
     var v = (root.getAttribute('data-view') || '').trim();
     root.removeAttribute('data-view');
+    // [v2.1.15] a dash-slug arms its SUBTAB (evolucao-diario → the
+    // perf view with the 📅 Diário pane pre-selected).
+    if (v === 'evolucao-diario') st.perfTab = 'diario';
     return CART_VIEW_IDS[v] || 'positions';
   }
 
@@ -12214,10 +12268,13 @@ function initCarteiraPage() {
   function carteiraPop() {
     if (!document.getElementById('carteira-root')) return;  // not on the page
     var m = location.pathname.match(/^\/webui\/carteira\/usuario\/([^/]+)$/i);
-    var a = location.pathname.match(/^\/webui\/carteira\/conta\/([^/]+)(?:\/([a-z]+))?$/i);
+    // [v2.1.15] the dash form (evolucao-diario) joins the view segment
+    var a = location.pathname.match(/^\/webui\/carteira\/conta\/([^/]+)(?:\/([a-z-]+))?$/i);
     var kind = m ? 'user' : a ? 'account' : 'users';
     var id = m ? m[1] : a ? a[1] : null;
-    var vid = (a && a[2] && CART_VIEW_IDS[a[2]]) || 'positions';
+    var vseg = (a && a[2]) || '';
+    if (vseg === 'evolucao-diario') st.perfTab = 'diario';
+    var vid = (vseg && CART_VIEW_IDS[vseg]) || 'positions';
     var sameLevel = st.level.kind === kind &&
       (kind === 'users' || String(st.level.id) === String(id));
     if (sameLevel) {
@@ -13589,12 +13646,20 @@ function initCarteiraPage() {
       var staleFlag = r.stale_quote && r.quote_date
         ? ' ' + flagHtml('🕰️', 'Cotação de ' + esc(fmtDate(r.quote_date)) +
                          ' — o papel não negociou na última sessão.') : '';
+      // [v2.1.15] THE LIVE MARKER — the quote reads the LIVE chain
+      // (Yahoo intraday over the synced cotahist): 🟢 ao vivo with the
+      // as-of time (the ⭐ live-quote vocabulary).
+      var liveFlag = r.live_quote
+        ? ' ' + flagHtml('🟢', 'Cotação ao vivo' +
+            (r.live_as_of ? ' — atualizada ' + esc(String(r.live_as_of)) : '') +
+            ' (Yahoo, intradiária) — o fechamento do cotahist fica por baixo.')
+        : '';
       // [v1.28.3] The Valor Hoje (the row's MAIN price) wears
       // the band pill; PM (a cost basis, not a market price) stays
       // plain — "just apply to main price".
-      var priceCell = r.price_pill
-        ? homePricePill(r.price_pill, r.price) + staleFlag
-        : valNumHtml(r.price) + staleFlag;
+      var priceCell = (r.price_pill
+        ? homePricePill(r.price_pill, r.price)
+        : valNumHtml(r.price)) + liveFlag + staleFlag;
       var sellTitle = r.short
         ? '❌ Vender mais ' + esc(r.ticker) + ' (aumentar o short)'
         : '❌ Vender ' + esc(r.ticker) + ' — fecha a posição (ajuste a quantidade para vender menos)';
@@ -14769,13 +14834,16 @@ function initCarteiraPage() {
     }
     if ((j.events || []).length) {
       html += '<div class="cart-sec-head"><h3>🔮 Saldo projetado — 90 dias</h3></div>' +
+        // [v2.1.15] THE COMBO (the user's daily.png idea — the Google
+        // Charts look): ONE canvas — the day's NET flow as COLUMNS on
+        // the left axis + the saldo walks as LINES on the right axis
+        // (the consolidated line, and with 2+ accounts each account's
+        // own lane in the SAME combo). The old second canvas ("Saldo
+        // projetado por conta") read as the identical chart at a
+        // single-account scope (the user's report: "now has identical
+        // 2 charts") — the lanes joining the same canvas ends that
+        // class of duplication for every scope at once.
         '<div class="cart-chart-box"><canvas id="cart-proj-chart" height="120"></canvas></div>' +
-        // [v2.1.14] the per-account lanes chart (one line per account;
-        // the consolidated curve stays the first chart).
-        ((j.chart_accounts && (j.chart_accounts.datasets || []).length)
-          ? '<div class="cart-sec-head"><h3>🏦 Saldo projetado por conta</h3></div>' +
-            '<div class="cart-chart-box"><canvas id="cart-proj-acc-chart" height="120"></canvas></div>'
-          : '') +
         '<div class="cart-sec-head"><h3>📅 Eventos projetados</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
         '<th>Data</th><th>Evento</th><th class="th-num">Valor</th>' +
@@ -14809,68 +14877,90 @@ function initCarteiraPage() {
     // by-id destroy could find it. Kill the stashed instance itself.
     if (st.projChart) { try { st.projChart.destroy(); } catch (e) {} }
     st.projChart = null;
-    var th = chartTheme();
-    var ds = (j.chart.data.datasets || [])[0] || {};
-    var labels = j.chart.data.labels || [];
-    st.projChart = new Chart(cv.getContext('2d'), {
-      type: 'line',
-      data: {
-        labels: labels,
-        datasets: [{
-          label: 'Saldo projetado',
-          data: ds.data || [],
-          borderColor: '#0d9488', backgroundColor: '#0d9488',
-          pointRadius: 0, tension: 0.1, spanGaps: true, fill: false,
-        }],
-      },
-      options: {
-        responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { display: false } },
-        scales: {
-          x: {
-            grid: { color: th.grid }, ticks: { color: th.text, maxTicksLimit: 8,
-              callback: function(v) { return fmtDate(this.getLabelForValue(v)); } },
-          },
-          y: { grid: { color: th.grid },
-               ticks: { color: th.text,
-                        callback: function(v) { return 'R$ ' + Number(v).toLocaleString('pt-BR'); } } },
-        },
-      },
-    });
-    // [v2.1.14] The per-account lanes chart (chart_accounts) — one
-    // line per account, the same theme/destroy discipline as the
-    // consolidated curve (a lane dipping under zero is the account's
-    // own overdraft, however healthy the sum reads).
-    var accv = $('cart-proj-acc-chart');
-    if (!accv || typeof Chart === 'undefined' || !j.chart_accounts) return;
+    // [v2.1.15] the pre-combo lanes chart's own stash dies the same
+    // death (its canvas is gone from the pane — the by-id destroy can
+    // never find it again; a stale Chart.js registration would leak).
     if (st.projAccChart) { try { st.projAccChart.destroy(); } catch (e) {} }
     st.projAccChart = null;
-    var accPalette = ['#0d9488', '#b45309', '#7c3aed', '#dc2626', '#0369a1'];
-    st.projAccChart = new Chart(accv.getContext('2d'), {
-      type: 'line',
-      data: {
-        labels: j.chart_accounts.labels || [],
-        datasets: (j.chart_accounts.datasets || []).map(function(d, i) {
-          return {
-            label: d.label || ('Conta ' + (i + 1)),
-            data: d.data || [],
-            borderColor: accPalette[i % accPalette.length],
-            backgroundColor: accPalette[i % accPalette.length],
-            pointRadius: 0, tension: 0.1, spanGaps: true, fill: false,
-          };
-        }),
-      },
+    var th = chartTheme();
+    var labels = j.chart.data.labels || [];
+    // dataset[0] rides the walk, dataset[1] the day's NET flow (the
+    // backend's combo contract — both aligned to the same grid).
+    var ds = (j.chart.data.datasets || []);
+    var walk = (ds[0] || {}).data || [];
+    var flows = (ds[1] && ds[1].data) || [];
+    // [v2.1.15] THE COMBO (the user's daily.png idea — the Google
+    // Charts look): the day's NET flow as COLUMNS on the LEFT axis
+    // (green in / red out — the house signed vocabulary) + the saldo
+    // walks as LINES on the RIGHT axis. The lines paint over the
+    // columns (order 0..1 vs the columns' order 4 — the DRE precedent).
+    var flowColors = flows.map(function(v) {
+      return (v === null || v === undefined) ? '#22c55e'
+        : (v >= 0 ? '#22c55e' : '#ef4444');
+    });
+    var comboDs = [{
+      type: 'bar', label: 'Fluxo do dia', data: flows,
+      backgroundColor: flowColors, borderWidth: 0,
+      yAxisID: 'y', order: 4,
+    }, {
+      type: 'line', label: 'Saldo projetado', data: walk,
+      borderColor: '#0d9488', backgroundColor: '#0d9488',
+      pointRadius: 0, tension: 0.1, spanGaps: true, fill: false,
+      yAxisID: 'y1', order: 0,
+    }];
+    // [v2.1.14] the account lanes — the SAME combo now (the second
+    // canvas is gone): only with 2+ lanes (a single-account scope's
+    // lane IS the consolidated line — drawing both was the "identical
+    // 2 charts" report). The palette starts PAST the consolidated
+    // teal so no lane repeats the headline color.
+    var accPalette = ['#b45309', '#7c3aed', '#dc2626', '#0369a1',
+                      '#65a30d'];
+    var accDs = (j.chart_accounts && j.chart_accounts.datasets) || [];
+    if (accDs.length > 1) {
+      accDs.forEach(function(d, i) {
+        comboDs.push({
+          type: 'line', label: d.label || ('Conta ' + (i + 1)),
+          data: d.data || [],
+          borderColor: accPalette[i % accPalette.length],
+          backgroundColor: accPalette[i % accPalette.length],
+          pointRadius: 0, tension: 0.1, spanGaps: true, fill: false,
+          yAxisID: 'y1', order: 1,
+        });
+      });
+    }
+    st.projChart = new Chart(cv.getContext('2d'), {
+      type: 'bar',
+      data: { labels: labels, datasets: comboDs },
       options: {
         responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { display: true, labels: { color: th.text } } },
+        plugins: {
+          legend: { display: true, labels: { color: th.text } },
+          tooltip: { callbacks: {
+            title: function(items) {
+              return fmtDate(items[0].label);
+            },
+            label: function(ctx) {
+              return ctx.dataset.label + ': R$ ' +
+                Number(ctx.parsed.y).toLocaleString('pt-BR',
+                  { minimumFractionDigits: 2 });
+            },
+          } },
+        },
         scales: {
           x: {
             grid: { color: th.grid }, ticks: { color: th.text, maxTicksLimit: 8,
               callback: function(v) { return fmtDate(this.getLabelForValue(v)); } },
           },
-          y: { grid: { color: th.grid },
+          y: { position: 'left',
+               grid: { color: th.grid },
                ticks: { color: th.text,
-                        callback: function(v) { return 'R$ ' + Number(v).toLocaleString('pt-BR'); } } },
+                        callback: function(v) { return fmtCompact(v); } },
+               title: { display: true, text: 'Fluxo do dia (R$)' } },
+          y1: { position: 'right',
+                grid: { drawOnChartArea: false },
+                ticks: { color: th.text,
+                         callback: function(v) { return fmtCompact(v); } },
+                title: { display: true, text: 'Saldo (R$)' } },
         },
       },
     });
@@ -15357,24 +15447,47 @@ function initCarteiraPage() {
     // the monthly table: mês · piso · base · teto (the firm months
     // marked — announced beats pattern).
     if ((j.monthly || []).length) {
+      // [v2.1.15] openai P2 — the three-state chips: ✅ anunciado /
+      // 🔵 padrão / 🔶 misto (the old binary painted a whole month
+      // "anunciado" when ONE ticker was announced); the OBS column
+      // carries the historical observation count behind the pattern
+      // (the evidence the band is an observed min/max, not a
+      // statistical interval).
       html += '<div class="cart-sec-head"><h3>📅 Mês a mês</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
         '<th>Mês</th><th class="th-num">Piso</th>' +
         '<th class="th-num">Base (padrão)</th><th class="th-num">Teto</th>' +
-        '<th>Origem</th><th>Maiores contribuições</th></tr></thead><tbody>' +
+        '<th>Origem</th>' +
+        '<th class="th-num" title="Observações históricas por trás do padrão do mês — a evidência do piso/teto">Obs. ⓘ</th>' +
+        '<th>Maiores contribuições</th></tr></thead><tbody>' +
         j.monthly.map(function(m) {
+          var st_chip;
+          var s = m.status || (m.firm ? 'firm' : 'pattern');
+          if (s === 'firm') {
+            st_chip = '<span class="val-pos" title="Todo o dinheiro do mês está em eventos já anunciados (com data de pagamento)">✅ anunciado</span>';
+          } else if (s === 'mixed') {
+            st_chip = '<span style="color:#b45309;font-weight:600" title="' + valEsc(
+              'Mês MISTO: ' + (m.firm_br || '—') + ' anunciado + ' + (m.pattern_br || '—') +
+              ' pelo padrão histórico') + '">🔶 misto</span>';
+          } else {
+            st_chip = '<span class="muted" title="Padrão histórico (nenhum evento anunciado no mês)">🔵 padrão</span>';
+          }
           return '<tr>' +
             '<td><b>' + esc(m.label) + '</b></td>' +
             '<td class="val-val">' + valNumHtml(m.low_br) + '</td>' +
             '<td class="val-val">' + valNumHtml(m.base_br) + '</td>' +
             '<td class="val-val">' + valNumHtml(m.high_br) + '</td>' +
-            '<td>' + (m.firm
-              ? '<span class="val-zero" title="Mês com evento já anunciado">✅ anunciado</span>'
-              : '<span class="muted" title="Padrão histórico">🔵 padrão</span>') + '</td>' +
+            '<td>' + st_chip + '</td>' +
+            '<td class="val-val">' + (m.n_obs ? esc(String(m.n_obs)) : '—') + '</td>' +
             '<td class="cart-name">' + ((m.top || []).map(function(t) {
               return esc(t[0]) + ' (' + valEsc(fmtBRL(t[1])) + ')';
             }).join(' · ') || '—') + '</td></tr>';
         }).join('') + '</tbody></table></div>';
+    }
+    // [v2.1.15] the undated pool — announced money that has NO payment
+    // date yet (never a fabricated month).
+    if (j.undated_note) {
+      html += '<div class="home-note">🔶 ' + esc(j.undated_note) + '</div>';
     }
     // the per-ticker contribution table.
     if (j.by_ticker && (j.by_ticker.rows || []).length) {
@@ -15739,6 +15852,13 @@ function initCarteiraPage() {
   function loadPerf() {
     var box = $('cart-perf');
     if (!box) return;
+    // [v2.1.15] the Diário auto-refresh dies with every re-render (the
+    // loader runs on every tab switch/scope change — the fresh pane
+    // re-arms its own timer only while visible).
+    if (st.perfDiarioTimer) {
+      clearInterval(st.perfDiarioTimer);
+      st.perfDiarioTimer = null;
+    }
     // [v2.0.14] THE REAL LEAK FIX (mistral E-B1 — the same class as
     // loadAlloc): destroy the old curve BEFORE the loading swap
     // detaches its canvas (the in-renderer cv._chart check always
@@ -15785,17 +15905,25 @@ function initCarteiraPage() {
       return '<button class="cart-pill' + (tab === key ? ' is-active' : '') +
         '" data-perftab="' + key + '" title="' + esc(tip) + '">' + label + '</button>';
     };
+    // [v2.1.15] 📅 DIÁRIO joins (the user's ask: "now that we get
+    // LIVE quotes for carteira we can set a chart to follow how
+    // carteira evolves intra day") — its own lazy payload (/intraday)
+    // + a 60s auto-refresh while visible.
     box.innerHTML =
       '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Evolução">' +
       pill('curva', '📈 Curva',
         'O patrimônio × CDI × IBOV × S&P 500 ao longo do tempo') +
       pill('attr', '🧮 Atribuição',
         'O retorno total aberto por ativo — preço (não realizado), realizado e proventos') +
+      pill('diario', '📅 Diário',
+        'O patrimônio NO PREGÃO — ganho do dia em barras de 15 minutos × o mesmo dinheiro aplicado em IBOV e S&P 500 (ao vivo)') +
       '</div></div>' +
       '<div id="cart-perf-curva" class="cart-view"' +
         (tab === 'curva' ? '' : ' hidden') + '></div>' +
       '<div id="cart-perf-attr" class="cart-view"' +
-        (tab === 'attr' ? '' : ' hidden') + '></div>';
+        (tab === 'attr' ? '' : ' hidden') + '></div>' +
+      '<div id="cart-perf-diario" class="cart-view"' +
+        (tab === 'diario' ? '' : ' hidden') + '></div>';
     box.querySelectorAll('[data-perftab]').forEach(function(b) {
       b.addEventListener('click', function() {
         if (b.getAttribute('data-perftab') === (st.perfTab || 'curva')) return;
@@ -15813,9 +15941,10 @@ function initCarteiraPage() {
       (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
       '</ul>';
     curva.innerHTML = html;
-    // the Atribuição pane loads its own payload; the curva chart mounts
-    // only while its pane is the visible one (below).
+    // the Atribuição/Diário panes load their own payloads; the curva
+    // chart mounts only while its pane is the visible one (below).
     if (tab === 'attr') { loadPerfAttr(); return; }
+    if (tab === 'diario') { loadPerfDiario(); return; }
 
     // The curve chart — the vendored Chart.js, the page's theme colors
     // (the company pages' renderValChart conventions, simplified for a
@@ -16010,7 +16139,139 @@ function initCarteiraPage() {
   }
 
   // ── 🥧 Alocação: weights + HHI (roadmap 6) ────────────────────────────
-  function loadAlloc() {
+  
+  // ── [v2.1.15] 📅 Evolução → Diário — the intraday patrimônio walk ───
+  // The user's ask: "a chart to follow how carteira evolves intra day
+  // and by patrimonio we can calculate and compare with IBOV and
+  // SP500 — as we did in 📈 Curva we can get profit and estimate how it
+  // was if applied to IBOV and SP500 as well". The SP500 line wears a
+  // light-blue AREA under it (the user's own example chart: "make its
+  // area a bit lighter blue than the line to sp500 profit").
+  function loadPerfDiario() {
+    var pane = $('cart-perf-diario');
+    if (!pane) return;
+    if (st.perfDiarioTimer) {
+      clearInterval(st.perfDiarioTimer);
+      st.perfDiarioTimer = null;
+    }
+    var gen = (st.perfDiarioGen = (st.perfDiarioGen || 0) + 1);
+    pane.innerHTML = '<span class="loading">⏳ Buscando cotações ao vivo…</span>';
+    api('GET', '/intraday?scope=' + encodeURIComponent(scopeStr()))
+      .then(function(res) {
+        if (gen !== st.perfDiarioGen) return;
+        renderPerfDiario(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
+      })
+      .catch(function(err) {
+        if (gen !== st.perfDiarioGen) return;
+        renderPerfDiario({ _error: 'Erro: ' + err.message });
+      });
+  }
+
+  function renderPerfDiario(j) {
+    var pane = $('cart-perf-diario');
+    if (!pane) return;
+    if (j._error) {
+      pane.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+      return;
+    }
+    if (j.empty) {
+      pane.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
+        '<p>Registre transações para acompanhar a evolução intradiária.</p></div>';
+      return;
+    }
+    if (j.no_live) {
+      pane.innerHTML = '<div class="cart-empty"><h3>📡 Cotação ao vivo indisponível</h3>' +
+        '<p>' + esc(j.note || 'A série intradiária não respondeu agora.') + '</p></div>';
+      return;
+    }
+    var html = kpiCardsHtml(j.kpis);
+    if (j.session_date) {
+      html += '<p class="cart-note-line">Pregão de ' + esc(fmtDate(j.session_date)) +
+        ' · cotações ao vivo, barras de 15 minutos.</p>';
+    }
+    if (((j.chart || {}).labels || []).length > 1) {
+      html += '<div class="cart-sec-head"><h3>📅 Ganho do dia — carteira × IBOV × S&P 500</h3></div>' +
+        '<div class="cart-chart-box"><canvas id="cart-perf-diario-chart" height="140"></canvas></div>';
+    }
+    html += '<ul class="cart-notes-list">' +
+      (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+      '</ul>';
+    html += '<div class="cart-toolbar"><button class="cart-btn" id="cart-diario-refresh" ' +
+      'title="Recarregar as cotações agora">🔄 Atualizar</button>' +
+      '<span class="muted" style="align-self:center;margin-left:var(--space-3);font-size:12.5px">' +
+      'auto-atualiza a cada 60s</span></div>';
+    pane.innerHTML = html;
+    var rbtn = $('cart-diario-refresh');
+    if (rbtn) rbtn.addEventListener('click', loadPerfDiario);
+
+    var cv = $('cart-perf-diario-chart');
+    if (!cv || typeof Chart === 'undefined' || !j.chart) return;
+    if (cv._chart) { cv._chart.destroy(); cv._chart = null; }
+    var th = chartTheme();
+    var labels = j.chart.labels || [];
+    var SP_BLUE = '#3b82f6';
+    var ds = (j.chart.datasets || []).map(function(d) {
+      // the S&P 500 twin wears the light-blue AREA (the user's ask);
+      // the carteira line stays green (the Curva's own patrimônio
+      // color), IBOV amber-dashed (the Curva's CDI slot).
+      if (d.area) {
+        return { label: d.label || '', data: d.data || [],
+                 borderColor: SP_BLUE, backgroundColor: 'rgba(59,130,246,0.14)',
+                 borderWidth: 2, pointRadius: 0, pointHoverRadius: 4,
+                 tension: 0.25, fill: true, spanGaps: true };
+      }
+      if (d.main) {
+        return { label: d.label || '', data: d.data || [],
+                 borderColor: '#16a34a', backgroundColor: '#16a34a',
+                 borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4,
+                 tension: 0.25, fill: false, spanGaps: true };
+      }
+      return { label: d.label || '', data: d.data || [],
+               borderColor: '#f59e0b', backgroundColor: '#f59e0b',
+               borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 4,
+               borderDash: [5, 3], tension: 0.25, fill: false,
+               spanGaps: true };
+    });
+    cv._chart = new Chart(cv, {
+      type: 'line',
+      data: { labels: labels, datasets: ds },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { labels: { color: th.text } },
+          tooltip: {
+            callbacks: {
+              label: function(item) {
+                return item.dataset.label + ': ' + fmtBRL(item.parsed.y);
+              },
+            },
+          },
+        },
+        scales: {
+          x: { ticks: { color: th.text, maxTicksLimit: 14 },
+               grid: { color: th.grid } },
+          y: { ticks: { color: th.text,
+                        callback: function(v) { return fmtCompact(v); } },
+               grid: { color: th.grid } },
+        },
+      },
+    });
+    // the auto-refresh: 60s while the pane stays mounted (any re-render
+    // or tab switch clears st.perfDiarioTimer — loadPerf's own first
+    // statement).
+    st.perfDiarioTimer = setInterval(function() {
+      var p = $('cart-perf-diario');
+      if (!p || p.hidden || !document.body.contains(p)) {
+        if (st.perfDiarioTimer) clearInterval(st.perfDiarioTimer);
+        st.perfDiarioTimer = null;
+        return;
+      }
+      loadPerfDiario();
+    }, 60000);
+  }
+
+function loadAlloc() {
     var box = $('cart-alloc');
     if (!box) return;
     // [v2.0.14] THE REAL LEAK FIX (openai 2 + claude 3 + mistral E-B1,
@@ -16162,29 +16423,52 @@ function initCarteiraPage() {
       // null = REMOVE) and the whole view re-reads (loadAlloc — the
       // planner, the KPIs and the rings all re-derive from the one
       // store).
+      // [v2.1.15] THE VALUE + SIDE SAVE — {ticker, side, value} (the
+      // user's ask: the meta column reads R$ now and a buy/sell select
+      // rides before it; a sell meta is a short/protection target that
+      // GAINS if the stock falls). Empty value removes the meta.
+      var _metaRow = function(tk) {
+        return (st.allocLast && (st.allocLast.meta || {}).rows || [])
+          .filter(function(r) { return r.ticker === tk; })[0] || {};
+      };
+      var _metaSave = function(tk, side, value, btn) {
+        api('PUT', '/allocation/target', { ticker: tk, side: side, value: value })
+          .then(function(res) {
+            if (!res.ok) {
+              if (btn) btn.disabled = false;
+              window.alert((res.j && res.j._error) || 'Erro ao salvar a meta.');
+              return;
+            }
+            loadAlloc();
+          })
+          .catch(function() {
+            if (btn) btn.disabled = false;
+            window.alert('Erro de rede.');
+          });
+      };
       pane.querySelectorAll('.meta-input').forEach(function(inp) {
         inp.addEventListener('change', function() {
           var tk = inp.getAttribute('data-meta-tk');
           var raw = String(inp.value || '').trim();
-          var target = raw === '' ? null : parseFloat(raw.replace(',', '.'));
-          if (target !== null && (isNaN(target) || target < 0 || target > 100)) {
-            window.alert('Meta inválida — informe 0 a 100 (%).');
+          var value = raw === '' ? null : parseFloat(raw.replace(',', '.'));
+          if (value !== null && (isNaN(value) || value < 0)) {
+            window.alert('Meta inválida — informe um valor em R$ (não negativo).');
             return;
           }
+          var row = _metaRow(tk);
           inp.disabled = true;
-          api('PUT', '/allocation/target', { ticker: tk, target: target })
-            .then(function(res) {
-              if (!res.ok) {
-                inp.disabled = false;
-                window.alert((res.j && res.j._error) || 'Erro ao salvar a meta.');
-                return;
-              }
-              loadAlloc();
-            })
-            .catch(function() {
-              inp.disabled = false;
-              window.alert('Erro de rede.');
-            });
+          _metaSave(tk, row.side || 'buy', value, inp);
+        });
+      });
+      pane.querySelectorAll('.meta-side').forEach(function(sel) {
+        sel.addEventListener('change', function() {
+          var tk = sel.getAttribute('data-meta-tk');
+          var row = _metaRow(tk);
+          var raw = String((pane.querySelector('.meta-input[data-meta-tk="' +
+            (tk || '') + '"]') || {}).value || '').trim();
+          var value = raw === '' ? null : parseFloat(raw.replace(',', '.'));
+          sel.disabled = true;
+          _metaSave(tk, sel.value, (isNaN(value) || value < 0) ? null : value, sel);
         });
       });
       var simBtn = pane.querySelector('[data-metasim]');
@@ -16322,44 +16606,60 @@ function initCarteiraPage() {
       if (meta && (meta.rows || []).length) {
         var mtRows = meta.rows;
         var mt = meta;   // the one-letter alias the summary line reads
-        var h3 = '<div class="home-note"><b>Metas: ' + esc(mt.sum_target_br) + '</b>' +
-          ' · Sem meta: ' + esc(mt.leftover_pct_br) +
+        var h3 = '<div class="home-note"><b>Metas compra: ' + valNumHtml(mt.sum_buy_br) + '</b>' +
+          (mt.over_book
+            ? ' <span class="val-neg" title="A soma das metas compra supera o patrimônio long atual">⚠ acima do patrimônio</span>'
+            : ' · Sem meta: ' + valNumHtml(mt.leftover_br)) +
           ' · Comprar ' + valNumHtml(mt.buy_total_br) +
-          ' · Vender ' + valNumHtml(mt.sell_total_br) + '</div>' +
+          ' · Vender ' + valNumHtml(mt.sell_total_br) +
+          ((mt.short_total_br && mt.short_total_br !== 'R$ 0,00')
+            ? ' · Ajuste short/proteção ' + valNumHtml(mt.short_total_br)
+            : '') + '</div>' +
           '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
           '<th>Ticker</th>' +
-          '<th class="th-num" title="O peso-alvo do ticker (0–100%). Vazio remove a meta">Meta %</th>' +
-          '<th class="th-num">Atual</th>' +
-          '<th class="th-num" title="Meta − peso atual (pontos percentuais)">Desvio</th>' +
-          '<th class="th-num" title="O R$ para bater a meta (positivo compra, negativo vende)">Ajuste</th>' +
+          // [v2.1.15] THE SIDE SELECT (the user's ask: "make it possible
+          // to select buy or sell before meta column, as sell can be
+          // gaining meta for short position or a protection if stock
+          // falls").
+          '<th class="th-num" title="O lado da meta: 📈 compra = o valor-alvo da posição comprada; 📉 venda = o valor-alvo vendido/proteção (ganha se o papel cair — short ou proteção)">Lado ⓘ</th>' +
+          '<th class="th-num" title="O valor-alvo da posição em R$. Vazio remove a meta">Meta (R$)</th>' +
+          '<th class="th-num" title="O valor ATUAL no lado da meta (posição comprada para compra; posição vendida para venda)">Atual</th>' +
+          '<th class="th-num" title="Meta − atual (R$)">Ajuste</th>' +
           '<th class="th-num" title="A quantidade aproximada na cotação de agora">Qtd aprox</th>' +
           '<th>Ação</th></tr></thead><tbody>' +
           mtRows.map(function(r) {
             var action;
-            if (r.action === 'comprar') {
-              action = '<span class="cart-type is-buy" title="Comprar para encostar na meta">comprar</span>';
-            } else if (r.action === 'vender') {
-              action = '<span class="cart-type is-sell" title="Vender para encostar na meta">vender</span>';
+            if (r.action === 'comprar' || r.action === 'vender a descoberto') {
+              action = '<span class="cart-type is-buy" title="' + esc('A operação para encostar na meta: ' +
+                (r.action === 'comprar' ? 'comprar' : 'vender a descoberto (short)')) + '">' + esc(r.action) + '</span>';
+            } else if (r.action === 'vender' || r.action === 'cobrir (comprar)') {
+              action = '<span class="cart-type is-sell" title="' + esc('A operação para encostar na meta: ' +
+                (r.action === 'vender' ? 'vender' : 'comprar para cobrir o short')) + '">' + esc(r.action) + '</span>';
             } else {
               action = '<span class="muted">—</span>';
             }
             // [v2.1.6] openai 11 — a target on a ticker the book no
-            // longer holds still shows (current 0%, a proposed BUY):
+            // longer holds still shows (current 0, a proposed move):
             // the row names itself instead of hiding from the sum.
             var unheld = r.unheld
-              ? ' <span class="cart-flag" title="Sem posição hoje — a meta continua contando na soma; vazio na Meta % remove">📌</span>'
+              ? ' <span class="cart-flag" title="Sem posição hoje — a meta continua visível; vazio na Meta (R$) remove">📌</span>'
               : '';
+            var side = r.side || 'buy';
             return '<tr' + (r.unheld ? ' class="liq-thin"' : '') + '>' +
               '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
                 tkPillHtml(r.ticker) + '</a>' + unheld + '</td>' +
-              '<td class="val-val"><input type="number" min="0" max="100" step="0.5" ' +
+              '<td class="val-val"><select class="meta-side" data-meta-tk="' + esc(r.ticker) + '"' +
+                ' title="O lado da meta: compra (posição longa) ou venda (short/proteção — ganha se o papel cair)">' +
+                '<option value="buy"' + (side === 'buy' ? ' selected' : '') + '>📈 Compra</option>' +
+                '<option value="sell"' + (side === 'sell' ? ' selected' : '') + '>📉 Venda</option>' +
+              '</select></td>' +
+              '<td class="val-val"><input type="number" min="0" step="0.01" ' +
                 'class="meta-input" data-meta-tk="' + esc(r.ticker) + '" inputmode="decimal" ' +
                 'placeholder="—"' +
                 (r.target === null || r.target === undefined
                   ? '' : ' value="' + esc(String(r.target)) + '"') +
-                ' title="Edite o peso-alvo (%) e Enter/blur salva; vazio remove a meta"></td>' +
-              '<td class="val-val">' + esc(r.current_br || '—') + '</td>' +
-              '<td class="val-val">' + esc(r.dev_pp_br || '—') + '</td>' +
+                ' title="Edite o valor-alvo da posição (R$) e Enter/blur salva; vazio remove a meta"></td>' +
+              '<td class="val-val">' + valNumHtml(r.current_br || '—') + '</td>' +
               '<td class="val-val">' + (r.delta_br && r.delta_br !== '—'
                 ? signedHtml(r.delta_br) : '<span class="muted">—</span>') + '</td>' +
               '<td class="val-val">' + esc(r.qty_hint_br || '—') + '</td>' +
@@ -16368,13 +16668,13 @@ function initCarteiraPage() {
           (mt.note ? '<p class="cart-note-line">' + esc(mt.note) + '</p>' : '') +
           '<div class="cart-toolbar" style="margin-top:var(--space-3)">' +
           '<button class="cart-btn" data-metasim="1" ' +
-            'title="Abrir o simulador \u201ce se\u201d com as compras/vendas propostas pré-preenchidas — informe os preços e simule (nada é lançado)">' +
+            'title="Abrir o simulador \u201ce se\u201d com as operações propostas pré-preenchidas — informe os preços e simule (nada é lançado)">' +
             '▶ Simular no \u201ce se\u201d</button></div>';
         return h3;
       }
       // the payload carries no targets yet — the hint line invites the
       // first one right where the inputs will appear.
-      return '<p class="cart-note-line">🎯 Defina a primeira meta % de um ticker acima para montar o plano de rebalanceamento.</p>';
+      return '<p class="cart-note-line">🎯 Defina a primeira meta de um ticker acima (lado + valor em R$) para montar o plano de rebalanceamento.</p>';
     }
     if (tab === 'liq') {
       var liq = j.liquidity || {};
@@ -16451,12 +16751,18 @@ function initCarteiraPage() {
     if (!meta || !(meta.rows || []).length) return;
     var rows = [];
     meta.rows.forEach(function(r) {
-      if (r.action !== 'comprar' && r.action !== 'vender') return;
+      // [v2.1.15] the new action vocabulary: comprar/vender stay; the
+      // SELL-side metas add "vender a descoberto" (open/increase the
+      // short) and "cobrir (comprar)" (buy to close it).
+      if (r.action !== 'comprar' && r.action !== 'vender' &&
+          r.action !== 'vender a descoberto' &&
+          r.action !== 'cobrir (comprar)') return;
       if (!r.qty_hint) return;
       rows.push({
         ticker: r.ticker,
-        type: r.action === 'comprar' ? 'buy' : 'sell',
-        qty: String(r.qty_hint),
+        type: (r.action === 'comprar' || r.action === 'cobrir (comprar)')
+          ? 'buy' : 'sell',
+        qty: String(Math.abs(r.qty_hint)),
         price: ''
       });
     });

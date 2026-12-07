@@ -1291,3 +1291,95 @@ class TestV2114Projection12m:
             if lb.startswith(f"{month:02d}/"):
                 return i
         raise AssertionError(f"month {month} not in {labels}")
+
+
+class TestV2115Projection12mStatus:
+    """[v2.1.15] openai P2 — the month STATUS semantics: pay-date
+    months only, the three-state anunciado/padrão/misto, the undated
+    pool and the evidence count."""
+
+    def _patch(self, monkeypatch, events):
+        from webui.services.proventos import ProventosService
+        monkeypatch.setattr(
+            ProventosService, "events_for",
+            lambda self, tk, offline=False: events.get(tk, []))
+
+    def test_mixed_month_and_the_undated_pool(self, svc, monkeypatch):
+        """PETR4 pays a FIRM march + VALE3 carries the march PATTERN:
+        the month reads 🔶 misto (not the binary "anunciado" that
+        painted one ticker's announcement over the whole month); an
+        announced event WITHOUT a pay date rides the undated pool,
+        never a fabricated month."""
+        from webui.services.portfolio_provents import projection_12m
+        _, aid = _seed(svc)
+        _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+        _tx(svc, aid, ticker="VALE3", quantity=100, price=10.0,
+            date="2026-01-05")
+        t = date.today()
+        # the march INSIDE the projection window
+        delta = (3 - t.month) % 12
+        y = t.year + (t.month - 1 + delta) // 12
+        pay = f"{y:04d}-03-10"
+        self._patch(monkeypatch, {
+            "PETR4": [
+                # the march PATTERN for PETR4 (the past years)
+                {"type_key": "div", "rate": 0.50, "type": "Dividendo",
+                 "ex_date": "2024-03-05", "pay_date": "2024-03-15"},
+                # the FIRM march (announced, pay-dated) — replaces
+                # PETR4's pattern with 2,00
+                {"type_key": "div", "rate": 2.00, "type": "Dividendo",
+                 "ex_date": (t + timedelta(days=15)).isoformat(),
+                 "pay_date": pay},
+            ],
+            "VALE3": [
+                # VALE3's march pattern (0,30) — the month stays mixed
+                {"type_key": "div", "rate": 0.30, "type": "Dividendo",
+                 "ex_date": "2025-03-05", "pay_date": "2025-03-15"},
+                # an announced-but-UNDATED future event (ex-date only):
+                # the undated pool, never a fabricated month
+                {"type_key": "div", "rate": 1.00, "type": "Dividendo",
+                 "ex_date": (t + timedelta(days=40)).isoformat(),
+                 "pay_date": ""},
+            ]})
+        rep = projection_12m("all")
+        assert rep["ok"]
+        monthly = {m["label"]: m for m in rep["monthly"]}
+        march = monthly.get(f"03/{y:04d}")
+        assert march is not None
+        # PETR4 firm 200 + VALE3 pattern 30 → MIXED with both totals
+        assert march["status"] == "mixed"
+        assert march["firm"] is False          # the v2.1.14 bool is
+        # all-announced-only now
+        assert march["firm_br"] == "R$ 200,00"
+        assert march["pattern_br"] == "R$ 30,00"
+        assert march["base_br"] == "R$ 230,00"
+        # the pattern carries its evidence count
+        assert march["n_obs"] == 1
+        # the undated pool: VALE3's 100 × 1,00 announced with NO pay
+        # date → R$ 100 in the note, in NO month
+        assert rep["undated_br"] == 100.0
+        assert "SEM data de pagamento" in rep["undated_note"]
+
+    def test_the_pay_date_owns_the_month_not_the_ex_date(self, svc,
+                                                         monkeypatch):
+        """A firm event whose EX-date sits in February but whose PAY
+        date sits in March counts in MARCH (the cash-receipt month) —
+        the old ex-date fallback painted it February."""
+        from webui.services.portfolio_provents import projection_12m
+        _, aid = _seed(svc)
+        _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+        t = date.today()
+        delta = (3 - t.month) % 12
+        y = t.year + (t.month - 1 + delta) // 12
+        self._patch(monkeypatch, {"PETR4": [
+            {"type_key": "div", "rate": 2.00, "type": "Dividendo",
+             "ex_date": f"{y:04d}-02-25",          # February ex
+             "pay_date": f"{y:04d}-03-10"},        # MARCH pay
+        ]})
+        rep = projection_12m("all")
+        monthly = {m["label"]: m for m in rep["monthly"]}
+        assert monthly[f"03/{y:04d}"]["status"] == "firm"
+        assert monthly[f"03/{y:04d}"]["base_br"] == "R$ 200,00"
+        # February stays pattern (nothing lands there)
+        assert monthly[f"02/{y:04d}"]["status"] == "pattern"
+        assert monthly[f"02/{y:04d}"]["base_br"] == "R$ 0,00"

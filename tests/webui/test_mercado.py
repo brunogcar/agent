@@ -2196,3 +2196,50 @@ def test_overview_names_missing_compositions(monkeypatch):
     cross2 = [s for s in ixmod.IndexesService().overview()["sections"]
               if s["title"] == "Presença em índices"][0]
     assert "CARREGADOS" not in cross2["note"]
+
+
+# ── [v2.1.15] the review round: the Índices freshness line (mistral
+# F2 — the 8th and last Mercado family) + the dividendos PT-BR fix
+# (mistral F1) ──────────────────────────────────────────────────────────────
+
+def test_indexes_overview_carries_the_freshness_line(tmp_path,
+                                                     monkeypatch):
+    """[v2.1.15] mistral F2 — Índices was the ONLY Mercado family without
+    the 🛰️ line (7 of 8; the v2.1.14 commit said all 8). Its freshness
+    story is the most unusual of the family (one snapshot per sync), so
+    the line matters most there."""
+    import webui.services.indexes as ixmod
+
+    def _summ():
+        return {"status": "ok", "indices": [
+            {"code": "IBOV", "name": "Ibovespa", "active": True,
+             "constituent_count": 2, "last_date": "2026-12-01"},
+        ]}
+
+    _cons = [
+        {"ticker": "PETR4", "company_name": "Petrobras", "rank": 1,
+         "type": "ON", "theorical_qty": 1, "participation": 5.0},
+        {"ticker": "VALE3", "company_name": "Vale", "rank": 2,
+         "type": "ON", "theorical_qty": 1, "participation": 4.0},
+    ]
+    monkeypatch.setattr(ixmod, "_summary", _summ)
+    monkeypatch.setattr(ixmod, "_index_data",
+                        lambda code: {"status": "ok",
+                                      "constituents": _cons})
+    import skills._freshness as fr
+    monkeypatch.setattr(fr, "get_freshness",
+                        lambda: {"b3-index": "2026-12-02T08:14:00"})
+    out = ixmod.IndexesService().overview()
+    assert "freshness" in out, (
+        "the Índices 🛰️ line vanished — the 8th family must carry it")
+    assert "b3-index" in out["freshness"]
+
+
+def test_dividendos_plain_pct_is_pt_br():
+    """[v2.1.15] mistral F1 — the v2.1.14 `_plain_pct` INVERTED the
+    separator swap (a no-op on a dot-carrying string): every % cell of
+    the dividendos family read "41.5%" in a PT-BR app."""
+    from webui.services.dividendos import _plain_pct
+    assert _plain_pct(41.49) == "41,5%"
+    assert _plain_pct(22.58, decimals=1) == "22,6%"
+    assert _plain_pct(0.0) == "0,0%"

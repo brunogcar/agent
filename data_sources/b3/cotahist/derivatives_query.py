@@ -55,7 +55,14 @@ def _is_stock_ticker(ticker: str) -> bool:
 # (root, class) -> symbol list | None — None means "instruments can't
 # answer for this pair" (missing DB, no UndrlygTckrSymb1 column, or no
 # series resolved: the caller keeps the ROOT book and discloses it).
-_CLASS_SYMBOLS_CACHE: dict[str, "list[str] | None"] = {}
+# [v2.1.15] openai P2 (the v2.1.14 review) — TTL-BACKED: a cached miss
+# (and a successful-but-stale list) used to live for the whole process;
+# a fresh instruments sync never invalidated it, so the degraded
+# "class_filter: unavailable" outlived its cause. Positive answers
+# live 15 min; misses 2 min (a sync completing in between re-answers).
+_CLASS_SYMBOLS_CACHE: dict[str, "tuple[float, list[str] | None]"] = {}
+_CLASS_TTL = 900.0
+_CLASS_NEG_TTL = 120.0
 
 # SQLite's default host-parameter cap is 999; a dual-class blue chip
 # carries ~600-800 option series per class, but a guard is cheaper than
@@ -72,9 +79,14 @@ def _class_symbols(root: str, class_ticker: str) -> "list[str] | None":
     (an empty resolution is indistinguishable from a partial sync, so
     it degrades rather than showing a fabricated "no options").
     """
+    import time as _time
     key = f"{root}|{class_ticker}"
-    if key in _CLASS_SYMBOLS_CACHE:
-        return _CLASS_SYMBOLS_CACHE[key]
+    hit = _CLASS_SYMBOLS_CACHE.get(key)
+    if hit is not None:
+        at, cached = hit
+        if _time.monotonic() - at < (
+                _CLASS_TTL if cached is not None else _CLASS_NEG_TTL):
+            return cached
     syms: "list[str] | None" = None
     try:
         from data_sources.b3.api.catalog import connect as _api_connect
@@ -97,7 +109,7 @@ def _class_symbols(root: str, class_ticker: str) -> "list[str] | None":
         syms = None
     if syms is not None and len(syms) > _CLASS_SYMBOLS_MAX:
         syms = None   # too wide for one IN () — degrade to the root book
-    _CLASS_SYMBOLS_CACHE[key] = syms
+    _CLASS_SYMBOLS_CACHE[key] = (_time.monotonic(), syms)
     return syms
 
 
@@ -167,12 +179,20 @@ def options_chain(underlying: str = "", maturity: str = "", limit: int = 200) ->
         return base + tuple(syms) if syms is not None else base
 
     try:
+        # [v2.1.15] openai P1 (the v2.1.14 review) — THE CLASS FILTER
+        # JOINS EVERY SELECTION QUERY: maturity discovery and the
+        # latest-refdate pick used to read the ROOT book and filter the
+        # class only on the final data query — a PETR4 page could
+        # inherit PETR3's newer maturity/refdate and answer an empty
+        # chain. The class's own universe owns every selection now.
         if not maturity:
             row = conn.execute(
                 "SELECT DISTINCT maturity FROM cotahist_derivatives "
-                "WHERE underlying = ? AND maturity IS NOT NULL AND maturity >= date('now') "
-                "ORDER BY maturity ASC LIMIT 1",
-                (u,),
+                "WHERE underlying = ? AND maturity IS NOT NULL "
+                "AND maturity >= date('now')"
+                + (_wx if syms is not None else "")
+                + " ORDER BY maturity ASC LIMIT 1",
+                _cls_params((u,)),
             ).fetchone()
             if row:
                 maturity = row["maturity"]
@@ -180,8 +200,9 @@ def options_chain(underlying: str = "", maturity: str = "", limit: int = 200) ->
                 row = conn.execute(
                     "SELECT DISTINCT maturity FROM cotahist_derivatives "
                     "WHERE underlying = ? AND maturity IS NOT NULL "
-                    "ORDER BY maturity DESC LIMIT 1",
-                    (u,),
+                    + (_wx if syms is not None else "")
+                    + " ORDER BY maturity DESC LIMIT 1",
+                    _cls_params((u,)),
                 ).fetchone()
                 if row:
                     maturity = row["maturity"]
@@ -192,8 +213,9 @@ def options_chain(underlying: str = "", maturity: str = "", limit: int = 200) ->
 
         latest_row = conn.execute(
             "SELECT MAX(refdate) as latest FROM cotahist_derivatives "
-            "WHERE underlying = ? AND maturity = ?",
-            (u, maturity),
+            "WHERE underlying = ? AND maturity = ?"
+            + (_wx if syms is not None else ""),
+            _cls_params((u, maturity)),
         ).fetchone()
         latest_date = latest_row["latest"] if latest_row else None
 
@@ -355,18 +377,26 @@ def volume_by_strike(underlying: str = "", maturity: str = "") -> dict:
 
     u, cls, _wx, _note, syms = _class_filter(underlying)
 
+    def _cls_params(base: tuple) -> tuple:
+        return base + tuple(syms) if syms is not None else base
+
     try:
         conn = connect(read_only=True)
     except FileNotFoundError as e:
         return {"status": "not_synced", "error": str(e)}
 
     try:
+        # [v2.1.15] openai P1 — the class filter joins every selection
+        # query here too (see options_chain's own note): the class's own
+        # maturities and refdates, never the root book's.
         if not maturity:
             row = conn.execute(
                 "SELECT DISTINCT maturity FROM cotahist_derivatives "
-                "WHERE underlying = ? AND maturity IS NOT NULL AND maturity >= date('now') "
-                "ORDER BY maturity ASC LIMIT 1",
-                (u,),
+                "WHERE underlying = ? AND maturity IS NOT NULL "
+                "AND maturity >= date('now')"
+                + (_wx if syms is not None else "")
+                + " ORDER BY maturity ASC LIMIT 1",
+                _cls_params((u,)),
             ).fetchone()
             if row:
                 maturity = row["maturity"]
@@ -374,8 +404,9 @@ def volume_by_strike(underlying: str = "", maturity: str = "") -> dict:
                 row = conn.execute(
                     "SELECT DISTINCT maturity FROM cotahist_derivatives "
                     "WHERE underlying = ? AND maturity IS NOT NULL "
-                    "ORDER BY maturity DESC LIMIT 1",
-                    (u,),
+                    + (_wx if syms is not None else "")
+                    + " ORDER BY maturity DESC LIMIT 1",
+                    _cls_params((u,)),
                 ).fetchone()
                 if row:
                     maturity = row["maturity"]
@@ -386,8 +417,9 @@ def volume_by_strike(underlying: str = "", maturity: str = "") -> dict:
 
         latest_row = conn.execute(
             "SELECT MAX(refdate) as latest FROM cotahist_derivatives "
-            "WHERE underlying = ? AND maturity = ?",
-            (u, maturity),
+            "WHERE underlying = ? AND maturity = ?"
+            + (_wx if syms is not None else ""),
+            _cls_params((u, maturity)),
         ).fetchone()
         latest_date = latest_row["latest"] if latest_row else None
 

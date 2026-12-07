@@ -320,7 +320,27 @@ class IndexesService:
         )
         cross["sortable"] = True
 
-        return {"status": "ok", "kpis": kpis, "sections": [tbl, cross]}
+        # [v2.1.15] mistral F2 (the v2.1.14 review) — Índices was the
+        # only Mercado family without the 🛰️ freshness line (7 of 8;
+        # the commit said all 8). Its freshness story is the most
+        # unusual of the family: compositions grow ONE SNAPSHOT per
+        # sync, so a stale Índices tab can read weeks of lag with no
+        # word. The same four-line pattern focus.py wears.
+        out = {"status": "ok", "kpis": kpis, "sections": [tbl, cross]}
+        try:
+            from webui.services.freshness import freshness_line
+            from skills._freshness import get_freshness
+            _last = sorted(ref_dates)[-1] if ref_dates else None
+            _fr = freshness_line([{"label": "b3-index",
+                                   "sync": "b3-index",
+                                   "last_obs": _last,
+                                   "monthly": False}],
+                                  get_freshness())
+            if _fr:
+                out["freshness"] = _fr
+        except Exception:
+            pass
+        return out
 
     # ── Per-index views ─────────────────────────────────────────────────────
     def _view(self, code: str) -> dict[str, Any]:

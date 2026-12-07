@@ -324,6 +324,20 @@ decoration (see CHANGELOG).*
 
 ## 🔮 Planned (later)
 
+### v2.1.15 round — the honest residuals
+- [ ] **The company page's live price** (the overlay's coverage edge)
+  - **Where**: Empresa → the header quote + the 📊 Preço tab.
+  - **What changes**: the live overlay serves the Carteira (posições, cards de conta, KPIs, 🟢), the FX KPIs and the 📅 Diário walk; the company page's own quote still reads the synced cotahist close (`latest_quote`).
+  - **Result**: a company's page reads the same "now" the carteira does.
+- [ ] **The user-level Caixa view** (the multi-account combo's UI home)
+  - **Where**: Carteira → 👤 user (a 💰 Caixa pill beside 🏦 Contas/🧾 IR).
+  - **What changes**: the UI's Caixa view is account-scoped (one lane); the combo already renders every account's lane when a 2+ account scope asks (the payload + the client are ready — the surface isn't).
+  - **Result**: "how does MY whole cash project" without clicking account to account.
+- [ ] **The Diário walk's dividend credits** (the intraday patrimônio is price-only)
+  - **Where**: Carteira → 📈 Evolução → 📅 Diário.
+  - **What changes**: the walk marks qty × live price; a pay-date INSIDE the session doesn't land intraday (the day's credit rides the Caixa walk, not the patrimônio curve).
+  - **Result**: honest by omission today — a session pay-date would make the walk step once, the design deserves its own round.
+
 ### v2.1.14 review round — the honest leftovers (implemented items left this round)
 - [ ] **Rank evolution: relative-move measure** (openai's v2.1.13.1 review)
   - **Where**: Mercado → Índices (the movers chart).

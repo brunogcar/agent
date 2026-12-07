@@ -437,88 +437,129 @@ def allocation_report(scope: str) -> dict[str, Any]:
     # ── [v2.1.5] 🎯 META — the target allocation + rebalance planner
     # (the user's ask: "an editable target % per ticker, current vs
     # target deviation in p.p., estimated R$ to rebalance, a proposed
-    # buy/sell list"). The weights live in the store's alloc_targets
-    # (ticker → 0..100); the planner reads them against the live long
-    # weights and proposes the delta in R$ (+ a qty hint at the live
-    # price — the what-if simulator's own inputs).
-    # [v2.1.11] THE PLACE TO SET THE FIRST META (the user's report:
-    # "🥧 Alocação > 🎯 Meta — we need to set meta at posições or some
-    # place"): the pane used to render NOTHING until the first target
-    # existed (a chicken-and-egg — the inputs only appeared after you
-    # saved a meta, and there was no other place to save one). The
-    # rows now build from the HOLDINGS ∪ targets union ALWAYS: with
-    # zero targets every held ticker still gets its row + input
-    # (target "—", the "Metas" summary reading 0,0% / sem meta 100%),
-    # so the 🎯 Meta pane itself is the place to set them.
-    targets: dict[str, float] = {
-        str(k).upper(): float(v)
-        for k, v in (snap.get("alloc_targets") or {}).items()}
+    # buy/sell list"). [v2.1.15] THE VALUE + SIDE MODEL (the user's
+    # ask: "make it in value instead of %, and also make it possible
+    # to select buy or sell before meta column, as sell can be gaining
+    # meta for short position or a protection if stock falls"):
+    #   · buy  — a LONG target in R$: the planner reads it against the
+    #     current long value (comprar mais / vender o excesso);
+    #   · sell — a SHORT/PROTECTION target in R$ (gains if the stock
+    #     falls): read against the CURRENT short value (abrir/aumentar
+    #     o short · comprar para cobrir).
+    # The legacy bare-float metas (0..100 % of the long book) convert
+    # at read time — an old store keeps working unchanged.
+    def _meta_target(tk: str) -> tuple[str, float | None]:
+        t = (snap.get("alloc_targets") or {}).get(tk)
+        if isinstance(t, dict):
+            side = str(t.get("side") or "buy").lower()
+            v = t.get("value")
+            try:
+                v = None if v is None else float(v)
+            except (TypeError, ValueError):
+                v = None
+            return (("sell" if side == "sell" else "buy"),
+                    v if (v is not None and math.isfinite(v)
+                          and v >= 0) else None)
+        if t is None:
+            return "buy", None
+        try:
+            pct = float(t)
+        except (TypeError, ValueError):
+            return "buy", None
+        if not (0 <= pct <= 100) or not math.isfinite(pct):
+            return "buy", None
+        # legacy % → the R$ equivalent of the current long book
+        return "buy", (pct / 100.0) * total_long if total_long > 1e-9 \
+            else None
+
+    targets = {k.upper(): _meta_target(k)
+               for k, v in (snap.get("alloc_targets") or {}).items()}
     meta_rows: list[dict[str, Any]] = []
-    if total_long > 1e-9:
-        _sum_target = math.fsum(targets.values())
-        _leftover_pct = 100.0 - _sum_target
-        # [v2.1.6] openai 11 — TARGETS ∪ HOLDINGS. The planner used to
-        # iterate only the CURRENT holdings while _sum_target counted
-        # EVERY saved target: a fully-sold ticker kept its target in the
-        # sum but had NO row — the user couldn't see or remove it, and
-        # the leftover % was wrong. The union keeps every target visible
-        # (current 0% on a sold name), which also lets a target on an
-        # unheld ticker PROPOSE the buy (delta = the target share of the
-        # book).
+    meta_sum_buy = math.fsum(v for s, v in targets.values()
+                             if s == "buy" and v is not None)
+    if total_long > 1e-9 or any(s == "sell" and v is not None
+                                for s, v in targets.values()):
+        # [v2.1.6] openai 11 — TARGETS ∪ HOLDINGS: every target stays
+        # visible (a fully-sold ticker's target proposes the buy back);
+        # [v2.1.11] with ZERO targets the holdings' rows + inputs
+        # render anyway (the pane is the place to set the first meta).
         _union = sorted(values.items(), key=lambda kv: -kv[1]) + [
             (tk, 0.0) for tk in sorted(set(targets) - set(values))]
-        _quotes = {tk: svc._quote(tk) for tk, _v in _union}
+        _quotes_m = {tk: svc._quote(tk) for tk, _v in _union}
         for tk, v in _union:
-            w = v / total_long
-            t = targets.get(tk)
-            dev = (t / 100.0 - w) * 100.0 if t is not None else None
-            delta = ((t / 100.0 - w) * total_long
-                     if t is not None else None)
-            q = _quotes.get(tk)
+            side, target = targets.get(tk, ("buy", None))
+            q = _quotes_m.get(tk)
             px = q.get("close") if q else None
+            if side == "sell":
+                # the SHORT/PROTECTION lane: reads the CURRENT short
+                # value (|market| of the short leg; 0 when long-only)
+                cur = -market.get(tk, 0.0) if (market.get(tk, 0.0)
+                                               or 0.0) < 0 else 0.0
+                delta = (target - cur
+                         if target is not None else None)
+                action = ("vender a descoberto" if (delta or 0) > 0.5
+                          else "cobrir (comprar)"
+                          if delta is not None and delta < -0.5
+                          else "—")
+            else:
+                cur = values.get(tk, 0.0)
+                delta = (target - cur
+                         if target is not None else None)
+                action = ("comprar" if (delta or 0) > 0.5
+                          else "vender" if delta is not None
+                          and delta < -0.5 else "—")
             qty_hint = (delta / px
                         if (delta is not None and px) else None)
             meta_rows.append({
                 "ticker": tk,
                 # the sold-but-targeted (or never-held) names: no
                 # position at today's read — the row explains itself
-                "unheld": tk not in values,
-                "target": t,
-                "target_br": (fmt_num(t, decimals=1) + "%"
-                              if t is not None else "—"),
-                "current_br": _pct_br(w),
-                "dev_pp": (round(dev, 1) if dev is not None else None),
-                "dev_pp_br": (("+" if dev > 0.05 else "")
-                              + fmt_num(dev, decimals=1)
-                              + " p.p." if dev is not None else "—"),
-                "delta": (round(delta, 2) if delta is not None else None),
+                "unheld": tk not in values and tk not in market,
+                "side": side,
+                "target": target,
+                "target_br": (_brl(target) if target is not None
+                              else "—"),
+                "current_br": _brl(cur),
+                "current": round(cur, 2),
+                "delta": (round(delta, 2) if delta is not None
+                          else None),
                 "delta_br": (_p_signed_brl(delta)
                              if delta is not None else "—"),
                 "qty_hint": (round(qty_hint, 0) if qty_hint is not None
                              else None),
                 "qty_hint_br": (fmt_num(round(qty_hint, 0), decimals=0)
                                 if qty_hint is not None else "—"),
-                "action": ("comprar" if (delta or 0) > 0 else "vender"
-                           if delta is not None and delta < 0 else "—"),
+                "action": action,
             })
         # the buys/sells summary (the proposed rebalance list)
         _buys = [r for r in meta_rows
-                 if (r.get("delta") or 0) > 0.5]
+                 if r["side"] == "buy" and (r.get("delta") or 0) > 0.5]
         _sells = [r for r in meta_rows
-                  if r.get("delta") is not None and r["delta"] < -0.5]
+                  if r["side"] == "buy" and r.get("delta") is not None
+                  and r["delta"] < -0.5]
+        _shorts = [r for r in meta_rows
+                   if r["side"] == "sell" and r.get("delta") is not None
+                   and abs(r["delta"]) > 0.5]
         meta = {
             "rows": meta_rows,
-            "sum_target_br": fmt_num(_sum_target, decimals=1) + "%",
-            "leftover_pct": round(_leftover_pct, 1),
-            "leftover_pct_br": fmt_num(_leftover_pct, decimals=1) + "%",
+            "sum_buy_br": _brl(meta_sum_buy),
+            "leftover_br": _brl(max(total_long - meta_sum_buy, 0.0)),
+            "over_book": (meta_sum_buy > total_long + 1e-9),
             "buy_total": round(math.fsum(r["delta"] for r in _buys), 2),
-            "buy_total_br": _brl2(math.fsum(r["delta"] for r in _buys)),
+            "buy_total_br": _brl(math.fsum(r["delta"] for r in _buys)),
             "sell_total": round(math.fsum(-r["delta"] for r in _sells), 2),
-            "sell_total_br": _brl2(math.fsum(-r["delta"]
-                                             for r in _sells)),
-            "note": ("A meta é POR TICKER e o resto fica \"sem meta\" "
-                     "(o desvio é só um guia — o valor exato depende "
-                     "do preço do dia). A lista proposta alimenta o "
+            "sell_total_br": _brl(math.fsum(-r["delta"]
+                                            for r in _sells)),
+            "short_total": round(math.fsum(abs(r["delta"])
+                                           for r in _shorts), 2),
+            "short_total_br": _brl(math.fsum(abs(r["delta"])
+                                             for r in _shorts)),
+            "note": ("A meta é POR TICKER em R$: 📈 compra = o valor "
+                     "ALVO da posição longa; 📉 venda = o valor ALVO "
+                     "vendido/proteção (ganha se o papel cair — short "
+                     "ou proteção), lido contra a posição short ATUAL. "
+                     "O desvio é só um guia — o valor exato depende do "
+                     "preço do dia. A lista proposta alimenta o "
                      "simulador \"e se\" com um clique."),
         }
     else:

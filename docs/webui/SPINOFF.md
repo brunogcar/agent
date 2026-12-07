@@ -205,6 +205,7 @@ below are the exact import surface (their internal deps come along).
 | `ddm` | `acoes.catalog/query_engine`, `dividends.catalog/query_engine`, `fluxo.query_engine`, `focus.query_engine`, `inflation.query_engine`, `juros.query_engine`, `poupanca.query_engine` (+ `home`'s inflation/juros/poupanca reads) | app, acoes, dividendos, fluxo, focus, home, inflation, juros, poupanca, proventos |
 | root | `data_sources._cache` (the webui payload cache facade) | comparison, financials, screener, valuation |
 | root | `data_sources._base.catalog` — the ONE data-root + DB-source contract (`resolve_data_root()` / `data_file()` / `db_source()`, [v1.28.14]) | preflight, settings, portfolio (the JSON stores ride it) |
+| root | `data_sources.quotes.live` ([v2.1.15] — the LIVE chain: `quotes()` for the FX pairs + index/crypto reads, `b3_quotes()` for the carteira's .SA overlay, `intraday_series()` for the 📅 Diário walk; NO local DB — Yahoo/TradingView HTTP with the TTL/memo state living in the webui services) | home, macro, portfolio, portfolio_perf |
 
 DBs under the data root: `cotahist/`, `ddm/*` (ações, dividends, fluxo,
 focus, inflation, juros, poupanca), `bcb/sgs`, `cvm/*` (itr, dfp, fre,

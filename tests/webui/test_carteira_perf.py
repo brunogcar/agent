@@ -1166,25 +1166,47 @@ def test_v2015_meta_planner_reads_targets(svc, monkeypatch):
     assert zero is not None
     assert {r["ticker"] for r in zero["rows"]} == {"PETR4", "VALE3"}
     assert all(r["target"] is None for r in zero["rows"])
-    assert zero["sum_target_br"] == "0,0%"
+    assert zero["sum_buy_br"] == "R$ 0,00"
     # set PETR4's target at 60% (long book: PETR4 1000 + VALE3 600)
+    # [v2.1.15] THE VALUE + SIDE MODEL: the legacy 60% converts to the
+    # R$ equivalent at read (60% × R$ 1.600 = R$ 960) — and the R$
+    # path itself lands below (side + value).
     svc.set_alloc_target("PETR4", 60.0)
     rep = allocation_report("all")
     meta = rep["meta"]
     assert meta is not None
     petr = next(r for r in meta["rows"] if r["ticker"] == "PETR4")
     vale = next(r for r in meta["rows"] if r["ticker"] == "VALE3")
-    # PETR4: current 62,5% vs target 60% → −2,5 p.p. (vender ~R$ 30)
-    assert petr["target"] == 60.0
-    assert petr["dev_pp"] == pytest.approx(-2.5, abs=0.1)
+    # PETR4: current R$ 1.000 vs target R$ 960 → vender ~R$ 40
+    assert petr["side"] == "buy"
+    assert petr["target"] == pytest.approx(960.0)
+    assert petr["target_br"] == "R$ 960,00"
+    assert petr["current_br"] == "R$ 1.000,00"
     assert petr["delta"] == pytest.approx(-40.0, abs=1.0)
     assert petr["action"] == "vender"
     assert petr["qty_hint"] == pytest.approx(-4.0, abs=0.1)
     # VALE3 has no target — reads "—" but stays in the planner list
     assert vale["target"] is None
     assert vale["action"] == "—"
+    # [v2.1.15] THE R$ + SIDE PATH: a SELL-side meta reads the SHORT
+    # book — VALE3 carries no short (current short R$ 0), so a target
+    # of R$ 1.500 proposes OPENING the short (the user's own framing:
+    # "sell can be gaining meta for short position or a protection if
+    # stock falls").
+    svc.set_alloc_target("VALE3", side="sell", value=1500.0)
+    rep = allocation_report("all")
+    vs = next(r for r in rep["meta"]["rows"]
+              if r["ticker"] == "VALE3")
+    assert vs["side"] == "sell"
+    assert vs["target"] == 1500.0
+    assert vs["current"] == pytest.approx(0.0)
+    assert vs["delta"] == pytest.approx(1500.0)
+    assert vs["action"] == "vender a descoberto"
+    svc.set_alloc_target("VALE3", None)
     # the >100% guard: 60 (PETR4) + 40 (VALE3) fills the book; going
-    # past 100 must fail (and leave the store as it was)
+    # past 100 must fail (and leave the store as it was) — the LEGACY
+    # path keeps its guard; the R$ path is advisory (the payload notes
+    # when the buy metas exceed the book, never refuses).
     svc.set_alloc_target("VALE3", 40.0)
     with pytest.raises(ValueError):
         svc.set_alloc_target("PETR4", 70.0)
@@ -1193,12 +1215,12 @@ def test_v2015_meta_planner_reads_targets(svc, monkeypatch):
     svc.set_alloc_target("VALE3", None)
     # [v2.1.11] every target gone → the rows stay (the pane is the
     # place to set the first meta — targets all read "—" again and the
-    # leftover goes back to 100%)
+    # leftover goes back to the whole book)
     rep = allocation_report("all")
     assert rep["meta"]["rows"]
     assert all(r["target"] is None for r in rep["meta"]["rows"])
-    assert rep["meta"]["sum_target_br"] == "0,0%"
-    assert rep["meta"]["leftover_pct"] == pytest.approx(100.0)
+    assert rep["meta"]["sum_buy_br"] == "R$ 0,00"
+    assert rep["meta"]["leftover_br"] == "R$ 1.600,00"
 
 
 def test_v2015_corp_events_audit(svc, monkeypatch):
@@ -1392,15 +1414,20 @@ def test_v2116_sold_position_target_stays_visible(svc, monkeypatch):
     svc.set_alloc_target("VALE3", 30.0)
     rep = allocation_report("all")
     meta = rep["meta"]
-    # VALE3: sold, but its 30% target has a ROW (current 0%, comprar)
+    # VALE3: sold, but its 30% target has a ROW (current R$ 0, comprar)
+    # [v2.1.15] the planner speaks R$ + side now — the legacy 30% reads
+    # as R$ 300 (30% of the R$ 1.000 long book), side compra.
     vale = next(r for r in meta["rows"] if r["ticker"] == "VALE3")
     assert vale["unheld"] is True
-    assert vale["target"] == 30.0
-    assert vale["current_br"] == "0,0%"
+    assert vale["side"] == "buy"
+    assert vale["target"] == pytest.approx(300.0)
+    assert vale["target_br"] == "R$ 300,00"
+    assert vale["current_br"] == "R$ 0,00"
     assert vale["action"] == "comprar"
     assert vale["delta"] == pytest.approx(300.0)   # 30% × the R$ 1.000 book
-    # the sum reads both targets (60 + 30 = 90%)
-    assert meta["sum_target_br"] == "90,0%"
+    # the sum reads both targets (60 + 30 = 90% of the book = R$ 900)
+    assert meta["sum_buy_br"] == "R$ 900,00"
+    assert meta["leftover_br"] == "R$ 100,00"
 
 
 def test_v2116_liquidity_excludes_dirrec_and_zero_volume(cotahist_db,
@@ -1504,8 +1531,13 @@ class TestProjection:
         # (the br formatter signs with the ASCII hyphen)
         assert out["overdraft"] is True
         assert "-" in out["min_br"] or "−" in out["min_br"]
-        # the chart rides the payload (the client's canvas)
-        assert out["chart"]["type"] == "line"
+        # the chart rides the payload (the client's canvas) — [v2.1.15]
+        # THE COMBO: a "bar" carrier whose datasets mix the walk LINE
+        # ([0], always) with the day's NET flow COLUMNS ([1], the
+        # daily.png idea — one canvas, two axes).
+        assert out["chart"]["type"] == "bar"
+        assert [d["type"] for d in out["chart"]["data"]["datasets"]] \
+            == ["line", "bar"]
         assert out["chart"]["data"]["labels"]
         # the end balance rides the events sum
         assert out["end_br"] in [e["balance_br"] for e in out["events"]] \
@@ -1809,3 +1841,149 @@ class TestV2114ProjectionAccounts:
         assert rows[aid_a]["end_balance_br"] == "R$ 100,00"
         assert rows[aid_b]["end_balance_br"] == "R$ 50,00"
 
+    def test_the_combo_payload_flows_and_walk(self, svc, monkeypatch):
+        """[v2.1.15] THE COMBO (the user's daily.png idea — the Google
+        Charts look): ONE chart — dataset[0] the saldo walk LINE +
+        dataset[1] the day's NET flow COLUMNS. Day 0 carries None (no
+        fake R$ 0,00 bar), each event day its NET (the same booking
+        the walk itself applies), aligned to the walk's own grid."""
+        from datetime import date, timedelta
+        from tests.webui.conftest import _fake_events
+        import webui.services.portfolio as pfmod
+        from webui.services import portfolio_perf as perf
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, date="2026-01-05")["ok"]  # 100 PETR4 @ 10
+        wd = date.today() + timedelta(days=5)
+        assert svc.create_recurrence({
+            "account_id": aid, "kind": "fund", "fund_kind": "withdraw",
+            "amount": 500.0, "day_of_month": wd.day,
+            "start_date": date.today().isoformat(),
+            "end_date": wd.isoformat()})["ok"]
+        _fake_events(monkeypatch, {"PETR4": [{
+            "ex_date": "2026-12-01",
+            "pay_date": (date.today() + timedelta(days=10)).isoformat(),
+            "rate": 1.0, "type_key": "div"}]})
+        out = perf.cash_projection("all")
+        assert out["ok"]
+        ds = out["chart"]["data"]["datasets"]
+        # [0] the walk (the v2.1.14 lane pin) · [1] the columns
+        assert ds[0]["label"] == "Saldo projetado"
+        assert ds[0]["type"] == "line"
+        assert ds[1]["label"] == "Fluxo do dia"
+        assert ds[1]["type"] == "bar"
+        labels = out["chart"]["data"]["labels"]
+        flows = ds[1]["data"]
+        walk = ds[0]["data"]
+        # aligned to the same grid: day 0 + the two event days
+        assert len(flows) == len(labels) == len(walk) == 3
+        assert flows[0] is None                # day 0: no column
+        assert flows[1] == -500.0               # the retirada day
+        assert flows[2] == 100.0                # the provento day
+        # the walk mirrors the events' own balances
+        assert walk == [0.0, -500.0, -400.0]
+
+
+
+class TestV2115IntradayDiario:
+    """[v2.1.15] 📅 Evolução → Diário — the intraday patrimônio walk
+    (the user's ask: "a chart to follow how carteira evolves intra day
+    and by patrimonio we can calculate and compare with IBOV and
+    SP500") + the same money applied to the indexes."""
+
+    def _seed_book(self, svc):
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-01-05")
+        _tx(svc, aid, ticker="VALE3", quantity=50, price=20.0,
+            date="2026-01-06")
+        svc._test_quotes.update({"PETR4": 10.0, "VALE3": 20.0})
+        for tk in ("PETR4", "VALE3"):
+            svc._test_refdates[tk] = "2026-11-21"
+        svc._quotes = None
+        svc._quotes_seen = set()
+        import webui.services.portfolio as pfmod
+        return pfmod
+
+    @staticmethod
+    def _series():
+        """PETR4 10.0→10.4 · VALE3 20.0→20.2 · IBOV +1% · S&P +0.2% —
+        three 15-minute bars on the same grid."""
+        def _mk(closes, prev):
+            return {"date": "2026-12-07", "prev_close": prev,
+                    "times": ["10:00", "10:15", "10:30"],
+                    "closes": closes}
+        return {
+            "PETR4.SA": _mk([10.0, 10.4, 10.4], 10.0),
+            "VALE3.SA": _mk([20.0, 20.0, 20.2], 20.0),
+            "^BVSP": _mk([100000.0, 101000.0, 101000.0], 100000.0),
+            "^GSPC": _mk([5000.0, 5010.0, 5010.0], 5000.0),
+        }
+
+    def test_the_walk_and_the_indexed_twins(self, svc, monkeypatch):
+        pfmod = self._seed_book(svc)
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        series = self._series()
+        monkeypatch.setattr(
+            "data_sources.quotes.live.intraday_series",
+            lambda syms, interval="15m": {"status": "ok",
+                                          "series": series,
+                                          "missing": []})
+        from webui.services.portfolio_perf import intraday_report
+        rep = intraday_report("all")
+        assert rep["ok"]
+        assert rep["session_date"] == "2026-12-07"
+        # base = Σ qty × prev_close = 100×10 + 50×20 = R$ 2.000
+        chart = rep["chart"]
+        assert chart["labels"] == ["10:00", "10:15", "10:30"]
+        ds = {d["label"]: d["data"] for d in chart["datasets"]}
+        # 10:15: 100×10.4 + 50×20.0 − 2000 = +40
+        assert ds["Carteira (ganho do dia)"][1] == pytest.approx(40.0)
+        # 10:30: 100×10.4 + 50×20.2 − 2000 = +50
+        assert ds["Carteira (ganho do dia)"][2] == pytest.approx(50.0)
+        # IBOV applied: (101000/100000 − 1) × 2000 = +20
+        assert ds["IBOV (se aplicado)"][1] == pytest.approx(20.0)
+        # S&P 500 applied: (5010/5000 − 1) × 2000 = +4
+        assert ds["S&P 500 (se aplicado)"][1] == pytest.approx(4.0)
+        # the S&P dataset is the AREA one (the user's own chart ask)
+        area = [d for d in chart["datasets"] if d.get("area")]
+        assert len(area) == 1 and "S&P 500" in area[0]["label"]
+        # the KPI family
+        labels = [k["label"] for k in rep["kpis"]]
+        assert labels == ["Valor agora", "Variação do dia",
+                          "IBOV (dia)", "S&P 500 (dia)"]
+        val = rep["kpis"][0]["value"]
+        assert "2.050" in val          # 1040 + 1010 = R$ 2.050,00
+
+    def test_missing_tickers_stay_out_and_named(self, svc, monkeypatch):
+        pfmod = self._seed_book(svc)
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        series = self._series()
+        del series["VALE3.SA"]
+        monkeypatch.setattr(
+            "data_sources.quotes.live.intraday_series",
+            lambda syms, interval="15m": {"status": "ok",
+                                          "series": series,
+                                          "missing": ["VALE3.SA"]})
+        from webui.services.portfolio_perf import intraday_report
+        rep = intraday_report("all")
+        assert rep["ok"]
+        assert rep["missing"] == ["VALE3"]
+        assert any("VALE3" in n for n in rep["notes"])
+        # only PETR4 rides the walk: 10:15 = 100×10.4 − 100×10.0 = +40
+        ds = {d["label"]: d["data"]
+              for d in rep["chart"]["datasets"]}
+        assert ds["Carteira (ganho do dia)"][1] == pytest.approx(40.0)
+
+    def test_the_no_live_degrade_is_honest(self, svc, monkeypatch):
+        pfmod = self._seed_book(svc)
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        monkeypatch.setattr(
+            "data_sources.quotes.live.intraday_series",
+            lambda syms, interval="15m": {"status": "ok",
+                                          "series": {},
+                                          "missing": list(syms)})
+        from webui.services.portfolio_perf import intraday_report
+        rep = intraday_report("all")
+        assert rep.get("no_live") is True
+        assert "ao vivo" in rep["note"]

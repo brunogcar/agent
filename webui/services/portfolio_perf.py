@@ -1088,6 +1088,14 @@ def cash_projection(scope: str, days: int = 90,
     points: list[tuple[str, float]] = []
     acc_series: dict[str, list[float]] = {a["id"]: [] for a in accounts}
     table_rows: list[dict[str, Any]] = []
+    # [v2.1.15] THE COMBO's columns (the user's daily.png idea — the
+    # Google-Charts look: per-day flow columns + the accumulated walk
+    # line): the day's NET flow, aligned to the SAME grid the walk's
+    # points ride (day 0 + every event day). Every event that lands on
+    # a grid day nets into ONE column — the same booking the walk
+    # itself applies — and a no-event grid day carries None (no
+    # column, not a fake R$ 0,00 bar).
+    day_flows: list[float | None] = []
     run = balance
     acc_run = dict(acc_start)
     acc_min = dict(acc_start)
@@ -1096,6 +1104,8 @@ def cash_projection(scope: str, days: int = 90,
     d = today
     for _ in range(days + 1):
         iso = d.isoformat()
+        day_net = math.fsum(signed
+                            for signed, *_ in by_day.get(iso, []))
         for signed, label, est, allocs, all_acc in by_day.get(iso, []):
             run += signed
             if all_acc:
@@ -1116,6 +1126,8 @@ def cash_projection(scope: str, days: int = 90,
             })
         if by_day.get(iso) or not points:
             points.append((iso, round(run, 2)))
+            day_flows.append(round(day_net, 2) if by_day.get(iso)
+                             else None)
             for aid in acc_series:
                 acc_series[aid].append(round(acc_run[aid], 2))
         if run < min_bal:
@@ -1204,20 +1216,41 @@ def cash_projection(scope: str, days: int = 90,
                      "— entram só na curva consolidada (as linhas por "
                      "conta não os carregam).")
     chart = {
-        "type": "line",
+        # [v2.1.15] THE COMBO (the user's daily.png idea — the Google
+        # Charts look): the day's NET flow as COLUMNS on the left axis
+        # + the saldo walk as a LINE on the right axis, ONE canvas.
+        # The client owns the full config (it always has — this dict
+        # is the data transport); dataset[0] stays the walk (the
+        # v2.1.14 lane pin) and dataset[1] joins as the columns. The
+        # old SECOND canvas ("Saldo projetado por conta") is gone —
+        # the account lanes join this same combo when 2+ exist, so a
+        # single-account scope can never render the same curve twice.
+        "type": "bar",
         "data": {
             "labels": [p[0] for p in points],
-            "datasets": [{
-                "label": "Saldo projetado",
-                "data": [p[1] for p in points],
-                "borderColor": "#0d9488", "backgroundColor": "#0d9488",
-                "pointRadius": 0, "tension": 0.1, "spanGaps": True,
-                "fill": False,
-            }],
+            "datasets": [
+                {
+                    "label": "Saldo projetado",
+                    "type": "line",
+                    "data": [p[1] for p in points],
+                    "borderColor": "#0d9488", "backgroundColor": "#0d9488",
+                    "pointRadius": 0, "tension": 0.1, "spanGaps": True,
+                    "fill": False, "yAxisID": "y1",
+                },
+                {
+                    "label": "Fluxo do dia",
+                    "type": "bar",
+                    "data": day_flows,
+                    "yAxisID": "y",
+                },
+            ],
         },
         "options": {
-            "scales": {"y": {"title": {"display": True, "text": "R$"}}},
-            "plugins": {"legend": {"display": False}},
+            "scales": {"y": {"title": {"display": True,
+                                       "text": "Fluxo do dia (R$)"}},
+                       "y1": {"title": {"display": True,
+                                        "text": "Saldo (R$)"}}},
+            "plugins": {"legend": {"display": True}},
         },
     }
     # [v2.1.14] the PER-ACCOUNT chart: one line per account over the
@@ -1226,6 +1259,10 @@ def cash_projection(scope: str, days: int = 90,
     # dips always land on the grid). Minimal datasets on purpose: the
     # client owns the palette/theme (the same contract the main chart
     # rides, minus the styling the client re-applies anyway).
+    # [v2.1.15] the second canvas is GONE — these lanes join the
+    # COMBO above (the daily.png idea: bars + every walk line on one
+    # canvas); the payload key survives so the >1-lane guard and the
+    # lane data ride unchanged.
     chart_accounts = {
         "labels": [p[0] for p in points],
         "datasets": [{"label": acc_names[a["id"]],
@@ -2079,4 +2116,236 @@ def attribution_report(scope: str) -> dict[str, Any]:
             "(compras) e do resultado realizado (vendas) — somá-las "
             "novamente seria contar duas vezes.",
         ],
+    }
+
+
+# ── [v2.1.15] 📅 Evolução → Diário — the intraday patrimônio walk ────────────
+# The user's ask: "now that we get LIVE quotes for carteira we can set a
+# chart to follow how carteira evolves intra day and by patrimonio we
+# can calculate and compare with IBOV and SP500 — and as we did in
+# 📈 Curva we can get profit and estimate how it was if applied to
+# IBOV and SP500 as well."
+#
+# ONE walk, honest by construction:
+#   · the held book (signed quantities — shorts subtract) × the 15-min
+#     LIVE bars (Yahoo .SA via data_sources.quotes.live.intraday_series);
+#   · the day's baseline is the PREVIOUS SESSION's close (Σ qty ×
+#     prev_close) — the same "Var. (dia)" basis every B3 read uses;
+#   · the benchmarks are the same NET baseline applied to ^BVSP and
+#     ^GSPC ("se aplicado ao IBOV/S&P 500") — the Curva's own concept
+#     compressed into the session;
+#   · a ticker the chain can't serve rides the payload's missing list
+#     and stays OUT of the walk (the note names it — no fabricated bar).
+
+_IBOV_SYM = "^BVSP"
+_SP500_SYM = "^GSPC"
+
+
+def intraday_report(scope: str) -> dict[str, Any]:
+    """The DAY's carteira: profit per 15-minute bar + the indexed twins."""
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    accounts = _scope_accounts(snap, scope)
+    if not snap["users"]:
+        return {"ok": True, "empty": "no_users"}
+    if not accounts:
+        return {"ok": True, "empty": "no_accounts"}
+    account_ids = {a["id"] for a in accounts}
+    txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
+    if not txs:
+        return {"ok": True, "empty": "no_txs"}
+
+    # the merged held book (signed qty per ticker)
+    held: dict[str, float] = {}
+    for acc in accounts:
+        acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
+        if not acc_txs:
+            continue
+        raw = svc._replay_for(acc["id"], acc_txs)[0]
+        for tk, p in raw.items():
+            if abs(p["qty"]) > 1e-9:
+                held[tk] = held.get(tk, 0.0) + p["qty"]
+    if not held:
+        return {"ok": True, "empty": "no_txs"}
+
+    from data_sources.quotes.live import intraday_series
+    syms = [f"{tk}.SA" for tk in sorted(held)] + [_IBOV_SYM, _SP500_SYM]
+    res = intraday_series(syms, interval="15m")
+    series = res.get("series") or {}
+
+    # split: the held tickers vs the index twins
+    tk_series: dict[str, dict] = {}
+    missing: list[str] = []
+    for tk in sorted(held):
+        s = series.get(f"{tk}.SA")
+        if s and s.get("closes") and s.get("times"):
+            tk_series[tk] = s
+        else:
+            missing.append(tk)
+    ibov = series.get(_IBOV_SYM) or {}
+    sp500 = series.get(_SP500_SYM) or {}
+    if not tk_series or not (ibov.get("closes") and sp500.get("closes")):
+        # [v2.1.15] the honest degrade: no live series (market closed
+        # on a fresh sync machine, network blocked, Yahoo down) — the
+        # pane says so instead of an empty chart.
+        return {"ok": True, "empty": None, "no_live": True,
+                "note": ("Cotação ao vivo indisponível agora — a série "
+                         "intradiária (Yahoo) não respondeu. Tente "
+                         "recarregar em alguns instantes; com o pregão "
+                         "fechado, a 📈 Curva segue sendo a leitura "
+                         "completa.")
+                + ("" if not missing else
+                   " Sem série para: " + ", ".join(missing) + ".")}
+
+    # the grid: the union of every served ticker's timestamps
+    times: list[str] = []
+    seen_t = set()
+    for s in list(tk_series.values()) + [ibov, sp500]:
+        for t in s.get("times") or []:
+            if t not in seen_t:
+                seen_t.add(t)
+                times.append(t)
+    times.sort()
+
+    # per-ticker ffill maps + the prev-close baseline
+    def _ffill(s: dict) -> tuple[dict[str, float], float]:
+        m = dict(zip(s["times"], s["closes"]))
+        return m, (float(s.get("prev_close") or 0.0) or 0.0)
+
+    maps: dict[str, dict[str, float]] = {}
+    prevs: dict[str, float] = {}
+    for tk, s in tk_series.items():
+        maps[tk], prevs[tk] = _ffill(s)
+    ibov_m, ibov_prev = _ffill(ibov)
+    sp500_m, sp500_prev = _ffill(sp500)
+
+    # the walk only starts where every served ticker has a price
+    def _first_time(m: dict[str, float]) -> str:
+        return min(m.keys()) if m else "99:99"
+
+    start = max([_first_time(m) for m in maps.values()]
+                + [_first_time(ibov_m), _first_time(sp500_m)])
+    grid = [t for t in times if t >= start]
+
+    # [v2.1.15] THE FFILL GRID — the S&P 500 opens 10:30 BRT and the B3
+    # bar stamps drift from the index stamps; every series carries its
+    # own LAST KNOWN value forward on the union grid (the standard
+    # intraday treatment — a B3 ticker past its last bar holds its
+    # price instead of collapsing to prev_close, and an index KPI reads
+    # its OWN last close, never the grid's tail).
+    def _ffill_grid(m: dict[str, float], t0: float
+                    ) -> dict[str, float]:
+        out: dict[str, float] = {}
+        last = t0
+        for t in grid:
+            v = m.get(t)
+            if v is not None:
+                last = v
+            out[t] = last
+        return out
+
+    tk_ff: dict[str, dict[str, float]] = {}
+    for tk, m in maps.items():
+        tk_ff[tk] = _ffill_grid(m, prevs[tk])
+    ibov_ff = _ffill_grid(ibov_m, ibov_prev)
+    sp500_ff = _ffill_grid(sp500_m, sp500_prev)
+
+    base_prev = math.fsum(held[tk] * prevs[tk] for tk in tk_series)
+    if abs(base_prev) < 1e-9:
+        base_prev = math.fsum(held[tk] * tk_ff[tk][grid[0]]
+                              for tk in tk_series if grid) or 1.0
+
+    profit: list[float] = []
+    ibov_gain: list[float] = []
+    sp500_gain: list[float] = []
+    value_now = base_prev
+    for t in grid:
+        v = math.fsum(held[tk] * tk_ff[tk].get(t, prevs[tk])
+                      for tk in tk_series)
+        value_now = v
+        profit.append(round(v - base_prev, 2))
+        if ibov_prev > 0:
+            iv = ibov_ff.get(t)
+            ig = (iv / ibov_prev - 1.0) * base_prev if iv else 0.0
+        else:
+            ig = 0.0
+        ibov_gain.append(round(ig, 2))
+        if sp500_prev > 0:
+            sv = sp500_ff.get(t)
+            sg = (sv / sp500_prev - 1.0) * base_prev if sv else 0.0
+        else:
+            sg = 0.0
+        sp500_gain.append(round(sg, 2))
+
+    # the KPIs read each series' OWN last value on the grid
+    ibov_last = ibov_ff.get(grid[-1]) if grid else None
+    sp500_last = sp500_ff.get(grid[-1]) if grid else None
+    ibov_pct = ((ibov_last / ibov_prev - 1.0) * 100.0
+                if ibov_last and ibov_prev else None)
+    sp500_pct = ((sp500_last / sp500_prev - 1.0) * 100.0
+                 if sp500_last and sp500_prev else None)
+    day_pct = ((value_now / base_prev - 1.0) * 100.0
+               if base_prev else None)
+
+    session_date = ""
+    for s in list(tk_series.values()) + [ibov, sp500]:
+        if s.get("date"):
+            session_date = max(session_date, s["date"])
+
+    def _pct_txt(v: float | None) -> str:
+        return ("—" if v is None
+                else f"{v:+.2f}".replace(".", ",").replace("-", "−")
+                + "%")
+
+    kpis = [
+        {"label": "Valor agora",
+         "value": _brl2(value_now),
+         "tooltip": "O patrimônio AGORA — Σ quantidade × cotação ao "
+                    "vivo (posições vendidas subtraem)."},
+        {"label": "Variação do dia",
+         "value": _sbrl(value_now - base_prev) + " · " + _pct_txt(day_pct),
+         "tooltip": "O ganho/perda do pregão: Σ quantidade × (cotação "
+                    "agora − fechamento anterior) — a mesma base da "
+                    "coluna Var. (dia)."},
+        {"label": "IBOV (dia)", "value": _pct_txt(ibov_pct),
+         "tooltip": "A variação do IBOV no pregão (ao vivo)."},
+        {"label": "S&P 500 (dia)", "value": _pct_txt(sp500_pct),
+         "tooltip": "A variação do S&P 500 no pregão (ao vivo)."},
+    ]
+
+    notes = [
+        "Cotações ao vivo (Yahoo), barras de 15 minutos; a linha é o "
+        "GANHO do dia em R$ sobre o fechamento anterior — a mesma "
+        "leitura da 📈 Curva comprimida no pregão.",
+        "As linhas IBOV e S&P 500 são o mesmo patrimônio de partida "
+        "APLICADO em cada índice (variação % × o valor de abertura do "
+        "dia) — o \"e se\" do dia.",
+    ]
+    if missing:
+        notes.append("Sem cotação ao vivo para " + ", ".join(missing)
+                     + " — fora do gráfico (o Valor agora não inclui "
+                       "esses papéis).")
+    if any(q < 0 for q in held.values()):
+        notes.append("O livro tem posições vendidas — as quantidades "
+                     "negativas subtraem do patrimônio e o \"aplicado "
+                     "nos índices\" lê sobre o valor LÍQUIDO de partida.")
+
+    return {
+        "ok": True,
+        "empty": None,
+        "session_date": session_date or None,
+        "chart": {
+            "labels": grid,
+            "datasets": [
+                {"label": "Carteira (ganho do dia)", "data": profit,
+                 "main": True},
+                {"label": "IBOV (se aplicado)", "data": ibov_gain,
+                 "dash": True},
+                {"label": "S&P 500 (se aplicado)", "data": sp500_gain,
+                 "area": True},
+            ],
+        },
+        "kpis": kpis,
+        "notes": notes,
+        "missing": missing,
     }

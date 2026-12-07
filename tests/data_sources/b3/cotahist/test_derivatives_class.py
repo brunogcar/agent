@@ -269,3 +269,95 @@ class TestAvailableMaturitiesClass:
         # the ROOT counts answer
         assert [(m["maturity"], m["count"]) for m in res["maturities"]] == \
             [("2027-01-15", 3), ("2027-02-19", 1)]
+
+
+class TestV2115SnapshotSelectionOrdering:
+    """[v2.1.15] openai P1 (the v2.1.14 review) — the class's own
+    universe owns every SELECTION query. The v2.1.14 order (discover
+    maturity/refdate on the ROOT book, filter the class at the end)
+    let the OTHER class's newer snapshot empty a class page: a
+    PETR3-only maturity NEARER than the shared one selected the
+    snapshot for a PETR4 chain and the late filter emptied it."""
+
+    def _add_petrl3_only_maturity(self, class_dbs):
+        """A PETR3-class series on 2026-12-18 — NEARER than the shared
+        2027-01-15, so the ROOT discovery picks it (a PETR4 page used
+        to answer an empty chain)."""
+        import sqlite3
+        conn = sqlite3.connect(str(class_dbs))
+        conn.execute(
+            """INSERT INTO cotahist_derivatives
+               (refdate, bdi_code, symbol, market_type, open, high, low,
+                close, best_bid, best_ask, trade_count, contracts, volume,
+                strike, maturity, lot_size, underlying, option_type,
+                strike_parsed, _ingested_at)
+               VALUES (?, 78, 'PETRJ50', 60, 1.0, 1.0, 1.0, 1.0, 0.9, 1.1,
+                       10, 100, 500.0, 10.0, '2026-12-18', 100, 'PETR',
+                       'CALL', 10.0, '2026-12-03')""",
+            (_REFDATE,))
+        conn.commit()
+        conn.close()
+
+    def test_the_class_own_nearest_maturity_answers(self, class_dbs):
+        self._add_petrl3_only_maturity(class_dbs)
+        from data_sources.b3.cotahist.derivatives_query import options_chain
+        res = options_chain(underlying="PETR4")
+        # the PETR4 book's own nearest — NOT the PETR3-only 2026-12-18
+        # (the old root discovery picked it and the late class filter
+        # emptied the chain)
+        assert res["status"] == "ok", res
+        assert res["maturity"] == "2027-01-15"
+        assert res["class_filter"] == "exact"
+        assert {o["symbol"] for o in res["options"]} == {"PETRL26",
+                                                         "PETRW26"}
+
+    def test_volume_by_strike_the_same_own_universe(self, class_dbs):
+        self._add_petrl3_only_maturity(class_dbs)
+        from data_sources.b3.cotahist.derivatives_query import \
+            volume_by_strike
+        res = volume_by_strike(underlying="PETR4")
+        assert res["status"] == "ok", res
+        assert res["maturity"] == "2027-01-15"
+        # the PETR4 strikes only — PETRJ50's strike never rides
+        assert {s["strike"] for s in res["strikes"]} == {10.0}
+
+    def test_the_class_own_latest_refdate_answers(self, class_dbs):
+        """A NEWER PETR3 refdate must not empty the PETR4 chain: the
+        latest-refdate pick runs on the CLASS rows (open_positions's
+        own ordering bug, mirrored here on the cotahist chain)."""
+        import sqlite3
+        conn = sqlite3.connect(str(class_dbs))
+        # PETR3-class row on a newer refdate
+        conn.execute(
+            """INSERT INTO cotahist_derivatives
+               (refdate, bdi_code, symbol, market_type, open, high, low,
+                close, best_bid, best_ask, trade_count, contracts, volume,
+                strike, maturity, lot_size, underlying, option_type,
+                strike_parsed, _ingested_at)
+               VALUES ('2026-12-05', 78, 'PETRJ26', 60, 1.0, 1.0, 1.0, 1.0,
+                       0.9, 1.1, 10, 100, 1.0, 10.0, '2027-01-15', 100,
+                       'PETR', 'CALL', 10.0, '2026-12-05')""")
+        conn.commit()
+        conn.close()
+        from data_sources.b3.cotahist.derivatives_query import options_chain
+        res = options_chain(underlying="PETR4", maturity="2027-01-15")
+        assert res["status"] == "ok", res
+        # the PETR4 book's own latest refdate — 2026-12-03, not the
+        # PETR3-only 2026-12-05
+        assert res["refdate"] == "2026-12-03"
+        assert {o["symbol"] for o in res["options"]} == {"PETRL26",
+                                                         "PETRW26"}
+
+    def test_the_class_symbols_cache_expires(self, class_dbs, monkeypatch):
+        """[v2.1.15] openai P2 — the resolver cache is TTL-backed: an
+        aged MISS (None) re-resolves after a fresh instruments sync
+        instead of outliving its cause for the whole process."""
+        import time as _time
+        import data_sources.b3.cotahist.derivatives_query as dq
+        # an aged miss — older than the negative TTL
+        dq._CLASS_SYMBOLS_CACHE["PETR|PETR4"] = (
+            _time.monotonic() - (dq._CLASS_NEG_TTL + 10.0), None)
+        res = dq.put_call_ratio(underlying="PETR4")
+        assert res["class_filter"] == "exact"
+        # and the fresh answer is now cached
+        assert dq._CLASS_SYMBOLS_CACHE["PETR|PETR4"][1] is not None

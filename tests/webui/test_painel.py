@@ -1178,6 +1178,14 @@ def test_macro_page_kpis_wear_the_family_ladders(monkeypatch):
     read is faked with hand values."""
     import webui.services.macro as mm
 
+    # [v2.1.15] the FX KPI reads the LIVE chain first — the hermetic
+    # fake: a dead chain (the ptax fallback the assertions expect).
+    import data_sources.quotes.live as livemod
+    monkeypatch.setattr(
+        livemod, "quotes",
+        lambda keys, ttl=None: {"status": "ok", "quotes": [],
+                                "missing": list(keys)})
+
     SELIC, CDI, META, TR = 11, 12, 432, 226
     IPCA, IGPM, USD, PIB, SAL = 433, 189, 1, 4380, 1619
 
@@ -1397,14 +1405,15 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     # + the 5 compact rows fit whole — "make it fit on that box"); the
     # DARF card keeps the 2.
     # [v2.1.13] + the round's three alert cards (cash · market ·
-    # insider_cluster) — every entry seeds unplaced at the alert band's
-    # own 2-row height.
+    # insider_cluster) — [v2.1.15] deepseek 1: the three seed at THREE
+    # row units (the 2-unit default scrolled them inside their cell —
+    # cash is a 30-day calendar and insider_cluster a per-week list).
     assert [(e["row"], e["col"]) for e in lay] == [
         (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
         (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
         (0, 0), (0, 0)]
     assert [e["height"] for e in lay] == [
-        1, 1, 3, 4.5, 4.5, 3, 3, 2, 2, 2, 2, 2, 3, 3, 3]
+        1, 1, 3, 4.5, 4.5, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3]
     # the alert family rides the payload (the two proventos cards
     # seed in, their empty states render in this isolated fixture —
     # offline + shared, no network ever on the grid path) + the
@@ -2634,3 +2643,115 @@ class TestV2114CashCardSwallow:
         assert cards[0]["items"] == []
         assert cards[0]["subtitle"] == "Este card falhou ao carregar"
         assert "Erro ao montar" in cards[0]["empty"]
+
+
+# ── [v2.1.15] THE FX PAIR KPIs — live-first with the ptax fallback (the
+# user's ask: "USD/BRL (ptax) real time like the other KPIs and EUR/BRL
+# as well if not already") ─────────────────────────────────────────────────
+
+class TestV2115FxKpis:
+
+    def test_fx_live_first_and_the_ptax_fallback(self, tmp_path,
+                                                 monkeypatch):
+        """usd_brl/eur_brl read the LIVE chain first (label without
+        "(ptax)", the vs-prev-close delta); a dead chain degrades to the
+        SGS ptax close — the label says which one answered."""
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+
+        def _fake_live(keys):
+            quotes = []
+            for k in keys:
+                if k == "usd_brl":
+                    quotes.append({
+                        "key": "usd_brl", "label": "USD/BRL",
+                        "currency": "BRL", "decimals": 4, "unit": "",
+                        "value": 5.4321, "prev_close": 5.4000,
+                        "variation_pct": 0.595,
+                        "source": "yahoo",
+                        "as_of": "2026-12-07T14:00-03:00"})
+            return {"status": "ok", "quotes": quotes,
+                    "missing": [k for k in keys
+                                if k not in ("usd_brl",)]}
+
+        monkeypatch.setattr(homemod, "_live_quotes", _fake_live)
+        # the SGS reads: the ptax fallback's data (and the degrade
+        # surface below)
+        monkeypatch.setattr(homemod, "_last",
+                            lambda code: {"status": "ok",
+                                         "value": 5.3000,
+                                         "ref_date": "2026-12-04"})
+        monkeypatch.setattr(homemod, "_observations",
+                            lambda code, rows: [])
+        from webui.services.settings import settings_service
+        res = settings_service().update(
+            {"home.kpis": ["usd_brl", "eur_brl"]})
+        assert res["ok"], res.get("errors")
+
+        from webui.services.home import HomeService
+        kpis, _note, _fr, _live = HomeService()._kpis()
+        by_label = {k["label"]: k for k in kpis}
+        # LIVE: the label drops the (ptax) suffix, the value is the live
+        # 4-decimal read, the delta vs prev_close rides
+        usd = by_label["USD/BRL"]
+        assert "5,4321" in usd["value"]
+        assert usd["delta"]["dir"] == 1
+        assert "ao vivo" in usd["tooltip"]
+        # FALLBACK: the chain missed eur_brl → the SGS ptax answers
+        # with the (ptax) label
+        eur = by_label["EUR/BRL (ptax)"]
+        assert "5,3000" in eur["value"]
+        assert "ptax" in eur["label"].lower()
+        assert "SGS" in eur["tooltip"]
+
+
+class TestV2115SnapshotInflationUnion:
+    """[v2.1.15] mistral F4 — the SNAPSHOT's inflation panel joins by
+    the IPCA label set (the method inflacao() abandoned in v2.1.14):
+    an IGP-M-only newest month silently vanished; the union keeps it
+    with a None gap on the IPCA side."""
+
+    def test_the_igpm_only_month_survives(self, monkeypatch):
+        import webui.services.macro as mm
+
+        def _fake_series(code, days=3650):
+            if code in (11, 12, 432):
+                return {"status": "ok", "observations": [
+                    {"ref_date": "2026-10-20", "value": 0.05}]}
+            if code == 433:      # IPCA: through nov only
+                return {"status": "ok", "observations": [
+                    {"ref_date": f"2026-{m:02d}-01", "value": 0.14}
+                    for m in range(1, 11)]}
+            if code == 189:      # IGP-M: ONE month AHEAD (dez/2026)
+                return {"status": "ok", "observations": [
+                    {"ref_date": f"2026-{m:02d}-01", "value": 1.47}
+                    for m in range(1, 12)]
+                    + [{"ref_date": "2026-12-01", "value": 1.47}]}
+            if code == 1:
+                return {"status": "ok", "observations": [
+                    {"ref_date": "2026-11-20", "value": 5.89}]}
+            return {"status": "not_synced"}
+
+        def _fake_last(code):
+            val = {11: 0.05, 12: 0.05, 432: 13.75, 433: 0.14, 189: 1.47,
+                   1: 5.89}.get(code)
+            return ({"status": "ok", "value": val,
+                     "ref_date": "2026-12-01"}
+                    if val is not None else {"status": "not_synced"})
+
+        monkeypatch.setattr(mm, "_last", _fake_last)
+        monkeypatch.setattr(mm, "_sgs_series", _fake_series)
+        rep = mm.MacroService().overview()
+        chart = next(s for s in rep["sections"]
+                     if s.get("title") == "Inflação — acumulado 12 (%)"
+                     or s.get("title")
+                     == "Inflação — acumulado 12 meses (%)")
+        # the IGP-M-only dez/2026 rides the labels (with a None on the
+        # IPCA side — never dropped)
+        assert "2026-12-01" in chart["chart_data"]["data"]["labels"]
+        ipca = next(d for d in chart["chart_data"]["data"]["datasets"]
+                    if d["label"] == "IPCA 12m")
+        i = chart["chart_data"]["data"]["labels"].index("2026-12-01")
+        assert ipca["data"][i] is None
+        igpm = next(d for d in chart["chart_data"]["data"]["datasets"]
+                    if d["label"] == "IGP-M 12m")
+        assert igpm["data"][i] is not None

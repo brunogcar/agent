@@ -127,6 +127,20 @@ SYMBOLS: dict[str, dict[str, Any]] = {
     "dxy":    {"label": "DXY", "currency": "USD", "decimals": 2,
                "unit": "",
                "yahoo": "DX-Y.NYB", "tv": "TVC:DXY"},
+    # [v2.1.15] THE FX PAIR KEYS (the user's ask: "USD/BRL (ptax) real
+    # time like the other KPIs and EUR/BRL as well") — the macro KPI
+    # row reads these LIVE first (Yahoo USDBRL=X / EURBRL=X carry the
+    # intraday commercial rate) and falls back to the SGS ptax close
+    # (home.py's own branch), so a dead chain degrades to the daily
+    # ptax instead of "—". NOT a member of the Painel's _LIVE_KEYS —
+    # the KPI branch renders them itself (4 decimals + the ptax
+    # fallback) instead of the generic live-card path.
+    "usd_brl": {"label": "USD/BRL", "currency": "BRL", "decimals": 4,
+                "unit": "",
+                "yahoo": "USDBRL=X", "tv": "FX:USDBRL", "stooq": "usdbrl"},
+    "eur_brl": {"label": "EUR/BRL", "currency": "BRL", "decimals": 4,
+                "unit": "",
+                "yahoo": "EURBRL=X", "tv": "FX:EURBRL", "stooq": "eurb"},
 }
 
 _TTL_SECONDS = 60.0            # positive cache (per key)
@@ -608,3 +622,322 @@ def quotes(keys: list[str], ttl: float | None = None) -> dict[str, Any]:
     out = [fresh[k] for k in wanted if k in fresh]
     missing = [k for k in wanted if k not in fresh]
     return {"status": "ok", "quotes": out, "missing": missing}
+
+
+# ── [v2.1.15] B3 STOCK QUOTES — the carteira's own live overlay ──────────────
+# The user's ask: "i want to implement real time to carteira > contas as
+# well" — the positions/account cards read cotahist (EOD, whatever the
+# last sync caught); this overlay serves the INTRADAY price per held
+# ticker from the same free chain (Yahoo .SA first, TradingView's
+# BMFBOVESPA scanner second). The rows are quotes_for()-SHAPED (the
+# portfolio's quote-map merge is drop-in) with two extra keys: ``live``
+# (True — the caller knows the read is intraday) and ``refdate`` (the
+# last TRADE's own date — honest on weekends/closed sessions, so the
+# stale-quote flag never fires on a live read).
+
+_B3_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_B3_NEG: dict[str, tuple[float, str]] = {}
+_B3_TTL = 60.0
+_B3_NEG_TTL = 120.0
+_B3_MAX = 40          # held-ticker cap (a bigger book walks in 2+ calls)
+
+
+def _yahoo_b3(tk: str) -> tuple[dict[str, Any] | None, str | None]:
+    """One B3 ticker's LIVE read on the shared Yahoo session.
+
+    range=1d — meta carries the session's own high/low (the ⭐ table's
+    Mín/Máx (dia) columns stay the LIVE session's, not yesterday's)
+    and chartPreviousClose IS the previous session close (the honest
+    prev for an intraday read; the 5d-window caveat in _yahoo's own
+    docstring does not apply on a 1-day window).
+    """
+    op = _yahoo_opener()
+    last_err: str | None = None
+    for attempt in range(2):
+        for host in ("query1", "query2"):
+            url = (f"https://{host}.finance.yahoo.com/v8/finance/chart/"
+                   f"{tk}.SA?range=1d&interval=1d")
+            try:
+                data = json.loads(op.open(url, timeout=_TIMEOUT)
+                                  .read().decode("utf-8", errors="replace"))
+                res = (data.get("chart", {}).get("result") or [{}])[0]
+                meta = res.get("meta", {})
+                price = meta.get("regularMarketPrice")
+                if price is None:
+                    last_err = "sem regularMarketPrice"
+                    continue
+                prev = meta.get("chartPreviousClose")
+                ts = meta.get("regularMarketTime")
+                refdate = ""
+                as_of = None
+                if isinstance(ts, (int, float)) and ts > 0:
+                    _dt = datetime.fromtimestamp(
+                        float(ts), tz=timezone(timedelta(hours=-3)))
+                    refdate = _dt.date().isoformat()
+                    as_of = _dt.isoformat(timespec="minutes")
+                opens = ((res.get("indicators", {}).get("quote")
+                          or [{}])[0].get("open") or [])
+                return ({"ticker": tk,
+                         "close": float(price),
+                         "prev_close": (float(prev)
+                                        if prev not in (None, 0) else None),
+                         "day_high": (float(meta["regularMarketDayHigh"])
+                                      if meta.get("regularMarketDayHigh")
+                                      else None),
+                         "day_low": (float(meta["regularMarketDayLow"])
+                                     if meta.get("regularMarketDayLow")
+                                     else None),
+                         "open": (float(opens[0])
+                                  if opens and opens[0] else None),
+                         "refdate": refdate,
+                         "live": True,
+                         "source": "yahoo", "as_of": as_of}, None)
+            except urllib.error.HTTPError as e:
+                last_err = f"HTTP {e.code}"
+                if e.code == 429 and attempt == 0:
+                    op = _yahoo_opener(refresh=True)
+                    break
+            except Exception as e:
+                last_err = type(e).__name__
+    return None, last_err
+
+
+def b3_quotes(tickers: list[str], ttl: float | None = None) -> dict:
+    """LIVE quotes for B3 tickers — quotes_for()'s own row shape.
+
+    Chain: Yahoo ``{TK}.SA`` (parallel, cookie-bootstrapped) → the
+    TradingView scanner batch (``BMFBOVESPA:{TK}`` — one POST for every
+    Yahoo miss; close + change only, so high/low/open degrade to None
+    and the caller keeps the base row's own). 60s positive / 120s
+    negative per-ticker caches, the same 15s whole-call budget and
+    never-raises contract as quotes().
+
+    Returns::
+
+        {"status": "ok",
+         "symbols": [{"ticker": "PETR4", "close": 42.58, "prev_close": …,
+                      "day_high": …, "day_low": …, "open": …,
+                      "variation_pct": …, "refdate": "2026-12-08",
+                      "live": True, "source": "yahoo", "as_of": …}],
+         "missing": ["HGLG11"]}          # the chain's honest misses
+    """
+    wanted: list[str] = []
+    seen: set[str] = set()
+    for t in tickers or []:
+        tk = str(t or "").strip().upper()
+        if tk and tk not in seen:
+            seen.add(tk)
+            wanted.append(tk)
+    wanted = wanted[:_B3_MAX]
+    if not wanted:
+        return {"status": "ok", "symbols": [], "missing": []}
+    ttl = _B3_TTL if ttl is None else max(0.0, float(ttl))
+
+    now = time.monotonic()
+    fresh: dict[str, dict[str, Any]] = {}
+    to_fetch: list[str] = []
+    with _lock:
+        for tk in wanted:
+            hit = _B3_CACHE.get(tk)
+            if hit and now - hit[0] < ttl:
+                fresh[tk] = hit[1]
+                continue
+            neg = _B3_NEG.get(tk)
+            if neg and now - neg[0] < _B3_NEG_TTL:
+                continue
+            to_fetch.append(tk)
+    if to_fetch:
+        t0 = time.monotonic()
+
+        def _b3_done(tk: str, res: tuple) -> None:
+            row, diag = res
+            with _lock:
+                if row:
+                    _B3_CACHE[tk] = (time.monotonic(), row)
+                else:
+                    _B3_NEG[tk] = (time.monotonic(),
+                                   "; ".join(diag) or "sem fonte")
+
+        def _b3_yahoo(tk: str) -> tuple[dict[str, Any] | None, list[str]]:
+            row, err = _yahoo_b3(tk)
+            if row:
+                return row, []
+            return None, [f"yahoo failed: {err}"] if err else []
+
+        ex = ThreadPoolExecutor(max_workers=_MAX_WORKERS)
+        try:
+            futs = {ex.submit(_b3_yahoo, tk): tk for tk in to_fetch}
+            budget = _DEADLINE - (time.monotonic() - t0)
+            for fut in as_completed(futs, timeout=max(budget, 0.001)):
+                tk = futs[fut]
+                try:
+                    res = fut.result()
+                except Exception as e:             # noqa: BLE001
+                    res = (None, [f"worker error: {type(e).__name__}"])
+                if res[0]:
+                    fresh[tk] = res[0]
+                    _b3_done(tk, res)
+                else:
+                    _b3_done(tk, res)
+        except TimeoutError:
+            pass                    # stragglers cache in the background
+        finally:
+            ex.shutdown(wait=False)
+
+        # ── the TradingView batch — ONE POST for the Yahoo misses ────
+        tv_need = [tk for tk in to_fetch if tk not in fresh]
+        if tv_need and _DEADLINE - (time.monotonic() - t0) > _TIMEOUT:
+            tv_syms = [f"BMFBOVESPA:{tk}" for tk in tv_need]
+            tv_rows, tv_err = _tradingview_batch(tv_syms)
+            if tv_err:
+                _log(f"tradingview B3 failed ({len(tv_syms)} tickers): "
+                     f"{tv_err}")
+            for tk in tv_need:
+                hit = (tv_rows.get(f"BMFBOVESPA:{tk}")
+                       if not tv_err else None)
+                if hit:
+                    row = {"ticker": tk,
+                           "close": hit.get("value"),
+                           "prev_close": hit.get("prev_close"),
+                           "day_high": None, "day_low": None,
+                           "open": None, "refdate": "", "live": True,
+                           "source": "tradingview",
+                           "as_of": hit.get("as_of")}
+                    fresh[tk] = row
+                    _b3_done(tk, (row, []))
+        for tk in to_fetch:
+            if tk not in fresh:
+                why = (_B3_NEG.get(tk, (0, "nenhuma fonte respondeu"))[1]
+                       if tk in _B3_NEG else "nenhuma fonte respondeu")
+                _log(f"{tk} (B3) — todas as fontes falharam (failed): {why}")
+
+    def _var(row: dict[str, Any]) -> dict[str, Any]:
+        v, p = row.get("close"), row.get("prev_close")
+        row["variation_pct"] = (
+            (v / p - 1.0) * 100.0
+            if v is not None and p not in (None, 0) else None)
+        return row
+
+    out = [_var(dict(fresh[tk])) for tk in wanted if tk in fresh]
+    missing = [tk for tk in wanted if tk not in fresh]
+    return {"status": "ok", "symbols": out, "missing": missing}
+
+
+# ── [v2.1.15] INTRADAY SERIES — the 📅 Diário chart's own fetch ────────────
+# The user's ask: "now that we get LIVE quotes for carteira we can set a
+# chart to follow how carteira evolves intra day and by patrimonio we
+# can calculate and compare with IBOV and SP500". One Yahoo chart call
+# per symbol (range=1d, 15-minute bars) — the symbols are FULL Yahoo
+# tickers ("PETR4.SA", "^BVSP", "^GSPC"); the caller (portfolio_perf.
+# intraday_report) samples the qty×close grid and the index twins.
+
+_INTRADAY_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_INTRADAY_TTL = 60.0
+
+
+def intraday_series(symbols: list[str], interval: str = "15m") -> dict:
+    """Today's intraday close series per Yahoo symbol (never raises).
+
+    Returns::
+
+        {"status": "ok",
+         "series": {"PETR4.SA": {"date": "2026-12-08",
+                                  "prev_close": 41.78,
+                                  "times": ["10:00", …],   # BRT HH:MM
+                                  "closes": [41.85, …]},
+                    "^BVSP": {…}},
+         "missing": ["HGLG11.SA"]}      # the honest misses
+
+    60s per-symbol cache (the pane's own auto-refresh cadence); a
+    market-closed day still answers the LAST session's bars (Yahoo
+    serves range=1d as the last trading day) — the caller names the
+    session date from the payload's own ``date``.
+    """
+    wanted: list[str] = []
+    seen: set[str] = set()
+    for s in symbols or []:
+        sym = str(s or "").strip()
+        if sym and sym not in seen:
+            seen.add(sym)
+            wanted.append(sym)
+    if not wanted:
+        return {"status": "ok", "series": {}, "missing": []}
+    interval = interval if interval in ("1m", "5m", "15m", "30m",
+                                         "60m", "1h") else "15m"
+
+    def _fetch(sym: str) -> tuple[dict[str, Any] | None, str | None]:
+        op = _yahoo_opener()
+        for host in ("query1", "query2"):
+            url = (f"https://{host}.finance.yahoo.com/v8/finance/chart/"
+                   + urllib.parse.quote(sym)
+                   + f"?range=1d&interval={interval}")
+            try:
+                data = json.loads(op.open(url, timeout=_TIMEOUT)
+                                  .read().decode("utf-8", errors="replace"))
+                res = (data.get("chart", {}).get("result") or [{}])[0]
+                meta = res.get("meta", {})
+                stamps = res.get("timestamp") or []
+                closes = (((res.get("indicators", {}).get("quote")
+                            or [{}])[0].get("close")) or [])
+                if not stamps or not closes:
+                    return None, "sem barras intraday"
+                times: list[str] = []
+                vals: list[float] = []
+                for ts, c in zip(stamps, closes):
+                    if c is None:
+                        continue
+                    _dt = datetime.fromtimestamp(
+                        float(ts), tz=timezone(timedelta(hours=-3)))
+                    times.append(_dt.strftime("%H:%M"))
+                    vals.append(float(c))
+                if not vals:
+                    return None, "barras nulas"
+                d = meta.get("regularMarketTime")
+                refdate = ""
+                if isinstance(d, (int, float)) and d > 0:
+                    refdate = datetime.fromtimestamp(
+                        float(d), tz=timezone(timedelta(hours=-3))
+                    ).date().isoformat()
+                prev = meta.get("chartPreviousClose")
+                return ({"date": refdate,
+                         "prev_close": (float(prev)
+                                        if prev not in (None, 0) else None),
+                         "times": times, "closes": vals}, None)
+            except Exception as e:
+                last = f"{type(e).__name__}: {e}"[:80]
+        return None, last
+
+    now = time.monotonic()
+    out: dict[str, dict[str, Any]] = {}
+    to_fetch: list[str] = []
+    with _lock:
+        for sym in wanted:
+            hit = _INTRADAY_CACHE.get(sym)
+            if hit and now - hit[0] < _INTRADAY_TTL:
+                out[sym] = hit[1]
+            else:
+                to_fetch.append(sym)
+    if to_fetch:
+        t0 = time.monotonic()
+        ex = ThreadPoolExecutor(max_workers=_MAX_WORKERS)
+        try:
+            futs = {ex.submit(_fetch, sym): sym for sym in to_fetch}
+            budget = _DEADLINE - (time.monotonic() - t0)
+            for fut in as_completed(futs, timeout=max(budget, 0.001)):
+                sym = futs[fut]
+                try:
+                    row, _err = fut.result()
+                except Exception:                # noqa: BLE001
+                    row = None
+                if row:
+                    out[sym] = row
+                    with _lock:
+                        _INTRADAY_CACHE[sym] = (time.monotonic(), row)
+        except TimeoutError:
+            pass
+        finally:
+            ex.shutdown(wait=False)
+    missing = [sym for sym in wanted if sym not in out]
+    if missing:
+        _log("intraday: sem série para " + ", ".join(missing))
+    return {"status": "ok", "series": out, "missing": missing}

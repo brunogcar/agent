@@ -556,6 +556,11 @@ class ProventosService:
                 combined["remarks"] = (
                     (base_rem + " · " if base_rem else "")
                     + ProventosService._UNIT_COMPOSE_NOTE)
+                # [v2.1.15] deepseek 3 — the exception rides LOUD: the
+                # ⚠ flag on the rate cell (a remarks footnote was the
+                # only surface that said "assumed 1 ON + 1 PN" while
+                # TAEE11/KLBN11's true 1+2 shape still reads ~33% low).
+                combined["unit_composed"] = True
                 return combined
             want = None            # units → highest-rate fallback (above)
         elif ticker and ticker[-1:].isdigit():
@@ -679,6 +684,9 @@ class ProventosService:
                 "yield_color": _divyield_chip(yield_ex),
                 "related_to": keep.get("related_to") or "",
                 "remarks": keep.get("remarks") or "",
+                # [v2.1.15] deepseek 3 — the unit-combine flag rides the
+                # event (the client paints ⚠ on the rate cell).
+                "unit_composed": bool(keep.get("unit_composed")),
                 "classes": classes,
                 "future": bool(pay_date and pay_date > today),
                 "source": "b3",
@@ -2309,7 +2317,14 @@ class ProventosService:
                     totals[key] += _split_adjusted_rate(
                         tk, e.get("ex_date") or e.get("event_date"),
                         e["rate"]) or 0.0
-                    raw_total += float(e["rate"] or 0.0)
+                    # [v2.1.15] mistral F5 — restituição is OUT of the
+                    # yield's numerator (a yield on returned capital is
+                    # not a yield — the _year_end_yield's own basis; the
+                    # same tab's year-end yield excluded it and a month
+                    # with a restituição read inflated against its own
+                    # year).
+                    if key != "rest":
+                        raw_total += float(e["rate"] or 0.0)
                 total = sum(totals.values())
                 # Δ% vs the SAME year's previous month (with events).
                 prev = None

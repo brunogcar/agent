@@ -263,8 +263,14 @@ def _bdr_b3_union(ddm_bdrs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _plain_pct(v: float, decimals: int = 1) -> str:
-    """41.49 → '41,5%' (unsigned, PT-BR comma)."""
-    return f"{v:.{decimals}f}".replace(",", ".") + "%"
+    """41.49 → '41,5%' (unsigned, PT-BR comma).
+
+    [v2.1.15] mistral F1 (the v2.1.14 review) — the replace was INVERTED
+    ("," → "."), a no-op on a string that already carries a dot: every
+    cell rendered "41.5%" in a PT-BR app, the exact opposite of the
+    docstring (and of the acoes.py twin, which never regressed).
+    """
+    return f"{v:.{decimals}f}".replace(".", ",") + "%"
 
 
 def _last_obs(agenda: list[dict[str, Any]]) -> str | None:

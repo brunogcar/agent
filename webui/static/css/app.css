@@ -4562,6 +4562,15 @@ ul.cart-manage-list > li.hm-dragging {
   text-transform: uppercase; color: var(--color-text-sec);
 }
 .home-digest-body { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+/* [v2.1.15] mistral §3.3 — THE HEIGHT CAP: a digest with every group
+   firing pushed the whole grid below the fold on payload arrival (the
+   landing page must never move under the cursor more than one
+   digest's worth); the cap keeps the box one slot tall and scrolls
+   inside itself. */
+.home-digest-body {
+  max-height: 156px; overflow-y: auto;
+  scrollbar-width: thin;
+}
 .home-digest-group {
   display: flex; align-items: baseline; gap: 6px;
   white-space: nowrap; min-width: 0;
@@ -4619,3 +4628,19 @@ ul.cart-manage-list > li.hm-dragging {
 .rules-add .rule-value { flex: 0 1 110px; }
 .rules-hint { font-size: 11px; line-height: 1.4; }
 .set-input-err { border-color: #ef4444 !important; }
+
+
+/* ── [v2.1.15] 🎯 Meta — the SIDE SELECT + the R$ input ──────────────────
+   The user's ask: "make it possible to select buy or sell before meta
+   column". The select rides the table's own metrics (compact, no
+   browser chrome noise); the R$ input keeps the meta-input styling. */
+.cart-table select.meta-side {
+  width: 118px; padding: 3px 6px; font-size: 12.5px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-bg); color: var(--color-text);
+  cursor: pointer;
+}
+.cart-table select.meta-side:disabled { opacity: 0.55; }
+.cart-table select.meta-side:focus-visible {
+  outline: 2px solid var(--color-accent, #0d9488); outline-offset: 1px;
+}

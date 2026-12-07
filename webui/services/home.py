@@ -236,7 +236,11 @@ _MIN_TRADES = 100    # liquidity gate for the gainers/losers ranking
 # shows); (b) the ANO (year-to-date) acumulados the Inflação page
 # carries — IPCA/IGP-M/INPC — ano [ddm-inflation, year_acumulado];
 # (c) Poupança — ano [ddm-poupanca, acumulado_no_ano]. The default
-# stays the v1.21 seven — everything new is an OPTION in the ⚙️ box.
+# GREW past the v1.21 seven in v2.0.18/v2.0.19 (the LIVE indices/
+# crypto/commodities block joined it — deepseek 4's v2.1.14 review:
+# the stale "stays seven" note asked the next reader to "restore"
+# seven and silently drop the user's own asks). New entries stay
+# catalog options; the default is the 17-row list below.
 # [v2.0.18] The LIVE index/crypto options (the user's ask: "i want to
 # add those 3 to 📈 KPIs macro … also Bitcoin and Ethereun") — the REAL
 # indices/crypto, not the ETF proxies the 📊 ticker cards track. The
@@ -474,8 +478,15 @@ _ROW_HEIGHT = {"macro": 1, "ticker": 3, "ranking": 4.5, "alert": 2}
 # (heatmap + portfolio resumo) ride 3 like the tabbed cards.
 # [v2.1.14] + proj12 (the 12-month income projection — the tab bar
 # + compact rows fit at the prov pair's own 3).
+# [v2.1.15] deepseek 1 (the v2.1.14 review): the v2.1.13 list cards
+# fell to the 2-unit default and scrolled inside their cell — cash
+# is a day-by-day 30-day calendar and insider_cluster a per-week
+# cluster list (both multi-row); market carries the threshold rules
+# (2 often fits, 3 never scrolls). Same class of fix as the v2.1.4
+# "no scroll" round.
 _ALERT_KEY_HEIGHT = {"prov": 3, "prov_last": 3, "div_heat": 3,
-                     "port": 3, "proj12": 3}
+                     "port": 3, "proj12": 3, "cash": 3,
+                     "insider_cluster": 3, "market": 3}
 
 
 def _valid_width(width: Any) -> Any:
@@ -888,7 +899,14 @@ class HomeService:
         _live: dict[str, dict[str, Any]] = {}
         _live_missing: list[str] = []
         kpis_note_live: str | None = None
-        live_need = sorted(_LIVE_KEYS & need)
+        # [v2.1.15] THE FX PAIRS JOIN THE LIVE FETCH (the user's ask:
+        # "USD/BRL (ptax) real time like the other KPIs"): usd_brl/
+        # eur_brl are NOT in _LIVE_KEYS (their KPI branch renders the
+        # live read itself, with the SGS ptax as the honest fallback),
+        # but they ride the SAME chain call — one quotes() budget for
+        # the whole row.
+        live_need = sorted(
+            (_LIVE_KEYS | {"usd_brl", "eur_brl"}) & need)
         if live_need:
             try:
                 res = _live_quotes(live_need)
@@ -1422,6 +1440,31 @@ class HomeService:
                      "→ Poupança)."),
                     None if v is None else _macro_chip(_pacum_color(v))))
             elif k == "usd_brl":
+                # [v2.1.15] LIVE-FIRST (the user's ask: "USD/BRL (ptax)
+                # real time like the other KPIs"): the live chain serves
+                # the intraday commercial rate (USDBRL=X); the SGS ptax
+                # close stays the honest fallback — the label names
+                # which one answered.
+                _fx = _live.get("usd_brl") or {}
+                _fxv = _fx.get("value")
+                if _fxv is not None:
+                    _prev = _fx.get("prev_close")
+                    _src = _fx.get("source") or "—"
+                    _asof = _fx.get("as_of")
+                    kpis.append(kpi("USD/BRL", _brl4(_fxv),
+                        ("Dólar comercial ao vivo (" + _src
+                         + "); variação vs fechamento anterior."
+                         + (f" Atualizado {_asof}."
+                            if _asof else "")
+                         + " Sem o ao vivo, lê a ptax (SGS série 1).")))
+                    if _prev:
+                        _fx_pct = (_fxv / _prev - 1.0) * 100.0
+                        kpis[-1]["delta"] = {
+                            "text": _signed_pct(_fx_pct),
+                            "dir": (1 if _fx_pct > 0
+                                    else -1 if _fx_pct < 0 else 0),
+                        }
+                    continue
                 v = _sgs_val("usd_brl")
                 kpis.append(kpi("USD/BRL (ptax)", _brl4(v),
                     _SGS_DOWN_TIP if v is None else
@@ -1430,6 +1473,29 @@ class HomeService:
             elif k == "eur_brl":
                 # [v2.1.3] the euro twin — the same SGS read, its own
                 # ref date; the down-tip teaches the sync (série 21620).
+                # [v2.1.15] LIVE-FIRST (the same USDBRL treatment — the
+                # user's ask: "EUR/BRL as well"): EURBRL=X ao vivo, a
+                # ptax (SGS 21620) como fallback.
+                _fx = _live.get("eur_brl") or {}
+                _fxv = _fx.get("value")
+                if _fxv is not None:
+                    _prev = _fx.get("prev_close")
+                    _src = _fx.get("source") or "—"
+                    _asof = _fx.get("as_of")
+                    kpis.append(kpi("EUR/BRL", _brl4(_fxv),
+                        ("Euro comercial ao vivo (" + _src
+                         + "); variação vs fechamento anterior."
+                         + (f" Atualizado {_asof}."
+                            if _asof else "")
+                         + " Sem o ao vivo, lê a ptax (SGS série 21620).")))
+                    if _prev:
+                        _fx_pct = (_fxv / _prev - 1.0) * 100.0
+                        kpis[-1]["delta"] = {
+                            "text": _signed_pct(_fx_pct),
+                            "dir": (1 if _fx_pct > 0
+                                    else -1 if _fx_pct < 0 else 0),
+                        }
+                    continue
                 v = _sgs_val("eur_brl")
                 kpis.append(kpi("EUR/BRL (ptax)", _brl4(v),
                     _SGS_DOWN_TIP if v is None else
@@ -2540,13 +2606,21 @@ class HomeService:
         avg = next((k.get("value") for lb, k in kpis.items()
                     if "Média" in lb), None)
         months = rep.get("monthly") or []
+        # [v2.1.15] openai P2 — the three-state month status with the
+        # AGENDA's OWN chip vocabulary (mistral §4.1: the card's old
+        # words "anunciado/padrão" vs the Agenda's ✅/🔵 chips broke the
+        # at-a-glance parity between the two surfaces of the same walk).
+        _status_chips = {"firm": "✅ anunciado", "pattern": "🔵 padrão",
+                         "mixed": "🔶 misto"}
         items = []
         for m in months[:3]:
+            _st = str(m.get("status")
+                      or ("firm" if m.get("firm") else "pattern"))
             items.append({
                 "flag": "📅",
                 "code": str(m.get("label")),
                 "value_br": str(m.get("base_br") or "—"),
-                "due_br": ("anunciado" if m.get("firm") else "padrão"),
+                "due_br": _status_chips.get(_st, _st),
                 "signed": False,
                 "sort": (str(m.get("label")), ""),
             })
@@ -2849,9 +2923,13 @@ class HomeService:
                                  "condições definidas não foram "
                                  "atingidas hoje.")
         except Exception:
-            card["items"] = []
+            # [v2.1.15] openai P2 (the v2.1.14 review) — NO inner
+            # swallow: a builder that catches its own exception and
+            # returns an empty card disguises a failure as a legitimate
+            # empty state; the outer per-card net in _alert_cards
+            # renders the honest "this card failed" message instead.
+            raise
         return card
-
     # the cluster alert's honest constants: the window read (90 days of
     # declared movements) + the cluster bar (≥3 compra-records in the
     # SAME week — REGISTROS DE COMPRA, never "N insiders": the VLMO
@@ -3010,7 +3088,10 @@ class HomeService:
             del items[10:]
             card["items"] = items
         except Exception:
-            card["items"] = []
+            # [v2.1.15] openai P2 — no inner swallow (see _market_alert_
+            # card's own note): the per-card net renders the honest
+            # failed-card message instead of a fake empty list.
+            raise
         return card
 
     @staticmethod
@@ -3064,7 +3145,10 @@ class HomeService:
             }
             card["note"] = "Quanto mais escuro, mais recebeu no mês."
         except Exception:
-            pass
+            # [v2.1.15] openai P2 — no inner swallow: a partial heatmap
+            # that lost its cells to an exception reads as "nothing
+            # received"; the per-card net says the truth instead.
+            raise
         return card
 
     @staticmethod

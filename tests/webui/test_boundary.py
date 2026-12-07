@@ -138,7 +138,13 @@ INVENTORY: dict[str, set[str]] = {
                                                 "webui.services.poupanca"},
     # [v2.0.18] the LIVE index/crypto chain (Yahoo → Stooq → brapi) —
     # the 📈 KPIs macro indices row reads it on every home payload.
-    "data_sources.quotes.live": {"webui.services.home"},
+    # [v2.1.15] the FX pair keys join home (the USD/BRL + EUR/BRL
+    # live-first KPI cards) and the B3 overlay + intraday series join
+    # the carteira (the live Valor Hoje + the 📅 Diário walk).
+    "data_sources.quotes.live": {"webui.services.home",
+                                 "webui.services.macro",
+                                 "webui.services.portfolio",
+                                 "webui.services.portfolio_perf"},
     # skills — ported wholesale at the cut
     "skills._base": {"webui.services.backtest", "webui.services.company",
                      "webui.services.comparison",
@@ -283,6 +289,9 @@ INVENTORY: dict[str, set[str]] = {
                           "webui.services.fluxo",
                           "webui.services.focus",
                           "webui.services.historical", "webui.services.home",
+                          # [v2.1.15] mistral F2 — the Índices freshness
+                          # line (the 8th and last Mercado family)
+                          "webui.services.indexes",
                           "webui.services.inflation",
                           "webui.services.juros",
                           # [v2.1.13.1] the macro freshness line (mistral

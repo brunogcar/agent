@@ -1655,6 +1655,9 @@ def projection_12m(scope: str) -> dict[str, Any]:
     # the firm future events (announced pay dates inside the window).
     per_ticker_month: dict[str, dict[int, list[float]]] = {}
     firm_events: dict[tuple[int, int], dict[str, float]] = {}
+    # [v2.1.15] the announced-but-undated pool (the payload's own note —
+    # never a fabricated month)
+    undated_br = 0.0
     for tk in sorted(held):
         hist: dict[int, list[float]] = {}
         try:
@@ -1672,13 +1675,31 @@ def projection_12m(scope: str) -> dict[str, Any]:
             rate = _split_adjusted_rate(tk, e.get("ex_date"), rate)
             if rate is None or rate <= 0:
                 continue
-            d = str(e.get("pay_date") or e.get("ex_date") or "")[:10]
-            try:
-                dt = date.fromisoformat(d)
-            except ValueError:
+            # [v2.1.15] openai P2 (the v2.1.14 review) — THE PAY-DATE
+            # RULE: a firm event's month is its PAY date, never its
+            # ex-date (the cash-receipt month is what a projection
+            # answers). An announced event with NO pay date stays
+            # UNDATED — its money rides the payload's undated note
+            # instead of a fabricated month.
+            d = str(e.get("pay_date") or "")[:10]
+            if d:
+                try:
+                    dt = date.fromisoformat(d)
+                except ValueError:
+                    dt = None
+            else:
+                dt = None
+            if dt is None:
+                # announced but pay-date-less: today's quantity is the
+                # honest basis for the note (the same qty the grid
+                # carries); only FUTURE events count as announced.
+                _ex = str(e.get("ex_date") or "")[:10]
+                if not _ex or _ex >= today.isoformat():
+                    undated_br += held.get(tk, 0.0) * float(rate)
                 continue
             if dt >= today:
-                # FIRM future event (announced) — known beats pattern.
+                # FIRM future event (announced, pay-dated) — known
+                # beats pattern.
                 if dt <= date(months[11][0], months[11][1], 28) \
                         or (dt.year, dt.month) in set(months):
                     key = (dt.year, dt.month)
@@ -1697,6 +1718,8 @@ def projection_12m(scope: str) -> dict[str, Any]:
     for (yy, mm) in months:
         b = l = h = 0.0
         firm_total = 0.0
+        pattern_total = 0.0
+        n_obs = 0
         contrib: dict[str, float] = {}
         firm = firm_events.get((yy, mm), {})
         for tk, qty in held.items():
@@ -1709,11 +1732,24 @@ def projection_12m(scope: str) -> dict[str, Any]:
                     v = qty * (sum(rates) / len(rates))
                     l += qty * min(rates)
                     h += qty * max(rates)
+                    pattern_total += v
+                    n_obs += len(rates)
                 else:
                     v = 0.0
             if v > 0:
                 contrib[tk] = v
         b = sum(contrib.values())
+        # [v2.1.15] openai P2 — the month's STATUS: firm = all the
+        # money is announced; pattern = nothing announced; mixed =
+        # both (the old single "firm" bool painted a whole month
+        # "anunciado" when ONE ticker was announced while the rest
+        # still read the pattern).
+        if firm_total > 0 and pattern_total > 0:
+            status = "mixed"
+        elif firm_total > 0:
+            status = "firm"
+        else:
+            status = "pattern"
         # The firm money is KNOWN — it enters the band at its exact
         # value; only the pattern money carries its min/max band.
         _lo = firm_total + l
@@ -1726,7 +1762,14 @@ def projection_12m(scope: str) -> dict[str, Any]:
         monthly_detail.append({
             "label": f"{mm:02d}/{yy}", "base_br": _brl(b),
             "low_br": _brl(min(_lo, b)), "high_br": _brl(max(_hi, b)),
-            "firm": bool(firm),
+            # the v2.1.14 bool stays for older readers — True only when
+            # the WHOLE month is announced now
+            "firm": status == "firm",
+            "status": status,
+            "firm_br": _brl(firm_total) if firm_total > 0 else None,
+            "pattern_br": _brl(pattern_total) if pattern_total > 0
+            else None,
+            "n_obs": n_obs,
             "top": sorted(
                 ((tk, round(v, 2)) for tk, v in contrib.items()),
                 key=lambda x: -x[1])[:3],
@@ -1794,7 +1837,16 @@ def projection_12m(scope: str) -> dict[str, Any]:
                  "ano × quantidade atual (DPA ajustado por "
                  "desdobramentos); eventos já anunciados substituem o "
                  "padrão no mês. Não é garantia — é o planejamento "
-                 "honesto de quem a carteira já pagou."),
+                 "honesto de quem a carteira já pagou. O piso/teto é o "
+                 "MÍNIMO/MÁXIMO OBSERVADO no histórico — faixa de "
+                 "evidência, não intervalo estatístico."),
+        "undated_br": (round(undated_br, 2) if undated_br > 0
+                       else None),
+        "undated_note": (
+            f"{_brl(undated_br)} anunciados SEM data de pagamento — "
+            "aguardando a data para entrar no mês certo (não alocados "
+            "em nenhum mês acima)."
+            if undated_br > 0 else None),
     }
 
 

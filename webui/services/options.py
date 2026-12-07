@@ -656,6 +656,9 @@ class OptionsService:
                     f"Volume financeiro (R$) por strike para o vencimento "
                     f"{_fmt_date(v_mat)} (ref: {_fmt_date(v_ref)}). Barras verdes = calls; "
                     "vermelhas = puts."
+                    # [v2.1.15] mistral F3 — the class disclosure reaches
+                    # the strikes surface too.
+                    + _class_note(vbs, u)
                 ),
             ))
             sections[-1]["pair_with_next"] = True  # paired w/ exercise chart
@@ -1016,6 +1019,9 @@ class OptionsService:
                     "Concentrações de OI indicam 'paredões' de suporte "
                     "(puts) ou resistência (calls) — níveis onde muitos "
                     "traders têm posições abertas e podem defender o preço."
+                    # [v2.1.15] mistral F3 — the class disclosure reaches
+                    # this surface too (it lived only on overview/chain).
+                    + _class_note(res, u)
                 ),
             ))
 
@@ -1270,6 +1276,12 @@ class OptionsService:
 
         # ── honest disclosures (the accrual + the strike coverage) ────
         notes: list[str] = []
+        # [v2.1.15] mistral F3 — the exact-class disclosure reaches the
+        # evolução too (it lived only on overview/posições/chain): a
+        # PETR4 evolução must never read the mixed root book silently.
+        _cls_note_evo = _class_note(hist, u)
+        if _cls_note_evo:
+            notes.append(_cls_note_evo.strip())
         if len(rows) == 1:
             notes.append("⏳ Só UM snapshot por enquanto ("
                          + _fmt_date(rows[0]["date"]) + ") — o snapshot "

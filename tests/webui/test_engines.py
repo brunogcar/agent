@@ -1132,3 +1132,126 @@ class TestBdrxSeed:
         assert res3["bdrx_unavailable"] is True
         assert "bdrx_seeded" not in res3
 
+
+
+# ── [v2.1.15] the LIVE engine's own round: the FX pair keys + the B3
+# stock quotes (the carteira's live overlay chain) ─────────────────────────
+
+class TestV2115LiveEngine:
+
+    def test_the_fx_pair_keys_join_the_catalog(self):
+        """USD/BRL + EUR/BRL ride the same chain (the user's ask: "USD/
+        BRL (ptax) real time like the other KPIs and EUR/BRL as well")
+        — 4-decimal BRL reads, yahoo =X symbols."""
+        from data_sources.quotes.live import SYMBOLS
+        assert "usd_brl" in SYMBOLS and "eur_brl" in SYMBOLS
+        for k in ("usd_brl", "eur_brl"):
+            spec = SYMBOLS[k]
+            assert spec["currency"] == "BRL"
+            assert spec["decimals"] == 4
+            assert spec["yahoo"].endswith("=X")
+
+    def test_b3_quotes_serves_quotes_for_shaped_rows(self, monkeypatch):
+        """b3_quotes() answers the cotahist quotes_for() row shape + the
+        live keys (live True, refdate = the last trade's own date) —
+        the portfolio's overlay merge is drop-in."""
+        import data_sources.quotes.live as livemod
+
+        def _fake_yahoo_b3(tk):
+            return ({"ticker": tk, "close": 42.5, "prev_close": 41.0,
+                     "day_high": 43.0, "day_low": 42.0, "open": 42.1,
+                     "refdate": "2026-12-07", "live": True,
+                     "source": "yahoo",
+                     "as_of": "2026-12-07T14:00-03:00"}, None)
+
+        monkeypatch.setattr(livemod, "_yahoo_b3", _fake_yahoo_b3)
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        res = livemod.b3_quotes(["PETR4", "HGLG11"])
+        assert res["status"] == "ok"
+        assert res["missing"] == []
+        assert [s["ticker"] for s in res["symbols"]] == \
+            ["PETR4", "HGLG11"]
+        row = res["symbols"][0]
+        assert row["close"] == 42.5
+        assert row["live"] is True
+        assert row["refdate"] == "2026-12-07"
+        # the derived variation vs prev_close
+        assert row["variation_pct"] == pytest.approx(
+            (42.5 / 41.0 - 1.0) * 100.0)
+
+    def test_b3_quotes_caches_and_negatively_caches(self, monkeypatch):
+        """The 60s positive / 120s negative per-ticker caches: a second
+        call never re-fetches; a failed ticker rides the negative cache
+        as missing (the TV fallback stubbed — no network in the suite)."""
+        import data_sources.quotes.live as livemod
+        calls = {"n": 0}
+
+        def _fake_yahoo_b3(tk):
+            calls["n"] += 1
+            if tk == "HGLG11":
+                return None, "sem preço"
+            return ({"ticker": tk, "close": 10.0, "prev_close": 9.9,
+                     "day_high": 10.5, "day_low": 9.8, "open": 9.9,
+                     "refdate": "2026-12-07", "live": True,
+                     "source": "yahoo", "as_of": None}, None)
+
+        monkeypatch.setattr(livemod, "_yahoo_b3", _fake_yahoo_b3)
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        # the TV fallback must never run in the suite
+        monkeypatch.setattr(
+            livemod, "_tradingview_batch",
+            lambda syms: ({}, "stubbed"))
+        r1 = livemod.b3_quotes(["PETR4", "HGLG11"])
+        assert [s["ticker"] for s in r1["symbols"]] == ["PETR4"]
+        assert r1["missing"] == ["HGLG11"]
+        r2 = livemod.b3_quotes(["PETR4", "HGLG11"])
+        assert r2["symbols"] == r1["symbols"]
+        assert calls["n"] == 2      # one per ticker, cached after
+        r3 = livemod.b3_quotes(["PETR4", "HGLG11"])
+        assert calls["n"] == 2      # both cache states hold
+
+    def test_intraday_series_shapes_the_day_walk(self, monkeypatch):
+        """intraday_series() answers per-symbol {date, prev_close,
+        times, closes} — the Diário pane's own fetch (15-minute bars)."""
+        import data_sources.quotes.live as livemod
+
+        class _Resp:
+            def __init__(self, payload):
+                self._p = payload
+
+            def read(self):
+                return self._p.encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        import json as _json
+        _chart = {"chart": {"result": [{
+            "meta": {"regularMarketPrice": 101.0,
+                     "chartPreviousClose": 100.0,
+                     "regularMarketTime": 1796660000},
+            "timestamp": [1796658000, 1796658900],
+            "indicators": {"quote": [{"close": [100.5, 101.0]}]},
+        }]}}
+
+        class _FakeOpener:
+            def open(self, url, timeout=None):
+                return _Resp(_json.dumps(_chart))
+
+        # the shared session seam: the fake opener answers the chart
+        # endpoint (no network in the suite)
+        monkeypatch.setattr(livemod, "_yahoo_opener",
+                            lambda refresh=False: _FakeOpener())
+        monkeypatch.setattr(livemod, "_INTRADAY_CACHE", {})
+        res = livemod.intraday_series(["^BVSP"])
+        assert res["status"] == "ok"
+        assert res["missing"] == []
+        row = res["series"]["^BVSP"]
+        assert row["prev_close"] == 100.0
+        assert row["closes"] == [100.5, 101.0]
+        assert len(row["times"]) == 2

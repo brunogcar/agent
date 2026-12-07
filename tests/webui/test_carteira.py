@@ -2188,7 +2188,10 @@ class TestCarteiraViewUrls:
 
     _SLUGS = {"posicoes": "positions", "transacoes": "txs", "caixa": "caixa",
               "proventos": "proventos", "agenda": "agenda",
-              "eventos": "events", "evolucao": "perf", "alocacao": "alloc"}
+              "eventos": "events", "evolucao": "perf", "alocacao": "alloc",
+              # [v2.1.15] the 📅 Diário deep link — a SUBTAB of Evolução
+              # (the view rides the segment; the subtab arms st.perfTab).
+              "evolucao-diario": "perf:diario"}
 
     def test_the_slug_map_covers_every_view_id(self):
         """The route's map ↔ app.js's CART_VIEW_IDS must never drift (the
@@ -2229,3 +2232,85 @@ class TestCarteiraViewUrls:
         assert r.status_code == 200
         assert 'data-goto="account:acc1"' in r.text
         assert "data-view=" not in r.text
+
+
+# ── [v2.1.15] THE LIVE QUOTE OVERLAY (the user's ask: "i want to
+# implement real time to carteira > contas as well") + the 2-decimal
+# stock quote ───────────────────────────────────────────────────────────────
+
+class TestV2115LiveOverlay:
+
+    def test_the_live_overlay_merges_over_the_cotahist_base(self, svc,
+                                                             monkeypatch):
+        """A live row OVERRIDES close/prev/variation/day-range and rides
+        the positions row (live_quote True + 🟢), while the base row's
+        own fields survive underneath; the stale flag never fires on a
+        LIVE read (refdate = the last trade's date, today in-session,
+        vs the synced session_date from yesterday)."""
+        import webui.services.portfolio as pfmod
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-01-05")
+        svc._test_quotes.update({"PETR4": 10.0})
+        svc._test_refdates["PETR4"] = "2026-11-21"
+        svc._quotes = None
+        svc._quotes_seen = set()
+
+        def _fake_live(tickers):
+            return {"status": "ok", "symbols": [{
+                "ticker": "PETR4", "close": 42.5, "prev_close": 41.0,
+                "variation_pct": 3.66, "day_high": 43.0,
+                "day_low": 42.0, "open": 42.1,
+                "refdate": "2026-12-07", "live": True,
+                "source": "yahoo",
+                "as_of": "2026-12-07T14:00-03:00"}], "missing": []}
+
+        monkeypatch.setattr(pfmod, "_live_b3", _fake_live)
+        pos = svc.positions("all")
+        row = next(r for r in pos["positions"]
+                   if r["ticker"] == "PETR4")
+        assert row["live_quote"] is True
+        assert row["live_as_of"] == "2026-12-07T14:00-03:00"
+        # the live close owns the Valor Hoje (and the 2-decimal stock
+        # quote format — 42,50 not 42,5000)
+        assert "42,50" in row["price"]
+        # the merged _quote keeps the base fields (name, bdi) + the
+        # live overrides
+        q = svc._quote("PETR4")
+        assert q["close"] == 42.5
+        assert q["variation_pct"] == 3.66
+        # NOT stale: the live refdate is its own session's date
+        assert row["stale_quote"] is False
+
+    def test_a_dead_chain_leaves_the_base_answering(self, svc,
+                                                     monkeypatch):
+        """No live rows → the synced cotahist close answers unchanged
+        (the honest degrade: no 🟢, the base price)."""
+        import webui.services.portfolio as pfmod
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-01-05")
+        svc._test_quotes.update({"PETR4": 10.0})
+        svc._test_refdates["PETR4"] = "2026-11-21"
+        svc._quotes = None
+        svc._quotes_seen = set()
+        monkeypatch.setattr(
+            pfmod, "_live_b3",
+            lambda t: {"status": "ok", "symbols": [], "missing": list(t)})
+        pos = svc.positions("all")
+        row = next(r for r in pos["positions"]
+                   if r["ticker"] == "PETR4")
+        assert row["live_quote"] is False
+        assert "10,00" in row["price"]
+
+    def test_px_two_decimals_for_centavo_landing_quotes(self):
+        """[v2.1.15] the user's report: "valor hj column displays
+        0,9500 if value is under 1 real, but there is no quotes with
+        decimals with 4 digits to stocks" — a centavo-landing price
+        reads 2 decimals; only a genuinely sub-cent value keeps 4."""
+        from webui.services.portfolio import _px
+        assert _px(0.95) == "0,95"
+        assert _px(0.5) == "0,50"
+        assert _px(2.44) == "2,44"
+        assert _px(0.0432) == "0,0432"    # a real sub-cent value keeps 4
+        assert _px(None) is None
