@@ -1,21 +1,36 @@
-"""tests/webui/test_options_evolucao.py — [v2.1.9] the Opções Evolução subtab.
+"""tests/webui/test_opcoes.py — the Opções area: the Evolução
+workbook subtab (the composite strike médio, the razão Call/Put
+rule-colored columns, the ±2σ banda) + the maturity pills fallback.
 
-The user's "PETR4 - 17.0" workbook as a subtab: one row per retained
-RptDt — the strike médio COMPOSTO per side (Σ(strike × posições) /
-Σ(posições) — the sheet's PM C formula; the count-based simple PM is
-obsolete and deliberately NOT built), the diff composta, the
-nº-de-séries razão and the 20-pregões mean ± 2σ banda (the sheet's
-AV/SD/UB/LB) over the underlying's closes.
+[v2.1.12.1 manifest] absorbed: test_options_evolucao.py (whole file,
+renamed) + test_v2110_round.py::TestMaturityPills.
 
-The data layer (open_positions_history) has its own engine tests
-(tests/data_sources/b3/api/test_api_open_positions.py); this file pins
-the SERVICE payload — the KPIs, the 4 sections, the honest notes — with
-the query engine mocked at the module seam.
-"""
+Run:  python -m pytest tests/webui/test_opcoes.py -v"""
+
 from __future__ import annotations
 
 import pytest
 
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_options_evolucao.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_options_evolucao.py — [v2.1.9] the Opções Evolução subtab.
+#
+# The user's "PETR4 - 17.0" workbook as a subtab: one row per retained
+# RptDt — the strike médio COMPOSTO per side (Σ(strike × posições) /
+# Σ(posições) — the sheet's PM C formula; the count-based simple PM is
+# obsolete and deliberately NOT built), the diff composta, the
+# nº-de-séries razão and the 20-pregões mean ± 2σ banda (the sheet's
+# AV/SD/UB/LB) over the underlying's closes.
+#
+# The data layer (open_positions_history) has its own engine tests
+# (tests/data_sources/b3/api/test_api_open_positions.py); this file pins
+# the SERVICE payload — the KPIs, the 4 sections, the honest notes — with
+# the query engine mocked at the module seam.
+# ══════════════════════════════════════════════════════════════════════════
 
 # ── the seam: the query-engine history + the cotahist closes ────────────────
 
@@ -303,3 +318,30 @@ class TestEvolucaoPayload:
         out = OptionsService().evolution("PETR4")
         assert out.get("_error")
         assert "b3_derivatives" in out["_error"]
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2110_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# THE MATURITY PILLS FALLBACK (deepseek 1)
+# ══════════════════════════════════════════════════════════════════════
+
+class TestMaturityPills:
+    def test_all_expired_selects_the_latest(self, tmp_path, monkeypatch):
+        import webui.services.options as optmod
+        res = {"status": "ok", "maturities": [
+            {"maturity": "2026-09-18"},
+            {"maturity": "2026-06-19"},
+        ]}
+        monkeypatch.setattr(
+            optmod, "available_maturities", lambda underlying: res)
+        pills, active = optmod.OptionsService()._maturity_pills("PETR")
+        # every maturity is in the past → the fallback picks the LATEST
+        # for BOTH the bar and the active pill (deepseek 1: the old code
+        # showed the latest pill but fetched the earliest chain)
+        assert pills == ["2026-09-18"]
+        assert active == "2026-09-18"
+

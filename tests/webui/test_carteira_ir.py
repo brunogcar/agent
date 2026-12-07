@@ -1,56 +1,71 @@
-"""tests/webui/test_ir_helper.py — the IR/DARF helper regression suite.
+"""tests/webui/test_carteira_ir.py — the IR helper area: the swing ×
+day-trade split, the R$ 20k exemption, the loss carry-forward, the
+IRRF estimates and the DARF due dates — every value HAND-COMPUTED.
 
-[v1.22.2] Roadmap item 3: swing × day-trade split, the R$ 20k
-exemption, loss carry-forward, IRRF estimates and DARF due dates —
-every value HAND-COMPUTED. The replay is a separate walk from the PM
-engine (day-trade matched pairs never touch the custo médio), and the
-carry pools are computed chronologically, never stored.
+[v2.1.12.1 manifest] renamed from test_ir_helper.py (same area, now
+inside the Carteira family's naming).
 
-Scenarios:
-  1.  Swing sell ≤ R$ 20k → exempt (positive result, no tax, IRRF
-      under R$ 1,00 → nothing withheld)
-  2.  Swing sell > R$ 20k → 15% − IRRF 0,005% (the BTG nota math)
-  3.  Pure day trade → 20% − IRRF 1% (per account)
-  4.  Partial day: buy 100/sell 30 same day → day +30, 70 stay in
-      position at the buy price
-  5.  Day carve-out NEVER touches the PM: hold 100@10, same-day buy
-      100@12 + sell 100@13 → day +100, PM still 10; a later sell
-      realizes against 10
-  6.  Swing loss carry: −R$ 2.000 in an exempt-volume month still
-      builds the pool (losses in exempt months ARE compensable)
-  7.  Exempt positive month does NOT consume the carry
-  8.  Day loss pool is SEPARATE from the swing pool
-  9.  CPF-level aggregation: two accounts' swing volumes SUM for the
-      exemption test (each under 20k, together over)
-  10. Residual sell beyond the day's buys: matched part is day trade,
-      the excess sells against the PM (swing)
-  11. Short: the open short registers the sell VOLUME, no realized
-      result until the cover; the cover realizes against the short PM
-  12. DARF due dates: last business day of the following month
-      (weekend → back to Friday)
-  13. The v1.28.5 walk pins (moved from the v1.28.5 suite): a RAIZ55
-      sell after an inplit realizes against the MIGRATED PM in the IR
-      walk; free rights sold at market are 100% swing profit; the
-      classic buy/sell numbers never moved.
+Run:  python -m pytest tests/webui/test_carteira_ir.py -v"""
 
-This file keeps its own `svc` (it overrides the conftest kit's —
-ir_report() reads the portfolio module's SINGLETON, so the fixture
-points it at OUR store) and its seeding helpers under _ir_* names
-(the acc-factory _seed / the asserting _tx): the conftest kit's plain
-_seed/_tx shapes are imported below for the v1.28.5 walk tests, which
-were written against them.
-
-Run:  python -m pytest tests/webui/test_ir_helper.py -v
-"""
 from __future__ import annotations
 
-import pytest
-
-import webui.services.portfolio as pfmod
-from webui.services.portfolio import PortfolioService
 from webui.services.ir_helper import _due_date, ir_report
-from tests.webui.conftest import _seed, _tx  # noqa: F401  (the v1.28.5 shape)
+from webui.services.portfolio import PortfolioService
+import pytest
+import webui.services.portfolio as pfmod
 
+from tests.webui.conftest import _seed, _tx
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_ir_helper.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_ir_helper.py — the IR/DARF helper regression suite.
+#
+# [v1.22.2] Roadmap item 3: swing × day-trade split, the R$ 20k
+# exemption, loss carry-forward, IRRF estimates and DARF due dates —
+# every value HAND-COMPUTED. The replay is a separate walk from the PM
+# engine (day-trade matched pairs never touch the custo médio), and the
+# carry pools are computed chronologically, never stored.
+#
+# Scenarios:
+# 1.  Swing sell ≤ R$ 20k → exempt (positive result, no tax, IRRF
+# under R$ 1,00 → nothing withheld)
+# 2.  Swing sell > R$ 20k → 15% − IRRF 0,005% (the BTG nota math)
+# 3.  Pure day trade → 20% − IRRF 1% (per account)
+# 4.  Partial day: buy 100/sell 30 same day → day +30, 70 stay in
+# position at the buy price
+# 5.  Day carve-out NEVER touches the PM: hold 100@10, same-day buy
+# 100@12 + sell 100@13 → day +100, PM still 10; a later sell
+# realizes against 10
+# 6.  Swing loss carry: −R$ 2.000 in an exempt-volume month still
+# builds the pool (losses in exempt months ARE compensable)
+# 7.  Exempt positive month does NOT consume the carry
+# 8.  Day loss pool is SEPARATE from the swing pool
+# 9.  CPF-level aggregation: two accounts' swing volumes SUM for the
+# exemption test (each under 20k, together over)
+# 10. Residual sell beyond the day's buys: matched part is day trade,
+# the excess sells against the PM (swing)
+# 11. Short: the open short registers the sell VOLUME, no realized
+# result until the cover; the cover realizes against the short PM
+# 12. DARF due dates: last business day of the following month
+# (weekend → back to Friday)
+# 13. The v1.28.5 walk pins (moved from the v1.28.5 suite): a RAIZ55
+# sell after an inplit realizes against the MIGRATED PM in the IR
+# walk; free rights sold at market are 100% swing profit; the
+# classic buy/sell numbers never moved.
+#
+# This file keeps its own `svc` (it overrides the conftest kit's —
+# ir_report() reads the portfolio module's SINGLETON, so the fixture
+# points it at OUR store) and its seeding helpers under _ir_* names
+# (the acc-factory _seed / the asserting _tx): the conftest kit's plain
+# _seed/_tx shapes are imported below for the v1.28.5 walk tests, which
+# were written against them.
+#
+# Run:  python -m pytest tests/webui/test_ir_helper.py -v
+# ══════════════════════════════════════════════════════════════════════════
 
 @pytest.fixture()
 def svc(tmp_path, monkeypatch):
@@ -845,3 +860,4 @@ def test_v2116_fii_day_gain_taxes_at_fii_rate(svc):
         ps._quotes = {}
         ps._quotes_seen = set()
         irh._class_memo.clear()
+

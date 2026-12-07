@@ -1,66 +1,79 @@
-"""tests/webui/test_mercado.py — the Mercado page area (every family
-the /webui/mercado sections endpoint serves).
+"""tests/webui/test_mercado.py — the Mercado page area: the Poupança
+family + the matrix conventions, the índices views (the constituents
+table + ring charts, the rank evolution + the Drift checkbox column
+and the free selector) and the Correlação query engine.
 
-Poupança family + the matrix-before-histório/collapsed-histórico
-convention, HAND-COMPUTED values (the v1.22.1 discipline):
+[v2.1.12.1 manifest] absorbed: test_mercado.py (the file this area
+keeps) + test_indexes.py + test_correlacao.py +
+test_v2110_round.py::TestIndexesDriftColumn.
 
-  1.  POUPANÇA OVERVIEW (all three sources): the KPI trio (mês/ano/12m
-      — the uploaded dashboard's own cards), the two comparison charts
-      (Poupança × IPCA monthly; Poupança × IPCA × CDI at 12m), the
-      month table with the Poupança − IPCA difference column
-      (hand-checked: 0,62 − 1,20 = −0,58) and the 12m tooltips.
-  2.  THE CDI CONVERSION: _cdi_12m compounds the % a.a. monthly rate
-      (12 months flat at 12% a.a. → EXACTLY 12,00% — a flat window
-      compounds to its own annual rate); a window holding a None gets
-      no reading; fewer than 12 months → nothing.
-  3.  OVERVIEW DEGRADATION: no IPCA/CDI → poupança-only charts whose
-      descriptions NAME the missing sources (ddm-inflation /
-      ddm-juros), poupança-only table columns; no poupança at all →
-      the _error naming ddm-poupanca.
-  4.  POUPANÇA INDEX VIEW — THE V1.23 CONVENTION: sections ordered
-      [Evolução, Matriz ano × mês, Histórico mensal], the table
-      COLLAPSED + sortable, the note pointing at the matrix "acima"
-      (above — it used to say "abaixo", below the table).
-  5.  THE MATRIX: 14 columns (Ano + 12 months + Ano — the year column
-      the source page doesn't carry), year rows newest-first, the Ano
-      cell = the year's acumulado (1,94 for the 2026 fixture), gap
-      months render "-" cells.
-  6.  INFLAÇÃO + JUROS reorder: the per-index views (IPCA / CDI) ship
-      the matrix BEFORE the Histórico mensal, the table collapsed —
-      same convention, three families.
-  7.  HTTP: GET /api/webui/mercado/sections/poupanca:{overview,
-      poupanca} answers the generic renderer contract.
-  8.  THE PAGE COPY — no upstream source named on the Mercado page
-      (the "dadosdemercado" hint scrubbed; Boletim Focus stays).
-  9.  THE AÇÕES TABLE — the Última (R$) cells wear the price pill
-      (the shared Ações palette on the main price column).
-  10. THE DIVIDENDOS TABLES — the agenda/empresas/calendário tables
-      ride the ticker pill, the proventos badge and the DPA chip
-      contracts (the [v1.28.6 fix 1] schemes).
-  11. THE FLUXO POR INVESTIDOR ACUMULADOS — [v1.28.10] below each of
-      the 5 daily charts the acumulado mensal (one point per month)
-      and the acumulado anual (the YTD reset line), both signLine
-      datasets with per-sign point colors (green >= 0, red below).
+Run:  python -m pytest tests/webui/test_mercado.py -v"""
 
-Run:  python -m pytest tests/webui/test_mercado.py -v
-"""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
+from webui.services.focus import FocusService
+from webui.services.poupanca import PoupancaService, _cdi_12m, _pp
 import pytest
+import sqlite3
+import webui.services.focus as fmod
+import webui.services.inflation as imod
+import webui.services.juros as jmod
+import webui.services.poupanca as pmod
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.webui.conftest import APP_JS
 
-import webui.services.poupanca as pmod                  # noqa: E402
-import webui.services.inflation as imod                  # noqa: E402
-import webui.services.juros as jmod                      # noqa: E402
-from webui.services.poupanca import (                    # noqa: E402
-    PoupancaService, _cdi_12m, _pp,
-)
-from tests.webui.conftest import APP_JS                  # noqa: E402
 
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_mercado.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_mercado.py — the Mercado page area (every family
+# the /webui/mercado sections endpoint serves).
+#
+# Poupança family + the matrix-before-histório/collapsed-histórico
+# convention, HAND-COMPUTED values (the v1.22.1 discipline):
+#
+# 1.  POUPANÇA OVERVIEW (all three sources): the KPI trio (mês/ano/12m
+# — the uploaded dashboard's own cards), the two comparison charts
+# (Poupança × IPCA monthly; Poupança × IPCA × CDI at 12m), the
+# month table with the Poupança − IPCA difference column
+# (hand-checked: 0,62 − 1,20 = −0,58) and the 12m tooltips.
+# 2.  THE CDI CONVERSION: _cdi_12m compounds the % a.a. monthly rate
+# (12 months flat at 12% a.a. → EXACTLY 12,00% — a flat window
+# compounds to its own annual rate); a window holding a None gets
+# no reading; fewer than 12 months → nothing.
+# 3.  OVERVIEW DEGRADATION: no IPCA/CDI → poupança-only charts whose
+# descriptions NAME the missing sources (ddm-inflation /
+# ddm-juros), poupança-only table columns; no poupança at all →
+# the _error naming ddm-poupanca.
+# 4.  POUPANÇA INDEX VIEW — THE V1.23 CONVENTION: sections ordered
+# [Evolução, Matriz ano × mês, Histórico mensal], the table
+# COLLAPSED + sortable, the note pointing at the matrix "acima"
+# (above — it used to say "abaixo", below the table).
+# 5.  THE MATRIX: 14 columns (Ano + 12 months + Ano — the year column
+# the source page doesn't carry), year rows newest-first, the Ano
+# cell = the year's acumulado (1,94 for the 2026 fixture), gap
+# months render "-" cells.
+# 6.  INFLAÇÃO + JUROS reorder: the per-index views (IPCA / CDI) ship
+# the matrix BEFORE the Histórico mensal, the table collapsed —
+# same convention, three families.
+# 7.  HTTP: GET /api/webui/mercado/sections/poupanca:{overview,
+# poupanca} answers the generic renderer contract.
+# 8.  THE PAGE COPY — no upstream source named on the Mercado page
+# (the "dadosdemercado" hint scrubbed; Boletim Focus stays).
+# 9.  THE AÇÕES TABLE — the Última (R$) cells wear the price pill
+# (the shared Ações palette on the main price column).
+# 10. THE DIVIDENDOS TABLES — the agenda/empresas/calendário tables
+# ride the ticker pill, the proventos badge and the DPA chip
+# contracts (the [v1.28.6 fix 1] schemes).
+# 11. THE FLUXO POR INVESTIDOR ACUMULADOS — [v1.28.10] below each of
+# the 5 daily charts the acumulado mensal (one point per month)
+# and the acumulado anual (the YTD reset line), both signLine
+# datasets with per-sign point colors (green >= 0, red below).
+#
+# Run:  python -m pytest tests/webui/test_mercado.py -v
+# ══════════════════════════════════════════════════════════════════════════
 
 # ── fixtures (mocked query engines — no DB, the skills' own pattern) ─────────
 
@@ -536,8 +549,6 @@ def test_dividendos_tables_use_the_schemes():
 # riding the bcb/focus.db annual history. The boletim tables below are
 # untouched. All engines mocked — no DB, the area's own pattern.
 
-import webui.services.focus as fmod                    # noqa: E402
-from webui.services.focus import FocusService          # noqa: E402
 
 # The DDM boletim snapshot (2 years × 7 indicators — the 4 key ones +
 # the externo trio the externo-subtab test needs; the combined chart's
@@ -1239,3 +1250,800 @@ def test_missing_series_keeps_its_column():
     assert row[1] == "-" and row[3] == "-"       # the missing ones kept
     assert row[2]["text"] == "0,40%"
     assert "IGP-M" in tbl["description"] and "INPC" in tbl["description"]
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_indexes.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_indexes.py — the Mercado → Índices family area
+# (B3 index compositions + the [v2.0.11] rank-evolution feature).
+#
+# The rank history round (the user's ask: "create a way to save rank per
+# ticker, so show evolution as one company raises or lower on that
+# rank"):
+#
+# - THE SAVE: every sync writes one rank_history snapshot per
+# (ticker, day) + a one-time backfill of the historical ref_dates
+# already in index_constituents
+# - THE QUERY: rank_history() answers the dates + per-ticker ranks
+# - THE VIEW: the constituents table wears the ticker suffix pill (the
+# user's color-scheme ask) + the Δ column vs the previous snapshot,
+# the movers chart (y REVERSED — rank 1 on top) and the per-date rank
+# matrix (entries, exits, "—" for out-of-index days)
+# - one snapshot only → no Δ column and no movers chart, but the rank
+# MATRIX renders with its one-snapshot note ([v2.0.11 fix 1]: the
+# feature is visible from day one — a fresh install used to see
+# NOTHING until the second sync day)
+#
+# Run:  python -m pytest tests/webui/test_indexes.py -v
+# ══════════════════════════════════════════════════════════════════════════
+
+# ── the synthetic index.db every test patches onto ──────────────────────────
+
+_CONS_D1 = [
+    {"ticker": "VALE3", "company_name": "Vale ON", "type": "ON  N1",
+     "theorical_qty": 1000, "participation": 10.0, "rank": 1},
+    {"ticker": "PETR4", "company_name": "Petrobras PN", "type": "PN  N1",
+     "theorical_qty": 1000, "participation": 8.0, "rank": 2},
+    {"ticker": "ITUB4", "company_name": "Itau PN", "type": "PN  N1",
+     "theorical_qty": 1000, "participation": 6.0, "rank": 3},
+]
+# day 2: PETR4 ↑ to 1, VALE3 ↓ to 2, ITUB4 OUT, BBAS3 IN
+_CONS_D2 = [
+    {"ticker": "PETR4", "company_name": "Petrobras PN", "type": "PN  N1",
+     "theorical_qty": 1000, "participation": 9.0, "rank": 1},
+    {"ticker": "VALE3", "company_name": "Vale ON", "type": "ON  N1",
+     "theorical_qty": 1000, "participation": 8.5, "rank": 2},
+    {"ticker": "BBAS3", "company_name": "Banco do Brasil ON",
+     "type": "ON  N1", "theorical_qty": 1000, "participation": 5.0,
+     "rank": 3},
+]
+
+
+def _tmp_index_db(tmp_path, snapshots=(("2026-12-01", _CONS_D1),
+                                        ("2026-12-02", _CONS_D2))):
+    """A real index.db under tmp_path carrying the rank_history rows —
+    connect() reads it through catalog.db_path, which the fixture
+    patches."""
+    from data_sources.b3.index import catalog
+    db = tmp_path / "index.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(catalog.SCHEMA_SQL)
+    for snap_date, cons in snapshots:
+        for c in cons:
+            conn.execute(
+                """INSERT OR REPLACE INTO rank_history
+                   (index_code, ticker, company_name, rank, participation,
+                    snap_date) VALUES (?, ?, ?, ?, ?, ?)""",
+                ("IBOV", c["ticker"], c["company_name"], c["rank"],
+                 c["participation"], snap_date))
+    conn.commit()
+    conn.close()
+    return db
+
+
+@pytest.fixture()
+def index_db(tmp_path, monkeypatch):
+    """The two-day rank history + the day-2 composition as the live one."""
+    from data_sources.b3.index import catalog
+    _tmp_index_db(tmp_path)
+    monkeypatch.setattr(catalog, "db_path", lambda: (
+        tmp_path / "index.db"))
+
+    import webui.services.indexes as ixmod
+    # the per-index view reads the CURRENT composition through
+    # _index_data (query_index) — the service reads the same DB, so a
+    # real query would work; the day-2 list is stubbed for determinism.
+    monkeypatch.setattr(ixmod, "_index_data", lambda code: {
+        "status": "ok", "name": "Ibovespa",
+        "description": "Principal índice", "ref_date": "2026-12-02",
+        "constituents": _CONS_D2})
+    return tmp_path
+
+
+# ── 1. the save + the query (the data layer) ────────────────────────────────
+
+def test_sync_writes_rank_history_and_backfills(tmp_path, monkeypatch):
+    """_store_rank_history: today's snapshot + the one-time backfill of
+    the historical ref_dates already in index_constituents (INSERT OR
+    IGNORE — the historical days fill the gaps, today's rows win)."""
+    from data_sources.b3.index import catalog, sync_engine
+    db = tmp_path / "index.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(catalog.SCHEMA_SQL)
+    # a historical ref_date (pre-2.0.11 data) + today's fresh fetch
+    for c in _CONS_D1:
+        conn.execute(
+            """INSERT OR REPLACE INTO index_constituents
+               (index_code, ticker, company_name, type, theorical_qty,
+                participation, rank, ref_date, synced_at)
+               VALUES ('IBOV', ?, ?, ?, ?, ?, ?, '2026-11-05', 'x')""",
+            (c["ticker"], c["company_name"], c["type"],
+             c["theorical_qty"], c["participation"], c["rank"]))
+    conn.commit()
+    n = sync_engine._store_rank_history(conn, "IBOV", _CONS_D2,
+                                        verbose=False)
+    assert n == len(_CONS_D2)
+    rows = conn.execute(
+        """SELECT snap_date, COUNT(*) FROM rank_history
+           WHERE index_code = 'IBOV' GROUP BY snap_date ORDER BY snap_date"""
+    ).fetchall()
+    by_date = dict(rows)
+    # the backfill (2026-11-05) + today's snapshot
+    assert by_date.get("2026-11-05") == len(_CONS_D1)
+    assert by_date.get(date_today()) == len(_CONS_D2)
+    conn.close()
+
+
+def date_today() -> str:
+    from datetime import datetime
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def test_rank_history_query_answers_dates_and_ranks(index_db):
+    from data_sources.b3.index.query_engine import rank_history
+    h = rank_history("IBOV")
+    assert h["status"] == "ok"
+    assert h["dates"] == ["2026-12-01", "2026-12-02"]
+    by = {(r["ticker"], r["snap_date"]): r["rank"] for r in h["rows"]}
+    assert by[("PETR4", "2026-12-01")] == 2
+    assert by[("PETR4", "2026-12-02")] == 1     # ↑1
+    assert by[("VALE3", "2026-12-02")] == 2      # ↓1
+    assert ("ITUB4", "2026-12-02") not in by     # left the index
+    assert by[("BBAS3", "2026-12-02")] == 3       # entered
+
+
+def test_rank_history_unions_the_constituents_history(tmp_path, monkeypatch):
+    """[v2.1.7] THE USER'S REPORT ("i still dont see anything on those
+    pages, no charts so far"): a DB whose rank_history is EMPTY (the
+    feature's backfill only runs at the NEXT sync) must still answer
+    the evolution from index_constituents' own historical ref_dates —
+    the table every sync has ALWAYS preserved. The read UNIONS both;
+    rank_history stays the winner on shared dates."""
+    from data_sources.b3.index import catalog
+    from data_sources.b3.index.query_engine import rank_history
+    db = tmp_path / "index.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(catalog.SCHEMA_SQL)
+    # rank_history: ONE live snapshot; index_constituents: an extra
+    # HISTORICAL ref_date the backfill never reached.
+    for c in _CONS_D2:
+        conn.execute(
+            """INSERT OR REPLACE INTO rank_history
+               (index_code, ticker, company_name, rank, participation,
+                snap_date) VALUES ('IBOV', ?, ?, ?, ?, '2026-12-02')""",
+            (c["ticker"], c["company_name"], c["rank"], c["participation"]))
+    for c in _CONS_D1:
+        conn.execute(
+            """INSERT OR REPLACE INTO index_constituents
+               (index_code, ticker, company_name, type, theorical_qty,
+                participation, rank, ref_date, synced_at)
+               VALUES ('IBOV', ?, ?, ?, ?, ?, ?, '2026-12-01', 'x')""",
+            (c["ticker"], c["company_name"], c["type"],
+             c["theorical_qty"], c["participation"], c["rank"]))
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(catalog, "db_path", lambda: db)
+    h = rank_history("IBOV")
+    assert h["status"] == "ok"
+    # the union carries BOTH dates — the view renders the Δ + the
+    # movers chart + the matrix from the very first run.
+    assert h["dates"] == ["2026-12-01", "2026-12-02"]
+    by = {(r["ticker"], r["snap_date"]): r["rank"] for r in h["rows"]}
+    assert by[("PETR4", "2026-12-01")] == 2      # from constituents
+    assert by[("PETR4", "2026-12-02")] == 1       # from rank_history
+    # the empty-rank_history extreme (the pre-v2.1.7 read: not_found)
+    conn = sqlite3.connect(db)
+    conn.execute("DELETE FROM rank_history")
+    conn.commit()
+    conn.close()
+    h2 = rank_history("IBOV")
+    assert h2["status"] == "ok"
+    assert h2["dates"] == ["2026-12-01"]
+    assert all(r["snap_date"] == "2026-12-01" for r in h2["rows"])
+
+
+# ── 2. the view: the pills, the Δ column, the movers chart, the matrix ──────
+
+def test_view_wears_the_pills_and_the_delta_column(index_db):
+    from webui.services.indexes import IndexesService
+    out = IndexesService()._view("IBOV")
+    tbl = [s for s in out["sections"]
+           if s["title"].startswith("Todos os constituintes")][0]
+    # the Δ column rides beside Rank (2 snapshots exist)
+    cols = [c if isinstance(c, str) else c.get("text") for c in tbl["columns"]]
+    assert cols[:3] == ["Rank", "Δ", "Ticker"]
+    rows = {r[2]["text"]: r for r in tbl["rows"]}
+    # the ticker cells wear the suffix pill (the color-scheme ask)
+    assert all("pill" in r[2] and r[2]["pill"] for r in tbl["rows"])
+    # PETR4 ↑1 (green), VALE3 ↓1 (red), BBAS3 no history → "—"
+    assert rows["PETR4"][1]["delta"] == {"text": "↑1", "dir": 1}
+    assert rows["VALE3"][1]["delta"] == {"text": "↓1", "dir": -1}
+    assert rows["BBAS3"][1] == "—"
+
+
+def test_view_ships_the_movers_chart_and_matrix(index_db):
+    from webui.services.indexes import IndexesService
+    out = IndexesService()._view("IBOV")
+    charts = [s for s in out["sections"] if s["type"] == "chart"]
+    movers = [c for c in charts if "Evolução do rank" in c["title"]]
+    assert movers, "the movers chart exists"
+    cd = movers[0]["chart_data"]
+    # the y axis is REVERSED — rank 1 on top (a rise on screen = a rise)
+    assert cd["options"]["scales"]["y"]["reverse"] is True
+    labels = [ds["label"] for ds in cd["data"]["datasets"]]
+    assert "PETR4" in labels and "VALE3" in labels
+    # the per-date rank matrix: one column per snapshot, newest first
+    matrix = [s for s in out["sections"]
+              if s["title"] == "Rank por sincronização"][0]
+    hcols = [c if isinstance(c, str) else c.get("text")
+             for c in matrix["columns"]]
+    assert hcols[:4] == ["Ticker", "Empresa", "02/12/2026", "01/12/2026"]
+    mrows = {r[0]["text"]: r for r in matrix["rows"]}
+    # ITUB4: rank 3 on day 1 (a dict cell), "—" on day 2 (SAIU — the
+    # exited row sorts last)
+    assert mrows["ITUB4"][3]["text"] == "3"
+    assert mrows["ITUB4"][2] == "—"
+    # BBAS3: "—" on day 1, rank 3 on day 2 (entered)
+    assert mrows["BBAS3"][3] == "—"
+    assert mrows["BBAS3"][2]["text"] == "3"
+    # the exited row sorts AFTER the current constituents
+    assert matrix["rows"][-1][0]["text"] == "ITUB4"
+
+
+def test_view_with_one_snapshot_stays_plain(tmp_path, monkeypatch):
+    """One snapshot only: no Δ column, no movers chart — but the MATRIX
+    RENDERS with its honest one-snapshot note ([v2.0.11 fix 1] the
+    user: "no idea if you did this, i cant see anything … there is
+    just today and current indices rankings" — a fresh install saw
+    NOTHING; now the feature is visible from day one and says when the
+    evolution starts)."""
+    from data_sources.b3.index import catalog
+    _tmp_index_db(tmp_path, snapshots=(("2026-12-02", _CONS_D2),))
+    monkeypatch.setattr(catalog, "db_path",
+                        lambda: tmp_path / "index.db")
+    import webui.services.indexes as ixmod
+    monkeypatch.setattr(ixmod, "_index_data", lambda code: {
+        "status": "ok", "name": "Ibovespa", "description": "d",
+        "ref_date": "2026-12-02", "constituents": _CONS_D2})
+    out = ixmod.IndexesService()._view("IBOV")
+    tbl = [s for s in out["sections"]
+           if s["title"].startswith("Todos os constituintes")][0]
+    cols = [c if isinstance(c, str) else c.get("text") for c in tbl["columns"]]
+    assert "Δ" not in cols
+    assert not [s for s in out["sections"]
+                if "maiores movimentos" in s["title"]]
+    # [v2.0.11 fix 1] the matrix DOES render — the feature is visible
+    # on day one, with the one-snapshot note saying what comes next.
+    matrix = [s for s in out["sections"]
+              if s["title"] == "Rank por sincronização"]
+    assert matrix, "the rank matrix must render with a single snapshot"
+    m = matrix[0]
+    assert len(m["rows"]) == len(_CONS_D2)
+    assert "UM snapshot" in m["note"]
+    assert "02/12/2026" in m["note"]
+    # with a single snapshot every ticker is in the index that day —
+    # no "—" cells anywhere
+    assert "—" not in [c for row in m["rows"] for c in row]
+    # the ticker pills still wear (the color-scheme ask is unconditional)
+    # — with no Δ column the pill cell is index 1, right after Rank
+    assert all("pill" in r[1] and r[1]["pill"] for r in tbl["rows"])
+    # the matrix's own ticker cells wear pills too
+    assert all("pill" in row[0] and row[0]["pill"] for row in m["rows"])
+
+
+def test_view_delta_column_survives_identical_ranks(tmp_path, monkeypatch):
+    """[v2.0.13] openai 2.3: two consecutive snapshots with EXACTLY the
+    same ranks left delta_by_ticker empty — the Δ column VANISHED
+    although the history was rich enough to say "0 movement". The
+    column now rides whenever a previous snapshot exists; an
+    unchanged book reads a clean column of "—"."""
+    from data_sources.b3.index import catalog
+    # BOTH days carry _CONS_D2 verbatim — identical ranks
+    _tmp_index_db(tmp_path, snapshots=(("2026-12-01", _CONS_D2),
+                                       ("2026-12-02", _CONS_D2)))
+    monkeypatch.setattr(catalog, "db_path",
+                        lambda: tmp_path / "index.db")
+    import webui.services.indexes as ixmod
+    monkeypatch.setattr(ixmod, "_index_data", lambda code: {
+        "status": "ok", "name": "Ibovespa", "description": "d",
+        "ref_date": "2026-12-02", "constituents": _CONS_D2})
+    out = ixmod.IndexesService()._view("IBOV")
+    tbl = [s for s in out["sections"]
+           if s["title"].startswith("Todos os constituintes")][0]
+    # the Δ column RIDES (prev_date exists)…
+    cols = [c if isinstance(c, str) else c.get("text")
+            for c in tbl["columns"]]
+    assert cols[:3] == ["Rank", "Δ", "Ticker"]
+    # …and every row reads "—" (no one moved)
+    assert all(r[1] == "—" for r in tbl["rows"])
+    # the movers chart stays hidden (nobody moved)
+    assert not [s for s in out["sections"]
+                if "maiores movimentos" in s["title"]]
+
+
+def test_view_ships_the_daily_drift_chart(index_db, monkeypatch):
+    """[v2.1.8] THE DAILY-DRIFT RANK — the user's insight ("i know
+    officially the indexes are updated every 3 months, but daily the
+    weight of the companies change depending on their prices rising or
+    falling, and it does make the position on the rank to change"): the
+    latest snapshot's theoretical quantities × each day's closes
+    recompute the weights per pregão — the chart renders from ONE
+    snapshot + cotahist (no second b3-index sync needed), the y axis is
+    REVERSED (rank 1 on top) and the ISO labels ride the range
+    selector's contract."""
+    import data_sources.b3.cotahist.query_engine as qe
+
+    def _fake_daily(symbols, date_from):
+        return {"status": "ok", "symbols": {
+            "PETR4": {"2026-12-02": 35.0, "2026-12-03": 34.0,
+                      "2026-12-04": 33.0},
+            "VALE3": {"2026-12-02": 30.0, "2026-12-03": 32.0,
+                      "2026-12-04": 34.0},
+            "BBAS3": {"2026-12-02": 20.0, "2026-12-03": 20.0,
+                      "2026-12-04": 20.0},
+        }, "date_from": date_from}
+
+    monkeypatch.setattr(qe, "daily_closes", _fake_daily)
+    from webui.services.indexes import IndexesService
+    out = IndexesService()._view("IBOV")
+    daily = [s for s in out["sections"]
+             if s["title"] == "Evolução diária do rank (drift por preço)"]
+    assert daily, "the daily drift chart renders from one snapshot + closes"
+    sec = daily[0]
+    cd = sec["chart_data"]
+    # the y axis is REVERSED — rank 1 on top (the sync chart's own rule)
+    assert cd["options"]["scales"]["y"]["reverse"] is True
+    # ISO labels ride the range selector's lexicographic contract
+    assert cd["data"]["labels"] == ["2026-12-02", "2026-12-03",
+                                    "2026-12-04"]
+    assert sec["price_range_selector"] is True
+    # the qty-equal fixture makes the weights ∝ the prices: VALE3 rises
+    # 2→1 (weight 30000→34000 passing PETR4's 35000→33000), PETR4 falls
+    # 1→2, BBAS3 holds 3 — the honest per-pregão rank read
+    by_tk = {ds["label"]: ds["data"] for ds in cd["data"]["datasets"]}
+    assert by_tk["VALE3"] == [2, 2, 1]
+    assert by_tk["PETR4"] == [1, 1, 2]
+    assert by_tk["BBAS3"] == [3, 3, 3]
+    # the anchor disclosure names the official snapshot
+    assert "carteira oficial de 02/12/2026" in sec["description"]
+
+
+# ── [v2.1.9] THE COLLAPSED TABLE + THE DRIFT SELECTOR + THE ONE BASIS ─────────
+
+def test_v219_constituents_table_collapsed_by_default(index_db):
+    """[v2.1.9] The user's ask: "for all the indices make the table Todos
+    os constituintes collapsed by default" — the ~80-row reference ledger
+    starts CLOSED (the <details> summary carries the count)."""
+    from webui.services.indexes import IndexesService
+    out = IndexesService()._view("IBOV")
+    tbl = [s for s in out["sections"]
+           if s["title"].startswith("Todos os constituintes")][0]
+    assert tbl.get("collapsed") is True
+    assert len(tbl["rows"]) == len(_CONS_D2)
+
+
+def test_v219_drift_ships_every_member_and_the_selector_payload(
+        index_db, monkeypatch):
+    """[v2.1.9] The user's ask: "add a box to select which companies i
+    want from each index to show on the Evolução diária do rank" — the
+    chart carries EVERY chartable member (the default set visible, the
+    rest hidden at dataset level) + the rank_selector payload (the
+    localStorage key, the default set, the full member list).
+    [v2.1.12] THE DEFAULT IS THE TOP 5 OF THE RANK (the user's ask: "by
+    default select top 5 from rank, but we should be able to unselect
+    it as well") — the 8-biggest-movers era ended; the default lights
+    the 5 BEST-RANKED members on the latest session."""
+    import data_sources.b3.cotahist.query_engine as qe
+
+    # 10 members — the 5 best-ranked light by default, the rest ride
+    # HIDDEN until the user picks them.
+    cons = []
+    for i in range(10):
+        cons.append({"ticker": f"T{i:02d}3", "company_name": f"C{i}",
+                     "type": "ON  N1", "theorical_qty": 1000,
+                     "participation": 1.0, "rank": i + 1})
+    import webui.services.indexes as ixmod
+    monkeypatch.setattr(ixmod, "_index_data", lambda code: {
+        "status": "ok", "name": "Ibovespa", "description": "d",
+        "ref_date": "2026-12-02", "constituents": cons})
+
+    def _fake_daily(symbols, date_from):
+        syms = {}
+        for j, tk in enumerate(symbols):
+            # every member walks a distinct drift so the ranks move
+            # (T00 holds the top price, T09 falls the most)
+            syms[tk] = {"2026-12-02": 100.0,
+                        "2026-12-03": 100.0 * (1.0 - 0.02 * j),
+                        "2026-12-04": 100.0 * (1.0 - 0.04 * j)}
+        return {"status": "ok", "symbols": syms, "date_from": date_from}
+
+    monkeypatch.setattr(qe, "daily_closes", _fake_daily)
+    out = ixmod.IndexesService()._view("IBOV")
+    sec = [s for s in out["sections"]
+           if s["title"] == "Evolução diária do rank (drift por preço)"][0]
+    cd = sec["chart_data"]
+    # EVERY member rides the chart (10 datasets — the box's own universe)
+    labels = [ds["label"] for ds in cd["data"]["datasets"]]
+    assert len(labels) == 10
+    # the selector payload: the per-index key, the default set, the
+    # full member list
+    rs = sec["rank_selector"]
+    assert rs["key"] == "IBOV-drift"
+    assert sorted(rs["tickers"]) == sorted(labels)
+    # [v2.1.12] the DEFAULT = the 5 best-ranked members on the LATEST
+    # session (the smallest price drop ranks 1st in this fixture: T003)
+    assert len(rs["movers"]) == 5
+    assert rs["movers"][0] == "T003"
+    # the default view: the picked 5 VISIBLE, the rest hidden at the
+    # dataset level (Chart.js honors the flag; the box flips it)
+    hidden = {ds["label"]: ds.get("hidden") for ds in cd["data"]["datasets"]}
+    assert all(hidden[tk] is False for tk in rs["movers"])
+    assert all(hidden[tk] for tk in labels if tk not in rs["movers"])
+    assert "🗂️" in sec["description"]
+    # [v2.1.12] THE 2× HEIGHT (the user's ask: "make the actual chart
+    # 2x bigger height") — 600px = 2× the 300px default.
+    assert sec["chart_height"] == 600
+
+
+def test_v219_drift_never_mixes_weight_bases(index_db, monkeypatch):
+    """[v2.1.9] deepseek 2 / mistral 3 — theorical_qty is SHARES;
+    participation ÷ the anchor close is a percent-per-price. The old
+    per-member fallback MIXED them, pinning the qty-less member at ~1e-9
+    of the others' weights (a wrong number that reads as a rank). The
+    basis is now ONE for the whole book: a member without the chosen
+    basis falls into the missing disclosure instead of a foreign scale."""
+    import data_sources.b3.cotahist.query_engine as qe
+    import webui.services.indexes as ixmod
+
+    # A: qty + participation · B: qty, NO participation · C: NO qty,
+    # participation — the qty basis is NOT full (C lacks it), so the
+    # participation basis owns; B has no participation → the honest
+    # missing note (NOT its shares-scale weight).
+    cons = [
+        {"ticker": "AAAA3", "company_name": "A", "type": "ON  N1",
+         "theorical_qty": 1000, "participation": 6.0, "rank": 1},
+        {"ticker": "BBBB3", "company_name": "B", "type": "ON  N1",
+         "theorical_qty": 900, "participation": None, "rank": 2},
+        {"ticker": "CCCC3", "company_name": "C", "type": "ON  N1",
+         "theorical_qty": None, "participation": 4.0, "rank": 3},
+    ]
+    monkeypatch.setattr(ixmod, "_index_data", lambda code: {
+        "status": "ok", "name": "Ibovespa", "description": "d",
+        "ref_date": "2026-12-02", "constituents": cons})
+
+    def _fake_daily(symbols, date_from):
+        syms = {tk: {"2026-12-02": 10.0, "2026-12-03": 11.0}
+                for tk in symbols}
+        return {"status": "ok", "symbols": syms, "date_from": date_from}
+
+    monkeypatch.setattr(qe, "daily_closes", _fake_daily)
+    out = ixmod.IndexesService()._view("IBOV")
+    sec = [s for s in out["sections"]
+           if s["title"] == "Evolução diária do rank (drift por preço)"]
+    assert sec, "the chart still renders on the participation basis"
+    labels = [ds["label"] for ds in sec[0]["chart_data"]["data"]["datasets"]]
+    # AAAA3 + CCCC3 ride the ONE basis; BBBB3 (no participation under the
+    # part basis) falls into the missing disclosure — never a mixed-scale
+    # weight that would pin it at the bottom rank forever
+    assert labels == ["AAAA3", "CCCC3"]
+    assert "BBBB3" in sec[0]["description"]
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_correlacao.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_correlacao.py — the Ferramentas → Correlação service.
+#
+# [v2.1.8] openai's Priority-1 ask ("there is no dedicated
+# test_correlacao.py in the reviewed commit — I would create one before
+# considering Correlação production-ready") + the correctness pass the
+# round shipped (every reviewer's top finding rode this file):
+#
+# - THE MONTH-END CLOSE under the query engine's DESC rows (deepseek 2,
+# mistral 1, openai 1.1, claude 4 — all four): the old last-wins
+# overwrite kept the month's FIRST trading day; the rows now sort
+# ASCENDING first, so the LAST row of each month wins.
+# - THE CALENDAR GAP (claude 4): adjacent months in the list used to
+# pair even when a paper skipped a month (a February without prints
+# made March a two-month return) — a return now only pairs calendar-
+# consecutive months.
+# - THE ≥2× CORP-ACTION GUARD (mistral 2, claude 4): a desdobramento
+# used to read as a −90% month and drag every Pearson cell of that
+# asset's row; the transition month drops (and the payload discloses).
+# - ONE TICKER IS ENOUGH (the user's ask: "we can start with just 1,
+# up to 4") — the macro columns are the point.
+# - THE ORDER-INVARIANT CACHE KEY (claude 6) and the truly-5-years 5A
+# window (deepseek 3.1).
+# - THE SIGNIFICANCE CUE (claude 5): a cell with |r| under 2/√n carries
+# sig=False (the client mutes it — noise wearing a number).
+#
+# Run:  python -m pytest tests/webui/test_correlacao.py -v
+# ══════════════════════════════════════════════════════════════════════════
+
+@pytest.fixture()
+def corr(monkeypatch):
+    """The correlação module with the data layer + the payload cache
+    faked (no cotahist/SGS DB needed; the cache spy records keys)."""
+    import webui.services.correlacao as corr
+    import data_sources.b3.cotahist.query_engine as qe
+    import data_sources.bcb.sgs.query_engine as sgs
+    import data_sources._cache as dc
+
+    state = {"asset_rows": [], "asset_start": "",
+             "cache_keys": [], "store": {}}
+    monkeypatch.setattr(
+        qe, "query",
+        lambda ticker="", date_from="", date_to="", year=0,
+               limit=100, market_type=10: {
+            "status": "ok",
+            "rows": [dict(r) for r in state["asset_rows"]]})
+
+    def _series(code, start, end="9999-12-31"):
+        # the SGS observations: one per month (kind-agnostic — the
+        # buckets mean them per code)
+        obs = state.get("macro_obs", {}).get(code, [])
+        return {"status": "ok", "observations": [dict(o) for o in obs]}
+
+    monkeypatch.setattr(sgs, "series", _series)
+    monkeypatch.setattr(sgs, "last_value",
+                        lambda code: {"ref_date": "2026-12-31"})
+
+    def _get(ns, key, fp):
+        state["cache_keys"].append((ns, key))
+        return state["store"].get((ns, key, fp))
+
+    def _set(ns, key, fp, payload):
+        state["store"][(ns, key, fp)] = payload
+
+    monkeypatch.setattr(dc, "get_webui_payload", _get)
+    monkeypatch.setattr(dc, "set_webui_payload", _set)
+    monkeypatch.setattr(corr, "_fingerprint",
+                        lambda t, w: f"fp:{','.join(sorted(t))}:{w}")
+    corr._state = state
+    return corr
+
+
+# ── 1. the honest month-end resample (every reviewer's top finding) ────────
+
+def test_month_end_close_wins_under_desc_rows(corr):
+    """The query engine returns ORDER BY refdate DESC — the LAST row
+    read per month is the month's FIRST trading day. The resample now
+    sorts ASCENDING first, so the month-END close wins: November reads
+    R$ 40 (30/11), NOT R$ 35 (02/11)."""
+    corr._state["asset_rows"] = [
+        {"refdate": "2026-11-30", "close": 40.0},   # DESC stream: the
+        {"refdate": "2026-11-17", "close": 38.0},   # month's LAST day
+        {"refdate": "2026-11-02", "close": 35.0},   # arrives FIRST
+        {"refdate": "2026-10-30", "close": 32.0},
+        {"refdate": "2026-09-30", "close": 30.0},
+    ]
+    out, eventos = corr._asset_monthly_returns("PETR4", "2026-09-01")
+    assert eventos == 0
+    # October: 32/30; November: 40/32 — the month-END close both ways
+    assert out["2026-10"] == pytest.approx(32.0 / 30.0 - 1.0)
+    assert out["2026-11"] == pytest.approx(40.0 / 32.0 - 1.0)
+
+
+def test_calendar_gap_does_not_pair(corr):
+    """A month without prints is not a two-month return: September then
+    November (no October) pairs NOTHING — the old adjacent-months-in-
+    the-list read made November carry two months of move."""
+    corr._state["asset_rows"] = [
+        {"refdate": "2026-11-30", "close": 40.0},
+        {"refdate": "2026-09-30", "close": 30.0},
+    ]
+    out, eventos = corr._asset_monthly_returns("PETR4", "2026-09-01")
+    assert eventos == 0
+    assert out == {}
+
+
+def test_split_step_drops_the_transition(corr):
+    """A ≥2× month-end close step is a corp-action artifact — the
+    transition month drops from every pair it would join (and the count
+    rides the payload's notes)."""
+    corr._state["asset_rows"] = [
+        {"refdate": "2026-12-30", "close": 3.3},
+        {"refdate": "2026-11-30", "close": 3.2},   # 32 → 3.2 = the split
+        {"refdate": "2026-10-30", "close": 32.0},
+        {"refdate": "2026-09-30", "close": 30.0},
+    ]
+    out, eventos = corr._asset_monthly_returns("PETR4", "2026-09-01")
+    assert eventos == 1
+    # the October return pairs; the split transition (November) drops;
+    # December still chains off the POST-split close
+    assert out["2026-10"] == pytest.approx(32.0 / 30.0 - 1.0)
+    assert "2026-11" not in out
+    assert out["2026-12"] == pytest.approx(3.3 / 3.2 - 1.0)
+
+
+# ── 2. the macro matrix with ONE ticker (the user's ask) ────────────────────
+
+def _one_ticker_setup(corr, monkeypatch):
+    """PETR4 + a Selic that correlates ZERO against it (the orthogonal
+    zigzag pair — E[A]=E[B]=0, ΣAB=0 → r=0.0 exactly, n=8 → 2/√8≈0,71:
+    under the bar, the cell reads sig=False)."""
+    asset = {f"2026-{m:02d}": (0.01 if m % 2 else -0.01)
+             for m in range(1, 9)}
+    selic = {f"2026-{m:02d}": (0.5 if m in (1, 2, 5, 6) else -0.5)
+             for m in range(1, 9)}
+    monkeypatch.setattr(
+        corr, "_asset_monthly_returns",
+        lambda ticker, start: (dict(asset), 0) if ticker == "PETR4"
+        else ({}, 0))
+    monkeypatch.setattr(
+        corr, "_macro_monthly",
+        lambda spec, start: (dict(selic) if spec["key"] == "selic"
+                             else {}))
+    return asset, selic
+
+
+def test_one_ticker_answers_the_macro_matrix(corr, monkeypatch):
+    """[v2.1.8] The user's ask ("whi its needed to have 2 tickers to be
+    coorelated with macro? we can start with just 1, up to 4"): one
+    ticker answers the asset × macro matrix; zero tickers still errors
+    with the honest message."""
+    _one_ticker_setup(corr, monkeypatch)
+    out = corr.correlate(["PETR4"], window=1)
+    assert out["status"] == "ok"
+    assert out["keys"] == ["PETR4", "selic"]
+    assert out["tickers"] == ["PETR4"]
+    # the matrix is 2×2: the diagonal 1.00; the r=0 cell muted
+    assert out["matrix"][0][0]["r"] == 1.0
+    assert out["matrix"][0][0]["sig"] is True
+    cell = out["matrix"][0][1]
+    assert cell["r"] == 0.0
+    assert cell["n"] == 8
+    assert cell["sig"] is False
+    assert cell["text"] == "+0,00"
+    # zero tickers → the canonical error
+    err = corr.correlate([], window=1)
+    assert err["status"] == "error"
+    assert "1 a 4 tickers" in err["error"]
+
+
+def test_events_and_sem_serie_ride_the_notes(corr, monkeypatch):
+    """The disclosures: a corp-action step and a selected ticker
+    without a series both NAME themselves (the chips and the matrix
+    never disagree silently — claude 3.3)."""
+    monkeypatch.setattr(
+        corr, "_asset_monthly_returns",
+        lambda ticker, start: (
+            ({f"2026-{m:02d}": 0.01 for m in range(1, 9)}, 1)
+            if ticker == "PETR4" else
+            # VALE3 carries only 2 months — under the 6-month floor
+            ({"2026-01": 0.01, "2026-02": 0.01}, 0)))
+    monkeypatch.setattr(
+        corr, "_macro_monthly",
+        lambda spec, start: (
+            {f"2026-{m:02d}": 0.5 if m in (1, 2, 5, 6) else -0.5
+             for m in range(1, 9)}
+            if spec["key"] == "selic" else {}))
+    out = corr.correlate(["PETR4", "VALE3"], window=1)
+    assert out["status"] == "ok"
+    # VALE3 never reached the matrix — and the note says so
+    assert out["tickers"] == ["PETR4"]
+    assert out["eventos"] == {"PETR4": 1}
+    joined = " ".join(out["notes"])
+    assert "degrau" in joined and "PETR4" in joined
+    assert "VALE3" in joined and "série suficiente" in joined
+
+
+def test_cache_key_is_order_invariant(corr, monkeypatch):
+    """[v2.1.8] claude 6 — PETR4,VALE3 and VALE3,PETR4 used to compute
+    (and cache) twice; the key is the SORTED join now."""
+    monkeypatch.setattr(
+        corr, "_asset_monthly_returns",
+        lambda ticker, start: ({f"2026-{m:02d}": 0.01
+                                for m in range(1, 9)}, 0))
+    monkeypatch.setattr(
+        corr, "_macro_monthly",
+        lambda spec, start: ({f"2026-{m:02d}": 0.5 if m in (1, 2, 5, 6)
+                              else -0.5 for m in range(1, 9)}
+                             if spec["key"] == "selic" else {}))
+    first = corr.correlate(["PETR4", "VALE3"], window=2)
+    second = corr.correlate(["VALE3", "PETR4"], window=2)
+    # one cache namespace, one sorted key — the second read HIT it
+    keys = corr._state["cache_keys"]
+    assert keys == [("tools_correlacao_v2", "PETR4,VALE3")] * 2
+    assert len(corr._state["store"]) == 1
+    # and the HIT answers the CACHED payload (the matrix is the same
+    # payload; only a cache MISS would recompute the caller's order)
+    assert first["tickers"] == ["PETR4", "VALE3"]
+    assert second["tickers"] == ["PETR4", "VALE3"]
+    assert second["matrix"] == first["matrix"]
+
+
+def test_window_five_reads_five_years(corr, monkeypatch):
+    """[v2.1.8] deepseek 3.1 — the 5A window is TRULY 5 years (the old
+    ``99 if window == 5`` silently meant "Tudo" under a 5A label)."""
+    seen = {}
+
+    def _asset(ticker, start):
+        seen["start"] = start
+        return ({f"2026-{m:02d}": 0.01 for m in range(1, 9)}, 0)
+
+    monkeypatch.setattr(corr, "_asset_monthly_returns", _asset)
+    monkeypatch.setattr(
+        corr, "_macro_monthly",
+        lambda spec, start: ({f"2026-{m:02d}": 0.5 if m in (1, 2, 5, 6)
+                              else -0.5 for m in range(1, 9)}
+                             if spec["key"] == "selic" else {}))
+    out = corr.correlate(["PETR4"], window=5)
+    assert out["window"] == 5 and out["window_label"] == "5A"
+    from datetime import date as _d, timedelta as _td
+    want = (_d.today() - _td(days=5 * 365 + 45)).isoformat()
+    assert seen["start"] == want
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2110_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# THE ÍNDICES TABLE: the Drift checkbox column + the section order
+# ══════════════════════════════════════════════════════════════════════
+
+class TestIndexesDriftColumn:
+    def test_the_constituents_table_carries_the_checkbox(self, tmp_path,
+                                                          monkeypatch):
+        import webui.services.indexes as idxmod
+        constituents = [
+            {"ticker": "PETR4", "company_name": "Petrobras", "rank": 1,
+             "type": "PN", "theorical_qty": 1.0, "participation": 0.1},
+            {"ticker": "VALE3", "company_name": "Vale", "rank": 2,
+             "type": "ON", "theorical_qty": 1.0, "participation": 0.1},
+        ]
+        # the drift section payload (the chart above the table)
+        drift_sec = {
+            "type": "chart", "title": "Evolução diária do rank",
+            "chart_data": {"type": "line", "data": {
+                "labels": [], "datasets": []}},
+            "rank_selector": {"key": "IBOV-drift",
+                              "movers": ["PETR4"],
+                              "tickers": ["PETR4", "VALE3"]},
+        }
+        monkeypatch.setattr(
+            idxmod.IndexesService, "_daily_drift_sections",
+            staticmethod(lambda code, cs, ref: [drift_sec]))
+        svc = idxmod.IndexesService()
+        # the rank-evolution history (the snapshot story) stays away
+        monkeypatch.setattr(
+            idxmod, "_query_rank_history",
+            lambda code: {"status": "error"})
+        monkeypatch.setattr(
+            idxmod, "_index_data",
+            lambda code: {"constituents": constituents,
+                         "name": "Ibovespa", "ref_date": "2026-12-01",
+                         "description": ""})
+        out = svc._view("IBOV")
+        assert out["status"] == "ok"
+        titles = [s["title"] for s in out["sections"]]
+        tbl = [s for s in out["sections"]
+               if s["type"] == "table"][0]
+        # [v2.1.11] the drift chart rides AFTER the table AGAIN (the
+        # user's call: "you also moved the chart to be along side 2
+        # ring charts, i didnt ask for that, revert") — the v2.1.9
+        # story: rings → table → drift; the table's checkboxes still
+        # wire into that chart below it (one shared pick).
+        assert titles.index("Evolução diária do rank") > titles.index(
+            "Todos os constituintes (2)")
+        # the Drift column header + the checkbox cells (the row reads
+        # Rank · Ticker · Drift · Empresa… — no Δ history in this fixture)
+        assert "Drift" in [c if isinstance(c, str) else c.get("text")
+                           for c in tbl["columns"]]
+        petr_row = [r for r in tbl["rows"]
+                    if r[1].get("text") == "PETR4"][0]
+        cb_cell = petr_row[2]
+        assert cb_cell["rs"] == {"key": "IBOV-drift", "tk": "PETR4",
+                                 "on": True}
+        vale_row = [r for r in tbl["rows"]
+                    if r[1].get("text") == "VALE3"][0]
+        assert vale_row[2]["rs"]["on"] is False

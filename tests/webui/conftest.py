@@ -1,9 +1,35 @@
 """tests/webui/conftest.py — the webui suite's shared scaffolding.
 
-The per-area files (test_home, test_portfolio, test_screener, …) all
-build on the kits below; each kit absorbs the scaffolding that used to
-be copy-pasted at the top of every per-release file. Section by
-section:
+[v2.1.12.1] THE REORG — the suite's ONE map: 42 scattered files → 19
+(one file per AREA, the standing rule of INSTRUCTIONS.md §20 again —
+the per-round files test_v2110_round / test_v2112_round /
+test_half_ticker_round are dissolved into their topical homes):
+
+  test_painel.py            — the home page (absorbed test_home.py)
+  test_carteira.py          — the money engine (test_portfolio.py +
+                              test_portfolio_corp_actions.py + the
+                              watch/alvo sections of the round files)
+  test_carteira_proventos.py — the portfolio proventos entitlement +
+                              the honest PM ajustado + the income goal
+  test_carteira_perf.py     — perf/views + the 💰 projection
+  test_carteira_ir.py       — the IR helper (was test_ir_helper.py)
+  test_carteira_operacoes.py — nota import + recurrence
+  test_empresa_fundamentos.py — financials/filers/valuation/historical
+  test_empresa_proventos.py — the dividends family + BDR agenda
+  test_empresa_governanca.py — governance/IPE + shareholders + insiders
+  test_mercado.py           — mercado + índices + correlação
+  test_ferramentas.py       — comparison + screener + backtest
+  test_opcoes.py            — the opções evolução + maturity pills
+  test_engines.py           — quotes/live/sync/db_source + BDRx seed
+  test_static_assets.py     — every app.js/app.css/template pin
+                              (absorbed test_nav_polish.py + the
+                              half_ticker frontend tests)
+  test_colors_registry.py   — the vocabulary registry + its JS mirror
+  test_settings.py          — the ⚙️ schema + the accent palettes
+  test_webui_core.py        — contract + validators + syslog
+  test_boundary.py          — the spinoff seam (unchanged)
+
+The per-area kits below, section by section:
 
   ── repo bootstrap ──  REPO + the ONE sys.path insert (every old file
      opened with its own copy of it) + the shared REPO/APP_JS paths the
@@ -30,15 +56,19 @@ section:
      _entry() builder + the concept-trio constants (PETR4/PRIO3/UGPA3)
      the tool suites hand-compute against, plus VALE3 (the v1.27
      comparison pair). The v1.28 screener suite keeps its OWN trio
-     local to test_screener.py — its hand-computed medians depend on
-     PRIO3 carrying NO dividend yield, the mirror image of the concept
-     trio's "0%" — the two shapes are deliberately not merged.
+     local to its section of test_ferramentas.py — its hand-computed
+     medians depend on PRIO3 carrying NO dividend yield, the mirror
+     image of the concept trio's "0%" — the two shapes are
+     deliberately not merged (SCR_PETR_ENTRY & co. since v2.1.12.1).
   ── the painel kit ──  the home-page shapes: the market snapshot, the
      isolated-settings bootstrap and the quotes/52w fallback fakes.
   ── the cotahist kit ──  cotahist_db — the synthetic cotahist.db the
      quotes-engine tests patch data_sources.b3.cotahist.catalog onto.
 
 Run:  python -m pytest tests/webui -q
+(the parent conftest's dependency guard covers the FULL agent tree —
+tests/webui needs only its own chain, so a webui-only run in a lean
+environment can pass AGENT_TEST_NO_DEPGUARD=1 to skip it)
 """
 from __future__ import annotations
 

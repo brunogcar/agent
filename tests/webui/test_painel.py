@@ -1,34 +1,54 @@
-"""tests/webui/test_home.py — the Painel (home page) area.
+"""tests/webui/test_painel.py — the Painel (home page) area.
 
-The home page's every moving part, one section per surface:
+Every moving part of the home page: the ticker KPI cards (the
+snapshot window + the quotes_for fallback + the 52w range/spark), the
+macro KPIs, the ranking cards, the 💼 RESUMO / ⏸️ STOPPED / 🔥 HEATMAP
+portfolio cards, the ⚠️ Alertas surface, the market-snapshot
+degradation and the layout schema the settings box drives.
 
-  1. THE TICKER KPI CARDS — home.ticker_kpis drives the row (ANY
-     share-like instrument, order preserved, cleaned at read), the
-     quotes_for() fallback fills symbols the snapshot window missed,
-     the 52-week range + spark ride every card, the pos_52/volume
-     extras, and the default BOVA11/SMAL11/IVVB11 trio.
-  2. THE RANKING CARDS — the BDR twins (Maiores Altas/Quedas BDR, the
-     *34 universe, the liquidity gate, natives-only core cards), the
-     standardized "ticker - extra - price - %" row and the home.cards
-     select/order setting.
-  3. THE KPIs MACRO — home.kpis selects and orders the first set
-     (per-KPI degradation, the family engines stay lazy), the Mercado
-     families complete (the juros "mercado" twins + the ano
-     acumulados) and their degradation names each sync source.
-  4. THE PRICE PILL — every price on the Painel wears the Ações
-     26-range palette (the shared contract.price_pill builder).
-  5. THE MEMO + THE PAGES — the 60s payload memo busts on a settings
-     save, the ⚙️ manage button renders, and /webui/tools carries all
-     three family pills (Comparação + Screener + Backtest).
+[v2.1.12.1 manifest] absorbed: test_home.py (whole file) +
+test_v2110_round.py::TestNewCards (renamed TestPortfolioCards) + its
+_FixedEventsSvc helper. The per-round file is gone — the standing
+rule (INSTRUCTIONS.md §20: one file per AREA) holds again.
 
-Run:  python -m pytest tests/webui/test_home.py -v
-"""
+Run:  python -m pytest tests/webui/test_painel.py -v"""
+
 from __future__ import annotations
 
-from tests.webui.conftest import (  # noqa: F401
-    _fake_quotes_for, _fake_range_52w, _isolated_settings, _snap_fixture,
-)
 
+from tests.webui.conftest import _fake_quotes_for, _fake_range_52w, _isolated_settings, _snap_fixture
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_home.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_home.py — the Painel (home page) area.
+#
+# The home page's every moving part, one section per surface:
+#
+# 1. THE TICKER KPI CARDS — home.ticker_kpis drives the row (ANY
+# share-like instrument, order preserved, cleaned at read), the
+# quotes_for() fallback fills symbols the snapshot window missed,
+# the 52-week range + spark ride every card, the pos_52/volume
+# extras, and the default BOVA11/SMAL11/IVVB11 trio.
+# 2. THE RANKING CARDS — the BDR twins (Maiores Altas/Quedas BDR, the
+# *34 universe, the liquidity gate, natives-only core cards), the
+# standardized "ticker - extra - price - %" row and the home.cards
+# select/order setting.
+# 3. THE KPIs MACRO — home.kpis selects and orders the first set
+# (per-KPI degradation, the family engines stay lazy), the Mercado
+# families complete (the juros "mercado" twins + the ano
+# acumulados) and their degradation names each sync source.
+# 4. THE PRICE PILL — every price on the Painel wears the Ações
+# 26-range palette (the shared contract.price_pill builder).
+# 5. THE MEMO + THE PAGES — the 60s payload memo busts on a settings
+# save, the ⚙️ manage button renders, and /webui/tools carries all
+# three family pills (Comparação + Screener + Backtest).
+#
+# Run:  python -m pytest tests/webui/test_home.py -v
+# ══════════════════════════════════════════════════════════════════════════
 
 # ── 1. The ticker KPI cards ──────────────────────────────────────────────────
 
@@ -1732,3 +1752,120 @@ def test_v211_alert_walk_gated_by_the_layout(tmp_path, monkeypatch):
 # dividends DBs directly — the union's cotahist fallback has no reader
 # anymore). The v2.1.6 union rule itself stays pinned by the retired-ids
 # + seed contracts above.
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2110_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# THE 💼 RESUMO / ⏸️ STOPPED / 🔥 HEATMAP CARDS
+# ══════════════════════════════════════════════════════════════════════
+
+class TestPortfolioCards:
+    def test_portfolio_card_the_four_headlines(self, svc, tmp_path,
+                                               monkeypatch):
+        from tests.webui.conftest import _isolated_settings, _seed, _tx
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+        # 100 × R$ 10.00; day: prev 9.50 → +50; cash: no funds → 0
+        svc._test_quotes["PETR4"] = 10.00
+        svc._test_refdates["PETR4"] = "2026-12-05"
+        # [v2.1.11] the day/month reads own their OWN completeness now
+        # (openai 2.1): the quote fake carries a prev_close so the day
+        # result reads the honest +50 (the old code silently summed
+        # what it had); the month baseline reads the cotahist stub
+        # (not_synced) → the "Resultado ~1 mês" row discloses "—" with
+        # its own why instead of a partial sum.
+        import webui.services.portfolio as pfmod
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 10.00,
+                         "prev_close": 9.50, "refdate": "2026-12-05"}]})
+        # the card reads the module SINGLETON — point it at the fixture
+        # (the singleton's own quote cache outlives tests)
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        card = homemod.HomeService._portfolio_card()
+        assert card["key"] == "port"
+        assert card["port_kind"] is True
+        codes = [i["code"] for i in card["items"]]
+        assert codes == ["Patrimônio", "Resultado do dia",
+                         "Resultado ~1 mês", "Caixa disponível"]
+        assert card["items"][0]["value_br"] == "R$ 1.000,00"
+        assert card["items"][1]["value_br"] == "+R$ 50,00"
+        assert card["items"][1]["signed"] is True
+        # the month read DISCLOSES its own gap (no cotahist in the
+        # sandbox → no 21-pregões baseline) — never a partial sum
+        assert card["items"][2]["value_br"] == "—"
+        assert card["items"][3]["value_br"] == "R$ 0,00"
+
+    def test_portfolio_card_empty_without_a_book(self, tmp_path,
+                                                 monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        card = homemod.HomeService._portfolio_card()
+        assert card["key"] == "port"
+        assert card["items"] == []
+
+    def test_stopped_card_flags_the_stale_payer(self, tmp_path,
+                                                monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        from datetime import date, timedelta
+        # quarterly for 3 years, then 8 months of silence
+        events = []
+        base = date.today() - timedelta(days=1100)
+        for i in range(10):
+            ex = base + timedelta(days=90 * i)
+            events.append({"rate": 1.0,
+                           "ex_date": ex.isoformat(),
+                           "pay_date": ex.isoformat()})
+        monkeypatch.setattr(homemod, "_proventos_service",
+                            lambda: _FixedEventsSvc({"PETR4": events}))
+        monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                            staticmethod(lambda: {"PETR4"}),
+                            raising=False)
+        card = homemod.HomeService._div_stopped_card()
+        assert card["key"] == "div_stopped"
+        assert len(card["items"]) == 1
+        item = card["items"][0]
+        assert item["code"] == "PETR4"
+        assert "meses" in item["value_br"]
+        assert "cadência" in item["due_br"]
+        # a short history (< 2y) never flags (the coverage rule)
+        monkeypatch.setattr(homemod, "_proventos_service",
+                            lambda: _FixedEventsSvc(
+                                {"PETR4": events[:3]}))
+        card = homemod.HomeService._div_stopped_card()
+        assert card["items"] == []
+
+    def test_heatmap_card_rides_the_report(self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+
+        heat = {"years": ["2026"], "max": 120.0,
+                "cells": {"2026": [10.0] + [None] * 11}}
+        monkeypatch.setattr(
+            "webui.services.portfolio_provents.proventos_report",
+            lambda scope: {"kpis": [], "heatmap": heat})
+        card = homemod.HomeService._div_heat_card()
+        assert card["key"] == "div_heat"
+        assert card["heatmap"]["years"] == ["2026"]
+        assert card["heatmap"]["cells"]["2026"][0] == 10.0
+        assert card["heatmap"]["months"][0] == "jan"
+        assert "escuro" in card["note"]
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2110_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+class _FixedEventsSvc:
+    def __init__(self, by_ticker):
+        self.by_ticker = by_ticker
+
+    def events_for(self, tk, offline=False):
+        return list(self.by_ticker.get(tk, []))

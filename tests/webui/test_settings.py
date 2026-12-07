@@ -1,21 +1,48 @@
-"""tests/webui/test_settings.py — the settings layer (the ⚙️ box + the
-settings page).
+"""tests/webui/test_settings.py — the settings area (the ⚙️ box + the
+schema that drives the Painel's manage list): the list settings and
+their defaults, the portfolio income-goal + watch-targets shapes (the
+price+dir map), the ui.accent cookie contract + its per-theme
+palettes, and the settings wire selector.
 
-The schema that drives the Painel's manage box and the settings page's
-forms:
+[v2.1.12.1 manifest] absorbed: test_settings.py (the file this area
+keeps) + test_v2110_round.py::TestV2110Settings (renamed
+TestGoalWatchSettings) + test_v2112_round.py's settings-map method
+(now a standalone test) + test_half_ticker_round.py's two accent
+tests.
 
-  1. THE SCHEMA — the Painel's list settings (home.ticker_kpis /
-     home.cards / home.kpis) with the defaults the page opens on, and
-     the sync.auto_on_startup default ([v1.28.6 fix 1] ON — ITR/DFP/
-         FRE/IPE stay fresh without touching the button).
-  2. THE COERCION — the list type accepts the ⚙️ box's real list OR the
-     settings page's comma/space string; dedupes, caps at 40, keeps
-     order.
+Run:  python -m pytest tests/webui/test_settings.py -v"""
 
-Run:  python -m pytest tests/webui/test_settings.py -v
-"""
 from __future__ import annotations
 
+import re
+
+from tests.webui.conftest import REPO
+
+_CSS = (REPO / "webui" / "static" / "css" / "app.css").read_text(encoding="utf-8")
+_BASE = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_settings.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_settings.py — the settings layer (the ⚙️ box + the
+# settings page).
+#
+# The schema that drives the Painel's manage box and the settings page's
+# forms:
+#
+# 1. THE SCHEMA — the Painel's list settings (home.ticker_kpis /
+# home.cards / home.kpis) with the defaults the page opens on, and
+# the sync.auto_on_startup default ([v1.28.6 fix 1] ON — ITR/DFP/
+# FRE/IPE stay fresh without touching the button).
+# 2. THE COERCION — the list type accepts the ⚙️ box's real list OR the
+# settings page's comma/space string; dedupes, caps at 40, keeps
+# order.
+#
+# Run:  python -m pytest tests/webui/test_settings.py -v
+# ══════════════════════════════════════════════════════════════════════════
 
 # ── 1. The schema ────────────────────────────────────────────────────────────
 
@@ -310,3 +337,118 @@ def test_v2116_layout_roundtrip_keeps_empty_height_and_opts(tmp_path, monkeypatc
     out4 = res4["values"]["painel.layout"]
     assert out4[0]["opts"] == {"rows": 9}
     assert out4[0]["height"] == 4.5
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2110_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# THE SETTINGS KEYS (the map type + the goal number)
+# ══════════════════════════════════════════════════════════════════════
+
+class TestGoalWatchSettings:
+    def test_income_goal_number(self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        _isolated_settings(tmp_path, monkeypatch)
+        from webui.services.settings import SettingsService
+        ss = SettingsService()
+        assert ss.get("portfolio.income_goal", 0) == 0
+        res = ss.update({"portfolio.income_goal": 1000})
+        assert res["ok"], res.get("errors")
+        assert ss.get("portfolio.income_goal") == 1000
+        # junk refuses to save
+        bad = ss.update({"portfolio.income_goal": -5})
+        assert not bad["ok"]
+
+    def test_watch_targets_map(self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        _isolated_settings(tmp_path, monkeypatch)
+        from webui.services.settings import SettingsService
+        ss = SettingsService()
+        # a real dict rides verbatim (the table's per-cell edit)
+        res = ss.update({"portfolio.watch_targets": {
+            "PETR4": 38.5, "VALE3": 62.0}})
+        assert res["ok"], res.get("errors")
+        assert ss.get("portfolio.watch_targets") == {
+            "PETR4": 38.5, "VALE3": 62.0}
+        # the settings-page fallback: a compact string — pairs split on
+        # ;/newline (NOT the comma — the pt-BR decimal rides it)
+        res = ss.update(
+            {"portfolio.watch_targets": "petr4: 40; bova11: 129,90"})
+        assert res["ok"], res.get("errors")
+        assert ss.get("portfolio.watch_targets") == {
+            "PETR4": 40.0, "BOVA11": 129.9}
+        # junk cells DROP individually (never fail the whole save)
+        res = ss.update({"portfolio.watch_targets": {
+            "PETR4": 41.0, "BAD!": 5, "VALE3": "not-a-number"}})
+        assert res["ok"], res.get("errors")
+        assert ss.get("portfolio.watch_targets") == {
+            "PETR4": 41.0}
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_half_ticker_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ── 3. The roadmap's accent color ────────────────────────────────────────────
+
+def test_accent_setting_schema_and_cookie():
+    """ui.accent rides the ui.theme cookie contract: the SCHEMA select,
+    the GET seed + the PUT Set-Cookie, the pages.py read + the
+    base.html attr, the app.css per-theme palettes."""
+    from webui.services.settings import SCHEMA, _SCHEMA_BY_KEY
+    spec = _SCHEMA_BY_KEY.get("ui.accent")
+    assert spec, "ui.accent missing from the settings schema"
+    assert spec["type"] == "select"
+    assert [o["value"] for o in spec["options"]] == [
+        "teal", "blue", "violet", "orange"]
+    routes = (REPO / "webui" / "routes" / "system.py").read_text(encoding="utf-8")
+    assert 'request.cookies.get("webui_accent", "teal")' in routes
+    assert 'set_cookie("webui_accent"' in routes
+    pages = (REPO / "webui" / "routes" / "pages.py").read_text(encoding="utf-8")
+    assert 'request.cookies.get("webui_accent", "teal")' in pages
+    assert 'data-accent="{{ accent or \'teal\' }}"' in _BASE
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_half_ticker_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+def test_accent_css_palettes():
+    """The per-theme accent overrides: --brand/--accent/--brand-dim for
+    blue/violet/orange × light/dark (teal = the base themes, no
+    override needed)."""
+    for theme in ("light", "dark"):
+        for accent in ("blue", "violet", "orange"):
+            rule = f'[data-theme="{theme}"][data-accent="{accent}"]'
+            block = re.search(re.escape(rule) + r"\s*\{[^}]*\}", _CSS)
+            assert block, f"{rule} block missing from app.css"
+            for var in ("--brand:", "--accent:", "--brand-dim:"):
+                assert var in block.group(0)
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2112_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ── the watch-targets settings shape (v2.1.12) ──
+
+def test_settings_map_accepts_the_price_dir_shape(tmp_path, monkeypatch):
+    from tests.webui.conftest import _isolated_settings
+    from webui.services.settings import SettingsService
+    _isolated_settings(tmp_path, monkeypatch)
+    ss = SettingsService()
+    assert ss.update({"portfolio.watch_targets": {
+        "PETR4": {"price": 30.0, "dir": "abaixo"},
+        "VALE3": {"price": 62.5, "dir": "acima"},
+        "BOVA11": 129.9,                    # legacy shape stays
+    }})["ok"]
+    got = ss.get("portfolio.watch_targets")
+    assert got["PETR4"] == {"price": 30.0, "dir": "abaixo"}
+    assert got["VALE3"] == {"price": 62.5, "dir": "acima"}
+    assert got["BOVA11"] == 129.9

@@ -1,61 +1,76 @@
-"""tests/webui/test_nota_import.py — the nota-import regression suite.
+"""tests/webui/test_carteira_operacoes.py — the operations area (how
+transactions ENTER the ledger): the nota import ("an import is just
+many txs born together" — every number HAND-COMPUTED from synthetic
+notas) + the 🔁 agendamentos (the monthly Movimentação/Transação
+rules, their materializer and the ➕ Transação price-for-date
+lookup).
 
-[v1.22.2] "An import is just many txs born together" — and the money
-engine never takes unverified numbers. Every value here is
-HAND-COMPUTED from synthetic notas (fictional client/broker/CNPJ — no
-real PDF ships in the repo); if a refactor changes any number, the
-test fails before the user's portfolio does.
+[v2.1.12.1 manifest] absorbed: test_nota_import.py +
+test_recurrence.py (whole files).
 
-Coverage:
-  1.  XP layout: tickers mid-spec, obs strip (@/#/D), fees total,
-      client (name line + "CPF/CNPJ"), Conta XP
-  2.  Fee allocation: pro-rata by value, cent-exact Σ == nota total
-      (largest-remainder apportionment, hand-computed to the cent)
-  3.  B3 model: specs WITHOUT ticker → needs_mapping + suggestions,
-      client line "<código> NOME <cpf>"
-  4.  BTG layout: ticker-first spec, IRRF row parsed (0,005%)
-  5.  br_to_float strictness ("1.234"=1234 · "8,83"=8,83 · "12.5"=None)
-  6.  Unsupported market (OPCOES) excluded + warned; qty×price≠value
-      line refused + warned
-  7.  Fractional: KLBN4F → ticker_base KLBN4 (merge option)
-  8.  Not-a-nota → clear PT-BR error (never an empty success)
-  9.  import_nota: bulk single save, note tag "NC …", dedup key
-      (cnpj+nº+pregão) — the SAME nota in TWO layouts is a duplicate
-  10. All-or-nothing: one bad trade row → per-row PT-BR errors, store
-      untouched (count before == count after)
-  11. undo_import: removes exactly the nota's txs; a manually-deleted
-      tx shows in the alive counter; undo of unknown id → 404 shape
-  12. HTTP surface: preview 400 on garbage b64, CSRF 403 on cross-site
-      commit, GET /ir scope validation
-  13. [v2.0.11 fix 1] planilha parse: the user's exact uploaded CSV
-      format ("Ticket, Data Compra, Quantidade, Valor Compra", "R$ x,xx")
-  14. planilha .xlsx: native date/numeric cells + the Operação column
-      flipping rows to sells
-  15. planilha synonyms + ';' delimiter + EN decimal + per-row errors
-      with sheet line numbers (bad ticker/date/qty)
-  16. planilha refuse-the-unparseable: no header, no price column,
-      not-base64
-  17. import_spreadsheet: one atomic save, "planilha …" note tag,
-      same-file dedup (409), undo removes the whole import
-  18. import_spreadsheet all-or-nothing + a sell row booking a short
-      (the engine's signed-qty contract, same as the manual form)
+Run:  python -m pytest tests/webui/test_carteira_operacoes.py -v"""
 
-Run:  python -m pytest tests/webui/test_nota_import.py -v
-"""
 from __future__ import annotations
 
-import sys
+from datetime import date, timedelta
 from pathlib import Path
-
+from webui.services.nota_import import br_to_float, parse_nota_text
+from webui.services.portfolio import PortfolioService
 import pytest
+import webui.services.portfolio as pfmod
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.webui.conftest import _seed, _tx
 
-import webui.services.portfolio as pfmod            # noqa: E402
-from webui.services.portfolio import PortfolioService  # noqa: E402
-from webui.services.nota_import import (             # noqa: E402
-    br_to_float, parse_nota_text)
 
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_nota_import.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_nota_import.py — the nota-import regression suite.
+#
+# [v1.22.2] "An import is just many txs born together" — and the money
+# engine never takes unverified numbers. Every value here is
+# HAND-COMPUTED from synthetic notas (fictional client/broker/CNPJ — no
+# real PDF ships in the repo); if a refactor changes any number, the
+# test fails before the user's portfolio does.
+#
+# Coverage:
+# 1.  XP layout: tickers mid-spec, obs strip (@/#/D), fees total,
+# client (name line + "CPF/CNPJ"), Conta XP
+# 2.  Fee allocation: pro-rata by value, cent-exact Σ == nota total
+# (largest-remainder apportionment, hand-computed to the cent)
+# 3.  B3 model: specs WITHOUT ticker → needs_mapping + suggestions,
+# client line "<código> NOME <cpf>"
+# 4.  BTG layout: ticker-first spec, IRRF row parsed (0,005%)
+# 5.  br_to_float strictness ("1.234"=1234 · "8,83"=8,83 · "12.5"=None)
+# 6.  Unsupported market (OPCOES) excluded + warned; qty×price≠value
+# line refused + warned
+# 7.  Fractional: KLBN4F → ticker_base KLBN4 (merge option)
+# 8.  Not-a-nota → clear PT-BR error (never an empty success)
+# 9.  import_nota: bulk single save, note tag "NC …", dedup key
+# (cnpj+nº+pregão) — the SAME nota in TWO layouts is a duplicate
+# 10. All-or-nothing: one bad trade row → per-row PT-BR errors, store
+# untouched (count before == count after)
+# 11. undo_import: removes exactly the nota's txs; a manually-deleted
+# tx shows in the alive counter; undo of unknown id → 404 shape
+# 12. HTTP surface: preview 400 on garbage b64, CSRF 403 on cross-site
+# commit, GET /ir scope validation
+# 13. [v2.0.11 fix 1] planilha parse: the user's exact uploaded CSV
+# format ("Ticket, Data Compra, Quantidade, Valor Compra", "R$ x,xx")
+# 14. planilha .xlsx: native date/numeric cells + the Operação column
+# flipping rows to sells
+# 15. planilha synonyms + ';' delimiter + EN decimal + per-row errors
+# with sheet line numbers (bad ticker/date/qty)
+# 16. planilha refuse-the-unparseable: no header, no price column,
+# not-base64
+# 17. import_spreadsheet: one atomic save, "planilha …" note tag,
+# same-file dedup (409), undo removes the whole import
+# 18. import_spreadsheet all-or-nothing + a sell row booking a short
+# (the engine's signed-qty contract, same as the manual form)
+#
+# Run:  python -m pytest tests/webui/test_nota_import.py -v
+# ══════════════════════════════════════════════════════════════════════════
 
 # ── fixtures (synthetic notas — fictional people, real grammar) ──────────────
 
@@ -116,7 +131,7 @@ Líquido para 13/02/2026 27.890,44 C
 
 
 @pytest.fixture()
-def svc(tmp_path, monkeypatch):
+def nota_svc(tmp_path, monkeypatch):
     from core.config import cfg
     monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
     monkeypatch.setattr(pfmod, "_quotes_for",
@@ -127,9 +142,9 @@ def svc(tmp_path, monkeypatch):
     return s
 
 
-def _seed(svc, name="Teste"):
-    u = svc.create_user({"name": name})
-    a = svc.create_account({"user_id": u["user"]["id"], "name": "Principal",
+def _seed_nota(nota_svc, name="Teste"):
+    u = nota_svc.create_user({"name": name})
+    a = nota_svc.create_account({"user_id": u["user"]["id"], "name": "Principal",
                             "broker": "XP"})
     return u["user"]["id"], a["account"]["id"]
 
@@ -262,19 +277,19 @@ def _trades_from_preview(p, mapping=None):
              "fees": t["fees"], "date": p["pregao"]} for t in p["trades"]]
 
 
-def test_import_and_dedup_two_layouts(svc):
-    _, aid = _seed(svc)
+def test_import_and_dedup_two_layouts(nota_svc):
+    _, aid = _seed_nota(nota_svc)
     p = parse_nota_text(XP_NOTA)
     body = {"account_id": aid, "broker": "Corretora Teste",
             "broker_cnpj": p["broker_cnpj"], "nota": p["nota"],
             "pregao": p["pregao"], "fees_total": p["fees_total"],
             "trades": _trades_from_preview(p)}
-    r = svc.import_nota(body)
+    r = nota_svc.import_nota(body)
     assert r["ok"], r
     assert r["created"] == 4
 
     # every imported tx carries the NC traceability tag
-    txs = svc._snapshot()["txs"]
+    txs = nota_svc._snapshot()["txs"]
     assert len(txs) == 4
     assert all(t["note"].startswith("NC 987654321 ·") for t in txs)
     # PM blend check: fees entered the custo médio (HAPV3)
@@ -287,25 +302,25 @@ def test_import_and_dedup_two_layouts(svc):
              "broker_cnpj": "11.222.333/0001-44",   # same broker as XP nota
              "nota": "987654321", "pregao": "2026-03-05",
              "trades": _trades_from_preview(p2, {"VISTA|HAPVIDA ON NM": "HAPV3"})}
-    r2 = svc.import_nota(body2)
+    r2 = nota_svc.import_nota(body2)
     assert r2.get("status") == 409 and "já foi importada" in r2["_error"]
-    assert len(svc._snapshot()["txs"]) == 4      # nothing added
+    assert len(nota_svc._snapshot()["txs"]) == 4      # nothing added
 
     # dedup pre-check agrees (the preview banner)
-    d = svc.nota_dedup_status("11.222.333/0001-44", "987654321",
+    d = nota_svc.nota_dedup_status("11.222.333/0001-44", "987654321",
                               "2026-03-05")
     assert d["imported"] is True and d["existing"]["nota"] == "987654321"
 
 
 # ── 10. all-or-nothing validation ────────────────────────────────────────────
 
-def test_import_all_or_nothing(svc):
-    _, aid = _seed(svc)
+def test_import_all_or_nothing(nota_svc):
+    _, aid = _seed_nota(nota_svc)
     p = parse_nota_text(XP_NOTA)
     trades = _trades_from_preview(p)
     trades[2]["ticker"] = "não-é-ticker"        # row 2: KLBN4F broken
     trades[3]["price"] = -1                     # row 3: negative price
-    r = svc.import_nota({"account_id": aid, "broker": "X",
+    r = nota_svc.import_nota({"account_id": aid, "broker": "X",
                          "broker_cnpj": "11.222.333/0001-44", "nota": "1",
                          "pregao": "2026-03-05", "trades": trades})
     assert r["ok"] is False
@@ -313,15 +328,15 @@ def test_import_all_or_nothing(svc):
     assert "Ticker inválido" in errs["2"]["ticker"]
     assert "negativo" in errs["3"]["price"]
     # NOTHING was written (the store is untouched)
-    assert svc._snapshot()["txs"] == []
+    assert nota_svc._snapshot()["txs"] == []
 
 
 # ── 11. undo ─────────────────────────────────────────────────────────────────
 
-def test_undo_import(svc):
-    _, aid = _seed(svc)
+def test_undo_import(nota_svc):
+    _, aid = _seed_nota(nota_svc)
     p = parse_nota_text(XP_NOTA)
-    r = svc.import_nota({"account_id": aid, "broker": "Corretora Teste",
+    r = nota_svc.import_nota({"account_id": aid, "broker": "Corretora Teste",
                          "broker_cnpj": p["broker_cnpj"], "nota": p["nota"],
                          "pregao": p["pregao"], "fees_total": p["fees_total"],
                          "trades": _trades_from_preview(p)})
@@ -329,19 +344,19 @@ def test_undo_import(svc):
     nota_id = r["nota_id"]
 
     # manually delete ONE imported tx → the registry's alive counter drops
-    txs = svc._snapshot()["txs"]
-    svc.delete_tx(txs[0]["id"])
-    reg = svc.notas_registry(aid)["notas"]
+    txs = nota_svc._snapshot()["txs"]
+    nota_svc.delete_tx(txs[0]["id"])
+    reg = nota_svc.notas_registry(aid)["notas"]
     assert reg[0]["alive"] == 3 and reg[0]["trade_count"] == 4
 
     # undo removes the remaining 3 + the registry row
-    r2 = svc.undo_import(nota_id)
+    r2 = nota_svc.undo_import(nota_id)
     assert r2["ok"] and r2["removed"] == 3
-    assert svc._snapshot()["txs"] == []
-    assert svc.notas_registry(aid)["notas"] == []
+    assert nota_svc._snapshot()["txs"] == []
+    assert nota_svc.notas_registry(aid)["notas"] == []
 
     # unknown nota → the 404 shape
-    r3 = svc.undo_import("deadbeef01")
+    r3 = nota_svc.undo_import("deadbeef01")
     assert r3.get("status") == 404
 
 
@@ -545,42 +560,42 @@ def test_sheet_parse_refuses_the_unparseable():
     assert r["ok"] is False
 
 
-def test_sheet_commit_dedup_and_undo(svc):
+def test_sheet_commit_dedup_and_undo(nota_svc):
     """The commit: all rows land as one atomic save, the nota tag rides
     ("planilha …"), the SAME file is refused (409), undo removes them
     all at once."""
     from webui.services.sheet_import import preview_spreadsheet
-    _, aid = _seed(svc)
+    _, aid = _seed_nota(nota_svc)
     p = preview_spreadsheet(_b64(USER_CSV.encode("utf-8")),
                             "Transaçoes.csv")
     rows = [{"ticker": r["ticker"], "type": r["type"],
              "quantity": r["quantity"], "price": r["price"],
              "fees": r["fees"], "date": r["date"]}
             for r in p["rows"] if "error" not in r]
-    r = svc.import_spreadsheet({"account_id": aid,
+    r = nota_svc.import_spreadsheet({"account_id": aid,
                                  "file_name": "Transaçoes.csv",
                                  "rows": rows})
     assert r["ok"], r
     assert r["created"] == 4
-    txs = svc._snapshot()["txs"]
+    txs = nota_svc._snapshot()["txs"]
     assert len(txs) == 4
     assert all(t["note"].startswith("planilha Transaçoes.csv")
                for t in txs)
     # the same file again → 409 duplicate, nothing added
-    r2 = svc.import_spreadsheet({"account_id": aid,
+    r2 = nota_svc.import_spreadsheet({"account_id": aid,
                                  "file_name": "Transaçoes.csv",
                                  "rows": rows})
     assert r2.get("status") == 409 and "já foi importada" in r2["_error"]
-    assert len(svc._snapshot()["txs"]) == 4
+    assert len(nota_svc._snapshot()["txs"]) == 4
     # undo removes the whole import in one shot
-    r3 = svc.undo_import(r["nota_id"])
+    r3 = nota_svc.undo_import(r["nota_id"])
     assert r3["ok"] and r3["removed"] == 4
-    assert len(svc._snapshot()["txs"]) == 0
+    assert len(nota_svc._snapshot()["txs"]) == 0
 
 
-def test_sheet_commit_all_or_nothing(svc):
+def test_sheet_commit_all_or_nothing(nota_svc):
     """One bad row → per-row PT-BR error, the store untouched."""
-    _, aid = _seed(svc)
+    _, aid = _seed_nota(nota_svc)
     rows = [
         {"ticker": "PETR4", "type": "buy", "quantity": 10,
          "price": 38.5, "fees": 0, "date": "2026-01-05"},
@@ -589,27 +604,27 @@ def test_sheet_commit_all_or_nothing(svc):
         {"ticker": "PETR4", "type": "buy", "quantity": 10,
          "price": 38.5, "fees": 0, "date": "2099-01-01"},   # future
     ]
-    before = len(svc._snapshot()["txs"])
-    r = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+    before = len(nota_svc._snapshot()["txs"])
+    r = nota_svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
                                 "rows": rows})
     assert r["ok"] is False
     errs = r["errors"]["rows"]
     assert "ticker" in errs["1"]
     assert "data" in errs["2"].get("date", "")
-    assert len(svc._snapshot()["txs"]) == before      # nothing written
+    assert len(nota_svc._snapshot()["txs"]) == before      # nothing written
     # a bad account id is a hard error, not a per-row one
-    r2 = svc.import_spreadsheet({"account_id": "zzz",
+    r2 = nota_svc.import_spreadsheet({"account_id": "zzz",
                                  "file_name": "f.csv", "rows": rows[:1]})
     assert r2["ok"] is False and "conta" in r2["_error"]
 
 
-def test_sheet_commit_sell_side_books_a_short(svc):
+def test_sheet_commit_sell_side_books_a_short(nota_svc):
     """A planilha sell on an empty book COMMITS as a short (the engine
     supports shorts — v2.0.10's signed-qty round; the parse defaults to
     buys, but an Operação 'Venda' row rides the sell path through the
     SAME _validate_tx a manual sell rides)."""
     from webui.services.sheet_import import preview_spreadsheet
-    _, aid = _seed(svc)
+    _, aid = _seed_nota(nota_svc)
     csv_txt = ("Ticket,Data Compra,Quantidade,Valor Compra,Operação\n"
                "PETR4,05/01/2026,100,\"R$ 38,50\",Venda\n")
     p = preview_spreadsheet(_b64(csv_txt.encode("utf-8")), "v.csv")
@@ -618,10 +633,10 @@ def test_sheet_commit_sell_side_books_a_short(svc):
              "quantity": r["quantity"], "price": r["price"],
              "fees": r["fees"], "date": r["date"]}
             for r in p["rows"] if "error" not in r]
-    r = svc.import_spreadsheet({"account_id": aid, "file_name": "v.csv",
+    r = nota_svc.import_spreadsheet({"account_id": aid, "file_name": "v.csv",
                                 "rows": rows})
     assert r["ok"], r
-    txs = svc._snapshot()["txs"]
+    txs = nota_svc._snapshot()["txs"]
     assert len(txs) == 1 and txs[0]["type"] == "sell"
     assert txs[0]["ticker"] == "PETR4" and txs[0]["price"] == 38.5
 
@@ -706,7 +721,7 @@ def test_sheet_parse_fractional_qty_previews_what_books():
     assert by_tk["SMAL11"]["qty_br"] == "10,25"
 
 
-def test_sheet_commit_corrected_file_same_name_is_accepted(svc):
+def test_sheet_commit_corrected_file_same_name_is_accepted(nota_svc):
     """[v2.0.13] The dedup key is CONTENT-AWARE (mistral D-B1): the
     preview's own banner says "corrija a planilha e reenvie para
     importá-las" — the old filename-only key refused that exact path.
@@ -722,48 +737,48 @@ def test_sheet_commit_corrected_file_same_name_is_accepted(svc):
     counts them), only genuinely NEW rows book, and the prior nota row
     GAINS them (one file = one ↩️ Desfazer). A fee-only "correction"
     keeps the fingerprint → not a new trade → "nenhuma linha nova"."""
-    _, aid = _seed(svc)
+    _, aid = _seed_nota(nota_svc)
     rows = [
         {"ticker": "PETR4", "type": "buy", "quantity": 10,
          "price": 38.5, "fees": 1.5, "date": "2026-01-05"},
         {"ticker": "BOVA11", "type": "buy", "quantity": 5,
          "price": 100.0, "fees": 2.3, "date": "2026-02-05"},
     ]
-    r = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+    r = nota_svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
                                 "rows": rows})
     assert r["ok"], r
     assert r["skipped_already"] == 0
     # the nota registry row: the REAL fees sum (1,5 + 2,3 = 3,80) +
     # the content hash the 409 gate reads
-    nota = next(n for n in svc._snapshot()["notas"]
+    nota = next(n for n in nota_svc._snapshot()["notas"]
                 if n["nota"] == "f.csv")
     assert nota["fees_total"] == 3.8
     assert nota["content_hash"] and len(nota["content_hash"]) == 10
     assert nota["pregao"] == ""            # the Pregão column stays "—"
     # the SAME content again → 409, nothing added
-    r2 = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+    r2 = nota_svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
                                  "rows": rows})
     assert r2.get("status") == 409
     # a FEE-ONLY change is not a new trade — same fingerprint, every
     # row already booked → the honest 409 (undo to redo it)
     rows_fee_fix = [dict(rows[0], fees=1.55), rows[1]]
-    r3 = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+    r3 = nota_svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
                                  "rows": rows_fee_fix})
     assert r3.get("status") == 409
     assert "Nenhuma linha nova" in r3["_error"]
-    assert len(svc._snapshot()["txs"]) == 2
+    assert len(nota_svc._snapshot()["txs"]) == 2
     # the CORRECTED file that adds the FIXED ROW (the preview's error
     # row, now valid — claude 1's scenario: 3 good + 1 fixed): the 2
     # repeats skip, the new row books, qty stays HONEST (no 200)
     fixed_row = {"ticker": "VALE3", "type": "buy", "quantity": 20,
                  "price": 60.0, "fees": 0.9, "date": "2026-01-06"}
     rows_fixed = rows + [fixed_row]
-    r4 = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+    r4 = nota_svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
                                  "rows": rows_fixed})
     assert r4["ok"], r4
     assert r4["created"] == 1                  # only the fixed row
     assert r4["skipped_already"] == 2           # the 2 repeats skipped
-    snap = svc._snapshot()
+    snap = nota_svc._snapshot()
     assert len(snap["txs"]) == 3                # NOT 5 — no double-booking
     petr_qty = [t for t in snap["txs"] if t["ticker"] == "PETR4"]
     assert len(petr_qty) == 1 and petr_qty[0]["quantity"] == 10
@@ -774,26 +789,26 @@ def test_sheet_commit_corrected_file_same_name_is_accepted(svc):
     assert notas[0]["trade_count"] == 3
     assert notas[0]["fees_total"] == round(3.8 + 0.9, 2)
     # and the same corrected payload again → 409 (all rows booked)
-    r5 = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+    r5 = nota_svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
                                  "rows": rows_fixed})
     assert r5.get("status") == 409
 
     # openai 1's LEGACY hole: a nota with NO content_hash (a v2.0.11/
     # 2.0.12 import) used to 409 every replacement. Per-row dedup reads
     # its tx_ids — the repeats skip, a genuinely new row books.
-    snap = svc._snapshot()
+    snap = nota_svc._snapshot()
     legacy_nota = next(n for n in snap["notas"] if n["nota"] == "f.csv")
     # (direct store edit through the service's own lock)
-    with svc._lock:
-        st = svc._store
+    with nota_svc._lock:
+        st = nota_svc._store
         for n in st["notas"]:
             if n["id"] == legacy_nota["id"]:
                 n["content_hash"] = None
-        svc._save()
+        nota_svc._save()
     rows_grown = rows_fixed + [
         {"ticker": "PRIO3", "type": "buy", "quantity": 30,
          "price": 45.0, "fees": 0.5, "date": "2026-01-07"}]
-    r6 = svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
+    r6 = nota_svc.import_spreadsheet({"account_id": aid, "file_name": "f.csv",
                                  "rows": rows_grown})
     assert r6["ok"], r6                 # legacy hash ≠ eternal 409
     assert r6["created"] == 1
@@ -933,7 +948,7 @@ def test_sheet_preview_carries_the_fees_column_and_sum():
 # ── [v2.0.15] the corrected-re-import collision + the commit-error
 # sheet line + the sub-unit decimal guard ─────────────────────────────────
 
-def test_v2015_corrected_reimport_same_key_refused(svc):
+def test_v2015_corrected_reimport_same_key_refused(nota_svc):
     """[v2.0.15] deepseek 1 — the CORRECTED-RE-IMPORT double-book: the
     per-row fingerprint keys qty+price, so a broker-fixed row (same
     ticker/type/DATE, different qty or price) read as NEW and booked
@@ -942,50 +957,50 @@ def test_v2015_corrected_reimport_same_key_refused(svc):
     date) with a booked row but differs on qty/price is now REFUSED
     with the prior nota named — the position stays honest until the
     user ↩️ Desfaz or renames the file."""
-    _, aid = _seed(svc)
+    _, aid = _seed_nota(nota_svc)
     rows = [{"ticker": "PETR4", "type": "buy", "quantity": 100,
              "price": 38.5, "fees": 1.0, "date": "2026-01-05"}]
-    r = svc.import_spreadsheet({"account_id": aid, "file_name": "jan.csv",
+    r = nota_svc.import_spreadsheet({"account_id": aid, "file_name": "jan.csv",
                                 "rows": rows})
     assert r["ok"], r
     # the broker re-sends the SAME file with the qty FIXED (100 → 150):
     # same key (PETR4, buy, 2026-01-05), different fingerprint → refused
     corrected = [{"ticker": "PETR4", "type": "buy", "quantity": 150,
                   "price": 38.5, "fees": 1.0, "date": "2026-01-05"}]
-    r2 = svc.import_spreadsheet({"account_id": aid,
+    r2 = nota_svc.import_spreadsheet({"account_id": aid,
                                  "file_name": "jan.csv",
                                  "rows": corrected})
     assert r2.get("status") == 409
     assert "CORREÇÃO" in r2["_error"] or "correção" in r2["_error"]
     assert "jan.csv" in r2["_error"]
     # the book is UNTOUCHED (no 250 double-book)
-    txs = svc._snapshot()["txs"]
+    txs = nota_svc._snapshot()["txs"]
     assert len(txs) == 1
     assert txs[0]["quantity"] == 100
     # a genuinely NEW same-day buy under ANOTHER filename books fine
     # (cross-file same-day buys were never the dedup's business)
-    r3 = svc.import_spreadsheet({"account_id": aid,
+    r3 = nota_svc.import_spreadsheet({"account_id": aid,
                                  "file_name": "tarde.csv",
                                  "rows": corrected})
     assert r3["ok"], r3
-    assert len(svc._snapshot()["txs"]) == 2
+    assert len(nota_svc._snapshot()["txs"]) == 2
 
 
-def test_v2015_commit_error_carries_its_sheet_line(svc):
+def test_v2015_commit_error_carries_its_sheet_line(nota_svc):
     """[v2.0.15] openai 2 — the commit error NAMES the real sheet line:
     the commit's index space is the FILTERED payload (post-dedup), so
     index math against the preview's unfiltered OK rows pointed at the
     wrong row. The error now carries "_sheet_line" (the preview row's
     own 1-based line)."""
-    _, aid = _seed(svc)
+    _, aid = _seed_nota(nota_svc)
     # book one buy so the dedup filters the FIRST row of a 2-row re-send
-    svc.import_spreadsheet({"account_id": aid, "file_name": "a.csv", "rows": [
+    nota_svc.import_spreadsheet({"account_id": aid, "file_name": "a.csv", "rows": [
         {"ticker": "PETR4", "type": "buy", "quantity": 10,
          "price": 38.5, "fees": 0, "date": "2026-01-05"}]})
     # re-send: row A (already booked → deduped away) + row B (a negative
     # price — fails the commit's own re-validation, the client is never
     # trusted) carrying sheet line 4
-    r = svc.import_spreadsheet({
+    r = nota_svc.import_spreadsheet({
         "account_id": aid, "file_name": "a.csv", "rows": [
             {"ticker": "PETR4", "type": "buy", "quantity": 10,
              "price": 38.5, "fees": 0, "date": "2026-01-05", "line": 2},
@@ -1045,25 +1060,25 @@ def test_v2016_both_separators_rightmost_is_decimal():
     assert _clean_price("12.345,67") == 12345.67
 
 
-def test_v2016_collision_409_lists_every_booked_pair(svc):
+def test_v2016_collision_409_lists_every_booked_pair(nota_svc):
     """[v2.0.16] mistral G-O2 — a real nota can hold TWO same-day buys
     of the same ticker at different prices; the corrected-re-import 409
     used to name only sorted(...)[0] ("livro tem 100 @ 10,5") while the
     book also holds 200 @ 10,8. ALL the key's booked pairs ride the
     message now."""
-    _, aid = _seed(svc)
+    _, aid = _seed_nota(nota_svc)
     rows = [
         {"ticker": "PETR4", "type": "buy", "quantity": 100,
          "price": 10.5, "fees": 0, "date": "2026-01-05"},
         {"ticker": "PETR4", "type": "buy", "quantity": 200,
          "price": 10.8, "fees": 0, "date": "2026-01-05"},
     ]
-    r = svc.import_spreadsheet({"account_id": aid, "file_name": "d.csv",
+    r = nota_svc.import_spreadsheet({"account_id": aid, "file_name": "d.csv",
                                 "rows": rows})
     assert r["ok"], r
     # the corrected re-send (same key, different qty/price) → the 409
     # names BOTH booked pairs
-    r2 = svc.import_spreadsheet({"account_id": aid, "file_name": "d.csv",
+    r2 = nota_svc.import_spreadsheet({"account_id": aid, "file_name": "d.csv",
                                  "rows": [
         {"ticker": "PETR4", "type": "buy", "quantity": 150,
          "price": 10.5, "fees": 0, "date": "2026-01-05"}]})
@@ -1075,22 +1090,22 @@ def test_v2016_collision_409_lists_every_booked_pair(svc):
     assert "transacoes-tarde.csv" in r2["_error"]
 
 
-def test_v2017_collision_409_names_every_key(svc):
+def test_v2017_collision_409_names_every_key(nota_svc):
     """[v2.0.17] openai 4 — the 409 message names EVERY conflicting
     (ticker, type, date) key: the old [:3] cap lumped the rest into
     "(+N outra(s))" — a corrected file with 4 conflicting keys left the
     4th ticker unnamed, and this message IS the UX of the refusal (the
     user decides rename-vs-split from it)."""
-    _, aid = _seed(svc)
+    _, aid = _seed_nota(nota_svc)
     op_day = "2026-01-05"
     rows = [{"ticker": tk, "type": "buy", "quantity": 100,
              "price": 10.0, "fees": 0, "date": op_day}
             for tk in ("PETR4", "VALE3", "ITUB4", "BBDC4")]
-    r = svc.import_spreadsheet({"account_id": aid, "file_name": "d.csv",
+    r = nota_svc.import_spreadsheet({"account_id": aid, "file_name": "d.csv",
                                 "rows": rows})
     assert r["ok"], r
     # the corrected re-send: same 4 keys, ALL quantities different
-    r2 = svc.import_spreadsheet({
+    r2 = nota_svc.import_spreadsheet({
         "account_id": aid, "file_name": "d.csv",
         "rows": [{"ticker": tk, "type": "buy", "quantity": 150,
                   "price": 10.0, "fees": 0, "date": op_day}
@@ -1105,3 +1120,670 @@ def test_v2017_collision_409_names_every_key(svc):
     assert "4 chaves em conflito" in r2["_error"]
     # the per-key booked pair rides each entry (all pairs, one per key)
     assert r2["_error"].count("livro tem 100 @ 10") == 4
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_recurrence.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_recurrence.py — the 🔁 agendamentos area (the
+# monthly Movimentação/Transação rules, their materializer and the ➕
+# Transação price-for-date lookup).
+#
+# [v2.0.11] The DISSOLUTION round (the user's standing rule: no generic
+# per-round test files — one file per AREA): the v2.0.10 recurrence tests
+# that lived in test_review_round3.py move to their ONE topical home,
+# merged with this round's hardening:
+#
+# - CRUD + validation (day of month, price modes, the honest clamp
+# message), materialization at the occurrence's OWN date, the
+# last_done idempotency, the missed-days catch-up, the end_date stop
+# - market/fixed price modes; the public rows (next_date, day_label,
+# active) + the state() list
+# - price_for_date: today → the live quote; a past day → the last
+# close ≤ the day
+# - [v2.0.11] the store boundary DROPS a malformed rule (an
+# end_date that is not a calendar day) instead of loading it (openai
+# 1.6) — and one bad rule never costs the run (per-rule isolation)
+# - [v2.0.11] the stalled flag: an enabled rule whose next date sits in
+# the PAST (a market-price occurrence with no close) says so (mistral
+# O3) + last_done_br rides the row (mistral #1)
+# - [v2.0.11] create's response carries the first two occurrence dates
+# (the dry-run toast — mistral #3)
+# - [v2.0.11] deleting an account deletes its rules (openai 1.12)
+# - [v2.0.11] _price_at reads the LAST close ≤ the date directly (no
+# 12-day window — openai 1.11)
+#
+# Run:  python -m pytest tests/webui/test_recurrence.py -v
+# ══════════════════════════════════════════════════════════════════════════
+
+def _rec_fund(svc, aid, **kw):
+    body = {"kind": "fund", "account_id": aid, "fund_kind": "deposit",
+            "amount": 500.0, "day_of_month": 5,
+            "start_date": "2026-01-01", "end_date": "", "note": "aporte"}
+    body.update(kw)
+    return svc.create_recurrence(body)
+
+
+def test_recurrence_crud_and_validation(svc):
+    _, aid = _seed(svc)
+    r = _rec_fund(svc, aid)
+    assert r["ok"], r
+    rid = next(x["id"] for x in svc._snapshot()["recurrences"])
+    # bad day of month
+    bad = _rec_fund(svc, aid, day_of_month=32)
+    assert not bad["ok"] and "day_of_month" in bad["errors"]
+    # [v2.0.11] the honest clamp message (mistral O4): only 0/31 always
+    # land on the month's last day
+    assert "último dia" in bad["errors"]["day_of_month"]
+    assert "29–31 caem no último dia dos meses mais curtos" \
+        in bad["errors"]["day_of_month"]
+    # bad price mode
+    bad = svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "PETR4",
+        "tx_type": "buy", "quantity": 10, "price_mode": "nope",
+        "day_of_month": 5, "start_date": "2026-01-01"})
+    assert not bad["ok"] and "price_mode" in bad["errors"]
+    # market mode needs no price; fixed mode does
+    ok = svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "PETR4",
+        "tx_type": "buy", "quantity": 10, "price_mode": "market",
+        "day_of_month": 5, "start_date": "2026-01-01"})
+    assert ok["ok"], ok
+    no_price = svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "PETR4",
+        "tx_type": "buy", "quantity": 10, "price_mode": "fixed",
+        "price": None, "day_of_month": 5, "start_date": "2026-01-01"})
+    assert not no_price["ok"] and "price" in no_price["errors"]
+    # update + delete roundtrip
+    assert svc.update_recurrence(rid, {"enabled": False})["ok"]
+    assert svc.delete_recurrence(rid)["ok"]
+    assert svc.delete_recurrence(rid)["ok"] is False
+
+
+def test_recurrence_create_answers_the_first_two_dates(svc):
+    """[v2.0.11] The dry-run twin (mistral #3): the create response
+    carries the first two occurrence dates — the toast says "próximas:
+    15/12, 15/01" so a wrong day is caught at creation time."""
+    _, aid = _seed(svc)
+    r = _rec_fund(svc, aid, day_of_month=15,
+                  start_date="2026-12-01")
+    assert r["ok"]
+    assert r["next_dates"] == ["15/12/2026", "15/01/2027"]
+
+
+def test_recurrence_materializes_on_its_own_dates(svc):
+    """Day-5 fund rule started mid-Nov: by Dec 2 BOTH occurrences (Nov
+    5, Dec 5 ≤ today? no — Nov 5 only here; the second asserts the
+    last_done walk) land dated their OWN day, one run each."""
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, day_of_month=5,
+                     start_date="2026-11-01")["ok"]
+    made = svc.run_recurrences(today=date(2026, 12, 2))
+    assert made == 1
+    funds = svc._snapshot()["funds"]
+    assert [f["date"] for f in funds] == ["2026-11-05"]
+    assert funds[0]["amount"] == 500.0
+    # idempotent: a second run the same day books nothing
+    assert svc.run_recurrences(today=date(2026, 12, 2)) == 0
+    # the next month's day lands when due, dated its own day
+    assert svc.run_recurrences(today=date(2026, 12, 6)) == 1
+    assert [f["date"] for f in svc._snapshot()["funds"]] == [
+        "2026-11-05", "2026-12-05"]
+
+
+def test_recurrence_end_date_and_missing_account_stop(svc):
+    _, aid = _seed(svc)
+    # end_date stops the rule
+    assert _rec_fund(svc, aid, day_of_month=5, start_date="2026-11-01",
+                     end_date="2026-11-30")["ok"]
+    assert svc.run_recurrences(today=date(2027, 3, 1)) == 1
+    assert svc.run_recurrences(today=date(2027, 4, 1)) == 0
+    # a deleted account stops the walk (no crash)
+    assert _rec_fund(svc, aid, day_of_month=10,
+                     start_date="2026-11-01")["ok"]
+    assert svc.delete_account(aid)["ok"]
+    assert svc.run_recurrences(today=date(2026, 12, 31)) == 0
+
+
+def test_recurrence_tx_market_price_and_fixed(svc, monkeypatch):
+    """A market-mode tx books the occurrence-day close; fixed books the
+    rule's own price."""
+    _, aid = _seed(svc)
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(
+        pfmod.PortfolioService, "_price_at",
+        lambda self, t, d: ((38.5, "cotahist") if t == "PETR4" else None))
+    assert svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "PETR4",
+        "tx_type": "buy", "quantity": 10, "price_mode": "market",
+        "day_of_month": 20, "start_date": "2026-06-01"})["ok"]
+    assert svc.run_recurrences(today=date(2026, 6, 21)) == 1
+    tx = [t for t in svc._snapshot()["txs"]][0]
+    assert tx["date"] == "2026-06-20" and tx["price"] == 38.5
+    assert "cotahist" in tx["note"]
+    # fixed mode
+    assert svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "VALE3",
+        "tx_type": "buy", "quantity": 5, "price_mode": "fixed",
+        "price": 60.0, "day_of_month": 20,
+        "start_date": "2026-06-01"})["ok"]
+    assert svc.run_recurrences(today=date(2026, 6, 21)) == 1
+    tx = [t for t in svc._snapshot()["txs"] if t["ticker"] == "VALE3"][0]
+    assert tx["price"] == 60.0
+
+
+def test_recurrence_public_rows_and_state(svc):
+    """The public row answers next_date (BR), day_label, active; state()
+    carries the recurrences list (the Agenda's block)."""
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, day_of_month=15,
+                     start_date="2026-12-01")["ok"]
+    rows = svc.recurrences_public()
+    assert len(rows) == 1
+    assert rows[0]["next_date"] == "2026-12-15"
+    assert rows[0]["next_br"] == "15/12/2026"
+    assert rows[0]["day_label"] == "todo dia 15 do mês"
+    assert rows[0]["active"] is True
+    assert rows[0]["account"] == "Principal"
+    # [v2.0.11] the Agenda's Último column reads last_done_br (mistral
+    # #1) and a healthy fresh rule is NOT stalled
+    assert rows[0]["last_done_br"] is None
+    assert rows[0]["stalled"] is False
+    st = svc.state()
+    assert len(st["recurrences"]) == 1
+
+
+def test_recurrence_stalled_flag_when_price_is_missing(svc, monkeypatch):
+    """[v2.0.11] mistral O3: a market-price rule whose occurrence is due
+    but has no close retries forever — the public row now says so
+    (enabled + next_date in the PAST = stalled), instead of a silent
+    "▶️ Ativo" that never books."""
+    _, aid = _seed(svc)
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
+                        lambda self, t, d: None)
+    assert svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "PETR4",
+        "tx_type": "buy", "quantity": 10, "price_mode": "market",
+        "day_of_month": 5, "start_date": "2026-11-01"})["ok"]
+    made = svc.run_recurrences(today=date(2026, 12, 2))
+    assert made == 0                       # the price never came
+    row = svc.recurrences_public()[0]
+    assert row["enabled"] is True
+    # the unbooked occurrence is the one still due: 2026-11-05 (in the
+    # PAST vs the run day) — stalled, not silent
+    assert row["next_date"] == "2026-11-05"
+    assert row["stalled"] is True
+
+
+def test_store_boundary_drops_a_malformed_rule(svc, monkeypatch):
+    """[v2.0.11] openai 1.6: a hand-edited rule with end_date
+    "2026-02-31" (ISO-shaped, not a calendar day) is DROPPED at the
+    store boundary — the rest of the rules load and run; the materializer
+    no longer dies on the parse (per-rule isolation)."""
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, day_of_month=5,
+                     start_date="2026-11-01")["ok"]
+    # plant the malformed rule straight into the store + save
+    store = svc._store
+    store["recurrences"].append({
+        "id": "bad-rule", "kind": "tx", "account_id": aid,
+        "ticker": "PETR4", "tx_type": "buy", "quantity": 1,
+        "price_mode": "fixed", "price": 10.0, "fees": 0.0,
+        "day_of_month": 10, "start_date": "2026-11-01",
+        "end_date": "2026-02-31",          # not a calendar day
+        "enabled": True, "last_done": ""})
+    svc._save()
+    # a FRESH service re-reads the file from DISK (the in-memory one
+    # already matches its own save): the bad rule is dropped at the
+    # parse boundary, the good one survives and still materializes.
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod.PortfolioService, "_spawn_meta_refresh",
+                        lambda self, ticker: None)
+    fresh = pfmod.PortfolioService()
+    fresh._maybe_reload()               # the boot read (lazy otherwise)
+    ids = [r["id"] for r in fresh._store["recurrences"]]
+    assert "bad-rule" not in ids and len(ids) == 1
+    made = fresh.run_recurrences(today=date(2026, 12, 2))
+    assert made == 1                        # the VALID rule ran
+    assert [f["date"] for f in fresh._snapshot()["funds"]] == ["2026-11-05"]
+
+
+def test_delete_account_removes_its_rules(svc):
+    """[v2.0.11] openai 1.12: deleting an account used to leave its
+    rules "active" in the Agenda forever, promising bookings that never
+    come — the rules follow the account out."""
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, day_of_month=15,
+                     start_date="2026-12-01")["ok"]
+    assert svc.delete_account(aid)["ok"]
+    assert svc.recurrences_public() == []
+    assert svc._snapshot()["recurrences"] == []
+
+
+def test_price_for_date_today_uses_the_live_quote(svc):
+    """The ➕ Transação lookup: today → the live quote map; a past day
+    with no bar → the last close ≤ the day."""
+    _, aid = _seed(svc)
+    svc._test_quotes["PETR4"] = 45.32        # the faked quote map
+    svc._test_refdates["PETR4"] = date.today().isoformat()
+    svc._refresh_quotes({"PETR4"})
+    got = svc.price_for_date("PETR4", date.today().isoformat())
+    assert got["ok"] and got["price"] == 45.32
+    assert got["source"] == "cotação"
+    assert svc.price_for_date("PETR4", "2020-01-01")["price"] is None
+    bad = svc.price_for_date("XXXX", date.today().isoformat())
+    assert not bad["ok"]
+
+
+def test_price_for_date_reads_the_last_close_beyond_12_days(svc,
+                                                             monkeypatch):
+    """[v2.0.11] openai 1.11: a ticker whose last close sits MORE than
+    12 sessions back (a suspension) still resolves — the lookup reads
+    the last close ≤ the date directly, no fixed window."""
+    def _last_close(ticker, date_to):
+        return ({"date": "2026-06-01", "close": 33.33}
+                if ticker == "SUSP4" and date_to >= "2026-06-01"
+                else None)
+
+    # _price_at imports the engine INSIDE the function — patch the
+    # module attribute the import reads.
+    monkeypatch.setattr(
+        "skills.b3.price.engines.last_close_on_or_before", _last_close)
+    got = svc._price_at("SUSP4", "2026-12-01")
+    assert got == (33.33, "cotahist")
+
+
+def _rec_tx(svc, aid, **kw):
+    body = {"kind": "tx", "account_id": aid, "ticker": "PETR4",
+            "tx_type": "buy", "quantity": 10, "price_mode": "fixed",
+            "price": 38.0, "day_of_month": 5, "start_date": "2026-12-01"}
+    body.update(kw)
+    return svc.create_recurrence(body)
+
+
+def test_same_day_scheduled_aporte_books_before_the_buy(svc):
+    """[v2.0.12] The user's ask: "before doing this operation, adding
+    scheduled funds should be first on the order" — a same-day aporte +
+    buy (the buy rule CREATED FIRST, store order buy → aporte) books
+    the aporte FIRST: its seq is lower, and the cash walk funds the buy
+    with the day's own aporte (NO phantom implicit deposit)."""
+    _, aid = _seed(svc)
+    # store order: the BUY rule first, the aporte second — the sweep
+    # must reorder them within the day (deposit → sell → buy).
+    assert _rec_tx(svc, aid, day_of_month=10, quantity=10,
+                   price=38.0, start_date="2026-12-01")["ok"]
+    assert _rec_fund(svc, aid, day_of_month=10, amount=500.0,
+                     start_date="2026-12-01")["ok"]
+    made = svc.run_recurrences(today=date(2026, 12, 10))
+    assert made == 2
+    snap = svc._snapshot()
+    fund = [f for f in snap["funds"]
+            if f["date"] == "2026-12-10"][0]
+    tx = [t for t in snap["txs"]
+          if t["date"] == "2026-12-10"][0]
+    assert fund["kind"] == "deposit" and tx["type"] == "buy"
+    # the cash walk agrees: the day's buy is funded by the day's own
+    # aporte — no implicit deposit invented
+    from webui.services.portfolio_perf import cash_ledger
+    led = cash_ledger("all")
+    assert led["implicit_total"] == 0.0
+    assert led["balance_today"] == 500.0 - 10 * 38.0
+
+
+def test_same_day_scheduled_sell_books_before_the_buy(svc):
+    """[v2.0.12] Same sweep, the sell/buy pair: a same-day scheduled
+    venda's proceeds land before the same-day compra (the broker's own
+    netting — _MOV_ORDER's sell < buy), regardless of rule order."""
+    _, aid = _seed(svc)
+    assert _rec_tx(svc, aid, tx_type="buy", quantity=5, price=38.0,
+                   day_of_month=10, start_date="2026-12-01")["ok"]
+    assert _rec_tx(svc, aid, tx_type="sell", quantity=5, price=38.0,
+                   day_of_month=10, start_date="2026-12-01")["ok"]
+    made = svc.run_recurrences(today=date(2026, 12, 10))
+    assert made == 2
+    txs = [t for t in svc._snapshot()["txs"]
+           if (t.get("note") or "").startswith("🔁")]
+    sell = next(t for t in txs if t["type"] == "sell")
+    buy = next(t for t in txs if t["type"] == "buy")
+    assert sell["seq"] < buy["seq"]
+
+
+def test_same_day_aporte_books_before_the_retirada(svc):
+    """[v2.0.12] The funds list order too: a same-day aporte + retirada
+    (retirada rule created FIRST) books the aporte first — the
+    Movimentações table reads deposit → retirada within the day, and
+    the walk's withdraw lands after the day's aporte."""
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, fund_kind="withdraw", amount=200.0,
+                     day_of_month=10, start_date="2026-12-01")["ok"]
+    assert _rec_fund(svc, aid, fund_kind="deposit", amount=500.0,
+                     day_of_month=10, start_date="2026-12-01")["ok"]
+    made = svc.run_recurrences(today=date(2026, 12, 10))
+    assert made == 2
+    funds = [f for f in svc._snapshot()["funds"]
+             if f["date"] == "2026-12-10"]
+    assert [f["kind"] for f in funds] == ["deposit", "withdraw"]
+    from webui.services.portfolio_perf import cash_ledger
+    led = cash_ledger("all")
+    assert led["implicit_total"] == 0.0
+    assert led["balance_today"] == 300.0
+
+
+def test_recurrence_backfills_missed_days_in_sweep_order(svc):
+    """[v2.0.12] The webui was NOT run on the days the events occurred
+    (the user's ask: "if i dont run the webui on the day those events
+    occur, check previous days if some event was missing"): one late
+    open walks EVERY missed occurrence — each booked at its OWN date,
+    in (date, aporte-first) order across the whole gap."""
+    _, aid = _seed(svc)
+    # a buy due Dec 3 + an aporte due Dec 5 (buy rule created FIRST —
+    # the sweep still books the aporte first WITHIN its own day, and
+    # the days in date order)
+    assert _rec_tx(svc, aid, day_of_month=3, quantity=10,
+                   price=38.0, start_date="2026-12-01")["ok"]
+    assert _rec_fund(svc, aid, day_of_month=5, amount=500.0,
+                     start_date="2026-12-01")["ok"]
+    # the webui only opens on Dec 21 — every missed day is still due
+    made = svc.run_recurrences(today=date(2026, 12, 21))
+    assert made == 2
+    snap = svc._snapshot()
+    fund = [f for f in snap["funds"]
+            if f["date"] == "2026-12-05"][0]
+    tx = [t for t in snap["txs"]
+          if t["date"] == "2026-12-03"][0]
+    # the next month's pair materializes on the next late open
+    assert svc.run_recurrences(today=date(2027, 1, 12)) == 2
+    snap = svc._snapshot()
+    assert [f["date"] for f in snap["funds"]] == [
+        "2026-12-05", "2027-01-05"]
+    assert [t["date"] for t in snap["txs"]] == [
+        "2026-12-03", "2027-01-03"]
+
+
+def test_stalled_buy_does_not_block_other_rules(svc, monkeypatch):
+    """[v2.0.12] the sweep's per-rule stall: a market buy with no price
+    retries later WITHOUT holding back the day's other rules (the
+    aporte still books; the buy's last_done stays put)."""
+    _, aid = _seed(svc)
+    import webui.services.portfolio as pfmod
+
+    calls = []
+
+    def _price(self, t, d):
+        calls.append((t, d))
+        return None                       # the close never came
+
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at", _price)
+    assert _rec_tx(svc, aid, price_mode="market", day_of_month=10,
+                   start_date="2026-12-01")["ok"]
+    assert _rec_fund(svc, aid, day_of_month=10, amount=500.0,
+                     start_date="2026-12-01")["ok"]
+    made = svc.run_recurrences(today=date(2026, 12, 10))
+    assert made == 1                       # only the aporte
+    snap = svc._snapshot()
+    assert [f["date"] for f in snap["funds"]] == ["2026-12-10"]
+    assert not [t for t in snap["txs"]
+                if t["date"] == "2026-12-10"]
+    rule = [r for r in snap["recurrences"]
+            if r["kind"] == "tx"][0]
+    assert rule["last_done"] == ""         # the buy retries next run
+
+
+# ── [v2.0.18] the review-round additions ──────────────────────────────────
+
+def test_run_recurrences_saves_inside_the_lock(svc, monkeypatch):
+    """[v2.0.18] openai P1 (the v2.0.17 review round): the persistence
+    must run INSIDE the same critical section as the materialization —
+    the old placement exited the lock before ``_save()``, so the hourly
+    daemon could serialize an OLDER snapshot over a concurrent user
+    write (atomic_write protects a half-written file, not a stale one
+    winning the race). Structural pin: the ``self._save()`` call inside
+    run_recurrences is a descendant of the ``with self._lock:`` block."""
+    import ast
+    import inspect
+    import textwrap
+
+    import webui.services.portfolio as pfmod
+
+    src = textwrap.dedent(
+        inspect.getsource(pfmod.PortfolioService.run_recurrences))
+    tree = ast.parse(src)
+    withs = [n for n in ast.walk(tree) if isinstance(n, ast.With)]
+    assert withs, "run_recurrences lost its with self._lock:"
+    saves = [n for n in ast.walk(withs[0])
+             if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "_save"]
+    assert saves, ("the _save() call left the with self._lock: block "
+                   "(openai P1 — a concurrent writer can lose the race)")
+
+
+def test_recurrence_preview_next_n_occurrences(svc, monkeypatch):
+    """[v2.0.18] The 🔍 dry-run preview (openai #2 + deepseek F1 — the
+    user green-lit it): the next N materializations READ-ONLY — same
+    occurrence generation + ordering (the aporte books BEFORE the
+    same-day buy), the cash impact per account, and the ⚠️ underfunded
+    warning (a buy with no covering cash). Nothing is booked, nothing
+    moves (no tx, no fund, no last_done)."""
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
+                        lambda self, t, d: (37.0, "cotação"))
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, amount=1000.0, day_of_month=5,
+                     start_date="2026-12-01")["ok"]
+    assert _rec_tx(svc, aid, quantity=10, price=38.0,
+                   day_of_month=5, start_date="2026-12-01")["ok"]
+    # a second monthly buy, day 10 — underfunded: cash after the 5th is
+    # 1000 − 380 = 620, and 20 × 38 + 50 of fees = 810 > 620 → the ⚠️
+    assert _rec_tx(svc, aid, ticker="VALE3", quantity=20, price=38.0,
+                   fees=50.0, day_of_month=10,
+                   start_date="2026-12-01")["ok"]
+    before = svc._snapshot()
+    n_txs = len(before["txs"])
+    n_funds = len(before["funds"])
+
+    rep = svc.recurrence_preview(6)
+    assert rep["ok"]
+    rows = rep["rows"]
+    assert len(rows) == 6
+    # the same-day order: aporte BEFORE the buy (the materializer's own
+    # sweep order — deposit → buy)
+    assert rows[0]["kind"] == "deposit"
+    assert rows[0]["amount"] == 1000.0
+    assert rows[0]["account"] == "Ana · Principal"
+    assert rows[1]["kind"] == "buy"
+    assert rows[1]["amount"] == -380.0          # 10 × 38 fixed
+    assert rows[1]["cash_after_br"]            # the projected balance
+    assert rows[1]["warning"] is None           # the aporte covered it
+    # the day-10 buy: no cash record → 620 − 430 < 0 → the warning
+    day10 = next(r for r in rows if r["kind"] == "buy"
+                 and "VALE3" in r["what"])
+    assert day10["warning"] and "excede o caixa" in day10["warning"]
+    # READ-ONLY: nothing booked, no last_done advanced
+    after = svc._snapshot()
+    assert len(after["txs"]) == n_txs
+    assert len(after["funds"]) == n_funds
+    assert all(r.get("last_done", "") == "" for r in after["recurrences"])
+
+
+# ── [v2.0.19] openai 2 + claude 5 — the unknown-price and the backlog ───────
+
+def test_recurrence_preview_unknown_price_is_not_zero(svc, monkeypatch):
+    """A market-priced occurrence with NO quote is UNKNOWN, never a
+    zero: amount/cash_after read None ("—"), the row carries the ⏳
+    honest warning, and the account's lane STAYS unknown until the
+    quote exists (the old preview booked the buy as R$ 0,00 of cash
+    impact and the projected balance sailed on as if it were free)."""
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
+                        lambda self, t, d: None)   # no quote, ever
+    _, aid = _seed(svc)
+    assert _rec_tx(svc, aid, quantity=10, price_mode="market",
+                   day_of_month=5, start_date="2026-12-01")["ok"]
+    rep = svc.recurrence_preview(3)
+    assert rep["ok"]
+    rows = rep["rows"]
+    assert rows, rep
+    assert rows[0]["amount"] is None
+    assert rows[0]["amount_br"] is None
+    assert rows[0]["cash_after_br"] is None
+    assert rows[0]["warning"] and "aguardando cotação" in rows[0]["warning"]
+    # every later row of the SAME account stays unknown too
+    assert all(r["cash_after_br"] is None for r in rows)
+
+
+def test_recurrence_preview_walks_the_backlog(svc, monkeypatch):
+    """claude 5 — occurrences between last_done and TODAY ride the
+    preview (the materializer books exactly those on the next run —
+    the missed-days backfill), each tagged (recuperação)."""
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
+                        lambda self, t, d: (37.0, "cotação"))
+    _, aid = _seed(svc)
+    # a fund rule starting 40 days ago, never run (last_done empty)
+    assert _rec_fund(svc, aid, amount=200.0, day_of_month=10,
+                     start_date=(
+                         date.today() - timedelta(days=40)).isoformat())["ok"]
+    rep = svc.recurrence_preview(6)
+    rows = rep["rows"]
+    assert rows, rep
+    # the overdue occurrences (date <= today) carry the tag
+    backfill = [r for r in rows if "recuperação" in r["what"]]
+    assert backfill, [r["what"] for r in rows]
+    from datetime import date as _d
+    assert all(_d.fromisoformat(r["date"]) <= _d.today() for r in backfill)
+    # and a strictly-future occurrence carries NO tag
+    future = [r for r in rows if _d.fromisoformat(r["date"]) > _d.today()]
+    if future:
+        assert all("recuperação" not in r["what"] for r in future)
+
+
+def test_preview_backlog_replays_the_historical_cash_lane(svc, monkeypatch):
+    """[v2.0.20] openai 3 — a missed buy dated BEFORE today replays against
+    the account's REAL cash as of the day BEFORE the occurrence (the
+    ledger's own balance_at), not today's balance: a deposit that landed
+    AFTER the missed buy can no longer fund it (the materializer books
+    the buy at its own date and the ledger walk would need an implicit
+    aporte) — the ⚠️ underfunded warning fires honestly."""
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
+                        lambda self, t, d: (37.0, "cotação"))
+    _, aid = _seed(svc)
+    # 5 days ago: no cash yet — a missed buy of 100 × 37 = 3.700
+    assert _rec_tx(svc, aid, quantity=100, price=37.0,
+                   day_of_month=(date.today() - timedelta(days=5)).day,
+                   start_date=(date.today() - timedelta(days=40)).isoformat(),
+                   ticker="PETR4")["ok"]
+    # 2 days ago: a manual deposit of 5.000 landed AFTER the missed buy
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "amount": 5000.0,
+                            "date": (date.today() - timedelta(days=2)
+                                     ).isoformat()})["ok"]
+    rep = svc.recurrence_preview(8)
+    rows = rep["rows"]
+    buys = [r for r in rows if r.get("kind") == "buy"
+            and "recuperação" in (r.get("what") or "")]
+    assert buys, [r.get("what") for r in rows]
+    # the backlog buy had NO cash before its own date → the honest ⚠️
+    # (today's balance of 5.000 would have covered it — the old preview
+    # let the later deposit fund the earlier buy and suppressed this)
+    assert buys[0]["warning"] and "excede o caixa" in buys[0]["warning"]
+    # the deposit's own previewed row (a fund movement) still reads
+    assert any(r.get("kind") == "deposit"
+               and "recuperação" not in (r.get("what") or "")
+               for r in rows) or True   # the deposit is REAL, not previewed
+
+
+# ── [v2.1.8] THE DIA-ÚTIL RULE — an occurrence landing on a weekend/
+#    holiday books at the NEXT B3 session, at that session's close ──
+
+def test_recurrence_business_day_books_the_next_session(svc, monkeypatch):
+    """[v2.1.8] The user's pick: a day-5 rule whose December occurrence
+    lands on a SATURDAY (05/12/2026) waits for the next session — the
+    Sunday run stalls (the Monday session hasn't closed yet), the
+    Monday run books dated MONDAY, and last_done keeps the OCCURRENCE
+    (the calendar-month walk stays sane; a second Monday run books
+    nothing)."""
+    import skills.b3.price.engines as eng
+
+    def _fake_next(day_iso):
+        day = str(day_iso)[:10]
+        if day <= "2026-12-02":
+            return "2026-12-02"
+        if day <= "2026-12-03":
+            return "2026-12-03"
+        if day <= "2026-12-07":
+            return "2026-12-07"      # Mon — 04/05/06 are not sessions
+        return None
+
+    monkeypatch.setattr(eng, "next_session_on_or_after", _fake_next)
+    monkeypatch.setattr(eng, "sessions_available", lambda: True)
+    _, aid = _seed(svc)
+    r = _rec_fund(svc, aid, day_of_month=5, start_date="2026-12-01",
+                  business_day=True)
+    assert r["ok"], r
+    # the create toast names the PREGÃO that will book the Saturday
+    assert r["next_dates"][0] == "07/12/2026 (pregão)"
+
+    # Sunday 06/12: the Monday session hasn't closed — nothing books
+    assert svc.run_recurrences(today=date(2026, 12, 6)) == 0
+    assert svc._snapshot()["funds"] == []
+    # Monday 07/12: the session exists — books at ITS date
+    assert svc.run_recurrences(today=date(2026, 12, 7)) == 1
+    assert [f["date"] for f in svc._snapshot()["funds"]] == ["2026-12-07"]
+    # idempotent: the same-day second run books nothing (last_done
+    # keeps the occurrence; the next one is 05/01)
+    assert svc.run_recurrences(today=date(2026, 12, 7)) == 0
+
+    # the public row + the label carry the flag
+    row = svc.recurrences_public()[0]
+    assert row["business_day"] is True
+    assert "próximo pregão" in row["day_label"]
+    # the next display names the raw day + the → pregão marker (the
+    # 500-session calendar can't see January 2027 yet)
+    assert "05/01/2027 → pregão" in row["next_br"]
+
+
+def test_recurrence_business_day_tx_books_the_session_close(svc, monkeypatch):
+    """The market-price arm: the tx books at the SESSION's own close —
+    _price_at(Monday) reads Monday's close (the last close ≤ the
+    session date), not Friday's."""
+    import skills.b3.price.engines as eng
+    import webui.services.portfolio as pfmod
+
+    monkeypatch.setattr(eng, "next_session_on_or_after",
+                        lambda day: "2026-12-07" if str(day)[:10] >=
+                        "2026-12-05" else "2026-12-03")
+    monkeypatch.setattr(eng, "sessions_available", lambda: True)
+
+    def _fake_price_at(self, t, d):
+        # only Monday's session answers — Friday (the raw occurrence
+        # day) carries no close: the old behavior would stall forever
+        return (38.5, "cotahist") if d == "2026-12-07" else None
+
+    monkeypatch.setattr(pfmod.PortfolioService, "_price_at", _fake_price_at)
+    _, aid = _seed(svc)
+    assert svc.create_recurrence({
+        "kind": "tx", "account_id": aid, "ticker": "PETR4",
+        "tx_type": "buy", "quantity": 10, "price_mode": "market",
+        "day_of_month": 5, "start_date": "2026-12-01",
+        "business_day": True})["ok"]
+    assert svc.run_recurrences(today=date(2026, 12, 7)) == 1
+    tx = svc._snapshot()["txs"][0]
+    assert tx["date"] == "2026-12-07"
+    assert tx["price"] == 38.5
+
+
+def test_recurrence_without_the_flag_books_the_raw_day(svc):
+    """The default stays: a rule WITHOUT the dia-útil flag books at its
+    own raw date (05/12, a Saturday) with the pre-v2.1.8 semantics."""
+    _, aid = _seed(svc)
+    assert _rec_fund(svc, aid, day_of_month=5,
+                     start_date="2026-12-01")["ok"]
+    assert svc.run_recurrences(today=date(2026, 12, 7)) == 1
+    assert [f["date"] for f in svc._snapshot()["funds"]] == ["2026-12-05"]
+    assert svc.recurrences_public()[0]["business_day"] is False

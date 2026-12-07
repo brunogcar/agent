@@ -1,56 +1,78 @@
-"""tests/webui/test_portfolio.py — the Carteira core (the money engine
+"""tests/webui/test_carteira.py — the Carteira engine area (the money
 behind every number the portfolio page shows).
 
-The PortfolioService regression spine — one test per confirmed finding,
-HAND-COMPUTED values throughout (a refactor that changes any number here
-fails before the user's portfolio does). Absorbed from the three
-per-release suites (engine / v1.22.3 / v1.22.4), grouped by area:
+The PortfolioService regression spine (positions, custo médio,
+shorts, the ladder, the drawer, the ⭐ observados watchlist + the
+alvo direction) + every corp-action re-base the ledger performs
+(splits / bonificações / grupamentos / inplits / rights).
+HAND-COMPUTED values throughout — a refactor that changes any number
+here fails before the user's portfolio does.
 
-  1. THE MONEY ENGINE (the v1.22.1 adversarial wave) — shorts count in
-     the totals (B109), flip-fee splits on both sides, same-second seq
-     replay, NaN/±inf rejected at the boundary, corrupt-store quarantine
-     + self-heal, the zero-sell rules, the cross-user move block (B125),
-     mixed long+short → PM "—", parseBr, short warnings on edit/delete,
-     and the never-traded ticker that no longer defeats the quote cache.
-  2. MEMOIZATION + STORE RECONCILIATION (v1.22.3 roadmap 8) — the replay
-     memo invalidates on mutation, the published quoteset is immutable,
-     1e999 quantities / no-op factors quarantine as corruption, string
-     numbers normalize.
-  3. THE LEDGER (v1.22.3 roadmap 7 + the v1.22.4 keystroke fix) —
-     newest-last paging, the filter set, page-1 + tx_total riding
-     positions(), and the ticker filter as a case-insensitive PREFIX.
-  4. UNDO / EXPORT / RESTORE (v1.22.3 roadmap 7) — tokens restore
-     (same id/seq on delete-undo), one-shot, round-trips, garbage
-     refused with the store untouched.
-  5. ALERTS (v1.22.3 roadmap 6) — CRUD, one-per-(ticker, op)
-     replacement, live trigger evaluation, 404 on missing.
-  6. THE POSITIONS PAYLOAD (v1.22.3 roadmap 7) — gross long/short
-     exposure cards only when a short exists, the stale-quote date flag.
-  7. BOOT META + HEADER FALLBACK (v1.22.4) — the backfill targets
-     incomplete metadata only (one staggered pass); the company header
-     survives a total DB miss.
-  8. THE HTTP SURFACE — delete-not-found 404 (was a TypeError → 500),
-     the comprehensive CSRF guard (Origin 403 · Sec-Fetch-Site 403 ·
-     text/plain 400 · same-origin 200 — the v1.22.3 re-verification on
-     the new routes folded into ONE test), the logs that no longer
-     capture themselves (B127), and the new endpoints.
+[v2.1.12.1 manifest] absorbed: test_portfolio.py +
+test_portfolio_corp_actions.py (whole files) +
+test_v2110_round.py::TestWatchTargets + test_v2112_round.py::
+TestAlvoDirection (its settings-schema method lives in
+test_settings.py now) with the shared _NoEventsSvc/_ExDateSvc
+helpers.
 
-Run:  python -m pytest tests/webui/test_portfolio.py -v
-"""
+Run:  python -m pytest tests/webui/test_carteira.py -v"""
+
 from __future__ import annotations
 
+from pathlib import Path
+from webui.services.portfolio import PortfolioService
 import json
 import os
-from pathlib import Path
-
 import pytest
-
 import webui.services.portfolio as pfmod
-from webui.services.portfolio import PortfolioService
-from tests.webui.conftest import (  # noqa: F401
-    _fake_quotes_factory, _seed, _tx,
-)
 
+from tests.webui.conftest import _fake_quotes_factory, _ladder, _raw, _seed, _tx
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_portfolio.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_portfolio.py — the Carteira core (the money engine
+# behind every number the portfolio page shows).
+#
+# The PortfolioService regression spine — one test per confirmed finding,
+# HAND-COMPUTED values throughout (a refactor that changes any number here
+# fails before the user's portfolio does). Absorbed from the three
+# per-release suites (engine / v1.22.3 / v1.22.4), grouped by area:
+#
+# 1. THE MONEY ENGINE (the v1.22.1 adversarial wave) — shorts count in
+# the totals (B109), flip-fee splits on both sides, same-second seq
+# replay, NaN/±inf rejected at the boundary, corrupt-store quarantine
+# + self-heal, the zero-sell rules, the cross-user move block (B125),
+# mixed long+short → PM "—", parseBr, short warnings on edit/delete,
+# and the never-traded ticker that no longer defeats the quote cache.
+# 2. MEMOIZATION + STORE RECONCILIATION (v1.22.3 roadmap 8) — the replay
+# memo invalidates on mutation, the published quoteset is immutable,
+# 1e999 quantities / no-op factors quarantine as corruption, string
+# numbers normalize.
+# 3. THE LEDGER (v1.22.3 roadmap 7 + the v1.22.4 keystroke fix) —
+# newest-last paging, the filter set, page-1 + tx_total riding
+# positions(), and the ticker filter as a case-insensitive PREFIX.
+# 4. UNDO / EXPORT / RESTORE (v1.22.3 roadmap 7) — tokens restore
+# (same id/seq on delete-undo), one-shot, round-trips, garbage
+# refused with the store untouched.
+# 5. ALERTS (v1.22.3 roadmap 6) — CRUD, one-per-(ticker, op)
+# replacement, live trigger evaluation, 404 on missing.
+# 6. THE POSITIONS PAYLOAD (v1.22.3 roadmap 7) — gross long/short
+# exposure cards only when a short exists, the stale-quote date flag.
+# 7. BOOT META + HEADER FALLBACK (v1.22.4) — the backfill targets
+# incomplete metadata only (one staggered pass); the company header
+# survives a total DB miss.
+# 8. THE HTTP SURFACE — delete-not-found 404 (was a TypeError → 500),
+# the comprehensive CSRF guard (Origin 403 · Sec-Fetch-Site 403 ·
+# text/plain 400 · same-origin 200 — the v1.22.3 re-verification on
+# the new routes folded into ONE test), the logs that no longer
+# capture themselves (B127), and the new endpoints.
+#
+# Run:  python -m pytest tests/webui/test_portfolio.py -v
+# ══════════════════════════════════════════════════════════════════════════
 
 # ── 1. The money engine (the v1.22.1 adversarial wave) ──────────────────────
 
@@ -1108,7 +1130,20 @@ def test_v212_darf_registry_survives_the_store_reload(tmp_path, monkeypatch):
     paid months. The persistence contract is pinned HERE: mark →
     serialize → re-parse → the payment is still there (the in-memory
     roundtrip test above never re-parses — that is exactly the gap the
-    reviews named)."""
+    reviews named).
+
+    [v2.1.12.1] THE LATENT FLAKE THIS TEST CARRIED: it built an
+    UN-neutralized PortfolioService — the txs left PETR4 meta pending,
+    _snapshot() spawned the meta-backfill sequencer and its daemon
+    worker fetched REAL meta from the synced DBs and _save()d the
+    store through _portfolio_path() — resolved at SAVE time, i.e.
+    against whatever LATER test's tmp_path was live when the fetch
+    landed (the 42-file order kept this test far from the sheet-import
+    suite; the reorg's adjacency surfaced it: ~1 run in 3, the sheet
+    test's account vanishing between two imports — "Selecione uma
+    conta válida"). The [v1.22.4] class-level no-op (the conftest
+    client/svc pattern) kills the spawn here too: a money test never
+    writes another test's store."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
     import webui.services.portfolio as pfmod
@@ -1116,6 +1151,8 @@ def test_v212_darf_registry_survives_the_store_reload(tmp_path, monkeypatch):
                         lambda tickers: {"status": "ok",
                                          "session_date": "2026-11-21",
                                          "symbols": []})
+    monkeypatch.setattr(pfmod.PortfolioService, "_maybe_backfill_meta",
+                        lambda self: None)
     pf = pfmod.PortfolioService()
     monkeypatch.setattr(pfmod, "_portfolio_service", pf)
     u = pf.create_user({"name": "Ana"})["user"]
@@ -1199,3 +1236,853 @@ def test_v2116_unsafe_receipt_filename_never_touches_the_disk(client,
     res = ps2.remove_darf_payment(uid, "p-evil")
     assert res["ok"]
     assert outside.exists()          # nothing outside was ever touched
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_portfolio_corp_actions.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_portfolio_corp_actions.py — the Carteira's corporate
+# actions (splits, bonificações, grupamentos, inplits, rights).
+#
+# Every re-base the money engine performs on the ledger, HAND-COMPUTED
+# (the v1.22.1 discipline — a refactor that changes any number here fails
+# before the user's portfolio does). Absorbed from the per-release suites
+# (v1.22.3 / v1.22.4 / v1.28.5), grouped by family:
+#
+# 1. THE CLASSIC RE-BASES (v1.22.3 roadmap 5) — split/bonus/group re-base
+# qty×f, PM÷f with the custo total invariant; the short side too;
+# corp sorts FIRST within its date; corp on a flat position is a
+# ledger-only no-op; validation (split ≤ 1, group ≥ 1, factor 1, bad
+# action).
+# 2. THE CORP TX SHAPE (v1.22.4) — corp rows are self-describing zeros
+# (qty/price/fees 0) and REQUIRE the event; pre-v1.22.4 rows
+# reconcile to the zero shape.
+# 3. INPLIT (v1.28.5) — grupamento COM TROCA DE TICKER (the RAIZ4 →
+# RAIZ55 case): qty×f, PM÷f, custo intact; factor 1 = pure rename;
+# blend with a pre-existing target position; flat = ledger-only
+# no-op; the REALIZED stays on the origin ticker; same-day target
+# trades; validation (same/invalid/missing new ticker, factor
+# bounds); edit sanitation; the store reconcile round-trip.
+# 4. RIGHTS (v1.28.5) — direitos de subscrição recebidos de graça land
+# at PM R$0,00; a market sell realizes 100%; the zero-sell probe is
+# DATE-AWARE (the expiry is legal only after the grant); validation
+# (qty > 0) and the unknown action refusal.
+# 5. THE WALKS + THE LADDER PINS — the IR walk re-bases corp the same
+# way as the engine (the two walks never disagree); the ladder's
+# final state == _positions_raw (the no-forked-numerics pin), now
+# across tickers (the origin ends flat, the target's arrival row and
+# blend pin the engine) and on rights rows.
+# 6. LEDGER / UNDO / PAYLOAD — the corp ledger cells (rights shows the
+# qty, inplit reads OLD → NEW ×f), the undo that restores an inplit,
+# and the positions() payload after the move.
+#
+# Run:  python -m pytest tests/webui/test_portfolio_corp_actions.py -v
+# ══════════════════════════════════════════════════════════════════════════
+
+# ── 1. The classic re-bases — split / bonus / group (v1.22.3 roadmap 5) ──────
+
+def test_split_rebases_qty_and_pm_cost_invariant(svc):
+    _, aid = _seed(svc)
+    assert _tx(svc, aid, quantity=100, price=10.0)["ok"]
+    r = svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
+                       "action": "split", "factor": 2.0,
+                       "date": "2026-02-01"})
+    assert r["ok"], r
+    raw = svc._replay_for(aid, [t for t in svc._snapshot()["txs"]
+                                if t["account_id"] == aid])[0]["PETR4"]
+    assert raw["qty"] == pytest.approx(200.0)
+    assert raw["pm"] == pytest.approx(5.0)
+    assert raw["qty"] * raw["pm"] == pytest.approx(1000.0)   # custo invariant
+
+
+def test_bonus_and_group(svc):
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0)                     # PM 10
+    svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
+                   "action": "bonus", "factor": 1.1, "date": "2026-02-01"})
+    raw = svc._replay_for(aid, [t for t in svc._snapshot()["txs"]
+                                if t["account_id"] == aid])[0]["PETR4"]
+    # bonificação 10%: 110 shares, PM 10/1.1 — same cost 1000
+    assert raw["qty"] == pytest.approx(110.0)
+    assert raw["pm"] == pytest.approx(10.0 / 1.1)
+    svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
+                   "action": "group", "factor": 0.1, "date": "2026-03-01"})
+    raw = svc._replay_for(aid, [t for t in svc._snapshot()["txs"]
+                                if t["account_id"] == aid])[0]["PETR4"]
+    # grupamento 10:1: 11 shares, PM ×10 — same cost
+    assert raw["qty"] == pytest.approx(11.0)
+    assert raw["pm"] == pytest.approx(10.0 / 1.1 / 0.1)
+    assert raw["qty"] * raw["pm"] == pytest.approx(1000.0)
+
+
+def test_corp_rebases_short_side(svc):
+    _, aid = _seed(svc)
+    _tx(svc, aid, type="sell", quantity=100, price=20.0)        # short 100@20
+    svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
+                   "action": "split", "factor": 2.0, "date": "2026-02-01"})
+    raw = svc._replay_for(aid, [t for t in svc._snapshot()["txs"]
+                                if t["account_id"] == aid])[0]["PETR4"]
+    assert raw["qty"] == pytest.approx(-200.0)
+    assert raw["pm"] == pytest.approx(10.0)      # short entry 20 / 2
+
+
+def test_corp_sorts_first_within_its_date(svc):
+    # A split effective on D and a BUY on D: the buy already trades in
+    # post-action quantities — the corp must re-base BEFORE the buy.
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")   # 100 @ 10
+    svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
+                   "action": "split", "factor": 2.0, "date": "2026-02-01"})
+    # buy 200 on the split date at the post-split price 5.50
+    _tx(svc, aid, quantity=200, price=5.5, date="2026-02-01")
+    raw = svc._replay_for(aid, [t for t in svc._snapshot()["txs"]
+                                if t["account_id"] == aid])[0]["PETR4"]
+    # corp-first: 100→200 @5.00, then +200@5.50 → 400 @ 5.25
+    assert raw["qty"] == pytest.approx(400.0)
+    assert raw["pm"] == pytest.approx(5.25)
+
+
+def test_corp_on_flat_position_is_noop(svc):
+    _, aid = _seed(svc)
+    r = svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
+                       "action": "split", "factor": 2.0,
+                       "date": "2026-01-01"})
+    assert r["ok"], r                       # the ledger keeps the row…
+    snap = svc._snapshot()
+    raw = svc._replay_for(aid, [t for t in snap["txs"]
+                                if t["account_id"] == aid])[0]
+    assert raw["PETR4"]["qty"] == 0.0       # …but nothing to re-base
+
+
+@pytest.mark.parametrize("action,factor", [
+    ("split", 0.5), ("split", 1.0), ("group", 2.0), ("group", 1.0),
+    ("bonus", 0.9), ("bonus", 1.0),
+])
+def test_corp_validation(svc, action, factor):
+    _, aid = _seed(svc)
+    r = svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
+                       "action": action, "factor": factor,
+                       "date": "2026-01-05"})
+    assert not r["ok"] and "factor" in r["errors"], (action, factor, r)
+
+
+def test_corp_bad_action_rejected(svc):
+    _, aid = _seed(svc)
+    r = svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
+                       "action": "spin", "factor": 2.0,
+                       "date": "2026-01-05"})
+    assert not r["ok"] and "action" in r["errors"]
+
+
+# ── 2. The corp tx shape — self-describing zeros (v1.22.4) ───────────────────
+
+def test_corp_tx_stores_zero_qty_price_fees(svc):
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0)
+    r = svc.create_tx({"account_id": aid, "ticker": "PETR4",
+                       "type": "corp", "action": "split", "factor": 2.0,
+                       "date": "2026-02-01"})
+    assert r["ok"], r
+    corp = next(t for t in svc._snapshot()["txs"] if t["type"] == "corp")
+    assert corp["quantity"] == 0.0
+    assert corp["price"] == 0.0
+    assert corp["fees"] == 0.0
+    assert corp["action"] == "split" and corp["factor"] == 2.0
+
+
+def test_corp_tx_requires_the_event(svc):
+    _, aid = _seed(svc)
+    r = svc.create_tx({"account_id": aid, "ticker": "PETR4",
+                       "type": "corp", "factor": 2.0,
+                       "date": "2026-02-01"})
+    assert not r["ok"]
+    assert "Selecione o tipo de evento" in r["errors"]["action"]
+
+
+def test_reconcile_backfills_corp_zeros():
+    # A pre-v1.22.4 corp row (no quantity/price keys) reconciles to 0s.
+    t = {"type": "corp", "action": "bonus", "factor": 1.1}
+    pfmod._reconcile_tx(t)
+    assert t["quantity"] == 0.0 and t["price"] == 0.0 and t["fees"] == 0.0
+
+
+# ── 3. INPLIT — grupamento com troca de ticker (RAIZ4 → RAIZ55, v1.28.5) ─────
+
+def test_inplit_raiz4_to_raiz55(svc):
+    """THE user case: 1.000.000 RAIZ4 @ R$0,30 (custo R$300.000) →
+    inplit 1:100 (fator 0,01) → 10.000 RAIZ55 @ PM R$30,00 — same
+    custo, same patrimônio, no phantom venda/compra."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ4", quantity=1_000_000, price=0.30,
+        date="2026-01-05")
+    r = svc.create_tx({"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+                       "action": "inplit", "factor": 0.01,
+                       "new_ticker": "RAIZ55", "date": "2026-02-01"})
+    assert r["ok"], r
+    raw = _raw(svc, aid)
+    assert "RAIZ4" not in raw or raw["RAIZ4"]["qty"] == 0.0
+    pos = raw["RAIZ55"]
+    assert pos["qty"] == pytest.approx(10_000.0)     # 1.000.000 × 0,01
+    assert pos["pm"] == pytest.approx(30.0)          # 0,30 ÷ 0,01
+    assert pos["qty"] * pos["pm"] == pytest.approx(300_000.0)  # custo intacto
+    assert pos["realized"] == pytest.approx(0.0)     # nothing realized
+
+
+def test_inplit_rename_factor_one(svc):
+    """Fator 1 = pure ticker rename (B3 suffix revert): qty and PM
+    unchanged, the position just moves to the new code."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ55", quantity=500, price=28.0,
+        date="2026-01-05")
+    r = svc.create_tx({"account_id": aid, "ticker": "RAIZ55", "type": "corp",
+                       "action": "inplit", "factor": 1.0,
+                       "new_ticker": "RAIZ4", "date": "2026-02-01"})
+    assert r["ok"], r
+    pos = _raw(svc, aid)["RAIZ4"]
+    assert pos["qty"] == pytest.approx(500.0)
+    assert pos["pm"] == pytest.approx(28.0)
+    assert pos["qty"] * pos["pm"] == pytest.approx(14_000.0)
+
+
+def test_inplit_blends_with_existing_target(svc):
+    """A pre-existing RAIZ55 position blends with the migrated cost
+    (weighted custo médio across the two origins)."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ4", quantity=1_000_000, price=0.30,
+        date="2026-01-05")                                   # custo 300.000
+    _tx(svc, aid, ticker="RAIZ55", quantity=100, price=36.0,
+        date="2026-01-06")                                   # custo 3.600
+    svc.create_tx({"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+                   "action": "inplit", "factor": 0.01,
+                   "new_ticker": "RAIZ55", "date": "2026-02-01"})
+    pos = _raw(svc, aid)["RAIZ55"]
+    # migrated 10.000 @30 + owned 100 @36 → 10.100 @ (303.600/10.100)
+    assert pos["qty"] == pytest.approx(10_100.0)
+    assert pos["pm"] == pytest.approx(303_600.0 / 10_100.0)
+    assert pos["qty"] * pos["pm"] == pytest.approx(303_600.0)
+
+
+def test_inplit_on_flat_is_ledger_noop(svc):
+    _, aid = _seed(svc)
+    r = svc.create_tx({"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+                       "action": "inplit", "factor": 0.01,
+                       "new_ticker": "RAIZ55", "date": "2026-01-05"})
+    assert r["ok"], r
+    raw = _raw(svc, aid)
+    assert "RAIZ55" not in raw          # nothing arrived (origin flat)
+
+
+def test_inplit_realized_stays_on_origin(svc):
+    """Sells of RAIZ4 BEFORE the inplit realized under the old code —
+    the realized P&L stays with that history (account totals keep it;
+    the new ticker starts at realized 0)."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ4", quantity=1_000, price=1.00,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="RAIZ4", type="sell", quantity=500, price=1.40,
+        date="2026-01-06")               # realized +200
+    svc.create_tx({"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+                   "action": "inplit", "factor": 0.01,
+                   "new_ticker": "RAIZ55", "date": "2026-02-01"})
+    raw = _raw(svc, aid)
+    assert raw["RAIZ4"]["realized"] == pytest.approx(200.0)
+    assert raw["RAIZ55"]["realized"] == pytest.approx(0.0)
+    # the migrated remainder: 500 @ PM 1,00 → 5 @ PM 100,00
+    assert raw["RAIZ55"]["qty"] == pytest.approx(5.0)
+    assert raw["RAIZ55"]["pm"] == pytest.approx(100.0)
+
+
+def test_inplit_same_day_target_trade(svc):
+    """Corp-first across tickers: a RAIZ55 sell ON the inplit date
+    already trades the migrated position."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ4", quantity=1_000_000, price=0.30,
+        date="2026-01-05")
+    svc.create_tx({"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+                   "action": "inplit", "factor": 0.01,
+                   "new_ticker": "RAIZ55", "date": "2026-02-01"})
+    _tx(svc, aid, ticker="RAIZ55", type="sell", quantity=10, price=30.0,
+        date="2026-02-01")
+    raw = _raw(svc, aid)
+    assert raw["RAIZ55"]["qty"] == pytest.approx(9_990.0)
+    assert raw["RAIZ55"]["pm"] == pytest.approx(30.0)
+    # 10 × (30 − 30) = 0 realized — price equals the migrated PM
+    assert raw["RAIZ55"]["realized"] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("body,field", [
+    ({"action": "inplit", "factor": 0.01, "new_ticker": "RAIZ4"},
+     "new_ticker"),                       # same ticker
+    ({"action": "inplit", "factor": 0.01, "new_ticker": "RAIZ"},
+     "new_ticker"),                       # invalid B3 ticker
+    ({"action": "inplit", "factor": 0.01}, "new_ticker"),   # missing
+    ({"action": "inplit", "new_ticker": "RAIZ55"}, "factor"),  # missing
+    ({"action": "inplit", "factor": 0.0001, "new_ticker": "RAIZ55"},
+     "factor"),                           # below 0,001
+    ({"action": "inplit", "factor": 2000.0, "new_ticker": "RAIZ55"},
+     "factor"),                           # above 1.000
+])
+def test_inplit_validation(svc, body, field):
+    _, aid = _seed(svc)
+    payload = {"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+               "date": "2026-01-05"}
+    payload.update(body)
+    r = svc.create_tx(payload)
+    assert not r["ok"] and field in r["errors"], (body, r)
+
+
+def test_inplit_edit_sanitation(svc):
+    """Editing one corp action into another drops the stale keys (an
+    inplit turned into rights must not carry new_ticker/factor)."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ4", quantity=1000, price=0.30,
+        date="2026-01-05")
+    r = svc.create_tx({"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+                       "action": "inplit", "factor": 0.01,
+                       "new_ticker": "RAIZ55", "date": "2026-02-01"})
+    tx_id = r["tx"]["id"]
+    r2 = svc.update_tx(tx_id, {"ticker": "RAIZ1", "type": "corp",
+                               "action": "rights", "quantity": 300,
+                               "factor": "", "new_ticker": "",
+                               "date": "2026-02-01"})
+    assert r2["ok"], r2
+    tx = r2["tx"]
+    assert tx["action"] == "rights"
+    assert "new_ticker" not in tx and "factor" not in tx
+    assert tx["quantity"] == pytest.approx(300.0)
+    # the store round-trips (reconcile accepts the sanitized shape)
+    svc._maybe_reload()
+    raw = _raw(svc, aid)
+    assert raw["RAIZ1"]["qty"] == pytest.approx(300.0)
+    assert raw["RAIZ1"]["pm"] == pytest.approx(0.0)
+
+
+def test_inplit_reconcile_roundtrip(svc, tmp_path):
+    """A store file with inplit/rights rows parses back (the boundary
+    validation accepts the v1.28.5 shapes)."""
+    import json
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ4", quantity=1000, price=0.30,
+        date="2026-01-05")
+    svc.create_tx({"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+                   "action": "inplit", "factor": 0.01,
+                   "new_ticker": "RAIZ55", "date": "2026-02-01"})
+    svc.create_tx({"account_id": aid, "ticker": "RAIZ1", "type": "corp",
+                   "action": "rights", "quantity": 50,
+                   "date": "2026-02-02"})
+    snap = svc._snapshot()
+    store = {"version": 1, "users": snap["users"], "accounts":
+             snap["accounts"], "txs": snap["txs"],
+             "tickers": snap.get("tickers", {}), "watchlist":
+             snap.get("watchlist", []), "alerts": snap.get("alerts", []),
+             "notas": snap.get("notas", []), "undo": []}
+    parsed = pfmod._parse_store(json.loads(json.dumps(store)))
+    kinds = {(t.get("action")) for t in parsed["txs"]
+             if t.get("type") == "corp"}
+    assert kinds == {"inplit", "rights"}
+    assert parsed["txs"][1]["new_ticker"] == "RAIZ55"
+
+
+# ── 4. RIGHTS — the grant, the market sell, the date-aware expiry ────────────
+
+def test_rights_grant_zero_cost(svc):
+    """RAIZ1/RAIZ14/RAIZ16 received de graça alongside the RAIZ4 event:
+    each lands on its own ticker at PM R$0,00 — the parent position
+    untouched."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ4", quantity=10_000, price=0.30,
+        date="2026-01-05")
+    for tk, q in (("RAIZ1", 100), ("RAIZ14", 50), ("RAIZ16", 25)):
+        r = svc.create_tx({"account_id": aid, "ticker": tk, "type": "corp",
+                           "action": "rights", "quantity": q,
+                           "date": "2026-02-01"})
+        assert r["ok"], r
+    raw = _raw(svc, aid)
+    assert raw["RAIZ4"]["qty"] == pytest.approx(10_000.0)   # untouched
+    assert raw["RAIZ4"]["pm"] == pytest.approx(0.30)
+    for tk, q in (("RAIZ1", 100), ("RAIZ14", 50), ("RAIZ16", 25)):
+        assert raw[tk]["qty"] == pytest.approx(q)
+        assert raw[tk]["pm"] == pytest.approx(0.0)
+        assert raw[tk]["qty"] * raw[tk]["pm"] == pytest.approx(0.0)
+
+
+def test_rights_market_sell_and_expiry(svc):
+    """The full lifecycle: receive 300 → sell 100 at R$1,50 (realized
+    +150, the whole value — cost is zero) → the remaining 200 expire:
+    venda a R$ 0,00 (accepted on the zero-cost position, books
+    exactly zero, the position leaves)."""
+    _, aid = _seed(svc)
+    svc.create_tx({"account_id": aid, "ticker": "RAIZ1", "type": "corp",
+                   "action": "rights", "quantity": 300,
+                   "date": "2026-02-01"})
+    _tx(svc, aid, ticker="RAIZ1", type="sell", quantity=100, price=1.50,
+        date="2026-02-10")
+    _tx(svc, aid, ticker="RAIZ1", type="sell", quantity=200, price=0.0,
+        date="2026-03-01")               # the expiry
+    raw = _raw(svc, aid)
+    assert raw["RAIZ1"]["qty"] == pytest.approx(0.0)
+    assert raw["RAIZ1"]["realized"] == pytest.approx(150.0)
+
+
+def test_zero_sell_date_aware_probe(svc):
+    """The probe reads the position AT the tx's date: selling at R$0,00
+    BEFORE the rights grant (nothing held yet) is refused; the same
+    sell after the grant is the valid expiry."""
+    _, aid = _seed(svc)
+    svc.create_tx({"account_id": aid, "ticker": "RAIZ1", "type": "corp",
+                   "action": "rights", "quantity": 100,
+                   "date": "2026-03-01"})
+    r_bad = svc.create_tx({"account_id": aid, "ticker": "RAIZ1",
+                           "type": "sell", "quantity": 100, "price": 0.0,
+                           "fees": 0.0, "date": "2026-02-01"})
+    assert not r_bad["ok"] and "price" in r_bad["errors"]
+    r_ok = svc.create_tx({"account_id": aid, "ticker": "RAIZ1",
+                          "type": "sell", "quantity": 100, "price": 0.0,
+                          "fees": 0.0, "date": "2026-03-02"})
+    assert r_ok["ok"], r_ok
+    assert _raw(svc, aid)["RAIZ1"]["qty"] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("qty", [0, -5])
+def test_rights_validation_qty(svc, qty):
+    _, aid = _seed(svc)
+    r = svc.create_tx({"account_id": aid, "ticker": "RAIZ1", "type": "corp",
+                       "action": "rights", "quantity": qty,
+                       "date": "2026-02-01"})
+    assert not r["ok"] and "quantity" in r["errors"], r
+
+
+def test_rights_bad_action_still_refused(svc):
+    _, aid = _seed(svc)
+    r = svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
+                       "action": "spinoff", "factor": 2.0,
+                       "date": "2026-01-05"})
+    assert not r["ok"] and "action" in r["errors"]
+
+
+# ── 5. The walks + the ladder pins (no forked numerics) ──────────────────────
+
+def test_ir_walk_rebases_corp_same_as_engine(svc):
+    # The two walks must NEVER disagree (INSTRUCTIONS rule): a sell
+    # after a split realizes against the POST-split PM.
+    from webui.services.ir_helper import _walk_account
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
+                   "action": "split", "factor": 2.0, "date": "2026-02-01"})
+    _tx(svc, aid, type="sell", quantity=200, price=6.0,
+        date="2026-03-01")      # closes the 200-share book at 6 vs PM 5
+    snap = svc._snapshot()
+    txs = [t for t in snap["txs"] if t["account_id"] == aid]
+    buckets = _walk_account(txs)
+    # swing result = 200 × (6 − 5) = +200 (the split's PM re-base:
+    # without it the sell would realize against PM 10 → a phantom −800)
+    assert buckets["2026-03"]["swing_res"] == pytest.approx(200.0)
+    assert buckets["2026-03"]["swing_vol"] == pytest.approx(1200.0)
+
+
+def test_ladder_final_equals_engine(svc):
+    # The no-forked-numerics pin: the drawer's walk ends exactly where
+    # the engine's walk ends (qty, pm, realized).
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, fees=1.0)
+    _tx(svc, aid, type="sell", quantity=50, price=12.0, fees=1.0)
+    _tx(svc, aid, type="sell", quantity=80, price=11.0)      # → short
+    _tx(svc, aid, quantity=100, price=9.0, fees=2.0)         # cover + flip
+    svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
+                   "action": "split", "factor": 2.0, "date": "2026-02-15"})
+    snap = svc._snapshot()
+    txs = [t for t in snap["txs"] if t["account_id"] == aid]
+    engine = svc._positions_raw(txs)["PETR4"]
+    ladder = svc._ticker_ladder(txs, "PETR4")
+    last = ladder[-1]
+    assert last["run_qty"] == pytest.approx(engine["qty"])
+    assert last["run_pm"] == pytest.approx(engine["pm"])
+    assert sum(r["delta_realized"] for r in ladder) == pytest.approx(
+        engine["realized"], abs=0.02)
+
+
+def test_ladder_origin_and_target_pin_engine(svc):
+    """The origin's ladder ends FLAT after the move; the target's
+    ladder shows the ARRIVAL row and its final state equals the
+    engine's (the pin, extended to inplit)."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ4", quantity=1_000_000, price=0.30,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="RAIZ4", type="sell", quantity=100_000,
+        price=0.36, date="2026-01-06")     # realized +6.000
+    svc.create_tx({"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+                   "action": "inplit", "factor": 0.01,
+                   "new_ticker": "RAIZ55", "date": "2026-02-01"})
+    _tx(svc, aid, ticker="RAIZ55", type="sell", quantity=100,
+        price=33.0, date="2026-03-01")     # realized +300 vs PM 30
+
+    raw = _raw(svc, aid)
+    # engine: 900.000 RAIZ4 @0,30 → 9.000 RAIZ55 @30,00
+    assert raw["RAIZ55"]["qty"] == pytest.approx(8_900.0)
+    assert raw["RAIZ55"]["pm"] == pytest.approx(30.0)
+    assert raw["RAIZ55"]["realized"] == pytest.approx(300.0)
+    assert raw["RAIZ4"]["realized"] == pytest.approx(6_000.0)
+
+    # the ORIGIN ladder: buy, sell, inplit → flat (realized kept)
+    rows4 = _ladder(svc, aid, "RAIZ4")
+    assert rows4[-1]["run_qty"] == pytest.approx(0.0)
+    assert rows4[-1]["run_pm"] == pytest.approx(0.0)
+    assert len([r for r in rows4 if r["type"] == "corp"]) == 1
+
+    # the TARGET ladder: the arrival row + the sell; final == engine
+    rows55 = _ladder(svc, aid, "RAIZ55")
+    arrivals = [r for r in rows55
+                if r["type"] == "corp" and r["action"] == "inplit"]
+    assert len(arrivals) == 1
+    assert arrivals[0]["run_qty"] == pytest.approx(9_000.0)
+    assert arrivals[0]["run_pm"] == pytest.approx(30.0)
+    assert rows55[-1]["run_qty"] == pytest.approx(raw["RAIZ55"]["qty"])
+    assert rows55[-1]["run_pm"] == pytest.approx(raw["RAIZ55"]["pm"])
+
+
+def test_ladder_target_blend_pin(svc):
+    """The target ladder's arrival blends with a pre-existing target
+    position exactly like the engine does (prefix-replay arrival)."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ4", quantity=1_000_000, price=0.30,
+        date="2026-01-05")
+    _tx(svc, aid, ticker="RAIZ55", quantity=100, price=36.0,
+        date="2026-01-06")
+    svc.create_tx({"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+                   "action": "inplit", "factor": 0.01,
+                   "new_ticker": "RAIZ55", "date": "2026-02-01"})
+    raw = _raw(svc, aid)["RAIZ55"]
+    rows = _ladder(svc, aid, "RAIZ55")
+    assert rows[-1]["run_qty"] == pytest.approx(raw["qty"])
+    assert rows[-1]["run_pm"] == pytest.approx(raw["pm"])
+    assert rows[-1]["run_qty"] == pytest.approx(10_100.0)
+    assert rows[-1]["run_pm"] == pytest.approx(303_600.0 / 10_100.0)
+
+
+def test_ladder_rights_rows(svc):
+    """A rights grant shows as a corp row with the qty (no factor
+    cell) and the zero-PM running state."""
+    _, aid = _seed(svc)
+    svc.create_tx({"account_id": aid, "ticker": "RAIZ1", "type": "corp",
+                   "action": "rights", "quantity": 300,
+                   "date": "2026-02-01"})
+    rows = _ladder(svc, aid, "RAIZ1")
+    assert len(rows) == 1
+    assert rows[0]["action"] == "rights"
+    assert rows[0]["factor_br"] is None
+    assert rows[0]["qty"] == pytest.approx(300.0)
+    assert rows[0]["run_qty"] == pytest.approx(300.0)
+    assert rows[0]["run_pm"] == pytest.approx(0.0)
+
+
+# ── 6. The ledger cells, the undo, the positions payload ─────────────────────
+
+def test_ledger_corp_cells(svc):
+    """The corp ledger cells: rights shows the QTY; inplit reads
+    OLD → NEW ×fator; the undo labels name the new events."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ4", quantity=1000, price=0.30,
+        date="2026-01-05")
+    r_in = svc.create_tx({"account_id": aid, "ticker": "RAIZ4",
+                          "type": "corp", "action": "inplit",
+                          "factor": 0.01, "new_ticker": "RAIZ55",
+                          "date": "2026-02-01"})
+    r_ri = svc.create_tx({"account_id": aid, "ticker": "RAIZ1",
+                          "type": "corp", "action": "rights",
+                          "quantity": 300, "date": "2026-02-02"})
+    assert "inplit" in r_in["undo_label"] and "RAIZ55" in r_in["undo_label"]
+    assert "direitos" in r_ri["undo_label"] and "300" in r_ri["undo_label"]
+
+    rows = svc._tx_rows(svc._snapshot(), {aid}, limit=50)[0]
+    by_action = {r["action"]: r for r in rows if r["type"] == "corp"}
+    assert by_action["inplit"]["factor_br"] == "RAIZ4 → RAIZ55 ×0,01"
+    assert by_action["inplit"]["new_ticker"] == "RAIZ55"
+    assert by_action["rights"]["qty"] == "300"
+    assert by_action["rights"]["factor_br"] == "300"
+    assert by_action["rights"]["new_ticker"] is None
+
+
+def test_undo_restores_inplit(svc):
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="RAIZ4", quantity=1000, price=0.30,
+        date="2026-01-05")
+    r = svc.create_tx({"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+                       "action": "inplit", "factor": 0.01,
+                       "new_ticker": "RAIZ55", "date": "2026-02-01"})
+    token = r["undo_token"]
+    out = svc.undo_mutation(token)
+    assert out["ok"], out
+    raw = _raw(svc, aid)
+    assert raw["RAIZ4"]["qty"] == pytest.approx(1000.0)   # the move undone
+    assert "RAIZ55" not in raw
+
+
+def test_positions_payload_after_inplit(svc):
+    """The positions() row for the new ticker: qty/PM/custo formatted,
+    the origin gone (flat tickers don't ship)."""
+    _, aid = _seed(svc)
+    svc._test_quotes["RAIZ55"] = 30.0
+    svc._test_refdates["RAIZ55"] = "2026-11-21"
+    _tx(svc, aid, ticker="RAIZ4", quantity=1_000_000, price=0.30,
+        date="2026-01-05")
+    svc.create_tx({"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+                   "action": "inplit", "factor": 0.01,
+                   "new_ticker": "RAIZ55", "date": "2026-02-01"})
+    rep = svc.positions("all")
+    tickers = {r["ticker"] for r in rep["positions"]}
+    assert tickers == {"RAIZ55"}
+    row = rep["positions"][0]
+    assert row["raw_qty"] == pytest.approx(10_000.0)
+    assert row["pm"] == "30,00"
+    assert row["cost"] == "R$ 300.000,00"
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2110_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# THE ⭐ TARGET COLUMN + THE ⚠️ WATCH CARD
+# ══════════════════════════════════════════════════════════════════════
+
+class TestWatchTargets:
+    def test_the_alvo_column_rides_the_rows(self, svc, tmp_path,
+                                            monkeypatch):
+        from tests.webui.conftest import _isolated_settings, _seed, _tx
+        _isolated_settings(tmp_path, monkeypatch)
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+        svc._test_quotes["PETR4"] = 40.00
+        svc._test_refdates["PETR4"] = "2026-12-05"
+        # the watchlist + the target
+        assert svc.add_watch({"ticker": "PETR4"})["ok"]
+        # [v2.1.12] the SINGLETON owns the writes (the production path —
+        # a fresh instance's same-tick atomic write can share the
+        # singleton's st_mtime_ns baseline and read stale)
+        from webui.services.settings import settings_service
+        ss = settings_service()
+        assert ss.update(
+            {"portfolio.watch_targets": {"PETR4": 38.0}})["ok"]
+        # home's watch card reads the portfolio SINGLETON — point it at
+        # the fixture's instance (the store is the same tmp root anyway)
+        import webui.services.home as homemod
+        monkeypatch.setattr(
+            homemod, "_proventos_service", lambda: _NoEventsSvc())
+
+        out = svc.overview()
+        row = [t for t in out["tickers"] if t["ticker"] == "PETR4"][0]
+        # the target cell's payload: the raw + the direction + the hit
+        # flag + the distance read.
+        # [v2.1.12] openai's Alvo direction: a bare 38 under a 40 close
+        # infers "abaixo" (a BUY target) — it reads 🎯 only when the
+        # price FALLS to it, so 40 > 38 is NOT a hit (the old >= test
+        # lit it on day one — exactly the caveat the direction field
+        # fixes).
+        assert row["target_raw"] == 38.0
+        assert row["target_br"] == "R$ 38,00"
+        assert row["target_dir"] == "abaixo"
+        assert row["target_hit"] is False
+        assert "%" in (row["target_dist_pct"] or "")
+        # a 41 target under the same close infers "acima" — and hits
+        # when the price rises to it
+        assert ss.update(
+            {"portfolio.watch_targets": {"PETR4": 41.0}})["ok"]
+        row = [t for t in svc.overview()["tickers"]
+               if t["ticker"] == "PETR4"][0]
+        assert row["target_dir"] == "acima"
+        assert row["target_hit"] is False
+        # the catalog carries the Alvo column (after var_52, before pl)
+        import webui.services.portfolio as pfmod
+        keys = [k for k, _ in pfmod._WATCH_COLUMNS]
+        assert keys.index("target") == keys.index("var_52") + 1
+
+    def test_the_watch_card_lists_hits_and_ex_dates(self, svc, tmp_path,
+                                                    monkeypatch):
+        from tests.webui.conftest import _isolated_settings, _seed, _tx
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+        svc._test_quotes["PETR4"] = 40.00
+        svc._test_refdates["PETR4"] = "2026-12-05"
+        assert svc.add_watch({"ticker": "PETR4"})["ok"]
+        # the card reads the module SINGLETON — point it at the fixture
+        # (the singleton's state outlives tests)
+        import webui.services.portfolio as pfmod
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        from webui.services.settings import SettingsService
+        ss = SettingsService()
+        # [v2.1.12] a 38 target under a 40 close is a BUY target
+        # ("abaixo") — the card fires when the price FALLS to it
+        assert ss.update(
+            {"portfolio.watch_targets": {"PETR4": 38.0}})["ok"]
+        # a shared offline proventos service: no events (quiet ex-date)
+        monkeypatch.setattr(
+            homemod, "_proventos_service", lambda: _NoEventsSvc())
+        card = homemod.HomeService._watch_alert_card()
+        assert not [i for i in card["items"] if i["flag"] == "🎯"]
+        # the price at the target → the 🎯 fires (with the ↓ side named)
+        svc._test_quotes["PETR4"] = 38.00
+        svc._quotes = None
+        svc._quotes_seen = set()
+        card = homemod.HomeService._watch_alert_card()
+        assert card["key"] == "watch"
+        assert [i["flag"] for i in card["items"]] == ["🎯"]
+        hit = card["items"][0]
+        assert hit["code"] == "PETR4"
+        assert "38" in hit["due_br"]
+        # [v2.1.12] the side is named — the price sits AT the target, so
+        # the bare number infers "acima" (tgt >= close) and the ↑ fires
+        # (the explicit ↓ read has its own v2.1.12 test)
+        assert "↑" in hit["due_br"]
+        # a near ex-date joins (tomorrow's data com)
+        monkeypatch.setattr(
+            homemod, "_proventos_service", lambda: _ExDateSvc())
+        card = homemod.HomeService._watch_alert_card()
+        flags = [i["flag"] for i in card["items"]]
+        assert "📅" in flags and "🎯" in flags
+        due = [i for i in card["items"] if i["flag"] == "📅"][0]
+        assert "data com" in due["due_br"]
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2110_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+class _NoEventsSvc:
+    def events_for(self, tk, offline=False):
+        return []
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2110_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+class _ExDateSvc:
+    def __init__(self):
+        from datetime import date, timedelta
+        self.tomorrow = (date.today() + timedelta(days=1)).isoformat()
+
+    def events_for(self, tk, offline=False):
+        if tk == "PETR4":
+            return [{"rate": 1.20, "ex_date": self.tomorrow,
+                     "pay_date": self.tomorrow, "type_key": "div"}]
+        return []
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2112_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# THE ⭐ ALVO DIRECTION (openai's v2.1.10 review)
+# ══════════════════════════════════════════════════════════════════════
+
+class TestAlvoDirection:
+
+    @staticmethod
+    def _watch(svc, close=38.0, refdate="2026-12-05"):
+        assert svc.add_watch({"ticker": "PETR4"})["ok"]
+        svc._test_quotes["PETR4"] = close
+        svc._test_refdates["PETR4"] = refdate
+        # the quotes memo must not outlive a hand-set price (the same
+        # reset the engine suite's overview tests apply)
+        svc._quotes = None
+        svc._quotes_seen = set()
+
+    @staticmethod
+    def _requote(svc, close):
+        svc._test_quotes["PETR4"] = close
+        svc._quotes = None
+        svc._quotes_seen = set()
+
+    def test_buy_target_below_does_not_hit_on_day_one(self, svc, tmp_path,
+                                                      monkeypatch):
+        """The old hit test (`close >= target`) lit a BUY target below
+        the current price immediately — a "abaixo" target now waits for
+        the price to FALL to it."""
+        from tests.webui.conftest import _isolated_settings
+        from webui.services.settings import SettingsService
+        _isolated_settings(tmp_path, monkeypatch)
+        self._watch(svc, close=38.0)
+        assert SettingsService().update({"portfolio.watch_targets":
+                                         {"PETR4": {"price": 30.0,
+                                                    "dir": "abaixo"}}})["ok"]
+        row = svc.overview()["tickers"][0]
+        assert row["target_raw"] == 30.0
+        assert row["target_dir"] == "abaixo"
+        assert row["target_hit"] is False       # 38 > 30 — still waiting
+        # and it HITS when the price falls to it
+        self._requote(svc, 29.5)
+        assert svc.overview()["tickers"][0]["target_hit"] is True
+
+    def test_sell_target_above_hits_when_risen(self, svc, tmp_path,
+                                               monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        from webui.services.settings import SettingsService
+        _isolated_settings(tmp_path, monkeypatch)
+        self._watch(svc, close=38.0)
+        assert SettingsService().update({"portfolio.watch_targets":
+                                         {"PETR4": {"price": 45.0,
+                                                    "dir": "acima"}}})["ok"]
+        row = svc.overview()["tickers"][0]
+        assert row["target_dir"] == "acima"
+        assert row["target_hit"] is False       # 38 < 45 — has to climb
+        self._requote(svc, 45.1)
+        assert svc.overview()["tickers"][0]["target_hit"] is True
+
+    def test_legacy_number_infers_the_side(self, svc, tmp_path,
+                                           monkeypatch):
+        """A bare number (the pre-v2.1.12 shape) stays valid — the side
+        infers from the close (above = sell target, below = buy)."""
+        from tests.webui.conftest import _isolated_settings
+        from webui.services.settings import settings_service
+        _isolated_settings(tmp_path, monkeypatch)
+        self._watch(svc, close=38.0)
+        # the SINGLETON owns the writes (the production path — a fresh
+        # instance's same-tick atomic write can share the singleton's
+        # st_mtime_ns baseline and read stale)
+        assert settings_service().update({"portfolio.watch_targets":
+                                          {"PETR4": 30.0}})["ok"]
+        row = svc.overview()["tickers"][0]
+        assert row["target_raw"] == 30.0
+        assert row["target_dir"] == "abaixo"    # 30 < 38 → a buy target
+        assert row["target_hit"] is False
+        assert settings_service().update({"portfolio.watch_targets":
+                                          {"PETR4": 50.0}})["ok"]
+        row = svc.overview()["tickers"][0]
+        assert row["target_dir"] == "acima"
+        assert row["target_hit"] is False
+
+
+    def test_the_painel_card_follows_the_direction(self, svc, tmp_path,
+                                                    monkeypatch):
+        """The ⚠️ Alertas card's 🎯 row shares the direction-aware hit
+        test (and names the side: 'alvo 30,00 ↓')."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        self._watch(svc, close=38.0)
+        from webui.services.settings import SettingsService
+        assert SettingsService().update({"portfolio.watch_targets":
+                                         {"PETR4": {"price": 30.0,
+                                                    "dir": "abaixo"}}})["ok"]
+        # the card reads the module SINGLETON — point it at the fixture
+        import webui.services.portfolio as pfmod
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        # a shared offline proventos service: no events (quiet ex-date)
+        monkeypatch.setattr(homemod, "_proventos_service",
+                            lambda: _NoEventsSvc())
+        card = homemod.HomeService._watch_alert_card()
+        assert not [i for i in card["items"] if i["flag"] == "🎯"]
+        self._requote(svc, 29.9)
+        card = homemod.HomeService._watch_alert_card()
+        hit = [i for i in card["items"] if i["flag"] == "🎯"]
+        assert hit and "↓" in hit[0]["due_br"]
+

@@ -1,35 +1,52 @@
-"""tests/webui/test_proventos.py — the Proventos tab area (the company
-page's dividends/JCP surface).
+"""tests/webui/test_empresa_proventos.py — the company page's
+proventos family: the dividends/JCP surface (the IPE announcements,
+the Anual/Sazonalidade templates, the current-year "(parcial)" read),
+the dividends engine's share-class correction + merged sources, the
+DDM series math and the BDR agenda union.
 
-Three fronts:
+[v2.1.12.1 manifest] absorbed: test_proventos.py +
+test_dividends_engine.py + test_ddm_series.py (whole files) +
+test_v2110_round.py::TestBdrs + test_v2112_round.py::
+TestPartialYearDelta.
 
-  1. THE IPE ANNOUNCEMENTS — the CVM cross-reference section
-     (categoria/tipo proventos filter, link cell to the CVM document,
-     graceful without the db).
-  2. THE TWO-SOURCE MERGE — the DDM agenda joins the B3 cash dividends:
-     DDM-only rows appear, B3 rows win collisions (same type + near
-     ex-date + close rate ⇒ NO duplicate); DDM-only when B3 is missing.
-  3. THE PAYLOAD SHAPES — the 6-decimal per-share form, the color
-     palettes riding every event (rate_color / type_colors /
-     label_color / the {text, dpa} cells) and the empty-ticker
-     self-heal (ONE b3-dividends sync attempt per process).
+Run:  python -m pytest tests/webui/test_empresa_proventos.py -v"""
 
-Run:  python -m pytest tests/webui/test_proventos.py -v
-"""
 from __future__ import annotations
 
+from data_sources.b3.dividends.catalog import SCHEMA_SQL as B3DIV_SCHEMA
+from data_sources.cvm.ipe.catalog import SCHEMA_SQL as IPE_SCHEMA
+from data_sources.ddm.dividends.catalog import SCHEMA_SQL as DDM_SCHEMA
 from datetime import date
-
 import os
+import pytest
 import sqlite3
 
-import pytest
+from tests.webui.conftest import APP_JS, PETR, _bridge, _seed_b3_events, fake_ddm
 
-from tests.webui.conftest import (  # noqa: F401
-    APP_JS, PETR, _bridge, _seed_b3_events, fake_ddm,
-)
-from data_sources.cvm.ipe.catalog import SCHEMA_SQL as IPE_SCHEMA  # noqa: E402
 
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_proventos.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_proventos.py — the Proventos tab area (the company
+# page's dividends/JCP surface).
+#
+# Three fronts:
+#
+# 1. THE IPE ANNOUNCEMENTS — the CVM cross-reference section
+# (categoria/tipo proventos filter, link cell to the CVM document,
+# graceful without the db).
+# 2. THE TWO-SOURCE MERGE — the DDM agenda joins the B3 cash dividends:
+# DDM-only rows appear, B3 rows win collisions (same type + near
+# ex-date + close rate ⇒ NO duplicate); DDM-only when B3 is missing.
+# 3. THE PAYLOAD SHAPES — the 6-decimal per-share form, the color
+# palettes riding every event (rate_color / type_colors /
+# label_color / the {text, dpa} cells) and the empty-ticker
+# self-heal (ONE b3-dividends sync attempt per process).
+#
+# Run:  python -m pytest tests/webui/test_proventos.py -v
+# ══════════════════════════════════════════════════════════════════════════
 
 # ── 1. The IPE announcements cross-reference ─────────────────────────────────
 
@@ -1041,3 +1058,461 @@ def test_v211_mensal_history_payload():
     assert blk["share"]["div"][0] == 0.0      # jan — zero, not skipped
     prev = hist["years"][str(y - 1)]
     assert prev["share"]["div"][4] == 3.0      # mai do ano passado
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_dividends_engine.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_dividends_engine.py — the dividends DPA engine area
+# (skills.cvm.calculations.engines.dividends).
+#
+# The v1.26.1 "DPA doesn't display anything while the company has
+# proventos" fix — the TWO merged sources:
+#
+# 1. THE SHARE-CLASS CORRECTION — the B3 API stores PETR3+PETR4 rows
+# under the SAME ticker; SUM(rate) used to double-count — now the
+# group keeps ONE row, the ISIN match when cotahist knows the class.
+# 2. THE DDM AGENDA MERGE with NO duplicates (same type + dates within
+# 5 days + rates within 2%) — DDM-only events surface, B3 rows win
+# collisions.
+# 3. THE CONTRACT — periods cover BOTH sources' dates; a ticker with
+# nothing in EITHER source → None (no data), the contract the
+# ratios mode distinguishes from 0.0.
+#
+# Run:  python -m pytest tests/webui/test_dividends_engine.py -v
+# ══════════════════════════════════════════════════════════════════════════
+
+# B3 cash_dividends for DUAL4 — a dual-class issuer (both classes stored
+# under the same ticker, the API's shape):
+#   E1: DIVIDENDO 1,00 — PR3 + PR6 rows, SAME dates (payment 2024-03-01)
+#   E2: JCP different rates per class — PR3 0,50 / PR6 0,80 (payment
+#       2025-03-01); cotahist knows DUAL4 = ...PR6 → 0,80 counts.
+# DDM agenda for DUAL4:
+#   E3: Dividendo 2,00 ex 2026-01-15 (NOT in B3 — the missing-event case)
+#   E4: JCP 0,81 ex 2025-02-02 (a DUPLICATE of E2: 1 day off, rate
+#       within 2% — must NOT double-count)
+_DUAL_B3 = [
+    # (label, isin, approved, ldp, rate, payment)
+    ("DIVIDENDO", "BRDUALACNPR3", "2024-01-15", "2024-02-01", 1.00, "2024-03-01"),
+    ("DIVIDENDO", "BRDUALACNPR6", "2024-01-15", "2024-02-01", 1.00, "2024-03-01"),
+    ("JRS CAP PROPRIO", "BRDUALACNPR3", "2025-01-10", "2025-02-01", 0.50, "2025-03-01"),
+    ("JRS CAP PROPRIO", "BRDUALACNPR6", "2025-01-10", "2025-02-01", 0.80, "2025-03-01"),
+]
+_DUAL_DDM = [
+    # (tipo, value, record, ex, payment)
+    ("Dividendo", 2.00, "2026-01-10", "2026-01-15", "2026-02-01"),
+    ("JCP", 0.81, "2025-02-01", "2025-02-02", "2025-03-02"),
+]
+
+
+@pytest.fixture()
+def div_root(tmp_path, monkeypatch):
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    b3 = tmp_path / "b3"
+    ddm = tmp_path / "ddm"
+    b3.mkdir(parents=True, exist_ok=True)
+    ddm.mkdir(parents=True, exist_ok=True)
+
+    c = sqlite3.connect(str(b3 / "dividends.db"))
+    c.executescript(B3DIV_SCHEMA)
+    for label, isin, ap, ldp, rate, pay in _DUAL_B3:
+        c.execute("INSERT INTO cash_dividends (ticker, label, isin_code, "
+                  "approved_on, last_date_prior, rate, payment_date) "
+                  "VALUES (?,?,?,?,?,?,?)",
+                  ("DUAL4", label, isin, ap, ldp, rate, pay))
+    c.commit()
+    c.close()
+
+    # cotahist — DUAL4's class ISIN (the PR6 preferred share)
+    k = sqlite3.connect(str(b3 / "cotahist.db"))
+    k.execute("CREATE TABLE cotahist (symbol TEXT, isin TEXT)")
+    k.execute("INSERT INTO cotahist VALUES ('DUAL4', 'BRDUALACNPR6')")
+    k.commit()
+    k.close()
+
+    d = sqlite3.connect(str(ddm / "dividends.db"))
+    d.executescript(DDM_SCHEMA)
+    for tipo, value, rec, ex, pay in _DUAL_DDM:
+        d.execute("INSERT INTO dividends (ticker, tipo, value, record_date, "
+                  "ex_date, payment_date) VALUES (?,?,?,?,?,?)",
+                  ("DUAL4", tipo, value, rec, ex, pay))
+    d.commit()
+    d.close()
+
+    # fresh merged-events memo (module-level 60s TTL cache)
+    from skills.cvm.calculations.engines import dividends as _div
+    _div._events_memo.clear()
+    return tmp_path
+
+
+def test_dpa_dual_class_not_doubled(div_root):
+    """E1 exists as TWO class rows (PR3 + PR6, same rate 1,00) — the old
+    SUM(rate) counted 2,00; the class-corrected merge counts ONCE."""
+    from skills.cvm.calculations.engines.dividends import dividends_at
+    assert dividends_at("DUAL4", "2024-06-30") == pytest.approx(1.00)
+
+
+def test_dpa_class_rate_picked_by_isin(div_root):
+    """E2 carries DIFFERENT rates per class (0,50 ON vs 0,80 PN) — the
+    ticker's ISIN (...PR6, from cotahist) wins: 0,80, not 1,30."""
+    from skills.cvm.calculations.engines.dividends import dividends_at
+    assert dividends_at("DUAL4", "2025-06-30") == pytest.approx(0.80)
+
+
+def test_dpa_ddm_merge_and_dedupe(div_root):
+    """E3 (DDM-only, 2,00) counts in the TTM window ending 2026-06-30 —
+    the 'DPA missing while the company pays' fix. E4 (the DDM duplicate
+    of E2: 1 day off, rate within 2%) must NOT add on top of E2."""
+    from skills.cvm.calculations.engines.dividends import dividends_at
+    # window 2025-06-30..2026-06-30: only E3 (DDM-only)
+    assert dividends_at("DUAL4", "2026-06-30") == pytest.approx(2.00)
+    # window 2024-06-30..2025-06-30: E2 (0,80) + E4 duplicate NOT added
+    assert dividends_at("DUAL4", "2025-06-30") == pytest.approx(0.80)
+
+
+def test_dpa_periods_cover_merged_sources(div_root):
+    from skills.cvm.calculations.engines.dividends import dividends_periods
+    dates = [p["date"] for p in dividends_periods("DUAL4")]
+    # B3 event dates (payment-preferred) + the DDM-only ex date
+    assert "2024-03-01" in dates and "2025-03-01" in dates
+    assert "2026-01-15" in dates
+
+
+def test_dpa_no_data_returns_none(div_root):
+    """A ticker with nothing in EITHER source → None (no data), the
+    contract the ratios mode distinguishes from 0.0."""
+    from skills.cvm.calculations.engines import dividends as _div
+    _div._events_memo.clear()
+    assert _div.dividends_at("NOTHR4", "2025-06-30") is None
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_ddm_series.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_ddm_series.py — the DDM/BCC series-math area.
+#
+# [v2.0.11] The DISSOLUTION round (the user's standing rule: no generic
+# per-round test files — one file per AREA): every series-math test the
+# three external-review rounds shipped (the v2.0.8 annualization/
+# rolling-12m fixes, the v2.0.9 DDM fetcher YTD-continuity fixes, the
+# v2.0.10 ytd_months/full_12m_window rules) now lives in its ONE topical
+# home, merged with the same area's future tests:
+#
+# - juros/macro annualization compounds on base 252 (never d*252)
+# - the rolling 12m acumulado compounds AND demands 12 CONSECUTIVE
+# calendar months (a gap poisons the window, no silent bridging)
+# - the skill helper and the webui service agree (no forked numerics)
+# - the poupança/CDI 12m lines ride the same compounded basis
+# - a missing month inside a year NULLS the fetchers' acumulados
+# (média no ano / acumulado no ano / the site's own acumulado)
+# - ytd_months starts in JANUARY; full_12m_window spans EXACTLY 12
+# - [v2.0.11] a month whose own observation failed to parse poisons
+# the window too (dates alone are not continuity — openai 1.5)
+#
+# Run:  python -m pytest tests/webui/test_ddm_series.py -v
+# ══════════════════════════════════════════════════════════════════════════
+
+# ── 1. the annualization compounds (the v2.0.8 round, openai P1) ────────────
+
+def test_annualize_compounds_base_252():
+    """0.05% a.d. → ~13.42% a.a. compounded, NOT the 12.60% simple d*252."""
+    from webui.services.macro import _annualize
+    assert _annualize(None) is None
+    assert _annualize(0.0) == pytest.approx(0.0)
+    # ((1 + 0.0005)^252 - 1) * 100 ≈ 13.4255%
+    assert _annualize(0.05) == pytest.approx(13.4255, abs=1e-3)
+    assert _annualize(0.05) > 0.05 * 252.0   # strictly above the simple take
+
+
+def test_skill_annualize_rate_matches_the_service():
+    from skills.bcb.macro.helpers import annualize_rate
+    from webui.services.macro import _annualize
+    assert annualize_rate(0.04) == _annualize(0.04)
+
+
+# ── 2. the rolling 12m: compounded + consecutive months ────────────────────
+
+def test_rolling_12m_compounds():
+    """Twelve months of 0.5% → 6.17% compounded (a plain sum read 6.00)."""
+    from webui.services.macro import _rolling_12m
+    monthly = [{"ref_date": f"2025-{m:02d}", "value": 0.5}
+               for m in range(1, 13)]
+    out = _rolling_12m(monthly)
+    assert out[10]["acum_12m"] is None            # 11 months only
+    assert out[11]["acum_12m"] == pytest.approx(6.1678, abs=1e-3)
+
+
+def test_rolling_12m_gap_poisons_the_window():
+    """12 AVAILABLE observations spanning 13 calendar months (a missing
+    month) are NOT a 12-month window — no silent bridging."""
+    from webui.services.macro import _rolling_12m
+    monthly = ([{"ref_date": f"2024-{m:02d}", "value": 0.5}
+                for m in range(1, 13)]
+               + [{"ref_date": f"2025-{m:02d}", "value": 0.5}
+                  for m in (2, 3, 4, 5)])          # 2025-01 is missing
+    out = _rolling_12m(monthly)
+    assert out[-1]["acum_12m"] is None
+
+
+def test_skill_accumulate_12m_compounds_and_guards_gaps():
+    from skills.bcb.macro.helpers import accumulate_12m
+    ok = [{"ref_date": f"2025-{m:02d}", "value": 0.5} for m in range(1, 13)]
+    assert accumulate_12m(ok)[-1]["acum_12m"] == pytest.approx(6.1678, abs=1e-3)
+    gapped = ([{"ref_date": f"2024-{m:02d}", "value": 0.5}
+               for m in range(1, 13)]
+              + [{"ref_date": "2025-03", "value": 0.5}])  # 2025-01/02 missing
+    assert accumulate_12m(gapped)[-1]["acum_12m"] is None
+
+
+# ── 3. the poupança/CDI 12m compounded basis ────────────────────────────────
+
+def test_poup_12m_compounds_from_monthly_yields():
+    """Flat 0.5%/month × 12 → 6.17% compounded — the same basis the CDI
+    line uses (the source's summed field stays on the labeled KPI)."""
+    from webui.services.poupanca import _poup_12m
+    obs = [{"ref_date": f"2025-{m:02d}", "month_value": 0.5}
+           for m in range(1, 13)]
+    assert _poup_12m(obs) == {"2025-12": pytest.approx(6.1678, abs=1e-3)}
+    # a None month (the fixture's jul gap) poisons every window over it
+    obs[6]["month_value"] = None
+    assert _poup_12m(obs) == {}
+
+
+def test_cdi_12m_requires_consecutive_months():
+    from webui.services.poupanca import _cdi_12m
+    obs = ([{"ref_date": f"2024-{m:02d}", "month_value": 12.0}
+            for m in range(1, 13)]
+           + [{"ref_date": f"2025-{m:02d}", "month_value": 12.0}
+              for m in (2, 3)])                     # 2025-01 missing
+    out = _cdi_12m(obs)
+    # the window ENDING at 2024-12 is intact and still reads
+    assert out["2024-12"] == pytest.approx(12.0, abs=1e-9)
+    # every window spanning the missing 2025-01 is poisoned (2025-02/03)
+    assert "2025-02" not in out and "2025-03" not in out
+
+
+# ── 4. the fetchers' YTD continuity (a gap nulls the acumulado) ─────────────
+
+def test_juros_gap_nulls_the_media_no_ano():
+    """A missing month inside the year: the média no ano is None (a
+    bridged average never reads as a complete year-to-date)."""
+    from data_sources.ddm.juros.fetcher import flatten_matrix_to_observations
+    matrix = {"years": [2026], "months": ["Jan", "Fev", "Mar", "Abr"],
+              "matrix": {2026: {"Jan": 1.0, "Mar": 1.0, "Abr": 1.0}}}
+    # Fev missing → the chain breaks at Mar
+    out = flatten_matrix_to_observations(matrix)
+    by_ref = {o["ref_date"]: o for o in out}
+    assert by_ref["2026-01"]["media_no_ano"] == pytest.approx(1.0)
+    assert by_ref["2026-03"]["media_no_ano"] is None   # the gap
+    assert by_ref["2026-04"]["media_no_ano"] is None
+
+
+def test_poupanca_gap_nulls_the_acumulado_no_ano():
+    from data_sources.ddm.poupanca.fetcher import flatten_matrix_to_observations
+    matrix = {"years": [2026], "months": ["Jan", "Fev", "Mar", "Abr"],
+              "matrix": {2026: {"Jan": 0.5, "Mar": 0.6, "Abr": 0.6}}}
+    out = flatten_matrix_to_observations(matrix)
+    by_ref = {o["ref_date"]: o for o in out}
+    assert by_ref["2026-01"]["acumulado_no_ano"] == pytest.approx(0.5)
+    assert by_ref["2026-03"]["acumulado_no_ano"] is None
+    assert by_ref["2026-03"]["acumulado_12m"] is None
+
+
+def test_inflation_gap_nulls_the_site_acumulado():
+    """The SITE's year_acumulado bridges its own gaps — the fetcher
+    validates what it parsed: a broken year chain nulls it."""
+    import data_sources.ddm.inflation.fetcher as f
+    html = (
+        "<table><tr><td>Ano</td><td>Jan</td></tr>"
+        "<tr><td>2026</td><td>0,5</td></tr></table>"
+        "<table>"
+        "<tr><td>Mes/Ano</td><td>Indice</td><td>Acum ano</td><td>Acum12m</td></tr>"
+        # DESC: Abr (no Mar before it → Jan-Fev gap at Fev)
+        "<tr><td>Abr/2026</td><td>0,40</td><td>2,00</td><td>5,00</td></tr>"
+        "<tr><td>Fev/2026</td><td>0,30</td><td>0,80</td><td>4,00</td></tr>"
+        "<tr><td>Jan/2026</td><td>0,50</td><td>0,50</td><td>3,00</td></tr>"
+        "</table>")
+    rows = f.parse_historical_table(html)
+    by_ref = {r["ref_date"]: r for r in rows}
+    # Jan's chain is fine; Fev's too (Jan→Fev consecutive); Abr's is NOT
+    # (Fev→Abr skips Mar) — the site's 2,00 was a bridged YTD
+    assert by_ref["2026-01"]["year_acumulado"] == pytest.approx(0.5)
+    assert by_ref["2026-02"]["year_acumulado"] == pytest.approx(0.8)
+    assert by_ref["2026-04"]["year_acumulado"] is None
+
+
+# ── 5. the month-chain helpers (ytd/12m window rules) ────────────────────────
+
+def test_consecutive_months_helper():
+    from data_sources.ddm._parsers import consecutive_months, months_apart
+    assert consecutive_months(["2026-01", "2026-02", "2026-03"])
+    assert not consecutive_months(["2026-01", "2026-03"])
+    assert consecutive_months(["2026-12", "2027-01"])
+    assert months_apart("2026-01", "2026-03") == 2
+    assert months_apart("bad", "2026-03") is None
+
+
+def test_ytd_months_and_full_12m_window():
+    from data_sources.ddm._parsers import (
+        consecutive_months, full_12m_window, ytd_months,
+    )
+    # consecutive_months keeps its own contract
+    assert consecutive_months(["2026-01", "2026-02", "2026-03"])
+    assert not consecutive_months(["2026-01", "2026-03"])
+    assert consecutive_months(["2026-02"])          # one element: "consecutive"
+    # ytd: a February start is NOT a year-to-date (openai 1.8)
+    assert not ytd_months(["2026-02", "2026-03"])
+    assert ytd_months(["2026-01", "2026-02", "2026-03"])
+    assert not ytd_months([])
+    # 12m: EXACTLY twelve consecutive (openai 1.9)
+    assert full_12m_window([f"2025-{m:02d}" for m in range(1, 13)])
+    assert not full_12m_window(["2026-01", "2026-02"])          # partial
+    assert not full_12m_window(                                  # 13 months
+        [f"2025-{m:02d}" for m in range(1, 13)] + ["2026-01"])
+    assert not full_12m_window(                                  # 12 with a gap
+        ["2025-01", "2025-02", "2025-04"] + [f"2025-{m:02d}"
+                                             for m in range(5, 14)])
+
+
+# ── 6. [v2.0.11] a blank month value poisons the window (openai 1.5) ────────
+
+def test_inflation_blank_month_value_nulls_the_windows():
+    """A row whose month cell failed to PARSE (month_value None) still
+    counted as a calendar month in the continuity check — the site's
+    acumulado cells kept their numbers while a month of data was
+    missing. The window refs now require the observation itself; a
+    None month nulls its own row's acumulados and poisons every
+    window over it."""
+    import data_sources.ddm.inflation.fetcher as f
+    html = (
+        "<table><tr><td>Ano</td><td>Jan</td></tr>"
+        "<tr><td>2026</td><td>0,5</td></tr></table>"
+        "<table>"
+        "<tr><td>Mes/Ano</td><td>Indice</td><td>Acum ano</td><td>Acum12m</td></tr>"
+        # Mar's own monthly cell is BLANK (parse fails) — continuity by
+        # DATES alone would still pass Jan→Fev→Mar→Abr.
+        "<tr><td>Abr/2026</td><td>0,40</td><td>2,00</td><td>5,00</td></tr>"
+        "<tr><td>Mar/2026</td><td></td><td>1,70</td><td>4,50</td></tr>"
+        "<tr><td>Fev/2026</td><td>0,30</td><td>0,80</td><td>4,00</td></tr>"
+        "<tr><td>Jan/2026</td><td>0,50</td><td>0,50</td><td>3,00</td></tr>"
+        "</table>")
+    rows = f.parse_historical_table(html)
+    by_ref = {r["ref_date"]: r for r in rows}
+    # Jan/Fev: their own observations are fine and their chains are
+    assert by_ref["2026-01"]["year_acumulado"] == pytest.approx(0.5)
+    assert by_ref["2026-02"]["year_acumulado"] == pytest.approx(0.8)
+    # Mar's own row: no month value → no honest acumulado of any kind
+    assert by_ref["2026-03"]["month_value"] is None
+    assert by_ref["2026-03"]["year_acumulado"] is None
+    assert by_ref["2026-03"]["acumulado_12m"] is None
+    # Abr: the YTD chain can no longer span the blank Mar (the window
+    # refs exclude it — dates alone are not continuity)
+    assert by_ref["2026-04"]["year_acumulado"] is None
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2110_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# THE BDRs FAMILY: the failure-mask fix + the 365-day window + the seed
+# ══════════════════════════════════════════════════════════════════════
+
+class TestBdrs:
+    def test_non_ok_ddm_answers_the_error_not_a_partial_union(
+            self, monkeypatch):
+        """[v2.1.10] openai 1.5 — a broken DDM source never renders as a
+        BDR-only partial agenda: any non-ok status answers None (the
+        family's own error path)."""
+        import webui.services.dividendos as dmod
+
+        def _broken(order_by="value", direction="desc", limit=0):
+            return {"status": "error", "error": "corrupt db"}
+
+        monkeypatch.setattr(dmod, "_dividends_list", _broken)
+        assert dmod._agenda() is None
+
+        def _raising(order_by="value", direction="desc", limit=0):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(dmod, "_dividends_list", _raising)
+        assert dmod._agenda() is None
+
+    def test_ok_empty_ddm_still_unions(self, monkeypatch):
+        """An ok-but-empty DDM agenda is legitimate — the union applies."""
+        import webui.services.dividendos as dmod
+        monkeypatch.setattr(
+            dmod, "_dividends_list",
+            lambda order_by="value", direction="desc", limit=0:
+                {"status": "ok", "dividends": []})
+        monkeypatch.setattr(dmod, "_bdr_b3_union", lambda ddm_bdrs: [
+            {"ticker": "AAPL34", "tipo": "Dividendo", "value": 1.0,
+             "record_date": "", "ex_date": "2026-12-01",
+             "payment_date": "2026-12-10", "source": "b3"}])
+        agenda = dmod._agenda()
+        assert agenda is not None
+        assert [d["ticker"] for d in agenda] == ["AAPL34"]
+
+    def test_the_bdr_window_widened_to_365_days(self):
+        """[v2.1.10] The widened BDR union window, pinned for
+        real — a 30-day window held a handful of semiannual
+        payers at best. (v2.1.12.1: this was a literal
+        `assert 365 == 365` no-op; it now reads the constant
+        it documents.)"""
+        from webui.services import dividendos as dmod
+        assert dmod._BDR_UNION_WINDOW_DAYS == 365
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2112_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# THE PARTIAL-YEAR Δ% (mistral 1 + deepseek 4)
+# ══════════════════════════════════════════════════════════════════════
+
+class TestPartialYearDelta:
+
+    def test_the_current_year_reads_parcial_and_no_yoy(self, monkeypatch):
+        """The Anual table's current-year row: "(parcial)" on the year
+        cell, "—" on the Δ% — never a half-built year vs a full one."""
+        from datetime import date as _d
+        import webui.services.proventos as pv
+        monkeypatch.setattr(
+            pv.ProventosService, "_events",
+            lambda self, tk, offline=False: [
+                # 2024: 1 event (the honest YoY baseline for 2025)
+                {"type": "Dividendo", "type_key": "div", "rate": 1.0,
+                 "ex_date": "2024-06-10", "pay_date": "2024-06-30",
+                 "event_date": "2024-06-10", "year": 2024},
+                # last year: 2 events; this year: 1 so far
+                {"type": "Dividendo", "type_key": "div", "rate": 1.0,
+                 "ex_date": "2025-06-10", "pay_date": "2025-06-30",
+                 "event_date": "2025-06-10", "year": 2025},
+                {"type": "Dividendo", "type_key": "div", "rate": 1.0,
+                 "ex_date": "2025-11-10", "pay_date": "2025-11-30",
+                 "event_date": "2025-11-10", "year": 2025},
+                {"type": "Dividendo", "type_key": "div", "rate": 0.5,
+                 "ex_date": f"{_d.today().year}-02-10",
+                 "pay_date": f"{_d.today().year}-02-28",
+                 "event_date": f"{_d.today().year}-02-10",
+                 "year": _d.today().year},
+            ])
+        out = pv.ProventosService().anual("PETR4")
+        sec = out["sections"][0]
+        # newest first: the CURRENT year is row 0
+        assert sec["rows"][0][0] == f"{_d.today().year} (parcial)"
+        assert sec["rows"][0][6] == "—"          # Δ% suppressed
+        # the PREVIOUS full year keeps its honest YoY
+        assert sec["rows"][1][0] == str(_d.today().year - 1)
+        assert sec["rows"][1][6] == "100,00%"   # the pct spec has no sign
+

@@ -1,33 +1,51 @@
-"""tests/webui/test_portfolio_proventos.py — the Carteira's Proventos
-report (the portfolio-scope dividends entitlement).
+"""tests/webui/test_carteira_proventos.py — the portfolio proventos
+area: which events the user's own ledger is entitled to + the honest
+PM ajustado + the passive-income goal.
 
-Not the company page's dividends tab (that area lives in
-test_proventos.py) — this is the PORTFOLIO join: which events the
-user's own ledger is entitled to, HAND-COMPUTED (the v1.22.1
-discipline). Absorbed from the per-release suites (v1.22.3 / v1.28.5):
+The portfolio-scope dividends entitlement join, the per-lot adjusted
+cost walk (partial sales stop crediting the survivors with the whole
+book's cash; the JCP leg nets the 15% IRRF — the v2.1.12 honest
+basis) and the 🪙 income-goal payload.
 
-  1. ENTITLEMENT AT THE DATA COM (v1.22.3 roadmap 2) — buys ON the
-     cum-date receive, sells that day don't.
-  2. THE SHORT-PAYS BUCKET + THE YOC MATH (v1.22.3) — a short on the
-     cum-date is debited; the long receipt rides by_ticker.
-  3. CORP ACTIONS FEED THE ENTITLEMENT (v1.22.3) — a split before the
-     ex-date scales the entitled quantity.
-  4. THE ENTITLEMENT AFTER INPLIT (v1.28.5) — an ex-date after the move
-     sees the MIGRATED quantity on the new code (10.000 RAIZ55, not the
-     old 1.000.000 RAIZ4).
+[v2.1.12.1 manifest] absorbed: test_portfolio_proventos.py (whole
+file) + test_v2110_round.py::TestAdjustedCost + TestIncomeGoal +
+test_v2112_round.py::TestAdjustedCostPerLot.
 
-Run:  python -m pytest tests/webui/test_portfolio_proventos.py -v
-"""
+Run:  python -m pytest tests/webui/test_carteira_proventos.py -v"""
+
 from __future__ import annotations
 
 from datetime import date, timedelta
-
 import pytest
 
-from tests.webui.conftest import (  # noqa: F401
-    _fake_events, _fake_prices, _seed, _tx,
-)
+from tests.webui.conftest import _fake_events, _fake_prices, _seed, _tx
 
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_portfolio_proventos.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_portfolio_proventos.py — the Carteira's Proventos
+# report (the portfolio-scope dividends entitlement).
+#
+# Not the company page's dividends tab (that area lives in
+# test_proventos.py) — this is the PORTFOLIO join: which events the
+# user's own ledger is entitled to, HAND-COMPUTED (the v1.22.1
+# discipline). Absorbed from the per-release suites (v1.22.3 / v1.28.5):
+#
+# 1. ENTITLEMENT AT THE DATA COM (v1.22.3 roadmap 2) — buys ON the
+# cum-date receive, sells that day don't.
+# 2. THE SHORT-PAYS BUCKET + THE YOC MATH (v1.22.3) — a short on the
+# cum-date is debited; the long receipt rides by_ticker.
+# 3. CORP ACTIONS FEED THE ENTITLEMENT (v1.22.3) — a split before the
+# ex-date scales the entitled quantity.
+# 4. THE ENTITLEMENT AFTER INPLIT (v1.28.5) — an ex-date after the move
+# sees the MIGRATED quantity on the new code (10.000 RAIZ55, not the
+# old 1.000.000 RAIZ4).
+#
+# Run:  python -m pytest tests/webui/test_portfolio_proventos.py -v
+# ══════════════════════════════════════════════════════════════════════════
 
 # ── 1. Entitlement at the data com (v1.22.3 roadmap 2) ───────────────────────
 
@@ -867,3 +885,212 @@ def test_v2116_receipt_mark_does_not_leak_across_accounts(svc, monkeypatch):
     rep_b = agenda_report(f"account:{aid_b}")
     assert rep_b["rows_total"] == 0
     assert rep_b["received"] == []
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2110_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# THE ADJUSTED-COST COLUMN (positions + the drawer)
+# ══════════════════════════════════════════════════════════════════════
+
+class TestAdjustedCost:
+    def test_pm_ajustado_math(self, svc, tmp_path, monkeypatch):
+        from tests.webui.conftest import _seed, _tx
+        from webui.services import portfolio_provents as pp
+        _uid, aid = _seed(svc)
+        # 100 shares @ R$ 10 (cost R$ 1.000)
+        assert _tx(svc, aid, date="2025-06-05")["ok"]
+        svc._test_quotes["PETR4"] = 10.00
+        svc._test_refdates["PETR4"] = "2026-12-05"
+        # R$ 200 in paid proventos → PM ajustado 10 − 200/100 = 8.00
+        monkeypatch.setattr(pp, "_events", lambda tk: [
+            {"rate": 2.0, "ex_date": "2026-06-01",
+             "pay_date": "2026-06-10", "type_key": "div"}])
+        # [v2.1.12] the per-lot walk's cache is module-level — a prior
+        # test's "all" entry must not outlive this fixture's store
+        pp._ADJ_CACHE.clear()
+        out = svc.positions("all")
+        row = out["positions"][0]
+        assert row["pm"] == "10,0000" or row["pm"] == "10,00"
+        assert row["recv_total"] == pytest.approx(200.0)
+        assert row["pm_adj_raw"] == pytest.approx(8.0)
+        assert row["yoc_adj"] == pytest.approx(200.0 / 800.0)
+        # the drawer carries the same pair
+        det = pp.position_detail("all", "PETR4")
+        assert det["pm_adj_br"] is not None
+        assert det["yoc_adj_pct"] is not None
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2110_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# THE PASSIVE-INCOME GOAL (the 🪙 Proventos payload)
+# ══════════════════════════════════════════════════════════════════════
+
+class TestIncomeGoal:
+    def test_goal_off_by_default_on_by_settings(self, svc, tmp_path,
+                                                monkeypatch):
+        from tests.webui.conftest import _isolated_settings, _seed, _tx
+        _isolated_settings(tmp_path, monkeypatch)
+        from webui.services import portfolio_provents as pp
+        from webui.services import portfolio as pfmod
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, date="2025-06-05")["ok"]
+        svc._test_quotes["PETR4"] = 10.00
+        svc._test_refdates["PETR4"] = "2026-12-05"
+        # no events → no goal numbers at all until the user sets one
+        monkeypatch.setattr(pp, "_events", lambda tk: [])
+        rep = pp.proventos_report("all")
+        assert rep["income_goal"] is None
+        from webui.services.settings import SettingsService
+        # the goal set: the 5th KPI + the payload for the bar
+        from webui.services.settings import SettingsService
+        ss = SettingsService()
+        assert ss.update(
+            {"portfolio.income_goal": 100})["ok"]
+        monkeypatch.setattr(pp, "_events", lambda tk: [
+            {"rate": 1.0, "ex_date": "2026-06-01",
+             "pay_date": "2026-06-10", "type_key": "div"}])
+        rep = pp.proventos_report("all")
+        assert rep["income_goal"] is not None
+        assert rep["income_goal"]["goal"] == 100
+        # 12 months × 1 event × 100 shares × R$ 1.00 = R$ 100/yr
+        # → monthly avg R$ 8,33 → 8,33% of the R$ 100 goal
+        assert rep["income_goal"]["monthly_avg"] == pytest.approx(
+            100.0 / 12, abs=0.01)
+        assert rep["income_goal"]["pct"] == pytest.approx(8.3, abs=0.1)
+        labels = [k["label"] for k in rep["kpis"]]
+        assert "Meta de renda passiva" in labels
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_v2112_round.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# THE HONEST PM AJUSTADO — the per-lot walk (portfolio_provents)
+# ══════════════════════════════════════════════════════════════════════
+
+class TestAdjustedCostPerLot:
+
+    def test_partial_sale_stops_crediting_the_survivors(self, svc, tmp_path,
+                                                        monkeypatch):
+        """openai's caveat (a): the old book-total division credited the
+        remaining 10 shares with the ENTIRE proventos of the 100 bought
+        (100 bought, 90 sold, one R$ 1,00/share event → the old PM
+        ajustado read the survivors as having received R$ 100). The
+        per-lot walk: the 10 survivors carry THEIR OWN R$ 10."""
+        from tests.webui.conftest import _seed, _tx
+        from webui.services import portfolio_provents as pp
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, date="2025-01-05")["ok"]          # 100 @ 10
+        assert _tx(svc, aid, type="sell", quantity=90, price=11.0,
+                   date="2026-06-05")["ok"]
+        svc._test_quotes["PETR4"] = 12.00
+        svc._test_refdates["PETR4"] = "2026-12-05"
+        monkeypatch.setattr(pp, "_events", lambda tk: [
+            # ex BEFORE the sell: the 100 held earn 1.0/share = R$ 100
+            {"rate": 1.0, "ex_date": "2026-01-10",
+             "pay_date": "2026-01-30", "type_key": "div"}])
+        pp._ADJ_CACHE.clear()
+        out = pp.adjusted_cost_by_ticker("all")
+        lot = out["PETR4"]
+        assert lot["ok"] is True
+        assert lot["qty"] == pytest.approx(10.0)
+        # THE HONEST READ: the survivors earned 1.0 × 10 shares = R$ 10
+        # (the old book-total math read R$ 100 — the whole book's cash)
+        assert lot["recv_net"] == pytest.approx(10.0)
+        # PM ajustado = (10×10 − 10) ÷ 10 = 9.00
+        assert lot["pm_adj"] == pytest.approx(9.0)
+
+    def test_jcp_pays_net_of_the_15_irff(self, svc, tmp_path, monkeypatch):
+        """openai's caveat (b): the JCP leg read the GROSS rate while
+        the cash ledger books NET-of-IRFF — a net-cash PM uses the
+        15%-net rate (a R$ 2,00 JCP pays R$ 1,70/share)."""
+        from tests.webui.conftest import _seed, _tx
+        from webui.services import portfolio_provents as pp
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, date="2025-06-05")["ok"]          # 100 @ 10
+        svc._test_quotes["PETR4"] = 12.00
+        svc._test_refdates["PETR4"] = "2026-12-05"
+        monkeypatch.setattr(pp, "_events", lambda tk: [
+            {"rate": 2.0, "ex_date": "2026-06-01",
+             "pay_date": "2026-06-30", "type_key": "jcp"}])
+        pp._ADJ_CACHE.clear()
+        lot = pp.adjusted_cost_by_ticker("all")["PETR4"]
+        # 100 shares × R$ 2,00 × 0,85 = R$ 170 (never the gross 200)
+        assert lot["recv_net"] == pytest.approx(170.0)
+        assert lot["pm_adj"] == pytest.approx((1000.0 - 170.0) / 100.0)
+
+    def test_two_lots_fifo_partial_crossing(self, svc, tmp_path,
+                                            monkeypatch):
+        """The FIFO walk: a sell that eats ALL of lot 1 + HALF of lot 2
+        carries out lot 1's whole cash + half of lot 2's — the survivors
+        (50 shares of lot 2) carry only their own half."""
+        from tests.webui.conftest import _seed, _tx
+        from webui.services import portfolio_provents as pp
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, date="2025-01-05")["ok"]           # 100 @ 10
+        assert _tx(svc, aid, date="2025-03-05",
+                   price=20.0)["ok"]                            # 100 @ 20
+        assert _tx(svc, aid, type="sell", quantity=150, price=15.0,
+                   date="2026-06-05")["ok"]
+        svc._test_quotes["PETR4"] = 25.00
+        svc._test_refdates["PETR4"] = "2026-12-05"
+        monkeypatch.setattr(pp, "_events", lambda tk: [
+            {"rate": 1.0, "ex_date": "2026-01-10",
+             "pay_date": "2026-01-30", "type_key": "div"}])
+        pp._ADJ_CACHE.clear()
+        lot = pp.adjusted_cost_by_ticker("all")["PETR4"]
+        assert lot["qty"] == pytest.approx(50.0)                # lot 2 half
+        assert lot["recv_net"] == pytest.approx(50.0)           # 1.0 × 50
+        # PM ajustado = (50×20 − 50) ÷ 50 = 19.00
+        assert lot["pm_adj"] == pytest.approx(19.0)
+
+    def test_short_walk_reads_infeasible(self, svc, tmp_path, monkeypatch):
+        """A walk that ever goes SHORT has no honest per-lot basis —
+        ok=False and the positions column suppresses ("—")."""
+        from tests.webui.conftest import _seed, _tx
+        from webui.services import portfolio_provents as pp
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, type="sell", quantity=100, price=10.0,
+                   date="2025-06-05")["ok"]
+        svc._test_quotes["PETR4"] = 12.00
+        svc._test_refdates["PETR4"] = "2026-12-05"
+        monkeypatch.setattr(pp, "_events", lambda tk: [])
+        pp._ADJ_CACHE.clear()
+        out = pp.adjusted_cost_by_ticker("all")
+        assert out["PETR4"]["ok"] is False
+        assert out["PETR4"]["pm_adj"] is None
+        row = svc.positions("all")["positions"][0]
+        assert row["pm_adj"] is None
+        assert row["pm_adj_raw"] is None
+
+    def test_positions_column_reads_the_lot_walk(self, svc, tmp_path,
+                                                 monkeypatch):
+        """The positions() row wires the walk (the qty guard suppresses
+        any drift between the walk and the engine's own replay)."""
+        from tests.webui.conftest import _seed, _tx
+        from webui.services import portfolio_provents as pp
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, date="2025-06-05")["ok"]
+        svc._test_quotes["PETR4"] = 12.00
+        svc._test_refdates["PETR4"] = "2026-12-05"
+        monkeypatch.setattr(pp, "_events", lambda tk: [
+            {"rate": 2.0, "ex_date": "2026-06-01",
+             "pay_date": "2026-06-30", "type_key": "jcp"}])
+        pp._ADJ_CACHE.clear()
+        row = svc.positions("all")["positions"][0]
+        # JCP líquido: 100 × 2 × 0,85 = 170 → PM ajustado 8,30
+        assert row["recv_total"] == pytest.approx(170.0)
+        assert row["pm_adj_raw"] == pytest.approx(8.30)
+        assert row["yoc_adj"] == pytest.approx(170.0 / 830.0)
+

@@ -1,0 +1,327 @@
+"""tests/webui/test_webui_core.py — the webui's core utilities: the
+adapter contract (the delta-cell vocabulary + the registry's
+dispatch-level validation), the shared validators (the ONE ticker
+regex the forms and the API share) and the syslog surface (the
+stdout tee + the request log).
+
+[v2.1.12.1 manifest] absorbed: test_contract.py + test_validators.py
++ test_syslog.py (whole files).
+
+Run:  python -m pytest tests/webui/test_webui_core.py -v"""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.webui.conftest import _seed, _tx
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_contract.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_contract.py — the FLAT payload contract area
+# (webui/adapters/contract.py + the registry's dispatch-level validation).
+#
+# [v2.0.11] The DISSOLUTION round (the user's standing rule: no generic
+# per-round test files — one file per AREA): the v2.0.9 vocabulary tests
+# that lived in test_review_round2.py move to their ONE topical home,
+# merged with the same area's future tests:
+#
+# - the delta cell vocabulary ({text, delta: {text, dir}})
+# - the heatmap cell vocabulary + two_column/ratio_grid rows
+# - the color-box column vocabulary
+# - [v2.0.11] value_num + spec on heatmap cells (openai 1.9: the 5A
+# export's numeric metadata is a VALID key, not a violation)
+#
+# Run:  python -m pytest tests/webui/test_contract.py -v
+# ══════════════════════════════════════════════════════════════════════════
+
+def test_contract_delta_cell_vocabulary():
+    from webui.adapters.contract import validate_section
+    sec = {"type": "table", "columns": ["Data", "Ações"],
+           "rows": [[{"text": "29/11/2026"},
+                     {"text": "374",
+                      "delta": {"text": "+2", "dir": 1}}]]}
+    assert validate_section(sec) == []
+    # a typo'd delta / cell / column key is REPORTED (never fatal)
+    bad = {"type": "table", "columns": ["Data"],
+           "rows": [[{"text": "x", "delta": {"texts": "+2"}}]]}
+    assert validate_section(bad)
+    bad_col = {"type": "table",
+               "columns": [{"box": "#fff", "boxes": []}],
+               "rows": [["a"]]}
+    assert validate_section(bad_col)
+
+
+def test_contract_heatmap_and_two_column_and_ratio_grid():
+    from webui.adapters.contract import validate_section
+    # heatmap: dict cells need text + the {bg, color, tooltip} vocab
+    ok = {"type": "heatmap", "columns": ["M", "2026"],
+          "rows": [["jan", {"text": "0,5", "bg": "#fff",
+                            "color": "#000", "tooltip": "x"}]]}
+    assert validate_section(ok) == []
+    bad = {"type": "heatmap", "columns": ["M"],
+           "rows": [["jan", {"bg": "#fff", "color": "#000"}]]}   # no text
+    assert validate_section(bad)
+    bad2 = {"type": "heatmap", "columns": ["M"],
+            "rows": [["jan", {"text": "x", "highlight": True}]]}
+    assert validate_section(bad2)
+    # two_column rows + ratio_grid items ride the KPI vocabulary
+    bad3 = {"type": "two_column", "left_title": "L", "right_title": "R",
+            "left_rows": [{"label": "a", "value": "1", "chips": []}],
+            "right_rows": []}
+    assert validate_section(bad3)
+    bad4 = {"type": "ratio_grid", "categories": [
+        {"items": [{"label": "x", "value": "1", "delta": {}}]}]}
+    assert validate_section(bad4)
+
+
+def test_contract_heatmap_export_keys_are_valid():
+    """[v2.0.11] openai 1.9: the Histórico 5A heatmap rides value_num +
+    spec on every numeric cell (the XLSX export's native numbers) — the
+    guard reported them as unknown keys, a systematic false-positive on
+    every valid payload."""
+    from webui.adapters.contract import validate_section
+    sec = {"type": "heatmap", "columns": ["Métrica", "5A"],
+           "rows": [["Payout", {"text": "22,94%", "bg": "#F9CEA2",
+                                "color": "#5f3a13", "tooltip": "x",
+                                "value_num": 22.94, "spec": "pct"}]]}
+    assert validate_section(sec) == []
+
+
+def test_dispatch_path_validates_a_typo():
+    """The v2.0.9 round's zero-coverage finding: the suite never ran
+    dispatch() — the guard itself was untested. A typo'd cell key
+    surfaces through the registry's validation path."""
+    from webui.adapters import registry as reg
+
+    class _FakeService:
+        def typo_probe(self):
+            return {"status": "ok", "kpis": [], "sections": [
+                {"type": "table", "columns": ["A"],
+                 "rows": [[{"texts": "typo"}]]}]}
+
+    reg.register("_test:typo", lambda: _FakeService().typo_probe,
+                 family="test", label="typo probe")
+    try:
+        out = reg.dispatch("_test:typo", "PETR4")
+        assert out.get("_contract_violations"), "the typo must surface"
+    finally:
+        reg._REGISTRY.pop("_test:typo", None)
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_validators.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_validators.py — the webui validators (the input
+# boundaries the forms and the API share).
+#
+# 1. THE TICKER REGEX — ONE ticker definition (moved verbatim from the
+# engine suite, where it was scenario 7): B3's own paper (B3SA3) and
+# BDRs (A1MD34) pass — a digit in the stem is legal B3 symbology.
+# The pattern is a STRICT SUPERSET of the old letters-only one (the
+# price of B3SA3/A1MD34): option-shaped strings like PETRF274 also
+# match — they never get a quote, so they degrade to "—" rows; no
+# data path cares. Junk is still rejected, and the SERVICE
+# normalizes case before matching.
+# 2. THE REGEX FAMILY (the v1.28.6 B3SA3 round, moved verbatim from
+# the v1.28.6 suite) — the three layers that had to widen together:
+# the bridge's lookup gate, the cotahist quote universe (options
+# stay out), and valuation's validate_ticker.
+#
+# Run:  python -m pytest tests/webui/test_validators.py -v
+# ══════════════════════════════════════════════════════════════════════════
+
+# ── 1. The ticker regex — ONE ticker definition (B3SA3, BDRs, options) ───────
+
+def test_ticker_regex(svc):
+    """B3's own paper (B3SA3) and BDRs (A1MD34) pass — a digit in the
+    stem is legal B3 symbology. The pattern is a STRICT SUPERSET of the
+    old letters-only one (the price of B3SA3/A1MD34): option-shaped
+    strings like PETRF274 also match — they never get a quote, so they
+    degrade to "—" rows; no data path cares. Junk is still rejected,
+    and the SERVICE normalizes case before matching."""
+    from webui.validators import TICKER_RE
+    for good in ("PETR4", "B3SA3", "VALE3", "BOVA11", "A1MD34", "POMO4"):
+        assert TICKER_RE.match(good), good
+    for bad in ("PETR", "PETR41A ", "A-BCD1", "", "PETRF27442"):
+        assert not TICKER_RE.match(bad), bad
+
+    _, aid = _seed(svc)
+    assert _tx(svc, aid, ticker="B3SA3", quantity=10, price=10.0)["ok"]
+    # Lowercase normalizes to the canonical form (never a distinct book).
+    assert _tx(svc, aid, ticker="petr4", quantity=10, price=10.0)["ok"]
+    assert svc._snapshot()["txs"][1]["ticker"] == "PETR4"
+    # Option-shaped strings pass the boundary (strict superset) and
+    # simply carry no quote — documented behavior, not a rejection.
+    assert _tx(svc, aid, ticker="PETRF274", quantity=1, price=1.0)["ok"]
+    p = svc.positions(f"account:{aid}")
+    row = next(x for x in p["positions"] if x["ticker"] == "PETRF274")
+    assert row["price"] is None            # no quote → "—" degradation
+
+
+# ── The B3SA3 round (v1.28.6): the regex family accepts stem digits ─────────
+
+def test_bridge_ticker_re_accepts_b3sa3():
+    """The DFP/ITR/FRE/IPE lookup gate accepts stem digits — B3SA3 and
+    BDRs resolve. The shape is the v1.22 validators' strict superset
+    (option SYMBOLS are well-formed too — they simply never resolve to
+    a company in FCA/CAD, the DBs' job); garbage is still rejected."""
+    from data_sources.cvm._bridge import looks_like_ticker
+    for tk in ("B3SA3", "A1MD34", "PETR4", "VALE3", "KLBN11", "AAPL34", "RANI3"):
+        assert looks_like_ticker(tk), tk
+    for bad in ("PETR", "IBOV", "", "PETR4!", "1234", "P#TR4"):
+        assert not looks_like_ticker(bad), bad
+
+
+def test_cotahist_symbol_re_accepts_b3sa3():
+    """The quote universe (market_snapshot / quotes_for / 52w) keeps
+    B3SA3 — the IBOV Top-10 price/% fix — while option series stay out
+    (a 3+ digit run is an option strike: PETRF274)."""
+    from data_sources.b3.cotahist.query_engine import _symbol_ok
+    for tk in ("B3SA3", "A1MD34", "PETR4", "BOVA11", "KLBN11", "AAPL34"):
+        assert _symbol_ok(tk), tk
+    assert not _symbol_ok("PETRF274")   # option series stay out
+    assert not _symbol_ok("VALEF102")
+    assert not _symbol_ok("") and not _symbol_ok("IBOV")
+
+
+def test_br_validator_accepts_b3sa3():
+    """Valuation's validate_ticker — the 'Invalid ticker format: B3SA3'
+    fix; a strict superset (everything accepted before still is)."""
+    from core.br_validator import validate_ticker
+    assert validate_ticker("B3SA3") == "B3SA3"
+    assert validate_ticker("b3sa3") == "B3SA3"
+    assert validate_ticker("A1MD34") == "A1MD34"
+    for ok in ("PETR4", "VALE3", "KLBN11", "IBOV", "WINZ25", "DOLM25"):
+        assert validate_ticker(ok) == ok
+    for bad in ("", "P3TR4!", "P#TR4"):
+        with pytest.raises(ValueError):
+            validate_ticker(bad)
+
+
+# ── the v1.28.12 i18n negotiation round (external review) ───────────────────
+
+def test_negotiate_locale_honors_quality_weights():
+    """[v1.28.12] "pt-BR;q=0.5, en-US;q=0.9" must pick en-US — the first
+    ACCEPTABLE language is not the PREFERRED one (external review's
+    finding: the old loop returned the first tag that matched any
+    supported prefix, ignoring the q= weights entirely)."""
+    from webui.i18n import negotiate_locale, SUPPORTED_LOCALES, DEFAULT_LOCALE
+    # weights decide
+    assert negotiate_locale(accept_header="pt-BR;q=0.5, en-US;q=0.9") \
+        == "en-US"
+    # equal weights keep the caller's order
+    assert negotiate_locale(accept_header="en-US;q=0.9, pt-BR;q=0.9") \
+        == "en-US"
+    # no weights → 1.0 for everyone, list order wins
+    assert negotiate_locale(accept_header="pt-BR,en-US") == "pt-BR"
+    # q=0 is an explicit refusal — skipped, not preferred
+    assert negotiate_locale(accept_header="pt-BR;q=0, en-US;q=0.3") \
+        == "en-US"
+    # garbage q= degrades to 1.0 (never a crash, never a preference)
+    assert negotiate_locale(accept_header="pt-BR;q=nonsense") == "pt-BR"
+    # nothing supported → default
+    assert negotiate_locale(accept_header="fr-FR,de-DE") == DEFAULT_LOCALE
+    # query > cookie > header, unchanged
+    assert negotiate_locale(query_lang="en-US", cookie_lang="pt-BR",
+                            accept_header="pt-BR") == "en-US"
+    assert negotiate_locale(cookie_lang="pt-BR",
+                            accept_header="en-US") == "pt-BR"
+    assert DEFAULT_LOCALE in SUPPORTED_LOCALES
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_syslog.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_syslog.py — the syslog area (the terminal tail the
+# 📜 drawer reads + the request log).
+#
+# The v1.28.1 visibility round:
+#
+# 1. THE PRINT TEE — _StdoutTee parses [ratios]/[webui]/plain lines
+# into sources and levels (the stderr tee warns/errors), coalesces
+# partial writes, and passes every byte through to the original
+# stream (PowerShell unchanged); attach_print_tee() is idempotent.
+# 2. THE REQUEST LOG — the request lines carry the QUERY STRING minus
+# the _t= cache-buster ("i want that log to display more info").
+#
+# Run:  python -m pytest tests/webui/test_syslog.py -v
+# ══════════════════════════════════════════════════════════════════════════
+
+# ── 1. The print tee ─────────────────────────────────────────────────────────
+
+def test_stdout_tee_parses_sources_and_levels():
+    import io
+    from webui.services.syslog import _StdoutTee, syslog
+
+    # unique markers — the ring buffer is process-global and other tests
+    # (the HTTP clients, engine runs) flood it; anchoring on len() would
+    # race. Search for OUR lines instead.
+    marker = f"zz{next(iter({id(object()): 1}))}"
+    buf = io.StringIO()
+    tee = _StdoutTee(buf, is_stderr=False)
+    tee.write(f"  [ratios] 12/49 {marker}-r (0.00s, total 0.1s) = 0.5841\n")
+    tee.write(f"[webui] screener {marker}-w partial: valuation indisponível\n")
+    tee.write(f"plain informational line {marker}-a\n")
+    err_tee = _StdoutTee(io.StringIO(), is_stderr=True)
+    err_tee.write(f"[webui] backtest run failed: {marker}-f\n")
+    err_tee.write(f"Traceback (most recent call last): {marker}-t\n")
+    tee.write(f"{marker}-p1")
+    tee.write(" coalesced\n")   # partial writes must NOT log twice
+
+    def find(tag):
+        for e in reversed(syslog.snapshot(5000)):
+            if marker in e["message"] and tag in e["message"]:
+                return e
+        return None
+
+    r = find(f"{marker}-r");  assert r and r["source"] == "ratios" and r["level"] == "info"
+    w = find(f"{marker}-w");  assert w and w["source"] == "webui" and w["level"] == "info"
+    a = find(f"{marker}-a");  assert a and a["source"] == "app" and a["level"] == "info"
+    f = find(f"{marker}-f");  assert f and f["source"] == "webui" and f["level"] == "warning"
+    t = find(f"{marker}-t");  assert t and t["source"] == "stderr" and t["level"] == "error"
+    p = find("coalesced");    assert p and p["message"].strip() == f"{marker}-p1 coalesced"
+    # the ORIGINAL stream still received every byte (PowerShell unchanged)
+    assert marker in buf.getvalue()
+
+
+# ── 2. The request log's query string ────────────────────────────────────────
+
+def test_request_log_carries_the_query_string_sans_cache_buster():
+    from webui.services.syslog import RequestLoggingMiddleware
+    scope = {"type": "http", "method": "GET", "path": "/api/webui/tools/comparison/search",
+             "query_string": b"q=pomo4&_t=1795648483839"}
+    assert RequestLoggingMiddleware._path_with_query(scope) == \
+        "/api/webui/tools/comparison/search?q=pomo4"
+    # only the cache-buster → bare path; nothing at all → bare path
+    assert RequestLoggingMiddleware._path_with_query(
+        {"path": "/x", "query_string": b"_t=42"}) == "/x"
+    assert RequestLoggingMiddleware._path_with_query(
+        {"path": "/x", "query_string": b""}) == "/x"
+
+
+def test_attach_print_tee_is_idempotent(monkeypatch):
+    import sys as _sys
+    import webui.services.syslog as sl
+    saved_out, saved_err = _sys.stdout, _sys.stderr
+    try:
+        sl.attach_print_tee()
+        wrapped_out, wrapped_err = _sys.stdout, _sys.stderr
+        assert isinstance(wrapped_out, sl._StdoutTee)
+        sl.attach_print_tee()                     # second call → no-op
+        assert _sys.stdout is wrapped_out and _sys.stderr is wrapped_err
+        # the tee passes everything through to the original stream
+        assert wrapped_out.write("x") >= 1
+    finally:
+        monkeypatch.setattr(_sys, "stdout", saved_out, raising=False)
+        monkeypatch.setattr(_sys, "stderr", saved_err, raising=False)
+
