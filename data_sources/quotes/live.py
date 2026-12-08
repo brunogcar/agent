@@ -708,7 +708,8 @@ def _yahoo_b3(tk: str) -> tuple[dict[str, Any] | None, str | None]:
     return None, last_err
 
 
-def b3_quotes(tickers: list[str], ttl: float | None = None) -> dict:
+def b3_quotes(tickers: list[str], ttl: float | None = None,
+              deadline: float | None = None) -> dict:
     """LIVE quotes for B3 tickers — quotes_for()'s own row shape.
 
     Chain: Yahoo ``{TK}.SA`` (parallel, cookie-bootstrapped) → the
@@ -718,14 +719,13 @@ def b3_quotes(tickers: list[str], ttl: float | None = None) -> dict:
     negative per-ticker caches, the same 15s whole-call budget and
     never-raises contract as quotes().
 
-    Returns::
-
-        {"status": "ok",
-         "symbols": [{"ticker": "PETR4", "close": 42.58, "prev_close": …,
-                      "day_high": …, "day_low": …, "open": …,
-                      "variation_pct": …, "refdate": "2026-12-08",
-                      "live": True, "source": "yahoo", "as_of": …}],
-         "missing": ["HGLG11"]}          # the chain's honest misses
+    [v2.1.15.3] ``deadline`` — an optional SHORTER whole-call budget
+    (the Painel's overlay walk uses one: the EOD snapshot answers
+    underneath, so a bounded 8s wait beats a stalled 15s paint).
+    [v2.1.15.3] F1+F5 (openai/mistral) — a CANCELLED future is not a
+    provider failure (``cancel_futures`` drops the never-started queue
+    tail; it never negative-caches), and Yahoo's chunk waits are
+    capped to leave TradingView its own slice of the budget.
     """
     wanted: list[str] = []
     seen: set[str] = set()
@@ -769,6 +769,13 @@ def b3_quotes(tickers: list[str], ttl: float | None = None) -> dict:
                         (v / p - 1.0) * 100.0
                         if v is not None and p not in (None, 0) else None)
                     _B3_CACHE[tk] = (time.monotonic(), row)
+                    # [v2.1.15.3] F1 (openai F1/mistral F1) — a SUCCESS
+                    # also clears the ticker's negative-cache entry: the
+                    # old flow left a stale _B3_NEG alive under the
+                    # 60s positive row, and once THAT expired the
+                    # 120s-old "failed" verdict silently suppressed
+                    # the next refreshes of a name that IS answering.
+                    _B3_NEG.pop(tk, None)
                 else:
                     _B3_NEG[tk] = (time.monotonic(),
                                    "; ".join(diag) or "sem fonte")
@@ -786,17 +793,32 @@ def b3_quotes(tickers: list[str], ttl: float | None = None) -> dict:
         # same slow fetch. Every future now carries the done callback
         # (the quotes() chain's own _parallel discipline): a straggler
         # that lands publishes itself into the cache in the background.
+        # [v2.1.15.3] F1 (openai F1/mistral F1) — a CANCELLED future is
+        # NOT a provider failure: ``cancel_futures=True`` drops the
+        # queued-never-started tail, and that tail must stay eligible
+        # for the next refresh (the old branch wrote a 120s _B3_NEG
+        # entry for a ticker Yahoo was never asked about, plus a false
+        # failure line in the log). Only a real result publishes — the
+        # exact semantics the intraday twin already had.
         def _straggler(fut, _tk: str) -> None:
             try:
                 if fut.cancelled() or fut.exception() is not None:
-                    _b3_done(_tk, (None, ["fallback cancelado"]))
-                else:
-                    _b3_done(_tk, fut.result())
+                    return
+                _b3_done(_tk, fut.result())
             except Exception:                     # noqa: BLE001
                 pass
 
         ex = ThreadPoolExecutor(max_workers=_MAX_WORKERS)
         futs: dict[Any, str] = {}
+        # [v2.1.15.3] F5 (openai P2) — RESERVE TradingView's slice: the
+        # whole-call budget minus one TV POST (_TIMEOUT + margin). The
+        # Yahoo chunk waits are capped to THAT reserve-adjusted budget,
+        # so a slow Yahoo chunk can no longer consume the entire
+        # deadline and starve the fallback (the chain degenerating into
+        # Yahoo-only exactly when the fallback mattered most).
+        budget = _DEADLINE if deadline is None else max(float(deadline),
+                                                       2 * _TIMEOUT)
+        tv_reserve = _TIMEOUT + 1.0
         try:
             # [v2.1.15.2] F2 (openai P2) — BOUNDED CHUNK EXECUTION: each
             # Yahoo chunk submits, waits its slice of the SHARED deadline,
@@ -809,8 +831,12 @@ def b3_quotes(tickers: list[str], ttl: float | None = None) -> dict:
             # submitted — its tickers fall to the TV fallback / missing.
             for i in range(0, len(to_fetch), _B3_MAX):
                 chunk = to_fetch[i:i + _B3_MAX]
-                remaining = _DEADLINE - (time.monotonic() - t0)
-                if remaining <= _TIMEOUT:
+                # Yahoo's own remaining budget — the FULL deadline minus
+                # the TV reserve (the fallback keeps its window).
+                yahoo_left = (budget - tv_reserve
+                              - (time.monotonic() - t0))
+                remaining = budget - (time.monotonic() - t0)
+                if yahoo_left <= _TIMEOUT:
                     break            # budget spent — TradingView gets the rest
                 for tk in chunk:
                     futs[ex.submit(_b3_yahoo, tk)] = tk
@@ -818,7 +844,8 @@ def b3_quotes(tickers: list[str], ttl: float | None = None) -> dict:
                 try:
                     for fut in as_completed(
                             [f for f, t in futs.items() if t in chunk_set],
-                            timeout=max(remaining, 0.001)):
+                            timeout=min(max(remaining, 0.001),
+                                        max(yahoo_left, 0.001))):
                         tk = futs[fut]
                         try:
                             res = fut.result()
@@ -852,9 +879,10 @@ def b3_quotes(tickers: list[str], ttl: float | None = None) -> dict:
                 ex.shutdown(wait=False)
 
         # ── the TradingView batch — chunked POSTs for the Yahoo misses
-        # ([v2.1.15.1] the whole book walks — never a silent tail cut)
+        # ([v2.1.15.1] the whole book walks — never a silent tail cut;
+        # [v2.1.15.3] F5: the reserve above GUARANTEES this window)
         tv_need = [tk for tk in to_fetch if tk not in fresh]
-        while tv_need and _DEADLINE - (time.monotonic() - t0) > _TIMEOUT:
+        while tv_need and budget - (time.monotonic() - t0) > _TIMEOUT:
             chunk, tv_need = tv_need[:_B3_MAX], tv_need[_B3_MAX:]
             tv_syms = [f"BMFBOVESPA:{tk}" for tk in chunk]
             tv_rows, tv_err = _tradingview_batch(tv_syms)

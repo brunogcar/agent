@@ -1277,11 +1277,20 @@ class PortfolioService:
         while a ticker that keeps answering stays fresh. The global
         _live_at survives only as the TTL entry guard (the next refresh
         is skipped while it's young) — never as a freshness witness.
+
+        [v2.1.15.3] F6 (openai P2) — the row and its stamp now read as
+        ONE pair under _q_lock: the old flow read the immutable live
+        row BEFORE the lock and its meta inside it, so a concurrent
+        refresh could publish a NEWER stamp that an OLDER row then
+        validated itself against. The captured pair is validated after
+        the release — the same guarantee, one coherent read.
         """
         base = (self._quotes or {}).get(ticker)
-        live = (self._live_map or {}).get(ticker)
-        if live is not None:
-            with self._q_lock:
+        with self._q_lock:
+            live = (self._live_map or {}).get(ticker)
+            fresh = False
+            live_date = ""
+            if live is not None:
                 meta = self._live_meta.get(ticker) or {}
                 last_ok = float(meta.get("last_success_at") or 0.0)
                 fresh = (last_ok > 0.0

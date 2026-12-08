@@ -1685,7 +1685,7 @@ def test_v211_occupancy_packer_and_the_ratio_chain(tmp_path, monkeypatch):
     svc = HomeService()
     svc._kpis = lambda keys=None: ([{"key": k, "label": k, "value": "1"}
                                     for k in keys], None, None, None)
-    svc._ticker_cards = lambda quotes, ids: []
+    svc._ticker_cards = lambda quotes, ids, live_map=None: []
     out = svc._compute()
     assert [(e["id"], e["row"], e["col"], e["height"]) for e in out["layout"]] == [
         ("ticker:PETR4", 1, 1, 3), ("macro:tr", 1, 3, 1),
@@ -2755,3 +2755,164 @@ class TestV2115SnapshotInflationUnion:
         igpm = next(d for d in chart["chart_data"]["data"]["datasets"]
                     if d["label"] == "IGP-M 12m")
         assert igpm["data"][i] is not None
+
+
+class TestV21153LivePainelRound:
+    """[v2.1.15.3] THE ALWAYS-ON LIVE ROUND — the priority-ordered live
+    candidates (openai F2 + the IBOV/SMLL Top 10 constituents ask), the
+    fallback-row overlay (F3), the walk's own 8s budget + stale memo
+    (deepseek 1 / mistral F3), the 📈 macro + index-card live flags and
+    the mixed-bases subtitle disclosure (mistral F2)."""
+
+    def test_candidates_are_priority_ordered_with_the_constituents(self):
+        """F2 (openai) + the user's ask — the result is an ORDERED LIST:
+        the 📊 ticker KPIs first, the IBOV/SMLL constituents right
+        after them, the ranking pools later; a set + sorted() used to
+        discard that priority (the configured cards could starve)."""
+        from webui.services.home import HomeService
+        snap = _snap_fixture()
+        cands = HomeService._live_candidates(snap, ["PETR4", "BOVA11"],
+                                              ["HGBS11", "AAPL34"])
+        assert isinstance(cands, list)
+        assert cands[0] == "PETR4" and cands[1] == "BOVA11"
+        assert cands[2] == "HGBS11" and cands[3] == "AAPL34"
+        # deduped, never a set (order is the contract)
+        assert len(cands) == len(set(cands))
+        # the mover/volume pools join AFTER the displayed cards
+        # (AAPL34's +6,27% is the snapshot's top |mover| anyway)
+        assert "SMAL11" in cands and "IVVB11" in cands
+
+    def test_the_walk_preserves_the_priority_order(self, monkeypatch):
+        """F2 — the ordered list reaches b3_quotes unchanged (the head
+        of the list is the head of the walk's budget)."""
+        import webui.services.home as homemod
+        from webui.services.home import HomeService
+        seen: list[str] = []
+
+        def _fake(tks, **kw):
+            seen.extend(list(tks))
+            return {"status": "ok", "symbols": [], "missing": []}
+
+        monkeypatch.setattr(homemod, "_b3_live", _fake)
+        HomeService._LIVE_MEMO.clear()
+        out = HomeService._fetch_b3_live(["ZZZZ4", "PETR4"])
+        assert out == {}
+        assert seen == ["ZZZZ4", "PETR4"]
+        HomeService._LIVE_MEMO.clear()
+
+    def test_the_walk_rides_its_own_short_budget(self, monkeypatch):
+        """deepseek 1 / mistral F3 — the Painel's live walk carries its
+        OWN 8s deadline (never the whole 15s chain budget: the EOD
+        snapshot answers underneath, a stalled paint is worse than a
+        couple of EOD rows)."""
+        import webui.services.home as homemod
+        from webui.services.home import HomeService
+        kw_seen: dict = {}
+
+        def _fake(tks, **kw):
+            kw_seen.update(kw)
+            return {"status": "ok", "symbols": [], "missing": []}
+
+        monkeypatch.setattr(homemod, "_b3_live", _fake)
+        HomeService._LIVE_MEMO.clear()
+        HomeService._fetch_b3_live(["PETR4"])
+        assert kw_seen.get("deadline") == HomeService._LIVE_WALK_BUDGET
+        assert HomeService._LIVE_WALK_BUDGET < 15.0
+        HomeService._LIVE_MEMO.clear()
+
+    def test_the_stale_memo_serves_without_a_second_walk(self, monkeypatch):
+        """deepseek 1 / mistral F3 — stale-while-revalidate: a served
+        row is memoized; the next loads read the memo instantly (no
+        network walk per 60s payload expiry)."""
+        import webui.services.home as homemod
+        from webui.services.home import HomeService
+        calls = {"n": 0}
+
+        def _fake(tks, **kw):
+            calls["n"] += 1
+            return {"status": "ok", "symbols": [
+                {"ticker": "PETR4", "close": 41.11, "prev_close": 40.38,
+                 "variation_pct": 1.81, "refdate": "2026-12-08",
+                 "live": True, "source": "yahoo", "as_of": "10:40"}],
+                "missing": []}
+
+        monkeypatch.setattr(homemod, "_b3_live", _fake)
+        HomeService._LIVE_MEMO.clear()
+        one = HomeService._fetch_b3_live(["PETR4"])
+        two = HomeService._fetch_b3_live(["PETR4"])
+        assert calls["n"] == 1
+        assert one["PETR4"]["close"] == two["PETR4"]["close"] == 41.11
+        HomeService._LIVE_MEMO.clear()
+
+    def test_the_fallback_ticker_card_reads_the_live_overlay(self, tmp_path,
+                                                             monkeypatch):
+        """F3 (openai) — POMO4 is absent from the snapshot (the
+        quotes_for fallback path); the live chain's answer overlays the
+        fallback row instead of being discarded (the card used to show
+        the last cotahist close even when the chain HAD just answered)."""
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        monkeypatch.setattr(homemod, "_quotes_for", _fake_quotes_for)
+        monkeypatch.setattr(homemod, "_range_52w", _fake_range_52w)
+        live = {"POMO4": {"ticker": "POMO4", "close": 2.55,
+                          "prev_close": 2.40, "variation_pct": 6.25,
+                          "refdate": "2026-12-08", "live": True,
+                          "source": "yahoo", "as_of": "10:40"}}
+        from webui.services.home import HomeService
+        cards = HomeService()._ticker_cards({}, ["POMO4"], live)
+        pom = cards[0]
+        # the LIVE price rides the card (the fallback's 2.44 never wins)
+        assert pom["value"] == "R$ 2,55"
+        assert pom["live"] is True
+        assert "ao vivo" in pom["tooltip"]
+        # the fallback's own metadata survives underneath
+        assert pom["name"] == "MARCOPOLO"
+
+    def test_the_macro_live_cards_carry_the_live_flag(self, tmp_path,
+                                                       monkeypatch):
+        """[v2.1.15.3] the user's ask — the 📈 macro KPIs wear the green
+        dot when the live chain answered; a missed key keeps no dot."""
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+
+        def _fake_live(keys):
+            quotes = [{"key": "ibov", "label": "IBOV",
+                       "value": 129351.0, "prev_close": 129001.0,
+                       "variation_pct": 0.27, "decimals": 0,
+                       "unit": "pts", "source": "yahoo",
+                       "as_of": "2026-12-08T11:00-03:00"}]
+            return {"status": "ok", "quotes": quotes,
+                    "missing": [k for k in keys if k != "ibov"]}
+
+        monkeypatch.setattr(homemod, "_live_quotes", _fake_live)
+        from webui.services.settings import settings_service
+        assert settings_service().update({"home.kpis": ["ibov"]})["ok"]
+        from webui.services.home import HomeService
+        kpis, _note, _fr, _live = HomeService()._kpis()
+        assert kpis[0]["live"] is True
+
+    def test_the_index_card_rows_carry_the_live_flag(self, monkeypatch):
+        """[v2.1.15.3] the user's ask — the IBOV/SMLL Top 10 rows read
+        live prices (the PESO stays cotahist) and wear the dot."""
+        import webui.services.home as homemod
+        monkeypatch.setattr(
+            homemod, "_query_index",
+            lambda code: {"status": "ok", "ref_date": "2026-11-24",
+                          "constituents": [
+                              {"ticker": "PETR4",
+                               "company_name": "PETROBRAS",
+                               "participation": 8.5}]})
+        from webui.services.home import HomeService
+        quotes = {"PETR4": {"close": 41.0, "variation_pct": 1.0,
+                            "live": True}}
+        card = HomeService()._index_card("IBOV", "IBOV · Top 10", quotes)
+        assert card["items"][0]["live"] is True
+        assert card["items"][0]["value"] == "R$ 41,00"
+
+    def test_the_ranking_subtitle_discloses_the_mixed_bases(self):
+        """[v2.1.15.3] mistral F2 — with live rows served, the subtitle
+        names BOTH bases (a mixed-clock ranking never reads as a bug)."""
+        from webui.services.home import HomeService
+        cards = HomeService()._ranking_cards(_snap_fixture(), live_count=3)
+        assert "3 ao vivo (demais: fechamento)" in cards[0]["subtitle"]
+        # and with NO live rows the subtitle stays the plain session line
+        plain = HomeService()._ranking_cards(_snap_fixture(), live_count=0)
+        assert "ao vivo" not in plain[0]["subtitle"]

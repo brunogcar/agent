@@ -10421,12 +10421,16 @@ function homeTickerRow(item) {
   // the row's close/variation came from the b3_quotes chain this refresh
   // (the user's "add LIVE quotes for cards"). A row without it reads the
   // cotahist EOD (the honest fallback when the chain didn't answer).
+  // [v2.1.15.3] the dot rides IN FRONT of the ticker (the user's ask:
+  // "it was supposed to be in front of the tickers") and the ticker
+  // column widened to hold dot + pill on ONE line (the old 56px column
+  // wrapped the dot UNDER the ticker).
   var liveDot = item.live
     ? '<span class="live-dot" title="cotação ao vivo (Yahoo/TradingView)">●</span>'
     : '';
   return '<a class="ticker-row' + (item.live ? ' is-live' : '') + '" href="/webui/company/' +
          encodeURIComponent(item.ticker) + '" title="' + infoTip + '">' +
-    '<span class="tk">' + tkPillHtml(item.ticker) + liveDot + '</span>' +
+    '<span class="tk">' + liveDot + tkPillHtml(item.ticker) + '</span>' +
     '<span class="tk-info" title="' + infoTip + '">' + infoHtml + '</span>' +
     '<span class="tk-val">' + valHtml + '</span>' +
     '<span class="tk-var">' + vHtml + '</span>' +
@@ -10666,6 +10670,14 @@ function homeTickerCard(tc, width) {
 // tooltip), plus the ⠿ grip and BOTH identities the drag reads.
 function homeMacroCard(k, width) {
   var tip = k.tooltip || '';
+  // [v2.1.15.3] the LIVE dot on the 📈 macro KPIs (the user's ask:
+  // "also add to 📈 KPIs macro this green dot when it gets LIVE
+  // quotes") — the same .live-dot the ranking rows and ticker cards
+  // wear, on the label line, when the card's value came from the live
+  // chain this refresh.
+  var liveDot = k.live
+    ? '<span class="live-dot" title="cotação ao vivo"></span>'
+    : '';
   var h = '<div class="kpi-card painel-w-' + valEsc(width || 'small') + '"' +
     ' data-painel-key="' + esc(String(k.key != null ? k.key : '')) + '"' +
     ' data-painel-id="macro:' + esc(String(k.key != null ? k.key : '')) + '"' +
@@ -10673,7 +10685,7 @@ function homeMacroCard(k, width) {
     painelDragHandle() +
     painelResizeHandle() +
     painelHideHandle() +
-    '<div class="kpi-label">' + valEsc(k.label) +
+    '<div class="kpi-label">' + liveDot + valEsc(k.label) +
     (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
     '<div class="kpi-value">' + valChipHtml(k.chip, k.value) +
     (k.delta && k.delta.text
@@ -16253,15 +16265,20 @@ function initCarteiraPage() {
         '<p>Registre transações para acompanhar a evolução intradiária.</p></div>';
       return;
     }
-    if (j.no_live || j.no_baseline) {
+    if (j.no_live || j.no_baseline || j.no_session) {
       // [v2.1.15.2] F3 (openai) — no_baseline is NOT an outage: Yahoo
       // answered but no paper carried a previous close (or all landed on
       // another session). It gets its own honest heading + the SAME retry
       // kit (a missing baseline can resolve when Yahoo publishes the
       // previous close; an outage resolves when the chain recovers).
+      // [v2.1.15.3] F4 (openai) — no_session: the book answered but NO
+      // series carried the session DATE (unverifiable pairing) — the
+      // fail-closed state, still retryable.
       var nbHead = j.no_baseline
         ? '📊 Sem linha de base para o dia'
-        : '📡 Cotação ao vivo indisponível';
+        : (j.no_session
+          ? '🗓️ Sessão não verificável'
+          : '📡 Cotação ao vivo indisponível');
       pane.innerHTML = '<div class="cart-empty"><h3>' + nbHead + '</h3>' +
         '<p>' + esc(j.note || 'A série intradiária não respondeu agora.') + '</p></div>' +
         diarioRetryKit();
@@ -16308,22 +16325,32 @@ function initCarteiraPage() {
         // [v2.1.15.2] the Carteira's cumulative profit LINE — the gain
         // trajectory over the bars (the user's "do line with profit to
         // each"). A darker amber so it reads over the gold columns;
-        // no fill, no points (a smooth trend over the discrete bars).
+        // no fill, no points.
+        // [v2.1.15.3] tension 0 (openai's note) — the observations are
+        // discrete 15-minute samples; a straight polyline states exactly
+        // what was observed instead of implying smooth moves between
+        // the marks.
         return { label: d.label || '', data: d.data || [],
                  type: 'line', borderColor: '#b45309',
                  backgroundColor: 'rgba(180,83,9,0.08)',
                  borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 5,
-                 tension: 0.25, fill: false, spanGaps: true,
+                 tension: 0, fill: false, spanGaps: true,
                  yAxisID: 'y', order: 0 };
       }
       if (d.step) {
         var isSp = /S&P/.test(d.label || '');
+        // [v2.1.15.3] the FLAT twin ("aguarda abertura") — the area is
+        // on the chart but carries no bar of today's session: a DASHED
+        // border + a lighter fill so it reads "present but waiting",
+        // never as today's moves.
         return { label: d.label || '', data: d.data || [],
-                 type: 'line', borderColor: isSp ? SP_BLUE : '#16a34a',
+                 type: 'line',
+                 borderColor: isSp ? SP_BLUE : '#16a34a',
                  backgroundColor: isSp ? 'rgba(59,130,246,0.16)'
                                        : 'rgba(22,163,74,0.16)',
                  borderWidth: 2, pointRadius: 0, pointHoverRadius: 4,
                  stepped: true, fill: true, spanGaps: true,
+                 borderDash: d.flat ? [6, 5] : undefined,
                  yAxisID: 'y', order: isSp ? 1 : 2 };
       }
       // a legacy/unknown dataset rides a plain line
@@ -16340,7 +16367,21 @@ function initCarteiraPage() {
         responsive: true, maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         plugins: {
-          legend: { labels: { color: th.text } },
+          // [v2.1.15.3] THE LEGEND ORDER (the user's ask: "make legend
+          // in this order") — Chart.js lists the legend from
+          // _sortedMetasets (sorted by ``order``, the DRAW stacking),
+          // which read this legend BACKWARDS (acumulado → S&P → IBOV →
+          // ganho). Sorting the legend items by their ORIGINAL dataset
+          // index restores the payload's own order: Carteira (ganho do
+          // dia) → Carteira (acumulado) → IBOV → S&P 500.
+          legend: {
+            labels: {
+              color: th.text,
+              sort: function(a, b) {
+                return (a.datasetIndex || 0) - (b.datasetIndex || 0);
+              },
+            },
+          },
           tooltip: {
             callbacks: {
               label: function(item) {

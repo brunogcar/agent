@@ -1107,7 +1107,7 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
      volume/peso/negócios slot takes what's left (minmax(0, 1fr)),
      what doesn't fit ellipsizes, and the tooltip carries the full
      value ("volume — R$ 1,87 bi"). */
-  grid-template-columns: 56px minmax(0, 1fr) 84px 64px;
+  grid-template-columns: 74px minmax(0, 1fr) 84px 64px;
   gap: var(--space-2);
   align-items: center;
   padding: 7px var(--space-4);
@@ -1127,7 +1127,16 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   font-family: var(--font-mono);
   font-weight: 700;
   font-size: 13.5px;
+  /* [v2.1.15.3] the LIVE dot rides IN FRONT of the pill — the slot
+     is a nowrap flex line (the old block span wrapped the dot UNDER
+     the ticker when the 56px column ran out of room; the column
+     widened to 74px to hold dot + pill on one line — the user's
+     "adjust column sizes to fit this"). */
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
 }
+.ticker-row .tk .live-dot { margin-right: 4px; }
 .ticker-row .tk-info {
   font-size: 12px;
   color: var(--color-text-sec);
@@ -1168,14 +1177,14 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
 .home-card, .home-tk-card { container-type: inline-size; }
 @container (max-width: 269px) {
   .ticker-row {
-    grid-template-columns: 44px minmax(0, 1fr) 64px 52px;
+    grid-template-columns: 60px minmax(0, 1fr) 64px 52px;
     gap: 4px;
     padding: 7px var(--space-3);
   }
 }
 @container (max-width: 209px) {
   .ticker-row {
-    grid-template-columns: 44px minmax(0, 1fr) 54px;
+    grid-template-columns: 60px minmax(0, 1fr) 54px;
   }
   .ticker-row .tk-info { display: none; }
   .home-alert-item {
@@ -1248,7 +1257,7 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   }
   .home-painel-grid .kpi-card { min-height: 92px !important; }
   .page-dashboard { --home-cols: 2; }
-  .ticker-row { grid-template-columns: 48px minmax(0, 1fr) 78px 56px; }
+  .ticker-row { grid-template-columns: 66px minmax(0, 1fr) 78px 56px; }
   .home-tk-stack { gap: var(--space-2); padding: var(--space-3); }
   /* [v2.0.18] the Painel drag grips stay VISIBLE on touch (no hover
      to reveal them) and grow to a 26px touch target.
@@ -2108,21 +2117,27 @@ td[title], .kpi-card[title] { cursor: help; }
 
 /* [v2.1.15.2] THE LIVE DOT — a small green dot beside a ticker whose
    close/variation came from the b3_quotes chain this refresh (the
-   Painel's 🃏 ranking rows + 📊 ticker cards). A row/card without it
-   reads the cotahist EOD (the honest fallback). The dot pulses gently
-   so a live price is distinguishable at a glance from the EOD read. */
+   Painel's 🃏 ranking rows + 📊 ticker cards + 📈 macro KPIs). A row/
+   card without it reads the cotahist EOD (the honest fallback). The
+   dot pulses gently so a live price is distinguishable at a glance
+   from the EOD read.
+   [v2.1.15.3] the margins are CONTEXTUAL now (the dot rides IN FRONT
+   of the ranking ticker / macro label and AFTER the ticker-card pill):
+   the base dot carries none and each slot owns its own spacing. */
 .live-dot {
   display: inline-block;
   width: 7px; height: 7px;
-  margin-left: 5px;
   border-radius: 50%;
   background: var(--color-success);
   color: var(--color-success);
   font-size: 0;            /* the ● glyph is a fallback shape */
   vertical-align: middle;
+  flex: 0 0 auto;
   animation: livePulse 2.4s ease-in-out infinite;
   box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.45);
 }
+.home-tk-tkline .live-dot { margin-left: 5px; }
+.kpi-label .live-dot { margin-right: 5px; }
 @keyframes livePulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.45); }
   50%      { box-shadow: 0 0 0 4px rgba(34, 197, 94, 0); }

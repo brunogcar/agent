@@ -1148,7 +1148,14 @@ class HomeService:
                 tip = (f"{label} — cotação ao vivo ({src}); variação "
                        f"vs fechamento anterior."
                        + (f" Atualizado {as_of}." if as_of else ""))
-                kpis.append(kpi(label, value_text or "—", tip))
+                # [v2.1.15.3] the LIVE flag — the 📈 macro card wears
+                # the green dot when its value came from the live chain
+                # this refresh (the user's ask); a key the chain missed
+                # renders "—" with NO dot (the honest fallback).
+                _kpi = kpi(label, value_text or "—", tip)
+                if v is not None:
+                    _kpi["live"] = True
+                kpis.append(_kpi)
                 if v is not None and prev is not None and prev:
                     pct = (v / prev - 1.0) * 100.0
                     # [v2.0.19] openai 3 / claude 4 — an exactly flat
@@ -1462,12 +1469,15 @@ class HomeService:
                     _prev = _fx.get("prev_close")
                     _src = _fx.get("source") or "—"
                     _asof = _fx.get("as_of")
-                    kpis.append(kpi("USD/BRL", _brl4(_fxv),
+                    _fx_card = kpi("USD/BRL", _brl4(_fxv),
                         ("Dólar comercial ao vivo (" + _src
                          + "); variação vs fechamento anterior."
                          + (f" Atualizado {_asof}."
                             if _asof else "")
-                         + " Sem o ao vivo, lê a ptax (SGS série 1).")))
+                         + " Sem o ao vivo, lê a ptax (SGS série 1)."))
+                    # [v2.1.15.3] the LIVE flag (the macro dot)
+                    _fx_card["live"] = True
+                    kpis.append(_fx_card)
                     if _prev:
                         _fx_pct = (_fxv / _prev - 1.0) * 100.0
                         kpis[-1]["delta"] = {
@@ -1493,12 +1503,15 @@ class HomeService:
                     _prev = _fx.get("prev_close")
                     _src = _fx.get("source") or "—"
                     _asof = _fx.get("as_of")
-                    kpis.append(kpi("EUR/BRL", _brl4(_fxv),
+                    _fx_card = kpi("EUR/BRL", _brl4(_fxv),
                         ("Euro comercial ao vivo (" + _src
                          + "); variação vs fechamento anterior."
                          + (f" Atualizado {_asof}."
                             if _asof else "")
-                         + " Sem o ao vivo, lê a ptax (SGS série 21620).")))
+                         + " Sem o ao vivo, lê a ptax (SGS série 21620)."))
+                    # [v2.1.15.3] the LIVE flag (the macro dot)
+                    _fx_card["live"] = True
+                    kpis.append(_fx_card)
                     if _prev:
                         _fx_pct = (_fxv / _prev - 1.0) * 100.0
                         kpis[-1]["delta"] = {
@@ -1591,6 +1604,14 @@ class HomeService:
     # ── [v2.1.15.2] THE B3 LIVE OVERLAY for the Painel cards ────────────────
     _LIVE_MOVER_POOL = 30          # per-universe EOD movers to re-rank live
     _LIVE_RANK_POOL = 12           # per-universe volumes/negócios to price live
+    # [v2.1.15.3] the overlay walk's OWN budget (deepseek 1 / mistral F3):
+    # the EOD snapshot answers underneath, so the Painel never pays the
+    # full 15s chain budget on its critical path — a bounded 8s walk +
+    # the 150s stale memo below (stale-while-revalidate: a still-fresh
+    # memo serves instantly, the next expiry re-walks).
+    _LIVE_WALK_BUDGET = 8.0
+    _LIVE_MEMO_TTL = 150.0
+    _LIVE_MEMO: dict[str, tuple[float, dict[str, dict[str, Any]]]] = {}
 
     @staticmethod
     def _overlay_one(s: dict[str, Any], live: dict[str, Any]
@@ -1610,26 +1631,48 @@ class HomeService:
         return out
 
     @classmethod
-    def _live_candidates(cls, snap: dict, ticker_ids: list[str]
-                         ) -> set[str]:
-        """The bounded tickers to fetch LIVE for the Painel cards.
+    def _live_candidates(cls, snap: dict, ticker_ids: list[str],
+                         index_ids: list[str] | None = None,
+                         ) -> list[str]:
+        """The bounded, PRIORITY-ordered tickers to fetch LIVE for the
+        Painel cards.
 
         The cotahist snapshot spans the whole market (~1k symbols) —
-        fetching live for all is infeasible inside the 15s chain budget.
+        fetching live for all is infeasible inside the chain budget.
         Instead the candidates are the tickers the cards actually DISPLAY
         + a pool wide enough to re-rank the movers by live variation:
 
           - the user's 📊 ticker_kpis list (always live-priced);
+          - [v2.1.15.3] the 📈 IBOV/SMLL Top 10 constituents (the user's
+            ask: the card's PESO ranking stays cotahist, but the shown
+            price/variation goes live — the same treatment every other
+            card's rows carry);
           - the top EOD movers per universe (the altas/baixas pool —
             re-sorted by live variation after the overlay);
           - the top volumes + negócios per universe (price-only overlay
             — the ranking stays cotahist, the shown price goes live).
+
+        [v2.1.15.3] F2 (openai P2) — the result is an ORDERED LIST, not a
+        set: the ticker KPIs and the index constituents ride FIRST (the
+        explicitly displayed cards own the head of the walk's budget;
+        an alphabetical sort could starve them on a big book), the
+        ranking pools after them. ``_fetch_b3_live`` preserves this
+        order into b3_quotes, whose chunk loop serves the head first.
         """
         syms = snap.get("symbols", []) if snap.get("status") == "ok" else []
-        out: set[str] = set()
+        ordered: list[str] = []
+        seen: set[str] = set()
+
+        def _add(tk: str) -> None:
+            tk = str(tk or "").strip().upper()
+            if tk and tk not in seen and _TICKER_RE.match(tk):
+                seen.add(tk)
+                ordered.append(tk)
+
         for tk in (ticker_ids or []):
-            if tk:
-                out.add(str(tk).strip().upper())
+            _add(tk)
+        for tk in (index_ids or []):
+            _add(tk)
         # the per-universe pools — movers (by |variation|), volumes,
         # negócios. Each universe slice contributes its own pool.
         slices = {
@@ -1645,16 +1688,16 @@ class HomeService:
             for s in sorted(liquid,
                             key=lambda x: -abs(x["variation_pct"])
                             )[:cls._LIVE_MOVER_POOL]:
-                out.add(s["ticker"])
+                _add(s["ticker"])
             for s in sorted(pool,
                             key=lambda x: -x.get("trade_count", 0)
                             )[:cls._LIVE_RANK_POOL]:
-                out.add(s["ticker"])
+                _add(s["ticker"])
             for s in sorted(pool,
                             key=lambda x: -x.get("volume") or 0.0
                             )[:cls._LIVE_RANK_POOL]:
-                out.add(s["ticker"])
-        return {t for t in out if _TICKER_RE.match(t or "")}
+                _add(s["ticker"])
+        return ordered
 
     @classmethod
     def _live_overlay_snap(cls, snap: dict,
@@ -1671,18 +1714,50 @@ class HomeService:
         out["symbols"] = syms
         return out
 
-    @staticmethod
-    def _fetch_b3_live(tickers: set[str]) -> dict[str, dict[str, Any]]:
-        """Live b3_quotes for the set (never raises; partial is honest)."""
+    @classmethod
+    def _fetch_b3_live(cls, tickers: list[str]
+                      ) -> dict[str, dict[str, Any]]:
+        """Live b3_quotes for the list (never raises; partial is honest).
+
+        [v2.1.15.3] THE STALE-WHILE-REVALIDATE MEMO + the SHORT budget
+        (deepseek 1 / mistral F3): the Painel's payload build used to
+        pay the live walk synchronously on EVERY 60s expiry — a cold
+        chain added up to the full 15s to the page the user opens
+        first every morning. Now (a) the walk runs on the class's own
+        8s budget (the EOD snapshot answers underneath — bounded
+        staleness beats a stalled paint), and (b) a served row is
+        MEMOIZED for 150s: the next loads read the memo instantly and
+        the dot keeps its "ao vivo" meaning (a couple of minutes old
+        live quote is still the freshest read on the page; the rows
+        carry as_of). The PRIORITY ORDER of ``tickers`` is preserved —
+        the head of the list is the head of the walk's budget (openai
+        F2: the configured cards are served first, never starved by
+        an alphabetical sort).
+        """
         if not tickers:
             return {}
-        try:
-            res = _b3_live(sorted(tickers))
-        except Exception:
-            return {}
-        return {r.get("ticker"): r
-                for r in res.get("symbols", [])
-                if r.get("ticker") and r.get("close")}
+        now = time.monotonic()
+        out: dict[str, dict[str, Any]] = {}
+        to_fetch: list[str] = []
+        for tk in tickers:
+            hit = cls._LIVE_MEMO.get(tk)
+            if hit and now - hit[0] < cls._LIVE_MEMO_TTL:
+                out[tk] = hit[1]
+            else:
+                to_fetch.append(tk)
+        if to_fetch:
+            try:
+                res = _b3_live(list(to_fetch),
+                               deadline=cls._LIVE_WALK_BUDGET)
+            except Exception:
+                res = {"symbols": []}
+            served = {r.get("ticker"): r
+                      for r in res.get("symbols", [])
+                      if r.get("ticker") and r.get("close")}
+            out.update(served)
+            for tk, row in served.items():
+                cls._LIVE_MEMO[tk] = (time.monotonic(), row)
+        return out
 
     # ── [v1.28.3] ticker cards (home.ticker_kpis — any share-like) ──────────
     @staticmethod
@@ -1695,7 +1770,9 @@ class HomeService:
         return "BDR" if _is_bdr(ticker) else "Ativo"
 
     def _ticker_cards(self, quotes: dict | None,
-                       tickers: list[str] | None = None) -> list[dict[str, Any]]:
+                       tickers: list[str] | None = None,
+                       live_map: dict[str, dict[str, Any]] | None = None,
+                       ) -> list[dict[str, Any]]:
         """One quote card per home.ticker_kpis entry — close + signed
         day % + the 52-week range + the day volume, ANY share-like
         instrument (ações, FIIs, ETFs, BDRs).
@@ -1734,7 +1811,17 @@ class HomeService:
             res = _quotes_for(missing)
             if res.get("status") == "ok":
                 for s in res.get("symbols", []):
-                    qmap[s["ticker"]] = s
+                    # [v2.1.15.3] F3 (openai P2) — the FALLBACK rows get
+                    # the live overlay TOO: a configured ticker absent from
+                    # the active snapshot window (an illiquid paper, 10+
+                    # sessions silent) used to display its last cotahist
+                    # close even when the live chain HAD just answered it.
+                    # The overlay owns only its own keys — the fallback
+                    # row's name/bdi/volume/trades survive underneath.
+                    row = s
+                    if live_map and live_map.get(s["ticker"]):
+                        row = self._overlay_one(s, live_map[s["ticker"]])
+                    qmap[s["ticker"]] = row
 
         r52: dict[str, dict[str, Any]] = {}
         res = _range_52w(tickers)
@@ -1828,6 +1915,14 @@ class HomeService:
                     if quotes else None),
                 "extra": {"label": "peso",
                           "text": _fmt_weight(c.get("participation"))},
+                # [v2.1.15.3] the LIVE flag (the user's ask: "the tickers
+                # in those can have their prices updated LIVE if
+                # possible") — the constituents joined the live overlay
+                # pool (their price/variation answer live during the
+                # pregão), so the row wears the green dot like every
+                # other live-priced card. The PESO stays cotahist.
+                "live": bool((quotes or {}).get(c["ticker"], {})
+                             .get("live")),
             }
             for c in constituents
         ]
@@ -1876,7 +1971,12 @@ class HomeService:
         symbols = snap.get("symbols", [])
         sub = f"Pregão de {session}"
         if live_count:
-            sub += f" · {live_count} ao vivo"
+            # [v2.1.15.2] the live count disclosure. [v2.1.15.3] (mistral
+            # F2) the mixed-clock honesty: during the pregão the served
+            # rows rank by LIVE variation while the unserved keep the
+            # cotahist EOD read — the subtitle names both bases so a
+            # mixed ranking never reads as a bug.
+            sub += (f" · {live_count} ao vivo (demais: fechamento)")
 
         def row(s: dict[str, Any], extra: dict | None = None) -> dict[str, Any]:
             # [v1.28.3] The STANDARDIZED ranking row —
@@ -3737,21 +3837,43 @@ class HomeService:
         kpis, kpis_note, _kpis_freshness, kpis_live_note = self._kpis(
             macro_keys)
         snap = _market_snapshot()          # ONE call — quotes + rankings
+        # [v2.1.15.3] THE INDEX CONSTITUENTS JOIN THE LIVE POOL (the
+        # user's ask: "even though IBOV Top 10 and SMLL Top 10 cant be
+        # calculated with LIVE quotes, the tickers in those can have
+        # their prices updated LIVE") — the 📈 cards' own Top 10 names
+        # ride the candidate list at PRIORITY (right after the 📊 ticker
+        # KPIs). The local b3-index query is a cheap SQLite read.
+        index_ids: list[str] = []
+        for code in ("IBOV", "SMLL"):
+            if code.lower() not in card_keys:
+                continue          # the card is off — its pool is not read
+            try:
+                data = _query_index(code)
+            except Exception:
+                data = {"status": "error"}
+            if data.get("status") == "ok":
+                for c in data.get("constituents", [])[:_card_rows()]:
+                    tk = str(c.get("ticker") or "").strip().upper()
+                    if tk and tk not in index_ids:
+                        index_ids.append(tk)
         # [v2.1.15.2] THE B3 LIVE OVERLAY — fetch live quotes for the
         # Painel's candidate tickers (the user's ticker_kpis list + the
-        # per-universe mover/volume/negócios pools) and overlay them over
-        # the cotahist snapshot. The ranking cards then re-rank the
-        # altas/baixas by LIVE variation and every displayed price goes
-        # live; volumes/negócios keep the cotahist ranking (the live
-        # chain carries no volume/trade_count) but the shown price is
-        # live. A blocked chain degrades to the cotahist EOD (the honest
-        # fallback — the cards never blank).
-        live_cands = self._live_candidates(snap, ticker_ids)
+        # index constituents + the per-universe mover/volume/negócios
+        # pools) and overlay them over the cotahist snapshot. The
+        # ranking cards then re-rank the altas/baixas by LIVE variation
+        # and every displayed price goes live; volumes/negócios keep the
+        # cotahist ranking (the live chain carries no volume/trade_count)
+        # but the shown price is live. A blocked chain degrades to the
+        # cotahist EOD (the honest fallback — the cards never blank).
+        # [v2.1.15.3] the walk rides its OWN 8s budget + the 150s memo
+        # (deepseek 1 / mistral F3) and the candidate ORDER is preserved
+        # (openai F2 — the displayed cards own the head of the budget).
+        live_cands = self._live_candidates(snap, ticker_ids, index_ids)
         live_map = self._fetch_b3_live(live_cands)
         snap = self._live_overlay_snap(snap, live_map)
         live_count = len(live_map)
         quotes = self._quotes(snap)
-        ticker_cards = self._ticker_cards(quotes, ticker_ids)
+        ticker_cards = self._ticker_cards(quotes, ticker_ids, live_map)
 
         # [v1.28.3] home.cards owns WHICH ranking boxes render and in
         # what ORDER (the ⚙️ Gerenciar Painel box; unknown keys dropped

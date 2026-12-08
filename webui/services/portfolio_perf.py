@@ -2285,6 +2285,21 @@ def intraday_report(scope: str) -> dict[str, Any]:
 
     # the two-pass drop: a held leg whose date isn't the book's session
     # rides ``stale_leg`` (named in the notes) — never the walk.
+    #
+    # [v2.1.15.3] F4 (openai P2) — FAIL-CLOSED on a DATELESS BOOK: when
+    # NO candidate carries a session date, the walk has no reference to
+    # pair legs and twins against (and ``_session_bounds`` would read
+    # TODAY's clock for a historical session). The honest state names it
+    # ``no_session`` — retryable, never a silently-unverifiable chart.
+    if tk_candidates and not book_date:
+        return {"ok": True, "empty": None, "no_session": True,
+                "note": ("Yahoo respondeu, mas nenhuma série do livro "
+                         "trouxe a data do pregão — sem a sessão de "
+                         "referência as curvas não podem ser emparelhadas "
+                         "com segurança. Tente recarregar em alguns "
+                         "instantes.")
+                + ("" if not missing else
+                   " Sem série para: " + ", ".join(missing) + ".")}
     tk_series: dict[str, dict] = {}
     stale_leg: list[str] = []
     for tk, s in tk_candidates.items():
@@ -2345,29 +2360,31 @@ def intraday_report(scope: str) -> dict[str, Any]:
     # [v2.1.15.1] INDEPENDENT BENCHMARK AVAILABILITY (openai B-2): the
     # old all-or-nothing guard dropped the whole pane when ONE index
     # failed; now the walk renders whenever the BOOK answers, and each
-    # twin rides only when its own series does — a dead (or
-    # off-session) twin is omitted and named, never the chart.
+    # twin rides only when its own series does — a dead twin is omitted
+    # and named, never the chart.
     #
-    # [v2.1.15.2] F4 (openai P2) — FAIL-CLOSED on a benchmark whose
-    # session date is unverifiable: the old guard accepted a twin with
-    # NO date (the ``s.get("date")`` truthy check skipped the
-    # comparison). Now a twin without a date rides ``bench_off`` (it
-    # can't be proven to belong to the book's session) instead of being
-    # silently paired with today's bars.
+    # [v2.1.15.3] THE TWIN IS ALWAYS ON THE CHART (the user's ask: "you
+    # removed area to SP500 with ganho, i didnt ask for that") — a twin
+    # that ANSWERS but can't be proven to belong to the book's session
+    # (dateless, or the pre-open window: before ~11:30 BRT Yahoo serves
+    # the S&P's PREVIOUS session) used to be dropped entirely, and the
+    # morning chart lost the curve. Dropping also mixed nothing — but
+    # it deleted a curve the user tracks. Now such a twin charts as a
+    # FLAT-ZERO area (the honest "ainda não abriu hoje": no bar of
+    # TODAY'S session exists, so the applied-money gain is zero) with
+    # its own disclosure note; the moment Yahoo serves the book's own
+    # session the real bars flow in. Yesterday's bars are NEVER charted
+    # on today's clock (the session mixing the guard was built for).
     bench: dict[str, dict] = {}
-    bench_off: list[str] = []
+    bench_flat: list[str] = []
     bench_dead: list[str] = []
     for name, s in (("IBOV", ibov), ("S&P 500", sp500)):
         if not _bench_ok(s):
             bench_dead.append(name)
-        elif not book_date:
+        elif s.get("date") == book_date:
             bench[name] = s
-        elif not s.get("date"):
-            bench_off.append(f"{name} (sem data de pregão)")
-        elif s["date"] != book_date:
-            bench_off.append(f"{name} (pregão de {s['date']})")
         else:
-            bench[name] = s
+            bench_flat.append(name)
 
     # [v2.1.15.2] DYNAMIC SESSION BOUNDS — the grid clamps to B3's
     # regular session (10:00–18:00 during US DST, 10:00–17:00
@@ -2431,6 +2448,21 @@ def intraday_report(scope: str) -> dict[str, Any]:
         m, prev = _ffill(s)
         bench_ff[name] = _ffill_grid(m, prev)
         bench_prev[name] = prev
+    # [v2.1.15.3] the FLAT twins — an answered-but-off-session twin
+    # carries no bar of the book's session: its grid is the twin's own
+    # prev_close at every slot, so the applied-money gain reads a flat
+    # honest zero all day (and the twin's pct KPI stays "—", below).
+    _flat_names = list(bench_flat)
+    for name in _flat_names:
+        prev = float((ibov if name == "IBOV" else sp500)
+                     .get("prev_close") or 0.0)
+        if prev > 0.0:
+            bench_ff[name] = {t: prev for t in times}
+            bench_prev[name] = prev
+        else:
+            _flat_names.remove(name)
+            bench_dead.append(name)
+    bench_flat = _flat_names
 
     base_prev = math.fsum(held[tk] * prevs[tk] for tk in tk_series)
     if abs(base_prev) < 1e-9:
@@ -2439,13 +2471,14 @@ def intraday_report(scope: str) -> dict[str, Any]:
 
     profit: list[float] = []
     bench_gain: dict[str, list[float]] = {n: [] for n in bench}
+    bench_gain.update({n: [] for n in bench_flat})
     value_now = base_prev
     for t in times:
         v = math.fsum(held[tk] * tk_ff[tk].get(t, prevs[tk])
                       for tk in tk_series)
         value_now = v
         profit.append(round(v - base_prev, 2))
-        for n in bench:
+        for n in list(bench) + list(bench_flat):
             iv = bench_ff[n].get(t)
             g = ((iv / bench_prev[n] - 1.0) * base_prev
                  if iv else 0.0)
@@ -2500,10 +2533,18 @@ def intraday_report(scope: str) -> dict[str, Any]:
                     "patrimônio sobre o fechamento anterior."},
         {"label": "IBOV (dia)", "value": _pct_txt(ibov_pct),
          "tone": _tone(ibov_pct),
-         "tooltip": "A variação do IBOV no pregão (ao vivo)."},
+         "tooltip": ("A variação do IBOV no pregão (ao vivo)."
+                     if "IBOV" in bench else
+                     "A variação do IBOV — o índice ainda não abriu no "
+                     "pregão de hoje (a curva segue plana até a "
+                     "abertura).")},
         {"label": "S&P 500 (dia)", "value": _pct_txt(sp500_pct),
          "tone": _tone(sp500_pct),
-         "tooltip": "A variação do S&P 500 no pregão (ao vivo)."},
+         "tooltip": ("A variação do S&P 500 no pregão (ao vivo)."
+                     if "S&P 500" in bench else
+                     "A variação do S&P 500 — o índice ainda não abriu "
+                     "no pregão de hoje (a curva segue plana até ~11:30 "
+                     "de Brasília, quando o pregão dos EUA abre).")},
     ]
 
     notes = [
@@ -2536,10 +2577,17 @@ def intraday_report(scope: str) -> dict[str, Any]:
     for n in bench_dead:
         notes.append(f"Sem série ao vivo do {n} agora — fora do "
                      "gráfico nesta atualização.")
-    for n in bench_off:
-        notes.append(f"{n} — fora do gráfico (cada curva lê o seu "
-                     "próprio pregão; a carteira lê o de "
-                     + (book_date or "hoje") + ").")
+    # [v2.1.15.3] the flat twins' disclosure — the curve is ON the
+    # chart (the user's ask), and the note explains WHY it reads zero.
+    for n in bench_flat:
+        twin_date = str((ibov if n == "IBOV" else sp500)
+                        .get("date") or "").strip()
+        when = (f"pregão de {twin_date}" if twin_date
+                else "uma série sem data de pregão")
+        notes.append(f"{n} ainda não abriu no pregão de hoje — o Yahoo "
+                     f"serve o {when}; a curva segue PLANA (zero) até o "
+                     "índice abrir, quando as barras de hoje passam a "
+                     "responder.")
     if any(q < 0 for q in held.values()):
         notes.append("O livro tem posições vendidas — as quantidades "
                      "negativas subtraem do patrimônio e a leitura "
@@ -2559,6 +2607,14 @@ def intraday_report(scope: str) -> dict[str, Any]:
     # STEPPED AREAS (the BOVA/SP500 estimate, like the 📈 Curva subtab
     # applies the same money). No "se aplicado" labels (the same-money
     # concept rides the note above).
+    # [v2.1.15.3] THE LEGEND ORDER (the user's ask: "make legend in
+    # this order") — the payloads ride in the exact order the legend
+    # reads: Carteira (ganho do dia) → Carteira (acumulado) → IBOV →
+    # S&P 500; the client sorts the legend by datasetIndex so it
+    # matches the payload order (Chart.js lists _sortedMetasets by
+    # ``order`` — the draw stacking — which reversed the legend). A
+    # flat twin ("aguarda abertura") rides in ITS OWN slot, dashed —
+    # the area stays visible, the reader sees it's not today's bars.
     datasets: list[dict[str, Any]] = [
         {"label": "Carteira (ganho do dia)", "data": profit,
          "bar": True, "main": True},
@@ -2568,9 +2624,16 @@ def intraday_report(scope: str) -> dict[str, Any]:
     if "IBOV" in bench:
         datasets.append({"label": "IBOV", "data": bench_gain["IBOV"],
                          "step": True})
+    elif "IBOV" in bench_flat:
+        datasets.append({"label": "IBOV", "data": bench_gain["IBOV"],
+                         "step": True, "flat": True})
     if "S&P 500" in bench:
         datasets.append({"label": "S&P 500",
                          "data": bench_gain["S&P 500"], "step": True})
+    elif "S&P 500" in bench_flat:
+        datasets.append({"label": "S&P 500",
+                         "data": bench_gain["S&P 500"],
+                         "step": True, "flat": True})
 
     return {
         "ok": True,
