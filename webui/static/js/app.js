@@ -16082,7 +16082,12 @@ function initCarteiraPage() {
     // [v2.1.15.5] the LIVE pill's own dot state rides the perf payload
     // (the pill bar renders here; the LIVE panes' 60s refreshes keep
     // it honest via updateLiveDots).
-    if (j.b3_open === true || j.b3_open === false) st.b3Open = j.b3_open;
+    // [v2.1.15.6] the label rides too (the dot's tooltip names the
+    // clock basis — the honest disclosure the reviews asked).
+    if (j.b3_open === true || j.b3_open === false) {
+      st.b3Open = j.b3_open;
+      if (j.b3_label) st.b3Label = j.b3_label;
+    }
     var pill = function(key, label, tip) {
       return '<button class="cart-pill' + (tab === key ? ' is-active' : '') +
         '" data-perftab="' + key + '" title="' + esc(tip) + '">' + label + '</button>';
@@ -16329,17 +16334,18 @@ function initCarteiraPage() {
   // pregão running; red = closed; gray = no payload yet.
   function liveTabDotHtml() {
     var o = st.b3Open;
+    var basis = st.b3Label ? ' — ' + st.b3Label : '';
     if (o === true) {
       return '<span class="live-dot perf-live-dot" role="img" ' +
         'aria-label="Pregão da B3 aberto" ' +
-        'title="Pregão da B3 ABERTO agora — o ponto verde pulsa enquanto ' +
-        'o pregão corre"></span>';
+        'title="Pregão da B3 ABERTO agora (horário de Brasília)' + basis +
+        ' — o ponto verde pulsa enquanto o pregão corre"></span>';
     }
     if (o === false) {
       return '<span class="live-dot is-closed perf-live-dot" role="img" ' +
         'aria-label="Pregão da B3 fechado" ' +
-        'title="Pregão da B3 FECHADO agora — o ponto acende verde na ' +
-        'abertura (o pregão regular da B3)"></span>';
+        'title="Pregão da B3 FECHADO agora (horário de Brasília)' + basis +
+        ' — o ponto acende verde na abertura do pregão regular"></span>';
     }
     return '<span class="live-dot is-stale perf-live-dot" role="img" ' +
       'aria-label="Estado do pregão desconhecido" ' +
@@ -16348,15 +16354,18 @@ function initCarteiraPage() {
 
   function updateLiveDots() {
     var o = st.b3Open;
+    var basis = st.b3Label ? ' — ' + st.b3Label : '';
     document.querySelectorAll('.perf-live-dot').forEach(function(el) {
       el.classList.toggle('is-closed', o === false);
       el.classList.toggle('is-stale', o !== true && o !== false);
       if (o === true) {
-        el.setAttribute('title', 'Pregão da B3 ABERTO agora — o ponto ' +
-          'verde pulsa enquanto o pregão corre');
+        el.setAttribute('title', 'Pregão da B3 ABERTO agora (horário ' +
+          'de Brasília)' + basis + ' — o ponto verde pulsa enquanto ' +
+          'o pregão corre');
       } else if (o === false) {
-        el.setAttribute('title', 'Pregão da B3 FECHADO agora — o ponto ' +
-          'acende verde na abertura (o pregão regular da B3)');
+        el.setAttribute('title', 'Pregão da B3 FECHADO agora (horário ' +
+          'de Brasília)' + basis + ' — o ponto acende verde na ' +
+          'abertura do pregão regular');
       } else {
         el.setAttribute('title', 'Estado do pregão da B3 — aguardando a ' +
           'primeira leitura');
@@ -16394,7 +16403,7 @@ function initCarteiraPage() {
     box.innerHTML =
       '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="LIVE">' +
       pill('anual', '🗓️ Anual',
-        'O ganho FINAL de cada pregão do ano — Carteira, IBOV e S&P 500 (fechamentos EOD — fins de semana e feriados não têm ponto)') +
+        'O ganho FINAL de cada pregão do ano — um ponto por pregão, verde/vermelho pelo sinal do dia (fechamentos EOD — fins de semana e feriados não têm ponto)') +
       pill('mensal', '📅 Mensal',
         'O ACUMULADO do mês corrente — a leitura cumulativa do Diário (Carteira, IBOV e S&P 500) para os pregões do mês') +
       // [v2.1.15.5] the emote the user asked to improve ("emote on
@@ -16422,8 +16431,14 @@ function initCarteiraPage() {
           var slug = key === 'anual' ? 'evolucao-live-anual'
             : (key === 'mensal' ? 'evolucao-live-mensal' : 'evolucao-live');
           try {
+            // [v2.1.15.6] F1 (all three reviews) — viewUrl() resolves
+            // the eight BASE view ids only, so the compound slug fell
+            // through to the bare base URL and a reload from Anual /
+            // Mensal landed on Posições (worse than before the push
+            // existed). The compound slug IS its own URL segment —
+            // push it directly (the parser already knows it).
             history.pushState({ webuiNav: 'self' }, '',
-                              viewUrl(slug) + location.search);
+              levelUrl(st.level) + '/' + slug + location.search);
           } catch (err) { /* noop */ }
         }
         mountLiveTab();
@@ -16490,6 +16505,7 @@ function initCarteiraPage() {
     // (the 60s refresh keeps the open/closed state honest).
     if (j.b3_open === true || j.b3_open === false) {
       st.b3Open = j.b3_open;
+      if (j.b3_label) st.b3Label = j.b3_label;
       updateLiveDots();
     }
     if (j._error) {
@@ -16513,7 +16529,18 @@ function initCarteiraPage() {
     var head = (which === 'anual')
       ? '🗓️ Ganho por pregão — ' + esc(String(j.year || ''))
       : '📅 Acumulado do mês — ' + esc(fmtMonth(j.month_ym || ''));
-    var html = kpiCardsHtml(j.kpis);
+    // [v2.1.15.6] THE ANUAL RESTORE (the user's call: "restore what
+    // you did originally for anual, having multiple areas in this
+    // one will just polute the data") — the shared five KPIs (the
+    // original v2.1.15.4 set) on the Anual pane; the Mensal pane
+    // inserts the twins' year pair after the Mês card, where the
+    // three-series family lives ("the other 2 are ok").
+    var kpiList = (j.kpis || []).slice();
+    if (which === 'mensal' && (j.mensal_kpis || []).length) {
+      kpiList = kpiList.slice(0, 2)
+        .concat(j.mensal_kpis, kpiList.slice(2));
+    }
+    var html = kpiCardsHtml(kpiList);
     var series = (which === 'anual') ? (j.year_series || {}) : (j.month_series || {});
     // [v2.1.15.5] openai P3 #5 — ONE point is ONE point: the old
     // `> 1` gate rendered a single-pregão year/month as "no data"
@@ -16529,8 +16556,13 @@ function initCarteiraPage() {
           : 'O mês ainda não tem pregões com leitura.') +
         '</p></div>';
     }
+    // [v2.1.15.6] the twin-specific notes ride the Mensal pane only
+    // (the Anual chart no longer draws the gêmeas — a dead-twin note
+    // there would name a curve the pane doesn't carry).
+    var noteList = (j.notes || []).concat(
+      which === 'mensal' ? (j.mensal_notes || []) : []);
     html += '<ul class="cart-notes-list">' +
-      (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+      noteList.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
       '</ul>';
     html += liveHistRetryKit(which);
     pane.innerHTML = html;
@@ -16542,39 +16574,50 @@ function initCarteiraPage() {
     var th = chartTheme();
     var GOLD = '#d97706';
     var GREEN = '#16a34a';
+    var RED = '#dc2626';
     var SP_BLUE = '#3b82f6';
     var labels = series.labels.map(function(iso) { return fmtDate(iso); });
-    // [v2.1.15.5] THE THREE-SERIES FAMILY (the user's ask: "Mensal ...
-    // with all 3 Carteira, IBOV and SP500" / "Anual - just save the
-    // last position of daily for all 3 Carteira-IBOX-SP500"): both
-    // panes read the Diário's own family style — the carteira in the
-    // GOLD stepped area, the IBOV/S&P 500 applied twins in the
-    // green/blue ones. ANUAL = the day's FINAL gain per pregão; MENSAL
-    // = the month's running cumulative. A dead twin (no closes) rides
-    // no dataset (the notes name it).
-    var pr = (series.labels || []).length < 3 ? 3 : 0;
-    function liveAreaDs(label, data, color, fillRgba) {
-      return {
-        label: label, data: data || [],
-        type: 'line', borderColor: color, backgroundColor: fillRgba,
-        borderWidth: 2, pointRadius: pr, pointHoverRadius: 4,
-        stepped: true, fill: true, spanGaps: true,
-        yAxisID: 'y', order: 0,
-      };
-    }
-    var ds = [];
+    // [v2.1.15.6] THE ANUAL RESTORE (the user's call: "restore what
+    // you did originally for anual, having multiple areas in this
+    // one will just polute the data"): ANUAL is ONE BAR per pregão
+    // again — green/red by the day's sign, the Carteira alone (the
+    // original v2.1.15.4 read; the gêmeas stay on Mensal/Diário —
+    // "the other 2 are ok, for now"). MENSAL keeps the three-series
+    // cumulative family (the user's "with all 3 Carteira, IBOV and
+    // SP500").
+    var ds;
     if (which === 'anual') {
-      ds.push(liveAreaDs('Carteira — ganho do dia (R$)', series.gain,
-                         GOLD, 'rgba(217,119,6,0.20)'));
-      if (j.ibov_ok) {
-        ds.push(liveAreaDs('IBOV (aplicado)', series.ibov_gain,
-                           GREEN, 'rgba(22,163,74,0.16)'));
-      }
-      if (j.sp_ok) {
-        ds.push(liveAreaDs('S&P 500 (aplicado)', series.sp_gain,
-                           SP_BLUE, 'rgba(59,130,246,0.16)'));
-      }
+      ds = [{
+        label: 'Ganho do dia (R$)', data: series.gain || [],
+        type: 'bar',
+        backgroundColor: (series.gain || []).map(function(v) {
+          return v > 0 ? 'rgba(22,163,74,0.75)'
+            : (v < 0 ? 'rgba(220,38,38,0.75)'
+                     : 'rgba(120,120,120,0.6)');
+        }),
+        borderColor: (series.gain || []).map(function(v) {
+          return v > 0 ? GREEN : (v < 0 ? RED : '#787878');
+        }),
+        borderWidth: 1, borderRadius: 2, maxBarThickness: 14,
+        yAxisID: 'y', order: 0, spanGaps: true,
+      }];
     } else {
+      // [v2.1.15.5] THE THREE-SERIES FAMILY (the user's ask: "Mensal
+      // ... with all 3 Carteira, IBOV and SP500") — the carteira in
+      // the GOLD stepped area, the IBOV/S&P 500 applied twins in the
+      // green/blue ones. A dead twin (no closes) rides no dataset
+      // (the notes name it).
+      var pr = (series.labels || []).length < 3 ? 3 : 0;
+      function liveAreaDs(label, data, color, fillRgba) {
+        return {
+          label: label, data: data || [],
+          type: 'line', borderColor: color, backgroundColor: fillRgba,
+          borderWidth: 2, pointRadius: pr, pointHoverRadius: 4,
+          stepped: true, fill: true, spanGaps: true,
+          yAxisID: 'y', order: 0,
+        };
+      }
+      ds = [];
       ds.push(liveAreaDs('Carteira — acumulado (R$)', series.cum,
                          GOLD, 'rgba(217,119,6,0.16)'));
       if (j.ibov_ok) {
@@ -16677,6 +16720,7 @@ function initCarteiraPage() {
     // refresh keeps the open/closed state honest).
     if (j.b3_open === true || j.b3_open === false) {
       st.b3Open = j.b3_open;
+      if (j.b3_label) st.b3Label = j.b3_label;
       updateLiveDots();
     }
     if (j._error) {
@@ -20843,6 +20887,11 @@ function initHomeManage() {
     // starred account (the header reads the day gain; the rows are the
     // account's tickers with live quote $/% + the position). The
     // catalog rides the payload (star_catalog).
+    // [v2.1.15.6] ONLY THE ⭐ (the user's rule: "i just want the
+    // carteiras with ⭐, to make easier to select") — the catalog now
+    // lists the accounts that carry the ⭐ (the carteira page's own
+    // ☆→⭐ toggle on the account card), titled "usuário · carteira" so
+    // same-named accounts across users tell apart.
     if (st.starCatalog.length) {
       var starTitle = function(k) {
         for (var i2 = 0; i2 < st.starCatalog.length; i2++) {
@@ -20860,10 +20909,11 @@ function initHomeManage() {
         .filter(function(k) { return st.stars.indexOf(k) < 0; });
       h += '<section class="cart-manage-sec" data-hm-sec="stars">' +
         '<h4>⭐ Carteiras</h4>' +
-        '<p class="cart-muted">💡 Marque as CONTAS que ganham um card no ' +
-        'Painel — o cabeçalho lê o ganho do dia e as linhas os tickers ' +
-        'da conta com cotação ao vivo, posição e % (um card por conta ⭐, ' +
-        'como os 🃏 rankings).</p>';
+        '<p class="cart-muted">💡 Só as contas com ⭐ aparecem aqui — ' +
+        'marque com ☆ → ⭐ no cartão da conta (página da Carteira). ' +
+        'Cada conta ⭐ marcada abaixo ganha um card no Painel: o ' +
+        'cabeçalho lê o ganho do dia e as linhas os tickers da conta ' +
+        'com cotação ao vivo, posição e %.</p>';
       h += st.stars.length
         ? '<ul class="cart-manage-list" data-hm-list="stars">' +
           st.stars.map(function(k, i) {
@@ -20876,10 +20926,10 @@ function initHomeManage() {
               '<button class="cart-icon-btn" data-hm-del-s="' + i +
               '" title="🗑️ Remover o ⭐ do Painel">🗑️</button></span></li>';
           }).join('') + '</ul>'
-        : '<p class="cart-muted">Nenhuma conta com ⭐ — marque abaixo.</p>';
+        : '<p class="cart-muted">Nenhuma conta com card — marque as ⭐ abaixo.</p>';
       if (hiddenStars.length) {
         h += '<div class="hm-hidden-row"><span class="hm-hidden-title">' +
-          'Sem ⭐:</span>' + hiddenStars.map(function(k) {
+          'Com ⭐, sem card:</span>' + hiddenStars.map(function(k) {
             return '<button class="cart-btn hm-enable" data-hm-showstar="' +
               esc(k) + '" title="Mostrar no Painel">+ ' +
               esc(starTitle(k)) + '</button>';

@@ -3056,10 +3056,13 @@ class TestV21155StarCards:
 
     def test_the_star_card_reads_the_day_gain_and_live_rows(self, svc,
                                                             monkeypatch):
-        """The header gain = Σ qty × (cotação − fech. anterior) over the
-        account's book (PETR4 live +R$ 20 over the 2.000 base → +1%),
-        the rows read live price + % + the position, and the subtitle
-        discloses the card's own live coverage."""
+        """The header gain = Σ qty × (cotação − fech. anterior) — with a
+        live row in the book, the header reads the LIVE rows only
+        ([v2.1.15.6] mistral F3: an EOD row would contribute
+        YESTERDAY's gain to a strip labeled "hoje"; PETR4 live +R$ 20
+        over its own 1.000 base → +2,00%), the rows read live price +
+        % + the position, and the subtitle discloses the card's own
+        live coverage + the PARTIAL read."""
         aid = self._book(svc)
         HomeService = self._armed(svc, monkeypatch)
         quotes = {
@@ -3074,12 +3077,16 @@ class TestV21155StarCards:
         cards = HomeService()._star_cards([aid], quotes, {})
         assert len(cards) == 1
         card = cards[0]
-        assert card["title"] == "⭐ Principal"
+        # [v2.1.15.6] the title carries the USER ("include user name
+        # before carteiras name") — same-named accounts across users
+        # tell apart on the grid too.
+        assert card["title"] == "⭐ Ana · Principal"
         assert card["key"] == aid and card["account_id"] == aid
-        # the day gain: 100×(10,2−10,0) + 50×0 = +20 over the 2.000
-        # base → +1,00% — the same read the LIVE/Diário pane serves
+        # the day gain, LIVE rows only: 100×(10,2−10,0) = +20 over the
+        # live base 1.000 → +2,00% (the EOD VALE3 row stays out of the
+        # "hoje" strip — its 50×0 would read yesterday's flat day)
         assert card["gain_brl"] == "+R$ 20,00"
-        assert card["gain_pct"] == "+1,00%"
+        assert card["gain_pct"] == "+2,00%"
         assert card["tone"] == "pos"
         # the heaviest position reads first (PETR4 1.020 > VALE3 1.000)
         assert [i["ticker"] for i in card["items"]] == ["PETR4", "VALE3"]
@@ -3091,9 +3098,31 @@ class TestV21155StarCards:
         assert "1.020" in petr["extra"]["text"]
         vale = card["items"][1]
         assert vale["live"] is False
-        # the subtitle: coverage only (the gain strip is its own line)
+        # the subtitle: coverage + the PARTIAL read (mistral F3)
         assert "1/2 ao vivo" in card["subtitle"]
+        assert "ganho parcial ao vivo (1/2)" in card["subtitle"]
         assert "hoje" not in card["subtitle"]
+
+    def test_a_fully_eod_book_keeps_the_whole_book_gain(self, svc,
+                                                        monkeypatch):
+        """[v2.1.15.6] mistral F3's other half — a book with NO live
+        row keeps the WHOLE-book EOD read (the partial rule only
+        applies when a live row exists to own the "hoje" clock)."""
+        aid = self._book(svc)
+        HomeService = self._armed(svc, monkeypatch)
+        quotes = {
+            "PETR4": {"ticker": "PETR4", "close": 10.2,
+                      "prev_close": 10.0, "variation_pct": 2.0},
+            "VALE3": {"ticker": "VALE3", "close": 20.4,
+                      "prev_close": 20.0, "variation_pct": 2.0},
+        }
+        cards = HomeService()._star_cards([aid], quotes, {})
+        card = cards[0]
+        # both rows EOD: the whole book — 100×0,2 + 50×0,4 = +40 over
+        # the 2.000 base → +2,00%
+        assert card["gain_brl"] == "+R$ 40,00"
+        assert card["gain_pct"] == "+2,00%"
+        assert "parcial" not in card["subtitle"]
 
     def test_the_star_card_degrades_honestly(self, svc, monkeypatch):
         """A missing quote reads '—' and flags the incomplete gain; a
@@ -3141,6 +3170,68 @@ class TestV21155StarCards:
         assert "star:acc1" in lay
         assert lay["star:acc1"]["section"] == "star"
         assert _ROW_HEIGHT["star"] == 4.5
+
+    def test_the_resolver_keeps_the_star_entries_and_the_grid_renders(
+            self, svc, tmp_path, monkeypatch):
+        """[v2.1.15.6] THE ROUND'S OWN BUG (openai P1 #2 / deepseek #3
+        — the user: "after selecting the ones i wanted, it wasnt added
+        to the grid"): _resolve_layout() built its known set from
+        macro/ticker/ranking/alert only, so every saved star: entry
+        DROPPED at resolve — the ⚙️ box saved the card, the grid never
+        rendered it. The full path now answers: save → resolve → the
+        overview payload carries the star card. The star slice also
+        validates against the ⭐ (watch) accounts (the user's rule):
+        an account that lost its ⭐ or was deleted drops at resolve."""
+        _isolated_settings(tmp_path, monkeypatch)
+        aid = self._book(svc)
+        HomeService = self._armed(svc, monkeypatch)
+        # the account carries the ⭐ (the carteira page's ☆→⭐ toggle)
+        assert svc.update_account(aid, {"watch": True})["ok"]
+        from webui.services.settings import settings_service
+        assert settings_service().update({"painel.layout": [
+            {"id": "star:" + aid, "section": "star", "row": 1,
+             "col": 1, "width": "medium"},
+        ]})["ok"]
+        # the resolver KEEPS the entry (the v2.1.15.5 code dropped it)
+        layout, _mk, _tk, _ck, _ak = HomeService._resolve_layout()
+        assert [e["id"] for e in layout] == ["star:" + aid]
+        # the full overview payload renders the card (deepseek's
+        # save→resolve→overview path, not just the settings storage)
+        payload = HomeService().overview()
+        assert payload["status"] == "ok"
+        stars = payload.get("star_cards") or []
+        assert [c["account_id"] for c in stars] == [aid]
+        assert stars[0]["title"] == "⭐ Ana · Principal"
+        # an account that LOST its ⭐ drops at resolve — no phantom
+        # card, no stale layout entry
+        assert svc.update_account(aid, {"watch": False})["ok"]
+        layout2, _mk, _tk, _ck, _ak = HomeService._resolve_layout()
+        assert layout2 == []
+        payload2 = HomeService().overview()
+        assert payload2.get("star_cards") == []
+
+    def test_the_star_catalog_lists_only_the_starred_accounts(
+            self, svc, monkeypatch):
+        """[v2.1.15.6] the user's rule — "i just want the carteiras
+        with ⭐, to make easier to select": the ⚙️ box's ⭐ section
+        catalog lists ONLY the accounts carrying the ⭐ (the carteira
+        page's own toggle), each titled "usuário · carteira"."""
+        from tests.webui.conftest import _seed, _tx
+        uid, aid1 = _seed(svc, user="Ana", account="XP")
+        _seed(svc, user="Ana", account="Rico")
+        uid_b, aid_b = _seed(svc, user="Bruno", account="XP")
+        _, aid_c = _seed(svc, user="Ana", account="Fatura")
+        assert svc.update_account(aid1, {"watch": True})["ok"]
+        assert svc.update_account(aid_b, {"watch": True})["ok"]
+        # aid_c and Rico carry NO ⭐ — never candidates
+        HomeService = self._armed(svc, monkeypatch)
+        cat = HomeService._star_catalog()
+        assert [c["key"] for c in cat] == [aid1, aid_b]
+        # the USER rides before the carteira name (the user's ask) —
+        # the two XP accounts tell apart across users
+        titles = {c["key"]: c["title"] for c in cat}
+        assert titles[aid1] == "Ana · XP"
+        assert titles[aid_b] == "Bruno · XP"
 
     def test_the_ranking_subtitle_counts_the_stale_bucket(self):
         """[v2.1.15.5] openai P3 #6 — three states, not two: a stale

@@ -14,6 +14,20 @@
 >   - **What changes** — what gets built (backend + frontend, one line);
 >   - **Result** — what you will see/do when it ships.
 >
+> **[v2.1.15.6] THE CATEGORIES** (the user's ask: "re add them i might
+> want to implement some of them in the future, but categorize them
+> better to make it easier to identify and select") — every item now
+> carries a category tag, and the restored backlog below is grouped by
+> them:
+>   - `[renda]` — income reads (proventos, yield, goals);
+>   - `[performance]` — returns, benchmarks, attribution, curves;
+>   - `[caixa]` — cash, movements, transfers, projections;
+>   - `[painel]` — Painel widgets, cards, alerts;
+>   - `[mercado]` — market/company research surfaces;
+>   - `[ux]` — navigation, polish, accessibility, theming;
+>   - `[export]` — files out (.xlsx, CSV, IRPF, .ics);
+>   - `[dados]` — data quality, sync, provenance.
+>
 > **The next review round's question** (the standing ask, one thing
 > ONLY — updated for the v2.1.15.5 round): the other LLMs review the
 > **💼 Carteira page's information architecture** — the four-group
@@ -226,6 +240,81 @@
   - **Where**: Carteira → 📄 Exportar para IRPF (beside the CSV export).
   - **What changes**: the Receita's importable Bens e Direitos / Rendimentos Isentos / Rendimentos Tributáveis rows from the tx + proventos + position data (the asset-code mapping is the real work).
   - **Result**: hours of manual transcription into the IRPF program become one file.
+
+## 🔄 Restored backlog — the reorg's cuts, back by category
+
+*[v2.1.15.6] The user's call: "while reorganizing you removed lots of
+old itens from roadmap, re add them i might want to implement some of
+them in the future, but categorize them better to make it easier to
+identify and select." These are the items the v2.1.7 English-reorg and
+the earlier sweeps removed that never shipped — verified against the
+CHANGELOG (the ones that DID ship stayed out). Grouped by the category
+tags above; nothing here duplicates the open items in the sections
+above.*
+
+### [renda] — income reads
+
+- [ ] **"Proventos que pararam" alert** (removed at the v2.1.7 reorg)
+  - **Where**: the Painel's ⚠️ Avisos family (a new card) — reading the 📅 Agenda's history.
+  - **What changes**: for each held ticker with ≥2 years of history, flag "sem proventos há X meses (cadência anterior: ~Y meses)" when the gap exceeds ~1.5× its cadence.
+  - **Result**: a payer that quietly stopped paying gets a card on the Painel — before you notice by accident.
+- [ ] **Passive-income goal (Meta de renda passiva)** (removed at the v2.1.7 reorg)
+  - **Where**: Carteira → 🪙 Proventos (a progress KPI) + one settings key.
+  - **What changes**: the renda passiva progress read ("R$ 812 de R$ 1.000 · 81%").
+  - **Result**: your passive-income goal with a progress bar — the number you are actually working toward.
+- [ ] **Painel card: dividends year×month heatmap** (removed at the v2.1.7 reorg — the page-level 🔥 heatmap already exists)
+  - **Where**: the Painel (a `ranking:`-family card).
+  - **What changes**: the 🔥 heatmap as a grid-native card.
+  - **Result**: the seasonality heatmap lives on the Painel, not only inside the Carteira.
+
+### [caixa] — cash, movements, transfers
+
+- [ ] **A dedicated transfer between accounts** (openai's v2.0.7 suggestion, removed at the v2.0.17 sweep)
+  - **Where**: Carteira → the transaction modal (a "Transferência" type).
+  - **What changes**: a linked transfer (retirada on A + aporte on B, one row) instead of two movements; consolidated performance treats it as internal while account-level performance records the movement.
+  - **Result**: moving money between brokers stops reading as an external flow in the consolidated TWR.
+- [ ] **Cash ledger audit-trail UI** (openai's v2.0.7 #3, removed at the v2.0.17 sweep)
+  - **Where**: Carteira → 💰 Caixa (a drill-down on the implicit-cash lines).
+  - **What changes**: the payload already carries `implicit_by_account` (per date × account); a drilldown surface makes the total-return math reconcilable against brokerage statements.
+  - **Result**: the "where did this cash number come from" answer, one click deep.
+- [ ] **Cash-balance sparkline beside the Caixa table** (from the v2.0.10 review's open suggestions)
+  - **Where**: Carteira → 💰 Caixa (above the movements table).
+  - **What changes**: the ledger walk already produces every balance point — a small inline sparkline renders it.
+  - **Result**: the cash trajectory reads at a glance, no scroll needed.
+- [ ] **"Dividends 12m" chip on the Caixa KPIs** (from the v2.0.10 review's open suggestions)
+  - **Where**: Carteira → 💰 Caixa (the KPI strip).
+  - **What changes**: the trailing-12-month proventos total beside the balance KPIs.
+  - **Result**: the "what my cash earns me on the side" number.
+- [ ] **Caixa movements sheet in the .xlsx export** (from the v2.0.10 review's open suggestions)
+  - **Where**: the Carteira .xlsx export (one extra sheet).
+  - **What changes**: the cash ledger's own sheet, month × account.
+  - **Result**: the statement you hand the accountant includes the cash trail.
+- [ ] **Fund-delete undo toast** (from the v2.0.10 review's open suggestions)
+  - **Where**: Carteira → 💰 Caixa (the movement row's delete).
+  - **What changes**: the same ↩ undo pattern the transaction delete already wears.
+  - **Result**: a mis-clicked movement delete is one click from coming back.
+
+### [performance] — returns & curves
+
+- [ ] **Aporte markers on the Evolution curve** (from the v2.0.10 review's open suggestions)
+  - **Where**: Carteira → 📈 Evolução → 📈 Curva (the patrimônio chart).
+  - **What changes**: faint ticks at the external-flow dates — "my money grew" vs "I added money".
+  - **Result**: the curve's jumps stop reading as returns.
+- [ ] **Total-return period provenance card** (from the v2.0.10 review's open suggestions)
+  - **Where**: Carteira → 📈 Evolução (beside the TWR/XIRR KPIs).
+  - **What changes**: the actual start date each TWR/XIRR/benchmark used (price vs total windows can differ when an aporte predates the first trade).
+  - **Result**: the "since when?" question the KPI strip never answered.
+- [ ] **CDI coverage diagnostics** (from the v2.0.10 review's open suggestions — complements the internal-gap item in Tooling)
+  - **Where**: the performance benchmark's CDI read (a footnote/diagnostic).
+  - **What changes**: expected sessions × observed sessions × the missing dates (the coverage % + the fallback reason ship already).
+  - **Result**: a partially-synced CDI window names itself, never silently understates.
+
+### [painel] — widgets
+
+- [ ] **Agenda "next payment" single-glance card** (from the v2.0.10 review's open suggestions)
+  - **Where**: Carteira → 📅 Agenda (the pane's header) or a Painel card.
+  - **What changes**: the first row's date + ticker + net — the single-glance read.
+  - **Result**: "what lands next" without reading the table.
 
 ## 🏛️ Governança (Acionistas · Insiders)
 

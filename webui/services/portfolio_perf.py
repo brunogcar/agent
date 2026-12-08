@@ -2337,8 +2337,14 @@ def intraday_report(scope: str) -> dict[str, Any]:
     # legs names BOTH gaps), and deepseek 2's KPIs ride the payload
     # (the value read survives the failed pairing).
     if tk_candidates and not book_date:
+        # [v2.1.15.6] openai P3 #6 — the retryable states carry the
+        # session state too: the dot repaints on every 60s refresh,
+        # including while the pane waits for the session date to land.
+        _sess = b3_session_state()
         return {"ok": True, "empty": None, "no_session": True,
                 "kpis": _partial_kpis(),
+                "b3_open": _sess["b3_open"],
+                "b3_label": _sess["b3_label"],
                 "note": ("Yahoo respondeu, mas nenhuma série do livro "
                          "trouxe a data do pregão — sem a sessão de "
                          "referência as curvas não podem ser emparelhadas "
@@ -2401,7 +2407,9 @@ def intraday_report(scope: str) -> dict[str, Any]:
         # answered at all).
         return {"ok": True, "empty": None, state: True, "note": note,
                 "kpis": _partial_kpis() if state == "no_baseline"
-                else []}
+                else [],
+                "b3_open": b3_session_state()["b3_open"],
+                "b3_label": b3_session_state()["b3_label"]}
 
     def _bench_ok(s: dict) -> bool:
         if not (s.get("closes") and s.get("times")):
@@ -2463,6 +2471,8 @@ def intraday_report(scope: str) -> dict[str, Any]:
     times.sort()
     if not times:
         return {"ok": True, "empty": None, "no_live": True,
+                "b3_open": b3_session_state()["b3_open"],
+                "b3_label": b3_session_state()["b3_label"],
                 "note": (f"Sem barras dentro do pregão da B3 "
                          f"({sess_label} de Brasília) — a série ao "
                          f"vivo não serve o horário regular. Tente "
@@ -2795,59 +2805,139 @@ def intraday_report(scope: str) -> dict[str, Any]:
 #   · [v2.1.15.5] b3_open — the LIVE pill's own dot state (the user's
 #     ask: "green dot while stock exchange is open and can turn red
 #     while its closed").
+#   · [v2.1.15.6] HOLIDAY HONESTY (all three reviews — openai #5 /
+#     deepseek #2 / mistral F2): the clock alone paints a pulsing GREEN
+#     "ABERTO" dot on Carnaval at 14:00. A LOCAL B3 holiday table
+#     (2024–2030, the official no-pregão calendar: the 9 fixed national
+#     dates + the vésperas 24/12 and 31/12 + Carnaval Mon+Tue, Sexta-
+#     feira Santa and Corpus Christi, Easter-derived) answers the
+#     weekday check; a year OUTSIDE the table degrades honestly (the
+#     label names "feriados não verificados" — never a guessed green
+#     or red). The synced cotahist calendar CANNOT answer "today"
+#     mid-pregão (its rows only exist post-close — is_session(today)
+#     reads False while the pregão runs), so the table is the honest
+#     source, not the EOD set.
+_B3_HOLIDAYS: dict[int, frozenset[str]] = {
+    2024: frozenset(("01-01", "02-12", "02-13", "03-29", "04-21",
+                     "05-01", "05-30", "09-07", "10-12", "11-02",
+                     "11-15", "11-20", "12-24", "12-25", "12-31")),
+    2025: frozenset(("01-01", "03-03", "03-04", "04-18", "04-21",
+                     "05-01", "06-19", "09-07", "10-12", "11-02",
+                     "11-15", "11-20", "12-24", "12-25", "12-31")),
+    2026: frozenset(("01-01", "02-16", "02-17", "04-03", "04-21",
+                     "05-01", "06-04", "09-07", "10-12", "11-02",
+                     "11-15", "11-20", "12-24", "12-25", "12-31")),
+    2027: frozenset(("01-01", "02-08", "02-09", "03-26", "04-21",
+                     "05-01", "05-27", "09-07", "10-12", "11-02",
+                     "11-15", "11-20", "12-24", "12-25", "12-31")),
+    2028: frozenset(("01-01", "02-28", "02-29", "04-14", "04-21",
+                     "05-01", "06-15", "09-07", "10-12", "11-02",
+                     "11-15", "11-20", "12-24", "12-25", "12-31")),
+    2029: frozenset(("01-01", "02-12", "02-13", "03-30", "04-21",
+                     "05-01", "05-31", "09-07", "10-12", "11-02",
+                     "11-15", "11-20", "12-24", "12-25", "12-31")),
+    2030: frozenset(("01-01", "03-04", "03-05", "04-20", "04-21",
+                     "05-01", "06-20", "09-07", "10-12", "11-02",
+                     "11-15", "11-20", "12-24", "12-25", "12-31")),
+}
+
+
 _LIVEHIST_MEMO_TTL = 90.0
 _LIVEHIST_MEMO: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+# [v2.1.15.6] openai P3 #8 — the per-key single-flight locks (one walk
+# per (scope, today); concurrent callers wait and serve the memo the
+# first walker wrote, never a second walk).
+_LIVEHIST_MEMO_LOCKS: dict[tuple[str, str], Any] = {}
+
+
+def _b3_holiday(day_iso: str) -> bool | None:
+    """True/False from the local B3 table (2024–2030); None when the
+    year is outside it — the honest "cannot answer"."""
+    d = str(day_iso or "")[:10]
+    try:
+        days = _B3_HOLIDAYS.get(int(d[:4]))
+    except ValueError:
+        return None
+    if days is None:
+        return None
+    return d[5:10] in days
 
 
 def b3_session_state() -> dict[str, Any]:
     """[v2.1.15.5] The B3 regular session's clock state — open or
     closed RIGHT NOW (Brasília), for the LIVE pill's dot (the user's
-    ask). Weekends read closed; holidays are a clock-level unknown (the
-    tooltip names the clock basis — the honest limit of a dateless
-    calendar read)."""
+    ask). Weekends read closed. [v2.1.15.6] A B3 HOLIDAY the local
+    table knows reads CLOSED (never a green pulse on Carnaval); a year
+    outside the table degrades to the clock read, disclosed in the
+    label (deepseek's honest fallback)."""
     # [v2.1.15.5] the Brasília clock rides the seam (webui/ports.py —
     # core.* never imports directly from a service).
     from webui.ports import brazil_now
     now = brazil_now()
     if now is None:
         return {"b3_open": None, "b3_label": _session_bounds("")[2]}
-    open_h, close_h, label = _session_bounds(now.date().isoformat())
+    today_iso = now.date().isoformat()
+    open_h, close_h, label = _session_bounds(today_iso)
+    hol = _b3_holiday(today_iso)
+    if hol is True:
+        return {"b3_open": False, "b3_label": label + " · feriado B3"}
     hm = now.strftime("%H:%M")
     is_open = bool(now.weekday() < 5 and open_h <= hm <= close_h)
+    if hol is None:
+        label += " (feriados não verificados)"
     return {"b3_open": is_open, "b3_label": label}
 
 
 def live_history_report(scope: str, force: bool = False) -> dict[str, Any]:
+    import threading
+    import time as _time
     from datetime import timedelta
 
-    # [v2.1.15.5] mistral F2 — THE WALK MEMO: the 60s auto-refresh of
-    # the Anual/Mensal panes re-walked the whole year EOD book (per-
-    # account replays + per-ticker ladders + price maps) on every
-    # tick. The assembled payload is memoized for 90s keyed
-    # (scope, today) — the tail inside rides the intraday chain's OWN
-    # 60s per-symbol cache, so a memo-served tail is at most as stale
-    # as the chain itself. The manual 🔄 Atualizar passes force=1.
-    today_iso = date.today().isoformat()
+    # [v2.1.15.6] openai P3 #7 — ONE TODAY, FROM THE BRASÍLIA CLOCK: the
+    # memo key and the walk's own calendar used to read date.today(),
+    # so a UTC host rolled the day at 21:00 BRT (the memo re-keyed and
+    # the year/month metadata read "tomorrow" for three hours). The
+    # session dot's own clock now owns the day; the host date stays the
+    # honest fallback when the zone clock cannot answer.
+    from webui.ports import brazil_now
+    _now = brazil_now()
+    today_iso = (_now.date() if _now is not None
+                 else date.today()).isoformat()
     memo_key = (scope, today_iso)
-    if not force:
+
+    def _serve_fresh_clock(rep: dict[str, Any]) -> dict[str, Any]:
+        # [v2.1.15.6] openai P3 #6 — the MEMOIZED clock never serves:
+        # a memo-served payload can carry a b3_open up to 90s old while
+        # the panes refresh every 60s. The clock read is cheap and
+        # side-effect free — every serve answers the state RIGHT NOW.
         try:
-            import time as _time
-            hit = _LIVEHIST_MEMO.get(memo_key)
-            if hit and _time.monotonic() - hit[0] < _LIVEHIST_MEMO_TTL:
-                return hit[1]
+            sess = b3_session_state()
+            rep = dict(rep)
+            rep["b3_open"] = sess["b3_open"]
+            rep["b3_label"] = sess["b3_label"]
         except Exception:
             pass
-    rep = _live_history_walk(scope, today_iso)
-    try:
-        import time as _time
+        return rep
+
+    # [v2.1.15.6] openai P3 #8 — PER-KEY SINGLE-FLIGHT: the memo lookup
+    # and write were uncoordinated — two concurrent misses walked the
+    # whole year twice, and an older normal request could finish AFTER
+    # a forced refresh and overwrite the newer payload. A per-key lock
+    # (double-checked) serializes the walks; a waiter serves the first
+    # walker's fresh memo instead of re-walking.
+    lock = _LIVEHIST_MEMO_LOCKS.setdefault(memo_key, threading.Lock())
+    with lock:
+        if not force:
+            hit = _LIVEHIST_MEMO.get(memo_key)
+            if hit and _time.monotonic() - hit[0] < _LIVEHIST_MEMO_TTL:
+                return _serve_fresh_clock(hit[1])
+        rep = _live_history_walk(scope, today_iso)
         _LIVEHIST_MEMO[memo_key] = (_time.monotonic(), rep)
         if len(_LIVEHIST_MEMO) > 24:        # a stale-scope prune
             for k in [k for k, v in _LIVEHIST_MEMO.items()
                       if _time.monotonic() - v[0] > _LIVEHIST_MEMO_TTL]:
                 _LIVEHIST_MEMO.pop(k, None)
-    except Exception:
-        pass
-    return rep
+        return rep
 
 
 def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
@@ -2865,14 +2955,17 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
     if not txs:
         return {"ok": True, "empty": "no_txs"}
 
-    year_start = f"{date.today().year}-01-01"
+    # [v2.1.15.6] openai P3 #7 — the walk reads the ONE today it was
+    # handed (the Brasília clock's own day — see live_history_report);
+    # no internal date.today() re-reads the host clock.
+    year_start = f"{date.fromisoformat(today).year}-01-01"
     # the price window pads 20 days before the YEAR'S OWN START (not
     # before today — the map must span the whole year, or the walk
     # reads nothing on a book whose closes predate the last 20 days):
     # the first in-year close of each ticker pairs against LAST
     # December's close (a year-boundary gain is a real gain, not a
     # phantom "no baseline" day).
-    px_from = (date(date.today().year, 1, 1)
+    px_from = (date.fromisoformat(today).replace(month=1, day=1)
                - timedelta(days=20)).isoformat()
 
     # the traded tickers of the WHOLE year window — a name sold in March
@@ -2904,8 +2997,16 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
     # (migrations) and a bonificação onto a zero position carry no
     # clean factor — the date is GUARDED instead (skip + disclose,
     # never a guessed phantom).
+    # [v2.1.15.6] openai P1 #1 — THE SAME MARKET EVENT ONCE: the ladder
+    # rides per account, but the underlying event is ONE — the same
+    # 2:1 split recorded in both accounts multiplied the same
+    # ticker/date entry into 4 and booked a phantom +R$ 3.000 on a
+    # flat day (200 shares × (15 − 30/4); the honest fold is 2). The
+    # map now collects the DISTINCT factors per (ticker, date) —
+    # equivalent records across accounts deduplicate; genuinely
+    # different events on the same date still multiply.
     deltas: dict[str, dict[str, float]] = {tk: {} for tk in tickers}
-    corp_f: dict[str, dict[str, float]] = {}
+    corp_f: dict[str, dict[str, dict[float, None]]] = {}
     corp_guard: dict[str, set[str]] = {}
     for acc in accounts:
         acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
@@ -2936,14 +3037,23 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
                             if abs(prev_q) > 1e-9 and abs(q) > 1e-9:
                                 eff = q / prev_q
                                 if eff > 0 and abs(eff - 1.0) > 1e-9:
-                                    m = corp_f.setdefault(tk, {})
-                                    m[d] = m.get(d, 1.0) * eff
+                                    m = corp_f.setdefault(tk, {})\
+                                        .setdefault(d, {})
+                                    m[round(eff, 9)] = None
                             else:
                                 corp_guard.setdefault(tk, set()).add(d)
                         elif f > 0 and abs(f - 1.0) > 1e-9:
-                            m = corp_f.setdefault(tk, {})
-                            m[d] = m.get(d, 1.0) * f
+                            m = corp_f.setdefault(tk, {})\
+                                .setdefault(d, {})
+                            m[round(f, 9)] = None
                 prev_q = q
+    # the per-date product of the DISTINCT factors (the dedup above —
+    # openai P1 #1): a single factor maps to itself; two different
+    # events on the same date multiply.
+    corp_factors: dict[str, dict[str, float]] = {
+        tk: {d: math.prod(mm) for d, mm in m.items()}
+        for tk, m in corp_f.items()
+    }
 
     # the daily gains — per ticker over ITS OWN close dates (each move
     # books exactly once, on the day the new close printed; an illiquid
@@ -2962,7 +3072,7 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
             no_px.append(tk)
             continue
         step = deltas.get(tk) or {}
-        factors = corp_f.get(tk) or {}
+        factors = corp_factors.get(tk) or {}
         guarded = corp_guard.get(tk) or set()
         qty = 0.0
         di = 0               # the step walker's cursor (tx dates ASC)
@@ -3066,10 +3176,15 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
     today_is_eod = today in gain_by_day
     tail_rides = (today_gain is not None and not today_is_eod)
     if not days and not tail_rides:
+        # [v2.1.15.6] openai P3 #6 — the retryable states carry the
+        # session state too (the dot repaints on the 60s refresh even
+        # while the pane waits for the COTAHIST sync).
+        sess = b3_session_state()
         return {"ok": True, "empty": None, "no_data": True,
                 "note": ("Nenhum pregão do ano teve cotação de fechamento "
                          "para os papéis do livro ainda — sincronize a "
-                         "fonte COTAHIST na página Sincronização.")}
+                         "fonte COTAHIST na página Sincronização."),
+                "b3_open": sess["b3_open"], "b3_label": sess["b3_label"]}
 
     # ── the three EOD series: carteira + the applied twins ──────────
     gains: list[float] = []
@@ -3124,6 +3239,23 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
         idx = 0
         prev_close: float | None = None
         prev_val: float | None = None
+        # [v2.1.15.6] openai P2 #3 — THE CARRIED BOOK'S FIRST POINT: the
+        # price window pads 20 days before the year, so the twin usually
+        # has a close BEFORE the first displayed label. Seeding
+        # prev_close/prev_val from that last valid session books the
+        # first label's applied gain ((index return) × the previous
+        # pregão's book value) instead of a flat None — a book carried
+        # through year-end read "—" on its first session's twin. The
+        # seed stays None when no prior twin close exists (a twin that
+        # only starts with the year) or the BOOK had no value there yet
+        # (a first-label None remains the honest no-prior-book read).
+        if labels:
+            j = 0
+            while j < len(bd) and bd[j] < labels[0]:
+                j += 1
+            if j > 0:
+                prev_close = bc[j - 1]
+                prev_val = _val_at(bd[j - 1])
         for d in labels:
             while idx + 1 < len(bd) and bd[idx + 1] <= d:
                 idx += 1
@@ -3208,6 +3340,12 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
             return "zero"
         return "pos" if v > 0 else "neg"
 
+    # [v2.1.15.6] THE ANUAL RESTORE (the user's call: "restore what
+    # you did originally for anual, having multiple areas in this
+    # one will just polute the data") — the KPI strip splits: the
+    # SHARED five (the original v2.1.15.4 set) + the twins' year pair
+    # as the MENSAL pane's own (the Diário's three-series family rides
+    # the Mensal/Diário panes only — "the other 2 are ok").
     kpis = [
         {"label": "Ano (acumulado)", "value": _sbrl(year_total),
          "tone": _tone(year_total),
@@ -3218,22 +3356,6 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
          "tone": _tone(month_total),
          "tooltip": "O ganho acumulado no mês corrente — a leitura "
                     "cumulativa do Diário para os pregões do mês."},
-        {"label": "IBOV (ano)", "value": _sbrl(ibov_total) if ibov_ok
-         else "—", "tone": _tone(ibov_total) if ibov_ok else "zero",
-         "tooltip": ("O mesmo dinheiro do livro aplicado no IBOV "
-                     "(BOVA11) no acumulado do ano — a leitura gêmea "
-                     "do Diário, pregão a pregão."
-                     if ibov_ok else
-                     "Sem série de fechamento do BOVA11 — a curva "
-                     "gêmea não entra nesta leitura.")},
-        {"label": "S&P 500 (ano)", "value": _sbrl(sp_total) if sp_ok
-         else "—", "tone": _tone(sp_total) if sp_ok else "zero",
-         "tooltip": ("O mesmo dinheiro do livro aplicado no S&P 500 "
-                     "(IVVB11) no acumulado do ano — a leitura gêmea "
-                     "do Diário, pregão a pregão."
-                     if sp_ok else
-                     "Sem série de fechamento do IVVB11 — a curva "
-                     "gêmea não entra nesta leitura.")},
         {"label": "Melhor dia", "value": _sbrl(best) if best > 1e-9 else "—",
          "tone": _tone(best),
          "tooltip": ("O melhor pregão ENCERRADO do ano em R$"
@@ -3251,6 +3373,24 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
                     f"{len(eod_gains)} pregões com leitura; o pregão de "
                     "hoje ao vivo não conta até fechar."},
     ]
+    mensal_kpis = [
+        {"label": "IBOV (ano)", "value": _sbrl(ibov_total) if ibov_ok
+         else "—", "tone": _tone(ibov_total) if ibov_ok else "zero",
+         "tooltip": ("O mesmo dinheiro do livro aplicado no IBOV "
+                     "(BOVA11) no acumulado do ano — a leitura gêmea "
+                     "do Diário, pregão a pregão."
+                     if ibov_ok else
+                     "Sem série de fechamento do BOVA11 — a curva "
+                     "gêmea não entra nesta leitura.")},
+        {"label": "S&P 500 (ano)", "value": _sbrl(sp_total) if sp_ok
+         else "—", "tone": _tone(sp_total) if sp_ok else "zero",
+         "tooltip": ("O mesmo dinheiro do livro aplicado no S&P 500 "
+                     "(IVVB11) no acumulado do ano — a leitura gêmea "
+                     "do Diário, pregão a pregão."
+                     if sp_ok else
+                     "Sem série de fechamento do IVVB11 — a curva "
+                     "gêmea não entra nesta leitura.")},
+    ]
 
     notes = [
         "Leitura EOD (COTAHIST): o ganho FINAL de cada pregão — Σ "
@@ -3259,11 +3399,9 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
         "reais aparecem — finais de semana e feriados nunca têm ponto "
         "(não são 'salvos').",
         "O ANUAL lê o valor final de cada dia; o MENSAL acumula os "
-        "pregões do mês corrente. IBOV e S&P 500 são os GÊMEOS "
-        "aplicados (BOVA11/IVVB11): o retorno do índice no pregão × o "
-        "patrimônio do pregão anterior — a mesma leitura do Diário. "
-        "Proventos e caixa ficam fora (o ganho do dia é o do PREÇO "
-        "das posições).",
+        "pregões do mês corrente. Proventos e caixa ficam fora desta "
+        "leitura (o ganho do dia é o do PREÇO das posições, como no "
+        "Diário).",
     ]
     if tail_rides:
         notes.append("O último ponto é o pregão de HOJE ao vivo (a "
@@ -3292,24 +3430,34 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
                      "leitura: "
                      + ", ".join(_fmt_date(d) for d in sorted(guarded_days))
                      + ".")
+    # [v2.1.15.6] the twin-specific notes ride the MENSAL pane only
+    # (the Anual pane's chart no longer carries the gêmeas — a dead-
+    # twin note there would name a curve the pane doesn't draw).
+    mensal_notes: list[str] = [
+        "IBOV e S&P 500 são os GÊMEOS aplicados (BOVA11/IVVB11): o "
+        "retorno do índice no pregão × o patrimônio do pregão "
+        "anterior — a mesma leitura do Diário, acumulada no mês.",
+    ]
     for name, sym, ok in (("IBOV", "BOVA11", ibov_ok),
                           ("S&P 500", "IVVB11", sp_ok)):
         if not ok:
-            notes.append(f"Sem série de fechamento do {name} ({sym}) — "
-                         "a curva gêmea não entra nesta leitura.")
+            mensal_notes.append(f"Sem série de fechamento do {name} "
+                                f"({sym}) — a curva gêmea não entra "
+                                "nesta leitura.")
     if tail_rides and ibov_ok and today_ibov is None:
-        notes.append("O gêmeo IBOV de hoje não respondeu na leitura ao "
-                     "vivo — o ponto de hoje fica vazio na curva do índice.")
+        mensal_notes.append("O gêmeo IBOV de hoje não respondeu na "
+                            "leitura ao vivo — o ponto de hoje fica "
+                            "vazio na curva do índice.")
     if tail_rides and sp_ok and today_sp is None:
-        notes.append("O gêmeo S&P 500 de hoje não respondeu na leitura "
-                     "ao vivo — o ponto de hoje fica vazio na curva do "
-                     "índice.")
+        mensal_notes.append("O gêmeo S&P 500 de hoje não respondeu na "
+                            "leitura ao vivo — o ponto de hoje fica "
+                            "vazio na curva do índice.")
 
     sess = b3_session_state()
     return {
         "ok": True,
         "empty": None,
-        "year": date.today().year,
+        "year": date.fromisoformat(today).year,
         # the current month as YYYY-MM (the Mensal pane's own header —
         # the client never guesses it from the labels).
         "month_ym": month_prefix,
@@ -3319,18 +3467,21 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
         # [v2.1.15.5] the twins' own flags — a dead twin has no arrays.
         "ibov_ok": ibov_ok,
         "sp_ok": sp_ok,
-        "year_series": {"labels": labels, "gain": gains, "cum": cums,
-                        "ibov_gain": ibov_eod if ibov_ok else None,
-                        "ibov_cum": ibov_cums if ibov_ok else None,
-                        "sp_gain": sp_eod if sp_ok else None,
-                        "sp_cum": sp_cums if sp_ok else None},
+        # [v2.1.15.6] THE ANUAL RESTORE — the year series is the
+        # CARTEIRA alone again (one point per pregão, the day's final
+        # gain): the gêmeas' arrays left the year payload (they ride
+        # the month series + the mensal KPIs, where the three-series
+        # family lives — "the other 2 are ok").
+        "year_series": {"labels": labels, "gain": gains, "cum": cums},
         "month_series": {"labels": m_labels, "gain": m_gains, "cum": m_cum,
                          "ibov_gain": m_ibov if ibov_ok else None,
                          "ibov_cum": m_ibov_cum if ibov_ok else None,
                          "sp_gain": m_sp if sp_ok else None,
                          "sp_cum": m_sp_cum if sp_ok else None},
         "kpis": kpis,
+        "mensal_kpis": mensal_kpis,
         "notes": notes,
+        "mensal_notes": mensal_notes,
         "b3_open": sess["b3_open"],
         "b3_label": sess["b3_label"],
     }

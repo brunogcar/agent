@@ -2025,13 +2025,27 @@ class HomeService:
     # during the pregão like every other card's rows.
     @staticmethod
     def _star_catalog() -> list[dict[str, Any]]:
-        """Every account the user can pin — the ⚙️ box's own ⭐ section
-        catalog (a local store read, never the network)."""
+        """The accounts that carry the ⭐ (the carteira page's own
+        ☆→⭐ toggle) — the ONLY candidates the ⚙️ box's ⭐ section
+        lists (the user's rule: "i just want the carteiras with ⭐, to
+        make easier to select"), each titled "usuário · carteira" so
+        same-named accounts across users tell apart (the user's own
+        ask). A local store read, never the network."""
         try:
             from webui.services.portfolio import portfolio_service
             snap = portfolio_service()._snapshot()
-            return [{"key": a["id"], "title": a.get("name") or a["id"]}
-                    for a in snap.get("accounts", [])]
+            user_by_id = {u["id"]: (u.get("name") or "").strip()
+                          for u in snap.get("users", [])}
+            out: list[dict[str, Any]] = []
+            for a in snap.get("accounts", []):
+                if not a.get("watch"):
+                    continue     # no ⭐ — not a candidate (the user's rule)
+                uname = user_by_id.get(a.get("user_id") or "", "")
+                title = (a.get("name") or a["id"]).strip()
+                if uname:
+                    title = f"{uname} · {title}"
+                out.append({"key": a["id"], "title": title})
+            return out
         except Exception:
             return []
 
@@ -2041,22 +2055,35 @@ class HomeService:
                     ) -> list[dict[str, Any]]:
         """One card per starred account — the header's day gain + every
         held ticker's live quote (price pill + signed % + position),
-        the ranking row's own shape and color scheme."""
+        the ranking row's own shape and color scheme.
+        [v2.1.15.6] THE TITLE CARRIES THE USER (the user's ask:
+        "include user name before carteiras name") — ⭐ Ana · XP,
+        so same-named accounts across users tell apart on the grid
+        too. [mistral F3] THE HEADER'S OWN CLOCK: a strip labeled
+        "hoje" used to sum live rows (today's session) with EOD rows
+        (the last two synced pregões — yesterday's gain); when any
+        row is live-served the header reads the LIVE rows only and
+        the subtitle names the partial read."""
         from webui.services.portfolio import portfolio_service
         svc = portfolio_service()
         snap = svc._snapshot()
         if not snap.get("accounts"):
             return []
         by_id = {a["id"]: a for a in snap["accounts"]}
+        user_by_id = {u["id"]: (u.get("name") or "").strip()
+                      for u in snap.get("users", [])}
         qmap = dict(quotes or {})
         out: list[dict[str, Any]] = []
         for aid in star_keys:
             acc = by_id.get(aid)
             if not acc:
                 continue     # a deleted account — the id drops
+            uname = user_by_id.get(acc.get("user_id") or "", "")
+            acc_name = (acc.get("name") or aid).strip()
             card: dict[str, Any] = {
                 "key": aid, "account_id": aid,
-                "title": "⭐ " + (acc.get("name") or aid),
+                "title": ("⭐ " + (f"{uname} · {acc_name}" if uname
+                            else acc_name)),
                 "subtitle": "", "error": None, "items": [],
                 "gain_brl": None, "gain_pct": None, "tone": "zero",
             }
@@ -2139,6 +2166,28 @@ class HomeService:
                                 + "; o ganho do dia lê cotação − "
                                   "fechamento anterior."),
                 })
+            # [v2.1.15.6] mistral F3 — THE HEADER'S OWN CLOCK: with at
+            # least one row live-served, the header's "hoje" reads the
+            # LIVE rows only (an EOD row would contribute YESTERDAY's
+            # gain to today's strip); the subtitle names the partial
+            # read. A fully-EOD account keeps the whole-book EOD read.
+            # The completeness gate stays the WHOLE book (a row with no
+            # quote at all still hides the gain — "cotação incompleta",
+            # the v2.1.15.5 convention): the partial rule only decides
+            # which rows CONTRIBUTE, never whether the read is complete.
+            live_src = [(tk, q) for tk, q in rows if q.get("live")]
+            partial_live = bool(live_src) and len(live_src) < len(rows)
+            if live_src:
+                gain = 0.0
+                base = 0.0
+                for _tk, q in live_src:
+                    close = q.get("close")
+                    prev = q.get("prev_close")
+                    qty = float(q.get("qty") or 0.0)
+                    if close is None or prev is None:
+                        continue
+                    gain += (float(close) - float(prev)) * qty
+                    base += float(prev) * qty
             pct = ((gain / base) * 100.0
                    if (complete and abs(base) > 1e-9) else None)
             n_live = sum(1 for it in items if it["live"])
@@ -2157,6 +2206,8 @@ class HomeService:
             # [v2.1.15.5] the subtitle reads the COVERAGE only — the
             # day gain lives in its own colored header strip (the
             # client's home-star-gain line, gain_brl/gain_pct/tone).
+            # [v2.1.15.6] mistral F3 — the partial-live read names
+            # itself ("ganho parcial ao vivo (N/M)").
             sub = f"{len(items)} posições"
             if n_live:
                 sub += f" · {n_live}/{len(items)} ao vivo"
@@ -2164,6 +2215,9 @@ class HomeService:
                     sub += f" · {n_stale} desatualizado"
             elif n_stale:
                 sub += f" · {n_stale} desatualizado"
+            if partial_live:
+                sub += (f" · ganho parcial ao vivo "
+                        f"({len(live_src)}/{len(items)})")
             if not complete:
                 sub += " · cotação incompleta"
             card["subtitle"] = sub
@@ -4031,7 +4085,18 @@ class HomeService:
         per-section slices — the resolution BOTH the full grid build
         and the lightweight layout_payload() share (a saved layout's
         unknown ids drop at resolve; a missing one seeds from the
-        legacy lists — see _compute's own note)."""
+        legacy lists — see _compute's own note).
+
+        [v2.1.15.6] THE ⭐ FAMILY JOINS THE RESOLVER (openai P1 #2 /
+        deepseek #3 — the round's own headline bug): the known set was
+        built from macro:/ticker:/ranking:/alert: only, so every saved
+        star:{account_id} entry DROPPED here — the ⚙️ box saved the
+        card and the grid never rendered it ("after selecting the
+        ones i wanted, it wasnt added to the grid"). The star slice
+        validates against the accounts that carry the ⭐ (the carteira
+        page's own ☆→⭐ toggle — the user's rule: "i just want the
+        carteiras with ⭐"): an account that lost its ⭐ or was deleted
+        drops here, never a phantom card."""
         layout_stored = _layout_setting()
         if layout_stored:
             macro_keys = [e["id"][len("macro:"):]
@@ -4050,10 +4115,25 @@ class HomeService:
                           if e["id"].startswith("alert:")
                           and any(e["id"][len("alert:"):] == k
                                   for k, _t in _ALERT_CATALOG)]
+            star_ids: set[str] = set()
+            try:
+                from webui.services.portfolio import (
+                    portfolio_service as _psvc,
+                )
+                _psnap = _psvc()._snapshot()
+                star_ids = {a["id"] for a in _psnap.get("accounts", [])
+                            if a.get("watch")}
+            except Exception:
+                star_ids = set()
+            star_keys = [e["id"][len("star:"):]
+                         for e in layout_stored
+                         if e["id"].startswith("star:")
+                         and e["id"][len("star:"):] in star_ids]
             known = ({f"macro:{k}" for k in macro_keys}
                      | {f"ticker:{t}" for t in ticker_ids}
                      | {f"ranking:{k}" for k in card_keys}
-                     | {f"alert:{k}" for k in alert_keys})
+                     | {f"alert:{k}" for k in alert_keys}
+                     | {f"star:{k}" for k in star_keys})
             layout = [dict(e) for e in layout_stored if e["id"] in known]
             return layout, macro_keys, ticker_ids, card_keys, alert_keys
         # the seed — the legacy lists (order kept) + the alerts

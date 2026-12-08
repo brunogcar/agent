@@ -2412,13 +2412,20 @@ class TestV21154LiveHistory:
         """[v2.1.15.5] mistral F2 — the 90s walk memo: a second call
         within the TTL serves the SAME payload (the 60s auto-refresh
         never re-walks the year EOD book), and force=1 (the 🔄
-        Atualizar button) re-walks."""
+        Atualizar button) re-walks. [v2.1.15.6] the memo hit serves a
+        COPY with a FRESH session clock (openai P3 #6 — the stored
+        payload's b3_open could be a full TTL stale; the walk data is
+        still the memo's own)."""
         self._report(svc, monkeypatch)
         import webui.services.portfolio_perf as pp
         pp._LIVEHIST_MEMO.clear()
         a = pp.live_history_report("all")
         b = pp.live_history_report("all")
-        assert b is a                      # the memo hit — the same dict
+        # the memo hit — the same payload DATA (a copy, never a
+        # re-walk), the clock re-read NOW
+        assert b is not a
+        assert b["year_series"] == a["year_series"]
+        assert b["kpis"] == a["kpis"]
         c = pp.live_history_report("all", force=True)
         assert c is not a                  # the manual refresh re-walks
         assert c["ok"] and c["year_series"] == a["year_series"]
@@ -2543,10 +2550,11 @@ class TestV21155LiveHistory:
 
     def test_the_index_twins_ride_the_walk(self, svc, monkeypatch):
         """The user's "all 3" ask — the IBOV (BOVA11) and S&P 500
-        (IVVB11) applied twins join the Anual/Mensal series: for each
-        pregão the twin's realized return × the book's value at the
-        PREVIOUS pregão, today's live tail reading the Diário's own
-        twins."""
+        (IVVB11) applied twins join the MENSAL series (the v2.1.15.6
+        Anual restore took the gêmeas out of the YEAR chart — "the
+        other 2 are ok"): for each pregão the twin's realized return ×
+        the book's value at the PREVIOUS pregão, today's live tail
+        reading the Diário's own twins."""
         from datetime import date as _d
         today = _d.today().isoformat()
         _, aid = _seed(svc)
@@ -2571,28 +2579,244 @@ class TestV21155LiveHistory:
         assert rep["ibov_ok"] is True
         assert rep["sp_ok"] is False          # IVVB11 has no closes
         y = rep["year_series"]
-        # the EOD twins: 12-01 has no prior twin close (None); 12-02:
-        # +1% over the book's 1.000 → +10; 12-03: −1/101 × 1.050 →
-        # −10,4; 12-04: +2% × 1.020 → +20,4; today: the Diário's own
-        # twin (base 1.040 × +1%) → +10,4
+        # [v2.1.15.6] THE ANUAL RESTORE — the year series is the
+        # CARTEIRA alone (no twins arrays on the Anual pane)
         assert y["labels"] == ["2026-12-01", "2026-12-02", "2026-12-03",
                               "2026-12-04", today]
-        # the twin's first label has no prior book day (None); 12-02:
-        # +1% × the book's 1.000; 12-03: −1/101 × 1.050; 12-04: +2% ×
-        # 1.020; today: the Diário's own twin (1.040 × +1%)
-        assert y["ibov_gain"] == [None, 10.0, -10.4, 20.4, 10.4]
-        assert y["ibov_cum"] == [None, 10.0, -0.4, 20.0, 30.4]
-        # the dead twin is named; the live one's KPI answers
-        assert any("IVVB11" in n for n in rep["notes"])
-        kpis = {k["label"]: k for k in rep["kpis"]}
-        assert "IBOV (ano)" in kpis
-        assert "S&P 500 (ano)" in kpis
-        assert kpis["S&P 500 (ano)"]["value"] == "—"
-        # the Mensal slice re-bases the twin's own cumulative
+        assert y["gain"] == [0.0, 50.0, -30.0, 20.0, 21.0]
+        assert "ibov_gain" not in y and "ibov_cum" not in y
+        assert "sp_gain" not in y and "sp_cum" not in y
+        # the KPI strip: the shared five (Ano, Mês, Melhor, Pior,
+        # Dias) + the twins' year pair as the MENSAL pane's own
+        labels = [k["label"] for k in rep["kpis"]]
+        assert labels == ["Ano (acumulado)", "Mês (acumulado)",
+                          "Melhor dia", "Pior dia", "Dias +/−"]
+        m_labels = [k["label"] for k in rep["mensal_kpis"]]
+        assert m_labels == ["IBOV (ano)", "S&P 500 (ano)"]
+        mk = {k["label"]: k for k in rep["mensal_kpis"]}
+        assert mk["S&P 500 (ano)"]["value"] == "—"
+        # the twin's MENSAL series: 12-01 has no prior twin close with
+        # a prior book value (None — the book opened ON the first
+        # label, so _val_at has nothing before it); 12-02: +1% over
+        # the book's 1.000 → +10; 12-03: −1/101 × 1.050 → −10,4;
+        # 12-04: +2% × 1.020 → +20,4; today: the Diário's own twin
+        # (base 1.040 × +1%) → +10,4
         m = rep["month_series"]
+        assert m["ibov_gain"] == [None, 10.0, -10.4, 20.4, 10.4]
         assert m["ibov_cum"] == [None, 10.0, -0.4, 20.0, 30.4]
+        # the twin notes ride the MENSAL pane only (the dead twin is
+        # named where its curve lives)
+        assert not any("IVVB11" in n for n in rep["notes"])
+        assert any("IVVB11" in n for n in rep["mensal_notes"])
         assert rep["today_live"]["ibov"] == 10.4
         pp._LIVEHIST_MEMO.clear()
+
+    def test_the_twin_books_the_carried_books_first_session(self, svc,
+                                                            monkeypatch):
+        """[v2.1.15.6] openai P2 #3 — THE CARRIED BOOK'S FIRST POINT:
+        a book carried through year-end used to read None on the
+        twin's FIRST in-year label (the walker only seeded its
+        prev_close/prev_val INSIDE the label loop). The seed now reads
+        the last valid twin session BEFORE the first label + the
+        book's value at that date: the first label books the honest
+        applied gain, and a book that only starts with the year keeps
+        its honest None (no prior book value exists)."""
+        from datetime import date as _d
+        today = _d.today().isoformat()
+        _, aid = _seed(svc)
+        # the book predates the year — carried through year-end
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-11-27")
+        pp = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-11-27", 10.0), ("2026-12-01", 10.0),
+                      ("2026-12-02", 10.5)],
+            "BOVA11": [("2026-11-27", 100.0), ("2026-12-01", 101.0),
+                       ("2026-12-02", 102.0)],
+        })
+        rep = pp.live_history_report("all")
+        m = rep["month_series"]
+        # the twin's first December label books against 11-27's close
+        # (100) and the book's value there (100 × 10 = 1.000):
+        # (101/100 − 1) × 1.000 = +10 — the old code read None
+        assert m["ibov_gain"][0] == 10.0
+        # 12-02: (102/101 − 1) × 1.000 = +9,9
+        assert m["ibov_gain"][1] == 9.9
+        pp._LIVEHIST_MEMO.clear()
+
+    def test_two_accounts_never_double_the_split_factor(self, svc,
+                                                        monkeypatch):
+        """[v2.1.15.6] openai P1 #1 — THE SAME MARKET EVENT ONCE: the
+        ladder rides per account, so the same 2:1 split recorded in
+        BOTH accounts used to multiply the same ticker/date factor
+        into 4 and book a phantom +R$ 3.000 on a flat day (400 ×
+        (15,10 − 30/4); the honest fold is 2 → +40)."""
+        _, aid = _seed(svc)
+        _, bid = _seed(svc, user="Bruno", account="Fatura")
+        for a in (aid, bid):
+            _tx(svc, a, ticker="PETR4", quantity=100, price=30.0,
+                date="2026-12-01")
+            _tx(svc, a, ticker="PETR4", type="corp", action="split",
+                factor=2.0, date="2026-12-02", quantity=0, price=0.0)
+        pp = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-11-27", 30.0), ("2026-12-01", 30.0),
+                      ("2026-12-02", 15.10), ("2026-12-03", 15.10)],
+        })
+        rep = pp.live_history_report("all")
+        y = rep["year_series"]
+        # the aggregate: 200 shares pre-split → 400 post; the honest
+        # fold divides the baseline by 2 ONCE: 400 × (15,10 − 15) =
+        # +40 (the doubled factor would read 400 × (15,10 − 7,5) =
+        # +R$ 3.040 of phantom gain)
+        g = y["gain"][y["labels"].index("2026-12-02")]
+        assert g == pytest.approx(40.0)
+        pp._LIVEHIST_MEMO.clear()
+
+    def test_bonificacao_and_grupamento_fold_their_own_way(self, svc,
+                                                           monkeypatch):
+        """[deepseek #4] the fold direction, pinned by vectors that a
+        divide-vs-multiply bug CANNOT pass (30/2 == 30×0.5 made the
+        2:1 test symmetric): a 10% bonificação (factor 1.1) and a 1:2
+        grupamento (factor 0.5), each hand-computed."""
+        _, aid = _seed(svc)
+        # bonificação 10%: 100 → 110 shares at no price
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-12-01")
+        _tx(svc, aid, ticker="PETR4", type="corp", action="bonus",
+            factor=1.1, date="2026-12-02", quantity=0, price=0.0)
+        # grupamento 1:2 on VALE3: 100 → 50 shares
+        _tx(svc, aid, ticker="VALE3", quantity=100, price=10.0,
+            date="2026-12-01")
+        _tx(svc, aid, ticker="VALE3", type="corp", action="group",
+            factor=0.5, date="2026-12-02", quantity=0, price=0.0)
+        pp = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-11-27", 10.0), ("2026-12-01", 10.0),
+                      ("2026-12-02", 9.0)],
+            "VALE3": [("2026-11-27", 10.0), ("2026-12-01", 10.0),
+                      ("2026-12-02", 20.0)],
+        })
+        rep = pp.live_history_report("all")
+        y = rep["year_series"]
+        gi = y["labels"].index("2026-12-02")
+        # PETR4: 110 × (9,0 − 10/1,1) = 110 × (−0,0909…) = −10 —
+        # dividing would read 110 × (9 − 11) = −220
+        petr = rep["year_series"]["gain"][gi]
+        assert petr == pytest.approx(-10.0)
+        # VALE3: 50 × (20 − 10/0,5) = 50 × 0 = 0 — multiplying would
+        # read 50 × (20 − 5) = +750
+        # (both book on 12-02; PETR4's −10 is the day's total unless
+        # VALE3 contributes — assert the total AND each leg via the
+        # two-ticker sum: total = −10 + 0 = −10)
+        assert y["gain"][gi] == pytest.approx(-10.0)
+        pp._LIVEHIST_MEMO.clear()
+
+    def test_a_same_ticker_inplit_is_rejected_fail_closed(self, svc,
+                                                           monkeypatch):
+        """[deepseek #5] the inplit guard is tested for a MIGRATION
+        (new_ticker) — the same-ticker shape (an inplit whose target IS
+        the origin's ticker — a rename with a factor that would arrive
+        with the ticker unchanged) could take the fold path and book a
+        phantom gain/loss. It never reaches the walk: the validator
+        rejects it at the API (fail-closed), so the ladder's fold can
+        never see it."""
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=30.0,
+            date="2026-12-01")
+        res = _tx(svc, aid, ticker="PETR4", type="corp", action="inplit",
+                  factor=2.0, new_ticker="PETR4", date="2026-12-02",
+                  quantity=0, price=0.0)
+        assert not res.get("ok"), res
+        # the book never changed — no corp row, no factor, no fold
+        pp = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-11-27", 30.0), ("2026-12-01", 30.0),
+                      ("2026-12-02", 15.10), ("2026-12-03", 15.10)],
+        })
+        rep = pp.live_history_report("all")
+        y = rep["year_series"]
+        # the split the tx tried to fake never folded: 12-02 books the
+        # RAW pair (100 × (15,10 − 30) = −1.490) — the honest read of
+        # an UNADJUSTED close series against a rejected event
+        g = y["gain"][y["labels"].index("2026-12-02")]
+        assert g == pytest.approx(-1490.0)
+        assert not any("evento corporativo" in n for n in rep["notes"])
+        pp._LIVEHIST_MEMO.clear()
+
+    def test_the_anual_payload_restores_the_single_series_read(
+            self, svc, monkeypatch):
+        """[v2.1.15.6] THE ANUAL RESTORE (the user: "restore what you
+        did originally for anual, having multiple areas in this one
+        will just polute the data") — the payload contract: the year
+        series carries labels/gain/cum ONLY; the twins live in the
+        month series, the mensal KPIs and the mensal notes."""
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-12-01")
+        pp = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-11-27", 10.0), ("2026-12-01", 10.0)],
+        })
+        rep = pp.live_history_report("all")
+        assert set(rep["year_series"].keys()) == {"labels", "gain", "cum"}
+        assert rep["kpis"] and "mensal_kpis" in rep
+        assert "mensal_notes" in rep and rep["notes"]
+        pp._LIVEHIST_MEMO.clear()
+
+    def test_the_session_dot_never_lies_on_a_holiday(self, monkeypatch):
+        """[v2.1.15.6] F2 (all three reviews) — the dot's B3-holiday
+        table: a known weekday holiday reads CLOSED even at 14:00 (the
+        clock alone painted a pulsing green ABERTO on Natal); a year
+        outside the table degrades to the clock read with the
+        disclosure; a normal Tuesday mid-pregão reads open."""
+        from datetime import datetime as _dt
+        import webui.services.portfolio_perf as pp
+
+        def _at(iso, hm):
+            monkeypatch.setattr(
+                "webui.ports.brazil_now",
+                lambda: _dt.fromisoformat(f"{iso}T{hm}:00"),
+                raising=True)
+            return pp.b3_session_state()
+
+        # 2026-12-25 is a Friday — Natal: CLOSED, named "feriado B3"
+        st = _at("2026-12-25", "14:00")
+        assert st["b3_open"] is False
+        assert "feriado B3" in st["b3_label"]
+        # Carnaval Tuesday 2026 (17/02): CLOSED at 11:00
+        assert _at("2026-02-17", "11:00")["b3_open"] is False
+        # a normal Tuesday mid-pregão (08/12/2026): OPEN
+        assert _at("2026-12-08", "14:00")["b3_open"] is True
+        # a year outside the table: the clock read + the disclosure
+        st31 = _at("2031-03-11", "14:00")
+        assert st31["b3_open"] is True
+        assert "feriados não verificados" in st31["b3_label"]
+
+    def test_the_memo_serves_a_fresh_clock(self, svc, monkeypatch):
+        """[v2.1.15.6] openai P3 #6 — the memoized b3_open never
+        serves: a 60s pane refresh hitting the 90s walk memo re-reads
+        the session state NOW (the stored payload's clock could be
+        stale by the full TTL)."""
+        from datetime import datetime as _dt
+        import webui.services.portfolio_perf as pp
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-12-01")
+        pp2 = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-11-27", 10.0), ("2026-12-01", 10.0)],
+        })
+        # the pregão RUNS during the walk…
+        monkeypatch.setattr(
+            "webui.ports.brazil_now",
+            lambda: _dt.fromisoformat("2026-12-08T14:00:00"),
+            raising=True)
+        rep1 = pp2.live_history_report("all")
+        assert rep1["b3_open"] is True
+        # …and CLOSES while the memo is still hot: the memo-served
+        # payload answers the NEW state, never the stored one
+        monkeypatch.setattr(
+            "webui.ports.brazil_now",
+            lambda: _dt.fromisoformat("2026-12-08T17:30:00"),
+            raising=True)
+        rep2 = pp2.live_history_report("all")
+        assert rep2["b3_open"] is False
+        pp2._LIVEHIST_MEMO.clear()
 
     def test_the_closed_stats_never_count_the_live_tail(self, svc,
                                                         monkeypatch):
