@@ -158,6 +158,29 @@ def test_ddm_only_when_b3_missing(tmp_path, monkeypatch, fake_ddm):
     assert len(events) == 3
 
 
+def test_historico_source_counts(tmp_path, monkeypatch, fake_ddm):
+    """[v2.1.15.8] the roadmap's "Source filter on the company Histórico"
+    (mistral's v2.1.7 review): the payload carries the per-source
+    counts the client pill row (Todas · B3 · Agenda) reads — the events
+    already carry `source`; the filter exposes what each source alone
+    knows."""
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "JRS CAP PROPRIO", "BRPETRACNPR6", "2026-05-10",
+         "2026-06-04", 0.30, "", "2026-06-30", "AGO 2026"),
+        ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-04-10",
+         "2026-05-02", 1.10, "", "2026-05-30", ""),
+    ])
+    from webui.services.proventos import ProventosService
+    out = ProventosService().historico("PETR4")
+    assert out["status"] == "ok"
+    # 2 B3 rows + 2 DDM-only rows (the duplicate JCP folded)
+    assert out["source_counts"] == {"b3": 2, "ddm": 2}
+    assert {e["source"] for e in out["events"]} == {"b3", "ddm"}
+    # a one-source book still answers the counts (the client hides the
+    # pill row when a source has no rows)
+    assert sum(out["source_counts"].values()) == len(out["events"])
+
+
 # ── 3. The payload shapes — decimals, colors, the self-heal ──────────────────
 
 def test_proventos_six_decimals():

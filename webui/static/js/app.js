@@ -5774,24 +5774,21 @@ function valSectionHtml(sec) {
             rfH += '<div class="rf-analysis">' + valEsc(cell.analysis) + '</div>';
           }
           h += rfH + '</td>';
-        } else if (cell && typeof cell === 'object' && cell.opcounts) {
-          // [v2.1.15.7] OPCOUNTS cells — the Opções Evolução Histórico's
-          // DATA column (the user's ask): the date on top, the day's
-          // nº de CALLS (green) and nº de PUTS (red) under it — the same
-          // counts the chart's Calls/Puts series carry. data-sort-value
-          // (the ISO date) keeps the column sorting by DATE, not by the
-          // combined text.
-          var oc = cell.opcounts || {};
-          var ocTip = cell.tooltip || '';
-          h += '<td class="rf-lines-cell"' +
-               (ocTip ? ' title="' + valEsc(ocTip) + '"' : '') +
-               ' data-sort-value="' + valEsc(cell.sort || '') + '">' +
-               '<div class="rf-lead">' + valEsc(cell.text || '—') + '</div>' +
-               '<div class="rf-line"><span class="val-pos">' +
-               valEsc(String(oc.calls == null ? '—' : oc.calls)) +
-               '</span> calls · <span class="val-neg">' +
-               valEsc(String(oc.puts == null ? '—' : oc.puts)) +
-               '</span> puts</div></td>';
+        } else if (cell && typeof cell === 'object' && cell.band) {
+          // [v2.1.15.8] BAND CELLS — the Opções Evolução Histórico's
+          // BANDA ±2σ column (the table's LAST): UB over LB, two
+          // wrapped lines, RIGHT-ALIGNED mono (the user's corrected
+          // ask — the .7 fold rode the red-flags detail cell's
+          // left-align + 240px min-width and the column still read out
+          // of bounds: "i said that last column is out of bounds of
+          // the table, align right but correct the spacing").
+          var bdTip = cell.tooltip || '';
+          h += '<td class="val-val op-band-cell"' +
+               (bdTip ? ' title="' + valEsc(bdTip) + '"' : '') + '>' +
+               (cell.band || []).map(function(bln) {
+                 return '<div class="op-band-line">' +
+                   valEsc(String(bln)) + '</div>';
+               }).join('') + '</td>';
         } else if (cell && typeof cell === 'object' && cell.pill) {
           // [v1.26.1] Colored pill cells — the Insiders cargo/tipo
           // vocabulary (each value its own color, stable across the
@@ -5841,6 +5838,17 @@ function valSectionHtml(sec) {
           // rendered plain before: the object branch bypassed the
           // number coloring the plain-string cells get.
           var inner = valNumHtml(ctext == null ? '—' : String(ctext));
+          // [v2.1.15.8] CLS VALUE CELLS — a server-named class wraps
+          // the value (the Opções Histórico's Nº Calls green / Nº
+          // Puts red — the user's corrected ask: the colors live on
+          // the count columns, not folded under the Data cell). The
+          // class name validates against the safe vocabulary (letters,
+          // digits, dashes, spaces) so a payload can never inject
+          // arbitrary markup through it.
+          if (cell.cls && /^[a-zA-Z0-9 _-]+$/.test(String(cell.cls))) {
+            inner = '<span class="' + valEsc(String(cell.cls)) + '">' +
+              inner + '</span>';
+          }
           if (cell.link && typeof cell.link === 'string' &&
               /^https?:\/\//i.test(cell.link)) {
             inner = '<a href="' + valEsc(cell.link) + '" target="_blank" rel="noopener">' + inner + ' ↗</a>';
@@ -6777,6 +6785,12 @@ function provRowsHtml(panel) {
   var rows = (data.events || []).filter(function(e) {
     if (st.type !== 'all' && e.type_key !== st.type) return false;
     if (st.year !== 'all' && String(e.year || '') !== String(st.year)) return false;
+    // [v2.1.15.8] the SOURCE pill (mistral's v2.1.7 review, the
+    // roadmap's "Source filter on the company Histórico"): what each
+    // source alone knows — the B3 provents API rows vs the DDM agenda
+    // rows the merge brought in.
+    if (st.source && st.source !== 'all' &&
+        (e.source || 'b3') !== st.source) return false;
     return true;
   });
   var k = st.sortKey, dir = st.sortDir;
@@ -6853,9 +6867,9 @@ function renderProvHistorico(panel, data) {
     // re-render — the default only applies when none was saved.
     var saved = provLoadSort(panel);
     panel._provState = saved
-      ? { type: 'all', year: 'all', sortKey: saved.sortKey,
+      ? { type: 'all', year: 'all', source: 'all', sortKey: saved.sortKey,
           sortDir: saved.sortDir }
-      : { type: 'all', year: 'all', sortKey: 'ex_date', sortDir: -1 };
+      : { type: 'all', year: 'all', source: 'all', sortKey: 'ex_date', sortDir: -1 };
   }
   var st = panel._provState;
   var evs = data.events || [];
@@ -6887,7 +6901,23 @@ function renderProvHistorico(panel, data) {
     html += '<button class="prov-pill' + (st.type === k ? ' active' : '') +
             '" data-prov-type="' + esc(k) + '">' + esc(labels[k] || k) + ' (' + counts[k] + ')</button>';
   });
-  html += '</div><select class="prov-year" data-prov-year>' + provYearOptions(data, st.year) + '</select></div>';
+  html += '</div>';
+  // [v2.1.15.8] the SOURCE pills (mistral's v2.1.7 review): Todas ·
+  // B3 · Agenda over the events' own `source` — a client-side filter,
+  // rendered only when BOTH sources actually have rows (a one-source
+  // book needs no filter — the pill row would say "Todas (12) · B3
+  // (12)" for nothing).
+  var sc = data.source_counts || {};
+  if (sc.b3 && sc.ddm) {
+    html += '<div class="prov-pills"><span class="prov-source-label">Fonte:</span>' +
+            '<button class="prov-pill' + (st.source === 'all' ? ' active' : '') +
+            '" data-prov-source="all">Todas (' + evs.length + ')</button>' +
+            '<button class="prov-pill' + (st.source === 'b3' ? ' active' : '') +
+            '" data-prov-source="b3">B3 (' + sc.b3 + ')</button>' +
+            '<button class="prov-pill' + (st.source === 'ddm' ? ' active' : '') +
+            '" data-prov-source="ddm">Agenda (' + sc.ddm + ')</button></div>';
+  }
+  html += '<select class="prov-year" data-prov-year>' + provYearOptions(data, st.year) + '</select></div>';
 
   // ── Main table ──
   html += '<div class="val-section prov-table-wrap"><table class="val-table prov-table"><thead><tr>' +
@@ -6950,6 +6980,14 @@ function initProvHistoricoControls(panel) {
     var pill = t.closest('[data-prov-type]');
     if (pill) {
       panel._provState.type = pill.getAttribute('data-prov-type');
+      renderProvHistorico(panel, panel._provData);
+      return;
+    }
+    // [v2.1.15.8] the SOURCE pill — the same one-render contract the
+    // type pills ride.
+    var sp = t.closest('[data-prov-source]');
+    if (sp) {
+      panel._provState.source = sp.getAttribute('data-prov-source');
       renderProvHistorico(panel, panel._provData);
       return;
     }
@@ -16186,9 +16224,20 @@ function initCarteiraPage() {
         // (the default carries no segment, the same convention the
         // main pill bar uses), atribuição pushes its own segment, LIVE
         // hands off to the LIVE family's own slugs.
+        // [v2.1.15.8] mistral F3 — THE LIVE HANDOFF KEEPS THE SUBTAB:
+        // the bare 'evolucao-live' push was LOSSY — clicking LIVE while
+        // Anual/Mensal was on screen re-mounted the retained subtab,
+        // but the URL said Diário, so a reload (or a Forward through
+        // that entry) silently discarded the Anual/Mensal selection
+        // the user was looking at. The handoff now pushes the LIVE
+        // family's CURRENT slug.
         if (st.level && st.level.kind === 'account') {
           var slug = pt === 'attr' ? 'evolucao-atribuicao'
-            : (pt === 'live' ? 'evolucao-live' : 'evolucao');
+            : (pt === 'live'
+               ? (st.liveTab === 'anual' ? 'evolucao-live-anual'
+                  : (st.liveTab === 'mensal' ? 'evolucao-live-mensal'
+                     : 'evolucao-live'))
+               : 'evolucao');
           try {
             history.pushState({ webuiNav: 'self' }, '',
               levelUrl(st.level) + '/' + slug + location.search);

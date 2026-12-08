@@ -344,11 +344,6 @@ decoration (see CHANGELOG).*
   - **What changes**: each new ITR/DFP filing auto-compared against the previous (revenue/margin/ROE deltas, Red Flags triggered or resolved, dividend announcements following results).
   - **Result**: a filing moves the numbers across your whole book the day it lands — not when you happen to open the page.
 
-- [ ] **Source filter on the company Histórico** (mistral's v2.1.7 review, ~95% reuse)
-  - **Where**: company → Proventos → Histórico (a Todas · B3 · Agenda pill).
-  - **What changes**: the events already carry `source` — a client-side filter exposes what each source alone knows.
-  - **Result**: the IPE cross-check workflow one click shorter.
-
 - [ ] **Stress-test lab**
   - **Where**: Ferramentas (its own page section, beside the Screener).
   - **What changes**: hypothetical shocks (a 10% equity fall, a ticker-specific fall, a rate/currency shock) over the current book, with assumptions visible and results labeled as scenarios.

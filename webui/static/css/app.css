@@ -2064,6 +2064,28 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   color: var(--color-text);
   text-align: left; font-family: inherit;
 }
+/* ── [v2.1.15.8] BAND CELLS — the Opções Evolução Histórico's Banda
+   ±2σ column (the table's LAST): UB over LB on two wrapped lines,
+   RIGHT-aligned mono, no min-width. The .7 round folded the cell onto
+   rf-lines-cell (left-aligned + a 240px min-width built for the
+   red-flags detail column) — the column still read out of the table's
+   bounds; the user's corrected ask: "align right but correct the
+   spacing". Same (0,2,1) specificity as `td:last-child` above,
+   declared LATER so it wins the cascade: right-align stays, the
+   nowrap goes (each line is its own short div), and the cell shrinks
+   to its own content. */
+.val-table td.op-band-cell {
+  text-align: right; vertical-align: top;
+  font-family: var(--font-mono); white-space: normal;
+  overflow-wrap: anywhere; line-height: 1.5;
+}
+.val-table td.op-band-cell .op-band-line { padding: 0; }
+/* [v2.1.15.8] the SOURCE pills' small label (the Proventos Histórico's
+   Fonte: row — the type pills beside it carry their own counts). */
+.prov-source-label {
+  align-self: center; font-size: 11px; font-weight: 600;
+  color: var(--color-text-sec); white-space: nowrap;
+}
 /* [v1.6 fix1] Header alignment matches data: numeric columns (val-val,
    right-aligned mono) get right-aligned headers, centered columns get
    centered headers — all-left headers over right-aligned data made the

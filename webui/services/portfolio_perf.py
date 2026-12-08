@@ -454,7 +454,8 @@ def _brazil_today() -> "date":
     return now.date() if now is not None else date.today()
 
 
-def cash_ledger(scope: str, offline: bool = False) -> dict[str, Any]:
+def cash_ledger(scope: str, offline: bool = False,
+                today: str | None = None) -> dict[str, Any]:
     """The caixa: ONE chronological walk over aportes/retiradas +
     proventos (payment-dated, net) + buys/sells, with IMPLICIT DEPOSITS
     filling every uncovered buy (the money must come from somewhere —
@@ -474,7 +475,11 @@ def cash_ledger(scope: str, offline: bool = False) -> dict[str, Any]:
     txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
     funds = [f for f in (snap.get("funds") or [])
              if f.get("account_id") in account_ids]
-    today = _brazil_today().isoformat()   # [v2.1.15.7] mistral F3
+    # [v2.1.15.8] openai P3 #2 — the caller may hand the ONE date it
+    # already captured (performance_report passes its own so a request
+    # crossing Brasília midnight cannot mix two days in one payload);
+    # the standalone callers keep their own single capture below.
+    today = today or _brazil_today().isoformat()
 
     # [v2.0.10] ACCOUNT-ISOLATED walk (the external review round's P1,
     # openai 1.3): every movement carries its account_id and the implicit-
@@ -817,7 +822,12 @@ def cash_projection(scope: str, days: int = 90,
     if not accounts:
         return {"ok": True, "empty": "no_accounts"}
     account_ids = {a["id"] for a in accounts}
-    led = cash_ledger(scope, offline=offline)
+    # [v2.1.15.8] openai P3 #2 — ONE capture BEFORE the nested ledger:
+    # the projection used to read the clock twice (its own + the
+    # cash_ledger's internal one), a midnight-crossing request away
+    # from two days in one payload.
+    today = _brazil_today()   # [v2.1.15.7] mistral F3 — one page, one day
+    led = cash_ledger(scope, offline=offline, today=today.isoformat())
     balance = float(led.get("balance_today") or 0.0)
     # [v2.1.14] the per-account lanes: each account's own 90-day walk
     # starts from its OWN ledger lane (cash_ledger's ``accounts`` map —
@@ -832,7 +842,6 @@ def cash_projection(scope: str, days: int = 90,
         a["id"]: float(led_accounts.get(a["id"]) or 0.0)
         for a in accounts}
 
-    today = _brazil_today()   # [v2.1.15.7] mistral F3 — one page, one day
     days = max(1, min(365, int(days or _PROJECTION_DAYS)))
     horizon = today + timedelta(days=days)
     # (iso date, signed cash, label, estimated?, allocs, all_accounts)
@@ -1510,7 +1519,12 @@ def performance_report(scope: str) -> dict[str, Any]:
     # and the proventos credited are internal. A legacy book with no
     # cash records degenerates to the price model + dividends kept as
     # cash (every buy implicitly funded at its own date).
-    ledger = cash_ledger(scope)
+    # [v2.1.15.8] openai P3 #2 — ONE DATE FOR THE WHOLE REQUEST: the
+    # captured today flows into the nested cash_ledger (its own
+    # _brazil_today() read could roll a different day across Brasília
+    # midnight mid-request) and the grid compares against the captured
+    # date object, not a fresh clock read inside the loop.
+    ledger = cash_ledger(scope, today=today)
     div_net = ledger["totals"]["dividends"]
     ext_by_date: dict[str, float] = {}
     for d, v in ledger["implicit"].items():
@@ -1617,6 +1631,7 @@ def performance_report(scope: str) -> dict[str, Any]:
     # round trip (deposit → withdrawal) even inside one month.
     grid: list[str] = []
     d0 = date.fromisoformat(perf_start)
+    today_d = date.fromisoformat(today)   # [v2.1.15.8] openai P3 #2
     cur = d0
     while True:
         grid.append(_month_end(cur).isoformat())
@@ -1624,7 +1639,7 @@ def performance_report(scope: str) -> dict[str, Any]:
             cur = date(cur.year + 1, 1, 1)
         else:
             cur = date(cur.year, cur.month + 1, 1)
-        if cur > _brazil_today():   # [v2.1.15.7] mistral F3
+        if cur > today_d:   # [v2.1.15.7] mistral F3 — one clock, captured
             break
     grid.append(today)
     grid_set = {g for g in grid if perf_start <= g <= today}
@@ -2172,14 +2187,16 @@ _SP500_SYM = "^GSPC"
 
 
 def _us_dst_active(d: "date | None" = None) -> bool:
-    """Whether the US is currently in daylight saving time.
+    """Whether the US is in daylight saving time on the given date.
 
     US DST (since 2007): 2nd Sunday of March → 1st Sunday of November.
-    When the US is in DST, NY opens earlier relative to BRT and B3
-    EXTENDS its regular session to 18:00 (the user's note: "when USA is
-    applying daylight savings, brazilian stock market goes until 18:00,
-    thats the case now"). The date-level check is exact to the day (the
-    2:00 AM transition is a negligible edge for a session-clamp).
+    The date-level check is exact to the day (the 2:00 AM transition
+    is a negligible edge for a session-clamp). [v2.1.15.8] this is now
+    ONLY the US-calendar predicate — the B3 GRADE that follows it (the
+    2025/2026 shortening + the 2027+ seasonal tail below) lives in the
+    period table, not here: the old branch read "US DST ⇒ B3 EXTENDS"
+    (the user's own early note) — the source-verified chronology is
+    the OPPOSITE (the US-DST windows ran the SHORTENED grade).
     """
     from datetime import timedelta
     d = d or date.today()
@@ -2191,39 +2208,69 @@ def _us_dst_active(d: "date | None" = None) -> bool:
     return start <= d < end
 
 
-# [v2.1.15.7] THE PERMANENT EXTENDED SESSION (openai P2 #2, B3-verified):
-# from 3 Nov 2026 the cash-equity regular session negotiates 10:00–17:55
-# with the closing call running to 18:00 — the US-DST close split is
-# OBSOLETE from that date (B3's own notice: the Nov/2026 US clock change
-# no longer shortens the Brazilian session). Dates before it keep the
-# historical DST behavior (10:00–18:00 while the US was in DST,
-# 10:00–17:00 otherwise).
-_B3_EXT_SESSION_FROM = "2026-11-03"
+# [v2.1.15.8] THE GRADE PERIOD TABLE (openai P2 #1 + deepseek F1/F2 +
+# mistral F1/F2 — the v2.1.15.7 "PERMANENT extended session" was the
+# code's own assumption, not B3's): the reviews' source-verified
+# chronology of the cash-equity regular grade (negotiation close +
+# closing-call end — the bound catches the call's END stamp, the label
+# names the negotiation window):
+#   · before 9 Mar 2025 — the long-standing 10:00–17:55 + call 18:00,
+#     year-round (the seasonal shortening began with the 2025 US DST);
+#   · 9 Mar 2025 – 2 Nov 2025 and 9 Mar 2026 – 2 Nov 2026 (the US-DST
+#     windows): SHORTENED to 10:00–16:55 + call 17:00 — the NY close
+#     rides 17:00 BRT while the US is in DST, and B3 follows the US
+#     close (the v2.1.15.7 code had this direction INVERTED and its
+#     tests pinned the inversion — mistral F2's direct-execution proof:
+#     2026-10-30 answered 18:05 where the real grade that Friday was
+#     16:55/17:00);
+#   · from 3 Nov 2026 (Ofício Circular 050/2026-VNC) — back to
+#     10:00–17:55 + call 18:00. The press (Valor, Diário do Mercado,
+#     Jornal da Orla — deepseek F1's sources; traderbrasil/investireco
+#     per mistral F1) reads this as THIS winter's grade, NOT a
+#     permanent change: the expectation is a return to 16:55/17:00
+#     when the US enters DST again on 14 Mar 2027.
+# From 15 Mar 2027 (the first business day after the 2027 US-DST
+# start) the table degrades to that SEASONAL EXPECTATION — US DST ⇒
+# the shortened grade, otherwise extended — flagged here so B3's March
+# 2027 notice can correct it with one line; a wrong guess fails the
+# same way both directions (the dot lies for a season), and the press
+# chronology is the best evidence available today.
+_B3_SESSION_GRADES: list[tuple[str, str, str]] = [
+    # (from, negotiation close, closing-call end) — newest first.
+    ("2026-11-03", "17:55", "18:00"),   # Ofício 050/2026-VNC
+    ("2026-03-09", "16:55", "17:00"),   # the 2026 US-DST shortening
+    ("2025-11-03", "17:55", "18:00"),   # back to extended (winter)
+    ("2025-03-09", "16:55", "17:00"),   # the 2025 US-DST shortening
+    ("0000-01-01", "17:55", "18:00"),   # the long-standing grade
+]
+# the seasonal-tail boundary (see the note above — the press-expected
+# revert lands on the first business day after the 2027 US-DST start).
+_B3_SEASONAL_TAIL_FROM = "2027-03-15"
 
 
 def _session_bounds(session_iso: str = "") -> tuple[str, str, str]:
-    """B3 regular session (open, close, disclosed-label) in BRT HH:MM.
+    """B3 regular session (open, close bound, disclosed label) BRT HH:MM.
 
-    [v2.1.15.2] DYNAMIC CLOSE — before 3 Nov 2026, when the US was in
-    DST (the March→November window), B3 extended its regular session
-    to 18:00; the close BOUND catches the closing-auction stamp
-    (18:00 DST / 17:00 standard), the after-market (17:25+/18:25+)
-    stays out, and the DISCLOSED label matches the bound's intent
-    (F5/F3: the old note said "10:00–17:00" while the bound admitted
-    17:05 — now both move together and reflect the real session).
+    [v2.1.15.8] THE GRADE PERIOD TABLE — the answer rides the verified
+    chronology above (see _B3_SESSION_GRADES): a date resolves to ONE
+    (negotiation close, call end) pair; the bound catches the closing
+    call's END stamp (18:00 extended / 17:00 shortened) and the
+    after-market stays out. Quarta-feira de Cinzas rides its OWN late
+    opening (13:00 — B3's special calendar, verified) over the DAY's
+    grade: the openai P2 #1 fix — the v2.1.15.7 code applied the
+    inverted legacy close to every pre-extension Cinzas, so
+    2026-02-18 read 13:00–17:05 ("13:00–17:00 · Cinzas") where B3's
+    published Cinzas grade was 13:00–17:55 + call to 18:00 (the
+    afternoon dot read CLOSED from 17:05 and the clamp dropped the
+    17:05–17:55 bars).
 
-    [v2.1.15.7] THE NEW SCHEDULE — from 3 Nov 2026 the session is
-    10:00–17:55 + closing call to 18:00 on EVERY weekday (US DST no
-    longer matters); the bound catches the call's 18:00 stamp and the
-    after-market (18:05+) stays out. Quarta-feira de Cinzas rides its
-    OWN late opening (13:00 — B3's special calendar, verified): the
-    label names it so the dot's closed morning never reads as a bug.
-
-    The DST check reads the SESSION's own date (the book_date Yahoo
+    The grade reads the SESSION's own date (the book_date Yahoo
     answered), not today's clock — a Sunday re-fetch that serves
     Friday's bars clamps to Friday's session window, and a test with a
-    fixed December date reads the standard close regardless of when
-    it runs.
+    fixed December date reads the December grade regardless of when
+    it runs. A garbled/unset date resolves to TODAY's own grade — ONE
+    deterministic schedule (deepseek F3: the old fallback answered any
+    of three closes depending on the branch).
 
     Times are the payload's own BRT "HH:MM" stamps, so a lexicographic
     clamp is exact.
@@ -2234,22 +2281,30 @@ def _session_bounds(session_iso: str = "") -> tuple[str, str, str]:
             d = date.fromisoformat(session_iso)
         except ValueError:
             d = None
+    if d is None:
+        # [v2.1.15.8] deepseek F3 — the honest single fallback: the
+        # Brasília clock's own day (the host date when the zone clock
+        # cannot answer), never a branch-dependent answer.
+        d = _brazil_today()
+    iso = d.isoformat()
+    if iso >= _B3_SEASONAL_TAIL_FROM:
+        # the expected-revert tail: US DST ⇒ the shortened grade.
+        neg_close, call_end = (("16:55", "17:00") if _us_dst_active(d)
+                               else ("17:55", "18:00"))
+    else:
+        neg_close = call_end = ""
+        for from_iso, neg, bound in _B3_SESSION_GRADES:
+            if iso >= from_iso:
+                neg_close, call_end = neg, bound
+                break
     # [v2.1.15.7] openai P2 #3 (B3-verified) — Cinzas opens at 13:00
-    # (pre-open 12:45); the morning has no pregão.
-    open_h = (_B3_LATE_OPEN.get(str(session_iso)) or "10:00")
-    if session_iso and session_iso >= _B3_EXT_SESSION_FROM:
-        label = (f"{open_h}–17:55"
-                 + (" · Cinzas" if open_h != "10:00" else ""))
-        return open_h, "18:00", label
-    if open_h != "10:00":
-        # a pre-extension Cinzas: the late open over the historical
-        # close of that date
-        if _us_dst_active(d):
-            return open_h, "18:05", f"{open_h}–18:00 · Cinzas"
-        return open_h, "17:05", f"{open_h}–17:00 · Cinzas"
-    if _us_dst_active(d):
-        return "10:00", "18:05", "10:00–18:00"
-    return "10:00", "17:05", "10:00–17:00"
+    # (pre-open 12:45); the morning has no pregão. The late open rides
+    # OVER the day's own grade (the close follows the calendar, not the
+    # late opening).
+    open_h = _B3_LATE_OPEN.get(iso) or "10:00"
+    label = (f"{open_h}–{neg_close}"
+             + (" · Cinzas" if open_h != "10:00" else ""))
+    return open_h, call_end, label
 
 
 # [v2.1.15.7] openai P2 #3 — B3's special late openings (the session-
@@ -2508,10 +2563,12 @@ def intraday_report(scope: str) -> dict[str, Any]:
             bench_flat.append(name)
 
     # [v2.1.15.2] DYNAMIC SESSION BOUNDS — the grid clamps to B3's
-    # regular session (10:00–18:00 during US DST, 10:00–17:00
-    # otherwise); the close bound catches the closing-auction stamp.
-    # The DST window reads the SESSION's own date (book_date) — a
-    # Sunday re-fetch serving Friday's bars clamps to Friday's window.
+    # regular session (the GRADE PERIOD TABLE above: 10:00–17:55 + call
+    # 18:00 since 3 Nov 2026; the 2025/2026 US-DST windows ran the
+    # shortened 10:00–16:55 + call 17:00); the close bound catches the
+    # closing-call stamp. The grade reads the SESSION's own date
+    # (book_date) — a Sunday re-fetch serving Friday's bars clamps to
+    # Friday's window.
     sess_open, sess_close, sess_label = _session_bounds(book_date)
 
     # the grid: the union of every served series' timestamps, CLAMPED
@@ -2907,9 +2964,22 @@ _LIVEHIST_MEMO_TTL = 90.0
 # (deepseek #3: a mutation busts the memo).
 _LIVEHIST_MEMO: dict[tuple[str, str, int], tuple[float, dict[str, Any]]] = {}
 # [v2.1.15.6] openai P3 #8 — the per-key single-flight locks (one walk
-# per (scope, today); concurrent callers wait and serve the memo the
+# per (scope, today, rev); concurrent callers wait and serve the memo the
 # first walker wrote, never a second walk).
 _LIVEHIST_MEMO_LOCKS: dict[tuple[str, str, int], Any] = {}
+# [v2.1.15.8] openai P3 #3 / mistral F4 — THE REGISTRY GUARD: every
+# request mutates the lock registry (setdefault) and every walker prunes
+# it, but the v2.1.15.7 prune ran UNGUARDED — (a) the .items()
+# iteration could raise RuntimeError under a concurrent insert, and
+# (b) a lock HANDED OUT via setdefault but not yet acquired read as
+# idle (unlocked, no hot memo) and got pruned, so the next arrival
+# created a SECOND lock for the same key and the stalled holder walked
+# alongside it — single-flight defeated exactly where the registry
+# pruning was supposed to keep it cheap. Every registry mutation and
+# iteration now rides this guard, and a walker re-checks its lock's
+# IDENTITY inside the acquired region: a pruned-and-replaced handout
+# re-acquires the canonical lock instead of walking on the orphan.
+_LIVEHIST_MEMO_REGISTRY_LOCK: Any = threading.Lock()
 
 
 def _b3_holiday(day_iso: str) -> bool | None:
@@ -3008,31 +3078,56 @@ def live_history_report(scope: str, force: bool = False) -> dict[str, Any]:
     # on the lock serves the walk that finished AFTER it was asked
     # (entered below) — a double-clicked 🔄 Atualizar no longer runs
     # two serial full-year walks.
-    lock = _LIVEHIST_MEMO_LOCKS.setdefault(memo_key, threading.Lock())
-    entered = _time.monotonic()
-    with lock:
-        hit = _LIVEHIST_MEMO.get(memo_key)
-        if (not force or (hit is not None and hit[0] >= entered)):
-            # non-forced: serve the hot memo; forced: only when a walk
-            # finished after this request was made (the overlap case).
-            if hit and _time.monotonic() - hit[0] < _LIVEHIST_MEMO_TTL:
-                return _serve_fresh_clock(hit[1])
-        rep = _live_history_walk(scope, today_iso)
-        _LIVEHIST_MEMO[memo_key] = (_time.monotonic(), rep)
-        if len(_LIVEHIST_MEMO) > 24:        # a stale-scope prune
-            for k in [k for k, v in _LIVEHIST_MEMO.items()
-                      if _time.monotonic() - v[0] > _LIVEHIST_MEMO_TTL]:
-                _LIVEHIST_MEMO.pop(k, None)
-        # [v2.1.15.7] openai P3 #6 — the LOCK registry prunes too (one
-        # lock per (scope, day, rev) leaked otherwise; an idle, unlocked
-        # entry with no hot memo is safe to drop — a fresh request
-        # re-creates its own lock).
-        if len(_LIVEHIST_MEMO_LOCKS) > 24:
-            for k in [k for k, lk in _LIVEHIST_MEMO_LOCKS.items()
-                      if not lk.locked()
-                      and not _LIVEHIST_MEMO.get(k)]:
-                _LIVEHIST_MEMO_LOCKS.pop(k, None)
-        return _serve_fresh_clock(rep)
+    # [v2.1.15.8] openai P3 #3 / mistral F4 — THE IDENTITY RECHECK: the
+    # handout and the acquire are separate steps, and a prune between
+    # them (the v2.1.15.7 prune ran unguarded — see the registry-lock
+    # note above) could orphan our handout. The walk only proceeds
+    # while holding the lock that IS the registry's canonical entry for
+    # the key: prune never drops a LOCKED lock and setdefault never
+    # replaces an existing entry, so a canonical check inside the
+    # acquired region is stable for the whole critical section; an
+    # orphaned holder releases and retries on the fresh lock instead.
+    while True:
+        with _LIVEHIST_MEMO_REGISTRY_LOCK:
+            lock = _LIVEHIST_MEMO_LOCKS.setdefault(memo_key,
+                                                   threading.Lock())
+        entered = _time.monotonic()
+        with lock:
+            with _LIVEHIST_MEMO_REGISTRY_LOCK:
+                if _LIVEHIST_MEMO_LOCKS.get(memo_key) is not lock:
+                    continue          # pruned mid-stall — retry, fresh
+            hit = _LIVEHIST_MEMO.get(memo_key)
+            if (not force or (hit is not None and hit[0] >= entered)):
+                # non-forced: serve the hot memo; forced: only when a
+                # walk finished after this request was made (the
+                # overlap case).
+                if hit and _time.monotonic() - hit[0] < _LIVEHIST_MEMO_TTL:
+                    return _serve_fresh_clock(hit[1])
+            rep = _live_history_walk(scope, today_iso)
+            # [v2.1.15.8] the memo write + both prunes ride the
+            # registry guard, iterating SNAPSHOT lists (a concurrent
+            # setdefault can no longer raise "dictionary changed size
+            # during iteration").
+            with _LIVEHIST_MEMO_REGISTRY_LOCK:
+                _LIVEHIST_MEMO[memo_key] = (_time.monotonic(), rep)
+                if len(_LIVEHIST_MEMO) > 24:        # a stale-scope prune
+                    now = _time.monotonic()
+                    for k in [k for k, v in list(_LIVEHIST_MEMO.items())
+                              if now - v[0] > _LIVEHIST_MEMO_TTL]:
+                        _LIVEHIST_MEMO.pop(k, None)
+                # [v2.1.15.7] openai P3 #6 — the LOCK registry prunes too
+                # (one lock per (scope, day, rev) leaked otherwise; an
+                # idle, unlocked entry with no hot memo is safe to drop —
+                # a fresh request re-creates its own lock, and the
+                # identity recheck above makes that handoff safe).
+                if len(_LIVEHIST_MEMO_LOCKS) > 24:
+                    for k in [k for k, lk in
+                              list(_LIVEHIST_MEMO_LOCKS.items())
+                              if not lk.locked()
+                              and not _LIVEHIST_MEMO.get(k)]:
+                        if _LIVEHIST_MEMO_LOCKS.get(k) is lk:
+                            _LIVEHIST_MEMO_LOCKS.pop(k, None)
+            return _serve_fresh_clock(rep)
 
 
 def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
@@ -3101,7 +3196,9 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
     # equivalent records across accounts deduplicate; genuinely
     # different events on the same date still multiply.
     deltas: dict[str, dict[str, float]] = {tk: {} for tk in tickers}
-    corp_f: dict[str, dict[str, dict[float, None]]] = {}
+    # [v2.1.15.8] openai's typing note — the annotation now matches the
+    # (factor, action) tuple keys the .7 round's dedup stores.
+    corp_f: dict[str, dict[str, dict[tuple[float, str], None]]] = {}
     corp_guard: dict[str, set[str]] = {}
     for acc in accounts:
         acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]

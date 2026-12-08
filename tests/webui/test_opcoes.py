@@ -237,28 +237,33 @@ class TestEvolucaoPayload:
             "Nº Puts", "Strike Puts (C)", "Razão séries",
             "Diff composto", "Banda ±2σ"]
         # newest first: 03/12/2026 on top
-        assert tbl["rows"][0][0]["text"] == "03/12/2026"
-        assert tbl["rows"][1][0]["text"] == "02/12/2026"
+        # [v2.1.15.8] the DATA column is the PLAIN date again (the .7
+        # round folded the day's counts under it — NOT asked; the dd/mm
+        # form sorts chronologically through _valSortKey's BR-date
+        # parser, so no sort key is needed).
+        assert tbl["rows"][0][0] == "03/12/2026"
+        assert tbl["rows"][1][0] == "02/12/2026"
         assert tbl["rows"][0][3] == "R$ 48,00"   # the composite strike
         assert tbl["rows"][1][3] == "R$ 47,50"
-        # [v2.1.15.7] the DATA column carries the day's counts — the
-        # opcounts cell (nº calls / nº puts, the client colors them
-        # green/red) + the ISO sort key; the BANDA column folds UB · LB
-        # onto two lines (the single nowrap cell overflowed the page).
+        # [v2.1.15.8] the COLORS live on the COUNT columns — Nº Calls
+        # green, Nº Puts red (the user's corrected ask) — via the {cls}
+        # value cell the client renders as a colored span.
         top = tbl["rows"][0]
-        assert top[0]["opcounts"] == {"calls": "3", "puts": "2"}
-        assert top[0]["sort"] == "2026-12-03"
-        assert "3 séries de calls e 2 de puts" in top[0]["tooltip"]
-        assert top[-1]["lines"] == ["UB R$ 41,53", "LB R$ 40,87"]
+        assert top[2] == {"text": "3", "cls": "val-pos"}
+        assert top[4] == {"text": "2", "cls": "val-neg"}
+        # the BANDA ±2σ cell: the two-line UB/LB fold with the band
+        # contract (op-band-cell — right-aligned, wrapped; the .7
+        # rf-lines-cell fold read left-aligned + out of bounds).
+        assert top[-1]["band"] == ["UB R$ 41,53", "LB R$ 40,87"]
         assert "UB = média + 2σ" in top[-1]["tooltip"]
         # [v2.1.10] the honest notes live HERE now (the charts' text went
         # short per the user's ask)
         assert "COMPOSTO" in tbl["description"]
         assert "Σ(strike × posições)" in tbl["description"]
-        # [v2.1.15.7] the description discloses the Data column's
-        # counts + the two-line banda
-        assert "CALLS (verde)" in tbl["description"]
-        assert "duas linhas" in tbl["description"]
+        # [v2.1.15.8] the description names the colored count columns +
+        # the right-aligned two-line banda
+        assert "Nº CALLS (verde)" in tbl["description"]
+        assert "duas linhas à direita" in tbl["description"]
 
     def test_the_simple_pm_is_not_built(self, evolucao_mocks):
         """The user's call: 'we just add composite medium, the other

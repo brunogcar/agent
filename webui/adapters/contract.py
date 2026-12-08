@@ -197,8 +197,24 @@ def _is_kpi(v: Any) -> bool:
 # reads but the guard never walked. Same contract as the table branch:
 # never fatal, dispatch logs + _contract_violations.
 _KPI_KEYS = {"label", "value", "tooltip", "chip", "delta", "provenance"}
+# [v2.1.15.8] THE FULL CELL VOCABULARY (the general read the user asked
+# the reviews for): the client's object-cell contracts the guard never
+# knew — "lines"/"analysis" (the v2.0.15 Red-Flags detail cells),
+# "rs" (the v2.0.10 drift checkbox), "payers" (the v2.1.11 Principais
+# Pagadores cells) and the v2.1.15.7 opcounts cell had all been
+# logging "unknown keys" violations on VALID payloads every round
+# (non-fatal — dispatch logs + _contract_violations — so nothing
+# visibly broke, but every one of those responses shipped with a
+# violations list attached). The .8 round's own "cls" (the colored
+# value cells) and "band" (the opções Banda fold) join here too.
 _CELL_KEYS = {"text", "tooltip", "price", "pill", "dpa", "prov",
-              "chip", "link", "delta"}
+              "chip", "link", "delta", "lines", "analysis", "rs",
+              "payers", "cls", "band"}
+# [v2.1.15.8] the SELF-RENDERING cell shapes — a cell carrying one of
+# these renders itself without a `text` (the lines fold, the band
+# fold, the payers stack, the checkbox): the "dict needs a 'text' key"
+# rule steps aside for them.
+_CELL_SELF_RENDERING = {"lines", "band", "payers", "rs"}
 _DELTA_KEYS = {"text", "dir"}
 # [v2.0.11] value_num + spec join the heatmap cell vocabulary (openai
 # 1.9): the v2.0.10 export rides them on every numeric cell so the
@@ -296,14 +312,21 @@ def validate_section(sec: Any, path: str = "section") -> list[str]:
             # degrades silently" this module exists to prevent). A cell
             # is a string, or a dict carrying `text` whose keys are a
             # subset of the documented vocabulary (tooltip / price /
-            # pill / dpa / prov / chip / link / delta); anything else
+            # pill / dpa / prov / chip / link / delta / lines /
+            # analysis / rs / payers / cls / band); anything else
             # is reported (never fatal — dispatch logs and the payload
             # carries _contract_violations). [v2.0.9] the delta rider's
-            # own {text, dir} shape is checked too.
+            # own {text, dir} shape is checked too. [v2.1.15.8] the
+            # self-rendering shapes (lines/band/payers/rs) render
+            # without a `text` — the need-text rule steps aside.
             for ri, r in enumerate(rows):
                 for ci, cell in enumerate(r):
+                    need_text = not (isinstance(cell, dict)
+                                     and set(cell)
+                                     & _CELL_SELF_RENDERING)
                     issues.extend(_cell_issues(
-                        cell, f"{path}.rows[{ri}][{ci}]", _CELL_KEYS))
+                        cell, f"{path}.rows[{ri}][{ci}]", _CELL_KEYS,
+                        need_text))
                     if isinstance(cell, dict) and "delta" in cell:
                         d = cell["delta"]
                         if not isinstance(d, dict) or "text" not in d:

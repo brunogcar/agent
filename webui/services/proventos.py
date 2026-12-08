@@ -1861,6 +1861,16 @@ class ProventosService:
         for e in events:
             counts[e["type_key"]] = counts.get(e["type_key"], 0) + 1
             type_labels[e["type_key"]] = e["type"]
+        # [v2.1.15.8] the SOURCE counts (the roadmap's "Source filter on
+        # the company Histórico" — mistral's v2.1.7 review, ~95% reuse):
+        # the events already carry their source (b3 ∪ the DDM agenda
+        # merge); the client pill row (Todas · B3 · Agenda) exposes what
+        # each source alone knows — the IPE cross-check workflow one
+        # click shorter.
+        source_counts: dict[str, int] = {}
+        for e in events:
+            src = e.get("source") or "b3"
+            source_counts[src] = source_counts.get(src, 0) + 1
 
         years = sorted({e["year"] for e in events if e["year"]}, reverse=True)
         total_paid = sum(e["rate"] for e in events if e["rate"] is not None)
@@ -1875,6 +1885,7 @@ class ProventosService:
             "counts": counts,
             "type_labels": type_labels,
             "type_tooltips": _TYPE_TOOLTIPS,
+            "source_counts": source_counts,
             # [v1.28.6 fix 1] the badge palette rides the payload — the
             # user's proventos.png pastels (solid bg + dark text), one
             # entry per type_key, straight from the color registry.

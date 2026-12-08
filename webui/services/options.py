@@ -1451,36 +1451,34 @@ class OptionsService:
         sections[-1]["chart_height"] = 375
 
         # ── the histórico table (newest first, sortable) ──────────────
-        # [v2.1.15.7] TWO CELL CONTRACTS JOIN (the user's asks):
-        # (a) the DATA column carries, under each date, the day's n of
-        #     CALLS (green) and n of PUTS (red) — the opcounts cell;
-        # (b) the BANDA ±2σ column folds UB · LB onto two wrapped
-        #     lines — the old single nowrap "30,70 · 28,30" cell was the
-        #     widest on the table and pushed itself (and the page's
-        #     right edge) out of the viewport.
+        # [v2.1.15.8] THE USER'S CORRECTED ASKS (over the .7 read):
+        # (a) the DATA column is the PLAIN date again — the counts the
+        #     .7 round folded under it were NOT asked ("i didnt ask to
+        #     add number of calls and number of puts on data column -
+        #     remove what you added"); the day's counts live in their
+        #     OWN columns, and
+        # (b) THOSE wear the colors — Nº CALLS green, Nº PUTS red (the
+        #     {cls} value cell paints the number client-side);
+        # (c) the BANDA ±2σ cell folds UB · LB onto two lines but
+        #     RIGHT-ALIGNED with correct spacing (the .7 fold rode the
+        #     red-flags detail cell's left-align + 240px min-width —
+        #     "i said that last column is out of bounds of the table,
+        #     align right but correct the spacing") — the band cell
+        #     contract (op-band-cell) wraps without the min-width.
         hist_rows = []
         for r in reversed(rows):
             hist_rows.append([
-                {
-                    "text": _fmt_date(r["date"]),
-                    "sort": r["date"],
-                    "opcounts": {"calls": format_int(r["call_count"]),
-                                 "puts": format_int(r["put_count"])},
-                    "tooltip": (
-                        f"{_fmt_date(r['date'])} — {r['call_count']} "
-                        f"séries de calls e {r['put_count']} de puts "
-                        "com posição aberta neste snapshot."),
-                },
+                _fmt_date(r["date"]),
                 format_brl(r["close"]) if r["close"] else "-",
-                format_int(r["call_count"]),
+                {"text": format_int(r["call_count"]), "cls": "val-pos"},
                 format_brl(r["call_pmc"]) if r["call_pmc"] else "-",
-                format_int(r["put_count"]),
+                {"text": format_int(r["put_count"]), "cls": "val-neg"},
                 format_brl(r["put_pmc"]) if r["put_pmc"] else "-",
                 format_value(r["ratio"], "ratio"),
                 format_brl(r["diff"]) if r["diff"] is not None else "-",
                 {
-                    "lines": [f"UB {format_brl(r['ub'])}",
-                              f"LB {format_brl(r['lb'])}"],
+                    "band": [f"UB {format_brl(r['ub'])}",
+                             f"LB {format_brl(r['lb'])}"],
                     "tooltip": ("Banda ±2σ: média dos últimos 20 "
                                 "fechamentos ± 2 desvios-padrão "
                                 "(populacional) — UB = média + 2σ, "
@@ -1497,13 +1495,13 @@ class OptionsService:
             hist_rows,
             description=(
                 "Uma linha por dia de snapshot no derivatives.db (mais "
-                "recentes primeiro); a coluna Data carrega embaixo de "
-                "cada data o nº de séries de CALLS (verde) e de PUTS "
-                "(vermelho) do dia. Strike (C) = strike médio COMPOSTO "
-                "— Σ(strike × posições) / Σ(posições); Razão = nº de "
+                "recentes primeiro); a coluna Nº CALLS (verde) e a Nº "
+                "PUTS (vermelho) carregam as contagens de séries do "
+                "dia. Strike (C) = strike médio COMPOSTO — "
+                "Σ(strike × posições) / Σ(posições); Razão = nº de "
                 "séries calls / puts; Banda = média 20 pregões ± 2 "
-                "desvios (UB · LB, em duas linhas). Clique nos "
-                "cabeçalhos para ordenar."
+                "desvios (UB · LB, em duas linhas à direita). Clique "
+                "nos cabeçalhos para ordenar."
                 + (" " + note if note else "")
             ),
         )

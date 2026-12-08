@@ -717,10 +717,14 @@ def test_bench_cdi_grows_prefseries_flows_from_the_series_start(svc, monkeypatch
                         lambda s, e: (fake_cdi, {"source": "sgs-diária"}))
     # the ledger the benchmark math reads: the SAME Jan 2 aporte —
     # BEFORE the CDI series' first day (Mar 2)
+    # [v2.1.15.8] the lambda takes the today kwarg performance_report
+    # now hands down (openai P3 #2 — one date per request).
     monkeypatch.setattr(
         pp, "cash_ledger",
-        lambda scope: {"implicit": {}, "movements": [
-            {"date": "2026-01-02", "amount": 500.0, "kind": "deposit"}],
+        lambda scope, offline=False, today=None: {"implicit": {},
+            "movements": [
+                {"date": "2026-01-02", "amount": 500.0,
+                 "kind": "deposit"}],
             "balance_at": lambda d: 500.0,
             "balance_today": 500.0,
             "totals": {"dividends": 0.0},
@@ -2090,54 +2094,100 @@ class TestV2115IntradayDiario:
         assert any("ainda não abriu no pregão de hoje" in n
                    for n in rep["notes"])
 
-    def test_the_session_close_extends_under_us_dst(self):
-        """[v2.1.15.2] DYNAMIC CLOSE — when the US is in DST (the
-        March→November window) B3 extended its regular session to 18:00;
-        the close bound catches the 18:00 closing-auction stamp. The
-        standard window stayed 17:05.
-        [v2.1.15.7] openai P2 #2 (B3-verified) — THE PERMANENT EXTENDED
-        SESSION: from 3 Nov 2026 the cash-equity session is 10:00–17:55
-        + closing call to 18:00 on EVERY weekday (the US-DST split is
-        obsolete); dates before it keep the historical behavior."""
+    def test_the_session_grades_read_the_verified_chronology(self):
+        """[v2.1.15.8] THE GRADE PERIOD TABLE (openai P2 #1 + deepseek
+        F1/F2 + mistral F1/F2 — the .7 "permanent extended session" was
+        the code's own assumption, and its pre-Nov-2026 branch had the
+        direction INVERTED): the source-verified chronology —
+        · before 9 Mar 2025: 10:00–17:55 + call 18:00, year-round;
+        · the 2025/2026 US-DST windows (9 Mar–2 Nov 2025, 9 Mar–2 Nov
+          2026): SHORTENED to 10:00–16:55 + call 17:00 (the NY close
+          rides 17:00 BRT while the US is in DST; the old code read
+          "US DST ⇒ extended 18:00" — mistral F2's 2026-10-30 proof);
+        · from 3 Nov 2026 (Ofício 050/2026-VNC): back to 10:00–17:55 +
+          call 18:00."""
         from webui.services.portfolio_perf import _session_bounds
-        # 2026-12-07 is AFTER 3 Nov 2026 → the permanent extended
-        # session: bound 18:00 (the closing call's stamp), label 17:55.
-        o, c, lbl = _session_bounds("2026-12-07")
-        assert (o, c, lbl) == ("10:00", "18:00", "10:00–17:55")
-        # July 2026 (before the change) = US DST → 18:05, unchanged.
-        o, c, lbl = _session_bounds("2026-07-15")
-        assert (o, c, lbl) == ("10:00", "18:05", "10:00–18:00")
-        # 2026-10-15: still the DST window, still before the change.
-        o, c, lbl = _session_bounds("2026-10-15")
-        assert (o, c, lbl) == ("10:00", "18:05", "10:00–18:00")
-        # a garbled date falls back to today's clock (never raises)
-        o, c, lbl = _session_bounds("not-a-date")
-        assert o == "10:00" and c in ("17:05", "18:00", "18:05")
+        # the long-standing grade (before the 2025 seasonal shortening)
+        assert _session_bounds("2024-11-15") == ("10:00", "18:00",
+                                                 "10:00–17:55")
+        # the 2025 US-DST window: shortened through 2 Nov 2025 (a
+        # Sunday — B3 returned to extended on Monday 3 Nov 2025)
+        assert _session_bounds("2025-03-08") == ("10:00", "18:00",
+                                                 "10:00–17:55")
+        assert _session_bounds("2025-03-09") == ("10:00", "17:00",
+                                                 "10:00–16:55")
+        assert _session_bounds("2025-11-02") == ("10:00", "17:00",
+                                                 "10:00–16:55")
+        assert _session_bounds("2025-11-03") == ("10:00", "18:00",
+                                                 "10:00–17:55")
+        # the 2026 US-DST window (mistral F1: "between 9/3 and 2/11/2026
+        # it was SHORTENED") — July 2026 was the .7 round's headline
+        # INVERSION (it pinned 18:05 there).
+        assert _session_bounds("2026-03-09") == ("10:00", "17:00",
+                                                 "10:00–16:55")
+        assert _session_bounds("2026-07-15") == ("10:00", "17:00",
+                                                 "10:00–16:55")
+        assert _session_bounds("2026-10-30") == ("10:00", "17:00",
+                                                 "10:00–16:55")
+        assert _session_bounds("2026-11-02") == ("10:00", "17:00",
+                                                 "10:00–16:55")
+        # [v2.1.15.8] deepseek F3 — the garbled-date fallback resolves
+        # to ONE deterministic schedule (today's own grade), never a
+        # three-way answer.
+        from webui.services.portfolio_perf import _brazil_today
+        want = _session_bounds(_brazil_today().isoformat())
+        assert _session_bounds("not-a-date") == want
+        assert _session_bounds("") == want
 
-    def test_the_permanent_extended_session_starts_on_2026_11_03(self):
+    def test_the_oficio_grade_starts_on_2026_11_03(self):
         """[v2.1.15.7] openai P2 #2 — the schedule's effective date: B3's
-        notice moved the cash-equity session to 10:00–17:55 (call to
-        18:00) from 3 Nov 2026 — the day BEFORE it read the old
-        non-DST 17:05 (US DST ended 1 Nov 2026)."""
+        Ofício Circular 050/2026-VNC moved the cash-equity session to
+        10:00–17:55 (call to 18:00) from 3 Nov 2026 — the day before it
+        still read the shortened US-DST grade (the Ofício's own date;
+        the US DST had ended 1 Nov but B3 kept the shortened grade
+        through Monday 2 Nov).
+        [v2.1.15.8] the grade from 15 Mar 2027 on is the PRESS-EXPECTED
+        seasonal tail (deepseek F1's sources: Valor, Diário do Mercado,
+        Jornal da Orla — the Nov/2026 extension is this winter's
+        grade, with the shortened 16:55/17:0 expected back when the US
+        enters DST on 14 Mar 2027); one line in _B3_SESSION_GRADES
+        corrects it when B3 publishes the 2027 notice."""
         from webui.services.portfolio_perf import _session_bounds
-        # Nov 2 2026 (a Monday): before the change, US DST already over
-        # → the old standard 17:05.
-        assert _session_bounds("2026-11-02") == ("10:00", "17:05",
-                                                "10:00–17:00")
-        # Nov 3 2026 (a Tuesday): the NEW permanent schedule.
+        assert _session_bounds("2026-11-02") == ("10:00", "17:00",
+                                                 "10:00–16:55")
         assert _session_bounds("2026-11-03") == ("10:00", "18:00",
-                                                "10:00–17:55")
-        # every later year reads the new schedule (US DST is moot).
-        assert _session_bounds("2027-07-15") == ("10:00", "18:00",
-                                                "10:00–17:55")
+                                                 "10:00–17:55")
+        assert _session_bounds("2026-12-07") == ("10:00", "18:00",
+                                                 "10:00–17:55")
+        # the expected revert: the last Ofício-era day (Sat 13 Mar
+        # 2027) reads extended; the first business day after the 2027
+        # US-DST start (Mon 15 Mar) reads the shortened grade.
+        assert _session_bounds("2027-03-13") == ("10:00", "18:00",
+                                                 "10:00–17:55")
+        assert _session_bounds("2027-03-15") == ("10:00", "17:00",
+                                                 "10:00–16:55")
+        assert _session_bounds("2027-07-15") == ("10:00", "17:00",
+                                                 "10:00–16:55")
+        # the seasonal tail's own November return: the US leaves DST on
+        # 7 Nov 2027 — Friday 5 Nov still shortened, Monday 8 Nov back
+        # to extended.
+        assert _session_bounds("2027-11-05") == ("10:00", "17:00",
+                                                 "10:00–16:55")
+        assert _session_bounds("2027-11-08") == ("10:00", "18:00",
+                                                 "10:00–17:55")
+        # a January date (US standard time) reads extended either way
         assert _session_bounds("2030-01-15") == ("10:00", "18:00",
-                                                "10:00–17:55")
+                                                 "10:00–17:55")
 
     def test_ash_wednesday_opens_at_13(self):
         """[v2.1.15.7] openai P2 #3 (B3-verified) — Quarta-feira de
         Cinzas opens at 13:00 (pre-open 12:45): the morning reads
-        CLOSED, the afternoon trades the (new) full 13:00–17:55 window,
-        and the label names the special session."""
+        CLOSED, the afternoon trades the full window.
+        [v2.1.15.8] openai's MISSING afternoon-close pin: Cinzas 2026
+        rides the winter (extended) grade — 13:00–17:55 with the
+        closing call to 18:00 — where the .7 code applied the inverted
+        legacy close (13:00–17:05) and the dot read CLOSED at 17:30
+        with the afternoon bars dropped."""
         from datetime import datetime as _dt
         import webui.services.portfolio_perf as pp
 
@@ -2149,12 +2199,26 @@ class TestV2115IntradayDiario:
                            raising=True)
                 return pp.b3_session_state()
 
-        # 2026-02-18 is a Cinzas BEFORE the extension → 13:00–17:00.
+        # 2026-02-18 is a Cinzas on the EXTENDED grade → 13:00–17:55 +
+        # call to 18:00 (the .7 bug: 13:00–17:00 · Cinzas).
         assert _at("2026-02-18", "11:00")["b3_open"] is False
         st = _at("2026-02-18", "14:00")
         assert st["b3_open"] is True
-        assert "13:00" in st["b3_label"] and "Cinzas" in st["b3_label"]
-        # 2027-02-10 is a Cinzas AFTER the extension → 13:00–17:55.
+        assert st["b3_label"].startswith("13:00–17:55 · Cinzas")
+        # the afternoon close itself (openai's gap): 17:30 still open,
+        # the closing call runs to 18:00, 18:01 closed.
+        assert _at("2026-02-18", "17:30")["b3_open"] is True
+        assert _at("2026-02-18", "17:58")["b3_open"] is True
+        assert _at("2026-02-18", "18:01")["b3_open"] is False
+        # a Cinzas on the long-standing grade (2025-03-05 — the 2025
+        # shortening only began 9 Mar): the late open rides the DAY's
+        # grade (extended, 13:00–17:55). No table Cinzas ever lands
+        # inside a shortened window — they fall Feb/early-March, the
+        # shortened grades open mid-March — so the "grade follows the
+        # calendar" rule pins on the era, not a special Cinzas close.
+        assert _at("2025-03-05", "14:00")["b3_label"].startswith(
+            "13:00–17:55 · Cinzas")
+        # 2027-02-10 is a Cinzas AFTER the Ofício → 13:00–17:55.
         assert _at("2027-02-10", "11:00")["b3_open"] is False
         st = _at("2027-02-10", "14:00")
         assert st["b3_open"] is True
@@ -2179,43 +2243,76 @@ class TestV2115IntradayDiario:
     def test_the_dst_edges_read_the_exact_transition_days(self):
         """[v2.1.15.3] deepseek 4 — the DST window must read the EXACT
         transition days (2nd Sunday of March → 1st Sunday of November),
-        never a month bucket: a month-based check would be wrong on
-        Mar 1–13 (still EST) and Nov 1–6 (still EDT, the years the
-        first Sunday falls late). 2027's vectors pinned both edges.
-        [v2.1.15.7] 2027 is beyond the permanent extended session
-        (2026-11-03), so the DST edges are pinned on 2026 — the last
-        year the split existed."""
+        never a month bucket.
+        [v2.1.15.8] deepseek F2 — THE 2027 VECTORS ARE BACK: the .7
+        round moved the DST-edge pins to 2026 *because* the code
+        assumed the Nov-2026 grade was permanent — the exact-transition
+        edge now lives on both the shortened 2026 window AND the
+        seasonal 2027+ tail (the revert's first year)."""
         from webui.services.portfolio_perf import _session_bounds
-        # 2026: Mar 1 is a SUNDAY — the 2nd Sunday is Mar 8.
-        # Feb 28 (a Saturday) is still EST → the standard 17:05 close.
-        assert _session_bounds("2026-02-28")[1] == "17:05"
-        assert _session_bounds("2026-03-07")[1] == "17:05"
-        # the transition day itself (Mar 8) → the extended 18:05 close.
-        assert _session_bounds("2026-03-08")[1] == "18:05"
-        # 2026: the 1st Sunday of November is Nov 1 — Oct 31 (a
-        # Saturday) is still EDT → 18:05; Nov 1 (DST over, but still
-        # BEFORE the 11-03 change) → back to 17:05.
-        assert _session_bounds("2026-10-31")[1] == "18:05"
-        assert _session_bounds("2026-11-01")[1] == "17:05"
+        # 2026: the 2nd Sunday of March is Mar 8 — but B3's reduction
+        # began on the FIRST BUSINESS DAY after it (Mon Mar 9; the US
+        # clock changed Sunday, the grade changed Monday). Feb 28 (a
+        # Saturday) still reads the winter extended grade.
+        assert _session_bounds("2026-02-28")[1] == "18:00"
+        assert _session_bounds("2026-03-08")[1] == "18:00"
+        assert _session_bounds("2026-03-09")[1] == "17:00"
+        # the 1st Sunday of November 2026 is Nov 1 — the shortened
+        # grade ran through Mon Nov 2 (the Ofício's Nov 3 boundary).
+        assert _session_bounds("2026-10-31")[1] == "17:00"
+        assert _session_bounds("2026-11-01")[1] == "17:00"
+        assert _session_bounds("2026-11-02")[1] == "17:00"
+        assert _session_bounds("2026-11-03")[1] == "18:00"
+        # 2027 (the expected-revert tail): US DST starts Sun Mar 14 —
+        # the shortened grade lands Mon Mar 15; US DST ends Sun Nov 7 —
+        # extended is back Mon Nov 8.
+        assert _session_bounds("2027-03-13")[1] == "18:00"
+        assert _session_bounds("2027-03-14")[1] == "18:00"
+        assert _session_bounds("2027-03-15")[1] == "17:00"
+        assert _session_bounds("2027-11-05")[1] == "17:00"
+        assert _session_bounds("2027-11-07")[1] == "18:00"
+        assert _session_bounds("2027-11-08")[1] == "18:00"
 
-    def test_the_dst_extended_session_admits_the_18h_bar(self, svc,
-                                                          monkeypatch):
-        """[v2.1.15.2] the dynamic close — a July session (US DST) admits
-        an 18:00-stamped bar that the standard 17:05 bound would drop."""
+    def test_the_grade_bound_admits_the_call_stamp_not_the_after_market(
+            self, svc, monkeypatch):
+        """[v2.1.15.2] the dynamic close — a session on the CURRENT
+        (Ofício) grade admits the closing call's 18:00-stamped bar that
+        an after-market 18:10 bar must not ride; a July-2026 session
+        (the shortened US-DST grade) clamps at the 17:00 call end —
+        the .7 code pinned the INVERSE here (18:00 in July, mistral
+        F2/openai P2 #1's finding)."""
         series = self._series()
-        # move the whole session to a July date (US DST → close 18:05)
+        # [v2.1.15.8] the current grade: 18:00 in, 18:10 out.
         for tk in ("PETR4.SA", "VALE3.SA", "^BVSP", "^GSPC"):
             s = dict(series[tk])
-            s["date"] = "2026-07-15"
-            s["times"] = ["10:00", "10:15", "17:45", "18:00"]
+            s["date"] = "2026-12-07"
+            s["times"] = ["10:00", "10:15", "17:45", "18:00", "18:10"]
             s["closes"] = [s["closes"][0], s["closes"][1],
-                           s["closes"][-1], s["closes"][-1]]
+                           s["closes"][-1], s["closes"][-1],
+                           s["closes"][-1]]
             series[tk] = s
         rep = self._report(svc, monkeypatch, series)
         assert rep["ok"]
-        # the 18:00 bar rides the grid (the DST-extended close admits it)
         assert "18:00" in rep["chart"]["labels"]
-        assert rep["session_label"] == "10:00–18:00"
+        assert "18:10" not in rep["chart"]["labels"]
+        assert rep["session_label"] == "10:00–17:55"
+        # the shortened 2026 grade: the same bars on a July date clamp
+        # at the 17:00 call end — the 17:45/18:00 bars stay OUT.
+        series = self._series()
+        for tk in ("PETR4.SA", "VALE3.SA", "^BVSP", "^GSPC"):
+            s = dict(series[tk])
+            s["date"] = "2026-07-15"
+            s["times"] = ["10:00", "10:15", "17:00", "17:45", "18:00"]
+            s["closes"] = [s["closes"][0], s["closes"][1],
+                           s["closes"][-1], s["closes"][-1],
+                           s["closes"][-1]]
+            series[tk] = s
+        rep = self._report(svc, monkeypatch, series)
+        assert rep["ok"]
+        assert "17:00" in rep["chart"]["labels"]
+        assert "17:45" not in rep["chart"]["labels"]
+        assert "18:00" not in rep["chart"]["labels"]
+        assert rep["session_label"] == "10:00–16:55"
 
     # ── [v2.1.15.3] THE ALWAYS-ON TWIN + FAIL-CLOSED-BOOK ROUND ─────────────
 
@@ -3040,3 +3137,104 @@ class TestV21157Round:
         rep2 = pp.intraday_report("all")
         assert rep2.get("empty") == "no_users"
         assert rep2["b3_open"] is True
+
+
+class TestV21158RegistryGuard:
+    """[v2.1.15.8] openai P3 #3 / mistral F4 — the memo lock registry's
+    guarded prune + the identity recheck: the .7 prune ran unlocked (a
+    concurrent setdefault during the .items() iteration raised
+    RuntimeError; a handed-out-but-not-acquired lock read as idle and
+    got pruned, so two arrivals walked the same key concurrently)."""
+
+    def _armed(self, svc, monkeypatch):
+        import webui.services.portfolio as pfmod
+        import webui.services.portfolio_perf as pp
+        pp._LIVEHIST_MEMO.clear()
+        pp._LIVEHIST_MEMO_LOCKS.clear()
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        return pp
+
+    def test_a_concurrent_hammer_over_many_keys_never_raises(self, svc,
+                                                             monkeypatch):
+        """40 threads over 40 distinct scopes (past the 24-entry prune
+        threshold) — every registry mutation/iteration rides the guard
+        now, so the hammer that raised 'dictionary changed size during
+        iteration' on the .7 prune answers every request cleanly and
+        leaves the registries bounded."""
+        import threading
+        pp = self._armed(svc, monkeypatch)
+        errs: list[BaseException] = []
+        oks: list[bool] = []
+        lock = threading.Lock()
+
+        def _hit(i: int) -> None:
+            try:
+                for _ in range(3):
+                    rep = pp.live_history_report(f"account:hammer{i}")
+                    with lock:
+                        oks.append(bool(rep.get("ok")))
+            except BaseException as e:      # pragma: no cover — the bug
+                with lock:                  # this test kills
+                    errs.append(e)
+
+        threads = [threading.Thread(target=_hit, args=(i,))
+                   for i in range(40)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=60)
+        assert not errs, errs
+        assert oks and all(oks)
+        # the prunes ran (40 keys > the 24 threshold) and the
+        # registries stay bounded
+        assert len(pp._LIVEHIST_MEMO_LOCKS) <= 40
+        pp._LIVEHIST_MEMO.clear()
+        pp._LIVEHIST_MEMO_LOCKS.clear()
+
+    def test_the_identity_recheck_keeps_single_flight(self, svc,
+                                                      monkeypatch):
+        """The recheck loop must not break the contract it guards: ten
+        concurrent COLD requests on ONE key walk the year exactly once
+        (the waiters serve the first walker's memo) — and the walk
+        always proceeds under the registry's canonical lock."""
+        import threading
+        pp = self._armed(svc, monkeypatch)
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-12-01")
+        _fake_prices(monkeypatch, {
+            "PETR4": [("2026-11-27", 10.0), ("2026-12-01", 10.0),
+                      ("2026-12-02", 11.0)],
+        })
+        real_walk = pp._live_history_walk
+        calls = {"n": 0}
+        calls_lock = threading.Lock()
+
+        def _counting_walk(scope: str, today: str):
+            with calls_lock:
+                calls["n"] += 1
+            return real_walk(scope, today)
+
+        monkeypatch.setattr(pp, "_live_history_walk", _counting_walk)
+        results: list[dict] = []
+        res_lock = threading.Lock()
+        start = threading.Barrier(10)
+
+        def _hit() -> None:
+            start.wait(timeout=30)
+            rep = pp.live_history_report("all")
+            with res_lock:
+                results.append(rep)
+
+        threads = [threading.Thread(target=_hit) for _ in range(10)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=60)
+        # ONE walk for ten cold concurrent requests — single-flight
+        # survives the registry guard + the identity recheck.
+        assert calls["n"] == 1
+        assert len(results) == 10
+        assert all(r.get("ok") for r in results)
+        pp._LIVEHIST_MEMO.clear()
+        pp._LIVEHIST_MEMO_LOCKS.clear()

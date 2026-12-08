@@ -210,8 +210,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=145" in _BASE
-    assert "app.css?v=145" in _BASE
+    assert "app.js?v=146" in _BASE
+    assert "app.css?v=146" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -299,7 +299,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=145" in base and "app.css?v=145" in base
+    assert "app.js?v=146" in base and "app.css?v=146" in base
     assert "v1.28.6" in base
 
 
@@ -660,7 +660,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=145" in base and "app.css?v=145" in base
+    assert "app.js?v=146" in base and "app.css?v=146" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1173,8 +1173,8 @@ def test_static_version_bumped():
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=145" in base
-    assert "app.js?v=145" in base
+    assert "app.css?v=146" in base
+    assert "app.js?v=146" in base
     assert "?v=102" not in base
 
 
@@ -1604,8 +1604,7 @@ def test_the_v21157_subtab_url_and_round_pins():
     "make subtabs 📈 Curva, 🧮 Atribuição — URLs as well"), the popstate
     same-level repaint (F1 — Back across the LIVE subtab URLs left the
     DOM on the old pane), the ⭐ cards' position survival + session
-    label, the LIVE family's tall charts, and the Opções Histórico's
-    opcounts Data column."""
+    label, and the LIVE family's tall charts."""
     import re
     # the subtab slugs join the URL contract
     for slug in ("'evolucao-curva'", "'evolucao-atribuicao'"):
@@ -1613,7 +1612,11 @@ def test_the_v21157_subtab_url_and_round_pins():
     # the perftab click pushes its slug (curva → the canonical bare
     # evolucao, the same convention the main pill bar uses)
     assert ("var slug = pt === 'attr' ? 'evolucao-atribuicao'" in _JS)
-    assert ("(pt === 'live' ? 'evolucao-live' : 'evolucao')" in _JS)
+    # [v2.1.15.8] mistral F3 — the LIVE handoff keeps the CURRENT
+    # subtab's slug (the bare evolucao-live push was lossy: a reload
+    # from Anual landed on Diário)
+    assert ("(st.liveTab === 'anual' ? 'evolucao-live-anual'" in _JS)
+    assert ("st.liveTab === 'mensal' ? 'evolucao-live-mensal'" in _JS)
     # readView arms the perf sub for the new slugs
     assert "root.setAttribute('data-perfsub', 'attr')" in _JS
     assert "root.setAttribute('data-perfsub', 'curva')" in _JS
@@ -1632,8 +1635,35 @@ def test_the_v21157_subtab_url_and_round_pins():
     # a fully-EOD book (deepseek #4)
     assert "{ macro: 0, ticker: 0, ranking: 0, alert: 0, star: 0 }" in _JS
     assert "valEsc(card.gain_lbl || 'hoje')" in _JS
-    # the Opções Histórico's DATA column — the opcounts cell (the
-    # numbers colored green/red client-side)
-    assert "cell.opcounts" in _JS
-    assert "</span> calls · <span class=\"val-neg\">" in _JS
-    assert ' data-sort-value="' in _JS
+
+
+def test_the_v21158_round_pins():
+    """[v2.1.15.8] the client-side contract of the round: the Opções
+    Histórico's corrected asks (the plain Data column — the .7 counts
+    fold removed; the Nº Calls green / Nº Puts red {cls} value cells;
+    the right-aligned two-line Banda ±2σ band cell), the Proventos
+    Histórico's source pills (mistral's v2.1.7 review — the roadmap's
+    "Source filter on the company Histórico"), and the LIVE handoff's
+    subtab-keeping push."""
+    # the BAND cell — op-band-cell renders the two right-aligned lines
+    # (the .7 fold rode rf-lines-cell's left-align + 240px min-width)
+    assert "cell.band" in _JS
+    assert "op-band-cell" in _JS
+    assert ".val-table td.op-band-cell" in _CSS
+    assert "white-space: normal" in _CSS.split(
+        ".val-table td.op-band-cell")[1]
+    # the CLS value cells — the colored-span contract with the
+    # safe-vocabulary guard (the .7 opcounts branch is GONE; the
+    # delta branch keeps its own data-sort-value writer)
+    assert "cell.opcounts" not in _JS
+    assert "/^[a-zA-Z0-9 _-]+$/.test(String(cell.cls))" in _JS
+    # the SOURCE pills — data-prov-source + the filter + the label
+    assert "data-prov-source" in _JS
+    assert "(e.source || 'b3') !== st.source" in _JS
+    assert "data.source_counts" in _JS
+    assert "prov-source-label" in _JS and ".prov-source-label" in _CSS
+    # the source pills ride only when BOTH sources have rows
+    assert "if (sc.b3 && sc.ddm)" in _JS
+    # the state carries the source (both the saved-sort and default
+    # paths)
+    assert "source: 'all'" in _JS

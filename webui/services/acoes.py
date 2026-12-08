@@ -194,34 +194,36 @@ def _stocks() -> list[dict[str, Any]] | None:
     return stocks or None
 
 
-def _area_datasets(snap: dict[str, Any], series: list[list[Any]],
-                   ) -> list[dict[str, Any]]:
-    """One filled dataset per price range, lowest prices at the bottom.
-
-    ``series`` is [date][range] (the distribution_snapshots shape);
-    Chart.js needs [range][date] — transposed here. Chart.js stacks
-    dataset 0 at the BOTTOM, so the palette order (lowest range first)
-    puts the red/pink low-price bands at the bottom, the reference
-    chart's layout.
+def _grouped_area_datasets(snap: dict[str, Any],
+                           dates: list[str]) -> list[dict[str, Any]]:
+    """[v2.1.15.8] The % do Total area chart rides the TABLE's 16
+    grouped faixas (max "≥ 100"), not the raw 26-range palette (whose
+    BDR-overflow bins top at "≥ 5.000") — the user's corrected ask:
+    "i asked to the legend and data for chart Evolução da Distribuição
+    — % do Total ... to be like chart Evolução — % por Faixa where the
+    max is >=100". The same _GROUP_SPECS buckets + the same grouped
+    colors the horizontal twin rides, so the two charts answer one
+    legend family (cheap at the bottom, the ≥ 100 tail one band); the
+    shares still sum to exactly 100.00 per date (_grouped_shares).
     """
-    by_range = [
-        [day[r] for day in series] for r in range(len(snap["ranges"]))
+    by_group = [
+        [_grouped_shares(snap["counts"][i], snap["totals"][i])[gi]
+         for i in range(len(dates))]
+        for gi in range(len(_GROUP_SPECS))
     ]
-    # [v2.0.7] the dataset/legend label is the NUMERIC range only
-    # ('2–5', never '2–5 — Baixa') — the legend is a color box + the
-    # range, nothing else (the user's ask).
     return [
         {
-            "label":           _compact(rng["label"]),
+            "label":           _GROUP_SPECS[gi][0].replace("R$ ", ""),
             "data":            row,
-            "backgroundColor": rng["color"],
-            "borderColor":     rng["color"],
+            "backgroundColor": color,
+            "borderColor":     color,
             "borderWidth":     0,
             "fill":            True,
             "pointRadius":     0,
             "tension":         0.2,
         }
-        for rng, row in zip(snap["ranges"], by_range)
+        for gi, (row, color) in enumerate(zip(by_group,
+                                              _GROUP_CHART_COLORS))
     ]
 
 
@@ -669,7 +671,11 @@ class AcoesService:
         if n >= 2:
             sections.append(_evolution_chart(
                 "Evolução da Distribuição — % do Total",
-                _area_datasets(snap, snap["shares"]),
+                # [v2.1.15.8] the GROUPED 16-faixa family — the same
+                # legend + data basis as the % por Faixa twin below
+                # (max "≥ 100"), not the raw 26-range palette (the
+                # user's corrected ask: the legend topped at "≥ 5.000").
+                _grouped_area_datasets(snap, dates),
                 dates, "% do total", "%",
                 description=(
                     f"A fatia de cada faixa de preço no total de ações, "
@@ -679,9 +685,11 @@ class AcoesService:
                     "ao tempo entre sincronizações) — as faixas somam 100% "
                     "em cada data (área 100% empilhada, as faixas baixas "
                     "embaixo: vermelho/rosa → amarelo/verde → azul, a "
-                    "paleta da Visão Geral). Passe o mouse para ler a "
-                    "faixa mais próxima; use a barra de período para "
-                    "filtrar."
+                    "paleta da Visão Geral). A MESMA família de faixas do "
+                    "gráfico Evolução — % por Faixa e da tabela (16 "
+                    "faixas, a cauda ≥ R$ 100 agrupada). Passe o mouse "
+                    "para ler a faixa mais próxima; use a barra de "
+                    "período para filtrar."
                 ),
                 y_max=100,
             ))

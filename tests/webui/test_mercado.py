@@ -1046,32 +1046,38 @@ def test_acoes_evolution_legend_and_distribution_table(monkeypatch):
         labels = [ds["label"] for ds in ch["chart_data"]["data"]["datasets"]]
         assert "Penny" not in " ".join(labels)
         assert "Baixa" not in " ".join(labels)
-        if ch.get("chart_data", {}).get("options", {}).get("indexAxis") == "y":
-            # [v2.0.9] the HORIZONTAL composition chart (the uploaded
-            # evolucao.png style): the 16 GROUPED ranges, the ≥ 100 tail
-            # under one label.
-            assert labels[0] == "< 1" and labels[2] == "2–5"
-            assert labels[-1] == "≥ 100"
-        else:
-            # the vertical % chart keeps the palette's own labels
-            # ([v2.0.12] the BDR-overflow round grew the tail — the
-            # last band is now the violet X ≥ 5.000 BDR extrema)
-            assert labels[0] == "< 1" and labels[2] == "2–5"
-            assert labels[-1] == "≥ 5.000"
-            assert labels[-2] == "2.500–5.000"
-            assert labels[-3] == "1.000–2.500"
+        # [v2.1.15.8] BOTH evolution charts ride the 16 GROUPED faixas
+        # (the user's corrected ask: the % do Total's legend/data "to be
+        # like chart Evolução — % por Faixa where the max is >=100" —
+        # the .7 vertical chart kept the raw 26-range palette whose
+        # BDR-overflow bins topped at "≥ 5.000").
+        assert labels[0] == "< 1" and labels[2] == "2–5"
+        assert labels[-1] == "≥ 100"
+        assert len(labels) == 16
 
     # the KPI reads the numeric form
     by_label = {k["label"]: k for k in d["kpis"]}
     assert by_label["Faixa Mais Comum — Hoje"]["value"] == "R$ 2–5"
 
+    # [v2.1.15.8] the vertical % chart's DATA rides the grouped shares
+    # too: snapshot 2 (0.99 / 3.00 / 3.50 / 60 / 400) reads 20% < 1,
+    # 40% 2–5, 20% 60–70 (the bins are lower-inclusive — 60.0 is the
+    # NEXT bin's open), 20% ≥ 100 — the same basis the horizontal twin
+    # carries.
+    vert = [ch for ch in charts
+            if ch.get("chart_data", {}).get("options", {})
+            .get("indexAxis") != "y"][0]
+    vds = {ds["label"]: ds for ds in
+           vert["chart_data"]["data"]["datasets"]}
+    assert vds["< 1"]["data"] == [100.0, 20.0]
+    assert vds["2–5"]["data"] == [0.0, 40.0]
+    assert vds["60–70"]["data"] == [0.0, 20.0]
+    assert vds["≥ 100"]["data"] == [0.0, 20.0]
+
     # [v2.1.15.7] the vertical % chart pins its y-axis 0–100 EXPLICITLY
     # (the user's ask: "display up to 100 like Evolução — % por Faixa")
     # — max, min AND beginAtZero, the same contract the horizontal
     # twin's value axis carries.
-    vert = [ch for ch in charts
-            if ch.get("chart_data", {}).get("options", {})
-            .get("indexAxis") != "y"][0]
     y = vert["chart_data"]["options"]["scales"]["y"]
     assert y["max"] == 100
     assert y["min"] == 0
