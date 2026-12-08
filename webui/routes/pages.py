@@ -427,7 +427,13 @@ _CARTEIRA_VIEW_SLUGS: dict[str, str] = {
     "alocacao": "alloc",
     # [v2.1.15] the 📅 Diário deep link — a SUBTAB of Evolução
     # (evolucao/diario opens the perf view with st.perfTab armed).
-    "evolucao-diario": "perf:diario",
+    # [v2.1.15.4] the 🔴 LIVE family — the Diário subtab grew into
+    # Anual - Mensal - Diário (the user's ask); the legacy evolucao-
+    # diario slug keeps working (it opens LIVE on the Diário pane).
+    "evolucao-diario": "perf:live:diario",
+    "evolucao-live": "perf:live",
+    "evolucao-live-anual": "perf:live:anual",
+    "evolucao-live-mensal": "perf:live:mensal",
 }
 
 
@@ -448,12 +454,15 @@ def carteira_account_view_page(request: Request, account_id: str, view: str):
     if not vid or vid == "positions":
         return RedirectResponse(
             url=f"/webui/carteira/conta/{account_id}", status_code=302)
-    # [v2.1.15] a VIEW:SUBTAB slug (evolucao-diario) — the view rides
-    # the segment and the subtab rides carteira_view's own dash (boot's
-    # readView arms st.perfTab before the perf pane mounts).
-    if ":" in vid:
-        vid, sub = vid.split(":", 1)
-        view = f"{view.split('-')[0]}-{sub}"
+    # [v2.1.15] a VIEW:SUBTAB slug (evolucao-diario) — the subtab rides
+    # carteira_view's own dash (boot's readView arms st.perfTab before
+    # the perf pane mounts).
+    # [v2.1.15.4] the LIVE family's compound slugs (perf:live[:sub]) —
+    # the URL's own slug rides the attribute straight through: every
+    # key of _CARTEIRA_VIEW_SLUGS is already a CART_VIEW_IDS key the
+    # boot resolves (evolucao-diario / evolucao-live / evolucao-live-
+    # anual / evolucao-live-mensal), so no rebuild is needed (the old
+    # single-split could never express the perf:live:anual triple).
     return templates.TemplateResponse(
         request, "pages/carteira.html",
         _ctx(request, active_tab="carteira",

@@ -1796,14 +1796,18 @@ class TestV2115IntradayDiario:
         chart = rep["chart"]
         assert chart["labels"] == ["10:00", "10:15", "10:30"]
         ds = {d["label"]: d for d in chart["datasets"]}
-        # [v2.1.15.1] the daily.png contract: the carteira's day gain
-        # is the COLUMN dataset; the twins are STEPPED AREAS with the
-        # plain labels (no "se aplicado"). [v2.1.15.2] a Carteira
-        # cumulative profit LINE joins the columns.
-        assert set(ds) == {"Carteira (ganho do dia)",
-                           "Carteira (acumulado)", "IBOV", "S&P 500"}
-        assert ds["Carteira (ganho do dia)"]["bar"] is True
-        assert ds["Carteira (acumulado)"]["line"] is True
+        # [v2.1.15.1] the daily.png contract: the twins are STEPPED
+        # AREAS with the plain labels (no "se aplicado").
+        # [v2.1.15.4] the user's ask ("remove carteira (acumulado) and
+        # make carteira (ganho do dia) stteped area like the others"):
+        # the gold COLUMNS + the amber cumulative LINE are RETIRED —
+        # ONE gold stepped area reads the day gain, and the legend order
+        # is Carteira (ganho do dia) → IBOV → S&P 500.
+        assert list(ds) == ["Carteira (ganho do dia)", "IBOV",
+                            "S&P 500"]
+        assert ds["Carteira (ganho do dia)"]["step"] is True
+        assert ds["Carteira (ganho do dia)"]["main"] is True
+        assert "bar" not in ds["Carteira (ganho do dia)"]
         assert ds["IBOV"]["step"] is True
         assert ds["S&P 500"]["step"] is True
         assert "se aplicado" not in " ".join(ds)
@@ -1812,8 +1816,6 @@ class TestV2115IntradayDiario:
         assert profit[1] == pytest.approx(40.0)
         # 10:30: 100×10.4 + 50×20.2 − 2000 = +50
         assert profit[2] == pytest.approx(50.0)
-        # the cumulative line rides the same gain trajectory
-        assert ds["Carteira (acumulado)"]["data"] == profit
         # IBOV applied: (101000/100000 − 1) × 2000 = +20
         assert ds["IBOV"]["data"][1] == pytest.approx(20.0)
         # S&P 500 applied: (5010/5000 − 1) × 2000 = +4
@@ -1886,14 +1888,18 @@ class TestV2115IntradayDiario:
         assert rep["ok"]
         assert rep.get("no_live") is None
         ds = {d["label"]: d for d in rep["chart"]["datasets"]}
-        assert set(ds) == {"Carteira (ganho do dia)",
-                           "Carteira (acumulado)", "IBOV"}
+        assert set(ds) == {"Carteira (ganho do dia)", "IBOV"}
         assert any("S&P 500" in n for n in rep["notes"])
         # the S&P KPI reads "—" (its own honest degrade)
         sp = next(k for k in rep["kpis"]
                   if k["label"] == "S&P 500 (dia)")
         assert sp["value"] == "—"
         assert sp["tone"] == "zero"
+        # [v2.1.15.4] F5 (openai P3) — the DEAD benchmark's tooltip
+        # says the series is UNAVAILABLE (an outage), never "ainda não
+        # abriu" (the waiting-for-open wording belongs to bench_flat)
+        assert "indisponível" in sp["tooltip"]
+        assert "abriu" not in sp["tooltip"]
         # the surviving twin still walks
         assert ds["IBOV"]["data"][1] == pytest.approx(20.0)
 
@@ -1975,15 +1981,20 @@ class TestV2115IntradayDiario:
         rep = self._report(svc, monkeypatch, series)
         assert rep["ok"]
         ds = {d["label"]: d for d in rep["chart"]["datasets"]}
-        # ALL FOUR datasets on the chart — the S&P never vanishes
-        assert set(ds) == {"Carteira (ganho do dia)",
-                           "Carteira (acumulado)", "IBOV", "S&P 500"}
+        # ALL THREE datasets on the chart — the S&P never vanishes
+        # ([v2.1.15.4] deepseek 4 — the flat twin's LABEL names its own
+        # state, so a dashed zero reads "aguarda abertura", never
+        # "flat day")
+        assert set(ds) == {"Carteira (ganho do dia)", "IBOV",
+                           "S&P 500 (aguarda abertura)"}
         # the off-session twin reads a FLAT ZERO (never yesterday's bars)
-        assert ds["S&P 500"]["flat"] is True
-        assert ds["S&P 500"]["data"] == [0.0, 0.0, 0.0]
+        flat = ds["S&P 500 (aguarda abertura)"]
+        assert flat["flat"] is True
+        assert flat["data"] == [0.0, 0.0, 0.0]
         # the on-session IBOV keeps its real applied gains
         assert ds["IBOV"]["data"][1] == pytest.approx(20.0)
-        # the KPI reads "—" (no session to quote a variation from)
+        # the KPI reads "—" (no session to quote a variation from) —
+        # and the FLAT tooltip keeps the waiting-for-open wording
         sp_kpi = next(k for k in rep["kpis"]
                       if k["label"] == "S&P 500 (dia)")
         assert sp_kpi["value"] == "—"
@@ -2069,9 +2080,11 @@ class TestV2115IntradayDiario:
         rep = self._report(svc, monkeypatch, series)
         assert rep["ok"]
         ds = {d["label"]: d for d in rep["chart"]["datasets"]}
-        # the dateless S&P is charted FLAT (present, never paired)
-        assert ds["S&P 500"]["flat"] is True
-        assert ds["S&P 500"]["data"] == [0.0, 0.0, 0.0]
+        # the dateless S&P is charted FLAT (present, never paired) —
+        # [v2.1.15.4] the flat twin's label names its own state
+        flat = ds["S&P 500 (aguarda abertura)"]
+        assert flat["flat"] is True
+        assert flat["data"] == [0.0, 0.0, 0.0]
         assert any("ainda não abriu no pregão de hoje" in n
                    for n in rep["notes"])
 
@@ -2139,7 +2152,10 @@ class TestV2115IntradayDiario:
         session date, the walk has no reference to pair the legs and
         twins against (and the DST window would read TODAY's clock for
         a historical session). The honest state is ``no_session`` —
-        fail-closed, retryable, never a silently-unverifiable chart."""
+        fail-closed, retryable, never a silently-unverifiable chart.
+        [v2.1.15.4] deepseek 2 — the session-INDEPENDENT KPIs (Valor
+        agora from the served closes + Posições) ride the state: the
+        value read survives the failed pairing."""
         series = self._series()
         for tk in ("PETR4.SA", "VALE3.SA"):
             series[tk] = dict(series[tk], date="")
@@ -2149,19 +2165,34 @@ class TestV2115IntradayDiario:
         assert "nenhuma série do livro trouxe a data" in rep["note"]
         # no chart rides the fail-closed state
         assert "chart" not in rep
+        # but the value read survives: 100×10.4 + 50×20.2 = R$ 2.050
+        labels = [k["label"] for k in rep["kpis"]]
+        assert labels == ["Valor agora", "Posições"]
+        assert "2.050" in rep["kpis"][0]["value"]
+        assert rep["kpis"][1]["value"] == "2"
 
-    def test_no_baseline_carries_no_chart_datasets(self, svc, monkeypatch):
+    def test_no_baseline_carries_no_chart_but_keeps_the_value(self,
+                                                              svc,
+                                                              monkeypatch):
         """[v2.1.15.3] deepseek 5 — the tests pinned the no_baseline FLAG
         but not its consequence: a flat-zero Carteira line would read
         "no gain today" when the truth is "no baseline". The state
-        ships NO chart at all."""
+        ships NO chart at all.
+        [v2.1.15.4] deepseek 2 — but the session-independent KPIs STAY:
+        "Valor agora" needs no baseline; blanking it turned a sync gap
+        into an empty page. The KPI family rides the state with its
+        own honest PARTIAL coverage tooltip."""
         series = self._series()
         for tk in ("PETR4.SA", "VALE3.SA"):
             series[tk] = dict(series[tk], prev_close=None)
         rep = self._report(svc, monkeypatch, series)
         assert rep.get("no_baseline") is True
         assert "chart" not in rep
-        assert "kpis" not in rep
+        # the KPIs are BACK: the value read survives the missing baseline
+        labels = [k["label"] for k in rep["kpis"]]
+        assert labels == ["Valor agora", "Posições"]
+        assert "2.050" in rep["kpis"][0]["value"]
+        assert "PARCIAL" in rep["kpis"][0]["tooltip"]
 
     def test_the_stale_leg_excludes_its_value_from_the_kpis(self, svc,
                                                             monkeypatch):
@@ -2182,5 +2213,183 @@ class TestV2115IntradayDiario:
         # and the chart's last bar agrees with the KPI (+40 over 1.000)
         ds = {d["label"]: d["data"]
               for d in rep["chart"]["datasets"]}
-        assert ds["Carteira (acumulado)"][-1] == pytest.approx(40.0)
+        assert ds["Carteira (ganho do dia)"][-1] == pytest.approx(40.0)
 
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.1.15.4] THE 🔴 LIVE TAB — Anual / Mensal (the user's ask: "rename
+# 📅 Diário to LIVE and make subtabs Anual - Mensal - Diario, where
+# mensal is cumulative for the month of diario and Anual would be just
+# the final values of diário for the day, for both mensal and anual,
+# shouldnt save on weekends, etc").
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV21154LiveHistory:
+    """The /live-history contract — the EOD daily-gain walk of the year
+    + the current month's cumulative, hand-computed throughout."""
+
+    def _book(self, svc):
+        """100 PETR4 + 50 VALE3, both bought 2026-12-01."""
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-12-01")
+        _tx(svc, aid, ticker="VALE3", quantity=50, price=20.0,
+            date="2026-12-01")
+        return aid
+
+    @staticmethod
+    def _prices():
+        """PETR4: 10.0 → 10.5 → 10.2 → 10.4 · VALE3: 20.0 → 20.0 → 19.0
+        → 20.4 — one row per PREGÃO (Dec 1-4, 2026, Tue-Fri). The
+        Saturday 12-05 row on PETR4 is the glitched-feed guard: the
+        explicit weekday check must drop it (weekends never save)."""
+        return {
+            "PETR4": [("2026-11-28", 10.0),   # pre-window prev (Sat!)
+                      ("2026-12-01", 10.0), ("2026-12-02", 10.5),
+                      ("2026-12-03", 10.2), ("2026-12-04", 10.4),
+                      ("2026-12-05", 11.0)],   # Saturday — dropped
+            "VALE3": [("2026-11-28", 20.0),
+                      ("2026-12-01", 20.0), ("2026-12-02", 20.0),
+                      ("2026-12-03", 19.0), ("2026-12-04", 20.4)],
+        }
+
+    def _report(self, svc, monkeypatch, *, intraday=None):
+        aid = self._book(svc)
+        _fake_prices(monkeypatch, self._prices())
+        import webui.services.portfolio as pfmod
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        # the today-live tail: the intraday chain's own payload (its
+        # absence degrades to the EOD-only series + the honest note)
+        if intraday is None:
+            intraday = {}
+        monkeypatch.setattr(
+            "data_sources.quotes.live.intraday_series",
+            lambda syms, interval="15m": {"status": "ok",
+                                          "series": intraday,
+                                          "missing": []})
+        from webui.services.portfolio_perf import live_history_report
+        return live_history_report("all")
+
+    def test_the_year_walk_and_the_kpis(self, svc, monkeypatch):
+        """The Anual read — one point per pregão, the FINAL gain of each
+        day (Σ qty × (close − prev_close)), the cum alongside, weekends
+        dropped even when a glitched row exists, and the today-live tail
+        riding the last slot."""
+        today = date.today().isoformat()
+        rep = self._report(svc, monkeypatch, intraday={
+            "PETR4.SA": {"date": today, "prev_close": 10.0,
+                         "times": ["10:00", "10:15"],
+                         "closes": [10.0, 10.25]},
+            "VALE3.SA": {"date": today, "prev_close": 20.0,
+                         "times": ["10:00", "10:15"],
+                         "closes": [20.0, 20.0]},
+        })
+        assert rep["ok"]
+        y = rep["year_series"]
+        # the booked pregões: 12-02 (+50), 12-03 (−80), 12-04 (+90) —
+        # 12-01 books nothing (its prev is 11-28's close… wait, the
+        # 11-28 prev IS in the map: 12-01 = 100×0 + 50×0 = 0 → a held
+        # day with zero move books its honest 0) — then TODAY rides the
+        # live tail (+25). The SATURDAY 12-05 row never appears.
+        assert y["labels"] == ["2026-12-01", "2026-12-02",
+                               "2026-12-03", "2026-12-04", today]
+        assert y["gain"] == [0.0, 50.0, -80.0, 90.0, 25.0]
+        assert y["cum"] == [0.0, 50.0, -30.0, 60.0, 85.0]
+        assert "2026-12-05" not in y["labels"]
+        # the today-live tail is disclosed
+        assert rep["today_live"]["date"] == today
+        assert rep["today_live"]["gain"] == 25.0
+        # the KPI family: ano/mês acumulados, best/worst day, +/−
+        kpis = {k["label"]: k for k in rep["kpis"]}
+        assert kpis["Ano (acumulado)"]["tone"] == "pos"
+        assert kpis["Mês (acumulado)"]["tone"] == "pos"
+        assert "85,00" in kpis["Ano (acumulado)"]["value"]
+        assert kpis["Melhor dia"]["value"] == "+R$ 90,00"
+        assert kpis["Pior dia"]["value"] == "-R$ 80,00"
+        assert kpis["Dias +/−"]["value"] == "3↑ / 1↓"
+
+    def test_the_month_slice_is_its_own_cumulative(self, svc, monkeypatch):
+        """The Mensal read — the current month's pregões with the
+        month's OWN running cumulative (the user's "cumulative for the
+        month of diário"), and the month_ym header key. (No intraday
+        stub here: the series ends at the last completed pregão — the
+        today-live tail has its own test.)"""
+        rep = self._report(svc, monkeypatch)
+        today = date.today().isoformat()
+        m = rep["month_series"]
+        # December's slice: the same pregões, cum re-based at the month
+        assert m["labels"] == ["2026-12-01", "2026-12-02",
+                              "2026-12-03", "2026-12-04"]
+        assert m["cum"] == [0.0, 50.0, -30.0, 60.0]
+        assert rep["month_ym"] == today[:7]
+
+    def test_no_live_chain_degrades_to_the_eod_series(self, svc,
+                                                      monkeypatch):
+        """A dead intraday chain costs only the today-live tail: the
+        series ends at the last completed pregão + the honest note."""
+        rep = self._report(svc, monkeypatch, intraday={
+            # a Friday-dated series never claims today
+            "PETR4.SA": {"date": "2026-12-04", "prev_close": 10.4,
+                         "times": ["10:00", "10:15"],
+                         "closes": [10.4, 10.4]},
+            "VALE3.SA": {"date": "2026-12-04", "prev_close": 20.4,
+                         "times": ["10:00", "10:15"],
+                         "closes": [20.4, 20.4]},
+        })
+        assert rep["ok"]
+        assert rep["today_live"] is None
+        assert rep["year_series"]["labels"] == [
+            "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]
+        assert rep["year_series"]["cum"][-1] == 60.0
+        assert any("Hoje ainda não tem ponto" in n for n in rep["notes"])
+
+    def test_a_sold_ticker_keeps_its_earned_days(self, svc, monkeypatch):
+        """The walk is the BOOK-AT-EACH-DATE read: VALE3 sold on 12-03
+        keeps its 12-02 gain (+50) and books nothing after — a
+        currently-held-only walk would erase the earned days."""
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="VALE3", quantity=50, price=20.0,
+            date="2026-12-01")
+        _tx(svc, aid, ticker="VALE3", type="sell", quantity=50,
+            price=21.0, date="2026-12-03")
+        _fake_prices(monkeypatch, {
+            "VALE3": [("2026-11-28", 20.0), ("2026-12-01", 20.0),
+                      ("2026-12-02", 21.0), ("2026-12-03", 22.0),
+                      ("2026-12-04", 23.0)]})
+        import webui.services.portfolio as pfmod
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        monkeypatch.setattr(
+            "data_sources.quotes.live.intraday_series",
+            lambda syms, interval="15m": {"status": "ok",
+                                          "series": {},
+                                          "missing": []})
+        from webui.services.portfolio_perf import live_history_report
+        rep = live_history_report("all")
+        assert rep["ok"]
+        y = rep["year_series"]
+        # 12-01 books its honest zero (no move); 12-02 the earned +50;
+        # 12-03/04 book NOTHING (the qty left with the sell — the old
+        # close never re-prices a position the book no longer holds)
+        assert y["labels"] == ["2026-12-01", "2026-12-02"]
+        assert y["gain"] == [0.0, 50.0]
+        assert y["cum"] == [0.0, 50.0]
+
+    def test_no_closes_reads_no_data_honestly(self, svc, monkeypatch):
+        """A book with no EOD closes in the year answers no_data (its
+        own state + the sync hint) — never a fake empty chart."""
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-12-01")
+        _fake_prices(monkeypatch, {"PETR4": []})
+        import webui.services.portfolio as pfmod
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        monkeypatch.setattr(
+            "data_sources.quotes.live.intraday_series",
+            lambda syms, interval="15m": {"status": "ok",
+                                          "series": {},
+                                          "missing": []})
+        from webui.services.portfolio_perf import live_history_report
+        rep = live_history_report("all")
+        assert rep.get("no_data") is True
+        assert "Sincronização" in rep["note"]

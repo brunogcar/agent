@@ -2834,7 +2834,8 @@ class PortfolioService:
     # what the ledger's implicit deposit would invent).
     _PREVIEW_HORIZON = timedelta(days=370)
 
-    def recurrence_preview(self, n: int = 10, scope: str = "all") -> dict:
+    def recurrence_preview(self, n: int = 10, scope: str = "all",
+                           today: "date | None" = None) -> dict:
         """[v2.0.18] The next ``n`` occurrences, read-only (nothing
         booked, no store mutation, no syslog noise).
 
@@ -2842,12 +2843,20 @@ class PortfolioService:
         Agenda (the user's report: "🔍 Pré-visualizar isnt displaying
         correctly per account" — it used to read the WHOLE store on
         every account/user view). ``all`` keeps the store-wide read.
+        [v2.1.15.4] mistral F2 — ``today`` is INJECTABLE (the
+        run_recurrences precedent): the suite's preview test seeds
+        its backlog relative to ONE anchor date and the service used
+        to re-read the wall clock, so a run straddling the UTC/BRT
+        midnight boundary (the sandbox's clock) flipped "backfill vs
+        future" mid-test — an order-dependent flake the user read as
+        a real failure. Same anchor for the seed and the read now.
         """
+        if today is None:
+            today = date.today()
         try:
             n = max(1, min(24, int(n)))
         except (TypeError, ValueError):
             n = 10
-        today = date.today()
         with self._lock:
             self._maybe_reload()
             rules = [dict(r) for r in self._store.get("recurrences", [])

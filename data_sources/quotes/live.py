@@ -726,6 +726,10 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
     provider failure (``cancel_futures`` drops the never-started queue
     tail; it never negative-caches), and Yahoo's chunk waits are
     capped to leave TradingView its own slice of the budget.
+    [v2.1.15.4] F1 — the reserve is capped at half the budget and the
+    Yahoo gate is a 0.25s floor, so BOTH providers get a real window on
+    a short-budget call (v2.1.15.3's flat 5s reserve let the 8s Painel
+    walk start ZERO Yahoo chunks — TV-only, silently).
     """
     wanted: list[str] = []
     seen: set[str] = set()
@@ -816,9 +820,24 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
         # so a slow Yahoo chunk can no longer consume the entire
         # deadline and starve the fallback (the chain degenerating into
         # Yahoo-only exactly when the fallback mattered most).
+        # [v2.1.15.4] F1 (openai F1 + deepseek 1 + mistral F1 — all
+        # three, mistral PROVED it by direct execution) — the v2.1.15.3
+        # arithmetic NEVER let Yahoo start on the Painel's 8s budget:
+        # tv_reserve was a flat 5s, so yahoo_left = 8 − 5 = 3 ≤ _TIMEOUT
+        # (4s) and the chunk loop broke BEFORE submitting a single Yahoo
+        # future — the walk was silently TradingView-only. Two changes:
+        # (a) the reserve is capped at HALF the budget (a short call
+        # splits its window evenly instead of handing the fallback a
+        # fixed 5s majority), and (b) the break gate is a small floor,
+        # not a full _TIMEOUT — a chunk's waits are already capped to
+        # yahoo_left, so submitting while any useful window remains
+        # never eats the TV reserve (the wait stops AT it), and the
+        # futures that outlive the window ride the straggler callback
+        # into the cache for the next refresh. Yahoo gets its shot on
+        # EVERY budget again.
         budget = _DEADLINE if deadline is None else max(float(deadline),
                                                        2 * _TIMEOUT)
-        tv_reserve = _TIMEOUT + 1.0
+        tv_reserve = min(_TIMEOUT + 1.0, budget / 2.0)
         try:
             # [v2.1.15.2] F2 (openai P2) — BOUNDED CHUNK EXECUTION: each
             # Yahoo chunk submits, waits its slice of the SHARED deadline,
@@ -833,10 +852,15 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                 chunk = to_fetch[i:i + _B3_MAX]
                 # Yahoo's own remaining budget — the FULL deadline minus
                 # the TV reserve (the fallback keeps its window).
+                # [v2.1.15.4] F1 — the gate is a 0.25s FLOOR, not a
+                # whole _TIMEOUT: the chunk's wait is capped to
+                # min(remaining, yahoo_left) below, so the reserve is
+                # structurally protected and Yahoo may START whenever
+                # any useful window is left (see the F1 note above).
                 yahoo_left = (budget - tv_reserve
                               - (time.monotonic() - t0))
                 remaining = budget - (time.monotonic() - t0)
-                if yahoo_left <= _TIMEOUT:
+                if yahoo_left <= 0.25:
                     break            # budget spent — TradingView gets the rest
                 for tk in chunk:
                     futs[ex.submit(_b3_yahoo, tk)] = tk
@@ -880,9 +904,16 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
 
         # ── the TradingView batch — chunked POSTs for the Yahoo misses
         # ([v2.1.15.1] the whole book walks — never a silent tail cut;
-        # [v2.1.15.3] F5: the reserve above GUARANTEES this window)
+        # [v2.1.15.3] F5: the reserve above GUARANTEES this window;
+        # [v2.1.15.4] F1 — the gate is 1.5s, not a whole _TIMEOUT: a
+        # TV scanner POST answers in ~1s, so requiring a full 4s left
+        # could skip the fallback entirely on a short budget whose
+        # Yahoo window was used to the last tick — the inverse
+        # starvation. Starting a POST with ≥1.5s left keeps the
+        # fallback's own shot on EVERY budget; a rare slow POST may
+        # overshoot the SOFT budget, once per memo cycle.)
         tv_need = [tk for tk in to_fetch if tk not in fresh]
-        while tv_need and budget - (time.monotonic() - t0) > _TIMEOUT:
+        while tv_need and budget - (time.monotonic() - t0) > 1.5:
             chunk, tv_need = tv_need[:_B3_MAX], tv_need[_B3_MAX:]
             tv_syms = [f"BMFBOVESPA:{tk}" for tk in chunk]
             tv_rows, tv_err = _tradingview_batch(tv_syms)

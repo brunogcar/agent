@@ -2283,6 +2283,41 @@ def intraday_report(scope: str) -> dict[str, Any]:
         if s.get("date"):
             book_date = max(book_date, s["date"])
 
+    # [v2.1.15.4] deepseek 2 — THE SESSION-INDEPENDENT KPIs: the
+    # fail-closed states (no_baseline / no_session) used to blank ALL
+    # KPIs, but "Valor agora" needs NO baseline — it is Σ qty × last
+    # close of whatever the series DID serve (the same read the
+    # no_prev exclusion already applies to the WALK). A transient
+    # sync hiccup now costs the day-gain pane, not the whole value
+    # read; the tooltip names the partial coverage honestly.
+    def _partial_kpis() -> list[dict[str, Any]]:
+        value = 0.0
+        valued = 0
+        for tk in sorted(held):
+            s = series.get(f"{tk}.SA") or {}
+            closes = s.get("closes") or []
+            if closes:
+                try:
+                    value += held[tk] * float(closes[-1])
+                    valued += 1
+                except (TypeError, ValueError):
+                    pass
+        out: list[dict[str, Any]] = []
+        if valued:
+            out.append({
+                "label": "Valor agora",
+                "value": _brl2(value),
+                "tooltip": ("O patrimônio AGORA — Σ quantidade × última "
+                            "cotação da série ao vivo (leitura PARCIAL: "
+                            f"{valued} de {len(held)} papéis com série; "
+                            "o ganho do dia pede a linha de base, que "
+                            "ainda não respondeu).")})
+        out.append({
+            "label": "Posições",
+            "value": str(len(held)),
+            "tooltip": "Os papéis do livro (posições abertas)."})
+        return out
+
     # the two-pass drop: a held leg whose date isn't the book's session
     # rides ``stale_leg`` (named in the notes) — never the walk.
     #
@@ -2291,15 +2326,23 @@ def intraday_report(scope: str) -> dict[str, Any]:
     # pair legs and twins against (and ``_session_bounds`` would read
     # TODAY's clock for a historical session). The honest state names it
     # ``no_session`` — retryable, never a silently-unverifiable chart.
+    # [v2.1.15.4] mistral F3 — the note carries the SAME no_prev
+    # disclosure the other states have (a dateless book with prev-less
+    # legs names BOTH gaps), and deepseek 2's KPIs ride the payload
+    # (the value read survives the failed pairing).
     if tk_candidates and not book_date:
         return {"ok": True, "empty": None, "no_session": True,
+                "kpis": _partial_kpis(),
                 "note": ("Yahoo respondeu, mas nenhuma série do livro "
                          "trouxe a data do pregão — sem a sessão de "
                          "referência as curvas não podem ser emparelhadas "
                          "com segurança. Tente recarregar em alguns "
                          "instantes.")
                 + ("" if not missing else
-                   " Sem série para: " + ", ".join(missing) + ".")}
+                   " Sem série para: " + ", ".join(missing) + ".")
+                + ("" if not no_prev else
+                   " Sem fechamento anterior para: "
+                   + ", ".join(no_prev) + ".")}
     tk_series: dict[str, dict] = {}
     stale_leg: list[str] = []
     for tk, s in tk_candidates.items():
@@ -2346,7 +2389,13 @@ def intraday_report(scope: str) -> dict[str, Any]:
                  ", ".join(no_prev) + ".")
         note += ("" if not stale_leg else
                  " Série de outro pregão: " + ", ".join(stale_leg) + ".")
-        return {"ok": True, "empty": None, state: True, "note": note}
+        # [v2.1.15.4] deepseek 2 — the session-independent KPIs ride
+        # the no_baseline state (the value read survives the missing
+        # baseline; no_live keeps the plain empty state — nothing
+        # answered at all).
+        return {"ok": True, "empty": None, state: True, "note": note,
+                "kpis": _partial_kpis() if state == "no_baseline"
+                else []}
 
     def _bench_ok(s: dict) -> bool:
         if not (s.get("closes") and s.get("times")):
@@ -2533,25 +2582,42 @@ def intraday_report(scope: str) -> dict[str, Any]:
                     "patrimônio sobre o fechamento anterior."},
         {"label": "IBOV (dia)", "value": _pct_txt(ibov_pct),
          "tone": _tone(ibov_pct),
+         # [v2.1.15.4] F5 (openai P3) — THREE explicit states, not
+         # "live vs everything else": a DEAD benchmark (the chain
+         # answered nothing) is an outage, NOT an index waiting for
+         # its session to open — the old tooltip told the outage
+         # "ainda não abriu".
          "tooltip": ("A variação do IBOV no pregão (ao vivo)."
                      if "IBOV" in bench else
-                     "A variação do IBOV — o índice ainda não abriu no "
-                     "pregão de hoje (a curva segue plana até a "
-                     "abertura).")},
+                     ("A variação do IBOV — o índice ainda não abriu "
+                      "no pregão de hoje (a curva segue plana até a "
+                      "abertura)."
+                      if "IBOV" in bench_flat else
+                      "A variação do IBOV está indisponível agora — a "
+                      "série ao vivo do índice não respondeu nesta "
+                      "atualização (o restante do gráfico segue)."))},
         {"label": "S&P 500 (dia)", "value": _pct_txt(sp500_pct),
          "tone": _tone(sp500_pct),
          "tooltip": ("A variação do S&P 500 no pregão (ao vivo)."
                      if "S&P 500" in bench else
-                     "A variação do S&P 500 — o índice ainda não abriu "
-                     "no pregão de hoje (a curva segue plana até ~11:30 "
-                     "de Brasília, quando o pregão dos EUA abre).")},
+                     ("A variação do S&P 500 — o índice ainda não "
+                      "abriu no pregão de hoje (a curva segue plana "
+                      "até ~11:30 de Brasília, quando o pregão dos "
+                      "EUA abre)."
+                      if "S&P 500" in bench_flat else
+                      "A variação do S&P 500 está indisponível agora "
+                      "— a série ao vivo do índice não respondeu nesta "
+                      "atualização (o restante do gráfico segue)."))},
     ]
 
     notes = [
+        # [v2.1.15.4] the carteira is a STEPPED AREA now (the user's
+        # ask) — the note reads the area, not the retired columns +
+        # cumulative line.
         f"Cotações ao vivo (Yahoo), barras de 15 minutos DENTRO do "
-        f"pregão da B3 ({sess_label} de Brasília) — as COLUNAS são o "
-        f"ganho do dia da carteira em R$ sobre o fechamento anterior; "
-        f"a LINHA dourada é o ganho acumulado (a trajetória).",
+        f"pregão da B3 ({sess_label} de Brasília) — a ÁREA DOURADA é o "
+        f"ganho do dia da carteira em R$ sobre o fechamento anterior "
+        f"(a leitura de cada 15 minutos).",
         "IBOV e S&P 500 em DEGRAUS: o mesmo patrimônio de partida "
         "(fechamento anterior, líquido) aplicado em cada índice — uma "
         "ESTIMATIVA de quanto renderia se aplicado (como na aba 📈 "
@@ -2601,37 +2667,47 @@ def intraday_report(scope: str) -> dict[str, Any]:
                      "dia as lê como se mantidas desde o fechamento "
                      "anterior (a transação não carrega hora).")
 
-    # [v2.1.15.2] THE DAILY.PNG CONTRACT + the profit LINE — the
-    # carteira's day gain as COLUMNS + a LINE (the gain trajectory —
-    # the user's "do line with profit to each") + the index twins as
-    # STEPPED AREAS (the BOVA/SP500 estimate, like the 📈 Curva subtab
-    # applies the same money). No "se aplicado" labels (the same-money
-    # concept rides the note above).
+    # [v2.1.15.2] THE DAILY.PNG CONTRACT — the carteira's day gain as
+    # COLUMNS + the index twins as STEPPED AREAS (the BOVA/SP500
+    # estimate, like the 📈 Curva subtab applies the same money). No
+    # "se aplicado" labels (the same-money concept rides the note
+    # above).
     # [v2.1.15.3] THE LEGEND ORDER (the user's ask: "make legend in
     # this order") — the payloads ride in the exact order the legend
-    # reads: Carteira (ganho do dia) → Carteira (acumulado) → IBOV →
-    # S&P 500; the client sorts the legend by datasetIndex so it
-    # matches the payload order (Chart.js lists _sortedMetasets by
-    # ``order`` — the draw stacking — which reversed the legend). A
-    # flat twin ("aguarda abertura") rides in ITS OWN slot, dashed —
-    # the area stays visible, the reader sees it's not today's bars.
+    # reads: Carteira (ganho do dia) → IBOV → S&P 500; the client
+    # sorts the legend by datasetIndex so it matches the payload
+    # order (Chart.js lists _sortedMetasets by ``order`` — the draw
+    # stacking — which reversed the legend). A flat twin ("aguarda
+    # abertura") rides in ITS OWN slot, dashed — the area stays
+    # visible, the reader sees it's not today's bars.
+    # [v2.1.15.4] THE CARTEIRA IS A STEPPED AREA TOO (the user's
+    # ask: "remove carteira (acumulado) and make carteira (ganho do
+    # dia) stteped area like the others") — the v2.1.15.2/3 round
+    # drew the day gain as gold COLUMNS plus a separate amber
+    # cumulative LINE; the user wants ONE gold STEPPED AREA reading
+    # the same ganho-do-dia grid, in the family style of the index
+    # twins. The ACUMULADO dataset is retired; the legend order keeps
+    # Carteira (ganho do dia) → IBOV → S&P 500.
     datasets: list[dict[str, Any]] = [
         {"label": "Carteira (ganho do dia)", "data": profit,
-         "bar": True, "main": True},
-        {"label": "Carteira (acumulado)", "data": profit,
-         "line": True},
+         "step": True, "main": True},
     ]
     if "IBOV" in bench:
         datasets.append({"label": "IBOV", "data": bench_gain["IBOV"],
                          "step": True})
     elif "IBOV" in bench_flat:
-        datasets.append({"label": "IBOV", "data": bench_gain["IBOV"],
+        # [v2.1.15.4] deepseek 4 — the flat twin's LABEL names its own
+        # state: a dashed line sitting at zero must read "aguarda
+        # abertura" (unavailable), never "flat day" — the note explains
+        # it, the label now does too.
+        datasets.append({"label": "IBOV (aguarda abertura)",
+                         "data": bench_gain["IBOV"],
                          "step": True, "flat": True})
     if "S&P 500" in bench:
         datasets.append({"label": "S&P 500",
                          "data": bench_gain["S&P 500"], "step": True})
     elif "S&P 500" in bench_flat:
-        datasets.append({"label": "S&P 500",
+        datasets.append({"label": "S&P 500 (aguarda abertura)",
                          "data": bench_gain["S&P 500"],
                          "step": True, "flat": True})
 
@@ -2650,4 +2726,262 @@ def intraday_report(scope: str) -> dict[str, Any]:
         # [v2.1.15.2] + stale_leg (a series from another pregão).
         "no_prev": no_prev,
         "stale_leg": stale_leg,
+    }
+
+
+# ── [v2.1.15.4] THE 🔴 LIVE TAB'S OWN HISTORY — Anual + Mensal ────────────────
+# The user's ask: "rename 📅 Diário to LIVE and make subtabs Anual - Mensal -
+# Diario, where mensal is cumulative for the month of diario and Anual would
+# be just the final values of diário for the day, for both mensal and anual,
+# shouldnt save on weekends, etc". The daily final gain of the book for every
+# B3 pregão of the current year (cotahist EOD closes — the same
+# Σ qty × (close_D − close_{D−1}) read the Diário walk applies intraday),
+# served as two series:
+#
+#   - ANUAL: one point per pregão — the day's FINAL gain (non-cumulative);
+#   - MENSAL: the CURRENT month's pregões with the month's RUNNING CUMULATIVE
+#     ("cumulative for the month of diário").
+#
+# Weekends/holidays never appear: the calendar is the union of the served
+# EOD close dates — only real pregões have closes ("shouldn't save on
+# weekends, etc" holds by construction). TODAY rides the tail as a LIVE point
+# when the intraday chain answers (the same payload the Diário subtab reads,
+# its own session guards included); when it doesn't, the series ends at the
+# last completed pregão and the note says so.
+def live_history_report(scope: str) -> dict[str, Any]:
+    from datetime import timedelta
+
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    accounts = _scope_accounts(snap, scope)
+    if not snap["users"]:
+        return {"ok": True, "empty": "no_users"}
+    if not accounts:
+        return {"ok": True, "empty": "no_accounts"}
+    account_ids = {a["id"] for a in accounts}
+    txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
+    if not txs:
+        return {"ok": True, "empty": "no_txs"}
+
+    today = date.today().isoformat()
+    year_start = f"{date.today().year}-01-01"
+    # the price window pads 20 days before the YEAR'S OWN START (not
+    # before today — the map must span the whole year, or the walk
+    # reads nothing on a book whose closes predate the last 20 days):
+    # the first in-year close of each ticker pairs against LAST
+    # December's close (a year-boundary gain is a real gain, not a
+    # phantom "no baseline" day).
+    px_from = (date(date.today().year, 1, 1)
+               - timedelta(days=20)).isoformat()
+
+    # the traded tickers of the WHOLE year window — a name sold in March
+    # earned Jan–Mar gains and must ride the walk (the book-at-each-date
+    # read, not the currently-held read).
+    tickers: set[str] = set()
+    for t in txs:
+        tk = t.get("ticker")
+        if tk and (t.get("date") or "") >= year_start:
+            tickers.add(tk)
+    # a name only traded BEFORE the year still held now also earns: the
+    # current book joins the walk too.
+    for acc in accounts:
+        acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
+        if not acc_txs:
+            continue
+        for tk in (svc._replay_for(acc["id"], acc_txs)[0] or {}):
+            tickers.add(tk)
+    if not tickers:
+        return {"ok": True, "empty": "no_txs"}
+
+    # the merged qty step per ticker — Σ over accounts of each ladder's
+    # own run_qty deltas (a corp action the engine already adjusts rides
+    # the ladder; raw tx qty arithmetic would miss it).
+    deltas: dict[str, dict[str, float]] = {tk: {} for tk in tickers}
+    for acc in accounts:
+        acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
+        if not acc_txs:
+            continue
+        for tk in sorted(tickers):
+            rows = svc._ticker_ladder(acc_txs, tk)
+            prev_q = 0.0
+            for r in rows or []:
+                d = r.get("date") or ""
+                q = float(r.get("run_qty") or 0.0)
+                if d:
+                    deltas[tk][d] = deltas[tk].get(d, 0.0) + (q - prev_q)
+                prev_q = q
+
+    # the daily gains — per ticker over ITS OWN close dates (each move
+    # books exactly once, on the day the new close printed; an illiquid
+    # paper's 3-day-old close books nothing until a fresh close lands).
+    gain_by_day: dict[str, float] = {}
+    no_px: list[str] = []
+    for tk in sorted(tickers):
+        px_dates, px_closes = _price_map(tk, px_from, today)
+        if not px_dates:
+            no_px.append(tk)
+            continue
+        step = deltas.get(tk) or {}
+        qty = 0.0
+        di = 0               # the step walker's cursor (tx dates ASC)
+        tx_dates = sorted(step)
+        for i in range(1, len(px_dates)):
+            d = px_dates[i]
+            # [the user's rule] "shouldn't save on weekends, etc" —
+            # the close-date union already excludes them (cotahist has
+            # no weekend rows), but a glitched/foreign row in the feed
+            # never becomes a pregão point: the explicit weekday guard.
+            try:
+                if date.fromisoformat(d).weekday() >= 5:
+                    continue
+            except ValueError:
+                continue
+            # advance the qty walker for EVERY close (the pre-year ones
+            # too): a December tx must already own its qty by the
+            # year's first close — only the BOOKING is year-gated.
+            while di < len(tx_dates) and tx_dates[di] <= d:
+                qty += step[tx_dates[di]]
+                di += 1
+            if d < year_start:
+                continue
+            if abs(qty) < 1e-9:
+                continue
+            gain_by_day[d] = (gain_by_day.get(d, 0.0)
+                               + qty * (px_closes[i] - px_closes[i - 1]))
+
+    days = sorted(d for d in gain_by_day if d >= year_start)
+    if not days:
+        return {"ok": True, "empty": None, "no_data": True,
+                "note": ("Nenhum pregão do ano teve cotação de fechamento "
+                         "para os papéis do livro ainda — sincronize a "
+                         "fonte COTAHIST na página Sincronização.")}
+
+    # TODAY's LIVE point — the Diário payload's own final gain (its
+    # session guards included: an off-day re-fetch serves the LAST
+    # pregão's series and must never claim today).
+    today_gain: float | None = None
+    today_date = ""
+    try:
+        rep = intraday_report(scope)
+        if (rep.get("ok") and not rep.get("empty")
+                and not (rep.get("no_live") or rep.get("no_baseline")
+                         or rep.get("no_session"))
+                and rep.get("session_date") == today):
+            data = (rep.get("chart", {}).get("datasets")
+                    or [{}])[0].get("data") or []
+            if data:
+                today_gain = round(float(data[-1]), 2)
+                today_date = str(rep.get("session_date"))
+    except Exception:
+        today_gain = None
+
+    gains: list[float] = []
+    cums: list[float] = []
+    labels: list[str] = []
+    cum = 0.0
+    for d in days:
+        g = round(gain_by_day[d], 2)
+        cum = round(cum + g, 2)
+        labels.append(d)
+        gains.append(g)
+        cums.append(cum)
+    # today's EOD close may already exist (post-close + sync): today
+    # rode as a normal EOD day above — the LIVE point never double-
+    # books a day the EOD already covered; it only fills today BEFORE
+    # its close lands (mid-pregão).
+    today_is_eod = today in gain_by_day
+    if today_gain is not None and not today_is_eod:
+        labels.append(today)
+        gains.append(today_gain)
+        cums.append(round(cum + today_gain, 2))
+
+    # the month slice + its OWN cumulative (the user's "cumulative for
+    # the month of diário").
+    month_prefix = today[:7]
+    m_labels = [d for d in labels if d[:7] == month_prefix]
+    m_gains = [g for d, g in zip(labels, gains) if d[:7] == month_prefix]
+    m_cum: list[float] = []
+    run = 0.0
+    for g in m_gains:
+        run = round(run + g, 2)
+        m_cum.append(run)
+
+    year_total = cums[-1] if cums else 0.0
+    month_total = m_cum[-1] if m_cum else 0.0
+    pos = sum(1 for g in gains if g > 1e-9)
+    neg = sum(1 for g in gains if g < -1e-9)
+    best = max(gains, default=0.0)
+    worst = min(gains, default=0.0)
+    best_d = labels[gains.index(best)] if gains and best > 1e-9 else ""
+    worst_d = labels[gains.index(worst)] if gains and worst < -1e-9 else ""
+
+    def _tone(v: float | None) -> str:
+        if v is None or abs(v) < 1e-9:
+            return "zero"
+        return "pos" if v > 0 else "neg"
+
+    kpis = [
+        {"label": "Ano (acumulado)", "value": _sbrl(year_total),
+         "tone": _tone(year_total),
+         "tooltip": "O ganho acumulado do ano em R$ — a soma dos ganhos "
+                    "de cada pregão (Σ qty × (fechamento − fechamento "
+                    "anterior))."},
+        {"label": "Mês (acumulado)", "value": _sbrl(month_total),
+         "tone": _tone(month_total),
+         "tooltip": "O ganho acumulado no mês corrente — a leitura "
+                    "cumulativa do Diário para os pregões do mês."},
+        {"label": "Melhor dia", "value": _sbrl(best) if best > 1e-9 else "—",
+         "tone": _tone(best),
+         "tooltip": ("O melhor pregão do ano em R$"
+                     + (f" ({_fmt_date(best_d)})." if best_d else "."))},
+        {"label": "Pior dia", "value": _sbrl(worst) if worst < -1e-9 else "—",
+         "tone": _tone(worst),
+         "tooltip": ("O pior pregão do ano em R$"
+                     + (f" ({_fmt_date(worst_d)})." if worst_d else "."))},
+        {"label": "Dias +/−", "value": f"{pos}↑ / {neg}↓",
+         "tone": "pos" if pos >= neg else "neg",
+         "tooltip": f"Quantos pregões do ano fecharam no positivo ({pos}) "
+                    f"e no negativo ({neg}) — de {len(gains)} pregões com "
+                    "leitura."},
+    ]
+
+    notes = [
+        "Leitura EOD (COTAHIST): o ganho FINAL de cada pregão — Σ "
+        "quantidade × (fechamento do dia − fechamento anterior), a "
+        "mesma leitura do Diário aplicada ao fechamento. Só pregões "
+        "reais aparecem — finais de semana e feriados nunca têm ponto "
+        "(não são 'salvos').",
+        "O ANUAL lê o valor final de cada dia; o MENSAL acumula os "
+        "pregões do mês corrente. Proventos e caixa ficam fora desta "
+        "leitura (o ganho do dia é o do PREÇO das posições, como no "
+        "Diário).",
+    ]
+    if today_gain is not None and not today_is_eod:
+        notes.append("O último ponto é o pregão de HOJE ao vivo (a "
+                     "leitura do Diário agora) — muda até o fechamento; "
+                     "com o EOD sincronizado ele congela no valor final.")
+    elif not today_is_eod:
+        notes.append("Hoje ainda não tem ponto: a série cobre os "
+                     "pregões ENCERRADOS (o EOD de hoje entra após o "
+                     "fechamento + sincronização; o valor ao vivo lê na "
+                     "sub-aba Diário).")
+    if no_px:
+        notes.append("Sem série de fechamento para "
+                     + ", ".join(no_px)
+                     + " — fora do gráfico (os ganhos desses papéis "
+                       "não entram na leitura).")
+
+    return {
+        "ok": True,
+        "empty": None,
+        "year": date.today().year,
+        # the current month as YYYY-MM (the Mensal pane's own header —
+        # the client never guesses it from the labels).
+        "month_ym": month_prefix,
+        "today_live": ({"date": today_date, "gain": today_gain}
+                       if today_gain is not None else None),
+        "year_series": {"labels": labels, "gain": gains, "cum": cums},
+        "month_series": {"labels": m_labels, "gain": m_gains, "cum": m_cum},
+        "kpis": kpis,
+        "notes": notes,
     }

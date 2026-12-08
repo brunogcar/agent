@@ -10382,6 +10382,25 @@ function homePricePill(price, value, cls) {
     valEsc(value) + '</span>';
 }
 
+// [v2.1.15.4] THE DOT'S OWN HONESTY VARIANT (deepseek 3) — a
+// memo-served live quote 60–150s old wears the GRAY dot ("última
+// cotação de há alguns instantes — aguarda re-leitura"), never the
+// green "● ao vivo": one helper, both flags, every renderer (the
+// ranking rows, the index-card rows, the ticker cards).
+function liveDotHtml(o, liveTip, staleTip) {
+  if (!o) return '';
+  if (o.stale) {
+    return '<span class="live-dot is-stale" title="' +
+      valEsc(staleTip || 'cotação ao vivo de há alguns instantes — aguarda re-leitura') +
+      '">●</span>';
+  }
+  if (o.live) {
+    return '<span class="live-dot" title="' +
+      valEsc(liveTip || 'cotação ao vivo (Yahoo/TradingView)') + '">●</span>';
+  }
+  return '';
+}
+
 function homeTickerRow(item) {
   var v = item.variation;
   var vHtml;
@@ -10425,9 +10444,9 @@ function homeTickerRow(item) {
   // "it was supposed to be in front of the tickers") and the ticker
   // column widened to hold dot + pill on ONE line (the old 56px column
   // wrapped the dot UNDER the ticker).
-  var liveDot = item.live
-    ? '<span class="live-dot" title="cotação ao vivo (Yahoo/TradingView)">●</span>'
-    : '';
+  // [v2.1.15.4] the STALE twin (deepseek 3) — a memo-served quote
+  // 60–150s old wears the GRAY dot instead.
+  var liveDot = liveDotHtml(item);
   return '<a class="ticker-row' + (item.live ? ' is-live' : '') + '" href="/webui/company/' +
          encodeURIComponent(item.ticker) + '" title="' + infoTip + '">' +
     '<span class="tk">' + liveDot + tkPillHtml(item.ticker) + '</span>' +
@@ -10604,9 +10623,11 @@ function homeTickerCard(tc, width) {
   // the card's close/variation came from the b3_quotes chain this refresh
   // (the user's "update card to also use LIVE quotes"). The 52-week range
   // / volume / trades stay COTAHIST (the live chain carries none).
-  var liveDot = tc.live
-    ? '<span class="live-dot" title="cotação ao vivo (Yahoo/TradingView)">●</span>'
-    : '';
+  // [v2.1.15.4] the dot rides IN FRONT of the ticker (the user's
+  // consistency ask — "like 📈 KPIs macro and 🃏 Cards de ranking")
+  // and the STALE variant (deepseek 3) wears gray when the memo-served
+  // quote is 60–150s old.
+  var liveDot = liveDotHtml(tc);
   // [v2.0.19] GRID GROUNDWORK — data-painel-id (the globally unique
   // identity the flat grid layout keys on; the local key stays).
   // [v2.1.0] the bucket class (the layout entry's `width`).
@@ -10622,7 +10643,7 @@ function homeTickerCard(tc, width) {
     '<div class="home-tk-stack">' +
       '<div class="home-tk-head">' +
         '<div class="home-tk-head-id">' +
-          '<div class="home-tk-tkline">' + tkPillHtml(tc.ticker) + liveDot +
+          '<div class="home-tk-tkline">' + liveDot + tkPillHtml(tc.ticker) +
             (tc.kind ? '<span class="home-tk-kind">' + valEsc(tc.kind) + '</span>' : '') +
           '</div>' +
           (tc.name ? '<div class="home-tk-name" title="' + valEsc(tc.name) + '">' +
@@ -12144,7 +12165,15 @@ var CART_VIEW_IDS = { posicoes: 'positions', transacoes: 'txs', caixa: 'caixa',
                        evolucao: 'perf', alocacao: 'alloc',
                        // [v2.1.15] the 📅 Diário deep link — a SUBTAB of
                        // Evolução (readView arms st.perfTab).
-                       'evolucao-diario': 'perf' };
+                       // [v2.1.15.4] the 🔴 LIVE family (the user's rename:
+                       // "rename 📅 Diário to LIVE and make subtabs Anual -
+                       // Mensal - Diario") — readView arms st.perfTab +
+                       // st.liveTab; the legacy 'evolucao-diario' keeps
+                       // working (→ LIVE + the Diário sub-tab).
+                       'evolucao-diario': 'perf',
+                       'evolucao-live': 'perf',
+                       'evolucao-live-anual': 'perf',
+                       'evolucao-live-mensal': 'perf' };
 var CART_VIEW_SLUGS = { positions: 'posicoes', txs: 'transacoes', caixa: 'caixa',
                         proventos: 'proventos', agenda: 'agenda', events: 'eventos',
                         perf: 'evolucao', alloc: 'alocacao' };
@@ -12173,6 +12202,9 @@ function initCarteiraPage() {
     // [v2.1.15.1] the deep link's SUBTAB lands here (readView ran
     // before st existed — see its own comment)
     _perfSub: (root.getAttribute('data-perfsub') || ''),
+    // [v2.1.15.4] the 🔴 LIVE family's own sub-subtab (anual/mensal/
+    // diario — the deep link arms it beside the perf sub)
+    _liveSub: (root.getAttribute('data-livesub') || ''),
     fundRows: null,        // [v2.0.9] id → movement row (the edit modal)
     storeError: null,   // [v1.22] degraded-store banner (corrupt file)
     pendingNote: null,  // [v1.22] {text, until} — post-mutation warnings
@@ -12180,7 +12212,9 @@ function initCarteiraPage() {
   };
   // [v2.1.15.1] the deep link's SUBTAB (readView stashed it above —
   // st didn't exist yet at that point); applied now, stash cleared.
+  // [v2.1.15.4] the LIVE sub-subtab rides the same pattern.
   if (st._perfSub) { st.perfTab = st._perfSub; st._perfSub = ''; }
+  if (st._liveSub) { st.liveTab = st._liveSub; st._liveSub = ''; }
 
   function $(id) { return document.getElementById(id); }
 
@@ -12274,14 +12308,27 @@ function initCarteiraPage() {
     var v = (root.getAttribute('data-view') || '').trim();
     root.removeAttribute('data-view');
     // [v2.1.15] a dash-slug arms its SUBTAB (evolucao-diario → the
-    // perf view with the 📅 Diário pane pre-selected). [v2.1.15.1]
+    // perf view with the Diário pane pre-selected). [v2.1.15.1]
     // FIX (the deep-link crash): readView runs INSIDE the st literal
     // — ``st`` is still undefined here, and the v2.1.15 direct write
     // threw "Cannot set properties of undefined (setting 'perfTab')"
     // on the /evolucao-diario landing, killing the WHOLE carteira
     // boot. The subtab rides the root's own attribute now; the boot
     // applies it right after st exists.
-    if (v === 'evolucao-diario') root.setAttribute('data-perfsub', 'diario');
+    // [v2.1.15.4] the 🔴 LIVE family: the sub-subtab (anual/mensal/
+    // diario) rides the data-livesub attribute the same way.
+    if (v === 'evolucao-diario') {
+      root.setAttribute('data-perfsub', 'live');
+      root.setAttribute('data-livesub', 'diario');
+    } else if (v === 'evolucao-live') {
+      root.setAttribute('data-perfsub', 'live');
+    } else if (v === 'evolucao-live-anual') {
+      root.setAttribute('data-perfsub', 'live');
+      root.setAttribute('data-livesub', 'anual');
+    } else if (v === 'evolucao-live-mensal') {
+      root.setAttribute('data-perfsub', 'live');
+      root.setAttribute('data-livesub', 'mensal');
+    }
     return CART_VIEW_IDS[v] || 'positions';
   }
 
@@ -12322,7 +12369,13 @@ function initCarteiraPage() {
     var kind = m ? 'user' : a ? 'account' : 'users';
     var id = m ? m[1] : a ? a[1] : null;
     var vseg = (a && a[2]) || '';
-    if (vseg === 'evolucao-diario') st.perfTab = 'diario';
+    // [v2.1.15.4] the 🔴 LIVE family's dash forms arm the perf sub
+    // (+ the LIVE sub-subtab); the legacy 'evolucao-diario' migrates
+    // to the renamed tab (LIVE + the Diário pane).
+    if (vseg === 'evolucao-diario') { st.perfTab = 'live'; st.liveTab = 'diario'; }
+    if (vseg === 'evolucao-live') st.perfTab = 'live';
+    if (vseg === 'evolucao-live-anual') { st.perfTab = 'live'; st.liveTab = 'anual'; }
+    if (vseg === 'evolucao-live-mensal') { st.perfTab = 'live'; st.liveTab = 'mensal'; }
     var vid = (vseg && CART_VIEW_IDS[vseg]) || 'positions';
     var sameLevel = st.level.kind === kind &&
       (kind === 'users' || String(st.level.id) === String(id));
@@ -15949,30 +16002,34 @@ function initCarteiraPage() {
     // loadPerf so the active pane mounts while VISIBLE (Chart.js on a
     // hidden canvas is a zero-size mount — the switch back re-renders
     // anyway, the same lazy-refetch cadence every view pill uses).
+    // [v2.1.15.4] 🔴 LIVE replaces 📅 Diário (the user's rename) and
+    // grows its OWN sub-pill bar (Anual - Mensal - Diário, the user's
+    // ask); a stale 'diario' selection (the legacy deep link, an old
+    // in-memory state) migrates to 'live' — the pane keeps its own
+    // inner id (cart-perf-diario) so the Diário loader/render pair
+    // survive the rename untouched below.
     var tab = st.perfTab || 'curva';
+    if (tab === 'diario') tab = 'live';
+    st.perfTab = tab;
     var pill = function(key, label, tip) {
       return '<button class="cart-pill' + (tab === key ? ' is-active' : '') +
         '" data-perftab="' + key + '" title="' + esc(tip) + '">' + label + '</button>';
     };
-    // [v2.1.15] 📅 DIÁRIO joins (the user's ask: "now that we get
-    // LIVE quotes for carteira we can set a chart to follow how
-    // carteira evolves intra day") — its own lazy payload (/intraday)
-    // + a 60s auto-refresh while visible.
     box.innerHTML =
       '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Evolução">' +
       pill('curva', '📈 Curva',
         'O patrimônio × CDI × IBOV × S&P 500 ao longo do tempo') +
       pill('attr', '🧮 Atribuição',
         'O retorno total aberto por ativo — preço (não realizado), realizado e proventos') +
-      pill('diario', '📅 Diário',
-        'O patrimônio NO PREGÃO — ganho do dia em barras de 15 minutos × o mesmo dinheiro aplicado em IBOV e S&P 500 (ao vivo)') +
+      pill('live', '🔴 LIVE',
+        'O patrimônio NO PREGÃO e no ano — sub-abas Anual (o ganho final de cada pregão), Mensal (o acumulado do mês) e Diário (ao vivo, ganho do dia × o mesmo dinheiro em IBOV e S&P 500)') +
       '</div></div>' +
       '<div id="cart-perf-curva" class="cart-view"' +
         (tab === 'curva' ? '' : ' hidden') + '></div>' +
       '<div id="cart-perf-attr" class="cart-view"' +
         (tab === 'attr' ? '' : ' hidden') + '></div>' +
-      '<div id="cart-perf-diario" class="cart-view"' +
-        (tab === 'diario' ? '' : ' hidden') + '></div>';
+      '<div id="cart-perf-live" class="cart-view"' +
+        (tab === 'live' ? '' : ' hidden') + '></div>';
     box.querySelectorAll('[data-perftab]').forEach(function(b) {
       b.addEventListener('click', function() {
         if (b.getAttribute('data-perftab') === (st.perfTab || 'curva')) return;
@@ -15990,10 +16047,10 @@ function initCarteiraPage() {
       (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
       '</ul>';
     curva.innerHTML = html;
-    // the Atribuição/Diário panes load their own payloads; the curva
+    // the Atribuição/LIVE panes load their own payloads; the curva
     // chart mounts only while its pane is the visible one (below).
     if (tab === 'attr') { loadPerfAttr(); return; }
-    if (tab === 'diario') { loadPerfDiario(); return; }
+    if (tab === 'live') { mountLiveTab(); return; }
 
     // The curve chart — the vendored Chart.js, the page's theme colors
     // (the company pages' renderValChart conventions, simplified for a
@@ -16200,6 +16257,207 @@ function initCarteiraPage() {
   // AREAS — and the grid measures ONLY the B3 regular session
   // ("should just measure during working hours of the stock market,
   // pointless if the stocks never change value").
+  // [v2.1.15.4] the pane grew into the 🔴 LIVE family (Anual - Mensal
+  // - Diário, the user's ask) — mountLiveTab builds the sub-pill bar
+  // and the three panes; the Diário pane keeps its own inner id so
+  // this loader/render pair work unchanged under the new roof.
+  function mountLiveTab() {
+    var box = $('cart-perf-live');
+    if (!box) return;
+    if (st.liveHistTimer) {
+      clearInterval(st.liveHistTimer);
+      st.liveHistTimer = null;
+    }
+    var sub = st.liveTab || 'diario';
+    var pill = function(key, label, tip) {
+      return '<button class="cart-pill' + (sub === key ? ' is-active' : '') +
+        '" data-livetab="' + key + '" title="' + esc(tip) + '">' + label + '</button>';
+    };
+    box.innerHTML =
+      '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="LIVE">' +
+      pill('anual', '🗓️ Anual',
+        'O ganho FINAL de cada pregão do ano (fechamentos EOD — fins de semana e feriados não têm ponto)') +
+      pill('mensal', '📅 Mensal',
+        'O ACUMULADO do mês corrente — a leitura cumulativa do Diário para os pregões do mês') +
+      pill('diario', '🔴 Diário',
+        'O pregão de HOJE ao vivo — ganho do dia em degraus de 15 minutos × o mesmo dinheiro aplicado em IBOV e S&P 500') +
+      '</div></div>' +
+      '<div id="cart-live-anual" class="cart-view"' +
+        (sub === 'anual' ? '' : ' hidden') + '></div>' +
+      '<div id="cart-live-mensal" class="cart-view"' +
+        (sub === 'mensal' ? '' : ' hidden') + '></div>' +
+      '<div id="cart-perf-diario" class="cart-view"' +
+        (sub === 'diario' ? '' : ' hidden') + '></div>';
+    box.querySelectorAll('[data-livetab]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        if (b.getAttribute('data-livetab') === (st.liveTab || 'diario')) return;
+        st.liveTab = b.getAttribute('data-livetab');
+        mountLiveTab();
+      });
+    });
+    if (sub === 'anual') { loadLiveHistory('anual'); return; }
+    if (sub === 'mensal') { loadLiveHistory('mensal'); return; }
+    loadPerfDiario();
+  }
+
+  // [v2.1.15.4] the Anual/Mensal loader — ONE payload (/live-history
+  // serves both series), two panes. The 60s auto-refresh keeps the
+  // today-live tail (the last point when the pregão is open) fresh —
+  // the same cadence the Diário pane rides.
+  function loadLiveHistory(which) {
+    var pane = $('cart-live-' + which);
+    if (!pane) return;
+    if (st.liveHistTimer) {
+      clearInterval(st.liveHistTimer);
+      st.liveHistTimer = null;
+    }
+    var gen = (st.liveHistGen = (st.liveHistGen || 0) + 1);
+    pane.innerHTML = '<span class="loading">⏳ Calculando os ganhos por pregão…</span>';
+    api('GET', '/live-history?scope=' + encodeURIComponent(scopeStr()))
+      .then(function(res) {
+        if (gen !== st.liveHistGen) return;
+        renderLiveHistory(which, res.ok ? res.j
+          : { _error: (res.j && res.j._error) || 'Erro' });
+      })
+      .catch(function(err) {
+        if (gen !== st.liveHistGen) return;
+        renderLiveHistory(which, { _error: 'Erro: ' + err.message });
+      });
+  }
+
+  function liveHistRetryKit(which) {
+    return '<div class="cart-toolbar"><button class="cart-btn" id="cart-livehist-refresh" ' +
+      'title="Recarregar agora">🔄 Atualizar</button>' +
+      '<span class="muted" style="align-self:center;margin-left:var(--space-3);font-size:12.5px">' +
+      'auto-atualiza a cada 60s</span></div>';
+  }
+
+  function liveHistArmRetry(which) {
+    var rbtn = $('cart-livehist-refresh');
+    if (rbtn) rbtn.addEventListener('click', function() { loadLiveHistory(which); });
+    st.liveHistTimer = setInterval(function() {
+      var p = $('cart-live-' + which);
+      if (!p || p.hidden || !document.body.contains(p) || p.closest('[hidden]')) {
+        if (st.liveHistTimer) clearInterval(st.liveHistTimer);
+        st.liveHistTimer = null;
+        return;
+      }
+      loadLiveHistory(which);
+    }, 60000);
+  }
+
+  function renderLiveHistory(which, j) {
+    var pane = $('cart-live-' + which);
+    if (!pane) return;
+    if (j._error) {
+      pane.innerHTML = '<div class="error">' + esc(j._error) + '</div>' +
+        liveHistRetryKit(which);
+      liveHistArmRetry(which);
+      return;
+    }
+    if (j.empty) {
+      pane.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
+        '<p>Registre transações para acompanhar os ganhos por pregão.</p></div>';
+      return;
+    }
+    if (j.no_data) {
+      pane.innerHTML = '<div class="cart-empty"><h3>🗓️ Sem pregões lidos ainda</h3>' +
+        '<p>' + esc(j.note || 'Ainda não há fechamentos para o livro neste ano.') + '</p></div>' +
+        liveHistRetryKit(which);
+      liveHistArmRetry(which);
+      return;
+    }
+    var head = (which === 'anual')
+      ? '🗓️ Ganho por pregão — ' + esc(String(j.year || ''))
+      : '📅 Acumulado do mês — ' + esc(fmtMonth(j.month_ym || ''));
+    var html = kpiCardsHtml(j.kpis);
+    var series = (which === 'anual') ? (j.year_series || {}) : (j.month_series || {});
+    if ((series.labels || []).length > 1) {
+      html += '<div class="cart-sec-head"><h3>' + head + '</h3></div>' +
+        '<div class="cart-chart-box"><canvas id="cart-live-' + which + '-chart" height="150"></canvas></div>';
+    } else {
+      html += '<div class="cart-empty"><p>' +
+        (which === 'anual'
+          ? 'Ainda não há pregões lidos neste ano.'
+          : 'O mês ainda não tem pregões encerrados com leitura.') +
+        '</p></div>';
+    }
+    html += '<ul class="cart-notes-list">' +
+      (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+      '</ul>';
+    html += liveHistRetryKit(which);
+    pane.innerHTML = html;
+    liveHistArmRetry(which);
+
+    var cv = $('cart-live-' + which + '-chart');
+    if (!cv || typeof Chart === 'undefined' || !series.labels) return;
+    if (cv._chart) { cv._chart.destroy(); cv._chart = null; }
+    var th = chartTheme();
+    var GOLD = '#d97706';
+    var GREEN = '#16a34a';
+    var RED = '#dc2626';
+    var labels = series.labels.map(function(iso) { return fmtDate(iso); });
+    // [v2.1.15.4] the two reads, one payload: ANUAL = one BAR per
+    // pregão (green/red by the day's sign — "just the final values of
+    // diário for the day"); MENSAL = the month's RUNNING CUMULATIVE as
+    // a gold stepped area ("cumulative for the month of diário").
+    var ds;
+    if (which === 'anual') {
+      ds = [{
+        label: 'Ganho do dia (R$)', data: series.gain || [],
+        type: 'bar',
+        backgroundColor: (series.gain || []).map(function(v) {
+          return v > 0 ? 'rgba(22,163,74,0.75)' : (v < 0 ? 'rgba(220,38,38,0.75)' : 'rgba(120,120,120,0.6)');
+        }),
+        borderColor: (series.gain || []).map(function(v) {
+          return v > 0 ? GREEN : (v < 0 ? RED : '#787878');
+        }),
+        borderWidth: 1, borderRadius: 2, maxBarThickness: 14,
+        yAxisID: 'y', order: 0, spanGaps: true,
+      }];
+    } else {
+      ds = [{
+        label: 'Acumulado do mês (R$)', data: series.cum || [],
+        type: 'line', borderColor: GOLD,
+        backgroundColor: 'rgba(217,119,6,0.16)',
+        borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4,
+        stepped: true, fill: true, spanGaps: true,
+        yAxisID: 'y', order: 0,
+      }];
+    }
+    cv._chart = new Chart(cv, {
+      type: 'bar',
+      data: { labels: labels, datasets: ds },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { labels: { color: th.text } },
+          tooltip: {
+            callbacks: {
+              title: function(items) {
+                var i = items[0].dataIndex;
+                return i < series.labels.length ? fmtDate(series.labels[i])
+                                                : items[0].label;
+              },
+              label: function(item) {
+                return item.dataset.label + ': ' + fmtBRL(item.parsed.y);
+              },
+            },
+          },
+        },
+        scales: {
+          x: { stacked: false,
+               ticks: { color: th.text, maxTicksLimit: 14 },
+               grid: { display: false } },
+          y: { ticks: { color: th.text,
+                        callback: function(v) { return fmtCompact(v); } },
+               grid: { color: th.grid } },
+        },
+      },
+    });
+  }
+
   function loadPerfDiario() {
     var pane = $('cart-perf-diario');
     if (!pane) return;
@@ -16237,10 +16495,12 @@ function initCarteiraPage() {
     if (rbtn) rbtn.addEventListener('click', loadPerfDiario);
     // the auto-refresh: 60s while the pane stays mounted (any re-render
     // or tab switch clears st.perfDiarioTimer — loadPerf's own first
-    // statement).
+    // statement). [v2.1.15.4] the pane is NESTED under the 🔴 LIVE tab
+    // now — a hidden ANCESTOR (the live pane or the perf view) pauses
+    // the refresh too, not just the pane's own hidden flag.
     st.perfDiarioTimer = setInterval(function() {
       var p = $('cart-perf-diario');
-      if (!p || p.hidden || !document.body.contains(p)) {
+      if (!p || p.hidden || !document.body.contains(p) || p.closest('[hidden]')) {
         if (st.perfDiarioTimer) clearInterval(st.perfDiarioTimer);
         st.perfDiarioTimer = null;
         return;
@@ -16274,12 +16534,17 @@ function initCarteiraPage() {
       // [v2.1.15.3] F4 (openai) — no_session: the book answered but NO
       // series carried the session DATE (unverifiable pairing) — the
       // fail-closed state, still retryable.
+      // [v2.1.15.4] deepseek 2 — the fail-closed states keep their
+      // session-INDEPENDENT KPIs ("Valor agora" needs no baseline):
+      // the value read rides above the note instead of blanking the
+      // whole pane.
       var nbHead = j.no_baseline
         ? '📊 Sem linha de base para o dia'
         : (j.no_session
           ? '🗓️ Sessão não verificável'
           : '📡 Cotação ao vivo indisponível');
-      pane.innerHTML = '<div class="cart-empty"><h3>' + nbHead + '</h3>' +
+      pane.innerHTML = ((j.kpis || []).length ? kpiCardsHtml(j.kpis) : '') +
+        '<div class="cart-empty"><h3>' + nbHead + '</h3>' +
         '<p>' + esc(j.note || 'A série intradiária não respondeu agora.') + '</p></div>' +
         diarioRetryKit();
       diarioArmRetry();
@@ -16292,7 +16557,7 @@ function initCarteiraPage() {
         esc(j.session_label || '10:00–17:00') + ').</p>';
     }
     if (((j.chart || {}).labels || []).length > 1) {
-      html += '<div class="cart-sec-head"><h3>📅 Ganho do dia — carteira × IBOV × S&P 500</h3></div>' +
+      html += '<div class="cart-sec-head"><h3>🔴 Ganho do dia — carteira × IBOV × S&P 500</h3></div>' +
         '<div class="cart-chart-box"><canvas id="cart-perf-diario-chart" height="140"></canvas></div>';
     }
     html += '<ul class="cart-notes-list">' +
@@ -16307,34 +16572,26 @@ function initCarteiraPage() {
     if (cv._chart) { cv._chart.destroy(); cv._chart = null; }
     var th = chartTheme();
     var labels = j.chart.labels || [];
-    // [v2.1.15.1] THE DAILY.PNG PALETTE — the carteira's day gain as
-    // gold COLUMNS (the reference's Ganho bars); the index twins as
-    // STEPPED AREAS (IBOV green, S&P 500 the light-blue the user
-    // picked in the last round).
+    // [v2.1.15.1] THE DAILY.PNG PALETTE — the index twins wear STEPPED
+    // AREAS (IBOV green, S&P 500 the light-blue the user picked in the
+    // last round).
+    // [v2.1.15.4] THE CARTEIRA IS A STEPPED AREA TOO (the user's ask:
+    // "make carteira (ganho do dia) stteped area like the others") —
+    // the gold COLUMNS + the amber cumulative LINE are RETIRED; one
+    // gold stepped area reads the ganho-do-dia grid in the family
+    // style. The flat twin ("aguarda abertura") keeps its dashed
+    // border; the label itself names the state.
     var GOLD = '#d97706';
     var SP_BLUE = '#3b82f6';
     var ds = (j.chart.datasets || []).map(function(d) {
-      if (d.bar) {
+      if (d.main) {
+        // the carteira — the gold stepped area (the day gain per
+        // 15-minute sample; the label already says "ganho do dia").
         return { label: d.label || '', data: d.data || [],
-                 type: 'bar', backgroundColor: 'rgba(234,179,8,0.72)',
-                 borderColor: GOLD, borderWidth: 1, borderRadius: 2,
-                 maxBarThickness: 26, yAxisID: 'y', order: 3,
-                 spanGaps: true };
-      }
-      if (d.line) {
-        // [v2.1.15.2] the Carteira's cumulative profit LINE — the gain
-        // trajectory over the bars (the user's "do line with profit to
-        // each"). A darker amber so it reads over the gold columns;
-        // no fill, no points.
-        // [v2.1.15.3] tension 0 (openai's note) — the observations are
-        // discrete 15-minute samples; a straight polyline states exactly
-        // what was observed instead of implying smooth moves between
-        // the marks.
-        return { label: d.label || '', data: d.data || [],
-                 type: 'line', borderColor: '#b45309',
-                 backgroundColor: 'rgba(180,83,9,0.08)',
+                 type: 'line', borderColor: GOLD,
+                 backgroundColor: 'rgba(217,119,6,0.20)',
                  borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 5,
-                 tension: 0, fill: false, spanGaps: true,
+                 stepped: true, fill: true, spanGaps: true,
                  yAxisID: 'y', order: 0 };
       }
       if (d.step) {
@@ -16351,7 +16608,7 @@ function initCarteiraPage() {
                  borderWidth: 2, pointRadius: 0, pointHoverRadius: 4,
                  stepped: true, fill: true, spanGaps: true,
                  borderDash: d.flat ? [6, 5] : undefined,
-                 yAxisID: 'y', order: isSp ? 1 : 2 };
+                 yAxisID: 'y', order: isSp ? 2 : 1 };
       }
       // a legacy/unknown dataset rides a plain line
       return { label: d.label || '', data: d.data || [],
@@ -16370,10 +16627,11 @@ function initCarteiraPage() {
           // [v2.1.15.3] THE LEGEND ORDER (the user's ask: "make legend
           // in this order") — Chart.js lists the legend from
           // _sortedMetasets (sorted by ``order``, the DRAW stacking),
-          // which read this legend BACKWARDS (acumulado → S&P → IBOV →
-          // ganho). Sorting the legend items by their ORIGINAL dataset
-          // index restores the payload's own order: Carteira (ganho do
-          // dia) → Carteira (acumulado) → IBOV → S&P 500.
+          // which could read the legend differently from the payload's
+          // own. Sorting the legend items by their ORIGINAL dataset
+          // index restores the payload's order: Carteira (ganho do
+          // dia) → IBOV → S&P 500 ([v2.1.15.4] the acumulado twin is
+          // retired — one gold stepped area reads the day gain).
           legend: {
             labels: {
               color: th.text,

@@ -1309,6 +1309,44 @@ class TestV2115LiveEngine:
         assert row["source"] == "tradingview"
         assert "refdate" not in row or row["refdate"] is None
 
+    def test_b3_quotes_short_budget_still_runs_yahoo(self, monkeypatch):
+        """[v2.1.15.4] F1 (openai F1 + deepseek 1 + mistral F1 — mistral
+        PROVED the bug by direct execution) — v2.1.15.3's reserve
+        arithmetic NEVER let Yahoo start on the Painel's 8s budget:
+        tv_reserve was a flat 5s, so yahoo_left = 8 − 5 = 3 ≤ _TIMEOUT
+        (4s) and the chunk loop broke BEFORE submitting a single Yahoo
+        future — the walk was silently TradingView-only. The reserve is
+        capped at half the budget and the break gate is a 0.25s floor:
+        Yahoo gets its shot on EVERY budget. This is the REAL
+        b3_quotes run (only the providers stubbed — deepseek's pinned
+        test, the arithmetic can't hide behind a mocked walk)."""
+        import data_sources.quotes.live as livemod
+
+        ran = {"yahoo": 0, "tv": 0}
+
+        def _fake_yahoo_b3(tk):
+            ran["yahoo"] += 1
+            return ({"ticker": tk, "close": 10.0, "prev_close": 9.9,
+                     "day_high": 10.5, "day_low": 9.8, "open": 9.9,
+                     "refdate": "2026-12-08", "live": True,
+                     "source": "yahoo", "as_of": None}, None)
+
+        def _fake_tv(syms):
+            ran["tv"] += 1
+            return ({}, "stubbed")
+
+        monkeypatch.setattr(livemod, "_yahoo_b3", _fake_yahoo_b3)
+        monkeypatch.setattr(livemod, "_tradingview_batch", _fake_tv)
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        # the Painel walk's OWN budget (webui/services/home.py
+        # _LIVE_WALK_BUDGET = 8.0) — the exact call the bug starved
+        res = livemod.b3_quotes(["PETR4"], deadline=8.0)
+        assert res["status"] == "ok"
+        assert [s["ticker"] for s in res["symbols"]] == ["PETR4"]
+        assert ran["yahoo"] >= 1        # Yahoo RAN (the starved primary)
+        assert res["symbols"][0]["source"] == "yahoo"
+
     def test_intraday_series_shapes_the_day_walk(self, monkeypatch):
         """intraday_series() answers per-symbol {date, prev_close,
         times, closes} — the Diário pane's own fetch (15-minute bars)."""

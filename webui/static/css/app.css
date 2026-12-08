@@ -2122,8 +2122,12 @@ td[title], .kpi-card[title] { cursor: help; }
    dot pulses gently so a live price is distinguishable at a glance
    from the EOD read.
    [v2.1.15.3] the margins are CONTEXTUAL now (the dot rides IN FRONT
-   of the ranking ticker / macro label and AFTER the ticker-card pill):
-   the base dot carries none and each slot owns its own spacing. */
+   of the ranking ticker / macro label): the base dot carries none and
+   each slot owns its own spacing.
+   [v2.1.15.4] the 📊 ticker-card dot rides IN FRONT of the pill TOO
+   (the user's consistency ask) — every slot now reads
+   [dot] TICKER, and the gray .is-stale variant (below) carries the
+   "de há alguns instantes" read. */
 .live-dot {
   display: inline-block;
   width: 7px; height: 7px;
@@ -2136,8 +2140,19 @@ td[title], .kpi-card[title] { cursor: help; }
   animation: livePulse 2.4s ease-in-out infinite;
   box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.45);
 }
-.home-tk-tkline .live-dot { margin-left: 5px; }
+.home-tk-tkline .live-dot { margin-right: 5px; }
 .kpi-label .live-dot { margin-right: 5px; }
+/* [v2.1.15.4] deepseek 3 — THE STALE DOT: a memo-served live quote
+   60–150s old (the Painel walk's 150s memo, the dot's own honesty
+   window): the same 7px dot in the theme's MUTED gray, no pulse —
+   "ao vivo de há alguns instantes", never "ao vivo". The next walk
+   (the 150s expiry) re-serves it and the green returns. */
+.live-dot.is-stale {
+  background: var(--color-text-sec);
+  box-shadow: none;
+  animation: none;
+  opacity: 0.85;
+}
 @keyframes livePulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.45); }
   50%      { box-shadow: 0 0 0 4px rgba(34, 197, 94, 0); }

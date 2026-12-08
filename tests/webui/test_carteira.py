@@ -2191,7 +2191,13 @@ class TestCarteiraViewUrls:
               "eventos": "events", "evolucao": "perf", "alocacao": "alloc",
               # [v2.1.15] the 📅 Diário deep link — a SUBTAB of Evolução
               # (the view rides the segment; the subtab arms st.perfTab).
-              "evolucao-diario": "perf:diario"}
+              # [v2.1.15.4] the 🔴 LIVE family — the Diário subtab grew
+              # into Anual - Mensal - Diário (the compound perf:live[:sub]
+              # slugs; the legacy evolucao-diario keeps working).
+              "evolucao-diario": "perf:live:diario",
+              "evolucao-live": "perf:live",
+              "evolucao-live-anual": "perf:live:anual",
+              "evolucao-live-mensal": "perf:live:mensal"}
 
     def test_the_slug_map_covers_every_view_id(self):
         """The route's map ↔ app.js's CART_VIEW_IDS must never drift (the
@@ -2224,6 +2230,18 @@ class TestCarteiraViewUrls:
             body = r.text
             assert 'data-goto="account:acc1"' in body, slug
             assert f'data-view="{slug}"' in body, slug
+
+    def test_the_live_family_deep_links_render_their_own_slugs(self, client):
+        """[v2.1.15.4] the 🔴 LIVE family's compound slugs ride the
+        attribute VERBATIM (the old rebuild could never express the
+        perf:live:anual triple): readView arms the perf sub-tab + the
+        LIVE sub-sub-tab from the slug itself."""
+        for slug in ("evolucao-diario", "evolucao-live",
+                     "evolucao-live-anual", "evolucao-live-mensal"):
+            r = client.get(f"/webui/carteira/conta/acc1/{slug}")
+            assert r.status_code == 200, slug
+            assert 'data-goto="account:acc1"' in r.text, slug
+            assert f'data-view="{slug}"' in r.text, slug
 
     def test_the_plain_conta_url_carries_no_view(self, client):
         """The canonical conta URL seeds NO view attribute (positions is

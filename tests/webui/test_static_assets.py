@@ -210,8 +210,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=141" in _BASE
-    assert "app.css?v=141" in _BASE
+    assert "app.js?v=142" in _BASE
+    assert "app.css?v=142" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -299,7 +299,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=141" in base and "app.css?v=141" in base
+    assert "app.js?v=142" in base and "app.css?v=142" in base
     assert "v1.28.6" in base
 
 
@@ -660,7 +660,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=141" in base and "app.css?v=141" in base
+    assert "app.js?v=142" in base and "app.css?v=142" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1173,8 +1173,8 @@ def test_static_version_bumped():
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=141" in base
-    assert "app.js?v=141" in base
+    assert "app.css?v=142" in base
+    assert "app.js?v=142" in base
     assert "?v=102" not in base
 
 
@@ -1463,11 +1463,55 @@ def test_the_v2115151_deep_link_boot_pin():
     assert "_perfSub: (root.getAttribute('data-perfsub') || '')," in _JS
     # and the Diário retry kit + the daily.png render ride the pane
     assert "diarioRetryKit" in _JS
-    assert "maxBarThickness: 26" in _JS
     assert "stepped: true" in _JS
-    assert 'backgroundColor: \'rgba(234,179,8,0.72)\'' in _JS
     # the Meta feature is gone from the client
     assert "metaSimWhatIf" not in _JS
     assert "data-metasim" not in _JS
     assert "cart-alloc-meta" not in _JS
     assert "'/allocation/target'" not in _JS
+
+
+def test_the_v21154_live_tab_contract_pins():
+    """[v2.1.15.4] THE 🔴 LIVE TAB — the client-side contract of the
+    round: the Diário subtab grew into the LIVE family (Anual - Mensal
+    - Diário, the user's ask), the carteira dataset is ONE gold STEPPED
+    AREA (the columns + the acumulado line retired), the ticker-KPI dot
+    rides IN FRONT of the pill (the consistency ask), and the STALE dot
+    variant (deepseek 3) exists."""
+    import re
+    # the LIVE family's mount + its three panes
+    assert "function mountLiveTab()" in _JS
+    assert "data-livetab" in _JS
+    assert "cart-live-anual" in _JS
+    assert "cart-live-mensal" in _JS
+    assert "cart-perf-diario" in _JS
+    # the /live-history payload + the two chart reads
+    assert "'/live-history?scope='" in _JS
+    assert "Acumulado do mês (R$)" in _JS
+    assert "Ganho do dia (R$)" in _JS
+    # the carteira dataset: ONE gold stepped area, no bar/line twins
+    dia = re.search(r"var ds = \(j\.chart\.datasets \|\| \[\]\)\.map"
+                    r"\(function\(d\) \{.*?\n    \}\);", _JS, re.S)
+    assert dia, "the Diário dataset mapper not found"
+    assert "if (d.main)" in dia.group(0)
+    assert "stepped: true, fill: true" in dia.group(0)
+    assert "if (d.bar)" not in dia.group(0)
+    assert "if (d.line)" not in dia.group(0)
+    assert "'rgba(234,179,8,0.72)'" not in _JS
+    # the deep links (the legacy evolucao-diario included)
+    for slug in ("'evolucao-diario'", "'evolucao-live'",
+                 "'evolucao-live-anual'", "'evolucao-live-mensal'"):
+        assert slug in _JS
+    # the dot's shared helper + the stale variant
+    assert "function liveDotHtml(o" in _JS
+    assert "is-stale" in _JS
+    assert ".live-dot.is-stale" in _CSS
+    # the ticker-KPI dot rides IN FRONT of the pill
+    tk = re.search(r"<div class=\"home-tk-tkline\">' \+ liveDot \+ "
+                   r"tkPillHtml\(tc\.ticker\)", _JS)
+    assert tk, "the ticker-card dot must precede the pill"
+    # the ranking row keeps dot-before-ticker
+    assert ("'<span class=\"tk\">' + liveDot + "
+            "tkPillHtml(item.ticker)") in _JS
+    # the no_* states keep their session-independent KPIs (deepseek 2)
+    assert "((j.kpis || []).length ? kpiCardsHtml(j.kpis) : '')" in _JS

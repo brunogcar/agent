@@ -916,6 +916,23 @@ def get_intraday(scope: str = "all"):
     return _report(intraday_report, scope)
 
 
+# [v2.1.15.4] THE 🔴 LIVE TAB — the Diário subtab grew into a family
+# (Anual - Mensal - Diário, the user's ask). The HISTORY endpoint serves
+# the two NEW reads: the year's per-pregão final gains (Anual) + the
+# current month's cumulative (Mensal) — EOD basis, weekends/holidays
+# naturally absent, today's live gain riding the tail when the intraday
+# chain answers.
+@router.get("/live-history")
+def get_live_history(scope: str = "all"):
+    """The 🔴 LIVE tab's Anual/Mensal series — the daily final gain of
+    every pregão of the year + the current month's cumulative."""
+    bad = _scope_or_400(scope)
+    if bad:
+        return bad
+    from webui.services.portfolio_perf import live_history_report
+    return _report(live_history_report, scope)
+
+
 # [v2.1.5] 🏢 Eventos corporativos — the audit timeline (beside the
 # Agenda): every split/group/bonus/inplit/rights that touched the PM,
 # with before/after, the cost-preservation check and the warnings.

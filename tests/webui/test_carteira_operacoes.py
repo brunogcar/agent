@@ -1639,25 +1639,30 @@ def test_recurrence_preview_unknown_price_is_not_zero(svc, monkeypatch):
 def test_recurrence_preview_walks_the_backlog(svc, monkeypatch):
     """claude 5 — occurrences between last_done and TODAY ride the
     preview (the materializer books exactly those on the next run —
-    the missed-days backfill), each tagged (recuperação)."""
+    the missed-days backfill), each tagged (recuperação).
+    [v2.1.15.4] mistral F2 — the seed and the read share ONE anchor
+    date (the injectable ``today``): the old pair re-read the wall
+    clock between statements, so a run straddling the UTC/BRT
+    midnight boundary flipped backfill-vs-future mid-test (an
+    order-dependent flake, verified identical at the parent commit)."""
     import webui.services.portfolio as pfmod
     monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
                         lambda self, t, d: (37.0, "cotação"))
     _, aid = _seed(svc)
+    # ONE anchor for the whole test (seed AND preview read)
+    anchor = date.today()
     # a fund rule starting 40 days ago, never run (last_done empty)
     assert _rec_fund(svc, aid, amount=200.0, day_of_month=10,
-                     start_date=(
-                         date.today() - timedelta(days=40)).isoformat())["ok"]
-    rep = svc.recurrence_preview(6)
+                     start_date=(anchor - timedelta(days=40)).isoformat())["ok"]
+    rep = svc.recurrence_preview(6, today=anchor)
     rows = rep["rows"]
     assert rows, rep
     # the overdue occurrences (date <= today) carry the tag
     backfill = [r for r in rows if "recuperação" in r["what"]]
     assert backfill, [r["what"] for r in rows]
-    from datetime import date as _d
-    assert all(_d.fromisoformat(r["date"]) <= _d.today() for r in backfill)
+    assert all(date.fromisoformat(r["date"]) <= anchor for r in backfill)
     # and a strictly-future occurrence carries NO tag
-    future = [r for r in rows if _d.fromisoformat(r["date"]) > _d.today()]
+    future = [r for r in rows if date.fromisoformat(r["date"]) > anchor]
     if future:
         assert all("recuperação" not in r["what"] for r in future)
 

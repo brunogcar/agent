@@ -1611,6 +1611,14 @@ class HomeService:
     # memo serves instantly, the next expiry re-walks).
     _LIVE_WALK_BUDGET = 8.0
     _LIVE_MEMO_TTL = 150.0
+    # [v2.1.15.4] deepseek 3 — the DOT's own honesty window: a memo
+    # row older than this serves with live=False + stale=True (the
+    # client paints the gray ⏱ dot, "última cotação: há Ns"), so the
+    # green "● ao vivo" never claims a quote up to 149s old. The walk
+    # re-serves it at the memo's own 150s expiry and the dot returns
+    # green. (The memo KEY is the ticker itself — a new holding misses
+    # and walks immediately, deepseek 6's contract, verified.)
+    _LIVE_MEMO_STALE = 60.0
     _LIVE_MEMO: dict[str, tuple[float, dict[str, dict[str, Any]]]] = {}
 
     @staticmethod
@@ -1647,8 +1655,10 @@ class HomeService:
             ask: the card's PESO ranking stays cotahist, but the shown
             price/variation goes live — the same treatment every other
             card's rows carry);
-          - the top EOD movers per universe (the altas/baixas pool —
-            re-sorted by live variation after the overlay);
+          - [v2.1.15.4] the top EOD movers of ALL FOUR universes FIRST
+            (the altas/baixas pool — re-sorted by live variation after
+            the overlay; the cards the user reads own the budget's
+            head, never behind a rank pool);
           - the top volumes + negócios per universe (price-only overlay
             — the ranking stays cotahist, the shown price goes live).
 
@@ -1674,14 +1684,25 @@ class HomeService:
         for tk in (index_ids or []):
             _add(tk)
         # the per-universe pools — movers (by |variation|), volumes,
-        # negócios. Each universe slice contributes its own pool.
+        # negócios. [v2.1.15.4] MOVERS FIRST, ACROSS EVERY UNIVERSE
+        # (the user's report: "not all tickers in Maiores Baixas and
+        # Maiores Altas have LIVE dots"): the old per-universe loop
+        # rode each universe's movers + volumes + negócios together,
+        # so on the 8s budget the ETF/FII/BDR MOVERS pools sat behind
+        # ~96 rank-pool tickers — the movers cards the user reads
+        # wore EOD prices while the walk was still pricing the
+        # negócios/volumes pools. The movers pools of ALL FOUR
+        # universes now own the head right after the displayed cards;
+        # the rank pools (price-only overlays — the ranking itself
+        # stays cotahist) ride the tail of the budget.
         slices = {
             2: [s for s in syms if s.get("bdi_code") == 2],
             14: [s for s in syms if s.get("bdi_code") == 14],
             12: [s for s in syms if s.get("bdi_code") == 12],
         }
         bdrs = [s for s in syms if _is_bdr(s.get("ticker", ""))]
-        for pool in (slices[2], slices[14], slices[12], bdrs):
+        universes = (slices[2], slices[14], slices[12], bdrs)
+        for pool in universes:
             liquid = [s for s in pool
                       if s.get("variation_pct") is not None
                       and s.get("trade_count", 0) >= _MIN_TRADES]
@@ -1689,6 +1710,7 @@ class HomeService:
                             key=lambda x: -abs(x["variation_pct"])
                             )[:cls._LIVE_MOVER_POOL]:
                 _add(s["ticker"])
+        for pool in universes:
             for s in sorted(pool,
                             key=lambda x: -x.get("trade_count", 0)
                             )[:cls._LIVE_RANK_POOL]:
@@ -1742,7 +1764,19 @@ class HomeService:
         for tk in tickers:
             hit = cls._LIVE_MEMO.get(tk)
             if hit and now - hit[0] < cls._LIVE_MEMO_TTL:
-                out[tk] = hit[1]
+                row = hit[1]
+                # [v2.1.15.4] deepseek 3 — THE DOT'S HONESTY WINDOW: a
+                # memo-served row older than 60s no longer wears the
+                # green "● ao vivo" (a 149s-old price is not "ao
+                # vivo"); it serves with stale=True and the client
+                # paints the gray ⏱ dot (the as_of tooltip already
+                # names the stamp). The walk at the 150s expiry
+                # re-serves it live and the dot returns green.
+                if now - hit[0] >= cls._LIVE_MEMO_STALE:
+                    row = dict(row)
+                    row["live"] = False
+                    row["stale"] = True
+                out[tk] = row
             else:
                 to_fetch.append(tk)
         if to_fetch:
@@ -1875,19 +1909,39 @@ class HomeService:
                 # EOD fallback. The 52-week range / volume / trades stay
                 # COTAHIST (the live chain carries none of those).
                 "live": bool(q.get("live")),
+                # [v2.1.15.4] deepseek 3 — the memo-served STALE flag
+                # (60–150s old live quote: gray ⏱ dot, not green).
+                "stale": bool(q.get("stale")),
                 "tooltip": (f"{name or tk} · {kind} — "
                             + ("cotação ao vivo (Yahoo/TradingView)"
                                if q.get("live")
-                               else "cotação do último pregão (COTAHIST)")
+                               else ("cotação ao vivo de há alguns"
+                                     " instantes (aguarda re-leitura)"
+                                     if q.get("stale")
+                                     else "cotação do último pregão "
+                                          "(COTAHIST)"))
                             + "; máx/mín das últimas 52 semanas; "
                             "volume financeiro do pregão."),
             })
         return out
 
     # ── index cards (IBOV / SMLL) ───────────────────────────────────────────
-    def _index_card(self, code: str, title: str, quotes: dict | None
+    def _index_card(self, code: str, title: str, quotes: dict | None,
+                    live_map: dict[str, dict[str, Any]] | None = None,
                     ) -> dict[str, Any]:
-        """Top 10 constituents by weight, enriched with value + variation."""
+        """Top 10 constituents by weight, enriched with value + variation.
+
+        [v2.1.15.4] openai F3 — the LIVE FALLBACK the ticker cards
+        already had: the constituents joined the live WALK at priority
+        (v2.1.15.3), but the card read its prices from the SNAPSHOT's
+        quote map only — a constituent absent from the cotahist window
+        (an illiquid paper, 10+ sessions silent) was fetched live and
+        then silently DISCARDED, rendering "—" under a dot the chain
+        had earned. Now each row prefers the snapshot quote with its
+        live overlay, and a constituent the snapshot missed falls back
+        to its OWN live row straight from the walk (name/peso stay
+        the index's own — the live chain owns neither).
+        """
         card: dict[str, Any] = {"key": code.lower(), "title": title,
                                 "subtitle": "", "error": None, "items": []}
         try:
@@ -1898,6 +1952,12 @@ class HomeService:
             card["error"] = _INDEX_ERR
             return card
 
+        def _row_quote(tk: str) -> dict[str, Any]:
+            q = dict((quotes or {}).get(tk) or {})
+            if not q and (live_map or {}).get(tk):
+                q = dict(live_map[tk])
+            return q
+
         constituents = data["constituents"][:_card_rows()]
         ref = _fmt_date(data.get("ref_date", ""))
         card["subtitle"] = f"Maiores pesos — carteira de {ref or '-'}"
@@ -1905,14 +1965,10 @@ class HomeService:
             {
                 "ticker": c["ticker"],
                 "name": c.get("company_name") or "",
-                "value": _quote_text(quotes.get(c["ticker"], {}).get("close")
-                                     if quotes else None),
-                "price": _price_pill(
-                    quotes.get(c["ticker"], {}).get("close")
-                    if quotes else None),
+                "value": _quote_text(_row_quote(c["ticker"]).get("close")),
+                "price": _price_pill(_row_quote(c["ticker"]).get("close")),
                 "variation": _signed_pct(
-                    quotes.get(c["ticker"], {}).get("variation_pct")
-                    if quotes else None),
+                    _row_quote(c["ticker"]).get("variation_pct")),
                 "extra": {"label": "peso",
                           "text": _fmt_weight(c.get("participation"))},
                 # [v2.1.15.3] the LIVE flag (the user's ask: "the tickers
@@ -1921,8 +1977,16 @@ class HomeService:
                 # pool (their price/variation answer live during the
                 # pregão), so the row wears the green dot like every
                 # other live-priced card. The PESO stays cotahist.
-                "live": bool((quotes or {}).get(c["ticker"], {})
-                             .get("live")),
+                # [v2.1.15.4] the dot only fires when the DISPLAYED
+                # price actually came from the live chain (openai F3's
+                # "show the dot only when a live quote supplied the
+                # price") — the snapshot row carries ``live`` only
+                # when the overlay landed; the fallback row IS the
+                # live one.
+                "live": bool(_row_quote(c["ticker"]).get("live")),
+                # [v2.1.15.4] deepseek 3 — the memo STALE flag rides
+                # the index rows too (gray ⏱ when 60–150s old).
+                "stale": bool(_row_quote(c["ticker"]).get("stale")),
             }
             for c in constituents
         ]
@@ -1961,6 +2025,16 @@ class HomeService:
         Maiores Volumes and Mais Negócios, to rank it properly for
         LIVE"), but the PRICE shown is live. Each row carries a ``live``
         flag so the client can badge the live-priced tickers.
+
+        [v2.1.15.4] F4 (openai P3) — THE COUNT IS THE CARD'S OWN: the
+        subtitle used to disclose the GLOBAL walk count (len(live_map)
+        — ticker KPIs, index constituents, movers and rank pools all
+        mixed), so a card could read "20 ao vivo" with only a few of
+        ITS rows actually served. Each card now discloses its OWN
+        displayed coverage — "N/M ao vivo" — the honest mixed-basis
+        read (mistral F2's disclosure, scoped to what the reader is
+        actually looking at). ``live_count`` (the global) stays only
+        as the legacy parameter; the subtitle ignores it.
         """
         if snap.get("status") != "ok":
             err = {"subtitle": "", "error": _COTAHIST_ERR, "items": []}
@@ -1969,14 +2043,19 @@ class HomeService:
 
         session = _fmt_date(snap.get("session_date", "")) or "-"
         symbols = snap.get("symbols", [])
-        sub = f"Pregão de {session}"
-        if live_count:
-            # [v2.1.15.2] the live count disclosure. [v2.1.15.3] (mistral
-            # F2) the mixed-clock honesty: during the pregão the served
-            # rows rank by LIVE variation while the unserved keep the
-            # cotahist EOD read — the subtitle names both bases so a
-            # mixed ranking never reads as a bug.
-            sub += (f" · {live_count} ao vivo (demais: fechamento)")
+        base_sub = f"Pregão de {session}"
+
+        def sub_for(items: list[dict[str, Any]]) -> str:
+            # the card's OWN live coverage — N of the M displayed rows
+            # wear the dot; the honest "demais: fechamento" names the
+            # mixed basis only when it IS mixed.
+            n = sum(1 for s in items if s.get("live"))
+            if not n:
+                return base_sub
+            out = f"{base_sub} · {n}/{len(items)} ao vivo"
+            if n < len(items):
+                out += " (demais: fechamento)"
+            return out
 
         def row(s: dict[str, Any], extra: dict | None = None) -> dict[str, Any]:
             # [v1.28.3] The STANDARDIZED ranking row —
@@ -1997,6 +2076,10 @@ class HomeService:
                 "variation": _signed_pct(s.get("variation_pct")),
                 "extra": extra,
                 "live": bool(s.get("live")),
+                # [v2.1.15.4] deepseek 3 — the STALE twin of the live
+                # flag: the price came from the live chain but the memo
+                # is 60–150s old (the gray ⏱ dot, not the green one).
+                "stale": bool(s.get("stale")),
             }
 
         top = _card_rows()
@@ -2006,12 +2089,13 @@ class HomeService:
             # Mais negócios — by trade_count (volume as the row's context).
             data = sorted(universe,
                           key=lambda s: -s["trade_count"])[:top]
+            items = [row(s, {"label": "negócios",
+                             "text": fmt_num(s["trade_count"],
+                                             decimals=0)})
+                     for s in data]
             return {
-                "key": key, "title": title, "subtitle": sub, "error": None,
-                "items": [row(s, {"label": "negócios",
-                                  "text": fmt_num(s["trade_count"],
-                                                  decimals=0)})
-                          for s in data],
+                "key": key, "title": title, "subtitle": sub_for(items),
+                "error": None, "items": items,
             }
 
         def volume_card(key: str, title: str,
@@ -2021,11 +2105,12 @@ class HomeService:
             # rides the info slot, the COTAÇÃO is the main value (pill).
             data = sorted(universe,
                           key=lambda s: -s.get("volume") or 0.0)[:top]
+            items = [row(s, {"label": "volume",
+                             "text": fmt_brl(s.get("volume") or 0.0)})
+                     for s in data]
             return {
-                "key": key, "title": title, "subtitle": sub, "error": None,
-                "items": [row(s, {"label": "volume",
-                                  "text": fmt_brl(s.get("volume") or 0.0)})
-                          for s in data],
+                "key": key, "title": title, "subtitle": sub_for(items),
+                "error": None, "items": items,
             }
 
         def movers_cards(key_up: str, title_up: str, key_down: str,
@@ -2042,11 +2127,15 @@ class HomeService:
                              key=lambda s: -s["variation_pct"])[:top]
             losers = sorted(liquid,
                             key=lambda s: s["variation_pct"])[:top]
+            up_items = [row(s) for s in gainers]
+            down_items = [row(s) for s in losers]
             return [
-                {"key": key_up, "title": title_up, "subtitle": sub,
-                 "error": None, "items": [row(s) for s in gainers]},
-                {"key": key_down, "title": title_down, "subtitle": sub,
-                 "error": None, "items": [row(s) for s in losers]},
+                {"key": key_up, "title": title_up,
+                 "subtitle": sub_for(up_items),
+                 "error": None, "items": up_items},
+                {"key": key_down, "title": title_down,
+                 "subtitle": sub_for(down_items),
+                 "error": None, "items": down_items},
             ]
 
         # The universe slices: the snapshot spans equities / FIIs / ETFs
@@ -3884,11 +3973,18 @@ class HomeService:
         # layout's ranking:* slice) when a layout is saved.
         # [v2.1.15.2] the ranking cards carry the live_count so the
         # subtitle can disclose how many tickers went live this refresh.
+        # [v2.1.15.4] F4 (openai P3) — the global count no longer feeds
+        # the subtitle (each card owns its N/M read); live_map rides
+        # the INDEX cards now too (openai F3 — a constituent the
+        # snapshot missed falls back to its own live row instead of
+        # discarding a quote the walk had earned).
         rank = {c["key"]: (lambda c=c: c)
                 for c in self._ranking_cards(snap, live_count)}
         builders: dict[str, Any] = {
-            "ibov": lambda: self._index_card("IBOV", "IBOV · Top 10", quotes),
-            "smll": lambda: self._index_card("SMLL", "SMLL · Top 10", quotes),
+            "ibov": lambda: self._index_card("IBOV", "IBOV · Top 10",
+                                             quotes, live_map),
+            "smll": lambda: self._index_card("SMLL", "SMLL · Top 10",
+                                             quotes, live_map),
             **rank,
         }
         cards = [builders[k]() for k in card_keys if k in builders]

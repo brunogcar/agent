@@ -15,6 +15,8 @@ Run:  python -m pytest tests/webui/test_painel.py -v"""
 
 from __future__ import annotations
 
+import re
+
 
 from tests.webui.conftest import _fake_quotes_for, _fake_range_52w, _isolated_settings, _snap_fixture
 
@@ -2909,10 +2911,122 @@ class TestV21153LivePainelRound:
 
     def test_the_ranking_subtitle_discloses_the_mixed_bases(self):
         """[v2.1.15.3] mistral F2 — with live rows served, the subtitle
-        names BOTH bases (a mixed-clock ranking never reads as a bug)."""
+        names BOTH bases (a mixed-clock ranking never reads as a bug).
+        [v2.1.15.4] F4 (openai P3) — the count is the CARD'S OWN now
+        (N/M of the DISPLAYED rows), not the global walk count: the
+        global len(live_map) mixed ticker KPIs, constituents, movers
+        and rank pools into a number the card's own rows didn't own."""
         from webui.services.home import HomeService
-        cards = HomeService()._ranking_cards(_snap_fixture(), live_count=3)
-        assert "3 ao vivo (demais: fechamento)" in cards[0]["subtitle"]
+        # overlay live rows on part of the fixture's symbols (the
+        # b3_quotes overlay lands on the snapshot's own rows)
+        snap = _snap_fixture()
+        live_on = {"BOVA11", "SMAL11", "PETR4"}   # 3 of the 7 walk rows
+        for s in snap["symbols"]:
+            if s["ticker"] in live_on:
+                s["live"] = True
+        cards = HomeService()._ranking_cards(snap, live_count=3)
+        by_key = {c["key"]: c for c in cards}
+        subs = {k: c["subtitle"] for k, c in by_key.items()}
+        # a FULLY-live card reads "M/M ao vivo" — no fallback mention
+        # (the native universe is PETR4 alone, and it is live)
+        assert "1/1 ao vivo" in subs["negocios"]
+        assert "demais" not in subs["negocios"]
+        # a MIXED card names the fallback basis: the ETF movers card
+        # shows BOVA11/SMAL11 live + IVVB11 on the cotahist EOD
+        assert ("2/3 ao vivo (demais: fechamento)"
+                in subs["altas_etf"]), subs["altas_etf"]
         # and with NO live rows the subtitle stays the plain session line
         plain = HomeService()._ranking_cards(_snap_fixture(), live_count=0)
         assert "ao vivo" not in plain[0]["subtitle"]
+
+    # ── [v2.1.15.4] THE LIVE-COVERAGE + DOT-HONESTY ROUND ──────────────
+
+    def test_the_movers_pools_ride_before_the_rank_pools(self):
+        """[v2.1.15.4] the user's report ("not all tickers in Maiores
+        Baixas and Maiores Altas have LIVE dots") — the candidates are
+        MOVERS-FIRST across every universe: on the 8s walk budget the
+        altas/baixas pools own the head right after the displayed
+        cards, never behind the ~96 rank-pool tickers the old
+        per-universe loop put in front of them."""
+        from webui.services.home import HomeService
+        cands = HomeService._live_candidates(_snap_fixture(),
+                                             ["PETR4"], [])
+        # PETR4 (the ticker KPI) first, then the movers of EVERY
+        # universe, and only then the trades/volumes rank pools —
+        # within one universe the mover pool precedes its own rank
+        # pool too (the fixture's rank pools are the trade-count /
+        # volume sorts, whose leaders here are PETR4/BOVA11)
+        assert cands[0] == "PETR4"
+        # the ETF universe's movers (SMAL11 −1,54% | BOVA11 +1,21%)
+        # ride before ANY bdr/fii rank entry
+        assert cands.index("SMAL11") < cands.index("HGBS11")
+        assert cands.index("BOVA11") < cands.index("HGBS11")
+        # every displayed universe's mover pool is in the walk at all
+        for tk in ("BOVA11", "SMAL11", "PETR4", "AAPL34", "MSBR34",
+                   "HGBS11"):
+            assert tk in cands
+
+    def test_the_index_card_falls_back_to_the_live_row(self, monkeypatch):
+        """[v2.1.15.4] F3 (openai P2) — a constituent ABSENT from the
+        cotahist snapshot (an illiquid paper, 10+ sessions silent) was
+        fetched live by the walk and then silently DISCARDED: the card
+        rendered "—" under a quote the chain had earned. The card now
+        falls back to the constituent's OWN live row (the peso/name
+        stay the index's own)."""
+        import webui.services.home as homemod
+        monkeypatch.setattr(
+            homemod, "_query_index",
+            lambda code: {"status": "ok", "ref_date": "2026-11-24",
+                         "constituents": [
+                             {"ticker": "PETR4",
+                              "company_name": "PETROBRAS",
+                              "participation": 8.5},
+                             {"ticker": "VALE3",
+                              "company_name": "VALE",
+                              "participation": 7.0}]})
+        from webui.services.home import HomeService
+        quotes = {"PETR4": {"close": 41.0, "variation_pct": 1.0,
+                            "live": True}}
+        live_map = {"VALE3": {"ticker": "VALE3", "close": 61.5,
+                              "variation_pct": 0.8, "live": True}}
+        card = HomeService()._index_card("IBOV", "IBOV · Top 10",
+                                         quotes, live_map)
+        # PETR4 rides the snapshot quote; VALE3 (absent from the
+        # snapshot) falls back to its OWN live row — priced, dotted
+        items = {i["ticker"]: i for i in card["items"]}
+        assert items["PETR4"]["value"] == "R$ 41,00"
+        assert items["PETR4"]["live"] is True
+        assert items["VALE3"]["value"] == "R$ 61,50"
+        assert items["VALE3"]["live"] is True
+        # the index's OWN fields survive the fallback (peso/name)
+        assert items["VALE3"]["extra"]["text"] == "7,000%"
+        assert items["VALE3"]["name"] == "VALE"
+
+    def test_the_stale_memo_loses_the_green_dot(self):
+        """[v2.1.15.4] deepseek 3 — the 150s memo used to serve the
+        green "● ao vivo" dot on a quote up to 149s old. After the
+        60s honesty window the memo-served row wears live=False +
+        stale=True (the client's gray ⏱ dot); the walk's fresh rows
+        keep the green one."""
+        from webui.services.home import HomeService
+        import time as _time
+        HomeService._LIVE_MEMO.clear()
+        now = _time.monotonic()
+        # a row memoized 100s ago (past the 60s window, inside the
+        # 150s TTL) and a fresh one (memoized now)
+        HomeService._LIVE_MEMO["OLD4"] = (
+            now - 100.0,
+            {"ticker": "OLD4", "close": 10.0, "live": True})
+        HomeService._LIVE_MEMO["NEW4"] = (
+            now - 5.0,
+            {"ticker": "NEW4", "close": 20.0, "live": True})
+        out = HomeService._fetch_b3_live(["OLD4", "NEW4"])
+        assert out["NEW4"]["live"] is True
+        assert "stale" not in out["NEW4"]
+        assert out["OLD4"]["live"] is False
+        assert out["OLD4"]["stale"] is True
+        assert out["OLD4"]["close"] == 10.0   # the price itself serves
+        # the ORIGINAL memo row keeps its own live=True (the stale
+        # twin is a served COPY — the next walk re-serves it green)
+        assert HomeService._LIVE_MEMO["OLD4"][1]["live"] is True
+        HomeService._LIVE_MEMO.clear()
