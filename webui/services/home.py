@@ -475,7 +475,11 @@ _BUCKET_SPAN = {"small": 1, "medium": 2, "large": 3}
 # Default row units per family, in the HUMAN unit (1 linha = 92px, 0,5
 # steps — the packer multiplies by 2 for the track spans). A saved entry
 # keeps its own — the ⚙️ box's height select writes it.
-_ROW_HEIGHT = {"macro": 1, "ticker": 3, "ranking": 4.5, "alert": 2}
+# [v2.1.15.5] the ⭐ CARTEIRAS family — a starred account card:
+# the ranking's own 4.5 (a header strip + the rows read the same
+# band a 🃏 ranking card owns).
+_ROW_HEIGHT = {"macro": 1, "ticker": 3, "ranking": 4.5,
+              "alert": 2, "star": 4.5}
 # [v2.1.4] the per-KEY alert heights (the seed's own defaults): the two
 # 📅 tabbed cards need the tab bar + 5 single-line rows — 3 row units
 # fit them whole with no scroll (the user's ask: "make it fit on that
@@ -662,8 +666,13 @@ def _layout_setting() -> list[dict[str, Any]]:
         wid = str(e.get("id") or "").strip()
         sec = str(e.get("section") or "").strip()
         width = _valid_width(e.get("width"))
+        # [v2.1.15.5] "star" joins the families (the ⭐ Carteiras
+        # cards — one layout id per starred ACCOUNT; a star id whose
+        # account no longer exists drops at _compute's own resolve,
+        # mirroring the ranking's stale-key discipline).
         if (not wid or wid in seen
-                or sec not in ("macro", "ticker", "ranking", "alert")
+                or sec not in ("macro", "ticker", "ranking", "alert",
+                               "star")
                 or width is None):
             continue
         try:
@@ -1641,6 +1650,7 @@ class HomeService:
     @classmethod
     def _live_candidates(cls, snap: dict, ticker_ids: list[str],
                          index_ids: list[str] | None = None,
+                         star_ids: list[str] | None = None,
                          ) -> list[str]:
         """The bounded, PRIORITY-ordered tickers to fetch LIVE for the
         Painel cards.
@@ -1680,6 +1690,12 @@ class HomeService:
                 ordered.append(tk)
 
         for tk in (ticker_ids or []):
+            _add(tk)
+        # [v2.1.15.5] THE ⭐ CARTEIRAS' OWN HELD TICKERS — the starred
+        # accounts' positions ride right after the configured ticker
+        # KPIs (the user's own money owns the head of the budget,
+        # never behind the rank pools).
+        for tk in (star_ids or []):
             _add(tk)
         for tk in (index_ids or []):
             _add(tk)
@@ -1992,6 +2008,168 @@ class HomeService:
         ]
         return card
 
+    # ── [v2.1.15.5] THE ⭐ CARTEIRAS FAMILY ────────────────────────────
+    # The user's ask: "i want to add new set of Carts to Carteiras
+    # selected to be on painel with ⭐ — display on header daily gain
+    # and list of all the assets Tickers, volume, Live quotes $ and %
+    # like apply color schemes like the other cards; create one card
+    # per ⭐ account; similar to 🃏 Cards de ranking". One card per
+    # starred account (the painel.layout's star:{account_id} entries,
+    # picked in the ⚙️ box's own ⭐ Carteiras section): the header
+    # strip reads the account's day gain (R$ and %, the same
+    # Σ qty × (cotação − fech. anterior) the LIVE/Diário read serves)
+    # and every held ticker rides a ranking-style row — the live dot,
+    # the price pill, the signed % and the position as the row's own
+    # extra. The account's held tickers joined the LIVE walk at
+    # priority (see _live_candidates), so the prices answer live
+    # during the pregão like every other card's rows.
+    @staticmethod
+    def _star_catalog() -> list[dict[str, Any]]:
+        """Every account the user can pin — the ⚙️ box's own ⭐ section
+        catalog (a local store read, never the network)."""
+        try:
+            from webui.services.portfolio import portfolio_service
+            snap = portfolio_service()._snapshot()
+            return [{"key": a["id"], "title": a.get("name") or a["id"]}
+                    for a in snap.get("accounts", [])]
+        except Exception:
+            return []
+
+    def _star_cards(self, star_keys: list[str],
+                    quotes: dict | None,
+                    live_map: dict[str, dict[str, Any]] | None = None,
+                    ) -> list[dict[str, Any]]:
+        """One card per starred account — the header's day gain + every
+        held ticker's live quote (price pill + signed % + position),
+        the ranking row's own shape and color scheme."""
+        from webui.services.portfolio import portfolio_service
+        svc = portfolio_service()
+        snap = svc._snapshot()
+        if not snap.get("accounts"):
+            return []
+        by_id = {a["id"]: a for a in snap["accounts"]}
+        qmap = dict(quotes or {})
+        out: list[dict[str, Any]] = []
+        for aid in star_keys:
+            acc = by_id.get(aid)
+            if not acc:
+                continue     # a deleted account — the id drops
+            card: dict[str, Any] = {
+                "key": aid, "account_id": aid,
+                "title": "⭐ " + (acc.get("name") or aid),
+                "subtitle": "", "error": None, "items": [],
+                "gain_brl": None, "gain_pct": None, "tone": "zero",
+            }
+            acc_txs = [t for t in snap.get("txs", [])
+                       if t.get("account_id") == aid]
+            if not acc_txs:
+                card["empty"] = ("Sem transações — a conta ainda não "
+                                 "tem livro.")
+                out.append(card)
+                continue
+            raw, _shorts = svc._replay_for(aid, acc_txs)
+            held = {tk: pos for tk, pos in (raw or {}).items()
+                    if abs(pos.get("qty", 0.0)) > 1e-9}
+            if not held:
+                card["empty"] = ("Posição zerada — a conta não mantém "
+                                 "papéis.")
+                out.append(card)
+                continue
+            # the quotes: the market snapshot's live-overlaid rows
+            # first (name/bdi/volume ride underneath), the walk's own
+            # live row when the snapshot window missed the paper, and
+            # the portfolio's own quote as the honest EOD fallback.
+            svc._refresh_quotes(set(held))
+            rows: list[tuple[str, dict[str, Any]]] = []
+            for tk, pos in held.items():
+                q = qmap.get(tk) or live_map.get(tk) or svc._quote(tk) or {}
+                rows.append((str(tk), {**q, "qty": pos.get("qty", 0.0)}))
+            # by the position's weight — the heaviest paper reads first
+            def _pos_val(r: tuple[str, dict[str, Any]]) -> float:
+                c = r[1].get("close")
+                try:
+                    return abs(float(c) * float(r[1]["qty"]))
+                except (TypeError, ValueError):
+                    return 0.0
+            rows.sort(key=_pos_val, reverse=True)
+
+            gain = 0.0
+            base = 0.0
+            complete = True
+            items: list[dict[str, Any]] = []
+            for tk, q in rows:
+                close = q.get("close")
+                prev = q.get("prev_close")
+                qty = float(q.get("qty") or 0.0)
+                var = q.get("variation_pct")
+                pos_val = (close * qty
+                           if close is not None else None)
+                if close is None:
+                    complete = False
+                if prev is not None and close is not None:
+                    gain += (float(close) - float(prev)) * qty
+                    base += float(prev) * qty
+                else:
+                    complete = False
+                live_row = (live_map or {}).get(tk) or {}
+                items.append({
+                    "ticker": tk,
+                    "name": (q.get("name") or live_row.get("name")
+                             or "").strip(),
+                    "value": _quote_text(close),
+                    "price": _price_pill(close),
+                    "variation": _signed_pct(var),
+                    "extra": ({"label": "posição",
+                               "text": fmt_brl(pos_val)}
+                             if pos_val is not None else None),
+                    "qty": qty,
+                    "live": bool(q.get("live")),
+                    "stale": bool(q.get("stale")),
+                    "tooltip": (f"{qty:g} un × "
+                                + _quote_text(close)
+                                + " — o valor da posição no papel; a "
+                                "cotação "
+                                + ("ao vivo (Yahoo/TradingView)"
+                                   if q.get("live")
+                                   else ("ao vivo de há alguns instantes"
+                                         " (aguarda re-leitura)"
+                                         if q.get("stale")
+                                         else "do último pregão "
+                                              "(COTAHIST)"))
+                                + "; o ganho do dia lê cotação − "
+                                  "fechamento anterior."),
+                })
+            pct = ((gain / base) * 100.0
+                   if (complete and abs(base) > 1e-9) else None)
+            n_live = sum(1 for it in items if it["live"])
+            n_stale = sum(1 for it in items if it["stale"] and
+                           not it["live"])
+            card.update({
+                "items": items,
+                "gain_brl": _signed_brl(gain) if complete else None,
+                "gain_pct": _signed_pct(pct) if pct is not None else None,
+                "tone": ("pos" if gain > 1e-9
+                         else "neg" if gain < -1e-9 else "zero"),
+                "day_complete": complete,
+                "live_n": n_live,
+                "live_m": len(items),
+            })
+            # [v2.1.15.5] the subtitle reads the COVERAGE only — the
+            # day gain lives in its own colored header strip (the
+            # client's home-star-gain line, gain_brl/gain_pct/tone).
+            sub = f"{len(items)} posições"
+            if n_live:
+                sub += f" · {n_live}/{len(items)} ao vivo"
+                if n_stale:
+                    sub += f" · {n_stale} desatualizado"
+            elif n_stale:
+                sub += f" · {n_stale} desatualizado"
+            if not complete:
+                sub += " · cotação incompleta"
+            card["subtitle"] = sub
+            out.append(card)
+        return out
+
     # ── cotahist ranking cards ──────────────────────────────────────────────
     def _ranking_cards(self, snap: dict,
                        live_count: int = 0) -> list[dict[str, Any]]:
@@ -2049,11 +2227,23 @@ class HomeService:
             # the card's OWN live coverage — N of the M displayed rows
             # wear the dot; the honest "demais: fechamento" names the
             # mixed basis only when it IS mixed.
+            # [v2.1.15.5] openai P3 #6 — THREE states, not two: a STALE
+            # memo row (60–150s old, the gray ⏱ dot) is neither "ao
+            # vivo" nor a COTAHIST close — naming it "fechamento" lied
+            # about the basis. The subtitle now counts the stale rows
+            # in their own bucket ("· N desatualizado").
             n = sum(1 for s in items if s.get("live"))
-            if not n:
+            nst = sum(1 for s in items
+                      if s.get("stale") and not s.get("live"))
+            if not n and not nst:
                 return base_sub
-            out = f"{base_sub} · {n}/{len(items)} ao vivo"
-            if n < len(items):
+            out = base_sub
+            if n:
+                out += f" · {n}/{len(items)} ao vivo"
+            if nst:
+                out += (f" · {nst} desatualizado" if n
+                        else f" · {nst}/{len(items)} desatualizado")
+            if n and (len(items) - n - nst) > 0:
                 out += " (demais: fechamento)"
             return out
 
@@ -3901,6 +4091,11 @@ class HomeService:
                              for k, t in _CARD_CATALOG],
             "alert_catalog": [{"key": k, "title": t}
                               for k, t in _ALERT_CATALOG],
+            # [v2.1.15.5] the ⭐ Carteiras catalog — the ⚙️ box's own
+            # section reads it here too (a local store read: the box
+            # ALWAYS opens, stall or no stall — the payload's own
+            # contract).
+            "star_catalog": HomeService._star_catalog(),
             "layout": layout,
         }
 
@@ -3957,7 +4152,35 @@ class HomeService:
         # [v2.1.15.3] the walk rides its OWN 8s budget + the 150s memo
         # (deepseek 1 / mistral F3) and the candidate ORDER is preserved
         # (openai F2 — the displayed cards own the head of the budget).
-        live_cands = self._live_candidates(snap, ticker_ids, index_ids)
+        # [v2.1.15.5] THE ⭐ CARTEIRAS FAMILY — the starred accounts'
+        # own held tickers join the live candidate pool at PRIORITY
+        # (right after the configured ticker KPIs: the user's own
+        # money reads live prices first, never behind the rank pools).
+        star_keys = [e["id"][len("star:"):] for e in layout
+                     if e["id"].startswith("star:")]
+        star_pool: list[str] = []
+        if star_keys:
+            try:
+                from webui.services.portfolio import (
+                    portfolio_service as _psvc,
+                )
+                _psnap = _psvc()._snapshot()
+                _acc_ids = {a["id"] for a in _psnap.get("accounts", [])}
+                for aid in star_keys:
+                    if aid not in _acc_ids:
+                        continue    # a deleted account — no pool, no card
+                    _atxs = [t for t in _psnap.get("txs", [])
+                             if t.get("account_id") == aid]
+                    if not _atxs:
+                        continue
+                    _raw, _ = _psvc()._replay_for(aid, _atxs)
+                    for tk, pos in (_raw or {}).items():
+                        if abs(pos.get("qty", 0.0)) > 1e-9:
+                            star_pool.append(str(tk).strip().upper())
+            except Exception:
+                star_pool = []
+        live_cands = self._live_candidates(snap, ticker_ids, index_ids,
+                                           star_ids=star_pool)
         live_map = self._fetch_b3_live(live_cands)
         snap = self._live_overlay_snap(snap, live_map)
         live_count = len(live_map)
@@ -4006,6 +4229,12 @@ class HomeService:
                                                 for k, t in _KPI_CATALOG],
                                "ticker_cards": ticker_cards,
                                "cards": cards,
+                               # [v2.1.15.5] the ⭐ family's own slice
+                               # (renderHome keys them star:{id}).
+                               "star_cards": (self._star_cards(
+                                   star_keys, quotes, live_map)
+                                   if star_keys else []),
+                               "star_catalog": self._star_catalog(),
                                "card_catalog": [{"key": k, "title": t}
                                                 for k, t in _CARD_CATALOG],
                                # [v2.1.0] THE GRID — the resolved flat

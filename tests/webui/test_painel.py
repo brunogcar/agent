@@ -3030,3 +3030,134 @@ class TestV21153LivePainelRound:
         # twin is a served COPY — the next walk re-serves it green)
         assert HomeService._LIVE_MEMO["OLD4"][1]["live"] is True
         HomeService._LIVE_MEMO.clear()
+
+
+# ── [v2.1.15.5] THE ⭐ CARTEIRAS FAMILY + the STALE subtitle bucket ──────
+
+class TestV21155StarCards:
+    """One card per starred account — the header's day gain + the
+    ranking-row family for every held ticker (the user's ask),
+    hand-computed."""
+
+    def _book(self, svc):
+        from tests.webui.conftest import _seed, _tx
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-12-01")
+        _tx(svc, aid, ticker="VALE3", quantity=50, price=20.0,
+            date="2026-12-01")
+        return aid
+
+    def _armed(self, svc, monkeypatch):
+        import webui.services.portfolio as pfmod
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        from webui.services.home import HomeService
+        return HomeService
+
+    def test_the_star_card_reads_the_day_gain_and_live_rows(self, svc,
+                                                            monkeypatch):
+        """The header gain = Σ qty × (cotação − fech. anterior) over the
+        account's book (PETR4 live +R$ 20 over the 2.000 base → +1%),
+        the rows read live price + % + the position, and the subtitle
+        discloses the card's own live coverage."""
+        aid = self._book(svc)
+        HomeService = self._armed(svc, monkeypatch)
+        quotes = {
+            "PETR4": {"ticker": "PETR4", "name": "PETROBRAS",
+                      "bdi_code": 2, "close": 10.2,
+                      "prev_close": 10.0, "variation_pct": 2.0,
+                      "live": True},
+            "VALE3": {"ticker": "VALE3", "name": "VALE",
+                      "bdi_code": 2, "close": 20.0,
+                      "prev_close": 20.0, "variation_pct": 0.0},
+        }
+        cards = HomeService()._star_cards([aid], quotes, {})
+        assert len(cards) == 1
+        card = cards[0]
+        assert card["title"] == "⭐ Principal"
+        assert card["key"] == aid and card["account_id"] == aid
+        # the day gain: 100×(10,2−10,0) + 50×0 = +20 over the 2.000
+        # base → +1,00% — the same read the LIVE/Diário pane serves
+        assert card["gain_brl"] == "+R$ 20,00"
+        assert card["gain_pct"] == "+1,00%"
+        assert card["tone"] == "pos"
+        # the heaviest position reads first (PETR4 1.020 > VALE3 1.000)
+        assert [i["ticker"] for i in card["items"]] == ["PETR4", "VALE3"]
+        petr = card["items"][0]
+        assert petr["live"] is True
+        assert petr["value"] == "R$ 10,20"
+        assert petr["variation"] == "+2,00%"
+        assert petr["extra"]["label"] == "posição"
+        assert "1.020" in petr["extra"]["text"]
+        vale = card["items"][1]
+        assert vale["live"] is False
+        # the subtitle: coverage only (the gain strip is its own line)
+        assert "1/2 ao vivo" in card["subtitle"]
+        assert "hoje" not in card["subtitle"]
+
+    def test_the_star_card_degrades_honestly(self, svc, monkeypatch):
+        """A missing quote reads '—' and flags the incomplete gain; a
+        zero-position account reads its own empty state; a deleted
+        account's id drops."""
+        aid = self._book(svc)
+        HomeService = self._armed(svc, monkeypatch)
+        # VALE3 without a quote row — the gain reads incomplete
+        quotes = {"PETR4": {"ticker": "PETR4", "close": 10.2,
+                            "prev_close": 10.0, "variation_pct": 2.0,
+                            "live": True}}
+        cards = HomeService()._star_cards([aid], quotes, {})
+        card = cards[0]
+        assert card["gain_brl"] is None
+        assert "cotação incompleta" in card["subtitle"]
+        assert any(i["ticker"] == "VALE3" and i["value"] == "—"
+                   for i in card["items"])
+        # a stale star id (the deleted account) drops — no phantom card
+        assert HomeService()._star_cards(["nope"], quotes, {}) == []
+
+    def test_the_live_pool_rides_the_starred_accounts_first(self):
+        """[v2.1.15.5] the starred accounts' own held tickers own the
+        head of the live walk right after the configured ticker KPIs —
+        the user's money never sits behind the rank pools."""
+        from webui.services.home import HomeService
+        cands = HomeService._live_candidates(
+            _snap_fixture(), ["PETR4"], ["BOVA11"], star_ids=["HGBS11"])
+        assert cands.index("HGBS11") < cands.index("BOVA11")
+        assert cands.index("HGBS11") > cands.index("PETR4")
+
+    def test_the_star_layout_family_round_trips(self, tmp_path,
+                                                monkeypatch):
+        """The star: section validates through the settings save and
+        survives the layout's own read (the ⚙️ box's save path)."""
+        _isolated_settings(tmp_path, monkeypatch)
+        from webui.services.settings import settings_service
+        assert settings_service().update({"painel.layout": [
+            {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
+             "width": "small"},
+            {"id": "star:acc1", "section": "star", "row": 2, "col": 1,
+             "width": "medium"},
+        ]})["ok"]
+        from webui.services.home import _layout_setting, _ROW_HEIGHT
+        lay = {e["id"]: e for e in _layout_setting()}
+        assert "star:acc1" in lay
+        assert lay["star:acc1"]["section"] == "star"
+        assert _ROW_HEIGHT["star"] == 4.5
+
+    def test_the_ranking_subtitle_counts_the_stale_bucket(self):
+        """[v2.1.15.5] openai P3 #6 — three states, not two: a stale
+        memo row (the gray ⏱ dot) is neither 'ao vivo' nor a COTAHIST
+        close — the subtitle reads its own bucket."""
+        from webui.services.home import HomeService
+        snap = _snap_fixture()
+        # BOVA11 live, SMAL11 STALE (60–150s memo), IVVB11 on the EOD
+        for s in snap["symbols"]:
+            if s["ticker"] == "BOVA11":
+                s["live"] = True
+            if s["ticker"] == "SMAL11":
+                s["stale"] = True
+        cards = HomeService()._ranking_cards(snap, live_count=1)
+        subs = {c["key"]: c["subtitle"] for c in cards}
+        # the ETF movers slice shows all three ETFs: 1/3 ao vivo ·
+        # 1 desatualizado (demais: fechamento)
+        assert "1/3 ao vivo" in subs["altas_etf"], subs["altas_etf"]
+        assert "1 desatualizado" in subs["altas_etf"]
+        assert "demais: fechamento" in subs["altas_etf"]

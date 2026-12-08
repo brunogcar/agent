@@ -15,12 +15,17 @@
 >   - **Result** — what you will see/do when it ships.
 >
 > **The next review round's question** (the standing ask, one thing
-> ONLY — the v2.1.13.1 round's owner call): the other LLMs review the
-> **📊 Mercado** pages in general — every family (Índices, Juros,
-> Inflação, Câmbio, Proventos, Opções, BDRs, ações/market movers) as
-> they render TODAY: the charts, the tables, the UX/UI, the loading
-> and degradation states and everything the last rounds shipped — not
-> the previous round's answers.
+> ONLY — updated for the v2.1.15.5 round): the other LLMs review the
+> **💼 Carteira page's information architecture** — the four-group
+> reorg proposal below (Visão geral · Operações · Renda · Análise) as
+> it would land on the CURRENT page: the eight peer-level account
+> tabs, the two nested pill levels Evolução now carries
+> (Curva/Atribuição/LIVE → Anual/Mensal/Diário), the global action
+> toolbar's placement, the deep-link contract (every existing URL
+> must survive) and the KPI strip's visibility across groups — a
+> dedicated IA round, not combined with a backend/data-contract
+> redesign. (The previous standing question — the 📊 Mercado pages —
+> was answered by the v2.1.14/v2.1.15 rounds' own reviews.)
 
 ## 🖥️ Painel (dashboard widgets)
 
@@ -70,6 +75,28 @@
   - **Result**: a restart mid-sweep can never duplicate an aporte.
 
 ## 💼 Carteira (portfolio)
+
+- [ ] **The IA reorg — four primary groups** (the v2.1.15.4 reviews'
+  shared call — openai's design read + mistral's Carteira read; the
+  user's own next-round plan)
+  - **Where**: the Carteira page's account-level navigation (the
+    eight peer tabs today: Posições · Transações · Caixa · Proventos ·
+    Agenda · Eventos · Evolução · Alocação).
+  - **What changes**: regroup by INTENT into four primary groups —
+    **Visão geral** (Posições) · **Operações** (Transações · Caixa ·
+    Eventos) · **Renda** (Proventos · Agenda — a natural merge:
+    Agenda already hosts the renda-projetada read) · **Análise**
+    (Evolução · Alocação — LIVE's family finds its home, the nested
+    pills flatten); the account scope + KPI strip stay visible across
+    groups; the toolbar goes CONTEXTUAL (cash movement in Caixa,
+    transaction/import in Operações, simulation near Posições); a
+    RANGE control (day/month/year) replaces Anual/Mensal/Diário as
+    pills. The deep-link contract survives verbatim — including the
+    compound slugs (evolucao-live-anual etc.).
+  - **Result**: the page reads as four questions ("what do I hold ·
+    what did I do · what does it pay · how is it doing") instead of
+    eight same-weight tabs with a second pill level hiding inside
+    Evolução — and every saved URL still lands where it always did.
 
 - [ ] **Exempt-sale simulator** (mistral, ~95% reuse)
   - **Where**: Carteira → 🏦 account → Positions (the position drawer — the 🔍 detail panel).

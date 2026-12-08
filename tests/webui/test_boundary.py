@@ -51,6 +51,9 @@ INVENTORY: dict[str, set[str]] = {
     # core — the parts that travel through the seam / the cut line
     "core.atomic_write": {"webui.ports"},
     "core.config": {"webui.ports"},
+    # [v2.1.15.5] brazil_now's tzdata-less fallback (the B3 session
+    # clock — the LIVE pill's own dot state).
+    "core.time_utils": {"webui.ports"},
     "core.gateway_backend.routes": {"webui.app"},   # the cut line itself
     # tools — the report formatters, via the seam
     "tools.report_ops.formats": {"webui.ports"},

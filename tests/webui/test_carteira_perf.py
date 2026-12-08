@@ -2257,6 +2257,9 @@ class TestV21154LiveHistory:
     def _report(self, svc, monkeypatch, *, intraday=None):
         aid = self._book(svc)
         _fake_prices(monkeypatch, self._prices())
+        # [v2.1.15.5] the 90s walk memo — a cold walk every test
+        import webui.services.portfolio_perf as _pp
+        _pp._LIVEHIST_MEMO.clear()
         import webui.services.portfolio as pfmod
         monkeypatch.setattr(pfmod, "_portfolio_service", svc)
         # the today-live tail: the intraday chain's own payload (its
@@ -2287,15 +2290,17 @@ class TestV21154LiveHistory:
         })
         assert rep["ok"]
         y = rep["year_series"]
-        # the booked pregões: 12-02 (+50), 12-03 (−80), 12-04 (+90) —
-        # 12-01 books nothing (its prev is 11-28's close… wait, the
-        # 11-28 prev IS in the map: 12-01 = 100×0 + 50×0 = 0 → a held
-        # day with zero move books its honest 0) — then TODAY rides the
-        # live tail (+25). The SATURDAY 12-05 row never appears.
-        assert y["labels"] == ["2026-12-01", "2026-12-02",
+        # [v2.1.15.5] the booked pregões: 12-02 (+50), 12-03 (−80),
+        # 12-04 (+90), then TODAY rides the live tail (+25). 12-01 has
+        # NO point now — the only prior close is the GLITCHED SATURDAY
+        # 11-28 row, and the last-valid-close walker never lets a
+        # weekend row baseline a weekday (the first valid close only
+        # SETS the baseline; openai P3 #4). The SATURDAY 12-05 row
+        # never appears either.
+        assert y["labels"] == ["2026-12-02",
                                "2026-12-03", "2026-12-04", today]
-        assert y["gain"] == [0.0, 50.0, -80.0, 90.0, 25.0]
-        assert y["cum"] == [0.0, 50.0, -30.0, 60.0, 85.0]
+        assert y["gain"] == [50.0, -80.0, 90.0, 25.0]
+        assert y["cum"] == [50.0, -30.0, 60.0, 85.0]
         assert "2026-12-05" not in y["labels"]
         # the today-live tail is disclosed
         assert rep["today_live"]["date"] == today
@@ -2307,7 +2312,11 @@ class TestV21154LiveHistory:
         assert "85,00" in kpis["Ano (acumulado)"]["value"]
         assert kpis["Melhor dia"]["value"] == "+R$ 90,00"
         assert kpis["Pior dia"]["value"] == "-R$ 80,00"
-        assert kpis["Dias +/−"]["value"] == "3↑ / 1↓"
+        # [v2.1.15.5] openai P2 #3 — the +/- count reads the EOD-ONLY
+        # gains: today's live tail (+25) never counts as a closed
+        # pregão (the old read said 3↑/1↓ mid-session).
+        assert kpis["Dias +/−"]["value"] == "2↑ / 1↓"
+        assert "ENCERRADOS" in kpis["Dias +/−"]["tooltip"]
 
     def test_the_month_slice_is_its_own_cumulative(self, svc, monkeypatch):
         """The Mensal read — the current month's pregões with the
@@ -2319,9 +2328,9 @@ class TestV21154LiveHistory:
         today = date.today().isoformat()
         m = rep["month_series"]
         # December's slice: the same pregões, cum re-based at the month
-        assert m["labels"] == ["2026-12-01", "2026-12-02",
+        assert m["labels"] == ["2026-12-02",
                               "2026-12-03", "2026-12-04"]
-        assert m["cum"] == [0.0, 50.0, -30.0, 60.0]
+        assert m["cum"] == [50.0, -30.0, 60.0]
         assert rep["month_ym"] == today[:7]
 
     def test_no_live_chain_degrades_to_the_eod_series(self, svc,
@@ -2340,7 +2349,7 @@ class TestV21154LiveHistory:
         assert rep["ok"]
         assert rep["today_live"] is None
         assert rep["year_series"]["labels"] == [
-            "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]
+            "2026-12-02", "2026-12-03", "2026-12-04"]
         assert rep["year_series"]["cum"][-1] == 60.0
         assert any("Hoje ainda não tem ponto" in n for n in rep["notes"])
 
@@ -2358,6 +2367,8 @@ class TestV21154LiveHistory:
                       ("2026-12-02", 21.0), ("2026-12-03", 22.0),
                       ("2026-12-04", 23.0)]})
         import webui.services.portfolio as pfmod
+        import webui.services.portfolio_perf as _ppmod
+        _ppmod._LIVEHIST_MEMO.clear()
         monkeypatch.setattr(pfmod, "_portfolio_service", svc)
         monkeypatch.setattr(
             "data_sources.quotes.live.intraday_series",
@@ -2368,12 +2379,13 @@ class TestV21154LiveHistory:
         rep = live_history_report("all")
         assert rep["ok"]
         y = rep["year_series"]
-        # 12-01 books its honest zero (no move); 12-02 the earned +50;
-        # 12-03/04 book NOTHING (the qty left with the sell — the old
-        # close never re-prices a position the book no longer holds)
-        assert y["labels"] == ["2026-12-01", "2026-12-02"]
-        assert y["gain"] == [0.0, 50.0]
-        assert y["cum"] == [0.0, 50.0]
+        # 12-02 the earned +50; 12-01 has no baseline (the 11-28 prior
+        # row is the glitched Saturday — never a baseline) and 12-03/04
+        # book NOTHING (the qty left with the sell — the old close
+        # never re-prices a position the book no longer holds)
+        assert y["labels"] == ["2026-12-02"]
+        assert y["gain"] == [50.0]
+        assert y["cum"] == [50.0]
 
     def test_no_closes_reads_no_data_honestly(self, svc, monkeypatch):
         """A book with no EOD closes in the year answers no_data (its
@@ -2383,6 +2395,8 @@ class TestV21154LiveHistory:
             date="2026-12-01")
         _fake_prices(monkeypatch, {"PETR4": []})
         import webui.services.portfolio as pfmod
+        import webui.services.portfolio_perf as _ppmod
+        _ppmod._LIVEHIST_MEMO.clear()
         monkeypatch.setattr(pfmod, "_portfolio_service", svc)
         monkeypatch.setattr(
             "data_sources.quotes.live.intraday_series",
@@ -2393,3 +2407,216 @@ class TestV21154LiveHistory:
         rep = live_history_report("all")
         assert rep.get("no_data") is True
         assert "Sincronização" in rep["note"]
+
+    def test_the_memo_serves_and_force_busts(self, svc, monkeypatch):
+        """[v2.1.15.5] mistral F2 — the 90s walk memo: a second call
+        within the TTL serves the SAME payload (the 60s auto-refresh
+        never re-walks the year EOD book), and force=1 (the 🔄
+        Atualizar button) re-walks."""
+        self._report(svc, monkeypatch)
+        import webui.services.portfolio_perf as pp
+        pp._LIVEHIST_MEMO.clear()
+        a = pp.live_history_report("all")
+        b = pp.live_history_report("all")
+        assert b is a                      # the memo hit — the same dict
+        c = pp.live_history_report("all", force=True)
+        assert c is not a                  # the manual refresh re-walks
+        assert c["ok"] and c["year_series"] == a["year_series"]
+        pp._LIVEHIST_MEMO.clear()
+
+
+class TestV21155LiveHistory:
+    """The v2.1.15.5 round's own contracts — the corp-action baseline
+    FOLD (openai P1 / mistral F1), the last-valid-close weekend guard
+    (openai P3 #4), the live-only book (openai P2 #2) and the IBOV/
+    S&P 500 applied twins (the user's "all 3" ask), hand-computed."""
+
+    def _armed(self, svc, monkeypatch, prices, intraday=None):
+        import webui.services.portfolio as pfmod
+        import webui.services.portfolio_perf as pp
+        pp._LIVEHIST_MEMO.clear()
+        _fake_prices(monkeypatch, prices)
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        monkeypatch.setattr(
+            "data_sources.quotes.live.intraday_series",
+            lambda syms, interval="15m": {"status": "ok",
+                                          "series": intraday or {},
+                                          "missing": []})
+        return pp
+
+    def test_a_split_never_books_a_phantom_loss(self, svc, monkeypatch):
+        """[F1] THE CORP-ACTION FOLD — 100 PETR4 @ R$ 30, a 2:1 split,
+        then a ~R$ 15 close. The qty ladder answers 200; the RAW close
+        pair (15 − 30) × 200 = −R$ 3.000 of PHANTOM loss. The walk
+        folds the baseline (30/2 = 15): a flat post-split day books 0;
+        a R$ 15,10 close books the honest +R$ 20."""
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=30.0,
+            date="2026-12-01")
+        # the 2:1 split lands between the 12-01 and 12-02 closes
+        _tx(svc, aid, ticker="PETR4", type="corp", action="split",
+            factor=2.0, date="2026-12-02", quantity=0, price=0.0)
+        pp = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-11-27", 30.0),   # Fri — the valid baseline
+                      ("2026-12-01", 30.0),    # Tue — pre-split, flat
+                      ("2026-12-02", 15.10),   # Wed — post-split, +1%
+                      ("2026-12-03", 15.10)],  # Thu — flat
+        })
+        rep = pp.live_history_report("all")
+        y = rep["year_series"]
+        # 12-01: flat → the honest 0; 12-02: the FOLD —
+        # 200 × (15,10 − 30/2) = +20 (the raw pair would read
+        # 200 × (15,10 − 30) = −R$ 2.980 of phantom loss); 12-03 flat → 0
+        assert y["labels"] == ["2026-12-01", "2026-12-02", "2026-12-03"]
+        assert y["gain"] == [0.0, 20.0, 0.0]
+        assert y["cum"] == [0.0, 20.0, 20.0]
+        assert not any("evento corporativo" in n for n in rep["notes"])
+
+    def test_an_inplit_day_is_guarded_and_disclosed(self, svc,
+                                                    monkeypatch):
+        """[F1] the GUARDED window — an inplit (a ticker migration)
+        carries no clean factor: the day books NOTHING and the notes
+        name it (the house rule: skip + disclose, never guess)."""
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=30.0,
+            date="2026-12-01")
+        _tx(svc, aid, ticker="PETR4", type="corp", action="inplit",
+            factor=2.0, new_ticker="PETR3", date="2026-12-02",
+            quantity=0, price=0.0)
+        pp = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-11-27", 30.0), ("2026-12-01", 30.0),
+                      ("2026-12-02", 30.5), ("2026-12-03", 31.0)],
+        })
+        rep = pp.live_history_report("all")
+        # the 12-02 booking window swallowed the inplit — no point;
+        # 12-03 books against 12-02's close (the qty left with the
+        # migration → nothing after, either)
+        assert "2026-12-02" not in rep["year_series"]["labels"]
+        assert any("evento corporativo" in n for n in rep["notes"])
+
+    def test_the_weekend_row_never_baselines_monday(self, svc,
+                                                    monkeypatch):
+        """[openai P3 #4] — a glitched Saturday close used to become
+        Monday's baseline (the RAW i−1 row): Friday 10, Saturday 9,
+        Monday 11 booked +2 × qty. The last-valid-close walker books
+        Monday against FRIDAY: +1 × qty."""
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-12-01")
+        pp = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-12-01", 10.0),   # Tue
+                      ("2026-12-04", 10.0),   # Fri
+                      ("2026-12-05", 9.0),    # Sat — the glitch row
+                      ("2026-12-07", 11.0)],  # Mon
+        })
+        rep = pp.live_history_report("all")
+        y = rep["year_series"]
+        assert "2026-12-05" not in y["labels"]
+        # Monday books +100 (vs Friday's 10), never +200 (vs Saturday)
+        mon = y["gain"][y["labels"].index("2026-12-07")]
+        assert mon == 100.0
+
+    def test_the_live_only_book_serves_its_live_point(self, svc,
+                                                      monkeypatch):
+        """[openai P2 #2] — a book whose first position opened TODAY
+        (the EOD series has nothing yet): the old early no_data return
+        hid the valid live reading behind "Sem pregões lidos"; the
+        intraday read now runs FIRST and the live-only series serves."""
+        from datetime import date as _d
+        today = _d.today().isoformat()
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date=today)
+        pp = self._armed(svc, monkeypatch, {"PETR4": []}, intraday={
+            "PETR4.SA": {"date": today, "prev_close": 10.0,
+                         "times": ["10:00", "10:15"],
+                         "closes": [10.0, 10.5]},
+        })
+        rep = pp.live_history_report("all")
+        assert rep.get("no_data") is not True
+        assert rep["today_live"]["gain"] == 50.0
+        assert rep["year_series"]["labels"] == [today]
+        assert rep["year_series"]["gain"] == [50.0]
+        # the honest note names the live-only state
+        assert any("AO VIVO" in n for n in rep["notes"])
+        pp._LIVEHIST_MEMO.clear()
+
+    def test_the_index_twins_ride_the_walk(self, svc, monkeypatch):
+        """The user's "all 3" ask — the IBOV (BOVA11) and S&P 500
+        (IVVB11) applied twins join the Anual/Mensal series: for each
+        pregão the twin's realized return × the book's value at the
+        PREVIOUS pregão, today's live tail reading the Diário's own
+        twins."""
+        from datetime import date as _d
+        today = _d.today().isoformat()
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-12-01")
+        pp = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-11-27", 10.0), ("2026-12-01", 10.0),
+                      ("2026-12-02", 10.5), ("2026-12-03", 10.2),
+                      ("2026-12-04", 10.4)],
+            "BOVA11": [("2026-11-27", 100.0), ("2026-12-01", 100.0),
+                       ("2026-12-02", 101.0), ("2026-12-03", 100.0),
+                       ("2026-12-04", 102.0)],
+        }, intraday={
+            "PETR4.SA": {"date": today, "prev_close": 10.4,
+                         "times": ["10:00", "10:15"],
+                         "closes": [10.4, 10.61]},
+            "^BVSP": {"date": today, "prev_close": 100000.0,
+                      "times": ["10:00", "10:15"],
+                      "closes": [100000.0, 101000.0]},
+        })
+        rep = pp.live_history_report("all")
+        assert rep["ibov_ok"] is True
+        assert rep["sp_ok"] is False          # IVVB11 has no closes
+        y = rep["year_series"]
+        # the EOD twins: 12-01 has no prior twin close (None); 12-02:
+        # +1% over the book's 1.000 → +10; 12-03: −1/101 × 1.050 →
+        # −10,4; 12-04: +2% × 1.020 → +20,4; today: the Diário's own
+        # twin (base 1.040 × +1%) → +10,4
+        assert y["labels"] == ["2026-12-01", "2026-12-02", "2026-12-03",
+                              "2026-12-04", today]
+        # the twin's first label has no prior book day (None); 12-02:
+        # +1% × the book's 1.000; 12-03: −1/101 × 1.050; 12-04: +2% ×
+        # 1.020; today: the Diário's own twin (1.040 × +1%)
+        assert y["ibov_gain"] == [None, 10.0, -10.4, 20.4, 10.4]
+        assert y["ibov_cum"] == [None, 10.0, -0.4, 20.0, 30.4]
+        # the dead twin is named; the live one's KPI answers
+        assert any("IVVB11" in n for n in rep["notes"])
+        kpis = {k["label"]: k for k in rep["kpis"]}
+        assert "IBOV (ano)" in kpis
+        assert "S&P 500 (ano)" in kpis
+        assert kpis["S&P 500 (ano)"]["value"] == "—"
+        # the Mensal slice re-bases the twin's own cumulative
+        m = rep["month_series"]
+        assert m["ibov_cum"] == [None, 10.0, -0.4, 20.0, 30.4]
+        assert rep["today_live"]["ibov"] == 10.4
+        pp._LIVEHIST_MEMO.clear()
+
+    def test_the_closed_stats_never_count_the_live_tail(self, svc,
+                                                        monkeypatch):
+        """[openai P2 #3] — Melhor/Pior/Dias read the EOD-only gains;
+        the accumulated totals keep today's live value."""
+        from datetime import date as _d
+        today = _d.today().isoformat()
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-12-01")
+        pp = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-11-27", 10.0), ("2026-12-01", 10.0),
+                      ("2026-12-02", 10.5), ("2026-12-03", 9.5)],
+        }, intraday={
+            "PETR4.SA": {"date": today, "prev_close": 9.5,
+                         "times": ["10:00", "10:15"],
+                         "closes": [9.5, 9.9]},
+        })
+        rep = pp.live_history_report("all")
+        kpis = {k["label"]: k for k in rep["kpis"]}
+        # EOD: +50, −100; the +40 live tail is NOT the day's final —
+        # the totals carry it, the stats do not
+        assert kpis["Ano (acumulado)"]["value"] == "-R$ 10,00"
+        assert kpis["Melhor dia"]["value"] == "+R$ 50,00"
+        assert kpis["Pior dia"]["value"] == "-R$ 100,00"
+        assert kpis["Dias +/−"]["value"] == "1↑ / 1↓"
+        pp._LIVEHIST_MEMO.clear()

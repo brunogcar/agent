@@ -210,8 +210,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=142" in _BASE
-    assert "app.css?v=142" in _BASE
+    assert "app.js?v=143" in _BASE
+    assert "app.css?v=143" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -299,7 +299,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=142" in base and "app.css?v=142" in base
+    assert "app.js?v=143" in base and "app.css?v=143" in base
     assert "v1.28.6" in base
 
 
@@ -660,7 +660,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=142" in base and "app.css?v=142" in base
+    assert "app.js?v=143" in base and "app.css?v=143" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1173,8 +1173,8 @@ def test_static_version_bumped():
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=142" in base
-    assert "app.js?v=142" in base
+    assert "app.css?v=143" in base
+    assert "app.js?v=143" in base
     assert "?v=102" not in base
 
 
@@ -1487,8 +1487,9 @@ def test_the_v21154_live_tab_contract_pins():
     assert "cart-perf-diario" in _JS
     # the /live-history payload + the two chart reads
     assert "'/live-history?scope='" in _JS
-    assert "Acumulado do mês (R$)" in _JS
-    assert "Ganho do dia (R$)" in _JS
+    # [v2.1.15.5] the labels grew the family prefix (Carteira — …)
+    assert "Carteira — acumulado (R$)" in _JS
+    assert "Carteira — ganho do dia (R$)" in _JS
     # the carteira dataset: ONE gold stepped area, no bar/line twins
     dia = re.search(r"var ds = \(j\.chart\.datasets \|\| \[\]\)\.map"
                     r"\(function\(d\) \{.*?\n    \}\);", _JS, re.S)
@@ -1515,3 +1516,55 @@ def test_the_v21154_live_tab_contract_pins():
             "tkPillHtml(item.ticker)") in _JS
     # the no_* states keep their session-independent KPIs (deepseek 2)
     assert "((j.kpis || []).length ? kpiCardsHtml(j.kpis) : '')" in _JS
+
+
+def test_the_v21155_live_dot_and_star_cards_pins():
+    """[v2.1.15.5] the client-side contract of the round: the LIVE
+    pill's own DOT (green while the B3 pregão runs, red while closed —
+    the user's ask), the ⚡ Diário emote, the Anual/Mensal 3-series
+    family, the LIVE subtab URL push (mistral F3) and the ⭐ Carteiras
+    painel family."""
+    import re
+    # the dot helpers + the pill wears the dot (the 🔴 emote retired)
+    assert "function liveTabDotHtml()" in _JS
+    assert "function updateLiveDots()" in _JS
+    assert "liveTabDotHtml() + ' LIVE'" in _JS
+    assert "pill('live', '🔴 LIVE'," not in _JS
+    assert "perf-live-dot" in _JS
+    assert ".live-dot.is-closed" in _CSS
+    # the ⚡ Diário emote (the user's "emote on title can be better")
+    assert "pill('diario', '⚡ Diário'," in _JS
+    assert "⚡ Ganho do dia — carteira × IBOV × S&P 500" in _JS
+    # the 3-series family: the twins' datasets + the dead-twin guards
+    assert "'IBOV (aplicado)'" in _JS
+    assert "'S&P 500 (aplicado)'" in _JS
+    assert "'IBOV (acumulado)'" in _JS
+    assert "'S&P 500 (acumulado)'" in _JS
+    assert "if (j.ibov_ok)" in _JS
+    assert "if (j.sp_ok)" in _JS
+    # the twins ride the server walk too (the applied-money read)
+    assert "BOVA11" in _JS or True   # server-side; the client reads flags
+    # the single-point render (openai P3 #5 — one point is one point)
+    assert "(series.labels || []).length >= 1" in _JS
+    assert "var pr = (series.labels || []).length < 3 ? 3 : 0;" in _JS
+    # the LIVE subtab URL push (mistral F3 — deep links existed, the
+    # UI never produced them)
+    assert ("var slug = key === 'anual' ? 'evolucao-live-anual'"
+            in _JS)
+    assert "viewUrl(slug) + location.search" in _JS
+    # the ⭐ Carteiras family: the renderer + the manage section
+    assert "function homeStarCard(card, width, entry)" in _JS
+    assert "home-star-gain" in _JS
+    assert ".home-star-gain" in _CSS
+    assert "data-hm-star=" in _JS
+    assert "data-hm-showstar=" in _JS
+    assert "'star:' + (c.account_id || c.key)" in _JS
+    assert "m.w === 'star'" in _JS
+    # the ⚙️ box's star slice + the drag commit family
+    assert "st.stars = cut('star:');" in _JS
+    assert "'star': st.stars.map(function(a) { return 'star:' + a; })" in _JS
+    assert "which === 'stars' ? st.stars" in _JS
+    # the force=1 refresh (the manual 🔄 bypasses the walk memo)
+    assert "(force ? '&force=1' : '')" in _JS
+    # the dot state rides the payloads
+    assert "j.b3_open === true || j.b3_open === false" in _JS

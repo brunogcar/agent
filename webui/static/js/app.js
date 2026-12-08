@@ -10501,6 +10501,63 @@ function homeCard(card, width, entry) {
   return h + '</div>';
 }
 
+// [v2.1.15.5] THE ⭐ CARTEIRAS CARD — one card per starred account
+// (the user's ask: "display on header daily gain and list of all the
+// assets Tickers, volume, Live quotes $ and % like apply color schemes
+// like the other cards; create one card per ⭐ account; similar to 🃏
+// Cards de ranking"). The header strip reads the account's day gain in
+// R$ and % (the same Σ qty × (cotação − fech. anterior) the LIVE/
+// Diário read serves, colored by tone); the rows are the ranking row
+// family verbatim — the live dot, the price pill, the signed % and
+// the position as the row's extra (tooltip: qty × price).
+function homeStarCard(card, width, entry) {
+  var h = '<div class="home-card home-card-star painel-w-' + valEsc(width || 'medium') +
+    '" data-painel-key="' +
+    esc(String(card.key != null ? card.key : '')) + '" data-painel-id="star:' +
+    esc(String(card.account_id != null ? card.account_id
+      : (card.key != null ? card.key : ''))) + '">';
+  h += painelDragHandle();
+  h += painelResizeHandle();
+  h += painelHideHandle();
+  h += '<div class="home-card-head"><div class="home-card-title">' +
+       valEsc(card.title) + '</div>';
+  // the header's DAY-GAIN strip — colored by tone (the same val-pos/
+  // val-neg scheme every signed number on the page wears).
+  var toneCls = card.tone === 'pos' ? 'val-pos'
+    : (card.tone === 'neg' ? 'val-neg' : 'val-zero');
+  if (card.gain_brl) {
+    h += '<div class="home-star-gain"><span class="home-star-gain-lbl">' +
+      'hoje</span> <span class="' + toneCls + '"><b>' +
+      valEsc(card.gain_brl) + '</b></span>' +
+      (card.gain_pct
+        ? ' <span class="' + toneCls + '">' + valEsc(card.gain_pct) + '</span>'
+        : '') + '</div>';
+  } else {
+    h += '<div class="home-star-gain"><span class="home-star-gain-lbl">' +
+      'hoje</span> <span class="muted">—</span></div>';
+  }
+  if (card.subtitle) {
+    h += '<div class="home-card-sub">' + valEsc(card.subtitle) + '</div>';
+  }
+  h += '</div>';
+  if (card.error) {
+    h += '<div class="home-card-error">' + valEsc(card.error) + '</div>';
+  } else if (card.empty) {
+    h += '<div class="muted home-card-empty">' + valEsc(card.empty) + '</div>';
+  } else if (card.items && card.items.length) {
+    // the rows select rides the ⭐ cards too (the entry's opts.rows —
+    // the same per-widget control the 🃏 rankings carry).
+    var rowsN = (entry && entry.opts) ? parseFloat(entry.opts.rows) : NaN;
+    var rows = (isFinite(rowsN) && rowsN >= 1 && rowsN <= 20)
+      ? card.items.slice(0, Math.floor(rowsN)) : card.items;
+    h += '<div class="home-card-scroll">' +
+      rows.map(homeTickerRow).join('') + '</div>';
+  } else {
+    h += '<div class="muted home-card-empty">Sem dados</div>';
+  }
+  return h + '</div>';
+}
+
 // [v1.28.3] The ticker card's CHART — the middle band: an inline SVG
 // of the 52-week close series (server-shipped, ≤40 points), stretched
 // to the FULL card width (preserveAspectRatio="none" +
@@ -10928,6 +10985,12 @@ function renderHome(grid, data) {
   (data.cards || []).forEach(function(c) {
     byId['ranking:' + c.key] = { w: 'ranking', d: c };
   });
+  // [v2.1.15.5] THE ⭐ CARTEIRAS FAMILY — one card per starred account
+  // (the layout's star:{account_id} slice; a stale star id whose data
+  // never served drops at the same filter every family rides).
+  (data.star_cards || []).forEach(function(c) {
+    byId['star:' + (c.account_id || c.key)] = { w: 'star', d: c };
+  });
   (data.alert_cards || []).forEach(function(c) {
     byId['alert:' + c.key] = { w: 'alert', d: c };
   });
@@ -10998,6 +11061,9 @@ function renderHome(grid, data) {
     // [v2.1.5 · F4] the ENTRY rides the ranking call (its opts.rows
     // slices the list — see homeCard).
     else if (m.w === 'ranking') html += homeCard(m.d, e.width, e);
+    // [v2.1.15.5] the ⭐ account card — its own renderer (the header's
+    // day-gain strip + the ranking row family underneath).
+    else if (m.w === 'star') html += homeStarCard(m.d, e.width, e);
     else if (m.w === 'alert') html += homeAlertCard(m.d, e.width);
   });
   grid.innerHTML = html || '<div class="muted home-card-empty">Nenhum widget — gerencie pelo ⚙️.</div>';
@@ -11074,6 +11140,8 @@ function painelHeightFor(e) {
   // (the ranking's "extra space for top 10" is gone — 1 🃏 = 1,5 📊).
   var dflt = (e && e.section === 'macro') ? 1 :
     (e && e.section === 'ranking') ? 4.5 :
+    // [v2.1.15.5] the ⭐ account card — the ranking's own band.
+    (e && e.section === 'star') ? 4.5 :
     (e && e.section === 'alert') ? 2 : 3;
   var h = e ? parseFloat(e.height) : NaN;
   return (isFinite(h) && h >= 1 && h <= 9) ? Math.round(h * 2) / 2 : dflt;
@@ -16011,6 +16079,10 @@ function initCarteiraPage() {
     var tab = st.perfTab || 'curva';
     if (tab === 'diario') tab = 'live';
     st.perfTab = tab;
+    // [v2.1.15.5] the LIVE pill's own dot state rides the perf payload
+    // (the pill bar renders here; the LIVE panes' 60s refreshes keep
+    // it honest via updateLiveDots).
+    if (j.b3_open === true || j.b3_open === false) st.b3Open = j.b3_open;
     var pill = function(key, label, tip) {
       return '<button class="cart-pill' + (tab === key ? ' is-active' : '') +
         '" data-perftab="' + key + '" title="' + esc(tip) + '">' + label + '</button>';
@@ -16021,7 +16093,9 @@ function initCarteiraPage() {
         'O patrimônio × CDI × IBOV × S&P 500 ao longo do tempo') +
       pill('attr', '🧮 Atribuição',
         'O retorno total aberto por ativo — preço (não realizado), realizado e proventos') +
-      pill('live', '🔴 LIVE',
+      // [v2.1.15.5] THE DOT — green while the B3 pregão runs, red
+      // while closed (the user's ask); the 🔴 emote retires for it.
+      pill('live', liveTabDotHtml() + ' LIVE',
         'O patrimônio NO PREGÃO e no ano — sub-abas Anual (o ganho final de cada pregão), Mensal (o acumulado do mês) e Diário (ao vivo, ganho do dia × o mesmo dinheiro em IBOV e S&P 500)') +
       '</div></div>' +
       '<div id="cart-perf-curva" class="cart-view"' +
@@ -16246,7 +16320,51 @@ function initCarteiraPage() {
 
   // ── 🥧 Alocação: weights + HHI (roadmap 6) ────────────────────────────
   
-    // ── [v2.1.15] 📅 Evolução → Diário — the intraday patrimônio walk ────
+    // ── [v2.1.15.5] THE LIVE PILL'S OWN DOT ────────────────────────────
+  // The user's ask: "LIVE - i think green dot while stock exchange is
+  // open and can turn red while its closed". The dot paints from
+  // st.b3Open — set by whichever LIVE-family payload answered last
+  // (the perf payload when the Evolução view opens, then the Diário /
+  // Anual / Mensal panes' own 60s refreshes). Green + pulse = the
+  // pregão running; red = closed; gray = no payload yet.
+  function liveTabDotHtml() {
+    var o = st.b3Open;
+    if (o === true) {
+      return '<span class="live-dot perf-live-dot" role="img" ' +
+        'aria-label="Pregão da B3 aberto" ' +
+        'title="Pregão da B3 ABERTO agora — o ponto verde pulsa enquanto ' +
+        'o pregão corre"></span>';
+    }
+    if (o === false) {
+      return '<span class="live-dot is-closed perf-live-dot" role="img" ' +
+        'aria-label="Pregão da B3 fechado" ' +
+        'title="Pregão da B3 FECHADO agora — o ponto acende verde na ' +
+        'abertura (o pregão regular da B3)"></span>';
+    }
+    return '<span class="live-dot is-stale perf-live-dot" role="img" ' +
+      'aria-label="Estado do pregão desconhecido" ' +
+      'title="Estado do pregão da B3 — aguardando a primeira leitura"></span>';
+  }
+
+  function updateLiveDots() {
+    var o = st.b3Open;
+    document.querySelectorAll('.perf-live-dot').forEach(function(el) {
+      el.classList.toggle('is-closed', o === false);
+      el.classList.toggle('is-stale', o !== true && o !== false);
+      if (o === true) {
+        el.setAttribute('title', 'Pregão da B3 ABERTO agora — o ponto ' +
+          'verde pulsa enquanto o pregão corre');
+      } else if (o === false) {
+        el.setAttribute('title', 'Pregão da B3 FECHADO agora — o ponto ' +
+          'acende verde na abertura (o pregão regular da B3)');
+      } else {
+        el.setAttribute('title', 'Estado do pregão da B3 — aguardando a ' +
+          'primeira leitura');
+      }
+    });
+  }
+
+  // ── [v2.1.15] 📅 Evolução → Diário — the intraday patrimônio walk ────
   // The user's ask: "a chart to follow how carteira evolves intra day
   // and by patrimonio we can calculate and compare with IBOV and
   // SP500". [v2.1.15.1] THE DAILY.PNG REDRAW (the user's ask: "i
@@ -16276,10 +16394,13 @@ function initCarteiraPage() {
     box.innerHTML =
       '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="LIVE">' +
       pill('anual', '🗓️ Anual',
-        'O ganho FINAL de cada pregão do ano (fechamentos EOD — fins de semana e feriados não têm ponto)') +
+        'O ganho FINAL de cada pregão do ano — Carteira, IBOV e S&P 500 (fechamentos EOD — fins de semana e feriados não têm ponto)') +
       pill('mensal', '📅 Mensal',
-        'O ACUMULADO do mês corrente — a leitura cumulativa do Diário para os pregões do mês') +
-      pill('diario', '🔴 Diário',
+        'O ACUMULADO do mês corrente — a leitura cumulativa do Diário (Carteira, IBOV e S&P 500) para os pregões do mês') +
+      // [v2.1.15.5] the emote the user asked to improve ("emote on
+      // title can be better") — ⚡ reads the intraday energy the 🔴
+      // could not (the LIVE parent keeps the pulse dot).
+      pill('diario', '⚡ Diário',
         'O pregão de HOJE ao vivo — ganho do dia em degraus de 15 minutos × o mesmo dinheiro aplicado em IBOV e S&P 500') +
       '</div></div>' +
       '<div id="cart-live-anual" class="cart-view"' +
@@ -16290,8 +16411,21 @@ function initCarteiraPage() {
         (sub === 'diario' ? '' : ' hidden') + '></div>';
     box.querySelectorAll('[data-livetab]').forEach(function(b) {
       b.addEventListener('click', function() {
-        if (b.getAttribute('data-livetab') === (st.liveTab || 'diario')) return;
-        st.liveTab = b.getAttribute('data-livetab');
+        var key = b.getAttribute('data-livetab');
+        if (key === (st.liveTab || 'diario')) return;
+        st.liveTab = key;
+        // [v2.1.15.5] mistral F3 — THE SUBTAB REACHES THE URL: the deep
+        // links shipped in v2.1.15.4 but nothing in-page ever produced
+        // them (a reload from Anual/Mensal landed on 📈 Curva). The
+        // subtab click pushes its own slug, the view-pill pattern.
+        if (st.level && st.level.kind === 'account') {
+          var slug = key === 'anual' ? 'evolucao-live-anual'
+            : (key === 'mensal' ? 'evolucao-live-mensal' : 'evolucao-live');
+          try {
+            history.pushState({ webuiNav: 'self' }, '',
+                              viewUrl(slug) + location.search);
+          } catch (err) { /* noop */ }
+        }
         mountLiveTab();
       });
     });
@@ -16304,7 +16438,7 @@ function initCarteiraPage() {
   // serves both series), two panes. The 60s auto-refresh keeps the
   // today-live tail (the last point when the pregão is open) fresh —
   // the same cadence the Diário pane rides.
-  function loadLiveHistory(which) {
+  function loadLiveHistory(which, force) {
     var pane = $('cart-live-' + which);
     if (!pane) return;
     if (st.liveHistTimer) {
@@ -16313,7 +16447,10 @@ function initCarteiraPage() {
     }
     var gen = (st.liveHistGen = (st.liveHistGen || 0) + 1);
     pane.innerHTML = '<span class="loading">⏳ Calculando os ganhos por pregão…</span>';
-    api('GET', '/live-history?scope=' + encodeURIComponent(scopeStr()))
+    // [v2.1.15.5] force=1 bypasses the server's 90s walk memo — the
+    // manual 🔄 Atualizar must re-walk (mistral F2's own escape hatch).
+    api('GET', '/live-history?scope=' + encodeURIComponent(scopeStr()) +
+      (force ? '&force=1' : ''))
       .then(function(res) {
         if (gen !== st.liveHistGen) return;
         renderLiveHistory(which, res.ok ? res.j
@@ -16334,7 +16471,7 @@ function initCarteiraPage() {
 
   function liveHistArmRetry(which) {
     var rbtn = $('cart-livehist-refresh');
-    if (rbtn) rbtn.addEventListener('click', function() { loadLiveHistory(which); });
+    if (rbtn) rbtn.addEventListener('click', function() { loadLiveHistory(which, true); });
     st.liveHistTimer = setInterval(function() {
       var p = $('cart-live-' + which);
       if (!p || p.hidden || !document.body.contains(p) || p.closest('[hidden]')) {
@@ -16349,6 +16486,12 @@ function initCarteiraPage() {
   function renderLiveHistory(which, j) {
     var pane = $('cart-live-' + which);
     if (!pane) return;
+    // [v2.1.15.5] the LIVE pill's own dot re-syncs on every payload
+    // (the 60s refresh keeps the open/closed state honest).
+    if (j.b3_open === true || j.b3_open === false) {
+      st.b3Open = j.b3_open;
+      updateLiveDots();
+    }
     if (j._error) {
       pane.innerHTML = '<div class="error">' + esc(j._error) + '</div>' +
         liveHistRetryKit(which);
@@ -16372,14 +16515,18 @@ function initCarteiraPage() {
       : '📅 Acumulado do mês — ' + esc(fmtMonth(j.month_ym || ''));
     var html = kpiCardsHtml(j.kpis);
     var series = (which === 'anual') ? (j.year_series || {}) : (j.month_series || {});
-    if ((series.labels || []).length > 1) {
+    // [v2.1.15.5] openai P3 #5 — ONE point is ONE point: the old
+    // `> 1` gate rendered a single-pregão year/month as "no data"
+    // (factually wrong — there IS one observation); now a single
+    // point renders, with the point radius grown so it reads alone.
+    if ((series.labels || []).length >= 1) {
       html += '<div class="cart-sec-head"><h3>' + head + '</h3></div>' +
         '<div class="cart-chart-box"><canvas id="cart-live-' + which + '-chart" height="150"></canvas></div>';
     } else {
       html += '<div class="cart-empty"><p>' +
         (which === 'anual'
           ? 'Ainda não há pregões lidos neste ano.'
-          : 'O mês ainda não tem pregões encerrados com leitura.') +
+          : 'O mês ainda não tem pregões com leitura.') +
         '</p></div>';
     }
     html += '<ul class="cart-notes-list">' +
@@ -16395,35 +16542,49 @@ function initCarteiraPage() {
     var th = chartTheme();
     var GOLD = '#d97706';
     var GREEN = '#16a34a';
-    var RED = '#dc2626';
+    var SP_BLUE = '#3b82f6';
     var labels = series.labels.map(function(iso) { return fmtDate(iso); });
-    // [v2.1.15.4] the two reads, one payload: ANUAL = one BAR per
-    // pregão (green/red by the day's sign — "just the final values of
-    // diário for the day"); MENSAL = the month's RUNNING CUMULATIVE as
-    // a gold stepped area ("cumulative for the month of diário").
-    var ds;
-    if (which === 'anual') {
-      ds = [{
-        label: 'Ganho do dia (R$)', data: series.gain || [],
-        type: 'bar',
-        backgroundColor: (series.gain || []).map(function(v) {
-          return v > 0 ? 'rgba(22,163,74,0.75)' : (v < 0 ? 'rgba(220,38,38,0.75)' : 'rgba(120,120,120,0.6)');
-        }),
-        borderColor: (series.gain || []).map(function(v) {
-          return v > 0 ? GREEN : (v < 0 ? RED : '#787878');
-        }),
-        borderWidth: 1, borderRadius: 2, maxBarThickness: 14,
-        yAxisID: 'y', order: 0, spanGaps: true,
-      }];
-    } else {
-      ds = [{
-        label: 'Acumulado do mês (R$)', data: series.cum || [],
-        type: 'line', borderColor: GOLD,
-        backgroundColor: 'rgba(217,119,6,0.16)',
-        borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4,
+    // [v2.1.15.5] THE THREE-SERIES FAMILY (the user's ask: "Mensal ...
+    // with all 3 Carteira, IBOV and SP500" / "Anual - just save the
+    // last position of daily for all 3 Carteira-IBOX-SP500"): both
+    // panes read the Diário's own family style — the carteira in the
+    // GOLD stepped area, the IBOV/S&P 500 applied twins in the
+    // green/blue ones. ANUAL = the day's FINAL gain per pregão; MENSAL
+    // = the month's running cumulative. A dead twin (no closes) rides
+    // no dataset (the notes name it).
+    var pr = (series.labels || []).length < 3 ? 3 : 0;
+    function liveAreaDs(label, data, color, fillRgba) {
+      return {
+        label: label, data: data || [],
+        type: 'line', borderColor: color, backgroundColor: fillRgba,
+        borderWidth: 2, pointRadius: pr, pointHoverRadius: 4,
         stepped: true, fill: true, spanGaps: true,
         yAxisID: 'y', order: 0,
-      }];
+      };
+    }
+    var ds = [];
+    if (which === 'anual') {
+      ds.push(liveAreaDs('Carteira — ganho do dia (R$)', series.gain,
+                         GOLD, 'rgba(217,119,6,0.20)'));
+      if (j.ibov_ok) {
+        ds.push(liveAreaDs('IBOV (aplicado)', series.ibov_gain,
+                           GREEN, 'rgba(22,163,74,0.16)'));
+      }
+      if (j.sp_ok) {
+        ds.push(liveAreaDs('S&P 500 (aplicado)', series.sp_gain,
+                           SP_BLUE, 'rgba(59,130,246,0.16)'));
+      }
+    } else {
+      ds.push(liveAreaDs('Carteira — acumulado (R$)', series.cum,
+                         GOLD, 'rgba(217,119,6,0.16)'));
+      if (j.ibov_ok) {
+        ds.push(liveAreaDs('IBOV (acumulado)', series.ibov_cum,
+                           GREEN, 'rgba(22,163,74,0.16)'));
+      }
+      if (j.sp_ok) {
+        ds.push(liveAreaDs('S&P 500 (acumulado)', series.sp_cum,
+                           SP_BLUE, 'rgba(59,130,246,0.16)'));
+      }
     }
     cv._chart = new Chart(cv, {
       type: 'bar',
@@ -16512,6 +16673,12 @@ function initCarteiraPage() {
   function renderPerfDiario(j) {
     var pane = $('cart-perf-diario');
     if (!pane) return;
+    // [v2.1.15.5] the LIVE pill's own dot re-syncs (the Diário's 60s
+    // refresh keeps the open/closed state honest).
+    if (j.b3_open === true || j.b3_open === false) {
+      st.b3Open = j.b3_open;
+      updateLiveDots();
+    }
     if (j._error) {
       // [v2.1.15.1] a transient API error is RETRYABLE — the toolbar
       // + the 60s timer ride it too.
@@ -16557,7 +16724,9 @@ function initCarteiraPage() {
         esc(j.session_label || '10:00–17:00') + ').</p>';
     }
     if (((j.chart || {}).labels || []).length > 1) {
-      html += '<div class="cart-sec-head"><h3>🔴 Ganho do dia — carteira × IBOV × S&P 500</h3></div>' +
+      // [v2.1.15.5] the emote the user asked to improve — ⚡ reads
+      // the intraday energy (the 🔴 retires with the LIVE dot).
+      html += '<div class="cart-sec-head"><h3>⚡ Ganho do dia — carteira × IBOV × S&P 500</h3></div>' +
         '<div class="cart-chart-box"><canvas id="cart-perf-diario-chart" height="140"></canvas></div>';
     }
     html += '<ul class="cart-notes-list">' +
@@ -20127,7 +20296,10 @@ function initHomeManage() {
   // the end. And saveLayout PUTs the three LEGACY SLICES alongside
   // the layout (mistral L-O1 — the seed stays fresh: delete
   // painel.layout = reset to what you see, not to a months-old order).
+  // [v2.1.15.5] stars/starCatalog — the ⭐ Carteiras family's own
+  // slice (the layout's star: ids + the account catalog).
   var st = { layout: [], kpiKeys: [], kpis: [], cards: [], alerts: [],
+             stars: [], starCatalog: [],
              catalog: [], kpiCatalog: [], alertCatalog: [],
              watch: [], watchCols: [], loaded: false, loadError: false,
              _lastSaved: [] };
@@ -20160,6 +20332,9 @@ function initHomeManage() {
     st.kpis = cut('ticker:');
     st.cards = cut('ranking:');
     st.alerts = cut('alert:');
+    // [v2.1.15.5] the ⭐ accounts' own slice (a stale star id for a
+    // deleted account prunes at the render's own catalog filter).
+    st.stars = cut('star:');
   }
 
   // The layout's saved width/height for an id (preserved across
@@ -20187,8 +20362,10 @@ function initHomeManage() {
     var ALERT_H = { prov: 3, prov_last: 3, div_heat: 3, port: 3 };
     var dflt = id.indexOf('macro:') === 0 ? 1 :
       (id.indexOf('ranking:') === 0 ? 4.5 :
+       // [v2.1.15.5] the ⭐ account card — the ranking's own band.
+       (id.indexOf('star:') === 0 ? 4.5 :
        (id.indexOf('alert:') === 0
-         ? (ALERT_H[id.slice(6)] || 2) : 3));
+         ? (ALERT_H[id.slice(6)] || 2) : 3)));
     for (var i = 0; i < st.layout.length; i++) {
       if (st.layout[i] && st.layout[i].id === id) {
         var h = parseFloat(st.layout[i].height);
@@ -20227,6 +20404,8 @@ function initHomeManage() {
       'ticker': st.kpis.map(function(tk) { return 'ticker:' + tk; }),
       'ranking': st.cards.map(function(c) { return 'ranking:' + c; }),
       'alert': st.alerts.map(function(a) { return 'alert:' + a; }),
+      // [v2.1.15.5] the ⭐ Carteiras family — one id per starred account.
+      'star': st.stars.map(function(a) { return 'star:' + a; }),
     };
     var want = {};   // id → true, from the four live lists
     Object.keys(queues).forEach(function(sec) {
@@ -20305,7 +20484,9 @@ function initHomeManage() {
     var arr;
     try { arr = JSON.parse(String(text || '')); } catch (err) { return null; }
     if (!Array.isArray(arr)) return null;
-    var families = { macro: true, ticker: true, ranking: true, alert: true };
+    // [v2.1.15.5] star joins the paste families.
+    var families = { macro: true, ticker: true, ranking: true,
+                     alert: true, star: true };
     var out = [];
     arr.forEach(function(x) {
       if (!x || typeof x !== 'object') return;
@@ -20658,6 +20839,55 @@ function initHomeManage() {
     }
     h += '</section>';
 
+    // [v2.1.15.5] ⭐ Carteiras — the grid's FIFTH family: one card per
+    // starred account (the header reads the day gain; the rows are the
+    // account's tickers with live quote $/% + the position). The
+    // catalog rides the payload (star_catalog).
+    if (st.starCatalog.length) {
+      var starTitle = function(k) {
+        for (var i2 = 0; i2 < st.starCatalog.length; i2++) {
+          if (st.starCatalog[i2].key === k) return st.starCatalog[i2].title;
+        }
+        return k;
+      };
+      // a stale star id (a deleted account) prunes here — the ⚙️ list
+      // never shows a phantom row.
+      var knownStars = {};
+      st.starCatalog.forEach(function(c) { knownStars[c.key] = true; });
+      st.stars = st.stars.filter(function(k) { return knownStars[k]; });
+      var hiddenStars = st.starCatalog
+        .map(function(c) { return c.key; })
+        .filter(function(k) { return st.stars.indexOf(k) < 0; });
+      h += '<section class="cart-manage-sec" data-hm-sec="stars">' +
+        '<h4>⭐ Carteiras</h4>' +
+        '<p class="cart-muted">💡 Marque as CONTAS que ganham um card no ' +
+        'Painel — o cabeçalho lê o ganho do dia e as linhas os tickers ' +
+        'da conta com cotação ao vivo, posição e % (um card por conta ⭐, ' +
+        'como os 🃏 rankings).</p>';
+      h += st.stars.length
+        ? '<ul class="cart-manage-list" data-hm-list="stars">' +
+          st.stars.map(function(k, i) {
+            return '<li data-hm-key="' + esc(k) + '">' + dragHandle() +
+              '<label class="hm-card-label">' +
+              '<input type="checkbox" checked data-hm-star="' + esc(k) + '">' +
+              '<span class="cart-mname">' + esc(starTitle(k)) + '</span></label>' +
+              '<span class="cart-actions">' + sizeControls('star:' + k) +
+              rowsSelect('star:' + k) +
+              '<button class="cart-icon-btn" data-hm-del-s="' + i +
+              '" title="🗑️ Remover o ⭐ do Painel">🗑️</button></span></li>';
+          }).join('') + '</ul>'
+        : '<p class="cart-muted">Nenhuma conta com ⭐ — marque abaixo.</p>';
+      if (hiddenStars.length) {
+        h += '<div class="hm-hidden-row"><span class="hm-hidden-title">' +
+          'Sem ⭐:</span>' + hiddenStars.map(function(k) {
+            return '<button class="cart-btn hm-enable" data-hm-showstar="' +
+              esc(k) + '" title="Mostrar no Painel">+ ' +
+              esc(starTitle(k)) + '</button>';
+          }).join('') + '</div>';
+      }
+      h += '</section>';
+    }
+
     // [v2.1.0] ⚠️ Avisos — the grid's fourth family. The catalog rides
     // the home payload (alert_catalog).
     // [v2.1.8] STALE IDS NEVER SHOW (and never ride a re-save): a
@@ -20832,11 +21062,13 @@ function initHomeManage() {
     var cat = (window._homeData && window._homeData.card_catalog) || null;
     var kcat = (window._homeData && window._homeData.kpi_catalog) || null;
     var acat = (window._homeData && window._homeData.alert_catalog) || null;
+    var scat = (window._homeData && window._homeData.star_catalog) || null;
     var rlayout = (window._homeData && window._homeData.layout) || null;
     if (cat && cat.length) {
       st.catalog = cat;
       st.kpiCatalog = kcat && kcat.length ? kcat : [];
       st.alertCatalog = acat || [];
+      st.starCatalog = scat || [];
       if (!st.layout.length && rlayout && rlayout.length) st.layout = rlayout;
       done();
     } else {
@@ -20852,6 +21084,7 @@ function initHomeManage() {
           st.catalog = d.card_catalog || [];
           st.kpiCatalog = d.kpi_catalog || [];
           st.alertCatalog = d.alert_catalog || [];
+          st.starCatalog = d.star_catalog || [];
           if (!st.layout.length && d.layout && d.layout.length) {
             st.layout = d.layout;
           }
@@ -20860,7 +21093,7 @@ function initHomeManage() {
         .catch(function() {
           if (_hmTmr) clearTimeout(_hmTmr);
           st.catalog = []; st.kpiCatalog = [];
-          st.alertCatalog = []; st.layout = [];
+          st.alertCatalog = []; st.starCatalog = []; st.layout = [];
           st.loadError = true;
           done();
         });
@@ -21083,6 +21316,15 @@ function initHomeManage() {
     } else if (t.hasAttribute('data-hm-show')) {
       k = t.getAttribute('data-hm-show');
       if (st.cards.indexOf(k) < 0) { st.cards.push(k); touched = true; }
+    } else if (t.hasAttribute('data-hm-del-s')) {
+      // [v2.1.15.5] remove a ⭐ account card
+      i = parseInt(t.getAttribute('data-hm-del-s'), 10);
+      st.stars.splice(i, 1);
+      touched = true;
+    } else if (t.hasAttribute('data-hm-showstar')) {
+      // [v2.1.15.5] star an account (at the end of the ⭐ slice)
+      k = t.getAttribute('data-hm-showstar');
+      if (st.stars.indexOf(k) < 0) { st.stars.push(k); touched = true; }
     } else if (t.hasAttribute('data-hm-del-a')) {
       // [v2.1.0] hide an alert widget (the ⚠️ Avisos list)
       i = parseInt(t.getAttribute('data-hm-del-a'), 10);
@@ -21219,6 +21461,18 @@ function initHomeManage() {
       msg(''); render(); saveLayout();
       return;
     }
+    // [v2.1.15.5] the ⭐ account checkboxes share the flow
+    if (cb.hasAttribute('data-hm-star')) {
+      var sk = cb.getAttribute('data-hm-star');
+      if (!cb.checked) {
+        var si2 = st.stars.indexOf(sk);
+        if (si2 >= 0) st.stars.splice(si2, 1);
+      } else if (st.stars.indexOf(sk) < 0) {
+        st.stars.push(sk);
+      }
+      msg(''); render(); saveLayout();
+      return;
+    }
     if (!cb.hasAttribute('data-hm-card')) return;
     var k = cb.getAttribute('data-hm-card');
     if (!cb.checked) {
@@ -21251,6 +21505,7 @@ function initHomeManage() {
       : which === 'kpis' ? st.kpis
       : which === 'alerts' ? st.alerts
       : which === 'watchcols' ? st.watchCols
+      : which === 'stars' ? st.stars
       : which === 'cards' ? st.cards : null;
     if (!arr) return;
     var order = [];

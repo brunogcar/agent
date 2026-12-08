@@ -908,8 +908,11 @@ class SettingsService:
                     width_v = width
                 elif width.isdigit() and 1 <= int(width) <= 16:
                     width_v = int(width)
+                # [v2.1.15.5] "star" joins the families (the ⭐
+                # Carteiras cards — one id per starred account).
                 if (not wid or wid in seen_ids
-                        or sec not in ("macro", "ticker", "ranking", "alert")
+                        or sec not in ("macro", "ticker", "ranking",
+                                       "alert", "star")
                         or width_v is None):
                     continue
                 # an invalid height falls back to the FAMILY DEFAULT (a
@@ -922,8 +925,8 @@ class SettingsService:
                     except (TypeError, ValueError):
                         height = None
                 if height is None or not (1 <= height <= 9):
-                    height = {"macro": 1, "ticker": 3,
-                              "ranking": 4.5, "alert": 2}[sec]
+                    height = {"macro": 1, "ticker": 3, "ranking": 4.5,
+                              "alert": 2, "star": 4.5}[sec]
                 try:
                     row = max(0, min(400, int(row_s)))
                     col = max(0, min(24, int(col_s)))

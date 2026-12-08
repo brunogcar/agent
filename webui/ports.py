@@ -37,9 +37,34 @@ from tools.report_ops.formats import (
     is_numeric_spec,
 )
 
+
+# ── [v2.1.15.5] THE BRASÍLIA CLOCK — the B3 session state's own read ─────────
+# The LIVE pill's dot (green while the pregão runs, red while closed —
+# the user's ask) needs "now in Brasília": zoneinfo's own
+# America/Sao_Paulo first (stdlib — the honest read), the agent's own
+# configured clock (core.time_utils) as the Windows-tzdata-less
+# fallback. Routed through the seam like every core import.
+def brazil_now():
+    """A tz-aware 'now' in Brasília (America/Sao_Paulo), falling back
+    to the agent's configured clock when the tz database is absent.
+    Never raises — None when no clock answers."""
+    try:
+        from zoneinfo import ZoneInfo
+        from datetime import datetime
+        return datetime.now(tz=ZoneInfo("America/Sao_Paulo"))
+    except Exception:
+        pass
+    try:
+        from core.time_utils import now as _tz_now
+        return _tz_now()
+    except Exception:
+        return None
+
+
 __all__ = [
     "apply_fmt",
     "atomic_write",
+    "brazil_now",
     "cfg",
     "excel_format",
     "fmt_brl",

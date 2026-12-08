@@ -923,14 +923,16 @@ def get_intraday(scope: str = "all"):
 # naturally absent, today's live gain riding the tail when the intraday
 # chain answers.
 @router.get("/live-history")
-def get_live_history(scope: str = "all"):
+def get_live_history(scope: str = "all", force: int = 0):
     """The 🔴 LIVE tab's Anual/Mensal series — the daily final gain of
-    every pregão of the year + the current month's cumulative."""
+    every pregão of the year + the current month's cumulative.
+    [v2.1.15.5] force=1 bypasses the 90s walk memo (the 🔄 Atualizar
+    button — a manual refresh must re-walk)."""
     bad = _scope_or_400(scope)
     if bad:
         return bad
     from webui.services.portfolio_perf import live_history_report
-    return _report(live_history_report, scope)
+    return _report(live_history_report, scope, force=bool(force))
 
 
 # [v2.1.5] 🏢 Eventos corporativos — the audit timeline (beside the

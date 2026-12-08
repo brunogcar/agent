@@ -98,7 +98,8 @@ reason for the machine surfaces (v1.28.14, the user's direction):
 ## 3 · What already holds the line (Phase 0 + the review round)
 
 - **`webui/ports.py`** — the seam: `core.atomic_write`,
-  `core.config.cfg`, `tools.report_ops.formats` (apply_fmt, fmt_brl,
+  `core.config.cfg`, `core.time_utils.now` (brazil_now's fallback),
+  `tools.report_ops.formats` (apply_fmt, fmt_brl,
   fmt_int, fmt_num, fmt_pct). The ONLY `core.*`/`tools.*` import site
   in the package.
 - **`webui/services/_fmt.py`** — the ONE home of the shared PT-BR cell
@@ -183,6 +184,7 @@ the current number is the move you actually stage.
 |---|---|---|
 | `core.atomic_write` | `webui.ports` | port as `webui/_vendor/atomic_write.py` (or a tiny util) — 2 call sites, zero agent deps |
 | `core.config` (`cfg`) | `webui.ports` | port the config class MINUS the agent fields (memory_root stays — the DB root; agent paths drop); `_vendor/config.py` |
+| `core.time_utils` (`now`) | `webui.ports` (brazil_now's fallback) | [v2.1.15.5] a ~10-line stdlib read (zoneinfo America/Sao_Paulo first; the config clock is the tzdata-less fallback) — port into the same helper at the cut, the agent clock itself stays behind |
 | `core.gateway_backend.routes` | `webui.app` (the cut line) | DROPS — the standalone WebUI has no MCP gateway mount |
 | `core.db_wal` | `webui.py` (the launcher — OUTSIDE `webui/`, so the boundary test never saw it; the wave-2 review did) | [v1.28.14] the launcher resolves the root via the ONE chain and passes it in; the ~30-line stdlib pragma pass ports into `run.py` at the cut |
 
