@@ -248,6 +248,17 @@ _MIN_TRADES = 100    # liquidity gate for the gainers/losers ranking
 # Stooq/brapi fallback — intraday-fresh on the user's machine; a
 # network-blocked environment degrades the card to the honest note).
 from data_sources.quotes.live import quotes as _live_quotes
+# [v2.1.15.2] THE B3 LIVE OVERLAY for the Painel's 🃏 ranking cards +
+# 📊 ticker KPIs (the user's ask: "add LIVE quotes for cards, and adapt
+# Maiores Altas and Maiores Baixas, to reflect LIVE prices"). b3_quotes
+# walks the Yahoo .SA chain (TradingView fallback) for the candidate
+# tickers; a cotahist symbol overlaid with a live row carries the
+# intraday close + variation (the EOD close survives underneath as the
+# fallback). Volumes/negócios keep the cotahist ranking (live quotes
+# don't carry volume/trade_count — the user's "dont know if we can get
+# Maiores Volumes and Mais Negócios, to rank it properly for LIVE"),
+# but the PRICE shown is live.
+from data_sources.quotes.live import b3_quotes as _b3_live
 
 _KPI_CATALOG: tuple[tuple[str, str], ...] = (
     ("selic_aa", "Selic (a.a.)"),
@@ -1577,6 +1588,102 @@ class HomeService:
             return None
         return {s["ticker"]: s for s in snap.get("symbols", [])}
 
+    # ── [v2.1.15.2] THE B3 LIVE OVERLAY for the Painel cards ────────────────
+    _LIVE_MOVER_POOL = 30          # per-universe EOD movers to re-rank live
+    _LIVE_RANK_POOL = 12           # per-universe volumes/negócios to price live
+
+    @staticmethod
+    def _overlay_one(s: dict[str, Any], live: dict[str, Any]
+                     ) -> dict[str, Any]:
+        """Merge a live b3_quotes row over a cotahist symbol dict.
+
+        The live row owns close / prev_close / variation_pct / day range /
+        refdate / live / source / as_of; the cotahist fields survive
+        underneath (name, bdi_code, volume, trade_count — the live chain
+        doesn't carry those). A None/empty live value never wipes a base
+        field (the TradingView fallback's absent refdate survives).
+        """
+        out = dict(s)
+        for k, v in (live or {}).items():
+            if v is not None and v != "":
+                out[k] = v
+        return out
+
+    @classmethod
+    def _live_candidates(cls, snap: dict, ticker_ids: list[str]
+                         ) -> set[str]:
+        """The bounded tickers to fetch LIVE for the Painel cards.
+
+        The cotahist snapshot spans the whole market (~1k symbols) —
+        fetching live for all is infeasible inside the 15s chain budget.
+        Instead the candidates are the tickers the cards actually DISPLAY
+        + a pool wide enough to re-rank the movers by live variation:
+
+          - the user's 📊 ticker_kpis list (always live-priced);
+          - the top EOD movers per universe (the altas/baixas pool —
+            re-sorted by live variation after the overlay);
+          - the top volumes + negócios per universe (price-only overlay
+            — the ranking stays cotahist, the shown price goes live).
+        """
+        syms = snap.get("symbols", []) if snap.get("status") == "ok" else []
+        out: set[str] = set()
+        for tk in (ticker_ids or []):
+            if tk:
+                out.add(str(tk).strip().upper())
+        # the per-universe pools — movers (by |variation|), volumes,
+        # negócios. Each universe slice contributes its own pool.
+        slices = {
+            2: [s for s in syms if s.get("bdi_code") == 2],
+            14: [s for s in syms if s.get("bdi_code") == 14],
+            12: [s for s in syms if s.get("bdi_code") == 12],
+        }
+        bdrs = [s for s in syms if _is_bdr(s.get("ticker", ""))]
+        for pool in (slices[2], slices[14], slices[12], bdrs):
+            liquid = [s for s in pool
+                      if s.get("variation_pct") is not None
+                      and s.get("trade_count", 0) >= _MIN_TRADES]
+            for s in sorted(liquid,
+                            key=lambda x: -abs(x["variation_pct"])
+                            )[:cls._LIVE_MOVER_POOL]:
+                out.add(s["ticker"])
+            for s in sorted(pool,
+                            key=lambda x: -x.get("trade_count", 0)
+                            )[:cls._LIVE_RANK_POOL]:
+                out.add(s["ticker"])
+            for s in sorted(pool,
+                            key=lambda x: -x.get("volume") or 0.0
+                            )[:cls._LIVE_RANK_POOL]:
+                out.add(s["ticker"])
+        return {t for t in out if _TICKER_RE.match(t or "")}
+
+    @classmethod
+    def _live_overlay_snap(cls, snap: dict,
+                           live_map: dict[str, dict[str, Any]]
+                           ) -> dict:
+        """A NEW snapshot whose symbols carry the live overlay (only the
+        tickers the chain actually served — the rest keep their cotahist
+        row untouched). The snapshot's status / session_date survive."""
+        if not live_map or snap.get("status") != "ok":
+            return snap
+        syms = [cls._overlay_one(s, live_map.get(s.get("ticker", "")))
+                for s in snap.get("symbols", [])]
+        out = dict(snap)
+        out["symbols"] = syms
+        return out
+
+    @staticmethod
+    def _fetch_b3_live(tickers: set[str]) -> dict[str, dict[str, Any]]:
+        """Live b3_quotes for the set (never raises; partial is honest)."""
+        if not tickers:
+            return {}
+        try:
+            res = _b3_live(sorted(tickers))
+        except Exception:
+            return {}
+        return {r.get("ticker"): r
+                for r in res.get("symbols", [])
+                if r.get("ticker") and r.get("close")}
+
     # ── [v1.28.3] ticker cards (home.ticker_kpis — any share-like) ──────────
     @staticmethod
     def _kind_label(bdi_code: int | None, ticker: str) -> str:
@@ -1674,10 +1781,19 @@ class HomeService:
                 # COTAHIST's own TOTNEG, same source as Volume).
                 "trades": (fmt_num(q.get("trade_count"), decimals=0)
                            if q.get("trade_count") else None),
-                "tooltip": (f"{name or tk} · {kind} — cotação e variação do "
-                            "último pregão com negócio (COTAHIST); máx/mín "
-                            "das últimas 52 semanas; volume financeiro do "
-                            "pregão."),
+                # [v2.1.15.2] the ``live`` flag — the close/variation
+                # came from the b3_quotes chain this refresh (the user's
+                # "update card to also use LIVE quotes"); the client
+                # badges it so a live price is distinguishable from the
+                # EOD fallback. The 52-week range / volume / trades stay
+                # COTAHIST (the live chain carries none of those).
+                "live": bool(q.get("live")),
+                "tooltip": (f"{name or tk} · {kind} — "
+                            + ("cotação ao vivo (Yahoo/TradingView)"
+                               if q.get("live")
+                               else "cotação do último pregão (COTAHIST)")
+                            + "; máx/mín das últimas 52 semanas; "
+                            "volume financeiro do pregão."),
             })
         return out
 
@@ -1718,7 +1834,8 @@ class HomeService:
         return card
 
     # ── cotahist ranking cards ──────────────────────────────────────────────
-    def _ranking_cards(self, snap: dict) -> list[dict[str, Any]]:
+    def _ranking_cards(self, snap: dict,
+                       live_count: int = 0) -> list[dict[str, Any]]:
         """The FOUR kinds (negócios / volumes / altas / baixas) × the FOUR
         universe slices (nativas / ETF / FII / BDR) — sixteen cards.
 
@@ -1737,6 +1854,18 @@ class HomeService:
         no-forked-predicates rule). The altas/baixas liquidity gate
         (>= 100 negócios) applies to EVERY slice; negócios/volumes never
         had one and keep it that way.
+
+        [v2.1.15.2] THE LIVE OVERLAY — the snapshot's symbols already
+        carry the b3_quotes overlay (close/variation go live where the
+        chain answered; the rest keep the cotahist EOD). The altas/
+        baixas ``sorted(variation_pct)`` therefore re-ranks by LIVE
+        variation for the served tickers (the user's "adapt Maiores
+        Altas and Maiores Baixas, to reflect LIVE prices"); negócios/
+        volumes keep the cotahist trade_count/volume ranking (the live
+        chain carries neither — the user's "dont know if we can get
+        Maiores Volumes and Mais Negócios, to rank it properly for
+        LIVE"), but the PRICE shown is live. Each row carries a ``live``
+        flag so the client can badge the live-priced tickers.
         """
         if snap.get("status") != "ok":
             err = {"subtitle": "", "error": _COTAHIST_ERR, "items": []}
@@ -1746,6 +1875,8 @@ class HomeService:
         session = _fmt_date(snap.get("session_date", "")) or "-"
         symbols = snap.get("symbols", [])
         sub = f"Pregão de {session}"
+        if live_count:
+            sub += f" · {live_count} ao vivo"
 
         def row(s: dict[str, Any], extra: dict | None = None) -> dict[str, Any]:
             # [v1.28.3] The STANDARDIZED ranking row —
@@ -1754,6 +1885,10 @@ class HomeService:
             # PRICE is always the row's main value (pill). The NAME
             # moves to the tooltip when an extra exists (the client
             # shows it in the info slot otherwise).
+            # [v2.1.15.2] the ``live`` flag — the symbol's close/
+            # variation came from the live chain this refresh (the
+            # client badges it so a live price is distinguishable from
+            # the EOD fallback).
             return {
                 "ticker": s["ticker"],
                 "name": s["name"],
@@ -1761,6 +1896,7 @@ class HomeService:
                 "price": _price_pill(s.get("close")),
                 "variation": _signed_pct(s.get("variation_pct")),
                 "extra": extra,
+                "live": bool(s.get("live")),
             }
 
         top = _card_rows()
@@ -3601,6 +3737,19 @@ class HomeService:
         kpis, kpis_note, _kpis_freshness, kpis_live_note = self._kpis(
             macro_keys)
         snap = _market_snapshot()          # ONE call — quotes + rankings
+        # [v2.1.15.2] THE B3 LIVE OVERLAY — fetch live quotes for the
+        # Painel's candidate tickers (the user's ticker_kpis list + the
+        # per-universe mover/volume/negócios pools) and overlay them over
+        # the cotahist snapshot. The ranking cards then re-rank the
+        # altas/baixas by LIVE variation and every displayed price goes
+        # live; volumes/negócios keep the cotahist ranking (the live
+        # chain carries no volume/trade_count) but the shown price is
+        # live. A blocked chain degrades to the cotahist EOD (the honest
+        # fallback — the cards never blank).
+        live_cands = self._live_candidates(snap, ticker_ids)
+        live_map = self._fetch_b3_live(live_cands)
+        snap = self._live_overlay_snap(snap, live_map)
+        live_count = len(live_map)
         quotes = self._quotes(snap)
         ticker_cards = self._ticker_cards(quotes, ticker_ids)
 
@@ -3611,8 +3760,10 @@ class HomeService:
         # wrapped as zero-arg callables so the loop below is uniform.
         # [v2.1.0] the card_keys order is the GRID's ranking order (the
         # layout's ranking:* slice) when a layout is saved.
+        # [v2.1.15.2] the ranking cards carry the live_count so the
+        # subtitle can disclose how many tickers went live this refresh.
         rank = {c["key"]: (lambda c=c: c)
-                for c in self._ranking_cards(snap)}
+                for c in self._ranking_cards(snap, live_count)}
         builders: dict[str, Any] = {
             "ibov": lambda: self._index_card("IBOV", "IBOV · Top 10", quotes),
             "smll": lambda: self._index_card("SMLL", "SMLL · Top 10", quotes),

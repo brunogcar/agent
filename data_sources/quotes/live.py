@@ -796,34 +796,60 @@ def b3_quotes(tickers: list[str], ttl: float | None = None) -> dict:
                 pass
 
         ex = ThreadPoolExecutor(max_workers=_MAX_WORKERS)
+        futs: dict[Any, str] = {}
         try:
-            # [v2.1.15.1] chunked walk — _B3_MAX at a time, all
-            # futures inside the SAME whole-call budget (the deadline
-            # bounds the wait, never the universe).
-            futs: dict[Any, str] = {}
+            # [v2.1.15.2] F2 (openai P2) — BOUNDED CHUNK EXECUTION: each
+            # Yahoo chunk submits, waits its slice of the SHARED deadline,
+            # then the next — a 200-ticker book no longer queues every
+            # chunk's futures BEFORE the first wait (the old loop submitted
+            # the whole universe at once; only _MAX_WORKERS ran, the rest
+            # piled in the executor queue and kept firing network calls
+            # AFTER the response returned). The deadline bounds the WHOLE
+            # walk; a chunk that doesn't fit the remaining budget is never
+            # submitted — its tickers fall to the TV fallback / missing.
             for i in range(0, len(to_fetch), _B3_MAX):
-                for tk in to_fetch[i:i + _B3_MAX]:
+                chunk = to_fetch[i:i + _B3_MAX]
+                remaining = _DEADLINE - (time.monotonic() - t0)
+                if remaining <= _TIMEOUT:
+                    break            # budget spent — TradingView gets the rest
+                for tk in chunk:
                     futs[ex.submit(_b3_yahoo, tk)] = tk
-            budget = _DEADLINE - (time.monotonic() - t0)
-            for fut in as_completed(futs, timeout=max(budget, 0.001)):
-                tk = futs[fut]
+                chunk_set = set(chunk)
                 try:
-                    res = fut.result()
-                except Exception as e:             # noqa: BLE001
-                    res = (None, [f"worker error: {type(e).__name__}"])
-                if res[0]:
-                    fresh[tk] = res[0]
-                    _b3_done(tk, res)
-                else:
-                    _b3_done(tk, res)
-        except TimeoutError:
-            # stragglers cache in the background via their callback
+                    for fut in as_completed(
+                            [f for f, t in futs.items() if t in chunk_set],
+                            timeout=max(remaining, 0.001)):
+                        tk = futs[fut]
+                        try:
+                            res = fut.result()
+                        except Exception as e:      # noqa: BLE001
+                            res = (None, [f"worker error: {type(e).__name__}"])
+                        if res[0]:
+                            fresh[tk] = res[0]
+                        _b3_done(tk, res)
+                except TimeoutError:
+                    break          # the chunk's slow tail → stragglers below
+            # [v2.1.15.2] EVERY unserved future gets the straggler
+            # callback (the v2.1.15.1 fix only attached them in the
+            # TimeoutError branch — a chunk that broke on the budget
+            # guard left its in-flight futures with no callback, so a
+            # late Yahoo answer never cached). Installed unconditionally
+            # now: a straggler that lands publishes itself into the cache
+            # in the background regardless of which branch ended the walk.
             for fut, tk in futs.items():
                 if tk not in fresh:
                     fut.add_done_callback(
                         lambda f, _tk=tk: _straggler(f, _tk))
         finally:
-            ex.shutdown(wait=False)
+            # [v2.1.15.2] mistral F5 — cancel the QUEUED tail (futures
+            # that never started) instead of letting them fire network
+            # calls in the background after the response returned.
+            # cancel_futures is 3.9+; a defensive fallback covers older
+            # runtimes (the sandbox is 3.11, but the code travels).
+            try:
+                ex.shutdown(wait=False, cancel_futures=True)
+            except TypeError:          # pragma: no cover — <3.9
+                ex.shutdown(wait=False)
 
         # ── the TradingView batch — chunked POSTs for the Yahoo misses
         # ([v2.1.15.1] the whole book walks — never a silent tail cut)
@@ -968,7 +994,27 @@ def intraday_series(symbols: list[str], interval: str = "15m") -> dict:
                 to_fetch.append(sym)
     if to_fetch:
         t0 = time.monotonic()
+
+        def _intraday_straggler(fut, _sym: str) -> None:
+            # [v2.1.15.2] F2 (mistral P2) — mirror b3_quotes' done-callback
+            # discipline: a slow Yahoo chart answer that lands AFTER the
+            # 15s budget publishes itself into _INTRADAY_CACHE in the
+            # background, so the next 60s auto-refresh doesn't re-pay the
+            # same slow fetch (the exact loop the v2.1.15.1 fix closed for
+            # b3_quotes but left open here — the bare ``except: pass``
+            # dropped every straggler on the floor).
+            try:
+                if fut.cancelled() or fut.exception() is not None:
+                    return
+                row, _err = fut.result()
+                if row:
+                    with _lock:
+                        _INTRADAY_CACHE[_sym] = (time.monotonic(), row)
+            except Exception:                # noqa: BLE001
+                pass
+
         ex = ThreadPoolExecutor(max_workers=_MAX_WORKERS)
+        futs: dict[Any, str] = {}
         try:
             futs = {ex.submit(_fetch, sym): sym for sym in to_fetch}
             budget = _DEADLINE - (time.monotonic() - t0)
@@ -983,9 +1029,17 @@ def intraday_series(symbols: list[str], interval: str = "15m") -> dict:
                     with _lock:
                         _INTRADAY_CACHE[sym] = (time.monotonic(), row)
         except TimeoutError:
-            pass
+            # [v2.1.15.2] stragglers cache in the background via their
+            # callback — a slow ^GSPC fetch no longer re-pays every 60s.
+            for fut, sym in futs.items():
+                if sym not in out:
+                    fut.add_done_callback(
+                        lambda f, _sym=sym: _intraday_straggler(f, _sym))
         finally:
-            ex.shutdown(wait=False)
+            try:
+                ex.shutdown(wait=False, cancel_futures=True)
+            except TypeError:          # pragma: no cover — <3.9
+                ex.shutdown(wait=False)
     missing = [sym for sym in wanted if sym not in out]
     if missing:
         _log("intraday: sem série para " + ", ".join(missing))

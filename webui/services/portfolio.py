@@ -850,6 +850,17 @@ class PortfolioService:
         self._live_seen: set[str] = set()
         self._live_at: float = 0.0
         self._live_inflight: float = 0.0
+        # [v2.1.15.2] F1 (openai P1) — PER-TICKER FRESHNESS: the global
+        # _live_at recorded the last ATTEMPT, so a failed refresh (every
+        # provider down) STILL touched the clock and the stale guard
+        # kept accepting the old price "as fresh" indefinitely. Worse,
+        # a successful refresh of ONE ticker extended the freshness of
+        # every OTHER ticker's older observation. Now each ticker that
+        # the chain actually SERVED carries its own last-success stamp
+        # (+ the live refdate it answered); _quote retires a row whose
+        # OWN stamp is older than _LIVE_MAX_AGE — a dead ticker's price
+        # expires even when the chain answers for the rest of the book.
+        self._live_meta: dict[str, dict[str, Any]] = {}
         # Background ticker-metadata refreshes (dedup in-flight).
         self._meta_inflight: set[str] = set()
         # [v1.22.1] The inflight check-then-add raced: _ensure_ticker_meta
@@ -1224,14 +1235,25 @@ class PortfolioService:
                 self._live_inflight = 0.0
         with self._q_lock:
             live = dict(self._live_map or {})
+            now_mono = time.monotonic()
             for tk, r in rows.items():
                 live[tk] = r
+                # [v2.1.15.2] F1 (openai P1) — record the SUCCESS per
+                # ticker (the chain actually answered THIS name): the
+                # refdate the live row carries + the success clock. A
+                # ticker the chain DIDN'T serve keeps its OLD stamp
+                # (and expires against _LIVE_MAX_AGE on its own — a
+                # partial refresh no longer revives the dead legs).
+                self._live_meta[tk] = {
+                    "last_success_at": now_mono,
+                    "refdate": str(r.get("refdate") or "").strip(),
+                }
             self._live_map = MappingProxyType(live)
             # the seen set carries the FULL requested universe — the
             # TTL guard saturates even when the tail was capped
             self._live_seen = (set(live) | set(tickers)
                                | set(self._live_seen))
-            self._live_at = time.monotonic()
+            self._live_at = now_mono
 
     def _quote(self, ticker: str) -> dict[str, Any] | None:
         """The base cotahist row with the LIVE overlay applied.
@@ -1246,15 +1268,27 @@ class PortfolioService:
         instead of freezing as "current") and (b) the live row's own
         session is not OLDER than the base row's (a Monday intraday
         quote never overrides Wednesday's synced close).
+
+        [v2.1.15.2] F1 (openai P1) — PER-TICKER FRESHNESS: the age
+        check now reads THIS ticker's own last-success stamp, not the
+        global _live_at. A failed refresh no longer extends the life of
+        an old quote: a ticker the chain stopped answering for retires
+        on its OWN clock (within _LIVE_MAX_AGE of its last SUCCESS),
+        while a ticker that keeps answering stays fresh. The global
+        _live_at survives only as the TTL entry guard (the next refresh
+        is skipped while it's young) — never as a freshness witness.
         """
         base = (self._quotes or {}).get(ticker)
         live = (self._live_map or {}).get(ticker)
         if live is not None:
             with self._q_lock:
-                fresh = (self._live_at > 0.0
-                         and time.monotonic() - self._live_at
+                meta = self._live_meta.get(ticker) or {}
+                last_ok = float(meta.get("last_success_at") or 0.0)
+                fresh = (last_ok > 0.0
+                         and time.monotonic() - last_ok
                          <= self._LIVE_MAX_AGE)
-            live_date = str(live.get("refdate") or "").strip()
+                live_date = str(meta.get("refdate")
+                                or live.get("refdate") or "").strip()
             base_date = str((base or {}).get("refdate") or "").strip()
             if fresh and (not base_date or not live_date
                           or live_date >= base_date):

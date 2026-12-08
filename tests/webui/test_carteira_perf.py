@@ -1798,9 +1798,12 @@ class TestV2115IntradayDiario:
         ds = {d["label"]: d for d in chart["datasets"]}
         # [v2.1.15.1] the daily.png contract: the carteira's day gain
         # is the COLUMN dataset; the twins are STEPPED AREAS with the
-        # plain labels (no "se aplicado").
-        assert set(ds) == {"Carteira (ganho do dia)", "IBOV", "S&P 500"}
+        # plain labels (no "se aplicado"). [v2.1.15.2] a Carteira
+        # cumulative profit LINE joins the columns.
+        assert set(ds) == {"Carteira (ganho do dia)",
+                           "Carteira (acumulado)", "IBOV", "S&P 500"}
         assert ds["Carteira (ganho do dia)"]["bar"] is True
+        assert ds["Carteira (acumulado)"]["line"] is True
         assert ds["IBOV"]["step"] is True
         assert ds["S&P 500"]["step"] is True
         assert "se aplicado" not in " ".join(ds)
@@ -1809,16 +1812,23 @@ class TestV2115IntradayDiario:
         assert profit[1] == pytest.approx(40.0)
         # 10:30: 100×10.4 + 50×20.2 − 2000 = +50
         assert profit[2] == pytest.approx(50.0)
+        # the cumulative line rides the same gain trajectory
+        assert ds["Carteira (acumulado)"]["data"] == profit
         # IBOV applied: (101000/100000 − 1) × 2000 = +20
         assert ds["IBOV"]["data"][1] == pytest.approx(20.0)
         # S&P 500 applied: (5010/5000 − 1) × 2000 = +4
         assert ds["S&P 500"]["data"][1] == pytest.approx(4.0)
-        # the KPI family
+        # [v2.1.15.2] the KPI family — Variação do dia SPLIT into R$ + %
         labels = [k["label"] for k in rep["kpis"]]
-        assert labels == ["Valor agora", "Variação do dia",
-                          "IBOV (dia)", "S&P 500 (dia)"]
+        assert labels == ["Valor agora", "Variação (R$)",
+                          "Variação (%)", "IBOV (dia)", "S&P 500 (dia)"]
         val = rep["kpis"][0]["value"]
         assert "2.050" in val          # 1040 + 1010 = R$ 2.050,00
+        # the split variation cards carry a tone (green/red driver)
+        var_rs = next(k for k in rep["kpis"] if k["label"] == "Variação (R$)")
+        var_pct = next(k for k in rep["kpis"] if k["label"] == "Variação (%)")
+        assert var_rs["tone"] == "pos"      # +50 → green
+        assert var_pct["tone"] == "pos"
 
     def test_missing_tickers_stay_out_and_named(self, svc, monkeypatch):
         series = self._series()
@@ -1876,12 +1886,14 @@ class TestV2115IntradayDiario:
         assert rep["ok"]
         assert rep.get("no_live") is None
         ds = {d["label"]: d for d in rep["chart"]["datasets"]}
-        assert set(ds) == {"Carteira (ganho do dia)", "IBOV"}
+        assert set(ds) == {"Carteira (ganho do dia)",
+                           "Carteira (acumulado)", "IBOV"}
         assert any("S&P 500" in n for n in rep["notes"])
         # the S&P KPI reads "—" (its own honest degrade)
         sp = next(k for k in rep["kpis"]
                   if k["label"] == "S&P 500 (dia)")
         assert sp["value"] == "—"
+        assert sp["tone"] == "zero"
         # the surviving twin still walks
         assert ds["IBOV"]["data"][1] == pytest.approx(20.0)
 
@@ -1958,7 +1970,8 @@ class TestV2115IntradayDiario:
         rep = self._report(svc, monkeypatch, series)
         assert rep["ok"]
         ds = {d["label"]: d for d in rep["chart"]["datasets"]}
-        assert set(ds) == {"Carteira (ganho do dia)", "IBOV"}
+        assert set(ds) == {"Carteira (ganho do dia)",
+                           "Carteira (acumulado)", "IBOV"}
         assert any("S&P 500 (pregão de 2026-12-05)" in n
                    for n in rep["notes"])
         # the session date is the BOOK's own (not the twin's)
@@ -1986,3 +1999,96 @@ class TestV2115IntradayDiario:
         assert rep["ok"]
         assert any("transações com data deste pregão" in n
                    for n in rep["notes"])
+
+    # ── [v2.1.15.2] THE PER-TICKER FRESHNESS + DIÁRIO-REDESIGN ROUND ──────
+
+    def test_all_no_prev_is_no_baseline_not_no_live(self, svc, monkeypatch):
+        """[v2.1.15.2] F3 (openai P2) — a responding provider whose
+        tickers ALL lack a previous close is NOT an outage. The honest
+        state is ``no_baseline`` (Yahoo answered, the daily comparison
+        can't be built), distinct from ``no_live`` (no series at all)."""
+        series = self._series()
+        # strip every held ticker's prev_close (keep the bars — Yahoo
+        # answered, just no baseline)
+        for tk in ("PETR4.SA", "VALE3.SA"):
+            series[tk] = dict(series[tk], prev_close=None)
+        rep = self._report(svc, monkeypatch, series)
+        assert rep.get("no_baseline") is True
+        assert rep.get("no_live") is None
+        assert "fechamento anterior" in rep["note"]
+
+    def test_a_stale_session_held_leg_rides_stale_leg(self, svc,
+                                                       monkeypatch):
+        """[v2.1.15.2] F1 (mistral P2) — a held ticker whose Yahoo
+        range=1d series is the PREVIOUS session (a halted paper lagging
+        the rollover) used to join the walk and price the whole day at
+        yesterday's close. Now it drops into ``stale_leg`` (named in the
+        notes), never the walk — the same guard the twins already had."""
+        series = self._series()
+        # VALE3 carries YESTERDAY's date (a stale-session leg)
+        series["VALE3.SA"] = dict(series["VALE3.SA"], date="2026-12-05")
+        rep = self._report(svc, monkeypatch, series)
+        assert rep["ok"]
+        assert rep["stale_leg"] == ["VALE3"]
+        assert any("VALE3" in n and "outro pregão" in n
+                   for n in rep["notes"])
+        # the walk is PETR4-only (VALE3 never joins the baseline)
+        ds = {d["label"]: d["data"]
+              for d in rep["chart"]["datasets"]}
+        # 10:15: 100×10.4 − 100×10.0 = +40 (VALE3's stale bars excluded)
+        assert ds["Carteira (ganho do dia)"][1] == pytest.approx(40.0)
+
+    def test_a_dateless_benchmark_is_omitted_not_paired(self, svc,
+                                                         monkeypatch):
+        """[v2.1.15.2] F4 (openai P2) — the old guard accepted a twin
+        with NO session date (the truthy-date check skipped the
+        comparison). Now a dateless twin rides ``bench_off`` (it can't
+        be proven to belong to the book's session)."""
+        series = self._series()
+        # ^GSPC carries NO date (an unverifiable session)
+        sp = dict(series["^GSPC"])
+        sp["date"] = ""
+        series["^GSPC"] = sp
+        rep = self._report(svc, monkeypatch, series)
+        assert rep["ok"]
+        ds = {d["label"]: d for d in rep["chart"]["datasets"]}
+        # the dateless S&P is omitted (never paired with today's bars)
+        assert "S&P 500" not in ds
+        assert any("S&P 500" in n and "fora do gráfico" in n
+                   for n in rep["notes"])
+
+    def test_the_session_close_extends_under_us_dst(self):
+        """[v2.1.15.2] DYNAMIC CLOSE — when the US is in DST (the
+        March→November window) B3 extends its regular session to 18:00;
+        the close bound catches the 18:00 closing-auction stamp. The
+        standard window stays 17:05."""
+        from webui.services.portfolio_perf import _session_bounds
+        # December = no DST → 17:05 (the closing auction stamp)
+        o, c, lbl = _session_bounds("2026-12-07")
+        assert (o, c, lbl) == ("10:00", "17:05", "10:00–17:00")
+        # July = US DST → 18:05 (B3's extended session)
+        o, c, lbl = _session_bounds("2026-07-15")
+        assert (o, c, lbl) == ("10:00", "18:05", "10:00–18:00")
+        # a garbled date falls back to today's clock (never raises)
+        o, c, lbl = _session_bounds("not-a-date")
+        assert o == "10:00" and c in ("17:05", "18:05")
+
+    def test_the_dst_extended_session_admits_the_18h_bar(self, svc,
+                                                          monkeypatch):
+        """[v2.1.15.2] the dynamic close — a July session (US DST) admits
+        an 18:00-stamped bar that the standard 17:05 bound would drop."""
+        series = self._series()
+        # move the whole session to a July date (US DST → close 18:05)
+        for tk in ("PETR4.SA", "VALE3.SA", "^BVSP", "^GSPC"):
+            s = dict(series[tk])
+            s["date"] = "2026-07-15"
+            s["times"] = ["10:00", "10:15", "17:45", "18:00"]
+            s["closes"] = [s["closes"][0], s["closes"][1],
+                           s["closes"][-1], s["closes"][-1]]
+            series[tk] = s
+        rep = self._report(svc, monkeypatch, series)
+        assert rep["ok"]
+        # the 18:00 bar rides the grid (the DST-extended close admits it)
+        assert "18:00" in rep["chart"]["labels"]
+        assert rep["session_label"] == "10:00–18:00"
+

@@ -2397,8 +2397,14 @@ class TestV2115LiveOverlay:
         svc.positions("all")            # warms the overlay
         assert svc._quote("PETR4")["close"] == 42.10   # live wins
         # age the overlay past the max age (SAME refdate as the base —
-        # only the AGE retires it)
-        svc._live_at = _time.monotonic() - (svc._LIVE_MAX_AGE + 10.0)
+        # only the AGE retires it). [v2.1.15.2] F1 — the PER-TICKER
+        # last-success stamp is the freshness witness now (the global
+        # _live_at is only the TTL entry guard); age THIS ticker's own
+        # stamp to retire its overlay row (a dead chain's failed
+        # refreshes no longer extend a ticker's freshness).
+        _aged = _time.monotonic() - (svc._LIVE_MAX_AGE + 10.0)
+        svc._live_at = _aged
+        svc._live_meta.setdefault("PETR4", {})["last_success_at"] = _aged
         q = svc._quote("PETR4")
         assert q["close"] == 43.55      # the synced close answers
         assert not q.get("live")

@@ -5076,6 +5076,17 @@ function valKpisHtml(kpis) {
   var h = '<div class="kpi-grid">';
   (kpis || []).forEach(function(k) {
     var tip = k.tooltip || '';
+    // [v2.1.15.2] the Diário's split Variação (R$/%/IBOV/SP500) carries
+    // a ``tone`` ('pos'|'neg'|'zero') computed off the actual numeric
+    // sign — green up, red down, neutral flat. The % formatter's unicode
+    // minus would defeat the old signedHtml leading-sign detector, so
+    // the tone is explicit (the value wears its own color span).
+    var val = valChipHtml(k.chip, k.value);
+    if (k.tone) {
+      var tc = k.tone === 'pos' ? 'val-pos'
+             : (k.tone === 'neg' ? 'val-neg' : 'val-zero');
+      val = '<span class="' + tc + '">' + val + '</span>';
+    }
     h += '<div class="kpi-card"' + (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
          // [v2.1.1 · the ratio rework] the label text rides its own span
          // (.kpi-label-txt): the Painel's wrap-proof KPI label ellipsizes
@@ -5083,7 +5094,7 @@ function valKpisHtml(kpis) {
          '<div class="kpi-label"><span class="kpi-label-txt">' + valEsc(k.label) +
          '</span>' +
          (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
-         '<div class="kpi-value">' + valChipHtml(k.chip, k.value) +
+         '<div class="kpi-value">' + val +
          // [v2.0.9] The "vs mês anterior" delta chip (claude's roadmap
          // suggestion): the signed percentage-point rider beside the
          // value — green up, red down (the Painel's macro cards).
@@ -10406,9 +10417,16 @@ function homeTickerRow(item) {
   var infoTip = item.extra
     ? (valEsc(item.extra.label || '') + ' — ' + valEsc(item.extra.text || ''))
     : valEsc(item.name);
-  return '<a class="ticker-row" href="/webui/company/' +
+  // [v2.1.15.2] the LIVE dot — a small green dot beside the ticker when
+  // the row's close/variation came from the b3_quotes chain this refresh
+  // (the user's "add LIVE quotes for cards"). A row without it reads the
+  // cotahist EOD (the honest fallback when the chain didn't answer).
+  var liveDot = item.live
+    ? '<span class="live-dot" title="cotação ao vivo (Yahoo/TradingView)">●</span>'
+    : '';
+  return '<a class="ticker-row' + (item.live ? ' is-live' : '') + '" href="/webui/company/' +
          encodeURIComponent(item.ticker) + '" title="' + infoTip + '">' +
-    '<span class="tk">' + tkPillHtml(item.ticker) + '</span>' +
+    '<span class="tk">' + tkPillHtml(item.ticker) + liveDot + '</span>' +
     '<span class="tk-info" title="' + infoTip + '">' + infoHtml + '</span>' +
     '<span class="tk-val">' + valHtml + '</span>' +
     '<span class="tk-var">' + vHtml + '</span>' +
@@ -10578,11 +10596,18 @@ function homeTickerCard(tc, width) {
     barHtml = '<div class="home-tk-bar is-empty" title="Range de 52 semanas indisponível">' +
       '</div>';
   }
+  // [v2.1.15.2] the LIVE dot — a small green dot on the ticker line when
+  // the card's close/variation came from the b3_quotes chain this refresh
+  // (the user's "update card to also use LIVE quotes"). The 52-week range
+  // / volume / trades stay COTAHIST (the live chain carries none).
+  var liveDot = tc.live
+    ? '<span class="live-dot" title="cotação ao vivo (Yahoo/TradingView)">●</span>'
+    : '';
   // [v2.0.19] GRID GROUNDWORK — data-painel-id (the globally unique
   // identity the flat grid layout keys on; the local key stays).
   // [v2.1.0] the bucket class (the layout entry's `width`).
   return '<a class="home-card home-tk-card painel-w-' +
-    valEsc(width || 'medium') +
+    valEsc(width || 'medium') + (tc.live ? ' is-live' : '') +
     '" data-painel-key="' +
     esc(tc.ticker) + '" data-painel-id="ticker:' + esc(tc.ticker) +
     '" href="/webui/company/' +
@@ -10593,7 +10618,7 @@ function homeTickerCard(tc, width) {
     '<div class="home-tk-stack">' +
       '<div class="home-tk-head">' +
         '<div class="home-tk-head-id">' +
-          '<div class="home-tk-tkline">' + tkPillHtml(tc.ticker) +
+          '<div class="home-tk-tkline">' + tkPillHtml(tc.ticker) + liveDot +
             (tc.kind ? '<span class="home-tk-kind">' + valEsc(tc.kind) + '</span>' : '') +
           '</div>' +
           (tc.name ? '<div class="home-tk-name" title="' + valEsc(tc.name) + '">' +
@@ -16228,12 +16253,16 @@ function initCarteiraPage() {
         '<p>Registre transações para acompanhar a evolução intradiária.</p></div>';
       return;
     }
-    if (j.no_live) {
-      // [v2.1.15.1] THE RETRY LIVES HERE NOW (openai F4): the honest
-      // degrade keeps the manual refresh AND the 60s auto-retry — a
-      // temporary network/Yahoo hiccup recovers by itself instead of
-      // demanding a page reload.
-      pane.innerHTML = '<div class="cart-empty"><h3>📡 Cotação ao vivo indisponível</h3>' +
+    if (j.no_live || j.no_baseline) {
+      // [v2.1.15.2] F3 (openai) — no_baseline is NOT an outage: Yahoo
+      // answered but no paper carried a previous close (or all landed on
+      // another session). It gets its own honest heading + the SAME retry
+      // kit (a missing baseline can resolve when Yahoo publishes the
+      // previous close; an outage resolves when the chain recovers).
+      var nbHead = j.no_baseline
+        ? '📊 Sem linha de base para o dia'
+        : '📡 Cotação ao vivo indisponível';
+      pane.innerHTML = '<div class="cart-empty"><h3>' + nbHead + '</h3>' +
         '<p>' + esc(j.note || 'A série intradiária não respondeu agora.') + '</p></div>' +
         diarioRetryKit();
       diarioArmRetry();
@@ -16242,7 +16271,8 @@ function initCarteiraPage() {
     var html = kpiCardsHtml(j.kpis);
     if (j.session_date) {
       html += '<p class="cart-note-line">Pregão de ' + esc(fmtDate(j.session_date)) +
-        ' · cotações ao vivo, barras de 15 minutos · pregão da B3 (10:00–17:00).</p>';
+        ' · cotações ao vivo, barras de 15 minutos · pregão da B3 (' +
+        esc(j.session_label || '10:00–17:00') + ').</p>';
     }
     if (((j.chart || {}).labels || []).length > 1) {
       html += '<div class="cart-sec-head"><h3>📅 Ganho do dia — carteira × IBOV × S&P 500</h3></div>' +
@@ -16273,6 +16303,18 @@ function initCarteiraPage() {
                  borderColor: GOLD, borderWidth: 1, borderRadius: 2,
                  maxBarThickness: 26, yAxisID: 'y', order: 3,
                  spanGaps: true };
+      }
+      if (d.line) {
+        // [v2.1.15.2] the Carteira's cumulative profit LINE — the gain
+        // trajectory over the bars (the user's "do line with profit to
+        // each"). A darker amber so it reads over the gold columns;
+        // no fill, no points (a smooth trend over the discrete bars).
+        return { label: d.label || '', data: d.data || [],
+                 type: 'line', borderColor: '#b45309',
+                 backgroundColor: 'rgba(180,83,9,0.08)',
+                 borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 5,
+                 tension: 0.25, fill: false, spanGaps: true,
+                 yAxisID: 'y', order: 0 };
       }
       if (d.step) {
         var isSp = /S&P/.test(d.label || '');

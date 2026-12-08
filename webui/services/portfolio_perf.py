@@ -2152,13 +2152,56 @@ def attribution_report(scope: str) -> dict[str, Any]:
 _IBOV_SYM = "^BVSP"
 _SP500_SYM = "^GSPC"
 
-# [v2.1.15.1] THE SESSION CLOCK — B3's regular session is the book's
-# own clock (São Paulo, no DST): 10:00–17:00 with the closing auction
-# stamped 17:00 — the 17:05 bound catches it; the after-market
-# (17:25+) stays out. Times are the payload's own BRT "HH:MM" stamps,
-# so a lexicographic clamp is exact.
-_SESSION_OPEN = "10:00"
-_SESSION_CLOSE = "17:05"
+
+def _us_dst_active(d: "date | None" = None) -> bool:
+    """Whether the US is currently in daylight saving time.
+
+    US DST (since 2007): 2nd Sunday of March → 1st Sunday of November.
+    When the US is in DST, NY opens earlier relative to BRT and B3
+    EXTENDS its regular session to 18:00 (the user's note: "when USA is
+    applying daylight savings, brazilian stock market goes until 18:00,
+    thats the case now"). The date-level check is exact to the day (the
+    2:00 AM transition is a negligible edge for a session-clamp).
+    """
+    from datetime import timedelta
+    d = d or date.today()
+    y = d.year
+    mar1 = date(y, 3, 1)
+    start = mar1 + timedelta(days=((6 - mar1.weekday()) % 7) + 7)
+    nov1 = date(y, 11, 1)
+    end = nov1 + timedelta(days=(6 - nov1.weekday()) % 7)
+    return start <= d < end
+
+
+def _session_bounds(session_iso: str = "") -> tuple[str, str, str]:
+    """B3 regular session (open, close, disclosed-label) in BRT HH:MM.
+
+    [v2.1.15.2] DYNAMIC CLOSE — when the US is in DST (the March→
+    November window), B3 extends its regular session to 18:00; the close
+    BOUND catches the closing-auction stamp (18:00 DST / 17:00 standard),
+    the after-market (17:25+/18:25+) stays out, and the DISCLOSED label
+    matches the bound's intent (F5/F3: the old note said "10:00–17:00"
+    while the bound admitted 17:05 — now both move together and reflect
+    the real session).
+
+    The DST check reads the SESSION's own date (the book_date Yahoo
+    answered), not today's clock — a Sunday re-fetch that serves
+    Friday's bars clamps to Friday's session window, and a test with a
+    fixed December date reads the standard 17:00 close regardless of
+    when it runs.
+
+    Times are the payload's own BRT "HH:MM" stamps, so a lexicographic
+    clamp is exact.
+    """
+    d = None
+    if session_iso:
+        try:
+            d = date.fromisoformat(session_iso)
+        except ValueError:
+            d = None
+    if _us_dst_active(d):
+        return "10:00", "18:05", "10:00–18:00"
+    return "10:00", "17:05", "10:00–17:00"
 
 
 def intraday_report(scope: str) -> dict[str, Any]:
@@ -2201,7 +2244,16 @@ def intraday_report(scope: str) -> dict[str, Any]:
     # bars carried the full price, booking the whole position as a
     # phantom day-gain. Such a ticker rides ``no_prev`` (its own note)
     # and stays out of BOTH the baseline and the walk.
-    tk_series: dict[str, dict] = {}
+    #
+    # [v2.1.15.2] F1 (mistral P2) — TWO-PASS DATE GUARD: the bench twins
+    # were date-checked but the HELD tickers were not — a leg whose
+    # Yahoo range=1d series is the PREVIOUS session (a halted paper, a
+    # symbol lagging the session rollover) joined tk_series anyway and
+    # priced the whole day at yesterday's close. Now the candidates are
+    # collected first, book_date is computed from them, and a held leg
+    # whose date != book_date drops into ``stale_leg`` (its own note) —
+    # the same guard the twins already had, applied symmetrically.
+    tk_candidates: dict[str, dict] = {}
     missing: list[str] = []
     no_prev: list[str] = []
     for tk in sorted(held):
@@ -2217,34 +2269,69 @@ def intraday_report(scope: str) -> dict[str, Any]:
         if not (math.isfinite(prev_v) and prev_v > 0.0):
             no_prev.append(tk)
         else:
-            tk_series[tk] = s
+            tk_candidates[tk] = s
 
     ibov = series.get(_IBOV_SYM) or {}
     sp500 = series.get(_SP500_SYM) or {}
-    if not tk_series:
-        # [v2.1.15] the honest degrade: no live series (market closed
-        # on a fresh sync machine, network blocked, Yahoo down) — the
-        # pane says so instead of an empty chart.
-        return {"ok": True, "empty": None, "no_live": True,
-                "note": ("Cotação ao vivo indisponível agora — a série "
-                         "intradiária (Yahoo) não respondeu. Tente "
-                         "recarregar em alguns instantes; com o pregão "
-                         "fechado, a 📈 Curva segue sendo a leitura "
-                         "completa.")
-                + ("" if not missing else
-                   " Sem série para: " + ", ".join(missing) + ".")
-                + ("" if not no_prev else
-                   " Sem fechamento anterior para: " +
-                   ", ".join(no_prev) + ".")}
 
-    # [v2.1.15.1] THE BOOK'S OWN SESSION DATE IS THE REFERENCE — a
-    # twin from another trading day (a B3/US holiday mismatch: range=1d
-    # serves each symbol's LAST session) is never paired with today's
-    # B3 bars; it's omitted with its note (claude 4).
+    # [v2.1.15.2] THE BOOK'S OWN SESSION DATE — the max over the
+    # candidate series' dates (the reference every leg + twin must
+    # match; a range=1d series from another pregão never pairs with
+    # today's B3 bars).
     book_date = ""
-    for s in tk_series.values():
+    for s in tk_candidates.values():
         if s.get("date"):
             book_date = max(book_date, s["date"])
+
+    # the two-pass drop: a held leg whose date isn't the book's session
+    # rides ``stale_leg`` (named in the notes) — never the walk.
+    tk_series: dict[str, dict] = {}
+    stale_leg: list[str] = []
+    for tk, s in tk_candidates.items():
+        sd = s.get("date")
+        if book_date and not sd:
+            # [v2.1.15.2] fail-closed: a series with NO date can't be
+            # verified against the book's session — it rides stale_leg
+            # instead of being silently accepted.
+            stale_leg.append(tk)
+        elif book_date and sd != book_date:
+            stale_leg.append(tk)
+        else:
+            tk_series[tk] = s
+
+    # [v2.1.15.2] F3 (openai P2) — NO_BASELINE vs NO_LIVE: a responding
+    # provider whose tickers all lack a previous close (or all landed on
+    # the wrong session) is NOT an outage — Yahoo answered, the daily
+    # comparison just can't be built. The honest state names it
+    # ``no_baseline`` (with the affected positions + their exclusion
+    # from the Valor-agora KPI), distinct from ``no_live`` (no series
+    # answered at all). Both stay retryable — a missing baseline can
+    # resolve when Yahoo publishes the previous close; an outage
+    # resolves when the chain recovers.
+    if not tk_series:
+        has_obs = bool(no_prev or stale_leg)
+        state = "no_baseline" if has_obs else "no_live"
+        if state == "no_baseline":
+            note = ("Yahoo respondeu, mas nenhum papel trouxe "
+                    "fechamento anterior válido (ou todos vieram de "
+                    "outro pregão) — a variação do dia não pode ser "
+                    "calculada e o Valor-agora NÃO inclui esses "
+                    "papéis. Tente recarregar; com o pregão avançado "
+                    "a série costuma publicar o fechamento anterior.")
+        else:
+            note = ("Cotação ao vivo indisponível agora — a série "
+                    "intradiária (Yahoo) não respondeu. Tente "
+                    "recarregar em alguns instantes; com o pregão "
+                    "fechado, a 📈 Curva segue sendo a leitura "
+                    "completa.")
+        note += ("" if not missing else
+                 " Sem série para: " + ", ".join(missing) + ".")
+        note += ("" if not no_prev else
+                 " Sem fechamento anterior para: " +
+                 ", ".join(no_prev) + ".")
+        note += ("" if not stale_leg else
+                 " Série de outro pregão: " + ", ".join(stale_leg) + ".")
+        return {"ok": True, "empty": None, state: True, "note": note}
 
     def _bench_ok(s: dict) -> bool:
         if not (s.get("closes") and s.get("times")):
@@ -2260,16 +2347,34 @@ def intraday_report(scope: str) -> dict[str, Any]:
     # failed; now the walk renders whenever the BOOK answers, and each
     # twin rides only when its own series does — a dead (or
     # off-session) twin is omitted and named, never the chart.
+    #
+    # [v2.1.15.2] F4 (openai P2) — FAIL-CLOSED on a benchmark whose
+    # session date is unverifiable: the old guard accepted a twin with
+    # NO date (the ``s.get("date")`` truthy check skipped the
+    # comparison). Now a twin without a date rides ``bench_off`` (it
+    # can't be proven to belong to the book's session) instead of being
+    # silently paired with today's bars.
     bench: dict[str, dict] = {}
     bench_off: list[str] = []
     bench_dead: list[str] = []
     for name, s in (("IBOV", ibov), ("S&P 500", sp500)):
         if not _bench_ok(s):
             bench_dead.append(name)
-        elif book_date and s.get("date") and s["date"] != book_date:
+        elif not book_date:
+            bench[name] = s
+        elif not s.get("date"):
+            bench_off.append(f"{name} (sem data de pregão)")
+        elif s["date"] != book_date:
             bench_off.append(f"{name} (pregão de {s['date']})")
         else:
             bench[name] = s
+
+    # [v2.1.15.2] DYNAMIC SESSION BOUNDS — the grid clamps to B3's
+    # regular session (10:00–18:00 during US DST, 10:00–17:00
+    # otherwise); the close bound catches the closing-auction stamp.
+    # The DST window reads the SESSION's own date (book_date) — a
+    # Sunday re-fetch serving Friday's bars clamps to Friday's window.
+    sess_open, sess_close, sess_label = _session_bounds(book_date)
 
     # the grid: the union of every served series' timestamps, CLAMPED
     # to the B3 regular session (the working-hours ask) — the walk
@@ -2279,17 +2384,17 @@ def intraday_report(scope: str) -> dict[str, Any]:
     seen_t = set()
     for s in list(tk_series.values()) + list(bench.values()):
         for t in s.get("times") or []:
-            if (_SESSION_OPEN <= t <= _SESSION_CLOSE
+            if (sess_open <= t <= sess_close
                     and t not in seen_t):
                 seen_t.add(t)
                 times.append(t)
     times.sort()
     if not times:
         return {"ok": True, "empty": None, "no_live": True,
-                "note": ("Sem barras dentro do pregão da B3 "
-                         "(10:00–17:00 de Brasília) — a série ao vivo "
-                         "não serve o horário regular. Tente recarregar "
-                         "em alguns instantes.")}
+                "note": (f"Sem barras dentro do pregão da B3 "
+                         f"({sess_label} de Brasília) — a série ao "
+                         f"vivo não serve o horário regular. Tente "
+                         f"recarregar em alguns instantes.")}
 
     # per-ticker ffill maps + the prev-close baseline
     def _ffill(s: dict) -> tuple[dict[str, float], float]:
@@ -2357,6 +2462,7 @@ def intraday_report(scope: str) -> dict[str, Any]:
                 if ibov_last and ibov_prev else None)
     sp500_pct = ((sp500_last / sp500_prev - 1.0) * 100.0
                  if sp500_last and sp500_prev else None)
+    day_gain = value_now - base_prev
     day_pct = ((value_now / base_prev - 1.0) * 100.0
                if base_prev else None)
 
@@ -2365,30 +2471,52 @@ def intraday_report(scope: str) -> dict[str, Any]:
                 else f"{v:+.2f}".replace(".", ",").replace("-", "−")
                 + "%")
 
+    def _tone(v: float | None) -> str:
+        # [v2.1.15.2] the KPI's green/red driver — computed off the
+        # actual numeric sign (the % formatter's unicode minus would
+        # otherwise read as neutral to the old signedHtml sign check).
+        if v is None or abs(v) < 1e-9:
+            return "zero"
+        return "pos" if v > 0 else "neg"
+
+    # [v2.1.15.2] SPLIT Variação do dia into R$ and % — the user's
+    # ask ("split Variação do dia in 2 $ and %, red if negative green
+    # positive for both"). The ``tone`` field drives the client's
+    # green/red coloring (val-pos / val-neg / val-zero).
     kpis = [
         {"label": "Valor agora",
          "value": _brl2(value_now),
          "tooltip": "O patrimônio AGORA — Σ quantidade × cotação ao "
                     "vivo (posições vendidas subtraem)."},
-        {"label": "Variação do dia",
-         "value": _sbrl(value_now - base_prev) + " · " + _pct_txt(day_pct),
-         "tooltip": "O ganho/perda do pregão: Σ quantidade × (cotação "
-                    "agora − fechamento anterior) — a mesma base da "
-                    "coluna Var. (dia)."},
+        {"label": "Variação (R$)",
+         "value": _sbrl(day_gain),
+         "tone": _tone(day_gain),
+         "tooltip": "O ganho/perda do pregão em REAIS: Σ quantidade × "
+                    "(cotação agora − fechamento anterior)."},
+        {"label": "Variação (%)",
+         "value": _pct_txt(day_pct),
+         "tone": _tone(day_pct),
+         "tooltip": "O ganho/perda do pregão em %: variação do "
+                    "patrimônio sobre o fechamento anterior."},
         {"label": "IBOV (dia)", "value": _pct_txt(ibov_pct),
+         "tone": _tone(ibov_pct),
          "tooltip": "A variação do IBOV no pregão (ao vivo)."},
         {"label": "S&P 500 (dia)", "value": _pct_txt(sp500_pct),
+         "tone": _tone(sp500_pct),
          "tooltip": "A variação do S&P 500 no pregão (ao vivo)."},
     ]
 
     notes = [
-        "Cotações ao vivo (Yahoo), barras de 15 minutos DENTRO do "
-        "pregão da B3 (10:00–17:00 de Brasília) — as COLUNAS são o "
-        "ganho do dia da carteira em R$ sobre o fechamento anterior.",
+        f"Cotações ao vivo (Yahoo), barras de 15 minutos DENTRO do "
+        f"pregão da B3 ({sess_label} de Brasília) — as COLUNAS são o "
+        f"ganho do dia da carteira em R$ sobre o fechamento anterior; "
+        f"a LINHA dourada é o ganho acumulado (a trajetória).",
         "IBOV e S&P 500 em DEGRAUS: o mesmo patrimônio de partida "
-        "(fechamento anterior, líquido) aplicado em cada índice — "
-        "planos até o índice abrir (o S&P só entra no pregão ~10:30/"
-        "11:30 de Brasília, conforme o horário de verão dos EUA).",
+        "(fechamento anterior, líquido) aplicado em cada índice — uma "
+        "ESTIMATIVA de quanto renderia se aplicado (como na aba 📈 "
+        "Curva); planos até o índice abrir (o S&P só entra no pregão "
+        "~10:30/11:30 de Brasília, conforme o horário de verão dos "
+        "EUA).",
     ]
     if missing:
         notes.append("Sem cotação ao vivo para " + ", ".join(missing)
@@ -2399,6 +2527,12 @@ def intraday_report(scope: str) -> dict[str, Any]:
                      + ", ".join(no_prev)
                      + " — fora da linha de base e do gráfico "
                        "(recém-listado ou retomado de leilão).")
+    if stale_leg:
+        notes.append("Série de outro pregão para "
+                     + ", ".join(stale_leg)
+                     + " — fora do gráfico (a série do Yahoo veio de "
+                       "pregão diferente do livro, "
+                       + (book_date or "hoje") + ").")
     for n in bench_dead:
         notes.append(f"Sem série ao vivo do {n} agora — fora do "
                      "gráfico nesta atualização.")
@@ -2419,12 +2553,17 @@ def intraday_report(scope: str) -> dict[str, Any]:
                      "dia as lê como se mantidas desde o fechamento "
                      "anterior (a transação não carrega hora).")
 
-    # [v2.1.15.1] THE DAILY.PNG CONTRACT — the carteira's day gain as
-    # COLUMNS + the index twins as STEPPED AREAS, no "se aplicado"
-    # labels (the same-money concept rides the note above).
+    # [v2.1.15.2] THE DAILY.PNG CONTRACT + the profit LINE — the
+    # carteira's day gain as COLUMNS + a LINE (the gain trajectory —
+    # the user's "do line with profit to each") + the index twins as
+    # STEPPED AREAS (the BOVA/SP500 estimate, like the 📈 Curva subtab
+    # applies the same money). No "se aplicado" labels (the same-money
+    # concept rides the note above).
     datasets: list[dict[str, Any]] = [
         {"label": "Carteira (ganho do dia)", "data": profit,
          "bar": True, "main": True},
+        {"label": "Carteira (acumulado)", "data": profit,
+         "line": True},
     ]
     if "IBOV" in bench:
         datasets.append({"label": "IBOV", "data": bench_gain["IBOV"],
@@ -2437,6 +2576,7 @@ def intraday_report(scope: str) -> dict[str, Any]:
         "ok": True,
         "empty": None,
         "session_date": book_date or None,
+        "session_label": sess_label,
         "chart": {"labels": times, "datasets": datasets},
         "kpis": kpis,
         "notes": notes,
@@ -2444,5 +2584,7 @@ def intraday_report(scope: str) -> dict[str, Any]:
         # [v2.1.15.1] the two missing-data classes, named separately:
         # no series at all vs. a series WITHOUT a previous close (the
         # F1 class — off the baseline, never a phantom day-gain).
+        # [v2.1.15.2] + stale_leg (a series from another pregão).
         "no_prev": no_prev,
+        "stale_leg": stale_leg,
     }
