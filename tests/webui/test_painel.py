@@ -3088,6 +3088,8 @@ class TestV21155StarCards:
         assert card["gain_brl"] == "+R$ 20,00"
         assert card["gain_pct"] == "+2,00%"
         assert card["tone"] == "pos"
+        # [v2.1.15.7] deepseek #4 — a LIVE row owns the "hoje" clock
+        assert card["gain_lbl"] == "hoje"
         # the heaviest position reads first (PETR4 1.020 > VALE3 1.000)
         assert [i["ticker"] for i in card["items"]] == ["PETR4", "VALE3"]
         petr = card["items"][0]
@@ -3123,6 +3125,14 @@ class TestV21155StarCards:
         assert card["gain_brl"] == "+R$ 40,00"
         assert card["gain_pct"] == "+2,00%"
         assert "parcial" not in card["subtitle"]
+        # [v2.1.15.7] deepseek #4 — the header NAMES ITS SESSION instead
+        # of a "hoje" carrying the EOD pregão's move: the session date
+        # rides the call ("08/12 · fechamento"); without one, the honest
+        # bare "fechamento".
+        assert card["gain_lbl"] == "fechamento"
+        cards2 = HomeService()._star_cards([aid], quotes, {},
+                                           session_date="2026-12-08")
+        assert cards2[0]["gain_lbl"] == "08/12 · fechamento"
 
     def test_the_star_card_degrades_honestly(self, svc, monkeypatch):
         """A missing quote reads '—' and flags the incomplete gain; a

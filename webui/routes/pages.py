@@ -430,6 +430,12 @@ _CARTEIRA_VIEW_SLUGS: dict[str, str] = {
     # [v2.1.15.4] the 🔴 LIVE family — the Diário subtab grew into
     # Anual - Mensal - Diário (the user's ask); the legacy evolucao-
     # diario slug keeps working (it opens LIVE on the Diário pane).
+    # [v2.1.15.7] the Curva/Atribuição subtabs reach the URL too (the
+    # user's ask: "make subtabs 📈 Curva, 🧮 Atribuição — URLs as
+    # well"): evolucao-atribuicao opens the perf view on 🧮 Atribuição;
+    # evolucao-curva is an explicit alias of the Curva default.
+    "evolucao-curva": "perf:curva",
+    "evolucao-atribuicao": "perf:attr",
     "evolucao-diario": "perf:live:diario",
     "evolucao-live": "perf:live",
     "evolucao-live-anual": "perf:live:anual",

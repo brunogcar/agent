@@ -210,8 +210,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=144" in _BASE
-    assert "app.css?v=144" in _BASE
+    assert "app.js?v=145" in _BASE
+    assert "app.css?v=145" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -299,7 +299,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=144" in base and "app.css?v=144" in base
+    assert "app.js?v=145" in base and "app.css?v=145" in base
     assert "v1.28.6" in base
 
 
@@ -660,7 +660,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=144" in base and "app.css?v=144" in base
+    assert "app.js?v=145" in base and "app.css?v=145" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1173,8 +1173,8 @@ def test_static_version_bumped():
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=144" in base
-    assert "app.js?v=144" in base
+    assert "app.css?v=145" in base
+    assert "app.js?v=145" in base
     assert "?v=102" not in base
 
 
@@ -1596,3 +1596,44 @@ def test_the_v21155_live_dot_and_star_cards_pins():
     assert "(force ? '&force=1' : '')" in _JS
     # the dot state rides the payloads
     assert "j.b3_open === true || j.b3_open === false" in _JS
+
+
+def test_the_v21157_subtab_url_and_round_pins():
+    """[v2.1.15.7] the client-side contract of the round: the Evolução
+    subtabs 📈 Curva / 🧮 Atribuição reach the URL (the user's ask:
+    "make subtabs 📈 Curva, 🧮 Atribuição — URLs as well"), the popstate
+    same-level repaint (F1 — Back across the LIVE subtab URLs left the
+    DOM on the old pane), the ⭐ cards' position survival + session
+    label, the LIVE family's tall charts, and the Opções Histórico's
+    opcounts Data column."""
+    import re
+    # the subtab slugs join the URL contract
+    for slug in ("'evolucao-curva'", "'evolucao-atribuicao'"):
+        assert slug in _JS
+    # the perftab click pushes its slug (curva → the canonical bare
+    # evolucao, the same convention the main pill bar uses)
+    assert ("var slug = pt === 'attr' ? 'evolucao-atribuicao'" in _JS)
+    assert ("(pt === 'live' ? 'evolucao-live' : 'evolucao')" in _JS)
+    # readView arms the perf sub for the new slugs
+    assert "root.setAttribute('data-perfsub', 'attr')" in _JS
+    assert "root.setAttribute('data-perfsub', 'curva')" in _JS
+    # F1 — the same-level popstate repaint (prevPerf captured BEFORE
+    # the state arms, loadPerf() when the popped selection differs)
+    assert "var prevPerf = st.perfTab || 'curva';" in _JS
+    assert ("else if (vid === 'perf' && wantPerf &&" in _JS)
+    assert "(prevPerf !== wantPerf ||" in _JS
+    # the LIVE family's tall chart box (+50%: 300→450px desktop,
+    # 240→360px mobile)
+    assert "cart-chart-box--live" in _JS
+    assert ".cart-chart-box--live { height: 450px; }" in _CSS
+    assert ".cart-chart-box--live { height: 360px; }" in _CSS
+    # the ⭐ cards keep their grid POSITION through a settings rebuild
+    # (the missing stars counter — openai #5) and name their session on
+    # a fully-EOD book (deepseek #4)
+    assert "{ macro: 0, ticker: 0, ranking: 0, alert: 0, star: 0 }" in _JS
+    assert "valEsc(card.gain_lbl || 'hoje')" in _JS
+    # the Opções Histórico's DATA column — the opcounts cell (the
+    # numbers colored green/red client-side)
+    assert "cell.opcounts" in _JS
+    assert "</span> calls · <span class=\"val-neg\">" in _JS
+    assert ' data-sort-value="' in _JS

@@ -3503,6 +3503,10 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
   border-radius: var(--radius-md); padding: var(--space-3);
   background: var(--color-bg);
 }
+/* [v2.1.15.7] THE LIVE FAMILY'S OWN TALL BOX — the user's ask ("make
+   charts in 🗓️ Anual / 📅 Mensal / ⚡ Diário 1.5 bigger, height"):
+   300px × 1.5 = 450px; the Curva/planilha charts keep the shared box. */
+.cart-chart-box--live { height: 450px; }
 
 /* ── 🥧 Alocação: one doughnut + its table per section ──
    [v2.0.12] the user's ask — each section (🏭 Por setor / 🎯 Por
@@ -3596,6 +3600,8 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
 @media (max-width: 720px) {
   .cart-alloc-row { grid-template-columns: 1fr; }
   .cart-chart-box { height: 240px; }
+  /* [v2.1.15.7] the LIVE tall box on mobile: 240 × 1.5 = 360px. */
+  .cart-chart-box--live { height: 360px; }
   .cart-drawer { width: 100vw; }
   .cart-filterbar input, .cart-filterbar select { font-size: 12px; }
   .cart-filterbar #txf-q { min-width: 120px; }

@@ -1065,6 +1065,18 @@ def test_acoes_evolution_legend_and_distribution_table(monkeypatch):
     by_label = {k["label"]: k for k in d["kpis"]}
     assert by_label["Faixa Mais Comum — Hoje"]["value"] == "R$ 2–5"
 
+    # [v2.1.15.7] the vertical % chart pins its y-axis 0–100 EXPLICITLY
+    # (the user's ask: "display up to 100 like Evolução — % por Faixa")
+    # — max, min AND beginAtZero, the same contract the horizontal
+    # twin's value axis carries.
+    vert = [ch for ch in charts
+            if ch.get("chart_data", {}).get("options", {})
+            .get("indexAxis") != "y"][0]
+    y = vert["chart_data"]["options"]["scales"]["y"]
+    assert y["max"] == 100
+    assert y["min"] == 0
+    assert y["beginAtZero"] is True
+
     # [v2.0.8] the table: one column per palette range below R$ 100 —
     # only the ≥ R$ 100 tail grouped (the user's clarified rule: "you
     # can group just >= 100, create columns for the other ranges") —

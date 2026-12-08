@@ -118,16 +118,16 @@ class TestEvolucaoPayload:
         ds = {d["label"]: d for d in cd["data"]["datasets"]}
         # the LEFT pair: calls bars + the puts stepped area (the workbook
         # hexes #6FA8DC / #F1C232 + the translucent fill)
-        assert ds["Séries Calls"]["type"] == "bar"
-        assert ds["Séries Calls"]["data"] == [2, 3]
-        assert ds["Séries Calls"]["backgroundColor"] == "#6FA8DC"
-        assert ds["Séries Calls"]["yAxisID"] == "y"
-        assert ds["Séries Puts"]["type"] == "line"
-        assert ds["Séries Puts"]["data"] == [1, 2]
-        assert ds["Séries Puts"]["stepped"] is True
-        assert ds["Séries Puts"]["fill"] is True
-        assert ds["Séries Puts"]["borderColor"] == "#F1C232"
-        assert ds["Séries Puts"]["yAxisID"] == "y"
+        assert ds["Calls"]["type"] == "bar"
+        assert ds["Calls"]["data"] == [2, 3]
+        assert ds["Calls"]["backgroundColor"] == "#6FA8DC"
+        assert ds["Calls"]["yAxisID"] == "y"
+        assert ds["Puts"]["type"] == "line"
+        assert ds["Puts"]["data"] == [1, 2]
+        assert ds["Puts"]["stepped"] is True
+        assert ds["Puts"]["fill"] is True
+        assert ds["Puts"]["borderColor"] == "#F1C232"
+        assert ds["Puts"]["yAxisID"] == "y"
         # the RIGHT pair rides y1 (R$): cotação + the composite strikes
         assert ds["Cotação"]["data"] == [41.2, 41.4]
         assert ds["Cotação"]["yAxisID"] == "y1"
@@ -137,7 +137,7 @@ class TestEvolucaoPayload:
         assert ds["PMC Puts"]["yAxisID"] == "y1"
         # [v2.1.11] the band/mean lines are GONE from the chart (the
         # user's call) — only the five workbook datasets remain
-        assert set(ds) == {"Séries Calls", "Séries Puts", "PMC Puts",
+        assert set(ds) == {"Calls", "Puts", "PMC Puts",
                            "PMC Calls", "Cotação"}
         # the axes: LEFT = nº de séries (beginAtZero), RIGHT = R$
         assert cd["options"]["scales"]["y"]["position"] == "left"
@@ -192,6 +192,12 @@ class TestEvolucaoPayload:
         assert cd["options"]["scales"]["y"]["title"]["text"] == "Razão (C/P)"
         assert cd["options"]["scales"]["y1"]["title"]["text"] == "Diferença (R$)"
         assert len(sec["description"]) < 220
+        # [v2.1.15.7] the user's asks land on the pair: the period bar
+        # joins ("add perior selection like on Strike médio composto ×
+        # Cotação — chart") and both charts grow +50% (250 → 375px).
+        assert sec["price_range_selector"] is True
+        assert sec["chart_height"] == 375
+        assert out["sections"][0]["chart_height"] == 375
 
     def test_chart2_the_ratio_rule_colors_each_column(self, evolucao_mocks,
                                                        monkeypatch):
@@ -231,14 +237,28 @@ class TestEvolucaoPayload:
             "Nº Puts", "Strike Puts (C)", "Razão séries",
             "Diff composto", "Banda ±2σ"]
         # newest first: 03/12/2026 on top
-        assert tbl["rows"][0][0] == "03/12/2026"
-        assert tbl["rows"][1][0] == "02/12/2026"
+        assert tbl["rows"][0][0]["text"] == "03/12/2026"
+        assert tbl["rows"][1][0]["text"] == "02/12/2026"
         assert tbl["rows"][0][3] == "R$ 48,00"   # the composite strike
         assert tbl["rows"][1][3] == "R$ 47,50"
+        # [v2.1.15.7] the DATA column carries the day's counts — the
+        # opcounts cell (nº calls / nº puts, the client colors them
+        # green/red) + the ISO sort key; the BANDA column folds UB · LB
+        # onto two lines (the single nowrap cell overflowed the page).
+        top = tbl["rows"][0]
+        assert top[0]["opcounts"] == {"calls": "3", "puts": "2"}
+        assert top[0]["sort"] == "2026-12-03"
+        assert "3 séries de calls e 2 de puts" in top[0]["tooltip"]
+        assert top[-1]["lines"] == ["UB R$ 41,53", "LB R$ 40,87"]
+        assert "UB = média + 2σ" in top[-1]["tooltip"]
         # [v2.1.10] the honest notes live HERE now (the charts' text went
         # short per the user's ask)
         assert "COMPOSTO" in tbl["description"]
         assert "Σ(strike × posições)" in tbl["description"]
+        # [v2.1.15.7] the description discloses the Data column's
+        # counts + the two-line banda
+        assert "CALLS (verde)" in tbl["description"]
+        assert "duas linhas" in tbl["description"]
 
     def test_the_simple_pm_is_not_built(self, evolucao_mocks):
         """The user's call: 'we just add composite medium, the other

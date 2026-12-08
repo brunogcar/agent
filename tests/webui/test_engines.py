@@ -609,6 +609,38 @@ def test_sync_ok_still_ok(monkeypatch):
     assert sg._trigger_sync("itr")["status"] == "ok"
 
 
+def test_ultimo_sync_displays_one_clock():
+    """[v2.1.15.7] THE SAME-TIME DIFFERENT-HOURS BUG (the user's report:
+    sources synced at the same moment read "10:55 / 10:55 / 13:55" on
+    the Último Sync column): the DDM/index engines stamp UTC "+00:00"
+    while CVM/BCB/derivatives stamp local naive — _fmt_ts formatted the
+    RAW string, so the UTC rows read +3h ahead of their local-naive
+    twins. Every stamp now flows through sync_guard's tz-aware parser
+    (the same one the staleness math uses): UTC converts to the host's
+    zone, naive stays as-is."""
+    from webui.routes.sync import _fmt_ts
+
+    # the naive LOCAL stamp stays untouched (CVM/BCB/derivatives)
+    assert _fmt_ts("2026-12-08T10:55:00") == "08/12/2026 10:55"
+    # the UTC stamp CONVERTS to the host zone before formatting (DDM,
+    # b3/index): the equivalent instant never reads +3h apart
+    from datetime import datetime, timezone
+    naive = datetime.fromisoformat("2026-12-08T10:55:00")
+    utc = naive.astimezone(timezone.utc).replace(tzinfo=None)
+    assert _fmt_ts(utc.isoformat() + "+00:00") == "08/12/2026 10:55"
+    # the two conventions never disagree about THE INSTANT (the
+    # regression: _fmt_ts formatting the RAW string printed the UTC
+    # hour where the parser reads host-local): the tz-aware stamp
+    # must format to whatever its parser says, whatever the host zone
+    from skills._base.sync_guard import _parse_sync_ts
+    utc_iso = "2026-12-08T13:55:00+00:00"
+    assert _fmt_ts(utc_iso) == _parse_sync_ts(
+        utc_iso).strftime("%d/%m/%Y %H:%M")
+    # the empty/degenerate cases stay honest
+    assert _fmt_ts("") == "—"
+    assert _fmt_ts("garbage") == "garbage"
+
+
 # ── 2. No brapi anywhere ─────────────────────────────────────────────────────
 
 def test_beta_engine_has_no_brapi():

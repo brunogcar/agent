@@ -1911,11 +1911,13 @@ class TestV2115IntradayDiario:
         series["PETR4.SA"] = {
             "date": "2026-12-07", "prev_close": 10.0,
             "times": ["09:31", "10:00", "10:15", "16:45",
-                      "17:00", "17:30"],
+                      "17:00", "18:10"],
             "closes": [10.1, 10.0, 10.4, 10.6, 10.6, 10.7]}
         rep = self._report(svc, monkeypatch, series)
-        # PETR4's pre-open 09:31 and after-market 17:30 bars are OUT;
+        # PETR4's pre-open 09:31 and after-market 18:10 bars are OUT;
         # the union keeps the session-clamped stamps of every series
+        # ([v2.1.15.7] 17:00–17:55 is INSIDE the new permanent session,
+        # so the after-market vector moved to 18:10)
         assert rep["chart"]["labels"] == ["10:00", "10:15", "10:30",
                                           "16:45", "17:00"]
         # a no-session-at-all payload degrades honestly
@@ -2090,40 +2092,110 @@ class TestV2115IntradayDiario:
 
     def test_the_session_close_extends_under_us_dst(self):
         """[v2.1.15.2] DYNAMIC CLOSE — when the US is in DST (the
-        March→November window) B3 extends its regular session to 18:00;
+        March→November window) B3 extended its regular session to 18:00;
         the close bound catches the 18:00 closing-auction stamp. The
-        standard window stays 17:05."""
+        standard window stayed 17:05.
+        [v2.1.15.7] openai P2 #2 (B3-verified) — THE PERMANENT EXTENDED
+        SESSION: from 3 Nov 2026 the cash-equity session is 10:00–17:55
+        + closing call to 18:00 on EVERY weekday (the US-DST split is
+        obsolete); dates before it keep the historical behavior."""
         from webui.services.portfolio_perf import _session_bounds
-        # December = no DST → 17:05 (the closing auction stamp)
+        # 2026-12-07 is AFTER 3 Nov 2026 → the permanent extended
+        # session: bound 18:00 (the closing call's stamp), label 17:55.
         o, c, lbl = _session_bounds("2026-12-07")
-        assert (o, c, lbl) == ("10:00", "17:05", "10:00–17:00")
-        # July = US DST → 18:05 (B3's extended session)
+        assert (o, c, lbl) == ("10:00", "18:00", "10:00–17:55")
+        # July 2026 (before the change) = US DST → 18:05, unchanged.
         o, c, lbl = _session_bounds("2026-07-15")
+        assert (o, c, lbl) == ("10:00", "18:05", "10:00–18:00")
+        # 2026-10-15: still the DST window, still before the change.
+        o, c, lbl = _session_bounds("2026-10-15")
         assert (o, c, lbl) == ("10:00", "18:05", "10:00–18:00")
         # a garbled date falls back to today's clock (never raises)
         o, c, lbl = _session_bounds("not-a-date")
-        assert o == "10:00" and c in ("17:05", "18:05")
+        assert o == "10:00" and c in ("17:05", "18:00", "18:05")
+
+    def test_the_permanent_extended_session_starts_on_2026_11_03(self):
+        """[v2.1.15.7] openai P2 #2 — the schedule's effective date: B3's
+        notice moved the cash-equity session to 10:00–17:55 (call to
+        18:00) from 3 Nov 2026 — the day BEFORE it read the old
+        non-DST 17:05 (US DST ended 1 Nov 2026)."""
+        from webui.services.portfolio_perf import _session_bounds
+        # Nov 2 2026 (a Monday): before the change, US DST already over
+        # → the old standard 17:05.
+        assert _session_bounds("2026-11-02") == ("10:00", "17:05",
+                                                "10:00–17:00")
+        # Nov 3 2026 (a Tuesday): the NEW permanent schedule.
+        assert _session_bounds("2026-11-03") == ("10:00", "18:00",
+                                                "10:00–17:55")
+        # every later year reads the new schedule (US DST is moot).
+        assert _session_bounds("2027-07-15") == ("10:00", "18:00",
+                                                "10:00–17:55")
+        assert _session_bounds("2030-01-15") == ("10:00", "18:00",
+                                                "10:00–17:55")
+
+    def test_ash_wednesday_opens_at_13(self):
+        """[v2.1.15.7] openai P2 #3 (B3-verified) — Quarta-feira de
+        Cinzas opens at 13:00 (pre-open 12:45): the morning reads
+        CLOSED, the afternoon trades the (new) full 13:00–17:55 window,
+        and the label names the special session."""
+        from datetime import datetime as _dt
+        import webui.services.portfolio_perf as pp
+
+        def _at(iso, hm):
+            import pytest
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setattr("webui.ports.brazil_now",
+                           lambda: _dt.fromisoformat(f"{iso}T{hm}:00"),
+                           raising=True)
+                return pp.b3_session_state()
+
+        # 2026-02-18 is a Cinzas BEFORE the extension → 13:00–17:00.
+        assert _at("2026-02-18", "11:00")["b3_open"] is False
+        st = _at("2026-02-18", "14:00")
+        assert st["b3_open"] is True
+        assert "13:00" in st["b3_label"] and "Cinzas" in st["b3_label"]
+        # 2027-02-10 is a Cinzas AFTER the extension → 13:00–17:55.
+        assert _at("2027-02-10", "11:00")["b3_open"] is False
+        st = _at("2027-02-10", "14:00")
+        assert st["b3_open"] is True
+        assert st["b3_label"].startswith("13:00–17:55 · Cinzas")
+
+    def test_good_friday_2030_is_closed(self):
+        """[v2.1.15.7] F2 (openai + mistral) — the 2030 row listed
+        04-20 where Good Friday 2030 is 04-19 (Easter Sunday = 04-21);
+        the dot read OPEN on a known B3 closure. The table entry now
+        matches the calendar."""
+        from datetime import datetime as _dt
+        import webui.services.portfolio_perf as pp
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("webui.ports.brazil_now",
+                       lambda: _dt.fromisoformat("2030-04-19T14:00:00"),
+                       raising=True)
+            st = pp.b3_session_state()
+        assert st["b3_open"] is False
+        assert "feriado B3" in st["b3_label"]
 
     def test_the_dst_edges_read_the_exact_transition_days(self):
         """[v2.1.15.3] deepseek 4 — the DST window must read the EXACT
         transition days (2nd Sunday of March → 1st Sunday of November),
         never a month bucket: a month-based check would be wrong on
         Mar 1–13 (still EST) and Nov 1–6 (still EDT, the years the
-        first Sunday falls late). 2027's vectors pin both edges."""
+        first Sunday falls late). 2027's vectors pinned both edges.
+        [v2.1.15.7] 2027 is beyond the permanent extended session
+        (2026-11-03), so the DST edges are pinned on 2026 — the last
+        year the split existed."""
         from webui.services.portfolio_perf import _session_bounds
-        # 2027: Mar 1 is a MONDAY — the 2nd Sunday is Mar 14.
-        # Mar 1 is still EST → the standard 17:05 close.
-        assert _session_bounds("2027-03-01")[1] == "17:05"
-        assert _session_bounds("2027-03-13")[1] == "17:05"
-        # the transition day itself → the extended 18:05 close.
-        assert _session_bounds("2027-03-14")[1] == "18:05"
-        # 2027: Nov 1 is a MONDAY — the 1st Sunday is Nov 7.
-        # Nov 1–6 are still EDT → 18:05.
-        assert _session_bounds("2027-11-01")[1] == "18:05"
-        assert _session_bounds("2027-11-06")[1] == "18:05"
-        # the end transition (Nov 7, a Sunday) → back to 17:05.
-        assert _session_bounds("2027-11-07")[1] == "17:05"
-        # 2026: Nov 1 IS the first Sunday — DST ends Nov 1 itself.
+        # 2026: Mar 1 is a SUNDAY — the 2nd Sunday is Mar 8.
+        # Feb 28 (a Saturday) is still EST → the standard 17:05 close.
+        assert _session_bounds("2026-02-28")[1] == "17:05"
+        assert _session_bounds("2026-03-07")[1] == "17:05"
+        # the transition day itself (Mar 8) → the extended 18:05 close.
+        assert _session_bounds("2026-03-08")[1] == "18:05"
+        # 2026: the 1st Sunday of November is Nov 1 — Oct 31 (a
+        # Saturday) is still EDT → 18:05; Nov 1 (DST over, but still
+        # BEFORE the 11-03 change) → back to 17:05.
+        assert _session_bounds("2026-10-31")[1] == "18:05"
         assert _session_bounds("2026-11-01")[1] == "17:05"
 
     def test_the_dst_extended_session_admits_the_18h_bar(self, svc,
@@ -2809,10 +2881,13 @@ class TestV21155LiveHistory:
         rep1 = pp2.live_history_report("all")
         assert rep1["b3_open"] is True
         # …and CLOSES while the memo is still hot: the memo-served
-        # payload answers the NEW state, never the stored one
+        # payload answers the NEW state, never the stored one.
+        # [v2.1.15.7] 17:30 is INSIDE the new 10:00–17:55 session
+        # (permanent from 3 Nov 2026) — the closed read needs the
+        # after-market stamp.
         monkeypatch.setattr(
             "webui.ports.brazil_now",
-            lambda: _dt.fromisoformat("2026-12-08T17:30:00"),
+            lambda: _dt.fromisoformat("2026-12-08T18:10:00"),
             raising=True)
         rep2 = pp2.live_history_report("all")
         assert rep2["b3_open"] is False
@@ -2844,3 +2919,124 @@ class TestV21155LiveHistory:
         assert kpis["Pior dia"]["value"] == "-R$ 100,00"
         assert kpis["Dias +/−"]["value"] == "1↑ / 1↓"
         pp._LIVEHIST_MEMO.clear()
+
+
+class TestV21157Round:
+    """The v2.1.15.7 round's own contracts — the memo's mutation bust
+    (deepseek #3), the corp dedup's (factor, action) key (mistral F4 /
+    openai #4) and the empty-book session clock (openai #7)."""
+
+    def _armed(self, svc, monkeypatch, prices, intraday=None):
+        import webui.services.portfolio as pfmod
+        import webui.services.portfolio_perf as pp
+        pp._LIVEHIST_MEMO.clear()
+        _fake_prices(monkeypatch, prices)
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        monkeypatch.setattr(
+            "data_sources.quotes.live.intraday_series",
+            lambda syms, interval="15m": {"status": "ok",
+                                          "series": intraday or {},
+                                          "missing": []})
+        return pp
+
+    def test_a_transaction_mutation_busts_the_memo(self, svc,
+                                                    monkeypatch):
+        """[deepseek #3] — the (scope, today) memo key kept serving the
+        PRE-mutation walk for the rest of the 90s TTL after a tx edit
+        (a stale number that looked current; force=1 was the only way
+        out). The key carries the store's own revision now: a mutation
+        bumps it, the very next read re-walks."""
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-12-01")
+        pp = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-11-27", 10.0), ("2026-12-01", 10.0),
+                      ("2026-12-02", 11.0)],
+        })
+        rep1 = pp.live_history_report("all")
+        assert rep1["year_series"]["gain"] == [0.0, 100.0]
+        # a tx MUTATION lands (another 200 shares on the same date → a
+        # different book: the 12-02 gain must read 300, not the
+        # memoized 100): the next read must NOT serve the pre-fix walk
+        _tx(svc, aid, ticker="PETR4", quantity=200, price=10.0,
+            date="2026-12-01")
+        rep2 = pp.live_history_report("all")
+        assert rep2["year_series"]["gain"] == [0.0, 300.0]
+        pp._LIVEHIST_MEMO.clear()
+
+    def test_same_ratio_different_events_multiply(self, svc,
+                                                   monkeypatch):
+        """[mistral F4 / openai #4] — the dedup keyed on the factor
+        VALUE: a same-date split ×2 AND a bonificação ×2 on ONE ticker
+        collapsed to a single 2.0 (the qty ladder was right, the
+        baseline folded by 2 instead of 4 — a phantom day). The key
+        carries the ACTION now: different classes at the same ratio
+        multiply; the SAME class at the same ratio (the two-account
+        duplicate split) still folds once."""
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=40.0,
+            date="2026-12-01")
+        # TWO same-date events, both ×2, different classes
+        _tx(svc, aid, ticker="PETR4", type="corp", action="split",
+            factor=2.0, date="2026-12-02", quantity=0, price=0.0)
+        _tx(svc, aid, ticker="PETR4", type="corp", action="bonus",
+            factor=2.0, date="2026-12-02", quantity=0, price=0.0)
+        pp = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-11-27", 40.0), ("2026-12-01", 40.0),
+                      ("2026-12-02", 10.10), ("2026-12-03", 10.10)],
+        })
+        rep = pp.live_history_report("all")
+        # 400 shares × (10,10 − 40/4) = +40,00 — the ×4 fold (the old
+        # ×2 fold would read 400 × (10,10 − 20) = −3.960)
+        i = rep["year_series"]["labels"].index("2026-12-02")
+        assert rep["year_series"]["gain"][i] == pytest.approx(40.0)
+        pp._LIVEHIST_MEMO.clear()
+
+    def test_the_duplicate_same_class_split_still_folds_once(self, svc,
+                                                             monkeypatch):
+        """The other half of the (factor, action) key — the SAME event
+        recorded in TWO accounts (both 'split' ×2) folds ONCE: the
+        v2.1.15.6 two-account contract survives the key change."""
+        uid, _ = _seed(svc)
+        a1 = svc.create_account({"user_id": uid, "name": "A1",
+                                 "broker": "XP"})["account"]["id"]
+        a2 = svc.create_account({"user_id": uid, "name": "A2",
+                                 "broker": "XP"})["account"]["id"]
+        for acc in (a1, a2):
+            _tx(svc, acc, ticker="PETR4", quantity=100, price=30.0,
+                date="2026-12-01")
+            _tx(svc, acc, ticker="PETR4", type="corp", action="split",
+                factor=2.0, date="2026-12-02", quantity=0, price=0.0)
+        pp = self._armed(svc, monkeypatch, {
+            "PETR4": [("2026-11-27", 30.0), ("2026-12-01", 30.0),
+                      ("2026-12-02", 15.10), ("2026-12-03", 15.10)],
+        })
+        rep = pp.live_history_report("all")
+        # 400 shares × (15,10 − 30/2) = +40,00 — the duplicated 2.0
+        # folded once (the ×4 phantom would read +3.040)
+        i = rep["year_series"]["labels"].index("2026-12-02")
+        assert rep["year_series"]["gain"][i] == pytest.approx(40.0)
+        pp._LIVEHIST_MEMO.clear()
+
+    def test_the_empty_book_answers_the_session_clock(self, svc,
+                                                      monkeypatch):
+        """[openai #7] — the client only repaints the LIVE dot when the
+        response carries b3_open; the early no_users/no_accounts/
+        no_txs envelopes used to leave the dot on its previous state
+        through a session transition on the 60s refresh."""
+        from datetime import datetime as _dt
+        import webui.services.portfolio as pfmod
+        import webui.services.portfolio_perf as pp
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        monkeypatch.setattr(
+            "webui.ports.brazil_now",
+            lambda: _dt.fromisoformat("2026-12-08T14:00:00"),
+            raising=True)
+        # the fixture's store is EMPTY → no_users, still with the clock
+        rep = pp.live_history_report("all")
+        assert rep.get("empty") == "no_users"
+        assert rep["b3_open"] is True
+        assert rep["b3_label"]
+        rep2 = pp.intraday_report("all")
+        assert rep2.get("empty") == "no_users"
+        assert rep2["b3_open"] is True

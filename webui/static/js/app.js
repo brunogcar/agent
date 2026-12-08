@@ -5774,6 +5774,24 @@ function valSectionHtml(sec) {
             rfH += '<div class="rf-analysis">' + valEsc(cell.analysis) + '</div>';
           }
           h += rfH + '</td>';
+        } else if (cell && typeof cell === 'object' && cell.opcounts) {
+          // [v2.1.15.7] OPCOUNTS cells — the Opções Evolução Histórico's
+          // DATA column (the user's ask): the date on top, the day's
+          // nº de CALLS (green) and nº de PUTS (red) under it — the same
+          // counts the chart's Calls/Puts series carry. data-sort-value
+          // (the ISO date) keeps the column sorting by DATE, not by the
+          // combined text.
+          var oc = cell.opcounts || {};
+          var ocTip = cell.tooltip || '';
+          h += '<td class="rf-lines-cell"' +
+               (ocTip ? ' title="' + valEsc(ocTip) + '"' : '') +
+               ' data-sort-value="' + valEsc(cell.sort || '') + '">' +
+               '<div class="rf-lead">' + valEsc(cell.text || '—') + '</div>' +
+               '<div class="rf-line"><span class="val-pos">' +
+               valEsc(String(oc.calls == null ? '—' : oc.calls)) +
+               '</span> calls · <span class="val-neg">' +
+               valEsc(String(oc.puts == null ? '—' : oc.puts)) +
+               '</span> puts</div></td>';
         } else if (cell && typeof cell === 'object' && cell.pill) {
           // [v1.26.1] Colored pill cells — the Insiders cargo/tipo
           // vocabulary (each value its own color, stable across the
@@ -10527,14 +10545,18 @@ function homeStarCard(card, width, entry) {
     : (card.tone === 'neg' ? 'val-neg' : 'val-zero');
   if (card.gain_brl) {
     h += '<div class="home-star-gain"><span class="home-star-gain-lbl">' +
-      'hoje</span> <span class="' + toneCls + '"><b>' +
+      // [v2.1.15.7] deepseek #4 — a fully-EOD book names its SESSION
+      // ("08/12 · fechamento") instead of a "hoje" carrying the last
+      // pregão's move; the server ships gain_lbl ("hoje" whenever any
+      // row is live-served).
+      valEsc(card.gain_lbl || 'hoje') + '</span> <span class="' + toneCls + '"><b>' +
       valEsc(card.gain_brl) + '</b></span>' +
       (card.gain_pct
         ? ' <span class="' + toneCls + '">' + valEsc(card.gain_pct) + '</span>'
         : '') + '</div>';
   } else {
     h += '<div class="home-star-gain"><span class="home-star-gain-lbl">' +
-      'hoje</span> <span class="muted">—</span></div>';
+      valEsc(card.gain_lbl || 'hoje') + '</span> <span class="muted">—</span></div>';
   }
   if (card.subtitle) {
     h += '<div class="home-card-sub">' + valEsc(card.subtitle) + '</div>';
@@ -12238,6 +12260,14 @@ var CART_VIEW_IDS = { posicoes: 'positions', transacoes: 'txs', caixa: 'caixa',
                        // Mensal - Diario") — readView arms st.perfTab +
                        // st.liveTab; the legacy 'evolucao-diario' keeps
                        // working (→ LIVE + the Diário sub-tab).
+                       // [v2.1.15.7] the Curva/Atribuição subtabs reach
+                       // the URL too (the user's ask: "make subtabs 📈
+                       // Curva, 🧮 Atribuição — URLs as well"): evolucao-
+                       // atribuicao arms st.perfTab='attr'; the bare
+                       // evolucao (and the evolucao-curva alias) is the
+                       // Curva default.
+                       'evolucao-curva': 'perf',
+                       'evolucao-atribuicao': 'perf',
                        'evolucao-diario': 'perf',
                        'evolucao-live': 'perf',
                        'evolucao-live-anual': 'perf',
@@ -12385,7 +12415,14 @@ function initCarteiraPage() {
     // applies it right after st exists.
     // [v2.1.15.4] the 🔴 LIVE family: the sub-subtab (anual/mensal/
     // diario) rides the data-livesub attribute the same way.
-    if (v === 'evolucao-diario') {
+    // [v2.1.15.7] the Curva/Atribuição subtabs join the URL contract:
+    // evolucao-atribuicao arms attr; evolucao-curva is an explicit
+    // alias of the Curva default (the bare evolucao).
+    if (v === 'evolucao-curva') {
+      root.setAttribute('data-perfsub', 'curva');
+    } else if (v === 'evolucao-atribuicao') {
+      root.setAttribute('data-perfsub', 'attr');
+    } else if (v === 'evolucao-diario') {
       root.setAttribute('data-perfsub', 'live');
       root.setAttribute('data-livesub', 'diario');
     } else if (v === 'evolucao-live') {
@@ -12440,15 +12477,44 @@ function initCarteiraPage() {
     // [v2.1.15.4] the 🔴 LIVE family's dash forms arm the perf sub
     // (+ the LIVE sub-subtab); the legacy 'evolucao-diario' migrates
     // to the renamed tab (LIVE + the Diário pane).
-    if (vseg === 'evolucao-diario') { st.perfTab = 'live'; st.liveTab = 'diario'; }
-    if (vseg === 'evolucao-live') st.perfTab = 'live';
-    if (vseg === 'evolucao-live-anual') { st.perfTab = 'live'; st.liveTab = 'anual'; }
-    if (vseg === 'evolucao-live-mensal') { st.perfTab = 'live'; st.liveTab = 'mensal'; }
+    // [v2.1.15.7] THE SUBTAB FAMILY GROWS (the user's ask — Curva/
+    // Atribuição reach the URL too) and ONE PARSE feeds both the state
+    // arms and the SAME-LEVEL repaint decision below: wantPerf/wantLive
+    // are what the popped URL says the perf family should be showing.
+    var wantPerf = null, wantLive = null;
+    if (vseg === 'evolucao' || vseg === 'evolucao-curva') wantPerf = 'curva';
+    if (vseg === 'evolucao-atribuicao') wantPerf = 'attr';
+    if (vseg === 'evolucao-diario') { wantPerf = 'live'; wantLive = 'diario'; }
+    if (vseg === 'evolucao-live') { wantPerf = 'live'; wantLive = 'diario'; }
+    if (vseg === 'evolucao-live-anual') { wantPerf = 'live'; wantLive = 'anual'; }
+    if (vseg === 'evolucao-live-mensal') { wantPerf = 'live'; wantLive = 'mensal'; }
+    // the ON-SCREEN selection before the state arms — the repaint
+    // decision below compares what the DOM shows vs what the popped
+    // URL asks for.
+    var prevPerf = st.perfTab || 'curva';
+    var prevLive = st.liveTab || 'diario';
+    if (wantPerf) st.perfTab = wantPerf;
+    if (wantLive) st.liveTab = wantLive;
     var vid = (vseg && CART_VIEW_IDS[vseg]) || 'positions';
     var sameLevel = st.level.kind === kind &&
       (kind === 'users' || String(st.level.id) === String(id));
     if (sameLevel) {
       if (st.view !== vid) switchView(vid);
+      // [v2.1.15.7] F1 (mistral) — THE SAME-LEVEL SUBTAB REPAINT: every
+      // perf-family slug maps to the same 'perf' view id, so a Back
+      // from …/evolucao-live-mensal to …/evolucao-live-anual used to
+      // hit this early return with the DOM still showing Mensal while
+      // the state said Anual (and the pill's own guard then swallowed
+      // the next click). When the popped URL's perf family selection
+      // differs from what was on screen, re-render the perf bar —
+      // loadPerf() is idempotent and the server memo makes the
+      // re-fetch cheap.
+      else if (vid === 'perf' && wantPerf &&
+               (prevPerf !== wantPerf ||
+                (wantPerf === 'live' && wantLive &&
+                 prevLive !== wantLive))) {
+        loadPerf();
+      }
       return;
     }
     _carteiraSilent = true;
@@ -16111,8 +16177,23 @@ function initCarteiraPage() {
         (tab === 'live' ? '' : ' hidden') + '></div>';
     box.querySelectorAll('[data-perftab]').forEach(function(b) {
       b.addEventListener('click', function() {
-        if (b.getAttribute('data-perftab') === (st.perfTab || 'curva')) return;
-        st.perfTab = b.getAttribute('data-perftab');
+        var pt = b.getAttribute('data-perftab');
+        if (pt === (st.perfTab || 'curva')) return;
+        st.perfTab = pt;
+        // [v2.1.15.7] THE SUBTAB REACHES THE URL (the user's ask:
+        // "make subtabs 📈 Curva, 🧮 Atribuição — URLs as well"): the
+        // view-pill pattern — curva pushes the CANONICAL bare evolucao
+        // (the default carries no segment, the same convention the
+        // main pill bar uses), atribuição pushes its own segment, LIVE
+        // hands off to the LIVE family's own slugs.
+        if (st.level && st.level.kind === 'account') {
+          var slug = pt === 'attr' ? 'evolucao-atribuicao'
+            : (pt === 'live' ? 'evolucao-live' : 'evolucao');
+          try {
+            history.pushState({ webuiNav: 'self' }, '',
+              levelUrl(st.level) + '/' + slug + location.search);
+          } catch (err) { /* noop */ }
+        }
         loadPerf();
       });
     });
@@ -16548,7 +16629,10 @@ function initCarteiraPage() {
     // point renders, with the point radius grown so it reads alone.
     if ((series.labels || []).length >= 1) {
       html += '<div class="cart-sec-head"><h3>' + head + '</h3></div>' +
-        '<div class="cart-chart-box"><canvas id="cart-live-' + which + '-chart" height="150"></canvas></div>';
+        // [v2.1.15.7] +50% taller (the user's ask — 300px → 450px):
+        // the LIVE family's own modifier class (the shared .cart-chart-
+        // box stays 300px for the Curva/planilha charts).
+        '<div class="cart-chart-box cart-chart-box--live"><canvas id="cart-live-' + which + '-chart" height="225"></canvas></div>';
     } else {
       html += '<div class="cart-empty"><p>' +
         (which === 'anual'
@@ -16771,7 +16855,8 @@ function initCarteiraPage() {
       // [v2.1.15.5] the emote the user asked to improve — ⚡ reads
       // the intraday energy (the 🔴 retires with the LIVE dot).
       html += '<div class="cart-sec-head"><h3>⚡ Ganho do dia — carteira × IBOV × S&P 500</h3></div>' +
-        '<div class="cart-chart-box"><canvas id="cart-perf-diario-chart" height="140"></canvas></div>';
+        // [v2.1.15.7] +50% taller — the LIVE family's own modifier.
+        '<div class="cart-chart-box cart-chart-box--live"><canvas id="cart-perf-diario-chart" height="210"></canvas></div>';
     }
     html += '<ul class="cart-notes-list">' +
       (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
@@ -20467,7 +20552,11 @@ function initHomeManage() {
                         opts: e.opts || null };
       }
     });
-    var next = { macro: 0, ticker: 0, ranking: 0, alert: 0 };
+    // [v2.1.15.7] openai #5 — the STARS counter joins the family: a
+    // star: entry hit PASS 1 with next['star'] undefined, fell through,
+    // and PASS 2 appended it AFTER the other families — a settings
+    // mutation silently moved the ⭐ cards to the end of the grid.
+    var next = { macro: 0, ticker: 0, ranking: 0, alert: 0, star: 0 };
     var entries = [];
     var seen = {};
     function pushEntry(id) {

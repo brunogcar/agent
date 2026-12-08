@@ -237,8 +237,15 @@ def _evolution_chart(title: str, datasets: list[dict[str, Any]],
     # The 100% chart pins the axis at 100 — the shares sum to EXACTLY
     # 100.00 per date server-side, but the client's float addition
     # (8.87 + 9.14 + …) can dust past 100 and auto-nice the axis to 120.
+    # [v2.1.15.7] MIN PINNED TOO (the user's ask: "display up to 100
+    # like Evolução — % por Faixa"): the % por Faixa twin pins its value
+    # axis 0–100 EXPLICITLY — the % do Total now carries the same
+    # min:0 + beginAtZero contract, so the full 0–100 range always
+    # displays no matter what the data does.
     if y_max is not None:
         y_scale["max"] = y_max
+        y_scale["min"] = 0
+        y_scale["beginAtZero"] = True
     cd: dict[str, Any] = {
         "type": "line",
         "data": {"labels": list(dates), "datasets": datasets},

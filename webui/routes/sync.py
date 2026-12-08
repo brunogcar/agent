@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
@@ -32,6 +31,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from webui.i18n import negotiate_locale, t
 from webui.services.sync import SyncService, syncable_sources
 from webui.templating import templates
+# [v2.1.15.7] the freshness family's own tz-aware parser (UTC → local)
+# — one definition of the timestamp, shared with the staleness math.
+from skills._base.sync_guard import _parse_sync_ts
 
 router = APIRouter(prefix="/api/webui/sync", tags=["webui-sync"])
 
@@ -39,14 +41,23 @@ _sync_service = SyncService()
 
 
 def _fmt_ts(ts: str) -> str:
-    """ISO timestamp → DD/MM/YYYY HH:MM (pt-BR)."""
+    """ISO timestamp → DD/MM/YYYY HH:MM (pt-BR).
+
+    [v2.1.15.7] THE SAME-TIME DIFFERENT-HOURS BUG (the user's report:
+    sources synced at the same moment read "10:55 / 10:55 / 13:55"):
+    the freshness read normalizes via sync_guard._parse_sync_ts (the
+    DDM + index engines stamp UTC "+00:00"; CVM/BCB/derivatives stamp
+    local naive) but the DISPLAY formatted the raw string — the
+    UTC-stamped rows read +3h ahead of their local-naive twins on the
+    Último Sync column. Every stamp now flows through the SAME tz-aware
+    parser the staleness math uses: UTC → local, then format.
+    """
     if not ts:
         return "—"
-    try:
-        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-        return dt.strftime("%d/%m/%Y %H:%M")
-    except ValueError:
+    dt = _parse_sync_ts(ts)
+    if dt is None:
         return ts
+    return dt.strftime("%d/%m/%Y %H:%M")
 
 
 def _bdrx_seed_note() -> str:

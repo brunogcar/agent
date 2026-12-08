@@ -442,6 +442,18 @@ _MOV_ORDER = {"deposit": 0, "dividend": 1, "sell": 2, "buy": 3,
               "withdraw": 4}
 
 
+def _brazil_today() -> "date":
+    """[v2.1.15.7] mistral F3 — ONE day for the whole performance page:
+    the Brasília clock's own date (the LIVE walk's own seam), the host
+    date as the honest fallback when the zone clock cannot answer. The
+    five host-clock reads (cash ledger, projection, performance,
+    attribution, value grid) used to roll at midnight UTC — one screen,
+    two different days for three hours."""
+    from webui.ports import brazil_now
+    now = brazil_now()
+    return now.date() if now is not None else date.today()
+
+
 def cash_ledger(scope: str, offline: bool = False) -> dict[str, Any]:
     """The caixa: ONE chronological walk over aportes/retiradas +
     proventos (payment-dated, net) + buys/sells, with IMPLICIT DEPOSITS
@@ -462,7 +474,7 @@ def cash_ledger(scope: str, offline: bool = False) -> dict[str, Any]:
     txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
     funds = [f for f in (snap.get("funds") or [])
              if f.get("account_id") in account_ids]
-    today = date.today().isoformat()
+    today = _brazil_today().isoformat()   # [v2.1.15.7] mistral F3
 
     # [v2.0.10] ACCOUNT-ISOLATED walk (the external review round's P1,
     # openai 1.3): every movement carries its account_id and the implicit-
@@ -820,7 +832,7 @@ def cash_projection(scope: str, days: int = 90,
         a["id"]: float(led_accounts.get(a["id"]) or 0.0)
         for a in accounts}
 
-    today = date.today()
+    today = _brazil_today()   # [v2.1.15.7] mistral F3 — one page, one day
     days = max(1, min(365, int(days or _PROJECTION_DAYS)))
     horizon = today + timedelta(days=days)
     # (iso date, signed cash, label, estimated?, allocs, all_accounts)
@@ -1325,7 +1337,7 @@ def performance_report(scope: str) -> dict[str, Any]:
     if not txs and not fund_dates_all:
         return {"ok": True, "empty": "no_txs"}
 
-    today = date.today().isoformat()
+    today = _brazil_today().isoformat()   # [v2.1.15.7] mistral F3
     # [v2.0.13] no trades → the window starts at the first fund date
     # (the cash-only book above); with trades it stays the first tx.
     first_date = (min(t.get("date") or today for t in txs)
@@ -1612,7 +1624,7 @@ def performance_report(scope: str) -> dict[str, Any]:
             cur = date(cur.year + 1, 1, 1)
         else:
             cur = date(cur.year, cur.month + 1, 1)
-        if cur > date.today():
+        if cur > _brazil_today():   # [v2.1.15.7] mistral F3
             break
     grid.append(today)
     grid_set = {g for g in grid if perf_start <= g <= today}
@@ -2002,7 +2014,7 @@ def attribution_report(scope: str) -> dict[str, Any]:
     from webui.services.portfolio_provents import _events as _prov_events
     from webui.services.portfolio_provents import _qty_at as _prov_qty_at
     recv_by_tk: dict[str, float] = {}
-    today = date.today().isoformat()
+    today = _brazil_today().isoformat()   # [v2.1.15.7] mistral F3
     for tk in merged:
         total = 0.0
         for acc in accounts:
@@ -2179,22 +2191,39 @@ def _us_dst_active(d: "date | None" = None) -> bool:
     return start <= d < end
 
 
+# [v2.1.15.7] THE PERMANENT EXTENDED SESSION (openai P2 #2, B3-verified):
+# from 3 Nov 2026 the cash-equity regular session negotiates 10:00–17:55
+# with the closing call running to 18:00 — the US-DST close split is
+# OBSOLETE from that date (B3's own notice: the Nov/2026 US clock change
+# no longer shortens the Brazilian session). Dates before it keep the
+# historical DST behavior (10:00–18:00 while the US was in DST,
+# 10:00–17:00 otherwise).
+_B3_EXT_SESSION_FROM = "2026-11-03"
+
+
 def _session_bounds(session_iso: str = "") -> tuple[str, str, str]:
     """B3 regular session (open, close, disclosed-label) in BRT HH:MM.
 
-    [v2.1.15.2] DYNAMIC CLOSE — when the US is in DST (the March→
-    November window), B3 extends its regular session to 18:00; the close
-    BOUND catches the closing-auction stamp (18:00 DST / 17:00 standard),
-    the after-market (17:25+/18:25+) stays out, and the DISCLOSED label
-    matches the bound's intent (F5/F3: the old note said "10:00–17:00"
-    while the bound admitted 17:05 — now both move together and reflect
-    the real session).
+    [v2.1.15.2] DYNAMIC CLOSE — before 3 Nov 2026, when the US was in
+    DST (the March→November window), B3 extended its regular session
+    to 18:00; the close BOUND catches the closing-auction stamp
+    (18:00 DST / 17:00 standard), the after-market (17:25+/18:25+)
+    stays out, and the DISCLOSED label matches the bound's intent
+    (F5/F3: the old note said "10:00–17:00" while the bound admitted
+    17:05 — now both move together and reflect the real session).
+
+    [v2.1.15.7] THE NEW SCHEDULE — from 3 Nov 2026 the session is
+    10:00–17:55 + closing call to 18:00 on EVERY weekday (US DST no
+    longer matters); the bound catches the call's 18:00 stamp and the
+    after-market (18:05+) stays out. Quarta-feira de Cinzas rides its
+    OWN late opening (13:00 — B3's special calendar, verified): the
+    label names it so the dot's closed morning never reads as a bug.
 
     The DST check reads the SESSION's own date (the book_date Yahoo
     answered), not today's clock — a Sunday re-fetch that serves
     Friday's bars clamps to Friday's session window, and a test with a
-    fixed December date reads the standard 17:00 close regardless of
-    when it runs.
+    fixed December date reads the standard close regardless of when
+    it runs.
 
     Times are the payload's own BRT "HH:MM" stamps, so a lexicographic
     clamp is exact.
@@ -2205,9 +2234,36 @@ def _session_bounds(session_iso: str = "") -> tuple[str, str, str]:
             d = date.fromisoformat(session_iso)
         except ValueError:
             d = None
+    # [v2.1.15.7] openai P2 #3 (B3-verified) — Cinzas opens at 13:00
+    # (pre-open 12:45); the morning has no pregão.
+    open_h = (_B3_LATE_OPEN.get(str(session_iso)) or "10:00")
+    if session_iso and session_iso >= _B3_EXT_SESSION_FROM:
+        label = (f"{open_h}–17:55"
+                 + (" · Cinzas" if open_h != "10:00" else ""))
+        return open_h, "18:00", label
+    if open_h != "10:00":
+        # a pre-extension Cinzas: the late open over the historical
+        # close of that date
+        if _us_dst_active(d):
+            return open_h, "18:05", f"{open_h}–18:00 · Cinzas"
+        return open_h, "17:05", f"{open_h}–17:00 · Cinzas"
     if _us_dst_active(d):
         return "10:00", "18:05", "10:00–18:00"
     return "10:00", "17:05", "10:00–17:00"
+
+
+# [v2.1.15.7] openai P2 #3 — B3's special late openings (the session-
+# calendar facts the holiday table cannot express): Quarta-feira de
+# Cinzas opens at 13:00 every covered year (Easter − 46 days).
+_B3_LATE_OPEN: dict[str, str] = {
+    "2024-02-14": "13:00",
+    "2025-03-05": "13:00",
+    "2026-02-18": "13:00",
+    "2027-02-10": "13:00",
+    "2028-03-01": "13:00",
+    "2029-02-14": "13:00",
+    "2030-03-06": "13:00",
+}
 
 
 def intraday_report(scope: str) -> dict[str, Any]:
@@ -2216,14 +2272,16 @@ def intraday_report(scope: str) -> dict[str, Any]:
     svc = portfolio_service()
     snap = svc._snapshot()
     accounts = _scope_accounts(snap, scope)
+    # [v2.1.15.7] openai P3 #7 — the EMPTY books answer the session
+    # clock too (the dot repaints on the 60s refresh whatever the book).
     if not snap["users"]:
-        return {"ok": True, "empty": "no_users"}
+        return _attach_session_clock({"ok": True, "empty": "no_users"})
     if not accounts:
-        return {"ok": True, "empty": "no_accounts"}
+        return _attach_session_clock({"ok": True, "empty": "no_accounts"})
     account_ids = {a["id"] for a in accounts}
     txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
     if not txs:
-        return {"ok": True, "empty": "no_txs"}
+        return _attach_session_clock({"ok": True, "empty": "no_txs"})
 
     # the merged held book (signed qty per ticker)
     held: dict[str, float] = {}
@@ -2236,7 +2294,7 @@ def intraday_report(scope: str) -> dict[str, Any]:
             if abs(p["qty"]) > 1e-9:
                 held[tk] = held.get(tk, 0.0) + p["qty"]
     if not held:
-        return {"ok": True, "empty": "no_txs"}
+        return _attach_session_clock({"ok": True, "empty": "no_txs"})
 
     from data_sources.quotes.live import intraday_series
     syms = [f"{tk}.SA" for tk in sorted(held)] + [_IBOV_SYM, _SP500_SYM]
@@ -2836,18 +2894,22 @@ _B3_HOLIDAYS: dict[int, frozenset[str]] = {
     2029: frozenset(("01-01", "02-12", "02-13", "03-30", "04-21",
                      "05-01", "05-31", "09-07", "10-12", "11-02",
                      "11-15", "11-20", "12-24", "12-25", "12-31")),
-    2030: frozenset(("01-01", "03-04", "03-05", "04-20", "04-21",
+    # [v2.1.15.7] F2 (openai + mistral, Easter-arithmetic verified):
+    # Good Friday 2030 is 04-19 (Easter Sunday = 04-21), not 04-20.
+    2030: frozenset(("01-01", "03-04", "03-05", "04-19", "04-21",
                      "05-01", "06-20", "09-07", "10-12", "11-02",
                      "11-15", "11-20", "12-24", "12-25", "12-31")),
 }
 
 
 _LIVEHIST_MEMO_TTL = 90.0
-_LIVEHIST_MEMO: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+# [v2.1.15.7] the key is (scope, today, store-rev) — see live_history_report
+# (deepseek #3: a mutation busts the memo).
+_LIVEHIST_MEMO: dict[tuple[str, str, int], tuple[float, dict[str, Any]]] = {}
 # [v2.1.15.6] openai P3 #8 — the per-key single-flight locks (one walk
 # per (scope, today); concurrent callers wait and serve the memo the
 # first walker wrote, never a second walk).
-_LIVEHIST_MEMO_LOCKS: dict[tuple[str, str], Any] = {}
+_LIVEHIST_MEMO_LOCKS: dict[tuple[str, str, int], Any] = {}
 
 
 def _b3_holiday(day_iso: str) -> bool | None:
@@ -2888,6 +2950,22 @@ def b3_session_state() -> dict[str, Any]:
     return {"b3_open": is_open, "b3_label": label}
 
 
+def _attach_session_clock(rep: dict[str, Any]) -> dict[str, Any]:
+    """[v2.1.15.7] openai P3 #7 — EVERY envelope answers the session
+    state, including the empty books: the client only repaints the LIVE
+    dot when the response carries b3_open, so an early no_users/
+    no_accounts/no_txs return left a stale dot on the 60s refresh. The
+    clock read is cheap and side-effect free."""
+    try:
+        sess = b3_session_state()
+        rep = dict(rep)
+        rep["b3_open"] = sess["b3_open"]
+        rep["b3_label"] = sess["b3_label"]
+    except Exception:
+        pass
+    return rep
+
+
 def live_history_report(scope: str, force: bool = False) -> dict[str, Any]:
     import threading
     import time as _time
@@ -2903,21 +2981,22 @@ def live_history_report(scope: str, force: bool = False) -> dict[str, Any]:
     _now = brazil_now()
     today_iso = (_now.date() if _now is not None
                  else date.today()).isoformat()
-    memo_key = (scope, today_iso)
+    # [v2.1.15.7] deepseek #3 — THE MEMO BUSTS ON A MUTATION: the key
+    # carries the store's own revision (bumped by every tx/fund/user
+    # create-update-delete), so a fixed transaction NEVER serves the
+    # pre-fix walk for the rest of the 90s TTL — the old (scope, today)
+    # key kept the stale number looking current for up to 90s with the
+    # force=1 escape hatch as the only way out.
+    try:
+        _rev = int(portfolio_service()._snapshot().get("rev") or 0)
+    except Exception:
+        _rev = 0
+    memo_key = (scope, today_iso, _rev)
 
-    def _serve_fresh_clock(rep: dict[str, Any]) -> dict[str, Any]:
-        # [v2.1.15.6] openai P3 #6 — the MEMOIZED clock never serves:
-        # a memo-served payload can carry a b3_open up to 90s old while
-        # the panes refresh every 60s. The clock read is cheap and
-        # side-effect free — every serve answers the state RIGHT NOW.
-        try:
-            sess = b3_session_state()
-            rep = dict(rep)
-            rep["b3_open"] = sess["b3_open"]
-            rep["b3_label"] = sess["b3_label"]
-        except Exception:
-            pass
-        return rep
+    # [v2.1.15.6] openai P3 #6 — the MEMOIZED clock never serves: a
+    # memo-served payload can carry a b3_open up to 90s old while the
+    # panes refresh every 60s. Every serve answers the state RIGHT NOW.
+    _serve_fresh_clock = _attach_session_clock
 
     # [v2.1.15.6] openai P3 #8 — PER-KEY SINGLE-FLIGHT: the memo lookup
     # and write were uncoordinated — two concurrent misses walked the
@@ -2925,10 +3004,17 @@ def live_history_report(scope: str, force: bool = False) -> dict[str, Any]:
     # a forced refresh and overwrite the newer payload. A per-key lock
     # (double-checked) serializes the walks; a waiter serves the first
     # walker's fresh memo instead of re-walking.
+    # [v2.1.15.7] openai P3 #6 — THE FORCED TWIN: a force that WAITED
+    # on the lock serves the walk that finished AFTER it was asked
+    # (entered below) — a double-clicked 🔄 Atualizar no longer runs
+    # two serial full-year walks.
     lock = _LIVEHIST_MEMO_LOCKS.setdefault(memo_key, threading.Lock())
+    entered = _time.monotonic()
     with lock:
-        if not force:
-            hit = _LIVEHIST_MEMO.get(memo_key)
+        hit = _LIVEHIST_MEMO.get(memo_key)
+        if (not force or (hit is not None and hit[0] >= entered)):
+            # non-forced: serve the hot memo; forced: only when a walk
+            # finished after this request was made (the overlap case).
             if hit and _time.monotonic() - hit[0] < _LIVEHIST_MEMO_TTL:
                 return _serve_fresh_clock(hit[1])
         rep = _live_history_walk(scope, today_iso)
@@ -2937,7 +3023,16 @@ def live_history_report(scope: str, force: bool = False) -> dict[str, Any]:
             for k in [k for k, v in _LIVEHIST_MEMO.items()
                       if _time.monotonic() - v[0] > _LIVEHIST_MEMO_TTL]:
                 _LIVEHIST_MEMO.pop(k, None)
-        return rep
+        # [v2.1.15.7] openai P3 #6 — the LOCK registry prunes too (one
+        # lock per (scope, day, rev) leaked otherwise; an idle, unlocked
+        # entry with no hot memo is safe to drop — a fresh request
+        # re-creates its own lock).
+        if len(_LIVEHIST_MEMO_LOCKS) > 24:
+            for k in [k for k, lk in _LIVEHIST_MEMO_LOCKS.items()
+                      if not lk.locked()
+                      and not _LIVEHIST_MEMO.get(k)]:
+                _LIVEHIST_MEMO_LOCKS.pop(k, None)
+        return _serve_fresh_clock(rep)
 
 
 def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
@@ -3039,19 +3134,32 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
                                 if eff > 0 and abs(eff - 1.0) > 1e-9:
                                     m = corp_f.setdefault(tk, {})\
                                         .setdefault(d, {})
-                                    m[round(eff, 9)] = None
+                                    # [v2.1.15.7] mistral F4 / openai #4
+                                    # — the key carries the ACTION: two
+                                    # genuinely different same-date events
+                                    # with the SAME ratio (a split and a
+                                    # bonificação, both ×2) multiply; only
+                                    # the SAME class of event at the same
+                                    # ratio (the two-account duplicate
+                                    # split) folds once.
+                                    m[(round(eff, 9), "rights")] = None
                             else:
                                 corp_guard.setdefault(tk, set()).add(d)
                         elif f > 0 and abs(f - 1.0) > 1e-9:
                             m = corp_f.setdefault(tk, {})\
                                 .setdefault(d, {})
-                            m[round(f, 9)] = None
+                            # [v2.1.15.7] the (factor, action) key — same
+                            # class at the same ratio folds once (the
+                            # duplicated cross-account event), different
+                            # classes multiply.
+                            m[(round(f, 9), action)] = None
                 prev_q = q
     # the per-date product of the DISTINCT factors (the dedup above —
     # openai P1 #1): a single factor maps to itself; two different
-    # events on the same date multiply.
+    # events on the same date multiply. [v2.1.15.7] the keys are
+    # (factor, action) pairs now — the product reads the factor back.
     corp_factors: dict[str, dict[str, float]] = {
-        tk: {d: math.prod(mm) for d, mm in m.items()}
+        tk: {d: math.prod(k[0] for k in mm) for d, mm in m.items()}
         for tk, m in corp_f.items()
     }
 

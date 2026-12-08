@@ -2052,6 +2052,7 @@ class HomeService:
     def _star_cards(self, star_keys: list[str],
                     quotes: dict | None,
                     live_map: dict[str, dict[str, Any]] | None = None,
+                    session_date: str = "",
                     ) -> list[dict[str, Any]]:
         """One card per starred account — the header's day gain + every
         held ticker's live quote (price pill + signed % + position),
@@ -2063,7 +2064,11 @@ class HomeService:
         "hoje" used to sum live rows (today's session) with EOD rows
         (the last two synced pregões — yesterday's gain); when any
         row is live-served the header reads the LIVE rows only and
-        the subtitle names the partial read."""
+        the subtitle names the partial read.
+        [v2.1.15.7] deepseek #4 — a FULLY-EOD book (a weekend, an
+        outage) names the SESSION the gain belongs to
+        ("08/12 · fechamento") instead of a "hoje" that lies by a
+        day; the label rides gain_lbl."""
         from webui.services.portfolio import portfolio_service
         svc = portfolio_service()
         snap = svc._snapshot()
@@ -2193,6 +2198,15 @@ class HomeService:
             n_live = sum(1 for it in items if it["live"])
             n_stale = sum(1 for it in items if it["stale"] and
                            not it["live"])
+            # [v2.1.15.7] deepseek #4 — the ZERO-live book's header
+            # names its session ("08/12 · fechamento"), never a
+            # "hoje" carrying yesterday's move; any live row keeps
+            # the honest "hoje".
+            gain_lbl = "hoje"
+            if not n_live:
+                _d = str(session_date or "")[:10]
+                gain_lbl = (f"{_d[8:10]}/{_d[5:7]} · fechamento"
+                            if len(_d) == 10 else "fechamento")
             card.update({
                 "items": items,
                 "gain_brl": _signed_brl(gain) if complete else None,
@@ -2202,6 +2216,7 @@ class HomeService:
                 "day_complete": complete,
                 "live_n": n_live,
                 "live_m": len(items),
+                "gain_lbl": gain_lbl,
             })
             # [v2.1.15.5] the subtitle reads the COVERAGE only — the
             # day gain lives in its own colored header strip (the
@@ -4312,7 +4327,9 @@ class HomeService:
                                # [v2.1.15.5] the ⭐ family's own slice
                                # (renderHome keys them star:{id}).
                                "star_cards": (self._star_cards(
-                                   star_keys, quotes, live_map)
+                                   star_keys, quotes, live_map,
+                                   session_date=snap.get("session_date")
+                                   or "")
                                    if star_keys else []),
                                "star_catalog": self._star_catalog(),
                                "card_catalog": [{"key": k, "title": t}

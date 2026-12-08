@@ -160,9 +160,12 @@ INVENTORY: dict[str, set[str]] = {
                      "webui.services.valuation"},
     # [v2.0.10] freshness.py joins (the UTC→local sync stamp reads
     # _parse_sync_ts from the house parser).
+    # [v2.1.15.7] routes/sync.py joins (the Último Sync column formats
+    # through the same parser — one clock for staleness and display).
     "skills._base.sync_guard": {"webui.services.freshness",
                                 "webui.services.preflight",
-                                "webui.services.sync"},
+                                "webui.services.sync",
+                                "webui.routes.sync"},
     "skills._colors.divyield": {"webui.services.comparison",
                                "webui.services.historical",
                                # [v2.0.19] the YOC 12m / DY 12m chips

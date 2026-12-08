@@ -1334,11 +1334,15 @@ class OptionsService:
             {
                 "type": "bar",
                 "data": {"labels": labels, "datasets": [
-                    {"label": "Séries Calls", "type": "bar",
+                    # [v2.1.15.7] the user's rename: "séries calls and
+                    # séries puts, to just Puts and Calls" — the legend
+                    # carries the short names (the description keeps
+                    # the full "nº de séries" read).
+                    {"label": "Calls", "type": "bar",
                      "data": [r["call_count"] for r in rows],
                      "backgroundColor": _COLOR_COUNT_CALL,
                      "yAxisID": "y", "order": 4, "borderWidth": 0},
-                    {"label": "Séries Puts", "type": "line",
+                    {"label": "Puts", "type": "line",
                      "data": [r["put_count"] for r in rows],
                      "stepped": True, "fill": True,
                      "borderColor": _COLOR_COUNT_PUT,
@@ -1377,6 +1381,10 @@ class OptionsService:
             ),
         )
         sec1["price_range_selector"] = True
+        # [v2.1.15.7] +50% taller (the user's ask — the fin-charts-grid
+        # default 250px → 375px, the same ask the Ações evolution charts
+        # got in v2.0.10).
+        sec1["chart_height"] = 375
         sections.append(sec1)
 
         # ── chart 2 [v2.1.10 → v2.1.11 → v2.1.12]: the workbook's RATIO
@@ -1435,12 +1443,34 @@ class OptionsService:
                 "PMC calls − PMC puts)."
             ),
         ))
+        # [v2.1.15.7] the user's ask: "add period selection like on
+        # Strike médio composto × Cotação — chart" — the same
+        # client-side Tudo/10A/…/1M bar (the labels are ISO dates, the
+        # slicer reads them natively) + the same +50% height.
+        sections[-1]["price_range_selector"] = True
+        sections[-1]["chart_height"] = 375
 
         # ── the histórico table (newest first, sortable) ──────────────
+        # [v2.1.15.7] TWO CELL CONTRACTS JOIN (the user's asks):
+        # (a) the DATA column carries, under each date, the day's n of
+        #     CALLS (green) and n of PUTS (red) — the opcounts cell;
+        # (b) the BANDA ±2σ column folds UB · LB onto two wrapped
+        #     lines — the old single nowrap "30,70 · 28,30" cell was the
+        #     widest on the table and pushed itself (and the page's
+        #     right edge) out of the viewport.
         hist_rows = []
         for r in reversed(rows):
             hist_rows.append([
-                _fmt_date(r["date"]),
+                {
+                    "text": _fmt_date(r["date"]),
+                    "sort": r["date"],
+                    "opcounts": {"calls": format_int(r["call_count"]),
+                                 "puts": format_int(r["put_count"])},
+                    "tooltip": (
+                        f"{_fmt_date(r['date'])} — {r['call_count']} "
+                        f"séries de calls e {r['put_count']} de puts "
+                        "com posição aberta neste snapshot."),
+                },
                 format_brl(r["close"]) if r["close"] else "-",
                 format_int(r["call_count"]),
                 format_brl(r["call_pmc"]) if r["call_pmc"] else "-",
@@ -1448,7 +1478,15 @@ class OptionsService:
                 format_brl(r["put_pmc"]) if r["put_pmc"] else "-",
                 format_value(r["ratio"], "ratio"),
                 format_brl(r["diff"]) if r["diff"] is not None else "-",
-                (format_brl(r["ub"]) + " · " + format_brl(r["lb"]))
+                {
+                    "lines": [f"UB {format_brl(r['ub'])}",
+                              f"LB {format_brl(r['lb'])}"],
+                    "tooltip": ("Banda ±2σ: média dos últimos 20 "
+                                "fechamentos ± 2 desvios-padrão "
+                                "(populacional) — UB = média + 2σ, "
+                                "LB = média − 2σ (a planilha original "
+                                "AV/SD/UB/LB)."),
+                }
                 if r["ub"] is not None else "-",
             ])
         tbl = table_section(
@@ -1459,10 +1497,13 @@ class OptionsService:
             hist_rows,
             description=(
                 "Uma linha por dia de snapshot no derivatives.db (mais "
-                "recentes primeiro). Strike (C) = strike médio COMPOSTO "
+                "recentes primeiro); a coluna Data carrega embaixo de "
+                "cada data o nº de séries de CALLS (verde) e de PUTS "
+                "(vermelho) do dia. Strike (C) = strike médio COMPOSTO "
                 "— Σ(strike × posições) / Σ(posições); Razão = nº de "
                 "séries calls / puts; Banda = média 20 pregões ± 2 "
-                "desvios (UB · LB). Clique nos cabeçalhos para ordenar."
+                "desvios (UB · LB, em duas linhas). Clique nos "
+                "cabeçalhos para ordenar."
                 + (" " + note if note else "")
             ),
         )
