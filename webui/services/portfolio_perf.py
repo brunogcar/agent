@@ -539,6 +539,17 @@ def cash_ledger(scope: str, offline: bool = False,
               "buys": 0.0, "sells": 0.0}
     acc_cash: dict[str, float] = {}          # account → running balance
     acc_points: dict[str, list[tuple[str, float]]] = {}
+    # [v2.2.0.1] THE AUDIT EVENTS — every line of the walk (aportes,
+    # retiradas, implicit fills, proventos, compras, vendas) with the
+    # consolidated running saldo after each. The user's report ("i
+    # deleted a double transaction ... it adds funds to my account but
+    # it doesnt show the credit on caixa or anywhere"): the Movimentações
+    # table lists only the explicit fund CRUD, so a buy's deletion moved
+    # the saldo with NO visible line to reconcile against the broker.
+    # The ledger the 💰 Caixa view renders below the movements now shows
+    # every credit/debit — the implicit aportes BADGED as such.
+    events: list[dict[str, Any]] = []
+    _run = 0.0
     for d, amt, kind, acc_id in movs:
         cash = acc_cash.get(acc_id, 0.0)
         if amt < 0 and kind == "buy" and cash + amt < 0.0:
@@ -547,9 +558,18 @@ def cash_ledger(scope: str, offline: bool = False,
             implicit_by_acc[f"{d}|{acc_id}"] = \
                 implicit_by_acc.get(f"{d}|{acc_id}", 0.0) + fill
             cash += fill
+            _run += fill
+            events.append({"date": d, "kind": "implicit",
+                           "amount": round(fill, 2),
+                           "account_id": acc_id,
+                           "balance": round(_run, 2)})
         cash += amt
         acc_cash[acc_id] = cash
         acc_points.setdefault(acc_id, []).append((d, round(cash, 2)))
+        _run += amt
+        events.append({"date": d, "kind": kind, "amount": round(amt, 2),
+                       "account_id": acc_id,
+                       "balance": round(_run, 2)})
         if kind == "deposit":
             totals["deposits"] += amt
         elif kind == "withdraw":
@@ -617,6 +637,10 @@ def cash_ledger(scope: str, offline: bool = False,
         "implicit_by_account": {k: round(v, 2) for k, v in
                                  sorted(implicit_by_acc.items())},
         "implicit_total": round(sum(implicit.values()), 2),
+        # [v2.2.0.1] the audit ledger — every walk line, chronological,
+        # with the consolidated running saldo after each (the implicit
+        # fills included, kind "implicit").
+        "events": events,
         "dividends_meta": div_meta,
         "first_date": movs[0][0] if movs else None,
     }
@@ -662,6 +686,19 @@ def funds_report(scope: str) -> dict[str, Any]:
          "tooltip": "O custo total das compras (incluindo taxas)."},
         {"label": "Vendas", "value": _brl2(t["sells"]),
          "tooltip": "O produto total das vendas (já líquido de taxas)."},
+        # [v2.2.0.1] THE AUDIT TWIN — the implicit total was in the
+        # payload (implicit_total_br) but rendered NOWHERE: a book with
+        # an uncovered buy "invented" aporte money that only moved the
+        # saldo, with no line to reconcile ("it doesnt show the credit
+        # on caixa or anywhere"). The KPI names the number; the 📖
+        # Livro de caixa below lists every line.
+        {"label": "Aportes implícitos", "value": _brl2(led["implicit_total"]),
+         "tooltip": "O total que o caixa INVENTOU para cobrir compras "
+                    "sem saldo na data — cada linha aparece no 📖 Livro "
+                    "de caixa abaixo, na própria data. Um aporte "
+                    "explícito registrado na data certa substitui a "
+                    "linha implícita (é só registrar o aporte de "
+                    "verdade)."},
     ]
     notes = [
         "O caixa alimenta o Retorno total (TWR + proventos) da aba 📈 "
@@ -680,11 +717,39 @@ def funds_report(scope: str) -> dict[str, Any]:
     if led["balance_today"] < 0:
         notes.append("⚠️ Saldo NEGATIVO — há retirada maior que o caixa; "
                      "confira as movimentações.")
+    # [v2.2.0.1] THE AUDIT LEDGER — every line of the walk as a display
+    # row (newest first, the movements table's own convention), with the
+    # running consolidated saldo after each. This is the surface the
+    # deleted-a-transaction story was missing: the saldo moved with no
+    # visible line; now every credit/debit (buys, sells, dividends and
+    # the implicit fills included) is one auditable line.
+    _LEDGER_KINDS = {
+        "deposit": ("➕ Aporte", "dep"),
+        "withdraw": ("➖ Retirada", "wd"),
+        "implicit": ("➕ Aporte implícito", "imp"),
+        "dividend": ("💸 Provento", "div"),
+        "buy": ("🛒 Compra", "buy"),
+        "sell": ("💰 Venda", "sell"),
+    }
+    ledger = []
+    for ev in led["events"]:
+        label, k = _LEDGER_KINDS.get(ev["kind"], (ev["kind"], ev["kind"]))
+        ledger.append({
+            "date": ev["date"], "date_br": _fmt_date(ev["date"]),
+            "kind": k, "label": label,
+            "amount": ev["amount"], "amount_br": _brl2(ev["amount"]),
+            "balance": ev["balance"],
+            "balance_br": (_brl2(ev["balance"])
+                           if ev["balance"] is not None else "—"),
+            "account_id": ev["account_id"],
+        })
+    ledger.reverse()  # newest first
     return {
         "ok": True,
         "empty": None,
         "kpis": kpis,
         "movements": movs,
+        "ledger": ledger,
         "implicit_total_br": _brl2(led["implicit_total"]),
         "notes": notes,
     }
@@ -2172,6 +2237,90 @@ def _bps_br(v: float | None) -> str:
     return fmt_num(v, decimals=1) + " bps"
 
 
+def _fees_recognized(acc_txs: list[dict]) -> float:
+    """[v2.2.0.1] openai F4 — the fees actually RECOGNIZED in realized
+    P&L: every sell fee + the buy-fee share of the FIFO lots the sells
+    consumed + the covered share of a buy that closes a short (the
+    engine's own fee-split flip rule). A buy fee on a still-OPEN
+    position is capitalized in the PM — it has NOT yet reached the
+    realized P&L, so it must NOT be in the "Impacto no realizado"
+    numerator (the old total-fees read claimed open-position fees as
+    consumed profit: a 71,30 realized with a 5,70 total read 7,99%
+    when the true consumed portion was 3,70 → 5,19%).
+
+    A fee-side mirror of the replay engine's own walk (the same
+    _tx_order_key order, the same corp-action rebases): FIFO lots of
+    [qty, fee]; sells consume the covered portion; the pure-short-open
+    convention books the WHOLE sell fee.
+    """
+    from webui.services.portfolio import PortfolioService
+    lots: dict[str, list[list[float]]] = {}
+    qty: dict[str, float] = {}
+    rec = 0.0
+    for t in sorted(acc_txs, key=PortfolioService._tx_order_key):
+        tk = (t.get("ticker") or "").upper()
+        typ = t.get("type")
+        if typ == "corp":
+            action = t.get("action")
+            f = float(t.get("factor") or 1.0)
+            if action == "inplit":
+                nt = (t.get("new_ticker") or "").strip().upper()
+                if nt and nt != tk:
+                    lots.setdefault(nt, []).extend(lots.pop(tk, []))
+                    qty[nt] = qty.get(nt, 0.0) + qty.pop(tk, 0.0)
+                    tk = nt
+            if action == "rights":
+                q = float(t.get("quantity") or 0.0)
+                if q > 0 and qty.get(tk, 0.0) >= -1e-9:
+                    lots.setdefault(tk, []).append([q, 0.0])
+                    qty[tk] = qty.get(tk, 0.0) + q
+                continue
+            if f > 0 and abs(qty.get(tk, 0.0)) > 1e-9:
+                for lot in lots.get(tk, []):
+                    lot[0] *= f
+                qty[tk] = qty.get(tk, 0.0) * f
+            continue
+        if typ not in ("buy", "sell"):
+            continue
+        q = float(t.get("quantity") or 0.0)
+        fees = float(t.get("fees") or 0.0)
+        pos = qty.get(tk, 0.0)
+        if typ == "buy":
+            if pos >= -1e-9:
+                lots.setdefault(tk, []).append([q, fees])
+            else:
+                covered = min(q, -pos)
+                fee_cov = fees * (covered / q) if q > 0 else fees
+                rec += fee_cov          # the short-cover's fee share
+                excess = q - covered
+                if excess > 1e-9:
+                    lots.setdefault(tk, []).append(
+                        [excess, fees - fee_cov])
+            qty[tk] = pos + q
+        else:
+            covered = min(q, max(pos, 0.0))
+            left = covered
+            book = lots.setdefault(tk, [])
+            while left > 1e-9 and book:
+                lot = book[0]
+                take = min(lot[0], left)
+                if lot[0] > 1e-9:
+                    share = lot[1] * (take / lot[0])
+                    rec += share         # the sold lots' buy-fee share
+                    lot[1] -= share
+                    lot[0] -= take
+                else:
+                    # a zero-qty lot (rights residue) — drop it
+                    book.pop(0)
+                    continue
+                if lot[0] <= 1e-9:
+                    book.pop(0)
+                left -= take
+            rec += fees                  # every sell fee, whole
+            qty[tk] = pos - q
+    return round(rec, 2)
+
+
 def fees_report(scope: str) -> dict[str, Any]:
     """The 💸 Taxas subtab of 📈 Evolução — the roadmap's fee-drag
     analyzer: fees per broker/account and per month, the fees ÷
@@ -2214,6 +2363,11 @@ def fees_report(scope: str) -> dict[str, Any]:
         a["realized"] += math.fsum(
             p["realized"] for p in
             svc._replay_for(acc["id"], acc_txs)[0].values())
+        # [v2.2.0.1] openai F4 — the fees the realized P&L actually
+        # consumed (sell fees + the SOLD lots' buy-fee share): the
+        # honest Impacto numerator. The open positions' buy fees stay
+        # capitalized in the PM and out of this number.
+        a["fees_rec"] = _fees_recognized(acc_txs)
         for t in acc_txs:
             if t.get("type") not in ("buy", "sell"):
                 continue
@@ -2236,6 +2390,10 @@ def fees_report(scope: str) -> dict[str, Any]:
     total_volume = math.fsum(a["volume"] for a in per_acc.values())
     total_realized = math.fsum(a["realized"] for a in per_acc.values())
     total_bps = _bps(total_fees, total_volume)
+    # [v2.2.0.1] openai F4 — the recognized twin (the Impacto
+    # numerator): sell fees + the SOLD lots' buy fees. The difference
+    # vs total_fees is exactly the open positions' capitalized buy fees.
+    total_fees_rec = math.fsum(a["fees_rec"] for a in per_acc.values())
 
     # ── the KPI strip ──
     kpis: list[dict[str, Any]] = [
@@ -2256,13 +2414,23 @@ def fees_report(scope: str) -> dict[str, Any]:
         # accounts) while the value itself already carried the
         # zero-denominator fallback. A stable KPI schema beats a
         # disappearing card — "—" is the honest zero-realized read.
+        # [v2.2.0.1] openai F4 — THE NUMERATOR IS THE FEES ALREADY
+        # RECOGNIZED in the realized P&L (sell fees + the SOLD lots'
+        # buy fees), not the TOTAL: a buy fee capitalized in an open
+        # position's PM has not consumed any realized profit yet. The
+        # open positions' fees read below (the delta to Taxas pagas).
         {"label": "Impacto no realizado",
-         "value": (_pct(total_fees / abs(total_realized))
+         "value": (_pct(total_fees_rec / abs(total_realized))
                    if abs(total_realized) > 1e-9 else "—"),
-         "tooltip": "Taxas totais ÷ resultado realizado absoluto — "
-                    "quanto do que você lucrou (ou perdeu) nas vendas "
-                    "foi consumido pelo custo de operar. Sem vendas "
-                    "realizadas no escopo, lê — (não há denominador)."},
+         "tooltip": "Taxas JÁ RECONHECIDAS no resultado realizado (taxas "
+                    "de venda + a fatia das compras dos lotes vendidos) "
+                    "÷ resultado realizado absoluto — o pedaço do lucro "
+                    "das vendas que o custo de operar já consumiu. As "
+                    "taxas de compra dos lotes AINDA ABERTOS seguem "
+                    "capitalizadas no PM (ainda não consumiram lucro). "
+                    f"Reconhecidas: {_brl(total_fees_rec)} de "
+                    f"{_brl(total_fees)} pagas. Sem vendas realizadas no "
+                    "escopo, lê — (não há denominador)."},
     ]
     worst = max(per_month.items(), key=lambda kv: kv[1]["fees"],
                 default=None)
@@ -2277,7 +2445,10 @@ def fees_report(scope: str) -> dict[str, Any]:
     acc_rows: list[list[Any]] = []
     for a in sorted(per_acc.values(), key=lambda x: -x["fees"]):
         bps = _bps(a["fees"], a["volume"])
-        impact = (a["fees"] / abs(a["realized"])
+        # [v2.2.0.1] openai F4 — the account's own recognized fees are
+        # the Impacto numerator (the PM-capitalized open-position fees
+        # stay out).
+        impact = (a["fees_rec"] / abs(a["realized"])
                   if abs(a["realized"]) > 1e-9 else None)
         acc_rows.append([
             a["label"],
@@ -2305,8 +2476,9 @@ def fees_report(scope: str) -> dict[str, Any]:
                         "Taxas daqui: seria contar duas vezes.",
              "center": True},
             {"text": _pct(impact) or "—",
-             "tooltip": "Taxas ÷ |resultado realizado| da conta — sem "
-                        "vendas realizadas lê —.",
+             "tooltip": "Taxas já reconhecidas no realizado da conta "
+                        "(venda + lotes vendidos) ÷ |resultado "
+                        "realizado| — sem vendas realizadas lê —.",
              "center": True},
         ])
     acc_sec = table_section(
@@ -2317,8 +2489,9 @@ def fees_report(scope: str) -> dict[str, Any]:
         description=(
             "Uma linha por conta no escopo (corretora · usuário · "
             "conta). Custo médio = taxas ÷ volume, em bps; Impacto = "
-            "taxas ÷ resultado realizado absoluto — o pedaço do lucro "
-            "das vendas que o custo de operar consumiu. O resultado "
+            "taxas JÁ RECONHECIDAS no resultado realizado (vendas + a "
+            "fatia dos lotes vendidos) ÷ resultado realizado absoluto "
+            "— as compras ainda abertas seguem no PM. O resultado "
             "realizado já vem LÍQUIDO das taxas de venda (não subtraia "
             "a coluna Taxas de novo)."))
     acc_sec["sortable"] = True
@@ -3790,6 +3963,53 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
     ibov_eod, ibov_ok = _bench_eod("BOVA11")
     sp_eod, sp_ok = _bench_eod("IVVB11")
 
+    # [v2.2.0.1] claude #1 — THE TAIL READS ITS OWN INSTRUMENTS: the
+    # EOD twins ride BOVA11/IVVB11 (the B3 ETFs, in REAIS), but the
+    # tail read the Diário's own ^BVSP/^GSPC datasets — the RAW
+    # indexes, with ^GSPC in DOLLARS and no FX — so the S&P twin's
+    # final point jumped by the day's USD/BRL move (and the IBOV twin
+    # by the ETF-vs-index tracking error): the twin CHANGED DEFINITION
+    # on its last point. The tail now fetches the SAME ETFs' live
+    # series and books (ETF return) × the book value at the previous
+    # pregão — one instrument, one definition, start to end.
+    if tail_rides:
+        try:
+            from data_sources.quotes.live import \
+                intraday_series as _tail_is
+            _et = (_tail_is(["BOVA11.SA", "IVVB11.SA"],
+                            interval="15m").get("series") or {})
+
+            def _etf_tail(sym_sa: str) -> float | None:
+                s = _et.get(sym_sa) or {}
+                if s.get("date") != today:   # a stale range=1d series
+                    return None               # never serves today's point
+                closes = s.get("closes") or []
+                if not closes:
+                    return None
+                try:
+                    c = float(closes[-1])
+                    p = float(s.get("prev_close"))
+                except (TypeError, ValueError):
+                    return None
+                if not (math.isfinite(p) and p > 0.0):
+                    return None
+                # the applied-gain basis: the book's value at the LAST
+                # completed pregão (the same prev_val the EOD walk
+                # books against).
+                v = _val_at(labels[-1]) if labels else None
+                if v is None or v <= 0.0:
+                    return None
+                return round(v * (c / p - 1.0), 2)
+
+            _tb = _etf_tail("BOVA11.SA")
+            _ts = _etf_tail("IVVB11.SA")
+            if _tb is not None:
+                today_ibov = _tb
+            if _ts is not None:
+                today_sp = _ts
+        except Exception:
+            pass  # the intraday datasets stay as the honest fallback
+
     # the LIVE tail slots (all three twins together — the Diário's own
     # final readings for today).
     if tail_rides:
@@ -3914,7 +4134,28 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
         "pregões do mês corrente. Proventos e caixa ficam fora desta "
         "leitura (o ganho do dia é o do PREÇO das posições, como no "
         "Diário).",
+        # [v2.2.0.1] claude #5 — THE GAIN BOOKING'S OWN OMISSIONS, named
+        # where the curve reads: the gain is booked only while a
+        # position is OPEN at the close (a position SOLD today books
+        # nothing for today's move; a position BOUGHT today is credited
+        # with the whole day's move from the previous close) — the
+        # cumulative curve is a PRICE read, not the total return.
+        "Como o ganho é lançado: só posições ABERTAS no fechamento "
+        "ganham o ponto do dia (uma venda no dia D não conta a variação "
+        "de D; uma compra em D já conta o dia INTEIRO desde o "
+        "fechamento anterior) — a curva é a leitura de PREÇO, não o "
+        "retorno total.",
     ]
+    # [v2.2.0.1] claude #2 — A NET-SHORT/FLAT BOOK gets an honest twin
+    # note instead of a silently-flat curve: the applied twins read 0
+    # on the days the book's value is ≤ 0 (nothing applied), while the
+    # Carteira line can still move.
+    if any((v is not None and v <= 0.0)
+           for v in val_by_date.values()):
+        notes.append("⚠️ Em dias com patrimônio ≤ 0 (livro zerado ou "
+                     "vendido a descoberto), os gêmeos aplicados leem 0 "
+                     "— nada estava aplicado — enquanto a linha da "
+                     "Carteira pode se mover.")
     if tail_rides:
         notes.append("O último ponto é o pregão de HOJE ao vivo (a "
                      "leitura do Diário agora) — muda até o fechamento; "

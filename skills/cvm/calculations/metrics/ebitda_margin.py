@@ -25,7 +25,12 @@ from skills.cvm.calculations.periods_helpers import lookup_lte
 
 
 def ebitda_margin_at(company: str, date: str) -> float | None:
-    """EBITDA Margin = (EBIT + D&A) / Revenue."""
+    """EBITDA Margin = (EBIT + D&A) / Revenue.
+
+    [v2.2.0.1] SIGN-CARRYING FIX (see roe.py's note): a negative
+    EBITDA margin is a REAL number (operating cash burn before D&A
+    -- the Financeiro tab shows it). Guard on the denominator only.
+    """
     ebit = ebit_at(company, date)
     if ebit is None:
         return None
@@ -33,8 +38,6 @@ def ebitda_margin_at(company: str, date: str) -> float | None:
     if da is None:
         return None
     ebitda = ebit + da
-    if ebitda <= 0:
-        return None
     revenue = revenue_at(company, date)
     if revenue is None or revenue <= 0:
         return None
@@ -67,8 +70,9 @@ def ebitda_margin_history(company: str, date_from: str, date_to: str) -> list[di
         if ttm_ebit is not None and ttm_da is not None:
             ebitda = ttm_ebit + ttm_da
         ebitda_margin = None
-        if (ebitda is not None and ebitda > 0
-            and ttm_rev is not None and ttm_rev > 0):
+        # [v2.2.0.1] sign carries -- only the revenue guard stays.
+        if (ebitda is not None
+                and ttm_rev is not None and ttm_rev > 0):
             ebitda_margin = ebitda / ttm_rev
         result.append({"date": date, "ebitda_margin": ebitda_margin,
                         "ttm_ebit": ttm_ebit, "ttm_da": ttm_da, "ttm_rev": ttm_rev})

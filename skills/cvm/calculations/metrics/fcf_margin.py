@@ -75,7 +75,9 @@ def fcf_margin_at(company: str, date: str) -> float | None:
         - Revenue is missing or <= 0 (denominator guard)
     """
     fcf, _resolved_date = _resolve_fcf(company, date)
-    if fcf is None or fcf <= 0:
+    # [v2.2.0.1] sign-carrying fix (see roe.py's note) -- negative FCF
+    # is a real margin (the company burns cash). Guard: denominator.
+    if fcf is None:
         return None  # Misaligned periods OR non-positive FCF -> meaningless
 
     revenue = revenue_at(company, date)
@@ -129,8 +131,9 @@ def fcf_margin_history(company: str, date_from: str, date_to: str) -> list[dict]
             fcf = ttm_fco + ttm_fci
 
         fcf_margin = None
-        if (fcf is not None and fcf > 0
-            and ttm_rev is not None and ttm_rev > 0):
+        # [v2.2.0.1] sign carries -- only the revenue guard stays.
+        if (fcf is not None
+                and ttm_rev is not None and ttm_rev > 0):
             fcf_margin = fcf / ttm_rev
 
         result.append({

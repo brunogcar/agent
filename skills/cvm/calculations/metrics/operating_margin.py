@@ -46,7 +46,9 @@ def operating_margin_at(company: str, date: str) -> float | None:
         - revenue is None or <= 0 (zero revenue)
     """
     ebit = ebit_at(company, date)
-    if ebit is None or ebit <= 0:
+    # [v2.2.0.1] sign-carrying fix (see roe.py's note) -- negative EBIT
+    # is a real operating margin (operating losses). Guard: denominator.
+    if ebit is None:
         return None
 
     revenue = revenue_at(company, date)
@@ -97,8 +99,9 @@ def operating_margin_history(company: str, date_from: str, date_to: str) -> list
         ttm_rev = lookup_lte(rev_periods, date, "ttm_rev")
 
         operating_margin = None
-        if (ttm_ebit is not None and ttm_ebit > 0
-            and ttm_rev is not None and ttm_rev > 0):
+        # [v2.2.0.1] sign carries -- only the revenue guard stays.
+        if (ttm_ebit is not None
+                and ttm_rev is not None and ttm_rev > 0):
             operating_margin = ttm_ebit / ttm_rev
 
         result.append({

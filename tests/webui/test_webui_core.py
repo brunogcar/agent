@@ -472,3 +472,84 @@ def test_contract_v220_heat_null_class():
           "rows": [["jan", {"text": "s.d.", "cls": "heat-null",
                             "tooltip": "sem observação"}]]}
     assert validate_section(ok) == []
+
+
+def test_contract_v2201_the_residual_shapes():
+    """[v2.2.0.1] openai F2's residuals — the cell vocabulary the
+    renderer executes but the validator never shape-checked: `payers`
+    (forEach + p.tk/p.dpa/p.val_br reads), `rs` (the drift checkbox's
+    key/tk/on), `delta.dir` (paints green ONLY on the exact number 1),
+    the lines/band ELEMENTS (an object element rendered "[object
+    Object]"), and F5's backslash link bypass (browsers read "/\\evil"
+    as "//evil" — an open origin the "//" rejection never caught)."""
+    from webui.adapters.contract import validate_section
+
+    # payers as a NON-LIST — the renderer's .forEach would throw
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x", "payers": "PETR4"}]]}
+    assert validate_section(bad)
+    # a NULL payer element — p.tk throws client-side
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x", "payers": [None]}]]}
+    assert validate_section(bad)
+    # a valid payers stack passes
+    ok = {"type": "table", "columns": ["A"],
+          "rows": [[{"text": "x", "payers": [
+              {"tk": "PETR4", "val_br": "R$ 1,00",
+               "dpa": {"bg": "#fff", "color": "#000", "range": "r"}}]}]]}
+    assert validate_section(ok) == []
+
+    # rs must be {key, tk, on} — a malformed shape renders a dead box
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x", "rs": {"key": 1}}]]}
+    assert validate_section(bad)
+    ok = {"type": "table", "columns": ["A"],
+          "rows": [[{"text": "x", "rs": {"key": "i", "tk": "PETR4",
+                                         "on": True}}]]}
+    assert validate_section(ok) == []
+
+    # delta.dir must be exactly 1 or -1 (the renderer's === 1 green
+    # read; a "1" string painted red silently)
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "5", "delta": {"text": "+3", "dir": "1"}}]]}
+    assert validate_section(bad)
+    ok = {"type": "table", "columns": ["A"],
+          "rows": [[{"text": "5", "delta": {"text": "+3", "dir": 1}}]]}
+    assert validate_section(ok) == []
+
+    # lines/band ELEMENTS must be strings ([object Object] otherwise)
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x", "lines": [{"a": 1}]}]]}
+    assert validate_section(bad)
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x", "band": [42]}]]}
+    assert validate_section(bad)
+
+    # F5 — THE BACKSLASH BYPASS: browsers normalize "/\evil.example"
+    # to "//evil.example" in special schemes; the validator rejects
+    # backslashes outright before the // test ever runs
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x", "link": "/\\evil.example/p"}]]}
+    issues = validate_section(bad)
+    assert issues and any("backslash" in i for i in issues)
+
+
+def test_contract_v2201_heat_cell_shape():
+    """[v2.2.0.1] THE HEAT CELL (the opções spreadsheet conditional
+    format): {text, heat: {bg, color}} — a malformed hex or a non-dict
+    heat degrades loudly, a valid one passes; the vocabulary accepts
+    the key."""
+    from webui.adapters.contract import validate_section
+
+    ok = {"type": "table", "columns": ["A"],
+          "rows": [[{"text": "1.234", "tooltip": "Faixa da coluna…",
+                     "heat": {"bg": "#ea9999", "color": "#1f2937"}}]]}
+    assert validate_section(ok) == []
+    # heat as a string — the renderer must never style="undefined"
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x", "heat": "#fff"}]]}
+    assert validate_section(bad)
+    # a non-string bg
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x", "heat": {"bg": None, "color": "#000"}}]]}
+    assert validate_section(bad)

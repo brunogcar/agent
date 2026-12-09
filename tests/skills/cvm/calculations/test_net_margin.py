@@ -20,10 +20,12 @@ class TestNetMargin:
         monkeypatch.setattr("skills.cvm.calculations.metrics.net_margin.revenue_at", lambda c, d: 280e9)
         assert nm_metric.net_margin_at("PETR4", "2024-06-30") == pytest.approx(0.25, rel=1e-3)
 
-    def test_negative_earnings_none(self, monkeypatch):
+    def test_negative_earnings_carries_sign(self, monkeypatch):
+        """[v2.2.0.1] A negative net margin is a REAL number (the RAPT4
+        fix — the Financeiro tab shows it; the guard is the denominator)."""
         monkeypatch.setattr("skills.cvm.calculations.metrics.net_margin.ttm_earnings_at", lambda c, d: -10e9)
         monkeypatch.setattr("skills.cvm.calculations.metrics.net_margin.revenue_at", lambda c, d: 280e9)
-        assert nm_metric.net_margin_at("PETR4", "2024-06-30") is None
+        assert nm_metric.net_margin_at("PETR4", "2024-06-30") == (-10e9 / 280e9)
 
     def test_missing_revenue_none(self, monkeypatch):
         monkeypatch.setattr("skills.cvm.calculations.metrics.net_margin.ttm_earnings_at", lambda c, d: 70e9)

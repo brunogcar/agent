@@ -42,11 +42,15 @@ def gross_margin_at(company: str, date: str) -> float | None:
 
     Returns:
         Gross Margin as a fraction (0.35 = 35%), or None if:
-        - gross_profit is None or <= 0 (negative gross profit)
+        - gross_profit is None (no statement data)
         - revenue is None or <= 0 (zero revenue)
+
+    [v2.2.0.1] SIGN-CARRYING FIX (see roe.py's note): negative gross
+    profit is a REAL margin (COGS above revenue). Guard on the
+    denominator only.
     """
     gross_profit = gross_profit_at(company, date)
-    if gross_profit is None or gross_profit <= 0:
+    if gross_profit is None:
         return None
 
     revenue = revenue_at(company, date)
@@ -97,8 +101,9 @@ def gross_margin_history(company: str, date_from: str, date_to: str) -> list[dic
         ttm_rev = lookup_lte(rev_periods, date, "ttm_rev")
 
         gross_margin = None
-        if (ttm_gp is not None and ttm_gp > 0
-            and ttm_rev is not None and ttm_rev > 0):
+        # [v2.2.0.1] sign carries -- only the revenue guard stays.
+        if (ttm_gp is not None
+                and ttm_rev is not None and ttm_rev > 0):
             gross_margin = ttm_gp / ttm_rev
 
         result.append({

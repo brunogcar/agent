@@ -210,8 +210,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=148" in _BASE
-    assert "app.css?v=148" in _BASE
+    assert "app.js?v=149" in _BASE
+    assert "app.css?v=149" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -245,8 +245,39 @@ def test_roadmap_honest_state():
                  "The Diário walk",
                  "B3 index exposure",
                  "DRIP",
-                 "Passive-income goal",
                  "Thesis notes per position"):
+        assert item in _ROADMAP, f"{item} lost from the roadmap"
+    # [v2.2.0.1] the passive-income goal SHIPPED (v2.1.10: settings key
+    # + the 🪙 Proventos progress bar — live since then); the restored
+    # roadmap is open work only, so it correctly leaves.
+    assert "Passive-income goal" not in _ROADMAP, \
+        "shipped at v2.1.10 — belongs in the CHANGELOG, not here"
+    # [v2.2.0.1] the RESTORE: the v2.2.0 cut dropped the user's
+    # curated backlog (210 → 79 lines); the full set is back — the
+    # receipts the .6 categories note named.
+    for item in ("Digest: event-ID tracking",
+                 "Market alerts: stale-value marking",
+                 "Dividend payback",
+                 "True 21-market-session baseline",
+                 "Composição da renda recebida por tipo",
+                 "No ritmo de",
+                 "DPA-cut flag",
+                 "IRPF export",
+                 "Cash ledger audit-trail UI",
+                 "Cash-balance sparkline",
+                 "Radar de resultados",
+                 "Color-scheme expansion",
+                 "i18n honesty pass",
+                 "The 🎯 Meta feature, retried",
+                 "Rank evolution: relative-move measure",
+                 "Fluxo: per-investor coverage disclosure",
+                 "Câmbio family",
+                 "the mobile tabbed view",
+                 "unit-composition residual",
+                 "Multiple themes",
+                 "Keyboard shortcuts",
+                 "Agent chat tab",
+                 "Task history"):
         assert item in _ROADMAP, f"{item} lost from the roadmap"
     # the v2.2.0-shipped items live in the CHANGELOG now, not here
     for gone in ("Brokerage-fee drag analyzer",
@@ -315,7 +346,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=148" in base and "app.css?v=148" in base
+    assert "app.js?v=149" in base and "app.css?v=149" in base
     assert "v1.28.6" in base
 
 
@@ -679,7 +710,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=148" in base and "app.css?v=148" in base
+    assert "app.js?v=149" in base and "app.css?v=149" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1192,8 +1223,8 @@ def test_static_version_bumped():
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=148" in base
-    assert "app.js?v=148" in base
+    assert "app.css?v=149" in base
+    assert "app.js?v=149" in base
     assert "?v=102" not in base
 
 
@@ -1811,5 +1842,5 @@ def test_v220_heat_null_and_warn_tint():
 def test_v220_the_cache_bust_bump():
     """?v=148 — the round's JS/CSS reach the browser fresh."""
     base = _BASE
-    assert 'app.css?v=148' in base
-    assert 'app.js?v=148' in base
+    assert 'app.css?v=149' in base
+    assert 'app.js?v=149' in base

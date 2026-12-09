@@ -25,9 +25,15 @@ from skills.cvm.calculations.periods_helpers import lookup_lte
 
 
 def net_margin_at(company: str, date: str) -> float | None:
-    """Net Margin = TTM earnings / TTM revenue."""
+    """Net Margin = TTM earnings / TTM revenue.
+
+    [v2.2.0.1] SIGN-CARRYING FIX (see roe.py's note): a negative net
+    margin is a REAL number (the company loses money on each BRL of
+    revenue -- the Financeiro tab shows it; the color scheme carries
+    the "X ≤ 0 — Prejuízo" band). Guard on the denominator only.
+    """
     earnings = ttm_earnings_at(company, date)
-    if earnings is None or earnings <= 0:
+    if earnings is None:
         return None
     revenue = revenue_at(company, date)
     if revenue is None or revenue <= 0:
@@ -55,7 +61,8 @@ def net_margin_history(company: str, date_from: str, date_to: str) -> list[dict]
         ttm_rev = None
         ttm_rev = lookup_lte(revenue_periods_list, date, "ttm_rev")
         net_margin = None
-        if ttm is not None and ttm > 0 and ttm_rev is not None and ttm_rev > 0:
+        # [v2.2.0.1] sign carries -- only the revenue guard stays.
+        if ttm is not None and ttm_rev is not None and ttm_rev > 0:
             net_margin = ttm / ttm_rev
         result.append({"date": date, "net_margin": net_margin, "ttm_earnings": ttm, "ttm_rev": ttm_rev})
     return result

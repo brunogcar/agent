@@ -41,11 +41,12 @@ class TestOperatingMarginAt:
         monkeypatch.setattr("skills.cvm.calculations.metrics.operating_margin.revenue_at", lambda c, d: None)
         assert om_metric.operating_margin_at("PETR4", "2024-06-30") is None
 
-    def test_negative_ebit_returns_none(self, monkeypatch):
-        """Operating losses -> None."""
+    def test_negative_ebit_carries_sign(self, monkeypatch):
+        """[v2.2.0.1] Operating losses are a REAL negative margin (the
+        sign carries; the guard is the denominator)."""
         monkeypatch.setattr("skills.cvm.calculations.metrics.operating_margin.ebit_at", lambda c, d: -10e9)
         monkeypatch.setattr("skills.cvm.calculations.metrics.operating_margin.revenue_at", lambda c, d: 280e9)
-        assert om_metric.operating_margin_at("PETR4", "2024-06-30") is None
+        assert om_metric.operating_margin_at("PETR4", "2024-06-30") == (-10e9 / 280e9)
 
 
 class TestOperatingMarginHistory:

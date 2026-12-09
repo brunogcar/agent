@@ -69,25 +69,27 @@ class TestRoeAt:
         )
         assert roe_metric.roe_at("PETR4", "2024-06-30") is None
 
-    def test_negative_earnings_returns_none(self, monkeypatch):
-        """Negative earnings -> ROE meaningless -> None."""
+    def test_negative_earnings_carries_sign(self, monkeypatch):
+        """[v2.2.0.1] Negative earnings + positive PL -> REAL negative ROE
+        (the RAPT4 fix — same semantics as the Financeiro tab's
+        compute_ratios: "ROE = None when PL <= 0" is the whole guard)."""
         monkeypatch.setattr(
             "skills.cvm.calculations.metrics.roe.ttm_earnings_at", lambda c, d: -50e9
         )
         monkeypatch.setattr(
             "skills.cvm.calculations.metrics.roe.pl_at", lambda c, d: 350e9
         )
-        assert roe_metric.roe_at("PETR4", "2024-06-30") is None
+        assert roe_metric.roe_at("PETR4", "2024-06-30") == (-50e9 / 350e9)
 
-    def test_zero_earnings_returns_none(self, monkeypatch):
-        """Zero earnings -> ROE = 0 -> None (meaningless)."""
+    def test_zero_earnings_is_zero(self, monkeypatch):
+        """[v2.2.0.1] Zero earnings is a VALUE (0% ROE), not None."""
         monkeypatch.setattr(
             "skills.cvm.calculations.metrics.roe.ttm_earnings_at", lambda c, d: 0
         )
         monkeypatch.setattr(
             "skills.cvm.calculations.metrics.roe.pl_at", lambda c, d: 350e9
         )
-        assert roe_metric.roe_at("PETR4", "2024-06-30") is None
+        assert roe_metric.roe_at("PETR4", "2024-06-30") == 0.0
 
     def test_negative_pl_returns_none(self, monkeypatch):
         """Negative equity -> ROE meaningless -> None."""

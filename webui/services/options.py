@@ -154,16 +154,28 @@ def _class_note(res: dict, u: str) -> str:
 # [v2.1.14] THE HELD-CONTRACT PIN — the user's option positions, from
 # the Carteira replay (offline store read; a failure pins nothing —
 # the pin is a bonus, never a blocker). Returns the HELD option tickers
-# whose root matches the company (PETRA215 → PETR).
-def _held_option_tickers(u: str) -> set[str]:
+# whose root matches the company (PETRA215 → PETR), with the net
+# quantity each (signed — a lançador holds a negative qty).
+#
+# [v2.2.0.1] THE ALWAYS-EMPTY "Cart." COLUMN — the user's report
+# ("first column is called Cart. but for both tables its empty, not a
+# single entry"): the old pattern `^{u}[A-X]\d{2,3}[05]?$` capped the
+# digit run at 4 — the B3 series code grew a 4-digit strike (×100) +
+# check digit (5 digits total, e.g. PETRH38501), so every MODERN held
+# series failed the match and the pin never fired. The shape is now
+# root + series letter + 2–5 digits (the whole real B3 vocabulary —
+# old 2-digit strikes through 4-digit+check). Share/unit tickers still
+# never match: their suffixes are digits directly after the root,
+# with NO letter between (PETR4/PETR11/PETR3 …).
+def _held_option_tickers(u: str) -> dict[str, float]:
     if not u:
-        return set()
+        return {}
     try:
         import re
         from webui.services.portfolio import portfolio_service
         snap = portfolio_service._snapshot()
         accounts = snap.get("accounts", [])
-        held: set[str] = set()
+        held: dict[str, float] = {}
         for acc in accounts:
             acc_txs = [t for t in snap.get("txs", [])
                        if t.get("account_id") == acc.get("id")]
@@ -171,14 +183,17 @@ def _held_option_tickers(u: str) -> set[str]:
                 continue
             raw, _shorts = portfolio_service._replay_for(acc["id"], acc_txs)
             for tk, pos in raw.items():
-                if abs(pos.get("qty", 0.0)) > 1e-9 and tk.startswith(u):
-                    held.add((tk or "").upper())
-        # Only OPTION tickers (PETRA215/PETRH36: root + month letter +
-        # strike digits) — not the share itself (PETR4).
-        pat = re.compile(rf"^{u}[A-X]\d{{2,3}}[05]?$")
-        return {t for t in held if pat.match(t)}
+                qty = pos.get("qty", 0.0)
+                if abs(qty) > 1e-9 and tk.startswith(u):
+                    k = (tk or "").upper()
+                    held[k] = held.get(k, 0.0) + qty
+        # Only OPTION tickers — root + series letter + 2–5 digits
+        # (the share itself PETR4/PETR11 has digits right after the
+        # root, no letter, and never matches).
+        pat = re.compile(rf"^{u}[A-Z]\d{{2,5}}$")
+        return {t: q for t, q in held.items() if pat.match(t)}
     except Exception:
-        return set()
+        return {}
 
 
 def _err_section(title: str, message: str) -> dict[str, Any]:
@@ -186,6 +201,74 @@ def _err_section(title: str, message: str) -> dict[str, Any]:
     section with the message as description (the contract has no error
     section type; an empty-looking render hides problems, this doesn't)."""
     return table_section(title, ["—"], [["—"]], description=message)
+
+
+# ── [v2.2.0.1] THE SPREADSHEET HEATMAP RAMP ─────────────────────────────
+# The user's own conditional-format convention (their Google Sheets):
+#   min value   → light red 3   (#EA9999 — the palette name they used)
+#   percentile 50 → light yellow (#FFF2CC)
+#   max value   → dark green 1   (#38761D)
+# linear in between, half by half; the text flips to white once the
+# green darkens (the AA pair, the same one the DPA palette carries).
+_HEAT_MIN = (0xEA, 0x99, 0x99)      # light red 3
+_HEAT_MED = (0xFF, 0xF2, 0xCC)      # light yellow
+_HEAT_MAX = (0x38, 0x76, 0x1D)      # dark green 1
+
+
+def _heat_hex(t: float, a: tuple, b: tuple) -> str:
+    """Linear RGB interpolation between two anchors at t ∈ [0, 1]."""
+    t = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+    mix = [round(a[i] + (b[i] - a[i]) * t) for i in range(3)]
+    return "#{:02x}{:02x}{:02x}".format(*mix)
+
+
+def _heat_bg(v: float, vmin: float, vmed: float, vmax: float) -> str:
+    """The ramp: red → yellow on [min, p50], yellow → green on [p50, max]."""
+    if vmax <= vmin:
+        return "#FFF2CC"  # a flat column reads as its own median
+    if v <= vmed or vmed >= vmax:
+        t = (v - vmin) / (vmed - vmin) if vmed > vmin else 1.0
+        return _heat_hex(t, _HEAT_MIN, _HEAT_MED)
+    return _heat_hex((v - vmed) / (vmax - vmed), _HEAT_MED, _HEAT_MAX)
+
+
+def _heat_text(bg: str) -> str:
+    """White once the green darkens (luma below the AA flip), else the
+    dark pair every light pastel in this app wears."""
+    try:
+        r, g, b = (int(bg[i:i + 2], 16) for i in (1, 3, 5))
+    except (ValueError, IndexError):
+        return "#1f2937"
+    luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+    return "#ffffff" if luma < 0.55 else "#1f2937"
+
+
+def _heat_column(rows: list[list], values: list, col: int,
+                 label: str) -> None:
+    """Paint one table column with the ramp (in place, over the VISIBLE
+    rows): each numeric cell becomes {text, heat: {bg, color}, tooltip}
+    carrying its own value + the column's min/med/max — the spreadsheet
+    read, one tooltip deep. Non-numeric cells (a "-") stay untouched.
+
+    `values` aligns 1:1 with `rows` (None where the cell has no number).
+    """
+    nums = [v for v in values if isinstance(v, (int, float))]
+    if len(nums) < 2:
+        return  # a 0/1-point column has no ramp worth painting
+    srt = sorted(nums)
+    vmin, vmax = srt[0], srt[-1]
+    mid = len(srt) // 2
+    vmed = (srt[mid - 1] + srt[mid]) / 2.0 if len(srt) % 2 == 0 else srt[mid]
+    stats = (f"Faixa da coluna {label}: mín "
+             + format_int(vmin) + " · mediana " + format_int(vmed)
+             + " · máx " + format_int(vmax)
+             + " — vermelho claro = menor, amarelo = mediana, verde escuro = maior.")
+    for row, v in zip(rows, values):
+        if not isinstance(v, (int, float)) or col >= len(row):
+            continue
+        bg = _heat_bg(float(v), vmin, vmed, vmax)
+        row[col] = {"text": format_int(v), "tooltip": stats,
+                    "heat": {"bg": bg, "color": _heat_text(bg)}}
 
 
 class OptionsService:
@@ -522,19 +605,37 @@ class OptionsService:
 
         held_syms = _held_option_tickers(u)
 
+        # [v2.2.0.1] The Cart. column rides ONLY when something is held —
+        # an always-empty first column reads as broken (the user's
+        # report); nothing held → the column leaves the table entirely.
+        # When held, the cell carries the 📌 pill + the net qty
+        # ("📌 200" — a lançador's negative qty reads "📌 −200").
+        def _cart_cell(sym: str) -> Any:
+            q = held_syms.get(sym)
+            if q is None:
+                return ""
+            qtxt = (f"{q:,.0f}".replace(",", ".") if abs(q) < 1e9 else "")
+            return {"text": f"📌 {qtxt}" if qtxt else "📌",
+                    "pill": "#0d9488" if q > 0 else "#b91c1c",
+                    "tooltip": (f"{qtxt} contrato(s) em carteira"
+                                if qtxt else "Em carteira")
+                               + " — série pinada mesmo fora do top por volume."}
+
         def _rows(opts: list[dict]) -> list[list]:
             rows = []
             for o in opts:
                 sym = (o.get("symbol") or "").upper()
                 pos = pos_map.get(sym)
-                rows.append([
+                row = []
+                if held_syms:
                     # [v2.1.14] The 📌 CART marker on a held series (a
                     # {pill} cell — the insiders vocabulary's own shape,
                     # the same soft-hue pill the positions tables wear).
-                    ({"text": "📌", "pill": "#0d9488",
-                      "tooltip": "Série em carteira — pinada fora do "
-                                 "top por volume."}
-                     if sym in held_syms else ""),
+                    # [v2.2.0.1] + the net qty (green pill long, red
+                    # pill short); when NOTHING is held the column (and
+                    # its cell) leave the row entirely — no dead column.
+                    row.append(_cart_cell(sym))
+                row.extend([
                     o.get("symbol", ""),
                     format_brl(o.get("strike_parsed")),
                     _fmt_date(o.get("maturity", "")),
@@ -549,11 +650,13 @@ class OptionsService:
                     format_int(pos.get("covered")) if pos else "-",
                     format_int(pos.get("uncovered")) if pos else "-",
                 ])
+                rows.append(row)
             return rows
 
-        columns = ["Cart.", "Papel", "Exercício", "Vencimento", "Último",
-                   "Volume financeiro (R$)",
-                   "Bid", "Ask", "OI", "Coberta", "Descoberta"]
+        columns = (["Cart."] if held_syms else []) + [
+            "Papel", "Exercício", "Vencimento", "Último",
+            "Volume financeiro (R$)",
+            "Bid", "Ask", "OI", "Coberta", "Descoberta"]
         sections: list[dict[str, Any]] = []
 
         for label, key in (("Calls", "CALL"), ("Puts", "PUT")):
@@ -582,15 +685,31 @@ class OptionsService:
                         + ". Clique nos cabeçalhos para reordenar.")
             else:
                 note = ""
+            rows = _rows(capped)
+            # [v2.2.0.1] THE COBERTA/DESCOBERTA HEATMAP (the user's
+            # spreadsheet conditional format — min → light red 3, p50 →
+            # light yellow, max → dark green 1): painted over the VISIBLE
+            # rows, per table (each side's own ramp). The Cart. column
+            # shifts the indices when it rides.
+            _base = 1 if held_syms else 0
+            _cov_i, _unc_i = 8 + _base, 9 + _base
+            _cov_vals = [(pos_map.get((o.get("symbol") or "").upper())
+                          or {}).get("covered") for o in capped]
+            _unc_vals = [(pos_map.get((o.get("symbol") or "").upper())
+                          or {}).get("uncovered") for o in capped]
+            _heat_column(rows, _cov_vals, _cov_i, "Coberta")
+            _heat_column(rows, _unc_vals, _unc_i, "Descoberta")
             sec = table_section(
                 f"{label} — {u} ({self._fmt_mat(mat_str)})",
-                columns, _rows(capped),
+                columns, rows,
                 description=(
                     f"{total} {label.lower()} para o vencimento {_fmt_date(mat_str)} "
                     f"(ref: {_fmt_date(refdate)}). Colunas OI/Coberta/Descoberta vêm "
                     "do derivatives.db (B3 API CSV bulk download) quando "
                     "disponível. Volume financeiro em R$ (COTAHIST). 📌 = "
-                    "série em carteira." + _cls_n
+                    "série em carteira. Coberta/Descoberta levam o heatmap "
+                    "da planilha: vermelho claro = menor da coluna, amarelo "
+                    "= mediana, verde escuro = maior." + _cls_n
                 ),
                 note=note,
             )
@@ -846,32 +965,46 @@ class OptionsService:
         )
         sections.append(smile)
 
-        # ── IV table ───────────────────────────────────────────────────
-        iv_rows = []
-        for o in sorted(enriched,
-                        key=lambda o: (o.get("option_type") or "",
-                                       float(o.get("strike_parsed") or 0))):
-            iv = o.get("_iv")
-            iv_rows.append([
-                o.get("symbol", ""),
-                (o.get("option_type") or "").title(),
-                format_brl(o.get("strike_parsed")),
-                format_brl(o.get("close")),
-                format_pct(iv) if iv is not None else "-",
-            ])
-        sec = table_section(
-            f"Volatilidade Implícita — {u} ({self._fmt_mat(mat_str)})",
-            ["Papel", "Tipo", "Strike", "Prêmio", "IV"],
-            iv_rows,
-            description=(
-                "IV via Black-Scholes (Newton-Raphson + bisection fallback). "
-                "Opções sem IV (T≤0, prêmio < intrínseco, ou falha de "
-                "convergência) mostram '-'."
-            ),
-        )
-        sec["sortable"] = True
-        sec["pair_with_next"] = True  # pairs with the heatmap below
-        sections.append(sec)
+        # ── IV tables — CALL and PUT SPLIT, side by side, collapsible ──
+        # [v2.2.0.1] The user's ask ("split it into call and put, but
+        # them side by side and make those tables collapsive, and in the
+        # column Tipo, make Call green and Put red; Estrutura a Termo de
+        # IV move that table to below the 2 Volatilidade Implícita
+        # tables"): the ONE mixed table (calls + puts interleaved,
+        # `pair_with_next` glued to the heatmap) becomes TWO tables —
+        # Calls | Puts in a pair grid, both collapsed on load (the
+        # smile chart above already carries the story; the tables are
+        # the reference ledger), each with its Tipo pill (Call green /
+        # Put red). The Estrutura a Termo heatmap follows BELOW them,
+        # full-width, no longer side-paired with the table.
+        iv_columns = ["Papel", "Tipo", "Strike", "Prêmio", "IV"]
+        _iv_desc = ("IV via Black-Scholes (Newton-Raphson + bisection "
+                    "fallback). Opções sem IV (T≤0, prêmio < intrínseco, "
+                    "ou falha de convergência) mostram '-'.")
+        for _lbl, _key, _src in (
+                ("Calls", "CALL", calls), ("Puts", "PUT", puts)):
+            _side_rows = []
+            for o in _src:
+                iv = o.get("_iv")
+                _side_rows.append([
+                    o.get("symbol", ""),
+                    {"text": _lbl[:-1], "pill": _COLOR_CALL if _key == "CALL"
+                     else _COLOR_PUT},
+                    format_brl(o.get("strike_parsed")),
+                    format_brl(o.get("close")),
+                    format_pct(iv) if iv is not None else "-",
+                ])
+            _iv_sec = table_section(
+                f"Volatilidade Implícita — {_lbl} — {u} "
+                f"({self._fmt_mat(mat_str)})",
+                iv_columns, _side_rows,
+                description=_iv_desc,
+            )
+            _iv_sec["sortable"] = True
+            _iv_sec["collapsed"] = True  # [v2.2.0.1] collapsive
+            if _key == "CALL":
+                _iv_sec["pair_with_next"] = True  # Calls | Puts
+            sections.append(_iv_sec)
 
         # ── Term structure heatmap (capped) ────────────────────────────
         heat_mats = mats[:_HEAT_MATURITY_CAP] or ([mat_str]
@@ -1066,7 +1199,12 @@ class OptionsService:
             for d in rows:
                 out.append([
                     d.get("ticker", ""),
-                    (d.get("type") or "").title(),
+                    # [v2.2.0.1] THE TIPO PILL (the user's ask: "make
+                    # column tipo call green / put red") — the vocabulary
+                    # pill in the table's own color scheme.
+                    {"text": (d.get("type") or "").title(),
+                     "pill": _COLOR_CALL if (d.get("type") or "").upper() == "CALL"
+                     else _COLOR_PUT},
                     format_brl(d.get("strike")),
                     _fmt_date(d.get("expiration") or "-"),
                     format_int(d.get("days_to_expiration")),
@@ -1093,14 +1231,30 @@ class OptionsService:
             note = (f"Mostrando {len(capped)} de {total} — top por OI. "
                     "Clique nos cabeçalhos para reordenar."
                     if total > _POS_CAP else "")
+            drows = _detail_rows(capped)
+            # [v2.2.0.1] THE FOUR-COLUMN HEATMAP (the user's ask:
+            # "for columns Coberta, Descoberta, Titulares and Lançadores,
+            # add heatmap for the values — min light red 3, percentile 50
+            # light yellow, max dark green 1"): each column paints its
+            # own ramp over the VISIBLE rows, per table.
+            _heat_cols = (("covered", 7, "Coberta"),
+                          ("uncovered", 8, "Descoberta"),
+                          ("holders", 9, "Titulares"),
+                          ("writers", 10, "Lançadores"))
+            for _f, _i, _lbl in _heat_cols:
+                _heat_column(drows,
+                             [d.get(_f) for d in capped], _i, _lbl)
             sec = table_section(
                 f"Posições — {label} — {u}",
-                detail_columns, _detail_rows(capped),
+                detail_columns, drows,
                 description=(
                     f"{total} {label.lower()}s com posição aberta (ref: "
                     f"{_fmt_date(refdate)}). Join com instruments.db quando disponível "
                     "(strike + vencimento + estilo preenchidos). Var OI = "
-                    "variação diária do interesse aberto."
+                    "variação diária do interesse aberto. Coberta/Descoberta/"
+                    "Titulares/Lançadores levam o heatmap da planilha: "
+                    "vermelho claro = menor da coluna, amarelo = mediana, "
+                    "verde escuro = maior."
                 ),
                 note=note,
             )

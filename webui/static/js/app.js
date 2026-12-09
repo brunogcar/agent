@@ -5828,6 +5828,28 @@ function valSectionHtml(sec) {
                bdList.map(function(bln) {
                  return valEsc(String(bln));
                }).join(' · ') + '</span></td>';
+        } else if (cell && typeof cell === 'object' && cell.heat &&
+                   typeof cell.heat.bg === 'string') {
+          // [v2.2.0.1] HEAT CELLS — the user's spreadsheet conditional
+          // format on a TABLE column (the opções ask: Coberta /
+          // Descoberta / Titulares / Lançadores read min → light red 3,
+          // p50 → light yellow, max → dark green 1): the server ships
+          // the ramped {bg, color} pair, the cell paints its WHOLE
+          // background (the Google Sheets look, not a chip) and keeps
+          // its right-aligned mono number. The heat key must be a
+          // {bg, color} object — a malformed payload renders plain.
+          var hHeat = cell.heat || {};
+          var hTip = cell.tooltip || '';
+          var hTxt = cell.text;
+          if (hTxt && typeof hTxt === 'object' && hTxt.text !== undefined) {
+            hTxt = hTxt.text;
+          }
+          h += '<td class="val-val op-heat-cell"' +
+               ' style="background:' + safeColor(hHeat.bg) +
+               (typeof hHeat.color === 'string'
+                 ? ';color:' + safeColor(hHeat.color) : '') + '"' +
+               (hTip ? ' title="' + valEsc(hTip) + '"' : '') + '>' +
+               valNumHtml(hTxt == null ? '—' : String(hTxt)) + '</td>';
         } else if (cell && typeof cell === 'object' && cell.pill) {
           // [v1.26.1] Colored pill cells — the Insiders cargo/tipo
           // vocabulary (each value its own color, stable across the
@@ -5889,6 +5911,7 @@ function valSectionHtml(sec) {
               inner + '</span>';
           }
           if (cell.link && typeof cell.link === 'string' &&
+              cell.link.indexOf('\\') < 0 &&
               (/^https?:\/\//i.test(cell.link) ||
                // [v2.2.0] F3 — RELATIVE LINKS RENDER TOO: the server
                // contract accepts site-relative paths but the client
@@ -5898,6 +5921,10 @@ function valSectionHtml(sec) {
                // target=_blank stay external-only); protocol-relative
                // "//host/path" URLs stay REJECTED (never hand the
                // renderer an open origin).
+               // [v2.2.0.1] F5 — a backslash is REJECTED OUTRIGHT
+               // before the pattern test: browsers read "/\\evil"
+               // as "//evil" in special schemes (the bypass the
+               // validator now names; the renderer never anchors it).
                /^\/[^/]/.test(cell.link))) {
             var _isExt = /^https?:\/\//i.test(cell.link);
             inner = '<a href="' + valEsc(cell.link) + '"' +
@@ -8005,14 +8032,41 @@ function initSettingsPage() {
 // the metric reads "Agora" with the 🟢 dot; otherwise it stays the
 // honest "Último Fechamento" (the synced close, unchanged text).
 var _companyLiveTimer = null;
+// [v2.2.0.1] openai F3 — THE STALE-STATE RACE: the old afterSwap hook
+// closed over the FIRST page's `apply` (and its ticker), so a
+// company→company swap without a full reload armed the NEW ticker's
+// timer while the one-time listener still fetched and painted the OLD
+// ticker's price into the visible card; the timer also never stopped
+// after leaving the company page. The hook now reads the CURRENT state
+// (the latest arm's ticker + apply), and each apply self-retires when
+// the page is no longer its own ticker's.
+var _companyLiveState = { ticker: '', gen: 0, req: 0, active: false,
+                          apply: null };
 function armCompanyLiveQuote(ticker) {
   if (_companyLiveTimer) {
     clearInterval(_companyLiveTimer);
     _companyLiveTimer = null;
   }
+  var state = _companyLiveState;
+  state.ticker = ticker;
+  state.gen++;
+  state.req++;
+  state.active = true;
+  var myGen = state.gen;
   var apply = function() {
+    var tc = document.getElementById('tab-content');
+    var nowTk = tc ? (tc.getAttribute('data-ticker') || '') : '';
+    // SELF-RETIRE: the page moved on (another company, another family)
+    // or a newer arm replaced us — stop our own interval, never paint.
+    if (!state.active || myGen !== state.gen || nowTk !== ticker) {
+      if (_companyLiveTimer) {
+        clearInterval(_companyLiveTimer);
+        _companyLiveTimer = null;
+      }
+      return;
+    }
     var card = document.querySelector('.identity-card');
-    if (!card) return;                       // not a company page anymore
+    if (!card) return;                 // subtab without the header yet
     var valEl = card.querySelector('.value.price');
     if (!valEl) return;
     var metric = valEl.closest('.metric');
@@ -8021,10 +8075,12 @@ function armCompanyLiveQuote(ticker) {
       valEl.setAttribute('data-sync-close', valEl.textContent.trim());
     }
     var today = new Date().toLocaleDateString('sv-SE');  // YYYY-MM-DD
+    var myReq = ++state.req;          // only the LATEST request paints
     fetch('/api/webui/portfolio/price?ticker=' + encodeURIComponent(ticker) +
           '&date=' + today + '&_t=' + Date.now())
       .then(function(r) { return r.json(); })
       .then(function(j) {
+        if (myReq !== state.req || myGen !== state.gen) return;
         if (!j || !j.ok) return;
         if (j.live && j.price != null) {
           valEl.textContent = 'R$ ' +
@@ -8036,18 +8092,32 @@ function armCompanyLiveQuote(ticker) {
           if (labelEl) labelEl.textContent = 'Último Fechamento';
         }
       })
-      .catch(function() { /* offline — keep the last honest read */ });
+      .catch(function() {
+        // openai F3 — a FAILED poll restores the honest synced close
+        // (the old catch kept a possibly-stale "Agora 🟢" alive for
+        // the rest of the session).
+        if (myReq !== state.req || myGen !== state.gen) return;
+        valEl.textContent =
+          valEl.getAttribute('data-sync-close') || valEl.textContent;
+        if (labelEl) labelEl.textContent = 'Último Fechamento';
+      });
   };
+  state.apply = apply;
   apply();
   _companyLiveTimer = setInterval(apply, 60000);
   // the identity card arrives via the ASYNC htmx tab swap — the boot
   // apply() can race it (no card yet → silent no-op). One afterSwap
   // listener re-applies whenever the tab content lands (and on every
   // tab switch — the card is the persistent header every tab renders).
+  // [v2.2.0.1] F3 — the hook reads the CURRENT state's apply (the
+  // latest arm's own ticker), never a closure from the first page.
   if (typeof htmx !== 'undefined' && !armCompanyLiveQuote._swapHook) {
     armCompanyLiveQuote._swapHook = true;
     document.body.addEventListener('htmx:afterSwap', function() {
-      if (_companyLiveTimer) setTimeout(apply, 60);
+      if (_companyLiveTimer && _companyLiveState.active &&
+          _companyLiveState.apply) {
+        setTimeout(_companyLiveState.apply, 60);
+      }
     });
   }
 }
@@ -15141,6 +15211,12 @@ function initCarteiraPage() {
     // view now bumps its own counter and a superseded flight (success
     // OR rejection) renders nothing.
     var gen = (st.caixaGen = (st.caixaGen || 0) + 1);
+    // [v2.2.0.1] openai F6 — the Caixa container's own charts (the
+    // saldo curve) die BEFORE the loading swap detaches the canvas;
+    // the projection pane's own charts are destroyed by
+    // loadCaixaProj's own guard below (this box and the proj pane are
+    // different containers).
+    destroyChartsIn(box);
     box.innerHTML = '<span class="loading">⏳ Calculando o caixa…</span>';
     api('GET', '/funds?scope=' + encodeURIComponent(scopeStr()))
       .then(function(res) {
@@ -15247,6 +15323,46 @@ function initCarteiraPage() {
         j.notes.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
         '</ul>';
     }
+    // [v2.2.0.1] THE AUDIT LEDGER (the user's report: "i deleted a
+    // double transaction ... it adds funds to my account but it doesnt
+    // show the credit on caixa or anywhere") — every line of the walk,
+    // newest first: aportes, retiradas, the IMPLICIT fills, proventos
+    // creditados, compras, vendas — each with the running saldo after
+    // it. The saldo is now fully reconcilable against the broker
+    // statement, line by line (the roadmap's "Cash ledger audit-trail
+    // UI" — closed).
+    if ((j.ledger || []).length) {
+      var KIND_CLS = { dep: 'val-pos', wd: 'val-neg', imp: 'val-warn',
+                       div: 'val-pos', buy: 'val-neg', sell: 'val-pos' };
+      var KIND_TIP = {
+        dep: 'Aporte registrado', wd: 'Retirada registrada',
+        imp: 'Aporte IMPLÍCITO — a compra não tinha saldo na data; o caixa inventou a cobertura. Registre o aporte real para substituir esta linha.',
+        div: 'Provento creditado (data de pagamento)',
+        buy: 'Compra (custo com taxas)', sell: 'Venda (líquido de taxas)' };
+      html += '<div class="cart-sec-head"><h3>📖 Livro de caixa — a auditoria do saldo</h3></div>' +
+        '<div class="cart-ledger-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<th>Data</th><th>Linha</th>' +
+        (_userScope ? '<th>Conta</th>' : '') +
+        '<th class="th-num">Valor</th>' +
+        '<th class="th-num">Saldo após a linha</th></tr></thead><tbody>' +
+        j.ledger.map(function(e) {
+          var cls = KIND_CLS[e.kind] || '';
+          return '<tr>' +
+            '<td>' + esc(e.date_br) + '</td>' +
+            '<td><span class="' + (e.kind === 'imp' ? 'ledger-imp' : '') +
+              '" title="' + esc(KIND_TIP[e.kind] || '') + '">' + esc(e.label) +
+              (e.kind === 'imp' ? ' <span class="val-info">ⓘ</span>' : '') +
+              '</span></td>' +
+            (_userScope
+              ? '<td class="cart-name" title="' + esc(_accName(e.account_id)) +
+                '">' + esc(_accName(e.account_id)) + '</td>'
+              : '') +
+            '<td class="val-val"><span class="' + cls + '">' +
+              valNumHtml(e.amount_br) + '</span></td>' +
+            '<td class="val-val">' + valNumHtml(e.balance_br) + '</td></tr>';
+        }).join('') + '</tbody></table></div>' +
+        '<div class="cart-notes-list" style="margin-top:6px"><p>ℹ️ Cada linha do saldo, na ordem em que o caixa andou — compras, vendas, proventos e os aportes implícitos incluídos. Excluir uma transação remove a linha dela daqui (e de qualquer aporte implícito que ela criou).</p></div>';
+    }
     pane.innerHTML = html;
     if (tab === 'proj') loadCaixaProj();
   }
@@ -15257,6 +15373,10 @@ function initCarteiraPage() {
     var pane = $('cart-caixa-proj');
     if (!pane) return;
     var gen = (st.caixaProjGen = (st.caixaProjGen || 0) + 1);
+    // [v2.2.0.1] openai F6 — the same leak the Fees pane had (F1):
+    // destroy BEFORE the innerHTML swap (the projection chart's old
+    // instance kept its resize observer alive across tab flips).
+    destroyChartsIn(pane);
     pane.innerHTML = '<span class="loading">⏳ Projetando os próximos 90 dias…</span>';
     api('GET', '/projection?scope=' + encodeURIComponent(scopeStr()))
       .then(function(res) {
@@ -16585,6 +16705,12 @@ function initCarteiraPage() {
     if (!pane) return;
     var gen = (st.taxasGen = (st.taxasGen || 0) + 1);
     var wantScope = scopeStr();
+    // [v2.2.0.1] openai F1 — destroy the pane's charts BEFORE the
+    // innerHTML swap detaches the canvases: the old order (swap first,
+    // destroy in the renderer) left every previous visit's Chart.js
+    // instance alive with its resize observer + animation frames (the
+    // renderer-side destroy stays as the defensive second layer).
+    destroyChartsIn(pane);
     pane.innerHTML = '<span class="loading">⏳ Calculando as taxas…</span>';
     api('GET', '/fees?scope=' + encodeURIComponent(wantScope))
       .then(function(res) {

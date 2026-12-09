@@ -44,10 +44,12 @@ class TestRoaAt:
         monkeypatch.setattr("skills.cvm.calculations.metrics.roa.total_assets_at", lambda c, d: None)
         assert roa_metric.roa_at("PETR4", "2024-06-30") is None
 
-    def test_negative_earnings_returns_none(self, monkeypatch):
+    def test_negative_earnings_carries_sign(self, monkeypatch):
+        """[v2.2.0.1] Negative earnings over positive assets is a REAL
+        negative ROA (the RAPT4 fix — sign carries, denominator guards)."""
         monkeypatch.setattr("skills.cvm.calculations.metrics.roa.ttm_earnings_at", lambda c, d: -50e9)
         monkeypatch.setattr("skills.cvm.calculations.metrics.roa.total_assets_at", lambda c, d: 800e9)
-        assert roa_metric.roa_at("PETR4", "2024-06-30") is None
+        assert roa_metric.roa_at("PETR4", "2024-06-30") == (-50e9 / 800e9)
 
 
 class TestRoaHistory:

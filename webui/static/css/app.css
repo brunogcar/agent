@@ -2090,6 +2090,15 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .val-table td.val-ctr {
   text-align: center; font-family: var(--font-mono);
 }
+/* [v2.2.0.1] HEAT CELLS — the whole-cell spreadsheet fill (the
+   opções Coberta/Descoberta/Titulares/Lançadores conditional
+   format): the background paints the full td, the number keeps the
+   right-aligned mono read, and the cell keeps the row's vertical
+   rhythm so a heat column never changes the table's height. */
+.val-table td.op-heat-cell {
+  text-align: right; font-family: var(--font-mono);
+  white-space: nowrap;
+}
 /* [v2.1.15.8] the SOURCE pills' small label (the Proventos Histórico's
    Fonte: row — the type pills beside it carry their own counts). */
 .prov-source-label {
@@ -2156,6 +2165,9 @@ td[title], .kpi-card[title] { cursor: help; }
    % green (+) / red (−) / yellow (0). Applied by valNumHtml in app.js. */
 .val-pos { color: var(--color-success); font-weight: 600; }
 .val-neg { color: var(--color-danger); font-weight: 600; }
+/* [v2.2.0.1] the warn hue (the implicit-aporte lines in the 📖 Livro
+   de caixa — an invented coverage reads differently from a real one). */
+.val-warn { color: var(--color-warning, #b45309); font-weight: 600; }
 /* [v2.0.20] A zero reads the DEFAULT text color (the user's ask:
    "no need to 0,00 to be yellow — make it default white for dark
    theme and black for light as all the other values in those
@@ -3080,6 +3092,14 @@ tr.liq-thin td {
 
 /* ── Tables ── */
 .cart-table-wrap { overflow-x: auto; }
+/* [v2.2.0.1] THE AUDIT LEDGER — the 📖 Livro de caixa's own look: the
+   long list scrolls inside a max-height (the long-list rule), and the
+   implicit-aporte lines wear the warn hue so an INVENTED coverage never
+   reads like a registered one. */
+.cart-ledger-wrap { overflow: auto; max-height: 420px; }
+.cart-ledger-wrap thead th { position: sticky; top: 0;
+  background: var(--bg-card, #fff); z-index: 1; }
+.ledger-imp { color: var(--color-warning, #b45309); font-weight: 700; }
 .cart-table td { vertical-align: top; }
 .cart-tk { font-family: var(--font-mono); font-weight: 700; white-space: nowrap; }
 .cart-tk a { color: var(--color-text); }

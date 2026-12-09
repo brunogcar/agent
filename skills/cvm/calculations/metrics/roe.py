@@ -51,12 +51,24 @@ def roe_at(company: str, date: str) -> float | None:
 
     Returns:
         ROE as a fraction (0.35 = 35%), or None if:
-        - earnings is None or <= 0 (negative earnings -- ROE meaningless)
-        - PL is None or <= 0 (negative equity -- ROE meaningless)
+        - earnings is None (no statement data)
+        - PL is None or <= 0 (negative/zero equity -- ROE meaningless)
+
+    [v2.2.0.1] SIGN-CARRYING FIX (the RAPT4 root cause): a NEGATIVE
+    earnings with a positive PL is a REAL ROE (the company is losing
+    money -- the Financeiro tab's compute_ratios has always shown it:
+    "ROE = None when PL <= 0" is the whole guard there). The old
+    ``earnings <= 0 -> None`` guard blanked every loss-making company
+    on the ⭐ table (RAPT4's ROE/ROA/margins read "—" while its
+    company page carried the numbers -- the v2.1.3 Financeiro-TTM
+    fallback existed ONLY to paper over this divergence). The sign
+    of the numerator now carries; the guard stays on the DENOMINATOR
+    (PL <= 0 keeps ROE None -- a negative-equity company's ROE
+    reads as profit when both flip, which is the meaningless case).
     """
     earnings = ttm_earnings_at(company, date)
-    if earnings is None or earnings <= 0:
-        return None  # Negative/zero earnings -> ROE meaningless
+    if earnings is None:
+        return None  # No statement data
 
     pl = pl_at(company, date)
     if pl is None or pl <= 0:
@@ -123,9 +135,10 @@ def roe_history(company: str, date_from: str, date_to: str) -> list[dict]:
         pl = lookup_lte(pl_periods_list, date, "pl")
 
         # Compute ROE = earnings / PL
+        # [v2.2.0.1] sign carries (see roe_at) -- only the PL guard stays.
         roe = None
-        if (ttm is not None and ttm > 0
-            and pl is not None and pl > 0):
+        if (ttm is not None
+                and pl is not None and pl > 0):
             roe = ttm / pl
 
         result.append({

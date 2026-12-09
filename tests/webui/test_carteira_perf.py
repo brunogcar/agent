@@ -3383,8 +3383,15 @@ class TestV21159Fees:
         the realized (50 × (11 − 10,015) − 1,20 = 48,05 and
         50 × (10,50 − 10,015) − 1,00 = 23,25 → R$ 71,30 realized),
         and the report reads the drag itself: R$ 5,70 fees ÷
-        R$ 2.675 volume = 21,3 bps; the impact 5,70 ÷ 71,30 =
-        7,99%; February the dearest month."""
+        R$ 2.675 volume = 21,3 bps.
+        [v2.2.0.1] openai F4 — the IMPACT NUMERATOR is the fees
+        RECOGNIZED in the realized: sell fees 1,20 + 1,00 + the whole
+        PETR4 buy fee 1,50 (BOTH halves were sold — 50 + 50 of 100)
+        = R$ 3,70 — NOT the R$ 5,70 total: the VALE3 buy fee
+        (R$ 2,00) is capitalized in the still-open position's PM and
+        consumed nothing yet. 3,70 ÷ 71,30 = 5,19%; the old
+        total-fees read (7,99%) claimed open-position fees as
+        consumed profit."""
         pp = self._fees(svc, monkeypatch)
         _, aid = _seed(svc)
         for kw in (
@@ -3410,7 +3417,10 @@ class TestV21159Fees:
         assert kpis["Taxas pagas"] == "R$ 5,70"
         assert kpis["Volume operado"] == "R$ 2.675,00"
         assert kpis["Custo médio"] == "21,3 bps"
-        assert kpis["Impacto no realizado"] == "7,99%"
+        # [v2.2.0.1] openai F4 — the recognized-fees numerator:
+        # 3,70 ÷ 71,30 = 5,19% (the VALE3 open lot's R$ 2,00 stays in
+        # the PM).
+        assert kpis["Impacto no realizado"] == "5,19%"
         assert kpis["Mês mais caro"] == "2026-02 · R$ 3,00"
         # the totals ride the payload too (the client's own bars)
         assert rep["totals"] == {"fees": 5.7, "volume": 2675.0,
@@ -3437,7 +3447,7 @@ class TestV21159Fees:
                                      "— NÃO subtraia a coluna Taxas "
                                      "daqui: seria contar duas vezes.",
                           "center": True}
-        assert row[6]["text"] == "7,99%"
+        assert row[6]["text"] == "5,19%"
         # the per-month table — descending, the cum alongside
         mo_sec = rep["sections"][1]
         assert mo_sec["title"] == "Taxas por mês"
@@ -3564,3 +3574,97 @@ class TestV220FeesAndB3:
             st2 = pp.b3_session_state()
         assert st2["b3_grade"] == "oficio"
         assert "esperado" not in st2["b3_label"]
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.0.1] THE AUDIT LEDGER — the deleted-transaction story
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2201AuditLedger:
+    """The user's report: "when i delete a transaction, seems that it
+    adds funds to my account, but it doesnt show the credit on caixa or
+    anywhere — i deleted a double transaction i added by mistake and now
+    the funds are higher than it should be."
+
+    The model is HONEST (deleting the duplicate buy returns exactly the
+    cash it drained — the saldo after the delete is the correct number
+    for the book); the missing piece was the AUDIT SURFACE: the
+    Movimentações table lists only the explicit fund CRUD, so the saldo
+    moved with no visible line. The ledger now ships every walk line —
+    and the implicit aporte the DUPLICATE created is visible, badged,
+    and disappears with it."""
+
+    def test_duplicate_buy_creates_visible_implicit_line(self, svc):
+        import webui.services.portfolio_perf as pp
+        _, aid = _seed(svc)
+        svc.create_fund({"account_id": aid, "date": "2026-01-02",
+                        "kind": "deposit", "amount": 1000.0})
+        _tx(svc, aid, quantity=10, price=80.0, date="2026-01-05")
+        _tx(svc, aid, quantity=10, price=80.0, date="2026-01-05")  # dup
+        led = pp.cash_ledger(f"account:{aid}")
+        # the duplicate (800 > the 200 left after the first buy) invented
+        # a 600 implicit aporte — the saldo reads 0 after it
+        assert led["implicit_total"] == 600.0
+        kinds = [(e["kind"], e["amount"], e["balance"]) for e in led["events"]]
+        # the fill shows as its own line, running saldo 200+600 after it
+        assert ("implicit", 600.0, 800.0) in kinds
+
+    def test_delete_duplicate_restores_cash_and_ledger_tells_the_story(
+            self, svc):
+        import webui.services.portfolio as pfmod
+        import webui.services.portfolio_perf as pp
+        monkey = pytest.MonkeyPatch()
+        monkey.setattr(pfmod, "_portfolio_service", svc)
+        try:
+            _, aid = _seed(svc)
+            svc.create_fund({"account_id": aid, "date": "2026-01-02",
+                            "kind": "deposit", "amount": 1000.0})
+            t1 = _tx(svc, aid, quantity=10, price=80.0, date="2026-01-05")
+            t2 = _tx(svc, aid, quantity=10, price=80.0, date="2026-01-05")
+            before = pp.cash_ledger(f"account:{aid}")["balance_today"]
+            # the delete the user performed
+            assert svc.delete_tx(t2["tx"]["id"])["ok"]
+            after_led = pp.cash_ledger(f"account:{aid}")
+            # the saldo restores exactly the REAL cash the duplicate
+            # had drained (it drained 200 real + forced a 600 implicit
+            # fill; deleting returns the 200 and un-invents the 600):
+            # before = 0.0, after = 200.0 = aporte 1000 − buy 800.
+            assert round(after_led["balance_today"] - before, 2) == 200.0
+            assert round(after_led["balance_today"], 2) == 200.0
+            # and the implicit aporte is GONE with the duplicate
+            assert after_led["implicit_total"] == 0.0
+            # the funds_report ledger: every line, newest first, with the
+            # running saldo — the credit the user could not see
+            rep = pp.funds_report(f"account:{aid}")
+            labels = [r["label"] for r in rep["ledger"]]
+            assert "🛒 Compra" in labels
+            assert "➕ Aporte" in labels
+            assert all("balance_br" in r and "amount_br" in r
+                      for r in rep["ledger"])
+            # newest first
+            dates = [r["date"] for r in rep["ledger"]]
+            assert dates == sorted(dates, reverse=True)
+            # the implicit-total KPI (was in the payload, rendered nowhere)
+            kpi_labels = [k["label"] for k in rep["kpis"]]
+            assert "Aportes implícitos" in kpi_labels
+            kpi = next(k for k in rep["kpis"]
+                       if k["label"] == "Aportes implícitos")
+            assert kpi["value"] == "R$ 0,00"
+        finally:
+            monkey.undo()
+
+    def test_ledger_running_balance_matches_saldo(self, svc):
+        import webui.services.portfolio_perf as pp
+        _, aid = _seed(svc)
+        svc.create_fund({"account_id": aid, "date": "2026-01-02",
+                        "kind": "deposit", "amount": 500.0})
+        _tx(svc, aid, quantity=10, price=30.0, date="2026-01-05")
+        _tx(svc, aid, quantity=5, price=35.0, date="2026-01-10",
+            type="sell")
+        rep = pp.funds_report(f"account:{aid}")
+        # newest-first ledger's FIRST row balance == the saldo KPI
+        saldo_kpi = next(k["value"] for k in rep["kpis"]
+                         if k["label"] == "Saldo de caixa")
+        assert rep["ledger"][0]["balance_br"] == saldo_kpi
+        # 500 − 300 + (5 × 35) = 375
+        assert saldo_kpi == "R$ 375,00"

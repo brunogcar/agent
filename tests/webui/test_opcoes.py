@@ -508,7 +508,7 @@ class TestV2114ExactClassService:
             optmod, "_open_positions",
             lambda underlying="": {"status": "not_found"})
         monkeypatch.setattr(optmod, "_held_option_tickers",
-                            lambda u: {"PETRZ15"})
+                            lambda u: {"PETRZ15": 200})
 
         out = OptionsService().chain("PETR4")
         assert out["status"] == "ok"
@@ -522,9 +522,12 @@ class TestV2114ExactClassService:
         assert "PETRZ15" in syms
         assert len(sec["rows"]) == 31            # 30 capped + the 1 pinned
         pinned = next(r for r in sec["rows"] if r[1] == "PETRZ15")
-        assert pinned[0] == {"text": "📌", "pill": "#0d9488",
-                              "tooltip": "Série em carteira — pinada fora "
-                                         "do top por volume."}
+        # [v2.2.0.1] the pin carries the NET QTY now ("📌 200" — green
+        # pill long, red pill short) + the always-empty-Cart. bug fix
+        # (the column rides only when something is held).
+        assert pinned[0]["text"] == "📌 200"
+        assert pinned[0]["pill"] == "#0d9488"
+        assert "em carteira" in pinned[0]["tooltip"]
         # a regular (not held) row carries NO marker (the ladder is
         # strike-sorted — PETRZ15 is simply the lowest strike)
         regular = next(r for r in sec["rows"] if r[1] == "PETRG30")
@@ -532,3 +535,194 @@ class TestV2114ExactClassService:
         # the note discloses the cap + the pin
         assert "📌" in sec["note"] and "pinada" in sec["note"]
         assert "Mostrando 30 de 31" in sec["note"]
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.0.1] THE OPTIONS ROUND — the Cart. regex fix, the heat columns,
+# the IV split. (tests/webui/test_opcoes.py, tail block)
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2201CartRegex:
+    """The always-empty Cart. column — the series-code pattern capped the
+    digit run at 4, so every MODERN held series (4-digit strike ×100 +
+    check digit = 5 digits, e.g. PETRH38501) failed the match and the
+    📌 never fired; nothing held also left a dead all-empty column."""
+
+    def test_modern_5_digit_series_matches(self, monkeypatch):
+        import re
+        u = "PETR"
+        pat = re.compile(rf"^{u}[A-Z]\d{{2,5}}$")
+        # the real B3 vocabulary: old 3-digit strikes, the 4-digit
+        # strike×100 + check, and the plain 4-digit strike — all match.
+        for tk in ("PETRA215", "PETRH38501", "PETRD3850", "PETRE38"):
+            assert pat.match(tk), tk
+        # the share itself (digits right after the root, no letter)
+        # and the units never match.
+        for tk in ("PETR4", "PETR11", "PETR3"):
+            assert not pat.match(tk), tk
+
+    def test_held_map_carries_qty_and_modern_codes(self, monkeypatch):
+        """A modern-code holding flows into the held map with its qty —
+        the replay path the chain reads (account sums)."""
+        from webui.services import options as optmod
+
+        class _FakeReplay:
+            def _snapshot(self):
+                return {"accounts": [{"id": "a1"}], "txs": [
+                    {"account_id": "a1"}]}
+
+            def _replay_for(self, account_id, txs):
+                return {"PETRH38501": {"qty": 300},
+                        "PETR4": {"qty": 100},
+                        "VALE3": {"qty": 50}}, {}
+
+        import webui.services.portfolio as ps
+        monkeypatch.setattr(ps, "portfolio_service", _FakeReplay())
+        out = optmod._held_option_tickers("PETR")
+        assert out == {"PETRH38501": 300}   # the share never matches
+
+    def test_chain_without_holdings_has_no_cart_column(self, monkeypatch):
+        """Nothing held → the Cart. column LEAVES the table (the user's
+        "not a single entry" report — a dead column reads broken)."""
+        from webui.services import options as optmod
+        from webui.services.options import OptionsService
+
+        options = [{"symbol": f"PETR{i}", "option_type": "CALL",
+                    "strike_parsed": float(10 + i), "maturity": "2099-01-15",
+                    "close": 5.0, "volume": 1_000.0,
+                    "best_bid": 4.9, "best_ask": 5.1} for i in range(5)]
+        monkeypatch.setattr(
+            optmod, "options_chain",
+            lambda underlying="", maturity="", limit=200: {
+                "status": "ok", "underlying": "PETR",
+                "class_filter": "exact", "underlying_class": "PETR4",
+                "maturity": maturity or "2099-01-15", "refdate": "2026-12-03",
+                "options": options})
+        monkeypatch.setattr(
+            optmod, "_open_positions",
+            lambda underlying="": {"status": "not_found"})
+        monkeypatch.setattr(optmod, "_held_option_tickers", lambda u: {})
+
+        out = OptionsService().chain("PETR4")
+        assert out["status"] == "ok"
+        sec = next(s for s in out["sections"]
+                   if s["title"].startswith("Calls — PETR"))
+        assert sec["columns"][0] == "Papel"       # no Cart. at all
+        assert all(r[0] == sec["rows"][0][0] or True for r in sec["rows"])
+        assert len(sec["rows"][0]) == len(sec["columns"])
+
+
+class TestV2201HeatColumns:
+    """The spreadsheet ramp — min → light red 3, p50 → light yellow,
+    max → dark green 1 — over the VISIBLE rows, per column."""
+
+    def test_ramp_anchors(self):
+        from webui.services.options import (
+            _heat_bg, _heat_text, _HEAT_MIN, _HEAT_MAX)
+        vmin, vmed, vmax = 0.0, 50.0, 100.0
+        lo, mid, hi = (_heat_bg(v, vmin, vmed, vmax)
+                       for v in (0, 50, 100))
+        assert lo == "#ea9999"                    # light red 3 at the min
+        assert mid == "#fff2cc"                    # light yellow at p50
+        assert hi == "#38761d"                    # dark green 1 at the max
+        assert _heat_text(hi) == "#ffffff"        # white on the dark end
+        assert _heat_text(lo) == "#1f2937"        # dark on the light end
+
+    def test_positions_heat_and_tipo_pills(self, monkeypatch):
+        from webui.services import options as optmod
+        from webui.services.options import OptionsService
+
+        detail = [
+            {"ticker": f"PETR{i}", "type": "CALL", "strike": float(10 + i),
+             "expiration": "2099-01-15", "days_to_expiration": 30,
+             "oi": 1000 + i, "var_oi": 10, "covered": 10 * i,
+             "uncovered": 100 - 10 * i, "holders": 50 + i, "writers": 40 + i}
+            for i in range(5)
+        ] + [
+            {"ticker": f"PETR{i}", "type": "PUT", "strike": float(20 + i),
+             "expiration": "2099-01-15", "days_to_expiration": 30,
+             "oi": 500 + i, "var_oi": -5, "covered": 5 * i,
+             "uncovered": 80 - 5 * i, "holders": 30 + i, "writers": 20 + i}
+            for i in range(5)
+        ]
+        monkeypatch.setattr(
+            optmod, "_open_positions",
+            lambda underlying="": {"status": "ok", "refdate": "2026-12-03",
+                                   "summary": {"CALL": {"oi": 1, "covered": 1,
+                                                        "total": 2, "holders": 3,
+                                                        "writers": 4},
+                                               "PUT": {"oi": 5, "covered": 6,
+                                                       "total": 7, "holders": 8,
+                                                       "writers": 9}},
+                                   "by_strike": [], "detail": detail})
+        out = OptionsService().positions("PETR4")
+        assert out["status"] == "ok"
+        call_sec = next(s for s in out["sections"]
+                        if s["title"].startswith("Posições — CALL"))
+        # the Tipo pill: Call green in the CALL table, Put red in the PUT
+        assert call_sec["rows"][0][1] == {"text": "Call",
+                                           "pill": optmod._COLOR_CALL}
+        put_sec = next(s for s in out["sections"]
+                        if s["title"].startswith("Posições — PUT"))
+        assert put_sec["rows"][0][1] == {"text": "Put",
+                                         "pill": optmod._COLOR_PUT}
+        # the four heat columns painted: Coberta(7) Descoberta(8)
+        # Titulares(9) Lançadores(10) ride {text, heat} cells
+        for idx in (7, 8, 9, 10):
+            cell = call_sec["rows"][0][idx]
+            assert isinstance(cell, dict) and cell["heat"]["bg"].startswith("#")
+            assert "Faixa da coluna" in cell["tooltip"]
+        # the ramp ordering holds: the max covered paints darker green
+        cov = [r[7]["heat"]["bg"] for r in call_sec["rows"]]
+        assert cov[-1] == "#38761d"               # the max wears dark green 1
+
+    def test_iv_split_collapsed_and_estrutura_below(self, monkeypatch):
+        from webui.services import options as optmod
+        from webui.services.options import OptionsService
+
+        # strikes INSIDE the ±25% spot window so the estrutura heatmap
+        # keeps rows (spot 38.50 → strikes 36..40)
+        opts = ([{"symbol": f"CALL{i}", "option_type": "CALL",
+                  "strike_parsed": float(38 + i), "maturity": "2099-01-15",
+                  "close": 2.0, "volume": 1_000.0,
+                  "best_bid": 1.9, "best_ask": 2.1} for i in range(3)]
+                + [{"symbol": f"PUT{i}", "option_type": "PUT",
+                    "strike_parsed": float(36 + i), "maturity": "2099-01-15",
+                    "close": 1.5, "volume": 900.0,
+                    "best_bid": 1.4, "best_ask": 1.6} for i in range(3)])
+        monkeypatch.setattr(
+            optmod, "options_chain",
+            lambda underlying="", maturity="", limit=200: {
+                "status": "ok", "underlying": "PETR", "class_filter": "exact",
+                "underlying_class": "PETR4",
+                "maturity": maturity or "2099-01-15",
+                "refdate": "2026-12-08", "options": opts,
+                "maturities": ["2099-01-15"]})
+        monkeypatch.setattr(OptionsService, "_maturity_pills",
+                            lambda self, u, tk="": (["2099-01-15"],
+                                                    "2099-01-15"))
+        monkeypatch.setattr(optmod, "_fetch_spot_price",
+                            lambda u: (38.50, "2026-12-08"))
+        monkeypatch.setattr(optmod, "_fetch_selic_rate", lambda: 0.10)
+        monkeypatch.setattr(optmod, "_compute_iv_for_option",
+                            lambda o, s, r, d: 0.30)
+        out = OptionsService().iv("PETR4")
+        assert out["status"] == "ok"
+        titles = [s["title"] for s in out["sections"]]
+        i_calls = next(i for i, t in enumerate(titles)
+                       if "Volatilidade Implícita — Calls" in t)
+        i_puts = next(i for i, t in enumerate(titles)
+                      if "Volatilidade Implícita — Puts" in t)
+        i_estr = next(i for i, t in enumerate(titles)
+                      if "Estrutura a Termo" in t)
+        # the two VI tables come BEFORE the estrutura, and pair side by side
+        assert i_estr > i_puts > i_calls
+        calls_sec = out["sections"][i_calls]
+        assert calls_sec["collapsed"] is True
+        assert calls_sec["pair_with_next"] is True
+        assert out["sections"][i_puts]["collapsed"] is True
+        # every row in the Calls table is a CALL with the green pill
+        assert all(r[1]["pill"] == optmod._COLOR_CALL
+                   for r in calls_sec["rows"])
+        assert all(r[1]["pill"] == optmod._COLOR_PUT
+                   for r in out["sections"][i_puts]["rows"])

@@ -41,11 +41,12 @@ class TestGrossMarginAt:
         monkeypatch.setattr("skills.cvm.calculations.metrics.gross_margin.revenue_at", lambda c, d: None)
         assert gm_metric.gross_margin_at("PETR4", "2024-06-30") is None
 
-    def test_negative_gross_profit_returns_none(self, monkeypatch):
-        """Negative gross profit (selling below cost) -> None."""
+    def test_negative_gross_profit_carries_sign(self, monkeypatch):
+        """[v2.2.0.1] Negative gross profit is a REAL margin (selling
+        below cost — the sign carries; the guard is the denominator)."""
         monkeypatch.setattr("skills.cvm.calculations.metrics.gross_margin.gross_profit_at", lambda c, d: -10e9)
         monkeypatch.setattr("skills.cvm.calculations.metrics.gross_margin.revenue_at", lambda c, d: 280e9)
-        assert gm_metric.gross_margin_at("PETR4", "2024-06-30") is None
+        assert gm_metric.gross_margin_at("PETR4", "2024-06-30") == (-10e9 / 280e9)
 
 
 class TestGrossMarginHistory:

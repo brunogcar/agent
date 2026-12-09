@@ -2114,7 +2114,26 @@ class HomeService:
             svc._refresh_quotes(set(held))
             rows: list[tuple[str, dict[str, Any]]] = []
             for tk, pos in held.items():
-                q = qmap.get(tk) or live_map.get(tk) or svc._quote(tk) or {}
+                # [v2.2.0.1] claude #4 — LIVE BEATS A STALE SNAPSHOT:
+                # the old `qmap or live_map or …` chain let an EOD-only
+                # snapshot row WIN over a fresher live row the walk had
+                # fetched for the same paper (the snapshot's window can
+                # carry yesterday's close while the chain carries now),
+                # dropping the ticker from the header's live read. The
+                # LIVE row now wins when the snapshot's is not itself
+                # live — merged over the snapshot's metadata (name /
+                # kind / volume / 52w ride underneath).
+                _qs = qmap.get(tk)
+                _lv = live_map.get(tk)
+                if _qs is not None and not _qs.get("live") \
+                        and _lv is not None:
+                    q = {**_qs, **_lv}
+                elif _qs is not None:
+                    q = _qs
+                elif _lv is not None:
+                    q = _lv
+                else:
+                    q = svc._quote(tk) or {}
                 rows.append((str(tk), {**q, "qty": pos.get("qty", 0.0)}))
             # by the position's weight — the heaviest paper reads first
             def _pos_val(r: tuple[str, dict[str, Any]]) -> float:

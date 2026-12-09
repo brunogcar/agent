@@ -44,19 +44,27 @@ from tools.report_ops.formats import (
 # America/Sao_Paulo first (stdlib — the honest read), the agent's own
 # configured clock (core.time_utils) as the Windows-tzdata-less
 # fallback. Routed through the seam like every core import.
+# [v2.2.0.1] claude #3 — THE FALLBACK IS BRASÍLIA, ALWAYS: the old
+# chain handed the miss to core.time_utils, which reads the CONFIGURED
+# zone (AGENT_TZ) — a machine configured to any other zone opened and
+# closed the B3 dot at the wrong wall-clock time with no notice. When
+# the tz database can't answer America/Sao_Paulo, the fallback is now
+# the FIXED −3 offset (Brazil has had no daylight time since 2019) —
+# a Brasília read, always, never a configured-zone read.
 def brazil_now():
-    """A tz-aware 'now' in Brasília (America/Sao_Paulo), falling back
-    to the agent's configured clock when the tz database is absent.
-    Never raises — None when no clock answers."""
+    """A tz-aware 'now' in Brasília (America/Sao_Paulo), falling back to
+    the fixed −3 offset when the tz database is absent. Never raises —
+    None only when even the fixed offset cannot answer (never, in
+    practice)."""
+    from datetime import datetime, timedelta, timezone
     try:
         from zoneinfo import ZoneInfo
-        from datetime import datetime
         return datetime.now(tz=ZoneInfo("America/Sao_Paulo"))
     except Exception:
         pass
     try:
-        from core.time_utils import now as _tz_now
-        return _tz_now()
+        return datetime.now(tz=timezone(timedelta(hours=-3),
+                                        name="America/Sao_Paulo"))
     except Exception:
         return None
 

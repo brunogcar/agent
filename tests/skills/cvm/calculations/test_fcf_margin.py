@@ -37,8 +37,9 @@ class TestFcfMarginAt:
         result = fcf_margin_metric.fcf_margin_at("PETR4", "2024-07-15")
         assert result is not None
 
-    def test_negative_fcf_none(self, monkeypatch):
-        """FCF <= 0 → None."""
+    def test_negative_fcf_carries_sign(self, monkeypatch):
+        """[v2.2.0.1] Negative FCF is a REAL negative margin (the company
+        burns cash — the sign carries; the guard is the denominator)."""
         monkeypatch.setattr(
             "skills.cvm.calculations.metrics.fcf_margin.operating_cf_at",
             lambda c, d: 50e9,
@@ -48,7 +49,7 @@ class TestFcfMarginAt:
             lambda c, d: -100e9,
         )
         monkeypatch.setattr("skills.cvm.calculations.metrics.fcf_margin.revenue_at", lambda c, d: 350e9)
-        assert fcf_margin_metric.fcf_margin_at("PETR4", "2024-07-15") is None
+        assert fcf_margin_metric.fcf_margin_at("PETR4", "2024-07-15") == (-50e9 / 350e9)
 
     def test_missing_fco_none(self, monkeypatch):
         """Missing FCO → None."""

@@ -47,11 +47,15 @@ def roa_at(company: str, date: str) -> float | None:
 
     Returns:
         ROA as a fraction (0.15 = 15%), or None if:
-        - earnings is None or <= 0 (negative earnings -- ROA meaningless)
-        - total_assets is None or <= 0 (zero assets -- ROA meaningless)
+        - earnings is None (no statement data)
+        - total_assets is None or <= 0 (zero/corrupt assets)
+
+    [v2.2.0.1] SIGN-CARRYING FIX (see roe.py's note -- the RAPT4 root
+    cause): negative earnings over positive assets is a REAL ROA; the
+    sign carries, the guard stays on the denominator only.
     """
     earnings = ttm_earnings_at(company, date)
-    if earnings is None or earnings <= 0:
+    if earnings is None:
         return None
 
     total_assets = total_assets_at(company, date)
@@ -105,8 +109,9 @@ def roa_history(company: str, date_from: str, date_to: str) -> list[dict]:
         total_assets = lookup_lte(ta_periods_list, date, "total_assets")
 
         roa = None
-        if (ttm is not None and ttm > 0
-            and total_assets is not None and total_assets > 0):
+        # [v2.2.0.1] sign carries -- only the assets guard stays.
+        if (ttm is not None
+                and total_assets is not None and total_assets > 0):
             roa = ttm / total_assets
 
         result.append({

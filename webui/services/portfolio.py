@@ -5432,13 +5432,17 @@ class PortfolioService:
 
         # [v2.1.3] THE FINANCEIRO TTM FALLBACK — the user's report
         # ("its not displaying info for ROE, ROA, Margem liq but it does
-        # have those datas computed on …/financeiro"): the ⭐ path rides
-        # the valuation ratios walk (which needs a price + prior-year DFP
-        # and blanks earnings-negative/PL-guarded pairs whole), while the
-        # Financeiro tab computes the SAME concepts from the statement
-        # data (compute_ttm_with_engines + compute_ratios). A None cell
-        # in the fallback-mapped columns now reads the Financeiro tab's
-        # own number instead of "—" — same page, same ticker, same data.
+        # have those datas computed on …/financeiro"). [v2.2.0.1] THE
+        # ROOT CAUSE IS FIXED at the source: the calculations registry
+        # now CARRIES THE SIGN on roe/roa/margins (a negative ROE over
+        # a positive PL is a real number — exactly the Financeiro tab's
+        # own compute_ratios semantics), so a loss-making ticker's ⭐
+        # cells fill from the SAME ratios walk as its company page —
+        # the per-ticker "[financials] TTM: Fetching quarterly data…"
+        # walk no longer fires for them (the RAPT4 case). The fallback
+        # REMAINS for the other failure mode it also served: a ticker
+        # with no PRICE at all (the ratios walk gates on the price
+        # chain; the TTM computes from statements alone).
         _FIN_FALLBACK: dict[str, str] = {
             "roe": "roe", "roa": "roa",
             "net_margin": "marg_liquida",

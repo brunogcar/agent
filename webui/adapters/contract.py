@@ -210,9 +210,14 @@ _KPI_KEYS = {"label", "value", "tooltip", "chip", "delta", "provenance"}
 # [v2.1.15.9] "center" — the CENTER-ALIGNED count cells (the user's
 # "centralize data on columns, nº of calls and nº of puts" ask: the
 # server marks the cell, the client renders td.val-ctr + th.ctr).
+# [v2.2.0.1] "heat" — the SPREADSHEET-STYLE solid fill cell (the
+# opções heatmap ask: Coberta/Descoberta/Titulares/Lançadores read
+# min → light red 3, p50 → light yellow, max → dark green 1 — the
+# whole-cell background the Google Sheets conditional-format rules
+# paint; {text, heat: {bg, color}}).
 _CELL_KEYS = {"text", "tooltip", "price", "pill", "dpa", "prov",
               "chip", "link", "delta", "lines", "analysis", "rs",
-              "payers", "cls", "band", "center"}
+              "payers", "cls", "band", "center", "heat"}
 # [v2.1.15.8] the SELF-RENDERING cell shapes — a cell carrying one of
 # these renders itself without a `text` (the lines fold, the band
 # fold, the payers stack, the checkbox): the "dict needs a 'text' key"
@@ -283,10 +288,19 @@ def _cell_issues(cell: Any, path: str, allowed: set[str],
     # forms (a non-string silently str()ed before), and
     # protocol-relative "//host/path" URLs join the rejection (the
     # client anchors same-origin only — never hand it an open origin).
+    # [v2.2.0.1] F5 (openai) — THE BACKSLASH BYPASS: browsers normalize
+    # "/\\evil.example" to "//evil.example" in special URL schemes
+    # (a backslash reads as a slash), so a site-relative link carrying
+    # a "\\" escaped the "//" rejection and could still point at an
+    # external authority. Backslashes + control chars are rejected
+    # outright; "\\\\" never reaches the href.
     if "link" in cell:
         _lnk = cell["link"]
         if not isinstance(_lnk, str):
             out.append(f"{path}: link must be a string")
+        elif "\\" in _lnk or any(ord(_c) < 0x20 for _c in _lnk):
+            out.append(f"{path}: link must not carry backslashes or "
+                       "control characters")
         elif _lnk.startswith("//"):
             out.append(f"{path}: protocol-relative links are not "
                        "allowed (site-relative only)")
@@ -303,9 +317,15 @@ def _cell_issues(cell: Any, path: str, allowed: set[str],
     # [v2.2.0] F2-B — `lines` must actually be a LIST (the renderer
     # forEach's it; a string crashed the section render), `analysis`
     # a string (an object stringified to "[object Object]").
-    if "lines" in cell and not isinstance(cell["lines"], list):
-        out.append(f"{path}: lines must be a list (the client folds "
-                   "each entry)")
+    # [v2.2.0.1] F2-G (openai's F2 additional) — the ELEMENTS must be
+    # strings too (an object element rendered "[object Object]" in
+    # the fold; the validator catches it before the client).
+    if "lines" in cell:
+        if not isinstance(cell["lines"], list):
+            out.append(f"{path}: lines must be a list (the client folds "
+                       "each entry)")
+        elif not all(isinstance(_e, str) for _e in cell["lines"]):
+            out.append(f"{path}: lines entries must be strings")
     if "analysis" in cell:
         if "lines" not in cell:
             out.append(f"{path}: analysis needs its 'lines' (the client "
@@ -314,15 +334,63 @@ def _cell_issues(cell: Any, path: str, allowed: set[str],
             out.append(f"{path}: analysis must be a string")
     # [v2.2.0] F2-C — `band` must be a LIST (the renderer joins it on
     # one nowrap line; a string crashed the section render — the
-    # lines twin).
-    if "band" in cell and not isinstance(cell["band"], list):
-        out.append(f"{path}: band must be a list (the client joins the "
-                   "entries on one line)")
+    # lines twin). [v2.2.0.1] F2-G — and its entries strings.
+    if "band" in cell:
+        if not isinstance(cell["band"], list):
+            out.append(f"{path}: band must be a list (the client joins the "
+                       "entries on one line)")
+        elif not all(isinstance(_e, str) for _e in cell["band"]):
+            out.append(f"{path}: band entries must be strings")
+    # [v2.2.0.1] F2-H — `delta` (the table-cell shape too, not just the
+    # KPI row): {text, dir} with dir exactly 1 or -1 (the renderer's
+    # `=== 1` green read).
+    if "delta" in cell:
+        _dl = cell["delta"]
+        if (not isinstance(_dl, dict) or "text" not in _dl
+                or _dl.get("dir") not in (1, -1)):
+            out.append(f"{path}: delta must be a {{text, dir: 1|-1}} dict")
     # [v2.2.0] F2 — `center` must be a boolean (the alignment contract
     # key the header's th-ctr reads; a truthy string read as
     # "centered" everywhere the JS !== true mattered).
     if "center" in cell and not isinstance(cell["center"], bool):
         out.append(f"{path}: center must be a boolean")
+    # [v2.2.0.1] F2-D — `heat` must be a {bg, color} dict of strings
+    # (the spreadsheet-fill cell; a malformed hex or a non-dict must
+    # degrade loudly, not style="background:undefined").
+    if "heat" in cell:
+        _ht = cell["heat"]
+        if (not isinstance(_ht, dict)
+                or not isinstance(_ht.get("bg"), str)
+                or not isinstance(_ht.get("color"), str)):
+            out.append(f"{path}: heat must be a {{bg, color}} dict of "
+                       "strings")
+    # [v2.2.0.1] F2-E — `payers` must be a LIST of {tk, …} dicts (the
+    # renderer forEach's it and reads p.tk/p.dpa/p.val_br; a non-list
+    # threw at .forEach, a null element at p.tk — openai F2's residual).
+    if "payers" in cell:
+        _py = cell["payers"]
+        if not isinstance(_py, list):
+            out.append(f"{path}: payers must be a list (the client "
+                       "stacks them)")
+        else:
+            for _j, _p in enumerate(_py):
+                if not isinstance(_p, dict) or not isinstance(_p.get("tk"), str):
+                    out.append(f"{path}.payers[{_j}]: needs a 'tk' "
+                               "string")
+                elif isinstance(_p.get("dpa"), dict) and not (
+                        isinstance(_p["dpa"].get("bg"), str)
+                        and isinstance(_p["dpa"].get("color"), str)):
+                    out.append(f"{path}.payers[{_j}].dpa: bg/color "
+                               "must be strings")
+    # [v2.2.0.1] F2-F — `rs` must be a {key, tk, on} dict (the drift
+    # checkbox; a malformed shape rendered a dead checkbox).
+    if "rs" in cell:
+        _rs = cell["rs"]
+        if (not isinstance(_rs, dict)
+                or not isinstance(_rs.get("key"), str)
+                or not isinstance(_rs.get("tk"), str)
+                or not isinstance(_rs.get("on"), bool)):
+            out.append(f"{path}: rs must be a {{key, tk, on: bool}} dict")
     return out
 
 
@@ -343,6 +411,13 @@ def _kpi_row_issues(row: Any, path: str) -> list[str]:
             unknown = set(d) - _DELTA_KEYS
             if unknown:
                 out.append(f"{path}.delta: unknown keys {sorted(unknown)}")
+            # [v2.2.0.1] F2-H (openai's F2 additional) — `dir` paints
+            # green ONLY on the exact number 1 (the renderer's
+            # `=== 1` read); a "1" string or 2 painted red silently.
+            # The validator names the value now.
+            if d.get("dir") not in (1, -1):
+                out.append(f"{path}.delta: dir must be 1 or -1 "
+                           f"(got {d.get('dir')!r})")
     return out
 
 

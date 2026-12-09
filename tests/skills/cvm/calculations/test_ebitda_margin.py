@@ -22,11 +22,13 @@ class TestEbitdaMargin:
         # EBITDA = 85e9, margin = 85e9/280e9 = 0.303...
         assert em_metric.ebitda_margin_at("PETR4", "2024-06-30") == pytest.approx(85e9 / 280e9, rel=1e-3)
 
-    def test_negative_ebitda_none(self, monkeypatch):
+    def test_negative_ebitda_carries_sign(self, monkeypatch):
+        """[v2.2.0.1] A negative EBITDA margin is a REAL number (the
+        RAPT4 fix — operating cash burn; the guard is the denominator)."""
         monkeypatch.setattr("skills.cvm.calculations.metrics.ebitda_margin.ebit_at", lambda c, d: -20e9)
         monkeypatch.setattr("skills.cvm.calculations.metrics.ebitda_margin.da_at", lambda c, d: 15e9)
         monkeypatch.setattr("skills.cvm.calculations.metrics.ebitda_margin.revenue_at", lambda c, d: 280e9)
-        assert em_metric.ebitda_margin_at("PETR4", "2024-06-30") is None
+        assert em_metric.ebitda_margin_at("PETR4", "2024-06-30") == (-5e9 / 280e9)
 
     def test_missing_da_none(self, monkeypatch):
         monkeypatch.setattr("skills.cvm.calculations.metrics.ebitda_margin.ebit_at", lambda c, d: 70e9)
