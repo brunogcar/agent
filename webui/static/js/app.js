@@ -5563,7 +5563,12 @@ function valSectionHtml(sec) {
             h += '<td class="val-metric">' + valEsc(String(cell)) + '</td>';
           }
         } else if (cell && typeof cell === 'object') {
-          h += '<td class="val-heat" style="background:' + safeColor(cell.bg) +
+          // [v2.2.0] the heat cell's own `cls` (the heat-null hatch
+          // treatment rides it — a null source month must never read
+          // like a zero month).
+          h += '<td class="val-heat' +
+               (cell.cls ? ' ' + valEsc(String(cell.cls)) : '') + '"' +
+               ' style="background:' + safeColor(cell.bg) +
                ';color:' + safeColor(cell.color, 'inherit') + '" title="' + valEsc(cell.tooltip || '') + '">' +
                valEsc(cell.text || '—') + '</td>';
         } else {
@@ -5779,7 +5784,11 @@ function valSectionHtml(sec) {
             rfH += '<div class="rf-lead">' + valEsc(cell.text) +
                    (rfTip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>';
           }
-          (cell.lines || []).forEach(function(ln) {
+          // [v2.2.0] F2-B — a malformed `lines` (a string instead of
+          // a list) must never reach .forEach (String has none — the
+          // whole section render would throw); the validator reports
+          // it, the renderer survives it.
+          (Array.isArray(cell.lines) ? cell.lines : []).forEach(function(ln) {
             rfH += '<div class="rf-line">' + valEsc(String(ln)) + '</div>';
           });
           if (cell.analysis) {
@@ -5797,15 +5806,26 @@ function valSectionHtml(sec) {
           // stacked divs, so the ONLY wrappable column in a 9-column
           // table absorbed the whole width squeeze (the two-line fold
           // and mid-number breaks). The band now renders ONE nowrap
-          // line — "UB R$ 45,67 · LB R$ 40,01" — right-aligned mono;
-          // the honest min-width pushes the table past 100% and the
-          // section's own overflow-x: auto scrolls it (nothing is
-          // ever clipped, nothing ever folds).
+          // line, right-aligned mono.
+          // [v2.2.0] TWO more fixes on the same column: (a) the .9
+          // overflow-x: auto on the section never actually applied —
+          // .val-cat's overflow: hidden (rounded corners, declared
+          // later at the same specificity) clipped instead of
+          // scrolling; the new .val-cat.val-collapse rule makes the
+          // collapsed sections scroll for real (app.css); (b) the
+          // line goes COMPACT — the R$ unit rides the column header
+          // ("Banda ±2σ (R$)"), so "UB 45,67 · LB 40,01" fits a
+          // laptop width with no scroll at all.
           var bdTip = cell.tooltip || '';
+          // [v2.2.0] F2-C — a malformed band (a string instead of a
+          // list) must degrade to its String() read, never crash the
+          // section (the validator reports it; the renderer survives
+          // it — the contract's "violation, not exception" promise).
+          var bdList = Array.isArray(cell.band) ? cell.band : [];
           h += '<td class="val-val op-band-cell"' +
                (bdTip ? ' title="' + valEsc(bdTip) + '"' : '') + '>' +
                '<span class="op-band-line">' +
-               (cell.band || []).map(function(bln) {
+               bdList.map(function(bln) {
                  return valEsc(String(bln));
                }).join(' · ') + '</span></td>';
         } else if (cell && typeof cell === 'object' && cell.pill) {
@@ -5869,8 +5889,20 @@ function valSectionHtml(sec) {
               inner + '</span>';
           }
           if (cell.link && typeof cell.link === 'string' &&
-              /^https?:\/\//i.test(cell.link)) {
-            inner = '<a href="' + valEsc(cell.link) + '" target="_blank" rel="noopener">' + inner + ' ↗</a>';
+              (/^https?:\/\//i.test(cell.link) ||
+               // [v2.2.0] F3 — RELATIVE LINKS RENDER TOO: the server
+               // contract accepts site-relative paths but the client
+               // only anchored http(s)://, so a valid /webui/carteira
+               // link rendered as dead text. A leading "/" now anchors
+               // same-origin, SAME TAB (in-app navigation — the ↗ and
+               // target=_blank stay external-only); protocol-relative
+               // "//host/path" URLs stay REJECTED (never hand the
+               // renderer an open origin).
+               /^\/[^/]/.test(cell.link))) {
+            var _isExt = /^https?:\/\//i.test(cell.link);
+            inner = '<a href="' + valEsc(cell.link) + '"' +
+                    (_isExt ? ' target="_blank" rel="noopener"' : '') +
+                    '>' + inner + (_isExt ? ' ↗' : '') + '</a>';
           }
           // [v2.0.15] DETAIL columns (ci > 0) get the Red-Flags detail
           // treatment: the old branch rendered {text, tooltip} cells
@@ -5880,7 +5912,14 @@ function valSectionHtml(sec) {
           // text became a single horizontal-scrolling line pushed to
           // the far right (the user's exact 2.0.14 complaint). Detail
           // cells now wrap, left-align and CARRY their tooltip.
-          if (ci > 0 && tip) {
+          // [v2.2.0] G1 — THE FOLD TEST IS THE CELL'S OWN SHAPE: a mere
+          // `tooltip` no longer routes a numeric cell into the wrapped
+          // left-aligned detail treatment (the .9 renderer made a
+          // {text, center, tooltip} Fees cell left-align under a
+          // CENTERED header — the diagonal again). Only the actual
+          // detail shapes (lines / analysis) fold; a simple tooltip
+          // now rides ANY column with the cell's own alignment.
+          if (ci > 0 && tip && (cell.lines || cell.analysis)) {
             h += '<td class="rf-lines-cell" title="' + valEsc(tip) + '">' +
                  inner + ' <span class="val-info">ⓘ</span></td>';
           } else {
@@ -5895,9 +5934,9 @@ function valSectionHtml(sec) {
             var tdCls = ci > 0
               ? (cell.center ? 'val-ctr' : 'val-val') : '';
             h += '<td' + (tdCls ? ' class="' + tdCls + '"' : '') +
-                 (ci === 0 && tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
+                 (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
                  inner +
-                 (ci === 0 && tip ? ' <span class="val-info">ⓘ</span>' : '') + '</td>';
+                 (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</td>';
           }
         } else {
           // [v2.0.9] Null cells render "—" (the external review round's
@@ -6100,13 +6139,27 @@ function renderValChart(canvas, cd) {
     // — each segment paints by its END point's sign (green >= 0, red
     // below), so the line turns exactly where it crosses zero. Optional
     // signPos/signNeg hexes override the app's green/red defaults.
+    // [v2.2.0] THE CROSSING SEGMENT WEARS YELLOW (the user's ask on
+    // the fluxo por investidor cumulatives: "when going from positive
+    // to negative or from negative to positive use color yellow
+    // instead of green or red") — a segment whose endpoints disagree
+    // about the sign is the TURN itself; painting it by its end point
+    // hid exactly the moment the walk flipped. signCross overrides the
+    // default amber.
     if (d.signLine) {
-      var _sp = d.signPos || '#22c55e', _sn = d.signNeg || '#ef4444';
+      var _sp = d.signPos || '#22c55e', _sn = d.signNeg || '#ef4444',
+          _sc = d.signCross || '#eab308';
       d.segment = { borderColor: function(ctx) {
-        var y1 = ctx.p1 && ctx.p1.parsed ? ctx.p1.parsed.y : null;
-        return (y1 === null || y1 === undefined || isNaN(y1) || y1 >= 0) ? _sp : _sn;
+        var y0 = (ctx.p0 && ctx.p0.parsed) ? ctx.p0.parsed.y : null;
+        var y1 = (ctx.p1 && ctx.p1.parsed) ? ctx.p1.parsed.y : null;
+        if (y1 === null || y1 === undefined || isNaN(y1)) return _sp;
+        var n0 = (y0 !== null && y0 !== undefined
+                   && !isNaN(y0) && y0 < 0);
+        return (n0 !== (y1 < 0)) ? _sc
+             : ((y1 < 0) ? _sn : _sp);
       } };
       delete d.signLine; delete d.signPos; delete d.signNeg;
+      delete d.signCross;
     }
     return d;
   });
@@ -7942,12 +7995,72 @@ function initSettingsPage() {
 // subtab). Also called from the afterSettle handler now: a no-reload
 // main-tab arrival leaves a FRESH #tab-content element (no _booted), and
 // the guard rides the element — not the process.
+// ── [v2.2.0] The company page's LIVE quote (the roadmap item) ────────────
+// The LIVE chain serves the Carteira (posições, cards de conta, KPIs,
+// 🟢, the 📅 Diário walk) — but the company page's own header quote
+// read the synced cotahist close (the identity card's last_close).
+// The header now polls the SAME /price read the ➕ Transação form
+// uses (the live overlay first, the synced close as the fallback)
+// every 60s while the page is open: when the quote row says `live`,
+// the metric reads "Agora" with the 🟢 dot; otherwise it stays the
+// honest "Último Fechamento" (the synced close, unchanged text).
+var _companyLiveTimer = null;
+function armCompanyLiveQuote(ticker) {
+  if (_companyLiveTimer) {
+    clearInterval(_companyLiveTimer);
+    _companyLiveTimer = null;
+  }
+  var apply = function() {
+    var card = document.querySelector('.identity-card');
+    if (!card) return;                       // not a company page anymore
+    var valEl = card.querySelector('.value.price');
+    if (!valEl) return;
+    var metric = valEl.closest('.metric');
+    var labelEl = metric ? metric.querySelector('.label') : null;
+    if (!valEl.getAttribute('data-sync-close')) {
+      valEl.setAttribute('data-sync-close', valEl.textContent.trim());
+    }
+    var today = new Date().toLocaleDateString('sv-SE');  // YYYY-MM-DD
+    fetch('/api/webui/portfolio/price?ticker=' + encodeURIComponent(ticker) +
+          '&date=' + today + '&_t=' + Date.now())
+      .then(function(r) { return r.json(); })
+      .then(function(j) {
+        if (!j || !j.ok) return;
+        if (j.live && j.price != null) {
+          valEl.textContent = 'R$ ' +
+            String(j.price.toFixed(2)).replace('.', ',');
+          if (labelEl) labelEl.textContent = 'Agora 🟢';
+        } else {
+          valEl.textContent =
+            valEl.getAttribute('data-sync-close') || valEl.textContent;
+          if (labelEl) labelEl.textContent = 'Último Fechamento';
+        }
+      })
+      .catch(function() { /* offline — keep the last honest read */ });
+  };
+  apply();
+  _companyLiveTimer = setInterval(apply, 60000);
+  // the identity card arrives via the ASYNC htmx tab swap — the boot
+  // apply() can race it (no card yet → silent no-op). One afterSwap
+  // listener re-applies whenever the tab content lands (and on every
+  // tab switch — the card is the persistent header every tab renders).
+  if (typeof htmx !== 'undefined' && !armCompanyLiveQuote._swapHook) {
+    armCompanyLiveQuote._swapHook = true;
+    document.body.addEventListener('htmx:afterSwap', function() {
+      if (_companyLiveTimer) setTimeout(apply, 60);
+    });
+  }
+}
+
 function initCompanyPage() {
   var tc = document.getElementById('tab-content');
   if (!tc || tc._booted) return;
   var ticker = tc.getAttribute('data-ticker');
   if (!ticker) return;
   tc._booted = true;
+  // [v2.2.0] the header quote polls the live overlay (60s) — see
+  // armCompanyLiveQuote above.
+  armCompanyLiveQuote(ticker);
   var tab = tc.getAttribute('data-active-tab') || 'visao_geral';
   var sub = tc.getAttribute('data-subtab') || '';
   var url = '/api/webui/company/' + encodeURIComponent(ticker) +
@@ -12339,7 +12452,10 @@ var CART_VIEW_IDS = { posicoes: 'positions', transacoes: 'txs', caixa: 'caixa',
                        'evolucao-diario': 'perf',
                        'evolucao-live': 'perf',
                        'evolucao-live-anual': 'perf',
-                       'evolucao-live-mensal': 'perf' };
+                       'evolucao-live-mensal': 'perf',
+                       // [v2.2.0] the 💸 Taxas subtab (the fee-drag
+                       // analyzer's UI — backend shipped at .9).
+                       'evolucao-taxas': 'perf' };
 var CART_VIEW_SLUGS = { positions: 'posicoes', txs: 'transacoes', caixa: 'caixa',
                         proventos: 'proventos', agenda: 'agenda', events: 'eventos',
                         perf: 'evolucao', alloc: 'alocacao' };
@@ -12488,6 +12604,8 @@ function initCarteiraPage() {
     // alias of the Curva default (the bare evolucao).
     if (v === 'evolucao-curva') {
       root.setAttribute('data-perfsub', 'curva');
+    } else if (v === 'evolucao-taxas') {
+      root.setAttribute('data-perfsub', 'taxas');
     } else if (v === 'evolucao-atribuicao') {
       root.setAttribute('data-perfsub', 'attr');
     } else if (v === 'evolucao-diario') {
@@ -12552,6 +12670,7 @@ function initCarteiraPage() {
     var wantPerf = null, wantLive = null;
     if (vseg === 'evolucao' || vseg === 'evolucao-curva') wantPerf = 'curva';
     if (vseg === 'evolucao-atribuicao') wantPerf = 'attr';
+    if (vseg === 'evolucao-taxas') wantPerf = 'taxas';
     if (vseg === 'evolucao-diario') { wantPerf = 'live'; wantLive = 'diario'; }
     if (vseg === 'evolucao-live') { wantPerf = 'live'; wantLive = 'diario'; }
     if (vseg === 'evolucao-live-anual') { wantPerf = 'live'; wantLive = 'anual'; }
@@ -12909,6 +13028,14 @@ function initCarteiraPage() {
     var tabs = [
       { key: 'accounts', label: '🏦 Contas',
         title: 'As contas do usuário — posições e transações por conta' },
+      // [v2.2.0] 💰 Caixa — the user-level cash surface (the roadmap
+      // item): the consolidated ledger + the 90-day projection with
+      // EVERY account's lane in the same combo — "how does MY whole
+      // cash project" without clicking account to account (the
+      // /funds + /projection payloads were already scope-aware; the
+      // surface is what was missing).
+      { key: 'caixa', label: '💰 Caixa',
+        title: 'O caixa consolidado do usuário — movimentações, KPIs e a projeção 90 dias com a lane de CADA conta' },
       { key: 'ir', label: '🧾 IR',
         title: 'Imposto de renda mês a mês (swing × day trade, estimativa) — DARFs, pagamentos e a memória de cálculo' }
     ];
@@ -12919,7 +13046,13 @@ function initCarteiraPage() {
         (t.key === tab) + '" title="' + esc(t.title) + '">' +
         esc(t.label) + '</button>';
     }).join('') + '</div>';
-    if (tab === 'ir') {
+    if (tab === 'caixa') {
+      // the user-level Caixa pane — loadCaixa renders into it with
+      // the consolidated read (the account column joins the
+      // movimentações table at this scope).
+      html += '<div id="cart-user-caixa">' +
+        '<span class="loading">⏳ Calculando o caixa…</span></div>';
+    } else if (tab === 'ir') {
       // the IR pane — the same #cart-ir-body contract loadIR/renderIR
       // own (the year selector, the month table, the DARF lifecycle,
       // the 💳 payments dialog, the 🔍 vendas drill-down).
@@ -12936,6 +13069,7 @@ function initCarteiraPage() {
     }
     box.innerHTML = html;
     if (tab === 'ir') loadIR();
+    if (tab === 'caixa') loadCaixa('cart-user-caixa');
   }
 
   function loadIR() {
@@ -13121,12 +13255,21 @@ function initCarteiraPage() {
         var manageBtn = '';
         var stLine = '';
         if ((m.darfs || []).length) {
+          // [v2.2.0] qwen's review — THE TWO-STEP CONFIRM's payload:
+          // the toggle's own data carries the codes + values it marks
+          // paid ("6015 R$ 123,45 · 6120 R$ 0,00 · vence 31/01/2026"),
+          // so the confirm dialog names what a mis-click would sign.
+          var darfsSum = (m.darfs || []).map(function(d) {
+            return d.code + ' R$ ' + d.value_br;
+          }).join(' · ') + ' · vence ' +
+            esc((m.due_date || '').split('-').reverse().join('/'));
           paidBtn = (m.darf_paid
             ? '<button class="cart-icon-btn ir-paid-btn is-on" data-ir-paid="' +
                 valEsc(u.user_id + '|' + m.month) +
                 '" data-ir-unpay="1" title="✓ Mês marcado como pago — clique para DESMARCAR">✓ pago</button>'
             : '<button class="cart-icon-btn ir-paid-btn" data-ir-paid="' +
-                valEsc(u.user_id + '|' + m.month) +
+                valEsc(u.user_id + '|' + m.month) + '" data-ir-sum="' +
+                valEsc(darfsSum) +
                 '" title="Marcar o mês como PAGO — o card ⚠️ DARFs do Painel sai do alerta">✓ marcar pago</button>');
           // [v2.1.4] THE FULL LIFECYCLE — the 💳 dialog (valor pago, data,
           // referência, comprovante) + the derived STATUS LADDER line
@@ -13336,6 +13479,21 @@ function initCarteiraPage() {
         var user = parts.shift() || '';
         var month = parts.join('|');
         var unpay = btn.hasAttribute('data-ir-unpay');
+        // [v2.2.0] qwen's v2.1.13.1 review — THE TWO-STEP CONFIRM:
+        // marking a tax month PAID names the DARFs (código + valor) and
+        // the vencimento before the POST — a tax-compliance toggle is
+        // where a mis-click costs the most (the ⚠️ card goes quiet on a
+        // month you never paid). Unmarking stays one click: undoing is
+        // safe, asserting is the risky direction.
+        if (!unpay) {
+          var _sum = btn.getAttribute('data-ir-sum') || '';
+          var _ok = window.confirm(
+            'Marcar este mês como PAGO no registro do app?\n\n' +
+            (_sum ? _sum + '\n\n' : '') +
+            'O card ⚠️ DARFs do Painel sai do alerta para este mês ' +
+            '(o recibo fica com você).');
+          if (!_ok) return;
+        }
         btn.disabled = true;
         api('POST', '/ir/darf_paid', { user: user, month: month,
                                         paid: !unpay })
@@ -14969,8 +15127,13 @@ function initCarteiraPage() {
   }
 
   // ── 💰 Caixa: aportes/retiradas + o saldo [v2.0.9] ──────────────────────
-  function loadCaixa() {
-    var box = $('cart-caixa');
+  function loadCaixa(boxId) {
+    // [v2.2.0] the user-level 💰 Caixa surface reuses this whole pair —
+    // the target box is a parameter (the account page's own call sites
+    // pass nothing and keep the historic cart-caixa id); the flight
+    // token + scope guard make a cross-pane repaint impossible.
+    st.caixaBox = boxId || 'cart-caixa';
+    var box = $(st.caixaBox);
     if (!box) return;
     // [v2.0.10] The flight token (the external review's 1.10): a slow
     // in-flight response for account A used to land AFTER the switch to
@@ -14991,7 +15154,7 @@ function initCarteiraPage() {
   }
 
   function renderCaixa(j) {
-    var box = $('cart-caixa');
+    var box = $(st.caixaBox || 'cart-caixa');
     if (!box) return;
     if (j._error) {
       box.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
@@ -15026,7 +15189,7 @@ function initCarteiraPage() {
       b.addEventListener('click', function() {
         if (b.getAttribute('data-caixatab') === (st.caixaTab || 'mov')) return;
         st.caixaTab = b.getAttribute('data-caixatab');
-        loadCaixa();
+        loadCaixa(st.caixaBox);
       });
     });
     var pane = $('cart-caixa-mov');
@@ -15035,18 +15198,35 @@ function initCarteiraPage() {
     // Stash the rows for the edit modal (id → row).
     st.fundRows = {};
     (j.movements || []).forEach(function(m) { st.fundRows[m.id] = m; });
-    html += '<div class="cart-sec-head"><h3>💳 Movimentações de caixa</h3>' +
+    // [v2.2.0] the user-level pane: which account each movement hit
+    // (the account-scoped view is one lane by design; the user scope
+    // walks every account's ledger — the column names them).
+    var _accName = function(aid) {
+      var a = (st.accounts || []).filter(function(x) {
+        return x.id === aid; })[0];
+      return a ? ((a.broker || 'Sem corretora') + ' · ' + (a.name || ''))
+               : '—';
+    };
+    var _userScope = st.level && st.level.kind === 'user';
+    html += '<div class="cart-sec-head"><h3>💳 Movimentações de caixa' +
+      (_userScope ? ' — todas as contas' : '') + '</h3>' +
       '<button class="cart-btn" data-act="fund" ' +
       'title="Registrar aporte ou retirada nesta conta">➕ Movimentação</button></div>';
     if ((j.movements || []).length) {
       html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Data</th><th>Tipo</th><th class="th-num">Valor</th><th>Nota</th><th></th></tr></thead><tbody>' +
+        '<th>Data</th><th>Tipo</th>' +
+        (_userScope ? '<th>Conta</th>' : '') +
+        '<th class="th-num">Valor</th><th>Nota</th><th></th></tr></thead><tbody>' +
         j.movements.map(function(m) {
           var cls = m.kind === 'aporte' ? 'val-pos' : 'val-neg';
           var sign = m.kind === 'aporte' ? '+' : '−';
           return '<tr>' +
             '<td>' + esc(m.date_br) + '</td>' +
             '<td>' + (m.kind === 'aporte' ? '➕ Aporte' : '➖ Retirada') + '</td>' +
+            (_userScope
+              ? '<td class="cart-name" title="' + esc(_accName(m.account_id)) +
+                '">' + esc(_accName(m.account_id)) + '</td>'
+              : '') +
             '<td class="val-val"><span class="' + cls + '">' + sign + ' ' +
               valNumHtml(m.amount_br) + '</span></td>' +
             '<td class="cart-name">' + esc(m.note || '—') + '</td>' +
@@ -16236,13 +16416,20 @@ function initCarteiraPage() {
       // while closed (the user's ask); the 🔴 emote retires for it.
       pill('live', liveTabDotHtml() + ' LIVE',
         'O patrimônio NO PREGÃO e no ano — sub-abas Anual (o ganho final de cada pregão), Mensal (o acumulado do mês) e Diário (ao vivo, ganho do dia × o mesmo dinheiro em IBOV e S&P 500)') +
+      // [v2.2.0] 💸 TAXAS — the fee-drag analyzer's own subtab (the
+      // /fees backend shipped at v2.1.15.9; this is the surface the
+      // roadmap item was missing).
+      pill('taxas', '💸 Taxas',
+        'O que suas corretoras custam — taxas por conta e por mês, o custo médio em bps sobre o volume e o impacto no resultado realizado') +
       '</div></div>' +
       '<div id="cart-perf-curva" class="cart-view"' +
         (tab === 'curva' ? '' : ' hidden') + '></div>' +
       '<div id="cart-perf-attr" class="cart-view"' +
         (tab === 'attr' ? '' : ' hidden') + '></div>' +
       '<div id="cart-perf-live" class="cart-view"' +
-        (tab === 'live' ? '' : ' hidden') + '></div>';
+        (tab === 'live' ? '' : ' hidden') + '></div>' +
+      '<div id="cart-perf-taxas" class="cart-view"' +
+        (tab === 'taxas' ? '' : ' hidden') + '></div>';
     box.querySelectorAll('[data-perftab]').forEach(function(b) {
       b.addEventListener('click', function() {
         var pt = b.getAttribute('data-perftab');
@@ -16263,11 +16450,12 @@ function initCarteiraPage() {
         // family's CURRENT slug.
         if (st.level && st.level.kind === 'account') {
           var slug = pt === 'attr' ? 'evolucao-atribuicao'
+            : (pt === 'taxas' ? 'evolucao-taxas'
             : (pt === 'live'
                ? (st.liveTab === 'anual' ? 'evolucao-live-anual'
                   : (st.liveTab === 'mensal' ? 'evolucao-live-mensal'
                      : 'evolucao-live'))
-               : 'evolucao');
+               : 'evolucao'));
           try {
             history.pushState({ webuiNav: 'self' }, '',
               levelUrl(st.level) + '/' + slug + location.search);
@@ -16286,10 +16474,13 @@ function initCarteiraPage() {
       (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
       '</ul>';
     curva.innerHTML = html;
-    // the Atribuição/LIVE panes load their own payloads; the curva
-    // chart mounts only while its pane is the visible one (below).
+    // the Atribuição/LIVE/Taxas panes load their own payloads; the
+    // curva chart mounts only while its pane is the visible one
+    // (below).
     if (tab === 'attr') { loadPerfAttr(); return; }
     if (tab === 'live') { mountLiveTab(); return; }
+    // [v2.2.0] 💸 Taxas — its own lazy fetch (the attr precedent).
+    if (tab === 'taxas') { loadPerfTaxas(); return; }
 
     // The curve chart — the vendored Chart.js, the page's theme colors
     // (the company pages' renderValChart conventions, simplified for a
@@ -16381,6 +16572,64 @@ function initCarteiraPage() {
   }
 
   // ── [v2.1.5] 📈 Evolução → Atribuição — the per-ticker return split ───
+  // ── [v2.2.0] 💸 Taxas — the fee-drag analyzer's subtab ──────────────
+  // The /fees backend shipped at v2.1.15.9 (fees_report — the replay
+  // engine's own after-fee numbers, never a second reconstruction);
+  // this is the missing surface (the roadmap item's "falta a UI").
+  // Contract-first: the payload is the generic sections/KPIs contract
+  // (table_section + chart_section), so the renderer reuses
+  // valKpisHtml + valSectionsHtml + mountValCharts — NO special-
+  // purpose table renderer (the .9 review's explicit ask).
+  function loadPerfTaxas() {
+    var pane = $('cart-perf-taxas');
+    if (!pane) return;
+    var gen = (st.taxasGen = (st.taxasGen || 0) + 1);
+    var wantScope = scopeStr();
+    pane.innerHTML = '<span class="loading">⏳ Calculando as taxas…</span>';
+    api('GET', '/fees?scope=' + encodeURIComponent(wantScope))
+      .then(function(res) {
+        if (gen !== st.taxasGen || scopeStr() !== wantScope) return;
+        renderPerfTaxas(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
+      })
+      .catch(function(err) {
+        if (gen !== st.taxasGen || scopeStr() !== wantScope) return;
+        renderPerfTaxas({ _error: 'Erro: ' + err.message });
+      });
+  }
+
+  function renderPerfTaxas(j) {
+    var pane = $('cart-perf-taxas');
+    if (!pane) return;
+    destroyChartsIn(pane);
+    if (j._error) {
+      pane.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+      return;
+    }
+    if (j.empty) {
+      var why = j.empty === 'no_users' ? 'nenhum usuário'
+        : j.empty === 'no_accounts' ? 'nenhuma conta'
+        : 'nenhuma transação';
+      pane.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
+        '<p>Este escopo tem ' + esc(why) +
+        ' — registre transações com taxas para ver o arrasto.</p></div>';
+      return;
+    }
+    pane._valChartCfgs = {};
+    var html = '';
+    if (j.scope_label) {
+      html += '<div class="cart-scope-label">' + esc(j.scope_label) + '</div>';
+    }
+    if (j.kpis && j.kpis.length) html += valKpisHtml(j.kpis);
+    html += valSectionsHtml(j.sections || [], pane);
+    if (j.notes && j.notes.length) {
+      html += '<ul class="cart-notes-list">' +
+        j.notes.map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+        '</ul>';
+    }
+    pane.innerHTML = html;
+    mountValCharts(pane);
+  }
+
   function loadPerfAttr() {
     var pane = $('cart-perf-attr');
     if (!pane) return;

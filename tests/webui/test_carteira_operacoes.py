@@ -1792,3 +1792,49 @@ def test_recurrence_without_the_flag_books_the_raw_day(svc):
     assert svc.run_recurrences(today=date(2026, 12, 7)) == 1
     assert [f["date"] for f in svc._snapshot()["funds"]] == ["2026-12-05"]
     assert svc.recurrences_public()[0]["business_day"] is False
+
+
+def test_recurrence_sweep_is_atomic_under_concurrent_triggers(
+        svc, monkeypatch):
+    """[v2.2.0] qwen's v2.1.13 review A — the recurrence sweep
+    ATOMICITY regression: the materializer runs from THREE trigger
+    sites (app boot, the hourly daemon, the portfolio reads); a
+    restart mid-sweep must never duplicate an aporte. Every due
+    occurrence is collected + booked + last_done-advanced inside ONE
+    `with self._lock:` — this test races 8 simultaneous sweeps against
+    a 6-occurrence backlog and asserts exactly-once materialization."""
+    import threading
+    from datetime import date
+    _, aid = _seed(svc)
+    # three fund rules; by 2026-12-02 only the NOVEMBER occurrences
+    # are due (Dec 5/15/25 are future) — 3 rows expected ONCE
+    for day in (5, 15, 25):
+        assert _rec_fund(svc, aid, day_of_month=day,
+                         start_date="2026-11-01")["ok"]
+    made = [0] * 8
+
+    def _sweep(i):
+        try:
+            made[i] = svc.run_recurrences(today=date(2026, 12, 2))
+        except Exception:
+            made[i] = -1
+
+    threads = [threading.Thread(target=_sweep, args=(i,))
+               for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=20)
+
+    # no sweep crashed
+    assert all(n >= 0 for n in made), made
+    # exactly-once: the three due occurrences materialized ONE time
+    # total, the other seven sweeps all read the advanced last_done
+    # and no-oped
+    assert sum(made) == 3, made
+    # and the store carries exactly three fund rows, dated their own
+    # November days
+    funds = svc._snapshot()["funds"]
+    assert len(funds) == 3
+    assert sorted(f["date"] for f in funds) == [
+        "2026-11-05", "2026-11-15", "2026-11-25"]

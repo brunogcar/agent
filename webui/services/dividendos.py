@@ -298,6 +298,29 @@ def _last_obs(agenda: list[dict[str, Any]]) -> str | None:
     return None
 
 
+def _period_kpi(divs: list[dict[str, Any]],
+                window_label: str) -> dict[str, Any] | None:
+    """[v2.2.0] openai's v2.1.13.1 review — the PERIOD BADGE: the
+    natives and the BDRs read DIFFERENT windows (the natives follow the
+    agenda's current sync window, the BDRs a rolling 365-day read),
+    but both KPI sets looked same-window — inviting a comparison the
+    data does not make. The badge names the FIRST/LAST event dates the
+    summary actually used, so the two reads stop pretending to be
+    contemporaneous."""
+    dates = sorted(
+        str(d.get("payment_date") or d.get("ex_date") or "")[:10]
+        for d in divs
+        if (d.get("payment_date") or d.get("ex_date")))
+    if not dates:
+        return None
+    return kpi(
+        "Período da agenda",
+        f"{_fmt_data(dates[0])} – {_fmt_data(dates[-1])}",
+        f"Primeiro e último evento que ESTE resumo usa ({window_label}) "
+        "— compare os períodos antes de comparar os números entre "
+        "subabas (nativos e BDRs leem janelas diferentes).")
+
+
 def _split(agenda: list[dict[str, Any]]) -> tuple[list[dict], list[dict]]:
     """(natives, bdrs) — the BDR predicate applied once."""
     natives = [d for d in agenda if not _is_bdr(d.get("ticker", ""))]
@@ -494,6 +517,11 @@ class DividendosService:
             kpis.append(kpi(
                 "Próximo Pagamento", _fmt_data(summ["next_payment_date"]),
                 "A próxima data de pagamento da agenda B3."))
+        # [v2.2.0] the period badge — see _period_kpi.
+        _pb = _period_kpi(
+            natives, "a janela da sincronização ddm-dividends")
+        if _pb:
+            kpis.append(_pb)
 
         # ── Sections ────────────────────────────────────────────────────────
         below_1 = sum(b["totals"][:5])
@@ -649,6 +677,12 @@ class DividendosService:
                 "Próximo Pagamento (BDR)",
                 _fmt_data(summ["next_payment_date"]),
                 "A próxima data de pagamento dos BDRs."))
+        # [v2.2.0] the period badge — see _period_kpi (the BDR twin
+        # names the rolling 365-day window the BDR agenda reads).
+        _pb = _period_kpi(
+            bdrs, "a janela móvel de 365 dias da agenda BDR")
+        if _pb:
+            kpis.append(_pb)
 
         # ── Sections ────────────────────────────────────────────────────────
         above_1 = sum(b["totals"][5:])

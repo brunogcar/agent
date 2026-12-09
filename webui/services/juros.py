@@ -274,9 +274,25 @@ def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
         out: list[Any] = [y]
         for i in range(1, 13):
             mm = f"{i:02d}"
-            out.append(_heat_color(row.get(mm), m_min, m_max))
+            out.append(_heat_cell(row.get(mm), m_min, m_max))
         rows.append(out)
     return rows
+
+
+def _heat_cell(value, vmin: float, vmax: float, what: str = "mês") -> dict:
+    """[v2.2.0] openai's v2.1.13.1 review — NONE vs 0.00: a month the
+    source did not publish must never read like a zero rate (a real
+    0,00 wears the scale's mid tint; the old null cell wore NO
+    background — visually near-identical). The null cell now carries
+    the hatched .heat-null treatment + the "s.d." text + its own
+    tooltip; a value passes through the skill's _heat_color
+    untouched (the generic scale the user kept, per the v2.0.8
+    revert)."""
+    if value is None:
+        return {"text": "s.d.", "cls": "heat-null",
+                "tooltip": f"Sem observação neste {what} — a fonte "
+                           "não publicou. NÃO é taxa zero."}
+    return _heat_color(value, vmin, vmax)
 
 
 # ── service ─────────────────────────────────────────────────────────────────
@@ -347,11 +363,14 @@ class JurosService:
                     for s in series
                 ],
                 all_ym,
+                y_title="% a.a. (taxa do mês)",
                 description=(
-                    "A taxa efetiva de cada mês (% a.a.), as três taxas "
-                    "lado a lado (uma linha por taxa). O estático "
-                    "exigia alternar entre as abas Selic, Meta Selic e "
-                    "CDI para comparar o mesmo mês. Use a barra de "
+                    "A taxa efetiva de cada mês, expressa EM BASE "
+                    "ANUAL (% a.a. — a convenção da fonte; não é a "
+                    "taxa do mês em % a.m.), as três taxas lado a "
+                    "lado (uma linha por taxa). O estático exigia "
+                    "alternar entre as abas Selic, Meta Selic e CDI "
+                    "para comparar o mesmo mês. Use a barra de "
                     "período para filtrar."
                 ),
             ),
@@ -363,13 +382,15 @@ class JurosService:
                              _BY_SLUG[s["slug"]][2])
                     for s in series
                 ],
-                all_ym, y_title="% (média 12m)",
+                all_ym, y_title="% a.a. (média aritmética 12m)",
                 description=(
-                    "A média das taxas dos últimos 12 meses (janela "
-                    "móvel), uma linha por taxa — a leitura de nível "
-                    "que suaviza os movimentos do Copom. No estático "
-                    "este gráfico era a última aba (Comparativo); aqui "
-                    "é a visão de chegada."
+                    "A média ARITMÉTICA das taxas dos últimos 12 "
+                    "meses (janela móvel) — NÃO a composição/accumulação "
+                    "que a leitura de inflação usa: juros são taxas, "
+                    "somá-las não capitaliza nada. Uma linha por taxa, "
+                    "a leitura de nível que suaviza os movimentos do "
+                    "Copom. No estático este gráfico era a última aba "
+                    "(Comparativo); aqui é a visão de chegada."
                 ),
             ),
         ]
@@ -538,7 +559,9 @@ class JurosService:
                     "Matriz ano × mês da taxa efetiva (% a.a.). NÃO há "
                     "coluna 'Ano' — juros são taxas, não acumulados a "
                     "somar. Cores: vermelho=taxas baixas, branco=ponto "
-                    "médio do histórico, verde=taxas altas."
+                    "médio do histórico, verde=taxas altas. Célula "
+                    "hachurada 's.d.' = mês SEM observação na fonte — "
+                    "não é taxa zero."
                 ),
             ))
 

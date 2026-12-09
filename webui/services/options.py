@@ -107,6 +107,13 @@ _MATURITY_PILL_CAP = 12
 from webui.services._fmt import fmt_date as _fmt_date
 
 
+def _num2(v) -> str:
+    """[v2.2.0] A bare PT-BR number ("45,67") — the Banda cell's own
+    format (the column HEADER carries the R$ unit now, the compact
+    single line must not repeat it twice)."""
+    return format_brl(v).replace("R$ ", "") if v is not None else "-"
+
+
 def _log_err(where: str, e: BaseException) -> None:
     print(f"[webui-options] {where}: {type(e).__name__}: {e}",
           file=__import__("sys").stderr)
@@ -1459,41 +1466,39 @@ class OptionsService:
         #     OWN columns, and
         # (b) THOSE wear the colors — Nº CALLS green, Nº PUTS red (the
         #     {cls} value cell paints the number client-side).
-        # [v2.1.15.9] THE USER'S NEXT READ on the .8 table:
-        # (a) "now centralize data on columns, nº of calls and nº of
-        #     puts" — the two count columns ride {center: true} (the
-        #     client renders td.val-ctr + the th-ctr header — the pair
-        #     reads as one centered column, not the .8's left data
-        #     under a right header);
-        # (b) "the last column still out of bounds … and its double
-        #     lined … the last chars i cant see" — the Banda ±2σ rides
-        #     ONE nowrap line ("UB R$ 45,67 · LB R$ 40,01"): the
-        #     .8 white-space: normal + overflow-wrap: anywhere let the
-        #     ONLY wrappable column absorb the whole 9-column squeeze
-        #     (two divs, mid-number breaks); nowrap restores the
-        #     honest min-width and the section's own overflow-x: auto
-        #     scrolls it (nothing is ever clipped).
+        # [v2.1.15.9] the .9 read centered the two count columns
+        #     ({center: true}).
+        # [v2.2.0] THE USER'S NEXT READ on .9: "align rigth nº calls
+        #     and nº puts column header and data" — the counts are
+        #     numbers like every other column: the {center} mark comes
+        #     OFF and the cells ride the DEFAULT numeric alignment
+        #     (td.val-val right/mono + th-num header — the pair every
+        #     other money column wears); and the BANDA ±2σ goes
+        #     COMPACT ("UB 45,67 · LB 40,01" — the R$ unit moves to the
+        #     HEADER "Banda ±2σ (R$)", the numbers stay complete) so
+        #     the 9-column table fits a laptop width without the
+        #     section's own horizontal scroll (which the .val-cat
+        #     overflow cascade fix below now makes actually work when
+        #     it still overflows).
         hist_rows = []
         for r in reversed(rows):
             hist_rows.append([
                 _fmt_date(r["date"]),
                 format_brl(r["close"]) if r["close"] else "-",
-                {"text": format_int(r["call_count"]), "cls": "val-pos",
-                 "center": True},
+                {"text": format_int(r["call_count"]), "cls": "val-pos"},
                 format_brl(r["call_pmc"]) if r["call_pmc"] else "-",
-                {"text": format_int(r["put_count"]), "cls": "val-neg",
-                 "center": True},
+                {"text": format_int(r["put_count"]), "cls": "val-neg"},
                 format_brl(r["put_pmc"]) if r["put_pmc"] else "-",
                 format_value(r["ratio"], "ratio"),
                 format_brl(r["diff"]) if r["diff"] is not None else "-",
                 {
-                    "band": [f"UB {format_brl(r['ub'])}",
-                             f"LB {format_brl(r['lb'])}"],
+                    "band": [f"UB {_num2(r['ub'])}",
+                             f"LB {_num2(r['lb'])}"],
                     "tooltip": ("Banda ±2σ: média dos últimos 20 "
                                 "fechamentos ± 2 desvios-padrão "
-                                "(populacional) — UB = média + 2σ, "
-                                "LB = média − 2σ (a planilha original "
-                                "AV/SD/UB/LB)."),
+                                "(populacional), em R$ — UB = média + "
+                                "2σ, LB = média − 2σ (a planilha "
+                                "original AV/SD/UB/LB)."),
                 }
                 if r["ub"] is not None else "-",
             ])
@@ -1501,17 +1506,18 @@ class OptionsService:
             f"Histórico — snapshots por data — {u}",
             ["Data", "Cotação", "Nº Calls", "Strike Calls (C)",
              "Nº Puts", "Strike Puts (C)", "Razão séries",
-             "Diff composto", "Banda ±2σ"],
+             "Diff composto", "Banda ±2σ (R$)"],
             hist_rows,
             description=(
                 "Uma linha por dia de snapshot no derivatives.db (mais "
                 "recentes primeiro); a coluna Nº CALLS (verde) e a Nº "
                 "PUTS (vermelho) carregam as contagens de séries do "
-                "dia, centralizadas. Strike (C) = strike médio COMPOSTO "
-                "— Σ(strike × posições) / Σ(posições); Razão = nº de "
-                "séries calls / puts; Banda = média 20 pregões ± 2 "
-                "desvios (UB · LB numa linha à direita). Clique "
-                "nos cabeçalhos para ordenar."
+                "dia, alinhadas à direita como todo número da tabela. "
+                "Strike (C) = strike médio COMPOSTO — Σ(strike × "
+                "posições) / Σ(posições); Razão = nº de séries calls / "
+                "puts; Banda (R$) = média 20 pregões ± 2 desvios "
+                "(UB · LB numa linha à direita). Clique nos "
+                "cabeçalhos para ordenar."
                 + (" " + note if note else "")
             ),
         )

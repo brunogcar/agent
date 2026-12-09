@@ -813,9 +813,11 @@ def test_fluxo_por_investidor_carries_the_acumulados(fluxo_fx, monkeypatch):
     # dec ramp 100→150, the jan reset −20, then +40 (hand-computed)
     assert ds["data"] == [100.0, 150.0, -20.0, 20.0]
     assert ds["signLine"] is True
-    # the crossing month: −20 paints the point RED, +20 GREEN
+    # [v2.2.0] the ZERO-CROSSING point wears yellow: +150 → −20
+    # flips the sign (yellow), then +20 flips back (yellow) — the
+    # turn reads as the turn, not as plain green/red.
     assert ds["pointBackgroundColor"] == \
-        ["#22c55e", "#22c55e", "#ef4444", "#22c55e"]
+        ["#22c55e", "#22c55e", "#eab308", "#eab308"]
     # the description carries the best/worst month of the investor
     assert "R$ 150,00 mi" in mensal["description"]
     assert "R$ 20,00 mi" in mensal["description"]
@@ -831,8 +833,9 @@ def test_fluxo_por_investidor_carries_the_acumulados(fluxo_fx, monkeypatch):
     assert ad["data"]["datasets"][0]["data"] == [100.0, 150.0, -20.0, 20.0]
     assert ad["data"]["labels"] == [o["ref_date"] for o in _FLUXO_OBS]
     assert ad["data"]["datasets"][0]["signLine"] is True
+    # [v2.2.0] the zero-crossing points wear yellow (both flips)
     assert ad["data"]["datasets"][0]["pointBackgroundColor"] == \
-        ["#22c55e", "#22c55e", "#ef4444", "#22c55e"]
+        ["#22c55e", "#22c55e", "#eab308", "#eab308"]
     assert anual["price_range_selector"] is True
     assert ad["options"]["scales"]["y"]["title"]["text"] == "R$ mi (acumulado)"
 
@@ -842,8 +845,11 @@ def test_fluxo_por_investidor_carries_the_acumulados(fluxo_fx, monkeypatch):
         "Institucional — acumulado mensal"]
     ids = inst["chart_data"]["data"]["datasets"][0]
     assert ids["data"] == [-40.0, -30.0, 30.0, -30.0]
+    # [v2.2.0] the ZERO-CROSSING point wears yellow (the user's ask):
+    # −40 → red, −30 (still below) → red, +30 (crossed UP) → yellow,
+    # −30 (crossed DOWN) → yellow — the turns read as turns now.
     assert ids["pointBackgroundColor"] == \
-        ["#ef4444", "#ef4444", "#22c55e", "#ef4444"]
+        ["#ef4444", "#ef4444", "#eab308", "#eab308"]
 
     # the degradation path: fluxo.db down → the named _error
     monkeypatch.setattr(
@@ -2261,3 +2267,109 @@ def test_dividendos_plain_pct_is_pt_br():
     assert _plain_pct(41.49) == "41,5%"
     assert _plain_pct(22.58, decimals=1) == "22,6%"
     assert _plain_pct(0.0) == "0,0%"
+
+
+# ── [v2.2.0] the yellow zero-crossing + the null-vs-zero heat cell ─────────
+
+
+def test_fluxo_cross_points_unit():
+    """The _cross_points walk: green above, red below, and the first
+    point on the OTHER side of a flip YELLOW — the server twin of the
+    client's signCross segment callback (the user's ask: crossing
+    segments stop reading as plain green/red)."""
+    from webui.services.fluxo import _cross_points
+    assert _cross_points([10.0, 20.0, 5.0]) == ["#22c55e"] * 3
+    assert _cross_points([-5.0, -10.0]) == ["#ef4444"] * 2
+    # up-cross at idx 2, down-cross at idx 4
+    assert _cross_points([-40.0, -30.0, 30.0, 5.0, -30.0]) == [
+        "#ef4444", "#ef4444", "#eab308", "#22c55e", "#eab308"]
+    # zero is positive-side: -1 → 0 is a crossing; 0 → 5 is not
+    assert _cross_points([-1.0, 0.0, 5.0]) == [
+        "#ef4444", "#eab308", "#22c55e"]
+
+
+def test_signline_yellow_crossing_client_half():
+    """The client half: the signLine segment callback now reads BOTH
+    endpoints — a crossing segment paints amber (signCross) instead
+    of its end-point's green/red."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "signCross" in js
+    assert "d.signCross" in js
+
+
+def test_inflation_matrix_null_month_is_not_zero(infl):
+    """[v2.2.0] openai's v2.1.13.1 review — None vs 0.00: a month the
+    source never published must never read like a zero month. The
+    null cell carries the hatched heat-null class + "s.d." + its own
+    tooltip; a real 0.00 (or any value) never does."""
+    from webui.services.inflation import InflationService as _IS
+    rep = _IS().igpm()
+    mat = [s for s in rep["sections"] if s["type"] == "heatmap"][0]
+    # the seeded igp-m has ONE observation (2025-09) — every other
+    # month cell is a null cell
+    nulls = 0
+    vals = 0
+    for row in mat["rows"]:
+        for cell in row[1:]:
+            if isinstance(cell, dict) and cell.get("cls") == "heat-null":
+                nulls += 1
+                assert cell["text"] == "s.d."
+                assert "NÃO é 0,00" in cell["tooltip"]
+                assert not cell.get("bg")   # the hatch CSS owns the bg
+            else:
+                vals += 1
+    assert nulls > 0 and vals > 0
+    # the description teaches the legend
+    assert "s.d." in mat["description"]
+
+
+def test_juros_matrix_null_month_is_not_zero(monkeypatch):
+    """The juros twin of the inflation test — rates, not variations,
+    the same hatched s.d. treatment."""
+    import webui.services.juros as jmod
+    obs = [{"ref_date": "2025-09", "month_value": 13.15,
+            "media_no_ano": 14.0, "media_12m": 13.0}]
+    monkeypatch.setattr(
+        jmod, "_juros_history",
+        lambda slug="", limit=0: {"status": "ok", "slug": slug,
+                                  "observations": obs})
+    from webui.services.juros import JurosService
+    rep = JurosService().selic()
+    mat = [s for s in rep["sections"] if s["type"] == "heatmap"][0]
+    nulls = sum(
+        1 for row in mat["rows"] for cell in row[1:]
+        if isinstance(cell, dict) and cell.get("cls") == "heat-null")
+    assert nulls > 0
+    assert "s.d." in mat["description"]
+
+
+def test_proventos_period_badges(monkeypatch):
+    """[v2.2.0] openai's v2.1.13.1 review — the PERIOD BADGES: the
+    natives and the BDRs read different windows; each summary now
+    names the FIRST/LAST event date it actually uses, so the two KPI
+    sets stop inviting a same-window comparison."""
+    from webui.services import dividendos as dmod
+
+    def _mk(tk, pay, ex):
+        return {"ticker": tk, "payment_date": pay, "ex_date": ex}
+
+    agenda = [
+        _mk("PETR4", "2026-01-10", "2025-12-30"),
+        _mk("VALE3", "2026-02-20", "2026-02-10"),
+        _mk("AAPL34", "2025-09-15", "2025-09-01"),
+        _mk("MSFT34", "2026-03-05", "2026-02-25"),
+    ]
+    monkeypatch.setattr(dmod, "_agenda", lambda: agenda)
+
+    nat = dmod._period_kpi(
+        dmod._split(agenda)[0], "a janela da sincronização ddm-dividends")
+    bdr = dmod._period_kpi(
+        dmod._split(agenda)[1], "a janela móvel de 365 dias da agenda BDR")
+    # the badge: label + the first–last range the summary uses
+    assert nat["label"] == "Período da agenda"
+    assert nat["value"] == "10/01/2026 – 20/02/2026"
+    assert bdr["value"] == "15/09/2025 – 05/03/2026"
+    # the tooltip explains WHY the badge exists
+    assert "janelas diferentes" in nat["tooltip"]
+    # empty agenda → no badge (nothing to name)
+    assert dmod._period_kpi([], "x") is None

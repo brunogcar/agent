@@ -2631,8 +2631,19 @@ class PortfolioService:
         if not hit:
             return {"ok": True, "ticker": ticker, "date": day_iso,
                     "price": None, "source": None}
-        return {"ok": True, "ticker": ticker, "date": day_iso,
-                "price": hit[0], "source": hit[1]}
+        out = {"ok": True, "ticker": ticker, "date": day_iso,
+               "price": hit[0], "source": hit[1]}
+        # [v2.2.0] the company header's LIVE overlay (the roadmap
+        # item: "a company's page reads the same 'now' the carteira
+        # does"): a today-read through the quote machinery may still
+        # be the synced close when the LIVE chain is stale/closed —
+        # the quote row's own `live` flag says which, and the client
+        # needs it to paint the 🟢 honestly.
+        if hit[1] == "cotação":
+            q = self._quote(ticker) or {}
+            if q.get("live"):
+                out["live"] = True
+        return out
 
     # [v2.0.12] The within-day booking order — mirrors _MOV_ORDER in
     # portfolio_perf.cash_ledger (deposit → sell → buy → withdraw): the

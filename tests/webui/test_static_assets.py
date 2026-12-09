@@ -210,8 +210,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=147" in _BASE
-    assert "app.css?v=147" in _BASE
+    assert "app.js?v=148" in _BASE
+    assert "app.css?v=148" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -233,15 +233,31 @@ def test_roadmap_honest_state():
     for gone in ("Theme accent color", "Download report",
                  "Export to Excel", "SHIPPED in"):
         assert gone not in _ROADMAP, f"{gone} should live in the CHANGELOG"
-    # the still-open items survive
-    for item in ("Agent chat tab", "Deferred / Out of Scope",
-                 "i18n honesty pass"):
+    # the still-open items survive — [v2.2.0] the file mirrors the
+    # user's own post-v2.1.15.9 edit: the three data/design-gated
+    # items + the three registered income/performance follow-ups are
+    # the open work (the DARF confirm, the fees UI, the user-level
+    # Caixa, the company live quote, the juros/BDR/juros-heat reads
+    # and the recurrence atomicity test SHIPPED at v2.2.0 — CHANGELOG).
+    for item in ("Deferred / Out of Scope",
+                 "Auditor changes and related-party",
+                 "% of capital by investor type",
+                 "The Diário walk",
+                 "B3 index exposure",
+                 "DRIP",
+                 "Passive-income goal",
+                 "Thesis notes per position"):
         assert item in _ROADMAP, f"{item} lost from the roadmap"
-        # [v2.1.5] "Grid Painel polish" SHIPPED (touch drag +
-        # restaurar padrão + undo/copy/paste + ✕ hide) — the pin
-        # moves to a genuinely-open grid item. [v2.1.7] the title reads
-        # ENGLISH like every other roadmap label.
-        assert "Layouts per breakpoint" in _ROADMAP
+    # the v2.2.0-shipped items live in the CHANGELOG now, not here
+    for gone in ("Brokerage-fee drag analyzer",
+                 "DARF \"mark as paid\" two-step",
+                 "Recurrence preview: the underfunded-buy",
+                 "Juros/Inflação heatmap: None vs 0.00",
+                 "BDR vs native agenda: period badges",
+                 "The user-level Caixa view (the multi-account",
+                 "The company page's live price",
+                 "Recurrence sweep atomicity audit"):
+        assert gone not in _ROADMAP, f"{gone} should live in the CHANGELOG"
     assert "roadmap candidates" not in _ROADMAP.lower()
 
 
@@ -299,7 +315,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=147" in base and "app.css?v=147" in base
+    assert "app.js?v=148" in base and "app.css?v=148" in base
     assert "v1.28.6" in base
 
 
@@ -641,8 +657,11 @@ def test_v2015_client_fixes_present():
     override = css[css.index(".val-table td.rf-lines-cell"):]
     assert "white-space: normal" in override[:200]
     assert "text-align: left" in override[:200]
-    # (5) the detail columns' tooltips render (ci > 0)
-    assert "if (ci > 0 && tip) {" in src
+    # (5) the detail columns' tooltips render (ci > 0) — [v2.2.0] G1:
+    # the fold now requires the cell's OWN lines/analysis shape (a
+    # bare tooltip on a numeric cell keeps its val-val/val-ctr
+    # alignment — the Fees cells read centered under a centered header)
+    assert "if (ci > 0 && tip && (cell.lines || cell.analysis)) {" in src
 
 
 def test_v2016_client_fixes_present():
@@ -660,7 +679,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=147" in base and "app.css?v=147" in base
+    assert "app.js?v=148" in base and "app.css?v=148" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1173,8 +1192,8 @@ def test_static_version_bumped():
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=147" in base
-    assert "app.js?v=147" in base
+    assert "app.css?v=148" in base
+    assert "app.js?v=148" in base
     assert "?v=102" not in base
 
 
@@ -1680,3 +1699,117 @@ def test_the_v21158_round_pins():
     # the state carries the source (both the saved-sort and default
     # paths)
     assert "source: 'all'" in _JS
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.0] THE EVOLUÇÃO-ALIGN + FEES-UI + CONTRACT-TYPE-SAFETY ROUND — the
+# frontend pins (each new surface + the two cascade fixes the round
+# shipped).
+# ══════════════════════════════════════════════════════════════════════════
+
+
+def test_v220_the_two_cascade_fixes():
+    """(1) The collapsed-section scroll that never was: .val-cat's
+    `overflow: hidden` (rounded corners) declared later at the same
+    specificity silently beat .val-collapse's `overflow-x: auto` — the
+    Banda column CLIPPED instead of scrolling (the .9 fix defeated by
+    cascade order). (2) The phantom dialog scrollbar: the hidden 📅
+    twin input inherited `width: 100%` from .cart-field's input rule
+    and poked 59px out of the dialog."""
+    css = APP_CSS.read_text(encoding="utf-8")
+    # (1) the doubled-class override wins the cascade
+    assert ".val-cat.val-collapse { overflow: auto hidden; }" in css
+    # (2) the zero-sized date twin outranks the width:100% rule
+    assert (".cart-field input[type=\"date\"].cart-date-pick," in css
+            or ".cart-field input[type=\"date\"].cart-date-pick" in css)
+    assert "min-width: 0;" in css
+
+
+def test_v220_the_renderer_tooltip_keeps_alignment():
+    """G1 — a tooltip alone must not fold a numeric cell into the
+    left-aligned rf-lines-cell detail treatment: the fold test now
+    requires the cell's own lines/analysis shape, and the plain
+    tooltip branch renders the alignment class + the title on ANY
+    column."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "cell.lines || cell.analysis" in js
+    # the Array.isArray guards (F2-B/F2-C client halves)
+    assert "Array.isArray(cell.lines)" in js
+    assert "Array.isArray(cell.band)" in js
+    # the relative-link anchor (F3): same-origin links stay SAME-TAB
+    # (the _blank/noopener attrs ride only the http(s) branch)
+    assert "_isExt ? ' target=\"_blank\" rel=\"noopener\"' : ''" in js
+
+
+def test_v220_the_fees_subtab_surface():
+    """The 💸 Taxas subtab: the pill, the pane, the loader/renderer
+    pair (contract-first — valKpisHtml + valSectionsHtml + the empty
+    envelopes), the URL slug and the lazy join."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "'evolucao-taxas': 'perf'" in js
+    assert "pill('taxas', '💸 Taxas'" in js
+    assert 'id="cart-perf-taxas"' in js
+    assert "function loadPerfTaxas()" in js
+    assert "function renderPerfTaxas(j)" in js
+    assert "api('GET', '/fees?scope='" in js
+    assert "if (tab === 'taxas') { loadPerfTaxas(); return; }" in js
+
+
+def test_v220_the_user_level_caixa_surface():
+    """The user-level 💰 Caixa: the tab, the pane, the target-box
+    parameterization and the per-account Conta column."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "{ key: 'caixa', label: '💰 Caixa'" in js
+    assert 'id="cart-user-caixa"' in js
+    assert "loadCaixa('cart-user-caixa')" in js
+    assert "st.caixaBox" in js
+    # the mov table's account column at the user scope
+    assert "_userScope ? '<th>Conta</th>' : ''" in js
+
+
+def test_v220_the_darf_two_step_confirm():
+    """The DARF toggle's marking direction asks first — the confirm
+    names the codes + values + vencimento; unmarking stays one click
+    (the toggle is its own undo, the mis-click risk is the false
+    PAID)."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert 'data-ir-sum=' in js
+    assert "window.confirm(" in js
+    assert "Marcar este mês como PAGO no registro do app?" in js
+
+
+def test_v220_the_company_live_quote():
+    """The company page's header quote polls the live overlay every
+    60s (the same /price read the tx form uses) — the 🟢 "Agora" label
+    only while the quote row says live, the synced close otherwise."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "function armCompanyLiveQuote(ticker)" in js
+    assert "armCompanyLiveQuote(ticker);" in js
+    assert "Último Fechamento" in js
+    assert "if (j.live && j.price != null)" in js
+
+
+def test_v220_the_yellow_zero_crossing_client_half():
+    """The signLine segment callback reads BOTH endpoints — the
+    crossing segment paints the signCross amber (the fluxo por
+    investidor ask)."""
+    js = APP_JS.read_text(encoding="utf-8")
+    assert "_sc = d.signCross || '#eab308'" in js
+    assert "ctx.p0.parsed" in js
+
+
+def test_v220_heat_null_and_warn_tint():
+    """The hatched s.d. heat cell (None vs 0,00) and the underfunded
+    recurrence row's warning tint."""
+    css = APP_CSS.read_text(encoding="utf-8")
+    assert "td.val-heat.heat-null" in css
+    assert "repeating-linear-gradient" in css
+    assert ".cart-row-warn {" in css
+    assert "color-mix(in srgb, var(--color-warning) 9%, transparent)" in css
+
+
+def test_v220_the_cache_bust_bump():
+    """?v=148 — the round's JS/CSS reach the browser fresh."""
+    base = _BASE
+    assert 'app.css?v=148' in base
+    assert 'app.js?v=148' in base

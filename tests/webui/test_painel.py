@@ -2073,7 +2073,16 @@ class TestV2113InsiderClusterCard:
         # ≥3 cluster never fired on those days (the Tue/Wed flake).
         # The records anchor to LAST week's Monday — one ISO week,
         # always past, always inside the 90-day window.
-        _today = date.today()
+        # [v2.2.0] G.3 — THE SERVICE READS BRASÍLIA NOW (the host
+        # clock straddles the BRT/UTC midnight): the test freezes the
+        # same clock the service reads, so the anchor and the window
+        # walk ONE calendar (a fixed mid-week Tuesday — the flake-kill
+        # convention).
+        from datetime import datetime as _dt
+        _frozen = _dt.fromisoformat("2026-12-08T16:30:00")
+        monkeypatch.setattr("webui.ports.brazil_now",
+                            lambda: _frozen, raising=True)
+        _today = date(2026, 12, 8)
         d0 = _today - timedelta(days=_today.weekday() + 7)
         movements = [
             {"Data_Movimentacao": (d0 + timedelta(days=i)).isoformat(),
@@ -2083,7 +2092,7 @@ class TestV2113InsiderClusterCard:
             for i in range(3)
         ] + [
             # old (outside the window) + a venda (not a compra)
-            {"Data_Movimentacao": (date.today() - timedelta(days=120)
+            {"Data_Movimentacao": (_today - timedelta(days=120)
                                    ).isoformat(),
              "Tipo_Movimentacao": "Compra", "Tipo_Cargo": "Diretor",
              "Tipo_Ativo": "Ações", "Quantidade": 1, "Volume": 30.0},

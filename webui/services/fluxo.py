@@ -119,6 +119,31 @@ _KPI_INVESTORS = [i for i in _INVESTORS if i[0] != "outros"]
 
 _C_POS = "#22c55e"   # green — positive day (buy)
 _C_NEG = "#ef4444"   # red   — negative day (sell)
+# [v2.2.0] the user's ask on the cumulative charts: "when going from
+# positive to negative or from negative to positive use color yellow
+# instead of green or red" — the CROSSING itself (segment and the
+# endpoint that lands on the other side) wears amber; the JS twin is
+# the signCross segment callback in app.js.
+_C_CROSS = "#eab308"  # yellow — the zero-crossing segment/point
+
+
+def _cross_points(data: list[float]) -> list[str]:
+    """Per-point colors with the ZERO CROSSING in yellow: green on the
+    positive side, red below, and the first point on the OTHER side of
+    a flip yellow (the same walk the client's segment callback paints
+    on the line itself)."""
+    out: list[str] = []
+    prev: float | None = None
+    for v in data:
+        if v is None:
+            out.append(_C_POS)
+            continue
+        if prev is not None and (v < 0) != (prev < 0):
+            out.append(_C_CROSS)           # the flip lands here
+        else:
+            out.append(_C_POS if v >= 0 else _C_NEG)
+        prev = v
+    return out
 
 # ── helpers ─────────────────────────────────────────────────────────────────
 # [v1.28.11] the shared cell formatters moved to their ONE home
@@ -601,7 +626,7 @@ class FluxoService:
                     state += v
                 m_labels.append(o["ref_date"])
                 m_data.append(round(state, 2))
-            m_points = [_C_POS if v >= 0 else _C_NEG for v in m_data]
+            m_points = _cross_points(m_data)
             months: dict[str, float] = {}
             for o in obs:
                 v = o.get(f)
@@ -632,8 +657,10 @@ class FluxoService:
                     f"diárias; a linha reseta a cada virada de mês — o "
                     f"dente-de-serra mensal, o recorte da subaba Mensal "
                     f"um investidor por vez): VERDE com o acumulado do "
-                    f"mês acima de zero, VERMELHO abaixo. Melhor mês: "
-                    f"{_fmt_big(m_best)} · pior mês: {_fmt_big(m_worst)}."
+                    f"mês acima de zero, VERMELHO abaixo, e o trecho "
+                    f"que CRUZA o zero (a virada) em AMARELO. Melhor "
+                    f"mês: {_fmt_big(m_best)} · pior mês: "
+                    f"{_fmt_big(m_worst)}."
                 ),
             ))
 
@@ -652,7 +679,7 @@ class FluxoService:
                     state += v
                 a_labels.append(o["ref_date"])
                 a_data.append(round(state, 2))
-            a_points = [_C_POS if v >= 0 else _C_NEG for v in a_data]
+            a_points = _cross_points(a_data)
             sections.append(_range_chart(
                 f"{label} — acumulado anual",
                 [{
@@ -673,7 +700,8 @@ class FluxoService:
                     f"janeiro — a linha reseta a cada ano (o dente-de-"
                     f"serra da subaba Anual, um investidor por vez): "
                     f"VERDE com o acumulado acima de zero, VERMELHO "
-                    f"abaixo."
+                    f"abaixo, e o trecho que CRUZA o zero (a virada) "
+                    f"em AMARELO."
                 ),
             ))
 

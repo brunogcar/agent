@@ -3553,7 +3553,22 @@ class HomeService:
             from data_sources.cvm.vlmo.query_engine import (
                 query as _vlmo_q,
             )
-            today = date.today()
+            # [v2.2.0] G.3 — THE WINDOW READS BRASÍLIA'S CALENDAR: the
+            # service walked the HOST clock (date.today()), so a UTC-
+            # hosted deployment at 21:00 BRT already sat on the next
+            # calendar day and the 90-day cutoff drifted a day — the
+            # same class of boundary the live-history/insider flake
+            # round fixed on the TEST side. The seam (webui/ports.py)
+            # supplies the Brasília clock with an explicit host
+            # fallback; the last-week-Monday formula stays RELATIVE to
+            # whichever date this captures.
+            try:
+                from webui.ports import brazil_now as _brazil_now
+                _bnow = _brazil_now()
+            except Exception:
+                _bnow = None
+            today = (_bnow.date() if _bnow is not None
+                     else date.today())
             window_start = (today
                             - timedelta(days=HomeService._INSIDER_WINDOW_DAYS)).isoformat()
             items: list[dict[str, Any]] = []

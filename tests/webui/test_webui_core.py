@@ -368,3 +368,107 @@ def test_attach_print_tee_is_idempotent(monkeypatch):
         monkeypatch.setattr(_sys, "stdout", saved_out, raising=False)
         monkeypatch.setattr(_sys, "stderr", saved_err, raising=False)
 
+
+def test_contract_v220_type_safe_cell_values():
+    """[v2.2.0] F2 — the validator never THROWS on a malformed cell:
+    a list as `cls` (unhashable — the .9 membership test crashed the
+    validator itself), a string as `lines`/`band` (the renderer's
+    forEach/map would throw), a non-string `analysis`, a non-bool
+    `center` and a non-string `link` all degrade into REPORTED
+    violations, never exceptions."""
+    from webui.adapters.contract import validate_section
+
+    # cls as a LIST — the .9 `not in _CELL_CLS_VALUES` raised
+    # TypeError: unhashable type: 'list' INSIDE the guard
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "3", "cls": ["val-pos"]}]]}
+    issues = validate_section(bad)
+    assert issues and "cls" in issues[0]
+
+    # band as a STRING — the renderer joins it on one line; a string
+    # has no .map (the JS half guards Array.isArray too)
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x", "band": "UB 45,67 · LB 40,01"}]]}
+    assert validate_section(bad)
+
+    # lines as a STRING (forEach would throw client-side)
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x", "lines": "not a list"}]]}
+    assert validate_section(bad)
+
+    # a valid lines list still passes
+    ok = {"type": "table", "columns": ["A"],
+          "rows": [[{"text": "x", "lines": ["a", "b"]}]]}
+    assert validate_section(ok) == []
+
+    # analysis must be a string (an object stringifies to
+    # "[object Object]" client-side)
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x", "lines": ["a"],
+                      "analysis": 42}]]}
+    assert validate_section(bad)
+
+    # center must be a boolean (the alignment contract key)
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "3", "center": "yes"}]]}
+    assert validate_section(bad)
+    ok = {"type": "table", "columns": ["A"],
+          "rows": [[{"text": "3", "center": True}]]}
+    assert validate_section(ok) == []
+
+
+def test_contract_v220_link_forms():
+    """[v2.2.0] F3 — the link contract and the renderer AGREE: a
+    site-relative path is valid AND the client anchors it (same tab);
+    a protocol-relative //host/path URL is REJECTED server-side (the
+    client never receives an open origin); a non-string link is a
+    violation (it silently str()ed before)."""
+    from webui.adapters.contract import validate_section
+
+    # site-relative — valid (the client anchors it, same tab)
+    ok = {"type": "table", "columns": ["A"],
+          "rows": [[{"text": "ver carteira",
+                     "link": "/webui/carteira"}]]}
+    assert validate_section(ok) == []
+
+    # http(s) — valid
+    ok2 = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "CVM",
+                      "link": "https://www.gov.br/cvm"}]]}
+    assert validate_section(ok2) == []
+
+    # protocol-relative — REJECTED (open origin)
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x", "link": "//evil.example/p"}]]}
+    issues = validate_section(bad)
+    assert issues and "protocol-relative" in issues[0]
+
+    # javascript: — still rejected
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x",
+                      "link": "javascript:alert(1)"}]]}
+    assert validate_section(bad)
+
+    # non-string link — reported (str() no longer launders it)
+    bad = {"type": "table", "columns": ["A"],
+           "rows": [[{"text": "x", "link": {"a": 1}}]]}
+    assert validate_section(bad)
+
+    # the client half: the renderer anchors relative paths
+    from pathlib import Path as _P
+    js = (_P(__file__).resolve().parents[2] / "webui" / "static" /
+          "js" / "app.js").read_text(encoding="utf-8")
+    # app.js anchors "/path" but never "//host" — the char class
+    # [^/] rejects the protocol-relative form
+    want = "/^" + chr(92) + "/[^/]/.test(cell.link)"
+    assert want in js
+
+
+def test_contract_v220_heat_null_class():
+    """[v2.2.0] the heat cell's own `cls` key is contract-valid (the
+    hatched s.d. treatment rides it — None vs 0.00)."""
+    from webui.adapters.contract import validate_section
+    ok = {"type": "heatmap", "columns": ["M", "x"],
+          "rows": [["jan", {"text": "s.d.", "cls": "heat-null",
+                            "tooltip": "sem observação"}]]}
+    assert validate_section(ok) == []

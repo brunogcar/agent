@@ -2250,15 +2250,20 @@ def fees_report(scope: str) -> dict[str, Any]:
         {"label": "Custo médio", "value": _bps_br(total_bps),
          "tooltip": "Taxas ÷ volume operado, em basis points (1 bps = "
                     "0,01% — R$ 1 de taxa para cada R$ 10.000 operados)."},
+        # [v2.2.0] F4 — ALWAYS in the strip: the old `if total_realized
+        # != 0.0` guard made the card VANISH for exactly-zero realized
+        # books (accumulating investors with no sells; offsetting
+        # accounts) while the value itself already carried the
+        # zero-denominator fallback. A stable KPI schema beats a
+        # disappearing card — "—" is the honest zero-realized read.
+        {"label": "Impacto no realizado",
+         "value": (_pct(total_fees / abs(total_realized))
+                   if abs(total_realized) > 1e-9 else "—"),
+         "tooltip": "Taxas totais ÷ resultado realizado absoluto — "
+                    "quanto do que você lucrou (ou perdeu) nas vendas "
+                    "foi consumido pelo custo de operar. Sem vendas "
+                    "realizadas no escopo, lê — (não há denominador)."},
     ]
-    if total_realized != 0.0:
-        kpis.append({
-            "label": "Impacto no realizado",
-            "value": (_pct(total_fees / abs(total_realized))
-                      if abs(total_realized) > 1e-9 else "—"),
-            "tooltip": "Taxas totais ÷ resultado realizado absoluto — "
-                       "quanto do que você lucrou (ou perdeu) nas "
-                       "vendas foi consumido pelo custo de operar."})
     worst = max(per_month.items(), key=lambda kv: kv[1]["fees"],
                 default=None)
     if worst and worst[1]["fees"] > 0:
@@ -2276,17 +2281,32 @@ def fees_report(scope: str) -> dict[str, Any]:
                   if abs(a["realized"]) > 1e-9 else None)
         acc_rows.append([
             a["label"],
+            # [v2.2.0] G2 — the counter walks EVERY buy/sell op (the
+            # volume's own population), fee or no fee; the old tooltip
+            # said "com taxa lançada" and promised a narrower count.
             {"text": fmt_num(a["n"], decimals=0),
-             "tooltip": "Operações de compra/venda com taxa lançada.",
+             "tooltip": "Operações de compra/venda no escopo (com ou "
+                        "sem taxa lançada — a mesma população do "
+                        "volume operado).",
              "center": True},
             _brl(a["volume"]) or "R$ 0,00",
             _brl(a["fees"]) or "R$ 0,00",
             {"text": _bps_br(bps),
              "tooltip": "Taxas ÷ volume da conta.",
              "center": True},
-            _brl(a["realized"]) or "R$ 0,00",
+            # [v2.2.0] deepseek #2 — THE DOUBLE-COUNT WARNING rides the
+            # realized column itself: the replay engine buys sell fees
+            # OUT of the realized and buy fees INTO the PM, so
+            # subtracting this table's Taxas column from this column
+            # counts the sell fees twice. The label says what it is.
+            {"text": _brl(a["realized"]) or "R$ 0,00",
+             "tooltip": "Já LÍQUIDO das taxas de venda (o motor as "
+                        "deduz do realizado) — NÃO subtraia a coluna "
+                        "Taxas daqui: seria contar duas vezes.",
+             "center": True},
             {"text": _pct(impact) or "—",
-             "tooltip": "Taxas ÷ |resultado realizado| da conta.",
+             "tooltip": "Taxas ÷ |resultado realizado| da conta — sem "
+                        "vendas realizadas lê —.",
              "center": True},
         ])
     acc_sec = table_section(
@@ -2298,35 +2318,47 @@ def fees_report(scope: str) -> dict[str, Any]:
             "Uma linha por conta no escopo (corretora · usuário · "
             "conta). Custo médio = taxas ÷ volume, em bps; Impacto = "
             "taxas ÷ resultado realizado absoluto — o pedaço do lucro "
-            "das vendas que o custo de operar consumiu."))
+            "das vendas que o custo de operar consumiu. O resultado "
+            "realizado já vem LÍQUIDO das taxas de venda (não subtraia "
+            "a coluna Taxas de novo)."))
     acc_sec["sortable"] = True
 
     # ── per-month table + chart ──
+    # [v2.2.0] E — THE ACCUMULATION ORDER: the .9 walk sorted
+    # newest-first and accumulated on the way DOWN, so January's
+    # "Acumulado" read the fees of the FUTURE months (Feb's row
+    # carried only R$ 3,00 of a two-month 5,70 total). The running
+    # total now accrues in CHRONOLOGICAL order (per month, through
+    # that month) and the table renders newest-first on top of the
+    # honest numbers.
     month_rows: list[list[Any]] = []
-    months_sorted = sorted(per_month.items(), reverse=True)
-    cum = 0.0
-    for m, v in months_sorted:
-        cum += v["fees"]
+    asc_cum: dict[str, float] = {}
+    _cum = 0.0
+    for m, v in sorted(per_month.items()):
+        _cum += v["fees"]
+        asc_cum[m] = _cum
+    for m, v in sorted(per_month.items(), reverse=True):
         month_rows.append([
             m,
             _brl(v["volume"]) or "R$ 0,00",
             _brl(v["fees"]) or "R$ 0,00",
             {"text": _bps_br(_bps(v["fees"], v["volume"])),
              "center": True},
-            _brl(cum) or "R$ 0,00",
+            _brl(asc_cum[m]) or "R$ 0,00",
         ])
     month_sec = table_section(
         "Taxas por mês",
         ["Mês", "Volume operado", "Taxas", "Custo médio", "Acumulado"],
         month_rows,
         description=(
-            "O custo de operar mês a mês (acumulado na última coluna) "
-            "— o arrasto composto que a curva de patrimônio já "
-            "carrega dentro do PM e do realizado."))
+            "O custo de operar mês a mês — Acumulado = as taxas DESDE O "
+            "PRIMEIRO mês da base ATÉ aquele mês (a soma crescente, "
+            "não os meses à frente); o arrasto composto que a curva de "
+            "patrimônio já carrega dentro do PM e do realizado."))
     month_sec["sortable"] = True
 
     chart: dict[str, Any] | None = None
-    if len(months_sorted) >= 2:
+    if len(per_month) >= 2:
         asc = sorted(per_month.items())
         from webui.adapters.contract import chart_section as _cs
         chart = _cs(
@@ -3253,8 +3285,22 @@ def b3_session_state() -> dict[str, Any]:
     from webui.ports import brazil_now
     now = brazil_now()
     if now is None:
-        return {"b3_open": None, "b3_label": _session_bounds("")[2],
-                "b3_grade": _b3_grade_source("")}
+        # [v2.2.0] F1 — THE NO-CLOCK FALLBACK CARRIES THE SAME
+        # DISCLOSURE: the .9 early return resolved the label from ""
+        # (and the grade from "" — each re-reading its own fallback
+        # date) and RETURNED BEFORE the "(esperado)" suffix, so a 2027
+        # press-grade day with an unavailable clock read as the
+        # official schedule while the machine field said press. The
+        # fallback date is captured ONCE, the grade and the label
+        # resolve from that SAME date, and the disclosure appends
+        # exactly like the clocked path.
+        fb_iso = _brazil_today().isoformat()
+        fb_grade = _b3_grade_source(fb_iso)
+        fb_label = _session_bounds(fb_iso)[2]
+        if fb_grade == "press":
+            fb_label += " (esperado)"
+        return {"b3_open": None, "b3_label": fb_label,
+                "b3_grade": fb_grade}
     today_iso = now.date().isoformat()
     grade = _b3_grade_source(today_iso)
     open_h, close_h, label = _session_bounds(today_iso)

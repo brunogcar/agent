@@ -232,10 +232,13 @@ class TestEvolucaoPayload:
         assert tbl["type"] == "table"
         assert tbl["sortable"] is True
         assert tbl["collapsed"] is True
+        # [v2.2.0] the Banda header carries the R$ unit (the cell went
+        # compact — "UB 41,53 · LB 40,87" — so the table fits a laptop
+        # width; the unit lives on the header now).
         assert tbl["columns"] == [
             "Data", "Cotação", "Nº Calls", "Strike Calls (C)",
             "Nº Puts", "Strike Puts (C)", "Razão séries",
-            "Diff composto", "Banda ±2σ"]
+            "Diff composto", "Banda ±2σ (R$)"]
         # newest first: 03/12/2026 on top
         # [v2.1.15.8] the DATA column is the PLAIN date again (the .7
         # round folded the day's counts under it — NOT asked; the dd/mm
@@ -248,19 +251,24 @@ class TestEvolucaoPayload:
         # [v2.1.15.8] the COLORS live on the COUNT columns — Nº Calls
         # green, Nº Puts red (the user's corrected ask) — via the {cls}
         # value cell the client renders as a colored span.
-        # [v2.1.15.9] the count cells ride {center: true} too (the
-        # user's "centralize data on columns, nº of calls and nº of
-        # puts" — the client renders td.val-ctr under th.ctr).
+        # [v2.2.0] the user's next read: "align rigth nº calls and nº
+        # puts column header and data" — the {center} mark is OFF; the
+        # counts ride the DEFAULT numeric alignment (val-val right/mono
+        # under th-num) like every other number in the table.
         top = tbl["rows"][0]
-        assert top[2] == {"text": "3", "cls": "val-pos", "center": True}
-        assert top[4] == {"text": "2", "cls": "val-neg", "center": True}
+        assert top[2] == {"text": "3", "cls": "val-pos"}
+        assert top[4] == {"text": "2", "cls": "val-neg"}
         # the BANDA ±2σ cell: the ONE-LINE "UB · LB" contract — the
         # client joins the band list with " · " into a single nowrap
         # right-aligned line (the .8 two-div fold + overflow-wrap:
         # anywhere made the only wrappable column in the 9-column
         # table absorb the whole squeeze — the user's "double line,
         # last chars i cant see").
-        assert top[-1]["band"] == ["UB R$ 41,53", "LB R$ 40,87"]
+        # [v2.2.0] COMPACT: the R$ moves to the header, the numbers
+        # stay complete — "UB 41,53 · LB 40,87" fits without the
+        # section scroll (which the .val-cat cascade fix makes work
+        # anyway when a wider table still needs it).
+        assert top[-1]["band"] == ["UB 41,53", "LB 40,87"]
         assert "UB = média + 2σ" in top[-1]["tooltip"]
         # [v2.1.10] the honest notes live HERE now (the charts' text went
         # short per the user's ask)
@@ -269,7 +277,9 @@ class TestEvolucaoPayload:
         # [v2.1.15.8] the description names the colored count columns
         # [v2.1.15.9] …now centered, and the banda on its ONE line
         assert "Nº CALLS (verde)" in tbl["description"]
-        assert "centralizadas" in tbl["description"]
+        # [v2.2.0] right-aligned like every number (the .9 centering
+        # was the user's ask then; the .2.2.0 read supersedes it)
+        assert "alinhadas à direita" in tbl["description"]
         assert "numa linha à direita" in tbl["description"]
 
     def test_the_simple_pm_is_not_built(self, evolucao_mocks):

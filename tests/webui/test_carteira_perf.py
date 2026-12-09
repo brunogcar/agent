@@ -3422,11 +3422,21 @@ class TestV21159Fees:
         row = acc_sec["rows"][0]
         assert row[0] == "XP · Ana · Principal"
         assert row[1] == {"text": "4",
-                          "tooltip": "Operações de compra/venda com "
-                                     "taxa lançada.",
+                          "tooltip": "Operações de compra/venda no "
+                                     "escopo (com ou sem taxa lançada "
+                                     "— a mesma população do volume "
+                                     "operado).",
                           "center": True}
         assert row[3] == "R$ 5,70"
-        assert row[5] == "R$ 71,30"
+        # [v2.2.0] deepseek #2 — the realized cell carries its own
+        # double-count warning now (the engine already netted the
+        # sell fees out of it).
+        assert row[5] == {"text": "R$ 71,30",
+                          "tooltip": "Já LÍQUIDO das taxas de venda "
+                                     "(o motor as deduz do realizado) "
+                                     "— NÃO subtraia a coluna Taxas "
+                                     "daqui: seria contar duas vezes.",
+                          "center": True}
         assert row[6]["text"] == "7,99%"
         # the per-month table — descending, the cum alongside
         mo_sec = rep["sections"][1]
@@ -3436,10 +3446,14 @@ class TestV21159Fees:
         assert mo_sec["rows"][0][2] == "R$ 3,00"
         assert mo_sec["rows"][0][3] == {"text": "26,7 bps",
                                         "center": True}
-        assert mo_sec["rows"][0][4] == "R$ 3,00"      # the cum restarts
+        # [v2.2.0] E — the running total accrues CHRONOLOGICALLY:
+        # January carries only its own R$ 2,70 (nothing accumulated
+        # before it), February the full R$ 5,70 (the .9 walk read the
+        # accumulation BACKWARDS — January carried the future).
+        assert mo_sec["rows"][0][4] == "R$ 5,70"      # Feb: the cum ends
         assert mo_sec["rows"][1][0] == "2026-01"
         assert mo_sec["rows"][1][2] == "R$ 2,70"
-        assert mo_sec["rows"][1][4] == "R$ 5,70"      # the cum ends
+        assert mo_sec["rows"][1][4] == "R$ 2,70"      # Jan: the cum starts
         # the chart rides only with ≥2 months — one bar per month,
         # the fees' own R$ axis
         assert len(rep["sections"]) == 3
@@ -3476,3 +3490,77 @@ class TestV21159Fees:
         assert rep_b["totals"]["volume"] == 205.0
         # the OTHER account alone: nothing traded, the honest no_txs
         assert pp.fees_report(f"account:{aid}")["empty"] == "no_txs"
+
+
+class TestV220FeesAndB3:
+    """[v2.2.0] the .9 reviews' first three fixes: the always-present
+    Impacto KPI (F4), the corporate-only account's zero contribution,
+    and the no-clock B3 fallback's 2027 disclosure (F1)."""
+
+    def _fees(self, svc, monkeypatch):
+        import webui.services.portfolio as pfmod
+        import webui.services.portfolio_perf as pp
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        return pp
+
+    def test_impacto_kp_stays_on_zero_realized(self, svc, monkeypatch):
+        """F4 — a buy-only book (the accumulating investor, no sells
+        at all) keeps the Impacto KPI in the strip reading —: the .9
+        `if total_realized != 0.0` made the card VANISH exactly where
+        the fee drag matters most."""
+        pp = self._fees(svc, monkeypatch)
+        _, aid = _seed(svc)
+        assert _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+                   fees=1.5)["ok"]
+        rep = pp.fees_report("all")
+        assert rep["ok"] and rep["empty"] is None
+        kpis = {k["label"]: k for k in rep["kpis"]}
+        assert "Impacto no realizado" in kpis
+        assert kpis["Impacto no realizado"]["value"] == "—"
+
+    def test_corporate_only_account_reads_zero(self, svc, monkeypatch):
+        """The deepseek/oai regression ask: an account holding ONLY a
+        corporate transaction (a split, no buy/sell) contributes ZERO
+        fees and volume and never crashes the report."""
+        pp = self._fees(svc, monkeypatch)
+        _, aid = _seed(svc)
+        assert svc.create_tx({
+            "account_id": aid, "ticker": "PETR4", "type": "corp",
+            "action": "split", "factor": 2.0,
+            "date": "2026-01-05"})["ok"]
+        rep = pp.fees_report("all")
+        assert rep["ok"] and rep["empty"] is None
+        assert rep["totals"]["fees"] == 0.0
+        assert rep["totals"]["volume"] == 0.0
+
+    def test_b3_no_clock_fallback_discloses_2027(self, monkeypatch):
+        """F1 — brazil_now() unavailable (the None clock): the .9
+        early return resolved label+grade from "" (each re-reading its
+        own fallback date) and NEVER appended "(esperado)", so a 2027
+        press-expected day read as the official schedule while the
+        machine field said press. The fallback now captures ONE date,
+        resolves both from it, and appends the disclosure."""
+        import webui.services.portfolio_perf as pp
+
+        # a 2027 press-tail day with no clock
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("webui.ports.brazil_now", lambda: None,
+                       raising=True)
+            mp.setattr(pp, "_brazil_today",
+                       lambda: __import__("datetime").date(2027, 3, 20),
+                       raising=True)
+            st = pp.b3_session_state()
+        assert st["b3_open"] is None
+        assert st["b3_grade"] == "press"
+        assert st["b3_label"].endswith("(esperado)")
+
+        # the same fallback inside the Ofício era — no suffix
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("webui.ports.brazil_now", lambda: None,
+                       raising=True)
+            mp.setattr(pp, "_brazil_today",
+                       lambda: __import__("datetime").date(2026, 12, 10),
+                       raising=True)
+            st2 = pp.b3_session_state()
+        assert st2["b3_grade"] == "oficio"
+        assert "esperado" not in st2["b3_label"]

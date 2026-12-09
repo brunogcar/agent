@@ -230,7 +230,9 @@ _CELL_CLS_VALUES = {"val-pos", "val-neg"}
 # 1.9): the v2.0.10 export rides them on every numeric cell so the
 # XLSX writes native numbers — the guard reported them as unknown
 # keys, a systematic false-positive on every valid Histórico payload.
-_HEAT_KEYS = {"text", "bg", "color", "tooltip", "value_num", "spec"}
+# [v2.2.0] `cls` joins too — the heat-null hatch treatment (a null
+# source month must never read like a zero month) rides it.
+_HEAT_KEYS = {"text", "bg", "color", "tooltip", "value_num", "spec", "cls"}
 _COL_KEYS = {"box", "tooltip", "text"}
 
 
@@ -258,16 +260,39 @@ def _cell_issues(cell: Any, path: str, allowed: set[str],
         out.append(f"{path}: unknown keys {sorted(unknown)}")
     # [v2.1.15.9] deepseek #2 — the cls VALUE whitelist: the client
     # paints a server-named span; a typo ships colorless and silent.
-    if "cls" in cell and cell["cls"] not in _CELL_CLS_VALUES:
-        out.append(f"{path}: cls {cell['cls']!r} not in "
-                   f"{sorted(_CELL_CLS_VALUES)}")
+    # [v2.2.0] F2-A — TYPE-SAFE: a list (or any unhashable) as cls
+    # raised TypeError INSIDE the validator itself (`cell["cls"] not
+    # in _CELL_CLS_VALUES` hashes the value) — the guard crashed on
+    # exactly the malformed payloads it exists to report. The
+    # isinstance check comes first; the validator never throws.
+    # [v2.2.0] the cls vocabulary is CONTEXT-OWNED: table cells paint
+    # val-pos/val-neg; heat cells paint the heat-null hatch. The heat
+    # null-cell (s.d.) is a VALID heat cell class, not a violation.
+    _HEAT_CLS_VALUES = {"heat-null"}
+    if "cls" in cell:
+        _cls = cell["cls"]
+        _vocab = (_HEAT_CLS_VALUES if allowed is _HEAT_KEYS
+                  else _CELL_CLS_VALUES)
+        if not isinstance(_cls, str) or _cls not in _vocab:
+            out.append(f"{path}: cls {cell['cls']!r} not in "
+                       f"{sorted(_vocab)}")
     # [v2.1.15.9] deepseek #4 — the link SCHEME: javascript: (or any
     # non-http scheme) passes the key guard and the client renders it;
     # accept only http(s):// or a site-relative path.
+    # [v2.2.0] F2 + F3 — the link must be a STRING of the two allowed
+    # forms (a non-string silently str()ed before), and
+    # protocol-relative "//host/path" URLs join the rejection (the
+    # client anchors same-origin only — never hand it an open origin).
     if "link" in cell:
-        _lnk = str(cell["link"] or "")
-        if not (_lnk.startswith("http://") or
-                _lnk.startswith("https://") or _lnk.startswith("/")):
+        _lnk = cell["link"]
+        if not isinstance(_lnk, str):
+            out.append(f"{path}: link must be a string")
+        elif _lnk.startswith("//"):
+            out.append(f"{path}: protocol-relative links are not "
+                       "allowed (site-relative only)")
+        elif not (_lnk.startswith("http://") or
+                  _lnk.startswith("https://") or
+                  _lnk.startswith("/")):
             out.append(f"{path}: link must be http(s):// or a relative "
                        "path")
     # [v2.1.15.9] openai #5, read precisely — `analysis` renders ONLY
@@ -275,9 +300,29 @@ def _cell_issues(cell: Any, path: str, allowed: set[str],
     # renders an empty <td>): instead of exempting it from need-text,
     # the guard REQUIRES its lines — the validator now matches the
     # renderer's actual capability.
-    if "analysis" in cell and "lines" not in cell:
-        out.append(f"{path}: analysis needs its 'lines' (the client "
-                   "renders it inside the lines fold only)")
+    # [v2.2.0] F2-B — `lines` must actually be a LIST (the renderer
+    # forEach's it; a string crashed the section render), `analysis`
+    # a string (an object stringified to "[object Object]").
+    if "lines" in cell and not isinstance(cell["lines"], list):
+        out.append(f"{path}: lines must be a list (the client folds "
+                   "each entry)")
+    if "analysis" in cell:
+        if "lines" not in cell:
+            out.append(f"{path}: analysis needs its 'lines' (the client "
+                       "renders it inside the lines fold only)")
+        elif not isinstance(cell["analysis"], str):
+            out.append(f"{path}: analysis must be a string")
+    # [v2.2.0] F2-C — `band` must be a LIST (the renderer joins it on
+    # one nowrap line; a string crashed the section render — the
+    # lines twin).
+    if "band" in cell and not isinstance(cell["band"], list):
+        out.append(f"{path}: band must be a list (the client joins the "
+                   "entries on one line)")
+    # [v2.2.0] F2 — `center` must be a boolean (the alignment contract
+    # key the header's th-ctr reads; a truthy string read as
+    # "centered" everywhere the JS !== true mattered).
+    if "center" in cell and not isinstance(cell["center"], bool):
+        out.append(f"{path}: center must be a boolean")
     return out
 
 

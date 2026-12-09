@@ -284,10 +284,28 @@ def _matrix_rows(observations: list[dict[str, Any]]) -> list[list[Any]]:
         out: list[Any] = [y]
         for i in range(1, 13):
             mm = f"{i:02d}"
-            out.append(_heat_color(row.get(mm), m_min, m_max, "diverging"))
-        out.append(_heat_color(year_acum.get(y), a_min, a_max, "sequential"))
+            out.append(_heat_cell(row.get(mm), m_min, m_max, "diverging"))
+        out.append(_heat_cell(year_acum.get(y), a_min, a_max,
+                                 "sequential", what="acumulado"))
         rows.append(out)
     return rows
+
+
+def _heat_cell(value, vmin: float, vmax: float,
+               scheme: str = "diverging", what: str = "mês") -> dict:
+    """[v2.2.0] openai's v2.1.13.1 review — NONE vs 0.00: a month the
+    source did not publish must never read like a zero month (a real
+    0,00 wears the diverging scale's near-white tint; the old null
+    cell wore NO background at all — visually the same near-white).
+    The null cell now carries the hatched .heat-null treatment + the
+    "s.d." (sem dado) text + its own tooltip; a value passes through
+    the skill's own _heat_color untouched (the generic scale the
+    user kept, per the v2.0.8 revert)."""
+    if value is None:
+        return {"text": "s.d.", "cls": "heat-null",
+                "tooltip": f"Sem observação neste {what} — a fonte "
+                           "não publicou. NÃO é 0,00."}
+    return _heat_color(value, vmin, vmax, scheme)
 
 
 # ── service ─────────────────────────────────────────────────────────────────
@@ -325,9 +343,9 @@ class InflationService:
             card = kpi(
                 f"{name} — 12m",
                 _pct(last.get("acumulado_12m")),
-                "Soma das variações dos últimos 12 meses (janela móvel) "
-                "— a leitura de inflação que o BCB acompanha para a "
-                "meta.",
+                "O acumulado COMPOSTO dos últimos 12 meses (janela "
+                "móvel — os % mensais capitalizam, não somam) — a "
+                "leitura de inflação que o BCB acompanha para a meta.",
             )
             if last.get("acumulado_12m") is not None:
                 card["chip"] = _chip(_acum_color(last.get("acumulado_12m")))
@@ -376,11 +394,12 @@ class InflationService:
                 ],
                 all_ym, y_title="% (acum. 12m)",
                 description=(
-                    "A soma das variações dos últimos 12 meses (janela "
-                    "móvel), uma linha por índice — a leitura que o BCB "
-                    "acompanha para a meta. No estático este gráfico era "
-                    "a última aba (Comparativo); aqui é a visão de "
-                    "chegada."
+                    "O acumulado COMPOSTO dos últimos 12 meses (janela "
+                    "móvel — os % mensais capitalizam), uma linha por "
+                    "índice — a leitura que o BCB acompanha para a "
+                    "meta; distinto da variação mensal do gráfico "
+                    "acima. No estático este gráfico era a última aba "
+                    "(Comparativo); aqui é a visão de chegada."
                 ),
             ),
         ]
@@ -538,7 +557,9 @@ class InflationService:
                 description=(
                     "Matriz ano × mês. Coluna final 'Ano' é o acumulado "
                     "no ano. Cores: vermelho=negativo, branco=zero, "
-                    "verde=positivo (mensal); branco→azul (anual)."
+                    "verde=positivo (mensal); branco→azul (anual). "
+                    "Célula hachurada 's.d.' = mês SEM observação na "
+                    "fonte — não é variação zero."
                 ),
             ))
 
