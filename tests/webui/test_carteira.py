@@ -2438,9 +2438,24 @@ class TestV2115LiveOverlay:
         PRIORITY-ordered: the CURRENT tickers never get cut (the old
         alphabetical 40-cap starved the late-alphabet tail of a >40
         book) and the subset guard saturates on the full request, so
-        a big book's reads stop re-entering the overlay on every call."""
+        a big book's reads stop re-entering the overlay on every call.
+        [v2.2.0.4] the universe is the OPEN book now (the user's
+        "no live prices for finished transactions" ask) — the test
+        plants one open position per TKA name so they're all eligible."""
         import webui.services.portfolio as pfmod
         held = {f"TKA{i:02d}" for i in range(45)}
+        # seed the OPEN book: one standing buy per ticker
+        svc._store["users"] = [
+            {"id": "u1", "name": "U", "created_at": "2026-01-01"}]
+        svc._store["accounts"] = [
+            {"id": "a1", "user_id": "u1", "name": "A", "broker": "B",
+             "created_at": "2026-01-01"}]
+        svc._store["txs"] = [
+            {"id": f"t{i}", "seq": i, "type": "buy", "ticker": tk,
+             "account_id": "a1", "date": "2026-01-02", "quantity": 10,
+             "price": 10.0, "fees": 0.0}
+            for i, tk in enumerate(sorted(held))]
+        svc._save()
         got = {}
 
         def _fake_live(tickers):
@@ -2451,7 +2466,8 @@ class TestV2115LiveOverlay:
         svc._maybe_refresh_live(held)
         assert set(got["want"]) == held         # every held name walks
         assert held.issubset(svc._live_seen)    # the guard saturates
-        # a seen tail (sold/⭐ tickers) never displaces the book
+        # a seen tail (sold/⭐ tickers) never displaces the book — and
+        # under the eligibility universe it never walks at all
         svc._live_seen |= {f"ZZA{i:02d}" for i in range(10)}
         svc._live_at = 0.0                      # force past the TTL
         svc._maybe_refresh_live(held)

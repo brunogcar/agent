@@ -210,8 +210,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=151" in _BASE
-    assert "app.css?v=151" in _BASE
+    assert "app.js?v=152" in _BASE
+    assert "app.css?v=152" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -350,7 +350,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=151" in base and "app.css?v=151" in base
+    assert "app.js?v=152" in base and "app.css?v=152" in base
     assert "v1.28.6" in base
 
 
@@ -470,13 +470,21 @@ def test_lazy_loaders_carry_flight_tokens():
 def test_valchart_range_declares_end():
     """[v2.0.11] mistral B2: the descending branch assigned ``end``
     without declaring it — the implicit global leaked into the next
-    ascending chart's slice (up to an empty chart). ``var end;`` rides
-    the declaration block now."""
+    ascending chart's slice (up to an empty chart).
+    [v2.2.0.4] the whole computation lives in _valRangeSlice now (the
+    click handler and the mount-time default both call it): the leak
+    class is dead by CONSTRUCTION — start/end are locals of the
+    helper, and the handler reads them off the returned {start, end}."""
     src = APP_JS.read_text(encoding="utf-8")
-    i = src.index("window.valChartRange = function(btn) {")
-    block = src[i:i + 2000]
-    assert "var start = 0;" in block
-    assert "var end;" in block
+    i = src.index("function _valRangeSlice(full, range) {")
+    j = src.index("return { start: start, end: end };")
+    block = src[i:j + 40]   # the whole helper, through its return
+    assert "var start = 0, end = n, matched = false;" in block
+    # the handler applies the helper's answer (never a bare global)
+    j = src.index("window.valChartRange = function(btn) {")
+    handler = src[j:j + 900]
+    assert "var se = _valRangeSlice(full, range);" in handler
+    assert "var start = se ? se.start : 0;" in handler
 
 
 def test_settings_save_preserves_inflight_edits():
@@ -714,7 +722,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=151" in base and "app.css?v=151" in base
+    assert "app.js?v=152" in base and "app.css?v=152" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1227,8 +1235,8 @@ def test_static_version_bumped():
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=151" in base
-    assert "app.js?v=151" in base
+    assert "app.css?v=152" in base
+    assert "app.js?v=152" in base
     assert "?v=102" not in base
 
 
@@ -1846,5 +1854,5 @@ def test_v220_heat_null_and_warn_tint():
 def test_v220_the_cache_bust_bump():
     """?v=148 — the round's JS/CSS reach the browser fresh."""
     base = _BASE
-    assert 'app.css?v=151' in base
-    assert 'app.js?v=151' in base
+    assert 'app.css?v=152' in base
+    assert 'app.js?v=152' in base

@@ -2258,10 +2258,18 @@ def _fees_recognized(acc_txs: list[dict]) -> float:
       · sell (any)          → the covered share q×fees_cap/qty + the
         WHOLE sell fee (the pure-short-open convention); the
         remaining content scales (1 − q/qty).
-      · rights              → no fee (free shares dilute; the cover at
-        the entry realizes no fee).
-      · inplit(t→d, f)      → the fee content migrates with the cost
-        invariant: fees_cap[d] += f × fees_cap[t].
+      · rights              → free shares onto a long dilute (no fee);
+        onto a SHORT the engine realizes covered × pm — the pm's fee
+        slice (fees_cap/qty per share) is fee content the engine
+        recognizes HERE, and the remaining content scales with the
+        remaining position ([v2.2.0.4] openai F3/F8 — an inplit-merged
+        short can carry embedded content; a rights cover realizes it).
+      · inplit(t→d, f)      → fees are MONEY and migrate WHOLE —
+        fees_cap[d] += fees_cap[t], never scaled by f (the engine
+        carries the whole source basis; the PER-SHARE content re-bases
+        with the quantity). A NET-ZERO destination discards the
+        merged basis (the engine's pm=0 at qty=0) — the fee content
+        dies with it, UNREALIZED ([v2.2.0.4] openai F3 Case A).
       · same-ticker rebase  → fees stay the same money (cost
         invariant).
 
@@ -2290,18 +2298,44 @@ def _fees_recognized(acc_txs: list[dict]) -> float:
                     qty[nt] = qty.get(nt, 0.0) + qty.pop(tk, 0.0) * f
                     fees_cap[nt] = (fees_cap.get(nt, 0.0)
                                     + fees_cap.pop(tk, 0.0))
+                    # [v2.2.0.4] openai F3 Case A — the NET-ZERO
+                    # destination: the engine sets pm=0 at qty=0 and
+                    # the whole merged basis is DISCARDED (nothing
+                    # realized) — the fee content dies with it, or a
+                    # later trade on the destination would recognize
+                    # money the engine never carries.
+                    if abs(qty[nt]) <= 1e-9:
+                        fees_cap[nt] = 0.0
                 elif nt and nt != tk:
                     # a pure rename (factor 1): same book, new home.
                     qty[nt] = qty.get(nt, 0.0) + qty.pop(tk, 0.0)
                     fees_cap[nt] = (fees_cap.get(nt, 0.0)
                                     + fees_cap.pop(tk, 0.0))
+                    if abs(qty[nt]) <= 1e-9:
+                        fees_cap[nt] = 0.0
                 continue
             if action == "rights":
                 q = float(t.get("quantity") or 0.0)
                 if q > 0:
-                    # free shares: the long dilutes (fee content is
-                    # unchanged money); against a short the cover
-                    # realizes at the entry — no fee anywhere.
+                    pos_r = qty.get(tk, 0.0)
+                    if pos_r < -1e-9:
+                        # [v2.2.0.4] openai F8 — free shares covering
+                        # a SHORT: the engine realizes covered × pm,
+                        # and the pm's fee slice (fees_cap/qty per
+                        # share — an inplit-merged short can carry
+                        # embedded content) is fee content recognized
+                        # HERE; the remaining content scales with the
+                        # remaining position (the engine keeps pm).
+                        covered = min(q, -pos_r)
+                        if covered > 1e-9:
+                            rec += (covered
+                                    * fees_cap.get(tk, 0.0) / (-pos_r))
+                            fees_cap[tk] = (fees_cap.get(tk, 0.0)
+                                            * (pos_r + covered) / pos_r)
+                        # the excess beyond the short arrives free —
+                        # the engine opens it at pm 0, no fee content.
+                    # onto a long/flat: the free shares dilute (the
+                    # fee content is unchanged money).
                     qty[tk] = qty.get(tk, 0.0) + q
                 continue
             if f > 0:

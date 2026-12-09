@@ -2732,7 +2732,15 @@ class HomeService:
                        "com evento futuro gravado). O valor líquido da "
                        "SUA posição fica na 📅 Agenda da Carteira.",
         }
-        today = date.today().isoformat()
+        # [v2.2.0.4] mistral S1 — the "today" of the 📅 Agenda reads
+        # the Brasília clock (the same brazil_now seam the alert age
+        # and the insider window use), not the host's UTC date — on a
+        # UTC host the agenda rolled one BRT day early.
+        try:
+            from webui.ports import brazil_now as _brazil_now
+            today = _brazil_now().date().isoformat()
+        except Exception:
+            today = date.today().isoformat()
 
         def _row(tk: str, ev: dict[str, Any]) -> dict[str, Any] | None:
             rate = ev.get("rate")
@@ -2963,7 +2971,15 @@ class HomeService:
                        "líquido da SUA posição e o histórico completo "
                        "ficam na 📅 Agenda e na aba Proventos da empresa.",
         }
-        today = date.today()
+        # [v2.2.0.4] mistral S1 — the ✅ Pagamentos window's own clock
+        # reads Brasília too (the brazil_now seam), not the host UTC
+        # date — the 90-day window and the "já caiu" boundary rolled
+        # one BRT day early on a UTC host.
+        try:
+            from webui.ports import brazil_now as _brazil_now
+            today = _brazil_now().date()
+        except Exception:
+            today = date.today()
         window_start = (today - timedelta(
             days=HomeService._PROV_LAST_WINDOW_DAYS)).isoformat()
 
@@ -3171,7 +3187,14 @@ class HomeService:
                 "portfolio.watch_targets") or {}
             svc._refresh_quotes(set(watch))
             items: list[dict[str, Any]] = []
-            today = date.today()
+            # [v2.2.0.4] mistral S1 — the ⭐ target alerts' own clock
+            # reads Brasília (the brazil_now seam), not the host UTC
+            # date — the 30-day window rolled one BRT day early.
+            try:
+                from webui.ports import brazil_now as _brazil_now
+                today = _brazil_now().date()
+            except Exception:
+                today = date.today()
             for tk in watch:
                 q = svc._quote(tk)
                 price = (q.get("close") if q else None)
@@ -3811,7 +3834,13 @@ class HomeService:
         try:
             svc = _proventos_service()
             items: list[dict[str, Any]] = []
-            today = date.today()
+            # [v2.2.0.4] mistral S1 — the cadence card's "today" reads
+            # the Brasília clock (the same seam as its sibling cards).
+            try:
+                from webui.ports import brazil_now as _brazil_now
+                today = _brazil_now().date()
+            except Exception:
+                today = date.today()
             for tk in sorted(HomeService._held_tickers()):
                 events = []
                 try:
@@ -4083,7 +4112,14 @@ class HomeService:
         now_iso = now.strftime("%Y-%m-%dT%H:%M")
         stamp = str(settings_service().get("painel.last_visit") or "")
         since = stamp[:10] if len(stamp) >= 10 else ""
-        today = date.today().isoformat()
+        # [v2.2.0.4] mistral S1 — the 🕰️ digest's day boundary reads
+        # the Brasília clock (the same seam as the alert cards): the
+        # "hoje" grouping rolls at BRT midnight, not the host's.
+        try:
+            from webui.ports import brazil_now as _brazil_now
+            today = _brazil_now().date().isoformat()
+        except Exception:
+            today = date.today().isoformat()
         first = not since
         groups: list[dict[str, Any]] = []
 

@@ -2677,7 +2677,10 @@ td[title], .kpi-card[title] { cursor: help; }
 }
 .side-panel {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 100;
-  width: min(540px, 100vw);
+  /* [v2.2.0.4] the user's ask — "a bit wider, i would say 1.2": 540 →
+     648px (the 🛠️ Global rules editor and 🔧 Gerenciar Painel's rows
+     breathe; still capped by the viewport on small screens). */
+  width: min(648px, 100vw);
   display: flex; flex-direction: column;
   background: var(--color-bg-sec);
   border-left: 1px solid var(--color-border);
@@ -2798,11 +2801,43 @@ td[title], .kpi-card[title] { cursor: help; }
 #sp-manage-body[data-subsec="digest"] .cart-manage-sec[data-hm-sec="digest"] {
   display: block;
 }
-/* the panel's manage body loses the modal's layout toolbar (reset/
-   undo/copy/paste live in the modal — the panel is the quick pass;
-   one chip at a time, no bulk tools) */
-#sp-manage-body .hm-toolbar { display: none; }
+/* [v2.2.0.4] the panel's manage body KEEPS the layout toolbar (the
+   user's ask: ♻️ Restaurar padrão · ↩️ Desfazer · 📋 Copiar layout ·
+   📥 Colar layout belong on the panel too — the v2.2.0.3 round hid
+   them). The toolbar's own flex-wrap stacks the four buttons 2×2 on
+   the panel's width. */
 #sp-manage-body .cart-manage-sec { padding-left: 0; padding-right: 0; }
+
+/* [v2.2.0.4] the panel's settings rows STACK (the mobile shape): the
+   page's row layout puts the label (flex: 1) beside a
+   flex-shrink: 0 control — inside the panel's narrow body the wide
+   controls (the 🌐 rules editor's chips + selects) squeezed the
+   label to one-word-per-line (the user's "text is all messed"
+   report). The column shape gives the label the full width (the
+   help text wraps like a paragraph) and lets the controls wrap. */
+#sp-settings-root .setting-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+#sp-settings-root .setting-control {
+  width: 100%;
+  flex-wrap: wrap;
+  min-height: 0;
+}
+#sp-settings-root .rules-editor { max-width: none; }
+#sp-settings-root .rules-add .set-select { max-width: 100%; }
+
+/* the lazy-boot retry button (the sync/diag/global error views) */
+.sp-retry-btn { margin-top: var(--space-2); }
+
+/* the 🩺 Diagnóstico view (the pre-flight card inside the panel):
+   the rows keep the page's own dot+label+detail shape, wrapped for
+   the narrower body. */
+#sp-preflight-holder .pf-row {
+  flex-wrap: wrap; row-gap: 2px;
+}
+#sp-preflight-holder .pf-detail { min-width: 0; }
 
 /* ── Header: title + live dot + buttons + filter pills ── */
 .syslog-head {

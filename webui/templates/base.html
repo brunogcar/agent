@@ -603,7 +603,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=151">
+  <link rel="stylesheet" href="/static/css/app.css?v=152">
 </head>
 <body>
   <div class="app-shell">
@@ -775,7 +775,10 @@ options opening tabs" round):
       <div class="side-panel-body">
 
         {# ── 🔄 Sincronização (client-rendered by initSidePanel: the
-           freshness table lands here) ── #}
+           freshness table lands here) — [v2.2.0.4] the section's own
+           two views: 📋 Fontes (the freshness table) and 🩺 Diagnóstico
+           (the pre-flight system checks the Sync page carries, the
+           user's ask) ── #}
         <section class="sp-section" id="sp-sec-sync" role="tabpanel"
                  aria-labelledby="sp-tab-sync">
           <div class="sp-sec-head">
@@ -788,10 +791,17 @@ options opening tabs" round):
               <button type="button" class="settings-btn sync-all-btn" data-force="1"
                       title="Baixar TODAS as fontes agora, mesmo as atualizadas">Forçar</button>
             </div>
+            <nav class="sp-subsec-row" id="sp-sync-subsecs"
+                 aria-label="Visões da sincronização">
+              <button type="button" class="sp-subsec is-active" data-sync-view="fontes">📋 Fontes</button>
+              <button type="button" class="sp-subsec" data-sync-view="diag">🩺 Diagnóstico</button>
+            </nav>
           </div>
           <div class="sp-scroll" id="sp-sync-holder">
             <div class="loading">Carregando fontes…</div>
           </div>
+          <div class="sp-scroll" id="sp-preflight-holder" hidden
+               data-preflight-root></div>
           <p class="muted sp-note">
             O painel completo — log ao vivo e histórico — está na página
             <a href="/webui/sync">Sincronização</a>.
@@ -878,6 +888,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=151"></script>
+  <script src="/static/js/app.js?v=152"></script>
 </body>
 </html>

@@ -794,8 +794,29 @@ class TestV2202HeatTies:
             lum = (0.2126 * _lum(r) + 0.7152 * _lum(gg)
                    + 0.0722 * _lum(b))
             white_ratio = 1.05 / (lum + 0.05)
-            expected = "#ffffff" if white_ratio >= 4.5 else "#1f2937"
+            if white_ratio >= 4.5:
+                expected = "#ffffff"
+            else:
+                # [v2.2.0.4] openai F4 — the dark side COMPETES: #1f2937
+                # while IT passes AA, pure black where even the softer
+                # dark misses (the sweep's #807a1d class: 4,45:1).
+                def _ratio(fg: tuple) -> float:
+                    lf = (0.2126 * _lum(fg[0]) + 0.7152 * _lum(fg[1])
+                          + 0.0722 * _lum(fg[2]))
+                    hi, lo = max(lum, lf), min(lum, lf)
+                    return (hi + 0.05) / (lo + 0.05)
+                dark = _ratio((0x1f, 0x29, 0x37))
+                expected = ("#1f2937" if dark >= 4.5
+                            else "#000000")
+                assert _ratio((0x00, 0x00, 0x00)) >= 4.5, bg
             assert txt == expected, (bg, txt, round(white_ratio, 3))
+            # whatever the pick, the SELECTED pair clears AA — the
+            # v2.2.0.4 invariant the whole scale rides.
+            fr, fg2, fb = (int(txt[i:i + 2], 16) for i in (1, 3, 5))
+            lf = (0.2126 * _lum(fr) + 0.7152 * _lum(fg2)
+                  + 0.0722 * _lum(fb))
+            hi, lo = max(lum, lf), min(lum, lf)
+            assert (hi + 0.05) / (lo + 0.05) >= 4.5, (bg, txt)
         # the darkest passing green flips white before the black end
         assert _heat_text("#2f6b16") == "#ffffff"
 

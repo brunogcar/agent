@@ -277,6 +277,12 @@ def _heat_text(bg: str) -> str:
     white when (1.0 + 0.05) / (L + 0.05) ≥ 4.5, the dark pair
     otherwise — the readable text stays on the mid greens that
     failed the old check.
+    [v2.2.0.4] openai F4 — the fixed #1f2937 fallback missed AA on
+    two Dias anchors (#E06666 4,38:1 and #3D85C6 3,75:1): when white
+    fails, the dark pick is now the BEST CONTRAST among the theme's
+    #1f2937 and pure #000000 (black clears 6,26:1 and 5,37:1 on the
+    two failing anchors), so every anchor the scales ship reads
+    ≥ 4,5:1 selected.
     """
     try:
         r, g, b = (int(bg[i:i + 2], 16) for i in (1, 3, 5))
@@ -287,8 +293,29 @@ def _heat_text(bg: str) -> str:
         c = channel / 255.0
         return (c / 12.92 if c <= 0.04045
                 else ((c + 0.055) / 1.055) ** 2.4)
-    L = (0.2126 * _lum(r) + 0.7152 * _lum(g) + 0.0722 * _lum(b))
-    return "#ffffff" if (1.05 / (L + 0.05)) >= 4.5 else "#1f2937"
+
+    def _lum_rgb(channels: tuple) -> float:
+        return (0.2126 * _lum(channels[0])
+                + 0.7152 * _lum(channels[1])
+                + 0.0722 * _lum(channels[2]))
+
+    L = _lum_rgb((r, g, b))
+    if (1.05 / (L + 0.05)) >= 4.5:
+        return "#ffffff"
+    # [v2.2.0.4] the dark side competes: #1f2937 stays the pick when
+    # IT clears AA (every pale anchor), pure black takes the anchors
+    # the softer dark misses (F4's #E06666 / #3D85C6); the best of
+    # the two is the floor for anything in between.
+    best, best_c = "#1f2937", 0.0
+    for cand in ((0x1f, 0x29, 0x37), (0x00, 0x00, 0x00)):
+        lf = _lum_rgb(cand)
+        lo, hi = min(L, lf), max(L, lf)
+        c = (hi + 0.05) / (lo + 0.05)
+        if c >= 4.5:
+            return "#{:02x}{:02x}{:02x}".format(*cand)
+        if c > best_c:
+            best, best_c = "#{:02x}{:02x}{:02x}".format(*cand), c
+    return best
 
 
 def _heat_column(rows: list[list], values: list, col: int,
@@ -355,15 +382,21 @@ def _dias_cell(days: Any) -> Any:
     if not isinstance(days, (int, float)):
         return format_int(days)
     d = float(days)
-    for bound, hexc in _DIAS_STEPS:
+    hexc = _DIAS_STEPS[-1][1]
+    for bound, cand in _DIAS_STEPS:
         if d <= bound:
-            return {"text": format_int(days),
-                    "tooltip": ("Dias até o vencimento — vermelho = "
-                                "vencendo, amarelo = meio do caminho, "
-                                "verde/azul = longo prazo (escala "
-                                "dias.png)."),
-                    "heat": {"bg": hexc, "color": _heat_text(hexc)}}
-    return days
+            hexc = cand
+            break
+    # [v2.2.0.4] openai F9 — the >400 band is UNBOUNDED: the 10⁹
+    # sentinel was a FINITE bound (a value past it fell through to the
+    # raw number, breaking the heat-cell contract the renderer pins) —
+    # anything above the last bound wears the last color.
+    return {"text": format_int(days),
+            "tooltip": ("Dias até o vencimento — vermelho = "
+                        "vencendo, amarelo = meio do caminho, "
+                        "verde/azul = longo prazo (escala "
+                        "dias.png)."),
+            "heat": {"bg": hexc, "color": _heat_text(hexc)}}
 
 
 def _pc_ratio_cell(ratio: Any) -> Any:

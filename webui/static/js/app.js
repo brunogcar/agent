@@ -5443,6 +5443,68 @@ document.addEventListener('click', function(e) {
 // in place (no refetch). Labels are ISO dates, so lexicographic compare
 // finds the range start. Stale series shorter than the requested range
 // degrade to the last point instead of an empty chart.
+// [v2.2.0.4] U6 — the slice COMPUTATION lives in _valRangeSlice (the
+// click handler and the mount-time default both run the same walk); a
+// window whose cutoff is NEWER than every label (a stale DB, a clock
+// ahead) now degrades to the range's own TAIL instead of a lone bar —
+// the chart never collapses to a sliver under an active range button.
+function _valRangeSlice(full, range) {
+  // returns {start, end} over full.labels for the range, or null for
+  // 'all'/unknown ranges.
+  if (!full || !full.labels || !full.labels.length) return null;
+  if (range === 'all' || !range) return null;
+  var months = { '10y': 120, '5y': 60, '1y': 12, '6m': 6, '3m': 3, '1m': 1 }[range] || 0;
+  if (!months) return null;
+  // [v2.0.8] Two boundary fixes from the external review round:
+  // (a) land on day 1 BEFORE subtracting the months — setMonth keeps
+  // the day, so Mar 31 minus one month overflowed back into Mar 31
+  // (not February), cutting the boundary month out of the window;
+  // (b) build the ISO date from the LOCAL components — toISOString()
+  // is UTC, and from 21:00 in Brazil (UTC−3) the cutoff silently
+  // moved a day late.
+  var cutoff = new Date();
+  cutoff.setDate(1);
+  cutoff.setMonth(cutoff.getMonth() - months);
+  var iso = cutoff.getFullYear() + '-' +
+    ('0' + (cutoff.getMonth() + 1)).slice(-2) + '-' +
+    ('0' + cutoff.getDate()).slice(-2);
+  // [v1.15] Monthly YYYY-MM labels (the Inflação family) compare against
+  // a YYYY-MM cutoff: "2025-11" is a lexicographic PREFIX of
+  // "2025-11-22", so the daily cutoff would wrongly drop the boundary
+  // month from the window.
+  var _firstLbl = String(full.labels[0] || '');
+  if (/^\d{4}-\d{2}$/.test(_firstLbl)) iso = iso.slice(0, 7);
+  // [v2.0.10] Direction-aware (the external review's 1.5): the
+  // horizontal composition charts reverse their labels (NEWEST
+  // first), so "find the first label ≥ cutoff" always matched index 0
+  // and the range buttons filtered nothing. Descending labels slice
+  // from the last in-window index to the END (the newest tail is
+  // already at the front); ascending labels slice from the first
+  // in-window index to the end, as always.
+  var n = full.labels.length;
+  // the TAIL FALLBACK size (roughly the range's own trading days —
+  // 21/mo): used when no label is in-window at all.
+  var tail = Math.min(n, Math.max(1, Math.round(months * 21)));
+  var descending = n >= 2 &&
+    String(full.labels[0]) > String(full.labels[n - 1]);
+  var start = 0, end = n, matched = false;
+  if (descending) {
+    // newest→oldest: the in-window labels are a PREFIX of the array —
+    // cut at the first label older than the cutoff.
+    for (var j = 0; j < n; j++) {
+      if (String(full.labels[j]) < iso) { end = j; matched = true; break; }
+    }
+    if (!matched) end = n;                 // everything is in-window
+    if (end < 1) end = Math.min(n, tail);   // [v2.2.0.4] the stale-DB tail
+  } else {
+    for (var i = 0; i < n; i++) {
+      if (String(full.labels[i]) >= iso) { start = i; matched = true; break; }
+    }
+    if (!matched) start = Math.max(0, n - tail);  // [v2.2.0.4] the tail
+  }
+  return { start: start, end: end };
+}
+
 window.valChartRange = function(btn) {
   var card = btn.closest('.chart-section');
   if (!card) return;
@@ -5450,61 +5512,10 @@ window.valChartRange = function(btn) {
   if (!cv || !cv._chart || !cv._valFull) return;
   var range = btn.getAttribute('data-range');
   var full = cv._valFull;
-  var start = 0;
-  // [v2.0.11] ``end`` is DECLARED (mistral B2): the descending branch
-  // assigns it but the ascending branch never reset it, so the value
-  // leaked onto window and a later ascending-chart range click sliced
-  // with a stale ``end`` from a previous descending chart — up to an
-  // empty chart (start > end). One word, gone forever.
-  var end;
-  if (range !== 'all') {
-    var months = { '10y': 120, '5y': 60, '1y': 12, '6m': 6, '3m': 3, '1m': 1 }[range] || 0;
-    // [v2.0.8] Two boundary fixes from the external review round:
-    // (a) land on day 1 BEFORE subtracting the months — setMonth keeps
-    // the day, so Mar 31 minus one month overflowed back into Mar 31
-    // (not February), cutting the boundary month out of the window;
-    // (b) build the ISO date from the LOCAL components — toISOString()
-    // is UTC, and from 21:00 in Brazil (UTC−3) the cutoff silently
-    // moved a day late.
-    var cutoff = new Date();
-    cutoff.setDate(1);
-    cutoff.setMonth(cutoff.getMonth() - months);
-    var iso = cutoff.getFullYear() + '-' +
-      ('0' + (cutoff.getMonth() + 1)).slice(-2) + '-' +
-      ('0' + cutoff.getDate()).slice(-2);
-    // [v1.15] Monthly YYYY-MM labels (the Inflação family) compare against
-    // a YYYY-MM cutoff: "2025-11" is a lexicographic PREFIX of
-    // "2025-11-22", so the daily cutoff would wrongly drop the boundary
-    // month from the window.
-    var _firstLbl = String(full.labels[0] || '');
-    if (/^\d{4}-\d{2}$/.test(_firstLbl)) iso = iso.slice(0, 7);
-    // [v2.0.10] Direction-aware (the external review's 1.5): the
-    // horizontal composition charts reverse their labels (NEWEST
-    // first), so "find the first label ≥ cutoff" always matched index 0
-    // and the range buttons filtered nothing. Descending labels slice
-    // from the last in-window index to the END (the newest tail is
-    // already at the front); ascending labels slice from the first
-    // in-window index to the end, as always.
-    var descending = full.labels.length >= 2 &&
-      String(full.labels[0]) > String(full.labels[full.labels.length - 1]);
-    if (descending) {
-      // newest→oldest: the in-window labels are a PREFIX of the array —
-      // cut at the first label older than the cutoff.
-      start = 0;
-      end = full.labels.length;
-      for (var j = 0; j < full.labels.length; j++) {
-        if (String(full.labels[j]) < iso) { end = j; break; }
-      }
-      if (end < 1) end = 1;   // never an empty chart
-    } else {
-      for (var i = 0; i < full.labels.length; i++) {
-        if (String(full.labels[i]) >= iso) { start = i; break; }
-      }
-      if (start >= full.labels.length) start = Math.max(0, full.labels.length - 1);
-    }
-  }
+  var se = _valRangeSlice(full, range);
+  var start = se ? se.start : 0;
+  var sliceEnd = se ? se.end : full.labels.length;
   var chart = cv._chart;
-  var sliceEnd = (typeof end === 'number') ? end : full.labels.length;
   chart.data.labels = full.labels.slice(start, sliceEnd);
   chart.data.datasets.forEach(function(ds, di) {
     if (full.data[di]) ds.data = full.data[di].slice(start, sliceEnd);
@@ -6152,18 +6163,34 @@ function mountValCharts(panel) {
         data: (cfg.data.datasets || []).map(function(d) { return (d.data || []).slice(); })
       };
     }
-    renderValChart(cv, cfg);
-    // [v2.2.0.3] the server's DEFAULT RANGE (the fluxo chart boots at
-    // 1M — the user's ask): after the full stash exists, apply the
-    // same slice a click on the default button would.
+    // [v2.2.0.4] U6 — the server's DEFAULT RANGE is baked into the
+    // CONFIG before the chart mounts (the v2.2.0.3 code mounted the
+    // FULL window first and sliced after; any post-mount hiccup left
+    // the full year on screen under the active 1M button — the user's
+    // report). The slice is the same _valRangeSlice walk a click runs;
+    // the stash itself stays pristine (the mount copy is a new cfg).
     var _rdWrap = cv.closest('.chart-section');
-    if (_rdWrap) {
-      var _rd = _rdWrap.getAttribute('data-range-default');
-      if (_rd && _rd !== 'all') {
-        var _rdBtn = _rdWrap.querySelector('.range-btn[data-range="' + _rd + '"]');
-        if (_rdBtn) valChartRange(_rdBtn);
+    var _rd = _rdWrap ? _rdWrap.getAttribute('data-range-default') : null;
+    if (_rd && _rd !== 'all' && cv._valFull && cv._valFull.labels.length) {
+      var _se = _valRangeSlice(cv._valFull, _rd);
+      if (_se) {
+        cfg = {
+          type: cfg.type,
+          options: cfg.options,
+          data: {
+            labels: cv._valFull.labels.slice(_se.start, _se.end),
+            datasets: (cfg.data.datasets || []).map(function(ds, di) {
+              var d = {};
+              for (var k in ds) d[k] = ds[k];
+              d.data = (cv._valFull.data[di] || ds.data || [])
+                .slice(_se.start, _se.end);
+              return d;
+            })
+          }
+        };
       }
     }
+    renderValChart(cv, cfg);
     // [v2.1.9] the drift selector's persisted pick + the legend filter
     // apply AFTER the chart exists (setDatasetVisibility needs it).
     var _rsWrap = cv.closest('.chart-section');
@@ -7281,12 +7308,18 @@ function initSyncButtons() {
     // [v1.7] Pre-flight "Verificar novamente" — re-run the diagnostics
     // panel via HTMX (the button lives INSIDE the swapped panel, so the
     // listener must be delegated like the sync buttons).
+    // [v2.2.0.4] the rerun is ROOT-SCOPED: the pre-flight card now
+    // lives in TWO hosts (the Sync page's #preflight-panel and the
+    // side panel's 🩺 Diagnóstico view) — the rerun re-fetches into
+    // the host the CLICKED button belongs to (closest
+    // [data-preflight-root]), never the page's by fixed id.
     var rerun = e.target && e.target.closest ? e.target.closest('.pf-rerun') : null;
     if (rerun) {
-      var host = document.getElementById('preflight-panel');
-      if (host && typeof htmx !== 'undefined') {
-        host.innerHTML = '<div class="loading">Executando diagnóstico…</div>';
-        htmx.ajax('GET', '/api/webui/preflight/panel', '#preflight-panel');
+      var pfRoot = rerun.closest('[data-preflight-root]')
+        || document.getElementById('preflight-panel');
+      if (pfRoot && typeof htmx !== 'undefined') {
+        pfRoot.innerHTML = '<div class="loading">Executando diagnóstico…</div>';
+        htmx.ajax('GET', '/api/webui/preflight/panel', pfRoot);
       }
       return;
     }
@@ -7434,9 +7467,29 @@ function initSidePanel() {
     });
     try { localStorage.setItem(SAVE_KEY, sec); } catch (err) { /* private mode */ }
     ensureSection(sec);
+    // [v2.2.0.4] openai F6 — the STALE check on (re)activation: another
+    // surface saved since this section last loaded (the revision
+    // bumped) — refetch now, PRESERVING unsaved edits (the panel and
+    // the Configurações page can never silently disagree again).
+    if (sec === 'global' && booted.global
+        && bootGlobalSection._rev !== (window.__settingsRev || 0)
+        && bootGlobalSection._refresh) {
+      bootGlobalSection._refresh();
+    }
   }
 
   var lastFocus = null;
+  // [v2.2.0.4] openai F5 — the closed panel is INERT: the v2.2.0.3
+  // drawer only slid off-screen (transform), so its controls stayed
+  // in the tab order and screen readers kept reading it. `inert`
+  // removes it from focus + the a11y tree wholesale; aria-hidden
+  // carries the belt-and-suspenders pair for older engines.
+  function setPanelInert(on) {
+    try {
+      if (on) { panel.setAttribute('aria-hidden', 'true'); panel.inert = true; }
+      else { panel.removeAttribute('aria-hidden'); panel.inert = false; }
+    } catch (err) { /* inert unsupported — the aria pair still lands */ }
+  }
   function openPanel(sec) {
     if (window._sidePanel.open) {
       if (sec) setSection(sec);
@@ -7444,11 +7497,15 @@ function initSidePanel() {
     }
     lastFocus = document.activeElement;
     window._sidePanel.open = true;
+    setPanelInert(false);
     panel.classList.add('open');
     if (scrim) scrim.hidden = false;
     lockPageScroll();
     setSection(sec || window._sidePanel.sec);
     if (toggle) toggle.setAttribute('aria-expanded', 'true');
+    // openai F5 — the focus MOVES INTO the drawer (the close button,
+    // the first control of the head); closePanel restores it.
+    if (closeBtn) { try { closeBtn.focus(); } catch (err) { /* noop */ } }
   }
   function closePanel() {
     if (!window._sidePanel.open) return;
@@ -7456,6 +7513,7 @@ function initSidePanel() {
     panel.classList.remove('open');
     if (scrim) scrim.hidden = true;
     unlockPageScroll();
+    setPanelInert(true);
     if (window._sidePanel.sec === 'log' && _syslogFeed) _syslogFeed.deactivate();
     if (toggle) toggle.setAttribute('aria-expanded', 'false');
     if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch (err) { /* gone */ } }
@@ -7466,11 +7524,43 @@ function initSidePanel() {
   });
   if (closeBtn) closeBtn.addEventListener('click', closePanel);
   if (scrim) scrim.addEventListener('click', closePanel);
+  // the closed panel starts inert (the drawer lives in every page's
+  // DOM — its buttons must never answer Tab before it opens).
+  setPanelInert(true);
   document.addEventListener('keydown', function(e) {
+    // [v2.2.0.4] mistral F4 — a modal that OWNS the key wins: the
+    // v2.2.0.3 handler closed the panel TOO when the user pressed
+    // ESC over the ⚙️ Gerenciar modal (the dialog's own cancel is the
+    // default action, which runs AFTER the keydown listeners — a
+    // defaultPrevented check can't see it; an open <dialog> query
+    // can).
     if (e.key === 'Escape' && window._sidePanel.open) {
-      // a section-local ESC (an open <select>, a prompt) is not ours —
-      // the panel only answers when nothing else consumed the key.
+      if (document.querySelector('dialog[open]')) return;
       closePanel();
+    }
+    // [v2.2.0.4] openai F5 — the focus TRAP: while the drawer is open,
+    // Tab wraps inside it (the page behind is not inert, so an
+    // untrapped Tab would walk into it and vanish from the drawer).
+    if (e.key === 'Tab' && window._sidePanel.open) {
+      var focusables = panel.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]), ' +
+        'select:not([disabled]), textarea:not([disabled]), ' +
+        '[tabindex]:not([tabindex="-1"])');
+      var visible = [];
+      Array.prototype.forEach.call(focusables, function(el) {
+        if (el.offsetParent !== null || el === document.activeElement)
+          visible.push(el);
+      });
+      if (!visible.length) return;
+      var first = visible[0], last = visible[visible.length - 1];
+      var active = document.activeElement;
+      if (e.shiftKey && (active === first || !panel.contains(active))) {
+        e.preventDefault();
+        try { last.focus(); } catch (err) { /* noop */ }
+      } else if (!e.shiftKey && (active === last || !panel.contains(active))) {
+        e.preventDefault();
+        try { first.focus(); } catch (err) { /* noop */ }
+      }
     }
   });
   if (nav) nav.addEventListener('click', function(e) {
@@ -7483,21 +7573,43 @@ function initSidePanel() {
   try { saved = localStorage.getItem(SAVE_KEY); } catch (err) { /* private */ }
   if (saved && SECS.indexOf(saved) >= 0) window._sidePanel.sec = saved;
 
-  // ── 🔄 Sincronização — the freshness table (GET /api/webui/sync/status
-  //    answers the same HTML partial the Sincronização page renders;
-  //    the .sync-btn/.sync-all-btn clicks ride initSyncButtons' own
-  //    body-delegated listener wherever the table lands) + a 30s
-  //    refresh while the section is on screen (the sync page's own
-  //    cadence) ──
+  // ── 🔄 Sincronização — TWO views now (the user's ask): 📋 Fontes
+  //    (GET /api/webui/sync/status answers the same HTML partial the
+  //    Sincronização page renders; the .sync-btn/.sync-all-btn clicks
+  //    ride initSyncButtons' own body-delegated listener wherever the
+  //    table lands) + a 30s refresh while the view is on screen (the
+  //    sync page's own cadence), and 🩺 Diagnóstico (the pre-flight
+  //    system checks — GET /api/webui/preflight/panel, the same
+  //    partial the Sync page carries; lazy-loaded on its first
+  //    activation, re-runnable via the card's own .pf-rerun button).
+  //    [v2.2.0.4] mistral F3 — the hint's row count EXCLUDES the
+  //    .sync-row-note annotation rows (the b3_dividends seed note
+  //    always renders one, so "21 fontes" read one too many forever).
+  //    [v2.2.0.4] openai F7 — a FAILED load shows its own "Tentar
+  //    novamente" button; nothing stays frozen for the session. ──
   function bootSyncSection() {
     var holder = document.getElementById('sp-sync-holder');
     if (!holder) return;
+    var pfHolder = document.getElementById('sp-preflight-holder');
+    var chipRow = document.getElementById('sp-sync-subsecs');
+
+    function paintView(view) {
+      holder.hidden = view !== 'fontes';
+      if (pfHolder) pfHolder.hidden = view !== 'diag';
+      if (chipRow) Array.prototype.forEach.call(
+        chipRow.querySelectorAll('.sp-subsec'), function(ch) {
+          ch.classList.toggle('is-active',
+            ch.getAttribute('data-sync-view') === view);
+        });
+    }
+
     function loadSyncTable() {
       fetch('/api/webui/sync/status')
         .then(function(r) { return r.ok ? r.text() : Promise.reject(r.status); })
         .then(function(html) {
           holder.innerHTML = html;
-          var rows = holder.querySelectorAll('.sync-table tbody tr[data-source]');
+          var rows = holder.querySelectorAll(
+            '.sync-table tbody tr[data-source]:not(.sync-row-note)');
           var stale = holder.querySelectorAll('.badge-stale').length;
           var total = rows.length;
           var hint = document.getElementById('sp-sync-hint');
@@ -7506,13 +7618,57 @@ function initSidePanel() {
             : (total + ' fontes atualizadas');
         })
         .catch(function() {
-          holder.innerHTML = '<div class="error">Falha ao carregar as fontes — ' +
-            'tente reabrir o painel.</div>';
+          holder.innerHTML = '<div class="error">Falha ao carregar as ' +
+            'fontes.</div>' +
+            '<button type="button" class="settings-btn sp-retry-btn" ' +
+            'data-sp-retry="sync">Tentar novamente</button>';
         });
     }
+
+    function loadPreflight() {
+      if (!pfHolder || pfHolder._loaded) return;
+      pfHolder._loading = true;
+      pfHolder.innerHTML = '<div class="loading">Executando diagnóstico…</div>';
+      fetch('/api/webui/preflight/panel')
+        .then(function(r) { return r.ok ? r.text() : Promise.reject(r.status); })
+        .then(function(html) {
+          pfHolder._loading = false;
+          pfHolder._loaded = true;
+          pfHolder.innerHTML = html;
+        })
+        .catch(function() {
+          pfHolder._loading = false;
+          pfHolder.innerHTML = '<div class="error">Falha ao executar o ' +
+            'diagnóstico.</div>' +
+            '<button type="button" class="settings-btn sp-retry-btn" ' +
+            'data-sp-retry="diag">Tentar novamente</button>';
+        });
+    }
+
+    if (chipRow) chipRow.addEventListener('click', function(e) {
+      var ch = e.target && e.target.closest
+        ? e.target.closest('.sp-subsec') : null;
+      if (!ch) return;
+      var view = ch.getAttribute('data-sync-view') || 'fontes';
+      paintView(view);
+      if (view === 'diag') loadPreflight();
+      else loadSyncTable();
+    });
+    holder.addEventListener('click', function(e) {
+      var rb = e.target && e.target.closest
+        ? e.target.closest('[data-sp-retry="sync"]') : null;
+      if (rb) loadSyncTable();
+    });
+    if (pfHolder) pfHolder.addEventListener('click', function(e) {
+      var rb = e.target && e.target.closest
+        ? e.target.closest('[data-sp-retry="diag"]') : null;
+      if (rb) { pfHolder._loaded = false; loadPreflight(); }
+    });
+
     loadSyncTable();
     setInterval(function() {
-      if (window._sidePanel.open && window._sidePanel.sec === 'sync') {
+      if (window._sidePanel.open && window._sidePanel.sec === 'sync'
+          && !holder.hidden) {
         loadSyncTable();
       }
     }, 30000);
@@ -7676,10 +7832,42 @@ function initSidePanel() {
             if (msgEl) { msgEl.className = 'settings-msg is-error'; msgEl.textContent = errs; }
             return;
           }
-          state.values = Object.assign({}, res.j.values);
+          // [v2.2.0.4] mistral F5 — edits made WHILE the save was in
+          // flight SURVIVE (the Configurações page's own v2.0.11
+          // block, ported): the wholesale `values = res.values;
+          // dirty = {}` cleared the flag of a second control edited
+          // during the request, so the next save silently skipped it.
+          var newer = {};
+          Object.keys(state.dirty).forEach(function(k) {
+            if (state.values[k] !== patch[k]) newer[k] = state.values[k];
+          });
+          Object.keys(patch).forEach(function(k) {
+            if (state.values[k] === patch[k]) delete state.dirty[k];
+          });
+          state.values = Object.assign({}, res.j.values, newer);
           state.serverValues = Object.assign({}, res.j.values);
-          state.dirty = {};
+          // [v2.2.0.4] openai F6 — the shared revision: every surface
+          // that saves bumps it and announces; the OTHER surface
+          // refetches on its next activation (preserving unsaved
+          // edits) instead of holding a stale snapshot that could
+          // overwrite the newer server state.
+          window.__settingsRev = (window.__settingsRev || 0) + 1;
+          bootGlobalSection._rev = window.__settingsRev;
+          document.dispatchEvent(new CustomEvent('webui:settings-saved'));
           render();
+          // [v2.2.0.4] mistral F2 — the panel's save APPLIES the shell
+          // keys too (ui.theme/ui.locale/ui.accent set a cookie the
+          // shell only reads at render time — the page's own v2.0.9
+          // block, ported): without the reload "✅ Salvo" lied and the
+          // theme changed only on a manual F5.
+          var applied = res.j.applied || [];
+          if (applied.indexOf('ui.theme') >= 0 ||
+              applied.indexOf('ui.locale') >= 0 ||
+              applied.indexOf('ui.accent') >= 0) {
+            saveBtn.textContent = 'Aplicando…';
+            location.reload();
+            return;
+          }
           if (msgEl) { msgEl.className = 'settings-msg is-ok'; msgEl.textContent = '✅ Salvo'; }
           setTimeout(function() { if (msgEl) msgEl.textContent = ''; }, 2500);
         })
@@ -7703,24 +7891,57 @@ function initSidePanel() {
       applyFilter(true);
     });
 
-    root.innerHTML = '<div class="loading">Carregando configurações…</div>';
-    fetch('/api/webui/settings')
-      .then(function(r) { return r.json(); })
-      .then(function(j) {
-        if (j && j._error) {
-          root.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
-          return;
-        }
-        state.sections = (j && j.sections) || [];
-        state.values = Object.assign({}, (j && j.values) || {});
-        state.serverValues = Object.assign({}, (j && j.values) || {});
-        state.subsec = state.sections.length
-          ? _settingsSecId(state.sections[0].name) : '';
-        render();
-      })
-      .catch(function() {
-        root.innerHTML = '<div class="error">Falha ao carregar as configurações.</div>';
+    // [v2.2.0.4] openai F6/F7 — the LOADER is one reusable operation:
+    // a FAILED boot paints its own retry (nothing stays frozen for the
+    // session — the v2.2.0.3 error was a dead end), and a STALE boot
+    // (another surface saved: the settings page, the panel before a
+    // re-render) refetches on demand, PRESERVING unsaved edits (the
+    // dirty keys keep their on-screen values; everything else takes
+    // the server's newer truth).
+    function loadSettings(preserveDirty) {
+      var dirtyKeep = preserveDirty ? state.dirty : {};
+      var dirtyVals = {};
+      Object.keys(dirtyKeep).forEach(function(k) {
+        dirtyVals[k] = state.values[k];
       });
+      root.innerHTML = '<div class="loading">Carregando configurações…</div>';
+      fetch('/api/webui/settings')
+        .then(function(r) { return r.json(); })
+        .then(function(j) {
+          if (j && j._error) {
+            root.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+            return;
+          }
+          state.sections = (j && j.sections) || [];
+          state.values = Object.assign({}, (j && j.values) || {}, dirtyVals);
+          state.serverValues = Object.assign({}, (j && j.values) || {});
+          state.dirty = dirtyKeep;
+          if (!state.subsec && state.sections.length) {
+            state.subsec = _settingsSecId(state.sections[0].name);
+          }
+          bootGlobalSection._rev = window.__settingsRev || 0;
+          render();
+        })
+        .catch(function() {
+          root.innerHTML = '<div class="error">Falha ao carregar as ' +
+            'configurações.</div>' +
+            '<button type="button" class="settings-btn sp-retry-btn" ' +
+            'data-sp-retry="global">Tentar novamente</button>';
+          var rb = root.querySelector('[data-sp-retry="global"]');
+          if (rb) rb.addEventListener('click', function() { loadSettings(false); });
+        });
+    }
+    loadSettings(false);
+    bootGlobalSection._refresh = function() { loadSettings(true); };
+    // the OTHER surface saved while this one is booted: refetch now
+    // (the own-save path already synced _rev — this only fires on a
+    // genuine foreign save, e.g. the Configurações page behind the
+    // open panel).
+    document.addEventListener('webui:settings-saved', function() {
+      if (bootGlobalSection._rev !== (window.__settingsRev || 0)) {
+        loadSettings(true);
+      }
+    });
   }
 
   // ── 🔧 Gerenciar Painel — initHomeManage renders the same body here
@@ -7854,8 +8075,23 @@ function initSyslogDrawer() {
 
   // ── feed: SSE while the log section is on screen, poll otherwise ──
   function connect() {
-    if (es || typeof EventSource === 'undefined') return;
-    es = new EventSource('/api/webui/logs/stream');
+    if (es) return;
+    if (typeof EventSource === 'undefined') {
+      // [v2.2.0.4] openai F10 — no EventSource in this environment:
+      // the POLL is the live transport (the v2.2.0.3 code just
+      // returned, leaving the log frozen while active).
+      startPolling();
+      return;
+    }
+    try {
+      es = new EventSource('/api/webui/logs/stream');
+    } catch (err) {
+      // a constructor failure (a blocked stream, an old engine):
+      // same fallback — keep the 15s poll alive.
+      es = null;
+      startPolling();
+      return;
+    }
     es.addEventListener('snapshot', function(evt) {
       try {
         var arr = JSON.parse(evt.data) || [];
@@ -8405,6 +8641,11 @@ function initSettingsPage() {
           location.reload();
           return;
         }
+        // [v2.2.0.4] openai F6 — the shared revision (the panel's 🛠️
+        // Global section refetches on its next activation instead of
+        // holding this page's pre-save snapshot).
+        window.__settingsRev = (window.__settingsRev || 0) + 1;
+        document.dispatchEvent(new CustomEvent('webui:settings-saved'));
         save.textContent = 'Salvo';
         updateBar();
         setTimeout(function() { save.textContent = 'Salvar'; }, 2500);
@@ -8416,17 +8657,34 @@ function initSettingsPage() {
       });
   }
 
-  fetch('/api/webui/settings')
-    .then(function(r) { return r.json(); })
-    .then(function(d) {
-      state.sections = (d && d.sections) || [];
-      state.values = Object.assign({}, (d && d.values) || {});
-      state.serverValues = Object.assign({}, state.values);
-      render();
-    })
-    .catch(function() {
-      root.innerHTML = '<div class="error">Falha ao carregar as configurações.</div>';
+  // [v2.2.0.4] openai F6 — the page's own LOADER is reusable too: a
+  // save on the PANEL (🛠️ Global) while this page stays mounted
+  // announces itself; the page refetches the server's newer truth,
+  // PRESERVING unsaved edits (the same dirty-keeping contract the
+  // panel carries).
+  function loadSettings(preserveDirty) {
+    var dirtyKeep = preserveDirty ? state.dirty : {};
+    var dirtyVals = {};
+    Object.keys(dirtyKeep).forEach(function(k) {
+      dirtyVals[k] = state.values[k];
     });
+    fetch('/api/webui/settings')
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        state.sections = (d && d.sections) || [];
+        state.values = Object.assign({}, (d && d.values) || {}, dirtyVals);
+        state.serverValues = Object.assign({}, (d && d.values) || {});
+        state.dirty = dirtyKeep;
+        render();
+      })
+      .catch(function() {
+        root.innerHTML = '<div class="error">Falha ao carregar as configurações.</div>';
+      });
+  }
+  loadSettings(false);
+  document.addEventListener('webui:settings-saved', function() {
+    loadSettings(true);
+  });
 }
 
 // ── Company page bootstrap [WebUI v1.5] ─────────────────────────────────
@@ -21672,15 +21930,25 @@ function initHomeManage(fromPanel) {
   // one of them; the click/drag/keydown wiring is DELEGATED at the
   // document level so a Painel page that arrives LATER (the HTMX
   // no-reload navigation) gets live buttons without a re-boot.
-  // ``fromPanel``: the PANEL's own lazy boot (the section's first
-  // activation) — the only path that pre-renders the panel body (the
-  // modal keeps its open()-lazy load; a plain page boot must NOT
-  // spend the three loadState requests on a panel nobody opened).
+  // ``fromPanel``: the PANEL's own lazy activation — the only path that
+  // pre-renders the panel body (the modal keeps its open()-lazy load;
+  // a plain page boot must NOT spend the three loadState requests on
+  // a panel nobody opened).
+  // [v2.2.0.4] openai F1 — ONE manager, ONE state, ONE set of
+  // delegated listeners: the v2.2.0.3 guard (`_booted && !fromPanel`)
+  // let the panel's first activation RE-RUN the entire init — a second
+  // `st` captured by a second set of document-level listeners, two
+  // live managers that could double-PUT and disagree about the
+  // layout. The panel's lazy body load is now its own IDEMPOTENT
+  // step exposed by the booted manager (`_panelRender`, at the tail).
   var btn = document.getElementById('home-manage-btn');
   var dlg = document.getElementById('home-manage-modal');
   var panelBody = document.getElementById('sp-manage-body');
   if ((!btn || !dlg) && !panelBody) return;
-  if (initHomeManage._booted && !fromPanel) return;
+  if (initHomeManage._booted) {
+    if (fromPanel && initHomeManage._panelRender) initHomeManage._panelRender();
+    return;
+  }
   initHomeManage._booted = true;
 
   // [v2.1.0] THE GRID STATE — st.layout is the flat widget truth (the
@@ -22212,10 +22480,17 @@ function initHomeManage(fromPanel) {
       '<p class="cart-muted">💡 Cards de cotação (tamanho médio, na própria ' +
       'faixa entre os KPIs macro e os rankings) — ações, FIIs, ETFs e ' +
       'BDRs (ex.: PETR4, HGBS11, BOVA11, AAPL34).</p>' +
+      // [v2.2.0.4] openai F2 / mistral F1 — NO IDS inside the dual body:
+      // the same html renders into EVERY [data-hm-body] (the modal's
+      // AND the panel's), so an id exists TWICE on the Painel and
+      // every getElementById read the MODAL's input (the panel's ➕
+      // was dead on its own headline page). The add-row controls are
+      // data-attribute addressed and every consumer scopes its lookup
+      // to the event's OWN body now.
       '<div class="cart-watch-add">' +
-      '<input type="text" id="hm-kpi-input" maxlength="8" placeholder="PETR4" ' +
+      '<input type="text" class="hm-kpi-input" maxlength="8" placeholder="PETR4" ' +
       'style="text-transform: uppercase;" aria-label="Ticker do KPI">' +
-      '<button class="cart-btn" id="hm-kpi-add">➕ Adicionar</button></div>';
+      '<button class="cart-btn" data-hm-add="kpi">➕ Adicionar</button></div>';
     h += st.kpis.length
       ? '<ul class="cart-manage-list" data-hm-list="kpis">' + st.kpis.map(function(tk, i) {
           return '<li data-hm-key="' + esc(tk) + '">' + dragHandle() +
@@ -22377,9 +22652,9 @@ function initHomeManage(fromPanel) {
       '<p class="cart-muted">💡 Os tickers acompanhados no Painel — com ' +
       'cotação, variação do dia e máx/mín de 52 semanas.</p>' +
       '<div class="cart-watch-add">' +
-      '<input type="text" id="hm-watch-input" maxlength="8" placeholder="PETR4" ' +
+      '<input type="text" class="hm-watch-input" maxlength="8" placeholder="PETR4" ' +
       'style="text-transform: uppercase;" aria-label="Ticker observado">' +
-      '<button class="cart-btn" id="hm-watch-add">➕ Adicionar</button></div>';
+      '<button class="cart-btn" data-hm-add="watch">➕ Adicionar</button></div>';
     h += st.watch.length
       ? '<ul class="cart-manage-list">' + st.watch.map(function(tk) {
           var tv = st.watchTargets[tk];
@@ -22781,31 +23056,44 @@ function initHomeManage(fromPanel) {
       }
       return;
     }
-    if (t.id === 'hm-kpi-add') {
-      var err = addTicker(st.kpis, (document.getElementById('hm-kpi-input') || {}).value);
-      if (err) { msg(err); return; }
-      touched = true;
-    } else if (t.id === 'hm-watch-add') {
-      var wv = ((document.getElementById('hm-watch-input') || {}).value || '').trim().toUpperCase();
-      if (!wv) return;
-      if (!_HM_TICKER_RE.test(wv)) { msg('Ticker inválido — use o padrão B3 (ex: PETR4, BOVA11).'); return; }
-      if (st.watch.indexOf(wv) >= 0) { msg(wv + ' já está na lista.'); return; }
-      fetch('/api/webui/portfolio/watchlist', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ticker: wv }),
-      })
-        .then(function(r) { return r.json(); })
-        .then(function(j) {
-          if (!j || !j.ok) {
-            msg((j && j.errors && j.errors.ticker) || 'Ticker inválido.');
-            return;
-          }
-          msg('✅ ' + wv + ' adicionado aos observados');
-          reloadWatch(function() { render(); loadPortfolioWidget(true); });
+    // [v2.2.0.4] openai F2 / mistral F1 — the add-row buttons are
+    // data-hm-add addressed and the input lookup is scoped to the
+    // CLICK's OWN [data-hm-body] (the dual-body fix: the v2.2.0.3 ids
+    // existed twice on the Painel and getElementById always answered
+    // the modal's — the panel's ➕ read an empty input and silently
+    // saved nothing).
+    var _addKind = t.getAttribute('data-hm-add');
+    if (_addKind === 'kpi' || _addKind === 'watch') {
+      var _addBody = t.closest('[data-hm-body]');
+      if (!_addBody) return;
+      if (_addKind === 'kpi') {
+        var _ki = _addBody.querySelector('.hm-kpi-input');
+        var err = addTicker(st.kpis, (_ki || {}).value);
+        if (err) { msg(err); return; }
+        touched = true;
+      } else {
+        var _wi = _addBody.querySelector('.hm-watch-input');
+        var wv = ((_wi || {}).value || '').trim().toUpperCase();
+        if (!wv) return;
+        if (!_HM_TICKER_RE.test(wv)) { msg('Ticker inválido — use o padrão B3 (ex: PETR4, BOVA11).'); return; }
+        if (st.watch.indexOf(wv) >= 0) { msg(wv + ' já está na lista.'); return; }
+        fetch('/api/webui/portfolio/watchlist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ticker: wv }),
         })
-        .catch(function() { msg('Erro ao adicionar.'); });
-      return;
+          .then(function(r) { return r.json(); })
+          .then(function(j) {
+            if (!j || !j.ok) {
+              msg((j && j.errors && j.errors.ticker) || 'Ticker inválido.');
+              return;
+            }
+            msg('✅ ' + wv + ' adicionado aos observados');
+            reloadWatch(function() { render(); loadPortfolioWidget(true); });
+          })
+          .catch(function() { msg('Erro ao adicionar.'); });
+        return;
+      }
     } else if (t.hasAttribute('data-hm-up') || t.hasAttribute('data-hm-down')) {
       // [v2.1.2] ONLY the ⭐ table's columns carry the arrows now (the
       // widget sections reorder by ⠿/grid-drag — attr value: 'w<idx>').
@@ -23158,15 +23446,20 @@ function initHomeManage(fromPanel) {
   });
 
   // Enter in the add inputs = the ➕ button
+  // [v2.2.0.4] openai F2 — the lookup is scoped to the event's OWN
+  // body: the v2.2.0.3 code getElementById'd the FIRST hm-*-add in
+  // the document (the modal's), so Enter in the PANEL's input
+  // clicked the MODAL's button — dead exactly on the Painel.
   document.addEventListener('keydown', function(e) {
     if (e.key !== 'Enter' || !_inHmBody(e)) return;
-    if (e.target && e.target.id === 'hm-kpi-input') {
+    var cls = e.target ? e.target.className : '';
+    if (cls && cls.indexOf && cls.indexOf('hm-kpi-input') >= 0) {
       e.preventDefault();
-      var b = document.getElementById('hm-kpi-add');
+      var b = e.target.closest('[data-hm-body]').querySelector('[data-hm-add="kpi"]');
       if (b) b.click();
-    } else if (e.target && e.target.id === 'hm-watch-input') {
+    } else if (cls && cls.indexOf && cls.indexOf('hm-watch-input') >= 0) {
       e.preventDefault();
-      var wb = document.getElementById('hm-watch-add');
+      var wb = e.target.closest('[data-hm-body]').querySelector('[data-hm-add="watch"]');
       if (wb) wb.click();
     }
   });
@@ -23217,14 +23510,35 @@ function initHomeManage(fromPanel) {
     open(b.getAttribute('data-hm-open') || undefined);
   });
 
-  // [v2.2.0.3] the PANEL body's own initial loadState+render (the
-  // modal re-loads at every open; the panel loads once — at its own
-  // section activation — its mutations save immediately either way).
-  if (panelBody && fromPanel && !initHomeManage._panelLoaded) {
+  // [v2.2.0.4] openai F1/F7 — the PANEL body's own initial loadState+render,
+  // exposed as an IDEMPOTENT operation on the ONE booted manager (the
+  // v2.2.0.3 code re-ran the whole init for it — see the boot guard
+  // above). The modal re-loads at every open; the panel loads once, at
+  // its own section activation; its mutations save immediately either
+  // way. A FAILED load clears the loaded flag so the next activation
+  // retries (openai F7 — a transient network error used to freeze the
+  // section "booted" for the whole browser session).
+  initHomeManage._panelRender = function() {
+    if (!panelBody || initHomeManage._panelLoaded) return;
     initHomeManage._panelLoaded = true;
     panelBody.innerHTML = '<span class="loading">Carregando configurações…</span>';
-    loadState(function() { render(); });
-  }
+    loadState(function() {
+      render();
+      if (st.loadError) {
+        // the retry: the error view carries its own button (the same
+        // loader, fresh attempt — _panelLoaded re-arms first).
+        initHomeManage._panelLoaded = false;
+        panelBody.innerHTML =
+          '<p class="cart-muted">⚠️ Não foi possível carregar as ' +
+          'configurações.</p>' +
+          '<button type="button" class="cart-btn" data-hm-retry-panel>' +
+          'Tentar novamente</button>';
+        panelBody.querySelector('[data-hm-retry-panel]').addEventListener(
+          'click', function() { initHomeManage._panelRender(); });
+      }
+    });
+  };
+  if (panelBody && fromPanel) initHomeManage._panelRender();
 }
 
 // ── [v1.21 fix 1] Company page — the ⭐ watch button (tab bar, every tab

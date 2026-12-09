@@ -8,7 +8,7 @@
      coverage, system, adapter registry, config. Runs per request (cheap);
      the card doubles as post-sync verification. The "Verificar novamente"
      button re-fetches via the delegated .pf-rerun listener in app.js. #}
-  <div id="preflight-panel"
+  <div id="preflight-panel" data-preflight-root
        hx-get="/api/webui/preflight/panel"
        hx-trigger="load"
        hx-target="this"

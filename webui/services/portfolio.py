@@ -861,6 +861,14 @@ class PortfolioService:
         # OWN stamp is older than _LIVE_MAX_AGE — a dead ticker's price
         # expires even when the chain answers for the rest of the book.
         self._live_meta: dict[str, dict[str, Any]] = {}
+        # [v2.2.0.4] THE LIVE-WALK UNIVERSE MEMO (the user's ask: "no
+        # need to get live prices for finished transactions" — the
+        # transações page's old-ticker 404 spam): (store rev, the
+        # frozenset of tickers the live overlay may EVER walk — the
+        # OPEN positions + the watchlist + the explicit alerts). Keyed
+        # on the store revision the replay memo itself uses, so every
+        # mutation/reload invalidates it with the same guarantee.
+        self._live_eligible_cache: tuple[int, frozenset] | None = None
         # Background ticker-metadata refreshes (dedup in-flight).
         self._meta_inflight: set[str] = set()
         # [v1.22.1] The inflight check-then-add raced: _ensure_ticker_meta
@@ -1182,6 +1190,50 @@ class PortfolioService:
     # this bounds only the tail — the CURRENT tickers never get cut.
     _LIVE_TAIL_MAX = 40
 
+    def _live_eligible(self) -> frozenset:
+        """[v2.2.0.4] THE LIVE-WALK UNIVERSE — open positions only.
+
+        The user's ask ("old tickers that i bought and sold long ago …
+        no need to get live prices for finished transactions" — the
+        AESB3/BPAN4/BRML3/CCRO3/FRTA/STBP3 HTTP-404 spam on the
+        transações page): the overlay walks ONLY the tickers that
+        still matter live — every account's OPEN replayed positions
+        (abs(qty) > 1e-9, shorts included — a negative position still
+        needs its Valor Hoje), the ⭐ watchlist and the explicit price
+        alerts. A fully-closed position never joins a walk — and since
+        the walk itself filters, the request sets can keep warming the
+        BASE map (corp names for the manage selectors) without the
+        live chain ever hearing about the dead tickers again.
+
+        Memoized on the store revision — the same key _replay_for
+        uses, so a mutation or an external edit invalidates both
+        together. Runs OUTSIDE _q_lock (it takes its own brief locks
+        through _snapshot; _replay_for is lock-free on the memo hit).
+        """
+        snap = self._snapshot()
+        hit = self._live_eligible_cache
+        if hit is not None and hit[0] == self._rev:
+            return hit[1]
+        out: set[str] = set()
+        for acc in snap.get("accounts") or []:
+            acc_txs = [t for t in snap.get("txs") or []
+                       if t.get("account_id") == acc.get("id")]
+            if not acc_txs:
+                continue
+            raw, _shorts = self._replay_for(acc.get("id") or "", acc_txs)
+            for tk, pos in raw.items():
+                if abs(pos.get("qty") or 0.0) > 1e-9:
+                    out.add((tk or "").upper())
+        out |= {(w.get("ticker") or "").upper()
+                for w in snap.get("watchlist") or []
+                if w.get("ticker")}
+        out |= {(a.get("ticker") or "").upper()
+                for a in snap.get("alerts") or []
+                if a.get("ticker")}
+        frozen = frozenset(t for t in out if _TICKER_RE.match(t))
+        self._live_eligible_cache = (self._rev, frozen)
+        return frozen
+
     def _maybe_refresh_live(self, tickers: set[str]) -> None:
         """Overlay refresh — own TTL, inflight-deduped, never raises.
 
@@ -1200,9 +1252,19 @@ class PortfolioService:
         warm while there's room). The subset guard saturates on the
         full requested set (it never did with the alphabetical 40-cap:
         a >40 book re-entered the overlay on every single read).
+        [v2.2.0.4] THE ELIGIBILITY FILTER (the user's "no live prices
+        for finished transactions" ask): the walk universe is
+        _live_eligible() — OPEN positions + watchlist + alerts. A
+        closed ticker never enters `want` again, whatever surface
+        asked for it (state()'s selector warm, directory(), the seen
+        tail); its stale overlay row retires on its own clock
+        (_LIVE_MAX_AGE) and the Yahoo 404 spam on dead codes ends.
         """
         if not tickers:
             return
+        # OUTSIDE _q_lock: _snapshot takes its own brief locks and
+        # _replay_for is memoized (lock-free on the hit).
+        eligible = self._live_eligible()
         with self._q_lock:
             now = time.monotonic()
             if (self._live_map is not None
@@ -1213,9 +1275,11 @@ class PortfolioService:
                 return      # another thread is mid-fetch; next read merges
             self._live_inflight = now
             cur = sorted({t for t in tickers
-                          if _TICKER_RE.match(t or "")})
+                          if _TICKER_RE.match(t or "")
+                          and t in eligible})
             tail = sorted({t for t in (set(self._live_seen) - tickers)
-                           if _TICKER_RE.match(t or "")})
+                           if _TICKER_RE.match(t or "")
+                           and t in eligible})
             # current tickers NEVER get cut; the seen tail fills the
             # remainder of the walk window (the cap bounds the tail,
             # never the book — b3_quotes walks any length in chunks).

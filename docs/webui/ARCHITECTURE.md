@@ -555,3 +555,21 @@ the settings page's own chrome ([WebUI 2.0]) — the panel reuses them.
 - The pages all STAY (deep links, muscle memory, the full-screen editors);
   the panel is the quick-access surface — one interaction grammar over
   four doors, per the four reviews' consensus sketch
+- **[v2.2.0.4] Hardening:** the manager boots ONCE (`initHomeManage`
+  guards the whole init; the panel's lazy body load is the exposed
+  `_panelRender` — the v2.2.0.3 `fromPanel` bypass re-ran the entire
+  init, two live managers over one document); the add-row controls are
+  data-attribute addressed with body-scoped lookups (the dual-body ids
+  existed twice on the Painel and `getElementById` answered the
+  modal's); the closed drawer is `inert` + `aria-hidden` with a Tab
+  trap while open and the focus restored on close; ESC yields to an
+  open `<dialog>`; a failed lazy boot paints its own retry; the 🔄
+  section hosts TWO views (📋 Fontes + 🩺 Diagnóstico — the pre-flight
+  card, root-scoped rerun); the settings surfaces share one revision
+  counter (`webui:settings-saved`) so a save on either refreshes the
+  other on next activation, preserving unsaved edits; the shell keys
+  (ui.theme/locale/accent) reload from the panel's save too; and the
+  live-quote overlay walks only the OPEN book + ⭐ watchlist + alerts
+  (`_live_eligible`, memoized per store revision) — a finished
+  position never fetches again (the dead-ticker 404 spam the user
+  reported).
