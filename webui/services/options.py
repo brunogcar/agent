@@ -1458,21 +1458,31 @@ class OptionsService:
         #     remove what you added"); the day's counts live in their
         #     OWN columns, and
         # (b) THOSE wear the colors — Nº CALLS green, Nº PUTS red (the
-        #     {cls} value cell paints the number client-side);
-        # (c) the BANDA ±2σ cell folds UB · LB onto two lines but
-        #     RIGHT-ALIGNED with correct spacing (the .7 fold rode the
-        #     red-flags detail cell's left-align + 240px min-width —
-        #     "i said that last column is out of bounds of the table,
-        #     align right but correct the spacing") — the band cell
-        #     contract (op-band-cell) wraps without the min-width.
+        #     {cls} value cell paints the number client-side).
+        # [v2.1.15.9] THE USER'S NEXT READ on the .8 table:
+        # (a) "now centralize data on columns, nº of calls and nº of
+        #     puts" — the two count columns ride {center: true} (the
+        #     client renders td.val-ctr + the th-ctr header — the pair
+        #     reads as one centered column, not the .8's left data
+        #     under a right header);
+        # (b) "the last column still out of bounds … and its double
+        #     lined … the last chars i cant see" — the Banda ±2σ rides
+        #     ONE nowrap line ("UB R$ 45,67 · LB R$ 40,01"): the
+        #     .8 white-space: normal + overflow-wrap: anywhere let the
+        #     ONLY wrappable column absorb the whole 9-column squeeze
+        #     (two divs, mid-number breaks); nowrap restores the
+        #     honest min-width and the section's own overflow-x: auto
+        #     scrolls it (nothing is ever clipped).
         hist_rows = []
         for r in reversed(rows):
             hist_rows.append([
                 _fmt_date(r["date"]),
                 format_brl(r["close"]) if r["close"] else "-",
-                {"text": format_int(r["call_count"]), "cls": "val-pos"},
+                {"text": format_int(r["call_count"]), "cls": "val-pos",
+                 "center": True},
                 format_brl(r["call_pmc"]) if r["call_pmc"] else "-",
-                {"text": format_int(r["put_count"]), "cls": "val-neg"},
+                {"text": format_int(r["put_count"]), "cls": "val-neg",
+                 "center": True},
                 format_brl(r["put_pmc"]) if r["put_pmc"] else "-",
                 format_value(r["ratio"], "ratio"),
                 format_brl(r["diff"]) if r["diff"] is not None else "-",
@@ -1497,10 +1507,10 @@ class OptionsService:
                 "Uma linha por dia de snapshot no derivatives.db (mais "
                 "recentes primeiro); a coluna Nº CALLS (verde) e a Nº "
                 "PUTS (vermelho) carregam as contagens de séries do "
-                "dia. Strike (C) = strike médio COMPOSTO — "
-                "Σ(strike × posições) / Σ(posições); Razão = nº de "
+                "dia, centralizadas. Strike (C) = strike médio COMPOSTO "
+                "— Σ(strike × posições) / Σ(posições); Razão = nº de "
                 "séries calls / puts; Banda = média 20 pregões ± 2 "
-                "desvios (UB · LB, em duas linhas à direita). Clique "
+                "desvios (UB · LB numa linha à direita). Clique "
                 "nos cabeçalhos para ordenar."
                 + (" " + note if note else "")
             ),

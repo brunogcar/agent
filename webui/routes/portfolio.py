@@ -971,6 +971,18 @@ def get_attribution(scope: str = "all"):
     return _report(attribution_report, scope)
 
 
+# [v2.1.15.9] 💸 Taxas — the brokerage-fee drag analyzer (the roadmap's
+# fees per broker/account/month, fees ÷ volume, the fee impact on the
+# realized profit — the data already in the store).
+@router.get("/fees")
+def get_fees(scope: str = "all"):
+    bad = _scope_or_400(scope)
+    if bad:
+        return bad
+    from webui.services.portfolio_perf import fees_report
+    return _report(fees_report, scope)
+
+
 @router.post("/simulate")
 async def simulate(request: Request):
     """What-if simulator — hypothetical trades, NOTHING written."""

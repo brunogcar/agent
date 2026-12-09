@@ -2067,7 +2067,14 @@ class TestV2113InsiderClusterCard:
         homemod = _isolated_settings(tmp_path, monkeypatch)
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]            # PETR4 held
-        d0 = date.today() - timedelta(days=3)
+        # [v2.1.15.9] THE SAME-WEEK ANCHOR — today−3 straddles the
+        # ISO-week seam (Sat/Sun/Mon when today is Tue; Sun/Mon/Tue
+        # when Wed): the 3 compras split 2+1 across two weeks and the
+        # ≥3 cluster never fired on those days (the Tue/Wed flake).
+        # The records anchor to LAST week's Monday — one ISO week,
+        # always past, always inside the 90-day window.
+        _today = date.today()
+        d0 = _today - timedelta(days=_today.weekday() + 7)
         movements = [
             {"Data_Movimentacao": (d0 + timedelta(days=i)).isoformat(),
              "Tipo_Movimentacao": "Compra à vista", "Tipo_Cargo": "Diretor",
@@ -2089,9 +2096,14 @@ class TestV2113InsiderClusterCard:
             _h, "HomeService", type(
                 "HS", (homemod.HomeService,), {
                     "_held_tickers": staticmethod(lambda: {"PETR4"})}))
-        from data_sources.cvm import vlmo as _vl
+        # [v2.1.15.9] THE STRING TARGET — `_vl.query_engine` only
+        # exists as a package attribute when some earlier test already
+        # imported the submodule; in isolation the patch crashed with
+        # AttributeError (the same order-dependence the .9 stash
+        # diagnosis surfaced). The string form makes monkeypatch
+        # import the module itself — order-independent.
         monkeypatch.setattr(
-            _vl.query_engine, "query",
+            "data_sources.cvm.vlmo.query_engine.query",
             lambda company, limit=50, **kw: {
                 "status": "ok", "company": company,
                 "movements": movements})
@@ -2119,9 +2131,14 @@ class TestV2113InsiderClusterCard:
              "Tipo_Ativo": "Ações", "Quantidade": 1, "Volume": 1.0}
             for i in range(2)
         ]
-        from data_sources.cvm import vlmo as _vl
+        # [v2.1.15.9] THE STRING TARGET — `_vl.query_engine` only
+        # exists as a package attribute when some earlier test already
+        # imported the submodule; in isolation the patch crashed with
+        # AttributeError (the same order-dependence the .9 stash
+        # diagnosis surfaced). The string form makes monkeypatch
+        # import the module itself — order-independent.
         monkeypatch.setattr(
-            _vl.query_engine, "query",
+            "data_sources.cvm.vlmo.query_engine.query",
             lambda company, limit=50, **kw: {
                 "status": "ok", "company": company,
                 "movements": movements})

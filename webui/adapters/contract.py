@@ -207,15 +207,25 @@ _KPI_KEYS = {"label", "value", "tooltip", "chip", "delta", "provenance"}
 # visibly broke, but every one of those responses shipped with a
 # violations list attached). The .8 round's own "cls" (the colored
 # value cells) and "band" (the opções Banda fold) join here too.
+# [v2.1.15.9] "center" — the CENTER-ALIGNED count cells (the user's
+# "centralize data on columns, nº of calls and nº of puts" ask: the
+# server marks the cell, the client renders td.val-ctr + th.ctr).
 _CELL_KEYS = {"text", "tooltip", "price", "pill", "dpa", "prov",
               "chip", "link", "delta", "lines", "analysis", "rs",
-              "payers", "cls", "band"}
+              "payers", "cls", "band", "center"}
 # [v2.1.15.8] the SELF-RENDERING cell shapes — a cell carrying one of
 # these renders itself without a `text` (the lines fold, the band
 # fold, the payers stack, the checkbox): the "dict needs a 'text' key"
 # rule steps aside for them.
 _CELL_SELF_RENDERING = {"lines", "band", "payers", "rs"}
 _DELTA_KEYS = {"text", "dir"}
+# [v2.1.15.9] deepseek #2 — the VALUE whitelists the client actually
+# honors: a typo'd cls ("val-postive") or a future class name shipped
+# silently through the .8 KEY-only check (the client regex accepts any
+# safe chars and the cell rendered colorless). The guard now degrades
+# loudly at the value level too — one line per class, the vocabulary
+# grows with the class set.
+_CELL_CLS_VALUES = {"val-pos", "val-neg"}
 # [v2.0.11] value_num + spec join the heatmap cell vocabulary (openai
 # 1.9): the v2.0.10 export rides them on every numeric cell so the
 # XLSX writes native numbers — the guard reported them as unknown
@@ -229,7 +239,13 @@ def _cell_issues(cell: Any, path: str, allowed: set[str],
     """One cell/row checked against its vocabulary (see _KPI_KEYS etc.).
     Strings and None pass untouched (the heatmap label cells and the
     contract's explicit None cell); dicts need `text` when the shape
-    reads it and must not carry unknown keys."""
+    reads it and must not carry unknown keys.
+
+    [v2.1.15.9] VALUE-level guards (deepseek #2/#4 + openai #5): a
+    `cls` outside the renderer's class set, a `link` with a scheme
+    other than http(s):// or a relative path, and an `analysis`
+    without its `lines` all degrade loudly now — the same promise the
+    key guard makes, one level down."""
     if isinstance(cell, str) or cell is None:
         return []
     if not isinstance(cell, dict):
@@ -240,6 +256,28 @@ def _cell_issues(cell: Any, path: str, allowed: set[str],
     unknown = set(cell) - allowed
     if unknown:
         out.append(f"{path}: unknown keys {sorted(unknown)}")
+    # [v2.1.15.9] deepseek #2 — the cls VALUE whitelist: the client
+    # paints a server-named span; a typo ships colorless and silent.
+    if "cls" in cell and cell["cls"] not in _CELL_CLS_VALUES:
+        out.append(f"{path}: cls {cell['cls']!r} not in "
+                   f"{sorted(_CELL_CLS_VALUES)}")
+    # [v2.1.15.9] deepseek #4 — the link SCHEME: javascript: (or any
+    # non-http scheme) passes the key guard and the client renders it;
+    # accept only http(s):// or a site-relative path.
+    if "link" in cell:
+        _lnk = str(cell["link"] or "")
+        if not (_lnk.startswith("http://") or
+                _lnk.startswith("https://") or _lnk.startswith("/")):
+            out.append(f"{path}: link must be http(s):// or a relative "
+                       "path")
+    # [v2.1.15.9] openai #5, read precisely — `analysis` renders ONLY
+    # inside the lines branch client-side (an analysis-only cell
+    # renders an empty <td>): instead of exempting it from need-text,
+    # the guard REQUIRES its lines — the validator now matches the
+    # renderer's actual capability.
+    if "analysis" in cell and "lines" not in cell:
+        out.append(f"{path}: analysis needs its 'lines' (the client "
+                   "renders it inside the lines fold only)")
     return out
 
 

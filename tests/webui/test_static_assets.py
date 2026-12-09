@@ -210,8 +210,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=146" in _BASE
-    assert "app.css?v=146" in _BASE
+    assert "app.js?v=147" in _BASE
+    assert "app.css?v=147" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -274,7 +274,7 @@ def test_js_pill_alignment_and_pill_builder():
     exists with the safeColor + 8%-alpha background contract."""
     src = (REPO / "webui" / "static" / "js" / "app.js").read_text(encoding="utf-8")
     assert "var pillCols = {};" in src
-    assert "ci > 0 && !pillCols[ci] ? 'th-num' : ''" in src
+    assert "ci > 0 && !pillCols[ci] && !ctrCols[ci]" in src
     assert "function tkPillHtml(ticker, cls)" in src
     assert "class=\"v-pill" in src
     # the Painel add-ticker regex accepts stem digits (B3SA3, A1MD34)
@@ -299,7 +299,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=146" in base and "app.css?v=146" in base
+    assert "app.js?v=147" in base and "app.css?v=147" in base
     assert "v1.28.6" in base
 
 
@@ -660,7 +660,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=146" in base and "app.css?v=146" in base
+    assert "app.js?v=147" in base and "app.css?v=147" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1173,8 +1173,8 @@ def test_static_version_bumped():
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=146" in base
-    assert "app.js?v=146" in base
+    assert "app.css?v=147" in base
+    assert "app.js?v=147" in base
     assert "?v=102" not in base
 
 
@@ -1641,17 +1641,30 @@ def test_the_v21158_round_pins():
     """[v2.1.15.8] the client-side contract of the round: the Opções
     Histórico's corrected asks (the plain Data column — the .7 counts
     fold removed; the Nº Calls green / Nº Puts red {cls} value cells;
-    the right-aligned two-line Banda ±2σ band cell), the Proventos
-    Histórico's source pills (mistral's v2.1.7 review — the roadmap's
-    "Source filter on the company Histórico"), and the LIVE handoff's
-    subtab-keeping push."""
-    # the BAND cell — op-band-cell renders the two right-aligned lines
-    # (the .7 fold rode rf-lines-cell's left-align + 240px min-width)
+    the right-aligned Banda ±2σ band cell), the Proventos Histórico's
+    source pills (mistral's v2.1.7 review — the roadmap's "Source
+    filter on the company Histórico"), and the LIVE handoff's
+    subtab-keeping push.
+    [v2.1.15.9] the band reads ONE nowrap line now (the .8 two-div
+    fold + overflow-wrap absorbed the whole 9-column squeeze) and
+    the count cells read CENTERED ({center: true})."""
+    # the BAND cell — op-band-cell renders the ONE right-aligned
+    # nowrap line ("UB · LB", joined with " · ")
     assert "cell.band" in _JS
     assert "op-band-cell" in _JS
     assert ".val-table td.op-band-cell" in _CSS
-    assert "white-space: normal" in _CSS.split(
+    assert "white-space: nowrap" in _CSS.split(
         ".val-table td.op-band-cell")[1]
+    assert "overflow-wrap: anywhere" not in _CSS.split(
+        ".val-table td.op-band-cell")[1].split("}")[0]
+    # [v2.1.15.9] the ONE-LINE join — the band list renders a single
+    # span joined with " · " (no per-line divs)
+    assert "join(' · ')" in _JS
+    # [v2.1.15.9] the CENTERED count columns — the {center: true}
+    # contract: td.val-ctr under th-ctr
+    assert "var ctrCols = {};" in _JS
+    assert "cell.center ? 'val-ctr' : 'val-val'" in _JS
+    assert "td.val-ctr" in _CSS
     # the CLS value cells — the colored-span contract with the
     # safe-vocabulary guard (the .7 opcounts branch is GONE; the
     # delta branch keeps its own data-sort-value writer)

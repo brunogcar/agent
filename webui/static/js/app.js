@@ -5623,6 +5623,17 @@ function valSectionHtml(sec) {
         if (cell && typeof cell === 'object' && (cell.pill || cell.prov)) pillCols[ci] = true;
       });
     });
+    // [v2.1.15.9] CENTERED columns — the user's Opções Histórico ask
+    // ("now centralize data on columns, nº of calls and nº of puts"):
+    // the server marks the cells {center: true}; the header reads
+    // th-ctr (centered, the same alignment the data wears below it —
+    // the th-num/th-ctr pair never reads diagonally).
+    var ctrCols = {};
+    (sec.rows || []).forEach(function(row) {
+      (row || []).forEach(function(cell, ci) {
+        if (cell && typeof cell === 'object' && cell.center) ctrCols[ci] = true;
+      });
+    });
     h += '<table class="val-table"><thead><tr>';
     // [v1.6 fix1] Numeric columns get th-num so the header aligns with the
     // right-aligned val-val data below it (all-left headers over right
@@ -5637,7 +5648,8 @@ function valSectionHtml(sec) {
     // sort arrow lives in its OWN span (.th-arrow) so reordering never
     // clobbers the box (initValTableSort's textContent rewrite would).
     (sec.columns || []).forEach(function(c, ci) {
-      var cls = (ci > 0 && !pillCols[ci] ? 'th-num' : '');
+      var cls = (ci > 0 && !pillCols[ci] && !ctrCols[ci]
+                 ? 'th-num' : (ctrCols[ci] ? 'th-ctr' : ''));
       if (sec.sortable) cls += ' val-sortable';
       if (c && typeof c === 'object' && (c.box || c.box === '')) {
         var box = Array.isArray(c.box) ? c.box : [c.box];
@@ -5776,19 +5788,26 @@ function valSectionHtml(sec) {
           h += rfH + '</td>';
         } else if (cell && typeof cell === 'object' && cell.band) {
           // [v2.1.15.8] BAND CELLS — the Opções Evolução Histórico's
-          // BANDA ±2σ column (the table's LAST): UB over LB, two
-          // wrapped lines, RIGHT-ALIGNED mono (the user's corrected
-          // ask — the .7 fold rode the red-flags detail cell's
-          // left-align + 240px min-width and the column still read out
-          // of bounds: "i said that last column is out of bounds of
-          // the table, align right but correct the spacing").
+          // BANDA ±2σ column (the table's LAST).
+          // [v2.1.15.9] THE USER'S READ on the .8 fold: "the last
+          // column still out of bounds from the screen and it is with
+          // double line with UB R$ 45,67 / LB R$ 40,01 … the last
+          // chars i cant see and its double lined" — the .8 cell wore
+          // white-space: normal + overflow-wrap: anywhere and TWO
+          // stacked divs, so the ONLY wrappable column in a 9-column
+          // table absorbed the whole width squeeze (the two-line fold
+          // and mid-number breaks). The band now renders ONE nowrap
+          // line — "UB R$ 45,67 · LB R$ 40,01" — right-aligned mono;
+          // the honest min-width pushes the table past 100% and the
+          // section's own overflow-x: auto scrolls it (nothing is
+          // ever clipped, nothing ever folds).
           var bdTip = cell.tooltip || '';
           h += '<td class="val-val op-band-cell"' +
                (bdTip ? ' title="' + valEsc(bdTip) + '"' : '') + '>' +
+               '<span class="op-band-line">' +
                (cell.band || []).map(function(bln) {
-                 return '<div class="op-band-line">' +
-                   valEsc(String(bln)) + '</div>';
-               }).join('') + '</td>';
+                 return valEsc(String(bln));
+               }).join(' · ') + '</span></td>';
         } else if (cell && typeof cell === 'object' && cell.pill) {
           // [v1.26.1] Colored pill cells — the Insiders cargo/tipo
           // vocabulary (each value its own color, stable across the
@@ -5865,7 +5884,18 @@ function valSectionHtml(sec) {
             h += '<td class="rf-lines-cell" title="' + valEsc(tip) + '">' +
                  inner + ' <span class="val-info">ⓘ</span></td>';
           } else {
-            h += '<td' + (ci === 0 && tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
+            // [v2.1.15.9] mistral F2 — the .8 {text, cls} count cells
+            // rendered a BARE <td>: left-aligned data under a
+            // right-aligned th-num header (the exact diagonal the
+            // v1.6 header rule exists to prevent — .7's plain-string
+            // columns were val-val). Numeric object cells now wear
+            // their alignment class: val-ctr when the server marked
+            // {center: true} (the user's "centralize nº calls/nº
+            // puts" ask), val-val (right, mono) otherwise.
+            var tdCls = ci > 0
+              ? (cell.center ? 'val-ctr' : 'val-val') : '';
+            h += '<td' + (tdCls ? ' class="' + tdCls + '"' : '') +
+                 (ci === 0 && tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
                  inner +
                  (ci === 0 && tip ? ' <span class="val-info">ⓘ</span>' : '') + '</td>';
           }

@@ -248,22 +248,29 @@ class TestEvolucaoPayload:
         # [v2.1.15.8] the COLORS live on the COUNT columns — Nº Calls
         # green, Nº Puts red (the user's corrected ask) — via the {cls}
         # value cell the client renders as a colored span.
+        # [v2.1.15.9] the count cells ride {center: true} too (the
+        # user's "centralize data on columns, nº of calls and nº of
+        # puts" — the client renders td.val-ctr under th.ctr).
         top = tbl["rows"][0]
-        assert top[2] == {"text": "3", "cls": "val-pos"}
-        assert top[4] == {"text": "2", "cls": "val-neg"}
-        # the BANDA ±2σ cell: the two-line UB/LB fold with the band
-        # contract (op-band-cell — right-aligned, wrapped; the .7
-        # rf-lines-cell fold read left-aligned + out of bounds).
+        assert top[2] == {"text": "3", "cls": "val-pos", "center": True}
+        assert top[4] == {"text": "2", "cls": "val-neg", "center": True}
+        # the BANDA ±2σ cell: the ONE-LINE "UB · LB" contract — the
+        # client joins the band list with " · " into a single nowrap
+        # right-aligned line (the .8 two-div fold + overflow-wrap:
+        # anywhere made the only wrappable column in the 9-column
+        # table absorb the whole squeeze — the user's "double line,
+        # last chars i cant see").
         assert top[-1]["band"] == ["UB R$ 41,53", "LB R$ 40,87"]
         assert "UB = média + 2σ" in top[-1]["tooltip"]
         # [v2.1.10] the honest notes live HERE now (the charts' text went
         # short per the user's ask)
         assert "COMPOSTO" in tbl["description"]
         assert "Σ(strike × posições)" in tbl["description"]
-        # [v2.1.15.8] the description names the colored count columns +
-        # the right-aligned two-line banda
+        # [v2.1.15.8] the description names the colored count columns
+        # [v2.1.15.9] …now centered, and the banda on its ONE line
         assert "Nº CALLS (verde)" in tbl["description"]
-        assert "duas linhas à direita" in tbl["description"]
+        assert "centralizadas" in tbl["description"]
+        assert "numa linha à direita" in tbl["description"]
 
     def test_the_simple_pm_is_not_built(self, evolucao_mocks):
         """The user's call: 'we just add composite medium, the other

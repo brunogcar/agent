@@ -2152,6 +2152,230 @@ def attribution_report(scope: str) -> dict[str, Any]:
     }
 
 
+# ── [v2.1.15.9] 💸 TAXAS — the brokerage-fee drag analyzer ──────────────────
+# The roadmap's ~90-95% reuse read ("the data is already in the store"):
+# every tx carries its own fees; the broker rides the account row. What
+# your brokers really cost you, per account, per month, against the
+# volume you traded and the profit you realized.
+
+def _bps(fees: float, volume: float) -> float | None:
+    """Fees ÷ volume in basis points (None when nothing traded)."""
+    if volume <= 1e-9:
+        return None
+    return fees / volume * 10_000.0
+
+
+def _bps_br(v: float | None) -> str:
+    """'12,3 bps' — the drag per R$ 10.000 traded (1 bp = 0,01%)."""
+    if v is None:
+        return "—"
+    return fmt_num(v, decimals=1) + " bps"
+
+
+def fees_report(scope: str) -> dict[str, Any]:
+    """The 💸 Taxas subtab of 📈 Evolução — the roadmap's fee-drag
+    analyzer: fees per broker/account and per month, the fees ÷
+    traded-volume drag (bps), and the fee impact on the realized
+    profit (the fees the sells already paid inside their realized).
+
+    The scope/empty envelope follows the perf-family convention (the
+    client's renderPerfFees reads ok/empty/_error first)."""
+    from webui.services.portfolio import portfolio_service
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    accounts = _scope_accounts(snap, scope)
+    if not snap["users"]:
+        return {"ok": True, "empty": "no_users"}
+    if not accounts:
+        return {"ok": True, "empty": "no_accounts"}
+    account_ids = {a["id"] for a in accounts}
+    txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
+    if not txs:
+        return {"ok": True, "empty": "no_txs"}
+
+    user_by_id = {u["id"]: u for u in snap["users"]}
+
+    # per-account: fees, volume, realized (the replay engine's own
+    # after-fee realized — the honest denominator for the impact read)
+    per_acc: dict[str, dict[str, Any]] = {}
+    per_month: dict[str, dict[str, float]] = {}
+    for acc in accounts:
+        acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
+        if not acc_txs:
+            continue
+        user = user_by_id.get(acc.get("user_id"))
+        label = " · ".join(x for x in (
+            acc.get("broker") or "Sem corretora",
+            user["name"] if user else None,
+            acc.get("name")) if x)
+        a = per_acc.setdefault(acc["id"], {
+            "label": label, "n": 0, "fees": 0.0, "volume": 0.0,
+            "realized": 0.0})
+        a["realized"] += math.fsum(
+            p["realized"] for p in
+            svc._replay_for(acc["id"], acc_txs)[0].values())
+        for t in acc_txs:
+            if t.get("type") not in ("buy", "sell"):
+                continue
+            fees = float(t.get("fees") or 0.0)
+            vol = abs(float(t.get("quantity") or 0.0)
+                      * float(t.get("price") or 0.0))
+            m = str(t.get("date") or "")[:7]      # YYYY-MM
+            if m:
+                mo = per_month.setdefault(m, {"fees": 0.0, "volume": 0.0})
+                mo["fees"] += fees
+                mo["volume"] += vol
+            a["n"] += 1
+            a["fees"] += fees
+            a["volume"] += vol
+
+    if not per_acc:
+        return {"ok": True, "empty": "no_txs"}
+
+    total_fees = math.fsum(a["fees"] for a in per_acc.values())
+    total_volume = math.fsum(a["volume"] for a in per_acc.values())
+    total_realized = math.fsum(a["realized"] for a in per_acc.values())
+    total_bps = _bps(total_fees, total_volume)
+
+    # ── the KPI strip ──
+    kpis: list[dict[str, Any]] = [
+        {"label": "Taxas pagas", "value": _brl(total_fees) or "R$ 0,00",
+         "tooltip": "Soma das taxas de todas as operações (corretagem "
+                    "+ emolumentos + ISS) no escopo — a linha de "
+                    "custos das notas."},
+        {"label": "Volume operado",
+         "value": _brl(total_volume) or "R$ 0,00",
+         "tooltip": "Σ |quantidade × preço| de compras e vendas — a "
+                    "base do custo médio."},
+        {"label": "Custo médio", "value": _bps_br(total_bps),
+         "tooltip": "Taxas ÷ volume operado, em basis points (1 bps = "
+                    "0,01% — R$ 1 de taxa para cada R$ 10.000 operados)."},
+    ]
+    if total_realized != 0.0:
+        kpis.append({
+            "label": "Impacto no realizado",
+            "value": (_pct(total_fees / abs(total_realized))
+                      if abs(total_realized) > 1e-9 else "—"),
+            "tooltip": "Taxas totais ÷ resultado realizado absoluto — "
+                       "quanto do que você lucrou (ou perdeu) nas "
+                       "vendas foi consumido pelo custo de operar."})
+    worst = max(per_month.items(), key=lambda kv: kv[1]["fees"],
+                default=None)
+    if worst and worst[1]["fees"] > 0:
+        kpis.append({
+            "label": "Mês mais caro",
+            "value": f"{worst[0]} · {_brl(worst[1]['fees'])}",
+            "tooltip": "O mês com maior taxa paga no escopo."})
+
+    # ── per-account table ──
+    from webui.adapters.contract import table_section
+    acc_rows: list[list[Any]] = []
+    for a in sorted(per_acc.values(), key=lambda x: -x["fees"]):
+        bps = _bps(a["fees"], a["volume"])
+        impact = (a["fees"] / abs(a["realized"])
+                  if abs(a["realized"]) > 1e-9 else None)
+        acc_rows.append([
+            a["label"],
+            {"text": fmt_num(a["n"], decimals=0),
+             "tooltip": "Operações de compra/venda com taxa lançada.",
+             "center": True},
+            _brl(a["volume"]) or "R$ 0,00",
+            _brl(a["fees"]) or "R$ 0,00",
+            {"text": _bps_br(bps),
+             "tooltip": "Taxas ÷ volume da conta.",
+             "center": True},
+            _brl(a["realized"]) or "R$ 0,00",
+            {"text": _pct(impact) or "—",
+             "tooltip": "Taxas ÷ |resultado realizado| da conta.",
+             "center": True},
+        ])
+    acc_sec = table_section(
+        "Taxas por corretora · conta",
+        ["Conta", "Operações", "Volume operado", "Taxas",
+         "Custo médio", "Resultado realizado", "Impacto"],
+        acc_rows,
+        description=(
+            "Uma linha por conta no escopo (corretora · usuário · "
+            "conta). Custo médio = taxas ÷ volume, em bps; Impacto = "
+            "taxas ÷ resultado realizado absoluto — o pedaço do lucro "
+            "das vendas que o custo de operar consumiu."))
+    acc_sec["sortable"] = True
+
+    # ── per-month table + chart ──
+    month_rows: list[list[Any]] = []
+    months_sorted = sorted(per_month.items(), reverse=True)
+    cum = 0.0
+    for m, v in months_sorted:
+        cum += v["fees"]
+        month_rows.append([
+            m,
+            _brl(v["volume"]) or "R$ 0,00",
+            _brl(v["fees"]) or "R$ 0,00",
+            {"text": _bps_br(_bps(v["fees"], v["volume"])),
+             "center": True},
+            _brl(cum) or "R$ 0,00",
+        ])
+    month_sec = table_section(
+        "Taxas por mês",
+        ["Mês", "Volume operado", "Taxas", "Custo médio", "Acumulado"],
+        month_rows,
+        description=(
+            "O custo de operar mês a mês (acumulado na última coluna) "
+            "— o arrasto composto que a curva de patrimônio já "
+            "carrega dentro do PM e do realizado."))
+    month_sec["sortable"] = True
+
+    chart: dict[str, Any] | None = None
+    if len(months_sorted) >= 2:
+        asc = sorted(per_month.items())
+        from webui.adapters.contract import chart_section as _cs
+        chart = _cs(
+            "Taxas por mês — R$",
+            {"type": "bar",
+             "data": {
+                 "labels": [m for m, _ in asc],
+                 "datasets": [{
+                     "label": "Taxas (R$)",
+                     "data": [round(v["fees"], 2) for _, v in asc],
+                     "backgroundColor": "#CC5500",
+                 }]}},
+            description=(
+                "Uma barra por mês — quanto custou operar. O eixo é o "
+                "R$ bruto lançado nas notas, sem ajuste."))
+
+    sections: list[dict[str, Any]] = [acc_sec, month_sec]
+    if chart:
+        sections.append(chart)
+
+    return {
+        "ok": True,
+        "empty": None,
+        "scope_label": _scope_label_of(snap, scope),
+        "kpis": kpis,
+        "sections": sections,
+        "totals": {
+            "fees": round(total_fees, 2),
+            "volume": round(total_volume, 2),
+            "realized": round(total_realized, 2),
+            "bps": round(total_bps, 2) if total_bps is not None else None,
+        },
+        "notes": [
+            "As taxas já estão DENTRO do PM das posições (compras) e "
+            "do resultado realizado (vendas) — o motor aplica as "
+            "regras 'taxa de compra entra no PM' / 'taxa de venda sai "
+            "do realizado'. Este relatório NÃO soma ao retorno: ele "
+            "mede o arrasto.",
+            "Volume operado = Σ |qtd × preço| de compras e vendas — "
+            "operações corporativas (splits, agrupamentos) não pagam "
+            "taxa e ficam de fora.",
+            "A compra que cobre uma short e vira long SPLITa as taxas "
+            "entre o realizado da cobertura e o PM do novo longo — a "
+            "regra do motor; a leitura aqui soma a taxa integral da "
+            "nota.",
+        ],
+    }
+
+
 # ── [v2.1.15] 📅 Evolução → Diário — the intraday patrimônio walk ────────────
 # The user's ask: "now that we get LIVE quotes for carteira we can set a
 # chart to follow how carteira evolves intra day and by patrimonio we
@@ -2240,7 +2464,14 @@ _B3_SESSION_GRADES: list[tuple[str, str, str]] = [
     ("2026-11-03", "17:55", "18:00"),   # Ofício 050/2026-VNC
     ("2026-03-09", "16:55", "17:00"),   # the 2026 US-DST shortening
     ("2025-11-03", "17:55", "18:00"),   # back to extended (winter)
-    ("2025-03-09", "16:55", "17:00"),   # the 2025 US-DST shortening
+    # [v2.1.15.9] openai P3/deepseek #3 — THE 2025 EFFECTIVE DATE: B3's
+    # own Ofício Circular 014/2025-PRE (retained by 040/2025-PRE) says
+    # "a partir de 10 de março de 2025" — March 9 was the US-DST
+    # TRANSITION SUNDAY, not the first shortened SESSION. The boundary
+    # now pins the notice's own date (March 9, a non-trading Sunday,
+    # maps to the long-standing grade either way — no session moved;
+    # the table line and the code's chronology now agree).
+    ("2025-03-10", "16:55", "17:00"),   # Ofício 014/2025-PRE
     ("0000-01-01", "17:55", "18:00"),   # the long-standing grade
 ]
 # the seasonal-tail boundary (see the note above — the press-expected
@@ -2995,29 +3226,49 @@ def _b3_holiday(day_iso: str) -> bool | None:
     return d[5:10] in days
 
 
+def _b3_grade_source(session_iso: str) -> str:
+    """[v2.1.15.9] deepseek F1 — WHICH SCHEDULE the answer rides: an
+    Ofício-published row ("oficio") or the press-expected seasonal
+    tail from 15 Mar 2027 ("press" — the extension is this winter's
+    grade; the press expects the shortened 16:55/17:0 back when the
+    US enters DST, but B3 has NOT published the 2027 notice). The
+    session payload carries it so the dot's label can say "(esperado)"
+    — a press guess presented as fact is the same class of plausible-
+    wrong the .7 "permanent" claim was."""
+    return ("press" if (session_iso or _brazil_today().isoformat())
+            >= _B3_SEASONAL_TAIL_FROM else "oficio")
+
+
 def b3_session_state() -> dict[str, Any]:
     """[v2.1.15.5] The B3 regular session's clock state — open or
     closed RIGHT NOW (Brasília), for the LIVE pill's dot (the user's
     ask). Weekends read closed. [v2.1.15.6] A B3 HOLIDAY the local
     table knows reads CLOSED (never a green pulse on Carnaval); a year
     outside the table degrades to the clock read, disclosed in the
-    label (deepseek's honest fallback)."""
+    label (deepseek's honest fallback). [v2.1.15.9] The label carries
+    "(esperado)" while the grade rides the press-expected 2027 tail
+    (deepseek F1 — the user can see the guess, not just trust it)."""
     # [v2.1.15.5] the Brasília clock rides the seam (webui/ports.py —
     # core.* never imports directly from a service).
     from webui.ports import brazil_now
     now = brazil_now()
     if now is None:
-        return {"b3_open": None, "b3_label": _session_bounds("")[2]}
+        return {"b3_open": None, "b3_label": _session_bounds("")[2],
+                "b3_grade": _b3_grade_source("")}
     today_iso = now.date().isoformat()
+    grade = _b3_grade_source(today_iso)
     open_h, close_h, label = _session_bounds(today_iso)
+    if grade == "press":
+        label += " (esperado)"
     hol = _b3_holiday(today_iso)
     if hol is True:
-        return {"b3_open": False, "b3_label": label + " · feriado B3"}
+        return {"b3_open": False, "b3_label": label + " · feriado B3",
+                "b3_grade": grade}
     hm = now.strftime("%H:%M")
     is_open = bool(now.weekday() < 5 and open_h <= hm <= close_h)
     if hol is None:
         label += " (feriados não verificados)"
-    return {"b3_open": is_open, "b3_label": label}
+    return {"b3_open": is_open, "b3_label": label, "b3_grade": grade}
 
 
 def _attach_session_clock(rep: dict[str, Any]) -> dict[str, Any]:
@@ -3121,12 +3372,22 @@ def live_history_report(scope: str, force: bool = False) -> dict[str, Any]:
                 # a fresh request re-creates its own lock, and the
                 # identity recheck above makes that handoff safe).
                 if len(_LIVEHIST_MEMO_LOCKS) > 24:
+                    # [v2.1.15.9] mistral F1 — THE PRUNE `NameError`: the
+                    # .8 identity guard referenced `lk` OUTSIDE the list
+                    # comprehension that binds it (Python 3 comprehension
+                    # variables don't leak), so the first prune with a
+                    # candidate — >24 keys with any idle, memo-less lock,
+                    # the steady state of a busy deployment — raised
+                    # NameError AFTER paying the full walk, on every
+                    # walk-completing request, forever (the hot memos
+                    # masked it). The identity check rides INSIDE the
+                    # comprehension, where `lk` is in scope.
                     for k in [k for k, lk in
                               list(_LIVEHIST_MEMO_LOCKS.items())
                               if not lk.locked()
-                              and not _LIVEHIST_MEMO.get(k)]:
-                        if _LIVEHIST_MEMO_LOCKS.get(k) is lk:
-                            _LIVEHIST_MEMO_LOCKS.pop(k, None)
+                              and not _LIVEHIST_MEMO.get(k)
+                              and _LIVEHIST_MEMO_LOCKS.get(k) is lk]:
+                        _LIVEHIST_MEMO_LOCKS.pop(k, None)
             return _serve_fresh_clock(rep)
 
 

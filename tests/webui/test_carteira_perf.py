@@ -2099,22 +2099,31 @@ class TestV2115IntradayDiario:
         F1/F2 + mistral F1/F2 — the .7 "permanent extended session" was
         the code's own assumption, and its pre-Nov-2026 branch had the
         direction INVERTED): the source-verified chronology —
-        · before 9 Mar 2025: 10:00–17:55 + call 18:00, year-round;
-        · the 2025/2026 US-DST windows (9 Mar–2 Nov 2025, 9 Mar–2 Nov
+        · before 10 Mar 2025: 10:00–17:55 + call 18:00, year-round;
+        · the 2025/2026 US-DST windows (10 Mar–2 Nov 2025, 9 Mar–2 Nov
           2026): SHORTENED to 10:00–16:55 + call 17:00 (the NY close
           rides 17:00 BRT while the US is in DST; the old code read
           "US DST ⇒ extended 18:00" — mistral F2's 2026-10-30 proof);
         · from 3 Nov 2026 (Ofício 050/2026-VNC): back to 10:00–17:55 +
-          call 18:00."""
+          call 18:00.
+        [v2.1.15.9] openai P3 + deepseek #3 — THE 2025 EFFECTIVE DATE:
+        B3's Ofício Circular 014/2025-PRE (retained by 040/2025-PRE)
+        names 10/03/2025, the Monday; 9 Mar 2025 was the US-DST
+        transition SUNDAY — the vector now pins the notice's own
+        date (March 9 keeps the long-standing grade; no session
+        moved — it never traded)."""
         from webui.services.portfolio_perf import _session_bounds
         # the long-standing grade (before the 2025 seasonal shortening)
         assert _session_bounds("2024-11-15") == ("10:00", "18:00",
                                                  "10:00–17:55")
-        # the 2025 US-DST window: shortened through 2 Nov 2025 (a
-        # Sunday — B3 returned to extended on Monday 3 Nov 2025)
+        # the 2025 US-DST window: the Ofício's own Monday (10 Mar 2025)
+        # is the first shortened date; 9 Mar (the US-DST Sunday, no
+        # session) still reads the long-standing grade.
         assert _session_bounds("2025-03-08") == ("10:00", "18:00",
                                                  "10:00–17:55")
-        assert _session_bounds("2025-03-09") == ("10:00", "17:00",
+        assert _session_bounds("2025-03-09") == ("10:00", "18:00",
+                                                 "10:00–17:55")
+        assert _session_bounds("2025-03-10") == ("10:00", "17:00",
                                                  "10:00–16:55")
         assert _session_bounds("2025-11-02") == ("10:00", "17:00",
                                                  "10:00–16:55")
@@ -2211,11 +2220,12 @@ class TestV2115IntradayDiario:
         assert _at("2026-02-18", "17:58")["b3_open"] is True
         assert _at("2026-02-18", "18:01")["b3_open"] is False
         # a Cinzas on the long-standing grade (2025-03-05 — the 2025
-        # shortening only began 9 Mar): the late open rides the DAY's
-        # grade (extended, 13:00–17:55). No table Cinzas ever lands
-        # inside a shortened window — they fall Feb/early-March, the
-        # shortened grades open mid-March — so the "grade follows the
-        # calendar" rule pins on the era, not a special Cinzas close.
+        # shortening only began Mon 10 Mar, the Ofício 014/2025-PRE
+        # date): the late open rides the DAY's grade (extended,
+        # 13:00–17:55). No table Cinzas ever lands inside a shortened
+        # window — they fall Feb/early-March, the shortened grades open
+        # mid-March — so the "grade follows the calendar" rule pins on
+        # the era, not a special Cinzas close.
         assert _at("2025-03-05", "14:00")["b3_label"].startswith(
             "13:00–17:55 · Cinzas")
         # 2027-02-10 is a Cinzas AFTER the Ofício → 13:00–17:55.
@@ -2239,6 +2249,40 @@ class TestV2115IntradayDiario:
             st = pp.b3_session_state()
         assert st["b3_open"] is False
         assert "feriado B3" in st["b3_label"]
+
+    def test_the_2027_tail_discloses_the_press_expectation(self):
+        """[v2.1.15.9] deepseek F1 — the 2027+ seasonal tail is a
+        PRESS expectation, not an Ofício: the dot's label must SAY so
+        ("(esperado)") and the payload must carry the source
+        (b3_grade: press|oficio) — a press guess presented as fact is
+        the same class of plausible-wrong the .7 "permanent" claim
+        was. Every Ofício-published date answers "oficio" with NO
+        suffix (the disclosure must not cry wolf)."""
+        from datetime import datetime as _dt
+        import webui.services.portfolio_perf as pp
+
+        def _at(iso, hm):
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setattr("webui.ports.brazil_now",
+                           lambda: _dt.fromisoformat(f"{iso}T{hm}:00"),
+                           raising=True)
+                return pp.b3_session_state()
+
+        # the Ofício era — no suffix, the source says "oficio"
+        st = _at("2026-12-10", "11:00")
+        assert st["b3_grade"] == "oficio"
+        assert "esperado" not in st["b3_label"]
+        # the press-expected tail — the label DISCLOSES the guess
+        st2 = _at("2027-03-15", "11:00")
+        assert st2["b3_grade"] == "press"
+        assert st2["b3_label"].endswith("(esperado)")
+        # the tail's own clock read: the shortened grade the press
+        # expects (10:00–16:55) with the disclosure riding the label
+        assert st2["b3_label"].startswith("10:00–16:55")
+        # the garbled-clock fallback path names its source too
+        from webui.services.portfolio_perf import _b3_grade_source
+        assert _b3_grade_source("2027-11-08") == "press"
+        assert _b3_grade_source("2026-12-10") == "oficio"
 
     def test_the_dst_edges_read_the_exact_transition_days(self):
         """[v2.1.15.3] deepseek 4 — the DST window must read the EXACT
@@ -2448,7 +2492,19 @@ class TestV21154LiveHistory:
         day (Σ qty × (close − prev_close)), the cum alongside, weekends
         dropped even when a glitched row exists, and the today-live tail
         riding the last slot."""
-        today = date.today().isoformat()
+        # [v2.1.15.9] THE ONE-TODAY FLAKE — the host's UTC date runs a
+        # day ahead of Brasília between 21:00 and 24:00 BRT, so a
+        # `date.today()` seed fed the walk TOMORROW: session_date never
+        # matched and the live tail never rode (the 21:00 seam flake
+        # the whole TestV21154/55 class shared). The test clock pins
+        # the mid-pregão Tuesday the fixtures live in — the same
+        # freeze the 18:10 b3_open test below already uses.
+        from datetime import datetime as _dt
+        monkeypatch.setattr(
+            "webui.ports.brazil_now",
+            lambda: _dt.fromisoformat("2026-12-08T16:30:00"),
+            raising=True)
+        today = "2026-12-08"
         rep = self._report(svc, monkeypatch, intraday={
             "PETR4.SA": {"date": today, "prev_close": 10.0,
                          "times": ["10:00", "10:15"],
@@ -2493,8 +2549,16 @@ class TestV21154LiveHistory:
         month of diário"), and the month_ym header key. (No intraday
         stub here: the series ends at the last completed pregão — the
         today-live tail has its own test.)"""
+        # [v2.1.15.9] the frozen mid-pregão Tuesday — the month header
+        # reads the service's Brasília clock (a month-boundary host
+        # date never leaks its month into the fixture's December)
+        from datetime import datetime as _dt
+        monkeypatch.setattr(
+            "webui.ports.brazil_now",
+            lambda: _dt.fromisoformat("2026-12-08T16:30:00"),
+            raising=True)
         rep = self._report(svc, monkeypatch)
-        today = date.today().isoformat()
+        today = "2026-12-08"
         m = rep["month_series"]
         # December's slice: the same pregões, cum re-based at the month
         assert m["labels"] == ["2026-12-02",
@@ -2698,8 +2762,15 @@ class TestV21155LiveHistory:
         (the EOD series has nothing yet): the old early no_data return
         hid the valid live reading behind "Sem pregões lidos"; the
         intraday read now runs FIRST and the live-only series serves."""
-        from datetime import date as _d
-        today = _d.today().isoformat()
+        # [v2.1.15.9] the frozen mid-pregão Tuesday (the live-only
+        # read pairs the seeded series against the SERVICE's today —
+        # the host UTC seam fed it tomorrow after 21:00 BRT)
+        from datetime import datetime as _dt
+        monkeypatch.setattr(
+            "webui.ports.brazil_now",
+            lambda: _dt.fromisoformat("2026-12-08T16:30:00"),
+            raising=True)
+        today = "2026-12-08"
         _, aid = _seed(svc)
         _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
             date=today)
@@ -2724,8 +2795,14 @@ class TestV21155LiveHistory:
         other 2 are ok"): for each pregão the twin's realized return ×
         the book's value at the PREVIOUS pregão, today's live tail
         reading the Diário's own twins."""
-        from datetime import date as _d
-        today = _d.today().isoformat()
+        # [v2.1.15.9] the frozen mid-pregão Tuesday (the twins' live
+        # tail pairs against the SERVICE's today — the UTC seam again)
+        from datetime import datetime as _dt
+        monkeypatch.setattr(
+            "webui.ports.brazil_now",
+            lambda: _dt.fromisoformat("2026-12-08T16:30:00"),
+            raising=True)
+        today = "2026-12-08"
         _, aid = _seed(svc)
         _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
             date="2026-12-01")
@@ -2994,8 +3071,15 @@ class TestV21155LiveHistory:
                                                         monkeypatch):
         """[openai P2 #3] — Melhor/Pior/Dias read the EOD-only gains;
         the accumulated totals keep today's live value."""
-        from datetime import date as _d
-        today = _d.today().isoformat()
+        # [v2.1.15.9] the frozen mid-pregão Tuesday (the live tail's
+        # date must pair with the SERVICE's Brasília today — the host
+        # UTC seam fed it tomorrow after 21:00 BRT)
+        from datetime import datetime as _dt
+        monkeypatch.setattr(
+            "webui.ports.brazil_now",
+            lambda: _dt.fromisoformat("2026-12-08T16:30:00"),
+            raising=True)
+        today = "2026-12-08"
         _, aid = _seed(svc)
         _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
             date="2026-12-01")
@@ -3191,6 +3275,45 @@ class TestV21158RegistryGuard:
         pp._LIVEHIST_MEMO.clear()
         pp._LIVEHIST_MEMO_LOCKS.clear()
 
+    def test_the_lock_prune_never_raises_once_candidates_exist(self, svc,
+                                                               monkeypatch):
+        """[v2.1.15.9] mistral F1 — THE PRUNE `NameError`, reproduced
+        deterministically: the .8 identity guard referenced `lk`
+        OUTSIDE the list comprehension that binds it (Python 3
+        comprehension variables don't leak), so the prune with ANY
+        candidate — an idle, memo-less lock past the 24-key threshold —
+        raised NameError AFTER paying the full walk, on EVERY
+        walk-completing request, forever. The .8 hammer never saw it
+        because all 40 keys carried hot memos (the candidate filter
+        `not _LIVEHIST_MEMO.get(k)` never selected anyone). This test
+        injects the candidates directly and walks ONE key: the .8 code
+        raises, the .9 code prunes them cleanly."""
+        import threading
+        pp = self._armed(svc, monkeypatch)
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-12-01")
+        _fake_prices(monkeypatch, {
+            "PETR4": [("2026-11-27", 10.0), ("2026-12-01", 10.0),
+                      ("2026-12-02", 11.0)],
+        })
+        # 30 idle, memo-less locks — past the 24-key prune threshold,
+        # every one a prune candidate (unlocked + no hot memo)
+        for i in range(30):
+            pp._LIVEHIST_MEMO_LOCKS[("account:stale", f"2026-12-0{i}", i)] = \
+                threading.Lock()
+        assert len(pp._LIVEHIST_MEMO_LOCKS) > 24
+        # the walk completes, the memo write + BOTH prunes run under
+        # the registry guard — the .8 code raised NameError HERE
+        rep = pp.live_history_report("all")
+        assert rep.get("ok")
+        # the prune dropped the stale candidates (identity-checked,
+        # unlocked, memo-less — every injected key is one)
+        assert all(k[0] != "account:stale"
+                   for k in pp._LIVEHIST_MEMO_LOCKS)
+        pp._LIVEHIST_MEMO.clear()
+        pp._LIVEHIST_MEMO_LOCKS.clear()
+
     def test_the_identity_recheck_keeps_single_flight(self, svc,
                                                       monkeypatch):
         """The recheck loop must not break the contract it guards: ten
@@ -3238,3 +3361,118 @@ class TestV21158RegistryGuard:
         assert all(r.get("ok") for r in results)
         pp._LIVEHIST_MEMO.clear()
         pp._LIVEHIST_MEMO_LOCKS.clear()
+
+
+class TestV21159Fees:
+    """💸 [v2.1.15.9] The Taxas backend — fees_report: the roadmap's
+    fee-drag analyzer (fees per broker/account and per month, the
+    fees ÷ volume drag in bps, and the fee impact on the replay
+    engine's own after-fee realized). The UI subtab is the next
+    round; this class pins the CONTRACT the client will read."""
+
+    def _fees(self, svc, monkeypatch):
+        import webui.services.portfolio as pfmod
+        import webui.services.portfolio_perf as pp
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        return pp
+
+    def test_the_fee_drag_read(self, svc, monkeypatch):
+        """The hand-computed vector — one account, four taxed trades
+        across two months: the engine buys the BUY fee into the PM
+        (100 @ 10 + R$ 1,50 → PM 10,015), the SELLs pay theirs out of
+        the realized (50 × (11 − 10,015) − 1,20 = 48,05 and
+        50 × (10,50 − 10,015) − 1,00 = 23,25 → R$ 71,30 realized),
+        and the report reads the drag itself: R$ 5,70 fees ÷
+        R$ 2.675 volume = 21,3 bps; the impact 5,70 ÷ 71,30 =
+        7,99%; February the dearest month."""
+        pp = self._fees(svc, monkeypatch)
+        _, aid = _seed(svc)
+        for kw in (
+            {"date": "2026-01-05", "type": "buy",
+             "ticker": "PETR4", "quantity": 100, "price": 10.0,
+             "fees": 1.5},
+            {"date": "2026-01-09", "type": "sell",
+             "ticker": "PETR4", "quantity": 50, "price": 11.0,
+             "fees": 1.2},
+            {"date": "2026-02-03", "type": "buy",
+             "ticker": "VALE3", "quantity": 20, "price": 30.0,
+             "fees": 2.0},
+            {"date": "2026-02-10", "type": "sell",
+             "ticker": "PETR4", "quantity": 50, "price": 10.5,
+             "fees": 1.0},
+        ):
+            assert _tx(svc, aid, **kw)["ok"]
+        rep = pp.fees_report("all")
+        # the envelope
+        assert rep["ok"] and rep["empty"] is None
+        # the KPI strip — every number hand-computed
+        kpis = {k["label"]: k["value"] for k in rep["kpis"]}
+        assert kpis["Taxas pagas"] == "R$ 5,70"
+        assert kpis["Volume operado"] == "R$ 2.675,00"
+        assert kpis["Custo médio"] == "21,3 bps"
+        assert kpis["Impacto no realizado"] == "7,99%"
+        assert kpis["Mês mais caro"] == "2026-02 · R$ 3,00"
+        # the totals ride the payload too (the client's own bars)
+        assert rep["totals"] == {"fees": 5.7, "volume": 2675.0,
+                                 "realized": 71.3, "bps": 21.31}
+        # the per-account table: the centered Operações / Custo médio /
+        # Impacto cells (the {center: true} contract this round added)
+        acc_sec = rep["sections"][0]
+        assert acc_sec["title"] == "Taxas por corretora · conta"
+        row = acc_sec["rows"][0]
+        assert row[0] == "XP · Ana · Principal"
+        assert row[1] == {"text": "4",
+                          "tooltip": "Operações de compra/venda com "
+                                     "taxa lançada.",
+                          "center": True}
+        assert row[3] == "R$ 5,70"
+        assert row[5] == "R$ 71,30"
+        assert row[6]["text"] == "7,99%"
+        # the per-month table — descending, the cum alongside
+        mo_sec = rep["sections"][1]
+        assert mo_sec["title"] == "Taxas por mês"
+        assert mo_sec["rows"][0][0] == "2026-02"
+        assert mo_sec["rows"][0][1] == "R$ 1.125,00"
+        assert mo_sec["rows"][0][2] == "R$ 3,00"
+        assert mo_sec["rows"][0][3] == {"text": "26,7 bps",
+                                        "center": True}
+        assert mo_sec["rows"][0][4] == "R$ 3,00"      # the cum restarts
+        assert mo_sec["rows"][1][0] == "2026-01"
+        assert mo_sec["rows"][1][2] == "R$ 2,70"
+        assert mo_sec["rows"][1][4] == "R$ 5,70"      # the cum ends
+        # the chart rides only with ≥2 months — one bar per month,
+        # the fees' own R$ axis
+        assert len(rep["sections"]) == 3
+        chart = rep["sections"][2]["chart_data"]["data"]
+        assert chart["labels"] == ["2026-01", "2026-02"]
+        assert chart["datasets"][0]["data"] == [2.7, 3.0]
+        # the disclosure: the drag is MEASURED, never double-counted
+        assert any("NÃO soma ao retorno" in n for n in rep["notes"])
+
+    def test_the_envelopes_and_the_scope(self, svc, monkeypatch):
+        """The perf-family envelope (ok/empty first) + the scope
+        filter: an empty store reads no_users; a seeded store with
+        no trades reads no_txs; and an account:-scoped read never
+        touches the OTHER account's trades (its fees stay out of
+        the drag)."""
+        pp = self._fees(svc, monkeypatch)
+        # the empty store
+        assert pp.fees_report("all") == {"ok": True, "empty": "no_users"}
+        # seeded, nothing traded
+        _, aid = _seed(svc)
+        assert pp.fees_report("all") == {"ok": True, "empty": "no_txs"}
+        # two accounts; only the SECOND trades
+        _, bid = _seed(svc, user="Bruno", account="Fatura", broker="BTG")
+        assert _tx(svc, bid, ticker="PETR4", quantity=10, price=10.0,
+                   fees=1.0, date="2026-01-05")["ok"]
+        assert _tx(svc, bid, ticker="PETR4", type="sell", quantity=10,
+                   price=10.5, fees=0.5, date="2026-01-09")["ok"]
+        # the all-scope: both accounts, but only the trader's fees ride
+        rep = pp.fees_report("all")
+        assert rep["totals"]["fees"] == 1.5
+        # the account-scoped read: the same single-account drag
+        rep_b = pp.fees_report(f"account:{bid}")
+        assert rep_b["totals"]["fees"] == 1.5
+        assert rep_b["totals"]["volume"] == 205.0
+        # the OTHER account alone: nothing traded, the honest no_txs
+        assert pp.fees_report(f"account:{aid}")["empty"] == "no_txs"

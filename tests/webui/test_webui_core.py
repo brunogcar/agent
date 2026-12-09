@@ -112,6 +112,49 @@ def test_dispatch_path_validates_a_typo():
         reg._REGISTRY.pop("_test:typo", None)
 
 
+def test_contract_v21159_value_guards():
+    """[v2.1.15.9] deepseek #2/#4 + openai #5 — the VALUE-level guards:
+    a `cls` outside the renderer's class set, a `link` with a scheme
+    other than http(s):// or a relative path, an `analysis` without
+    its `lines`, and the new {center: true} key (the user's centered
+    count columns — a VALID key, never a violation)."""
+    from webui.adapters.contract import validate_section
+    # the .9 VALID shapes — cls + center, a self-rendering lines fold
+    # with its analysis rider, an https link
+    ok = {"type": "table", "columns": ["Data", "Nº Calls", "Doc"],
+          "rows": [[
+              {"text": "03/12/2026"},
+              {"text": "3", "cls": "val-pos", "center": True},
+              {"text": "ipe", "link": "https://cvm.gov.br/x"}]]}
+    assert validate_section(ok) == []
+    ok2 = {"type": "table", "columns": ["D"],
+           "rows": [[{"lines": ["a", "b"],
+                      "analysis": "the computed read"}]]}
+    assert validate_section(ok2) == []
+    # relative links pass (the internal-site contract)
+    ok3 = {"type": "table", "columns": ["D"],
+           "rows": [[{"text": "x", "link": "/webui/acoes"}]]}
+    assert validate_section(ok3) == []
+    # deepseek #2 — the typo'd cls VALUE (the key guard passed it; the
+    # client regex dropped the color silently)
+    bad_cls = {"type": "table", "columns": ["N"],
+               "rows": [[{"text": "3", "cls": "val-postive"}]]}
+    assert validate_section(bad_cls)
+    # deepseek #4 — the javascript: (and any non-http) scheme
+    bad_link = {"type": "table", "columns": ["D"],
+                "rows": [[{"text": "x", "link": "javascript:alert(1)"}]]}
+    assert validate_section(bad_link)
+    bad_link2 = {"type": "table", "columns": ["D"],
+                 "rows": [[{"text": "x", "link": "ftp://x"}]]}
+    assert validate_section(bad_link2)
+    # openai #5, read precisely — analysis renders ONLY inside the
+    # lines fold client-side: an analysis WITHOUT lines is the silent
+    # empty <td>, reported now (not exempted from need-text)
+    bad_ana = {"type": "table", "columns": ["D"],
+               "rows": [[{"analysis": "the computed read"}]]}
+    assert validate_section(bad_ana)
+
+
 
 # ══════════════════════════════════════════════════════════════════════════
 # FROM test_validators.py
