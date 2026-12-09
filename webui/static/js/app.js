@@ -5623,10 +5623,22 @@ function valSectionHtml(sec) {
     // diagonally off their data. Scan the rows once, then skip th-num
     // for any column whose cells carry a pill or a prov badge.
     var pillCols = {};
+    var pillThCls = {};
     (sec.rows || []).forEach(function(row) {
       (row || []).forEach(function(cell, ci) {
         if (cell && typeof cell === 'object' && (cell.pill || cell.prov)) pillCols[ci] = true;
       });
+    });
+    // [v2.2.0.2] THE PILL COLUMNS SHRINK TO FIT — the user's
+    // vol-implícita report ("tipo column is huge in width"): the
+    // table's AUTO layout distributed the leftover width evenly,
+    // bloating the pill columns with dead whitespace (and pushing
+    // the total past the container → the bottom scrollbar). The pill
+    // columns now carry their own class on BOTH sides: the header and
+    // every pill cell get th-pill/val-pill-cell, and the CSS collapses
+    // them to content width (the classic width:1% shrink-to-fit).
+    Array.prototype.forEach.call((sec.columns || []), function(c, ci) {
+      if (pillCols[ci]) pillThCls[ci] = true;
     });
     // [v2.1.15.9] CENTERED columns — the user's Opções Histórico ask
     // ("now centralize data on columns, nº of calls and nº of puts"):
@@ -5656,6 +5668,8 @@ function valSectionHtml(sec) {
       var cls = (ci > 0 && !pillCols[ci] && !ctrCols[ci]
                  ? 'th-num' : (ctrCols[ci] ? 'th-ctr' : ''));
       if (sec.sortable) cls += ' val-sortable';
+      // [v2.2.0.2] the pill column's header joins the shrink-to-fit
+      if (pillThCls[ci]) cls += ' th-pill';
       if (c && typeof c === 'object' && (c.box || c.box === '')) {
         var box = Array.isArray(c.box) ? c.box : [c.box];
         var grad = (box.length > 1)
@@ -5856,8 +5870,11 @@ function valSectionHtml(sec) {
           // Movimentações / Por Cargo / Por Tipo subtabs). The color
           // rides inline (server palette, single source of truth); the
           // soft background is the same hue at ~8% alpha (hex "14").
+          // [v2.2.0.2] the cell carries val-pill-cell so the CSS can
+          // shrink the pill COLUMN to its content (the "tipo column
+          // is huge in width" report).
           var ptip = cell.tooltip || '';
-          h += '<td><span class="ins-pill" style="border-color:' + safeColor(cell.pill) +
+          h += '<td class="val-pill-cell"><span class="ins-pill" style="border-color:' + safeColor(cell.pill) +
                ';color:' + safeColor(cell.pill) + ';background:' + safeColor(cell.pill) + '14"' +
                (ptip ? ' title="' + valEsc(ptip) + '"' : '') + '>' +
                valEsc(cell.text || '—') + '</span></td>';
@@ -8057,13 +8074,15 @@ function armCompanyLiveQuote(ticker) {
     var tc = document.getElementById('tab-content');
     var nowTk = tc ? (tc.getAttribute('data-ticker') || '') : '';
     // SELF-RETIRE: the page moved on (another company, another family)
-    // or a newer arm replaced us — stop our own interval, never paint.
+    // or a newer arm replaced us — never paint.
+    // [v2.2.0.2] openai F4 — TIMER OWNERSHIP: an OBSOLETE apply (the
+    // old page's afterSwap callback running after the new arm landed)
+    // must NOT touch the interval — the timer it sees belongs to the
+    // NEW ticker now. Only the CURRENT generation's own apply may
+    // retire the shared timer (a gen-mismatched clear used to kill
+    // the new company's 60s poll the moment its fragment arrived).
     if (!state.active || myGen !== state.gen || nowTk !== ticker) {
-      if (_companyLiveTimer) {
-        clearInterval(_companyLiveTimer);
-        _companyLiveTimer = null;
-      }
-      return;
+      return;                            // never paint, never clear
     }
     var card = document.querySelector('.identity-card');
     if (!card) return;                 // subtab without the header yet
@@ -8081,7 +8100,16 @@ function armCompanyLiveQuote(ticker) {
       .then(function(r) { return r.json(); })
       .then(function(j) {
         if (myReq !== state.req || myGen !== state.gen) return;
-        if (!j || !j.ok) return;
+        // [v2.2.0.2] openai F5 — a FAILED JSON ANSWER (ok:false) is a
+        // failed poll too: restore the synced close, never leave a
+        // possibly-stale "Agora 🟢" on screen (the old branch just
+        // returned and kept the last live read forever).
+        if (!j || !j.ok) {
+          valEl.textContent =
+            valEl.getAttribute('data-sync-close') || valEl.textContent;
+          if (labelEl) labelEl.textContent = 'Último Fechamento';
+          return;
+        }
         if (j.live && j.price != null) {
           valEl.textContent = 'R$ ' +
             String(j.price.toFixed(2)).replace('.', ',');
@@ -8111,6 +8139,11 @@ function armCompanyLiveQuote(ticker) {
   // tab switch — the card is the persistent header every tab renders).
   // [v2.2.0.1] F3 — the hook reads the CURRENT state's apply (the
   // latest arm's own ticker), never a closure from the first page.
+  // [v2.2.0.2] F4 — the hook re-applies ONLY when the swapped content
+  // still belongs to the CURRENT armed ticker (a company A → B
+  // navigation's first swap can still arrive late and fire the OLD
+  // callback; the gen/ticker checks inside apply now make that a
+  // no-op instead of a timer kill).
   if (typeof htmx !== 'undefined' && !armCompanyLiveQuote._swapHook) {
     armCompanyLiveQuote._swapHook = true;
     document.body.addEventListener('htmx:afterSwap', function() {
@@ -10828,6 +10861,32 @@ function homeStarCard(card, width, entry) {
   } else {
     h += '<div class="muted home-card-empty">Sem dados</div>';
   }
+  // [v2.2.0.2] THE 🔥 HEATMAP, PER ⭐ CARTEIRA (the roadmap item):
+  // the account's own proventos year×month grid under the tickers —
+  // the "which months pay me" seasonality read on the Painel itself.
+  if (card.heatmap && card.heatmap.years && card.heatmap.years.length) {
+    var hm = card.heatmap;
+    var MO = ['J','F','M','A','M','J','J','A','S','O','N','D'];
+    var hmx = hm.max || 1;
+    h += '<div class="home-star-heat">' +
+      '<div class="home-star-heat-title" title="Proventos recebidos por mês (data de pagamento) — a sazonalidade desta conta">🔥 Proventos por mês</div>' +
+      '<table class="home-star-heat-tbl"><tbody>' +
+      hm.years.slice(0, 3).map(function(y) {
+        var cells = hm.cells[y] || [];
+        return '<tr><td class="home-star-heat-yr">' + valEsc(String(y)) + '</td>' +
+          MO.map(function(m, mi) {
+            var v = cells[mi];
+            if (!v) return '<td class="home-star-heat-cell is-empty">·</td>';
+            var pct = Math.round(16 + 62 * Math.min(1, v / hmx));
+            var brl = String(Math.round(v * 100) / 100)
+              .replace('.', ',');
+            return '<td class="home-star-heat-cell" style="background:color-mix(in srgb, var(--color-success) ' +
+              pct + '%, transparent)" title="' + valEsc(String(y)) + ' · ' +
+              valEsc(MO[mi]) + ': R$ ' + valEsc(brl) +
+              '">' + valEsc(m) + '</td>';
+          }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div>';
+  }
   return h + '</div>';
 }
 
@@ -11306,9 +11365,32 @@ function renderHome(grid, data) {
         '</span><span class="home-digest-items">' +
         (g.items || []).map(function(it) {
           if (it.more) return '<span class="home-digest-more">+' + valEsc(String(it.more)) + '</span>';
-          return '<span class="home-digest-item">' +
-            '<b>' + valEsc(it.code || '') + '</b>' +
-            (it.value_br ? ' ' + valEsc(it.value_br) : '') +
+          // [v2.2.0.2] the user's ask ("also apply color scheme to
+          // tickers, and DPA, etc on that exemple"): the ticker wears
+          // the tkPill (the ending's own hue — the same scheme the
+          // ranking cards wear) and the ✅ Pagamentos per-share values
+          // wear the DPA ladder's own chip; the movers carry their
+          // asset kind (the new painel.digest_types filter's own
+          // badge).
+          var code = it.code || '';
+          var codeHtml = /^[A-Z][A-Z0-9]{3,5}\d{1,2}[A-Z]?$/.test(code)
+            ? tkPillHtml(code)
+            : '<b>' + valEsc(code) + '</b>';
+          var valHtml = it.value_br
+            ? (it.chip && it.chip.bg
+                ? ' <span class="dpa-chip" style="background:' +
+                  safeColor(it.chip.bg) + ';color:' +
+                  safeColor(it.chip.color) + '" title="Faixa de valor (DPA): ' +
+                  valEsc(it.chip.range || '') + '">' +
+                  valEsc(it.value_br) + '</span>'
+                : ' ' + valNumHtml(it.value_br))
+            : '';
+          var kindHtml = it.kind
+            ? ' <span class="digest-kind" title="Tipo de ativo">' +
+              valEsc(it.kind.toUpperCase()) + '</span>'
+            : '';
+          return '<span class="home-digest-item">' + codeHtml +
+            valHtml + kindHtml +
             (it.due_br ? ' <span class="muted">' + valEsc(it.due_br) + '</span>' : '') +
             '</span>';
         }).join('') + '</span></div>';
@@ -14606,20 +14688,70 @@ function initCarteiraPage() {
     // server computes the read (12m monthly average ÷ the user's goal,
     // settings key portfolio.income_goal); the bar carries the progress
     // and the KPI beside it names the numbers.
-    if (j.income_goal && j.income_goal.goal > 0) {
+    // [v2.2.0.2] THE GOAL IS PER-SCOPE + the bar's own ✏️: the value
+    // lives in portfolio.income_goal_map {scope: R$/mês} (the user:
+    // "that is per account on carteira, not global config") and the
+    // pencil writes THIS scope's key right where the bar reads — an
+    // unset scope renders the bar in its "define a meta" state instead
+    // of disappearing. The "no ritmo de" YTD pace twin (mistral's
+    // proposal 2) rides the caption.
+    if (j.income_goal) {
       var ig = j.income_goal;
-      var pctFill = Math.max(0, Math.min(100, ig.pct));
-      html += '<div class="prov-goal" title="Média mensal dos últimos 12 ' +
-        'meses (' + valEsc(ig.avg_br) + ') rumo à meta de ' +
-        valEsc(ig.goal_br) + '/mês — configure em Configurações → Carteira">' +
+      var hasGoal = ig.goal > 0;
+      var pctFill = Math.max(0, Math.min(100, ig.pct || 0));
+      html += '<div class="prov-goal" title="A média mensal BRUTA dos ' +
+        'últimos 12 meses (' + valEsc(ig.avg_br) + ') rumo à meta de ' +
+        (hasGoal ? valEsc(ig.goal_br) + '/mês' : '— (não definida)') +
+        ' — o ✏️ edita a meta DESTE escopo (conta ou usuário).">' +
         '<div class="prov-goal-head"><span>🎯 Meta de renda passiva</span>' +
         '<span class="prov-goal-read">' + valEsc(ig.avg_br) + ' de ' +
-        valEsc(ig.goal_br) + '/mês · ' + valEsc(ig.pct_br) + '</span></div>' +
+        (hasGoal ? valEsc(ig.goal_br) + '/mês · ' + valEsc(ig.pct_br)
+                 : '—/mês') + '</span>' +
+        '<button class="cart-icon-btn" data-goal-edit="1" ' +
+          'title="Definir a meta deste escopo (R$/mês)">✏️</button></div>' +
         '<div class="prov-goal-bar" role="progressbar" aria-valuemin="0" ' +
         'aria-valuemax="100" aria-valuenow="' + pctFill + '"' +
         ' aria-label="Progresso da meta de renda passiva">' +
         '<div class="prov-goal-fill' + (ig.pct >= 100 ? ' is-done' : '') +
-        '" style="width:' + pctFill + '%"></div></div></div>';
+        '" style="width:' + pctFill + '%"></div></div>' +
+        '<div class="prov-goal-pace">📈 No ritmo de ' + valEsc(ig.pace_br) +
+          '/mês — YTD ' + valEsc(ig.ytd_br) + ' em ' + ig.months_elapsed +
+          (ig.months_elapsed === 1 ? ' mês' : ' meses') + ' neste ano.</div>' +
+        '</div>';
+    }
+    // [v2.2.0.2] THE INCOME MIX DONUT (mistral's v2.1.11 proposal 1 —
+    // the roadmap item): the last 12 months' receipts by type, once,
+    // beside the Meta bar — "cash that is return of capital stops
+    // reading as income" (the restituição rider is the honest
+    // labeling half of the question).
+    if (j.income_mix && j.income_mix.by_type &&
+        Object.keys(j.income_mix.by_type).length > 1) {
+      var im = j.income_mix;
+      var MIX_COLORS = { div: '#F9CEA2', jcp: '#ECA6A6',
+                         rest: '#FFD96B', rend: '#DCB1C4',
+                         atm: '#BFB3DA', outros: '#CCD5E1' };
+      var MIX_NAMES = { div: 'Dividendos', jcp: 'JCP', rest: 'Restituição',
+                        rend: 'Rendimento', atm: 'At. monetária',
+                        outros: 'Outros' };
+      var keys = Object.keys(im.by_type);
+      html += '<div class="prov-mix" title="A composição da renda recebida ' +
+        'nos últimos 12 meses por tipo — dos quais R$ ' +
+        (im.rest_br ? valEsc(im.rest_br) : '0,00') +
+        ' em restituição de capital (retorno DE capital, não renda).">' +
+        '<div class="prov-mix-chart"><canvas id="prov-mix-chart" ' +
+          'width="120" height="120" aria-label="Composição da renda por tipo"></canvas></div>' +
+        '<ul class="prov-mix-legend">' +
+        keys.map(function(k) {
+          var pct = im.pct && im.pct[k] != null ? im.pct[k] : 0;
+          return '<li><span class="prov-mix-dot" style="background:' +
+            MIX_COLORS[k] + '"></span>' + valEsc(MIX_NAMES[k] || k) +
+            ' <b>' + valEsc(String(pct).replace('.', ',')) + '%</b>' +
+            ' <span class="muted">(' + valEsc(im.by_type_br[k]) + ')</span></li>';
+        }).join('') +
+        (im.rest_br ? '<li class="prov-mix-rest">⚠️ dos quais R$ ' +
+          valEsc(im.rest_br) + ' em restituição de capital — retorno ' +
+          'DE capital, não renda.</li>' : '') +
+        '</ul></div>';
     }
     if ((j.by_ticker || []).length) {
       html += '<div class="cart-sec-head"><h3>🪙 Por ativo</h3></div>' +
@@ -14809,6 +14941,77 @@ function initCarteiraPage() {
         '</ul>';
     }
     pane.innerHTML = html;
+    // [v2.2.0.2] THE GOAL'S OWN ✏️ — writes THIS scope's key in
+    // portfolio.income_goal_map (the user's "per account on carteira,
+    // not global config" ask), then refetches the view so the bar,
+    // the pace read and the KPI all repaint from the store.
+    var goalBtn = pane.querySelector('[data-goal-edit]');
+    if (goalBtn) goalBtn.addEventListener('click', function() {
+      var ig2 = (j.income_goal || {});
+      var cur = ig2.goal > 0 ? String(ig2.goal).replace('.', ',') : '';
+      var v = window.prompt('Meta de renda passiva deste escopo (R$/mês)' +
+        ' — o ✏️ deixa vazio para apagar:', cur);
+      if (v === null) return;              // cancelled
+      var num = parseFloat(String(v).replace(/\./g, '').replace(',', '.')
+        .replace(/[^0-9.-]/g, ''));
+      var scopeKey = ig2.scope || 'all';
+      fetch('/api/webui/settings?_t=' + Date.now())
+        .then(function(r) { return r.json(); })
+        .then(function(sj) {
+          // the flat values map carries the hidden keys too (the UI
+          // sections skip them — the values are the storage truth)
+          var map = sj && sj.values &&
+            sj.values['portfolio.income_goal_map'];
+          map = (map && typeof map === 'object')
+            ? JSON.parse(JSON.stringify(map)) : {};
+          if (isNaN(num) || num <= 0) delete map[scopeKey];
+          else map[scopeKey] = num;
+          return fetch('/api/webui/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 'portfolio.income_goal_map': map })
+          });
+        })
+        .then(function(r) { return r.json(); })
+        .then(function(res) {
+          if (res && res.errors && res.errors['portfolio.income_goal_map']) {
+            alert('Erro: ' + res.errors['portfolio.income_goal_map']);
+            return;
+          }
+          loadProventos();
+        })
+        .catch(function() { loadProventos(); });
+    });
+    // [v2.2.0.2] mount the income-mix doughnut (the canvas only
+    // exists when the mix rendered)
+    var mixCv = pane.querySelector('#prov-mix-chart');
+    if (mixCv && typeof Chart !== 'undefined' && j.income_mix) {
+      var im2 = j.income_mix;
+      var MIX_COLORS2 = { div: '#F9CEA2', jcp: '#ECA6A6', rest: '#FFD96B',
+                         rend: '#DCB1C4', atm: '#BFB3DA', outros: '#CCD5E1' };
+      var keys2 = Object.keys(im2.by_type || {});
+      if (st.mixChart) { try { st.mixChart.destroy(); } catch (e) {} }
+      st.mixChart = new Chart(mixCv, {
+        type: 'doughnut',
+        data: {
+          labels: keys2,
+          datasets: [{
+            data: keys2.map(function(k) { return im2.by_type[k]; }),
+            backgroundColor: keys2.map(function(k) {
+              return MIX_COLORS2[k] || '#CCD5E1';
+            }),
+            borderWidth: 1,
+          }],
+        },
+        options: {
+          cutout: '62%',
+          plugins: { legend: { display: false },
+                     tooltip: { enabled: true } },
+          animation: false,
+          responsive: false,
+        },
+      });
+    }
     var yearSel = $('prov-year-sel');
     if (yearSel) yearSel.addEventListener('change', function() {
       st.provYear = yearSel.value || '';
@@ -15339,31 +15542,70 @@ function initCarteiraPage() {
         imp: 'Aporte IMPLÍCITO — a compra não tinha saldo na data; o caixa inventou a cobertura. Registre o aporte real para substituir esta linha.',
         div: 'Provento creditado (data de pagamento)',
         buy: 'Compra (custo com taxas)', sell: 'Venda (líquido de taxas)' };
+      // [v2.2.0.2] THE USER'S READ ("there is a scroll bar on the right
+      // side, making it difficult to visualise everything, just show
+      // everything or pages of 100 items"): the vertical scroll box is
+      // GONE — the livro pages 100 lines at a time, with the controls
+      // and the page count right under the table (the newest first
+      // order keeps page 1 = the freshest lines).
+      var LEDGER_PAGE = 100;
+      var ledgerRows = j.ledger || [];
+      var totalPages = Math.max(1, Math.ceil(ledgerRows.length / LEDGER_PAGE));
+      if (st.ledgerPage === undefined || st.ledgerPage >= totalPages) {
+        st.ledgerPage = 0;
+      }
+      var pg = Math.min(st.ledgerPage, totalPages - 1);
+      var slice = ledgerRows.slice(pg * LEDGER_PAGE,
+                                   (pg + 1) * LEDGER_PAGE);
+      var _rowHtml = function(e) {
+        var cls = KIND_CLS[e.kind] || '';
+        return '<tr>' +
+          '<td>' + esc(e.date_br) + '</td>' +
+          '<td><span class="' + (e.kind === 'imp' ? 'ledger-imp' : '') +
+            '" title="' + esc(KIND_TIP[e.kind] || '') + '">' + esc(e.label) +
+            (e.kind === 'imp' ? ' <span class="val-info">ⓘ</span>' : '') +
+            '</span></td>' +
+          (_userScope
+            ? '<td class="cart-name" title="' + esc(_accName(e.account_id)) +
+              '">' + esc(_accName(e.account_id)) + '</td>'
+            : '') +
+          '<td class="val-val"><span class="' + cls + '">' +
+            valNumHtml(e.amount_br) + '</span></td>' +
+          '<td class="val-val">' + valNumHtml(e.balance_br) + '</td></tr>';
+      };
       html += '<div class="cart-sec-head"><h3>📖 Livro de caixa — a auditoria do saldo</h3></div>' +
-        '<div class="cart-ledger-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<div><table class="val-table cart-table"><thead><tr>' +
         '<th>Data</th><th>Linha</th>' +
         (_userScope ? '<th>Conta</th>' : '') +
         '<th class="th-num">Valor</th>' +
         '<th class="th-num">Saldo após a linha</th></tr></thead><tbody>' +
-        j.ledger.map(function(e) {
-          var cls = KIND_CLS[e.kind] || '';
-          return '<tr>' +
-            '<td>' + esc(e.date_br) + '</td>' +
-            '<td><span class="' + (e.kind === 'imp' ? 'ledger-imp' : '') +
-              '" title="' + esc(KIND_TIP[e.kind] || '') + '">' + esc(e.label) +
-              (e.kind === 'imp' ? ' <span class="val-info">ⓘ</span>' : '') +
-              '</span></td>' +
-            (_userScope
-              ? '<td class="cart-name" title="' + esc(_accName(e.account_id)) +
-                '">' + esc(_accName(e.account_id)) + '</td>'
-              : '') +
-            '<td class="val-val"><span class="' + cls + '">' +
-              valNumHtml(e.amount_br) + '</span></td>' +
-            '<td class="val-val">' + valNumHtml(e.balance_br) + '</td></tr>';
-        }).join('') + '</tbody></table></div>' +
-        '<div class="cart-notes-list" style="margin-top:6px"><p>ℹ️ Cada linha do saldo, na ordem em que o caixa andou — compras, vendas, proventos e os aportes implícitos incluídos. Excluir uma transação remove a linha dela daqui (e de qualquer aporte implícito que ela criou).</p></div>';
+        slice.map(_rowHtml).join('') + '</tbody></table></div>';
+      if (totalPages > 1) {
+        html += '<div class="ledger-pager">' +
+          '<button class="cart-btn ledger-pg-btn" data-ledgerpg="' + (pg - 1) +
+            '" title="Página anterior"' + (pg === 0 ? ' disabled' : '') +
+            '>◀ Anterior</button>' +
+          '<span class="ledger-pg-read">Página ' + (pg + 1) + ' de ' +
+            totalPages + ' · ' + ledgerRows.length + ' linhas</span>' +
+          '<button class="cart-btn ledger-pg-btn" data-ledgerpg="' + (pg + 1) +
+            '" title="Próxima página"' +
+            (pg >= totalPages - 1 ? ' disabled' : '') +
+            '>Próxima ▶</button>' +
+          '</div>';
+      }
+      html += '<div class="cart-notes-list" style="margin-top:6px"><p>ℹ️ Cada linha do saldo, na ordem em que o caixa andou — compras, vendas, proventos e os aportes implícitos incluídos. Excluir uma transação remove a linha dela daqui (e de qualquer aporte implícito que ela criou).</p></div>';
     }
     pane.innerHTML = html;
+    // [v2.2.0.2] the livro's pager (100 rows a page)
+    pane.querySelectorAll('[data-ledgerpg]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        var p = parseInt(b.getAttribute('data-ledgerpg'), 10);
+        if (!isNaN(p) && p >= 0) {
+          st.ledgerPage = p;
+          loadCaixa(st.caixaBox);
+        }
+      });
+    });
     if (tab === 'proj') loadCaixaProj();
   }
 
@@ -17507,8 +17749,13 @@ function loadAlloc() {
         'O peso de cada ticker — donut + tabela') +
       pill('liq', '💧 Liquidez / prazo de saída',
         'Cada posição como % do volume negociado + os dias para sair') +
+      // [v2.2.0.2] the INDICES read (roadmap, registered v2.1.15.9 —
+      // "am I really diversified?"): how much of the book rides each
+      // index, the shared holdings and the membership changes.
+      (j.indices ? pill('idx', '🗺️ Índices',
+        'Quanto do livro anda em cada índice (IBOV/SMLL), os compartilhados e as mudanças de composição') : '') +
       '</div></div>';
-    // the three panes — only the ACTIVE one gets its content (a hidden
+    // the panes — only the ACTIVE one gets its content (a hidden
     // canvas can't size itself; the switch re-renders through
     // loadAlloc). [v2.1.15.1] the 🎯 Meta pane left with the feature
     // (the user's call: "retry to add in another way someother day").
@@ -17517,7 +17764,9 @@ function loadAlloc() {
       '<div id="cart-alloc-ativo" class="cart-view"' +
         (tab === 'ativo' ? '' : ' hidden') + '></div>' +
       '<div id="cart-alloc-liq" class="cart-view"' +
-        (tab === 'liq' ? '' : ' hidden') + '></div>';
+        (tab === 'liq' ? '' : ' hidden') + '></div>' +
+      (j.indices ? '<div id="cart-alloc-idx" class="cart-view"' +
+        (tab === 'idx' ? '' : ' hidden') + '></div>' : '');
     box.innerHTML = html;
     box.querySelectorAll('[data-alloctab]').forEach(function(b) {
       b.addEventListener('click', function() {
@@ -17627,6 +17876,50 @@ function loadAlloc() {
   // [v2.1.6] the ACTIVE pane's HTML (one builder per sub-tab — the
   // old single-flow sections, each its own function now).
   function allocPaneHtml(tab, j) {
+    // [v2.2.0.2] THE INDICES PANE (roadmap, registered v2.1.15.9):
+    // how much of the book rides each index, the shared holdings, the
+    // unindexed rest + the membership changes between snapshots.
+    if (tab === 'idx' && j.indices) {
+      var ih = '<div class="cart-sec-head"><h3>🗺️ Exposição por índice</h3></div>' +
+        '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+        '<th>Índice</th><th>Papéis do livro</th>' +
+        '<th class="th-num">Valor</th><th class="th-num">% do livro</th>' +
+        '<th>Mudanças de composição</th></tr></thead><tbody>' +
+        (j.indices.rows || []).map(function(r) {
+          return '<tr><td class="cart-name">' + valEsc(r.index) + '</td>' +
+            '<td class="cart-name">' + valEsc(r.tickers_br) + '</td>' +
+            '<td class="val-val">' + valNumHtml(r.value_br) + '</td>' +
+            '<td class="val-val">' + (r.pct_br ? valNumHtml(r.pct_br) : '—') + '</td>' +
+            '<td class="cart-name">' +
+              ((r.changes || []).length
+                ? r.changes.map(function(c) {
+                    return '<span class="' +
+                      (c.charAt(0) === '+' ? 'val-pos' : 'val-neg') +
+                      '">' + valEsc(c) + '</span>';
+                  }).join(' ')
+                : '<span class="muted">—</span>') +
+            '</td></tr>';
+        }).join('') + '</tbody></table></div>' +
+        '<div class="cart-notes-list"><li>ℹ️ Os papéis que estão em MAIS DE UM índice ' +
+          'contam em ambos — ' +
+          (j.indices.shared && j.indices.shared.tickers.length
+            ? 'compartilhados: <b>' +
+              j.indices.shared.tickers.map(function(t) { return valEsc(t); })
+                .join(', ') + '</b> (' + valEsc(j.indices.shared.value_br || 'R$ 0,00') + ')'
+            : 'nenhum') +
+          '.</li>' +
+          (j.indices.unindexed && j.indices.unindexed.tickers.length
+            ? '<li>⚠️ Fora dos índices: <b>' +
+              j.indices.unindexed.tickers.map(function(t) { return valEsc(t); })
+                .join(', ') + '</b> (' + valEsc(j.indices.unindexed.value_br || 'R$ 0,00') +
+              (j.indices.unindexed.pct_br
+                ? ' · ' + valEsc(j.indices.unindexed.pct_br) + ' do livro' : '') +
+              ') — o peso que NENHUM índice carrega.</li>'
+            : '') +
+          '<li>ℹ️ Base: patrimônio long (as mesmas posições dos donuts); ' +
+          'a composição vem do último snapshot do b3-index.</li></ul></div>';
+      return ih;
+    }
     if (tab === 'setor') {
       var h = '';
       if ((j.by_sector || []).length) {
@@ -17868,6 +18161,29 @@ function loadAlloc() {
       (j.short ? '<span class="cart-flag-short">🚨 short aberto</span>' : '') +
       '</div>';
     var html = head + facts;
+    // [v2.2.0.2] THE THESIS BLOCK (the roadmap item: "your investment
+    // thesis lives next to the position — not in a separate file"):
+    // the note + target price + the distance to target %, with the ✏️
+    // writing both (prompt-based, the ⭐ Alvo cell's own pattern).
+    if (j.thesis) {
+      var th = j.thesis;
+      var distHtml = th.target_dist_pct
+        ? ' <span class="' + (parseFloat(String(th.target_dist_pct)
+            .replace('%', '').replace(',', '.')) >= 0
+            ? 'val-neg' : 'val-pos') + '" title="Distância até o alvo da tese — verde quando ainda há desconto para COMPRAR">' +
+          valEsc(th.target_dist_pct) + '</span>'
+        : '';
+      html += '<div class="cart-sec-head"><h4>📓 Tese do investimento' +
+        '<button class="cart-icon-btn" data-thesis-edit="1" ' +
+        'title="✏️ Editar a tese (nota + preço-alvo)">✏️</button></h4></div>' +
+        '<div class="thesis-box">' +
+        '<div class="thesis-note">' +
+          (th.note ? esc(th.note) : '<span class="muted">Sem nota — o ✏️ escreve a tese desta posição.</span>') +
+        '</div>' +
+        '<div class="thesis-target">🎯 Alvo da tese: <b>' +
+          (th.target_br ? 'R$ ' + esc(th.target_br) : '—') + '</b>' +
+          distHtml + '</div></div>';
+    }
     (j.ladders || []).forEach(function(l) {
       html += '<div class="cart-sec-head"><h4>🏦 ' + esc(l.account) + '</h4></div>' +
         '<div class="cart-table-wrap cart-scroll-y"><table class="val-table cart-table">' +
@@ -17919,6 +18235,32 @@ function loadAlloc() {
         }).join('') + '</tbody></table></div>';
     }
     drawer.innerHTML = html;
+    // [v2.2.0.2] the thesis ✏️ — two prompts (note + target), one
+    // POST /thesis, then the drawer refetches itself.
+    var tBtn = drawer.querySelector('[data-thesis-edit]');
+    if (tBtn) tBtn.addEventListener('click', function() {
+      var t = j.thesis || {};
+      var note = window.prompt('📓 A tese de ' + j.ticker +
+        ' (texto livre — vazio apaga):', t.note || '');
+      if (note === null) return;
+      var target = window.prompt('🎯 Preço-alvo da tese de ' + j.ticker +
+        ' (R$ — vazio/0 remove):',
+        t.target ? String(t.target).replace('.', ',') : '');
+      if (target === null) return;
+      api('POST', '/thesis', { ticker: j.ticker, note: note,
+                               target: target })
+        .then(function(res) {
+          if (!res.ok || (res.j && res.j._error)) {
+            var e = (res.j && (res.j._error ||
+              (res.j.errors && (res.j.errors.target ||
+                                res.j.errors.ticker)))) || 'Erro.';
+            alert(String(e));
+            return;
+          }
+          openPositionDetail(j.ticker);
+        })
+        .catch(function(err) { alert('Erro: ' + err.message); });
+    });
   }
 
   function closeDrawer() {
@@ -21548,13 +21890,24 @@ function initHomeManage() {
       '<button class="cart-btn" id="hm-watch-add">➕ Adicionar</button></div>';
     h += st.watch.length
       ? '<ul class="cart-manage-list">' + st.watch.map(function(tk) {
+          var tv = st.watchTargets[tk];
+          var tnum = (tv && typeof tv === 'object')
+            ? tv.price : (tv || null);
           return '<li><span class="cart-mname cart-tk">' + esc(tk) + '</span>' +
+            '<input type="number" step="0.01" min="0" class="hm-target-input"' +
+              ' data-hm-target="' + esc(tk) + '" value="' +
+              (tnum != null ? esc(String(tnum)) : '') +
+              '" placeholder="—"' +
+              ' title="🎯 Preço-alvo de ' + esc(tk) + ' (vazio = sem alvo)"' +
+              ' aria-label="Preço-alvo de ' + esc(tk) + '">' +
             '<span class="cart-actions">' +
             '<button class="cart-icon-btn" data-hm-del-w="' + esc(tk) +
             '" title="🗑️ Remover dos observados">🗑️</button></span></li>';
         }).join('') + '</ul>'
       : '<p class="cart-muted">💡 Nenhum ticker observado — adicione acima ' +
         'ou pela ⭐ na página da empresa.</p>';
+    h += '<p class="cart-muted">🎯 O Preço-alvo de cada observado — a ' +
+      'mesma coluna Alvo da tabela ⭐ (deixe vazio sem alvo).</p>';
     var colsAll = Object.keys(WATCH_COLUMNS);
     var hiddenCols = colsAll.filter(function(c) {
       return st.watchCols.indexOf(c) < 0;
@@ -21585,6 +21938,27 @@ function initHomeManage() {
     }
     h += '</div></section>';
 
+    // [v2.2.0.2] 🕰️ O QUE MUDOU — the movers' ASSET-KIND filter (the
+    // user's ask: "add a config to select what kind of asset to show,
+    // if its BDR, regular B3 assets, UNITs, etc"). Empty = ALL kinds;
+    // a saved non-empty list is the whitelist. The 📈 Os maiores do
+    // dia group reads it server-side (painel.digest_types).
+    var KINDS = [
+      ['acao', 'Ações B3'], ['fii', 'FIIs'], ['etf', 'ETFs'],
+      ['unit', 'UNITs'], ['bdr', 'BDRs']];
+    var enabled = st.digestTypes.length
+      ? st.digestTypes : KINDS.map(function(k) { return k[0]; });
+    h += '<section class="cart-manage-sec" data-hm-sec="digest"><h4>🕰️ O que mudou — tipos de ativo</h4>' +
+      '<p class="cart-muted">💡 Quais tipos de ativo podem aparecer nos ' +
+      '📈 Os maiores do dia (desmarque todos para ver TUDO).</p>' +
+      '<div class="hm-kinds-row">' +
+      KINDS.map(function(k) {
+        return '<label class="hm-card-label hm-kind-label">' +
+          '<input type="checkbox" data-hm-kind="' + k[0] + '"' +
+          (enabled.indexOf(k[0]) >= 0 ? ' checked' : '') + '>' +
+          '<span class="cart-mname">' + esc(k[1]) + '</span></label>';
+      }).join('') + '</div></section>';
+
     body.innerHTML = h;
   }
 
@@ -21614,6 +21988,12 @@ function initHomeManage() {
         (j && j.sections || []).forEach(function(s) {
           (s.settings || []).forEach(function(x) { vals[x.key] = x.value; });
         });
+        // [v2.2.0.2] the FLAT values ride along (they carry the hidden
+        // keys too — the moved editors' storage: the ⭐ targets, the
+        // per-scope income-goal map).
+        if (j && j.values && typeof j.values === 'object') {
+          Object.keys(j.values).forEach(function(k) { vals[k] = j.values[k]; });
+        }
         // [v2.1.0] THE GRID — the saved flat layout is the widget truth;
         // the three legacy lists are the SEED fallback (the server
         // resolves them when painel.layout is unset — the resolved
@@ -21637,6 +22017,17 @@ function initHomeManage() {
         st.watchCols = _arr(vals['home.watch_columns']).map(String)
           .filter(function(c) { return WATCH_COLUMNS[c]; });
         if (!st.watchCols.length) st.watchCols = Object.keys(WATCH_COLUMNS);
+        // [v2.2.0.2] THE ⭐ TARGETS (the user's move: "probably the
+        // best place is painel - ⚙️ Gerenciar Painel") — the map the
+        // ⭐ table's Alvo cell writes; the manage box edits it per
+        // ticker here.
+        st.watchTargets = (vals['portfolio.watch_targets']
+                           && typeof vals['portfolio.watch_targets'] === 'object')
+          ? vals['portfolio.watch_targets'] : {};
+        // [v2.2.0.2] the 🕰️ movers' asset-kind filter (empty = all)
+        st.digestTypes = Array.isArray(vals['painel.digest_types'])
+          ? vals['painel.digest_types'].map(String)
+          : [];
         done();
       })
       .catch(function() { st.loadError = true; done(); });
@@ -21955,6 +22346,72 @@ function initHomeManage() {
   body.addEventListener('change', function(e) {
     var cb = e.target;
     if (!cb || !cb.hasAttribute) return;
+    // [v2.2.0.2] THE ⭐ TARGET INPUTS — the per-ticker preço-alvo
+    // editor (the user's move from Configurações: "probably the best
+    // place is painel - ⚙️ Gerenciar Painel"). One input per observed
+    // ticker; the change merges into portfolio.watch_targets (the SAME
+    // map the ⭐ table's Alvo cell writes — an existing DIRECTION is
+    // preserved, only the price moves), PUTs, and refreshes the ⭐
+    // table behind the modal.
+    // [v2.2.0.2] the 🕰️ kinds checkboxes — one PUT of the whole list
+    if (cb.hasAttribute('data-hm-kind')) {
+      var kindsOn = [];
+      body.querySelectorAll('[data-hm-kind]').forEach(function(k) {
+        if (k.checked) kindsOn.push(k.getAttribute('data-hm-kind'));
+      });
+      fetch('/api/webui/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 'painel.digest_types': kindsOn })
+      }).then(function(r) { return r.json(); })
+        .then(function(j) {
+          if (j && j.errors && j.errors['painel.digest_types']) {
+            msg('Erro: ' + j.errors['painel.digest_types']);
+            return;
+          }
+          st.digestTypes = kindsOn;
+          msg(kindsOn.length
+            ? '✅ Maiores do dia: ' + kindsOn.join(', ')
+            : '✅ Maiores do dia: todos os tipos.');
+          loadHomeData();
+        })
+        .catch(function() { msg('Erro ao salvar os tipos.'); });
+      return;
+    }
+    if (cb.hasAttribute('data-hm-target')) {
+      var tTk = cb.getAttribute('data-hm-target');
+      var tVal = String(cb.value || '').trim().replace(',', '.');
+      var map = {};
+      Object.keys(st.watchTargets || {}).forEach(function(k) {
+        map[k] = st.watchTargets[k];
+      });
+      if (tVal === '' || !(isFinite(parseFloat(tVal)) &&
+                           parseFloat(tVal) > 0)) {
+        delete map[tTk];
+      } else {
+        var oldT = map[tTk];
+        var dir = (oldT && typeof oldT === 'object' && oldT.dir)
+          ? oldT.dir : null;
+        map[tTk] = dir ? { price: parseFloat(tVal), dir: dir }
+                       : parseFloat(tVal);
+      }
+      fetch('/api/webui/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 'portfolio.watch_targets': map })
+      }).then(function(r) { return r.json(); })
+        .then(function(j) {
+          if (j && j.errors && j.errors['portfolio.watch_targets']) {
+            msg('Erro: ' + j.errors['portfolio.watch_targets']);
+            return;
+          }
+          st.watchTargets = map;
+          msg('✅ Alvo de ' + tTk + ' salvo.');
+          loadPortfolioWidget(true);
+        })
+        .catch(function() { msg('Erro ao salvar o alvo.'); });
+      return;
+    }
     // [v2.1.0] the SIZE SELECTS (small/medium/large/full) — the bucket
     // writes into the layout entry and saves (the widths are preserved
     // by id through every other mutation too).

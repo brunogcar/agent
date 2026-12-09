@@ -46,8 +46,8 @@ from skills.cvm.calculations.engines.price import price_at, price_series
 from skills.cvm.calculations.engines.shares import shares_at, shares_periods
 from skills.cvm.calculations.engines.bpp.debt import debt_at, debt_periods
 from skills.cvm.calculations.engines.bpa.cash import cash_at, cash_periods
-from skills.cvm.calculations.engines.dfc.operating_cf import operating_cf_at, operating_cf_periods
-from skills.cvm.calculations.engines.dfc.investing_cf import investing_cf_at, investing_cf_periods
+from skills.cvm.calculations.engines.dfc.operating_cf import operating_cf_at_period, operating_cf_periods
+from skills.cvm.calculations.engines.dfc.investing_cf import investing_cf_at_period, investing_cf_periods
 from skills.cvm.calculations._registry import MetricSpec, register_metric
 from skills.cvm.calculations.periods_helpers import lookup_lte
 
@@ -64,14 +64,20 @@ def _resolve_fcf(company: str, date: str) -> tuple[float | None, str | None]:
     (both resolve to the same period-end). The old alignment guard was
     defensive but unnecessary for same-statement engines.
     """
-    fco_val = operating_cf_at(company, date)
-    fci_val = investing_cf_at(company, date)
+    # [v2.2.0.2] openai F8 — the alignment is CHECKED, not assumed:
+    # a one-side data gap (the ITR quarter with FCO but no FCI row)
+    # made the twin engines resolve different period-ends; the sum
+    # only stands when the resolved periods match.
+    fco_val, fco_period = operating_cf_at_period(company, date)
+    fci_val, fci_period = investing_cf_at_period(company, date)
 
     if fco_val is None or fci_val is None:
         return None, None
+    if fco_period != fci_period:
+        return None, None
 
     # FCO + FCI = Free Cash Flow (both are TTM, same period)
-    return fco_val + fci_val, date
+    return fco_val + fci_val, fco_period
 
 
 # -- Ratio: EV/FCF = (price × shares + debt - cash) / (FCO + FCI) -------------

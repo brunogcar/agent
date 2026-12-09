@@ -126,12 +126,31 @@ SCHEMA: list[dict[str, Any]] = [
                 "Aplica sem reiniciar.",
     },
     # ── Painel ──
+    # [v2.2.0.2] THE "Linhas por card" ROW LEFT the settings page
+    # (the user's read: each card sizes by its own content now — the
+    # grid height buckets own the rows). The entry stays HIDDEN so a
+    # stored custom value keeps seeding _card_rows (home.py).
     {
         "key": "home.card_rows", "section": "Painel",
-        "label": "Linhas por card",
-        "type": "number", "default": 10, "min": 5, "max": 25, "unit": "linhas",
-        "help": "Quantas ações aparecem em cada card de ranking do Painel "
-                "(IBOV, SMLL, Mais Negócios, Volumes, Altas, Baixas, BDRs).",
+        "label": "Linhas por card (legado)",
+        "type": "number", "default": 10, "min": 5, "max": 25,
+        "unit": "linhas", "hidden": True,
+        "help": "[oculto] O truncamento interno dos cards de índice "
+                "(constituintes por card) — sem editor desde a grade.",
+    },
+    # [v2.2.0.2] THE DIGEST'S ASSET KINDS (the user's ask: "add a config
+    # to select what kind of asset to show, if its BDR, regular B3
+    # assets, UNITs, etc") — what the 🕰️ O que mudou / 📈 Os maiores do
+    # dia movers may show. The editor is the ⚙️ Gerenciar Painel box's
+    # own 🕰️ section (checkboxes); an empty/invalid list reads as ALL.
+    {
+        "key": "painel.digest_types", "section": "Painel",
+        "label": "Tipos de ativo no 🕰️ O que mudou",
+        "type": "list", "hidden": True,
+        "default": [],
+        "help": "[oculto] Quais tipos de ativo (acao/fii/etf/unit/bdr) "
+                "aparecem nos maiores do dia — editado pelo ⚙️ Gerenciar "
+                "Painel.",
     },
     {
         "key": "home.cache_seconds", "section": "Painel",
@@ -267,24 +286,42 @@ SCHEMA: list[dict[str, Any]] = [
                 "Gerencie pelo ⚙️ no canto superior direito do Painel.",
     },
     # ── Carteira ── [v2.1.10] the roadmap's portfolio keys
+    # [v2.2.0.2] THE CONFIG MOVES (the user's asks): both portfolio
+    # keys LEFT Configurações —
+    #   · the income goal is PER-SCOPE now (portfolio.income_goal_map,
+    #     the ✏️ on the 🪙 Proventos meta bar writes it); this legacy
+    #     GLOBAL key stays the fallback an old book keeps reading
+    #     (hidden from the UI, still served by get()).
+    #   · the ⭐ targets live in the ⭐ TABLE's own Alvo cell (click to
+    #     edit) and in the ⚙️ Gerenciar Painel's per-ticker editor —
+    #     the settings page's map row rendered "[object Object]"
+    #     anyway.
+    # Both stay in the SCHEMA (get()/values()/PUT answer them) with
+    # "hidden": True — as_schema() skips hidden rows (see the render).
     {
         "key": "portfolio.income_goal", "section": "Carteira",
-        "label": "Meta de renda passiva",
+        "label": "Meta de renda passiva (legado global)",
         "type": "number", "default": 0, "min": 0, "max": 10000000,
-        "unit": "R$/mês",
-        "help": "A meta de renda passiva que você está construindo — o "
-                "progresso (a média mensal dos últimos 12 meses de "
-                "proventos ÷ a meta) aparece como barra na aba 🪙 "
-                "Proventos da Carteira. 0 = desligado.",
+        "unit": "R$/mês", "hidden": True,
+        "help": "[oculto] O fallback global da meta de renda passiva — "
+                "o ✏️ na barra da meta (aba 🪙 Proventos) escreve a "
+                "meta POR ESCOPO.",
+    },
+    {
+        "key": "portfolio.income_goal_map", "section": "Carteira",
+        "label": "Metas de renda passiva por escopo",
+        "type": "map", "default": {}, "hidden": True,
+        "map_keys": "scope",
+        "help": "[oculto] {escopo: R$/mês} — o ✏️ na barra da meta "
+                "escreve a chave do escopo aberto.",
     },
     {
         "key": "portfolio.watch_targets", "section": "Carteira",
         "label": "Preços-alvo dos ⭐",
-        "type": "map", "default": {},
-        "help": "Preço-alvo por ticker observado (ex.: PETR4: 38) — a "
-                "coluna Alvo da tabela ⭐ e o alerta 🎯 no Painel quando "
-                "a cotação cruza o alvo. Edite direto na célula da "
-                "tabela (clique na coluna Alvo).",
+        "type": "map", "default": {}, "hidden": True,
+        "help": "[oculto] A coluna Alvo da tabela ⭐ (clique na célula) "
+                "e o editor por ticker no ⚙️ Gerenciar Painel mandam "
+                "aqui.",
     },
     # [v2.1.13] THE MARKET-THRESHOLD RULES (mistral's v2.1.10 review —
     # the Painel's 🌐 Alertas de mercado card family): conditions over
@@ -665,8 +702,19 @@ class SettingsService:
                     items.append((k, v))
             else:
                 return False, "Esperado um mapa ticker: valor."
+            # [v2.2.0.2] THE KEY FLAVOR: "ticker" (default — upper +
+            # alnum, the ⭐ targets) or "scope" (the carteira's
+            # scope strings — "all" / "user:<id>" / "account:<id>",
+            # lower-case with colons, the income-goal map's own keys).
+            key_flavor = spec.get("map_keys", "ticker")
             for k, v in items:
-                ks = str(k).strip().upper()[:12]
+                if key_flavor == "scope":
+                    ks = str(k).strip()[:64]
+                    if not (ks and all(c.isalnum() or c == ":"
+                                       for c in ks)):
+                        continue
+                else:
+                    ks = str(k).strip().upper()[:12]
                 # [v2.1.12] the {price, dir} shape unwraps here — "dir"
                 # reads acima/abaixo (junk falls back to the reader's
                 # inference at read time)
@@ -678,9 +726,15 @@ class SettingsService:
                     v = v.get("price")
                 vs = (str(v).strip().replace(",", ".")
                       if isinstance(v, str) else v)
-                # ticker-ish keys only (A-Z0-9 — "PETR4", "BOVA11";
-                # junk cells like "BAD!" drop individually)
-                if not ks or not ks.isalnum():
+                # junk cells drop individually, never fail the whole
+                # save — each flavor's OWN key rule (ticker: A-Z0-9;
+                # scope: alnum + the colon).
+                if not ks:
+                    continue
+                if key_flavor == "scope":
+                    if not all(c.isalnum() or c == ":" for c in ks):
+                        continue
+                elif not ks.isalnum():
                     continue
                 try:
                     fv = float(vs)
@@ -978,7 +1032,14 @@ class SettingsService:
         sections: list[dict] = []
         by_section: dict[str, list[dict]] = {}
         for spec in SCHEMA:
+            # [v2.2.0.2] HIDDEN rows: in the SCHEMA (get()/values()/PUT
+            # answer them — the moved editors write through this same
+            # service) but NOT in the rendered sections — the settings
+            # page only shows what has an editor THERE.
+            if spec.get("hidden"):
+                continue
             entry = dict(spec)
+            entry.pop("hidden", None)
             entry["value"] = vals.get(spec["key"], spec["default"])
             by_section.setdefault(spec["section"], []).append(entry)
         for name, settings in by_section.items():

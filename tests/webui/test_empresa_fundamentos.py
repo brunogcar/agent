@@ -240,7 +240,7 @@ def test_payload_cache_generation_stamp():
     by shape. The engine tag stays g2 (the ENGINE computations did
     not change)."""
     from data_sources import _cache as dc
-    assert dc._PAYLOAD_GEN == "gen6"
+    assert dc._PAYLOAD_GEN == "gen7"  # [v2.2.0.2] F2 — the sign-carrying registry
     assert dc._ENGINE_GEN == "g3"
     assert dc.webui_fingerprint.__doc__ is not None
     assert "GENERATION" in dc.webui_fingerprint.__doc__
@@ -317,7 +317,11 @@ def test_financials_red_flags_view_full_detail_and_explanations(tmp_path,
     # FULL detail — the 400-char divergence rides UNTRUNCATED
     dre = next(r for r in main["rows"] if "DRE" in str(r[0]))
     detail = dre[2]
-    detail_text = detail["text"] if isinstance(detail, dict) else detail
+    # [v2.2.0.2] the fallback detail folds into LINES — one wrapped
+    # line per exercise; the FULL text still rides untruncated.
+    detail_text = ("; ".join(detail["lines"])
+                   if isinstance(detail, dict) and detail.get("lines")
+                   else detail["text"] if isinstance(detail, dict) else detail)
     assert len(str(detail_text)) > 400
     # the per-check explanation rides the row tooltips + the collapsed
     # explanations table ("explain eventual warnings")
@@ -570,7 +574,9 @@ def test_v2015_red_flags_view_detail_lines_and_analysis(tmp_path,
     # a divergent row without a keyed statement falls back to the FULL
     # text as a wrapped detail cell
     fco_row = next(r for r in main["rows"] if "FCO" in str(r[0]))
-    assert fco_row[2] == {"text": "FCO caiu 3 anos consecutivos: 1 → 2 → 3.",
+    # [v2.2.0.2] the fallback detail folds into LINES (each exercise
+    # its own wrapped line — the user's "one huge line" report)
+    assert fco_row[2] == {"lines": ["FCO caiu 3 anos consecutivos: 1 → 2 → 3."],
                           "tooltip": fco_row[2]["tooltip"]}
 
 
@@ -1212,7 +1218,7 @@ def test_engine_fingerprint_carries_the_code_generation_tag(
     _filer_env(tmp_path, monkeypatch)
     from data_sources import _cache
     assert _cache._ENGINE_GEN == "g3"
-    assert _cache._PAYLOAD_GEN == "gen6"
+    assert _cache._PAYLOAD_GEN == "gen7"  # [v2.2.0.2] F2
     fp = _cache.get_current_fingerprint("revenue", "B3SA3")
     assert fp is not None and fp.startswith("g3|")
 

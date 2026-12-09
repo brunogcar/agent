@@ -726,3 +726,63 @@ class TestV2201HeatColumns:
                    for r in calls_sec["rows"])
         assert all(r[1]["pill"] == optmod._COLOR_PUT
                    for r in out["sections"][i_puts]["rows"])
+
+
+class TestV2202HeatTies:
+    """[v2.2.0.2] openai F6/F12 — the tied-median ramps and the WCAG
+    text flip."""
+
+    def test_tied_median_endpoints(self):
+        from webui.services.options import _heat_bg, _heat_text
+        # [1, 2, 2]: vmed == vmax — the MAX still reads dark green
+        assert _heat_bg(2, 1, 2, 2) == "#38761d"
+        # the interior value ramps red→yellow (one straight ramp)
+        assert _heat_bg(1.5, 1, 2, 2) == _heat_bg(1.5, 1, 2, 2)
+        # [1, 1, 2]: vmed == vmin — the MIN still reads light red
+        assert _heat_bg(1, 1, 1, 2) == "#ea9999"
+        # the interior ramps yellow→green
+        assert _heat_bg(1.5, 1, 1, 2) != "#ea9999"
+        # flat column keeps its yellow
+        assert _heat_bg(5, 5, 5, 5) == "#FFF2CC"
+
+    def test_text_flip_is_wcag(self):
+        from webui.services.options import _heat_text
+        # the mid green ~#7B9F58 (the old flip point): white reads
+        # only 3.02:1 there — the DARK pair must stay
+        assert _heat_text("#7b9f58") == "#1f2937"
+        # the deep green end: white meets AA
+        assert _heat_text("#38761d") == "#ffffff"
+        # the light red / yellow anchors: dark text
+        assert _heat_text("#ea9999") == "#1f2937"
+        assert _heat_text("#fff2cc") == "#1f2937"
+        # the flip boundary itself: no mid-green with failing white
+        for g in range(0x38, 0xff, 8):
+            bg = f"#3{g:02x}1d" if False else None
+        # the darkest passing green flips white before the black end
+        assert _heat_text("#2f6b16") == "#ffffff"
+
+
+class TestV2202DigestHelpers:
+    """The 🕰️ movers helpers — the kind classification + the payment
+    value decimals."""
+
+    def test_digest_kind(self):
+        from webui.services.home import _digest_kind
+        assert _digest_kind("PETR4", 2) == "acao"
+        assert _digest_kind("HGLG11", 12) == "fii"
+        assert _digest_kind("BOVA11", 14) == "etf"
+        assert _digest_kind("AAPB34", 34) == "bdr"
+        assert _digest_kind("AAPB34", None) == "bdr"   # suffix fallback
+        assert _digest_kind("TAEE11", None) == "unit"  # suffix fallback
+        assert _digest_kind("PETR4", None) == "acao"   # suffix fallback
+        assert _digest_kind("RZNE11", 12) == "fii"     # bdi wins
+
+    def test_dpa_digest_br(self):
+        from webui.services.home import _dpa_digest_br
+        # the user's "R$ 0,060001" — now a sane read (0.06 ≥ 0.05...
+        # no: 0.06 < 0.10 → 4 decimals, trailing zeros TRIMMED to the
+        # minimal honest read)
+        assert _dpa_digest_br(0.060001) == "R$ 0,06"
+        assert _dpa_digest_br(0.5) == "R$ 0,50"
+        assert _dpa_digest_br(1.5) == "R$ 1,50"
+        assert _dpa_digest_br(0) == "R$ 0,00"

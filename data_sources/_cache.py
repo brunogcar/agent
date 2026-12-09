@@ -802,7 +802,14 @@ def set_cached_periods(engine_name: str, company: str, periods: list | dict,
 # comparison grid's Marg. rows, the screener's my/med cells) — every
 # cached chip row is stale by shape, so the generation moves once and
 # every payload rebuilds with the verdict-bearing labels.
-_PAYLOAD_GEN = "gen6"
+# [v2.2.0.2] gen7 (openai F2) — the SIGN-CARRYING REGISTRY (v2.2.0.1:
+# negative earnings over a positive PL is a real ROE/ROA/margin)
+# changes what the cached payloads COMPUTE without touching a single
+# data fingerprint: a cached comparison / screener / valuation /
+# all-metrics / red-flags / fundamentals row built before the change
+# still serves the old "None" reads. Every payload rebuilds once.
+# (The engine math itself did not change — _ENGINE_GEN stays.)
+_PAYLOAD_GEN = "gen7"
 
 # [v1.28.7] ENGINE CODE GENERATION. Same rationale as _PAYLOAD_GEN, but
 # for the per-engine DB cache (engine_cache / engine_periods validated

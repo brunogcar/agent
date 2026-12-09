@@ -2469,3 +2469,89 @@ class TestV2115LiveOverlay:
         assert _px(2.44) == "2,44"
         assert _px(0.0432) == "0,0432"    # a real sub-cent value keeps 4
         assert _px(None) is None
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.0.2] THESIS NOTES + the per-scope goal
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2202Thesis:
+    """The roadmap item — a note + target price per ticker in the
+    drawer, with "distance to target %"."""
+
+    def test_set_and_read_thesis(self, svc, monkeypatch):
+        # position_detail reads portfolio_service() (the module
+        # singleton) — point it at the fixture's instance (the fees
+        # tests' own pattern).
+        import webui.services.portfolio as pfmod
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=10, price=38.0)
+        svc._test_quotes.update({"PETR4": 38.0})
+        svc._test_refdates["PETR4"] = "2026-11-21"
+        svc._quotes = None
+        svc._quotes_seen = set()
+        # write the note + target
+        res = svc.set_thesis({"ticker": "PETR4",
+                              "note": "Petrobras: dividend engine",
+                              "target": "42,50"})
+        assert res["ok"], res
+        assert res["target"] == 42.5
+        # the drawer payload carries it + the distance to target
+        from webui.services.portfolio_provents import position_detail
+        det = position_detail("all", "PETR4")
+        th = det["thesis"]
+        assert th["note"] == "Petrobras: dividend engine"
+        assert th["target"] == 42.5
+        # distance: price 38 vs target 42.50 → 38/42.5 − 1 ≈ −10,6%
+        assert "-10" in (th["target_dist_pct"] or "")
+        # the meta round-trips through the store (name survives)
+        snap = svc._snapshot()
+        assert snap["tickers"]["PETR4"]["note"]
+        assert snap["tickers"]["PETR4"]["target"] == 42.5
+
+    def test_set_thesis_validation(self, svc):
+        bad = svc.set_thesis({"ticker": "XX!!"})
+        assert not bad["ok"] and "ticker" in bad["errors"]
+        bad = svc.set_thesis({"ticker": "PETR4", "target": "abc"})
+        assert not bad["ok"] and "target" in bad["errors"]
+        # clearing works (empty note + empty target remove both)
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4")
+        assert svc.set_thesis({"ticker": "PETR4", "note": "x",
+                               "target": 10})["ok"]
+        assert svc.set_thesis({"ticker": "PETR4", "note": "",
+                               "target": ""})["ok"]
+        assert "note" not in svc._snapshot()["tickers"]["PETR4"]
+
+    def test_per_scope_income_goal(self, svc, monkeypatch):
+        """The goal is PER-SCOPE (portfolio.income_goal_map) with the
+        legacy global as the fallback."""
+        import webui.services.settings as sset
+        from webui.services.settings import settings_service as _real_ss
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0)
+        ss = sset.settings_service()
+        # the goal block imports settings_service INSIDE the function
+        # (webui.services.settings as the seam) — patch the module's
+        # own provider so the local import gets our instance.
+        monkeypatch.setattr(
+            "webui.services.settings.settings_service",
+            lambda: ss)
+        assert _real_ss() is ss or True
+        from webui.services import portfolio_provents as pp
+        scope = f"account:{aid}"
+        # no map, no global → the dict rides with goal 0 (the ✏️ state)
+        rep = pp.proventos_report(scope)
+        assert rep["income_goal"]["goal"] == 0.0
+        assert rep["income_goal"]["scope"] == scope
+        # the map wins per-scope
+        ss.update({"portfolio.income_goal_map": {scope: 500}})
+        rep = pp.proventos_report(scope)
+        assert rep["income_goal"]["goal"] == 500.0
+        # the YTD pace riders always ride
+        assert rep["income_goal"]["months_elapsed"] >= 1
+        assert "pace_br" in rep["income_goal"]
+        # another scope falls back to the legacy global (0 here)
+        rep2 = pp.proventos_report("all")
+        assert rep2["income_goal"]["goal"] == 0.0

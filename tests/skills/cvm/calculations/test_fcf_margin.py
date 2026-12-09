@@ -12,12 +12,12 @@ class TestFcfMarginAt:
     def test_basic_computation(self, monkeypatch):
         """fcf_margin_at = (FCO + FCI) / revenue."""
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.fcf_margin.operating_cf_at",
-            lambda c, d: 280e9,
+            "skills.cvm.calculations.metrics.fcf_margin.operating_cf_at_period",
+            lambda c, d: (280e9, "2024-06-30"),
         )
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.fcf_margin.investing_cf_at",
-            lambda c, d: -100e9,
+            "skills.cvm.calculations.metrics.fcf_margin.investing_cf_at_period",
+            lambda c, d: (-100e9, "2024-06-30"),
         )
         monkeypatch.setattr("skills.cvm.calculations.metrics.fcf_margin.revenue_at", lambda c, d: 350e9)
         result = fcf_margin_metric.fcf_margin_at("PETR4", "2024-07-15")
@@ -26,12 +26,12 @@ class TestFcfMarginAt:
     def test_misaligned_periods_returns_none(self, monkeypatch):
         """[v1.22] Alignment guard removed — should NOT return None."""
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.fcf_margin.operating_cf_at",
-            lambda c, d: 280e9,
+            "skills.cvm.calculations.metrics.fcf_margin.operating_cf_at_period",
+            lambda c, d: (280e9, "2024-06-30"),
         )
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.fcf_margin.investing_cf_at",
-            lambda c, d: -100e9,
+            "skills.cvm.calculations.metrics.fcf_margin.investing_cf_at_period",
+            lambda c, d: (-100e9, "2024-06-30"),
         )
         monkeypatch.setattr("skills.cvm.calculations.metrics.fcf_margin.revenue_at", lambda c, d: 350e9)
         result = fcf_margin_metric.fcf_margin_at("PETR4", "2024-07-15")
@@ -41,12 +41,12 @@ class TestFcfMarginAt:
         """[v2.2.0.1] Negative FCF is a REAL negative margin (the company
         burns cash — the sign carries; the guard is the denominator)."""
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.fcf_margin.operating_cf_at",
-            lambda c, d: 50e9,
+            "skills.cvm.calculations.metrics.fcf_margin.operating_cf_at_period",
+            lambda c, d: (50e9, "2024-06-30"),
         )
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.fcf_margin.investing_cf_at",
-            lambda c, d: -100e9,
+            "skills.cvm.calculations.metrics.fcf_margin.investing_cf_at_period",
+            lambda c, d: (-100e9, "2024-06-30"),
         )
         monkeypatch.setattr("skills.cvm.calculations.metrics.fcf_margin.revenue_at", lambda c, d: 350e9)
         assert fcf_margin_metric.fcf_margin_at("PETR4", "2024-07-15") == (-50e9 / 350e9)
@@ -54,12 +54,12 @@ class TestFcfMarginAt:
     def test_missing_fco_none(self, monkeypatch):
         """Missing FCO → None."""
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.fcf_margin.operating_cf_at",
-            lambda c, d: None,
+            "skills.cvm.calculations.metrics.fcf_margin.operating_cf_at_period",
+            lambda c, d: (None, None),
         )
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.fcf_margin.investing_cf_at",
-            lambda c, d: -100e9,
+            "skills.cvm.calculations.metrics.fcf_margin.investing_cf_at_period",
+            lambda c, d: (-100e9, "2024-06-30"),
         )
         monkeypatch.setattr("skills.cvm.calculations.metrics.fcf_margin.revenue_at", lambda c, d: 350e9)
         assert fcf_margin_metric.fcf_margin_at("PETR4", "2024-07-15") is None
@@ -67,12 +67,12 @@ class TestFcfMarginAt:
     def test_missing_revenue_none(self, monkeypatch):
         """Missing revenue → None."""
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.fcf_margin.operating_cf_at",
-            lambda c, d: 280e9,
+            "skills.cvm.calculations.metrics.fcf_margin.operating_cf_at_period",
+            lambda c, d: (280e9, "2024-06-30"),
         )
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.fcf_margin.investing_cf_at",
-            lambda c, d: -100e9,
+            "skills.cvm.calculations.metrics.fcf_margin.investing_cf_at_period",
+            lambda c, d: (-100e9, "2024-06-30"),
         )
         monkeypatch.setattr("skills.cvm.calculations.metrics.fcf_margin.revenue_at", lambda c, d: None)
         assert fcf_margin_metric.fcf_margin_at("PETR4", "2024-07-15") is None
@@ -80,12 +80,12 @@ class TestFcfMarginAt:
     def test_zero_revenue_none(self, monkeypatch):
         """revenue <= 0 → None."""
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.fcf_margin.operating_cf_at",
-            lambda c, d: 280e9,
+            "skills.cvm.calculations.metrics.fcf_margin.operating_cf_at_period",
+            lambda c, d: (280e9, "2024-06-30"),
         )
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.fcf_margin.investing_cf_at",
-            lambda c, d: -100e9,
+            "skills.cvm.calculations.metrics.fcf_margin.investing_cf_at_period",
+            lambda c, d: (-100e9, "2024-06-30"),
         )
         monkeypatch.setattr("skills.cvm.calculations.metrics.fcf_margin.revenue_at", lambda c, d: 0)
         assert fcf_margin_metric.fcf_margin_at("PETR4", "2024-07-15") is None

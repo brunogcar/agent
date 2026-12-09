@@ -81,8 +81,9 @@ def roa_history(company: str, date_from: str, date_to: str) -> list[dict]:
 
     Returns:
         List of {"date", "roa", "ttm_earnings", "total_assets"} sorted
-        oldest-first. Entries with None ROA (negative earnings/assets,
-        missing data) are included with roa=None so charts show gaps.
+        oldest-first. Entries with None ROA (negative assets or missing
+        data — a negative-earnings book now CARRIES its real negative
+        ROA) are included with roa=None so charts show gaps.
     """
     earnings_periods = ttm_earnings_periods(company)
     ta_periods_list = total_assets_periods(company)

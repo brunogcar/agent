@@ -945,10 +945,15 @@ class TestIncomeGoal:
         assert _tx(svc, aid, date="2025-06-05")["ok"]
         svc._test_quotes["PETR4"] = 10.00
         svc._test_refdates["PETR4"] = "2026-12-05"
-        # no events → no goal numbers at all until the user sets one
+        # no events → the income_goal dict still rides (goal 0 — the
+        # [v2.2.0.2] "define a meta" state the ✏️ fills), but NO goal
+        # number and no KPI card
         monkeypatch.setattr(pp, "_events", lambda tk, offline=False: [])
         rep = pp.proventos_report("all")
-        assert rep["income_goal"] is None
+        assert rep["income_goal"] is not None
+        assert rep["income_goal"]["goal"] == 0.0
+        assert "Meta de renda passiva" not in [
+            k["label"] for k in rep["kpis"]]
         from webui.services.settings import SettingsService
         # the goal set: the 5th KPI + the payload for the bar
         from webui.services.settings import SettingsService

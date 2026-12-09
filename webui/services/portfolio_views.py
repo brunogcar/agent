@@ -440,12 +440,86 @@ def allocation_report(scope: str) -> dict[str, Any]:
     # read is gone from the payload (the Alocação pane keeps the
     # sector/ativo/liquidez views).
 
+    # [v2.2.0.2] B3 INDEX EXPOSURE (roadmap, registered v2.1.15.9 —
+    # "am I really diversified?"): how much of the book rides each
+    # index (IBOV/SMLL), the holdings SHARED across indices, the
+    # unindexed rest, and the membership changes between the two most
+    # recent snapshots (rank_history carries them). Long-value based —
+    # the same base the donuts wear.
+    indices_read: dict[str, Any] | None = None
+    try:
+        from data_sources.b3.index.query_engine import rank_history
+        idx_data: dict[str, dict] = {}
+        for code, label in (("IBOV", "Ibovespa"),
+                            ("SMLL", "SMLL (small caps)")):
+            hist = rank_history(code, days=120)
+            dates = hist.get("dates") or []
+            rows = hist.get("rows") or []
+            members: set[str] = set()
+            for row in rows:
+                if dates and row.get("snap_date") == dates[-1]:
+                    members.add(str(row.get("ticker") or ""))
+            prev_members: set[str] = set()
+            if len(dates) >= 2:
+                for row in rows:
+                    if row.get("snap_date") == dates[-2]:
+                        prev_members.add(str(row.get("ticker") or ""))
+            in_idx = {tk: values[tk] for tk in values
+                      if tk in members and values[tk] > 0}
+            idx_value = math.fsum(in_idx.values())
+            idx_data[code] = {
+                "label": label, "members": members,
+                "prev_members": prev_members,
+                "tickers": sorted(in_idx),
+                "value": idx_value,
+                "pct": (idx_value / total_long * 100.0
+                        if total_long > 1e-9 else None),
+                "entered": sorted((members - prev_members)
+                                  & set(values)) if prev_members else [],
+                "left": sorted((prev_members - members)
+                              & set(values)) if prev_members else [],
+                "snap": dates[-1] if dates else None,
+            }
+        if idx_data:
+            both = (idx_data.get("IBOV", {}).get("members", set())
+                    & idx_data.get("SMLL", {}).get("members", set()))
+            shared = {tk: values[tk] for tk in values
+                      if tk in both and values[tk] > 0}
+            any_idx = (idx_data.get("IBOV", {}).get("members", set())
+                       | idx_data.get("SMLL", {}).get("members", set()))
+            unindexed = {tk: values[tk] for tk in values
+                         if tk not in any_idx and values[tk] > 0}
+            indices_read = {
+                "rows": [
+                    {"index": d["label"],
+                     "tickers_br": ", ".join(d["tickers"]) or "—",
+                     "value_br": _brl(d["value"]),
+                     "pct_br": _pct_br(d["pct"] / 100.0)
+                     if d["pct"] is not None else None,
+                     "changes": ([("+" + t) for t in d["entered"]]
+                                 + [("-" + t) for t in d["left"]])}
+                    for d in idx_data.values()],
+                "shared": {"tickers": sorted(shared),
+                           "value_br": _brl(math.fsum(shared.values()))},
+                "unindexed": {"tickers": sorted(unindexed),
+                              "value_br": _brl(
+                                  math.fsum(unindexed.values())),
+                              "pct_br": _pct_br(
+                                  math.fsum(unindexed.values()) / total_long
+                              ) if total_long > 1e-9 else None},
+            }
+    except Exception:
+        indices_read = None
+
     payload: dict[str, Any] = {
         "ok": True,
         "empty": None,
         "kpis": kpis,
         "by_sector": sector_rows,
         "by_ticker": ticker_rows,
+        # [v2.2.0.2] the indices read (None when the b3-index source
+        # cannot answer — the pane omits the section)
+        "indices": indices_read,
         # [v2.1.4] the liquidity table's own rows (sorted by the exit
         # days at 10% participation — the thinnest names first).
         "liquidity": {"rows": liq_rows, "note": liq_note},

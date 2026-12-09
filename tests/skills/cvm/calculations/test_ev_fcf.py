@@ -14,12 +14,12 @@ class TestEvFcfAt:
     def test_basic_computation(self, monkeypatch):
         """ev_fcf_at = (price×shares + debt - cash) / (FCO + FCI)."""
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.ev_fcf.operating_cf_at",
-            lambda c, d: 280e9,
+            "skills.cvm.calculations.metrics.ev_fcf.operating_cf_at_period",
+            lambda c, d: (280e9, "2024-06-30"),
         )
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.ev_fcf.investing_cf_at",
-            lambda c, d: -100e9,
+            "skills.cvm.calculations.metrics.ev_fcf.investing_cf_at_period",
+            lambda c, d: (-100e9, "2024-06-30"),
         )
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.price_at", lambda c, d: 38.0)
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.shares_at", lambda c, d: 13e9)
@@ -33,30 +33,32 @@ class TestEvFcfAt:
         assert result == pytest.approx(expected, rel=1e-3)
 
     def test_misaligned_periods_returns_none(self, monkeypatch):
-        """FCO and FCI resolve to different dates -> None (alignment guard)."""
+        """[v2.2.0.2] openai F8 — the alignment guard is BACK: FCO and
+        FCI resolving to different period-ends refuse the blend (a
+        one-side data gap used to mix Q2's FCO with Q1's FCI)."""
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.ev_fcf.operating_cf_at",
-            lambda c, d: 280e9,
+            "skills.cvm.calculations.metrics.ev_fcf.operating_cf_at_period",
+            lambda c, d: (280e9, "2024-06-30"),
         )
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.ev_fcf.investing_cf_at",
-            lambda c, d: -100e9,  # different date
+            "skills.cvm.calculations.metrics.ev_fcf.investing_cf_at_period",
+            lambda c, d: (-100e9, "2024-03-31"),  # a different period
         )
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.price_at", lambda c, d: 38.0)
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.shares_at", lambda c, d: 13e9)
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.debt_at", lambda c, d: 200e9)
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.cash_at", lambda c, d: 80e9)
-        assert ev_fcf_metric.ev_fcf_at("PETR4", "2024-07-15") is not None  # alignment guard removed
+        assert ev_fcf_metric.ev_fcf_at("PETR4", "2024-07-15") is None  # misaligned -> no blend
 
     def test_negative_fcf_none(self, monkeypatch):
         """FCF <= 0 -> None (ratio meaningless for cash-burning companies)."""
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.ev_fcf.operating_cf_at",
-            lambda c, d: 50e9,
+            "skills.cvm.calculations.metrics.ev_fcf.operating_cf_at_period",
+            lambda c, d: (50e9, "2024-06-30"),
         )
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.ev_fcf.investing_cf_at",
-            lambda c, d: -100e9,  # FCF = -50e9
+            "skills.cvm.calculations.metrics.ev_fcf.investing_cf_at_period",
+            lambda c, d: (-100e9, "2024-06-30"),  # FCF = -50e9
         )
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.price_at", lambda c, d: 38.0)
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.shares_at", lambda c, d: 13e9)
@@ -67,12 +69,12 @@ class TestEvFcfAt:
     def test_missing_fco_none(self, monkeypatch):
         """Missing FCO data (empty periods list) -> None."""
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.ev_fcf.operating_cf_at",
-            lambda c, d: None,  # no FCO
+            "skills.cvm.calculations.metrics.ev_fcf.operating_cf_at_period",
+            lambda c, d: (None, None),  # no FCO
         )
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.ev_fcf.investing_cf_at",
-            lambda c, d: -100e9,
+            "skills.cvm.calculations.metrics.ev_fcf.investing_cf_at_period",
+            lambda c, d: (-100e9, "2024-06-30"),
         )
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.price_at", lambda c, d: 38.0)
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.shares_at", lambda c, d: 13e9)
@@ -83,12 +85,12 @@ class TestEvFcfAt:
     def test_missing_price_none(self, monkeypatch):
         """Missing numerator component (price) -> None."""
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.ev_fcf.operating_cf_at",
-            lambda c, d: 280e9,
+            "skills.cvm.calculations.metrics.ev_fcf.operating_cf_at_period",
+            lambda c, d: (280e9, "2024-06-30"),
         )
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.ev_fcf.investing_cf_at",
-            lambda c, d: -100e9,
+            "skills.cvm.calculations.metrics.ev_fcf.investing_cf_at_period",
+            lambda c, d: (-100e9, "2024-06-30"),
         )
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.price_at", lambda c, d: None)
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.shares_at", lambda c, d: 13e9)
@@ -99,12 +101,12 @@ class TestEvFcfAt:
     def test_negative_ev_none(self, monkeypatch):
         """EV <= 0 (cash > market_cap + debt) -> None."""
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.ev_fcf.operating_cf_at",
-            lambda c, d: 280e9,
+            "skills.cvm.calculations.metrics.ev_fcf.operating_cf_at_period",
+            lambda c, d: (280e9, "2024-06-30"),
         )
         monkeypatch.setattr(
-            "skills.cvm.calculations.metrics.ev_fcf.investing_cf_at",
-            lambda c, d: -100e9,
+            "skills.cvm.calculations.metrics.ev_fcf.investing_cf_at_period",
+            lambda c, d: (-100e9, "2024-06-30"),
         )
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.price_at", lambda c, d: 38.0)
         monkeypatch.setattr("skills.cvm.calculations.metrics.ev_fcf.shares_at", lambda c, d: 13e9)

@@ -483,6 +483,39 @@ def proventos_report(scope: str, year: str = "",
                           f"posições vendidas: "
                           f"{_brl(max(0.0, total_pending - total_pending_pay))}.")
 
+    # [v2.2.0.2] THE INCOME MIX (mistral's v2.1.11 proposal 1 — the
+    # roadmap item): the last 12 months' receipts by TYPE, rendered once
+    # beside the Meta bar (the honest-labeling half of the
+    # income-vs-capital-return question: cash that is RESTITUIÇÃO is
+    # return of capital, not income).
+    _mix_keys = {"dividendo": "div", "jcp": "jcp",
+                 "restituição de capital": "rest", "restituicao": "rest",
+                 "rendimento": "rend", "atualização monetária": "atm",
+                 "atualizacao monetaria": "atm"}
+    mix_12m: dict[str, float] = {"div": 0.0, "jcp": 0.0, "rest": 0.0,
+                                 "rend": 0.0, "atm": 0.0, "outros": 0.0}
+    for e in events_out:
+        if e["future"] or (e.get("pay_date") or "") < one_year_ago_iso:
+            continue
+        tl = str(e.get("type") or "").strip().lower()
+        key = "outros"
+        for probe, k in _mix_keys.items():
+            if probe in tl:
+                key = k
+                break
+        mix_12m[key] += e["valor"]
+    mix_total = math.fsum(mix_12m.values())
+    income_mix = {
+        "total": round(mix_total, 2),
+        "total_br": _brl(mix_total),
+        "by_type": {k: round(v, 2) for k, v in mix_12m.items() if v > 0.009},
+        "by_type_br": {k: _brl(v) for k, v in mix_12m.items() if v > 0.009},
+        "rest_br": _brl(mix_12m["rest"]) if mix_12m["rest"] > 0.009 else None,
+        "pct": {k: round(v / mix_total * 100.0, 1)
+                for k, v in mix_12m.items()
+                if v > 0.009 and mix_total > 1e-9},
+    } if mix_total > 1e-9 else None
+
     kpis = [
         {"label": "Recebido no período", "value": _brl(total_received),
          "tooltip": "Dividendos + JCP creditados conforme a posição de "
@@ -505,24 +538,57 @@ def proventos_report(scope: str, year: str = "",
     income_goal: dict[str, Any] | None = None
     try:
         from webui.services.settings import settings_service as _ss
-        _goal = _ss().get("portfolio.income_goal", 0) or 0
+        # [v2.2.0.2] THE GOAL IS PER-SCOPE (the user: "that is per
+        # account on carteira, not global config"): the map
+        # portfolio.income_goal_map ({scope: R$/mês}) answers first —
+        # the ✏️ on the Meta bar writes THIS scope's key — and the
+        # legacy GLOBAL key stays the fallback (an old book keeps
+        # reading its configured goal until re-set per scope).
+        _goal = 0.0
+        try:
+            _map = _ss().get("portfolio.income_goal_map", {}) or {}
+            if isinstance(_map, dict) and scope in _map:
+                _goal = float(_map[scope] or 0)
+        except (TypeError, ValueError):
+            _goal = 0.0
+        if not _goal:
+            _goal = _ss().get("portfolio.income_goal", 0) or 0
         try:
             _goal = float(_goal)
         except (TypeError, ValueError):
             _goal = 0.0
+        _avg = received_12m / 12.0
+        _pct = (min(1000.0, _avg / _goal * 100.0) if _goal > 0
+                else None)
+        _pct_txt = (f"{_pct:.1f}".replace(".", ",") + "%"
+                    if _pct is not None else "")
+        # [v2.2.0.2] the dict ALWAYS rides the payload (goal 0 = the
+        # unset state — the bar renders with the ✏️ so the user can
+        # SET the meta right where it reads; the KPI card only exists
+        # once a goal is set).
+        # [v2.2.0.2] "NO RITMO DE" — the YTD pace twin (mistral's
+        # proposal 2, the roadmap item): YTD received ÷ months elapsed
+        # × 12, the calendar-year read the trailing-12m average can't
+        # answer ("am I on pace THIS year?").
+        _yr = str(date.today().year)
+        _ytd = math.fsum(v for m, v in monthly.items()
+                         if m.startswith(_yr))
+        _months_elapsed = max(1, date.today().month)
+        _pace = _ytd / _months_elapsed * 12.0
+        income_goal = {
+            "goal": _goal, "monthly_avg": round(_avg, 2),
+            "received_12m": round(received_12m, 2),
+            "pct": (round(_pct, 1) if _pct is not None else None),
+            "goal_br": _brl(_goal), "avg_br": _brl(_avg),
+            "pct_br": _pct_txt or "—",
+            # [v2.2.0.2] the bar's own ✏️ writes this scope's key
+            "scope": scope,
+            # the YTD pace riders
+            "ytd": round(_ytd, 2), "ytd_br": _brl(_ytd),
+            "months_elapsed": _months_elapsed,
+            "pace_br": _brl(_pace),
+        }
         if _goal > 0:
-            _avg = received_12m / 12.0
-            # the PERCENT number (the client bar's 0-100 scale; capped so
-            # a tiny goal never renders a 10.000% read)
-            _pct = min(1000.0, _avg / _goal * 100.0)
-            _pct_txt = f"{_pct:.1f}".replace(".", ",") + "%"
-            income_goal = {
-                "goal": _goal, "monthly_avg": round(_avg, 2),
-                "received_12m": round(received_12m, 2),
-                "pct": round(_pct, 1),
-                "goal_br": _brl(_goal), "avg_br": _brl(_avg),
-                "pct_br": _pct_txt,
-            }
             kpis.append({
                 "label": "Meta de renda passiva",
                 "value": f"{_brl(_avg)} de {_brl(_goal)}/mês · "
@@ -539,13 +605,14 @@ def proventos_report(scope: str, year: str = "",
                            "últimos 12 meses (" + _brl(received_12m)
                            + " nos últimos 12 meses; JCP pelo valor "
                            "declarado, antes do IRRF de 15%) sobre a "
-                           "meta — configure em Configurações → Carteira "
-                           "→ Meta de renda passiva.",
+                           "meta — o ✏️ na barra da meta edita este escopo.",
             })
     except Exception:
         income_goal = None
     month_rows = [{"month": m, "total_br": _brl(v)}
                   for m, v in sorted(monthly.items(), reverse=True)]
+    # [v2.2.0.2] the income mix rides the payload (the donut beside
+    # the Meta bar — mistral's proposal 1).
 
     notes = [
         "Direito ao provento = posição na DATA COM (compras do dia "
@@ -652,6 +719,9 @@ def proventos_report(scope: str, year: str = "",
         "scope_label": _scope_label(snap, scope),
         "kpis": kpis,
         "income_goal": income_goal,
+        # [v2.2.0.2] the last-12m income mix (the donut beside the
+        # Meta bar — mistral's proposal 1, the roadmap item)
+        "income_mix": income_mix,
         "by_ticker": rows,
         "events": events_out[:_MAX_EVENT_ROWS],
         "events_total": len(events_out),
@@ -1932,6 +2002,24 @@ def position_detail(scope: str, ticker: str) -> dict[str, Any]:
         })
     prov_rows.sort(key=lambda r: r["ex"], reverse=True)
 
+    # [v2.2.0.2] THE THESIS (the roadmap item: "a note + target price
+    # per ticker in the drawer, with 'distance to target %'") — the
+    # store's per-ticker meta carries note + target; the drawer shows
+    # both beside the position, the distance to target reads against
+    # the CURRENT price (green when the price is BELOW a buy-side
+    # target — the discount left to run).
+    thesis_note = str(meta.get("note") or "")
+    thesis_target = meta.get("target")
+    try:
+        thesis_target = (float(thesis_target)
+                         if thesis_target not in (None, "", 0) else None)
+    except (TypeError, ValueError):
+        thesis_target = None
+    target_dist = None
+    if thesis_target and price and price > 0:
+        # the FRACTION — _pct_br does its own ×100
+        target_dist = price / thesis_target - 1.0
+
     pm = merged["cost"] / merged["qty"] if abs(merged["qty"]) > 1e-9 else None
     prov_total = math.fsum(
         r.get("valor", 0.0) for r in prov_rows if not r["future"])
@@ -1965,6 +2053,16 @@ def position_detail(scope: str, ticker: str) -> dict[str, Any]:
         "value_br": _brl(value) if value is not None else None,
         "realized_br": _brl(merged["realized"]),
         "ladders": ladders,
+        # [v2.2.0.2] the thesis riders
+        "thesis": {
+            "note": thesis_note,
+            "target": thesis_target,
+            "target_br": (fmt_num(thesis_target,
+                                  decimals=4 if thesis_target < 1 else 2)
+                          if thesis_target else None),
+            "target_dist_pct": _pct_br(target_dist)
+            if target_dist is not None else None,
+        },
         "proventos": prov_rows[:60],
         "proventos_total": round(prov_total, 2),
         "proventos_total_br": _brl(prov_total),

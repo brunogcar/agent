@@ -189,6 +189,10 @@ def _is_kpi(v: Any) -> bool:
     return (isinstance(v, dict) and "label" in v and "value" in v)
 
 
+import re as _re_mod
+
+_HEX_COLOR_RE = _re_mod.compile(r"#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}")
+
 # [v2.0.9] The CELL/ROW/COLUMN VOCABULARIES — one map per shape the
 # client renderer actually reads. The v2.0.8 cell guard covered table
 # rows only; the external review round's finding: the same typo'd key
@@ -344,11 +348,19 @@ def _cell_issues(cell: Any, path: str, allowed: set[str],
     # [v2.2.0.1] F2-H — `delta` (the table-cell shape too, not just the
     # KPI row): {text, dir} with dir exactly 1 or -1 (the renderer's
     # `=== 1` green read).
+    # [v2.2.0.2] openai F7 — BOOLEANS ARE NOT DIRECTIONS: Python reads
+    # `True == 1`, so `dir: true` passed the tuple check — but the
+    # client's strict `=== 1` paints it RED. A boolean dir is now a
+    # reported violation, and the delta text must be a string (the
+    # renderer concatenates it).
     if "delta" in cell:
         _dl = cell["delta"]
-        if (not isinstance(_dl, dict) or "text" not in _dl
+        if (not isinstance(_dl, dict)
+                or not isinstance(_dl.get("text"), str)
+                or isinstance(_dl.get("dir"), bool)
                 or _dl.get("dir") not in (1, -1)):
-            out.append(f"{path}: delta must be a {{text, dir: 1|-1}} dict")
+            out.append(f"{path}: delta must be a {{text: str, "
+                       "dir: 1|-1}} dict (no booleans)")
     # [v2.2.0] F2 — `center` must be a boolean (the alignment contract
     # key the header's th-ctr reads; a truthy string read as
     # "centered" everywhere the JS !== true mattered).
@@ -357,13 +369,20 @@ def _cell_issues(cell: Any, path: str, allowed: set[str],
     # [v2.2.0.1] F2-D — `heat` must be a {bg, color} dict of strings
     # (the spreadsheet-fill cell; a malformed hex or a non-dict must
     # degrade loudly, not style="background:undefined").
+    # [v2.2.0.2] openai F7 — and the STRINGS THEMSELVES must be hex
+    # colors (#rrggbb or #rgb): a malformed color string passed the
+    # type check and silently lost its paint in the client's
+    # safeColor() fallback — the comment's promise ("malformed colors
+    # reported") is now real.
     if "heat" in cell:
         _ht = cell["heat"]
+        _hex_ok = (lambda s: isinstance(s, str)
+                   and bool(_HEX_COLOR_RE.fullmatch(s.strip())))
         if (not isinstance(_ht, dict)
-                or not isinstance(_ht.get("bg"), str)
-                or not isinstance(_ht.get("color"), str)):
+                or not _hex_ok(_ht.get("bg"))
+                or not _hex_ok(_ht.get("color"))):
             out.append(f"{path}: heat must be a {{bg, color}} dict of "
-                       "strings")
+                       "#rrggbb hex strings")
     # [v2.2.0.1] F2-E — `payers` must be a LIST of {tk, …} dicts (the
     # renderer forEach's it and reads p.tk/p.dpa/p.val_br; a non-list
     # threw at .forEach, a null element at p.tk — openai F2's residual).
@@ -414,8 +433,10 @@ def _kpi_row_issues(row: Any, path: str) -> list[str]:
             # [v2.2.0.1] F2-H (openai's F2 additional) — `dir` paints
             # green ONLY on the exact number 1 (the renderer's
             # `=== 1` read); a "1" string or 2 painted red silently.
+            # [v2.2.0.2] openai F7 — a BOOLEAN dir passes Python's
+            # `== 1` but fails the client's strict read: rejected.
             # The validator names the value now.
-            if d.get("dir") not in (1, -1):
+            if isinstance(d.get("dir"), bool) or d.get("dir") not in (1, -1):
                 out.append(f"{path}.delta: dir must be 1 or -1 "
                            f"(got {d.get('dir')!r})")
     return out

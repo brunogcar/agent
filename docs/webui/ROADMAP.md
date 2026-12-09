@@ -31,12 +31,14 @@
 > **[v2.2.0.1] THE RESTORE** — the v2.2.0 round wrongly cut this file
 > from 210 lines to 79 (a reorganization nobody asked for). This file
 > is back to the user's own curated set (the v2.1.15.9-era list, kept
-> whole), PLUS the registrations the later rounds added (the Diário
-> dividend credit, the user-level Caixa lane count, the two honest
-> data-blocked governance items), MINUS only what actually shipped
-> (the recurrence atomicity audit — v2.2.0; the passive-income goal —
-> v2.2.0.1). The user's edit is the source of truth here, not a
-> reorganization.
+> whole), PLUS the registrations the later rounds added, MINUS only
+> what actually shipped (the recurrence atomicity audit and the
+> passive-income goal's settings entry — v2.2.0/v2.2.0.1; the thesis
+> notes, the índices allocation read, the income mix donut, the YTD
+> pace twin, the market-alerts stale marking, the user-Caixa lanes
+> and the per-⭐-carteira 🔥 heatmap card — v2.2.0.2). The user's
+> edit is the
+> source of truth here, not a reorganization.
 
 ## 🖥️ Painel (dashboard widgets)
 
@@ -45,22 +47,7 @@
   - **What changes**: the v2.1.13.1 round made the three groups' same-day semantics CONSISTENT (day-granularity, inclusive); the full fix tracks the event IDENTIFIERS already shown, so a same-day revisit never repeats a row (day stamps repeat by design today).
   - **Result**: "since your last visit" is exactly that — no re-announced rows within the day.
 
-- [ ] **Market alerts: stale-value marking** (openai's v2.1.13 review P2)
-  - **Where**: the Painel's 🌐 Alertas de mercado card.
-  - **What changes**: the v2.1.13.1 round carries each metric's ref-date on the fired row ("· ref 25/11"); the full version marks rules whose SOURCE is stale (sync older than X days) with their own ⚠️ state instead of a clean fire.
-  - **Result**: a fired rule from a month-old sync never reads like today's market read.
-
 ## 💼 Carteira (portfolio)
-- [ ] **Thesis notes per position**
-  - **Where**: Carteira → Positions → the position drawer (a free-text note + target price field).
-  - **What changes**: a note + target price per ticker in the drawer, with "distance to target %".
-  - **Result**: your investment thesis lives next to the position — not in a separate file.
-
-- [ ] **B3 index exposure** (registered v2.1.15.9)
-  - **Where**: Carteira → 🥧 Allocation (an "Indices" read) or the Painel.
-  - **What changes**: how much of the book rides each index (IBOV/SMLL), holdings shared across indices, membership changes between snapshots (rank_history carries them).
-  - **Result**: "am I really diversified?" — the index-overlap view.
-
 - [ ] **Reinvestment (DRIP) what-if** (registered v2.1.15.9)
   - **Where**: Carteira → 📈 Evolution (a "DRIP" toggle on the simulator).
   - **What changes**: the same book with every dividend reinvested at the pay-date close (the replay engine + the price-by-date lookup already exist).
@@ -75,16 +62,6 @@
   - **Where**: the Painel's 💼 positions card (the 21-pregões baseline).
   - **What changes**: `closes[-22]` reads the ticker's 22nd PRINT, not the 21st preceding B3 SESSION — a thinly traded security's "21 pregões" can span months. The fix walks a market-wide session calendar (any constituent's prints), takes each ticker's last close ON/before that session, and staleness-flags the ones that don't reach.
   - **Result**: the day/month variation baselines measure the same 21 sessions for every ticker — not "whenever this one happened to print".
-
-- [ ] **Composição da renda recebida por tipo** (mistral's v2.1.11 proposal 1, ~40–60 lines)
-  - **Where**: Carteira → 🪙 Proventos (beside the Meta bar / the KPI row).
-  - **What changes**: a small donut + riders on the last 12 months' receipts — X% dividendos / Y% JCP bruto / Z% restituição / W% outros, and the "dos quais R$ X em restituição de capital" rider (the honest-labeling half of the income-vs-capital-return question, rendered once instead of per-tooltip).
-  - **Result**: the user's own income MIX has a surface — cash that is return of capital stops reading as income.
-
-- [ ] **"No ritmo de" — the YTD pace twin for the Meta** (mistral's proposal 2, ~20 lines)
-  - **Where**: Carteira → 🪙 Proventos → the Meta de renda passiva tooltip/caption.
-  - **What changes**: YTD received ÷ months elapsed × 12 vs the meta ("no ritmo de R$ X/mês — YTD R$ Y em Z meses") — the walk already produces per-payment-date rows, one more fsum gated on `pay >= Jan 1`.
-  - **Result**: "am I on pace THIS year?" — the structural fix for the trailing-window-vs-calendar-year confusion (the v2.1.12 round reworded the tooltip; this closes it for real).
 
 - [ ] **DPA-cut flag on held tickers** (mistral's proposal 3 — GATED on the split chain)
   - **Where**: the Painel's ⚠️ Alertas family (a ⭐-family rule).
@@ -102,17 +79,7 @@
   - **What changes**: the walk marks qty × live price; a pay-date INSIDE the session doesn't land intraday (the day's credit rides the Caixa walk, not the patrimônio curve).
   - **Result**: honest by omission today — a session pay-date would make the walk step once, the design deserves its own round.
 
-- [ ] **The user-level Caixa projection lane count** (the v2.2.0 surface shipped the tab; this is the polish follow-up)
-  - **Where**: Carteira → 👤 user → 💰 Caixa.
-  - **What changes**: the consolidated pane rides the same combo the account view wears; per-account lanes are next when a user scope wants its own KPI row (saldo por conta, não só o total).
-  - **Result**: the whole-cash read keeps its account split one click deep.
-
 ## [renda] — income reads
-
-- [ ] **Painel card: dividends year×month heatmap** (removed at the v2.1.7 reorg — the page-level 🔥 heatmap already exists)
-  - **Where**: the Painel (a `ranking:`-family card).
-  - **What changes**: the 🔥 heatmap as a grid-native card.
-  - **Result**: the seasonality heatmap lives on the Painel, not only inside the Carteira.
 
 ## [caixa] — cash, movements, transfers
 

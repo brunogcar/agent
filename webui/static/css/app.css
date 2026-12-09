@@ -2027,6 +2027,17 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 
 /* Generic valuation table (also used inside collapsible category groups) */
 .val-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+/* [v2.2.0.2] PILL COLUMNS SHRINK TO FIT — the vol-implícita report
+   ("tipo column is huge in width … side scroll bars at bottom"): the
+   auto table layout distributed the leftover width evenly, so a
+   4-letter pill column bloated with dead whitespace and pushed the
+   pair-grid tables past their container (the bottom scrollbar). The
+   classic width:1% shrink-to-fit collapses every pill column to its
+   content — headers (th-pill) and cells (val-pill-cell) alike — and
+   the freed width goes to the data columns that wanted it. */
+.val-table th.th-pill, .val-table td.val-pill-cell {
+  width: 1%; white-space: nowrap;
+}
 .val-table th {
   text-align: left; padding: var(--space-2);
   border-bottom: 2px solid var(--color-border);
@@ -3092,14 +3103,79 @@ tr.liq-thin td {
 
 /* ── Tables ── */
 .cart-table-wrap { overflow-x: auto; }
-/* [v2.2.0.1] THE AUDIT LEDGER — the 📖 Livro de caixa's own look: the
-   long list scrolls inside a max-height (the long-list rule), and the
-   implicit-aporte lines wear the warn hue so an INVENTED coverage never
-   reads like a registered one. */
-.cart-ledger-wrap { overflow: auto; max-height: 420px; }
-.cart-ledger-wrap thead th { position: sticky; top: 0;
-  background: var(--bg-card, #fff); z-index: 1; }
+/* [v2.2.0.1] THE AUDIT LEDGER — the 📖 Livro de caixa's implicit-aporte
+   lines wear the warn hue so an INVENTED coverage never reads like a
+   registered one. ([v2.2.0.2] the scroll box itself is GONE — the
+   livro pages 100 rows; see .ledger-pager below.) */
 .ledger-imp { color: var(--color-warning, #b45309); font-weight: 700; }
+/* [v2.2.0.2] THE 🔥 HEATMAP, PER ⭐ CARTEIRA — the account's own
+   proventos year×month grid under the star card's tickers. */
+.home-star-heat { padding: 6px 10px 8px; border-top: 1px solid var(--color-border); }
+.home-star-heat-title { font-size: 10px; font-weight: 700;
+  color: var(--color-text-sec); margin-bottom: 4px; }
+.home-star-heat-tbl { border-collapse: collapse; width: 100%; }
+.home-star-heat-tbl td { padding: 1.5px 2px; text-align: center;
+  font-size: 9.5px; font-weight: 700; border-radius: 3px; }
+.home-star-heat-yr { width: 30px; text-align: left;
+  color: var(--color-text-sec); font-weight: 600; }
+.home-star-heat-cell { color: var(--color-text); }
+.home-star-heat-cell.is-empty { color: var(--color-border); }
+
+/* [v2.2.0.2] THE INCOME MIX DONUT (mistral's proposal 1) — the last
+   12 months' receipts by type, beside the Meta bar. */
+.prov-mix { display: flex; align-items: center; gap: 14px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-md, 8px);
+  padding: 10px 12px; margin-bottom: var(--space-3);
+  background: var(--bg-card, #fff); }
+.prov-mix-chart { flex: 0 0 auto; width: 120px; height: 120px; }
+.prov-mix-legend { list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
+.prov-mix-legend li { display: flex; align-items: center; gap: 6px; }
+.prov-mix-dot { width: 10px; height: 10px; border-radius: 3px;
+  display: inline-block; flex: 0 0 auto; }
+.prov-mix-rest { color: var(--color-warning, #b45309); font-weight: 600; }
+
+/* [v2.2.0.2] THE THESIS BOX (the position drawer's 📓 block) —
+   the note + the target read as the drawer's own first-class section. */
+.thesis-box { border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 8px); padding: 10px 12px;
+  margin-bottom: var(--space-3); background: var(--bg-card, #fff); }
+.thesis-note { font-size: 12px; line-height: 1.55;
+  color: var(--color-text); white-space: pre-wrap; word-break: break-word; }
+.thesis-target { font-size: 11.5px; margin-top: 6px;
+  color: var(--color-text-sec); }
+
+/* [v2.2.0.2] THE DIGEST'S KIND BADGE (🕰️ O que mudou / 📈 Os maiores
+   do dia) — the asset class beside each mover (ACAO/FII/ETF/UNIT/BDR),
+   the painel.digest_types filter's own visible answer. */
+.digest-kind {
+  font-size: 8.5px; font-weight: 700; letter-spacing: 0.4px;
+  color: var(--color-text-sec);
+  border: 1px solid var(--color-border);
+  border-radius: 4px; padding: 0 4px; vertical-align: 1px;
+}
+
+/* [v2.2.0.2] THE ⭐ TARGET INPUTS (⚙️ Gerenciar Painel — the
+   per-ticker preço-alvo editor that left Configurações): a compact
+   number field inside each watched row, mono, right-aligned, the
+   placeholder reads as "sem alvo". */
+.hm-target-input {
+  width: 90px; padding: 3px 7px; margin-left: auto;
+  font-family: var(--font-mono); font-size: 11.5px; text-align: right;
+  border: 1px solid var(--color-border); border-radius: 6px;
+  background: var(--bg-card, #fff); color: var(--color-text);
+}
+.hm-target-input:focus { outline: none; border-color: var(--color-brand); }
+
+/* [v2.2.0.2] THE LIVRO'S PAGER (the user's "pages of 100 items" read)
+   — the vertical scroll box is gone; the controls sit right under the
+   table with the page count between them. */
+.ledger-pager { display: flex; align-items: center; gap: 12px;
+  padding: 8px 2px 2px; }
+.ledger-pg-btn { font-size: 11.5px; padding: 4px 12px; }
+.ledger-pg-btn[disabled] { opacity: 0.45; cursor: default; }
+.ledger-pg-read { font-size: 11.5px; color: var(--color-text-sec);
+  font-weight: 600; }
 .cart-table td { vertical-align: top; }
 .cart-tk { font-family: var(--font-mono); font-weight: 700; white-space: nowrap; }
 .cart-tk a { color: var(--color-text); }

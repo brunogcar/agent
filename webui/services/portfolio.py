@@ -2063,6 +2063,58 @@ class PortfolioService:
             out["warnings"] = warnings
         return out
 
+    # ══════════════════════════════════════════════════════════════════
+    # [v2.2.0.2] THESIS NOTES PER POSITION (the roadmap item: "a note +
+    # target price per ticker in the drawer, with 'distance to target
+    # %'") — the user's own investment thesis lives next to the
+    # position. Storage: the store's per-ticker meta (tickers[tk]):
+    #   note   — free text, ≤ 500 chars
+    #   target — the thesis's own price target (R$; 0/None = unset)
+    # Scope-independent by design (the thesis is about the COMPANY).
+    # ══════════════════════════════════════════════════════════════════
+    def set_thesis(self, body: dict) -> dict:
+        """Write one ticker's thesis note + target price (the drawer's
+        own ✏️). Validation PT-BR, one atomic save under the lock."""
+        with self._lock:
+            guard = self._write_guard()
+            if guard:
+                return guard
+            self._maybe_reload()
+            guard = self._write_guard()
+            if guard:
+                return guard
+            tk = str(body.get("ticker") or "").strip().upper()
+            if not re.match(r"^[A-Z][A-Z0-9]{3,5}\d{1,2}[A-Z]?$", tk) \
+                    and not re.match(r"^[A-Z0-9]{4,8}\d{2}[A-Z]?$", tk):
+                return {"ok": False, "errors": {
+                    "ticker": "Ticker inválido (use o código B3)."}}
+            note = str(body.get("note") or "").strip()[:500]
+            target = body.get("target")
+            tnum: float | None = None
+            if target not in (None, "", 0, "0", "0,0"):
+                try:
+                    tnum = float(str(target).replace(",", "."))
+                except (TypeError, ValueError):
+                    return {"ok": False, "errors": {
+                        "target": "Informe um número (ex.: 38,50)."}}
+                if not math.isfinite(tnum) or tnum <= 0 or tnum > 1e9:
+                    return {"ok": False, "errors": {
+                        "target": "Valor fora dos limites."}}
+            tickers = self._store.setdefault("tickers", {})
+            meta = dict(tickers.get(tk) or {})
+            if note:
+                meta["note"] = note
+            else:
+                meta.pop("note", None)
+            if tnum is not None:
+                meta["target"] = tnum
+            else:
+                meta.pop("target", None)
+            tickers[tk] = meta
+            self._save()
+        self._syslog("info", f"tese de {tk} atualizada")
+        return {"ok": True, "note": note, "target": tnum}
+
     def delete_tx(self, tx_id: str) -> dict:
         with self._lock:
             guard = self._write_guard()

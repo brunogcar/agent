@@ -28,9 +28,9 @@ Interpretation:
   - FCF Margin 5-15%: good
   - FCF Margin < 0%: company is burning free cash flow (FCO insufficient
     to cover capex/investments -- red flag for capital-intensive businesses)
-  - FCF Margin = None when FCF <= 0 (negative free cash flow -- margin
-    meaningless; we choose to surface as None rather than report a negative
-    margin which can be confusing) or revenue <= 0
+  - FCF Margin < 0%: company is burning free cash flow — a REAL read
+    since v2.2.0.1 (the sign carries); None only when FCO/FCI are
+    missing, misaligned, or revenue <= 0
 
 Usage:
     from skills.cvm.calculations.metrics.fcf_margin import fcf_margin_at
@@ -38,8 +38,8 @@ Usage:
 """
 from __future__ import annotations
 
-from skills.cvm.calculations.engines.dfc.operating_cf import operating_cf_at, operating_cf_periods
-from skills.cvm.calculations.engines.dfc.investing_cf import investing_cf_at, investing_cf_periods
+from skills.cvm.calculations.engines.dfc.operating_cf import operating_cf_at_period, operating_cf_periods
+from skills.cvm.calculations.engines.dfc.investing_cf import investing_cf_at_period, investing_cf_periods
 from skills.cvm.calculations.engines.dre.revenue import revenue_at, revenue_periods
 from skills.cvm.calculations._registry import MetricSpec, register_metric
 from skills.cvm.calculations.periods_helpers import lookup_lte
@@ -50,14 +50,22 @@ def _resolve_fcf(company: str, date: str) -> tuple[float | None, str | None]:
 
     [v1.22 fix] Same fix as ev_fcf: use *_at (cached, point-in-time) instead
     of *_periods (fetches ALL DFC data). Was 105s, now <0.01s.
+    [v2.2.0.2] openai F8 — THE PERIOD-ALIGNMENT CONTRACT, enforced:
+    the twin engines' *_at_period resolvers name the period each side
+    actually ended at, and the sum only stands when they MATCH (one
+    side's data gap used to blend Q2's FCO with Q1's FCI silently —
+    the point-in-time read disagreeding with its own historical
+    series, which always gap-checked). Misalignment returns None.
     """
-    fco_val = operating_cf_at(company, date)
-    fci_val = investing_cf_at(company, date)
+    fco_val, fco_period = operating_cf_at_period(company, date)
+    fci_val, fci_period = investing_cf_at_period(company, date)
 
     if fco_val is None or fci_val is None:
         return None, None
+    if fco_period != fci_period:
+        return None, None    # different TTM windows — refuse the blend
 
-    return fco_val + fci_val, date
+    return fco_val + fci_val, fco_period
 
 
 def fcf_margin_at(company: str, date: str) -> float | None:
@@ -71,14 +79,13 @@ def fcf_margin_at(company: str, date: str) -> float | None:
         FCF Margin as a fraction (0.12 = 12%), or None if:
         - FCO or FCI is missing
         - FCO and FCI resolve to different period-end dates (alignment guard)
-        - FCF <= 0 (negative free cash flow -- margin meaningless)
         - Revenue is missing or <= 0 (denominator guard)
+        [v2.2.0.1] a NEGATIVE FCF is a real margin now (the company
+        burns cash — the sign carries; only the revenue guard stays).
     """
     fcf, _resolved_date = _resolve_fcf(company, date)
-    # [v2.2.0.1] sign-carrying fix (see roe.py's note) -- negative FCF
-    # is a real margin (the company burns cash). Guard: denominator.
     if fcf is None:
-        return None  # Misaligned periods OR non-positive FCF -> meaningless
+        return None  # missing data or misaligned periods
 
     revenue = revenue_at(company, date)
     if revenue is None or revenue <= 0:

@@ -190,7 +190,11 @@ def _held_option_tickers(u: str) -> dict[str, float]:
         # Only OPTION tickers — root + series letter + 2–5 digits
         # (the share itself PETR4/PETR11 has digits right after the
         # root, no letter, and never matches).
-        pat = re.compile(rf"^{u}[A-Z]\d{{2,5}}$")
+        # [v2.2.0.2] openai F15 — the series letter is A–X (A–L
+        # calls, M–X puts — the convention table below this very
+        # function); Y/Z never ride a B3 option series and are
+        # no longer pinned.
+        pat = re.compile(rf"^{u}[A-X]\d{{2,5}}$")
         return {t: q for t, q in held.items() if pat.match(t)}
     except Exception:
         return {}
@@ -223,24 +227,56 @@ def _heat_hex(t: float, a: tuple, b: tuple) -> str:
 
 
 def _heat_bg(v: float, vmin: float, vmed: float, vmax: float) -> str:
-    """The ramp: red → yellow on [min, p50], yellow → green on [p50, max]."""
+    """The ramp: red → yellow on [min, p50], yellow → green on [p50, max].
+
+    [v2.2.0.2] openai F6 — THE TIED-ENDPOINT CASES: a median that TIES
+    an endpoint used to collapse the whole column onto one half-ramp
+    ([1, 2, 2] painted the max YELLOW — vmed == vmax sent every value
+    down the red→yellow branch; [1, 1, 2] painted the min YELLOW).
+    The anchors are now guaranteed: the MIN always reads light red 3,
+    the MAX always reads dark green 1, a degenerate half reads the
+    other direction as one straight ramp, and the all-equal column
+    keeps its flat yellow.
+    """
     if vmax <= vmin:
         return "#FFF2CC"  # a flat column reads as its own median
-    if v <= vmed or vmed >= vmax:
-        t = (v - vmin) / (vmed - vmin) if vmed > vmin else 1.0
-        return _heat_hex(t, _HEAT_MIN, _HEAT_MED)
+    if v >= vmax:
+        return "#38761d"  # the max anchor — even when vmed == vmax
+    if v <= vmin:
+        return "#ea9999"  # the min anchor — even when vmed == vmin
+    if vmed >= vmax:
+        # the yellow→green half collapsed: one red→yellow ramp.
+        return _heat_hex((v - vmin) / (vmax - vmin), _HEAT_MIN, _HEAT_MED)
+    if vmed <= vmin:
+        # the red→yellow half collapsed: one yellow→green ramp.
+        return _heat_hex((v - vmin) / (vmax - vmin), _HEAT_MED, _HEAT_MAX)
+    if v <= vmed:
+        return _heat_hex((v - vmin) / (vmed - vmin), _HEAT_MIN, _HEAT_MED)
     return _heat_hex((v - vmed) / (vmax - vmed), _HEAT_MED, _HEAT_MAX)
 
 
 def _heat_text(bg: str) -> str:
-    """White once the green darkens (luma below the AA flip), else the
-    dark pair every light pastel in this app wears."""
+    """White only when it actually MEETS AA on the background.
+
+    [v2.2.0.2] openai F12 — the old 0.55 luma threshold flipped to
+    white at ~#7B9F58, where white reads only 3.02:1 (the AA target
+    for normal text is 4.5:1; the DARK pair still read 4.85:1 there).
+    The flip is now a real WCAG relative-luminance contrast check:
+    white when (1.0 + 0.05) / (L + 0.05) ≥ 4.5, the dark pair
+    otherwise — the readable text stays on the mid greens that
+    failed the old check.
+    """
     try:
         r, g, b = (int(bg[i:i + 2], 16) for i in (1, 3, 5))
     except (ValueError, IndexError):
         return "#1f2937"
-    luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
-    return "#ffffff" if luma < 0.55 else "#1f2937"
+
+    def _lum(channel: int) -> float:
+        c = channel / 255.0
+        return (c / 12.92 if c <= 0.04045
+                else ((c + 0.055) / 1.055) ** 2.4)
+    L = (0.2126 * _lum(r) + 0.7152 * _lum(g) + 0.0722 * _lum(b))
+    return "#ffffff" if (1.05 / (L + 0.05)) >= 4.5 else "#1f2937"
 
 
 def _heat_column(rows: list[list], values: list, col: int,

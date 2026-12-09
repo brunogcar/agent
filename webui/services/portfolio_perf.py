@@ -2249,14 +2249,31 @@ def _fees_recognized(acc_txs: list[dict]) -> float:
     when the true consumed portion was 3,70 → 5,19%).
 
     A fee-side mirror of the replay engine's own walk (the same
-    _tx_order_key order, the same corp-action rebases): FIFO lots of
-    [qty, fee]; sells consume the covered portion; the pure-short-open
-    convention books the WHOLE sell fee.
+    _tx_order_key order, the same corp-action semantics):
+    [v2.2.0.2] openai F3/F9/F11 — the corp-action parity fixes:
+      · RIGHTS against a SHORT now mirror the engine (the covered
+        part realizes at the short's entry — no fee anywhere; the
+        EXCESS opens a FREE long lot at 0 fee/cost). The old walk
+        ignored the event against a short, leaving the position
+        short — and later mis-recognizing the covering buy's fee.
+      · INPLIT now merges the source lots into the destination
+        CHRONOLOGICALLY (acquisition order preserved — F9) and
+        rebases ONLY the migrating lots by the factor (F11: the old
+        fall-through applied the source's factor to the destination's
+        pre-existing lots too, corrupting every later FIFO read).
+      · The pure-short-open convention books the WHOLE sell fee.
     """
     from webui.services.portfolio import PortfolioService
     lots: dict[str, list[list[float]]] = {}
     qty: dict[str, float] = {}
     rec = 0.0
+    _seq = 0                        # acquisition order (F9)
+
+    def _next_seq() -> int:
+        nonlocal _seq
+        _seq += 1
+        return _seq
+
     for t in sorted(acc_txs, key=PortfolioService._tx_order_key):
         tk = (t.get("ticker") or "").upper()
         typ = t.get("type")
@@ -2265,17 +2282,49 @@ def _fees_recognized(acc_txs: list[dict]) -> float:
             f = float(t.get("factor") or 1.0)
             if action == "inplit":
                 nt = (t.get("new_ticker") or "").strip().upper()
-                if nt and nt != tk:
+                if nt and nt != tk and abs(qty.get(tk, 0.0)) > 1e-9:
+                    # F11 — ONLY the migrating source lots rebase by f;
+                    # the destination's pre-existing lots stay as they
+                    # are (the engine migrates pos_qty × f and blends
+                    # the PM — it never scales the destination).
+                    src = [[l[0] * f, l[1], l[2]]
+                           for l in lots.pop(tk, [])]
+                    # F9 — the merge preserves ACQUISITION ORDER: the
+                    # source's (usually older) lots consume FIFO
+                    # before the destination's when they were bought
+                    # first, exactly like the engine's cost blend.
+                    lots.setdefault(nt, [])
+                    lots[nt] = sorted(lots[nt] + src,
+                                      key=lambda l: l[2])
+                    qty[nt] = qty.get(nt, 0.0) + qty.pop(tk, 0.0) * f
+                elif nt and nt != tk:
+                    # a pure rename (factor 1): same lots, new home.
                     lots.setdefault(nt, []).extend(lots.pop(tk, []))
                     qty[nt] = qty.get(nt, 0.0) + qty.pop(tk, 0.0)
-                    tk = nt
+                continue          # F11 — NO generic factor on the target
             if action == "rights":
                 q = float(t.get("quantity") or 0.0)
-                if q > 0 and qty.get(tk, 0.0) >= -1e-9:
-                    lots.setdefault(tk, []).append([q, 0.0])
-                    qty[tk] = qty.get(tk, 0.0) + q
+                if q > 0:
+                    pos = qty.get(tk, 0.0)
+                    if pos >= -1e-9:
+                        # free shares onto a long/flat book: a FREE lot.
+                        lots.setdefault(tk, []).append(
+                            [q, 0.0, _next_seq()])
+                        qty[tk] = pos + q
+                    else:
+                        # F3 — rights against a SHORT: the engine
+                        # covers at the entry (realized, NO fee) and
+                        # the excess arrives as a FREE long (PM 0).
+                        excess = q - min(q, -pos)
+                        if excess > 1e-9:
+                            lots.setdefault(tk, []).append(
+                                [excess, 0.0, _next_seq()])
+                        qty[tk] = pos + q
                 continue
             if f > 0 and abs(qty.get(tk, 0.0)) > 1e-9:
+                # the same-ticker rebase (desdobramento/grupamento/
+                # bonificação): every lot of THIS ticker scales its
+                # qty, the fees stay the same money.
                 for lot in lots.get(tk, []):
                     lot[0] *= f
                 qty[tk] = qty.get(tk, 0.0) * f
@@ -2287,7 +2336,7 @@ def _fees_recognized(acc_txs: list[dict]) -> float:
         pos = qty.get(tk, 0.0)
         if typ == "buy":
             if pos >= -1e-9:
-                lots.setdefault(tk, []).append([q, fees])
+                lots.setdefault(tk, []).append([q, fees, _next_seq()])
             else:
                 covered = min(q, -pos)
                 fee_cov = fees * (covered / q) if q > 0 else fees
@@ -2295,7 +2344,7 @@ def _fees_recognized(acc_txs: list[dict]) -> float:
                 excess = q - covered
                 if excess > 1e-9:
                     lots.setdefault(tk, []).append(
-                        [excess, fees - fee_cov])
+                        [excess, fees - fee_cov, _next_seq()])
             qty[tk] = pos + q
         else:
             covered = min(q, max(pos, 0.0))
@@ -3089,6 +3138,12 @@ def intraday_report(scope: str) -> dict[str, Any]:
     bench_gain: dict[str, list[float]] = {n: [] for n in bench}
     bench_gain.update({n: [] for n in bench_flat})
     value_now = base_prev
+    # [v2.2.0.2] openai F10 — THE TWIN'S APPLIED BASE CLAMPS AT ZERO,
+    # exactly like the EOD walk's own `v = prev_val if (prev_val or
+    # 0.0) > 0 else 0.0`: a net-short/flat book applies NOTHING to the
+    # twin (the old negative base made the twin move INVERSE to the
+    # index — a read the EOD series and the new ⚠ note both call 0).
+    bench_base = max(base_prev, 0.0)
     for t in times:
         v = math.fsum(held[tk] * tk_ff[tk].get(t, prevs[tk])
                       for tk in tk_series)
@@ -3096,7 +3151,7 @@ def intraday_report(scope: str) -> dict[str, Any]:
         profit.append(round(v - base_prev, 2))
         for n in list(bench) + list(bench_flat):
             iv = bench_ff[n].get(t)
-            g = ((iv / bench_prev[n] - 1.0) * base_prev
+            g = ((iv / bench_prev[n] - 1.0) * bench_base
                  if iv else 0.0)
             bench_gain[n].append(round(g, 2))
 
@@ -3839,18 +3894,14 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
             if data and data[0].get("data"):
                 today_gain = round(float(data[0]["data"][-1]), 2)
                 today_date = str(rep.get("session_date"))
-            # the index twins' own final applied gains (the Diário's
-            # own "IBOV"/"S&P 500" datasets — flat twins read their
-            # honest zero; a dead twin has no dataset at all).
-            for ds in data[1:]:
-                lbl = str(ds.get("label") or "")
-                if not ds.get("data"):
-                    continue
-                v = round(float(ds["data"][-1]), 2)
-                if lbl.startswith("IBOV"):
-                    today_ibov = v
-                elif lbl.startswith("S&P 500"):
-                    today_sp = v
+            # [v2.2.0.2] openai F14 — THE RAW-INDEX TWIN FALLBACK IS
+            # GONE: the Diário's own "IBOV"/"S&P 500" datasets ride
+            # ^BVSP/^GSPC (the raw INDEXES — ^GSPC in DOLLARS, no FX),
+            # so serving them as the twins' tail reintroduced the exact
+            # definition mismatch the ETF rewrite removed. The twins'
+            # tail now comes from the SAME ETFs the history rides
+            # (BOVA11.SA/IVVB11.SA — the block after the EOD walk) or
+            # the point stays an honest gap.
     except Exception:
         today_gain = None
 
@@ -3997,8 +4048,14 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
                 # completed pregão (the same prev_val the EOD walk
                 # books against).
                 v = _val_at(labels[-1]) if labels else None
-                if v is None or v <= 0.0:
+                if v is None:
                     return None
+                # [v2.2.0.2] openai F10 — a NON-POSITIVE applied book
+                # reads 0.0 (nothing applied — the EOD walk's own
+                # clamp), NOT a gap: a None left the old intraday
+                # value in place, contradicting the flat-twin note.
+                if v <= 0.0:
+                    return 0.0
                 return round(v * (c / p - 1.0), 2)
 
             _tb = _etf_tail("BOVA11.SA")
@@ -4052,8 +4109,22 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
 
     year_total = (cums[-1] or 0.0) if cums else 0.0
     month_total = (m_cum[-1] or 0.0) if m_cum else 0.0
-    ibov_total = (ibov_cums[-1] or 0.0) if ibov_cums else 0.0
-    sp_total = (sp_cums[-1] or 0.0) if sp_cums else 0.0
+    # [v2.2.0.2] openai F13 — A MISSING TODAY POINT NEVER ZEROES THE
+    # TOTAL: `cums[-1] or 0.0` read the trailing None (today's live
+    # twin that could not answer) as a 0,00 acumulado and ERASED the
+    # year-to-date benchmark KPI on a single unavailable quote. The
+    # total now keeps the LAST VALID cumulative; today's missing
+    # point stays a gap on the chart.
+    def _last_valid(vals: list[Any]) -> float | None:
+        for v in reversed(vals):
+            if v is not None:
+                return float(v)
+        return None
+
+    ibov_total = (_last_valid(ibov_cums)
+                  if ibov_ok and ibov_cums else None)
+    sp_total = (_last_valid(sp_cums)
+                if sp_ok and sp_cums else None)
     # [v2.1.15.5] openai P2 #3 — the closed-pregão stats read the
     # EOD-ONLY gains: today's live tail rides the accumulated totals
     # but never counts as a closed positive/negative day, nor as the
@@ -4105,17 +4176,21 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
                     f"{len(eod_gains)} pregões com leitura; o pregão de "
                     "hoje ao vivo não conta até fechar."},
     ]
+    # [v2.2.0.2] openai F13 — the totals can now be None when every
+    # point (incl. today's) was a gap; the KPI reads "—" for that.
     mensal_kpis = [
-        {"label": "IBOV (ano)", "value": _sbrl(ibov_total) if ibov_ok
-         else "—", "tone": _tone(ibov_total) if ibov_ok else "zero",
+        {"label": "IBOV (ano)",
+         "value": (_sbrl(ibov_total) or "—") if ibov_ok else "—",
+         "tone": _tone(ibov_total) if (ibov_ok and ibov_total is not None) else "zero",
          "tooltip": ("O mesmo dinheiro do livro aplicado no IBOV "
                      "(BOVA11) no acumulado do ano — a leitura gêmea "
                      "do Diário, pregão a pregão."
                      if ibov_ok else
                      "Sem série de fechamento do BOVA11 — a curva "
                      "gêmea não entra nesta leitura.")},
-        {"label": "S&P 500 (ano)", "value": _sbrl(sp_total) if sp_ok
-         else "—", "tone": _tone(sp_total) if sp_ok else "zero",
+        {"label": "S&P 500 (ano)",
+         "value": (_sbrl(sp_total) or "—") if sp_ok else "—",
+         "tone": _tone(sp_total) if (sp_ok and sp_total is not None) else "zero",
          "tooltip": ("O mesmo dinheiro do livro aplicado no S&P 500 "
                      "(IVVB11) no acumulado do ano — a leitura gêmea "
                      "do Diário, pregão a pregão."

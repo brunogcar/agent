@@ -100,7 +100,8 @@ def roe_history(company: str, date_from: str, date_to: str) -> list[dict]:
 
     Returns:
         List of {"date", "roe", "ttm_earnings", "pl"} sorted oldest-first.
-        Entries with None ROE (negative earnings/equity, missing data) are
+        Entries with None ROE (negative equity or missing data — a
+        negative-earnings book now CARRIES its real negative ROE) are
         included with roe=None so charts show gaps.
     """
     # Get TTM earnings periods (quarterly step function)

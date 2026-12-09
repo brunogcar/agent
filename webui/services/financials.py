@@ -69,6 +69,29 @@ _ANNUAL_PERIODS = 10
 _QUARTERLY_PERIODS = 8
 
 
+def _rf_paragraph_lines(text: str) -> list[str]:
+    """[v2.2.0.2] A paragraph folded into readable lines: split on
+    sentence boundaries (. ; : followed by a space+capital or a number)
+    — conservative (never breaks numbers/abbreviations); each entry
+    renders as its own wrapped .rf-line div. A single-line list when
+    nothing splits."""
+    if not text:
+        return ["—"]
+    out: list[str] = []
+    buf: list[str] = []
+    words = text.split(" ")
+    for i, w in enumerate(words):
+        buf.append(w)
+        if w.endswith((".", ";")) and i + 1 < len(words) \
+                and (words[i + 1][:1].isupper() or words[i + 1][:1].isdigit()):
+            out.append(" ".join(buf))
+            buf = []
+    if buf:
+        out.append(" ".join(buf))
+    return out or [text]
+
+
+
 class FinancialsService:
     """Financial data service — wraps financials modes directly."""
 
@@ -1036,7 +1059,14 @@ class FinancialsService:
             elif detail and detail != "—":
                 # Fallback (no keyed statements / plain rows): the full
                 # text still rides — as a wrapped detail cell now.
-                cell = {"text": detail}
+                # [v2.2.0.2] the user's report ("just one huge 1 line
+                # that breaks the table"): the per-year reads arrive
+                # SEMICOLON-separated ("; " between exercises), so the
+                # cell now folds each exercise onto its OWN wrapped
+                # line instead of shipping one 400-char string that
+                # forces the section's horizontal scroll.
+                cell = {"lines": [seg.strip()
+                                  for seg in detail.split("; ") if seg.strip()]}
                 if why:
                     cell["tooltip"] = why
             else:
@@ -1076,7 +1106,14 @@ class FinancialsService:
                 "código na taxonomia, não de erro contábil."
             ),
             "columns": ["Verificação", "O que confere", "Por que pode divergir"],
-            "rows": [[lbl, what, why] for lbl, what, why in self._RF_EXPLAIN],
+            # [v2.2.0.2] the user's report (the three long texts "are
+            # just one lines"): the paragraphs ride the wrapped
+            # lines-cell (each sentence its own block, the cell wraps)
+            # — the table no longer needs its horizontal scrollbar.
+            "rows": [[lbl,
+                      {"lines": _rf_paragraph_lines(what)},
+                      {"lines": _rf_paragraph_lines(why)}]
+                     for lbl, what, why in self._RF_EXPLAIN],
             "formats": {},
             "collapsed": True,
         })

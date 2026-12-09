@@ -2845,16 +2845,20 @@ class TestV21155LiveHistory:
         # a prior book value (None — the book opened ON the first
         # label, so _val_at has nothing before it); 12-02: +1% over
         # the book's 1.000 → +10; 12-03: −1/101 × 1.050 → −10,4;
-        # 12-04: +2% × 1.020 → +20,4; today: the Diário's own twin
-        # (base 1.040 × +1%) → +10,4
+        # 12-04: +2% × 1.020 → +20,4; today: the twin tail reads the
+        # SAME ETF the history rides — and this vector serves NO
+        # BOVA11.SA intraday series, so today is an honest GAP
+        # ([v2.2.0.2] openai F14: the raw ^BVSP tail no longer serves
+        # as a stand-in; the point stays None instead of changing
+        # instrument on its last day).
         m = rep["month_series"]
-        assert m["ibov_gain"] == [None, 10.0, -10.4, 20.4, 10.4]
-        assert m["ibov_cum"] == [None, 10.0, -0.4, 20.0, 30.4]
-        # the twin notes ride the MENSAL pane only (the dead twin is
-        # named where its curve lives)
-        assert not any("IVVB11" in n for n in rep["notes"])
-        assert any("IVVB11" in n for n in rep["mensal_notes"])
-        assert rep["today_live"]["ibov"] == 10.4
+        assert m["ibov_gain"] == [None, 10.0, -10.4, 20.4, None]
+        # [v2.2.0.2] openai F13 — the trailing gap never ZEROES the
+        # accumulated KPI: the twin's total keeps the last valid 20,0.
+        assert m["ibov_cum"] == [None, 10.0, -0.4, 20.0, None]
+        assert rep["today_live"]["ibov"] is None
+        mk = {k["label"]: k for k in rep["mensal_kpis"]}
+        assert mk["IBOV (ano)"]["value"] == "+R$ 20,00"
         pp._LIVEHIST_MEMO.clear()
 
     def test_the_twin_books_the_carried_books_first_session(self, svc,
@@ -3668,3 +3672,96 @@ class TestV2201AuditLedger:
         assert rep["ledger"][0]["balance_br"] == saldo_kpi
         # 500 − 300 + (5 × 35) = 375
         assert saldo_kpi == "R$ 375,00"
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.0.2] openai F3/F9/F11 — the fee mirror's corp-action parity
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2202FeesCorpParity:
+    """openai's v2.2.0.1 review, the three corp-action defects — the
+    fee-side mirror must follow the replay engine exactly."""
+
+    def _fees(self):
+        from webui.services.portfolio_perf import _fees_recognized
+        return _fees_recognized
+
+    def test_rights_against_short_then_buy(self):
+        """F3 — short 10, receive 10 RIGHTS, then BUY 10: the engine is
+        FLAT after the rights (the excess opens a free long) and the
+        buy opens a NEW long lot (fee capitalized, NOT recognized)."""
+        f = self._fees()
+        txs = [
+            {"id": "1", "seq": 1, "created_at": "2026-01-01T10:00:00",
+             "date": "2026-01-05", "type": "sell", "ticker": "PETR4",
+             "quantity": 10, "price": 40.0, "fees": 1.0},
+            {"id": "2", "seq": 2, "created_at": "2026-01-01T10:00:01",
+             "date": "2026-01-10", "type": "corp", "ticker": "PETR4",
+             "action": "rights", "factor": 1.0, "quantity": 10},
+            {"id": "3", "seq": 3, "created_at": "2026-01-01T10:00:02",
+             "date": "2026-01-15", "type": "buy", "ticker": "PETR4",
+             "quantity": 10, "price": 38.0, "fees": 2.0},
+            {"id": "4", "seq": 4, "created_at": "2026-01-01T10:00:03",
+             "date": "2026-01-20", "type": "sell", "ticker": "PETR4",
+             "quantity": 10, "price": 39.0, "fees": 1.5},
+        ]
+        # The engine: the 10 rights COVER the 10-short exactly
+        # (covered × pm realizes, no fee) → the book is FLAT; the
+        # Jan-15 buy opens a NEW LONG LOT (its fee capitalized in the
+        # PM); the Jan-20 sell consumes that whole lot → the buy's
+        # fee IS recognized. Recognized = sell fees 1.0 + 1.5 + the
+        # consumed buy fee 2.0 = 4.5 (the old mirror kept the
+        # position SHORT after the rights and charged the buy as a
+        # short-cover — the divergence openai F3 named).
+        out = f(txs)
+        assert out == 4.5
+
+    def test_inplit_destination_lots_not_rebased(self):
+        """F11 — source 10 shares @ factor 0.5 migrate into a
+        destination that ALREADY holds 20: the engine produces 25
+        (20 + 10×0.5); the mirror must not rebase the destination's
+        existing lots (the old fall-through scaled ALL of them)."""
+        f = self._fees()
+        txs = [
+            {"id": "1", "seq": 1, "created_at": "2026-01-01T10:00:00",
+             "date": "2026-01-05", "type": "buy", "ticker": "RAIZ4",
+             "quantity": 10, "price": 30.0, "fees": 1.0},
+            {"id": "2", "seq": 2, "created_at": "2026-01-01T10:00:01",
+             "date": "2026-01-06", "type": "buy", "ticker": "RAIZ55",
+             "quantity": 20, "price": 60.0, "fees": 2.0},
+            {"id": "3", "seq": 3, "created_at": "2026-01-01T10:00:02",
+             "date": "2026-01-10", "type": "corp", "ticker": "RAIZ4",
+             "action": "inplit", "factor": 0.5, "new_ticker": "RAIZ55"},
+            {"id": "4", "seq": 4, "created_at": "2026-01-01T10:00:03",
+             "date": "2026-01-20", "type": "sell", "ticker": "RAIZ55",
+             "quantity": 25, "price": 65.0, "fees": 1.0},
+        ]
+        # The engine: RAIZ4 10 → 5 @ factor 0.5 migrates; RAIZ55 holds
+        # 20 + 5 = 25. The sell of 25 consumes EVERYTHING. The fee
+        # side: the source lot (10 @ fee 1.0) rebases to 5 shares
+        # carrying its full R$ 1.0; the destination's 20 carry 2.0 —
+        # all consumed = 3.0 + the sell fee 1.0 = 4.0.
+        assert f(txs) == 4.0
+
+    def test_inplit_merge_preserves_acquisition_order(self):
+        """F9 — the source bought FIRST (higher fee) must consume FIFO
+        before the destination's later lot."""
+        f = self._fees()
+        txs = [
+            {"id": "1", "seq": 1, "created_at": "2026-01-01T10:00:00",
+             "date": "2026-01-05", "type": "buy", "ticker": "RAIZ4",
+             "quantity": 10, "price": 30.0, "fees": 10.0},
+            {"id": "2", "seq": 2, "created_at": "2026-01-01T10:00:01",
+             "date": "2026-01-06", "type": "buy", "ticker": "RAIZ55",
+             "quantity": 10, "price": 60.0, "fees": 2.0},
+            {"id": "3", "seq": 3, "created_at": "2026-01-01T10:00:02",
+             "date": "2026-01-10", "type": "corp", "ticker": "RAIZ4",
+             "action": "inplit", "factor": 1.0, "new_ticker": "RAIZ55"},
+            {"id": "4", "seq": 4, "created_at": "2026-01-01T10:00:03",
+             "date": "2026-01-20", "type": "sell", "ticker": "RAIZ55",
+             "quantity": 10, "price": 65.0, "fees": 0.0},
+        ]
+        # FIFO must consume the OLDER source lot first: the full
+        # R$ 10.0 fee recognized (the old code consumed the
+        # destination's 2.0).
+        assert f(txs) == 10.0

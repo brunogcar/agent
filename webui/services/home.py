@@ -381,6 +381,77 @@ _COTAHIST_CARDS: tuple[tuple[str, str], ...] = _CARD_CATALOG[2:]
 # names the kind (2=ação, 12=FII, 14=ETF, 34/35/36=BDR).
 _KIND_BY_BDI = {2: "Ação", 12: "FII", 14: "ETF", 34: "BDR", 35: "BDR", 36: "BDR"}
 
+# [v2.2.0.2] THE DIGEST'S ASSET KINDS (the user's ask: "add a config to
+# select what kind of asset to show, if its BDR, regular B3 assets,
+# UNITs, etc") — the 🕰️ O que mudou / 📈 Os maiores do dia movers read
+# the same BDI vocabulary the ranking cards do, with the ticker's
+# ending digits as the fallback (bdi first: Ação 2 · FII 12 · ETF 14 ·
+# BDR 34-36; suffix then: 32-39 = BDR, 11/12 = unit, 3-10 = ação).
+_DIGEST_KINDS = ("acao", "fii", "etf", "unit", "bdr")
+_DIGEST_KIND_LABELS = {"acao": "Ações B3", "fii": "FIIs",
+                       "etf": "ETFs", "unit": "UNITs", "bdr": "BDRs"}
+
+
+def _digest_kind(ticker: str, bdi_code: Any) -> str:
+    try:
+        b = int(bdi_code or 0)
+    except (TypeError, ValueError):
+        b = 0
+    if b == 2:
+        return "acao"
+    if b == 12:
+        return "fii"
+    if b == 14:
+        return "etf"
+    if b in (34, 35, 36):
+        return "bdr"
+    t = (ticker or "").strip().upper()
+    suf = t[-2:] if len(t) >= 2 else ""
+    if suf.isdigit():
+        n = int(suf)
+        if 32 <= n <= 39:
+            return "bdr"
+        if n in (11, 12):
+            return "unit"
+        if 3 <= n <= 10:
+            return "acao"
+    return "acao"
+
+
+def _bdi_of(snap: dict, ticker: str) -> Any:
+    """The snapshot row's bdi_code for a ticker (None when absent)."""
+    for r in (snap or {}).get("symbols") or []:
+        if str(r.get("ticker") or "") == ticker:
+            return r.get("bdi_code")
+    return None
+
+
+def _dpa_digest_br(v: float) -> str:
+    """[v2.2.0.2] the ✅ Pagamentos read — 2 decimals (4 under R$ 0,10,
+    the real sub-centavo DPA rates), the trailing zeros trimmed: the
+    old 6-decimal float artifact read "R$ 0,060001"."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return "R$ 0,00"
+    dec = 4 if 0 < v < 0.10 else 2
+    txt = fmt_num(v, decimals=dec)
+    if "," in txt:
+        while txt.endswith("0") and dec > 2:
+            txt = txt[:-1]
+            dec -= 1
+    return "R$ " + txt
+
+
+def _dpa_chip_for(v: float) -> dict | None:
+    """The DPA ladder's own color on a per-share rate (the user's
+    "apply color scheme to tickers, and DPA, etc" ask)."""
+    try:
+        from skills._colors.dpa import dpa_range_color
+        return dpa_range_color(float(v))
+    except Exception:
+        return None
+
 from webui.services.settings import settings_service
 
 
@@ -2255,6 +2326,21 @@ class HomeService:
             if not complete:
                 sub += " · cotação incompleta"
             card["subtitle"] = sub
+            # [v2.2.0.2] THE 🔥 HEATMAP, PER ⭐ CARTEIRA (the roadmap
+            # item: "Painel card: dividends year×month heatmap … but
+            # per ⭐ Carteiras"): the account's own proventos year×month
+            # grid rides the card — the seasonality question answered
+            # on the Painel itself, one grid per starred account. The
+            # offline walk (no network self-heal), the report's own
+            # payment-date/cash-truth convention.
+            try:
+                from webui.services.portfolio_provents import \
+                    proventos_report as _prov_rep
+                _pr = _prov_rep(f"account:{aid}", offline=True)
+                if _pr.get("ok") and (_pr.get("heatmap") or {}).get("years"):
+                    card["heatmap"] = _pr["heatmap"]
+            except Exception:
+                pass
             out.append(card)
         return out
 
@@ -3512,6 +3598,32 @@ class HomeService:
                                f"(≤ {fmt_num(thr_n)}%)")
                 if not fired:
                     continue
+                # [v2.2.0.2] openai's v2.1.13 P2, the FULL VERSION —
+                # THE STALE-SOURCE MARKING: a fired rule whose SOURCE
+                # is old (the metric's own ref-date) carries its own ⚠️
+                # state instead of a clean fire. A quote reads daily
+                # (stale after 5 calendar days); the macro series read
+                # monthly (stale after 45) — a fired rule from a
+                # month-old sync never reads like today's market read.
+                stale_days = 0
+                try:
+                    if len(as_of) >= 10:
+                        _d = date.fromisoformat(as_of[:10])
+                        stale_days = (date.today() - _d).days
+                except ValueError:
+                    stale_days = 0
+                stale_after = 5 if metric.startswith("quote:") else 45
+                if stale_days > stale_after:
+                    items.append({
+                        "flag": "⚠️", "code": label,
+                        "value_br": fmt_num(last) + (unit if unit else ""),
+                        "due_br": why + " — FONTE desatualizada há "
+                            + str(stale_days) + " dias (ref "
+                            + _fmt_date(as_of) + "); sincronize antes de "
+                            "confiar no disparo.",
+                        "sort": (1, label),
+                    })
+                    continue
                 items.append({
                     "flag": "🌐", "code": label,
                     "value_br": fmt_num(last) + (unit if unit else ""),
@@ -3982,10 +4094,15 @@ class HomeService:
                 groups.append({
                     "flag": "✅", "title": "Pagamentos na janela",
                     "note": "conferir se caíram na conta",
+                    # [v2.2.0.2] the user's report ("GRND3 R$ 0,060001"):
+                    # the per-share DPA carried SIX decimals of float
+                    # artifact — the read is now 2 decimals (4 when the
+                    # value is under R$ 0,10, the real sub-centavo
+                    # rates) with the trailing zeros trimmed, and the
+                    # value wears the DPA ladder's own color chip.
                     "items": [{"code": tk,
-                               "value_br": "R$ " + fmt_num(
-                                   float(r), decimals=6
-                                   if float(r) < 1 else 4),
+                               "value_br": _dpa_digest_br(float(r)),
+                               "chip": _dpa_chip_for(float(r)),
                                "due_br": _fmt_date(pd_)}
                               for pd_, tk, r, _t in pay_in[:5]]
                               + ([{"more": len(pay_in) - 5}]
@@ -4049,11 +4166,30 @@ class HomeService:
                     movers.append((abs(c / p - 1.0), c / p - 1.0,
                                     str(r.get("ticker") or "")))
                 movers.sort(reverse=True)
+                # [v2.2.0.2] THE ASSET-KIND FILTER (the user's ask: "it
+                # keeps showing me things with 11 ending like RZNE11 …
+                # add a config to select what kind of asset to show"):
+                # the kinds ride painel.digest_types (⚙️ Gerenciar
+                # Painel → 🕰️ O que mudou; default = everything) and
+                # the mover row classifies by the snapshot's own
+                # bdi_code first (Ação 2 · FII 12 · ETF 14 · BDR
+                # 34-36), the ticker's ending digits as the fallback.
+                try:
+                    _kinds = set((settings_service().get(
+                        "painel.digest_types") or [])
+                        or _DIGEST_KINDS)
+                except Exception:
+                    _kinds = set(_DIGEST_KINDS)
+                movers = [m for m in movers
+                          if _digest_kind(m[2], _bdi_of(snap, m[2]))
+                          in _kinds]
                 if movers[:3]:
                     groups.append({
                         "flag": "📈", "title": "Os maiores do dia",
                         "note": "variação vs fechamento anterior",
                         "items": [{"code": tk,
+                                   "kind": _digest_kind(
+                                       tk, _bdi_of(snap, tk)),
                                    "value_br": fmt_pct(var),
                                    "due_br": ""}
                                   for _a, var, tk in movers[:3]],

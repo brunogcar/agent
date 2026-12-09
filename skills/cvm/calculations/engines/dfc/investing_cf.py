@@ -143,21 +143,28 @@ def _get_itr_investing_cf(company: str) -> dict[str, dict]:
 
 
 @engine_cached
-def investing_cf_at(company: str, date: str) -> float | None:
-    """Get trailing twelve months FCI ending at or before date.
+def investing_cf_at_period(company: str, date: str) -> tuple[float | None, str | None]:
+    """[v2.2.0.2] openai F8 — the ALIGNED twin of investing_cf_at: returns
+    (value, resolved_period_end). The value is identical; the second
+    element names the period the number actually ends at (the ITR
+    period-end, or the DFP year's date), so the FCF family can refuse
+    to sum two components that resolved to DIFFERENT periods (one
+    side's data gap used to blend Q2 with Q1 silently).
+
+    Get trailing twelve months FCI ending at or before date.
 
     Args:
         company: Ticker, name, or CNPJ.
         date: YYYY-MM-DD.
 
     Returns:
-        TTM FCI in BRL (typically negative), or None if data not available.
+        (TTM FCI in BRL (typically negative), or None if data not available.
     """
     dfp = _get_dfp_investing_cf(company)
     itr = _get_itr_investing_cf(company)
 
     if not itr and not dfp:
-        return None
+        return None, None
 
     # Find the most recent ITR period <= date
     itr_dates = sorted([d for d in itr.keys() if d <= date], reverse=True)
@@ -165,8 +172,8 @@ def investing_cf_at(company: str, date: str) -> float | None:
         # No ITR data before this date -- try DFP annual
         dfp_years = sorted([y for y in dfp.keys() if dfp[y]["date"] <= date], reverse=True)
         if dfp_years:
-            return dfp[dfp_years[0]]["value"]
-        return None
+            return dfp[dfp_years[0]]["value"], dfp[dfp_years[0]]["date"]
+        return None, None
 
     current_itr_date = itr_dates[0]
     current = itr[current_itr_date]
@@ -187,15 +194,33 @@ def investing_cf_at(company: str, date: str) -> float | None:
     if prior_itr_date and prior_dfp:
         # TTM = DFP_prior_year - ITR_prior_year_same_period + ITR_current_period
         ttm = prior_dfp["value"] - itr[prior_itr_date]["value"] + current["value"]
-        return ttm
+        return ttm, current_itr_date
     elif prior_dfp and not prior_itr_date:
         # No ITR for prior year same period -- use DFP directly as approximation
-        return prior_dfp["value"]
+        return prior_dfp["value"], prior_dfp["date"]
     elif current and not prior_dfp:
         # No DFP for prior year -- can't derive TTM
-        return None
+        return None, None
     else:
-        return None
+        return None, None
+
+
+@engine_cached
+def investing_cf_at(company: str, date: str) -> float | None:
+    """Get trailing twelve months FCI ending at or before date.
+
+    [v2.2.0.2] A thin wrapper over investing_cf_at_period (the value alone —
+    the historical public contract; the resolved period rides the
+    _period twin for the alignment-aware FCF family).
+
+    Args:
+        company: Ticker, name, or CNPJ.
+        date: YYYY-MM-DD.
+
+    Returns:
+        TTM FCI in BRL (typically negative), or None if data not available.
+    """
+    return investing_cf_at_period(company, date)[0]
 
 
 @engine_cached

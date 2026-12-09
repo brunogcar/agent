@@ -42,8 +42,10 @@ def operating_margin_at(company: str, date: str) -> float | None:
 
     Returns:
         Operating Margin as a fraction (0.25 = 25%), or None if:
-        - EBIT is None or <= 0 (operating losses -- margin meaningless)
+        - EBIT is None (no statement data)
         - revenue is None or <= 0 (zero revenue)
+        [v2.2.0.1] a NEGATIVE operating margin is a real read now
+        (operating losses — the sign carries).
     """
     ebit = ebit_at(company, date)
     # [v2.2.0.1] sign-carrying fix (see roe.py's note) -- negative EBIT
