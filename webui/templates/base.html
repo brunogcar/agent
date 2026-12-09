@@ -47,6 +47,12 @@ options opening tabs" round):
     Histórico com os anos de PREJUÍZO na distribuição + amostra
     mínima + guarda de evento corporativo + a linha quebrando no
     mês sem dado + a data da leitura + UM convencional de percentil.
+  - ?v=151 (app.js/app.css — the v2.2.0.3 round: THE SIDE-PANEL +
+    LIGHT-RAMP + DIAS-SCALE round — the ⚙️ topbar door + the four-section
+    right panel (sync · global · manage · log, subsection chips), the
+    residual-scrollbar kill, the fluxo 1M/tall/sign-cells, the Últimas
+    heat + P/C traffic light + collapsibles, the cadeia/posições light
+    ramp, the dias.png 18-step scale).
   - ?v=150 (app.js/app.css — the v2.2.0.2 round: THE RED-FLAGS-FOLD +
     CONFIG-MOVES + INDICES round — the tied-median/WCAG heat ramp, the
     pill-column shrink-to-fit, the 📖 Livro's pager, the thesis
@@ -597,7 +603,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=150">
+  <link rel="stylesheet" href="/static/css/app.css?v=151">
 </head>
 <body>
   <div class="app-shell">
@@ -667,12 +673,19 @@ options opening tabs" round):
                       onclick="document.cookie='webui_locale=en-US;path=/;max-age=31536000'; location.reload();">English (US)</button>
             </div>
           </div>
-          {# [v1.20] System log — opens the right drawer (the terminal tail
-             made visible: requests, sync jobs, errors). The red badge
-             counts UNSEEN error-level entries while closed. #}
+          {# [v2.2.0.3] THE SIDE PANEL DOOR — the user's SD.Next ask: the
+             📜 Log do sistema position in the topbar becomes a ⚙️
+             Configurações button (not a settings page — the ENTRY that
+             opens the right side panel; openai's study: "the 🗄️
+             management surfaces one interaction grammar"). The four
+             sections live in the panel: 🔄 Sincronização · 🛠️ Global ·
+             🔧 Gerenciar Painel · 📜 Log do sistema. The unseen-ERROR
+             badge from the old 📜 button rides the ⚙️ (the log's own
+             signal — SD.Next's error-count badge on the console
+             button, logMonitor.ts). #}
           <div class="syslog-switcher">
-            <button class="icon-btn syslog-toggle" id="syslog-toggle"
-                    aria-label="{{ t('logs.title') }}" title="{{ t('logs.title') }}">📜
+            <button class="icon-btn syslog-toggle" id="sidepanel-toggle"
+                    aria-label="{{ t('nav.settings') }}" title="{{ t('nav.settings') }} — painel lateral">⚙️
               <span class="syslog-badge" id="syslog-badge" hidden></span>
             </button>
           </div>
@@ -711,43 +724,149 @@ options opening tabs" round):
     </main>
   </div>
 
-  {# ── [v1.20] System log drawer — on EVERY page (base.html), fed by
-     GET /api/webui/logs/stream (SSE: one snapshot + ~1s batches).
-     initSyslogDrawer() in app.js owns the open/close + EventSource
-     lifecycle (connected only while open), the level filter pills, the
-     pause button and the unseen-error badge. #}
-  <div class="syslog-scrim" id="syslog-scrim" hidden></div>
-  <aside class="syslog-drawer" id="syslog-drawer" role="region"
-         aria-label="{{ t('logs.title') }}">
-    <div class="syslog-head">
-      <div class="syslog-head-row">
-        <span class="syslog-title">📜 {{ t('logs.title') }}</span>
-        <span class="syslog-state" id="syslog-state" title="{{ t('logs.live') }}"></span>
-        <span class="syslog-spacer"></span>
-        <button class="syslog-icon-btn" id="syslog-pause" aria-label="{{ t('logs.pause') }}"
-                title="{{ t('logs.pause') }}">⏸</button>
-        <button class="syslog-icon-btn" id="syslog-clear" aria-label="{{ t('logs.clear') }}"
-                title="{{ t('logs.clear') }}">🧹</button>
-        <button class="syslog-icon-btn" id="syslog-close" aria-label="{{ t('common.close') }}"
-                title="{{ t('common.close') }}">✕</button>
-      </div>
-      <div class="syslog-filters" id="syslog-filters" role="group" aria-label="{{ t('logs.filter_label') }}">
-        {# [v1.28.1] HTTP/App join the level pills — the drawer now also
-           carries the terminal tail (ratios progress, [webui] notes),
-           so a source filter keeps the request lines findable. #}
-        <button class="syslog-pill is-active" data-filter="all">{{ t('logs.filter_all') }}</button>
-        <button class="syslog-pill" data-filter="http">{{ t('logs.filter_http') }}</button>
-        <button class="syslog-pill" data-filter="app">{{ t('logs.filter_app') }}</button>
-        <button class="syslog-pill" data-filter="warning">{{ t('logs.filter_warning') }}</button>
-        <button class="syslog-pill" data-filter="error">{{ t('logs.filter_error') }}</button>
-      </div>
+  {# ── [v2.2.0.3] THE RIGHT SIDE PANEL — the user's SD.Next ask (the
+     vladmandic/sdnext settings tab family read by the four reviews:
+     one vertical section rail + one body, every management surface
+     under ONE interaction grammar). The 📜 drawer of [v1.20] MOVED IN
+     as the panel's fourth section (initSyslogDrawer still owns the
+     SSE lifecycle + the error badge — now connected while the LOG
+     section is active, the 15s badge poll otherwise). The other three
+     sections render client-side on demand:
+       🔄 Sincronização — the freshness table (GET /api/webui/sync/status
+           HTML) + Sincronizar tudo / Forçar (the delegated .sync-btn
+           listener already owns the buttons wherever they land);
+       🛠️ Global — the settings form (GET /api/webui/settings), one
+           SECTION AT A TIME (the user's subsection ask — SD.Next's
+           vertical tab), the search still greps EVERY section, the
+           dirty rows + savebar still PUT the patch;
+       🔧 Gerenciar Painel — the widget manager (initHomeManage renders
+           the same body into the panel; subsection chips filter the
+           families), available on EVERY page now;
+       📜 Log do sistema — the old drawer, whole.
+     initSidePanel() in app.js owns the open/close (scrim + ESC + the
+     page-scroll lock + focus restore), the rail's active section and
+     the localStorage persistence (deepseek: the theme/locale
+     pattern); openai's rule holds — closing the panel never cancels a
+     background job (sync runs server-side; the log degrades to poll). #}
+  <div class="sidepanel-scrim" id="sidepanel-scrim" hidden></div>
+  <aside class="side-panel" id="side-panel" role="region"
+         aria-label="{{ t('nav.settings') }} — painel lateral">
+    <div class="side-panel-head">
+      <span class="side-panel-title" id="side-panel-title">{{ t('nav.settings') }}</span>
+      <button class="syslog-icon-btn" id="sidepanel-close" aria-label="{{ t('common.close') }}"
+              title="{{ t('common.close') }}">✕</button>
     </div>
-    <div class="syslog-list" id="syslog-list" data-filter="all">
-      <div class="syslog-empty">{{ t('logs.empty') }}</div>
-    </div>
-    <div class="syslog-foot">
-      <span id="syslog-count">—</span>
-      <button class="syslog-jump" id="syslog-jump" hidden>↓ {{ t('logs.new_entries') }}</button>
+    <div class="side-panel-frame">
+      <nav class="side-panel-nav" id="side-panel-nav" role="tablist"
+           aria-label="Seções do painel">
+        <button type="button" class="sp-nav-btn is-active" data-sp-sec="sync"
+                role="tab" aria-selected="true" id="sp-tab-sync"
+                aria-controls="sp-sec-sync">🔄<span>Sincronização</span></button>
+        <button type="button" class="sp-nav-btn" data-sp-sec="global"
+                role="tab" aria-selected="false" id="sp-tab-global"
+                aria-controls="sp-sec-global">🛠️<span>Global</span></button>
+        <button type="button" class="sp-nav-btn" data-sp-sec="manage"
+                role="tab" aria-selected="false" id="sp-tab-manage"
+                aria-controls="sp-sec-manage">🔧<span>Gerenciar Painel</span></button>
+        <button type="button" class="sp-nav-btn" data-sp-sec="log"
+                role="tab" aria-selected="false" id="sp-tab-log"
+                aria-controls="sp-sec-log">📜<span>Log do sistema</span></button>
+      </nav>
+      <div class="side-panel-body">
+
+        {# ── 🔄 Sincronização (client-rendered by initSidePanel: the
+           freshness table lands here) ── #}
+        <section class="sp-section" id="sp-sec-sync" role="tabpanel"
+                 aria-labelledby="sp-tab-sync">
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>🔄 Sincronização</span>
+              <span class="muted sp-hint" id="sp-sync-hint">carregando…</span>
+            </div>
+            <div class="sp-actions">
+              <button type="button" class="settings-btn sync-all-btn">Sincronizar tudo</button>
+              <button type="button" class="settings-btn sync-all-btn" data-force="1"
+                      title="Baixar TODAS as fontes agora, mesmo as atualizadas">Forçar</button>
+            </div>
+          </div>
+          <div class="sp-scroll" id="sp-sync-holder">
+            <div class="loading">Carregando fontes…</div>
+          </div>
+          <p class="muted sp-note">
+            O painel completo — log ao vivo e histórico — está na página
+            <a href="/webui/sync">Sincronização</a>.
+          </p>
+        </section>
+
+        {# ── 🛠️ Global (client-rendered: the settings form, one schema
+           section at a time + the cross-section search) ── #}
+        <section class="sp-section" id="sp-sec-global" role="tabpanel"
+                 aria-labelledby="sp-tab-global" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row"><span>🛠️ Global</span></div>
+            <input type="search" class="settings-search" id="sp-settings-search"
+                   placeholder="Buscar em todas as seções…"
+                   aria-label="Buscar configurações" autocomplete="off">
+            <nav class="sp-subsec-row" id="sp-settings-subsecs"
+                 aria-label="Seções das configurações"></nav>
+          </div>
+          <div class="sp-scroll" id="sp-settings-root">
+            <div class="loading">Carregando configurações…</div>
+          </div>
+          <div class="settings-no-match" id="sp-settings-no-match" hidden>
+            Nenhuma configuração encontrada.
+          </div>
+        </section>
+
+        {# ── 🔧 Gerenciar Painel (initHomeManage renders the same body
+           here; the subsection chips filter the families) ── #}
+        <section class="sp-section" id="sp-sec-manage" role="tabpanel"
+                 aria-labelledby="sp-tab-manage" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>🔧 Gerenciar Painel</span>
+              <span class="cart-modal-msg" id="home-manage-msg-panel"></span>
+            </div>
+            <nav class="sp-subsec-row" id="sp-manage-subsecs"
+                 aria-label="Famílias de widgets"></nav>
+          </div>
+          <div class="sp-scroll" id="sp-manage-body" data-hm-body></div>
+        </section>
+
+        {# ── 📜 Log do sistema (the old [v1.20] drawer, whole — the
+           ids live on so initSyslogDrawer keeps its machinery) ── #}
+        <section class="sp-section" id="sp-sec-log" role="tabpanel"
+                 aria-labelledby="sp-tab-log" hidden>
+          <div class="syslog-head">
+            <div class="syslog-head-row">
+              <span class="syslog-state" id="syslog-state" title="{{ t('logs.live') }}"></span>
+              <span class="syslog-spacer"></span>
+              <button class="syslog-icon-btn" id="syslog-pause" aria-label="{{ t('logs.pause') }}"
+                      title="{{ t('logs.pause') }}">⏸</button>
+              <button class="syslog-icon-btn" id="syslog-clear" aria-label="{{ t('logs.clear') }}"
+                      title="{{ t('logs.clear') }}">🧹</button>
+            </div>
+            <div class="syslog-filters" id="syslog-filters" role="group" aria-label="{{ t('logs.filter_label') }}">
+              {# [v1.28.1] HTTP/App join the level pills — the drawer now also
+                 carries the terminal tail (ratios progress, [webui] notes),
+                 so a source filter keeps the request lines findable. #}
+              <button class="syslog-pill is-active" data-filter="all">{{ t('logs.filter_all') }}</button>
+              <button class="syslog-pill" data-filter="http">{{ t('logs.filter_http') }}</button>
+              <button class="syslog-pill" data-filter="app">{{ t('logs.filter_app') }}</button>
+              <button class="syslog-pill" data-filter="warning">{{ t('logs.filter_warning') }}</button>
+              <button class="syslog-pill" data-filter="error">{{ t('logs.filter_error') }}</button>
+            </div>
+          </div>
+          <div class="syslog-list" id="syslog-list" data-filter="all">
+            <div class="syslog-empty">{{ t('logs.empty') }}</div>
+          </div>
+          <div class="syslog-foot">
+            <span id="syslog-count">—</span>
+            <button class="syslog-jump" id="syslog-jump" hidden>↓ {{ t('logs.new_entries') }}</button>
+          </div>
+        </section>
+
+      </div>
     </div>
   </aside>
 
@@ -759,6 +878,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=150"></script>
+  <script src="/static/js/app.js?v=151"></script>
 </body>
 </html>

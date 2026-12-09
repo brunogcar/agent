@@ -209,7 +209,8 @@ def _line_ds(label: str, data: list[Any], color: str) -> dict[str, Any]:
 def _range_chart(title: str, datasets: list[dict[str, Any]],
                  labels: list[str], y_title: str = "R$ mi",
                  description: str = "", chart_type: str = "bar",
-                 stacked: bool = False) -> dict:
+                 stacked: bool = False, range_default: str | None = None,
+                 chart_height: int | None = None) -> dict:
     """Chart over ISO date labels + the client-side range bar (v1.7.2).
 
     [v1.13 fix1] ``stacked=True`` ships ``x/y.stacked`` — one column
@@ -217,6 +218,9 @@ def _range_chart(title: str, datasets: list[dict[str, Any]],
     above zero and the negatives below, so the column's net height is
     the day's total). renderValChart has honored server stacked flags
     since v1.6 fix1 — no client change needed.
+    [v2.2.0.3] ``range_default`` names the range bar's INITIAL slice
+    (the fluxo chart boots at 1M — the user's ask) and
+    ``chart_height`` sets the canvas height in px (the 1.5× ask).
     """
     y_scale: dict[str, Any] = {"title": {"display": True, "text": y_title}}
     if stacked:
@@ -231,7 +235,26 @@ def _range_chart(title: str, datasets: list[dict[str, Any]],
     }
     sec = chart_section(title, cd, description=description)
     sec["price_range_selector"] = True   # client-side range bar
+    if range_default:
+        sec["range_default"] = range_default
+    if chart_height:
+        sec["chart_height"] = chart_height
     return sec
+
+
+def _sign_cell(v: float | None) -> Any:
+    """[v2.2.0.3] the user's ask ("make positive values green and
+    negative values red" on the Visão Geral / Mensal / Anual tables):
+    a cls cell — val-pos on a positive flow (compra líquida), val-neg
+    on a negative one (venda líquida); a genuine zero and a missing
+    day stay plain ("-" keeps its own meaning — no data)."""
+    if v is None:
+        return "-"
+    if v > 0:
+        return {"text": _fmt_mi(v), "cls": "val-pos"}
+    if v < 0:
+        return {"text": _fmt_mi(v), "cls": "val-neg"}
+    return _fmt_mi(v)
 
 
 # ── service ─────────────────────────────────────────────────────────────────
@@ -307,6 +330,10 @@ class FluxoService:
                     "líquida da coluna é o fluxo total do dia. Use a "
                     "barra de período para filtrar."
                 ),
+                # [v2.2.0.3] the user's asks: default period 1M + a
+                # 1.5× taller canvas (250 → 375px).
+                range_default="1m",
+                chart_height=375,
             ),
         ]
 
@@ -323,8 +350,8 @@ class FluxoService:
             total = sum(vals) if vals else None
             rows.append([
                 _fmt_date(o["ref_date"]),
-                *[_fmt_mi(o.get(f)) for f, _l, _c in _INVESTORS],
-                _fmt_mi(total),
+                *[_sign_cell(o.get(f)) for f, _l, _c in _INVESTORS],
+                _sign_cell(total),
             ])
         tbl = table_section(
             "Tabela diária completa",
@@ -424,8 +451,9 @@ class FluxoService:
             tot = sum(months[ym].values())
             rows.append([
                 _br_month(ym),
-                *[_fmt_mi(round(months[ym][f], 2)) for f, _l, _c in _INVESTORS],
-                _fmt_mi(round(tot, 2)),
+                *[_sign_cell(round(months[ym][f], 2))
+                  for f, _l, _c in _INVESTORS],
+                _sign_cell(round(tot, 2)),
             ])
 
         tbl = table_section(
@@ -519,9 +547,9 @@ class FluxoService:
             tot = sum(year_tot[y].values())
             rows.append([
                 y,
-                *[_fmt_mi(round(year_tot[y][f], 2))
+                *[_sign_cell(round(year_tot[y][f], 2))
                   for f, _l, _c in _INVESTORS],
-                _fmt_mi(round(tot, 2)),
+                _sign_cell(round(tot, 2)),
             ])
         tbl = table_section(
             "Totais por ano",

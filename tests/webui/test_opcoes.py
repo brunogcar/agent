@@ -549,17 +549,38 @@ class TestV2201CartRegex:
     📌 never fired; nothing held also left a dead all-empty column."""
 
     def test_modern_5_digit_series_matches(self, monkeypatch):
-        import re
-        u = "PETR"
-        pat = re.compile(rf"^{u}[A-Z]\d{{2,5}}$")
-        # the real B3 vocabulary: old 3-digit strikes, the 4-digit
-        # strike×100 + check, and the plain 4-digit strike — all match.
-        for tk in ("PETRA215", "PETRH38501", "PETRD3850", "PETRE38"):
-            assert pat.match(tk), tk
-        # the share itself (digits right after the root, no letter)
-        # and the units never match.
-        for tk in ("PETR4", "PETR11", "PETR3"):
-            assert not pat.match(tk), tk
+        """[v2.2.0.3] minimax #3 — the SHIPPED matcher, not a local
+        re-compile (the old test built its own [A-Z] pattern, so
+        reverting the production regex to A–Z kept the suite green).
+        The series letter is A–X (A–L calls, M–X puts — the app's own
+        convention table): Y/Z never pin the Cart. column."""
+        from webui.services import options as optmod
+
+        class _FakeReplay:
+            def _snapshot(self):
+                return {"accounts": [{"id": "a1"}], "txs": [
+                    {"account_id": "a1"}]}
+
+            def _replay_for(self, account_id, txs):
+                return {tk: {"qty": q, "pm": 10.0, "realized": 0.0}
+                        for tk, q in {
+                            "PETRA215": 100, "PETRH38501": 300,
+                            "PETRD3850": 50, "PETRE38": 20,
+                            "PETRY50": 999, "PETRZ50": 999,
+                            "PETR4": 100, "PETR11": 40}.items()}, {}
+
+        import webui.services.portfolio as ps
+        monkeypatch.setattr(ps, "portfolio_service", _FakeReplay())
+        out = optmod._held_option_tickers("PETR")
+        # the real B3 vocabulary matches: old 3-digit strikes, the
+        # 4-digit strike×100 + check, and the plain 4-digit strike.
+        assert set(out) == {"PETRA215", "PETRH38501", "PETRD3850",
+                            "PETRE38"}
+        # Y/Z are NOT B3 option series (A–L calls, M–X puts) and the
+        # share itself (digits right after the root, no letter) never
+        # matches.
+        for tk in ("PETRY50", "PETRZ50", "PETR4", "PETR11"):
+            assert tk not in out, tk
 
     def test_held_map_carries_qty_and_modern_codes(self, monkeypatch):
         """A modern-code holding flows into the held map with its qty —
@@ -742,8 +763,9 @@ class TestV2202HeatTies:
         assert _heat_bg(1, 1, 1, 2) == "#ea9999"
         # the interior ramps yellow→green
         assert _heat_bg(1.5, 1, 1, 2) != "#ea9999"
-        # flat column keeps its yellow
-        assert _heat_bg(5, 5, 5, 5) == "#FFF2CC"
+        # flat column keeps its yellow ([v2.2.0.3] lowercase — the same
+        # format the interpolated anchors always used)
+        assert _heat_bg(5, 5, 5, 5) == "#fff2cc"
 
     def test_text_flip_is_wcag(self):
         from webui.services.options import _heat_text
@@ -755,9 +777,25 @@ class TestV2202HeatTies:
         # the light red / yellow anchors: dark text
         assert _heat_text("#ea9999") == "#1f2937"
         assert _heat_text("#fff2cc") == "#1f2937"
-        # the flip boundary itself: no mid-green with failing white
-        for g in range(0x38, 0xff, 8):
-            bg = f"#3{g:02x}1d" if False else None
+        # [v2.2.0.3] minimax #3 — the dead loop under the "no
+        # mid-green with failing white" comment never asserted
+        # anything; the sweep is real now: EVERY green between the
+        # dark anchor and pure green agrees with its own WCAG ratio
+        # (the same sRGB relative-luminance formula _heat_text uses)
+        # — dark where white would fail AA, white where it passes.
+        def _lum(chan: int) -> float:
+            c = chan / 255.0
+            return (c / 12.92 if c <= 0.04045
+                    else ((c + 0.055) / 1.055) ** 2.4)
+        for g in range(0x20, 0x100, 4):
+            bg = f"#{g:02x}7a1d"
+            txt = _heat_text(bg)
+            r, gg, b = (int(bg[i:i + 2], 16) for i in (1, 3, 5))
+            lum = (0.2126 * _lum(r) + 0.7152 * _lum(gg)
+                   + 0.0722 * _lum(b))
+            white_ratio = 1.05 / (lum + 0.05)
+            expected = "#ffffff" if white_ratio >= 4.5 else "#1f2937"
+            assert txt == expected, (bg, txt, round(white_ratio, 3))
         # the darkest passing green flips white before the black end
         assert _heat_text("#2f6b16") == "#ffffff"
 

@@ -2324,7 +2324,18 @@ td[title], .kpi-card[title] { cursor: help; }
 }
 .val-collapse[open] .val-collapse-chev { transform: rotate(90deg); }
 .val-collapse .val-desc { padding: var(--space-3) var(--space-3) 0; }
-.val-collapse .val-table { margin: var(--space-3); margin-bottom: 0; }
+/* [v2.2.0.3] THE RESIDUAL SCROLLBAR (the user's read: "there still a
+   scroll bar at the bottom of this table, the slag is now minimum,
+   but still" — vol-implícita AND the red-flags explain table): the
+   v2.2.0.1 rule added 12px side margins ON TOP of the table's own
+   width:100% — margins sit OUTSIDE border-box, so every collapsed
+   table overflowed its box by exactly 24px and the overflow-x: auto
+   showed a permanent minimal scrollbar even when the content fit.
+   The width now subtracts the two margins — the 24px is gone. */
+.val-collapse .val-table {
+  margin: var(--space-3) var(--space-3) 0;
+  width: calc(100% - (2 * var(--space-3)));
+}
 .val-collapse .val-note { margin: var(--space-2) var(--space-3) var(--space-3); }
 
 /* [WebUI v1.5] Dashboard ribbon: cap the freshness table height (21 sources
@@ -2395,6 +2406,15 @@ td[title], .kpi-card[title] { cursor: help; }
   transition: width 0.4s ease;
 }
 .prov-goal-fill.is-done { background: var(--color-success, #22c55e); }
+/* [v2.2.0.3] minimax (med) — the pace caption had NO rule (it
+   inherited the body font and broke the card's hierarchy); it now
+   reads as the card's own footnote line under the bar. */
+.prov-goal-pace {
+  margin-top: var(--space-2);
+  font-size: 11.5px; line-height: 1.45;
+  color: var(--color-text-sec);
+}
+.prov-goal-pace b, .prov-goal-pace strong { color: var(--color-text); }
 
 /* [v2.1.5] 🌱 SUSTENTABILIDADE badges — the payout-coverage chips (the
    Carteira's Proventos → Sustentabilidade sub-tab table AND the company
@@ -2647,14 +2667,17 @@ td[title], .kpi-card[title] { cursor: help; }
   text-align: center; pointer-events: none;
 }
 
-/* ── Scrim + drawer shell ── */
-.syslog-scrim {
+/* ── [v2.2.0.3] SIDE PANEL shell (the SD.Next port: the old syslog
+   drawer grew into the four-section panel — scrim + rail + body).
+   Geometry: same right-drawer pattern the log wore (fixed, slides in),
+   one width class wider — the settings + manage bodies need the room. ── */
+.sidepanel-scrim {
   position: fixed; inset: 0; z-index: 90;
   background: rgba(0, 0, 0, 0.45);
 }
-.syslog-drawer {
+.side-panel {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 100;
-  width: min(480px, 100vw);
+  width: min(540px, 100vw);
   display: flex; flex-direction: column;
   background: var(--color-bg-sec);
   border-left: 1px solid var(--color-border);
@@ -2662,7 +2685,124 @@ td[title], .kpi-card[title] { cursor: help; }
   transform: translateX(100%);
   transition: transform 0.22s ease;
 }
-.syslog-drawer.open { transform: translateX(0); }
+.side-panel.open { transform: translateX(0); }
+.side-panel-head {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg-card);
+}
+.side-panel-title { font-weight: 700; font-size: 14px; flex: 1; }
+
+/* the rail + the body sit side by side (SD.Next's #settings shape:
+   a vertical tab-nav at the left, the content at its right). */
+.side-panel-frame {
+  flex: 1; display: flex; min-height: 0;   /* min-height lets the
+   sections own their inner scrollbars */
+}
+.side-panel-nav {
+  flex: none; width: 150px;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: var(--space-2);
+  border-right: 1px solid var(--color-border);
+  background: var(--color-bg-card);
+}
+.sp-nav-btn {
+  display: flex; align-items: center; gap: var(--space-2);
+  width: 100%; padding: var(--space-2) var(--space-2);
+  background: none; border: none; border-left: 3px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: 11.5px; font-weight: 600; text-align: left;
+  line-height: 1.25;
+  color: var(--color-text-sec); cursor: pointer;
+}
+.sp-nav-btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-nav-btn:hover { color: var(--color-text); background: var(--color-bg-sec); }
+.sp-nav-btn.is-active {
+  color: var(--color-text);
+  border-left-color: var(--color-brand);
+  background: var(--color-brand-dim);
+}
+
+/* the section body: only the active section renders (JS flips hidden) —
+   the flex display would OVERRIDE the hidden attribute's UA display:none
+   (the classic flex-vs-hidden gotcha; the VLM browser pass caught the
+   four sections stacking), so the hidden state is pinned here. */
+.side-panel-body { flex: 1; display: flex; min-width: 0; }
+.sp-section {
+  flex: 1; display: flex; flex-direction: column; min-width: 0;
+}
+.sp-section[hidden] { display: none !important; }
+.sp-sec-head {
+  flex: none; display: flex; flex-direction: column; gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg-card);
+}
+.sp-subhead-row {
+  display: flex; align-items: baseline; gap: var(--space-2);
+  font-weight: 700; font-size: 12.5px;
+  color: var(--color-text);
+}
+.sp-hint { font-size: 11.5px; font-weight: 500; }
+.sp-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.sp-note {
+  flex: none; margin: 0; padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--color-border);
+  font-size: 11.5px;
+}
+.sp-scroll {
+  flex: 1; overflow-y: auto; min-height: 0;
+  padding: var(--space-3);
+}
+
+/* the SUBSECTION chips (the user's ask: Global + Gerenciar never show
+   everything at once — one family at a time, the SD.Next tab family) */
+.sp-subsec-row {
+  display: flex; flex-wrap: wrap; gap: var(--space-1);
+}
+.sp-subsec {
+  flex: none; padding: 3px 10px;
+  background: none; border: 1px solid var(--color-border);
+  border-radius: 999px;
+  font-size: 11.5px; font-weight: 600; cursor: pointer;
+  color: var(--color-text-sec);
+}
+.sp-subsec:hover { border-color: var(--color-brand); color: var(--color-text); }
+.sp-subsec.is-active {
+  background: var(--color-brand-dim); border-color: var(--color-brand);
+  color: var(--color-text);
+}
+.sp-subsec.has-dirty::after {
+  content: " •"; color: var(--color-warning); font-weight: 700;
+}
+
+/* the panel's settings form reuses the page's own row vocabulary
+   (.setting-row etc.) — only the shell differs: the subsection chip
+   owns which section's rows are visible */
+#sp-settings-root .settings-section { padding: 0 0 var(--space-2); }
+#sp-settings-root .settings-section h3 {
+  margin: 0 0 var(--space-2); font-size: 13px;
+}
+
+/* the panel's manage body: the same .cart-manage-sec families the
+   modal renders — a chip on #sp-manage-body's data-subsec attribute
+   hides every family but the picked one (the modal keeps them all) */
+#sp-manage-body[data-subsec]:not([data-subsec=""]) .cart-manage-sec { display: none; }
+#sp-manage-body[data-subsec="macro"] .cart-manage-sec[data-hm-sec="macro"],
+#sp-manage-body[data-subsec="kpis"] .cart-manage-sec[data-hm-sec="kpis"],
+#sp-manage-body[data-subsec="cards"] .cart-manage-sec[data-hm-sec="cards"],
+#sp-manage-body[data-subsec="stars"] .cart-manage-sec[data-hm-sec="stars"],
+#sp-manage-body[data-subsec="alerts"] .cart-manage-sec[data-hm-sec="alerts"],
+#sp-manage-body[data-subsec="watch"] .cart-manage-sec[data-hm-sec="watch"],
+#sp-manage-body[data-subsec="digest"] .cart-manage-sec[data-hm-sec="digest"] {
+  display: block;
+}
+/* the panel's manage body loses the modal's layout toolbar (reset/
+   undo/copy/paste live in the modal — the panel is the quick pass;
+   one chip at a time, no bulk tools) */
+#sp-manage-body .hm-toolbar { display: none; }
+#sp-manage-body .cart-manage-sec { padding-left: 0; padding-right: 0; }
 
 /* ── Header: title + live dot + buttons + filter pills ── */
 .syslog-head {
@@ -3020,10 +3160,25 @@ tr.liq-thin td {
 }
 .settings-btn.primary:disabled { opacity: 0.5; cursor: not-allowed; }
 
-/* Mobile: the drawer covers the viewport; settings rows stack; the drawer
-   header buttons grow to comfortable touch targets (44px guideline). */
+/* Mobile: the panel covers the viewport; the RAIL becomes a compact
+   top row (the SD.Next vertical nav does not fit a phone — the four
+   sections turn into icon+label chips); settings rows stack; the
+   panel header buttons grow to comfortable touch targets (44px). */
 @media (max-width: 640px) {
-  .syslog-drawer { width: 100vw; border-left: none; }
+  .side-panel { width: 100vw; border-left: none; }
+  .side-panel-frame { flex-direction: column; }
+  .side-panel-nav {
+    width: auto; flex-direction: row; flex-wrap: wrap;
+    border-right: none; border-bottom: 1px solid var(--color-border);
+    padding: var(--space-1) var(--space-2);
+  }
+  .sp-nav-btn {
+    border-left: none; border-bottom: 3px solid transparent;
+    padding: var(--space-1) var(--space-2); font-size: 11px;
+  }
+  .sp-nav-btn.is-active {
+    border-bottom-color: var(--color-brand); border-left-color: none;
+  }
   .syslog-icon-btn { min-width: 40px; min-height: 40px; }
   .syslog-pill { padding: 6px 14px; }
   .setting-row { flex-direction: column; gap: var(--space-2); }
@@ -4528,6 +4683,20 @@ button.cart-widget-link:hover { text-decoration: underline; }
 }
 .hm-card-label input { accent-color: var(--color-brand); width: 15px; height: 15px; flex: none; }
 .hm-card-label .cart-mname { flex: 1; }
+/* [v2.2.0.3] minimax (med) — the digest-kind checkbox row had NO
+   rule (the labels stacked vertically, one checkbox a line); it now
+   lays out as a wrap-able row of pill-shaped toggles (the digest
+   section's own compact selector). */
+.hm-kinds-row {
+  display: flex; flex-wrap: wrap; gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.hm-kind-label {
+  flex: none; padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: 999px; background: var(--color-bg-sec);
+}
+.hm-kind-label .cart-mname { font-size: 12px; font-weight: 600; }
 .hm-hidden-row {
   display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--space-2); margin-top: var(--space-3);

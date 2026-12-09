@@ -1015,6 +1015,24 @@ async def add_watch(request: Request):
     return res if res.get("ok") else _bad(res, status_code=res.get("status", 400))
 
 
+# [v2.2.0.3] mistral F1 — the position drawer's 📓 Tese ✏️ client was
+# POSTing here since v2.2.0.2 but the route was never registered: the
+# first save read "Resposta inválida do servidor (HTTP 404)". The
+# service method (svc.set_thesis) existed and was unit-tested, only
+# the HTTP surface was missing.
+@router.post("/thesis")
+async def set_thesis(request: Request):
+    """[v2.2.0.2] 📓 Tese por papel — note + target price (the position
+    drawer's own ✏️). Validation and the atomic save live in the
+    service (svc.set_thesis)."""
+    body = await _json_body(request)
+    if body is None:
+        return _bad({"_error": "Corpo inválido — esperado um objeto JSON "
+                               "{ticker, note, target}."})
+    res = await run_in_threadpool(_svc.set_thesis, body)
+    return res if res.get("ok") else _bad(res, status_code=res.get("status", 400))
+
+
 @router.delete("/watchlist/{ticker}")
 def remove_watch(ticker: Ticker):
     res = _svc.remove_watch(ticker)

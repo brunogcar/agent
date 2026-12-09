@@ -234,7 +234,10 @@ _DELTA_KEYS = {"text", "dir"}
 # safe chars and the cell rendered colorless). The guard now degrades
 # loudly at the value level too — one line per class, the vocabulary
 # grows with the class set.
-_CELL_CLS_VALUES = {"val-pos", "val-neg"}
+# [v2.2.0.3] "val-warn" joins (the opções P/C Ratio traffic light:
+# > 1 verde · = 1 amarelo · < 1 vermelho — the yellow case needs its
+# own class; .val-warn has existed in app.css since v2.1).
+_CELL_CLS_VALUES = {"val-pos", "val-neg", "val-warn"}
 # [v2.0.11] value_num + spec join the heatmap cell vocabulary (openai
 # 1.9): the v2.0.10 export rides them on every numeric cell so the
 # XLSX writes native numbers — the guard reported them as unknown

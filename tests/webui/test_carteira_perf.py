@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 import json
+import math
 import pytest
 
 from tests.webui.conftest import _fake_prices, _seed, _tx
@@ -3743,9 +3744,13 @@ class TestV2202FeesCorpParity:
         # all consumed = 3.0 + the sell fee 1.0 = 4.0.
         assert f(txs) == 4.0
 
-    def test_inplit_merge_preserves_acquisition_order(self):
-        """F9 — the source bought FIRST (higher fee) must consume FIFO
-        before the destination's later lot."""
+    def test_inplit_merge_average_cost(self):
+        """[v2.2.0.3] minimax #1 — the engine is CUSTO MÉDIO, not FIFO:
+        the source's R$ 10.0 fee and the destination's R$ 2.0 blend
+        into ONE basis of 20 shares; selling HALF consumes HALF the
+        blended fee money (6.0), not "the oldest lot's whole fee" (the
+        v2.2.0.2 FIFO mirror read 10.0 — the differential oracle says
+        the engine consumed 6.0)."""
         f = self._fees()
         txs = [
             {"id": "1", "seq": 1, "created_at": "2026-01-01T10:00:00",
@@ -3761,7 +3766,97 @@ class TestV2202FeesCorpParity:
              "date": "2026-01-20", "type": "sell", "ticker": "RAIZ55",
              "quantity": 10, "price": 65.0, "fees": 0.0},
         ]
-        # FIFO must consume the OLDER source lot first: the full
-        # R$ 10.0 fee recognized (the old code consumed the
-        # destination's 2.0).
-        assert f(txs) == 10.0
+        # Hand-checked against the engine: PM with fees = (310+602)/20
+        # = 45,60; PM without = (300+600)/20 = 45,00 → realized 194,00
+        # vs 200,00 → consumed = 6,00.
+        assert f(txs) == 6.0
+
+    def test_partial_sell_of_blended_position(self):
+        """[v2.2.0.3] minimax's case 1, by hand: two buys at different
+        fee rates + a HALF sell — the most ordinary retail sequence,
+        where FIFO and custo médio diverge (the v2.2.0.2 mirror read
+        1,00; the engine consumed 50,50)."""
+        f = self._fees()
+        txs = [
+            {"id": "1", "seq": 1, "created_at": "2026-01-01T10:00:00",
+             "date": "2026-01-05", "type": "buy", "ticker": "PETR4",
+             "quantity": 100, "price": 10.0, "fees": 1.0},
+            {"id": "2", "seq": 2, "created_at": "2026-01-01T10:00:01",
+             "date": "2026-01-06", "type": "buy", "ticker": "PETR4",
+             "quantity": 100, "price": 10.0, "fees": 100.0},
+            {"id": "3", "seq": 3, "created_at": "2026-01-01T10:00:02",
+             "date": "2026-01-10", "type": "sell", "ticker": "PETR4",
+             "quantity": 100, "price": 12.0, "fees": 0.0},
+        ]
+        # PM = 2101/200 = 10,505 → realized 149,50; without fees 500
+        # → consumed 50,50.
+        assert f(txs) == 50.5
+
+    def test_differential_fuzz_oracle(self):
+        """[v2.2.0.3] THE parity proof — for ANY book, the mirror's
+        recognized fees must equal the ENGINE's own differential
+        (realized without fees − realized with fees). Random books
+        with buys/sells (shorts and flips included) + corp actions
+        (inplit into pre-existing positions, rights against longs and
+        shorts, rebases); the minimax 606/4000 mismatch class."""
+        import random
+        from webui.services.portfolio import PortfolioService
+        from webui.services.portfolio_perf import _fees_recognized
+
+        svc = PortfolioService.__new__(PortfolioService)
+        rng = random.Random(220203)
+        tickers = ["PETR4", "VALE3", "RAIZ4", "RAIZ55"]
+        worst = 0.0
+        mismatches = 0
+        for _book in range(400):
+            n = rng.randint(1, 12)
+            txs: list[dict] = []
+            day = 0
+            held: dict[str, float] = {}
+            for i in range(n):
+                day += rng.randint(1, 20)
+                date = f"2026-01-{day:02d}" if day <= 28 else "2026-02-05"
+                tk = rng.choice(tickers)
+                typ = rng.choice(["buy", "sell", "corp"])
+                tx = {"id": str(i), "seq": i,
+                      "created_at": f"2026-01-01T10:00:{i:02d}",
+                      "date": date, "ticker": tk}
+                if typ in ("buy", "sell"):
+                    q = rng.randint(1, 100)
+                    tx.update({"type": typ, "quantity": q,
+                               "price": round(rng.uniform(5, 80), 2),
+                               "fees": round(rng.uniform(0, 30), 2)})
+                    held[tk] = held.get(tk, 0.0) + \
+                        (q if typ == "buy" else -q)
+                else:
+                    act = rng.choice(["inplit", "rights", "rebase"])
+                    if act == "inplit":
+                        tx.update({"type": "corp", "action": "inplit",
+                                   "factor": rng.choice([0.5, 1.0, 2.0]),
+                                   "new_ticker": "RAIZ55" if tk != "RAIZ55"
+                                   else "PETR4"})
+                    elif act == "rights":
+                        tx.update({"type": "corp", "action": "rights",
+                                   "factor": 1.0,
+                                   "quantity": rng.randint(1, 60)})
+                    else:
+                        tx.update({"type": "corp", "action": "split",
+                                   "factor": rng.choice([0.5, 2.0, 10.0])})
+                txs.append(tx)
+            with_fees = math.fsum(
+                p["realized"] for p in
+                svc._positions_raw(txs).values())
+            zeroed = [dict(t, **({"fees": 0.0}
+                                  if t.get("type") in ("buy", "sell") else {}))
+                      for t in txs]
+            without = math.fsum(
+                p["realized"] for p in
+                svc._positions_raw(zeroed).values())
+            expected = without - with_fees
+            got = _fees_recognized(txs)
+            if abs(got - expected) > 0.011:
+                mismatches += 1
+                worst = max(worst, abs(got - expected))
+        assert mismatches == 0, (
+            f"fee mirror ≠ engine differential: {mismatches}/400 books, "
+            f"worst delta {worst:.4f}")

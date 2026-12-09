@@ -393,28 +393,37 @@ _DIGEST_KIND_LABELS = {"acao": "Ações B3", "fii": "FIIs",
 
 
 def _digest_kind(ticker: str, bdi_code: Any) -> str:
+    """[v2.2.0.3] mistral F3 + openai F9 — the order is: the SPECIFIC
+    BDI codes first (FII 12 · ETF 14 · BDR 34-36), then the SUFFIX
+    (11/12 = unit — B3's real units like SANB11 trade under BDI 02
+    "Lote Padrão", so the bdi==2 default must NOT fire before the
+    suffix or the whole UNIT class is dead code), then BDR 32-39,
+    then acao. A FII's bdi 12 still wins over its 11-suffix
+    (HGLG11), and a bdi-less 11-suffix stays the documented unit
+    fallback (the tooltip names Units / FIIs / ETFs)."""
+    t = (ticker or "").strip().upper()
+    suf = t[-2:] if len(t) >= 2 else ""
+    suffix_kind = None
+    if suf.isdigit():
+        n = int(suf)
+        if 32 <= n <= 39:
+            suffix_kind = "bdr"
+        elif n in (11, 12):
+            suffix_kind = "unit"
+        elif 3 <= n <= 10:
+            suffix_kind = "acao"
     try:
         b = int(bdi_code or 0)
     except (TypeError, ValueError):
         b = 0
-    if b == 2:
-        return "acao"
     if b == 12:
         return "fii"
     if b == 14:
         return "etf"
     if b in (34, 35, 36):
         return "bdr"
-    t = (ticker or "").strip().upper()
-    suf = t[-2:] if len(t) >= 2 else ""
-    if suf.isdigit():
-        n = int(suf)
-        if 32 <= n <= 39:
-            return "bdr"
-        if n in (11, 12):
-            return "unit"
-        if 3 <= n <= 10:
-            return "acao"
+    if suffix_kind:
+        return suffix_kind
     return "acao"
 
 
@@ -424,6 +433,15 @@ def _bdi_of(snap: dict, ticker: str) -> Any:
         if str(r.get("ticker") or "") == ticker:
             return r.get("bdi_code")
     return None
+
+
+def _alert_val_br(last: float, unit: str | None) -> str:
+    """[v2.2.0.3] minimax (low) — the market-alert card's value read:
+    the unit belongs BEFORE the number ("R$ 12,00", never
+    "12,00R$"); non-currency units trail with a space."""
+    if unit == "R$":
+        return "R$ " + fmt_num(last)
+    return fmt_num(last) + ((" " + unit) if unit else "")
 
 
 def _dpa_digest_br(v: float) -> str:
@@ -3605,18 +3623,39 @@ class HomeService:
                 # (stale after 5 calendar days); the macro series read
                 # monthly (stale after 45) — a fired rule from a
                 # month-old sync never reads like today's market read.
-                stale_days = 0
+                # [v2.2.0.3] openai F4 — TWO hardening rules: (a) a
+                # missing/malformed as_of is an UNKNOWN-freshness
+                # state (the v2.2.0.2 default stale_days = 0 read
+                # "fresco" for a source with no date at all); (b) the
+                # age reads the Brasília clock (the same brazil_now
+                # the insider window uses), not the host's UTC date —
+                # on a UTC host the date rolls ahead of BRT and marks
+                # a source stale one calendar day early.
+                stale_days: int | None = None
                 try:
                     if len(as_of) >= 10:
+                        from webui.ports import brazil_now as _brazil_now
+                        _bnow = _brazil_now().date()
                         _d = date.fromisoformat(as_of[:10])
-                        stale_days = (date.today() - _d).days
+                        stale_days = (_bnow - _d).days
                 except ValueError:
-                    stale_days = 0
+                    stale_days = None
                 stale_after = 5 if metric.startswith("quote:") else 45
+                _alert_val = _alert_val_br
+                if stale_days is None:
+                    items.append({
+                        "flag": "⚠️", "code": label,
+                        "value_br": _alert_val(last, unit),
+                        "due_br": why + " — fonte SEM data de referência "
+                            "(idade desconhecida); sincronize antes de "
+                            "confiar no disparo.",
+                        "sort": (1, label),
+                    })
+                    continue
                 if stale_days > stale_after:
                     items.append({
                         "flag": "⚠️", "code": label,
-                        "value_br": fmt_num(last) + (unit if unit else ""),
+                        "value_br": _alert_val(last, unit),
                         "due_br": why + " — FONTE desatualizada há "
                             + str(stale_days) + " dias (ref "
                             + _fmt_date(as_of) + "); sincronize antes de "
@@ -3626,7 +3665,7 @@ class HomeService:
                     continue
                 items.append({
                     "flag": "🌐", "code": label,
-                    "value_br": fmt_num(last) + (unit if unit else ""),
+                    "value_br": _alert_val(last, unit),
                     "due_br": why,
                     "sort": (0, label),
                 })

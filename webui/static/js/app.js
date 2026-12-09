@@ -5131,10 +5131,13 @@ function valSectionsHtml(sections, panel) {
     chartBuf.forEach(function(sec) {
       var idx = Object.keys(cfgs).length;
       cfgs[idx] = sec.chart_data;
-      h += '<div class="chart-section fin-chart-card"><div class="chart-header">' +
+      h += '<div class="chart-section fin-chart-card"' +
+           (sec.range_default && sec.range_default !== 'all'
+             ? ' data-range-default="' + valEsc(String(sec.range_default)) + '"' : '') +
+           '><div class="chart-header">' +
            '<div class="reg-title">' + valEsc(sec.title || '') + '</div></div>';
       if (sec.description) h += '<div class="val-desc">' + valEsc(sec.description) + '</div>';
-      if (sec.price_range_selector) h += valRangeBarHtml();
+      if (sec.price_range_selector) h += valRangeBarHtml(sec.range_default);
       // [v2.1.9] the índices drift chart's COMPANY SELECTOR (the user's
       // ask: "add a box to select which companies i want from each index
       // to show on the Evolução diária do rank") — every member rides
@@ -5201,12 +5204,16 @@ function valSectionsHtml(sections, panel) {
 
 // [v1.7.2] Range bar for the 5Y history charts (Tudo/10A/5A/1A/6M/3M/1M) —
 // same .range-btn chips as the candlestick bar, scoped per chart card.
-function valRangeBarHtml() {
+// [v2.2.0.3] the server can name the DEFAULT range (the fluxo chart
+// boots at 1M — the user's ask): the matching button lands .active and
+// the mount applies the same slice a click would.
+function valRangeBarHtml(def) {
   var ranges = [['all', 'Tudo'], ['10y', '10A'], ['5y', '5A'], ['1y', '1A'],
                 ['6m', '6M'], ['3m', '3M'], ['1m', '1M']];
   var h = '<div class="val-range-bar">';
-  ranges.forEach(function(r, i) {
-    h += '<button type="button" class="range-btn' + (i === 0 ? ' active' : '') +
+  ranges.forEach(function(r) {
+    var on = (def && def === r[0]) || (!def && r[0] === 'all');
+    h += '<button type="button" class="range-btn' + (on ? ' active' : '') +
          '" data-range="' + r[0] + '" onclick="valChartRange(this)">' + r[1] + '</button>';
   });
   return h + '</div>';
@@ -6146,6 +6153,17 @@ function mountValCharts(panel) {
       };
     }
     renderValChart(cv, cfg);
+    // [v2.2.0.3] the server's DEFAULT RANGE (the fluxo chart boots at
+    // 1M — the user's ask): after the full stash exists, apply the
+    // same slice a click on the default button would.
+    var _rdWrap = cv.closest('.chart-section');
+    if (_rdWrap) {
+      var _rd = _rdWrap.getAttribute('data-range-default');
+      if (_rd && _rd !== 'all') {
+        var _rdBtn = _rdWrap.querySelector('.range-btn[data-range="' + _rd + '"]');
+        if (_rdBtn) valChartRange(_rdBtn);
+      }
+    }
     // [v2.1.9] the drift selector's persisted pick + the legend filter
     // apply AFTER the chart exists (setDatasetVisibility needs it).
     var _rsWrap = cv.closest('.chart-section');
@@ -7332,33 +7350,417 @@ function initSyncButtons() {
   });
 }
 
-// ── System log drawer (the 📜 top-bar button — every page) [v1.20] ────────
-// The terminal tail made visible in-app. While the drawer is OPEN the feed
-// is the SSE stream (GET /api/webui/logs/stream: one "snapshot" event with
-// the whole ring buffer, then ~1s "logs" batches). While CLOSED it degrades
-// to a lightweight 15s poll of /api/webui/logs?after=<id> — enough to keep
-// the unseen-ERROR badge counting without holding a stream per page.
+// ── [v2.2.0.3] THE SIDE PANEL — the four-section right drawer ──────────
+// The user's SD.Next ask, refined by the four reviews (openai's PanelHost,
+// deepseek's one-panel-three-modes, minimax's #panel sketch, mistral's
+// WebDrawer): the topbar's ⚙️ opens ONE right drawer hosting the four
+// management surfaces under one interaction grammar —
+//   🔄 Sincronização · 🛠️ Global · 🔧 Gerenciar Painel · 📜 Log —
+// a vertical rail at the left (SD.Next's 14em tab-nav, compact), the
+// active section's body at the right, the section persisted in
+// localStorage. 🛠️ Global and 🔧 Gerenciar Painel never show everything
+// at once: subsection chips (the user's own ask) filter to one family,
+// the settings search still greps EVERY section (SD.Next's
+// doSettingsSearch: typing overrides the chip view). The shell owns
+// scrim/ESC/scroll-lock/focus-restore; each section owns its data
+// lifecycle; openai's rule — closing the panel never cancels a job.
+var _sidePanelInitDone = false;
+
+function initSidePanel() {
+  var panel = document.getElementById('side-panel');
+  if (!panel || _sidePanelInitDone) return;
+  _sidePanelInitDone = true;
+
+  var scrim = document.getElementById('sidepanel-scrim');
+  var toggle = document.getElementById('sidepanel-toggle');
+  var closeBtn = document.getElementById('sidepanel-close');
+  var nav = document.getElementById('side-panel-nav');
+
+  window._sidePanel = { open: false, sec: 'sync' };
+
+  var SECS = ['sync', 'global', 'manage', 'log'];
+  var SAVE_KEY = 'webui_side_panel_sec';
+
+  // ── the page-scroll lock (the v2.0.19 syslog lesson: TWO scrollbars
+  // side by side read odd on Windows' classic bars — one scrollbar at a
+  // time, the panel's own) ──
+  function lockPageScroll() {
+    var de = document.documentElement;
+    if (de._spScrollLocked) return;
+    var sw = window.innerWidth - de.clientWidth;
+    de._spScrollLocked = true;
+    de._spPrevPad = de.style.paddingRight || '';
+    de.style.paddingRight = (sw > 0 ? sw + 'px' : '');
+    document.body.style.overflow = 'hidden';
+  }
+  function unlockPageScroll() {
+    var de = document.documentElement;
+    if (!de._spScrollLocked) return;
+    de._spScrollLocked = false;
+    de.style.paddingRight = de._spPrevPad || '';
+    document.body.style.overflow = '';
+  }
+
+  // ── lazy section boots (each section fetches on first activation) ──
+  var booted = {};
+  function ensureSection(sec) {
+    if (booted[sec]) return;
+    booted[sec] = true;
+    if (sec === 'sync') bootSyncSection();
+    if (sec === 'global') bootGlobalSection();
+    if (sec === 'manage') bootManageSection();
+  }
+
+  function setSection(sec) {
+    if (SECS.indexOf(sec) < 0) sec = 'sync';
+    var prev = window._sidePanel.sec;
+    // THE LIFECYCLE RIDES EVERY SWITCH — including a re-open on the
+    // SAME section (the early return below only skips the DOM churn;
+    // the caught bug: re-opening the panel on 📜 left the SSE off
+    // because the hook was skipped as "no change").
+    // the leaving section's lifecycle: the log feed degrades to poll
+    if (prev === 'log' && sec !== 'log' && _syslogFeed) _syslogFeed.deactivate();
+    if (sec === 'log' && _syslogFeed) _syslogFeed.activate();
+    if (prev === sec && booted[sec]) return;
+    window._sidePanel.sec = sec;
+    Array.prototype.forEach.call(nav.querySelectorAll('.sp-nav-btn'), function(b) {
+      var on = b.getAttribute('data-sp-sec') === sec;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    SECS.forEach(function(s) {
+      var el = document.getElementById('sp-sec-' + s);
+      if (el) el.hidden = s !== sec;
+    });
+    try { localStorage.setItem(SAVE_KEY, sec); } catch (err) { /* private mode */ }
+    ensureSection(sec);
+  }
+
+  var lastFocus = null;
+  function openPanel(sec) {
+    if (window._sidePanel.open) {
+      if (sec) setSection(sec);
+      return;
+    }
+    lastFocus = document.activeElement;
+    window._sidePanel.open = true;
+    panel.classList.add('open');
+    if (scrim) scrim.hidden = false;
+    lockPageScroll();
+    setSection(sec || window._sidePanel.sec);
+    if (toggle) toggle.setAttribute('aria-expanded', 'true');
+  }
+  function closePanel() {
+    if (!window._sidePanel.open) return;
+    window._sidePanel.open = false;
+    panel.classList.remove('open');
+    if (scrim) scrim.hidden = true;
+    unlockPageScroll();
+    if (window._sidePanel.sec === 'log' && _syslogFeed) _syslogFeed.deactivate();
+    if (toggle) toggle.setAttribute('aria-expanded', 'false');
+    if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch (err) { /* gone */ } }
+  }
+
+  if (toggle) toggle.addEventListener('click', function() {
+    window._sidePanel.open ? closePanel() : openPanel();
+  });
+  if (closeBtn) closeBtn.addEventListener('click', closePanel);
+  if (scrim) scrim.addEventListener('click', closePanel);
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape' && window._sidePanel.open) {
+      // a section-local ESC (an open <select>, a prompt) is not ours —
+      // the panel only answers when nothing else consumed the key.
+      closePanel();
+    }
+  });
+  if (nav) nav.addEventListener('click', function(e) {
+    var b = e.target && e.target.closest ? e.target.closest('.sp-nav-btn') : null;
+    if (b) setSection(b.getAttribute('data-sp-sec'));
+  });
+
+  // restore the last-used section (applied at the next open)
+  var saved = null;
+  try { saved = localStorage.getItem(SAVE_KEY); } catch (err) { /* private */ }
+  if (saved && SECS.indexOf(saved) >= 0) window._sidePanel.sec = saved;
+
+  // ── 🔄 Sincronização — the freshness table (GET /api/webui/sync/status
+  //    answers the same HTML partial the Sincronização page renders;
+  //    the .sync-btn/.sync-all-btn clicks ride initSyncButtons' own
+  //    body-delegated listener wherever the table lands) + a 30s
+  //    refresh while the section is on screen (the sync page's own
+  //    cadence) ──
+  function bootSyncSection() {
+    var holder = document.getElementById('sp-sync-holder');
+    if (!holder) return;
+    function loadSyncTable() {
+      fetch('/api/webui/sync/status')
+        .then(function(r) { return r.ok ? r.text() : Promise.reject(r.status); })
+        .then(function(html) {
+          holder.innerHTML = html;
+          var rows = holder.querySelectorAll('.sync-table tbody tr[data-source]');
+          var stale = holder.querySelectorAll('.badge-stale').length;
+          var total = rows.length;
+          var hint = document.getElementById('sp-sync-hint');
+          if (hint) hint.textContent = stale
+            ? (stale + ' de ' + total + ' desatualizadas')
+            : (total + ' fontes atualizadas');
+        })
+        .catch(function() {
+          holder.innerHTML = '<div class="error">Falha ao carregar as fontes — ' +
+            'tente reabrir o painel.</div>';
+        });
+    }
+    loadSyncTable();
+    setInterval(function() {
+      if (window._sidePanel.open && window._sidePanel.sec === 'sync') {
+        loadSyncTable();
+      }
+    }, 30000);
+  }
+
+  // ── 🛠️ Global — the settings form, one schema section at a time
+  //    (the subsection chips) with the cross-section search, the dirty
+  //    rows/chips and the same PUT the Configurações page ships. The
+  //    control vocabulary is the SHARED one (_settingsControlHtml —
+  //    one copy, two chrome modes). ──
+  function bootGlobalSection() {
+    var root = document.getElementById('sp-settings-root');
+    var search = document.getElementById('sp-settings-search');
+    var chipRow = document.getElementById('sp-settings-subsecs');
+    var noMatch = document.getElementById('sp-settings-no-match');
+    if (!root) return;
+    var state = { sections: [], values: {}, serverValues: {}, dirty: {},
+                  subsec: '' };
+    var saveBtn = null, resetBtn = null, msgEl = null;
+
+    function renderChips() {
+      if (!chipRow) return;
+      chipRow.innerHTML = state.sections.map(function(sec) {
+        var id = _settingsSecId(sec.name);
+        return '<button type="button" class="sp-subsec' +
+               (state.subsec === id ? ' is-active' : '') +
+               '" data-subsec="' + esc(id) + '">' + esc(sec.name) + '</button>';
+      }).join('');
+      chipRow.hidden = !state.sections.length;
+      updateChipDirty();
+    }
+
+    function updateChipDirty() {
+      if (!chipRow) return;
+      Array.prototype.forEach.call(chipRow.querySelectorAll('.sp-subsec'), function(ch) {
+        var id = ch.getAttribute('data-subsec');
+        var has = false;
+        state.sections.forEach(function(sec) {
+          if (_settingsSecId(sec.name) !== id) return;
+          (sec.settings || []).forEach(function(s) {
+            if (state.dirty[s.key]) has = true;
+          });
+        });
+        ch.classList.toggle('has-dirty', has);
+      });
+    }
+
+    function renderForm() {
+      var html = state.sections.map(function(sec) {
+        var rows = (sec.settings || []).map(function(s) {
+          return _settingsRowHtml(s, state.values, state.dirty);
+        }).join('');
+        return '<div class="settings-section" id="sp-' + _settingsSecId(sec.name) +
+               '" data-sec="' + _settingsSecId(sec.name) + '">' +
+               '<h3>' + esc(sec.name) + '</h3>' + rows + '</div>';
+      }).join('');
+      html += '<div class="settings-savebar">' +
+                '<span class="settings-msg" id="sp-settings-msg"></span>' +
+                '<button type="button" class="settings-btn" id="sp-settings-reset">Descartar</button>' +
+                '<button type="button" class="settings-btn primary" id="sp-settings-save" disabled>Salvar</button>' +
+              '</div>';
+      root.innerHTML = html;
+      saveBtn = document.getElementById('sp-settings-save');
+      resetBtn = document.getElementById('sp-settings-reset');
+      msgEl = document.getElementById('sp-settings-msg');
+      wireForm();
+      updateBar();
+      updateChipDirty();
+    }
+
+    function render() {
+      renderChips();
+      renderForm();
+      applyFilter(true);
+    }
+
+    // one section at a time (the chip filter); a search term overrides
+    // it — every section's matching rows show (SD.Next's search
+    // reveals all), the sections' visibility itself decided here (the
+    // section ids are schema-driven, so CSS attribute pairs can't
+    // compare them — the JS owns the chip view + the search view).
+    function applyFilter(force) {
+      var q = search && search.value ? search.value.trim().toLowerCase() : '';
+      if (!force && q === applyFilter._last &&
+          root.getAttribute('data-subsec') === state.subsec) return;
+      applyFilter._last = q;
+      root.setAttribute('data-subsec', state.subsec);
+      root.setAttribute('data-searching', q ? '1' : '');
+      var any = false;
+      Array.prototype.forEach.call(root.querySelectorAll('.settings-section'), function(sec) {
+        var secOn = !q && state.subsec && sec.getAttribute('data-sec') !== state.subsec;
+        var vis = 0;
+        Array.prototype.forEach.call(sec.querySelectorAll('.setting-row'), function(row) {
+          var on = !q || (row.getAttribute('data-search') || '').indexOf(q) >= 0;
+          row.style.display = on ? '' : 'none';
+          if (on) vis++;
+        });
+        sec.style.display = (vis && !secOn) ? '' : 'none';
+        if (vis && !secOn) any = true;
+      });
+      if (noMatch) noMatch.hidden = any;
+    }
+
+    function wireForm() {
+      function onEdit() {
+        var key = this.getAttribute('data-key');
+        if (!key) return;
+        state.values[key] = this.type === 'checkbox' ? this.checked : this.value;
+        state.dirty[key] = true;
+        var row = this.closest ? this.closest('.setting-row') : null;
+        if (row) row.classList.add('is-dirty');
+        updateChipDirty();
+        updateBar();
+      }
+      // ONLY the form controls carry data-key (the v2.0.10 lesson —
+      // the row wrappers' data-key must never land in this selector).
+      root.querySelectorAll('input[data-key], select[data-key], textarea[data-key]').forEach(function(el) {
+        el.addEventListener('input', onEdit);
+        el.addEventListener('change', onEdit);
+      });
+      root.querySelectorAll('.rules-editor').forEach(function(ed) {
+        _wireRulesEditor(ed, state, root, render);
+      });
+      if (saveBtn) saveBtn.addEventListener('click', savePatch);
+      if (resetBtn) resetBtn.addEventListener('click', function() {
+        state.values = Object.assign({}, state.serverValues);
+        state.dirty = {};
+        render();
+      });
+    }
+
+    function updateBar() {
+      if (saveBtn) saveBtn.disabled = Object.keys(state.dirty).length === 0;
+      if (msgEl) {
+        msgEl.className = 'settings-msg';
+        var n = Object.keys(state.dirty).length;
+        msgEl.textContent = n > 0
+          ? n + ' alteração' + (n > 1 ? 'ões' : '') + ' sem salvar' : '';
+      }
+    }
+
+    function savePatch() {
+      if (!saveBtn || saveBtn.disabled) return;
+      var patch = {};
+      Object.keys(state.dirty).forEach(function(k) { patch[k] = state.values[k]; });
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Salvando…';
+      fetch('/api/webui/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      })
+        .then(function(r) { return r.json().then(function(j) { return { ok: r.ok, j: j }; }); })
+        .then(function(res) {
+          if (!res.ok || !res.j || res.j._error) {
+            var errs = res.j && res.j.errors
+              ? Object.keys(res.j.errors).map(function(k) { return res.j.errors[k]; }).join(' · ')
+              : (res.j && res.j._error) || 'Erro ao salvar';
+            saveBtn.textContent = 'Salvar';
+            saveBtn.disabled = false;
+            if (msgEl) { msgEl.className = 'settings-msg is-error'; msgEl.textContent = errs; }
+            return;
+          }
+          state.values = Object.assign({}, res.j.values);
+          state.serverValues = Object.assign({}, res.j.values);
+          state.dirty = {};
+          render();
+          if (msgEl) { msgEl.className = 'settings-msg is-ok'; msgEl.textContent = '✅ Salvo'; }
+          setTimeout(function() { if (msgEl) msgEl.textContent = ''; }, 2500);
+        })
+        .catch(function() {
+          saveBtn.textContent = 'Salvar';
+          saveBtn.disabled = false;
+          if (msgEl) { msgEl.className = 'settings-msg is-error'; msgEl.textContent = 'Falha de rede'; }
+        });
+    }
+
+    if (search) search.addEventListener('input', function() {
+      clearTimeout(bootGlobalSection._t);
+      bootGlobalSection._t = setTimeout(function() { applyFilter(); }, 250);
+    });
+    if (chipRow) chipRow.addEventListener('click', function(e) {
+      var ch = e.target && e.target.closest ? e.target.closest('.sp-subsec') : null;
+      if (!ch) return;
+      state.subsec = ch.getAttribute('data-subsec');
+      if (search) search.value = '';
+      renderChips();
+      applyFilter(true);
+    });
+
+    root.innerHTML = '<div class="loading">Carregando configurações…</div>';
+    fetch('/api/webui/settings')
+      .then(function(r) { return r.json(); })
+      .then(function(j) {
+        if (j && j._error) {
+          root.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+          return;
+        }
+        state.sections = (j && j.sections) || [];
+        state.values = Object.assign({}, (j && j.values) || {});
+        state.serverValues = Object.assign({}, (j && j.values) || {});
+        state.subsec = state.sections.length
+          ? _settingsSecId(state.sections[0].name) : '';
+        render();
+      })
+      .catch(function() {
+        root.innerHTML = '<div class="error">Falha ao carregar as configurações.</div>';
+      });
+  }
+
+  // ── 🔧 Gerenciar Painel — initHomeManage renders the same body here
+  //    (the dual-body support); the chips filter the families. The boot
+  //    itself is initHomeManage's — this just makes sure it ran. ──
+  function bootManageSection() {
+    if (typeof initHomeManage === 'function') initHomeManage(true);
+  }
+}
+
+// ── System log feed — the side panel's 📜 section [v1.20 → v2.2.0.3] ─────
+// The terminal tail made visible in-app (was its own right drawer; now
+// the fourth section of the [v2.2.0.3] side panel). While the LOG
+// SECTION is on screen (panel open + active) the feed is the SSE stream
+// (GET /api/webui/logs/stream: one "snapshot" event with the whole ring
+// buffer, then ~1s "logs" batches). Any other state degrades to a
+// lightweight 15s poll of /api/webui/logs?after=<id> — enough to keep
+// the unseen-ERROR badge counting on the ⚙️ button without holding a
+// stream per page. openai's rule holds: closing the panel never cancels
+// the feed — the poll keeps the badge honest (sync jobs run server-side,
+// nothing user-visible dies with the drawer).
 var SYSLOG_MAX_DOM = 500;
+var _syslogFeed = null;   // {activate, deactivate} — initSidePanel calls
 
 function initSyslogDrawer() {
-  var drawer = document.getElementById('syslog-drawer');
-  if (!drawer || drawer._booted) return;
-  drawer._booted = true;
+  var sec = document.getElementById('sp-sec-log');
+  if (!sec || sec._booted) return;
+  sec._booted = true;
 
-  var toggle = document.getElementById('syslog-toggle');
-  var scrim = document.getElementById('syslog-scrim');
   var list = document.getElementById('syslog-list');
   var badge = document.getElementById('syslog-badge');
   var stateDot = document.getElementById('syslog-state');
   var pauseBtn = document.getElementById('syslog-pause');
   var clearBtn = document.getElementById('syslog-clear');
-  var closeBtn = document.getElementById('syslog-close');
   var countEl = document.getElementById('syslog-count');
   var jumpBtn = document.getElementById('syslog-jump');
   var filters = document.getElementById('syslog-filters');
 
-  var es = null;            // EventSource — only while open
-  var pollTimer = null;     // setInterval handle — only while closed
+  var es = null;            // EventSource — only while the log is on screen
+  var pollTimer = null;     // setInterval handle — only while it is not
   var entries = [];         // {id, ts, level, source, message}
   var lastId = 0;           // newest id ingested (poll anchor + SSE dedupe)
   var domId = 0;            // newest id rendered in the DOM
@@ -7366,14 +7768,17 @@ function initSyslogDrawer() {
   var pinned = true;        // auto-scroll while the user is at the bottom
   var unseenErrors = 0;
 
-  function isOpen() { return drawer.classList.contains('open'); }
+  function isLiveView() {
+    return !!(window._sidePanel && window._sidePanel.open &&
+              window._sidePanel.sec === 'log');
+  }
 
   function setLive(on) {
     if (stateDot) stateDot.className = 'syslog-state' + (on ? ' is-live' : '');
   }
 
   function updateBadge() {
-    if (isOpen()) unseenErrors = 0;
+    if (isLiveView()) unseenErrors = 0;
     if (!badge) return;
     badge.hidden = unseenErrors === 0;
     badge.textContent = unseenErrors > 99 ? '99+' : String(unseenErrors);
@@ -7436,18 +7841,18 @@ function initSyslogDrawer() {
       var e = arr[i];
       if (e.id <= lastId) continue;  // dedupe (snapshot overlap)
       entries.push(e);
-      if (e.level === 'error' && !isOpen()) unseenErrors++;
+      if (e.level === 'error' && !isLiveView()) unseenErrors++;
       lastId = e.id;
     }
     if (entries.length > SYSLOG_MAX_DOM * 4) entries = entries.slice(-SYSLOG_MAX_DOM * 2);
     updateBadge();
-    if (isOpen()) {
+    if (isLiveView()) {
       if (!paused) appendDom();
       updateCount();
     }
   }
 
-  // ── feed: SSE while open, poll while closed ──
+  // ── feed: SSE while the log section is on screen, poll otherwise ──
   function connect() {
     if (es || typeof EventSource === 'undefined') return;
     es = new EventSource('/api/webui/logs/stream');
@@ -7488,60 +7893,28 @@ function initSyslogDrawer() {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   }
 
-  // ── open/close ──
-  // [v2.0.19] The page-scroll lock (the user's report: TWO scrollbars
-  // — the drawer's own list scroll PLUS the page's, sitting side by
-  // side on Windows' classic scrollbars, "makes it look odd and hard
-  // to navigate"): while the drawer is open the page behind locks
-  // (overflow:hidden + the scrollbar-width compensation, so nothing
-  // shifts), leaving ONE scrollbar — the log's own.
-  function lockPageScroll() {
-    var de = document.documentElement;
-    if (de._logScrollLocked) return;
-    var sw = window.innerWidth - de.clientWidth;
-    de._logScrollLocked = true;
-    de._logPrevPad = de.style.paddingRight || '';
-    de.style.paddingRight = (sw > 0 ? sw + 'px' : '');
-    document.body.style.overflow = 'hidden';
-  }
-
-  function unlockPageScroll() {
-    var de = document.documentElement;
-    if (!de._logScrollLocked) return;
-    de._logScrollLocked = false;
-    de.style.paddingRight = de._logPrevPad || '';
-    document.body.style.overflow = '';
-  }
-
-  function openDrawer() {
-    drawer.classList.add('open');
-    scrim.hidden = false;
+  // ── activation: the panel calls these when the log section comes on
+  // screen / leaves it. The open/close, scrim, ESC and the page-scroll
+  // lock are the PANEL's own now (initSidePanel) — the feed only owns
+  // its transport. ──
+  function activate() {
     unseenErrors = 0;
     pinned = true;
     if (jumpBtn) jumpBtn.hidden = true;
     updateBadge();
     stopPolling();
     connect();
-    lockPageScroll();
     // The snapshot handler force-renders + scrolls; if SSE is unavailable
     // (very old browser) the already-polled entries still render:
     forceRender();
   }
 
-  function closeDrawer() {
-    drawer.classList.remove('open');
-    scrim.hidden = true;
+  function deactivate() {
     disconnect();
     startPolling();
-    unlockPageScroll();
   }
 
-  if (toggle) toggle.addEventListener('click', function() { isOpen() ? closeDrawer() : openDrawer(); });
-  if (closeBtn) closeBtn.addEventListener('click', closeDrawer);
-  if (scrim) scrim.addEventListener('click', closeDrawer);
-  document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape' && isOpen()) closeDrawer();
-  });
+  _syslogFeed = { activate: activate, deactivate: deactivate };
 
   // ── pause / clear ──
   if (pauseBtn) {
@@ -7588,7 +7961,8 @@ function initSyslogDrawer() {
     });
   }
 
-  // Start closed: badge-only polling (15s, anchored on the first response).
+  // Start on the poll (badge-only, 15s, anchored on the first response) —
+  // the panel activates the SSE when the user opens the log section.
   startPolling();
 }
 
@@ -7616,6 +7990,181 @@ function _settingsSecId(name) {
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
+// [v2.2.0.3] THE SHARED SETTINGS-CONTROL VOCABULARY — extracted from
+// initSettingsPage so the side panel's 🛠️ Global section renders the
+// exact same controls (openai's "one setting, one rendering — not two
+// copies"): every type the SCHEMA emits (bool toggle · number+unit ·
+// select · the 🌐 rules editor · the grid layout textarea · text).
+function _settingsControlHtml(s, values) {
+  var v = values[s.key];
+  if (s.type === 'bool') {
+    return '<label class="toggle"><input type="checkbox" data-key="' + s.key + '"' +
+           (v ? ' checked' : '') + '><span class="toggle-track"></span></label>';
+  }
+  if (s.type === 'number') {
+    return '<input type="number" class="set-input" data-key="' + s.key +
+           '" value="' + v + '" min="' + (s.min || 0) + '" max="' + (s.max || 9999) + '" step="1">' +
+           (s.unit ? '<span class="set-unit">' + esc(s.unit) + '</span>' : '');
+  }
+  if (s.type === 'select') {
+    var opts = (s.options || []).map(function(o) {
+      return '<option value="' + esc(o.value) + '"' + (o.value === v ? ' selected' : '') + '>' +
+             esc(o.label) + '</option>';
+    }).join('');
+    return '<select class="set-select" data-key="' + s.key + '">' + opts + '</select>';
+  }
+  // [v2.1.13] THE MARKET-RULES editor — a list of {metric, op, value}
+  // rules (the Painel's 🌐 Alertas de mercado card): the saved rules
+  // as removable chips + one add-row (metric select + op select +
+  // value input + the ➕ button). The add/remove writes the setting's
+  // whole array (data-rules-key) — the generic [data-key] listeners
+  // never see these sub-controls (they carry no data-key).
+  if (s.type === 'rules') {
+    var METRICS = [
+      ['ipca_12m', 'IPCA 12m (%)'], ['igpm_12m', 'IGP-M 12m (%)'],
+      ['selic_aa', 'Selic (a.a. %)'], ['meta_selic', 'Meta Selic (%)'],
+      ['cdi_aa', 'CDI (a.a. %)'], ['usd_brl', 'USD/BRL (R$)'],
+      ['eur_brl', 'EUR/BRL (R$)'], ['quote:BOVA11', 'BOVA11 (cotação)'],
+      ['quote:SMAL11', 'SMAL11 (cotação)'], ['quote:IVVB11', 'IVVB11 (cotação)'],
+      ['quote:__other__', 'Outro ticker…']];
+    var OPS = [
+      ['>', 'acima de'], ['>=', 'acima de ou igual a'],
+      ['<', 'abaixo de'], ['<=', 'abaixo de ou igual a'],
+      ['changed', 'mudou (vs anterior)'], ['rose', 'subiu % ou mais'],
+      ['fell', 'caiu % ou mais']];
+    var rules = Array.isArray(v) ? v : [];
+    var hR = '<div class="rules-editor" data-rules-key="' + esc(s.key) + '">' +
+      '<div class="rules-list">' +
+      (rules.length ? rules.map(function(r, i) {
+        // [v2.1.13.1] a quote:* rule outside the three ETFs reads as
+        // "PETR4 (cotação)", not the raw key
+        var _hit = METRICS.filter(function(m) { return m[0] === r.metric; })[0];
+        var mLabel = _hit ? _hit[1] :
+          (String(r.metric).indexOf('quote:') === 0
+            ? String(r.metric).slice(6) + ' (cotação)' : r.metric);
+        var oLabel = (OPS.filter(function(o) { return o[0] === r.op; })[0] || [r.op, r.op])[1];
+        var vTxt = (r.value != null ? ' ' + String(r.value).replace('.', ',') : '');
+        return '<span class="rule-chip" data-rule-idx="' + i + '">' +
+          esc(mLabel + ' ' + oLabel + vTxt) +
+          ' <button type="button" class="rule-del" data-rule-idx="' + i +
+          '" title="Remover esta regra" aria-label="Remover regra ' + (i + 1) + '">✕</button></span>';
+      }).join('') : '<span class="muted rules-empty">Nenhuma regra — adicione abaixo.</span>') +
+      '</div><div class="rules-add">' +
+      '<select class="set-select rule-metric" aria-label="Métrica">' +
+      METRICS.map(function(m) { return '<option value="' + esc(m[0]) + '">' + esc(m[1]) + '</option>'; }).join('') +
+      '</select><select class="set-select rule-op" aria-label="Condição">' +
+      OPS.map(function(o) { return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>'; }).join('') +
+      '</select><input type="text" class="set-input rule-value" inputmode="decimal"' +
+      ' placeholder="valor" aria-label="Valor" style="max-width:110px">' +
+      // [v2.1.13.1] openai P2 — THE "OUTRO TICKER" CONTROL: the hint
+      // promised quote:PETR4 but no control could type it (the editor
+      // only offered the three ETFs). Selecting the special option
+      // reveals the ticker input; the add builds quote:TICKER itself.
+      '<input type="text" class="set-input rule-ticker" hidden' +
+      ' placeholder="TICKER (ex.: PETR4)" aria-label="Ticker" style="max-width:120px"' +
+      ' maxlength="12">' +
+      '<button type="button" class="settings-btn rule-add-btn">➕ Adicionar</button>' +
+      '</div><div class="rules-hint muted">Valor em % para subiu/caiu (3 = 3%). Cotações de QUALQUER papel: escolha "Outro ticker…" e digite (ex.: PETR4, VALE3, MSFT34).</div>' +
+      '</div>';
+    return hR;
+  }
+  // [v2.1.0] THE GRID LAYOUT fallback editor — one line per widget
+  // ("id,seção,linha,coluna,tamanho"); the ⚙️ Gerenciar Painel box and
+  // the grid's own drag are the primary editors.
+  if (s.type === 'layout') {
+    var lines = (Array.isArray(v) ? v : []).map(function(e) {
+      return [e.id, e.section, e.row, e.col, e.width].join(',');
+    });
+    return '<textarea class="set-input set-layout-input" data-key="' + s.key +
+           '" rows="' + Math.max(3, Math.min(14, lines.length + 1)) +
+           '" spellcheck="false">' + esc(lines.join('\n')) + '</textarea>';
+  }
+  return '<input type="text" class="set-input" data-key="' + s.key + '" value="' + esc(String(v)) + '">';
+}
+
+// [v2.2.0.3] THE SHARED RULES-EDITOR WIRING — one copy for the page
+// AND the side panel's Global section (the state + a rerender callback:
+// the page re-renders its whole form, the panel its subsection view).
+function _wireRulesEditor(ed, state, root, rerender) {
+  var key = ed.getAttribute('data-rules-key');
+  function setRules(arr) {
+    state.values[key] = arr;
+    state.dirty[key] = true;
+    rerender();
+    var fresh = root.querySelector('.rules-editor[data-rules-key="' + key + '"]');
+    if (fresh) {
+      var rrow = fresh.closest('.setting-row');
+      if (rrow) rrow.classList.add('is-dirty');
+      fresh.scrollIntoView({ block: 'nearest' });
+    }
+  }
+  var addBtn = ed.querySelector('.rule-add-btn');
+  // [v2.1.13.1] openai P2 — the "Outro ticker" reveal: the special
+  // option shows/hides the ticker input on change.
+  var mSelEl = ed.querySelector('.rule-metric');
+  var tIn = ed.querySelector('.rule-ticker');
+  function _tkReveal() {
+    if (!mSelEl || !tIn) return;
+    tIn.hidden = mSelEl.value !== 'quote:__other__';
+  }
+  if (mSelEl) mSelEl.addEventListener('change', _tkReveal);
+  if (tIn) tIn.addEventListener('input', function() {
+    tIn.classList.remove('set-input-err');
+  });
+  if (addBtn) addBtn.addEventListener('click', function() {
+    var mSel = ed.querySelector('.rule-metric');
+    var oSel = ed.querySelector('.rule-op');
+    var vIn = ed.querySelector('.rule-value');
+    var metric = mSel ? mSel.value : '';
+    var op = oSel ? oSel.value : '';
+    // the special option resolves to quote:TICKER (uppercase, the
+    // B3 pattern — the honest inline refusal on a bad ticker)
+    if (metric === 'quote:__other__') {
+      var tk = (tIn ? String(tIn.value || '') : '').trim().toUpperCase();
+      if (!/^[A-Z][A-Z0-9]{3,5}\d{1,2}[A-Z]?$/.test(tk)) {
+        if (tIn) { tIn.classList.add('set-input-err'); tIn.focus(); }
+        return;
+      }
+      metric = 'quote:' + tk;
+    }
+    var vRaw = vIn ? String(vIn.value || '').trim().replace(',', '.') : '';
+    var hasV = vRaw !== '' && isFinite(parseFloat(vRaw));
+    // comparisons need a value — the honest inline refusal
+    if (['>', '>=', '<', '<='].indexOf(op) >= 0 && !hasV) {
+      if (vIn) { vIn.classList.add('set-input-err'); vIn.focus(); }
+      return;
+    }
+    var cur = Array.isArray(state.values[key]) ? state.values[key].slice() : [];
+    var rule = { metric: metric, op: op };
+    if (hasV) rule.value = parseFloat(vRaw);
+    cur.push(rule);
+    setRules(cur);
+  });
+  Array.prototype.forEach.call(ed.querySelectorAll('.rule-del'), function(btn) {
+    btn.addEventListener('click', function() {
+      var i = parseInt(btn.getAttribute('data-rule-idx'), 10);
+      var cur = Array.isArray(state.values[key]) ? state.values[key].slice() : [];
+      if (!isFinite(i) || i < 0 || i >= cur.length) return;
+      cur.splice(i, 1);
+      setRules(cur);
+    });
+  });
+}
+
+// the row wrapper — the dirty flag rides the row element + the search
+// haystack rides data-search (label + help + key — what a user greps).
+function _settingsRowHtml(s, values, dirtyMap) {
+  return '<div class="setting-row' + (dirtyMap && dirtyMap[s.key] ? ' is-dirty' : '') +
+         '" data-key="' + esc(s.key) + '" data-search="' +
+         esc((s.label + ' ' + (s.help || '') + ' ' + s.key).toLowerCase()) + '">' +
+           '<div class="setting-label">' +
+             '<span class="setting-name">' + esc(s.label) + '</span>' +
+             (s.help ? '<span class="setting-help">' + esc(s.help) + '</span>' : '') +
+           '</div>' +
+           '<div class="setting-control">' + _settingsControlHtml(s, values) + '</div>' +
+         '</div>';
+}
+
 function initSettingsPage() {
   var root = document.getElementById('settings-root');
   if (!root || root._booted) return;
@@ -7628,104 +8177,16 @@ function initSettingsPage() {
   var state = { sections: [], values: {}, serverValues: {}, dirty: {} };
 
   function controlHtml(s) {
-    var v = state.values[s.key];
-    if (s.type === 'bool') {
-      return '<label class="toggle"><input type="checkbox" data-key="' + s.key + '"' +
-             (v ? ' checked' : '') + '><span class="toggle-track"></span></label>';
-    }
-    if (s.type === 'number') {
-      return '<input type="number" class="set-input" data-key="' + s.key +
-             '" value="' + v + '" min="' + (s.min || 0) + '" max="' + (s.max || 9999) + '" step="1">' +
-             (s.unit ? '<span class="set-unit">' + esc(s.unit) + '</span>' : '');
-    }
-    if (s.type === 'select') {
-      var opts = (s.options || []).map(function(o) {
-        return '<option value="' + esc(o.value) + '"' + (o.value === v ? ' selected' : '') + '>' +
-               esc(o.label) + '</option>';
-      }).join('');
-      return '<select class="set-select" data-key="' + s.key + '">' + opts + '</select>';
-    }
-    // [v2.1.13] THE MARKET-RULES editor — a list of {metric, op, value}
-    // rules (the Painel's 🌐 Alertas de mercado card): the saved rules
-    // as removable chips + one add-row (metric select + op select +
-    // value input + the ➕ button). The add/remove writes the setting's
-    // whole array (data-rules-key) — the generic [data-key] listeners
-    // never see these sub-controls (they carry no data-key).
-    if (s.type === 'rules') {
-      var METRICS = [
-        ['ipca_12m', 'IPCA 12m (%)'], ['igpm_12m', 'IGP-M 12m (%)'],
-        ['selic_aa', 'Selic (a.a. %)'], ['meta_selic', 'Meta Selic (%)'],
-        ['cdi_aa', 'CDI (a.a. %)'], ['usd_brl', 'USD/BRL (R$)'],
-        ['eur_brl', 'EUR/BRL (R$)'], ['quote:BOVA11', 'BOVA11 (cotação)'],
-        ['quote:SMAL11', 'SMAL11 (cotação)'], ['quote:IVVB11', 'IVVB11 (cotação)'],
-        ['quote:__other__', 'Outro ticker…']];
-      var OPS = [
-        ['>', 'acima de'], ['>=', 'acima de ou igual a'],
-        ['<', 'abaixo de'], ['<=', 'abaixo de ou igual a'],
-        ['changed', 'mudou (vs anterior)'], ['rose', 'subiu % ou mais'],
-        ['fell', 'caiu % ou mais']];
-      var rules = Array.isArray(v) ? v : [];
-      var hR = '<div class="rules-editor" data-rules-key="' + esc(s.key) + '">' +
-        '<div class="rules-list">' +
-        (rules.length ? rules.map(function(r, i) {
-          // [v2.1.13.1] a quote:* rule outside the three ETFs reads as
-          // "PETR4 (cotação)", not the raw key
-          var _hit = METRICS.filter(function(m) { return m[0] === r.metric; })[0];
-          var mLabel = _hit ? _hit[1] :
-            (String(r.metric).indexOf('quote:') === 0
-              ? String(r.metric).slice(6) + ' (cotação)' : r.metric);
-          var oLabel = (OPS.filter(function(o) { return o[0] === r.op; })[0] || [r.op, r.op])[1];
-          var vTxt = (r.value != null ? ' ' + String(r.value).replace('.', ',') : '');
-          return '<span class="rule-chip" data-rule-idx="' + i + '">' +
-            esc(mLabel + ' ' + oLabel + vTxt) +
-            ' <button type="button" class="rule-del" data-rule-idx="' + i +
-            '" title="Remover esta regra" aria-label="Remover regra ' + (i + 1) + '">✕</button></span>';
-        }).join('') : '<span class="muted rules-empty">Nenhuma regra — adicione abaixo.</span>') +
-        '</div><div class="rules-add">' +
-        '<select class="set-select rule-metric" aria-label="Métrica">' +
-        METRICS.map(function(m) { return '<option value="' + esc(m[0]) + '">' + esc(m[1]) + '</option>'; }).join('') +
-        '</select><select class="set-select rule-op" aria-label="Condição">' +
-        OPS.map(function(o) { return '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>'; }).join('') +
-        '</select><input type="text" class="set-input rule-value" inputmode="decimal"' +
-        ' placeholder="valor" aria-label="Valor" style="max-width:110px">' +
-        // [v2.1.13.1] openai P2 — THE "OUTRO TICKER" CONTROL: the hint
-        // promised quote:PETR4 but no control could type it (the editor
-        // only offered the three ETFs). Selecting the special option
-        // reveals the ticker input; the add builds quote:TICKER itself.
-        '<input type="text" class="set-input rule-ticker" hidden' +
-        ' placeholder="TICKER (ex.: PETR4)" aria-label="Ticker" style="max-width:120px"' +
-        ' maxlength="12">' +
-        '<button type="button" class="settings-btn rule-add-btn">➕ Adicionar</button>' +
-        '</div><div class="rules-hint muted">Valor em % para subiu/caiu (3 = 3%). Cotações de QUALQUER papel: escolha "Outro ticker…" e digite (ex.: PETR4, VALE3, MSFT34).</div>' +
-        '</div>';
-      return hR;
-    }
-    // [v2.1.0] THE GRID LAYOUT fallback editor — one line per widget
-    // ("id,seção,linha,coluna,tamanho"); the ⚙️ Gerenciar Painel box and
-    // the grid's own drag are the primary editors.
-    if (s.type === 'layout') {
-      var lines = (Array.isArray(v) ? v : []).map(function(e) {
-        return [e.id, e.section, e.row, e.col, e.width].join(',');
-      });
-      return '<textarea class="set-input set-layout-input" data-key="' + s.key +
-             '" rows="' + Math.max(3, Math.min(14, lines.length + 1)) +
-             '" spellcheck="false">' + esc(lines.join('\n')) + '</textarea>';
-    }
-    return '<input type="text" class="set-input" data-key="' + s.key + '" value="' + esc(String(v)) + '">';
+    return _settingsControlHtml(s, state.values);
   }
 
   // row: the dirty flag rides the row element + the search haystack rides
   // data-search (label + help + key — the fields a user would grep for).
+  // [v2.2.0.3] the builder is module-level (_settingsRowHtml) — the side
+  // panel's 🛠️ Global section renders the SAME vocabulary (one copy of
+  // the controls, two chrome modes — openai's "not two copies" rule).
   function rowHtml(s) {
-    return '<div class="setting-row' + (state.dirty[s.key] ? ' is-dirty' : '') +
-           '" data-key="' + esc(s.key) + '" data-search="' +
-           esc((s.label + ' ' + (s.help || '') + ' ' + s.key).toLowerCase()) + '">' +
-             '<div class="setting-label">' +
-               '<span class="setting-name">' + esc(s.label) + '</span>' +
-               (s.help ? '<span class="setting-help">' + esc(s.help) + '</span>' : '') +
-             '</div>' +
-             '<div class="setting-control">' + controlHtml(s) + '</div>' +
-           '</div>';
+    return _settingsRowHtml(s, state.values, state.dirty);
   }
 
   function render() {
@@ -7835,75 +8296,15 @@ function initSettingsPage() {
       el.addEventListener('input', onEdit);
       el.addEventListener('change', onEdit);
     });
-    // [v2.1.13] THE RULES EDITOR's own events — the add button reads the
-    // three sub-controls, the ✕ chips remove by index; both write the
-    // WHOLE rules array to the setting's state + mark it dirty (a
-    // re-render refreshes the chips). The sub-controls carry NO
-    // data-key — the generic listeners never see them.
+    // [v2.1.13 → v2.2.0.3] THE RULES EDITOR's own events — the shared
+    // module wiring (_wireRulesEditor, extracted for the side panel's
+    // 🛠️ Global section): the add button reads the three sub-controls,
+    // the ✕ chips remove by index; both write the WHOLE rules array to
+    // the setting's state + mark it dirty (a re-render refreshes the
+    // chips). The sub-controls carry NO data-key — the generic
+    // listeners never see them.
     root.querySelectorAll('.rules-editor').forEach(function(ed) {
-      var key = ed.getAttribute('data-rules-key');
-      function setRules(arr) {
-        state.values[key] = arr;
-        state.dirty[key] = true;
-        render();
-        var fresh = root.querySelector('.rules-editor[data-rules-key="' + key + '"]');
-        if (fresh) {
-          var rrow = fresh.closest('.setting-row');
-          if (rrow) rrow.classList.add('is-dirty');
-          fresh.scrollIntoView({ block: 'nearest' });
-        }
-      }
-      var addBtn = ed.querySelector('.rule-add-btn');
-      // [v2.1.13.1] openai P2 — the "Outro ticker" reveal: the special
-      // option shows/hides the ticker input on change.
-      var mSelEl = ed.querySelector('.rule-metric');
-      var tIn = ed.querySelector('.rule-ticker');
-      function _tkReveal() {
-        if (!mSelEl || !tIn) return;
-        tIn.hidden = mSelEl.value !== 'quote:__other__';
-      }
-      if (mSelEl) mSelEl.addEventListener('change', _tkReveal);
-      if (tIn) tIn.addEventListener('input', function() {
-        tIn.classList.remove('set-input-err');
-      });
-      if (addBtn) addBtn.addEventListener('click', function() {
-        var mSel = ed.querySelector('.rule-metric');
-        var oSel = ed.querySelector('.rule-op');
-        var vIn = ed.querySelector('.rule-value');
-        var metric = mSel ? mSel.value : '';
-        var op = oSel ? oSel.value : '';
-        // the special option resolves to quote:TICKER (uppercase, the
-        // B3 pattern — the honest inline refusal on a bad ticker)
-        if (metric === 'quote:__other__') {
-          var tk = (tIn ? String(tIn.value || '') : '').trim().toUpperCase();
-          if (!/^[A-Z][A-Z0-9]{3,5}\d{1,2}[A-Z]?$/.test(tk)) {
-            if (tIn) { tIn.classList.add('set-input-err'); tIn.focus(); }
-            return;
-          }
-          metric = 'quote:' + tk;
-        }
-        var vRaw = vIn ? String(vIn.value || '').trim().replace(',', '.') : '';
-        var hasV = vRaw !== '' && isFinite(parseFloat(vRaw));
-        // comparisons need a value — the honest inline refusal
-        if (['>', '>=', '<', '<='].indexOf(op) >= 0 && !hasV) {
-          if (vIn) { vIn.classList.add('set-input-err'); vIn.focus(); }
-          return;
-        }
-        var cur = Array.isArray(state.values[key]) ? state.values[key].slice() : [];
-        var rule = { metric: metric, op: op };
-        if (hasV) rule.value = parseFloat(vRaw);
-        cur.push(rule);
-        setRules(cur);
-      });
-      Array.prototype.forEach.call(ed.querySelectorAll('.rule-del'), function(btn) {
-        btn.addEventListener('click', function() {
-          var i = parseInt(btn.getAttribute('data-rule-idx'), 10);
-          var cur = Array.isArray(state.values[key]) ? state.values[key].slice() : [];
-          if (!isFinite(i) || i < 0 || i >= cur.length) return;
-          cur.splice(i, 1);
-          setRules(cur);
-        });
-      });
+      _wireRulesEditor(ed, state, root, render);
     });
     var save = document.getElementById('settings-save');
     var reset = document.getElementById('settings-reset');
@@ -8081,8 +8482,25 @@ function armCompanyLiveQuote(ticker) {
     // NEW ticker now. Only the CURRENT generation's own apply may
     // retire the shared timer (a gen-mismatched clear used to kill
     // the new company's 60s poll the moment its fragment arrived).
-    if (!state.active || myGen !== state.gen || nowTk !== ticker) {
-      return;                            // never paint, never clear
+    // [v2.2.0.3] openai F7 — THE CURRENT generation's apply retires
+    // its own interval when it sees the company page has GONE AWAY
+    // (left the company area with no new arm): the v2.2.0.2 "never
+    // clear" left a 60s no-op interval armed for the rest of the
+    // session. An obsolete gen still never touches the timer; only
+    // the live generation may clear it.
+    if (!state.active || myGen !== state.gen) {
+      return;                            // obsolete — never paint, never clear
+    }
+    if (nowTk !== ticker) {
+      // still the live generation, but the page moved on — retire
+      // OUR OWN interval and deactivate (the afterSwap hook stops
+      // re-applying too; the next company page re-arms fresh).
+      if (_companyLiveTimer) {
+        clearInterval(_companyLiveTimer);
+        _companyLiveTimer = null;
+      }
+      state.active = false;
+      return;
     }
     var card = document.querySelector('.identity-card');
     if (!card) return;                 // subtab without the header yet
@@ -14601,6 +15019,15 @@ function initCarteiraPage() {
   function loadProventos() {
     var box = $('cart-proventos');
     if (!box) return;
+    // [v2.2.0.3] openai F8 — kill the income-mix chart BEFORE the
+    // pane is replaced: the old instance stayed registered against
+    // its detached canvas (a failed or empty next response left it
+    // alive forever — Chart.js keeps animating a canvas nobody
+    // sees, and the next mix chart stacked on top).
+    if (st.mixChart) {
+      try { st.mixChart.destroy(); } catch (e) {}
+      st.mixChart = null;
+    }
     // [v2.0.11] same flight token as loadTxs (openai 1.7): a slow
     // account-A response can no longer overwrite account B's pane.
     var gen = (st.provGen = (st.provGen || 0) + 1);
@@ -14625,10 +15052,21 @@ function initCarteiraPage() {
     var box = $('cart-proventos');
     if (!box) return;
     if (j._error) {
+      // [v2.2.0.3] openai F8 — the error path replaces the pane too:
+      // the mix chart must not outlive its canvas.
+      if (st.mixChart) {
+        try { st.mixChart.destroy(); } catch (e) {}
+        st.mixChart = null;
+      }
       box.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
       return;
     }
     if (j.empty) {
+      // [v2.2.0.3] openai F8 — same for the empty pane.
+      if (st.mixChart) {
+        try { st.mixChart.destroy(); } catch (e) {}
+        st.mixChart = null;
+      }
       box.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
         '<p>Registre transações para ver os proventos recebidos por posição.</p></div>';
       return;
@@ -15551,8 +15989,15 @@ function initCarteiraPage() {
       var LEDGER_PAGE = 100;
       var ledgerRows = j.ledger || [];
       var totalPages = Math.max(1, Math.ceil(ledgerRows.length / LEDGER_PAGE));
-      if (st.ledgerPage === undefined || st.ledgerPage >= totalPages) {
+      // [v2.2.0.3] openai F10 — the page rides its OWN scope: the old
+      // shared st.ledgerPage carried page 4 from a big account into a
+      // user scope that also had 4+ pages (a stale view where page 1's
+      // freshest lines were expected). Changing scope restarts at 0.
+      var _ledgerScope = scopeStr() + '|' + st.caixaBox;
+      if (st.ledgerPage === undefined || st.ledgerPage >= totalPages ||
+          st.ledgerPageScope !== _ledgerScope) {
         st.ledgerPage = 0;
+        st.ledgerPageScope = _ledgerScope;
       }
       var pg = Math.min(st.ledgerPage, totalPages - 1);
       var slice = ledgerRows.slice(pg * LEDGER_PAGE,
@@ -17880,12 +18325,28 @@ function loadAlloc() {
     // how much of the book rides each index, the shared holdings, the
     // unindexed rest + the membership changes between snapshots.
     if (tab === 'idx' && j.indices) {
+      // [v2.2.0.3] honest degradation (openai F1/F3 + minimax #2 +
+      // mistral F2/S4): an index the source cannot answer renders
+      // "fonte sem resposta" instead of a 0,0% row; the
+      // shared/unindexed notes only run when BOTH answered; the
+      // partial-base disclosure names the incomplete-quote case; the
+      // notes container is a proper <ul> (the old <div> of <li>s
+      // closed with a stray </ul>).
+      var idxUnavailable = (j.indices.rows || []).filter(function(r) {
+        return r.disponivel === false;
+      }).length;
       var ih = '<div class="cart-sec-head"><h3>🗺️ Exposição por índice</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
         '<th>Índice</th><th>Papéis do livro</th>' +
         '<th class="th-num">Valor</th><th class="th-num">% do livro</th>' +
         '<th>Mudanças de composição</th></tr></thead><tbody>' +
         (j.indices.rows || []).map(function(r) {
+          if (r.disponivel === false) {
+            return '<tr><td class="cart-name">' + valEsc(r.index) + '</td>' +
+              '<td class="cart-name" colspan="4">' +
+              '<span class="val-warn">fonte sem resposta — sincronize o 🔄 b3-index</span>' +
+              '</td></tr>';
+          }
           return '<tr><td class="cart-name">' + valEsc(r.index) + '</td>' +
             '<td class="cart-name">' + valEsc(r.tickers_br) + '</td>' +
             '<td class="val-val">' + valNumHtml(r.value_br) + '</td>' +
@@ -17900,7 +18361,8 @@ function loadAlloc() {
                 : '<span class="muted">—</span>') +
             '</td></tr>';
         }).join('') + '</tbody></table></div>' +
-        '<div class="cart-notes-list"><li>ℹ️ Os papéis que estão em MAIS DE UM índice ' +
+        '<ul class="cart-notes-list">' +
+          '<li>ℹ️ Os papéis que estão em MAIS DE UM índice ' +
           'contam em ambos — ' +
           (j.indices.shared && j.indices.shared.tickers.length
             ? 'compartilhados: <b>' +
@@ -17916,8 +18378,18 @@ function loadAlloc() {
                 ? ' · ' + valEsc(j.indices.unindexed.pct_br) + ' do livro' : '') +
               ') — o peso que NENHUM índice carrega.</li>'
             : '') +
+          (idxUnavailable
+            ? '<li>⚠️ Composição indisponível para ' + idxUnavailable +
+              (idxUnavailable > 1 ? ' índices' : ' índice') +
+              ' — a leitura "fora dos índices" fica pendente até a próxima ' +
+              'sincronização do b3-index.</li>'
+            : '') +
+          (j.indices.partial_base
+            ? '<li>⚠️ Cotações incompletas: os percentuais usam a base ' +
+              'AVALIADA do livro (papéis sem cotação de fora).</li>'
+            : '') +
           '<li>ℹ️ Base: patrimônio long (as mesmas posições dos donuts); ' +
-          'a composição vem do último snapshot do b3-index.</li></ul></div>';
+          'a composição vem do último snapshot do b3-index.</li></ul>';
       return ih;
     }
     if (tab === 'setor') {
@@ -21192,11 +21664,24 @@ function watchSortedRows(rows, cols) {
 // ═════════════════════════════════════════════════════════════════════════
 var _HM_TICKER_RE = /^[A-Z][A-Z0-9]{3,5}\d{1,2}[A-Z]?$/;   // validators.TICKER_RE [v1.28.6] — stem digits are legal (B3SA3, A1MD34)
 
-function initHomeManage() {
+function initHomeManage(fromPanel) {
+  // [v2.2.0.3] THE DUAL-BODY BOOT (the side panel's 🔧 Gerenciar Painel
+  // section): the manager renders into EVERY [data-hm-body] — the
+  // Painel's own modal (home-manage-body) AND the panel's compact
+  // body (sp-manage-body), on ANY page now. The boot needs at least
+  // one of them; the click/drag/keydown wiring is DELEGATED at the
+  // document level so a Painel page that arrives LATER (the HTMX
+  // no-reload navigation) gets live buttons without a re-boot.
+  // ``fromPanel``: the PANEL's own lazy boot (the section's first
+  // activation) — the only path that pre-renders the panel body (the
+  // modal keeps its open()-lazy load; a plain page boot must NOT
+  // spend the three loadState requests on a panel nobody opened).
   var btn = document.getElementById('home-manage-btn');
   var dlg = document.getElementById('home-manage-modal');
-  if (!btn || !dlg || dlg._booted) return;
-  dlg._booted = true;
+  var panelBody = document.getElementById('sp-manage-body');
+  if ((!btn || !dlg) && !panelBody) return;
+  if (initHomeManage._booted && !fromPanel) return;
+  initHomeManage._booted = true;
 
   // [v2.1.0] THE GRID STATE — st.layout is the flat widget truth (the
   // saved painel.layout, or the server's resolved seed when unset); the
@@ -21230,8 +21715,12 @@ function initHomeManage() {
              _lastSaved: [] };
 
   function msg(text) {
+    // [v2.2.0.3] BOTH surfaces carry the message line — the modal's
+    // and the panel section's own (the mutations are shared state).
     var el = document.getElementById('home-manage-msg');
     if (el) el.textContent = text || '';
+    var pel = document.getElementById('home-manage-msg-panel');
+    if (pel) pel.textContent = text || '';
   }
 
   function refreshPainel() {
@@ -21643,8 +22132,8 @@ function initHomeManage() {
   }
 
   function render() {
-    var body = document.getElementById('home-manage-body');
-    if (!body) return;
+    var bodies = document.querySelectorAll('[data-hm-body]');
+    if (!bodies.length) return;
     // [v2.1.1] NO DERIVATION HERE — the v2.1.0 bug: render() re-derived
     // the lists from st.layout on EVERY render, reverting the ▲▼🗑️+
     // mutations before the save read them (deriveLists runs once per
@@ -21652,8 +22141,11 @@ function initHomeManage() {
     // A failed settings load must NOT render empty lists — the next
     // mutation would save them and wipe the user's layout.
     if (st.loadError) {
-      body.innerHTML = '<p class="cart-muted">⚠️ Não foi possível carregar ' +
+      var errHtml = '<p class="cart-muted">⚠️ Não foi possível carregar ' +
         'as configurações — feche e abra de novo.</p>';
+      Array.prototype.forEach.call(bodies, function(b) {
+        b.innerHTML = errHtml;
+      });
       return;
     }
     var h = '';
@@ -21959,7 +22451,47 @@ function initHomeManage() {
           '<span class="cart-mname">' + esc(k[1]) + '</span></label>';
       }).join('') + '</div></section>';
 
-    body.innerHTML = h;
+    // [v2.2.0.3] every body wears the SAME html (the modal's full
+    // view + the panel's chip-filtered view — one state, two chrome
+    // modes) and the panel's subsection chips arm themselves.
+    Array.prototype.forEach.call(bodies, function(b) {
+      b.innerHTML = h;
+    });
+    buildPanelChips();
+  }
+
+  // [v2.2.0.3] the PANEL's subsection chips — the user's "selectable
+  // subsections" ask: one family at a time on #sp-manage-body (the
+  // data-subsec attribute drives the CSS filter); the modal keeps the
+  // full scroll. The chips live OUTSIDE the re-rendered bodies, so the
+  // pick survives every mutation render.
+  var _panelSubsec = 'macro';
+  function buildPanelChips() {
+    var row = document.getElementById('sp-manage-subsecs');
+    if (!row || row._chipsDone) return;
+    row._chipsDone = true;
+    var families = [
+      ['macro', '📈 KPIs macro'], ['kpis', '📊 KPIs tickers'],
+      ['cards', '🃏 Rankings'], ['stars', '⭐ Carteiras'],
+      ['alerts', '⚠️ Avisos'], ['watch', '⭐ Observados'],
+      ['digest', '🕰️ Digest']];
+    row.innerHTML = families.map(function(f) {
+      return '<button type="button" class="sp-subsec' +
+             (f[0] === _panelSubsec ? ' is-active' : '') +
+             '" data-hm-family="' + f[0] + '">' + f[1] + '</button>';
+    }).join('');
+    row.addEventListener('click', function(e) {
+      var ch = e.target && e.target.closest
+        ? e.target.closest('.sp-subsec') : null;
+      if (!ch) return;
+      _panelSubsec = ch.getAttribute('data-hm-family');
+      Array.prototype.forEach.call(row.querySelectorAll('.sp-subsec'),
+        function(c) { c.classList.toggle('is-active', c === ch); });
+      var pb = document.getElementById('sp-manage-body');
+      if (pb) pb.setAttribute('data-subsec', _panelSubsec);
+    });
+    var pb = document.getElementById('sp-manage-body');
+    if (pb) pb.setAttribute('data-subsec', _panelSubsec);
   }
 
   // ── state loaders ─────────────────────────────────────────────────────
@@ -22110,9 +22642,18 @@ function initHomeManage() {
     return null;
   }
 
-  // ── one delegated listener for the whole body (re-rendered per change) ──
-  var body = document.getElementById('home-manage-body');
-  body.addEventListener('click', function(e) {
+  // ── one delegated listener for the whole body (re-rendered per
+  // change). [v2.2.0.3] THE DELEGATION MOVED TO THE DOCUMENT: the
+  // manager now lives in TWO bodies (the modal + the side panel's
+  // sp-manage-body) and the Painel page can arrive LATER over HTMX —
+  // a document-level listener with the [data-hm-body] containment
+  // guard serves every body, present or future, once.
+  function _inHmBody(e) {
+    var el = e.target;
+    return !!(el && el.closest && el.closest('[data-hm-body]'));
+  }
+  document.addEventListener('click', function(e) {
+    if (!_inHmBody(e)) return;
     var t = e.target && e.target.closest ? e.target.closest('button') : null;
     if (!t) return;
     var i, k, touched = false;
@@ -22343,7 +22884,8 @@ function initHomeManage() {
     if (touched) { msg(''); render(); saveLayout(); }
   });
 
-  body.addEventListener('change', function(e) {
+  document.addEventListener('change', function(e) {
+    if (!_inHmBody(e)) return;
     var cb = e.target;
     if (!cb || !cb.hasAttribute) return;
     // [v2.2.0.2] THE ⭐ TARGET INPUTS — the per-ticker preço-alvo
@@ -22356,7 +22898,11 @@ function initHomeManage() {
     // [v2.2.0.2] the 🕰️ kinds checkboxes — one PUT of the whole list
     if (cb.hasAttribute('data-hm-kind')) {
       var kindsOn = [];
-      body.querySelectorAll('[data-hm-kind]').forEach(function(k) {
+      // [v2.2.0.3] collect from the EVENT's own body — two bodies
+      // render the same state, but the list must never carry both
+      // copies' duplicates.
+      var kindHost = cb.closest('[data-hm-body]');
+      (kindHost || document).querySelectorAll('[data-hm-kind]').forEach(function(k) {
         if (k.checked) kindsOn.push(k.getAttribute('data-hm-kind'));
       });
       fetch('/api/webui/settings', {
@@ -22574,7 +23120,8 @@ function initHomeManage() {
     msg(''); render();
     if (which === 'watchcols') putLayout(); else saveLayout();
   }
-  body.addEventListener('dragstart', function(e) {
+  document.addEventListener('dragstart', function(e) {
+    if (!_inHmBody(e)) return;
     var handle = e.target && e.target.closest
       ? e.target.closest('.hm-drag-handle') : null;
     if (!handle) return;
@@ -22588,8 +23135,8 @@ function initHomeManage() {
       e.dataTransfer.setData('text/plain', li.getAttribute('data-hm-key') || '');
     } catch (err) { /* IE-era guard */ }
   });
-  body.addEventListener('dragover', function(e) {
-    if (!hmDrag) return;
+  document.addEventListener('dragover', function(e) {
+    if (!hmDrag || !_inHmBody(e)) return;
     e.preventDefault();              // allow the drop
     var li = e.target && e.target.closest
       ? e.target.closest('li[data-hm-key]') : null;
@@ -22600,16 +23147,19 @@ function initHomeManage() {
     var after = (e.clientY - rect.top) > rect.height / 2;
     ul.insertBefore(hmDrag.li, after ? li.nextSibling : li);
   });
-  body.addEventListener('drop', function(e) {
-    if (!hmDrag) return;
+  document.addEventListener('drop', function(e) {
+    if (!hmDrag || !_inHmBody(e)) return;
     e.preventDefault();
     hmDragCommit();
   });
-  body.addEventListener('dragend', function() { hmDragCommit(); });
+  document.addEventListener('dragend', function(e) {
+    if (!_inHmBody(e)) return;
+    hmDragCommit();
+  });
 
   // Enter in the add inputs = the ➕ button
-  body.addEventListener('keydown', function(e) {
-    if (e.key !== 'Enter') return;
+  document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Enter' || !_inHmBody(e)) return;
     if (e.target && e.target.id === 'hm-kpi-input') {
       e.preventDefault();
       var b = document.getElementById('hm-kpi-add');
@@ -22621,39 +23171,60 @@ function initHomeManage() {
     }
   });
 
+  // [v2.2.0.3] THE MODAL WIRING IS DELEGATED + CONDITIONAL AT CLICK
+  // TIME (not boot time): the first boot may happen OFF the Painel
+  // (the panel's own 🔧 section), and the Painel page then arrives
+  // LATER over HTMX — a boot-time btn/dlg binding would leave the
+  // freshly arrived modal dead. open() re-reads the modal at every
+  // call; the 🗑 close/backdrop handlers re-arm on every open too.
   function open(sec) {
-    if (typeof dlg.showModal !== 'function') return;
-    dlg.showModal();
+    var d = document.getElementById('home-manage-modal');
+    if (!d || typeof d.showModal !== 'function') return;
+    d.showModal();
     msg('');
+    // Fechar + the classic backdrop cancel (the carteira modal
+    // pattern) — re-armed per open (a late-arriving modal needs them).
+    d.querySelectorAll('[data-close]').forEach(function(b) {
+      if (b._hmCloseWired) return;
+      b._hmCloseWired = true;
+      b.addEventListener('click', function() { d.close(); });
+    });
+    if (!d._hmBackdropWired) {
+      d._hmBackdropWired = true;
+      var downOnDialog = false;
+      d.addEventListener('mousedown', function(e) { downOnDialog = (e.target === d); });
+      d.addEventListener('click', function(e) {
+        if (e.target === d && downOnDialog) d.close();
+      });
+    }
     loadState(function() {
       render();
       if (sec) {
-        var el = dlg.querySelector('[data-hm-sec="' + sec + '"]');
+        var el = d.querySelector('[data-hm-sec="' + sec + '"]');
         if (el) el.scrollIntoView({ block: 'start' });
       }
     });
   }
 
-  btn.addEventListener('click', function() { open(); });
-
-  // The widget's "⚙️ Gerenciar ⭐" button (rendered async by
-  // loadPortfolioWidget) — delegation, the same pattern as the syslog.
+  // The Painel's own ⚙️ button + the widget's "⚙️ Gerenciar ⭐" button
+  // (rendered async by loadPortfolioWidget) — BOTH delegated at the
+  // document body, the same pattern as the syslog: alive for every
+  // Painel arrival, present or future.
   document.body.addEventListener('click', function(e) {
     var b = e.target && e.target.closest
-      ? e.target.closest('[data-hm-open]') : null;
+      ? e.target.closest('[data-hm-open], #home-manage-btn') : null;
     if (!b) return;
     open(b.getAttribute('data-hm-open') || undefined);
   });
 
-  // Fechar + the classic backdrop cancel (the carteira modal pattern)
-  dlg.querySelectorAll('[data-close]').forEach(function(b) {
-    b.addEventListener('click', function() { dlg.close(); });
-  });
-  var downOnDialog = false;
-  dlg.addEventListener('mousedown', function(e) { downOnDialog = (e.target === dlg); });
-  dlg.addEventListener('click', function(e) {
-    if (e.target === dlg && downOnDialog) dlg.close();
-  });
+  // [v2.2.0.3] the PANEL body's own initial loadState+render (the
+  // modal re-loads at every open; the panel loads once — at its own
+  // section activation — its mutations save immediately either way).
+  if (panelBody && fromPanel && !initHomeManage._panelLoaded) {
+    initHomeManage._panelLoaded = true;
+    panelBody.innerHTML = '<span class="loading">Carregando configurações…</span>';
+    loadState(function() { render(); });
+  }
 }
 
 // ── [v1.21 fix 1] Company page — the ⭐ watch button (tab bar, every tab
@@ -22869,6 +23440,10 @@ function initApp() {
     // on every HTMX settle after the first).
     initSyslogDrawer();
     initSettingsPage();
+    // [v2.2.0.3] the side panel (idempotent — the _sidePanelInitDone
+    // guard no-ops on every HTMX settle after the first; the panel
+    // itself lives in base.html, so it never re-renders).
+    initSidePanel();
     // [v1.21] Carteira page (idempotent — the _booted guard no-ops
     // everywhere but /webui/carteira).
     initCarteiraPage();
@@ -22894,6 +23469,9 @@ function initApp() {
   // everywhere else).
   initSyslogDrawer();
   initSettingsPage();
+  // [v2.2.0.3] THE SIDE PANEL (base.html — every page): the ⚙️
+  // topbar door + the four sections (sync · global · manage · log).
+  initSidePanel();
   // [v1.21] Carteira — direct full-page load (the /webui/carteira page
   // is server-rendered; the loader no-ops on every other page) + the
   // Painel's carteira widget + the company page's ⭐ watch button.

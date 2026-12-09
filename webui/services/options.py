@@ -218,6 +218,14 @@ _HEAT_MIN = (0xEA, 0x99, 0x99)      # light red 3
 _HEAT_MED = (0xFF, 0xF2, 0xCC)      # light yellow
 _HEAT_MAX = (0x38, 0x76, 0x1D)      # dark green 1
 
+# [v2.2.0.3] THE LIGHT RAMP (the user's second Google-Sheets palette:
+# "min value, light red 1 / percentile 50, yellow / max value, light
+# green 1" — the cadeia Volume financeiro and the posições OI
+# columns). One ramp vocabulary per column, the same machinery.
+_HEAT_L_MIN = (0xF4, 0xCC, 0xCC)    # light red 1
+_HEAT_L_MED = (0xFF, 0xD9, 0x66)    # yellow (light yellow 3)
+_HEAT_L_MAX = (0xD9, 0xEA, 0xD3)    # light green 1
+
 
 def _heat_hex(t: float, a: tuple, b: tuple) -> str:
     """Linear RGB interpolation between two anchors at t ∈ [0, 1]."""
@@ -226,7 +234,8 @@ def _heat_hex(t: float, a: tuple, b: tuple) -> str:
     return "#{:02x}{:02x}{:02x}".format(*mix)
 
 
-def _heat_bg(v: float, vmin: float, vmed: float, vmax: float) -> str:
+def _heat_bg(v: float, vmin: float, vmed: float, vmax: float,
+             ramp: tuple = (_HEAT_MIN, _HEAT_MED, _HEAT_MAX)) -> str:
     """The ramp: red → yellow on [min, p50], yellow → green on [p50, max].
 
     [v2.2.0.2] openai F6 — THE TIED-ENDPOINT CASES: a median that TIES
@@ -237,22 +246,25 @@ def _heat_bg(v: float, vmin: float, vmed: float, vmax: float) -> str:
     the MAX always reads dark green 1, a degenerate half reads the
     other direction as one straight ramp, and the all-equal column
     keeps its flat yellow.
+    [v2.2.0.3] ``ramp`` — the (min, med, max) RGB anchor triplet;
+    the light-1 palette rides the same guarantees.
     """
+    cmin, cmed, cmax = ramp
     if vmax <= vmin:
-        return "#FFF2CC"  # a flat column reads as its own median
+        return "#{:02x}{:02x}{:02x}".format(*cmed)  # flat = median
     if v >= vmax:
-        return "#38761d"  # the max anchor — even when vmed == vmax
+        return "#{:02x}{:02x}{:02x}".format(*cmax)  # the max anchor
     if v <= vmin:
-        return "#ea9999"  # the min anchor — even when vmed == vmin
+        return "#{:02x}{:02x}{:02x}".format(*cmin)  # the min anchor
     if vmed >= vmax:
         # the yellow→green half collapsed: one red→yellow ramp.
-        return _heat_hex((v - vmin) / (vmax - vmin), _HEAT_MIN, _HEAT_MED)
+        return _heat_hex((v - vmin) / (vmax - vmin), cmin, cmed)
     if vmed <= vmin:
         # the red→yellow half collapsed: one yellow→green ramp.
-        return _heat_hex((v - vmin) / (vmax - vmin), _HEAT_MED, _HEAT_MAX)
+        return _heat_hex((v - vmin) / (vmax - vmin), cmed, cmax)
     if v <= vmed:
-        return _heat_hex((v - vmin) / (vmed - vmin), _HEAT_MIN, _HEAT_MED)
-    return _heat_hex((v - vmed) / (vmax - vmed), _HEAT_MED, _HEAT_MAX)
+        return _heat_hex((v - vmin) / (vmed - vmin), cmin, cmed)
+    return _heat_hex((v - vmed) / (vmax - vmed), cmed, cmax)
 
 
 def _heat_text(bg: str) -> str:
@@ -280,13 +292,20 @@ def _heat_text(bg: str) -> str:
 
 
 def _heat_column(rows: list[list], values: list, col: int,
-                 label: str) -> None:
+                 label: str,
+                 ramp: tuple = (_HEAT_MIN, _HEAT_MED, _HEAT_MAX),
+                 names: tuple = ("vermelho claro", "amarelo",
+                                 "verde escuro"),
+                 fmt=format_int) -> None:
     """Paint one table column with the ramp (in place, over the VISIBLE
     rows): each numeric cell becomes {text, heat: {bg, color}, tooltip}
     carrying its own value + the column's min/med/max — the spreadsheet
     read, one tooltip deep. Non-numeric cells (a "-") stay untouched.
 
     `values` aligns 1:1 with `rows` (None where the cell has no number).
+    [v2.2.0.3] ``ramp`` + ``names`` + ``fmt`` — the light-1 palette
+    rides the same machinery with its own tooltip color names and its
+    own cell formatter (the cadeia's volume reads format_brl).
     """
     nums = [v for v in values if isinstance(v, (int, float))]
     if len(nums) < 2:
@@ -296,15 +315,68 @@ def _heat_column(rows: list[list], values: list, col: int,
     mid = len(srt) // 2
     vmed = (srt[mid - 1] + srt[mid]) / 2.0 if len(srt) % 2 == 0 else srt[mid]
     stats = (f"Faixa da coluna {label}: mín "
-             + format_int(vmin) + " · mediana " + format_int(vmed)
-             + " · máx " + format_int(vmax)
-             + " — vermelho claro = menor, amarelo = mediana, verde escuro = maior.")
+             + fmt(vmin) + " · mediana " + fmt(vmed)
+             + " · máx " + fmt(vmax)
+             + f" — {names[0]} = menor, {names[1]} = mediana, "
+             + names[2] + " = maior.")
     for row, v in zip(rows, values):
         if not isinstance(v, (int, float)) or col >= len(row):
             continue
-        bg = _heat_bg(float(v), vmin, vmed, vmax)
-        row[col] = {"text": format_int(v), "tooltip": stats,
+        bg = _heat_bg(float(v), vmin, vmed, vmax, ramp)
+        row[col] = {"text": fmt(v), "tooltip": stats,
                     "heat": {"bg": bg, "color": _heat_text(bg)}}
+
+
+# [v2.2.0.3] THE DIAS COLOR SCHEME (the user's uploaded dias.png — the
+# Google-Sheets conditional-format rules for the posições' Dias column,
+# read rule-by-rule from the screenshot: OCR over every "Value is
+# between …" block + pixel sampling of each rule's own swatch): an
+# 18-STEP discrete scale, bright red at the short end (≤1 dia =
+# vencendo) through roses/pinks (2-10), gold/yellow (10-30) and the
+# green ladder (30-100) to the blue ladder at the long end (>400) —
+# every hex the sheet's own Google-Docs palette anchors (the sheet
+# itself uses #FFE599 on BOTH the 15-20 and the 20-25 bands — kept
+# verbatim, faithful to the upload). The text color rides the same
+# WCAG flip as the heat cells (white on the dark navy/red/deep-green
+# anchors, dark elsewhere).
+_DIAS_STEPS: tuple[tuple[int, str], ...] = (
+    (1, "#CC0000"), (2, "#E06666"), (5, "#EA9999"), (10, "#F4CCCC"),
+    (15, "#F1C232"), (20, "#FFE599"), (25, "#FFE599"), (30, "#FFF2CC"),
+    (40, "#D9EAD3"), (50, "#B6D7A8"), (60, "#93C47D"), (70, "#6AA84F"),
+    (80, "#38761D"), (100, "#274E13"), (200, "#9FC5E8"), (300, "#6FA8DC"),
+    (400, "#3D85C6"), (10 ** 9, "#073763"),
+)
+
+
+def _dias_cell(days: Any) -> Any:
+    """One Dias cell on the dias.png 18-step scale: days ≤ bound takes
+    that step's color (≤1 → #CC0000 … >400 → #073763). A non-numeric
+    day stays the plain format_int read ("-" keeps its own meaning)."""
+    if not isinstance(days, (int, float)):
+        return format_int(days)
+    d = float(days)
+    for bound, hexc in _DIAS_STEPS:
+        if d <= bound:
+            return {"text": format_int(days),
+                    "tooltip": ("Dias até o vencimento — vermelho = "
+                                "vencendo, amarelo = meio do caminho, "
+                                "verde/azul = longo prazo (escala "
+                                "dias.png)."),
+                    "heat": {"bg": hexc, "color": _heat_text(hexc)}}
+    return days
+
+
+def _pc_ratio_cell(ratio: Any) -> Any:
+    """[v2.2.0.3] the P/C Ratio traffic light (the user's ask): > 1
+    verde (fluxo comprando puts — defensivo), = 1 amarelo, < 1 vermelho
+    (fluxo comprando calls). A missing ratio stays the plain "-"."""
+    if not isinstance(ratio, (int, float)):
+        return format_value(ratio, "ratio")
+    r = float(ratio)
+    txt = format_value(r, "ratio")
+    if abs(r - 1.0) < 1e-9:
+        return {"text": txt, "cls": "val-warn"}
+    return {"text": txt, "cls": "val-pos" if r > 1.0 else "val-neg"}
 
 
 class OptionsService:
@@ -511,16 +583,41 @@ class OptionsService:
             sections[-1]["price_range_selector"] = True
 
             last15 = list(reversed(obs))[:15]
+            # [v2.2.0.3] THE USER'S HEATMAP ASKS on the Últimas
+            # Observações table: Vol. Calls (R$) and Vol. Puts (R$)
+            # wear the STANDARD spreadsheet ramp (min = light red 3 ·
+            # mediana = light yellow · máx = dark green 1 — the same
+            # anchors the cadeia Coberta/Descoberta columns already
+            # wear) and the P/C Ratio column reads its own traffic
+            # light (> 1 verde · = 1 amarelo · < 1 vermelho). The table
+            # is COLLAPSIVE (the ask right under the heatmap one).
+            obs_rows = [[
+                _fmt_date(o["ref_date"]),
+                o.get("call_volume", 0),
+                o.get("put_volume", 0),
+                _pc_ratio_cell(o.get("ratio")),
+            ] for o in last15]
+            _heat_column(obs_rows, [r[1] for r in obs_rows], 1,
+                         "Vol. Calls (R$)")
+            _heat_column(obs_rows, [r[2] for r in obs_rows], 2,
+                         "Vol. Puts (R$)")
+            for r in obs_rows:
+                # a genuinely non-numeric day (no volume at all) reads
+                # "-"; a zero stays the heat cell's red-min "0".
+                for i in (1, 2):
+                    if not isinstance(r[i], dict):
+                        r[i] = (format_int(r[i])
+                                if isinstance(r[i], (int, float)) else "-")
             obs_sec = table_section(
                 f"Últimas Observações — {u}",
                 ["Data", "Vol. Calls (R$)", "Vol. Puts (R$)", "P/C Ratio"],
-                [[_fmt_date(o["ref_date"]), format_int(o.get("call_volume", 0)),
-                  format_int(o.get("put_volume", 0)),
-                  format_value(o.get("ratio"), "ratio")] for o in last15],
+                obs_rows,
                 description="Últimas 15 observações diárias (mais recente "
-                            "primeiro).",
+                            "primeiro). P/C > 1 = fluxo comprando puts "
+                            "(defensivo); < 1 = fluxo comprando calls.",
             )
             obs_sec["sortable"] = True
+            obs_sec["collapsed"] = True  # [v2.2.0.3] collapsive
             if op_ok:
                 obs_sec["pair_with_next"] = True  # side by side w/ resumo
             sections.append(obs_sec)
@@ -735,6 +832,18 @@ class OptionsService:
                           or {}).get("uncovered") for o in capped]
             _heat_column(rows, _cov_vals, _cov_i, "Coberta")
             _heat_column(rows, _unc_vals, _unc_i, "Descoberta")
+            # [v2.2.0.3] THE VOLUME FINANCEIRO HEATMAP (the user's ask —
+            # the LIGHT ramp: min → light red 1 #F4CCCC, p50 → yellow
+            # #FFD966, máx → light green 1 #D9EAD3, painted over the
+            # same visible rows; the values keep their format_brl
+            # text inside the heat cell).
+            _vf_i = 4 + _base
+            _vf_vals = [o.get("volume") for o in capped]
+            _heat_column(rows, _vf_vals, _vf_i, "Volume financeiro (R$)",
+                         ramp=(_HEAT_L_MIN, _HEAT_L_MED, _HEAT_L_MAX),
+                         names=("vermelho claro 1", "amarelo",
+                                "verde claro 1"),
+                         fmt=format_brl)
             sec = table_section(
                 f"{label} — {u} ({self._fmt_mat(mat_str)})",
                 columns, rows,
@@ -742,10 +851,12 @@ class OptionsService:
                     f"{total} {label.lower()} para o vencimento {_fmt_date(mat_str)} "
                     f"(ref: {_fmt_date(refdate)}). Colunas OI/Coberta/Descoberta vêm "
                     "do derivatives.db (B3 API CSV bulk download) quando "
-                    "disponível. Volume financeiro em R$ (COTAHIST). 📌 = "
-                    "série em carteira. Coberta/Descoberta levam o heatmap "
-                    "da planilha: vermelho claro = menor da coluna, amarelo "
-                    "= mediana, verde escuro = maior." + _cls_n
+                    "disponível. Volume financeiro em R$ (COTAHIST) com o "
+                    "heatmap claro da planilha: vermelho claro 1 = menor "
+                    "da coluna, amarelo = mediana, verde claro 1 = maior. "
+                    "Coberta/Descoberta levam o heatmap padrão: vermelho "
+                    "claro = menor, amarelo = mediana, verde escuro = "
+                    "maior. 📌 = série em carteira." + _cls_n
                 ),
                 note=note,
             )
@@ -825,6 +936,7 @@ class OptionsService:
             ))
             sections[-1]["pair_with_next"] = True  # paired w/ exercise chart
             # One merged table (the static had two) — strike-level detail.
+            # [v2.2.0.3] COLLAPSIVE (the user's ask).
             sec = table_section(
                 "Volume por Strike — Detalhe",
                 ["Strike", "Vol. Calls (R$)", "# Calls",
@@ -838,6 +950,7 @@ class OptionsService:
                             "strike (mesmo vencimento do gráfico).",
             )
             sec["sortable"] = True
+            sec["collapsed"] = True  # [v2.2.0.3] collapsive (the user's ask)
             sections.append(sec)
 
         # ── Exercícios (90 pregões, maturity-independent) ──────────────
@@ -1243,7 +1356,11 @@ class OptionsService:
                      else _COLOR_PUT},
                     format_brl(d.get("strike")),
                     _fmt_date(d.get("expiration") or "-"),
-                    format_int(d.get("days_to_expiration")),
+                    # [v2.2.0.3] THE DIAS COLUMN WEARS THE UPLOADED
+                    # dias.png 18-step scheme (the user's ask): red at
+                    # the short end (vencendo) through yellow/green to
+                    # the blues at the long end.
+                    _dias_cell(d.get("days_to_expiration")),
                     format_int(d.get("oi")),
                     format_int(d.get("var_oi")),
                     format_int(d.get("covered")),
@@ -1280,6 +1397,13 @@ class OptionsService:
             for _f, _i, _lbl in _heat_cols:
                 _heat_column(drows,
                              [d.get(_f) for d in capped], _i, _lbl)
+            # [v2.2.0.3] THE OI HEATMAP (the user's ask — the LIGHT
+            # ramp: min → light red 1 #F4CCCC, p50 → yellow #FFD966,
+            # máx → light green 1 #D9EAD3).
+            _heat_column(drows, [d.get("oi") for d in capped], 5, "OI",
+                         ramp=(_HEAT_L_MIN, _HEAT_L_MED, _HEAT_L_MAX),
+                         names=("vermelho claro 1", "amarelo",
+                                "verde claro 1"))
             sec = table_section(
                 f"Posições — {label} — {u}",
                 detail_columns, drows,
@@ -1287,10 +1411,14 @@ class OptionsService:
                     f"{total} {label.lower()}s com posição aberta (ref: "
                     f"{_fmt_date(refdate)}). Join com instruments.db quando disponível "
                     "(strike + vencimento + estilo preenchidos). Var OI = "
-                    "variação diária do interesse aberto. Coberta/Descoberta/"
-                    "Titulares/Lançadores levam o heatmap da planilha: "
-                    "vermelho claro = menor da coluna, amarelo = mediana, "
-                    "verde escuro = maior."
+                    "variação diária do interesse aberto. OI leva o heatmap "
+                    "claro (vermelho claro 1 = menor, amarelo = mediana, "
+                    "verde claro 1 = maior); Dias segue a escala do "
+                    "dias.png (vermelho = vencendo, amarelo = meio, "
+                    "verde/azul = longo); Coberta/Descoberta/Titulares/"
+                    "Lançadores levam o heatmap padrão: vermelho claro = "
+                    "menor da coluna, amarelo = mediana, verde escuro = "
+                    "maior."
                 ),
                 note=note,
             )

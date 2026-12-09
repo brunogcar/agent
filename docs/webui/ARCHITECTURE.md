@@ -529,3 +529,29 @@ data source:
 
 **The rule**: a roadmap item that can be answered by joining payloads the
 engines already compute ships as a read; a new engine is a last resort.
+
+### 17. The Side Panel — One Host, Four Sections, Reused Bodies (v2.2.0.3)
+
+**Decision:** the topbar's ⚙️ opens ONE right drawer (`base.html`, every
+page) hosting the four management surfaces — 🔄 Sincronização (the sync
+status partial, fetched as HTML from `GET /api/webui/sync/status`), 🛠️
+Global (the settings form), 🔧 Gerenciar Painel (the widget manager),
+📜 Log do sistema (the old syslog drawer moved in whole). The shell owns
+scrim/ESC/scroll-lock/focus-restore + the section persistence
+(localStorage); each section owns its data lifecycle. The SD.Next patterns
+(the vertical rail, the cross-section search, the dirty dots) were already
+the settings page's own chrome ([WebUI 2.0]) — the panel reuses them.
+
+**Rationale:**
+- ONE copy of every body, not two: the settings controls are the shared
+  module builders (`_settingsControlHtml`/`_settingsRowHtml`) the page
+  and the panel both render; the widget manager renders the SAME html
+  into every `[data-hm-body]` (the modal + the panel section), with the
+  document-delegated listeners (the `[data-hm-body]` containment guard)
+  serving bodies that arrive LATER over HTMX
+- openai's rule — closing the panel never cancels a job: sync runs
+  server-side; the log feed degrades to its 15s badge poll when its
+  section is not on screen (the SSE only rides while it is)
+- The pages all STAY (deep links, muscle memory, the full-screen editors);
+  the panel is the quick-access surface — one interaction grammar over
+  four doors, per the four reviews' consensus sketch

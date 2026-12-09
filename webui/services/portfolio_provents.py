@@ -570,10 +570,15 @@ def proventos_report(scope: str, year: str = "",
         # proposal 2, the roadmap item): YTD received ÷ months elapsed
         # × 12, the calendar-year read the trailing-12m average can't
         # answer ("am I on pace THIS year?").
-        _yr = str(date.today().year)
+        # [v2.2.0.3] mistral S5 — the year/month read the Brasília
+        # clock (the one-clock convention), not the host's UTC date
+        # (a UTC host flips the year one BRT day early).
+        from webui.ports import brazil_now as _brazil_now
+        _bnow = _brazil_now().date()
+        _yr = str(_bnow.year)
         _ytd = math.fsum(v for m, v in monthly.items()
                          if m.startswith(_yr))
-        _months_elapsed = max(1, date.today().month)
+        _months_elapsed = max(1, _bnow.month)
         _pace = _ytd / _months_elapsed * 12.0
         income_goal = {
             "goal": _goal, "monthly_avg": round(_avg, 2),

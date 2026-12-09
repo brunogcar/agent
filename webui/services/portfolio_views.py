@@ -446,6 +446,17 @@ def allocation_report(scope: str) -> dict[str, Any]:
     # unindexed rest, and the membership changes between the two most
     # recent snapshots (rank_history carries them). Long-value based —
     # the same base the donuts wear.
+    # [v2.2.0.3] openai F1/F3 + minimax #2 + mistral F2 — HONEST
+    # degradation: rank_history returns {"status": "not_found"} (no
+    # exception) when the index DB has nothing inside the 120-day
+    # window — never-synced, partial or stale. The v2.2.0.2 read took
+    # empty membership as FACT and told an IBOV-heavy book it was
+    # "100,0% fora dos índices". Now: an index that cannot answer
+    # renders as unavailable (no 0,0% row), the shared/unindexed
+    # split only runs when BOTH sources answered, and unknown
+    # holdings never join the unindexed set. Percentages ride the
+    # COMPLETE long book only (a missing quote shrinks the base — the
+    # old partial read overstate index exposure as "% do livro").
     indices_read: dict[str, Any] | None = None
     try:
         from data_sources.b3.index.query_engine import rank_history
@@ -453,6 +464,12 @@ def allocation_report(scope: str) -> dict[str, Any]:
         for code, label in (("IBOV", "Ibovespa"),
                             ("SMLL", "SMLL (small caps)")):
             hist = rank_history(code, days=120)
+            if hist.get("status") != "ok":
+                idx_data[code] = {"label": label, "ok": False,
+                                  "members": set(), "prev_members": set(),
+                                  "tickers": [], "value": None, "pct": None,
+                                  "entered": [], "left": [], "snap": None}
+                continue
             dates = hist.get("dates") or []
             rows = hist.get("rows") or []
             members: set[str] = set()
@@ -468,7 +485,8 @@ def allocation_report(scope: str) -> dict[str, Any]:
                       if tk in members and values[tk] > 0}
             idx_value = math.fsum(in_idx.values())
             idx_data[code] = {
-                "label": label, "members": members,
+                "label": label, "ok": True,
+                "members": members,
                 "prev_members": prev_members,
                 "tickers": sorted(in_idx),
                 "value": idx_value,
@@ -481,32 +499,41 @@ def allocation_report(scope: str) -> dict[str, Any]:
                 "snap": dates[-1] if dates else None,
             }
         if idx_data:
-            both = (idx_data.get("IBOV", {}).get("members", set())
-                    & idx_data.get("SMLL", {}).get("members", set()))
-            shared = {tk: values[tk] for tk in values
-                      if tk in both and values[tk] > 0}
-            any_idx = (idx_data.get("IBOV", {}).get("members", set())
-                       | idx_data.get("SMLL", {}).get("members", set()))
-            unindexed = {tk: values[tk] for tk in values
-                         if tk not in any_idx and values[tk] > 0}
+            both_ok = all(d.get("ok") for d in idx_data.values())
+            shared: dict[str, float] = {}
+            unindexed: dict[str, float] = {}
+            if both_ok:
+                both = (idx_data.get("IBOV", {}).get("members", set())
+                        & idx_data.get("SMLL", {}).get("members", set()))
+                shared = {tk: values[tk] for tk in values
+                          if tk in both and values[tk] > 0}
+                any_idx = (idx_data.get("IBOV", {}).get("members", set())
+                           | idx_data.get("SMLL", {}).get("members", set()))
+                unindexed = {tk: values[tk] for tk in values
+                             if tk not in any_idx and values[tk] > 0}
             indices_read = {
                 "rows": [
                     {"index": d["label"],
-                     "tickers_br": ", ".join(d["tickers"]) or "—",
-                     "value_br": _brl(d["value"]),
+                     "disponivel": d.get("ok", True),
+                     "tickers_br": (", ".join(d["tickers"]) or "—")
+                     if d.get("ok") else "—",
+                     "value_br": _brl(d["value"]) if d.get("ok") else None,
                      "pct_br": _pct_br(d["pct"] / 100.0)
-                     if d["pct"] is not None else None,
+                     if d.get("ok") and d["pct"] is not None else None,
                      "changes": ([("+" + t) for t in d["entered"]]
                                  + [("-" + t) for t in d["left"]])}
                     for d in idx_data.values()],
                 "shared": {"tickers": sorted(shared),
-                           "value_br": _brl(math.fsum(shared.values()))},
-                "unindexed": {"tickers": sorted(unindexed),
-                              "value_br": _brl(
-                                  math.fsum(unindexed.values())),
-                              "pct_br": _pct_br(
-                                  math.fsum(unindexed.values()) / total_long
-                              ) if total_long > 1e-9 else None},
+                           "value_br": _brl(math.fsum(shared.values()))}
+                if both_ok else None,
+                "unindexed": ({"tickers": sorted(unindexed),
+                               "value_br": _brl(
+                                   math.fsum(unindexed.values())),
+                               "pct_br": _pct_br(
+                                   math.fsum(unindexed.values()) / total_long
+                               ) if total_long > 1e-9 else None}
+                              if both_ok else None),
+                "partial_base": not complete,
             }
     except Exception:
         indices_read = None

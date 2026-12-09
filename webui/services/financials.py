@@ -74,16 +74,32 @@ def _rf_paragraph_lines(text: str) -> list[str]:
     sentence boundaries (. ; : followed by a space+capital or a number)
     — conservative (never breaks numbers/abbreviations); each entry
     renders as its own wrapped .rf-line div. A single-line list when
-    nothing splits."""
+    nothing splits.
+
+    [v2.2.0.3] openai F11 + mistral S6 — the docstring always claimed
+    ":" as a boundary; the code split only "." and ";". The colon rule
+    is implemented now ("Cenário: A empresa…" folds at the colon), and
+    an abbreviation guard keeps "S.A." / "S.A" / "Ltda." from taking a
+    capital that follows them as a sentence start."""
     if not text:
         return ["—"]
     out: list[str] = []
     buf: list[str] = []
     words = text.split(" ")
+    _ABBREV = {"s.a.", "s.a", "ltda.", "ltda", "s/a.", "s/a", "inc.",
+               "inc", "corp.", "corp"}
     for i, w in enumerate(words):
         buf.append(w)
-        if w.endswith((".", ";")) and i + 1 < len(words) \
-                and (words[i + 1][:1].isupper() or words[i + 1][:1].isdigit()):
+        nxt = words[i + 1] if i + 1 < len(words) else ""
+        if not nxt:
+            continue
+        nxt0 = nxt[:1]
+        if not (nxt0.isupper() or nxt0.isdigit()):
+            continue
+        # the abbreviation guard: "S.A. Petrobras" is not two lines
+        if w.lower() in _ABBREV:
+            continue
+        if w.endswith((".", ";", ":")):
             out.append(" ".join(buf))
             buf = []
     if buf:
@@ -954,26 +970,55 @@ class FinancialsService:
 
     @classmethod
     def _rf_fco_analysis(cls, annual: list) -> dict | None:
-        """FCO — the 3-year decline check: the per-year series."""
+        """FCO — the 3-year decline check + the per-year accrual
+        warnings.
+
+        [v2.2.0.3] openai F6 — the builder can emit TWO kinds of FCO
+        warning (the 3-year decline AND positive-profit/negative-FCO
+        per year); the v2.2.0.2 structured cell carried only the
+        decline, and because it REPLACES the original detail, the
+        accrual warnings silently vanished from the rendered cell.
+        Both ride the structured lines now."""
         from webui.ports import fmt_num
         sp = sorted([p for p in (annual or []) if p.get("period")],
                     key=lambda p: str(p.get("period")))
+        last3 = sp[-3:]
         vals: list[tuple[Any, float | None]] = [
             (p.get("period"), cls._rf_n((p.get("metrics") or {}).get("fco")))
-            for p in sp[-3:]]
+            for p in last3]
+        lines: list[str] = []
+        analysis = ""
         if len(vals) == 3 and all(v is not None for _, v in vals):
             f0, f1, f2 = (v for _, v in vals)
             if f0 > f1 > f2:
-                lines = [f"{y}: FCO = {fmt_num(v, 0)}" for y, v in vals]
-                return {"lines": lines, "analysis": (
+                lines += [f"{y}: FCO = {fmt_num(v, 0)}" for y, v in vals]
+                analysis = (
                     f"Análise: FCO caindo 3 anos consecutivos — queda de "
                     f"{fmt_num(f0 - f1, 0)} e depois {fmt_num(f1 - f2, 0)}. "
                     "Lucro contábil com caixa operacional encolhendo é o "
                     "clássico alerta de QUALIDADE DOS LUCROS (receita "
                     "reconhecida sem entrada de caixa): cruze com a "
                     "variação do capital de giro na DFC antes de "
-                    "concluir.")}
-        return None
+                    "concluir.")
+        accruals: list[str] = []
+        for p, (_y, _f) in zip(last3, vals):
+            m = p.get("metrics") or {}
+            lucro = cls._rf_n(m.get("lucro_liquido"))
+            fco = cls._rf_n(m.get("fco"))
+            if lucro is not None and fco is not None \
+                    and lucro > 0 and fco < 0:
+                accruals.append(
+                    f"{p.get('period')}: lucro positivo "
+                    f"({fmt_num(lucro, 0)}) com FCO negativo "
+                    f"({fmt_num(fco, 0)}) — lucro sem caixa "
+                    "(acumulação de accruals).")
+        if accruals:
+            lines += accruals
+            analysis += (" ⚠️ Ano(s) com lucro positivo e FCO negativo — "
+                         "acumulação de accruals.")
+        if not lines:
+            return None
+        return {"lines": lines, "analysis": analysis.strip()}
 
     def _build_red_flags_view(self, tk: str) -> dict[str, Any]:
         # The annual metrics feed the ROE/FCO checks (the same fetch the

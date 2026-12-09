@@ -2238,41 +2238,41 @@ def _bps_br(v: float | None) -> str:
 
 
 def _fees_recognized(acc_txs: list[dict]) -> float:
-    """[v2.2.0.1] openai F4 — the fees actually RECOGNIZED in realized
-    P&L: every sell fee + the buy-fee share of the FIFO lots the sells
-    consumed + the covered share of a buy that closes a short (the
-    engine's own fee-split flip rule). A buy fee on a still-OPEN
-    position is capitalized in the PM — it has NOT yet reached the
-    realized P&L, so it must NOT be in the "Impacto no realizado"
-    numerator (the old total-fees read claimed open-position fees as
-    consumed profit: a 71,30 realized with a 5,70 total read 7,99%
-    when the true consumed portion was 3,70 → 5,19%).
+    """[v2.2.0.3] minimax #1 — the mirror IS the engine's own CUSTO
+    MÉDIO fee algebra, not FIFO lots. The v2.2.0.2 mirror recognized
+    buy fees FIFO-per-lot, but the replay engine (portfolio.py
+    _positions_raw) blends every buy into ONE average PM: a partial
+    sell consumes q_sold × (fees capitalized)/qty — never "the first
+    lot's fee". Two buys at different fee rates + a partial sell (the
+    most ordinary retail sequence) read 1,00 where the engine's
+    realized-with-fees had consumed 50,50 — a ~50× overstatement of
+    the Impacto numerator (606/4000 fuzz books mismatched).
 
-    A fee-side mirror of the replay engine's own walk (the same
-    _tx_order_key order, the same corp-action semantics):
-    [v2.2.0.2] openai F3/F9/F11 — the corp-action parity fixes:
-      · RIGHTS against a SHORT now mirror the engine (the covered
-        part realizes at the short's entry — no fee anywhere; the
-        EXCESS opens a FREE long lot at 0 fee/cost). The old walk
-        ignored the event against a short, leaving the position
-        short — and later mis-recognizing the covering buy's fee.
-      · INPLIT now merges the source lots into the destination
-        CHRONOLOGICALLY (acquisition order preserved — F9) and
-        rebases ONLY the migrating lots by the factor (F11: the old
-        fall-through applied the source's factor to the destination's
-        pre-existing lots too, corrupting every later FIFO read).
-      · The pure-short-open convention books the WHOLE sell fee.
+    The exact engine differential: consumed = realized_without_fees −
+    realized_with_fees, per event:
+      · buy onto long/flat  → 0 (the fee capitalizes into the PM);
+        fees_cap += fees.
+      · buy covering a short → fee_cov immediately + the short's own
+        fee content (0 for a real short; an inplit-blended book can
+        carry content — the general form keeps the oracle exact).
+      · sell (any)          → the covered share q×fees_cap/qty + the
+        WHOLE sell fee (the pure-short-open convention); the
+        remaining content scales (1 − q/qty).
+      · rights              → no fee (free shares dilute; the cover at
+        the entry realizes no fee).
+      · inplit(t→d, f)      → the fee content migrates with the cost
+        invariant: fees_cap[d] += f × fees_cap[t].
+      · same-ticker rebase  → fees stay the same money (cost
+        invariant).
+
+    Pinned by the differential fuzz oracle in test_carteira_perf.py
+    (engine realized with fees − engine realized without fees must
+    equal the mirror, over random books including corp actions).
     """
     from webui.services.portfolio import PortfolioService
-    lots: dict[str, list[list[float]]] = {}
     qty: dict[str, float] = {}
+    fees_cap: dict[str, float] = {}    # fee money in the cost basis
     rec = 0.0
-    _seq = 0                        # acquisition order (F9)
-
-    def _next_seq() -> int:
-        nonlocal _seq
-        _seq += 1
-        return _seq
 
     for t in sorted(acc_txs, key=PortfolioService._tx_order_key):
         tk = (t.get("ticker") or "").upper()
@@ -2283,50 +2283,31 @@ def _fees_recognized(acc_txs: list[dict]) -> float:
             if action == "inplit":
                 nt = (t.get("new_ticker") or "").strip().upper()
                 if nt and nt != tk and abs(qty.get(tk, 0.0)) > 1e-9:
-                    # F11 — ONLY the migrating source lots rebase by f;
-                    # the destination's pre-existing lots stay as they
-                    # are (the engine migrates pos_qty × f and blends
-                    # the PM — it never scales the destination).
-                    src = [[l[0] * f, l[1], l[2]]
-                           for l in lots.pop(tk, [])]
-                    # F9 — the merge preserves ACQUISITION ORDER: the
-                    # source's (usually older) lots consume FIFO
-                    # before the destination's when they were bought
-                    # first, exactly like the engine's cost blend.
-                    lots.setdefault(nt, [])
-                    lots[nt] = sorted(lots[nt] + src,
-                                      key=lambda l: l[2])
+                    # the cost invariant (qty·pm) migrates pos_qty×f —
+                    # fees are MONEY: the engine carries the WHOLE
+                    # source basis (10@30.1 → 5@60.2), so the fee
+                    # content migrates in full, never scaled by f.
                     qty[nt] = qty.get(nt, 0.0) + qty.pop(tk, 0.0) * f
+                    fees_cap[nt] = (fees_cap.get(nt, 0.0)
+                                    + fees_cap.pop(tk, 0.0))
                 elif nt and nt != tk:
-                    # a pure rename (factor 1): same lots, new home.
-                    lots.setdefault(nt, []).extend(lots.pop(tk, []))
+                    # a pure rename (factor 1): same book, new home.
                     qty[nt] = qty.get(nt, 0.0) + qty.pop(tk, 0.0)
-                continue          # F11 — NO generic factor on the target
+                    fees_cap[nt] = (fees_cap.get(nt, 0.0)
+                                    + fees_cap.pop(tk, 0.0))
+                continue
             if action == "rights":
                 q = float(t.get("quantity") or 0.0)
                 if q > 0:
-                    pos = qty.get(tk, 0.0)
-                    if pos >= -1e-9:
-                        # free shares onto a long/flat book: a FREE lot.
-                        lots.setdefault(tk, []).append(
-                            [q, 0.0, _next_seq()])
-                        qty[tk] = pos + q
-                    else:
-                        # F3 — rights against a SHORT: the engine
-                        # covers at the entry (realized, NO fee) and
-                        # the excess arrives as a FREE long (PM 0).
-                        excess = q - min(q, -pos)
-                        if excess > 1e-9:
-                            lots.setdefault(tk, []).append(
-                                [excess, 0.0, _next_seq()])
-                        qty[tk] = pos + q
+                    # free shares: the long dilutes (fee content is
+                    # unchanged money); against a short the cover
+                    # realizes at the entry — no fee anywhere.
+                    qty[tk] = qty.get(tk, 0.0) + q
                 continue
-            if f > 0 and abs(qty.get(tk, 0.0)) > 1e-9:
+            if f > 0:
                 # the same-ticker rebase (desdobramento/grupamento/
-                # bonificação): every lot of THIS ticker scales its
-                # qty, the fees stay the same money.
-                for lot in lots.get(tk, []):
-                    lot[0] *= f
+                # bonificação): qty×=f, pm÷=f — the fee money in the
+                # basis is the same money. No fee effect.
                 qty[tk] = qty.get(tk, 0.0) * f
             continue
         if typ not in ("buy", "sell"):
@@ -2336,36 +2317,37 @@ def _fees_recognized(acc_txs: list[dict]) -> float:
         pos = qty.get(tk, 0.0)
         if typ == "buy":
             if pos >= -1e-9:
-                lots.setdefault(tk, []).append([q, fees, _next_seq()])
+                # the Brazilian custo médio blend — the fee capitalizes.
+                fees_cap[tk] = fees_cap.get(tk, 0.0) + fees
             else:
                 covered = min(q, -pos)
                 fee_cov = fees * (covered / q) if q > 0 else fees
-                rec += fee_cov          # the short-cover's fee share
-                excess = q - covered
-                if excess > 1e-9:
-                    lots.setdefault(tk, []).append(
-                        [excess, fees - fee_cov, _next_seq()])
+                # the cover's fee share realizes now; the short's own
+                # embedded content (zero for a real short) returns
+                # with the covered shares (the engine's (pm−p)·covered
+                # carries it: pm−pm0 = fees_cap/qty, qty < 0).
+                cps = fees_cap.get(tk, 0.0) / pos if pos < -1e-9 else 0.0
+                rec += fee_cov - covered * cps
+                if pos + q > 1e-9:
+                    # the flip: the engine discards the short's basis
+                    # and opens the long at p + fee_exc — its fee
+                    # content is exactly the excess's fee share.
+                    fees_cap[tk] = fees - fee_cov
+                else:
+                    # still short: content per share is preserved.
+                    fees_cap[tk] = fees_cap.get(tk, 0.0) + covered * cps
             qty[tk] = pos + q
         else:
             covered = min(q, max(pos, 0.0))
-            left = covered
-            book = lots.setdefault(tk, [])
-            while left > 1e-9 and book:
-                lot = book[0]
-                take = min(lot[0], left)
-                if lot[0] > 1e-9:
-                    share = lot[1] * (take / lot[0])
-                    rec += share         # the sold lots' buy-fee share
-                    lot[1] -= share
-                    lot[0] -= take
-                else:
-                    # a zero-qty lot (rights residue) — drop it
-                    book.pop(0)
-                    continue
-                if lot[0] <= 1e-9:
-                    book.pop(0)
-                left -= take
-            rec += fees                  # every sell fee, whole
+            if pos > 1e-9:
+                # selling long (possibly opening a short): the average
+                # fee content of the covered shares + the whole sell
+                # fee (the pure-short-open convention).
+                rec += covered * fees_cap.get(tk, 0.0) / pos + fees
+                fees_cap[tk] = fees_cap.get(tk, 0.0) * (1.0 - covered / pos)
+            else:
+                # adding to a short — the whole sell fee, nothing else.
+                rec += fees
             qty[tk] = pos - q
     return round(rec, 2)
 
@@ -4042,6 +4024,14 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
                     p = float(s.get("prev_close"))
                 except (TypeError, ValueError):
                     return None
+                # [v2.2.0.3] openai F5 — the LATEST close needs the
+                # same validation prev_close always had: intraday_series
+                # floats its values and can pass NaN/inf through, which
+                # poisoned the daily return and the cumulative total
+                # (_last_valid treated any non-None as valid). An
+                # invalid observation is a GAP (None), never a value.
+                if not (math.isfinite(c) and c > 0.0):
+                    return None
                 if not (math.isfinite(p) and p > 0.0):
                     return None
                 # the applied-gain basis: the book's value at the LAST
@@ -4056,7 +4046,10 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
                 # value in place, contradicting the flat-twin note.
                 if v <= 0.0:
                     return 0.0
-                return round(v * (c / p - 1.0), 2)
+                _ret = v * (c / p - 1.0)
+                if not math.isfinite(_ret):
+                    return None
+                return round(_ret, 2)
 
             _tb = _etf_tail("BOVA11.SA")
             _ts = _etf_tail("IVVB11.SA")
