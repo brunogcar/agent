@@ -12,7 +12,10 @@ Time Series Manager). Public, free, no auth.
 8 modes: sync_all, sync_series, sync_series_range, series, last, search,
 summary, status.
 
-Data source: api.bcb.gov.br (live REST API, no auth)
+Data source (v2.2.0.5): dual transport — OData
+(www3.bcb.gov.br/sgspub/rest/odata, live 15/12/2026 per Comunicado
+Nº 46.468) first + BCData REST (api.bcb.gov.br) fallback, auto mode;
+AGENT_SGS_TRANSPORT=auto|odata|legacy pins it. SOAP dies 15/01/2027.
 Storage:     memory_db/bcb/sgs.db
 
 The route() dispatcher follows the CVM itr pattern: lazy-imports each mode's
@@ -31,7 +34,8 @@ MANIFEST = {
         "Public API, no auth. Thread-safe concurrent fetcher (Semaphore(5)). "
         "4 categories: Juros, Inflacao, Cambio, Atividade."
     ),
-    "source":  "api.bcb.gov.br (live REST API, no auth)",
+    "source":  ("OData www3.bcb.gov.br/sgspub/rest/odata (15/12/2026) "
+                "+ BCData api.bcb.gov.br fallback (auto)"),
     "storage": "memory_db/bcb/sgs.db",
     "modes": {
         "sync_all": {
@@ -95,14 +99,21 @@ MANIFEST = {
             ],
         },
         "search": {
-            "description": "Search series catalog by name fragment (case-insensitive).",
+            "description": ("Search series catalog by name fragment "
+                           "(case-insensitive). remote=true ALSO searches "
+                           "the FULL BCB catalog via the new OData service "
+                           "[v2.2.0.5] — thousands of series, not just the "
+                           "curated 12; merged + dedup by code."),
             "include_in_all": False,
             "params": {
-                "query": "str. Name fragment. Required.",
-                "limit": "int. Max results. Default: 10.",
+                "query":  "str. Name fragment. Required.",
+                "limit":  "int. Max results. Default: 10.",
+                "remote": "bool. Also search the full BCB catalog via "
+                          "OData (needs the 15/12/2026 service). Default: false.",
             },
             "examples": [
                 'data_source(domain="bcb", sub_domain="sgs", mode="search", params=\'{"query":"Selic"}\')',
+                'data_source(domain="bcb", sub_domain="sgs", mode="search", params=\'{"query":"IPCA","remote":true}\')',
             ],
         },
         "summary": {

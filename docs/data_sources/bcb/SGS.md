@@ -2,7 +2,21 @@
 
 # 📈 SGS — Sistema Gerenciador de Series Temporais
 
-SGS is the Brazilian Central Bank's public time-series API. Free, no auth, no token. Returns daily / monthly / quarterly macro-economic observations as JSON (`[{"data":"DD/MM/YYYY","valor":"<string>"}, ...]`).
+SGS is the Brazilian Central Bank's public time-series API. Free, no auth, no token. Returns daily / monthly / quarterly macro-economic observations as JSON (legacy: `[{"data":"DD/MM/YYYY","valor":"<string>"}, ...]`; OData: `{"value":[...]}` — both normalize at the ingest boundary).
+
+> **[v2.2.0.5] THE ODATA MIGRATION (BCB Comunicado Nº 46.468, 09/12/2026).**
+> The new SGS platform + OData service go live **15/12/2026**
+> (`https://www3.bcb.gov.br/sgspub/rest/odata`, Swagger at `/odata-docs`);
+> the old SOAP service dies **15/01/2027**. This project never spoke SOAP —
+> it spoke the BCData REST facade — and the fetcher now carries **both
+> transports** behind one contract: `auto` (default) serves OData first
+> from 15/12/2026 with a one-call BCData fallback (an OData availability
+> failure marks it suspect for 1h — the fetch after the cooldown
+> re-probes, so the switch lands by itself); before 15/12 the calendar
+> gate keeps BCData alone (no wasted 404s). A legacy failure with the
+> gate open retries on OData once — whichever endpoint lives, serves.
+> Pin with `AGENT_SGS_TRANSPORT=auto|odata|legacy`. The 🩺 Diagnóstico
+> panel (sys:sgs) shows the transport + the countdown, no network I/O.
 
 **Key characteristics:**
 - **12 curated series** covering 4 categories: Juros (5), Inflacao (2), Cambio (2), Atividade (2).
@@ -26,7 +40,7 @@ SGS is the Brazilian Central Bank's public time-series API. Free, no auth, no to
 | 433 | IPCA mensal | monthly | % | Inflacao |
 | 189 | IGP-M mensal | monthly | % | Inflacao |
 | 1 | USD/BRL ptax venda | daily | R$ | Cambio |
-| 24369 | USD/BRL ptax mensal | monthly | R$ | Cambio |
+| 21620 | EUR/BRL ptax compra | daily | R$ | Cambio |
 | 4380 | PIB nominal trimestral | quarterly | R$ milhões | Atividade |
 | 1619 | Salario minimo mensal | monthly | R$ | Atividade |
 
@@ -68,12 +82,18 @@ data_source(domain="bcb", sub_domain="sgs", mode="status")
 |---------|------|
 | SGS DB | `memory_db/bcb/sgs.db` |
 
-| Source | URL |
-|--------|-----|
-| JSON data | `https://api.bcb.gov.br/dados/serie/bcdata.sgs.{code}/dados` |
-| Last-N | `https://api.bcb.gov.br/dados/serie/bcdata.sgs.{code}/dados/ultimos/{n}` |
+| Source | URL | Notes |
+|--------|-----|-------|
+| OData values (from 15/12/2026) | `https://www3.bcb.gov.br/sgspub/rest/odata/sgs/{code}/valores` | `?dataInicial=DD/MM/YYYY&dataFinal=DD/MM/YYYY&$format=json` |
+| OData last-N | `https://www3.bcb.gov.br/sgspub/rest/odata/sgs/{code}/valores/ultimos/{n}` | `?$format=json` |
+| OData catalog search | `https://www3.bcb.gov.br/sgspub/rest/odata/sgs` | `?@nome={query}&$format=json` — the NEW capability (full catalog) |
+| Legacy JSON data | `https://api.bcb.gov.br/dados/serie/bcdata.sgs.{code}/dados` | `formato=json&dataInicial=DD/MM/YYYY&dataFinal=DD/MM/YYYY` |
+| Legacy Last-N | `https://api.bcb.gov.br/dados/serie/bcdata.sgs.{code}/dados/ultimos/{n}` | capped at 20 values (since 26/03/2025) |
 
-Query params: `formato=json`, `dataInicial=DD/MM/YYYY`, `dataFinal=DD/MM/YYYY`.
+Legacy limits (since 26/03/2025): date filters REQUIRED for daily series;
+the JSON/CSV window is capped at **10 years per request** (the fetcher
+auto-splits wider windows into ~9.9-year chunks and merges); `/ultimos`
+capped at 20 values.
 
 ---
 

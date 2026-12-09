@@ -104,6 +104,10 @@ INVENTORY: dict[str, set[str]] = {
     "data_sources.bcb.sgs.query_engine": {"webui.services.correlacao",
                                           "webui.services.macro",
                                           "webui.services.portfolio_perf"},
+    # [v2.2.0.5] the 🩺 sys:sgs check — transport_status() + the
+    # migration calendar constants (read-only; no network at render).
+    "data_sources.bcb.sgs.catalog": {"webui.services.preflight"},
+    "data_sources.bcb.sgs.fetcher": {"webui.services.preflight"},
     # [v2.1.3] the 📅 demonstrações alert card — the ticker → empresa
     # resolution + the last filed period per DB (the home render
     # reads the ITR/DFP DBs read-only; auto_sync OFF).

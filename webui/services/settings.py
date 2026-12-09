@@ -525,6 +525,12 @@ class SettingsService:
         # loses precision on fast successive saves — a same-second
         # atomic_write could read as "unchanged" and serve stale values.
         self._loaded_mtime: int | None = None
+        # [v2.2.0.5] THE RELOAD IDENTITY IS (path, mtime) — the same
+        # hardening the portfolio store got this round: on a 1ms-mtime
+        # filesystem a DIFFERENT root's file can carry the very same
+        # mtime and a mtime-only identity would serve the previous
+        # store's settings (the wandering-flake class).
+        self._loaded_path: Path | None = None
 
     # ── reads ────────────────────────────────────────────────────────────────
 
@@ -538,8 +544,9 @@ class SettingsService:
             if self._values:
                 self._values = {}
                 self._loaded_mtime = None
+                self._loaded_path = None
             return
-        if mtime == self._loaded_mtime:
+        if mtime == self._loaded_mtime and self._loaded_path == path:
             return
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -564,10 +571,12 @@ class SettingsService:
                           file=sys.stderr)
             self._values = clean
             self._loaded_mtime = mtime
+            self._loaded_path = path
         except Exception:
             # Corrupt file — keep defaults (the next save rewrites it clean).
             self._values = {}
             self._loaded_mtime = mtime
+            self._loaded_path = path
 
     def get(self, key: str, default: Any = None) -> Any:
         """One setting, validated against the schema (defaults for absent).
@@ -634,6 +643,7 @@ class SettingsService:
             # The atomic write's mtime becomes the new baseline.
             try:
                 self._loaded_mtime = _settings_path().stat().st_mtime_ns
+                self._loaded_path = _settings_path()   # [v2.2.0.5] paired
             except OSError:
                 pass
         return {"ok": True, "applied": sorted(coerced.keys()),

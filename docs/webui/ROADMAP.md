@@ -124,6 +124,22 @@
 
 ## 🔮 Planned (later)
 
+### v2.2.0.5 round — the OData residuals (BCB Comunicado Nº 46.468)
+- [ ] **SGS OData cutover: retire the BCData fallback** (`[dados]`)
+  - **Where**: data_sources/bcb/sgs/fetcher.py (the transport policy).
+  - **What changes**: once the OData service (live 15/12/2026) proves itself through the 15/01/2027 SOAP sunset, flip the auto default to OData-first permanently (drop the calendar gate) and eventually retire the legacy path the way brapi was retired.
+  - **Result**: one transport, one code path — with the dual-transport months as the safety net that got there.
+
+- [ ] **OData catalog search in the UI** (`[dados]`)
+  - **Where**: the 🔄 Sincronização view (a "buscar série BCB" input) or the 🛠️ Global macros family.
+  - **What changes**: the fetcher's `search_remote` (@nome over the FULL BCB catalog — thousands of series, live 15/12/2026) is agent-side only today; a UI door would let the user discover + register series (the SERIES_CATALOG is a curated 12).
+  - **Result**: "which series is the exchange-rate expectation? — add it" without a Python call.
+
+- [ ] **The residual wandering carteira flake** (`[dados]`, the v2.2.0.5 forensics)
+  - **Where**: tests/webui (full-suite runs under TZ=America/Sao_Paulo; ~6% of runs after this round's fixes — the v2.2.0.4 baseline ran ~20%).
+  - **What changes**: v2.2.0.5 killed three real classes (the reload identity is (path, mtime) on BOTH the portfolio and settings stores — 1ms-mtime filesystems share timestamps; the process-wide singletons — portfolio + settings + the proventos/perf TTL caches — now reset per test via an autouse conftest fixture; the singleton's orphaned meta-backfill threads — the forensic round caught one read-modify-writing the CURRENT test's portfolio file mid-seed, wiping just-seeded txs). What remains: a ~6% wandering failure (a carteira report answers an "empty" payload; the disk file itself carried (u1, a1, t0)) that NO instrument reproduces (35+ spied runs stay clean — the observation perturbs the timing). Next step: a forked-process bisect (pytest-forked per test) to catch the last writer without perturbing it.
+  - **Result**: the suite green on every TZ run — the v2.1.15.9 determinism contract, extended to the singletons.
+
 ### v2.1.15.1 round — the honest residuals
 - [ ] **The 🎯 Meta feature, retried another way** (the user's own call)
   - **Where**: Carteira → 🥧 Alocação (the retired pane's home).

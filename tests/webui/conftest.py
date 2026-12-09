@@ -126,6 +126,84 @@ def _bridge(root: Path, pairs: list[tuple[str, str]]) -> None:
 
 # ── the root kit ─────────────────────────────────────────────────────────────
 
+# ── the singleton determinism kit ────────────────────────────────────────────
+
+@pytest.fixture(autouse=True)
+def _pristine_portfolio_singletons():
+    """[v2.2.0.5] Every test starts from a PRISTINE process-wide singleton.
+
+    The wandering full-suite flake (the v2.2.0.4-era carteira failures —
+    stale store reads via ``portfolio_service()``) came from singleton
+    state that survives the test that created it: the module-level
+    PortfolioService carries its loaded-store identity (mtime [+ now
+    path]), the replay/quotes/live caches and the undo stack ACROSS
+    tests, and the proventos module rides 60s TTL caches keyed by
+    scope alone (``_RECV12_CACHE``/``_ADJ_CACHE`` — a test 20ms later
+    sharing the "all" scope could hit the previous test's cache).
+    Resetting every one of those surfaces BEFORE each test makes the
+    suite order- and timing-independent — the v2.1.15.9 determinism
+    contract extended to the singletons.
+
+    Pure local resets (no network, no I/O); the per-test monkeypatched
+    ``cfg.memory_root`` makes the next read reload that test's own file.
+    """
+    import webui.services.portfolio as pfmod
+    sing = pfmod._portfolio_service
+    sing._store = pfmod._empty_store()
+    sing._loaded_mtime = None
+    sing._loaded_path = None
+    sing._load_error = None
+    # THE ORPHANED-THREAD KILL [v2.2.0.5]: the forensic round proved the
+    # wandering flake — a report's own read spawned the SINGLETON's
+    # meta-backfill sequencer (_maybe_backfill_meta on incomplete
+    # tickers), whose staggered _work thread (0,35s+ later, AFTER its
+    # CVM fetch resumed) read-modify-wrote the CURRENT test's portfolio
+    # file with a mid-seed store — wiping the just-seeded txs (disk
+    # carried (u1, a1, t0); the report answered "no_txs"; the victim
+    # KeyErrored on a missing key). The singleton NEVER spawns meta
+    # threads in this suite: the once-flag stays armed AND the spawn
+    # point is a no-op at instance level. Dedicated meta tests run the
+    # real machinery on THEIR OWN instances (instance patches win over
+    # these class/singleton guards).
+    sing._meta_backfill_done = True
+    sing._spawn_meta_refresh = lambda ticker: None
+    sing._meta_inflight = set()
+    sing._rev += 1                     # invalidates every replay memo
+    sing._replay_cache.clear()
+    sing._undo_stack.clear()
+    sing._undo_order.clear()
+    sing._quotes = None
+    sing._quotes_at = 0.0
+    sing._quotes_seen = set()
+    sing._session_date = ""
+    sing._quotes_ok = None
+    sing._live_map = None
+    sing._live_seen = set()
+    sing._live_at = 0.0
+    sing._live_inflight = 0.0
+    sing._live_meta = {}
+    sing._live_eligible_cache = None
+    import webui.services.portfolio_provents as ppmod
+    ppmod._RECV12_CACHE.clear()
+    ppmod._ADJ_CACHE.clear()
+    # The settings singleton — same class of state (the reload
+    # identity heals per-test, but the reset makes it deterministic
+    # from the first read, exactly like the portfolio one above).
+    import webui.services.settings as stmod
+    stmod._settings_service._values = {}
+    stmod._settings_service._loaded_mtime = None
+    stmod._settings_service._loaded_path = None
+    # The perf module's TTL caches — key-collision-prone across tests
+    # that share (ticker, window) shapes (the [v2.0.14] docstring's own
+    # warning, generalized to the suite: 120s TTL spans ~6 tests).
+    import webui.services.portfolio_perf as pfperf
+    pfperf._px_cache.clear()
+    pfperf._cdi_cache.clear()
+    pfperf._darf_cache["when"] = 0.0
+    pfperf._darf_cache["rows"] = []
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _no_live_overlay_network(monkeypatch):
     """[v2.1.15] THE SUITE-WIDE NO-NETWORK GUARD for the live-quote

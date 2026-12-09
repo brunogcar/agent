@@ -2,6 +2,12 @@
 
 BCB = Banco Central do Brasil (Brazilian Central Bank). Public, free, no-auth macro-economic time series via the SGS API + market expectations via the Focus survey (Olinda OData API).
 
+> **[v2.2.0.5] SGS OData migration (BCB Comunicado Nº 46.468)** — the new
+> SGS platform + OData service go live 15/12/2026; the SOAP service dies
+> 15/01/2027. The SGS fetcher carries both transports (auto: OData first
+> from 15/12, BCData fallback — see [SGS](bcb/SGS.md)). Focus/Olinda is a
+> separate platform and is NOT affected.
+
 ## Sub-Domains
 
 | Sub-Domain | What | Landing Page |

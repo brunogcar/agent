@@ -4,7 +4,9 @@ Functions:
   - series(code, days=30, start, end)  - N most recent obs, or windowed range
   - last_value(code)                   - latest observation for a series
   - range_query(code, start, end)      - explicit date window
-  - search(query, limit=10)            - LIKE search over series_catalog
+  - search(query, limit=10, remote)    - LIKE search over series_catalog;
+                                          remote=True adds the OData
+                                          full-catalog search ([v2.2.0.5])
   - summary()                          - catalog overview sorted by category
 
 All queries open a read-only SQLite URI connection (fails if DB missing).
@@ -127,12 +129,25 @@ def range_query(code: int = 0, start: str = "", end: str = "") -> dict:
     return series(code=code, start=start, end=end)
 
 
-def search(query: str = "", limit: int = 10) -> dict:
+def search(query: str = "", limit: int = 10, remote: bool = False) -> dict:
     """Search the series catalog by name fragment (case-insensitive).
+
+    Args:
+        query: Name fragment (e.g. "Selic").
+        limit: Max rows per source.
+        remote: [v2.2.0.5] ALSO search the FULL BCB catalog via the new
+            OData service (Comunicado Nº 46.468 — live 15/12/2026).
+            The OData `@nome` search covers EVERY published SGS series
+            (thousands), not just the 12 SERIES_CATALOG curates. The
+            remote result is MERGED (local rows first, dedup by code);
+            when OData is not live/reachable the local result carries
+            on with a "remote" note — search never dies with one
+            transport.
 
     Returns:
         {"status": "ok", "count": <int>,
-         "series": [{"code", "name", "frequency", "unit", "category"}, ...]}
+         "series": [{"code", "name", "frequency", "unit", "category"}, ...],
+         "remote": {"status", "count"?, "error"?}}   (remote=True only)
     """
     if not query:
         return {"status": "error", "error": "query is required"}
@@ -140,22 +155,57 @@ def search(query: str = "", limit: int = 10) -> dict:
     try:
         conn = connect(read_only=True)
     except FileNotFoundError as e:
-        return {"status": "not_synced", "error": str(e)}
+        # [v2.2.0.5] A not-yet-synced DB no longer kills the remote
+        # search — the full catalog lives on the service side.
+        if not remote:
+            return {"status": "not_synced", "error": str(e)}
+        local_rows: list[dict] = []
+    else:
+        try:
+            rows = conn.execute(
+                "SELECT code, name, frequency, unit, category "
+                "FROM series_catalog WHERE name LIKE ? "
+                "ORDER BY category, code LIMIT ?",
+                (f"%{query}%", limit),
+            ).fetchall()
+            local_rows = [dict(r) for r in rows]
+        finally:
+            conn.close()
 
-    try:
-        rows = conn.execute(
-            "SELECT code, name, frequency, unit, category "
-            "FROM series_catalog WHERE name LIKE ? "
-            "ORDER BY category, code LIMIT ?",
-            (f"%{query}%", limit),
-        ).fetchall()
+    if not remote:
         return {
             "status": "ok",
-            "count": len(rows),
-            "series": [dict(r) for r in rows],
+            "count": len(local_rows),
+            "series": local_rows,
         }
-    finally:
-        conn.close()
+
+    # ── [v2.2.0.5] remote OData full-catalog search (merged, dedup) ──
+    from data_sources.bcb.sgs.fetcher import search_remote
+    remote_result = search_remote(query, limit=limit)
+
+    result: dict = {
+        "status": "ok",
+        "count": len(local_rows),
+        "series": local_rows,
+        "remote": remote_result,
+    }
+    if remote_result.get("status") != "ok":
+        return result
+
+    seen = {r["code"] for r in local_rows}
+    for item in remote_result.get("series", []):
+        if item["code"] in seen:
+            continue
+        result["series"].append({
+            "code": item["code"],
+            "name": item["name"],
+            "frequency": item.get("frequency", ""),
+            "unit": item.get("unit", ""),
+            "category": "BCB (remota)",
+        })
+        seen.add(item["code"])
+    result["count"] = len(result["series"])
+    return result
 
 
 def summary() -> dict:

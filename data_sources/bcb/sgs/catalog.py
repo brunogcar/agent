@@ -3,16 +3,38 @@
 BCB SGS = Sistema Gerenciador de Series Temporais (Brazilian Central Bank
 Time Series Manager). Public, free, no auth required.
 
-API: https://api.bcb.gov.br/dados/serie/bcdata.sgs.{code}/dados
+[v2.2.0.5] THE ODATA MIGRATION (BCB Comunicado Nº 46.468, 09/12/2026):
+the new SGS platform goes live 15/12/2026 with an OData service at
+https://www3.bcb.gov.br/sgspub/rest/odata (Swagger docs at /odata-docs);
+the old SOAP web service dies 15/01/2027. This project never spoke SOAP —
+it speaks the BCData REST facade — but BOTH transports are wired now
+(auto: OData first, BCData fallback), so the deadline cannot break the
+sync. See fetcher.py for the transport policy and the sticky probe.
+
+TRANSPORT 1 — LEGACY (BCData REST, api.bcb.gov.br):
+  https://api.bcb.gov.br/dados/serie/bcdata.sgs.{code}/dados
   - ?formato=json&dataInicial=DD/MM/YYYY&dataFinal=DD/MM/YYYY
   - /ultimos/{n}?formato=json   (last N observations)
   - ?formato=csv                (Portuguese CSV, comma decimal)
+  Response: [{"data":"DD/MM/YYYY","valor":"<string-number>"}, ...]
+  Known limits (since 26/03/2025): date filters are REQUIRED for daily
+  series; the JSON/CSV window is capped at 10 YEARS per request; /ultimos
+  is capped at 20 values. LEGACY_WINDOW_YEARS/LEGACY_LAST_MAX pin both.
 
-Response shape (JSON):
-  [{"data":"DD/MM/YYYY","valor":"<string-number>"}, ...]
+TRANSPORT 2 — ODATA (new platform, from 15/12/2026):
+  https://www3.bcb.gov.br/sgspub/rest/odata
+  - /sgs/{code}/valores?dataInicial=DD/MM/YYYY&dataFinal=DD/MM/YYYY&$format=json
+  - /sgs/{code}/valores/ultimos/{n}?$format=json
+  - /sgs?@nome={query}&$format=json        (full-catalog series search —
+    the NEW capability the old API never had; see fetcher.search_remote)
+  Response: {"value":[{"data":"DD/MM/YYYY","valor":"<string>"}, ...]}
+  (the OData wrapper `value` array; the fetcher accepts a bare list too
+  and both DD/MM/YYYY and ISO dates — the parser is shape-tolerant on
+  purpose: the exact production response shape ships 15/12/2026 and this
+  boundary must not break on a minor surprise).
 
-All `valor` fields are STRINGS -- the fetcher parses them to float and
-normalizes dates from DD/MM/YYYY to YYYY-MM-DD at the ingest boundary.
+All `valor` fields may arrive as STRINGS -- the fetcher parses them to
+float and normalizes dates to YYYY-MM-DD at the ingest boundary.
 
 Storage: memory_db/bcb/sgs.db
 """
@@ -20,6 +42,26 @@ Storage: memory_db/bcb/sgs.db
 from __future__ import annotations
 
 API_BASE = "https://api.bcb.gov.br/dados/serie"
+
+# [v2.2.0.5] The new OData service root (live 15/12/2026 — Comunicado
+# Nº 46.468). One constant here so the fetcher, the docs and the
+# preflight check all quote the same URL.
+ODATA_BASE = "https://www3.bcb.gov.br/sgspub/rest/odata"
+
+# [v2.2.0.5] The legacy BCData limits (documented by BCB since
+# 26/03/2025): daily series REQUIRE date filters; the JSON/CSV window is
+# capped at 10 YEARS per request; /ultimos/{n} is capped at 20 values.
+# The fetcher auto-splits windows above LEGACY_WINDOW_YEARS so a
+# full-history sync never depends on the cap surviving the migration.
+LEGACY_WINDOW_YEARS = 10
+LEGACY_LAST_MAX = 20
+
+# [v2.2.0.5] The migration calendar (Comunicado Nº 46.468): the new
+# platform + OData service go live 15/12/2026; the old SOAP service dies
+# 15/01/2027. The preflight check (webui/services/preflight.py sys:sgs)
+# reads these to build the countdown without any network I/O.
+ODATA_LIVE_DATE = "2026-12-15"
+SOAP_SUNSET_DATE = "2027-01-15"
 
 # Curated catalog of 12 priority macro series.
 # Tuple shape: (name, frequency, unit, category, description)
@@ -159,10 +201,38 @@ def ensure_schema(conn):
 
 
 def series_url(code: int) -> str:
-    """Build the JSON data endpoint URL for a series."""
+    """Build the JSON data endpoint URL for a series (LEGACY BCData REST)."""
     return f"{API_BASE}/bcdata.sgs.{code}/dados"
 
 
 def series_last_url(code: int, n: int = 1) -> str:
-    """Build the ultimos/N (last-N) endpoint URL for a series."""
+    """Build the ultimos/N (last-N) endpoint URL for a series (LEGACY)."""
     return f"{API_BASE}/bcdata.sgs.{code}/dados/ultimos/{n}"
+
+
+# ── [v2.2.0.5] OData URL builders (the new platform, live 15/12/2026) ──────
+
+def odata_values_url(code: int) -> str:
+    """OData values endpoint for a series.
+
+    Callers append the query string: ?dataInicial=DD/MM/YYYY&
+    dataFinal=DD/MM/YYYY&$format=json (dates stay DD/MM/YYYY — the new
+    service kept the legacy parameter names AND format, so one date
+    helper serves both transports).
+    """
+    return f"{ODATA_BASE}/sgs/{code}/valores"
+
+
+def odata_last_url(code: int, n: int = 1) -> str:
+    """OData last-N endpoint for a series (no date params)."""
+    return f"{ODATA_BASE}/sgs/{code}/valores/ultimos/{n}"
+
+
+def odata_search_url() -> str:
+    """OData series-search endpoint (full BCB catalog, by name fragment).
+
+    Callers append ?@nome={query}&$format=json. This is the capability
+    the legacy BCData never had — the new platform's catalog search over
+    EVERY published series (the local SERIES_CATALOG only curates 12).
+    """
+    return f"{ODATA_BASE}/sgs"

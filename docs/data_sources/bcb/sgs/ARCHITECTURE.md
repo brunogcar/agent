@@ -7,12 +7,53 @@
 ```text
 data_sources/bcb/sgs/
 ├── __init__.py            # MANIFEST + route() dispatcher (8 modes)
-├── catalog.py             # SERIES_CATALOG (12 series) + SCHEMA_SQL + connect/ensure_schema
-├── fetcher.py             # HTTP fetcher (thread-safe, Semaphore(5), 5-min cache)
+├── catalog.py             # SERIES_CATALOG (12 series) + SCHEMA_SQL + URL builders + migration calendar
+├── fetcher.py             # HTTP fetcher (dual transport, thread-safe, Semaphore(5), 5-min cache)
 ├── sync_engine.py         # sync_series / sync_all / sync_series_range
-├── query_engine.py        # series / last_value / range_query / search / summary
+├── query_engine.py        # series / last_value / range_query / search (+remote) / summary
 └── status_reporter.py     # status() — DB stats
 ```
+
+## [v2.2.0.5] The dual-transport fetcher (OData migration)
+
+BCB Comunicado Nº 46.468 (09/12/2026): the new SGS platform + OData
+service go live 15/12/2026; the SOAP service dies 15/01/2027. The
+fetcher answers with ONE contract and TWO transports:
+
+- **auto (default)** — calendar-gated: before 15/12/2026 BCData serves
+  alone (the OData service does not exist yet — the gate saves the
+  guaranteed 404); from 15/12/2026 OData is tried first. An OData
+  availability failure (404/405/501/502/503/504, connect/timeout,
+  invalid JSON/shape) falls back to BCData for that call and marks OData
+  **suspect** for 1h (`_transport_state`); the fetch after the cooldown
+  re-probes — the cutover lands by itself, no restart. The fallback is
+  bidirectional: a legacy failure with the gate open retries the window
+  on OData once (if the BCData facade ever shares the old platform's
+  fate, whichever endpoint lives serves).
+- **odata / legacy (pinned)** — `AGENT_SGS_TRANSPORT` pins one
+  transport; errors are errors (operator testing / pre-migration
+  behavior respectively).
+
+Key invariants:
+- **Shape tolerance at the boundary**: the OData wrapper `{"value":[…]}`
+  and the legacy bare list, DD/MM/YYYY and ISO dates, string and JSON
+  numbers, dot and comma decimals — all normalize to the same
+  `{"ref_date": "YYYY-MM-DD", "value": float}` rows downstream.
+- **One cache, transport-agnostic**: the 5-min cache keys on
+  (code, start, end) — the CALLER's params, not the resolved window
+  (default-window fetches must hit), and never on the transport.
+- **Window splitting**: windows wider than the legacy 10-year cap
+  (since 26/03/2025) split into ~9.9-year contiguous chunks, merged
+  dedup-by-ref_date. Both transports run the same chunks.
+- **`transport_status()` is read-only** — the 🩺 preflight check reads
+  it (plus the calendar constants) with zero network I/O; diagnostics
+  never mutate and never hang.
+- **`search_remote()` is the new capability**: `@nome` searches the
+  FULL BCB catalog (thousands of series) — the legacy API could only
+  serve the 12 curated codes. It respects the calendar gate + suspect
+  state (pre-launch or dead service = zero wasted requests) and has no
+  legacy fallback (the old API cannot search); `query_engine.search`
+  merges local + remote dedup by code.
 
 ---
 

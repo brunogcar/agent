@@ -814,6 +814,15 @@ class PortfolioService:
         self._lock = threading.Lock()
         self._store: dict[str, Any] = _empty_store()
         self._loaded_mtime: int | None = None      # st_mtime_ns
+        # [v2.2.0.5] THE RELOAD IDENTITY IS (path, mtime) — the mtime
+        # alone is NOT a file identity: this box's filesystem carries
+        # 1ms mtime granularity (95% of back-to-back writes share a
+        # timestamp), so a DIFFERENT file that happens to carry the
+        # same mtime made _maybe_reload skip a genuinely new store
+        # (the wandering carteira-flake class: the singleton served a
+        # previous root's book). The path half of the identity is
+        # cheap and absolute.
+        self._loaded_path: Path | None = None
         # [v1.22] Degraded mode: the file on disk failed to parse.
         # Reads keep serving the last good store; writes are refused.
         self._load_error: str | None = None
@@ -912,12 +921,13 @@ class PortfolioService:
             if not self._load_error:
                 self._store = _empty_store()
                 self._loaded_mtime = None
+                self._loaded_path = None
             return
         except OSError:
             # Transient stat failure (AV / backup locks on Windows) —
             # keep whatever we have; never reset memory on unknown I/O.
             return
-        if mtime == self._loaded_mtime:
+        if mtime == self._loaded_mtime and self._loaded_path == path:
             return
         try:
             store = _parse_store(json.loads(path.read_text(encoding="utf-8")))
@@ -926,6 +936,7 @@ class PortfolioService:
             return
         self._store = store
         self._loaded_mtime = mtime
+        self._loaded_path = path
         self._bump_rev()          # [v1.22.3] external edit = new generation
         if self._load_error:
             self._syslog("info", "arquivo da carteira voltou a ler — "
@@ -958,6 +969,7 @@ class PortfolioService:
         except Exception:
             qname = ""
         self._loaded_mtime = mtime      # same mtime → no re-parse loop
+        self._loaded_path = path   # [v2.2.0.5] identity stays paired
         served = ""
         empty_now = not self._store.get("txs") and not self._store.get("users")
         bak = path.with_name(path.name + ".bak")
@@ -998,6 +1010,7 @@ class PortfolioService:
         self._bump_rev()          # [v1.22.3] mutation = new generation
         try:
             self._loaded_mtime = path.stat().st_mtime_ns
+            self._loaded_path = path
         except OSError:
             pass
 

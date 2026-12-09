@@ -438,7 +438,80 @@ class PreflightService:
                 "sys:disk", "Espaço em disco (memory_db)", _FAIL,
                 f"raiz inexistente: {root}",
                 hint="a pasta memory_db será criada no primeiro sync"))
+
+        # [v2.2.0.5] SGS transport + the OData migration countdown (BCB
+        # Comunicado Nº 46.468): the new platform goes live 15/12/2026;
+        # the old SOAP service dies 15/01/2027. PURE LOCAL READS — env
+        # config + the fetcher's sticky probe state + the calendar. No
+        # network probe (the side-effect policy holds, and a dead
+        # endpoint would hang the panel).
+        checks.append(self._sgs_transport_check())
         return checks
+
+    def _sgs_transport_check(self) -> dict[str, str]:
+        """The SGS transport state + migration countdown (no network I/O)."""
+        try:
+            from data_sources.bcb.sgs.catalog import (
+                ODATA_LIVE_DATE, SOAP_SUNSET_DATE)
+            from data_sources.bcb.sgs.fetcher import transport_status
+            ts = transport_status()
+        except Exception as e:  # import guards — the panel never 500s
+            return self._check(
+                "sys:sgs", "BCB SGS — transporte (OData)", _FAIL,
+                f"módulo sgs indisponível ({e})")
+
+        today = datetime.now().date()
+        live = datetime.strptime(ODATA_LIVE_DATE, "%Y-%m-%d").date()
+        sunset = datetime.strptime(SOAP_SUNSET_DATE, "%Y-%m-%d").date()
+        d_live = (live - today).days
+        d_sunset = (sunset - today).days
+
+        # The honest countdown (PT-BR, negative = already happened).
+        if d_live > 0:
+            cal = (f"plataforma OData em {d_live}d ({ODATA_LIVE_DATE}); "
+                   f"SOAP desliga em {d_sunset}d ({SOAP_SUNSET_DATE})")
+        elif d_sunset > 0:
+            cal = (f"plataforma OData no ar; SOAP desliga em {d_sunset}d "
+                   f"({SOAP_SUNSET_DATE})")
+        else:
+            cal = "SOAP desligado — a série segue pelo OData/BCData"
+
+        live_br = live.strftime("%d/%m")     # "15/12" — PT-BR short form
+        last = ts.get("last_transport") or "—"
+        if ts["mode"] == "auto":
+            if ts["gate_open"] and not ts["suspect"]:
+                detail = (f"auto — OData primeiro (último: {last}). {cal}")
+            elif ts["suspect"]:
+                detail = (f"auto — OData suspeito ({ts['failures']} falha(s), "
+                          f"re-sonda em breve); BCData agora. {cal}")
+            else:
+                detail = (f"auto — BCData até {live_br} "
+                          f"(último: {last}). {cal}")
+            return self._check("sys:sgs", "BCB SGS — transporte (OData)",
+                               _OK, detail)
+        if ts["mode"] == "odata":
+            if ts["gate_open"]:
+                return self._check(
+                    "sys:sgs", "BCB SGS — transporte (OData)", _OK,
+                    f"fixado em OData (último: {last}). {cal}")
+            return self._check(
+                "sys:sgs", "BCB SGS — transporte (OData)", _WARN,
+                f"fixado em OData, mas o serviço só entra no ar em "
+                f"{ODATA_LIVE_DATE} — os fetches falham até lá. {cal}",
+                hint="remova AGENT_SGS_TRANSPORT=odata (ou use auto)")
+        # mode == "legacy"
+        if d_sunset > 0:
+            return self._check(
+                "sys:sgs", "BCB SGS — transporte (OData)", _WARN,
+                f"fixado no BCData (último: {last}). {cal}",
+                hint="o auto testa o OData sozinho a partir de 15/12 — "
+                     "considere AGENT_SGS_TRANSPORT=auto")
+        return self._check(
+            "sys:sgs", "BCB SGS — transporte (OData)", _FAIL,
+            f"fixado no BCData e o SOAP já passou do prazo "
+            f"({SOAP_SUNSET_DATE}) — migre para auto/odata. {cal}",
+            hint="AGENT_SGS_TRANSPORT=auto")
+
     # ── group: adapters ─────────────────────────────────────────────────
 
     def _adapter_checks(self) -> list[dict[str, str]]:
