@@ -538,12 +538,15 @@ def test_asset_class_fallback_never_memoizes(svc, monkeypatch):
     ps = pfmod._portfolio_service
     ps._quotes, ps._quotes_seen, ps._quotes_at = {}, set(), 0
     assert irh._asset_class("BOVA11") == "Ação"     # the honest fallback
-    assert "BOVA11" not in irh._class_memo          # NOT cached
+    # [v2.2.0.10] the memo key is (root, ticker) — the fallback never lands
+    assert (irh._data_root_key(), "BOVA11") not in irh._class_memo
     ps._quotes = {"BOVA11": {"close": 129.0, "bdi_code": 14}}
     ps._quotes_seen = {"BOVA11"}
     ps._quotes_at = __import__("time").monotonic()
     assert irh._asset_class("BOVA11") == "ETF"      # resolved now
-    assert irh._class_memo["BOVA11"] == "ETF"       # resolved IS cached
+    # [v2.2.0.10] the memo is (resolved root, ticker)-keyed — the same
+    # read under the same root hits the resolved class
+    assert irh._class_memo[(irh._data_root_key(), "BOVA11")] == "ETF"
     irh._class_memo.clear()
     ps._quotes = {}
 

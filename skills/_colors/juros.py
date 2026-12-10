@@ -163,3 +163,72 @@ def juros_distribution(values: list[float | None]) -> list[dict]:
 ALL_RANGES: list[tuple[str, str, str]] = [
     (_label(b), b[2], b[3]) for b in _RANGES
 ]
+
+
+# [v2.2.0.10] THE DAILY TWIN — the same 12 bands and hues at the DAILY
+# rate scale (% a.d., the SGS série 12 storage form): every edge is the
+# annual ladder's own edge ÷ 252 (the base the annualization rides), so
+# a daily read lands in the SAME stance band its annualized value would
+# — but the chip's own label names the DAILY edges ("0,0381 < X ≤
+# 0,0429 — Elevada"), so a % a.d. read can never masquerade as % a.a.
+# (the user's ask: the CDI diário KPI/table read wears a scheme of its
+# own, distinct from the annual read's).
+def _pt_daily(v: float) -> str:
+    """PT-BR up-to-4-decimal edge: 0.0048→'0,0048' · 0.0333→'0,0333' ·
+    0.0→'0'."""
+    if v == 0:
+        return "0"
+    s = f"{float(v):.4f}".rstrip("0")
+    if s.endswith("."):
+        s += "0"
+    return s.replace(".", ",")
+
+
+_DAILY_RANGES: list[Band] = [
+    # (annual edge) / 252 — the daily equivalents, 4 decimals.
+    (None,   0.0,     "#D9A0A0", "#000", "Negativa"),
+    (0.0,    0.0048,  "#1148C8", "#fff", "Quase zero"),
+    (0.0048, 0.0095,  "#5B8BE0", "#fff", "Muito baixa"),
+    (0.0095, 0.0143,  "#CDD2F0", "#000", "Muito baixa"),
+    (0.0143, 0.0190,  "#2E7D1E", "#fff", "Baixa"),
+    (0.0190, 0.0238,  "#7CB96A", "#000", "Baixa"),
+    (0.0238, 0.0286,  "#D6E8D0", "#000", "Neutra"),
+    (0.0286, 0.0333,  "#F5F500", "#000", "Moderada"),
+    (0.0333, 0.0381,  "#B89B0A", "#fff", "Moderada"),
+    (0.0381, 0.0429,  "#F7D354", "#000", "Elevada"),
+    (0.0429, 0.0476,  "#FAF0C8", "#000", "Elevada"),
+    (0.0476, None,    "#F70D0D", "#fff", "Muito elevada"),
+]
+
+
+def _label_daily(band: Band) -> str:
+    lo, hi, _bg, _color, verdict = band
+    if lo is None:
+        return f"X < {_pt_daily(hi)} \u2014 {verdict}"
+    if hi is None:
+        return f"X > {_pt_daily(lo)} \u2014 {verdict}"
+    if lo == 0:
+        return f"0 \u2264 X \u2264 {_pt_daily(hi)} \u2014 {verdict}"
+    return f"{_pt_daily(lo)} < X \u2264 {_pt_daily(hi)} \u2014 {verdict}"
+
+
+def juros_daily_range_color(value: float | None) -> dict:
+    """DAILY rate level (% a.d., e.g. 0.0503 == 0,0503% a.d.) →
+    {"bg", "color", "range"} — the annual ladder's own stance bands at
+    the ÷252 scale (same hues, same verdicts, daily-named edges)."""
+    if value is None:
+        return {"bg": "", "color": "", "range": "-"}
+    try:
+        v = float(value)
+    except (ValueError, TypeError):
+        return {"bg": "", "color": "", "range": "-"}
+    for band in _DAILY_RANGES:
+        if _matches(v, band[0], band[1]):
+            return {"bg": band[2], "color": band[3],
+                    "range": _label_daily(band)}
+    return {"bg": "", "color": "", "range": "-"}
+
+
+ALL_DAILY_RANGES: list[tuple[str, str, str]] = [
+    (_label_daily(b), b[2], b[3]) for b in _DAILY_RANGES
+]

@@ -775,7 +775,8 @@ def test_backfill_targets_incomplete_meta(tmp_path, monkeypatch):
         "PETR4": {"name": "Petro", "sector": "Petróleo", "updated_at": ""},
     }
     svc._save()                     # persist — a missing file wipes to empty
-    svc._meta_backfill_done = False
+    # [v2.2.0.10] the once-flag is PATH-SCOPED — None re-arms the walk
+    svc._meta_backfill_done_for = None
     svc._snapshot()
     # The sequencer staggers its spawns (0,35s apart) — poll for both
     # instead of racing the daemon thread.

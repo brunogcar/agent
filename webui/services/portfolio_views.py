@@ -74,7 +74,7 @@ def allocation_report(scope: str) -> dict[str, Any]:
         acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
         if not acc_txs:
             continue
-        raw = svc._replay_for(acc["id"], acc_txs)[0]
+        raw = svc._replay_for(acc["id"], acc_txs, rev=snap["rev"])[0]
         for tk, p in raw.items():
             # [v2.0.13] has_long/has_short per ticker (deepseek 2): a
             # consolidated ticker held LONG in one account and SHORT in
@@ -652,7 +652,7 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
         acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
         if not acc_txs:
             continue
-        raw = svc._replay_for(acc["id"], acc_txs)[0]
+        raw = svc._replay_for(acc["id"], acc_txs, rev=snap["rev"])[0]
         for tk, pos in raw.items():
             m = merged.setdefault(tk, {"qty": 0.0, "cost": 0.0,
                                        "realized": 0.0})

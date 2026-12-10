@@ -920,7 +920,14 @@ class PortfolioService:
         # name/sector (fetched when the CVM source had less data) get a
         # background re-fetch on the first read — the v1.22.4 fallback
         # chain fills what the first attempt missed, no 🔄 clicking.
-        self._meta_backfill_done = False
+        # [v2.2.0.10] THE COMPLETION IDENTITY IS PATH-SCOPED (the
+        # root-isolation sweep): a single boolean once-flag never
+        # re-armed when _maybe_reload() swapped the loaded portfolio
+        # path (a data-root switch mid-process), so the NEW root's own
+        # incomplete metadata never got its one-shot walk. The flag now
+        # holds the COMPLETED portfolio path — a different path is a
+        # re-arm (see _maybe_reload's reset hook).
+        self._meta_backfill_done_for: str | None = None
 
     def _bump_rev(self) -> None:
         """[v1.22.3] New store generation — drop every replay memo."""
@@ -950,6 +957,10 @@ class PortfolioService:
                 self._store = _empty_store()
                 self._loaded_mtime = None
                 self._loaded_path = None
+                # [v2.2.0.10] the loaded identity moved — the backfill's
+                # completion identity must not outlive it (the next
+                # loaded path re-arms its own one-shot walk).
+                self._meta_backfill_done_for = None
             return
         except OSError:
             # Transient stat failure (AV / backup locks on Windows) —
@@ -962,6 +973,11 @@ class PortfolioService:
         except Exception as e:
             self._degrade(path, mtime, e)
             return
+        # [v2.2.0.10] A ROOT/PATH SWITCH re-arms the meta backfill: the
+        # once-flag is per loaded path now (a boolean never re-armed —
+        # the new root's incomplete metadata never got its walk).
+        if self._loaded_path != path:
+            self._meta_backfill_done_for = None
         self._store = store
         self._loaded_mtime = mtime
         self._loaded_path = path
@@ -1062,10 +1078,17 @@ class PortfolioService:
         walks the tickers with an empty name or sector through the
         same _spawn_meta_refresh path (dedup + never-clobber-empty
         semantics included). Once per process, degraded stores skip.
+        [v2.2.0.10] "Once" is PER LOADED PATH now (the
+        root-isolation sweep): the completion identity is the resolved
+        portfolio path, so a root switch that swaps the loaded path
+        re-arms the walk for the new root's own book.
         """
-        if self._meta_backfill_done or self._load_error:
+        origin_path = _portfolio_path()
+        if self._load_error:
             return
-        self._meta_backfill_done = True
+        if self._meta_backfill_done_for == str(origin_path):
+            return
+        self._meta_backfill_done_for = str(origin_path)
         pending = [tk for tk, meta in (self._store.get("tickers") or {}).items()
                    if not (meta or {}).get("sector")
                    or not (meta or {}).get("name")]
@@ -1085,7 +1108,6 @@ class PortfolioService:
         # OWN workers bump it on every write-back (a rev guard would
         # stop the walk after the first ticker); the ROOT is the
         # identity that must hold (openai F5's cross-generation case).
-        origin_path = _portfolio_path()
 
         def _sequencer() -> None:
             for i, tk in enumerate(sorted(pending)):
@@ -4758,7 +4780,12 @@ class PortfolioService:
         for t in store.get("txs") or []:
             by_acc.setdefault(t.get("account_id") or "", []).append(t)
         for aid, txs in by_acc.items():
-            _, shorts = self._replay_for(aid, txs)
+            # [v2.2.0.10] rev= threading sweep — the store's own live
+            # revision is pinned explicitly (this caller holds the lock
+            # and reads self._store, so the default would resolve to
+            # the same counter; the pin documents the contract and
+            # joins the sweep's every-caller rule).
+            _, shorts = self._replay_for(aid, txs, rev=self._rev)
             flags |= set(shorts)
         return flags
 

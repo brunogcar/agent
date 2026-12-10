@@ -229,7 +229,8 @@ def test_proventos_no_pay_date_is_pending_not_received(svc, monkeypatch):
     assert by_tk["received"] == 0.0
     assert by_tk["pending"] == pytest.approx(100.0)
     assert rep["kpis"][0]["value"] == "R$ 0,00"          # recebido
-    assert rep["kpis"][2]["value"] == "R$ 100,00"       # a receber
+    # [v2.2.0.10] the Média 12m card joined at index 2 — A receber is 3
+    assert rep["kpis"][3]["value"] == "R$ 100,00"       # a receber
     # the 12m window ignores the no-pay event (payment date only)
     assert rep["kpis"][1]["value"] == "R$ 0,00"
     # the monthly bars are GROSS LONG (the v2.0.11 deepseek finding):
@@ -408,6 +409,7 @@ def test_v2015_agenda_keeps_past_ex_no_pay_events(svc, monkeypatch):
     assert row["net_br"] == "R$ 100,00"
     assert "garantido" in row["status"]
     # the cash totals still exclude it (no date to schedule money)
+    # (the AGENDA's own kpis — untouched by the proventos Média card)
     assert rep["kpis"][2]["value"] == "R$ 0,00"   # A receber (líquido)
     # the próximo pagamento card names the ANNOUNCEMENT instead of the
     # empty "Nenhum…" (deepseek 3)

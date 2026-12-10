@@ -161,11 +161,15 @@ def _pristine_portfolio_singletons():
     # file with a mid-seed store — wiping the just-seeded txs (disk
     # carried (u1, a1, t0); the report answered "no_txs"; the victim
     # KeyErrored on a missing key). The singleton NEVER spawns meta
-    # threads in this suite: the once-flag stays armed AND the spawn
-    # point is a no-op at instance level. Dedicated meta tests run the
+    # threads in this suite: the method is a no-op at instance level
+    # AND the spawn point is a no-op too. Dedicated meta tests run the
     # real machinery on THEIR OWN instances (instance patches win over
     # these class/singleton guards).
-    sing._meta_backfill_done = True
+    # [v2.2.0.10] the once-flag is PATH-SCOPED now
+    # (_meta_backfill_done_for) — the disarm rides the instance no-op
+    # below (a sentinel string could never match every path).
+    sing._maybe_backfill_meta = lambda: None
+    sing._meta_backfill_done_for = None
     sing._spawn_meta_refresh = lambda ticker: None
     sing._meta_inflight = set()
     sing._rev += 1                     # invalidates every replay memo
@@ -199,11 +203,33 @@ def _pristine_portfolio_singletons():
     # The perf module's TTL caches — key-collision-prone across tests
     # that share (ticker, window) shapes (the [v2.0.14] docstring's own
     # warning, generalized to the suite: 120s TTL spans ~6 tests).
+    # [v2.2.0.10] _darf_cache is {root: {when, rows}} now (the
+    # root-isolation sweep) — the reset clears every root's entry.
     import webui.services.portfolio_perf as pfperf
     pfperf._px_cache.clear()
     pfperf._cdi_cache.clear()
-    pfperf._darf_cache["when"] = 0.0
-    pfperf._darf_cache["rows"] = []
+    pfperf._darf_cache.clear()
+    # [v2.2.0.10] THE ROOT-ISOLATION SWEEP'S RESET LIST — every
+    # root-keyed cache this round touched (a module-level cache that
+    # survives a test would serve the PREVIOUS root's payload inside
+    # its TTL — the same determinism contract everything above keeps;
+    # the keys carry the root, the reset kills the cross-TTL bleed).
+    import webui.services.proventos as provmod
+    provmod._SPLIT_FACTOR_CACHE.clear()
+    from data_sources.b3.cotahist import query_engine as _cotqe
+    _cotqe._INSTRUMENT_CACHE.clear()
+    import webui.services.company as compmod
+    compmod._HEADER_MEMO.clear()
+    compmod._HEADER_INFLIGHT.clear()
+    import webui.services.ir_helper as irmod
+    irmod._class_memo.clear()
+    import skills.cvm.calculations.engines.dividends as diveng
+    diveng._events_memo.clear()
+    # the routes' TickersService singleton — the instance memos
+    # (section payload + the shared snapshot) ride the same contract.
+    import webui.routes.api as _api
+    _api._tickers_service._section_memo.clear()
+    _api._tickers_service._snap_memo.clear()
     yield
 
 

@@ -63,7 +63,28 @@ _NOT_DIRREC = ("AND (spec_code IS NULL OR "
 # legitimate market cap; KLBN11 IS a unit — bdi 2 + spec UNT — whose
 # FRE share count is issuer-wide ON+PN and overstates the cap ~3–5×).
 # A TRUE unit = bdi 2 AND spec_code starting "UNT".
-_INSTRUMENT_CACHE: dict[str, dict] = {}
+# [v2.2.0.10] THE RESOLVED DATA ROOT JOINS THE KEY (the root-isolation
+# contract — see _data_root_key just below): the classification reads
+# the resolved root's own cotahist DB at fill time, so a data-root
+# switch mid-process must never serve the previous root's class under
+# the new root's tickers. Key: (resolved data root, ticker).
+_INSTRUMENT_CACHE: dict[tuple[str, str], dict] = {}
+
+
+def _data_root_key() -> str:
+    """[v2.2.0.10] The resolved data root as a cache-signature component
+    — the same helper shape webui/services/tickers.py carries (the
+    canonical v2.2.0.9 root-isolation pattern). This is a data_sources
+    layer: the import stays LOCAL to the try/except (never a webui
+    import — that would be a layering violation/circular risk), and a
+    resolution failure degrades to "" (the pre-contract behavior —
+    every root reading the same bucket — instead of an error).
+    """
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        return str(resolve_data_root()[0])
+    except Exception:
+        return ""
 
 
 def instrument_class(ticker: str) -> dict:
@@ -77,7 +98,11 @@ def instrument_class(ticker: str) -> dict:
     tk = (ticker or "").strip().upper()
     if not tk:
         return {"bdi": None, "kind": None, "is_unit": False}
-    hit = _INSTRUMENT_CACHE.get(tk)
+    # [v2.2.0.10] the resolved root rides the key (see the cache's
+    # block comment) — a root switch is a MISS, never the previous
+    # root's class.
+    key = (_data_root_key(), tk)
+    hit = _INSTRUMENT_CACHE.get(key)
     if hit is not None:
         return hit
     bdi: int | None = None
@@ -102,7 +127,7 @@ def instrument_class(ticker: str) -> dict:
     except Exception:
         bdi = None
     out = {"bdi": bdi, "kind": kind_map.get(bdi), "is_unit": is_unit}
-    _INSTRUMENT_CACHE[tk] = out
+    _INSTRUMENT_CACHE[key] = out
     return out
 
 

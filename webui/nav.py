@@ -291,6 +291,14 @@ MACRO_SUBS: list[dict] = [
     {"id": "cambio", "slug": "cambio", "label": "Câmbio"},
     {"id": "atividade", "slug": "atividade", "label": "Atividade"},
     {"id": "retorno_real", "slug": "retorno-real", "label": "Retorno Real"},
+    # [v2.2.0.10] THE FOCUS SPLIT (the user's ask: "create subtabs
+    # IPCA, Selic, Câmbio and move each set of charts and tables to
+    # its specific subtab") — three pills where one rode; the legacy
+    # 'focus' entry stays (no pill points at it) so the old
+    # /webui/macro/expectativas-focus bookmark still renders.
+    {"id": "focus_ipca", "slug": "focus-ipca", "label": "Focus IPCA"},
+    {"id": "focus_selic", "slug": "focus-selic", "label": "Focus Selic"},
+    {"id": "focus_cambio", "slug": "focus-cambio", "label": "Focus Câmbio"},
     {"id": "focus", "slug": "expectativas-focus", "label": "Expectativas Focus"},
     {"id": "curva", "slug": "curva-de-juros", "label": "Curva de Juros"},
 ]

@@ -48,11 +48,14 @@ SctyCtgyNm / SgmtNm — SELECT DISTINCT); search() is the AND-composed
 query (q → TckrSymb/CrpnNm LIKE, the dropdowns → exact match) with
 LIKE wildcards escaped (the company search's own hardening).
 
-Degradation: cotahist missing → the four cards carry the Painel's
-own _COTAHIST_ERR wording, the listing empties; instruments.db
-missing → filters() answers the empty sets + the PT-BR note, search()
-answers {"status": "not_synced"} naming the source. NEVER raises —
-every miss is a payload.
+Degradation: cotahist missing (or its DB corrupt — the v2.2.0.10
+never-raise sweep) → the four cards carry the Painel's own
+_COTAHIST_ERR wording, the listing empties; instruments.db missing →
+filters() answers the empty sets + the PT-BR note, search() answers
+{"status": "not_synced"} naming the source; a corrupt instruments.db
+answers the note/error shapes (never a raise — an
+sqlite3.OperationalError used to 500 the route). NEVER raises — every
+miss is a payload.
 """
 from __future__ import annotations
 
@@ -68,6 +71,15 @@ from data_sources.b3.api.catalog import connect as _instruments_connect
 # The shared BDR predicate (suffix 34/35/36) — home.py's own rule: ONE
 # definition of the BDR cut, never a forked twin.
 from skills.ddm.dividends.helpers import is_bdr as _is_bdr
+# [v2.2.0.10] the B3 instrument VOCABULARY palette (the user's ask:
+# the Busca dropdowns + result cells wear the same scheme the
+# company page's Instrumento B3 pills ride — skills/_colors/vocab.py,
+# ONE home, the anti-drift rule).
+from skills._colors.vocab import (
+    mkt_name_color as _mkt_color,
+    scty_ctgy_color as _ctgy_color,
+    sgmt_name_color as _sgmt_color,
+)
 
 # ── formatting (the ONE homes: ports for the compact BRL/int, _fmt for
 #    the 2-decimal BRL — the no-forked-numerics rule) ────────────────────────
@@ -161,6 +173,67 @@ class TickersService:
         # No lock: the worst race is two threads computing the same
         # idempotent payload once each (dict ops are GIL-atomic).
         self._section_memo: dict[tuple[str, str], tuple[float, dict]] = {}
+        # [v2.2.0.10] fix b — THE SHARED SNAPSHOT MEMO — {data_root:
+        # (monotonic_ts, snapshot)}: market_snapshot() walks the last
+        # sessions' CTE ONCE per (root, TTL window) and the FOUR
+        # category panes share that one read (the section memo is
+        # keyed (category, root), so the per-category memo alone made 4
+        # categories = 4 identical snapshot walks per page load). The
+        # per-category payload memo stays — only the EXPENSIVE read is
+        # shared. A DEGRADED snapshot is never stored (fix c — a sync
+        # that fixes the DB shows up on the next request, never after a
+        # full TTL); past _SNAP_MEMO_MAX_ROOTS the OLDEST entries drop.
+        self._snap_memo: dict[str, tuple[float, dict]] = {}
+
+    # [v2.2.0.10] the shared snapshot memo's prune cap — one root per
+    # running WebUI in production, but the tests swap roots per test:
+    # past this many roots the oldest entries drop, so the memo can
+    # never grow unbounded in a long-lived process.
+    _SNAP_MEMO_MAX_ROOTS = 8
+
+    def _shared_snapshot(self, root: str) -> dict[str, Any]:
+        """[v2.2.0.10] fix b — market_snapshot() read ONCE per (root,
+        _SECTION_TTL): the ONE walk the four category panes share.
+
+        Never raises (fix a): a walk that RAISES (a corrupt or
+        partially-replaced DB answers sqlite3.OperationalError on the
+        PRAGMA/SELECT) degrades to the error-cards pane — the same
+        never-raise contract filters()/search() carry, closed at the
+        snapshot read too.
+        """
+        now = time.monotonic()
+        hit = self._snap_memo.get(root)
+        if hit and now - hit[0] < _SECTION_TTL:
+            return hit[1]
+        try:
+            snap = _market_snapshot()
+        except Exception:
+            # [v2.2.0.10] fix a — the never-raise guard: any snapshot
+            # miss (corrupt DB, read error) degrades to the caller's
+            # error cards — the page renders its boxes, never a 500.
+            snap = {}
+        if snap.get("status") != "ok":
+            # [v2.2.0.10] fix c — a DEGRADED snapshot is never
+            # memoized: a sync that fixes the DB shows up on the very
+            # next request (a full-TTL cached degradation would pin the
+            # error pane for the whole 30s window).
+            return snap
+        # [v2.2.0.10] fix d — the ROOT VERIFY closes the read end of the
+        # TOCTOU window: the walk ran under whatever the catalog chain
+        # resolved mid-flight; if the root moved DURING the walk, the
+        # snapshot does not belong to the CAPTURED root this memo keys
+        # on — answer it, but never store it.
+        if _data_root_key() != root:
+            return snap
+        self._snap_memo[root] = (now, snap)
+        if len(self._snap_memo) > self._SNAP_MEMO_MAX_ROOTS:
+            # [v2.2.0.10] the prune — the oldest roots drop first.
+            for old_root in sorted(
+                    self._snap_memo,
+                    key=lambda k: self._snap_memo[k][0]
+            )[:len(self._snap_memo) - self._SNAP_MEMO_MAX_ROOTS]:
+                self._snap_memo.pop(old_root, None)
+        return snap
 
     # ── category section (Ações / BDR / ETF / FII) ──────────────────────────
     def section(self, category: str) -> dict[str, Any]:
@@ -187,18 +260,38 @@ class TickersService:
         if memo and (now - memo[0]) < _SECTION_TTL:
             return memo[1]
 
-        payload = self._build_section(category, cat)
-        self._section_memo[(category, root)] = (now, payload)
+        # [v2.2.0.10] fix d — THE ROOT IS PINNED FOR THE WHOLE BUILD: it
+        # is captured ONCE (the memo key above) and passed INTO the
+        # build (the shared snapshot read keys on the CAPTURED root,
+        # never its own re-resolution — the TOCTOU window where the
+        # snapshot answered a DIFFERENT root's DB than the memo key
+        # claims is closed at the read end)...
+        payload, snapshot_ok = self._build_section(category, cat, root)
+        # ...and re-verified BEFORE the memo store: if the root moved
+        # mid-build the payload is still answered, but never memoized
+        # (a later reader under the NEW root must not be served the OLD
+        # root's cached pane). fix c rides the same gate — a degraded
+        # snapshot is never stored for the section either.
+        if snapshot_ok and _data_root_key() == root:
+            self._section_memo[(category, root)] = (now, payload)
         return payload
 
-    def _build_section(self, category: str,
-                       cat: dict[str, Any]) -> dict[str, Any]:
-        snap = _market_snapshot()
+    def _build_section(self, category: str, cat: dict[str, Any],
+                       root: str = "") -> tuple[dict[str, Any], bool]:
+        """Build one pane from the SHARED snapshot read (fix b). Returns
+        (payload, snapshot_ok) — the ok flag tells section() whether the
+        walk was healthy (a degraded pane is answered but never
+        memoized — fix c; see section's verify-gate).
+        """
+        # [v2.2.0.10] fix b — the SHARED read: all four categories ride
+        # the ONE (root, TTL) snapshot the memo serves (fix a's guard
+        # lives in _shared_snapshot — the walk itself never raises).
+        snap = self._shared_snapshot(root)
         if snap.get("status") != "ok":
             # Degraded pane — the boxes render, each card names its own
             # missing source (home.py's _ranking_cards convention: the
             # error rides the CARD, never the whole page).
-            return {
+            return ({
                 "status": "ok", "category": category,
                 "label": cat["label"], "session": None,
                 "cards": [{"id": cid, "title": title, "subtitle": "",
@@ -206,7 +299,7 @@ class TickersService:
                           for cid, title in _CARDS],
                 "listing": {"rows": [], "total": 0},
                 "note": _EOD_NOTE,
-            }
+            }, False)
 
         session_date = snap.get("session_date", "") or ""
         session = _fmt_date(session_date) or "-"
@@ -260,7 +353,13 @@ class TickersService:
                                                  decimals=0)})
                          for s in by_trades],
             "volumes": [row(s, {"label": "volume",
-                                "text": fmt_brl(s.get("volume") or 0.0)})
+                                # [v2.2.0.10] fix e — a NULL volume
+                                # is a MISSING read, not R$ 0,00 (a
+                                # session the paper never traded);
+                                # the raw numeric stays 0.0 for the
+                                # sort, the TEXT says “—”.
+                                "text": "—" if s.get("volume") is None
+                                else fmt_brl(s["volume"])})
                         for s in by_volume],
         }
         cards = [{"id": cid, "title": title, "subtitle": subtitle,
@@ -281,7 +380,12 @@ class TickersService:
                 "name": s["name"],
                 "close_br": _brl2(s.get("close")),
                 "variation_br": _signed_pct(s.get("variation_pct")),
-                "volume_br": fmt_brl(s.get("volume") or 0.0),
+                # [v2.2.0.10] fix e — a NULL volume formats as “—” (the
+                # old `or 0.0` fabricated “R$ 0,00” for a paper the
+                # session never traded); the RAW numeric keeps the 0.0
+                # so the client's numeric sort still orders it last.
+                "volume_br": "—" if s.get("volume") is None
+                             else fmt_brl(s["volume"]),
                 "close": s.get("close"),
                 "variation_pct": s.get("variation_pct"),
                 "volume": s.get("volume") or 0.0,
@@ -290,14 +394,14 @@ class TickersService:
                             key=lambda s: -(s.get("volume") or 0.0))
         ]
 
-        return {
+        return ({
             "status": "ok", "category": category,
             "label": cat["label"],
             "session": session_date or None,
             "cards": cards,
             "listing": {"rows": listing_rows, "total": len(listing_rows)},
             "note": _EOD_NOTE,
-        }
+        }, True)   # [v2.2.0.10] snapshot_ok — section() memoizes
 
     # ── the 🔍 Busca dropdowns ──────────────────────────────────────────────
     def filters(self) -> dict[str, Any]:
@@ -308,12 +412,25 @@ class TickersService:
         pane renders its dropdowns with just the "(todos)" default and
         names the source to run); a column that a partial sync never
         carried answers [] for the same reason.
+        [v2.2.0.10] fix a — the NEVER-RAISE contract is complete: a
+        corrupt or partially-replaced DB answers sqlite3.OperationalError
+        on the PRAGMA/SELECT (the connect guard only caught
+        FileNotFoundError, so the route 500'd); every miss now answers
+        the empty-sets payload with the note carrying the reason —
+        "ok" + note is the one shape the client's loadFilters renders
+        (it throws on status != ok and paints .error — the pane would
+        lose its dropdown placeholders entirely).
         """
         try:
             conn = _instruments_connect("instruments", read_only=True)
         except FileNotFoundError:
             return {"status": "ok", "mkts": [], "ctgys": [], "sgmts": [],
                     "note": _INSTRUMENTS_ERR}
+        except Exception as e:
+            # [v2.2.0.10] fix a — connect itself raising (locked/corrupt
+            # DB) degrades to the same empty-sets + note shape.
+            return {"status": "ok", "mkts": [], "ctgys": [], "sgmts": [],
+                    "note": f"Instrumentos indisponíveis — {e}."}
         try:
             cols = {r["name"] for r in conn.execute(
                 "PRAGMA table_info(instruments)").fetchall()}
@@ -329,7 +446,23 @@ class TickersService:
                     ]
                 else:
                     out[key] = []
+            # [v2.2.0.10] THE VOCAB COLORS (the user's ask: the three
+            # dropdowns' options and the results table's cells wear the
+            # MktNm/SctyCtgyNm/SgmtNm scheme — the same palette the
+            # company page's Instrumento B3 pills ride). One map per
+            # vocabulary rides the payload; the client paints the
+            # <option> backgrounds and the table's v-pills from it.
+            out["mkt_colors"] = {v: _mkt_color(v) for v in out["mkts"]}
+            out["ctgy_colors"] = {v: _ctgy_color(v) for v in out["ctgys"]}
+            out["sgmt_colors"] = {v: _sgmt_color(v) for v in out["sgmts"]}
             return {"status": "ok", **out}
+        except Exception as e:
+            # [v2.2.0.10] fix a — the operational-error guard (corrupt
+            # DB / PRAGMA miss): the empty-sets + note shape, never a
+            # raise. The note rides the results area (loadFilters' own
+            # degraded render path).
+            return {"status": "ok", "mkts": [], "ctgys": [], "sgmts": [],
+                    "note": f"Instrumentos indisponíveis — {e}."}
         finally:
             conn.close()
 
@@ -346,6 +479,16 @@ class TickersService:
         TckrSymb, LIMIT clamped 1..200. An empty q + no filter answers
         the EMPTY rows (the table holds ~169K instruments — a bare
         "dump everything" is never what the pane wants).
+        [v2.2.0.10] THE ISIN TWIN (the user's ask: "make it search by
+        ticker, name and isin as well") — a q also probes ISIN LIKE
+        when the synced table carries the column (the PRAGMA gate
+        keeps a partial 10-column sync honest).
+        [v2.2.0.10] fix a — the NEVER-RAISE contract is complete: an
+        sqlite3.OperationalError (corrupt/partially-replaced DB) used
+        to escape the FileNotFoundError-only connect guard and 500
+        the route; every miss now answers the structured error payload
+        ("status": "error" — runSearch renders non-ok/not_synced as
+        the error box, never a crash).
         """
         try:
             limit = max(1, min(200, int(limit)))
@@ -356,6 +499,12 @@ class TickersService:
             conn = _instruments_connect("instruments", read_only=True)
         except FileNotFoundError:
             return {"status": "not_synced", "error": _INSTRUMENTS_ERR,
+                    "columns": [], "rows": []}
+        except Exception as e:
+            # [v2.2.0.10] fix a — connect itself raising (locked/corrupt
+            # DB): the structured error payload, never a raise.
+            return {"status": "error",
+                    "error": f"Instrumentos indisponíveis — {e}.",
                     "columns": [], "rows": []}
 
         try:
@@ -390,6 +539,11 @@ class TickersService:
                 if "CrpnNm" in select_cols:
                     conds.append("CrpnNm LIKE ? ESCAPE '\\'")
                     params.append(like)
+                # [v2.2.0.10] the ISIN twin — a q probes ISIN too (when
+                # the column rides the synced schema).
+                if "ISIN" in select_cols:
+                    conds.append("ISIN LIKE ? ESCAPE '\\'")
+                    params.append(like)
                 where.append("(" + " OR ".join(conds) + ")")
             for col, val in (("MktNm", mkt), ("SctyCtgyNm", ctgy),
                              ("SgmtNm", sgmt)):
@@ -403,7 +557,31 @@ class TickersService:
                 sql += " WHERE " + " AND ".join(where)
             sql += " ORDER BY TckrSymb LIMIT ?"
             rows = conn.execute(sql, params + [limit]).fetchall()
+            # [v2.2.0.10] THE VOCAB COLORS — the same MktNm/Categoria/
+            # Segmento palette rides the results (one map per column of
+            # the DISTINCT values the page carries — smaller than a
+            # per-cell color and the client caches it for the next
+            # search's render too).
+            def _vocab_maps() -> dict[str, dict[str, str]]:
+                maps: dict[str, dict[str, str]] = {}
+                for col, fn in (("MktNm", _mkt_color),
+                                ("SctyCtgyNm", _ctgy_color),
+                                ("SgmtNm", _sgmt_color)):
+                    if col in select_cols:
+                        vals = {str(r[col]) for r in rows
+                                if r[col] not in (None, "")}
+                        maps[col] = {v: fn(v) for v in vals}
+                return maps
             return {"status": "ok", "columns": select_cols,
+                    "colors": _vocab_maps(),
                     "count": len(rows), "rows": [dict(r) for r in rows]}
+        except Exception as e:
+            # [v2.2.0.10] fix a — the operational-error guard (corrupt
+            # DB / PRAGMA miss / SELECT on a half-replaced file): the
+            # structured error payload — runSearch renders non-ok as the
+            # pane's error box, never a 500.
+            return {"status": "error",
+                    "error": f"Instrumentos indisponíveis — {e}.",
+                    "columns": [], "rows": []}
         finally:
             conn.close()

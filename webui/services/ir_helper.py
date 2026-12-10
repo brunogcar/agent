@@ -70,15 +70,37 @@ DARF_MIN = 10.0
 _BDR_SUFFIXES = ("34", "35", "36")
 _CLASS_BY_BDI = {2: "Ação", 12: "FII", 14: "ETF", 34: "BDR", 35: "BDR",
                 36: "BDR"}
-_class_memo: dict[str, str] = {}
+
+
+def _data_root_key() -> str:
+    """[v2.2.0.10] The resolved data root as a memo-signature component
+    — the canonical v2.2.0.9 root-isolation helper (same shape as
+    tickers.py/proventos.py/home.py): the asset-class memo below
+    derives from the root's own cotahist quote/BDI data, so a
+    WEBUI_DATA_ROOT switch mid-process must never be answered by the
+    previous root's memoized class. Resolution failure degrades to
+    "" (the pre-contract bucket).
+    """
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        return str(resolve_data_root()[0])
+    except Exception:
+        return ""
+
+
+# [v2.2.0.10] the resolved root joins the key (see _data_root_key):
+# (root, ticker) → class. A root switch is a MISS — the new root's own
+# quote map re-classifies on its first walk.
+_class_memo: dict[tuple[str, str], str] = {}
 
 
 def _asset_class(ticker: str) -> str:
     tk = str(ticker or "").upper().strip()
     if not tk:
         return "Ação"
-    if tk in _class_memo:
-        return _class_memo[tk]
+    key = (_data_root_key(), tk)
+    if key in _class_memo:
+        return _class_memo[key]
     cls = ""
     if tk[-2:] in _BDR_SUFFIXES:
         cls = "BDR"
@@ -100,7 +122,7 @@ def _asset_class(ticker: str) -> str:
         # suffix) persists; the fallback re-consults the map every
         # time until it resolves.
         return "Ação"
-    _class_memo[tk] = cls
+    _class_memo[key] = cls
     return cls
 
 

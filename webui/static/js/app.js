@@ -5209,7 +5209,13 @@ function valSectionsHtml(sections, panel) {
 // boots at 1M — the user's ask): the matching button lands .active and
 // the mount applies the same slice a click would.
 function valRangeBarHtml(def) {
-  var ranges = [['all', 'Tudo'], ['10y', '10A'], ['5y', '5A'], ['1y', '1A'],
+  // [v2.2.0.10] THE 20A CHIP — the macro windows went 20y (the SGS
+  // ODATA backfill carries it), so the bar's own longest named slice
+  // follows (Tudo stays the full window — on a 20y series the pair
+  // reads the same today, but the named chip stays honest as the
+  // window grows or shrinks per series).
+  var ranges = [['all', 'Tudo'], ['20y', '20A'], ['10y', '10A'],
+                ['5y', '5A'], ['1y', '1A'],
                 ['6m', '6M'], ['3m', '3M'], ['1m', '1M']];
   var h = '<div class="val-range-bar">';
   ranges.forEach(function(r) {
@@ -5454,7 +5460,7 @@ function _valRangeSlice(full, range) {
   // 'all'/unknown ranges.
   if (!full || !full.labels || !full.labels.length) return null;
   if (range === 'all' || !range) return null;
-  var months = { '10y': 120, '5y': 60, '1y': 12, '6m': 6, '3m': 3, '1m': 1 }[range] || 0;
+  var months = { '20y': 240, '10y': 120, '5y': 60, '1y': 12, '6m': 6, '3m': 3, '1m': 1 }[range] || 0;
   if (!months) return null;
   // [v2.0.8] Two boundary fixes from the external review round:
   // (a) land on day 1 BEFORE subtracting the months — setMonth keeps
@@ -7420,7 +7426,9 @@ function initSidePanel() {
   // [v2.2.0.9] 'tx' — the ➕ Transação section joins the rail right
   // after 'mov' (the Movimentação pattern: the section element ids
   // follow sp-sec-<id> in base.html; the rail button is carteira-only).
-  var SECS = ['sync', 'global', 'manage', 'grids', 'mov', 'tx', 'log'];
+  // [v2.2.0.10] 'assets' — the ⭐ Observados & Cadastro section (the
+  // old ⚙️ Gerenciar modal, retired into the panel — the user's ask).
+  var SECS = ['sync', 'global', 'manage', 'grids', 'mov', 'tx', 'assets', 'log'];
   var SAVE_KEY = 'webui_side_panel_sec';
 
   // [v2.2.0.8] PER-PAGE SECTION VISIBILITY — the rail's own buttons
@@ -7502,6 +7510,13 @@ function initSidePanel() {
         && PageGrids.renderManager) PageGrids.renderManager();
     // 'mov' — the ➕ Movimentação form is static markup (the carteira
     // boot owns its wiring); nothing to fetch on activation.
+    // [v2.2.0.10] 'assets' — the ⭐ Observados & Cadastro body renders
+    // through the carteira boot's own renderer (the modal's renderManage,
+    // exposed as window.__cartManageRender — the bootManageSection
+    // pattern for a client-rendered body). Off the Carteira the section
+    // never activates (the rail button is carteira-only).
+    if (sec === 'assets' && typeof window.__cartManageRender === 'function')
+      window.__cartManageRender();
   }
 
   // [v2.2.0.7] THE PROGRAMMATIC DOOR — every 🔧 on every page opens
@@ -9706,11 +9721,29 @@ function initTickerPage() {
   root._booted = true;
 
   var st = { family: (root.getAttribute('data-family') || 'acoes'),
-             gen: 0, listPage: 1, listFilter: '', listRows: [],
-             sortKey: 'volume', sortDir: -1, listing: null, cards: null,
-             loaded: {} };
+             gens: {}, fam: {}, loaded: {},
+             sortKey: 'volume', sortDir: -1, listing: null, cards: null };
   var FAMILIES = ['acoes', 'bdr', 'etf', 'fii'];
-  var PER_PAGE = 50;
+  // [v2.2.0.10] THE LISTING'S PER-FAMILY STATE (the eager-load fix):
+  // with the four panes loading in parallel, the page/filter/rows set
+  // must live PER FAMILY — the old single st.listRows/ListPage meant
+  // whichever family's flight landed LAST owned every table on the
+  // page. sortKey/sortDir stay shared (one sort choice, every pane's
+  // headers echo it — the v2.2.0.9 UX).
+  function famState(family) {
+    if (!st.fam[family]) {
+      st.fam[family] = { page: 1, filter: '', rows: [] };
+    }
+    return st.fam[family];
+  }
+  // [v2.2.0.10] THE MULTI-SET LISTING (the user's ask: "make the list
+  // on that table, multiple sets in different columns, i think the
+  // page can fit at least 4"): on wide screens the listing renders as
+  // N side-by-side column SETS (each set its own compact table — a
+  // different slice of the page), so ~4× the rows read per screen;
+  // under 900px the single full table stands (the sets grid hides).
+  var SETS = 4;               // column sets on desktop
+  var PER_PAGE = SETS * 25;   // rows per page (100 — shared with the mobile table)
   // The listing header's sort keys → the payload row's RAW field (the
   // *_br formatted strings are display-only; "9,99" must never sort
   // above "10,00").
@@ -9722,12 +9755,18 @@ function initTickerPage() {
   var SEARCH_COLS = { TckrSymb: 'Ticker', CrpnNm: 'Nome/Empresa',
                       SctyCtgyNm: 'Categoria', SgmtNm: 'Segmento',
                       MktNm: 'Mercado', ISIN: 'ISIN' };
+  // [v2.2.0.10] the columns whose CELLS render as colored v-pills (the
+  // vocab palette rides the payload's colors map) + the right-aligned
+  // ones (the ISIN header/cells — the user's ask).
+  var SEARCH_PILL_COLS = { MktNm: 1, SctyCtgyNm: 1, SgmtNm: 1 };
+  var SEARCH_NUM_COLS = { ISIN: 1 };   // right-aligned header + mono cells
 
-  // ── the listing: filter → sort → the 50-row page slice ────────────
-  function tkFilteredRows() {
-    var q = (st.listFilter || '').trim().toLowerCase();
-    if (!q) return st.listRows.slice();
-    return st.listRows.filter(function(r) {
+  // ── the listing: filter → sort → the page slice (per FAMILY) ────
+  function tkFilteredRows(family) {
+    var fs = famState(family);
+    var q = (fs.filter || '').trim().toLowerCase();
+    if (!q) return fs.rows.slice();
+    return fs.rows.filter(function(r) {
       return ((r.ticker || '').toLowerCase().indexOf(q) >= 0) ||
              ((r.name || '').toLowerCase().indexOf(q) >= 0);
     });
@@ -9761,12 +9800,54 @@ function initTickerPage() {
     return '<span class="' + cls + '">' + valEsc(v) + '</span>';
   }
 
+  // [v2.2.0.10] ONE COMPACT SET of the multi-set listing — Ticker ·
+  // Cotação · Var % (the quote's essentials; Nome/Volume stay on the
+  // single full table the narrow screens render). The headers carry
+  // the SAME data-tk-sort attrs, so a click on any set's column sorts
+  // the whole listing and every set re-slices.
+  function tkSetHtml(family, rows) {
+    var h = '<table class="val-table cart-table ticker-set-table">' +
+      '<thead><tr>' +
+      '<th data-tk-sort="ticker" data-tk-family="' + family + '">Ticker' + tkArrow('ticker') + '</th>' +
+      '<th class="th-num" data-tk-sort="close" data-tk-family="' + family + '">Cotação' + tkArrow('close') + '</th>' +
+      '<th class="th-num" data-tk-sort="variation" data-tk-family="' + family + '">Var %' + tkArrow('variation') + '</th>' +
+      '</tr></thead><tbody>';
+    if (!rows.length) {
+      h += '<tr><td colspan="3"><span class="muted">—</span></td></tr>';
+    } else {
+      rows.forEach(function(r) {
+        h += '<tr>' +
+            '<td><a href="/webui/company/' + encodeURIComponent(r.ticker) + '" title="' + valEsc(r.name || '') + '">' +
+              tkPillHtml(r.ticker) + '</a></td>' +
+            '<td class="val-val">' + valEsc(r.close_br) + '</td>' +
+            '<td class="val-val">' + tkVarHtml(r.variation_br) + '</td>' +
+            '</tr>';
+      });
+    }
+    return h + '</tbody></table>';
+  }
+
+  // [v2.2.0.10] THE SETS GRID — the page's slice split across N
+  // side-by-side tables (each set its own vertical band of the slice).
+  function tkSetsHtml(family) {
+    var rows = tkSortedRows(tkFilteredRows(family));
+    var fs = famState(family);
+    var slice = rows.slice((fs.page - 1) * PER_PAGE, fs.page * PER_PAGE);
+    var perSet = Math.ceil(PER_PAGE / SETS);
+    var h = '<div class="ticker-list-sets">';
+    for (var s = 0; s < SETS; s++) {
+      h += tkSetHtml(family, slice.slice(s * perSet, (s + 1) * perSet));
+    }
+    return h + '</div>';
+  }
+
   function tkTableHtml(family) {
-    var rows = tkSortedRows(tkFilteredRows());
+    var rows = tkSortedRows(tkFilteredRows(family));
+    var fs = famState(family);
     var pages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
-    if (st.listPage > pages) st.listPage = pages;
-    var slice = rows.slice((st.listPage - 1) * PER_PAGE,
-                           st.listPage * PER_PAGE);
+    if (fs.page > pages) fs.page = pages;
+    var slice = rows.slice((fs.page - 1) * PER_PAGE,
+                           fs.page * PER_PAGE);
     var h = '<table class="val-table cart-table" id="ticker-list-table-' +
       family + '">' +
       '<thead><tr>' +
@@ -9785,7 +9866,7 @@ function initTickerPage() {
             tkPillHtml(r.ticker) + '</a></td>' +
           '<td>' + valEsc(r.name) + '</td>' +
           '<td class="val-val">' + valEsc(r.close_br) + '</td>' +
-          '<td>' + tkVarHtml(r.variation_br) + '</td>' +
+          '<td class="val-val">' + tkVarHtml(r.variation_br) + '</td>' +
           '<td class="val-val">' + valEsc(r.volume_br) + '</td>' +
           '</tr>';
       });
@@ -9793,38 +9874,42 @@ function initTickerPage() {
     return h + '</tbody></table>';
   }
 
-  function tkCountHtml() {
-    var total = st.listRows.length;
-    var shown = tkFilteredRows().length;
-    var txt = (st.listFilter || '').trim()
+  function tkCountHtml(family) {
+    var fs = famState(family);
+    var total = fs.rows.length;
+    var shown = tkFilteredRows(family).length;
+    var txt = (fs.filter || '').trim()
       ? shown + ' de ' + total + ' ativos'
       : total + ' ativos';
-    var d = st.loaded[st.uiFamily] || {};
+    var d = st.loaded[family] || {};
     if (d.session) txt += ' · pregão de ' + fmtDate(d.session);
     return txt;
   }
 
   function tkPagerHtml(family) {
+    var fs = famState(family);
     var pages = Math.max(1,
-      Math.ceil(tkFilteredRows().length / PER_PAGE));
+      Math.ceil(tkFilteredRows(family).length / PER_PAGE));
     return '<button type="button" class="cart-btn" data-tk-page="prev" data-tk-family="' +
-      family + '"' + (st.listPage <= 1 ? ' disabled' : '') + '>‹</button>' +
-      '<span class="ticker-list-count">página ' + st.listPage +
+      family + '"' + (fs.page <= 1 ? ' disabled' : '') + '>‹</button>' +
+      '<span class="ticker-list-count">página ' + fs.page +
       ' de ' + pages + '</span>' +
       '<button type="button" class="cart-btn" data-tk-page="next" data-tk-family="' +
-      family + '"' + (st.listPage >= pages ? ' disabled' : '') + '>›</button>';
+      family + '"' + (fs.page >= pages ? ' disabled' : '') + '>›</button>';
   }
 
-  // The table/pager/count trio re-renders ALONE on every filter/sort/
-  // page step (the ranking grid and the head stay put — the pager's
-  // own element keeps its place in the pane).
+  // The sets/tables/pager/count trio re-renders ALONE on every
+  // filter/sort/page step (the ranking grid and the head stay put).
   function renderListTable(family) {
+    var sets = document.querySelector(
+      '#ticker-rank-' + family + ' .ticker-list-sets');
+    if (sets) sets.outerHTML = tkSetsHtml(family);
     var table = document.getElementById('ticker-list-table-' + family);
-    var pager = document.getElementById('ticker-list-pager-' + family);
-    var count = document.getElementById('ticker-list-count-' + family);
     if (table) table.outerHTML = tkTableHtml(family);
+    var pager = document.getElementById('ticker-list-pager-' + family);
     if (pager) pager.innerHTML = tkPagerHtml(family);
-    if (count) count.textContent = tkCountHtml();
+    var count = document.getElementById('ticker-list-count-' + family);
+    if (count) count.textContent = tkCountHtml(family);
   }
 
   // ── one category pane's whole render: grid + listing ──────────────
@@ -9832,13 +9917,8 @@ function initTickerPage() {
     var pane = document.getElementById('ticker-rank-' + family);
     if (!pane) return;
     var data = st.loaded[family] || {};
-    // A fresh family's pane starts a fresh listing state (filter,
-    // page); a re-render of the SAME family keeps the user's view.
-    if (st.uiFamily !== family) {
-      st.uiFamily = family;
-      st.listPage = 1;
-      st.listFilter = '';
-    }
+    // [v2.2.0.10] the listing state is PER-FAMILY now (famState owns
+    // it) — a re-render never resets another family's view.
     var cards = (data.cards || []).map(function(c) {
       // The 📊 ticker size (2 cols × 9 lines) — the same bucket the
       // carteira's user cards ride; a PageGrids RICH card (html body,
@@ -9850,16 +9930,21 @@ function initTickerPage() {
     html += '<div class="cart-sec-head"><h3>📋 ' + valEsc(data.label || family) +
       ' — a listagem completa</h3>' +
       '<span class="ticker-list-count" id="ticker-list-count-' + family + '">' +
-      esc(tkCountHtml()) + '</span></div>';
+      esc(tkCountHtml(family)) + '</span></div>';
     if (data.note) {
       html += '<p class="fin-source-note">' + valEsc(data.note) + '</p>';
     }
+    var fs = famState(family);
     html += '<div class="ticker-list-head">' +
       '<input type="search" class="settings-input ticker-list-filter"' +
       ' id="ticker-list-filter-' + family + '" data-tk-family="' + family + '"' +
       ' placeholder="Filtrar por ticker ou nome…"' +
       ' aria-label="Filtrar a lista"' +
-      (st.listFilter ? ' value="' + esc(st.listFilter) + '"' : '') + '></div>';
+      (fs.filter ? ' value="' + esc(fs.filter) + '"' : '') + '></div>';
+    // [v2.2.0.10] THE MULTI-SET GRID rides first (the wide-screen
+    // read), the single full table under it (the narrow-screen read) —
+    // the CSS breakpoint owns which one shows.
+    html += tkSetsHtml(family);
     html += '<div class="cart-table-wrap">' + tkTableHtml(family) + '</div>';
     html += '<div class="ticker-list-pager" id="ticker-list-pager-' + family + '">' +
       tkPagerHtml(family) + '</div>';
@@ -9872,32 +9957,64 @@ function initTickerPage() {
     if (!pane) return;
     // Idempotent per family — an already-loaded pane only re-renders.
     if (st.loaded[family]) { renderSection(family); return; }
-    var gen = ++st.gen;    // this flight's token (the mercadoLoader pattern)
+    // [v2.2.0.10] the flight token is PER-FAMILY (the mercadoLoader
+    // pattern's one-gen-per-page assumption broke the moment the four
+    // panes started loading in parallel — the 4th bump killed the 1st
+    // flight's render). Each family's token guards only its own pane.
+    var gen = (st.gens[family] = (st.gens[family] || 0) + 1);
     fetch('/api/webui/ticker/section/' + family + '?_t=' + Date.now())
       .then(function(r) { return r.json(); })
       .then(function(data) {
         // a superseded flight renders nothing (the token guards the
         // rejection path too — see loadSection's catch).
-        if (gen !== st.gen) return;
+        if (gen !== st.gens[family]) return;
         if (!data || data.status === 'error') {
           pane.innerHTML = '<div class="error">Erro: ' +
             esc((data && data.error) || 'resposta inválida') + '</div>';
           return;
         }
         st.loaded[family] = data;
-        st.cards = data.cards || [];
-        st.listing = data.listing || { rows: [], total: 0 };
-        st.listRows = st.listing.rows || [];
+        var fs = famState(family);
+        var listing = data.listing || { rows: [], total: 0 };
+        fs.rows = listing.rows || [];
         renderSection(family);
       })
       .catch(function(err) {
-        if (gen !== st.gen) return;
+        if (gen !== st.gens[family]) return;
         pane.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
       });
   }
 
   // ── the 🔍 Busca pane ───────────────────────────────────────────────
-  function tkFillSelect(id, values) {
+  // [v2.2.0.10] THE REQUEST FENCE (the openai review's Ticker issue A):
+  // loadFilters + runSearch carry a generation token — a STALE
+  // response (an older search landing after a newer one) renders
+  // nothing, so PETR can never overwrite VALE's fresher results.
+  var searchGen = 0;
+  // [v2.2.0.10] the vocab COLOR maps (the payload's colors/mkt_colors/
+  // … dicts) cached pane-wide: the dropdowns paint their options and
+  // the results table its v-pills from ONE store (a search without the
+  // maps — an old cached response — keeps the last known palette
+  // instead of losing the colors mid-session).
+  var vocabColors = { MktNm: {}, SctyCtgyNm: {}, SgmtNm: {} };
+  function vocabPill(col, v) {
+    if (v === null || v === undefined || v === '')
+      return '<span class="muted">—</span>';
+    var c = (vocabColors[col] || {})[String(v)];
+    if (!c) return valEsc(v);
+    return '<span class="v-pill" style="border-color:' + c + ';color:' +
+      c + ';background:' + c + '14">' + valEsc(v) + '</span>';
+  }
+  // [v2.2.0.10] NON-COMPANY instruments never become company links (the
+  // openai review's Ticker issue B): the Busca catalog carries options,
+  // forwards and every instrument the B3 lists — only a share-like
+  // ticker (4-6 letters + 1-2 digits — ações, BDRs, ETFs, FIIs) owns a
+  // company page; everything else renders as plain text.
+  function companyLinkable(tk) {
+    return /^[A-Z]{4,6}[0-9]{1,2}$/.test(String(tk || ''));
+  }
+
+  function tkFillSelect(id, values, colors) {
     var sel = document.getElementById(id);
     if (!sel) return;
     (values || []).forEach(function(v) {
@@ -9905,18 +10022,53 @@ function initTickerPage() {
       var o = document.createElement('option');
       o.value = v;
       o.textContent = v;   // textContent — never innerHTML
+      // [v2.2.0.10] THE OPTION'S OWN HUE (the user's ask: the color
+      // scheme rides the search options too) — a colored left border
+      // via the option's inline style (the one styling <option> accepts
+      // cross-browser); the SELECT itself carries the chosen value's
+      // color so the closed control reads the vocabulary too.
+      var c = colors && colors[v];
+      if (c) {
+        o.style.color = c;
+        o.style.fontWeight = '600';
+      }
       sel.appendChild(o);
     });
   }
 
+  function paintSelect(selId, colors) {
+    var sel = document.getElementById(selId);
+    if (!sel) return;
+    function apply() {
+      var c = (colors || {})[sel.value];
+      sel.style.borderColor = c || '';
+      sel.style.color = c || '';
+      sel.style.fontWeight = c ? '600' : '';
+    }
+    apply();
+    if (!sel._tkPainted) {
+      sel._tkPainted = true;
+      sel.addEventListener('change', apply);
+    }
+  }
+
   function loadFilters() {
+    var gen = ++searchGen;
     fetch('/api/webui/ticker/filters?_t=' + Date.now())
       .then(function(r) { return r.json(); })
       .then(function(d) {
+        if (gen !== searchGen) return;   // a newer request owns the pane
         if (!d || d.status !== 'ok') throw new Error('resposta inválida');
-        tkFillSelect('ticker-s-mkt', d.mkts);
-        tkFillSelect('ticker-s-ctgy', d.ctgys);
-        tkFillSelect('ticker-s-sgmt', d.sgmts);
+        tkFillSelect('ticker-s-mkt', d.mkts, d.mkt_colors);
+        tkFillSelect('ticker-s-ctgy', d.ctgys, d.ctgy_colors);
+        tkFillSelect('ticker-s-sgmt', d.sgmts, d.sgmt_colors);
+        // [v2.2.0.10] cache the vocab maps for the RESULTS table too
+        if (d.mkt_colors) vocabColors.MktNm = d.mkt_colors;
+        if (d.ctgy_colors) vocabColors.SctyCtgyNm = d.ctgy_colors;
+        if (d.sgmt_colors) vocabColors.SgmtNm = d.sgmt_colors;
+        paintSelect('ticker-s-mkt', d.mkt_colors);
+        paintSelect('ticker-s-ctgy', d.ctgy_colors);
+        paintSelect('ticker-s-sgmt', d.sgmt_colors);
         // The unsynced-DB note (empty sets) rides the results area —
         // the pane still renders its "(todos)" placeholders.
         if (d.note) {
@@ -9927,6 +10079,7 @@ function initTickerPage() {
         }
       })
       .catch(function(err) {
+        if (gen !== searchGen) return;
         // The selects keep their placeholders; the miss names itself.
         var res = document.getElementById('ticker-s-results');
         if (res) res.innerHTML = '<div class="error">Erro: ' +
@@ -9950,10 +10103,13 @@ function initTickerPage() {
       // the service's own rule: an empty query never dumps the ~169K
       // instrument catalog — ask first, then receive.
       box.innerHTML = '<div class="cart-empty"><h3>🔎 Busque acima</h3>' +
-        '<p>Digite um ticker ou nome de empresa, ou escolha um filtro ' +
-        'do catálogo (MktNm · SctyCtgyNm · SgmtNm).</p></div>';
+        '<p>Digite um ticker, nome de empresa ou ISIN, ou escolha um ' +
+        'filtro do catálogo (MktNm · SctyCtgyNm · SgmtNm).</p></div>';
       return;
     }
+    // [v2.2.0.10] the request's own token — only the newest search
+    // may paint the results (see loadFilters).
+    var gen = ++searchGen;
     box.innerHTML = '<div class="loading">Buscando instrumentos…</div>';
     fetch('/api/webui/ticker/search?q=' + encodeURIComponent(q) +
           '&mkt=' + encodeURIComponent(mkt) +
@@ -9961,13 +10117,21 @@ function initTickerPage() {
           '&sgmt=' + encodeURIComponent(sgmt) + '&limit=200')
       .then(function(r) { return r.json(); })
       .then(function(d) {
+        if (gen !== searchGen) return;   // a newer search owns the pane
         if (!d) throw new Error('resposta inválida');
-        if (d.status === 'not_synced') {
+        if (d.status === 'not_synced' || d.status === 'error') {
           box.innerHTML = '<div class="cart-empty"><h3>🔎 Instrumentos ' +
             'não sincronizados</h3><p>' + valEsc(d.error || '') + '</p></div>';
           return;
         }
         if (d.status !== 'ok') throw new Error('resposta inválida');
+        // [v2.2.0.10] refresh the vocab maps from this response (the
+        // colors map carries the DISTINCT values the results hold).
+        if (d.colors) {
+          if (d.colors.MktNm) vocabColors.MktNm = d.colors.MktNm;
+          if (d.colors.SctyCtgyNm) vocabColors.SctyCtgyNm = d.colors.SctyCtgyNm;
+          if (d.colors.SgmtNm) vocabColors.SgmtNm = d.colors.SgmtNm;
+        }
         var rows = d.rows || [];
         if (!rows.length) {
           box.innerHTML = '<div class="cart-empty"><h3>Nenhum instrumento encontrado</h3>' +
@@ -9980,7 +10144,8 @@ function initTickerPage() {
           '<div class="cart-table-wrap"><table class="val-table cart-table">' +
           '<thead><tr>';
         cols.forEach(function(c) {
-          h += '<th>' + valEsc(SEARCH_COLS[c] || c) + '</th>';
+          h += '<th' + (SEARCH_NUM_COLS[c] ? ' class="th-num"' : '') +
+            '>' + valEsc(SEARCH_COLS[c] || c) + '</th>';
         });
         h += '</tr></thead><tbody>';
         rows.forEach(function(r) {
@@ -9988,10 +10153,21 @@ function initTickerPage() {
           cols.forEach(function(c) {
             if (c === 'TckrSymb') {
               var tk = String(r[c] == null ? '' : r[c]);
-              h += '<td>' + (tk
+              h += '<td>' + (tk && companyLinkable(tk)
                 ? '<a href="/webui/company/' + encodeURIComponent(tk) + '">' +
                   tkPillHtml(tk) + '</a>'
-                : '<span class="muted">—</span>') + '</td>';
+                : (tk
+                    ? tkPillHtml(tk)
+                    : '<span class="muted">—</span>')) + '</td>';
+            } else if (SEARCH_PILL_COLS[c]) {
+              // [v2.2.0.10] the vocab cells — the MktNm/Categoria/
+              // Segmento values wear their palette pills (the user's
+              // ask: the color scheme rides the table too).
+              h += '<td>' + vocabPill(c, r[c]) + '</td>';
+            } else if (SEARCH_NUM_COLS[c]) {
+              h += '<td class="val-val ticker-isin-cell">' +
+                (r[c] === null || r[c] === undefined || r[c] === ''
+                  ? '<span class="muted">—</span>' : valEsc(r[c])) + '</td>';
             } else {
               h += '<td>' + (r[c] === null || r[c] === undefined ||
                              r[c] === ''
@@ -10003,22 +10179,25 @@ function initTickerPage() {
         box.innerHTML = h + '</tbody></table></div>';
       })
       .catch(function(err) {
+        if (gen !== searchGen) return;
         box.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
       });
   }
 
-  // ── THE DELEGATED LISTING EVENTS — the table/pager re-render their
-  // innerHTML on every step, so the listeners live on the ROOT and the
-  // data-tk-* attrs carry the intent (data-tk-family, data-tk-sort,
-  // data-tk-page) — fresh nodes keep working, no re-wiring.
+  // ── THE DELEGATED LISTING EVENTS — the sets/tables/pager re-render
+  // their innerHTML on every step, so the listeners live on the ROOT
+  // and the data-tk-* attrs carry the intent (data-tk-family,
+  // data-tk-sort, data-tk-page) — fresh nodes keep working, no
+  // re-wiring.
   root.addEventListener('input', function(ev) {
     var inp = ev.target && ev.target.closest
       ? ev.target.closest('.ticker-list-filter') : null;
     if (!inp) return;
     var family = inp.getAttribute('data-tk-family') || st.family;
     if (FAMILIES.indexOf(family) < 0) return;
-    st.listFilter = inp.value || '';
-    st.listPage = 1;
+    var fs = famState(family);
+    fs.filter = inp.value || '';
+    fs.page = 1;
     renderListTable(family);
   });
   root.addEventListener('click', function(ev) {
@@ -10028,11 +10207,12 @@ function initTickerPage() {
     if (btn) {
       var bf = btn.getAttribute('data-tk-family') || st.family;
       if (FAMILIES.indexOf(bf) < 0) return;
+      var fs2 = famState(bf);
       var pages = Math.max(1,
-        Math.ceil(tkFilteredRows().length / PER_PAGE));
+        Math.ceil(tkFilteredRows(bf).length / PER_PAGE));
       var dir = btn.getAttribute('data-tk-page');
-      if (dir === 'prev') st.listPage = Math.max(1, st.listPage - 1);
-      else if (dir === 'next') st.listPage = Math.min(pages, st.listPage + 1);
+      if (dir === 'prev') fs2.page = Math.max(1, fs2.page - 1);
+      else if (dir === 'next') fs2.page = Math.min(pages, fs2.page + 1);
       renderListTable(bf);
       return;
     }
@@ -10049,8 +10229,14 @@ function initTickerPage() {
         // (biggest first — volume's own default).
         st.sortDir = (key === 'ticker' || key === 'name') ? 1 : -1;
       }
-      st.listPage = 1;
-      renderListTable(sf);
+      famState(sf).page = 1;
+      // [v2.2.0.10] a sort click repaints EVERY loaded family's
+      // tables (the sort choice is shared — every pane's headers
+      // echo it, and a hidden pane's stale table would otherwise
+      // resurface sorted the old way on the next pill switch).
+      FAMILIES.forEach(function(f) {
+        if (st.loaded[f]) renderListTable(f);
+      });
     }
   });
 
@@ -10059,10 +10245,19 @@ function initTickerPage() {
   var form = document.getElementById('ticker-search-form');
   if (form) form.addEventListener('submit', runSearch);
 
-  // ── the boot: ONLY the active family's pane loads (the pills are
-  // server navigations — each settle re-boots on the fresh root; the
-  // hidden panes' loading placeholders wait for their own URL).
+  // ── the boot: the ACTIVE family's pane loads FIRST (the user is
+  // looking at it), then the other three in the background (the pills
+  // are server navigations — each settle re-boots on the fresh root).
+  // [v2.2.0.10] THE EAGER FOUR (deepseek #9 — "the manager can only
+  // manage the ACTIVE family's grid"): every family's pane registers
+  // its PageGrids view the moment its data lands, so 🧩 Gerenciar Grid
+  // lists all four categories without a pill pilgrimage (the server's
+  // shared snapshot memo makes the three extra fetches cheap — ONE
+  // cotahist walk feeds them all).
   if (FAMILIES.indexOf(st.family) >= 0) loadSection(st.family);
+  FAMILIES.forEach(function(f) {
+    if (f !== st.family) loadSection(f);
+  });
   if (st.family === 'busca') {
     loadFilters();
     var q = document.getElementById('ticker-s-q');
@@ -13788,6 +13983,20 @@ var PageGrids = (function() {
   // generation bump kills the stragglers.
   var _saveGen = 0;
   var _saveChain = Promise.resolve();
+  // [v2.2.0.10] G4 — THE SETTINGS LOAD FENCE: loads carry their own
+  // request generation, so a pre-reset GET that resolves AFTER the
+  // reset's own refresh can never publish the pre-reset layouts over
+  // the fresh state (the openai review's "old GET completes after the
+  // reset GET" race). `_loadGen` bumps on every loadSettings START and
+  // on the reset's cancelPendingSave; only the newest generation may
+  // write `_layouts`.
+  var _loadGen = 0;
+  // [v2.2.0.10] G4 — THE RESET STATE: "resetting" = the authoritative
+  // reset PUT is in flight — mutations queue in _pending and SAVES ARE
+  // REFUSED until the reset's own refresh GET lands (the openai
+  // review: a mutation between the reset's PUT and its GET wrote the
+  // OLD `_layouts` snapshot back, resurrecting the reset layouts).
+  var _resetting = false;
 
   var ROW_H = 38, GAP = 16;   // the pitch (re-read per grid from computed style)
 
@@ -13863,7 +14072,10 @@ var PageGrids = (function() {
   // edit, not the defaults), and the load MERGES per-card (below).
   function entriesFor(key, cards) {
     if (_live && _live.key === key) return _live.entries;
-    var saved = (((_layouts || _pending)[key]) || []);
+    // [v2.2.0.10] G4 — during an authoritative reset the PENDING map
+    // answers (mutations park there while the reset PUT is in flight),
+    // never the transient empty `_layouts`.
+    var saved = (((_resetting ? _pending : (_layouts || _pending))[key]) || []);
     var alive = {};
     cards.forEach(function(c) { alive[c.id] = true; });
     var out = saved.filter(function(e) { return alive[e.id]; });
@@ -14068,7 +14280,7 @@ var PageGrids = (function() {
   // ── persistence — the U3 load gate ─────────────────────────────────
   function saveNow() {
     _saveT = null;
-    if (_layouts == null || _loadFailed) return;   // never a partial overwrite
+    if (_layouts == null || _loadFailed || _resetting) return;   // never a partial overwrite — and never a pre-reset write
     // [v2.2.0.9] G4 — the body is a SNAPSHOT built at QUEUE time (a
     // later _layouts must never ride this write — building it inside
     // the .then would ship whatever _layouts holds by THEN, not by
@@ -14082,9 +14294,31 @@ var PageGrids = (function() {
       return fetch('/api/webui/settings', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: body
+      }).then(function(r) {
+        // [v2.2.0.10] G4 — an HTTP failure is NOT a silent success
+        // (the openai review: a PUT answering HTTP 500 resolved the
+        // promise, so the lost save was neither reported nor
+        // retried while the chain marched on). Non-ok: warn once and
+        // re-arm ONE bounded retry (a fresh user edit resets the
+        // counter through scheduleSave) — three straight losses stop
+        // trying so a down server never loops forever.
+        if (!r.ok) {
+          if (typeof console !== 'undefined' && console.warn)
+            console.warn('[grids] layout save failed: HTTP ' + r.status);
+          if (_saveFails < 3) {
+            _saveFails++;
+            if (!_saveT) _saveT = setTimeout(saveNow, 1500);
+          }
+        } else {
+          _saveFails = 0;
+        }
+        return r;
       });
     }).catch(function() { /* the next mutation re-saves */ });
   }
+  // [v2.2.0.10] G4 — the failed-save counter (see saveNow): bounded
+  // retries, reset by every successful write and every fresh edit.
+  var _saveFails = 0;
   function scheduleSave() {
     if (_saveT) clearTimeout(_saveT);
     _saveT = setTimeout(saveNow, 400);
@@ -14097,11 +14331,20 @@ var PageGrids = (function() {
   // settings GET landed. `whole` = a whole-view replace (the manager's
   // per-view ♻️ reset); a `null` dirty record = the merge's own
   // whole-replace case (below).
+  // [v2.2.0.10] G2 — THE NULL SENTINEL SURVIVES (the openai review):
+  // the old accumulate `var d = _dirty[key] || (_dirty[key] = {})`
+  // treated the whole-view `null` as absence and overwrote it with a
+  // {} — a dirty-card edit after a pre-load ♻️ reset silently demoted
+  // the whole-view replacement to a per-card merge, resurrecting the
+  // very saved placements the reset meant to drop. A pending
+  // whole-replace DOMINATES: the pending list carries every card, so
+  // a later card edit rides it and the sentinel stays null.
   function setEntries(key, entries, dirtyIds, whole) {
-    if (_layouts == null) {
+    if (_layouts == null || _resetting) {
       _pending[key] = entries;
-      if (whole) _dirty[key] = null;
-      else if (dirtyIds && dirtyIds.length) {
+      if (whole || _dirty[key] === null) {
+        _dirty[key] = null;
+      } else if (dirtyIds && dirtyIds.length) {
         var d = _dirty[key] || (_dirty[key] = {});
         dirtyIds.forEach(function(id) { d[id] = true; });
       }
@@ -14280,10 +14523,22 @@ var PageGrids = (function() {
       var entry = null;
       entries.forEach(function(en) { if (en.id === id) entry = en; });
       if (!entry) return;
+      // [v2.2.0.10] G3 — POINTER OWNERSHIP (the openai review): a
+      // SECOND pointerdown while a resize is live now CANCELS the
+      // first gesture explicitly (its pointerup may never come — the
+      // capture is on the old grip) instead of silently replacing
+      // `_rs` mid-air and orphaning the first preview.
+      if (_rs) _rsEnd(true);
       var cur = getComputedStyle(item);
       var curCol = parseInt((cur.gridColumn || '1').split(' ')[0], 10) || 1;
+      // [v2.2.0.10] G3 — the gesture records the INITIATING POINTER:
+      // only that pointer's up/cancel/move ends, cancels or drives
+      // the resize (the old document-level handlers answered ANY
+      // pointer — a second finger lifting could commit a resize it
+      // never owned).
       _rs = { key: key, grid: grid, item: item, entry: entry,
               entries: entries, gid: ++_gestSeq,
+              pid: e.pointerId,
               y: e.clientY, h: parseFloat(entry.height) || 1,
               col0: curCol - 1 };
       item.classList.add('painel-resizing');
@@ -14292,6 +14547,7 @@ var PageGrids = (function() {
     });
     document.addEventListener('pointermove', function(e) {
       if (!_rs) return;
+      if (e.pointerId !== _rs.pid) return;   // G3 — only the owning pointer drives
       var grid = _rs.grid, cols = grid._pgCols || 6;
       var t = cellAt(grid, e.clientX, e.clientY);
       var span = Math.max(1, Math.min(cols, t.col - _rs.col0 + 1));
@@ -14304,8 +14560,13 @@ var PageGrids = (function() {
       _live = { key: _rs.key, entries: _rs.entries, gid: _rs.gid };
       applyGrid(grid);
     });
-    function _rsEnd(cancel) {
+    function _rsEnd(cancel, pid) {
       if (!_rs) return;
+      // [v2.2.0.10] G3 — an unrelated pointer (a second finger) never
+      // ends another pointer's resize: only the gesture's OWN pid (or
+      // an explicit programmatic end — pid undefined, the Esc door and
+      // the cancel-both door) may commit or cancel.
+      if (pid !== undefined && pid !== _rs.pid) return;
       _rs.item.classList.remove('painel-resizing');
       if (!cancel) {
         // commit through the gate — queued into _pending when the
@@ -14318,8 +14579,8 @@ var PageGrids = (function() {
       applyGrid(_rs.grid);
       _rs = null;
     }
-    document.addEventListener('pointerup', function() { _rsEnd(false); });
-    document.addEventListener('pointercancel', function() { _rsEnd(true); });
+    document.addEventListener('pointerup', function(e) { _rsEnd(false, e.pointerId); });
+    document.addEventListener('pointercancel', function(e) { _rsEnd(true, e.pointerId); });
     document.addEventListener('keydown', function(e) {
       if (e.key === 'Escape' && _rs) { _rsEnd(true); }
     });
@@ -14349,20 +14610,24 @@ var PageGrids = (function() {
   }
 
   function visibleViews() {
+    // [v2.2.0.10] THE CATALOG IS PAGE-SCOPED, not pane-visibility-scoped
+    // (deepseek #9 — "the manager can only manage the active family's
+    // grid"): a view whose grid EXISTS in the DOM — even inside a
+    // hidden pane (the ticker page's four family panes, the carteira's
+    // view panes) — belongs to the current page and must be manageable
+    // without first navigating to it. The old offsetParent test listed
+    // only the visible pane, so the ETF cards could not be rearranged
+    // from the Ações tab. A registered view with NO grid node (its
+    // pane never rendered here) stays off the list.
+    var page = pageTag();
     var out = [];
     _pageKeys.forEach(function(key) {
+      var v = _views[key] || {};
+      if (v.page !== page) return;
       var grids = document.querySelectorAll(
         '.pg-grid[data-pg-key="' + key + '"]');
-      var live = false;
-      Array.prototype.forEach.call(grids, function(g) {
-        // [v2.2.0.8] VISIBLE = laid out AND with a real height — the
-        // v2.2.0.7 offsetParent test alone counted a visibility:hidden
-        // or collapsed-but-rendered pane (a manager entry for a grid
-        // the user cannot see).
-        if (g.offsetParent !== null &&
-            g.getBoundingClientRect().height > 0) live = true;
-      });
-      if (live) out.push(key);
+      if (!grids.length) return;
+      out.push(key);
     });
     return out;
   }
@@ -14371,6 +14636,13 @@ var PageGrids = (function() {
     var parts = key.split(':');
     if (parts[0] === 'macro') {
       return '🌎 Macro — ' + (parts[1] || '').replace(/-/g, ' ');
+    }
+    // [v2.2.0.10] the ticker families get their own label (they joined
+    // the manager's catalog with the page-scoped sweep)
+    if (parts[0] === 'ticker') {
+      var fam = { acoes: 'Ações', bdr: 'BDR', etf: 'ETF',
+                  fii: 'FII', busca: 'Busca' }[parts[1]] || parts[1];
+      return '🏷️ Ticker — ' + fam;
     }
     if (parts[0] === 'mercado') {
       return '📈 Mercado — ' + (parts.slice(1).join(' / ') || '')
@@ -14521,12 +14793,20 @@ var PageGrids = (function() {
   }
 
   function loadSettings(cb) {
+    // [v2.2.0.10] G4 — THE LOAD FENCE: every load captures its own
+    // generation; a stale GET (one that started before a reset bumped
+    // the generation) renders NOTHING — the old take let a pre-reset
+    // GET that resolved late publish its pre-reset `_layouts` over
+    // the reset's fresh state (the openai review's "old settings GET
+    // completes after the reset GET" race).
+    var myGen = ++_loadGen;
     fetch('/api/webui/settings')
       .then(function(r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
       .then(function(j) {
+        if (myGen !== _loadGen) return;   // a newer load (or a reset) owns the state
         _layouts = loadedMap(j);
         // U3/[v2.2.0.8] U2 — the pre-load mutations merge PER-CARD into
         // the loaded view: the pending entry list was built off the
@@ -14541,6 +14821,14 @@ var PageGrids = (function() {
         // EVERY card, so one pre-load edit flattened the whole saved
         // view back to defaults). A NULL dirty record (the manager's
         // ♻️ per-view reset) replaces the whole view — the reset case.
+        // [v2.2.0.10] G2 — NO ORPHANS (the openai review): a dirty
+        // card that vanished from the current registration (a
+        // conditional card whose data stopped shipping) must not be
+        // persisted as a zombie entry — it would sit invisible until
+        // its id someday returns. The dirty append now intersects
+        // with the view's REGISTERED card ids (unknown views keep
+        // every pending entry — their registration hasn't happened
+        // yet, and dropping would lose the edit).
         Object.keys(_pending).forEach(function(k) {
           var dirty = _dirty[k];
           if (!dirty) {
@@ -14548,21 +14836,28 @@ var PageGrids = (function() {
             return;
           }
           var saved = _layouts[k] || [];
+          var reg = {};
+          var cards = ((_views[k] || {}).cards) || [];
+          if (cards.length) {
+            cards.forEach(function(c) { reg[c.id] = true; });
+          }
           var by = {};
           saved.forEach(function(e) { by[e.id] = e; });
           _pending[k].forEach(function(e) {
-            if (dirty[e.id]) by[e.id] = e;
+            if (dirty[e.id] && (!cards.length || reg[e.id])) by[e.id] = e;
           });
           var savedIds = {};
           saved.forEach(function(e) { savedIds[e.id] = true; });
           _layouts[k] = saved.map(function(e) { return by[e.id] || e; })
             .concat(_pending[k].filter(function(e) {
-              return dirty[e.id] && !savedIds[e.id];
+              return dirty[e.id] && !savedIds[e.id]
+                && (!cards.length || reg[e.id]);
             }));
         });
         _pending = {};
         _dirty = {};
         _loadFailed = false;
+        _resetting = false;   // the load that lands clears the reset state (the reset's own refresh GET arrives here)
         Array.prototype.forEach.call(
           document.querySelectorAll('.pg-grid'), function(g) {
             applyGrid(g);
@@ -14570,9 +14865,11 @@ var PageGrids = (function() {
         if (cb) cb();
       })
       .catch(function() {
+        if (myGen !== _loadGen) return;   // a newer load owns the state
         // the layouts are UNKNOWN (not empty) — mutations keep queuing,
         // nothing saves, the manager offers the retry
         _loadFailed = true;
+        _resetting = false;
         if (cb) cb();
       });
   }
@@ -14679,8 +14976,20 @@ var PageGrids = (function() {
   // reset landed. [v2.2.0.9] G4 — the fence is the GENERATION now (a
   // cleared timer alone couldn't stop an ALREADY-QUEUED chain write),
   // and any live gesture dies with it (_cancelGestures).
+  // [v2.2.0.10] G4 — THE RESET IS A STATE TRANSITION (the openai
+  // review): the old take only cancelled older writes, leaving the
+  // STALE `_layouts` snapshot live in memory — a grid edit between
+  // the reset's PUT and its refresh GET called setEntries against the
+  // old map, queued a save, and resurrected the layouts the reset had
+  // just wiped. The reset now (a) drops `_layouts` to a transient
+  // empty state, (b) raises the load generation so in-flight GETs
+  // from before the reset can never publish, and (c) parks the
+  // system in `_resetting` — mutations queue in _pending, saves are
+  // refused — until the reset's own refresh GET lands and owns the
+  // new state.
   function cancelPendingSave() {
     _saveGen++;
+    _loadGen++;          // in-flight settings GETs are dead the moment the reset starts
     if (_saveT) { clearTimeout(_saveT); _saveT = null; }
     _pending = {};
     _dirty = {};
@@ -14694,8 +15003,18 @@ var PageGrids = (function() {
   // serialized chain the saves ride — it lands strictly AFTER any
   // in-flight save, so an older write can never complete after it
   // (the old handler fired its PUT in parallel and lost the race).
+  // [v2.2.0.10] G4 — and the MEMORY is wiped too (see
+  // cancelPendingSave): `_resetting` refuses saves + queues mutations
+  // until the refresh GET repopulates `_layouts` from the server's
+  // now-authoritative (empty) store.
   function resetLayouts(done, fail) {
     cancelPendingSave();
+    _resetting = true;
+    _layouts = {};       // the stale snapshot dies with the reset — no resurrection window
+    Array.prototype.forEach.call(
+      document.querySelectorAll('.pg-grid'), function(g) {
+        applyGrid(g);
+      });
     _saveChain = _saveChain.then(function() {
       return fetch('/api/webui/settings', {
         method: 'PUT',
@@ -14709,6 +15028,10 @@ var PageGrids = (function() {
         if (done) done();
       });
     }).catch(function() {
+      // the PUT failed — the reset never became authoritative: drop
+      // the resetting park (the in-memory map stays as it was) so
+      // later edits still save; the caller's fail() reports it.
+      _resetting = false;
       if (fail) fail();
     });
   }
@@ -15278,7 +15601,11 @@ function initCarteiraPage() {
       reconcileLevel();
       renderActions();
       renderCrumbs();
-      if ($('cart-manage-modal').open) renderManage();
+      // [v2.2.0.10] the manage body now lives in the panel's ⭐
+      // section — a data reload while that section is ON SCREEN
+      // re-renders it (the old modal-open check).
+      if (window._sidePanel && window._sidePanel.open &&
+          window._sidePanel.sec === 'assets') renderManage();
       // [v1.22] The store banner must show even if the level payload
       // rendered first — showNote is idempotent per current state.
       showNote(st.level.kind === 'account' ? (st.pos || {}) : (st.dir || {}));
@@ -15378,10 +15705,20 @@ function initCarteiraPage() {
       html += '<button class="cart-btn primary" data-act="user" ' +
               'title="Criar um usuário">➕ Novo usuário</button>';
     }
+    // [v2.2.0.10] THE ⚆ GERENCIAR RETIREMENT (the user's ask: "add a
+    // new icon, a more detailed specific name, and add to the right
+    // sidebar") — the old ⚆ modal now lives in the panel's ⭐
+    // Observados & Cadastro section (base.html sp-sec-assets); the
+    // button opens the drawer on it. The name says WHAT it manages:
+    // the ⭐ observados, the 📇 cadastro, 🔔 alertas e o 💾 backup.
     html += '<button class="cart-btn" data-act="manage" ' +
-            'title="⭐ Observados e 📇 cadastro de tickers">⚙️ Gerenciar</button>';
-    html += '<button class="cart-btn ghost" data-act="reload" ' +
-            'aria-label="Recarregar" title="Recarregar dados">🔄</button>';
+            'title="⭐ Tickers observados, 📇 cadastro, 🔔 alertas e 💾 backup da carteira">⭐ Observados &amp; Cadastro</button>';
+    // [v2.2.0.10] THE 🔄 TWIN — text added ("Recarregar") and the ghost
+    // chrome dropped for the SAME outline the other header buttons
+    // ride (the user's ask: "add text Recarregar, make outline like the
+    // other buttons").
+    html += '<button class="cart-btn" data-act="reload" ' +
+            'aria-label="Recarregar" title="Recarregar dados">🔄 Recarregar</button>';
     box.innerHTML = html;
   }
 
@@ -17186,9 +17523,10 @@ function initCarteiraPage() {
         ' aria-label="Progresso da meta mensal de renda passiva">' +
         '<div class="prov-goal-fill' + (ig.pct >= 100 ? ' is-done' : '') +
         '" style="width:' + pctFill + '%"></div></div>' +
-        '<div class="prov-goal-pace">📈 No ritmo de ' + valEsc(ig.pace_br) +
-          '/mês — YTD ' + valEsc(ig.ytd_br) + ' em ' + ig.months_elapsed +
-          (ig.months_elapsed === 1 ? ' mês' : ' meses') + ' neste ano.</div>' +
+        // [v2.2.0.10] THE PACE LINE RETIRED (the user's ask: remove the
+        // text below the bar) — the bar's own head carries the read
+        // (avg de goal/mês); the YTD pace stays on the ANUAL twin
+        // where it belongs.
         '</div>';
       // the ANUAL twin — YTD vs its own goal
       var hasYear = (ig.goal_year || 0) > 0;
@@ -17433,7 +17771,14 @@ function initCarteiraPage() {
                          // "R$ 3.784,84" (brl2 — the R$ comes
                          // included), so the join reads exact.
                          callbacks: { label: function(item) {
-                           var k = keys2[item.index];
+                           // [v2.2.0.10] THE 0% () FIX (the user's report:
+                           // "labels show 0% () but should display like
+                           // 11,8% (R$ 590,56)") — Chart.js 4's tooltip
+                           // item carries the slice under `dataIndex`,
+                           // never `index` (a v2 leftover); the old read
+                           // indexed with undefined → pct miss → 0 and a
+                           // br miss → '' — the literal "0% ()".
+                           var k = keys2[item.dataIndex];
                            var p = (im2.pct && im2.pct[k] != null)
                              ? im2.pct[k] : 0;
                            var br = (im2.by_type_br &&
@@ -17478,8 +17823,10 @@ function initCarteiraPage() {
                          // 590,56)" — the ticker's own pct + br
                          // (brl2 ships the R$ included).
                          callbacks: { label: function(item) {
+                           // [v2.2.0.10] the 0% () fix's own twin —
+                           // `dataIndex`, never `index` (Chart.js 4).
                            var t = j.income_mix.by_ticker[
-                             tkKeys[item.index]] || {};
+                             tkKeys[item.dataIndex]] || {};
                            var p = t.pct != null ? t.pct : 0;
                            return String(p).replace('.', ',') +
                              '% (' + (t.br || '') + ')';
@@ -20071,7 +20418,13 @@ function initCarteiraPage() {
         responsive: true, maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         plugins: {
-          legend: { labels: { color: th.text } },
+          // [v2.2.0.10] THE ANUAL LEGEND RETIRED (the user's ask: the
+          // Ganho por pregão chart carries ONE item — "ganho do dia" —
+          // so the legend names nothing a bar color doesn't); the
+          // Mensal chart KEEPS its legend (the three-series family
+          // needs the color key).
+          legend: { display: which !== 'anual',
+                    labels: { color: th.text } },
           tooltip: {
             callbacks: {
               title: function(items) {
@@ -22552,7 +22905,12 @@ function loadAlloc() {
       });
   }
 
-  // ── manage modal (⭐ observados + 📇 cadastro) ──────────────────────────
+  // ── [v2.2.0.10] ⭐ Observados & Cadastro — the old ⚙️ Gerenciar
+  //   modal, retired into the side panel's assets section (the user's
+  //   ask: "add to the right sidebar"). The body renders into
+  //   #cart-manage-body (the panel section's own scroller); the panel's
+  //   ensureSection and the header button both reach it through
+  //   __cartManageRender (the bootManageSection pattern). ──
   function renderManage() {
     var box = $('cart-manage-body');
     var html = '';
@@ -22671,6 +23029,12 @@ function loadAlloc() {
     wireAlertsManage();
     wireBackupManage();
   }
+  // [v2.2.0.10] THE PANEL BRIDGE — the side panel's ensureSection
+  // renders the ⭐ assets section through this door (renderManage is
+  // closure-private to the carteira boot; the panel's own boot can
+  // never reach it directly — the same reason initHomeManage is a
+  // global for the 'manage' section).
+  window.__cartManageRender = renderManage;
 
   // ── [v1.22.3] Gerenciar: the alerts section ────────────────────────────
   function loadAlertsManage() {
@@ -22800,7 +23164,9 @@ function loadAlloc() {
                 return;
               }
               $('cart-manage-msg').textContent = '';
-              $('cart-manage-modal').close();
+              // [v2.2.0.10] the panel closes itself (the old modal's
+              // .close() — the restore lands back on the fresh state).
+              if (typeof window.__spClose === 'function') window.__spClose();
               st.level = { kind: 'users' };
               reload();
             });
@@ -22849,9 +23215,14 @@ function loadAlloc() {
       else if (act === 'import-sheet') openSheetModal();  // [v2.0.11 fix 1]
       else if (act === 'sim') openSimModal();   // [v1.22.3] what-if
       else if (act === 'manage') {
-        $('cart-manage-msg').textContent = '';
-        renderManage();
-        $('cart-manage-modal').showModal();
+        // [v2.2.0.10] the panel door — the modal retired into the ⭐
+        // assets section (the user's ask: "add to the right sidebar");
+        // the button opens the drawer ON it, the section's own boot
+        // renders the body.
+        if (typeof window.__spOpen === 'function') {
+          $('cart-manage-msg').textContent = '';
+          window.__spOpen('assets');
+        }
       } else if (act === 'reload') reload();
       return;
     }
@@ -23218,6 +23589,18 @@ function loadAlloc() {
         '&date=' + encodeURIComponent(iso))
       .then(function(res) {
         if (seq !== _priceFetchSeq || !res.ok || !res.j || !res.j.ok) return;
+        // [v2.2.0.10] THE MANUAL TWIN'S OWNERSHIP CHECKS (the openai
+        // review's transaction-panel finding): the automatic fetch
+        // re-verifies the panel is still open ON tx and the form still
+        // carries the SAME (ticker, date) — the manual re-fetch only
+        // checked the sequence, so a user who clicked the link and
+        // then changed ticker/date/section got the OLD price written
+        // into the NEW form. The response belongs to the state it
+        // captured, nothing else.
+        if (!txPanelOpen()) return;
+        var tkNow = ($('cart-tx-ticker').value || '').trim().toUpperCase();
+        var isoNow = brToIso($('cart-tx-date').value);
+        if (tkNow !== tk || isoNow !== iso) return;
         if (res.j.price === null || res.j.price === undefined) {
           hintEl.innerHTML = '🔎 Sem preço de ' + esc(isoToBr(iso)) +
             ' para ' + esc(tk) + ' no histórico.';

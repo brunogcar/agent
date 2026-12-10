@@ -547,7 +547,8 @@ class ShareholdersService:
                            if t.get("account_id") == acc["id"]]
                 if not acc_txs:
                     continue
-                raw, _shorts = svc._replay_for(acc["id"], acc_txs)
+                raw, _shorts = svc._replay_for(acc["id"], acc_txs,
+                                                rev=snap["rev"])
                 p = raw.get(ticker)
                 if p and p.get("qty", 0.0) > 1e-9:
                     qty += p["qty"]

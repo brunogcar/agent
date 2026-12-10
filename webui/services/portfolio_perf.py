@@ -68,10 +68,32 @@ from webui.ports import fmt_num
 from webui.services.portfolio import portfolio_service
 from webui.services._fmt import brl2 as _brl2, fmt_date as _fmt_date
 
+
+def _data_root_key() -> str:
+    """[v2.2.0.10] The resolved data root as a cache-signature component
+    — the canonical v2.2.0.9 root-isolation helper (same shape as
+    tickers.py/proventos.py/home.py): every cache this module owns
+    (_px_cache price maps, _cdi_cache benchmark factors, _darf_cache
+    open-DARF rows) derives from data under the resolved root, so a
+    WEBUI_DATA_ROOT switch mid-process must never be answered by the
+    previous root's cached payload. Resolution failure degrades to
+    "" (the pre-contract bucket).
+    """
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        return str(resolve_data_root()[0])
+    except Exception:
+        return ""
+
+
 # ── price maps (cotahist price_series, cached) ───────────────────────────────
 
 _PX_TTL = 120.0                 # seconds a per-ticker price map stays cached
-_px_cache: dict[tuple[str, str, str], tuple[float, list[str], list[float]]] = {}
+# [v2.2.0.10] the resolved root prefixes the key (see _data_root_key):
+# the price map reads the root's own cotahist, so a root switch is a
+# MISS — the previous root's (ticker, window) entry never answers.
+_px_cache: dict[tuple[str, str, str, str],
+                tuple[float, list[str], list[float]]] = {}
 _px_lock = threading.Lock()
 
 
@@ -85,8 +107,11 @@ def _price_map(ticker: str, date_from: str, date_to: str
     with an OLDER first transaction (a wider date range) could reuse
     the first report's TRUNCATED history within the 120s TTL,
     corrupting the historical valuations and the TWR/XIRR math.
+    [v2.2.0.10] The resolved root prefixes the triple (the
+    root-isolation contract — a root switch is a miss, never the
+    previous root's prices under the new root's book).
     """
-    key = (ticker, date_from, date_to)
+    key = (_data_root_key(), ticker, date_from, date_to)
     hit = _px_cache.get(key)
     now = time.monotonic()
     if hit and now - hit[0] < _PX_TTL:
@@ -121,7 +146,11 @@ def _last_close_le(dates: list[str], closes: list[float],
 # ── CDI — sgs.db daily (code 12), juros.db monthly fallback ──────────────────
 
 _cdi_lock = threading.Lock()
-_cdi_cache: dict[str, tuple[float, list[tuple[str, float]], dict]] = {}
+# [v2.2.0.10] the resolved root prefixes the (date_from, date_to) key
+# (see _data_root_key): the CDI factors read the root's own sgs.db /
+# juros.db — a root switch is a MISS.
+_cdi_cache: dict[tuple[str, str, str],
+                 tuple[float, list[tuple[str, float]], dict]] = {}
 
 
 def _business_days(d0: date, d1: date) -> int:
@@ -159,7 +188,7 @@ def _cdi_daily(date_from: str, date_to: str
     (``sgs-diária`` / ``ddm-mensal (estimada)``) + the observed
     coverage.
     """
-    key = f"{date_from}|{date_to}"
+    key = (_data_root_key(), date_from, date_to)
     hit = _cdi_cache.get(key)
     if hit and time.monotonic() - hit[0] < _PX_TTL:
         return hit[1], hit[2]
@@ -788,17 +817,26 @@ _PROJECTION_DAYS = 90
 # history); the Painel card reads it through this 5-minute window so a
 # grid build pays it at most once per TTL. The cache stores the
 # post-attach month rows ONLY (the open DARFs' due dates + remaining).
+# [v2.2.0.10] the resolved root JOINS the identity (the root-isolation
+# contract — the rows derive from the root's own IR replay + the
+# portfolio's DARF registry): a {root: {when, rows}} map — a root
+# switch is a MISS, never the previous root's open-DARF agenda.
 _DARF_CACHE_TTL = 300.0
-_darf_cache: dict[str, Any] = {"when": 0.0, "rows": []}
+_darf_cache: dict[str, dict[str, Any]] = {}
 
 
 def _open_darf_events() -> list[dict[str, Any]]:
     """The OPEN DARF months (any user) — [{month, due_date, value,
-    value_br, user}] — TTL-cached (see _DARF_CACHE_TTL)."""
+    value_br, user}] — TTL-cached (see _DARF_CACHE_TTL), per root."""
     import time as _time
+    # [v2.2.0.10] the root captured ONCE (the _ADJ_CACHE pattern): the
+    # read and the publish share one identity — a data-root switch
+    # mid-computation never stores root A's rows under root B.
+    root = _data_root_key()
     now = _time.monotonic()
-    if _darf_cache["rows"] and now - _darf_cache["when"] < _DARF_CACHE_TTL:
-        return _darf_cache["rows"]
+    entry = _darf_cache.get(root)
+    if entry and entry["rows"] and now - entry["when"] < _DARF_CACHE_TTL:
+        return entry["rows"]
     rows: list[dict[str, Any]] = []
     try:
         from webui.services.ir_helper import (
@@ -839,9 +877,10 @@ def _open_darf_events() -> list[dict[str, Any]]:
                     "user": uname,
                 })
     except Exception:
-        return _darf_cache["rows"]      # stale is better than nothing
-    _darf_cache["when"] = now
-    _darf_cache["rows"] = rows
+        # stale is better than nothing — the previous window's rows for
+        # THIS root, never another root's.
+        return (entry or {}).get("rows") or []
+    _darf_cache[root] = {"when": now, "rows": rows}
     return rows
 
 

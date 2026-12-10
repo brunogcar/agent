@@ -41,39 +41,62 @@ from skills.cvm._shared_report.company_header import build_company_header
 # per page load). The home.py memo pattern + one in-flight Event per
 # ticker: the first caller builds, the concurrent second WAITS for it
 # (bounded by one header build) instead of duplicating the queries.
-_HEADER_MEMO: dict[str, tuple[float, dict[str, Any]]] = {}
-_HEADER_INFLIGHT: dict[str, threading.Event] = {}
+# [v2.2.0.10] THE ROOT-ISOLATION SWEEP (the v2.2.0.9 contract — see
+# _data_root_key below): build_company_header walks the resolved
+# root's FCA/CAD/COTAHIST/B3-instruments DBs, so BOTH structures are
+# (resolved data root, ticker)-keyed — a data-root switch mid-process
+# is a MISS (never the previous root's cached header) and an in-flight
+# build from one root can never satisfy another root's waiter (the
+# inflight Event identity is (root, ticker) too).
+_HEADER_MEMO: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_HEADER_INFLIGHT: dict[tuple[str, str], threading.Event] = {}
 _HEADER_MEMO_LOCK = threading.Lock()
 _HEADER_MEMO_TTL = 60.0
 
 
+def _data_root_key() -> str:
+    """[v2.2.0.10] The resolved data root as a memo-signature component
+    — the same helper shape every root-scoped webui service carries
+    (tickers.py/proventos.py/home.py, the v2.2.0.9 canonical pattern):
+    the header's payload derives from the root's own synced DBs, so a
+    WEBUI_DATA_ROOT switch must never be answered by the previous
+    root's cached build. Resolution failure degrades to "".
+    """
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        return str(resolve_data_root()[0])
+    except Exception:
+        return ""
+
+
 def _memoized_header(tk: str) -> dict[str, Any]:
-    """build_company_header() behind the 60s per-ticker memo."""
+    """build_company_header() behind the 60s per-(root, ticker) memo."""
     now = time.monotonic()
+    key = (_data_root_key(), tk)   # [v2.2.0.10] root-scoped identity
     with _HEADER_MEMO_LOCK:
-        hit = _HEADER_MEMO.get(tk)
+        hit = _HEADER_MEMO.get(key)
         if hit and now - hit[0] < _HEADER_MEMO_TTL:
             return hit[1]
-        ev = _HEADER_INFLIGHT.get(tk)
+        ev = _HEADER_INFLIGHT.get(key)
         owner = ev is None
         if owner:
             ev = threading.Event()
-            _HEADER_INFLIGHT[tk] = ev
+            _HEADER_INFLIGHT[key] = ev
     if not owner:
         ev.wait(timeout=30.0)
         with _HEADER_MEMO_LOCK:
-            hit = _HEADER_MEMO.get(tk)
+            hit = _HEADER_MEMO.get(key)
         if hit:
             return hit[1]
         return build_company_header(tk)  # the owner failed — build anyway
     try:
         built = build_company_header(tk)
         with _HEADER_MEMO_LOCK:
-            _HEADER_MEMO[tk] = (time.monotonic(), built)
+            _HEADER_MEMO[key] = (time.monotonic(), built)
         return built
     finally:
         with _HEADER_MEMO_LOCK:
-            _HEADER_INFLIGHT.pop(tk, None)
+            _HEADER_INFLIGHT.pop(key, None)
         ev.set()
 
 

@@ -559,9 +559,11 @@ class TestV2201CartRegex:
         class _FakeReplay:
             def _snapshot(self):
                 return {"accounts": [{"id": "a1"}], "txs": [
-                    {"account_id": "a1"}]}
+                    {"account_id": "a1"}], "rev": 1}
 
-            def _replay_for(self, account_id, txs):
+            # [v2.2.0.10] the rev= sweep — the fake mirrors the real
+            # signature (every lock-free walker passes snap["rev"])
+            def _replay_for(self, account_id, txs, rev=None):
                 return {tk: {"qty": q, "pm": 10.0, "realized": 0.0}
                         for tk, q in {
                             "PETRA215": 100, "PETRH38501": 300,
@@ -590,9 +592,10 @@ class TestV2201CartRegex:
         class _FakeReplay:
             def _snapshot(self):
                 return {"accounts": [{"id": "a1"}], "txs": [
-                    {"account_id": "a1"}]}
+                    {"account_id": "a1"}], "rev": 1}
 
-            def _replay_for(self, account_id, txs):
+            # [v2.2.0.10] the rev= sweep — same signature mirror
+            def _replay_for(self, account_id, txs, rev=None):
                 return {"PETRH38501": {"qty": 300},
                         "PETR4": {"qty": 100},
                         "VALE3": {"qty": 50}}, {}

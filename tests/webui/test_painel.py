@@ -1247,7 +1247,10 @@ def test_macro_page_kpis_wear_the_family_ladders(monkeypatch):
     rep = svc.overview()
     by_label = {k["label"]: k for k in rep["kpis"]}
     assert by_label["Selic (anualizada)"]["chip"]["bg"] == "#F70D0D"
-    assert by_label["CDI (anualizada)"]["chip"]["bg"] == "#F70D0D"
+    # [v2.2.0.10] the CDI KPI reads the DAILY value with the daily
+    # ladder's own chip (0.05 a.d. × 252 = 12.6% a.a. — the same red
+    # stance band, named at the ÷252 edges)
+    assert by_label["CDI (diária)"]["chip"]["bg"] == "#F70D0D"
     assert by_label["IPCA (mês)"]["chip"]["bg"] == "#5B7FDB"
     assert "chip" not in by_label["USD/BRL (ptax)"]
     # the Indicadores Atuais table: the TR row keeps its own ladder cell
@@ -2392,14 +2395,20 @@ class TestV2114MacroRound:
         tbl = rep["sections"][0]                # Indicadores Atuais
         assert tbl["title"] == "Indicadores Atuais"
         by_label = {r[0]: r for r in tbl["rows"]}
-        for label in ("Selic (anualizada)", "CDI (anualizada)"):
+        # [v2.2.0.10] the CDI row reads the DAILY value now (its chip the
+        # daily ladder's own — the annualized rides the tooltip); the
+        # Selic row keeps the annualized+tooltip fold.
+        assert "Selic (anualizada)" in by_label
+        assert "CDI (diária)" in by_label
+        for label, tip_probe in (("Selic (anualizada)", "Diária"),
+                                 ("CDI (diária)", "Anualizada")):
             cell = by_label[label][1]
             # ONE flat dict — chip + tooltip in the SAME cell
             assert isinstance(cell, dict)
             assert set(cell) == {"text", "chip", "tooltip"}
             assert isinstance(cell["text"], str) and cell["text"]
-            assert "Diária" in cell["tooltip"]
-            assert cell["chip"]["bg"]            # the juros ladder read
+            assert tip_probe in cell["tooltip"]
+            assert cell["chip"]["bg"]            # the ladder read
         # no cell anywhere nests a dict under "text" (the [object Object]
         # shape is gone from the whole table)
         for row in tbl["rows"]:

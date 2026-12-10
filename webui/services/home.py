@@ -2231,7 +2231,11 @@ class HomeService:
                                  "tem livro.")
                 out.append(card)
                 continue
-            raw, _shorts = svc._replay_for(aid, acc_txs)
+            # [v2.2.0.10] rev= threading sweep — the walk keys on the
+            # SNAPSHOT's revision (a mutation between the snapshot and
+            # the replay must neither serve nor publish a stale walk
+            # under the new revision).
+            raw, _shorts = svc._replay_for(aid, acc_txs, rev=snap["rev"])
             held = {tk: pos for tk, pos in (raw or {}).items()
                     if abs(pos.get("qty", 0.0)) > 1e-9}
             if not held:
@@ -2713,7 +2717,8 @@ class HomeService:
                            if t.get("account_id") == acc["id"]]
                 if not acc_txs:
                     continue
-                raw, _shorts = svc._replay_for(acc["id"], acc_txs)
+                raw, _shorts = svc._replay_for(acc["id"], acc_txs,
+                                                rev=snap["rev"])
                 for tk, pos in raw.items():
                     if pos.get("qty", 0.0) > 1e-9:
                         held.add(tk)
@@ -4032,7 +4037,8 @@ class HomeService:
                            if t.get("account_id") == acc["id"]]
                 if not acc_txs:
                     continue
-                raw, _shorts = svc._replay_for(acc["id"], acc_txs)
+                raw, _shorts = svc._replay_for(acc["id"], acc_txs,
+                                                rev=snap["rev"])
                 for tk, pos in raw.items():
                     if abs(pos.get("qty", 0.0)) > 1e-9:
                         held[tk] = held.get(tk, 0.0) + pos["qty"]
@@ -4571,7 +4577,8 @@ class HomeService:
                              if t.get("account_id") == aid]
                     if not _atxs:
                         continue
-                    _raw, _ = _psvc()._replay_for(aid, _atxs)
+                    _raw, _ = _psvc()._replay_for(
+                        aid, _atxs, rev=_psnap["rev"])
                     for tk, pos in (_raw or {}).items():
                         if abs(pos.get("qty", 0.0)) > 1e-9:
                             star_pool.append(str(tk).strip().upper())

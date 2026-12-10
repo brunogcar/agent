@@ -181,7 +181,8 @@ def _held_option_tickers(u: str) -> dict[str, float]:
                        if t.get("account_id") == acc.get("id")]
             if not acc_txs:
                 continue
-            raw, _shorts = portfolio_service._replay_for(acc["id"], acc_txs)
+            raw, _shorts = portfolio_service._replay_for(
+                acc["id"], acc_txs, rev=snap["rev"])
             for tk, pos in raw.items():
                 qty = pos.get("qty", 0.0)
                 if abs(qty) > 1e-9 and tk.startswith(u):

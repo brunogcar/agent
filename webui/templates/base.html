@@ -47,6 +47,19 @@ options opening tabs" round):
     Histórico com os anos de PREJUÍZO na distribuição + amostra
     mínima + guarda de evento corporativo + a linha quebrando no
     mês sem dado + a data da leitura + UM convencional de percentil.
+  - ?v=157/?v=160 (app.js/app.css — the v2.2.0.10 round: THE USER
+    ROUND + ROOT-ISOLATION — the ⭐ Observados & Cadastro panel section
+    (the ⚙️ Gerenciar modal retired — new icon + specific name +
+    sidebar, the user's ask) + the 🔄 Recarregar text/outline twin, the
+    corner grips (⠿ TL · ✕ TR · ◢ BR), the ticker rich cards' own
+    chrome, the multi-set listing (4 side-by-side tables) + Var% right,
+    the Busca vocab palette + ISIN search/align, the Média Proventos
+    12M widget + the pace line retired + the donut tooltips' dataIndex
+    fix (the literal "0% ()"), the macro 20y windows + the 20A chip +
+    the CDI diária (daily ladder ÷252), the Atividade charts/tables
+    side by side, the Focus IPCA/Selic/Câmbio subtabs, the Ganho por
+    pregão legend retired, the Cotação Histórica 450px, the PageGrids
+    G2/G3/G4 review fences, and the backend root-isolation sweep.)
   - ?v=156 (app.js/app.css — the v2.2.0.9 round: THE RACE-FENCES +
     GRID-SMOOTHNESS + TICKER ROUND — the PageGrids race fixes (the
     pre-load dirty set, gesture exclusivity gids, the serialized save
@@ -628,7 +641,7 @@ options opening tabs" round):
      #sp-sec-tx — the sections carry the id, not a same-named class,
      so the original class rule never matched and the footers never
      stuck). #}
-  <link rel="stylesheet" href="/static/css/app.css?v=159">
+  <link rel="stylesheet" href="/static/css/app.css?v=160">
 </head>
 <body>
   <div class="app-shell">
@@ -833,6 +846,15 @@ options opening tabs" round):
                 data-sp-page="carteira"
                 role="tab" aria-selected="false" id="sp-tab-tx"
                 aria-controls="sp-sec-tx">➕<span>Transação</span></button>
+        {# [v2.2.0.10] ⭐ Observados & Cadastro — the Carteira's old ⚆
+           Gerenciar modal retired into the panel (the user's ask: "add
+           to the right sidebar" — the same migration ➕ Movimentação and
+           ➕ Transação rode); data-sp-page="carteira" — the rail button
+           only exists there. #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="assets"
+                data-sp-page="carteira"
+                role="tab" aria-selected="false" id="sp-tab-assets"
+                aria-controls="sp-sec-assets">⭐<span>Observados &amp; Cadastro</span></button>
         <button type="button" class="sp-nav-btn" data-sp-sec="log"
                 role="tab" aria-selected="false" id="sp-tab-log"
                 aria-controls="sp-sec-log">📜<span>Log do sistema</span></button>
@@ -1273,6 +1295,28 @@ options opening tabs" round):
             </div>
           </div>
         </section>
+
+        {# ── [v2.2.0.10] ⭐ Observados &amp; Cadastro — the Carteira's
+           manage body (the old ⚆ Gerenciar modal box), retired into
+           the panel (the user's ask). The wrapper keeps the body/msg
+           ids (every $('cart-manage-body')/$('cart-manage-msg') lookup
+           in the carteira boot keeps answering); renderManage renders
+           into the section's own scroller through window.__cartManageRender
+           (the panel's ensureSection boot + the header's ⭐ button). ── #}
+        <section class="sp-section" id="sp-sec-assets" role="tabpanel"
+                 aria-labelledby="sp-tab-assets" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>⭐ Observados &amp; Cadastro</span>
+              <span class="cart-modal-msg" id="cart-manage-msg"></span>
+            </div>
+          </div>
+          <div class="sp-scroll" id="sp-assets-body">
+            <div id="cart-manage-body" class="cart-manage-body">
+              {% include "partials/_pane_loading.html" %}
+            </div>
+          </div>
+        </section>
         <section class="sp-section" id="sp-sec-log" role="tabpanel"
                  aria-labelledby="sp-tab-log" hidden>
           <div class="syslog-head">
@@ -1319,6 +1363,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=156"></script>
+  <script src="/static/js/app.js?v=157"></script>
 </body>
 </html>

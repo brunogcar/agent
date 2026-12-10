@@ -130,24 +130,12 @@
      ask: the ➕ Movimentação box opens in the sidebar of its page, not
      a modal; the wrapper keeps the cart-fund-modal id). ── #}
 
-  {# ── Gerenciar — reorganized: ⭐ observados + 📇 cadastro (users and
-        accounts are managed on their own cards now). [fix 2] the body
-        is the ONE scroller (title + actions pinned — no more nested
-        scrollbars). ── #}
-  <dialog id="cart-manage-modal" class="cart-modal cart-modal-wide"
-          aria-labelledby="cart-manage-title">
-    <div class="cart-modal-col">
-      <h3 id="cart-manage-title">⚙️ {{ t("carteira.manage") }}</h3>
-      <div id="cart-manage-body" class="cart-manage-body">
-        {% include "partials/_pane_loading.html" %}
-      </div>
-      <div class="cart-modal-actions">
-        <span class="cart-modal-msg" id="cart-manage-msg"></span>
-        <button type="button" value="close" class="cart-btn"
-                data-close>{{ t("common.close") }}</button>
-      </div>
-    </div>
-  </dialog>
+  {# ── [v2.2.0.10] ⚙️ Gerenciar RETIRED — the modal box moved into the
+        right side panel's ⭐ Observados & Cadastro section (base.html
+        sp-sec-assets, the user's ask: "add a new icon, a more detailed
+        specific name, and add to the right sidebar"); the body/msg ids
+        ride the panel section now, and the header's ⭐ button opens the
+        drawer on it. ── #}
 
   {# ── [v2.0.18] 🔍 Pré-visualizar próximas execuções — the 🔁
         agendamentos' dry-run preview (READ-ONLY: the occurrence

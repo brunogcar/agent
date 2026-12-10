@@ -856,8 +856,15 @@ class SettingsService:
                         # sentinel — a missing coordinate flows; the
                         # old `or 0` fabricated a real 0,0 position for
                         # every fresh card and pass-1 honored it)
-                        row = int(x.get("row", -1))
-                        col = int(x.get("col", -1))
+                        # [v2.2.0.10] an explicit JSON null is the SAME
+                        # as missing: int(None) raised TypeError and the
+                        # try/except dropped the WHOLE entry (a client
+                        # that ships row/col nulls lost its card) — both
+                        # shapes map to the −1 sentinel now.
+                        row = x.get("row")
+                        row = -1 if row is None else int(row)
+                        col = x.get("col")
+                        col = -1 if col is None else int(col)
                         if row > 400:
                             row = 400
                         if col > 24:

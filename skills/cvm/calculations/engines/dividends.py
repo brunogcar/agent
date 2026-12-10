@@ -72,8 +72,28 @@ _EVENT_DATE_EXPR = "COALESCE(payment_date, last_date_prior, approved_on)"
 # [v1.26.1] Module-level merged-events memo — dividends_periods iterates
 # every event date × dividends_at, so the merged build (3 SQL reads)
 # must not run per point. 60s TTL, same convention as the webui services.
+# [v2.2.0.10] THE RESOLVED DATA ROOT JOINS THE KEY (the v2.2.0.9
+# root-isolation contract): the merged events read the root's own
+# b3-dividends/ddm-dividends DBs, so a data-root switch mid-process
+# must never be answered by the previous root's memoized events. This
+# is a skills/ module — the helper is defined LOCALLY (never imported
+# from webui: the layer boundary stays clean).
 _EVENTS_TTL = 60.0
-_events_memo: dict[str, tuple[float, list[dict]]] = {}
+_events_memo: dict[tuple[str, str], tuple[float, list[dict]]] = {}
+
+
+def _data_root_key() -> str:
+    """[v2.2.0.10] The resolved data root as a memo-signature component
+    — the same try/except shape the webui services carry (the
+    canonical v2.2.0.9 pattern; local to this skills module so no
+    webui import is needed). Resolution failure degrades to "".
+    """
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        return str(resolve_data_root()[0])
+    except Exception:
+        return ""
+
 
 # B3 label → type_key (the merge's type axis — mirrors the Proventos
 # tab's _TYPES map so "Dividendo" and "DIVIDENDO" are the same thing).
@@ -247,7 +267,11 @@ def _merged_events(ticker: str) -> list[dict]:
     remarks + the share-class detail).
     """
     tk = ticker.strip().upper()
-    hit = _events_memo.get(tk)
+    # [v2.2.0.10] the resolved root rides the key (see the memo's
+    # block comment) — a root switch is a MISS, never the previous
+    # root's merged events.
+    key = (_data_root_key(), tk)
+    hit = _events_memo.get(key)
     now = _time.monotonic()
     if hit and now - hit[0] < _EVENTS_TTL:
         return hit[1]
@@ -317,7 +341,7 @@ def _merged_events(ticker: str) -> list[dict]:
 
     events = [e for e in events if e["date"]]
     events.sort(key=lambda e: e["date"])
-    _events_memo[tk] = (now, events)
+    _events_memo[key] = (now, events)
     return events
 
 

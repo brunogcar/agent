@@ -56,6 +56,7 @@ NO local database writes - this module only fetches. sync_engine.py stores.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import threading
@@ -392,13 +393,21 @@ def _parse_value(raw) -> float | None:
     Fix: use float() directly with comma→dot replacement. This handles
     both "14.00" (dot) and "14,00" (comma) correctly -- and JSON numbers
     (OData may serve those) pass straight through.
+    [v2.2.0.10] NaN/inf ARE MISSING, NOT NUMBERS: the strings "NaN",
+    "Infinity", "-Infinity" and "1e999" all parse to float nan/inf —
+    a NaN poisons every arithmetic it touches (math.fsum propagates it,
+    min/max ordering turns undefined) and a compounding factor of inf
+    compounds the whole benchmark to inf. math.isfinite() gates the
+    return: any value that parses to nan/inf reads as None (the
+    missing-value path the callers already degrade per-row).
     """
     if raw is None or raw == "":
         return None
     try:
-        return float(str(raw).replace(",", "."))
+        v = float(str(raw).replace(",", "."))
     except (ValueError, TypeError):
         return None
+    return v if math.isfinite(v) else None
 
 
 def _extract_rows(payload) -> list | None:
@@ -409,6 +418,12 @@ def _extract_rows(payload) -> list | None:
     string body ("Value(s) not found...") is NOT a row set -> None so
     the caller can classify it. Anything else -> None too (the caller
     decides error vs not_found).
+    [v2.2.0.10] the LEGACY OData wrapper {"d": {"results": [...]}}
+    joins the recognized shapes: the older OData v2 stacks nest the
+    rows under d.results (a dict, not the bare list the "d" probe
+    above answers) — a payload that shape used to classify as a
+    shape-surprise error, degrading auto mode to the legacy hop for a
+    body the service answered perfectly well.
     """
     if isinstance(payload, list):
         return payload
@@ -417,6 +432,12 @@ def _extract_rows(payload) -> list | None:
             inner = payload.get(key)
             if isinstance(inner, list):
                 return inner
+        # [v2.2.0.10] the d.results wrapper (dict-valued "d").
+        d = payload.get("d")
+        if isinstance(d, dict):
+            results = d.get("results")
+            if isinstance(results, list):
+                return results
     return None
 
 
@@ -539,6 +560,44 @@ def _rows_to_observations(rows: list) -> list[dict]:
     return observations
 
 
+# [v2.2.0.10] @odata.nextLink paging — the caps: a sane upper bound on
+# how many pages / rows ONE chunk's follow-walk may collect (a server
+# bug that always answers a nextLink would otherwise walk forever).
+_NEXTLINK_MAX_PAGES = 50
+_NEXTLINK_MAX_ROWS = 100_000
+
+
+def _follow_next_links(payload, rows: list) -> list:
+    """[v2.2.0.10] Follow OData paged responses — a payload dict that
+    carries ``@odata.nextLink`` (a str) has MORE pages; each is fetched
+    with the SAME transport/session the chunk used (_http_get) and its
+    rows append to what the first page carried. A failure anywhere in
+    the walk degrades to what was collected so far (NEVER raises — a
+    paging miss is a partial-window miss, not an error). Caps:
+    _NEXTLINK_MAX_PAGES followed links / _NEXTLINK_MAX_ROWS total rows.
+    """
+    out = list(rows)
+    pages = 0
+    while isinstance(payload, dict):
+        link = payload.get("@odata.nextLink")
+        if not isinstance(link, str) or not link:
+            break
+        if pages >= _NEXTLINK_MAX_PAGES or len(out) >= _NEXTLINK_MAX_ROWS:
+            break
+        pages += 1
+        try:
+            resp = _http_get(link)     # absolute link — params ride the URL
+            resp.raise_for_status()
+            payload = resp.json()
+        except Exception:
+            break   # degrade to what was collected — never raise
+        page_rows = _extract_rows(payload)
+        if page_rows is None:
+            break
+        out.extend(page_rows)
+    return out
+
+
 def _fetch_full(code: int, chunks: list[tuple[str, str]],
                 transport: str, mode: str = "auto",
                 gen: int | None = None) -> dict:
@@ -608,6 +667,10 @@ def _fetch_full(code: int, chunks: list[tuple[str, str]],
                         f"({type(payload).__name__})")
                 return {"status": "not_found", "code": code,
                         "error": f"No data for series {code}"}
+            # [v2.2.0.10] @odata.nextLink — a dict payload carrying a
+            # nextLink has MORE pages; follow them (same transport,
+            # capped, degrading to what was collected on any failure).
+            rows = _follow_next_links(payload, rows)
             for obs in _rows_to_observations(rows):
                 merged[obs["ref_date"]] = obs["value"]
     except (httpx.HTTPError, ValueError) as e:
@@ -650,7 +713,8 @@ def fetch_series(code: int, start: str = "", end: str = "",
 
     Args:
         code:  BCB SGS series code (e.g. 11 = Selic diaria).
-        start: Start date YYYY-MM-DD (optional - empty = ~5 years back).
+        start: Start date YYYY-MM-DD (optional - empty = ~20 years back
+               [v2.2.0.10] the macro round's window; was ~5 years).
         end:   End date YYYY-MM-DD (optional - empty = today).
         force: Bypass cache.
 
@@ -685,7 +749,18 @@ def fetch_series(code: int, start: str = "", end: str = "",
             ttl = (_NEG_CACHE_TTL
                    if data.get("status") == "not_found" else _CACHE_TTL)
             if time.time() - ts < ttl:
-                return data
+                # [v2.2.0.10] THE CACHE-HIT GENERATION FENCE (the
+                # review's race): the generation was captured BEFORE
+                # this lock; a reset_transport_state() that landed in
+                # that window already bumped it AND cleared the cache —
+                # but a reset STILL WAITING on _cache_lock would let
+                # THIS hit return the pre-reset answer after the reset
+                # returns. _gen_fresh re-checks under the fence (the
+                # same lock-ordering the publish paths below already
+                # use): a stale generation treats the hit as a MISS and
+                # refetches.
+                if _gen_fresh(gen):
+                    return data
 
     # [v4] ALWAYS include date params - the legacy BCB API returns 406
     # Not Acceptable for daily series when no date range is specified.
@@ -694,7 +769,11 @@ def fetch_series(code: int, start: str = "", end: str = "",
         end = now.strftime("%Y-%m-%d")
     if not start:
         # [v4 P1] Use timedelta, not .replace(year=...), to avoid Feb 29 crash
-        start = (now - timedelta(days=5 * 365)).strftime("%Y-%m-%d")
+        # [v2.2.0.10] THE 20-YEAR DEFAULT (the macro round): the old 5y
+        # window silently truncated every chart/compounding baseline —
+        # the incremental sync + the one-time backfill ride 20y now
+        # (sync_engine's backfill + this default are the same window).
+        start = (now - timedelta(days=20 * 365)).strftime("%Y-%m-%d")
 
     # [v2.2.0.5] Windows above the legacy 10y cap split into chunks;
     # both transports run the SAME chunks (OData window limits are
@@ -923,6 +1002,24 @@ def search_remote(query: str, limit: int = 20) -> dict:
         if unit:
             entry["unit"] = str(unit).strip()
         series.append(entry)
+
+    if rows and not series:
+        # [v2.2.0.10] RENAMED FIELDS ARE A FORMAT SURPRISE, NOT AN EMPTY
+        # CATALOG: rows arrived but NONE carried code+name — the entity
+        # was renamed on the service side, and the old "count": 0 answer
+        # read as "your query matched nothing" (a silent data loss:
+        # the local search merges an empty remote result without a
+        # word). The same formato inesperado payload the unknown-shape
+        # branch answers, with the sample keys the rows DID carry — a
+        # launch-day rename stays diagnosable from the error alone.
+        sample = ""
+        for row in rows:
+            if isinstance(row, dict):
+                sample = ",".join(sorted(row.keys())[:8])
+                break
+        return {"status": "error",
+                "error": f"Formato OData inesperado "
+                         f"(row keys: {sample or type(rows[0]).__name__})."}
 
     return {"status": "ok", "count": len(series), "transport": "odata",
             "series": series}

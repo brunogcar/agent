@@ -79,7 +79,11 @@ class TestV2209GridRaceFixes:
         assert "function setEntries(key, entries, dirtyIds, whole) {" \
             in self.JS
         assert "_pending[key] = entries;" in self.JS
-        assert "if (whole) _dirty[key] = null;" in self.JS
+        # [v2.2.0.10] G2 hardening — the whole-replace sentinel SURVIVES
+        # a later per-card edit (the old `if (whole)` re-accumulate
+        # treated the null as absence and demoted the whole-replace to
+        # a per-card merge, resurrecting the placements the ♻️ dropped).
+        assert "if (whole || _dirty[key] === null) {" in self.JS
         assert "var d = _dirty[key] || (_dirty[key] = {});" in self.JS
         assert "dirtyIds.forEach(function(id) { d[id] = true; });" in self.JS
 
@@ -93,8 +97,16 @@ class TestV2209GridRaceFixes:
         assert "var dirty = _dirty[k];" in self.JS
         assert "if (!dirty) {\n            _layouts[k] = _pending[k];" \
             in self.JS
-        assert "if (dirty[e.id]) by[e.id] = e;" in self.JS
-        assert "return dirty[e.id] && !savedIds[e.id];" in self.JS
+        # [v2.2.0.10] the G4 reset fence rides the merge's guards — the
+        # entriesFor read parks on _pending while a reset is in flight
+        assert "((_resetting ? _pending : (_layouts || _pending))[key])" \
+            in self.JS
+        # [v2.2.0.10] G2 — no orphans: a dirty card that vanished from
+        # the registration never persists as a zombie entry
+        assert "if (dirty[e.id] && (!cards.length || reg[e.id])) " \
+               "by[e.id] = e;" in self.JS
+        assert "return dirty[e.id] && !savedIds[e.id]" in self.JS
+        assert "&& (!cards.length || reg[e.id]);" in self.JS
         # the queues clear together once the merge lands
         assert "_pending = {};\n        _dirty = {};" in self.JS
         # the hide/resize/manager edits name their ONE dirty card
@@ -171,8 +183,10 @@ class TestV2209GridRaceFixes:
         it), and the fetch/loadSettings/refreshManager the old inline
         handler owned are resetLayouts' now."""
         assert "function resetLayouts(done, fail) {" in self.JS
-        assert "cancelPendingSave();\n    _saveChain = _saveChain.then(function() {" \
-            in self.JS
+        # [v2.2.0.10] G4 — the reset is a STATE TRANSITION now: the
+        # _resetting park (mutations queue, saves refused) + the
+        # in-memory wipe land BEFORE the chained PUT.
+        assert "cancelPendingSave();\n    _resetting = true;" in self.JS
         assert "body: JSON.stringify({ 'page.grids': {} })" in self.JS
         assert "resetLayouts: resetLayouts," in self.JS
         assert "PageGrids.resetLayouts) {" in self.JS
@@ -218,8 +232,10 @@ class TestV2209SetSection:
             in self.JS
 
     def test_secs_grows_tx(self):
-        """The ➕ Transação section joins the rail right after 'mov'."""
-        assert "var SECS = ['sync', 'global', 'manage', 'grids', 'mov', 'tx', 'log'];" \
+        """The ➕ Transação section joins the rail right after 'mov'.
+        [v2.2.0.10] 'assets' joined after 'tx' (the ⭐ Observados &
+        Cadastro section — the Gerenciar modal's retirement)."""
+        assert "var SECS = ['sync', 'global', 'manage', 'grids', 'mov', 'tx', 'assets', 'log'];" \
             in self.JS
 
     def test_the_manager_retry_calls_renderManager(self):
@@ -701,11 +717,12 @@ class TestV2209CssPins:
             in self.CSS
 
     def test_the_rich_resize_grip_repositioned(self):
-        """The ◢ rides the TOP STRIP with its siblings (top:3px
-        right:30px — its old bottom-right seat sat on the ucard's
-        footer corner)."""
-        assert ".pg-item.pg-rich .painel-resize { top: 3px; right: 30px; " \
-               "bottom: auto; }" in self.CSS
+        """[v2.2.0.10] the ◢ RETURNS to the bottom-right corner (the
+        user's ask: the three grips sit at the card's CORNERS — ⠿ top
+        left, ✕ top right, ◢ bottom right; the v2.2.0.9 top-strip
+        seat put it ON the card's head row)."""
+        assert ".pg-item.pg-rich .painel-resize { bottom: 3px; " \
+               "right: 4px; top: auto; }" in self.CSS
 
     def test_the_rich_height_resize_break(self):
         """A squeezed rich card CLIPS and its ucard scrolls (the

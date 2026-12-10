@@ -174,7 +174,8 @@ def proventos_report(scope: str, year: str = "",
         acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
         if not acc_txs:
             continue
-        raw_by_acc[acc["id"]] = svc._replay_for(acc["id"], acc_txs)[0]
+        raw_by_acc[acc["id"]] = svc._replay_for(
+            acc["id"], acc_txs, rev=snap["rev"])[0]
         tickers |= set(raw_by_acc[acc["id"]].keys())
 
     # The join: per ticker, every account's ladder × the events window.
@@ -558,6 +559,15 @@ def proventos_report(scope: str, year: str = "",
                     "cada data com (data com = last_date_prior da B3)."},
         {"label": "Últimos 12 meses", "value": _brl(received_12m),
          "tooltip": "Proventos com pagamento nos últimos 12 meses."},
+        # [v2.2.0.10] THE MÉDIA 12M WIDGET (the user's ask: "add a new
+        # widget Média Proventos Últ. 12 Meses") — the trailing-12m
+        # total's own monthly average (the same number the 🎯 Meta
+        # mensal bar's head reads, now a scannable KPI card of its own;
+        # the v2.2.0.8 retirement undone by an explicit ask).
+        {"label": "Média Proventos Últ. 12 Meses",
+         "value": _brl(received_12m / 12.0),
+         "tooltip": "A média mensal dos proventos recebidos nos "
+                    "últimos 12 meses (total 12m ÷ 12)."},
         {"label": "A receber", "value": _brl(total_pending),
          "tooltip": a_receber_tip},
         {"label": "Yield sobre o custo",
@@ -937,7 +947,8 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
                 try:
                     _raw, _sh = svc._replay_for(
                         acc["id"],
-                        by_acc.get(acc["id"]) or [])
+                        by_acc.get(acc["id"]) or [],
+                        rev=snap["rev"])
                     _pos = _raw.get(tk) or {}
                     if float(_pos.get("qty") or 0.0) > 1e-9:
                         eng_cost += float(_pos.get("qty") or 0.0)                             * float(_pos.get("pm") or 0.0)
@@ -1782,7 +1793,8 @@ def projection_12m(scope: str) -> dict[str, Any]:
                    if t.get("account_id") == acc["id"]]
         if not acc_txs:
             continue
-        raw, _shorts = svc._replay_for(acc["id"], acc_txs)
+        raw, _shorts = svc._replay_for(acc["id"], acc_txs,
+                                       rev=snap["rev"])
         for tk, pos in raw.items():
             held[tk] = held.get(tk, 0.0) + pos.get("qty", 0.0)
     # Income rides LONG positions only (a short PAYS the distribution —
@@ -2037,7 +2049,8 @@ def position_detail(scope: str, ticker: str) -> dict[str, Any]:
         rows = svc._ticker_ladder(acc_txs, tk)
         if not rows:
             continue
-        raw = svc._replay_for(acc["id"], acc_txs)[0].get(tk)
+        raw = svc._replay_for(
+            acc["id"], acc_txs, rev=snap["rev"])[0].get(tk)
         if raw:
             merged["qty"] += raw["qty"]
             merged["cost"] += raw["qty"] * raw["pm"]
@@ -2352,7 +2365,7 @@ def sustainability_report(scope: str) -> dict[str, Any]:
         acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
         if not acc_txs:
             continue
-        raw = svc._replay_for(acc["id"], acc_txs)[0]
+        raw = svc._replay_for(acc["id"], acc_txs, rev=snap["rev"])[0]
         for tk, p in raw.items():
             if p.get("qty", 0.0) > 1e-9:
                 merged[tk] = merged.get(tk, 0.0) + p["qty"]

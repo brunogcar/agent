@@ -425,6 +425,14 @@ def _register_builtins() -> None:
              family="macro", label="Macro — Retorno Real")
     register("macro:focus", _bind(MacroService, "focus"),
              family="macro", label="Macro — Expectativas Focus")
+    # [v2.2.0.10] THE FOCUS SPLIT — one subtab per indicator (the
+    # user's ask); the legacy trio adapter stays (old bookmarks).
+    register("macro:focus_ipca", _bind(MacroService, "focus_ipca"),
+             family="macro", label="Macro — Expectativas Focus (IPCA)")
+    register("macro:focus_selic", _bind(MacroService, "focus_selic"),
+             family="macro", label="Macro — Expectativas Focus (Selic)")
+    register("macro:focus_cambio", _bind(MacroService, "focus_cambio"),
+             family="macro", label="Macro — Expectativas Focus (Câmbio)")
     register("macro:curva", _bind(MacroService, "curva"),
              family="macro", label="Macro — Curva de Juros")
 

@@ -107,8 +107,12 @@ PIB_NOMINAL = 4380   # R$ milhões (trimestral — IBGE/BCB; unit fix, see catal
 SALARIO_MIN = 1619   # R$ (mensal)
 
 # ── windows (static dashboard v1.6 defaults — full synced history ~5y) ──────
-_DAYS = 3650          # daily-series row cap
-_MONTHS = 60          # monthly-series row cap (rolling computations)
+# [v2.2.0.10] THE 20-YEAR WINDOWS (the user's ask: since the SGS
+# ODATA fetcher's backfill [v2.2.0.5] the local DBs carry ~20 years,
+# so the subtabs' row caps follow — 3650 → 7305 daily rows, 60 → 240
+# monthly rows; the range bar's own 20A chip slices it client-side).
+_DAYS = 7305          # daily-series row cap (~20 years)
+_MONTHS = 240         # monthly-series row cap (~20 years)
 _MONTHS_TABLE = 24    # monthly table rows shown
 _FX_TABLE = 24        # câmbio monthly-average table rows
 
@@ -143,6 +147,8 @@ from skills._colors.inflation import (
     inflation_acum_range_color as _iacum_color,
 )
 from skills._colors.juros import juros_range_color as _juros_color
+from skills._colors.juros import juros_daily_range_color \
+    as _juros_daily_color
 
 # [v1.28.11] the shared cell formatters moved to their ONE home
 # (webui/services/_fmt.py — the spin-off prep round; the aliases keep
@@ -532,11 +538,18 @@ class MacroService:
                 "Taxa Selic diária anualizada (base 252). "
                 f"Ref: {_fmt_date(selic.get('ref_date'))}.",
                 _juros_color(_annualize(selic.get("value")))),
-            _kpi_chip("CDI (anualizada)", _pct(_annualize(cdi.get("value"))),
-                "CDI diário anualizado (base 252) — taxa das operações "
-                "interbancárias DI. "
+            # [v2.2.0.10] THE DAILY CDI (the user's ask: "make CDI
+            # daily if data is available — CDI anualizado = Selic
+            # anualizada"; the SGS série 12 carries the daily rate, so
+            # the KPI reads THE DAILY VALUE with the daily ladder's own
+            # chip — never the annualized twin again), the annualized
+            # read riding the tooltip.
+            _kpi_chip("CDI (diária)", _pct(cdi.get("value"), 4),
+                "CDI diário (base 252) — taxa das operações "
+                "interbancárias DI. Anualizada: "
+                f"{_pct(_annualize(cdi.get('value')))}. "
                 f"Ref: {_fmt_date(cdi.get('ref_date'))}.",
-                _juros_color(_annualize(cdi.get("value")))),
+                _juros_daily_color(cdi.get("value"))),
             _kpi_chip("IPCA (mês)", _pct(ipca.get("value")),
                 "Variação mensal do IPCA. "
                 f"Acumulado 12m: {_pct(ipca_12m)}. "
@@ -612,10 +625,31 @@ class MacroService:
             """A {text, tooltip} cell — the value keeps its unit note."""
             return {"text": v, "tooltip": tip} if v != "-" else v
 
+        def _dtip_cell(v: Any) -> Any:
+            """[v2.2.0.10] THE DAILY CDI ROW — the flat chip+tooltip
+            cell at the DAILY scale: the text the 4-decimal daily read
+            ("0,0503%"), the chip the daily ladder's own band (same
+            hues/verdicts as the annual ladder, edges ÷252 — a daily
+            read can never wear the annual chip's % a.a. label), the
+            tooltip carrying the annualized twin (the fold the Selic
+            row runs in the opposite direction)."""
+            if v is None:
+                return "-"
+            inner = _chip_cell(_pct(v, 4), _juros_daily_color(v))
+            tip = (f"Anualizada: {_pct(_annualize(v))} % a.a. "
+                   "(base 252)")
+            if isinstance(inner, dict):
+                cell = {"text": inner.get("text"), "tooltip": tip}
+                if inner.get("chip"):
+                    cell["chip"] = inner["chip"]
+                return cell
+            return {"text": inner, "tooltip": tip}
+
         _s_daily = _pct(selic.get("value"), 6) \
             if selic.get("value") is not None else "-"
-        _c_daily = _pct(cdi.get("value"), 6) \
-            if cdi.get("value") is not None else "-"
+        # [v2.2.0.10] the _c_daily local retired with the CDI row's
+        # own daily fold (the row reads the daily value in the cell;
+        # the annualized rides its tooltip).
 
         rows: list[list[Any]] = []
         for label, res, fmt, unit in [
@@ -624,11 +658,12 @@ class MacroService:
                  _annualize(v),
                  f"Diária: {_s_daily} % a.d. (base 252)"),
              "% a.a."),
-            ("CDI (anualizada)", cdi,
-             lambda v: _jtip_cell(
-                 _annualize(v),
-                 f"Diária: {_c_daily} % a.d. (base 252)"),
-             "% a.a."),
+            # [v2.2.0.10] the row's own DAILY twin — the CDI line IS
+            # the daily read now (its chip the daily ladder's own, never
+            # the annual chip), the annualized riding the tooltip.
+            ("CDI (diária)", cdi,
+             lambda v: _dtip_cell(v),
+             "% a.d."),
             ("Meta Selic (Copom)", meta, _jcell, "% a.a."),
             ("IPCA (mês)", ipca,
              lambda v: _chip_cell(_pct(v), _imes_color(v)), "% a.m."),
@@ -666,8 +701,9 @@ class MacroService:
                 ["Indicador", "Valor", "Unidade", "Data Ref."],
                 rows,
                 description="Última observação de cada série — BCB SGS "
-                            "(a leitura diária da Selic/CDI vai no "
-                            "tooltip da linha anualizada).",
+                            "(a Selic lê anualizada com a diária no "
+                            "tooltip; o CDI lê a diária com a "
+                            "anualizada no tooltip).",
                 note=("Detalhes e histórico por indicador nas abas: "
                       "Juros, Inflação, Câmbio, Atividade, Retorno Real, "
                       "Focus e Curva de Juros."),
@@ -1137,11 +1173,25 @@ class MacroService:
                 f"Vigente desde {_fmt_month(s_last.get('ref_date'))}."),
         ]
 
-        sections: list[dict[str, Any]] = []
+        # [v2.2.0.10] THE PAIRED READ (the user's ask: the PIB and the
+        # Salário mínimo CHARTS side by side, their TABLES side by
+        # side) — the old interleaved order (chart → table → chart →
+        # table) flushed every chart ALONE in its own grid, so nothing
+        # ever paired. The sections now collect PER FAMILY first, then
+        # compose: both charts consecutive (one .fin-charts-grid — two
+        # auto-fit tracks = side by side on wide screens), both tables
+        # consecutive + layout=side-by-side (the Juros tables' own
+        # contract).
+        pib_chart: dict[str, Any] | None = None
+        pib_table: dict[str, Any] | None = None
+        pib_err: dict[str, Any] | None = None
+        sal_chart: dict[str, Any] | None = None
+        sal_table: dict[str, Any] | None = None
+        sal_err: dict[str, Any] | None = None
 
         if p_obs:
             # PIB em R$ milhões → R$ bilhões para o eixo ler bem.
-            sections.append(_history_chart(
+            pib_chart = _history_chart(
                 "PIB nominal trimestral (R$ bi)",
                 [_line_ds("PIB nominal",
                           [round(o.get("value") / 1_000.0, 2)
@@ -1150,7 +1200,7 @@ class MacroService:
                 [o["ref_date"] for o in p_obs], y_title="R$ bi",
                 description="Soma do valor adicionado + impostos — nominal, "
                             "não descontada a inflação.",
-            ))
+            )
             last8 = list(reversed(p_obs[-8:]))   # newest first
             rows = []
             for j, o in enumerate(last8):
@@ -1161,30 +1211,46 @@ class MacroService:
                 rows.append([_fmt_quarter(o.get("ref_date")),
                              _tri_br(o.get("value")),
                              _pct(_q_var(o, prev))])
-            sections.append(table_section(
+            pib_table = table_section(
                 "PIB — últimos trimestres",
                 ["Trimestre", "PIB nominal", "Var. trim. ant."], rows,
-            ))
+            )
+            pib_table["layout"] = "side-by-side"
         else:
-            sections.append(_err_note("PIB", pib.get("error", "sem dados")))
+            pib_err = _err_note("PIB", pib.get("error", "sem dados"))
 
         if s_obs:
-            sections.append(_history_chart(
+            sal_chart = _history_chart(
                 "Salário mínimo (R$)",
                 [_line_ds("Salário mínimo",
                           [o.get("value") for o in s_obs], _C_SAL)],
                 [o["ref_date"] for o in s_obs], y_title="R$",
-            ))
+            )
             last24 = list(reversed(s_obs[-_MONTHS_TABLE:]))
             rows = [[_br_month(o["ref_date"][:7]), _brl2(o.get("value"))]
                     for o in last24]
-            sections.append(table_section(
+            sal_table = table_section(
                 "Salário mínimo — vigência", ["Mês", "Valor (R$)"], rows,
                 description="Valor vigente em cada mês (ajustes anuais).",
-            ))
+            )
+            sal_table["layout"] = "side-by-side"
         else:
-            sections.append(_err_note("Salário mínimo",
-                                      sal.get("error", "sem dados")))
+            sal_err = _err_note("Salário mínimo",
+                                sal.get("error", "sem dados"))
+
+        sections: list[dict[str, Any]] = []
+        if pib_chart:
+            sections.append(pib_chart)
+        if sal_chart:
+            sections.append(sal_chart)
+        if pib_err:
+            sections.append(pib_err)
+        if sal_err:
+            sections.append(sal_err)
+        if pib_table:
+            sections.append(pib_table)
+        if sal_table:
+            sections.append(sal_table)
         # [v2.1.13.1] mistral F4 — the freshness line (see
         # _macro_freshness).
         _fr_parts = [
@@ -1295,38 +1361,194 @@ class MacroService:
                 "freshness": _macro_freshness(_fr_parts)}
 
     # ── Expectativas Focus ──────────────────────────────────────────────────
-    def focus(self) -> dict[str, Any]:
-        """O que o mercado espera — Focus: IPCA, Selic e Câmbio.
+    # [v2.2.0.10] THE SPLIT (the user's ask: "create subtabs IPCA, Selic,
+    # Câmbio and move each set of charts and tables to its specific
+    # subtab") — the per-indicator body lives in _focus_panel (ONE
+    # indicator: its KPI + the two charts + its table), and the three
+    # new subtabs (focus_ipca/focus_selic/focus_cambio) each render
+    # their own set. The old combined focus() stays for the legacy
+    # /webui/macro/expectativas-focus bookmark (no pill points at it
+    # anymore).
+    def _focus_panel(self, indicador: str, frequency: str, unit: str,
+                     color: str, desc: str
+                     ) -> tuple[list[dict[str, Any]],
+                                list[dict[str, Any]], str]:
+        """ONE indicator's whole pane — (kpis, sections, latest_survey).
 
-        [v2.1.14] openai P1 (v2.1.13 round) — ONE QUESTION PER CHART.
-        The old single chart per indicator plotted EVERY horizon's
-        survey rows on one x-axis (a survey date appearing repeatedly,
-        the median/min/max lines connecting DIFFERENT reference
-        periods) — two stories in one line. Each panel now answers
-        exactly one question:
-
-        * "Evolução do horizonte fixo" — ONE deterministic horizon
-          (the nearest future reference period) over survey dates:
-          how the market's view of THAT period evolved.
-        * "Curva da última pesquisa" — ONE snapshot (the newest
-          survey date) over reference periods: the forward curve the
-          market is pricing now.
-
-        And the KPI reads the SAME deterministic horizon (the old
-        ``obs[0]`` was whatever horizon happened to sort first on the
-        latest survey date — IPCA's 12 forward months interleave, so
-        the "mediana" shown could be any of them).
+        [v2.1.14] openai P1 (v2.1.13 round) — ONE QUESTION PER CHART
+        (kept verbatim through the split): "Evolução do horizonte
+        fixo" — ONE deterministic horizon over survey dates — and
+        "Curva da última pesquisa" — ONE snapshot over reference
+        periods; the KPI reads the SAME deterministic horizon (never
+        "whichever row sorted first").
         """
-        panels = [
-            ("IPCA", "monthly", "%", _C_IPCA,
-             "Expectativas mensais para o IPCA (meses de referência à "
-             "frente)."),
-            ("Selic", "annual", "% a.a.", _C_SELIC,
-             "Expectativas anuais para a Selic (ano-calendário de "
-             "referência)."),
-            ("Câmbio", "monthly", "R$", _C_FX,
-             "Expectativas mensais para a taxa USD/BRL."),
-        ]
+        kpis: list[dict[str, Any]] = []
+        sections: list[dict[str, Any]] = []
+        latest_survey = ""
+        res = _safe_focus(indicador, frequency)
+        if res.get("status") != "ok":
+            sections.append(_err_note(
+                f"Focus — {indicador}", res.get("error", "sem dados")))
+            kpis.append(kpi(f"{indicador} (mediana)", "-",
+                            "Sem expectativas registradas."))
+            return kpis, sections, latest_survey
+        obs = _dedupe_focus(res.get("observations", []))
+        if not obs:
+            sections.append(_err_note(f"Focus — {indicador}",
+                                      "sem observações"))
+            kpis.append(kpi(f"{indicador} (mediana)", "-", ""))
+            return kpis, sections, latest_survey
+
+        latest = obs[0]     # sorted DESC by survey date
+        _fd = str(latest.get("data") or "")
+        latest_survey = _fd
+
+        # ── the DETERMINISTIC HORIZON (the KPI's and the evolution
+        # chart's own): the nearest FUTURE reference period the newest
+        # survey carries, falling back to the farthest past one when
+        # everything is historical.
+        from datetime import date as _date
+        _today = _date.today()
+        _now_key = (_today.strftime("%Y-%m") if frequency == "monthly"
+                    else str(_today.year))
+        _horizons = sorted({str(o.get("data_referencia") or "")
+                            for o in obs if o.get("data_referencia")})
+        _future = [h for h in _horizons if h >= _now_key]
+        _hz = _future[0] if _future else (_horizons[-1]
+                                          if _horizons else "")
+        _hz_obs = [o for o in obs
+                   if str(o.get("data_referencia") or "") == _hz]
+
+        # The KPI reads the horizon's LATEST survey row.
+        _hz_latest = _hz_obs[0] if _hz_obs else latest
+        mediana = _hz_latest.get("mediana")
+        _med_color = (
+            _iacum_color(mediana) if indicador == "IPCA" else
+            _juros_color(mediana) if indicador == "Selic" else None)
+        kpis.append(_kpi_chip(
+            f"{indicador} (mediana · {_fmt_month(_hz) if _hz else '-'})",
+            _fmt_focus(_hz_latest.get("mediana"), unit),
+            f"Horizonte de referência: {_fmt_month(_hz) if _hz else '-'} "
+            "(o mais próximo do hoje). "
+            f"{_hz_latest.get('numero_respondentes', '-')} respondentes · "
+            f"pesquisa de {_fmt_date(_hz_latest.get('data'))}.",
+            _med_color))
+
+        # ── Chart A — EVOLUTION of the fixed horizon over survey dates.
+        _hz_asc = sorted([o for o in _hz_obs if o.get("data")],
+                         key=lambda o: o["data"])
+        if len(_hz_asc) >= 2:
+            sections.append(_history_chart(
+                f"{indicador} — evolução · ref. "
+                f"{_fmt_month(_hz) if _hz else '-'} ({unit})",
+                [
+                    _line_ds("Mediana",
+                             [o.get("mediana") for o in _hz_asc], color),
+                    _line_ds("Máximo",
+                             [o.get("maximo") for o in _hz_asc],
+                             _C_MAX, dash=True),
+                    _line_ds("Mínimo",
+                             [o.get("minimo") for o in _hz_asc],
+                             _C_MIN, dash=True),
+                ],
+                [o["data"] for o in _hz_asc], y_title=unit,
+                description="UM horizonte de referência fixo "
+                            f"({_fmt_month(_hz)}) ao longo das datas "
+                            "de pesquisa — como a visão do mercado "
+                            "sobre ESTE período evoluiu. Mediana "
+                            "sólida; máximo/mínimo tracejados (a "
+                            "dispersão).",
+            ))
+
+        # ── Chart B — THE LATEST SNAPSHOT over reference periods.
+        _snap_date = _fd
+        _snap_obs = sorted(
+            [o for o in obs if o.get("data") == _snap_date
+             and o.get("data_referencia")],
+            key=lambda o: str(o["data_referencia"]))
+        if len(_snap_obs) >= 2:
+            sections.append(_history_chart(
+                f"{indicador} — curva da pesquisa de "
+                f"{_fmt_date(_snap_date)} ({unit})",
+                [
+                    _line_ds("Mediana",
+                             [o.get("mediana") for o in _snap_obs], color),
+                    _line_ds("Máximo",
+                             [o.get("maximo") for o in _snap_obs],
+                             _C_MAX, dash=True),
+                    _line_ds("Mínimo",
+                             [o.get("minimo") for o in _snap_obs],
+                             _C_MIN, dash=True),
+                ],
+                [_fmt_month(str(o["data_referencia"]))
+                 for o in _snap_obs], y_title=unit,
+                description=desc + " UMA pesquisa (a mais recente), "
+                            "um ponto por período de referência — a "
+                            "curva à frente que o mercado precifica "
+                            "hoje (a referência não é uma data "
+                            "observada).",
+            ))
+
+        show = obs[:15]
+        rows = [[_fmt_date(o.get("data")),
+                 _fmt_month(o.get("data_referencia")),
+                 _fmt_focus(o.get("media"), unit),
+                 _fmt_focus(o.get("mediana"), unit),
+                 _fmt_focus(o.get("minimo"), unit),
+                 _fmt_focus(o.get("maximo"), unit),
+                 fmt_int(o.get("numero_respondentes"))]
+                for o in show]
+        sections.append(table_section(
+            f"{indicador} — últimas expectativas",
+            ["Data", "Data Ref.", "Média", "Mediana", "Mínimo",
+             "Máximo", "Resp."],
+            rows,
+            description="Últimas pesquisas registradas (top 15, "
+                        "deduplicado por data + referência).",
+        ))
+        return kpis, sections, latest_survey
+
+    _FOCUS_PANELS = [
+        ("IPCA", "monthly", "%", _C_IPCA,
+         "Expectativas mensais para o IPCA (meses de referência à "
+         "frente)."),
+        ("Selic", "annual", "% a.a.", _C_SELIC,
+         "Expectativas anuais para a Selic (ano-calendário de "
+         "referência)."),
+        ("Câmbio", "monthly", "R$", _C_FX,
+         "Expectativas mensais para a taxa USD/BRL."),
+    ]
+
+    def _focus_sub(self, indicador: str, frequency: str, unit: str,
+                   color: str, desc: str) -> dict[str, Any]:
+        """One subtab's payload — its ONE panel's KPI/charts/table."""
+        kpis, sections, latest = self._focus_panel(
+            indicador, frequency, unit, color, desc)
+        _fr = _macro_freshness([
+            {"label": "BCB Focus", "sync": "focus",
+             "last_obs": str(latest or ""), "monthly": False}])
+        return {"status": "ok", "kpis": kpis, "sections": sections,
+                "freshness": _fr}
+
+    def focus_ipca(self) -> dict[str, Any]:
+        """[v2.2.0.10] the Focus IPCA subtab — its own charts + table."""
+        return self._focus_sub(*self._FOCUS_PANELS[0])
+
+    def focus_selic(self) -> dict[str, Any]:
+        """[v2.2.0.10] the Focus Selic subtab — its own charts + table."""
+        return self._focus_sub(*self._FOCUS_PANELS[1])
+
+    def focus_cambio(self) -> dict[str, Any]:
+        """[v2.2.0.10] the Focus Câmbio subtab — its own charts + table."""
+        return self._focus_sub(*self._FOCUS_PANELS[2])
+
+    def focus(self) -> dict[str, Any]:
+        """O que o mercado espera — Focus: IPCA, Selic e Câmbio (o trio
+        legado — /webui/macro/expectativas-focus ainda renderiza este
+        painel combinado; os pills apontam para as três abas próprias
+        desde o v2.2.0.10)."""
+
+        panels = self._FOCUS_PANELS
 
         kpis: list[dict[str, Any]] = []
         sections: list[dict[str, Any]] = []
@@ -1335,143 +1557,14 @@ class MacroService:
         # panels (the freshness line's own last observation).
         _f_latest: str = ""
 
-        def _horizon_key(v: str, monthly: bool) -> str:
-            """Sort key for a reference period: monthly "YYYY-MM" and
-            annual "YYYY" both compare correctly as zero-padded ISO."""
-            return str(v or "")
-
         for indicador, frequency, unit, color, desc in panels:
-            res = _safe_focus(indicador, frequency)
-            if res.get("status") != "ok":
-                sections.append(_err_note(
-                    f"Focus — {indicador}",
-                    res.get("error", "sem dados")))
-                kpis.append(kpi(f"{indicador} (mediana)", "-",
-                                "Sem expectativas registradas."))
-                continue
-            any_ok = True
-            obs = _dedupe_focus(res.get("observations", []))
-            if not obs:
-                sections.append(_err_note(f"Focus — {indicador}",
-                                          "sem observações"))
-                kpis.append(kpi(f"{indicador} (mediana)", "-", ""))
-                continue
-
-            latest = obs[0]     # sorted DESC by survey date
-            _fd = str(latest.get("data") or "")
-            if _fd > _f_latest:
-                _f_latest = _fd
-
-            # ── the DETERMINISTIC HORIZON (the KPI's and the evolution
-            # chart's own): the nearest FUTURE reference period the
-            # newest survey carries (today's forward read), falling
-            # back to the farthest past one when everything is
-            # historical. Stable across reloads, nameable in the
-            # tooltip — never "whichever row sorted first".
-            from datetime import date as _date
-            _today = _date.today()
-            _now_key = (_today.strftime("%Y-%m") if frequency == "monthly"
-                        else str(_today.year))
-            _horizons = sorted({str(o.get("data_referencia") or "")
-                                for o in obs if o.get("data_referencia")})
-            _future = [h for h in _horizons if h >= _now_key]
-            _hz = _future[0] if _future else (_horizons[-1]
-                                              if _horizons else "")
-            _hz_obs = [o for o in obs
-                       if str(o.get("data_referencia") or "") == _hz]
-
-            # The KPI reads the horizon's LATEST survey row.
-            _hz_latest = _hz_obs[0] if _hz_obs else latest
-            mediana = _hz_latest.get("mediana")
-            _med_color = (
-                _iacum_color(mediana) if indicador == "IPCA" else
-                _juros_color(mediana) if indicador == "Selic" else None)
-            kpis.append(_kpi_chip(
-                f"{indicador} (mediana · {_fmt_month(_hz) if _hz else '-'})",
-                _fmt_focus(_hz_latest.get("mediana"), unit),
-                f"Horizonte de referência: {_fmt_month(_hz) if _hz else '-'} "
-                "(o mais próximo do hoje). "
-                f"{_hz_latest.get('numero_respondentes', '-')} respondentes · "
-                f"pesquisa de {_fmt_date(_hz_latest.get('data'))}.",
-                _med_color))
-
-            # ── Chart A — EVOLUTION of the fixed horizon over survey
-            # dates (ONE question: how did the view of THIS period
-            # move?). Straight segments (tension 0).
-            _hz_asc = sorted([o for o in _hz_obs if o.get("data")],
-                             key=lambda o: o["data"])
-            if len(_hz_asc) >= 2:
-                sections.append(_history_chart(
-                    f"{indicador} — evolução · ref. "
-                    f"{_fmt_month(_hz) if _hz else '-'} ({unit})",
-                    [
-                        _line_ds("Mediana",
-                                 [o.get("mediana") for o in _hz_asc], color),
-                        _line_ds("Máximo",
-                                 [o.get("maximo") for o in _hz_asc],
-                                 _C_MAX, dash=True),
-                        _line_ds("Mínimo",
-                                 [o.get("minimo") for o in _hz_asc],
-                                 _C_MIN, dash=True),
-                    ],
-                    [o["data"] for o in _hz_asc], y_title=unit,
-                    description="UM horizonte de referência fixo "
-                                f"({_fmt_month(_hz)}) ao longo das datas "
-                                "de pesquisa — como a visão do mercado "
-                                "sobre ESTE período evoluiu. Mediana "
-                                "sólida; máximo/mínimo tracejados (a "
-                                "dispersão).",
-                ))
-
-            # ── Chart B — THE LATEST SNAPSHOT over reference periods
-            # (ONE question: what forward curve is priced NOW?). x =
-            # reference periods, one survey date only.
-            _snap_date = _fd
-            _snap_obs = sorted(
-                [o for o in obs if o.get("data") == _snap_date
-                 and o.get("data_referencia")],
-                key=lambda o: _horizon_key(str(o["data_referencia"]),
-                                           frequency == "monthly"))
-            if len(_snap_obs) >= 2:
-                sections.append(_history_chart(
-                    f"{indicador} — curva da pesquisa de "
-                    f"{_fmt_date(_snap_date)} ({unit})",
-                    [
-                        _line_ds("Mediana",
-                                 [o.get("mediana") for o in _snap_obs], color),
-                        _line_ds("Máximo",
-                                 [o.get("maximo") for o in _snap_obs],
-                                 _C_MAX, dash=True),
-                        _line_ds("Mínimo",
-                                 [o.get("minimo") for o in _snap_obs],
-                                 _C_MIN, dash=True),
-                    ],
-                    [_fmt_month(str(o["data_referencia"]))
-                     for o in _snap_obs], y_title=unit,
-                    description=desc + " UMA pesquisa (a mais recente), "
-                                "um ponto por período de referência — a "
-                                "curva à frente que o mercado precifica "
-                                "hoje (a referência não é uma data "
-                                "observada).",
-                ))
-
-            show = obs[:15]
-            rows = [[_fmt_date(o.get("data")),
-                     _fmt_month(o.get("data_referencia")),
-                     _fmt_focus(o.get("media"), unit),
-                     _fmt_focus(o.get("mediana"), unit),
-                     _fmt_focus(o.get("minimo"), unit),
-                     _fmt_focus(o.get("maximo"), unit),
-                     fmt_int(o.get("numero_respondentes"))]
-                    for o in show]
-            sections.append(table_section(
-                f"{indicador} — últimas expectativas",
-                ["Data", "Data Ref.", "Média", "Mediana", "Mínimo",
-                 "Máximo", "Resp."],
-                rows,
-                description="Últimas pesquisas registradas (top 15, "
-                            "deduplicado por data + referência).",
-            ))
+            _k, _s, _lat = self._focus_panel(indicador, frequency,
+                                             unit, color, desc)
+            if _lat:
+                any_ok = True
+                _f_latest = max(_f_latest, _lat)
+            kpis.extend(_k)
+            sections.extend(_s)
 
         if not any_ok:
             return _focus_error_payload()

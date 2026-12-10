@@ -402,5 +402,9 @@ class TestReloadIdentity:
         assert sing._store["txs"] == []
         assert sing._loaded_mtime is None
         assert sing._loaded_path is None
-        assert sing._meta_backfill_done is True   # never spawns in suite
+        # [v2.2.0.10] the disarm is the instance no-op + the path-scoped
+        # identity reset (the old boolean once-flag was replaced by
+        # _meta_backfill_done_for — the root-isolation sweep)
+        assert callable(sing._maybe_backfill_meta)  # never spawns in suite
+        assert sing._meta_backfill_done_for is None
         assert callable(sing._spawn_meta_refresh)  # the no-op is armed

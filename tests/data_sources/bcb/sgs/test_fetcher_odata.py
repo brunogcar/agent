@@ -287,13 +287,16 @@ class TestCacheContract:
         # The v2.2.0.5 bug this pins: the cache MUST key on the CALLER's
         # params ("" defaults), not the resolved window — a default
         # fetch that cached under the resolved dates would never hit.
+        # [v2.2.0.10] the default window is 20 YEARS now (the macro
+        # round) — 3 chunks under the legacy 10y cap; the second
+        # default fetch still rides the cache (no refetch).
         _gate_open(monkeypatch, False)
-        fake = FakeHTTP([LEGACY_ROWS])
+        fake = FakeHTTP([LEGACY_ROWS] * 3)   # 20y → 3 ~9.86y chunks
         monkeypatch.setattr(f.httpx, "get", fake)
         r1 = f.fetch_series(11)  # start="" end=""
         r2 = f.fetch_series(11)  # same key — must NOT refetch
         assert r1 is r2 or r2 == r1
-        assert len(fake.calls) == 1
+        assert len(fake.calls) == 3            # ONE walk of 3 chunks
 
     def test_force_bypasses_the_cache(self, monkeypatch):
         _gate_open(monkeypatch, False)

@@ -69,12 +69,18 @@ INVENTORY: dict[str, set[str]] = {
     # [v2.2.0.9] the root-isolation sweep (G15/G18): proventos' events
     # cache/self-heal keys and home's Painel payload memo signature
     # carry the resolved data root — the ONE chain lives here.
+    # [v2.2.0.10] the sweep's continuation — every root-keyed cache
+    # joins the chain: company's header memo/inflight, ir_helper's
+    # asset-class memo and portfolio_perf's px/CDI/DARF caches.
     "data_sources._base.catalog": {"webui.services.portfolio",
                                     "webui.services.portfolio_provents",
                                     "webui.services.preflight",
                                     "webui.services.proventos",
                                     "webui.services.settings",
                                     "webui.services.home",
+                                    "webui.services.company",
+                                    "webui.services.ir_helper",
+                                    "webui.services.portfolio_perf",
                                     # [v2.2.0.9] the 🏷️ Ticker page's section
                                     # memo rides the same root key (the
                                     # root-isolation sweep's own contract).
@@ -301,10 +307,14 @@ INVENTORY: dict[str, set[str]] = {
     "skills._colors.proventos": {"webui.services.dividendos",
                                  "webui.services.portfolio_provents",
                                  "webui.services.proventos"},
+    # [v2.2.0.10] tickers joined (the Busca vocab palette — the user's
+    # ask: the MktNm/Categoria/Segmento colors ride the dropdowns and
+    # the results table).
     "skills._colors.vocab": {"webui.services.acoes",
                              "webui.services.dividendos",
                              "webui.services.indexes",
-                             "webui.services.insiders"},
+                             "webui.services.insiders",
+                             "webui.services.tickers"},
     # [v2.0.9] The freshness round: home + the three DDM families
     # read get_freshness() for the inline 🛰️ lines.
     # [v2.0.10] freshness.py itself joins (the per-subtab lines read

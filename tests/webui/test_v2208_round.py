@@ -91,11 +91,17 @@ class TestV2208GridCore:
         # no direct _layouts write from the drag path
         assert "_layouts[_drag.key] = preview" not in self.JS
         # the pre-load fallback + the per-card merge
-        assert "((_layouts || _pending)[key])" in self.JS
+        # [v2.2.0.10] G4 — the read parks on _pending while an
+        # authoritative reset is in flight (the openai review's race).
+        assert "((_resetting ? _pending : (_layouts || _pending))[key])" \
+            in self.JS
         assert "U2 — the pre-load mutations merge PER-CARD into" in self.JS
         assert "_pending[k].forEach(function(e) {" in self.JS
-        assert "if (dirty[e.id]) by[e.id] = e;" in self.JS
-        assert "return dirty[e.id] && !savedIds[e.id];" in self.JS
+        # [v2.2.0.10] the merge keys on the dirty set + the G2
+        # no-orphans guard (a vanished card's zombie entry never rides)
+        assert "if (dirty[e.id] && (!cards.length || reg[e.id])) " \
+               "by[e.id] = e;" in self.JS
+        assert "return dirty[e.id] && !savedIds[e.id]" in self.JS
 
     def test_the_drag_row_clamp_and_dom_dedup(self):
         """U3 — at most ONE row past the current bottom; U4 — the sweep

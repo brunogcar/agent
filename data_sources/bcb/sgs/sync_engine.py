@@ -11,8 +11,12 @@ Idempotency: uses INSERT OR REPLACE on (series_code, ref_date) primary key.
 Re-syncing a series replaces existing rows rather than appending duplicates.
 
 [I12] Incremental sync: when force=False, queries MAX(ref_date) from the DB
-and passes it as `start` to the fetcher. This avoids re-downloading 5 years
-of history on every sync. When force=True, fetches full history (5 years).
+and passes it as `start` to the fetcher. This avoids re-downloading the
+whole window on every sync. When force=True, fetches full history.
+[v2.2.0.10] THE 20-YEAR WINDOW (the macro round): the fetcher's
+empty-start default is 20 years now, and sync_all additionally
+BACKFILLS a DB whose earliest observation is younger than that window
+(one fetch, same idempotent write pass).
 
 [v3] sync_state uses the v1 schema (series_code, last_date, synced_at,
 row_count) instead of v2's generic (key, value, synced_at). This gives
@@ -24,7 +28,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from data_sources.bcb.sgs.catalog import (
     SERIES_CATALOG, connect, ensure_schema,
@@ -65,6 +69,23 @@ def _get_latest_ref_date(conn, series_code: int) -> str:
         return ""
 
 
+def _get_earliest_ref_date(conn, series_code: int) -> str:
+    """[v2.2.0.10] The MIN twin of _get_latest_ref_date — the series'
+    EARLIEST ref_date in the DB ("" when no rows). The 20-year
+    backfill reads it: a DB whose earliest observation is later than
+    today-20y has a PRE-earliest window the incremental start never
+    touches, and the one-time backfill fetches it."""
+    try:
+        row = conn.execute(
+            "SELECT MIN(ref_date) as d FROM series_observations "
+            "WHERE series_code=?",
+            (series_code,),
+        ).fetchone()
+        return row["d"] if row and row["d"] else ""
+    except sqlite3.Error:
+        return ""
+
+
 def _record_sync_state(conn, series_code: int, observations: list[dict], now: str,
                        key_suffix: str = "") -> None:
     """Write (or update) the sync_state row for a series.
@@ -97,7 +118,9 @@ def sync_series(code: int, force: bool = False) -> dict:
 
     [I12] Incremental sync: when force=False, queries MAX(ref_date) from
     the DB and passes it as `start` to the fetcher. This avoids
-    re-downloading 5 years of history on every sync.
+    re-downloading the whole window on every sync. ([v2.2.0.10] the
+    fetcher's empty-start default is 20 years; the one-time BACKFILL
+    for a recent DB rides sync_all only.)
     """
     if code not in SERIES_CATALOG:
         return {"status": "error", "code": code,
@@ -156,8 +179,12 @@ def sync_all(force: bool = False) -> dict:
          "results": {code: sync_result, ...}}
 
     [I12] Incremental sync: when force=False, each series is fetched with
-    start=MAX(ref_date) from the DB. This avoids re-downloading 5 years
-    of history on every sync.
+    start=MAX(ref_date) from the DB. This avoids re-downloading the
+    whole window on every sync. [v2.2.0.10] THE 20-YEAR BACKFILL: a DB
+    whose earliest observation is younger than today-20y gets its fetch
+    start moved back to that floor (incremental + backfill in ONE
+    fetch; INSERT OR REPLACE is idempotent), guarded so a backfill
+    miss never fails the sync.
     """
     codes = list(SERIES_CATALOG.keys())
 
@@ -168,6 +195,32 @@ def sync_all(force: bool = False) -> dict:
             conn_check = connect(read_only=True)
             for code in codes:
                 incremental_starts[code] = _get_latest_ref_date(conn_check, code)
+            # [v2.2.0.10] THE ONE-TIME 20-YEAR BACKFILL (the macro
+            # round): an incremental start of MAX(ref_date) never
+            # touches anything BEFORE the DB's earliest row — a series
+            # first synced in 2024 keeps a 2024-onward DB forever, no
+            # matter how far the 20y default window reaches. For each
+            # series whose EARLIEST observation is later than
+            # today-20y, the fetch's start moves back to today-20y —
+            # incremental + backfill become ONE fetch and the same
+            # INSERT OR REPLACE write pass absorbs it (idempotent on
+            # (series_code, ref_date)). Only when the DB already
+            # exists (connect above succeeded); a backfill miss never
+            # fails the sync (the per-series guard is local — a MIN
+            # read error keeps the plain incremental start).
+            backfill_floor = (
+                datetime.now(timezone.utc) - timedelta(days=20 * 365)
+            ).strftime("%Y-%m-%d")
+            for code in codes:
+                try:
+                    earliest = _get_earliest_ref_date(conn_check, code)
+                except Exception:
+                    continue
+                if (earliest
+                        and incremental_starts.get(code)
+                        and earliest > backfill_floor):
+                    _progress(f"[bcb.sgs] Series {code}: backfilling to 20y")
+                    incremental_starts[code] = backfill_floor
             conn_check.close()
         except FileNotFoundError:
             pass  # DB doesn't exist yet — full fetch

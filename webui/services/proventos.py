@@ -259,7 +259,13 @@ _SPLIT_ACTION_LABELS = ("DESDOBRAMENTO", "BONIFICACAO", "GRUPAMENTO",
 # mensal() call adjusts EVERY event; one stock_dividends read per ticker
 # per process, not one per event). Stock dividends are rare, immutable
 # history — a process-lifetime cache is honest here.
-_SPLIT_FACTOR_CACHE: dict[str, list[tuple[str, float]]] = {}
+# [v2.2.0.10] THE ROOT JOINS THE KEY (the root-isolation contract, same
+# shape _events_cache/_selfheal_tried already carry — see
+# _data_root_key below): the chain reads the resolved root's own
+# b3-dividends DB, so a WEBUI_DATA_ROOT switch mid-process must never
+# serve the previous root's split chain under the new root's adjusted
+# rates. Key: (resolved data root, ticker).
+_SPLIT_FACTOR_CACHE: dict[tuple[str, str], list[tuple[str, float]]] = {}
 
 
 def _split_factor_chain(ticker: str) -> list[tuple[str, float]]:
@@ -285,7 +291,12 @@ def _split_factor_chain(ticker: str) -> list[tuple[str, float]]:
     the PN ISINs) and a naive chain would compound it 2×.
     """
     tk = str(ticker or "").strip().upper()
-    hit = _SPLIT_FACTOR_CACHE.get(tk)
+    # [v2.2.0.10] the resolved root rides the key (see the cache's
+    # block comment): a root switch is a MISS, never the previous
+    # root's chain — the same contract _events' (root, ticker) key
+    # already keeps.
+    key = (_data_root_key(), tk)
+    hit = _SPLIT_FACTOR_CACHE.get(key)
     if hit is not None:
         return hit
     chain: list[tuple[str, float]] = []
@@ -328,7 +339,7 @@ def _split_factor_chain(ticker: str) -> list[tuple[str, float]]:
         # an adjustment we do not make).
         _log_err("proventos split chain", e)
         chain = []
-    _SPLIT_FACTOR_CACHE[tk] = chain
+    _SPLIT_FACTOR_CACHE[key] = chain
     return chain
 
 

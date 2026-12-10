@@ -40,7 +40,9 @@ renders through the SAME generic renderer as the company tabs
     <h1>{{ t("nav.macro") }}</h1>
     <p class="macro-subtitle">
       Indicadores macroeconômicos do Banco Central — Selic, IPCA, câmbio,
-      atividade e expectativas Focus. Fontes: BCB SGS + Focus.
+      atividade e expectativas Focus. Fontes: BCB SGS + Focus. Janelas de
+      até ~20 anos por série (backfill do SGS OData) — fatie com os
+      botões Tudo/20A/10A… do próprio gráfico.
     </p>
   </div>
 
@@ -63,9 +65,18 @@ renders through the SAME generic renderer as the company tabs
     <a class="subtab-btn{{ ' active' if macro_sub == 'retorno_real' else '' }}"
        data-nav-sub="retorno_real"
        href="/webui/macro/retorno-real">Retorno Real</a>
-    <a class="subtab-btn{{ ' active' if macro_sub == 'focus' else '' }}"
-       data-nav-sub="focus"
-       href="/webui/macro/expectativas-focus">Expectativas Focus</a>
+    {# [v2.2.0.10] THE FOCUS SPLIT (the user's ask) — three pills
+       where "Expectativas Focus" rode; the legacy pane keeps its
+       deep-link (no pill points at it). #}
+    <a class="subtab-btn{{ ' active' if macro_sub == 'focus_ipca' else '' }}"
+       data-nav-sub="focus_ipca"
+       href="/webui/macro/focus-ipca">Focus IPCA</a>
+    <a class="subtab-btn{{ ' active' if macro_sub == 'focus_selic' else '' }}"
+       data-nav-sub="focus_selic"
+       href="/webui/macro/focus-selic">Focus Selic</a>
+    <a class="subtab-btn{{ ' active' if macro_sub == 'focus_cambio' else '' }}"
+       data-nav-sub="focus_cambio"
+       href="/webui/macro/focus-cambio">Focus Câmbio</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'curva' else '' }}"
        data-nav-sub="curva"
        href="/webui/macro/curva-de-juros">Curva de Juros</a>
@@ -101,8 +112,25 @@ renders through the SAME generic renderer as the company tabs
     {% include "partials/_pane_loading.html" %}
   </div>
 
-  {# ── Expectativas Focus ── #}
+  {# ── Expectativas Focus (o trio legado — só via deep-link antigo) ── #}
   <div x-show="subtab === 'focus'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'focus' else '' }} id="tab-macro-focus">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── [v2.2.0.10] Focus IPCA — as próprias séries (the user's ask:
+     "create subtabs IPCA, Selic, Câmbio and move each set of charts
+     and tables to its specific subtab") ── #}
+  <div x-show="subtab === 'focus_ipca'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'focus_ipca' else '' }} id="tab-macro-focus_ipca">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── [v2.2.0.10] Focus Selic ── #}
+  <div x-show="subtab === 'focus_selic'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'focus_selic' else '' }} id="tab-macro-focus_selic">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── [v2.2.0.10] Focus Câmbio ── #}
+  <div x-show="subtab === 'focus_cambio'"{{ ' style="display: none;"' if (macro_sub or 'overview') != 'focus_cambio' else '' }} id="tab-macro-focus_cambio">
     {% include "partials/_pane_loading.html" %}
   </div>
 

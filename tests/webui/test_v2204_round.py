@@ -454,9 +454,9 @@ class TestPanelShellPins:
 
     def test_the_js_cache_buster_bumped(self):
         base = open("webui/templates/base.html", encoding="utf-8").read()
-        # [v2.2.0.9] the pin rides the CURRENT bump — v=156 (the
-        # RACE-FENCES + GRID-SMOOTHNESS + TICKER round)
-        assert "app.js?v=156" in base
+        # [v2.2.0.10] the pin rides the CURRENT bump — v=157 (the
+        # USER ROUND)
+        assert "app.js?v=157" in base
 
 
 # ══════════════════════════════════════════════════════════════════════════
