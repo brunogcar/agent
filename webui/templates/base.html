@@ -47,6 +47,15 @@ options opening tabs" round):
     Histórico com os anos de PREJUÍZO na distribuição + amostra
     mínima + guarda de evento corporativo + a linha quebrando no
     mês sem dado + a data da leitura + UM convencional de percentil.
+  - ?v=153 (app.js/app.css — the v2.2.0.6 round: THE PAGE-GRIDS +
+    GLOBAL-RENAME + ONE-KPI-SYSTEM + GERENCIAR-TABS + REVIEW-HARDENING:
+    every page gets its own KPI grid (PageGrids — the 🔧 Gerenciar
+    Grid + drag/resize/hide + page.grids), the ONE KPI CARD SYSTEM
+    (the four typography variables), the 🔧 Gerenciar Painel tab
+    strip + the editable painel.icons, the 🔴 no-live ring, 🛠️ Global
+    (the tab) + the ⚙️ panel title, the theme/lang selected states, the
+    SGS review fixes (the Brasília clock, the pinned-transport cache,
+    honest preflight verdicts, the chunk splitter's off-by-one).
   - ?v=151 (app.js/app.css — the v2.2.0.3 round: THE SIDE-PANEL +
     LIGHT-RAMP + DIAS-SCALE round — the ⚙️ topbar door + the four-section
     right panel (sync · global · manage · log, subsection chips), the
@@ -603,7 +612,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=152">
+  <link rel="stylesheet" href="/static/css/app.css?v=153">
 </head>
 <body>
   <div class="app-shell">
@@ -646,31 +655,39 @@ options opening tabs" round):
           <div class="theme-switcher" x-data="{ open: false }">
             <button @click="open = !open" class="icon-btn" aria-label="Trocar tema">🎨</button>
             <div x-show="open" class="dropdown" @click.outside="open = false">
+              {# [v2.2.0.6] the ACTIVE theme highlights exactly like the
+                 accent below (the tab-selected look + ✓) — the user's
+                 ask: “Cor de destaque displays which one is selected
+                 with V as thick, theme isnt”. #}
               {% for th in themes %}
-              <button class="dropdown-item"
+              <button class="dropdown-item{% if th.id == theme %} is-selected{% endif %}"
                       onclick="document.cookie='webui_theme={{ th.id }};path=/;max-age=31536000'; location.reload();">
-                {{ th.name }}
+                {{ th.name }}{% if th.id == theme %} ✓{% endif %}
               </button>
               {% endfor %}
               <div class="dropdown-sep" role="separator"></div>
               <div class="dropdown-head">Cor de destaque</div>
               {% for ac in accents %}
-              <button class="dropdown-item"
-                      {% if ac.id == accent %}style="font-weight:700"{% endif %}
+              <button class="dropdown-item{% if ac.id == accent %} is-selected{% endif %}"
                       onclick="document.cookie='webui_accent={{ ac.id }};path=/;max-age=31536000'; location.reload();">
                 {{ ac.name }}{% if ac.id == accent %} ✓{% endif %}
               </button>
               {% endfor %}
             </div>
           </div>
-          {# Language switcher — same button pattern (no href navigation) #}
+          {# Language switcher — same button pattern (no href navigation).
+             [v2.2.0.6] the button carries the emote ONLY (the user's
+             ask: “make it just display the emote at the page, not
+             pt-BR”) and the dropdown marks the SELECTED language with
+             the same tab-selected highlight as 🎨 (nothing was
+             highlighted before). #}
           <div class="lang-switcher" x-data="{ open: false }">
-            <button @click="open = !open" class="icon-btn" aria-label="Trocar idioma">🌐 {{ locale }}</button>
+            <button @click="open = !open" class="icon-btn" aria-label="Trocar idioma — {{ locale }}">🌐</button>
             <div x-show="open" class="dropdown" @click.outside="open = false">
-              <button class="dropdown-item"
-                      onclick="document.cookie='webui_locale=pt-BR;path=/;max-age=31536000'; location.reload();">Português (BR)</button>
-              <button class="dropdown-item"
-                      onclick="document.cookie='webui_locale=en-US;path=/;max-age=31536000'; location.reload();">English (US)</button>
+              <button class="dropdown-item{% if locale == 'pt-BR' %} is-selected{% endif %}"
+                      onclick="document.cookie='webui_locale=pt-BR;path=/;max-age=31536000'; location.reload();">Português (BR){% if locale == 'pt-BR' %} ✓{% endif %}</button>
+              <button class="dropdown-item{% if locale == 'en-US' %} is-selected{% endif %}"
+                      onclick="document.cookie='webui_locale=en-US;path=/;max-age=31536000'; location.reload();">English (US){% if locale == 'en-US' %} ✓{% endif %}</button>
             </div>
           </div>
           {# [v2.2.0.3] THE SIDE PANEL DOOR — the user's SD.Next ask: the
@@ -685,7 +702,7 @@ options opening tabs" round):
              button, logMonitor.ts). #}
           <div class="syslog-switcher">
             <button class="icon-btn syslog-toggle" id="sidepanel-toggle"
-                    aria-label="{{ t('nav.settings') }}" title="{{ t('nav.settings') }} — painel lateral">⚙️
+                    aria-label="{{ t('nav.panel') }}" title="{{ t('nav.panel') }} — painel lateral">⚙️
               <span class="syslog-badge" id="syslog-badge" hidden></span>
             </button>
           </div>
@@ -752,7 +769,10 @@ options opening tabs" round):
   <aside class="side-panel" id="side-panel" role="region"
          aria-label="{{ t('nav.settings') }} — painel lateral">
     <div class="side-panel-head">
-      <span class="side-panel-title" id="side-panel-title">{{ t('nav.settings') }}</span>
+      {# [v2.2.0.6] the panel's own ⚙️ emote (the user's ask) — the
+         title stays “Configurações” even though the TAB renamed itself
+         to 🛠️ Global (nav.panel ≠ nav.settings now). #}
+      <span class="side-panel-title" id="side-panel-title">⚙️ {{ t('nav.panel') }}</span>
       <button class="syslog-icon-btn" id="sidepanel-close" aria-label="{{ t('common.close') }}"
               title="{{ t('common.close') }}">✕</button>
     </div>
@@ -880,6 +900,24 @@ options opening tabs" round):
     </div>
   </aside>
 
+  {# ── [v2.2.0.6] THE PER-PAGE GRID MANAGER — one shared modal for the
+     🔧 Gerenciar Grid button every page carries (the user's ask:
+     "add individual grids to all pages, adding 🔧 (Gerenciar Grid) to
+     header… making it possible to move, resize and remove the KPIs").
+     PageGrids.openManager() fills the body with the CURRENT page's
+     views (the checkbox/size/height rows + the per-view reset). ── #}
+  <dialog id="page-grid-modal" class="cart-modal cart-modal-wide"
+          aria-labelledby="page-grid-title">
+    <div class="cart-modal-col">
+      <h3 id="page-grid-title">🔧 Gerenciar Grid</h3>
+      <div id="page-grid-body" class="cart-manage-body pg-manage-body"></div>
+      <div class="cart-modal-actions">
+        <button type="button" value="close" class="cart-btn"
+                data-close>Fechar</button>
+      </div>
+    </div>
+  </dialog>
+
   {# ── [WebUI v2.0.2] The nav-catalog island — the slug catalogs (webui/nav.py,
      the ONE home) as JSON for app.js's client-side subtab navigation
      (deepNavApply/navResolve: URL → internal ids without duplicating the
@@ -888,6 +926,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=152"></script>
+  <script src="/static/js/app.js?v=153"></script>
 </body>
 </html>

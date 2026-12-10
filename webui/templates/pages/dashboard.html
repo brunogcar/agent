@@ -14,8 +14,11 @@
       <h1>{{ t("nav.dashboard") }}</h1>
       <p class="subtitle">{{ t("dashboard.subtitle") }}</p>
     </div>
+    {# [v2.2.0.6] the manager's own icon: ⚙️ -> 🔧 (the user's ask —
+       the wrench IS the tooling metaphor the right panel's section
+       already used). #}
     <button type="button" class="icon-btn home-manage-btn" id="home-manage-btn"
-            title="{{ t('dashboard.manage') }}" aria-label="{{ t('dashboard.manage') }}">⚙️</button>
+            title="🔧 {{ t('dashboard.manage') }}" aria-label="🔧 {{ t('dashboard.manage') }}">🔧</button>
   </div>
 
   {# [v1.19] THE LANDING REDESIGN — the sync table that used to open this
@@ -97,7 +100,16 @@
 <dialog id="home-manage-modal" class="cart-modal cart-modal-wide"
         aria-labelledby="home-manage-title">
   <div class="cart-modal-col">
-    <h3 id="home-manage-title">⚙️ {{ t("dashboard.manage") }}</h3>
+    {# [v2.2.0.6] 🔧 + THE TAB STRIP — the same family tabs the right
+       panel's 🔧 section owns (the user's ask: "add tabs like on
+       Configuration right side bar"): 📈 KPIs macro · 📊 KPIs tickers
+       · 🃏 Rankings · ⭐ Carteiras · ⚠️ Avisos · ⭐ Observados ·
+       🕰️ Digest. The ✏️ on each tab edits the family's ICON
+       (painel.icons — one edit, every place that names the family
+       follows: the tabs in BOTH surfaces + the page's own headers). #}
+    <h3 id="home-manage-title">🔧 {{ t("dashboard.manage") }}</h3>
+    <nav class="sp-subsec-row" id="home-manage-subsecs"
+         aria-label="Seções do gerenciar"></nav>
     <div id="home-manage-body" class="cart-manage-body" data-hm-body>
       <span class="loading">{{ t("dashboard.loading_manage") }}</span>
     </div>

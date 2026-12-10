@@ -54,18 +54,30 @@ TABS: list[dict[str, str]] = [
      "icon": "🌎", "key": "nav.macro"},
     {"id": "tools", "href": "/webui/tools",
      "icon": "🧰", "key": "nav.tools"},
+    # [v2.2.0.6] sync + settings left the DEFAULT bar (the user's ask:
+    # both surfaces now live in the right side panel — 🔄 Sincronização
+    # and 🛠️ Global are panel sections; the PAGES stay reachable by
+    # URL and re-addable via the ui.tabs setting). The ids stay in this
+    # catalog so a stored ui.tabs that names them still renders them.
     {"id": "sync", "href": "/webui/sync",
      "icon": "🔄", "key": "nav.sync"},
+    # [v2.2.0.6] the tab renamed itself after the panel section it
+    # now mirrors: ⚙️ Configurações -> 🛠️ Global.
     {"id": "settings", "href": "/webui/settings",
-     "icon": "⚙️", "key": "nav.settings"},
+     "icon": "🛠️", "key": "nav.settings"},
 ]
 
 _TABS_BY_ID: dict[str, dict[str, str]] = {t["id"]: t for t in TABS}
 
 
 def default_tab_ids() -> list[str]:
-    """The schema default for ``ui.tabs`` — from the SAME list (no drift)."""
-    return [t["id"] for t in TABS]
+    """The schema default for ``ui.tabs`` — from the SAME list (no drift).
+
+    [v2.2.0.6] sync + settings are HIDDEN BY DEFAULT (the side panel
+    owns both surfaces now); the full catalog above still answers for
+    stored lists that name them.
+    """
+    return ["dashboard", "carteira", "mercado", "macro", "tools"]
 
 
 def nav_tabs(active_tab: str, configured: list[str] | None = None) -> list[dict]:

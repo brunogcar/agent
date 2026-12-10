@@ -75,7 +75,9 @@ from data_sources.bcb.sgs.catalog import (
 
 # 5-minute cache TTL. BCB publishes daily series once per business day, so 5min
 # is well within the freshness window. Cache is per-series + per-window and
-# TRANSPORT-AGNOSTIC (same data whichever endpoint served it).
+# per-TRANSPORT-POLICY ([v2.2.0.6] openai F2 — a pinned "odata" and a pinned
+# "legacy" must not answer each other's cache; auto keeps one bucket). Same
+# data whichever endpoint served it, but the POLICY is part of the identity.
 _CACHE_TTL = 300
 
 _cache: dict[str, tuple[object, float]] = {}
@@ -98,6 +100,13 @@ _concurrency_semaphore = threading.Semaphore(5)
 #   failures       - how many OData availability failures led to suspect
 #   last_transport - what actually served the last successful fetch
 #                    (None before the first fetch in this process)
+#   ok_at          - [v2.2.0.6] per-transport epoch of the last SUCCESS
+#                    ("odata"/"legacy") — what actually served.
+#   error_at       - [v2.2.0.6] per-transport epoch of the last FAILURE
+#                    (openai F4: preflight must tell "a fallback is
+#                    configured" from "the fallback is SERVING" — a
+#                    legacy error newer than the last legacy success
+#                    means BOTH transports fell, whatever the mode says).
 #
 _ODATA_REPROBE_AFTER = 3600.0  # seconds an OData failure stays suspect
 
@@ -105,8 +114,31 @@ _transport_state: dict = {
     "suspect_until": 0.0,
     "failures": 0,
     "last_transport": None,
+    "ok_at": {"odata": 0.0, "legacy": 0.0},
+    "error_at": {"odata": 0.0, "legacy": 0.0},
 }
 _transport_lock = threading.Lock()
+
+
+def brazil_today():
+    """[v2.2.0.6] TODAY IN BRASÍLIA — the migration clock.
+
+    openai F1 + deepseek 3: the SGS migration is a Brazilian calendar
+    event (Comunicado Nº 46.468) and both the calendar gate and the
+    preflight countdown must transition at MIDNIGHT BRASÍLIA, not at the
+    host's midnight. On a UTC host the old ``datetime.now().date()``
+    opened the gate while it was still 14/12 evening in São Paulo —
+    the exact premature-probe the docstring promised could not happen.
+    zoneinfo is stdlib (3.9+); a broken tz database falls back to the
+    host clock (worst case: the gate opens one evening early, never
+    late — auto still works through the fallback).
+    """
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+    except Exception:
+        return datetime.now().date()
+
 
 # HTTP status codes that mean "the OData service is not there (yet)" --
 # availability failures mark OData suspect and fall back in auto mode.
@@ -145,15 +177,16 @@ def _calendar_gate_open() -> bool:
     Before 15/12/2026 (Comunicado Nº 46.468) the OData service does not
     exist -- auto mode saves the guaranteed-404 and goes straight to
     legacy. Pinned "odata" ignores the gate (operator testing); the gate
-    only optimizes the AUTO path. Clock: local date (the launch is a
-    Brazilian calendar event -- a UTC late-evening 14/12 does not burn
-    probes for a date that has already turned in São Paulo).
+    only optimizes the AUTO path.
+    [v2.2.0.6] Clock: BRASÍLIA's date (``brazil_today`` — the launch is
+    a Brazilian calendar event; a UTC late-evening 14/12 must not burn
+    probes for a date that has not yet turned in São Paulo).
     """
     try:
         live = datetime.strptime(ODATA_LIVE_DATE, "%Y-%m-%d").date()
     except ValueError:
         return True  # a malformed constant must never pin legacy forever
-    return datetime.now().date() >= live
+    return brazil_today() >= live
 
 
 def transport_status() -> dict:
@@ -166,6 +199,8 @@ def transport_status() -> dict:
         suspect_until = _transport_state["suspect_until"]
         failures = _transport_state["failures"]
         last = _transport_state["last_transport"]
+        ok_at = dict(_transport_state["ok_at"])
+        error_at = dict(_transport_state["error_at"])
     return {
         "mode": transport_mode(),
         "gate_open": _calendar_gate_open(),
@@ -173,6 +208,8 @@ def transport_status() -> dict:
         "suspect_until": suspect_until,
         "failures": failures,
         "last_transport": last,
+        "ok_at": ok_at,
+        "error_at": error_at,
     }
 
 
@@ -180,7 +217,9 @@ def reset_transport_state() -> None:
     """Reset the sticky probe state (tests + manual re-probe)."""
     with _transport_lock:
         _transport_state.update({"suspect_until": 0.0, "failures": 0,
-                                 "last_transport": None})
+                                 "last_transport": None,
+                                 "ok_at": {"odata": 0.0, "legacy": 0.0},
+                                 "error_at": {"odata": 0.0, "legacy": 0.0}})
 
 
 def _odata_suspect() -> bool:
@@ -198,15 +237,29 @@ def _mark_odata_suspect() -> None:
 def _mark_transport_used(which: str) -> None:
     with _transport_lock:
         _transport_state["last_transport"] = which
+        _transport_state["ok_at"][which] = time.time()
 
 
-def _pick_transport() -> str:
-    """Resolve the transport for THIS fetch under the current mode.
+def _mark_transport_error(which: str) -> None:
+    """[v2.2.0.6] A transport answered with an error (per-transport
+    stamp — preflight's both-failed verdict reads this, never the
+    configuration alone)."""
+    with _transport_lock:
+        _transport_state["error_at"][which] = time.time()
+
+
+def _pick_transport(mode: str = None) -> str:
+    """Resolve the transport for THIS fetch under the given mode.
 
     auto: OData when the calendar gate is open AND it is not suspect;
     legacy otherwise. odata/legacy: pinned, no gate, no suspect.
+    [v2.2.0.6] ``mode`` is the CALLER'S SNAPSHOT of transport_mode()
+    (openai F2: the environment used to be re-read in _pick_transport,
+    _fetch_full and the fallback selection — a runtime change could
+    flip one fetch halfway through; one fetch, one policy).
     """
-    mode = transport_mode()
+    if mode is None:
+        mode = transport_mode()
     if mode in ("odata", "legacy"):
         return mode
     if _odata_suspect() or not _calendar_gate_open():
@@ -286,10 +339,17 @@ def _looks_not_found(payload) -> bool:
     not found ..."). Only the string-body shape counts as not_found --
     an OData error OBJECT is a service error (the caller falls back in
     auto mode), never a silent "series missing" verdict.
+    [v2.2.0.6] openai (the narrower signature): the substring is now
+    BCB's own not-found PHRASE, not a bare "not found" — a proxy's
+    "Service not found" or "Gateway not found" page is a SERVICE
+    error, never a missing-series verdict (the difference is silent
+    data loss on a launch-day outage).
     """
     if isinstance(payload, str):
         low = payload.lower()
-        return "not found" in low or "não encontrada" in low
+        return ("value(s) not found" in low
+                or "não encontrada" in low
+                or "nao encontrada" in low)
     return False
 
 
@@ -313,9 +373,14 @@ def _window_chunks(start: str, end: str) -> list[tuple[str, str]]:
     if (e - s).days <= chunk_days:
         return [(start, end)]
 
+    # [v2.2.0.6] ``cur <= e`` (was ``< e``): a span of exactly
+    # k*3600+1 days advanced ``cur`` PAST the loop guard at the last
+    # step (``cur = nxt + 1d`` lands ON end) and the final day was
+    # silently never fetched — the exact-boundary test the review
+    # asked for caught it (a 3601-day window answered 3600 days).
     chunks: list[tuple[str, str]] = []
     cur = s
-    while cur < e:
+    while cur <= e:
         nxt = min(cur + timedelta(days=chunk_days), e)
         chunks.append((cur.strftime("%Y-%m-%d"), nxt.strftime("%Y-%m-%d")))
         cur = nxt + timedelta(days=1)
@@ -387,18 +452,33 @@ def _rows_to_observations(rows: list) -> list[dict]:
 
 
 def _fetch_full(code: int, chunks: list[tuple[str, str]],
-                transport: str) -> dict:
+                transport: str, mode: str = "auto") -> dict:
     """Run the whole (already split) window on ONE transport, no fallback.
 
     The shared engine for the primary walk and both fallback directions
     (auto mode hops at most ONCE per fetch -- no ping-pong). Merges
-    chunk results dedup-by-ref_date; a not_found payload anywhere ends
-    the walk as not_found (the series does not exist on that service).
-    Caching is NOT done here -- fetch_series owns the cache (the key
-    must stay the CALLER's original params, not the resolved window,
-    or default-window fetches would never hit).
+    chunk results dedup-by-ref_date. Caching is NOT done here --
+    fetch_series owns the cache (the key must stay the CALLER's
+    original params, not the resolved window, or default-window
+    fetches would never hit).
+    [v2.2.0.6] deepseek 1 — CHUNK-LEVEL not_found is "this chunk empty",
+    not "the series is missing": a full-history walk of a series born
+    in 2020 legitimately gets not-found STRING bodies for the
+    2000-2009 chunks on the OData side; one empty chunk must not
+    abort the whole walk. Only EVERY-chunk-not-found is the missing-
+    series verdict (a genuinely unknown series answers not-found on
+    every chunk).
+    [v2.2.0.6] openai F3 — an unknown OData payload shape is an ERROR
+    in EVERY mode now (pinned "odata" included): a parser surprise is
+    a transport failure, and reporting it as "series does not exist"
+    would be the wrong diagnosis with the opposite remediation. Only
+    a positively identified BCB not-found reply (string body, the
+    _looks_not_found signature) earns the not_found verdict. The
+    LEGACY transport keeps the pre-migration contract (unknown shape
+    -> not_found) — that behavior shipped years before the migration.
     """
     merged: dict[str, float | None] = {}
+    not_found_chunks = 0
     try:
         for c_start, c_end in chunks:
             if transport == "odata":
@@ -406,8 +486,8 @@ def _fetch_full(code: int, chunks: list[tuple[str, str]],
             else:
                 payload = _fetch_legacy(code, c_start, c_end)
             if _looks_not_found(payload):
-                return {"status": "not_found", "code": code,
-                        "error": f"No data for series {code}"}
+                not_found_chunks += 1
+                continue
             rows = _extract_rows(payload)
             if rows is None:
                 # An OData error OBJECT (HTTP 200 + {"error": …}) is a
@@ -421,10 +501,11 @@ def _fetch_full(code: int, chunks: list[tuple[str, str]],
                     return {"status": "error", "code": code,
                             "transport": transport, "http_status": None,
                             "error": f"bcb.sgs ({transport}): {detail}"}
-                # Unusable shape otherwise. In auto mode an OData
-                # surprise is exactly what the fallback exists for;
-                # pinned modes keep the pre-migration not_found verdict.
-                if transport == "odata" and transport_mode() == "auto":
+                # Unusable shape otherwise. An OData surprise is a
+                # TRANSPORT FAILURE in every mode (auto falls back,
+                # pinned odata reports the error honestly); legacy
+                # keeps the pre-migration not_found verdict.
+                if transport == "odata":
                     raise httpx.HTTPError(
                         "odata payload shape not recognized "
                         f"({type(payload).__name__})")
@@ -439,6 +520,12 @@ def _fetch_full(code: int, chunks: list[tuple[str, str]],
                     "http_status": status, "error": f"bcb.sgs (odata): {e}"}
         return {"status": "error", "code": code,
                 "http_status": status, "error": f"bcb.sgs: {e}"}
+
+    if not_found_chunks and not_found_chunks == len(chunks):
+        # Every chunk answered BCB's not-found signature — the series
+        # does not exist on that service.
+        return {"status": "not_found", "code": code,
+                "error": f"No data for series {code}"}
 
     observations = [{"ref_date": d, "value": merged[d]}
                     for d in sorted(merged)]
@@ -470,7 +557,14 @@ def fetch_series(code: int, start: str = "", end: str = "",
         (the "transport" key is [v2.2.0.5]-additive; error/not_found
         shapes are unchanged from the pre-migration contract)
     """
-    cache_key = f"series:{code}:{start}:{end}"
+    # [v2.2.0.6] openai F2 — ONE POLICY SNAPSHOT per fetch: the mode is
+    # read ONCE here (the environment could flip mid-flight before —
+    # _pick_transport, the shape classification and the fallback hop
+    # each re-read it; one fetch, one policy) and the CACHE KEY carries
+    # it too, so pinning a transport can never be answered by another
+    # policy's cached result (the operator's pin is authoritative).
+    mode = transport_mode()
+    cache_key = f"series:{code}:{start}:{end}:{mode}"
 
     with _cache_lock:
         if not force and cache_key in _cache:
@@ -492,14 +586,14 @@ def fetch_series(code: int, start: str = "", end: str = "",
     # undocumented until 15/12/2026 -- one splitter, no surprises).
     chunks = _window_chunks(start, end)
 
-    transport = _pick_transport()
+    transport = _pick_transport(mode)
     _progress(f"[bcb.sgs] Fetching series {code} via {transport} "
               f"({start} -> {end}"
               + (f", {len(chunks)} chunks" if len(chunks) > 1 else "")
               + ")")
 
     try:
-        result = _fetch_full(code, chunks, transport)
+        result = _fetch_full(code, chunks, transport, mode)
     except Exception as e:  # _fetch_full guards its own; belt for callers
         return {"status": "error", "code": code, "error": f"bcb.sgs: {e}"}
 
@@ -510,8 +604,8 @@ def fetch_series(code: int, start: str = "", end: str = "",
     if result.get("status") == "not_found":
         return result  # the series does not exist -- final
 
-    # status == "error" -- one fallback hop in auto mode, none when pinned.
-    mode = transport_mode()
+    # status == "error" — one fallback hop in auto mode, none when pinned.
+    _mark_transport_error(transport)   # [v2.2.0.6] preflight's both-failed read
     if mode != "auto":
         return result
     if transport == "odata":
@@ -520,7 +614,7 @@ def fetch_series(code: int, start: str = "", end: str = "",
             _mark_odata_suspect()
         _progress(f"[bcb.sgs] odata unavailable — falling back to legacy "
                   f"for series {code}")
-        fallback = _fetch_full(code, chunks, "legacy")
+        fallback = _fetch_full(code, chunks, "legacy", mode)
     else:
         # legacy failed in auto: the reverse hop. Only when the calendar
         # says OData exists (pre-15/12 a 404 would be certain).
@@ -528,11 +622,15 @@ def fetch_series(code: int, start: str = "", end: str = "",
             return result
         _progress(f"[bcb.sgs] legacy failed — retrying series {code} "
                   f"via odata")
-        fallback = _fetch_full(code, chunks, "odata")
+        fallback = _fetch_full(code, chunks, "odata", mode)
 
     if fallback.get("status") == "ok":
         with _cache_lock:
             _cache[cache_key] = (fallback, time.time())
+    else:
+        # [v2.2.0.6] the fallback transport ALSO failed — stamp it so
+        # preflight can tell "both transports down" from "configured".
+        _mark_transport_error("legacy" if transport == "odata" else "odata")
     return fallback
 
 
@@ -611,11 +709,19 @@ def search_remote(query: str, limit: int = 20) -> dict:
         return {"status": "unavailable",
                 "error": f"Serviço OData indisponível (HTTP {status})."}
     except ValueError as e:
+        # [v2.2.0.6] openai F6 — the SAME suspect policy as the series
+        # fetcher: an OData observation made anywhere (invalid JSON here,
+        # an unknown shape below) marks the transport suspect, or the
+        # next ordinary fetch re-probes a service the search just
+        # learned is sick.
+        _mark_odata_suspect()
         return {"status": "error",
                 "error": f"bcb.sgs (odata): JSON inválido — {e}"}
 
     rows = _extract_rows(payload)
     if rows is None:
+        # [v2.2.0.6] openai F6 — same classifier, same sticky state.
+        _mark_odata_suspect()
         # Unknown shape: report it with the keys we saw (bounded) so a
         # launch-day rename is diagnosable from the error alone.
         sample = ""
@@ -632,9 +738,12 @@ def search_remote(query: str, limit: int = 20) -> dict:
         item = row
         # OData entity wrappers nest the entity (e.g. {"SERIES": {...}});
         # unwrap the first dict-valued key when the row is a wrapper.
-        if "codigo" not in item and "code" not in item:
+        # [v2.2.0.6] openai F7 — the wrapper test uses the SAME alias
+        # vocabulary as the extraction ("Codigo"/"código" must unwrap
+        # too, or the row is silently discarded below).
+        if not any(k in item for k in _CODE_KEYS):
             for v in item.values():
-                if isinstance(v, dict) and ("codigo" in v or "code" in v):
+                if isinstance(v, dict) and any(k in v for k in _CODE_KEYS):
                     item = v
                     break
         code = _first_key(item, _CODE_KEYS)

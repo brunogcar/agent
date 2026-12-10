@@ -573,3 +573,39 @@ the settings page's own chrome ([WebUI 2.0]) — the panel reuses them.
   (`_live_eligible`, memoized per store revision) — a finished
   position never fetches again (the dead-ticker 404 spam the user
   reported).
+- **[v2.2.0.6] THE MANAGER TABS + THE PER-PAGE GRIDS:**
+  - the 🔧 Gerenciar Painel carries the family TAB STRIP in BOTH
+    surfaces (the modal's `#home-manage-subsecs` + the panel's
+    `#sp-manage-subsecs` — one shared active family, both
+    `[data-hm-body]` bodies filter on `data-subsec`); the section
+    ICONS are one editable vocabulary (`painel.icons` + the ✏️ on each
+    tab — one edit follows into the tabs, the section headers AND the
+    page's own ⭐ Observados / 🕰️ digest headers; watch defaults 🔎).
+  - **PageGrids** (app.js, the `var PageGrids` module): every page's
+    KPI rows ride their OWN grid — the renderers call
+    `PageGrids.kpis('<viewKey>', kpis)` where they used to call
+    `valKpisHtml`; the module registers the view's cards, applies the
+    saved layout from `page.grids` ({view: entries} — the
+    painel.layout vocabulary minus the section field), packs
+    (keep-positions first-fit, the painel's own algorithm), and paints
+    the cards with the ⠿/◢/✕ grips. A MutationObserver applies
+    whatever `.pg-grid` lands in the DOM (JS renders + HTMX swaps, no
+    per-call-site hooks); the 🔧 Gerenciar Grid button injects into
+    each page's header (pages without KPIs yet get the empty state).
+    The Painel keeps its own battle-tested engine (five widget
+    families) — PageGrids serves every OTHER surface.
+  - **THE ONE KPI CARD SYSTEM** (app.css): the base `.kpi-card` /
+    `.kpi-label` / `.kpi-value` ARE the Painel's macro style (the
+    `#home-grid` overrides retired) and read four `:root` variables
+    (`--kpi-label-size` 11.5px · `--kpi-value-size` 15.5px ·
+    `--kpi-value-weight` 600 · `--kpi-value-line` 1.2) — one edit
+    re-skins every KPI card on every page.
+  - 🔴 **the no-live ring**: a ticker the live chain never answered
+    wears the hollow red `.live-dot.is-nolive` ring (green = live,
+    gray = memo-stale, solid red = pregão shut) — the macro cards'
+    SGS series wear the same ring with their own tooltip.
+  - 🛠️ **Global**: the settings TAB renamed after the panel section it
+    mirrors (nav.settings = "Global", icon 🛠️); sync + settings left
+    the default bar (the panel owns both — a stored old default
+    upgrades away via `_DEFAULT_UPGRADES`); the panel's own title is
+    ⚙️ Configurações (nav.panel ≠ nav.settings now).

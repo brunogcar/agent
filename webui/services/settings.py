@@ -53,6 +53,7 @@ import json
 import re
 import sys
 import threading
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -96,8 +97,18 @@ SCHEMA: list[dict[str, Any]] = [
         "type": "list", "default": _default_tab_ids(),
         "help": "Quais abas aparecem na barra superior e em que ordem "
                 "(ids: dashboard, carteira, mercado, macro, tools, sync, "
-                "settings). Ocultar a Configuração a esconde da barra — a "
-                "página continua acessível pela URL.",
+                "settings). 🔄 Sincronização e 🛠️ Global saíram do padrão "
+                "— os dois moram no painel lateral (⚙️ à direita); "
+                "re-adicione os ids aqui se quiser as abas de volta.",
+    },
+    {
+        "key": "page.grids", "section": "Interface",
+        "label": "Grids por página (KPIs)",
+        "type": "pgrids", "default": {}, "hidden": True,
+        "help": "[oculto] {chave-da-visão: [entradas]} — o grid de KPIs "
+                "de cada página (o 🔧 Gerenciar Grid no cabeçalho de "
+                "cada página escreve aqui — o mesmo vocabulário do "
+                "painel.layout: id, linha, coluna, tamanho, altura).",
     },
     # ── Sincronização ──
     {
@@ -339,6 +350,15 @@ SCHEMA: list[dict[str, Any]] = [
                 "(quote:BOVA11). Operações: >, ≥, <, ≤, mudou, subiu "
                 "%, caiu %.",
     },
+    {
+        "key": "painel.icons", "section": "Painel",
+        "label": "Ícones das seções",
+        "type": "smap", "default": {}, "hidden": True,
+        "help": "[oculto] {família: emoji} — os ícones das seções do "
+                "Painel e do 🔧 Gerenciar Painel (macro/ticker/ranking/"
+                "star/alert/watch/digest). UMA edição muda nos dois "
+                "lugares — o ✏️ na aba do 🔧 escreve aqui.",
+    },
     # [v2.1.13] the digest's ONE new state — the last-visit stamp the
     # what-changed box diffs against (written by the Painel per request;
     # never edited by hand).
@@ -450,6 +470,15 @@ _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
         "igpm_12m", "usd_brl", "ibov", "sp500", "nasdaq",
         "btc", "eth", "gold", "silver", "brent", "dxy"]],
+    # [v2.2.0.6] THE TAB DEFAULT SHRANK: sync + settings left the bar
+    # (the side panel owns both surfaces now). A stored copy of the
+    # OLD seven-tab default upgrades to the CURRENT five-tab one; a
+    # list the user actually edited (any other order/content) is
+    # served verbatim — a deliberate reorder is a choice, the default
+    # is not.
+    "ui.tabs": [[
+        "dashboard", "carteira", "mercado", "macro", "tools",
+        "sync", "settings"]],
 }
 
 
@@ -531,6 +560,14 @@ class SettingsService:
         # mtime and a mtime-only identity would serve the previous
         # store's settings (the wandering-flake class).
         self._loaded_path: Path | None = None
+        # [v2.2.0.6] deepseek 2 — the corrupt-file latch: a transient
+        # read/parse failure (backup tool locking the file, a hand-edit
+        # mid-save) keeps the LAST GOOD values and REFUSES updates
+        # until the file parses again (the v1.22 portfolio-store
+        # discipline — the old code blanked the values, marked the
+        # file loaded, and the next save persisted the defaults over
+        # the user's settings).
+        self._load_failed: bool = False
 
     # ── reads ────────────────────────────────────────────────────────────────
 
@@ -572,11 +609,18 @@ class SettingsService:
             self._values = clean
             self._loaded_mtime = mtime
             self._loaded_path = path
-        except Exception:
-            # Corrupt file — keep defaults (the next save rewrites it clean).
-            self._values = {}
-            self._loaded_mtime = mtime
-            self._loaded_path = path
+            self._load_failed = False   # [v2.2.0.6] the file parses again
+        except Exception as e:
+            # [v2.2.0.6] deepseek 2 — CORRUPT FILE: keep the last good
+            # values, do NOT mark the file loaded (the next read retries)
+            # and latch the failure so update() refuses to save (a save
+            # from blanked values would overwrite the user's settings
+            # with defaults). The old code cleared _values, stamped the
+            # identity and called it a day — the exact data-loss class
+            # the portfolio store fixed in v1.22.
+            self._load_failed = True
+            print(f"[webui] configurações ilegíveis em {path}: {e}\n"
+                  f"{traceback.format_exc()}", file=sys.stderr)
 
     def get(self, key: str, default: Any = None) -> Any:
         """One setting, validated against the schema (defaults for absent).
@@ -635,15 +679,32 @@ class SettingsService:
 
         with self._lock:
             self._maybe_reload()
+            if self._load_failed:
+                # [v2.2.0.6] deepseek 2 — the file is unreadable: a save
+                # from (possibly stale) memory is refused until the file
+                # parses again — the values the file would contribute are
+                # unknown, and "✅ Salvo" would lie about what persisted.
+                return {"ok": False,
+                        "errors": {"_": "O arquivo de configurações está "
+                                        "ilegível — salvar está bloqueado "
+                                        "até ele voltar a abrir (evita "
+                                        "sobrescrever com padrões). Verifique "
+                                        "webui_settings.json."}}
             merged = dict(self._values)
             merged.update(coerced)
-            atomic_write(_settings_path(),
-                         json.dumps(merged, indent=2, ensure_ascii=False))
+            # [v2.2.0.6] openai F9 — ONE captured path for the whole
+            # write transaction: the old code evaluated _settings_path()
+            # three times (write, mtime stamp, identity stamp) — a
+            # memory_root change mid-save could write to root A while
+            # stamping root B as the loaded identity, then keep serving
+            # A's values as if B were current.
+            path = _settings_path()
+            atomic_write(path, json.dumps(merged, indent=2, ensure_ascii=False))
             self._values = merged
             # The atomic write's mtime becomes the new baseline.
             try:
-                self._loaded_mtime = _settings_path().stat().st_mtime_ns
-                self._loaded_path = _settings_path()   # [v2.2.0.5] paired
+                self._loaded_mtime = path.stat().st_mtime_ns
+                self._loaded_path = path   # [v2.2.0.5] paired
             except OSError:
                 pass
         return {"ok": True, "applied": sorted(coerced.keys()),
@@ -681,6 +742,80 @@ class SettingsService:
         if t == "string":
             s = str(value)[:200]
             return True, s
+        if t == "smap":
+            # [v2.2.0.6] THE SECTION-ICON MAP ({family: emoji}) — a
+            # SHORT-STRING map (the "map" type coerces numbers, the
+            # painel.icons values are emoji). Junk drops individually;
+            # the value cap is 16 chars (an emoji + a space), the key
+            # cap 40.
+            out_s: dict[str, str] = {}
+            if isinstance(value, dict):
+                for k, v in value.items():
+                    ks = str(k).strip()[:40]
+                    vs = str(v or "").strip()[:16]
+                    if ks and vs:
+                        out_s[ks] = vs
+            elif isinstance(value, str) and value.strip():
+                for part in re.split(r"[;\n]+", value):
+                    if ":" not in part:
+                        continue
+                    k, _, v = part.partition(":")
+                    ks, vs = k.strip()[:40], v.strip()[:16]
+                    if ks and vs:
+                        out_s[ks] = vs
+            if len(out_s) > 40:
+                out_s = dict(list(out_s.items())[:40])
+            return True, out_s
+
+        if t == "pgrids":
+            # [v2.2.0.6] THE PER-PAGE GRID LAYOUTS — one {view:
+            # [entries]} map (the 🔧 Gerenciar Grid owns the surface;
+            # hidden from the settings page). Entries carry the
+            # painel.layout vocabulary minus the section field (a
+            # page grid has ONE family): {id, row, col, width,
+            # height, hidden?}. Junk entries/views drop individually —
+            # the card ids are re-validated client-side at render
+            # time (unknown ids flow at the end, stale ids vanish).
+            if not isinstance(value, dict):
+                return False, "Esperado o mapa de grids por página."
+            out_g: dict[str, list] = {}
+            for k, entries in value.items():
+                if not isinstance(k, str) or not k.strip() or len(k) > 80:
+                    continue
+                if not isinstance(entries, list):
+                    continue
+                clean = []
+                for x in entries[:80]:
+                    if not isinstance(x, dict):
+                        continue
+                    cid = str(x.get("id") or "").strip()
+                    if not cid or len(cid) > 60 or any(
+                            c in cid for c in ",|;+"):
+                        continue
+                    try:
+                        row = max(0, min(400, int(x.get("row") or 0)))
+                        col = max(0, min(24, int(x.get("col") or 0)))
+                    except (TypeError, ValueError):
+                        continue
+                    width = str(x.get("width") or "small").strip()
+                    if width not in ("small", "medium", "large", "full"):
+                        try:
+                            width = str(max(1, min(16, int(width))))
+                        except (TypeError, ValueError):
+                            continue
+                    try:
+                        height = round(float(x.get("height") or 1), 1)
+                    except (TypeError, ValueError):
+                        height = 1.0
+                    clean.append({"id": cid, "row": row, "col": col,
+                                 "width": width,
+                                 "height": max(1.0, min(9.0, height)),
+                                 **({"hidden": True}
+                                    if x.get("hidden") else {})})
+                if clean:
+                    out_g[k.strip()] = clean
+            return True, out_g
+
         if t == "map":
             # [v2.1.10] A {key: number} map (portfolio.watch_targets — the
             # ⭐ watchlist's per-ticker target prices). Accepts a real

@@ -8,8 +8,9 @@
     "tools": "Tools",
     "carteira": "Portfolio",
     "sync": "Sync",
-    "settings": "Settings",
-    "main_aria": "Main navigation"
+    "settings": "Global",
+    "main_aria": "Main navigation",
+    "panel": "Settings"
   },
   "dashboard": {
     "subtitle": "Brazil at a glance — economy, indices and the B3 session",

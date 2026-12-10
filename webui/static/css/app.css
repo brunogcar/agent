@@ -17,6 +17,15 @@
 
 /* ── Semantic tokens (map theme primitives to roles) ── */
 :root {
+  /* [v2.2.0.6] THE ONE KPI CARD SYSTEM — the single place to edit
+     every KPI card's typography on every page (the centralization
+     ask). The Painel's 📈 macro style is the house style: 15.5px/600
+     values, 11.5px labels. Change them here, everything follows. */
+  --kpi-label-size: 11.5px;
+  --kpi-value-size: 15.5px;
+  --kpi-value-weight: 600;
+  --kpi-value-line: 1.2;
+
   --color-bg: var(--bg);
   --color-bg-sec: var(--bg-sec);
   --color-bg-card: var(--bg-card);
@@ -189,6 +198,17 @@ a:hover { text-decoration: underline; }
   background: transparent; border: none; cursor: pointer;
 }
 .dropdown button.dropdown-item:hover { background: var(--color-brand-dim); }
+/* [v2.2.0.6] The SELECTED dropdown entry (theme/accent/language) —
+   the tab-selected look the user asked for: the brand border + tinted
+   background (the same visual the subtabs carry), so the active theme
+   and the active language read at a glance exactly like the accent
+   always did. */
+.dropdown button.dropdown-item.is-selected {
+  font-weight: 700;
+  border-left: 3px solid var(--color-brand);
+  background: var(--color-brand-dim);
+  padding-left: calc(var(--space-3) - 3px);
+}
 /* [v2.0.9] The accent section inside the 🎨 dropdown — a hairline
    separator + a small caps label between the themes and the four
    accent entries (the v2.0.7 feature made findable where the user
@@ -418,42 +438,53 @@ a:hover { text-decoration: underline; }
 /* [v2.1.1] Every card fills EXACTLY its span (the renderer writes
    grid-row: r / span h inline) — never auto-stretch, never shrink. */
 #home-grid > [data-painel-id] { height: 100%; }
-#home-grid .kpi-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: 0;
-  overflow: hidden;
-  padding: var(--space-3) var(--space-4);
+/* [v2.2.0.6] the #home-grid .kpi-* overrides are GONE — the base
+   .kpi-card/.kpi-label/.kpi-value above ARE the Painel's style now
+   (the centralization: one system, one edit, every page). Only the
+   grid-specific bits stay here. */
+
+/* ── [v2.2.0.6] PAGE GRIDS — every page's own KPI grid (PageGrids) ──
+   The same track feel the Painel grid owns (38px row units, the gap
+   scale, the width buckets — .painel-w-* are generic grid-column
+   spans), one family per page view. The column count rides
+   --pg-cols (set from the grid's own width at apply time). The grips
+   reuse the .painel-drag/.painel-resize/.painel-hide CSS verbatim
+   (the .pg-item is a .kpi-card — the reveal-on-hover rule already
+   knows it). */
+.pg-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--pg-cols, 6), 1fr);
+  grid-auto-rows: var(--pg-row, 38px);
+  gap: var(--painel-gap, var(--space-4));
+  margin-bottom: var(--space-5);
+  position: relative;
 }
-#home-grid .kpi-card .kpi-value { line-height: 1.2; }
-#home-grid .kpi-label {
-  font-size: 11.5px;
-  /* [v2.1.1 · the ratio rework] WRAP-PROOF (the "SELIC MERCADO — 12M"
-     report: the label wrapped and the ⓘ dropped to its own line):
-     the label + the ⓘ read ONE line — what doesn't fit ellipsizes
-     (the tooltip keeps the full read). */
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
+.pg-grid .pg-item { height: 100%; }
+.pg-grid .pg-item[style*="display: none"] { display: none !important; }
+/* the 🔧 header button (injected next to each page's own header) */
+.pg-manage-btn { font-size: 15px; line-height: 1; }
+.macro-header .pg-manage-btn { margin-left: var(--space-3); }
+.company-tabs .pg-manage-btn { margin-left: auto; }
+.cart-head-actions .pg-manage-btn { font-size: 16px; }
+/* the manager's row control cluster */
+.pg-manage-body .cart-manage-list li {
+  display: flex; align-items: center; gap: var(--space-2);
+  justify-content: space-between;
+  flex-wrap: wrap;
 }
-#home-grid .kpi-label .kpi-label-txt {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.pg-manage-body .hm-row { flex: 1 1 200px; min-width: 0; }
+.pg-manage-body .hm-row-ctl {
+  display: flex; gap: var(--space-2); flex: 0 0 auto;
 }
-#home-grid .kpi-label .val-info { flex: none; }
-/* [v2.0.20] The VALUE font shrank (21px bold → 15.5px/600): the LIVE
-   cards' values ("Bitcoin US$ 53.126,57", "USD/BRL R$ 5,8889") were
-   too big for their boxes — the header clipped and the row wrapped
-   (the user's report: "the font of the value makes the box not showing
-   header, etc too big — decrease the size of the font, and i think it
-   is bolded as well, not needed"). */
-#home-grid .kpi-value { font-size: 15.5px; font-weight: 600; margin-top: 0; }
+.pg-manage-body .hm-row-ctl .settings-select { min-width: 84px; }
+@media (max-width: 640px) {
+  .pg-grid { grid-template-columns: 1fr !important;
+             grid-auto-rows: auto !important; }
+  .pg-grid .pg-item { grid-column: 1 / -1 !important;
+                      grid-row: auto !important; height: auto !important;
+                      min-height: 76px !important; }
+}
+
 /* [v2.1.1] The degradation notes ride ABOVE the grid (minimax 3 — the
    v2.1.0 note lines were grid CHILDREN with no grid-row, so CSS Grid
    pushed them UNDER every placed cell: the "sources are down" warning
@@ -1411,15 +1442,53 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .company-tabs { flex-wrap: wrap; }
 
 /* ── Valuation tab ── */
+/* [v2.2.0.6] THE ONE KPI CARD SYSTEM — centralized on purpose (the
+   user's ask: “use the sizes, fonts, etc from painel… centralize
+   those details, to if in case change ALL with just one edit”):
+   every KPI card on every page reads the SAME four variables below,
+   so one edit here re-skins every KPI surface at once (the Painel's
+   📈 macro style — 15.5px/600 values, 11.5px labels, vertically
+   centered, wrap-proof ellipsized labels — is now the house style;
+   the old 20px/700 pages adopted it this round). */
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-5); }
 .kpi-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 0;
+  overflow: hidden;
   padding: var(--space-3) var(--space-4);
   background: var(--color-bg-card);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
 }
-.kpi-label { font-size: 11px; color: var(--color-text-sec); text-transform: uppercase; }
-.kpi-value { font-size: 20px; font-weight: 700; margin-top: var(--space-1); }
+/* The label: wrap-proof (label + ⓘ on ONE line, what doesn't fit
+   ellipsizes; the tooltip keeps the full read) — every renderer
+   wraps its text in .kpi-label-txt. */
+.kpi-label {
+  font-size: var(--kpi-label-size, 11.5px);
+  color: var(--color-text-sec);
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.kpi-label .kpi-label-txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kpi-label .val-info { flex: none; }
+.kpi-value {
+  font-size: var(--kpi-value-size, 15.5px);
+  font-weight: var(--kpi-value-weight, 600);
+  line-height: var(--kpi-value-line, 1.2);
+  margin-top: 0;
+}
 /* [v2.0.9] The "vs mês anterior" delta chip beside a KPI value (the
    Painel's macro cards): smaller, lighter, green up / red down — the
    signed percentage points vs the previous month's read.
@@ -2223,6 +2292,18 @@ td[title], .kpi-card[title] { cursor: help; }
   animation: none;
   opacity: 0.85;
 }
+/* [v2.2.0.6] THE 🔴 NO-LIVE RING (the user's ask: "add 🔴 to the
+   tickers on the KPI, etc that arent with LIVE quotes from yahoo and
+   tradingview") — a hollow red ring, distinct from the SOLID red of
+   .is-closed (live price, pregão shut): this one says "the live chain
+   never answered — the number is the last synced/closed read". */
+.live-dot.is-nolive {
+  background: transparent;
+  border: 1.5px solid var(--color-danger);
+  width: 8px; height: 8px;
+  box-shadow: none;
+  animation: none;
+}
 /* [v2.1.15.5] THE CLOSED STATE (the user's ask: "green dot while
    stock exchange is open and can turn red while its closed") — the
    LIVE pill's own dot while the B3 pregão is shut: the theme's
@@ -2801,11 +2882,33 @@ td[title], .kpi-card[title] { cursor: help; }
 #sp-manage-body[data-subsec="digest"] .cart-manage-sec[data-hm-sec="digest"] {
   display: block;
 }
-/* [v2.2.0.4] the panel's manage body KEEPS the layout toolbar (the
-   user's ask: ♻️ Restaurar padrão · ↩️ Desfazer · 📋 Copiar layout ·
-   📥 Colar layout belong on the panel too — the v2.2.0.3 round hid
-   them). The toolbar's own flex-wrap stacks the four buttons 2×2 on
-   the panel's width. */
+/* [v2.2.0.6] THE MODAL JOINS THE TAB CONTRACT — the 🔧 Gerenciar Painel
+   modal (any [data-hm-body], not just the panel's) carries the same
+   family tabs (the user's ask: "add tabs like on Configuration right
+   side bar"); both surfaces filter the SAME way. */
+[data-hm-body][data-subsec]:not([data-subsec=""]) .cart-manage-sec { display: none; }
+[data-hm-body][data-subsec="macro"] .cart-manage-sec[data-hm-sec="macro"],
+[data-hm-body][data-subsec="kpis"] .cart-manage-sec[data-hm-sec="kpis"],
+[data-hm-body][data-subsec="cards"] .cart-manage-sec[data-hm-sec="cards"],
+[data-hm-body][data-subsec="stars"] .cart-manage-sec[data-hm-sec="stars"],
+[data-hm-body][data-subsec="alerts"] .cart-manage-sec[data-hm-sec="alerts"],
+[data-hm-body][data-subsec="watch"] .cart-manage-sec[data-hm-sec="watch"],
+[data-hm-body][data-subsec="digest"] .cart-manage-sec[data-hm-sec="digest"] {
+  display: block;
+}
+/* the ✏️ icon editor inside each family tab (small, quiet — the
+   hover reveals it; the click opens the prompt) */
+.hm-icon-edit {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 10px;
+  opacity: 0.55;
+  cursor: pointer;
+}
+.sp-subsec:hover .hm-icon-edit { opacity: 1; }
+/* the modal's own tab row needs its own scroll context safety + the
+   strip spacing (the panel's row CSS owns .sp-subsec-row already) */
+#home-manage-subsecs { margin-bottom: var(--space-3); }
 #sp-manage-body .cart-manage-sec { padding-left: 0; padding-right: 0; }
 
 /* [v2.2.0.4] the panel's settings rows STACK (the mobile shape): the

@@ -39,12 +39,35 @@ Key invariants:
   and the legacy bare list, DD/MM/YYYY and ISO dates, string and JSON
   numbers, dot and comma decimals — all normalize to the same
   `{"ref_date": "YYYY-MM-DD", "value": float}` rows downstream.
-- **One cache, transport-agnostic**: the 5-min cache keys on
-  (code, start, end) — the CALLER's params, not the resolved window
-  (default-window fetches must hit), and never on the transport.
+- **One cache per transport POLICY** ([v2.2.0.6] openai F2): the
+  5-min cache keys on (code, start, end, MODE) — the CALLER's params
+  (not the resolved window — default-window fetches must hit) plus the
+  AGENT_SGS_TRANSPORT policy, so a pinned transport can never be
+  answered by another policy's cached result (the operator's pin is
+  authoritative; auto keeps one bucket).
+- **The mode snapshots ONCE per fetch** ([v2.2.0.6] openai F2): the
+  environment is read a single time at fetch_series() entry and the
+  snapshot flows through _pick_transport, the shape classification and
+  the fallback hop — a runtime env change cannot flip one fetch
+  halfway through.
 - **Window splitting**: windows wider than the legacy 10-year cap
   (since 26/03/2025) split into ~9.9-year contiguous chunks, merged
   dedup-by-ref_date. Both transports run the same chunks.
+  [v2.2.0.6] the exact k×3600+1-day spans no longer DROP their final
+  day (the loop guard `cur <= e` — the off-by-one the review's own
+  boundary test caught); a chunk-level not-found is THIS CHUNK EMPTY
+  (deepseek 1: a series born 2020 walked from 2000 has legitimately
+  empty early chunks — only EVERY-chunk-not-found is the missing-series
+  verdict).
+- **The calendar gate reads BRASÍLIA's date** ([v2.2.0.6] openai F1 +
+  deepseek 3: `brazil_today()` — ZoneInfo America/Sao_Paulo; a UTC host
+  must not open the OData gate a day early). The preflight countdown
+  reads the same clock.
+- **Unknown OData shapes are ERRORS in every mode** ([v2.2.0.6] openai
+  F3: pinned "odata" + a parser surprise = a transport failure, never
+  a "series does not exist" verdict; only BCB's own not-found phrase —
+  "Value(s) not found" / "não encontrada" — earns not_found, so a
+  proxy's "Service not found" page stays a service error).
 - **`transport_status()` is read-only** — the 🩺 preflight check reads
   it (plus the calendar constants) with zero network I/O; diagnostics
   never mutate and never hang.

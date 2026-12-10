@@ -449,18 +449,32 @@ class PreflightService:
         return checks
 
     def _sgs_transport_check(self) -> dict[str, str]:
-        """The SGS transport state + migration countdown (no network I/O)."""
+        """The SGS transport state + migration countdown (no network I/O).
+
+        [v2.2.0.6] openai F1 — the countdown reads the same BRASÍLIA
+        clock the fetcher's calendar gate reads (``brazil_today`` — the
+        migration is a Brazilian calendar event; a UTC host must not
+        celebrate the 15/12 a day early). openai F4/F5 — the verdicts
+        are OBSERVATIONS, not configurations: a sticky legacy error
+        newer than the last legacy success means BOTH transports fell
+        (a FAIL — the old code answered OK because auto "had a
+        fallback"); and the 15/01/2027 SOAP sunset does NOT declare
+        the BCData REST facade dead (this project never spoke SOAP —
+        BCData has no announced sunset, so a pinned legacy after the
+        SOAP date stays a WARN, never a FAIL).
+        """
         try:
             from data_sources.bcb.sgs.catalog import (
                 ODATA_LIVE_DATE, SOAP_SUNSET_DATE)
-            from data_sources.bcb.sgs.fetcher import transport_status
+            from data_sources.bcb.sgs.fetcher import (
+                brazil_today, transport_status)
             ts = transport_status()
         except Exception as e:  # import guards — the panel never 500s
             return self._check(
                 "sys:sgs", "BCB SGS — transporte (OData)", _FAIL,
                 f"módulo sgs indisponível ({e})")
 
-        today = datetime.now().date()
+        today = brazil_today()
         live = datetime.strptime(ODATA_LIVE_DATE, "%Y-%m-%d").date()
         sunset = datetime.strptime(SOAP_SUNSET_DATE, "%Y-%m-%d").date()
         d_live = (live - today).days
@@ -478,12 +492,28 @@ class PreflightService:
 
         live_br = live.strftime("%d/%m")     # "15/12" — PT-BR short form
         last = ts.get("last_transport") or "—"
+        # [v2.2.0.6] openai F4 — the sticky book now answers whether the
+        # BCData fallback is SERVING, not just whether it is configured:
+        # a legacy error NEWER than the last legacy success + OData
+        # suspect = both transports failed recently = FAIL.
+        err_at = ts.get("error_at") or {}
+        ok_at = ts.get("ok_at") or {}
+        legacy_down = (err_at.get("legacy", 0.0) > ok_at.get("legacy", 0.0))
         if ts["mode"] == "auto":
-            if ts["gate_open"] and not ts["suspect"]:
-                detail = (f"auto — OData primeiro (último: {last}). {cal}")
-            elif ts["suspect"]:
+            if ts["suspect"] and legacy_down:
+                return self._check(
+                    "sys:sgs", "BCB SGS — transporte (OData)", _FAIL,
+                    f"auto — OData suspeito ({ts['failures']} falha(s)) e "
+                    f"o BCData também falhou na última tentativa — os "
+                    f"DOIS transportes caíram. {cal}",
+                    hint="verifique rede/proxy — Sincronizar tudo re-testa "
+                         "os dois transportes")
+            if ts["suspect"]:
                 detail = (f"auto — OData suspeito ({ts['failures']} falha(s), "
-                          f"re-sonda em breve); BCData agora. {cal}")
+                          f"re-sonda em breve); BCData servindo "
+                          f"(último: {last}). {cal}")
+            elif ts["gate_open"]:
+                detail = (f"auto — OData primeiro (último: {last}). {cal}")
             else:
                 detail = (f"auto — BCData até {live_br} "
                           f"(último: {last}). {cal}")
@@ -506,11 +536,20 @@ class PreflightService:
                 f"fixado no BCData (último: {last}). {cal}",
                 hint="o auto testa o OData sozinho a partir de 15/12 — "
                      "considere AGENT_SGS_TRANSPORT=auto")
+        # [v2.2.0.6] openai F5 — after 15/01/2027 the SOAP service is
+        # gone, but this transport is the BCData REST facade — it has
+        # NO announced sunset (the January deadline belongs to SOAP,
+        # which this project never spoke). The old FAIL declared the
+        # endpoint dead on the SOAP date — an unsupported conclusion.
+        # WARN + the honest reading until BCB announces BCData's own
+        # retirement (the ROADMAP owns that future contract).
         return self._check(
-            "sys:sgs", "BCB SGS — transporte (OData)", _FAIL,
-            f"fixado no BCData e o SOAP já passou do prazo "
-            f"({SOAP_SUNSET_DATE}) — migre para auto/odata. {cal}",
-            hint="AGENT_SGS_TRANSPORT=auto")
+            "sys:sgs", "BCB SGS — transporte (OData)", _WARN,
+            f"fixado no BCData (último: {last}) — o SOAP legado já "
+            f"desligou ({SOAP_SUNSET_DATE}), mas o BCData REST segue "
+            f"SEM prazo anunciado. {cal}",
+            hint="considere AGENT_SGS_TRANSPORT=auto — o OData é o "
+                 "caminho pós-migração")
 
     # ── group: adapters ─────────────────────────────────────────────────
 

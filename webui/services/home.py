@@ -501,6 +501,30 @@ def _kpis_setting() -> list[str]:
     return [k for k in raw if k in _KPI_TITLES]
 
 
+# [v2.2.0.6] THE SECTION ICONS — ONE editable vocabulary for BOTH the
+# manager's tabs (the 🔧 Gerenciar Painel, modal + side panel) and the
+# page's own family surfaces (the ⭐ Observados table header, the 🕰️
+# digest header). The user's ask: "like i want to change the icon for
+# ⭐ Observados to 🔎 so the icon changes on both places with 1 edit".
+# Default watch = 🔎 (the ask's own example — two ⭐ families were
+# confusing anyway).
+_ICONS_DEFAULT: dict[str, str] = {
+    "macro": "📈", "ticker": "📊", "ranking": "🃏", "star": "⭐",
+    "alert": "⚠️", "watch": "🔎", "digest": "🕰️",
+}
+
+
+def _icons_setting() -> dict[str, str]:
+    """painel.icons — the section emoji overrides over the defaults."""
+    out = dict(_ICONS_DEFAULT)
+    raw = settings_service().get("painel.icons") or {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            if k in _ICONS_DEFAULT and isinstance(v, str) and v.strip():
+                out[k] = v.strip()[:16]
+    return out
+
+
 def _cards_setting() -> list[str]:
     """[v1.28.3] home.cards — WHICH ranking boxes show and in what ORDER
     (the enabled subset of the catalog, unknown keys dropped)."""
@@ -4437,6 +4461,9 @@ class HomeService:
             # contract).
             "star_catalog": HomeService._star_catalog(),
             "layout": layout,
+            # [v2.2.0.6] the section icons (the manager's tabs + the
+            # page's own headers — one edit, both places)
+            "icons": _icons_setting(),
         }
 
     def _compute(self) -> dict[str, Any]:
@@ -4585,7 +4612,11 @@ class HomeService:
                                "layout": layout,
                                "alert_cards": alert_cards,
                                "alert_catalog": [{"key": k, "title": t}
-                                                  for k, t in _ALERT_CATALOG]}
+                                                  for k, t in _ALERT_CATALOG],
+                               # [v2.2.0.6] the section icons (the
+                               # manager's tabs + the page's own family
+                               # headers read ONE vocabulary)
+                               "icons": _icons_setting()}
         if kpis_note:
             out["kpis_note"] = kpis_note
         if kpis_live_note:

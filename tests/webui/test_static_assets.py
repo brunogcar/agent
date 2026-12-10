@@ -210,8 +210,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=152" in _BASE
-    assert "app.css?v=152" in _BASE
+    assert "app.js?v=153" in _BASE
+    assert "app.css?v=153" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -350,7 +350,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=152" in base and "app.css?v=152" in base
+    assert "app.js?v=153" in base and "app.css?v=153" in base
     assert "v1.28.6" in base
 
 
@@ -722,7 +722,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=152" in base and "app.css?v=152" in base
+    assert "app.js?v=153" in base and "app.css?v=153" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1130,8 +1130,18 @@ def test_macro_kpi_grid_half_a_ticker_card():
     # [v2.1.1] the row-unit grid: the rows are the fixed 92px unit
     # (grid-auto-rows), the macro card fills its 1-unit span (the v2.1.0
     # per-type height constants retired — the height buckets own it)
-    card = re.search(r"#home-grid \.kpi-card\s*\{[^}]*\}", css)
+    # [v2.2.0.6] THE ONE KPI CARD SYSTEM — the #home-grid override is
+    # GONE; the BASE .kpi-card carries the centering (every page's
+    # KPI cards read the same system: one edit, all pages). The regex
+    # anchors at line start so the MOBILE override rule (earlier in
+    # the file) can't win the match.
+    card = re.search(r"\n\.kpi-card\s*\{[^}]*\}", css)
     assert card and "justify-content: center" in card.group(0)
+    assert "#home-grid .kpi-card" not in css   # centralized, not overridden
+    # the four typography variables exist (the one-edit contract)
+    assert "--kpi-label-size: 11.5px" in css
+    assert "--kpi-value-size: 15.5px" in css
+    assert "--kpi-value-weight: 600" in css
     grid_rule = re.search(r"\.home-painel-grid\s*\{[^}]*\}", css)
     # [v2.1.1 · the ratio rework] the rows are the 38px HALF-UNIT tracks
     # (2 tracks + 1 gap = exactly the old 92px row — the 4,5-unit
@@ -1235,8 +1245,8 @@ def test_static_version_bumped():
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=152" in base
-    assert "app.js?v=152" in base
+    assert "app.css?v=153" in base
+    assert "app.js?v=153" in base
     assert "?v=102" not in base
 
 
@@ -1580,7 +1590,10 @@ def test_the_v21154_live_tab_contract_pins():
     assert ("'<span class=\"tk\">' + liveDot + "
             "tkPillHtml(item.ticker)") in _JS
     # the no_* states keep their session-independent KPIs (deepseek 2)
-    assert "((j.kpis || []).length ? kpiCardsHtml(j.kpis) : '')" in _JS
+    # [v2.2.0.6] the KPI row rides the page grid now (the view key
+    # joined kpiCardsHtml)
+    assert ("((j.kpis || []).length ? " in _JS
+            and "kpiCardsHtml('carteira:diario', j.kpis)" in _JS)
 
 
 def test_the_v21155_live_dot_and_star_cards_pins():
@@ -1854,5 +1867,5 @@ def test_v220_heat_null_and_warn_tint():
 def test_v220_the_cache_bust_bump():
     """?v=148 — the round's JS/CSS reach the browser fresh."""
     base = _BASE
-    assert 'app.css?v=152' in base
-    assert 'app.js?v=152' in base
+    assert 'app.css?v=153' in base
+    assert 'app.js?v=153' in base

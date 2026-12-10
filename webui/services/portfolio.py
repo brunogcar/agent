@@ -1222,10 +1222,20 @@ class PortfolioService:
         uses, so a mutation or an external edit invalidates both
         together. Runs OUTSIDE _q_lock (it takes its own brief locks
         through _snapshot; _replay_for is lock-free on the memo hit).
+        [v2.2.0.6] openai F8 — THE PUBLICATION GUARD: the memo is
+        keyed on the SNAPSHOT'S OWN revision (``snap["rev"]``), not
+        the live counter, and it is published ONLY when the store has
+        not moved under the walk. Before, a mutation that landed
+        between the snapshot and the cache write relabelled a rev-10
+        walk as rev-11 — a ticker bought in that window could stay
+        absent from the live universe until the NEXT mutation. The
+        replay helper is rev-aware too (it takes the snapshot's rev
+        and refuses to publish under a newer generation).
         """
         snap = self._snapshot()
+        rev = snap["rev"]
         hit = self._live_eligible_cache
-        if hit is not None and hit[0] == self._rev:
+        if hit is not None and hit[0] == rev:
             return hit[1]
         out: set[str] = set()
         for acc in snap.get("accounts") or []:
@@ -1233,7 +1243,8 @@ class PortfolioService:
                        if t.get("account_id") == acc.get("id")]
             if not acc_txs:
                 continue
-            raw, _shorts = self._replay_for(acc.get("id") or "", acc_txs)
+            raw, _shorts = self._replay_for(acc.get("id") or "", acc_txs,
+                                            rev=rev)
             for tk, pos in raw.items():
                 if abs(pos.get("qty") or 0.0) > 1e-9:
                     out.add((tk or "").upper())
@@ -1244,7 +1255,11 @@ class PortfolioService:
                 for a in snap.get("alerts") or []
                 if a.get("ticker")}
         frozen = frozenset(t for t in out if _TICKER_RE.match(t))
-        self._live_eligible_cache = (self._rev, frozen)
+        # Publish ONLY under the generation the walk was computed from —
+        # a racing mutation must never be answered by a stale walk
+        # labelled current (the next caller recomputes on the new rev).
+        if self._rev == rev:
+            self._live_eligible_cache = (rev, frozen)
         return frozen
 
     def _maybe_refresh_live(self, tickers: set[str]) -> None:
@@ -1405,11 +1420,20 @@ class PortfolioService:
         self._spawn_meta_refresh(ticker)
 
     def _spawn_meta_refresh(self, ticker: str) -> None:
-        """Background FCA/CAD metadata fetch (deduped, daemon thread)."""
+        """Background FCA/CAD metadata fetch (deduped, daemon thread).
+
+        [v2.2.0.6] openai F10 + mimo's orphaned-worker theory — the
+        worker OWNS the store root it was scheduled under: the
+        portfolio path is captured AT SPAWN and the write-back REFUSES
+        to run when the root moved underneath (an orphaned worker
+        from a previous test/config can no longer write into a later
+        generation's store — the wandering-flake class).
+        """
         with self._meta_lock:                    # [v1.22.1] atomic dedup
             if ticker in self._meta_inflight:
                 return
             self._meta_inflight.add(ticker)
+        origin_path = _portfolio_path()         # [v2.2.0.6] owned root
 
         def _work() -> None:
             try:
@@ -1419,6 +1443,8 @@ class PortfolioService:
                 if not meta:
                     return
                 with self._lock:
+                    if _portfolio_path() != origin_path:
+                        return            # root moved — not our store anymore
                     self._maybe_reload()
                     cur = dict(self._store["tickers"].get(ticker) or {})
                     # Never clobber a manual edit with empty values.
@@ -4654,8 +4680,9 @@ class PortfolioService:
         return flags
 
     def _replay_for(self, account_id: str,
-                    txs: list[dict]) -> tuple[dict[str, dict[str, float]],
-                                              frozenset]:
+                    txs: list[dict], rev: int | None = None
+                    ) -> tuple[dict[str, dict[str, float]],
+                              frozenset]:
         """[v1.22.3] Memoized per-account replay (roadmap 8).
 
         Key: (account_id, store revision) — every mutation/reload bumps
@@ -4664,15 +4691,25 @@ class PortfolioService:
         copies (the caller may not mutate the cache — the same rule as
         _snapshot). The pure _positions_raw stays the engine; this is
         only the serving layer.
+        [v2.2.0.6] openai F8 — ``rev`` is the CALLER'S revision (the
+        snapshot's own, for the lock-free walkers like
+        _live_eligible). A walk over a rev-10 tx list never publishes
+        under rev-11: the guard skips the cache write when the store
+        moved, so a racing mutation can neither serve nor PUBLISH a
+        stale walk. The under-lock callers keep the default (the live
+        counter — consistent by construction inside the lock).
         """
+        if rev is None:
+            rev = self._rev
         hit = self._replay_cache.get(account_id)
-        if hit is not None and hit[0] == self._rev:
+        if hit is not None and hit[0] == rev:
             raw, shorts = hit[1], hit[2]
             return ({tk: dict(p) for tk, p in raw.items()}, shorts)
         shorts: set[str] = set()
         raw = self._positions_raw(txs, shorts)
         frozen = frozenset(shorts)
-        self._replay_cache[account_id] = (self._rev, raw, frozen)
+        if rev == self._rev:
+            self._replay_cache[account_id] = (rev, raw, frozen)
         # Cache the ORIGINALS (never handed out again) — the return
         # above/below is always a copy.
         return ({tk: dict(p) for tk, p in raw.items()}, frozen)

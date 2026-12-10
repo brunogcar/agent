@@ -3366,7 +3366,7 @@ function renderValSubtab(sub, panel, data) {
   if (data.cache_note) {
     html += '<div class="fin-cache-note"><span class="fin-cache-bolt">⚡</span> ' + esc(data.cache_note) + '</div>';
   }
-  if (data.kpis && data.kpis.length) html += valKpisHtml(data.kpis);
+  if (data.kpis && data.kpis.length) html += PageGrids.kpis(panel.id, data.kpis);
   html += valSectionsHtml(data.sections || [], panel);
   panel.innerHTML = html || '<div class="loading">Sem dados</div>';
   mountValCharts(panel);
@@ -4559,13 +4559,14 @@ function _btRenderResult(r) {
     { label: 'Tempo Médio Posição', value: perf.avg_holding_days === null ? '—' : _btNum(perf.avg_holding_days, 1) + ' pregões', cls: 'neu' },
     { label: 'Capital Final', value: fmtBRL(perf.final_equity), cls: _btSignClass(perf.final_equity - perf.initial_capital) }
   ];
-  html += '<div class="kpi-grid">';
-  kpis.forEach(function(k) {
-    html += '<div class="kpi-card"><div class="kpi-label">' + esc(k.label) +
-      '</div><div class="kpi-value ' + (k.cls === 'pos' ? 'bt-pos' : (k.cls === 'neg' ? 'bt-neg' : '')) +
-      '">' + esc(k.value) + '</div></div>';
+  // [v2.2.0.6] the backtest KPIs ride the page grid; the signed
+  // classes keep their own green/red (the raw hatch + the module's
+  // own cell builder via cls→tone).
+  var btCards = kpis.map(function(k) {
+    return { label: k.label, value: k.value,
+             tone: k.cls === 'pos' ? 'pos' : (k.cls === 'neg' ? 'neg' : '') };
   });
-  html += '</div>';
+  html += PageGrids.kpis('tools:backtest', btCards);
 
   // equity chart
   html += '<div class="chart-section bt-chart-block"><div class="chart-header"><div class="reg-title">Curva de Capital — Estratégia × Buy &amp; Hold</div></div>' +
@@ -6528,7 +6529,7 @@ function renderProvSubtab(sub, panel, data) {
   // overview / anual → KPI cards + generic sections (valuation renderer)
   panel._valChartCfgs = {};
   var html = '';
-  if (data.kpis && data.kpis.length) html += valKpisHtml(data.kpis);
+  if (data.kpis && data.kpis.length) html += PageGrids.kpis(panel.id, data.kpis);
   html += valSectionsHtml(data.sections || [], panel);
   panel.innerHTML = html || '<div class="loading">Sem dados</div>';
   mountValCharts(panel);
@@ -6647,7 +6648,7 @@ function provMensalBodyHtml(data, year) {
   var h = '<div class="kpi-grid">';
   function kpi(label, val, tip) {
     h += '<div class="kpi-card"' + (tip ? ' title="' + valEsc(tip) + '"' : '') +
-      '><div class="kpi-label">' + valEsc(label) + '</div>' +
+      '><div class="kpi-label"><span class="kpi-label-txt">' + valEsc(label) + '</span></div>' +
       '<div class="kpi-value">' + val + '</div></div>';
   }
   kpi('Total no ano', valEsc(ys.total_br || '—'),
@@ -6659,7 +6660,7 @@ function provMensalBodyHtml(data, year) {
        : '<span class="muted">—</span>'),
      'O mês que mais distribuiu no ano.');
   h += '<div class="kpi-card" title="Yield no ano = total ÷ fechamento de 31/12.">' +
-    '<div class="kpi-label">Yield no ano</div><div class="kpi-value">' +
+    '<div class="kpi-label"><span class="kpi-label-txt">Yield no ano</span></div><div class="kpi-value">' +
     (ys.yield && ys.yield.text
       ? valChipHtml(ys.yield.chip, ys.yield.text)
       : '<span class="muted">—</span>') + '</div></div>';
@@ -7231,7 +7232,8 @@ window.loadFinSubtab = function(sub) {
         var html = '';
         if (data.cache_note) html += '<div class="payload-note">⚡ ' +
           esc(data.cache_note) + '</div>';
-        if (data.kpis && data.kpis.length) html += valKpisHtml(data.kpis);
+        if (data.kpis && data.kpis.length)
+          html += PageGrids.kpis(rfPanel.id, data.kpis);
         html += valSectionsHtml(data.sections || [], rfPanel);
         rfPanel.innerHTML = html || '<div class="loading">Sem dados</div>';
         mountValCharts(rfPanel);
@@ -7666,7 +7668,19 @@ function initSidePanel() {
     });
 
     loadSyncTable();
-    setInterval(function() {
+    // [v2.2.0.6] openai (v2.2.0.4's 2nd) — the refresh interval gets an
+    // EXPLICIT lifecycle: a re-boot (a destroyed/re-created panel shell)
+    // clears the previous timer instead of leaking one per boot (the
+    // callback was already visibility-gated — no double fetches — but
+    // N boots meant N zombie intervals ticking forever). The holder's
+    // own existence check retires the timer if its DOM goes away.
+    if (bootSyncSection._timer) clearInterval(bootSyncSection._timer);
+    bootSyncSection._timer = setInterval(function() {
+      if (!document.body.contains(holder)) {
+        clearInterval(bootSyncSection._timer);
+        bootSyncSection._timer = null;
+        return;
+      }
       if (window._sidePanel.open && window._sidePanel.sec === 'sync'
           && !holder.hidden) {
         loadSyncTable();
@@ -8950,7 +8964,7 @@ function renderOptSubtab(sub, panel, data) {
   }
   panel._valChartCfgs = {};
   var html = '';
-  if (data.kpis && data.kpis.length) html += valKpisHtml(data.kpis);
+  if (data.kpis && data.kpis.length) html += PageGrids.kpis(panel.id, data.kpis);
   if (data.maturities && data.maturities.length) {
     html += optMatBarHtml(data.maturities, data.active_maturity, sub);
   }
@@ -9042,7 +9056,7 @@ function renderShSubtab(panel, data) {
   }
   panel._valChartCfgs = {};
   var html = '';
-  if (data.kpis && data.kpis.length) html += valKpisHtml(data.kpis);
+  if (data.kpis && data.kpis.length) html += PageGrids.kpis(panel.id, data.kpis);
   html += valSectionsHtml(data.sections || [], panel);
   panel.innerHTML = html || '<div class="loading">Sem dados</div>';
   mountValCharts(panel);
@@ -9102,7 +9116,7 @@ function renderInsSubtab(panel, data) {
   }
   panel._valChartCfgs = {};
   var html = '';
-  if (data.kpis && data.kpis.length) html += valKpisHtml(data.kpis);
+  if (data.kpis && data.kpis.length) html += PageGrids.kpis(panel.id, data.kpis);
   html += valSectionsHtml(data.sections || [], panel);
   panel.innerHTML = html || '<div class="loading">Sem dados</div>';
   mountValCharts(panel);
@@ -9169,7 +9183,7 @@ function renderMacroSubtab(panel, data) {
   if (data.freshness) {
     html += '<div class="fin-cache-note fin-freshness">' + esc(data.freshness) + '</div>';
   }
-  if (data.kpis && data.kpis.length) html += valKpisHtml(data.kpis);
+  if (data.kpis && data.kpis.length) html += PageGrids.kpis(panel.id, data.kpis);
   html += valSectionsHtml(data.sections || [], panel);
   panel.innerHTML = html || '<div class="loading">Sem dados</div>';
   mountValCharts(panel);
@@ -9236,7 +9250,7 @@ function renderMercadoSubtab(panel, data) {
   if (data.freshness) {
     html += '<div class="fin-cache-note fin-freshness">' + esc(data.freshness) + '</div>';
   }
-  if (data.kpis && data.kpis.length) html += valKpisHtml(data.kpis);
+  if (data.kpis && data.kpis.length) html += PageGrids.kpis(panel.id, data.kpis);
   html += valSectionsHtml(data.sections || [], panel);
   panel.innerHTML = html || '<div class="loading">Sem dados</div>';
   mountValCharts(panel);
@@ -10697,13 +10711,10 @@ function scrHeadHtml(data) {
 // a median is a reference, not a good/bad number) ──
 
 function scrKpisHtml(data) {
-  var html = '<div class="kpi-grid scr-kpis">';
-  (data.kpis || []).forEach(function(k) {
-    html += '<div class="kpi-card">' +
-      '<div class="kpi-label">' + esc(k.label) + '</div>' +
-      '<div class="kpi-value">' + esc(k.value) + '</div></div>';
-  });
-  return html + '</div>';
+  // [v2.2.0.6] the screener's own page grid (the mono-value styling
+  // stays: a sector median reads as a number, the .scr-kpis font).
+  return '<div class="scr-kpis">' +
+    PageGrids.kpis('tools:screener', data.kpis || []) + '</div>';
 }
 
 // ── the Cotação Histórica card (the comparison range machinery,
@@ -11366,17 +11377,23 @@ function homePricePill(price, value, cls) {
 // green "● ao vivo": one helper, both flags, every renderer (the
 // ranking rows, the index-card rows, the ticker cards).
 function liveDotHtml(o, liveTip, staleTip) {
-  if (!o) return '';
-  if (o.stale) {
+  if (o && o.stale) {
     return '<span class="live-dot is-stale" title="' +
       valEsc(staleTip || 'cotação ao vivo de há alguns instantes — aguarda re-leitura') +
       '">●</span>';
   }
-  if (o.live) {
+  if (o && o.live) {
     return '<span class="live-dot" title="' +
       valEsc(liveTip || 'cotação ao vivo (Yahoo/TradingView)') + '">●</span>';
   }
-  return '';
+  // [v2.2.0.6] THE 🔴 RING (the user's ask: “add 🔴 to the tickers on
+  // the KPI, etc that arent with LIVE quotes from yahoo and
+  // tradingview”) — a ticker the live chain never answered wears the
+  // hollow red ring INSTEAD of nothing, so every card answers the
+  // “is this number live?” question at a glance: ● green = live,
+  // ● gray = live-ish (memo age), ○ red = not on the live chain (the
+  // base read — último fechamento/dado disponível).
+  return '<span class="live-dot is-nolive" title="Sem cotação ao vivo (Yahoo/TradingView) — último dado disponível"></span>';
 }
 
 function homeTickerRow(item) {
@@ -11761,9 +11778,14 @@ function homeMacroCard(k, width) {
   // quotes") — the same .live-dot the ranking rows and ticker cards
   // wear, on the label line, when the card's value came from the live
   // chain this refresh.
+  // [v2.2.0.6] the 🔴 twin — a macro KPI the live chain never
+  // answered (the SGS series: IPCA, Selic — synced data, never a
+  // quote) wears the hollow red ring, so the live question answers
+  // itself on EVERY card (the user's “add 🔴 to the ones that arent
+  // with LIVE quotes”).
   var liveDot = k.live
     ? '<span class="live-dot" title="cotação ao vivo"></span>'
-    : '';
+    : '<span class="live-dot is-nolive" title="Sem cotação ao vivo — dado síncrono (BCB/fechamento)"></span>';
   var h = '<div class="kpi-card painel-w-' + valEsc(width || 'small') + '"' +
     ' data-painel-key="' + esc(String(k.key != null ? k.key : '')) + '"' +
     ' data-painel-id="macro:' + esc(String(k.key != null ? k.key : '')) + '"' +
@@ -11771,8 +11793,11 @@ function homeMacroCard(k, width) {
     painelDragHandle() +
     painelResizeHandle() +
     painelHideHandle() +
-    '<div class="kpi-label">' + liveDot + valEsc(k.label) +
-    (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
+    '<div class="kpi-label">' + liveDot +
+      // [v2.2.0.6] the .kpi-label-txt wrap (the ellipsis contract the
+      // other renderers already honor — the centralized card system)
+      '<span class="kpi-label-txt">' + valEsc(k.label) + '</span>' +
+      (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
     '<div class="kpi-value">' + valChipHtml(k.chip, k.value) +
     (k.delta && k.delta.text
       ? ' <span class="kpi-delta ' +
@@ -11983,6 +12008,14 @@ function renderHome(grid, data) {
   // box reads card_catalog + kpi_catalog from it (no second fetch when
   // it's warm).
   window._homeData = data;
+  // [v2.2.0.6] the section icons ride the payload (the ⭐ Observados
+  // header + the digest header read them; the 🔧 manager's own edit
+  // refreshes the page through refreshPainel)
+  if (data.icons && typeof data.icons === 'object') {
+    window._pnlIcons = Object.assign(
+      {}, { macro: '📈', ticker: '📊', ranking: '🃏', star: '⭐',
+            alert: '⚠️', watch: '🔎', digest: '🕰️' }, data.icons);
+  }
   var byId = {};
   (data.kpis || []).forEach(function(k) {
     byId['macro:' + k.key] = { w: 'macro', d: k };
@@ -12031,8 +12064,9 @@ function renderHome(grid, data) {
     var since = d.since && d.since.length >= 10
       ? ' · desde ' + valEsc(d.since.slice(8, 10) + '/' + d.since.slice(5, 7) + '/' + d.since.slice(0, 4))
       : (d.first ? ' · primeira visita' : '');
+    var dgIcon = (window._pnlIcons && window._pnlIcons.digest) || '🕰️';
     var h = '<div class="home-digest-head"><span class="home-digest-title">' +
-      '🕰️ O que mudou' + since + '</span></div><div class="home-digest-body">';
+      dgIcon + ' O que mudou' + since + '</span></div><div class="home-digest-body">';
     d.groups.forEach(function(g) {
       h += '<div class="home-digest-group">' +
         '<span class="home-digest-group-flag">' + valEsc(g.flag || '') + '</span>' +
@@ -13080,6 +13114,589 @@ function initHomeGridsSync() {
   }
 }
 
+// ═══ [v2.2.0.6] PAGE GRIDS — every page gets its own KPI grid ═══════════
+//
+// THE USER'S MAJOR ASK (this round): "add individual grids to all pages,
+// adding 🔧 (Gerenciar Grid) to header, even the ones without KPIs atm,
+// making it possible to move, resize and remove the KPIs". The Painel
+// keeps its own battle-tested engine (5 widget families, the packed
+// layout, its own manager); EVERY OTHER KPI surface now rides THIS
+// module — the same interaction grammar (⠿ drag to move · ◢ drag to
+// resize · ✕ hide · the 🔧 manager to restore/resize), the same
+// vocabulary (width small/medium/large/full + height 1,0–9,0), the
+// same card chrome (the ONE KPI CARD SYSTEM's .kpi-card + the shared
+// .painel-* grips CSS) and one settings home (page.grids — a map of
+// view key → entry list, hidden from the settings page).
+//
+// The view registry: every renderer that builds a KPI row calls
+// PageGrids.kpis('<viewKey>', kpis) INSTEAD of valKpisHtml — the
+// module owns the grid: it registers the view's cards (the manager's
+// restore list), applies the saved layout and paints the cards with
+// handles. A MutationObserver applies whatever .pg-grid lands in the
+// DOM (JS renders + HTMX swaps) — no per-call-site mount hooks.
+var PageGrids = (function() {
+  var _layouts = null;        // settings' page.grids — null until loaded
+  var _views = {};            // key -> {cards: [{id,label}], page}
+  var _pageKeys = [];         // views seen on the CURRENT page, in order
+  var _pageTag = '';          // the current page's key (dashboard|carteira|…)
+  var _mo = null;
+  var _saveT = null;
+
+  // The grip twins (the .painel-* CSS is global — the classes carry
+  // the hover-reveal + positioning; only the titles differ).
+  function dragHandle() {
+    return '<span class="painel-drag" draggable="true" ' +
+      'title="⠿ Arraste para reordenar no grid" aria-hidden="true">⠿</span>';
+  }
+  function resizeHandle() {
+    return '<span class="painel-resize" ' +
+      'title="◢ Arraste para redimensionar o card" aria-hidden="true">◢</span>';
+  }
+  function hideHandle() {
+    return '<span class="painel-hide" ' +
+      'title="Ocultar card — volta pelo 🔧 Gerenciar Grid" aria-hidden="true">✕</span>';
+  }
+
+  function slug(s) {
+    return String(s || '').toLowerCase().normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48)
+      || 'kpi';
+  }
+
+  function spanFor(e, cols) {
+    if (e.width === 'full') return Math.max(1, cols);
+    if (e.width === 'medium') return Math.min(2, cols);
+    if (e.width === 'large') return Math.min(3, cols);
+    if (e.width === 'small') return 1;
+    var n = parseInt(e.width, 10);
+    if (isFinite(n) && n >= 1) return Math.min(n, cols);
+    return 1;
+  }
+  function tracksFor(e) {
+    var h = parseFloat(e.height);
+    if (!isFinite(h) || h < 1) h = 1;
+    return Math.max(2, Math.round(Math.min(9, h) * 2));
+  }
+
+  // The generic packer (the painel's own algorithm, one family): pass 1
+  // honors saved row/col when collision-free; pass 2 flows the rest
+  // first-fit row-major.
+  function pack(entries, cols) {
+    var occ = {};
+    function _free(r, c, span, rs) {
+      if (c + span > cols) return false;
+      for (var i = 0; i < rs; i++)
+        for (var j = 0; j < span; j++)
+          if (occ[(r + i) + ',' + (c + j)]) return false;
+      return true;
+    }
+    var out = [];
+    entries.forEach(function(e) {
+      e._placed = false;
+    });
+    entries.forEach(function(e) {
+      if (e.row == null || e.col == null || e.row < 0 || e.col < 0) return;
+      var span = spanFor(e, cols), rs = tracksFor(e);
+      if (!_free(e.row, e.col, span, rs)) return;
+      for (var i = 0; i < rs; i++)
+        for (var j = 0; j < span; j++)
+          occ[(e.row + i) + ',' + (e.col + j)] = true;
+      out.push({ id: e.id, row: e.row, col: e.col, span: span, rspan: rs });
+      e._placed = true;
+    });
+    var r = 0, c = 0;
+    entries.forEach(function(e) {
+      if (e._placed) return;
+      var span = spanFor(e, cols), rs = tracksFor(e);
+      for (;;) {
+        if (c + span > cols) { c = 0; r++; continue; }
+        if (_free(r, c, span, rs)) break;
+        c++;
+      }
+      for (var i = 0; i < rs; i++)
+        for (var j = 0; j < span; j++)
+          occ[(r + i) + ',' + (c + j)] = true;
+      out.push({ id: e.id, row: r, col: c, span: span, rspan: rs });
+      e._placed = true;
+    });
+    return out;
+  }
+
+  // A view's layout entries: the saved ones (ids still alive, the
+  // `hidden` flag preserved) + the never-seen-before cards appended
+  // visible at their flow position. HIDDEN lives INSIDE the layout
+  // (an entry with hidden:true) so a hidden card stays registered —
+  // the manager's checkbox and the ✕ both flip the flag, never delete
+  // the row.
+  function entriesFor(key, cards) {
+    var saved = ((_layouts || {})[key] || []);
+    var alive = {};
+    cards.forEach(function(c) { alive[c.id] = true; });
+    var out = saved.filter(function(e) { return alive[e.id]; });
+    var seen = {};
+    out.forEach(function(e) { seen[e.id] = true; });
+    cards.forEach(function(c) {
+      if (!seen[c.id]) out.push({ id: c.id, width: c.defWidth || 'small',
+                                  height: c.defHeight || 1 });
+    });
+    return out;
+  }
+
+  // The public renderer — a drop-in for valKpisHtml: same input shape
+  // (the contract.kpi rows), grid-shaped output with handles. DOM order
+  // is irrelevant (applyGrid writes explicit grid-row/grid-column);
+  // hidden cards stay in the DOM with display:none so the manager can
+  // restore them without a full re-render.
+  function kpis(key, cards) {
+    var list = (cards || []).filter(function(k) { return k && k.label; });
+    var reg = [], used = {};
+    list.forEach(function(k) {
+      var id = slug(k.label);
+      while (used[id]) id = id + '-x';
+      used[id] = true;
+      reg.push({ id: id, label: k.label,
+                 defWidth: k.width || 'small', defHeight: k.height || 1 });
+    });
+    if (_pageKeys.indexOf(key) < 0) _pageKeys.push(key);
+    _views[key] = { cards: reg, page: pageTag() };
+    var h = '<div class="pg-grid" data-pg-key="' + esc(key) + '">';
+    list.forEach(function(k, i) {
+      var tip = k.tooltip || '';
+      // `raw` — the caller already rendered the value's HTML (the
+      // attribution strip's signedHtml spans); it bypasses the escaper.
+      var val = k.raw ? String(k.value || '')
+                      : valChipHtml(k.chip, k.value);
+      if (k.tone) {
+        var tc = k.tone === 'pos' ? 'val-pos'
+               : (k.tone === 'neg' ? 'val-neg' : 'val-zero');
+        val = '<span class="' + tc + '">' + val + '</span>';
+      }
+      h += '<div class="kpi-card pg-item" data-pg-key="' + esc(key) +
+        '" data-pg-id="' + esc(reg[i].id) + '"' +
+        (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
+        dragHandle() + resizeHandle() + hideHandle() +
+        '<div class="kpi-label"><span class="kpi-label-txt">' +
+          valEsc(k.label) + '</span>' +
+          (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
+        '<div class="kpi-value">' + val +
+          (k.delta && k.delta.text
+            ? ' <span class="kpi-delta ' +
+              (k.delta.dir === 1 ? 'val-pos'
+                : (k.delta.dir === -1 ? 'val-neg' : 'val-zero')) + '" ' +
+              'title="vs mês anterior">' + valEsc(String(k.delta.text)) +
+              '</span>'
+            : '') +
+        '</div></div>';
+    });
+    return h + '</div>';
+  }
+
+  // ── the DOM side: cols from the grid's own width, pack, styles ──
+  function applyGrid(grid) {
+    if (!grid || grid._pgApplied) return;
+    grid._pgApplied = true;
+    var key = grid.getAttribute('data-pg-key');
+    var cards = (_views[key] || {}).cards || [];
+    if (!cards.length) return;
+    var gap = 16;
+    var w = grid.clientWidth || 600;
+    var cols = Math.max(2, Math.min(8, Math.floor((w + gap) / (200 + gap))));
+    grid.style.setProperty('--pg-cols', String(cols));
+    var entries = entriesFor(key, cards);
+    var visible = entries.filter(function(e) { return !e.hidden; });
+    var placed = pack(visible, cols);
+    var byPos = {};
+    placed.forEach(function(p) { byPos[p.id] = p; });
+    var hiddenIds = {};
+    entries.forEach(function(e) {
+      if (e.hidden) hiddenIds[e.id] = true;
+    });
+    Array.prototype.forEach.call(grid.querySelectorAll('.pg-item'),
+      function(el) {
+        var id = el.getAttribute('data-pg-id');
+        if (hiddenIds[id]) { el.style.display = 'none'; return; }
+        var p = byPos[id];
+        if (!p) { el.style.display = 'none'; return; }
+        el.style.display = '';
+        el.style.gridRow = p.row + ' / span ' + p.rspan;
+        el.style.gridColumn = p.col + ' / span ' + p.span;
+      });
+    grid.style.gridAutoRows = 'var(--pg-row, 38px)';
+  }
+
+  function sweep(mutationsList) {
+    var pend = [];
+    (mutationsList || []).forEach(function(m) {
+      Array.prototype.forEach.call(m.addedNodes || [], function(n) {
+        if (!n.querySelectorAll) return;
+        if (n.classList && n.classList.contains('pg-grid')) pend.push(n);
+        Array.prototype.forEach.call(
+          n.querySelectorAll('.pg-grid'), function(g) { pend.push(g); });
+      });
+    });
+    pend.forEach(applyGrid);
+  }
+
+  // ── persistence ───────────────────────────────────────────────────
+  function saveNow() {
+    _saveT = null;
+    if (_layouts == null) return;
+    fetch('/api/webui/settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ 'page.grids': _layouts })
+    }).catch(function() { /* the next mutation re-saves */ });
+  }
+  function scheduleSave() {
+    if (_saveT) clearTimeout(_saveT);
+    _saveT = setTimeout(saveNow, 400);
+  }
+  function setEntries(key, entries) {
+    if (_layouts == null) _layouts = {};
+    _layouts[key] = entries;
+    scheduleSave();
+  }
+
+  // ── gestures (document-delegated, one set per process) ───────────
+  var _drag = null;
+  function gridOf(el) {
+    return el && el.closest ? el.closest('.pg-grid') : null;
+  }
+  function colsOf(grid) {
+    var n = parseInt(grid && grid.style.getPropertyValue('--pg-cols'), 10);
+    return isFinite(n) && n >= 1 ? n : 6;
+  }
+  function initGestures() {
+    document.addEventListener('dragstart', function(e) {
+      var grip = e.target && e.target.closest
+        ? e.target.closest('.pg-grid .painel-drag') : null;
+      if (!grip) return;
+      var item = grip.closest('.pg-item'), grid = gridOf(item);
+      if (!item || !grid) return;
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', 'pg'); } catch (err) {}
+      var key = grid.getAttribute('data-pg-key');
+      _drag = { key: key, grid: grid, item: item,
+                id: item.getAttribute('data-pg-id') };
+      item.classList.add('painel-src');
+    });
+    document.addEventListener('dragover', function(e) {
+      if (!_drag) return;
+      e.preventDefault();
+      var grid = _drag.grid;
+      var cols = colsOf(grid);
+      var rect = grid.getBoundingClientRect();
+      var gap = 16;
+      var cellW = (rect.width + gap) / cols;
+      var col = Math.max(0, Math.min(cols - 1,
+        Math.floor((e.clientX - rect.left) / cellW)));
+      var rows = Math.max(1, Math.round(
+        (e.clientY - rect.top) / (38 + gap)));
+      _drag.target = { row: Math.max(0, rows), col: col };
+    });
+    document.addEventListener('drop', function(e) {
+      if (!_drag) return;
+      e.preventDefault();
+      var d = _drag; _drag = null;
+      d.item.classList.remove('painel-src');
+      if (!d.target) return;
+      var key = d.key;
+      var cards = (_views[key] || {}).cards || [];
+      var entries = entriesFor(key, cards);
+      var me = null, rest = [];
+      entries.forEach(function(en) {
+        if (en.id === d.id) me = en; else rest.push(en);
+      });
+      if (!me) return;
+      me.row = d.target.row; me.col = d.target.col;
+      // evict-and-flow: anything under the drop re-flows (the packer's
+      // pass 1 skips collisions — the saved rows/cols that clash fall).
+      setEntries(key, rest.concat([me]));
+      repaint(key, d.grid);
+    });
+    document.addEventListener('dragend', function() {
+      if (_drag) {
+        _drag.item.classList.remove('painel-src');
+        _drag = null;
+      }
+    });
+    // the ✕ hide — the entry stays in the layout carrying hidden:true
+    // (the manager's checkbox flips it back; the card's size survives)
+    document.addEventListener('click', function(e) {
+      var x = e.target && e.target.closest
+        ? e.target.closest('.pg-grid .painel-hide') : null;
+      if (!x) return;
+      var item = x.closest('.pg-item'), grid = gridOf(item);
+      if (!item || !grid) return;
+      var key = grid.getAttribute('data-pg-key');
+      var id = item.getAttribute('data-pg-id');
+      var cards = (_views[key] || {}).cards || [];
+      var entries = entriesFor(key, cards);
+      entries.forEach(function(en) {
+        if (en.id === id) en.hidden = true;
+      });
+      setEntries(key, entries);
+      item.style.display = 'none';
+    });
+    // the ◢ resize — pointer twin of the Painel's (cols under the
+    // pointer; height in 0.5-unit steps clamped 1–9)
+    var _rs = null;
+    document.addEventListener('pointerdown', function(e) {
+      var grip = e.target && e.target.closest
+        ? e.target.closest('.pg-grid .painel-resize') : null;
+      if (!grip) return;
+      var item = grip.closest('.pg-item'), grid = gridOf(item);
+      if (!item || !grid) return;
+      e.preventDefault();
+      var key = grid.getAttribute('data-pg-key');
+      var id = item.getAttribute('data-pg-id');
+      var cards = (_views[key] || {}).cards || [];
+      var entries = entriesFor(key, cards);
+      var entry = null;
+      entries.forEach(function(en) { if (en.id === id) entry = en; });
+      if (!entry) return;
+      _rs = { key: key, grid: grid, item: item, id: id, entry: entry,
+              x: e.clientX, y: e.clientY,
+              w: entry.width, h: parseFloat(entry.height) || 1,
+              startW: item.style.gridRow ? item : null };
+      item.classList.add('painel-resizing');
+      try { item.setPointerCapture && grip.setPointerCapture(e.pointerId); }
+      catch (err) { /* the doc handlers carry the gesture */ }
+    });
+    document.addEventListener('pointermove', function(e) {
+      if (!_rs) return;
+      var grid = _rs.grid, cols = colsOf(grid);
+      var rect = grid.getBoundingClientRect(), gap = 16;
+      var cellW = (rect.width + gap) / cols;
+      var span = Math.max(1, Math.min(cols,
+        Math.round((e.clientX - rect.left) / cellW) -
+        parseInt(_rs.item.style.gridColumn, 10) + 1));
+      var dh = (e.clientY - _rs.y) / 38;
+      var h = Math.max(1, Math.min(9,
+        Math.round(((_rs.h + dh) * 2)) / 2));
+      _rs.entry.width = span >= cols ? 'full' : String(span);
+      _rs.entry.height = h;
+      var placed = pack(entriesFor(_rs.key, (_views[_rs.key] || {}).cards || []),
+                         cols);
+      var byPos = {};
+      placed.forEach(function(p) { byPos[p.id] = p; });
+      Array.prototype.forEach.call(grid.querySelectorAll('.pg-item'),
+        function(el) {
+          var p = byPos[el.getAttribute('data-pg-id')];
+          if (!p) return;
+          el.style.gridRow = p.row + ' / span ' + p.rspan;
+          el.style.gridColumn = p.col + ' / span ' + p.span;
+        });
+    });
+    function _rsEnd() {
+      if (!_rs) return;
+      _rs.item.classList.remove('painel-resizing');
+      setEntries(_rs.key, entriesFor(_rs.key,
+        (_views[_rs.key] || {}).cards || []));
+      _rs = null;
+    }
+    document.addEventListener('pointerup', _rsEnd);
+    document.addEventListener('pointercancel', _rsEnd);
+  }
+
+  // Repaint one grid in place (the entries changed): re-pack + styles.
+  function repaint(key, grid) {
+    var host = grid || document.querySelector(
+      '.pg-grid[data-pg-key="' + key + '"]');
+    if (!host) return;
+    host._pgApplied = false;
+    applyGrid(host);
+  }
+
+  // ── the 🔧 manager ────────────────────────────────────────────────
+  function pageTag() {
+    var p = location.pathname;
+    if (p.indexOf('/webui/company/') === 0) return 'company';
+    var m = p.match(/^\/webui\/([a-z]+)/);
+    if (!m) return 'dashboard';
+    return m[1] === 'webui' ? 'dashboard' : m[1];
+  }
+
+  function managerHtml() {
+    var keys = _pageKeys.slice();
+    if (!keys.length) {
+      return '<div class="cart-empty"><h3>🔧 Gerenciar Grid</h3>' +
+        '<p>Nenhum KPI nesta página ainda — os grids chegam junto ' +
+        'com os KPIs que as páginas passarem a exibir.</p></div>';
+    }
+    var h = '';
+    keys.forEach(function(key) {
+      var v = _views[key] || {};
+      var cards = v.cards || [];
+      var entries = entriesFor(key, cards);
+      var inL = {};
+      entries.forEach(function(e) { inL[e.id] = e; });
+      h += '<section class="cart-manage-sec" data-pg-sec="' + esc(key) +
+        '"><h4>' + esc(viewLabel(key)) + '</h4>' +
+        '<ul class="cart-manage-list">';
+      cards.forEach(function(c) {
+        var e = inL[c.id];
+        var visible = !!e;
+        var w = e ? e.width : 'small';
+        var hh = e ? (parseFloat(e.height) || 1) : 1;
+        h += '<li><label class="hm-row">' +
+          '<input type="checkbox" data-pgm-vis="' + esc(key) + '|' +
+          esc(c.id) + '"' + (visible ? ' checked' : '') + '> ' +
+          esc(c.label) + '</label>' +
+          '<span class="hm-row-ctl">' +
+          '<select class="settings-select" data-pgm-size="' + esc(key) +
+          '|' + esc(c.id) + '">' +
+          '<option value="small"' + (w === 'small' ? ' selected' : '') +
+            '>S · 1 col</option>' +
+          '<option value="medium"' + (w === 'medium' ? ' selected' : '') +
+            '>M · 2 cols</option>' +
+          '<option value="large"' + (w === 'large' ? ' selected' : '') +
+            '>L · 3 cols</option>' +
+          '<option value="full"' + (w === 'full' ? ' selected' : '') +
+            '>Full · linha</option></select>' +
+          '<select class="settings-select" data-pgm-h="' + esc(key) + '|' +
+          esc(c.id) + '">';
+        for (var i = 1; i <= 9; i += 0.5) {
+          h += '<option value="' + i + '"' + (Math.abs(hh - i) < 0.01
+            ? ' selected' : '') + '>' + String(i).replace('.', ',') +
+            '</option>';
+        }
+        h += '</select></span></li>';
+      });
+      h += '</ul>' +
+        '<button type="button" class="settings-btn" data-pgm-reset="' +
+        esc(key) + '">♻️ Restaurar padrão</button></section>';
+    });
+    return h;
+  }
+
+  function viewLabel(key) {
+    var tail = key.split(':')[1] || '';
+    return key;   // the raw view key reads fine (carteira:caixa, macro:juros)
+  }
+
+  function managerBind() {
+    var dlg = document.getElementById('page-grid-modal');
+    if (!dlg || dlg._pgBound) return;
+    dlg._pgBound = true;
+    dlg.addEventListener('change', function(e) {
+      var t = e.target;
+      var vis = t.getAttribute && t.getAttribute('data-pgm-vis');
+      var size = t.getAttribute && t.getAttribute('data-pgm-size');
+      var hh = t.getAttribute && t.getAttribute('data-pgm-h');
+      if (!vis && !size && !hh) return;
+      var pair = (vis || size || hh).split('|');
+      var key = pair[0], id = pair.slice(1).join('|');
+      var cards = (_views[key] || {}).cards || [];
+      var entries = entriesFor(key, cards);
+      var hit = null;
+      entries.forEach(function(en) { if (en.id === id) hit = en; });
+      if (vis) {
+        if (t.checked && !hit) {
+          entries.push({ id: id, width: 'small', height: 1 });
+        } else if (hit) {
+          hit.hidden = !t.checked;
+        }
+      } else if (hit) {
+        if (size) hit.width = t.value;
+        if (hh) hit.height = parseFloat(t.value) || 1;
+      }
+      setEntries(key, entries);
+      repaint(key);
+      if (vis) {
+        var body = document.getElementById('page-grid-body');
+        if (body) body.innerHTML = managerHtml();
+      }
+    });
+    dlg.addEventListener('click', function(e) {
+      var rst = e.target && e.target.closest
+        ? e.target.closest('[data-pgm-reset]') : null;
+      if (!rst) return;
+      var key = rst.getAttribute('data-pgm-reset');
+      setEntries(key, []);
+      repaint(key);
+      var body = document.getElementById('page-grid-body');
+      if (body) body.innerHTML = managerHtml();
+    });
+  }
+
+  function openManager() {
+    var dlg = document.getElementById('page-grid-modal');
+    if (!dlg) return;
+    managerBind();
+    var body = document.getElementById('page-grid-body');
+    if (body) body.innerHTML = managerHtml();
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', '');
+  }
+
+  // The 🔧 button injection — one per page, next to the page's own
+  // header (the user's ask: "adding 🔧 (Gerenciar Grid) to header").
+  function injectHeaderButton() {
+    if (document.getElementById('pg-manage-btn')) return;
+    var host = null;
+    var tag = pageTag();
+    if (tag === 'dashboard') return;   // the Painel has its own 🔧 manager
+    var act = document.querySelector('.cart-head-actions');
+    var hdr = document.querySelector('.macro-header');
+    var ctabs = document.querySelector('.company-tabs');
+    var h1 = document.querySelector('.page-content h1, main h1, .content h1');
+    if (tag === 'carteira' && act) host = act;
+    else if (hdr) host = hdr;
+    else if (ctabs) host = ctabs;
+    else if (h1 && h1.parentElement) host = h1.parentElement;
+    if (!host) return;
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'pg-manage-btn';
+    btn.className = 'icon-btn pg-manage-btn';
+    btn.title = '🔧 Gerenciar Grid — mover, redimensionar e ocultar os KPIs desta página';
+    btn.setAttribute('aria-label', 'Gerenciar Grid');
+    btn.textContent = '🔧';
+    btn.addEventListener('click', openManager);
+    host.appendChild(btn);
+  }
+
+  // ── boot ──────────────────────────────────────────────────────────
+  function init() {
+    _pageKeys = [];
+    injectHeaderButton();
+    if (_mo) return;
+    fetch('/api/webui/settings')
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(j) {
+        var v = j && (j.values
+          ? j.values['page.grids'] : j['page.grids']);
+        _layouts = (v && typeof v === 'object' && !Array.isArray(v))
+          ? v : {};
+        // the saved layouts arrived — every grid already applied with
+        // the pre-load defaults re-applies from the REAL layout now
+        Array.prototype.forEach.call(
+          document.querySelectorAll('.pg-grid'), function(g) {
+            g._pgApplied = false;
+            applyGrid(g);
+          });
+      })
+      .catch(function() { _layouts = {}; });
+    if (typeof MutationObserver !== 'undefined') {
+      _mo = new MutationObserver(function(muts) {
+        sweep(muts);
+        injectHeaderButton();
+      });
+      _mo.observe(document.body, { childList: true, subtree: true });
+    }
+    initGestures();
+  }
+
+  return {
+    init: init, kpis: kpis, applyGrid: applyGrid, repaint: repaint,
+    openManager: openManager, entriesFor: entriesFor,
+    _views: function() { return _views; },
+    _layouts: function() { return _layouts; }
+  };
+})();
+
+
 // ── Generic table click-sort [WebUI v1.8] ─────────────────────────────────
 // Server table sections can carry `sortable: true` (extra key the contract
 // ignores — same mechanism as pair_with_next). Those tables render their
@@ -13848,7 +14465,7 @@ function initCarteiraPage() {
       { label: 'Lucro realizado', value: u.realized,
         tooltip: 'Vendas já efetuadas: (preço de venda − PM) × quantidade − taxas' },
     ];
-    var html = '<div class="cart-kpis">' + valKpisHtml(kpis) + '</div>';
+    var html = kpiCardsHtml('carteira:usuario', kpis);
     // the subtab bar — Contas (the default) · IR (the v1.22.2
     // collapsible's own content, lazily fetched on first open exactly
     // as the <details> did — the walk replays the user's whole history).
@@ -14740,7 +15357,7 @@ function initCarteiraPage() {
     var labelBits = [];
     if (d.scope_label) labelBits.push(d.scope_label);
     if (d.session_date) labelBits.push('pregão ' + d.session_date);
-    var html = '<div class="cart-kpis">' + valKpisHtml(d.kpis || []) + '</div>';
+    var html = kpiCardsHtml('carteira:conta', d.kpis || []);
     // [v1.22.3] Alertas disparados — the banner between the KPIs and
     // the view bar (loaded async; hidden when empty).
     html += '<div id="cart-alert-banner"></div>';
@@ -15247,8 +15864,10 @@ function initCarteiraPage() {
   // [v1.22.3] The three lazy views + the drawer + what-if + undo toast.
   // ══════════════════════════════════════════════════════════════════════
 
-  function kpiCardsHtml(kpis) {
-    return '<div class="cart-kpis">' + valKpisHtml(kpis || []) + '</div>';
+  function kpiCardsHtml(key, kpis) {
+    // [v2.2.0.6] every carteira KPI row rides its OWN PageGrids view —
+    // the drag/resize/hide grammar + the 🔧 Gerenciar Grid manager.
+    return PageGrids.kpis(key, kpis || []);
   }
 
   // ── 🪙 Proventos per position / yield-on-cost (roadmap 2) ─────────────
@@ -15379,7 +15998,7 @@ function initCarteiraPage() {
   function renderProvEventos(j) {
     var pane = $('cart-prov-eventos');
     if (!pane) return;
-    var html = kpiCardsHtml(j.kpis);
+    var html = kpiCardsHtml('carteira:proventos', j.kpis);
     // [v2.1.10] THE PASSIVE-INCOME GOAL BAR (roadmap, ~90% reuse): the
     // server computes the read (12m monthly average ÷ the user's goal,
     // settings key portfolio.income_goal); the bar carries the progress
@@ -15825,7 +16444,8 @@ function initCarteiraPage() {
           ' com direito garantido (data com passada)'
       };
     };
-    var html = kpiCardsHtml([wk(30), wk(60), wk(90)]);
+    var html = kpiCardsHtml('carteira:previsao',
+      [wk(30), wk(60), wk(90)]);
     // the overdue tail (payments whose date already passed but stayed in
     // the forecast — the Agenda's 📥 Recebimentos owns the reconciliation).
     var od = fc.overdue || {};
@@ -16169,7 +16789,7 @@ function initCarteiraPage() {
     });
     var pane = $('cart-caixa-mov');
     if (!pane) return;
-    var html = kpiCardsHtml(j.kpis);
+    var html = kpiCardsHtml('carteira:caixa', j.kpis);
     // Stash the rows for the edit modal (id → row).
     st.fundRows = {};
     (j.movements || []).forEach(function(m) { st.fundRows[m.id] = m; });
@@ -16346,7 +16966,7 @@ function initCarteiraPage() {
         '<p>Registre transações ou movimentações para projetar o saldo.</p></div>';
       return;
     }
-    var html = kpiCardsHtml(j.kpis);
+    var html = kpiCardsHtml('carteira:projecao', j.kpis);
     // [v2.1.14] THE ACCOUNT-LEVEL WARNING: the projection now walks
     // each account separately — one account in overdraft while the
     // consolidated curve stays positive is the real funding
@@ -16755,7 +17375,7 @@ function initCarteiraPage() {
       '</div></div>' +
       '<div id="cart-agenda-main" class="cart-view"' +
         (tab === 'agenda' ? '' : ' hidden') + '>';
-    html += kpiCardsHtml(j.kpis);
+    html += kpiCardsHtml('carteira:agenda', j.kpis);
     if ((j.rows || []).length) {
       html += '<div class="cart-sec-head"><h3>📅 Próximas datas com e pagamentos' +
         (j.rows_total > j.rows.length
@@ -16990,7 +17610,7 @@ function initCarteiraPage() {
         '<p>' + esc(j.note || 'Sem posições compradas para projetar.') + '</p></div>';
       return;
     }
-    var html = kpiCardsHtml(j.kpis);
+    var html = kpiCardsHtml('carteira:renda-projetada', j.kpis);
     html += '<div class="cart-sec-head"><h3>📊 Renda mensal projetada — 12 meses</h3></div>' +
       '<div class="cart-chart-box"><canvas id="cart-proj12-chart" height="130"></canvas></div>';
     // the monthly table: mês · piso · base · teto (the firm months
@@ -17530,7 +18150,7 @@ function initCarteiraPage() {
       });
     });
     var curva = $('cart-perf-curva');
-    var html = kpiCardsHtml(j.kpis);
+    var html = kpiCardsHtml('carteira:evolucao', j.kpis);
     if ((j.curve || {}).labels && j.curve.labels.length > 1) {
       html += '<div class="cart-sec-head"><h3>📈 Patrimônio × CDI × IBOV × S&P 500</h3></div>' +
         '<div class="cart-chart-box"><canvas id="cart-perf-chart" height="120"></canvas></div>';
@@ -17690,7 +18310,8 @@ function initCarteiraPage() {
     if (j.scope_label) {
       html += '<div class="cart-scope-label">' + esc(j.scope_label) + '</div>';
     }
-    if (j.kpis && j.kpis.length) html += valKpisHtml(j.kpis);
+    if (j.kpis && j.kpis.length)
+      html += PageGrids.kpis('carteira:taxas', j.kpis);
     html += valSectionsHtml(j.sections || [], pane);
     if (j.notes && j.notes.length) {
       html += '<ul class="cart-notes-list">' +
@@ -17736,24 +18357,25 @@ function initCarteiraPage() {
     // every signed BR string wears elsewhere); the TAXAS card is a memo
     // (already inside the PM and the realizado — never double-counted,
     // the payload's own note).
+    // [v2.2.0.6] the strip rides the page grid now (the ONE KPI card
+    // system + the drag/resize/hide grammar); the signed values keep
+    // their own green/red spans (the `raw` hatch).
     var attrKpi = function(label, value, tip) {
-      return '<div class="kpi-card"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' +
-        '<div class="kpi-label"><span class="kpi-label-txt">' + esc(label) + '</span>' +
-        (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
-        '<div class="kpi-value">' + signedHtml(value) + '</div></div>';
+      return { label: label, value: signedHtml(value),
+               tooltip: tip || '', raw: true };
     };
-    var html = '<div class="cart-kpis"><div class="kpi-grid">' +
+    var html = PageGrids.kpis('carteira:atribuicao', [
       attrKpi('Preço (não realizado)', t.price_br,
-        '(Cotação − PM) × quantidade em carteira — o que ainda não foi realizado') +
+        '(Cotação − PM) × quantidade em carteira — o que ainda não foi realizado'),
       attrKpi('Realizado', t.realized_br,
-        'O que as vendas já apuraram contra o PM (taxas das vendas incluídas)') +
+        'O que as vendas já apuraram contra o PM (taxas das vendas incluídas)'),
       attrKpi('Proventos', t.prov_br,
-        'O que caiu de dividendos/JCP/rendimentos (JCP já líquido do IRRF)') +
+        'O que caiu de dividendos/JCP/rendimentos (JCP já líquido do IRRF)'),
       attrKpi('Taxas (memo)', t.fees_br,
-        'Linha de memória — já dentro do PM (compras) e do realizado (vendas); somar de novo seria contar duas vezes') +
+        'Linha de memória — já dentro do PM (compras) e do realizado (vendas); somar de novo seria contar duas vezes'),
       attrKpi('TOTAL', t.total_br,
-        'Preço + realizado + proventos — o retorno total do livro') +
-      '</div></div>';
+        'Preço + realizado + proventos — o retorno total do livro')
+    ]);
     var rows = j.rows || [];
     if (rows.length) {
       html += '<div class="cart-sec-head"><h3>🧮 Atribuição por ativo</h3></div>' +
@@ -18020,7 +18642,7 @@ function initCarteiraPage() {
       kpiList = kpiList.slice(0, 2)
         .concat(j.mensal_kpis, kpiList.slice(2));
     }
-    var html = kpiCardsHtml(kpiList);
+    var html = kpiCardsHtml('carteira:evolucao-live-' + which, kpiList);
     var series = (which === 'anual') ? (j.year_series || {}) : (j.month_series || {});
     // [v2.1.15.5] openai P3 #5 — ONE point is ONE point: the old
     // `> 1` gate rendered a single-pregão year/month as "no data"
@@ -18237,14 +18859,14 @@ function initCarteiraPage() {
         : (j.no_session
           ? '🗓️ Sessão não verificável'
           : '📡 Cotação ao vivo indisponível');
-      pane.innerHTML = ((j.kpis || []).length ? kpiCardsHtml(j.kpis) : '') +
+      pane.innerHTML = ((j.kpis || []).length ? kpiCardsHtml('carteira:diario', j.kpis) : '') +
         '<div class="cart-empty"><h3>' + nbHead + '</h3>' +
         '<p>' + esc(j.note || 'A série intradiária não respondeu agora.') + '</p></div>' +
         diarioRetryKit();
       diarioArmRetry();
       return;
     }
-    var html = kpiCardsHtml(j.kpis);
+    var html = kpiCardsHtml('carteira:diario', j.kpis);
     if (j.session_date) {
       html += '<p class="cart-note-line">Pregão de ' + esc(fmtDate(j.session_date)) +
         ' · cotações ao vivo, barras de 15 minutos · pregão da B3 (' +
@@ -18434,7 +19056,7 @@ function loadAlloc() {
       if (_fk) kpis = _fk;
       else st.allocSector = '';   // the sector left the book — unfilter
     }
-    var html = kpiCardsHtml(kpis);
+    var html = kpiCardsHtml('carteira:alocacao', kpis);
     if (j.quotes_note) html += '<div class="home-note">' + esc(j.quotes_note) + '</div>';
     // [v2.0.13] the short-only book's honest line (deepseek 1): the
     // KPIs show the short exposure while both rings stay empty — the
@@ -21595,7 +22217,8 @@ function renderPortfolioWidget(d) {
       // columns". Every min/max stays PLAIN (the main-price-only
       // rule — only the Preço wears the band pill).
       if (d.tickers && d.tickers.length) {
-        html += '<div class="cart-widget"><div class="cart-widget-head"><h2>⭐ Tickers Observados' +
+        var wIcon = (window._pnlIcons && window._pnlIcons.watch) || '🔎';
+        html += '<div class="cart-widget"><div class="cart-widget-head"><h2>' + wIcon + ' Tickers Observados' +
           (d.session_date ? ' <span class="cart-widget-sub">· pregão ' + esc(d.session_date) + '</span>' : '') +
           '</h2><button type="button" class="cart-widget-link hm-open-btn" data-hm-open="watch">⚙️ Gerenciar ⭐</button></div>';
         if (d.quotes_note) html += '<div class="home-note">' + esc(d.quotes_note) + '</div>';
@@ -21980,7 +22603,7 @@ function initHomeManage(fromPanel) {
              stars: [], starCatalog: [],
              catalog: [], kpiCatalog: [], alertCatalog: [],
              watch: [], watchCols: [], loaded: false, loadError: false,
-             _lastSaved: [] };
+             icons: {}, _lastSaved: [] };
 
   function msg(text) {
     // [v2.2.0.3] BOTH surfaces carry the message line — the modal's
@@ -22444,7 +23067,7 @@ function initHomeManage(fromPanel) {
     var hiddenKpis = st.kpiCatalog
       .map(function(c) { return c.key; })
       .filter(function(k) { return st.kpiKeys.indexOf(k) < 0; });
-    h += '<section class="cart-manage-sec" data-hm-sec="macro"><h4>📈 KPIs macro</h4>' +
+    h += '<section class="cart-manage-sec" data-hm-sec="macro"><h4>' + iconFor('macro') + ' KPIs macro</h4>' +
       '<p class="cart-muted">💡 Os KPIs do Painel — a ORDEM aqui é a de ' +
       'leitura (a pilha do celular e o empilhamento de reserva); no ' +
       'desktop a POSIÇÃO é a do grid: arraste o card no próprio Painel ' +
@@ -22476,7 +23099,7 @@ function initHomeManage(fromPanel) {
     h += '</section>';
 
     // 📊 KPIs de tickers
-    h += '<section class="cart-manage-sec" data-hm-sec="kpis"><h4>📊 KPIs de tickers</h4>' +
+    h += '<section class="cart-manage-sec" data-hm-sec="kpis"><h4>' + iconFor('ticker') + ' KPIs de tickers</h4>' +
       '<p class="cart-muted">💡 Cards de cotação (tamanho médio, na própria ' +
       'faixa entre os KPIs macro e os rankings) — ações, FIIs, ETFs e ' +
       'BDRs (ex.: PETR4, HGBS11, BOVA11, AAPL34).</p>' +
@@ -22507,7 +23130,7 @@ function initHomeManage(fromPanel) {
     var hidden = st.catalog
       .map(function(c) { return c.key; })
       .filter(function(k) { return st.cards.indexOf(k) < 0; });
-    h += '<section class="cart-manage-sec" data-hm-sec="cards"><h4>🃏 Cards de ranking</h4>' +
+    h += '<section class="cart-manage-sec" data-hm-sec="cards"><h4>' + iconFor('ranking') + ' Cards de ranking</h4>' +
       '<p class="cart-muted">💡 Marque as caixas que aparecem no Painel ' +
       'e ordene com ⠿ (a ordem de leitura) — a posição no grid é a do ' +
       'próprio Painel (arraste o card). Cada mudança salva na hora.</p>';
@@ -22560,7 +23183,7 @@ function initHomeManage(fromPanel) {
         .map(function(c) { return c.key; })
         .filter(function(k) { return st.stars.indexOf(k) < 0; });
       h += '<section class="cart-manage-sec" data-hm-sec="stars">' +
-        '<h4>⭐ Carteiras</h4>' +
+        '<h4>' + iconFor('star') + ' Carteiras</h4>' +
         '<p class="cart-muted">💡 Só as contas com ⭐ aparecem aqui — ' +
         'marque com ☆ → ⭐ no cartão da conta (página da Carteira). ' +
         'Cada conta ⭐ marcada abaixo ganha um card no Painel: o ' +
@@ -22615,7 +23238,7 @@ function initHomeManage(fromPanel) {
     var hiddenAlerts = st.alertCatalog
       .map(function(c) { return c.key; })
       .filter(function(k) { return st.alerts.indexOf(k) < 0; });
-    h += '<section class="cart-manage-sec" data-hm-sec="alerts"><h4>⚠️ Avisos</h4>' +
+    h += '<section class="cart-manage-sec" data-hm-sec="alerts"><h4>' + iconFor('alert') + ' Avisos</h4>' +
       '<p class="cart-muted">💡 Os cards de proventos do Painel — 📅 ' +
       'Próximos (os DPA anunciados a caminho) e 💰 Últimos (os créditos ' +
       'dos últimos 30 dias), cada um nas abas Minha carteira ↔ Todos. ' +
@@ -22648,7 +23271,7 @@ function initHomeManage(fromPanel) {
     // organize the columns") — which columns the table shows and in
     // what order (home.watch_columns; the same manage flow as the
     // three card sets: ☑ + ▲▼ + ⠿ drag, immediate save).
-    h += '<section class="cart-manage-sec" data-hm-sec="watch"><h4>⭐ Tickers Observados</h4>' +
+    h += '<section class="cart-manage-sec" data-hm-sec="watch"><h4>' + iconFor('watch') + ' Tickers Observados</h4>' +
       '<p class="cart-muted">💡 Os tickers acompanhados no Painel — com ' +
       'cotação, variação do dia e máx/mín de 52 semanas.</p>' +
       '<div class="cart-watch-add">' +
@@ -22715,7 +23338,7 @@ function initHomeManage(fromPanel) {
       ['unit', 'UNITs'], ['bdr', 'BDRs']];
     var enabled = st.digestTypes.length
       ? st.digestTypes : KINDS.map(function(k) { return k[0]; });
-    h += '<section class="cart-manage-sec" data-hm-sec="digest"><h4>🕰️ O que mudou — tipos de ativo</h4>' +
+    h += '<section class="cart-manage-sec" data-hm-sec="digest"><h4>' + iconFor('digest') + ' O que mudou — tipos de ativo</h4>' +
       '<p class="cart-muted">💡 Quais tipos de ativo podem aparecer nos ' +
       '📈 Os maiores do dia (desmarque todos para ver TUDO).</p>' +
       '<div class="hm-kinds-row">' +
@@ -22741,33 +23364,103 @@ function initHomeManage(fromPanel) {
   // full scroll. The chips live OUTSIDE the re-rendered bodies, so the
   // pick survives every mutation render.
   var _panelSubsec = 'macro';
-  function buildPanelChips() {
-    var row = document.getElementById('sp-manage-subsecs');
-    if (!row || row._chipsDone) return;
-    row._chipsDone = true;
-    var families = [
-      ['macro', '📈 KPIs macro'], ['kpis', '📊 KPIs tickers'],
-      ['cards', '🃏 Rankings'], ['stars', '⭐ Carteiras'],
-      ['alerts', '⚠️ Avisos'], ['watch', '⭐ Observados'],
-      ['digest', '🕰️ Digest']];
-    row.innerHTML = families.map(function(f) {
-      return '<button type="button" class="sp-subsec' +
-             (f[0] === _panelSubsec ? ' is-active' : '') +
-             '" data-hm-family="' + f[0] + '">' + f[1] + '</button>';
-    }).join('');
-    row.addEventListener('click', function(e) {
-      var ch = e.target && e.target.closest
-        ? e.target.closest('.sp-subsec') : null;
-      if (!ch) return;
-      _panelSubsec = ch.getAttribute('data-hm-family');
-      Array.prototype.forEach.call(row.querySelectorAll('.sp-subsec'),
-        function(c) { c.classList.toggle('is-active', c === ch); });
-      var pb = document.getElementById('sp-manage-body');
-      if (pb) pb.setAttribute('data-subsec', _panelSubsec);
-    });
-    var pb = document.getElementById('sp-manage-body');
-    if (pb) pb.setAttribute('data-subsec', _panelSubsec);
+  // [v2.2.0.6] THE FAMILY TABS — the icon vocabulary + labels the
+  // user listed (📈 KPIs macro · 📊 KPIs tickers · 🃏 Rankings ·
+  // ⭐ Carteiras · ⚠️ Avisos · ⭐ Observados · 🕰️ Digest), rendered in
+  // BOTH manager surfaces (the modal's #home-manage-subsecs AND the
+  // panel's #sp-manage-subsecs — the same strip, one active family,
+  // both [data-hm-body] elements filter off data-subsec). The ICONS
+  // read st.icons (painel.icons + the defaults) — the ✏️ on each tab
+  // edits the family's emoji and EVERY place that names the family
+  // follows (both tab strips, the modal's section headers, the page's
+  // own ⭐ Observados / 🕰️ digest headers — one edit, all places).
+  var _HM_FAMILIES = [
+    ['macro', 'KPIs macro'], ['kpis', 'KPIs tickers'],
+    ['cards', 'Rankings'], ['stars', 'Carteiras'],
+    ['alerts', 'Avisos'], ['watch', 'Observados'],
+    ['digest', 'Digest']];
+  var _HM_ICON_DEFAULTS = { macro: '📈', ticker: '📊', ranking: '🃏',
+                            star: '⭐', alert: '⚠️', watch: '🔎',
+                            digest: '🕰️' };
+
+  function iconFor(sec) {
+    return st.icons[sec] || _HM_ICON_DEFAULTS[sec] || '·';
   }
+
+  function _paintTabs() {
+    var fam = _panelSubsec;
+    var html = _HM_FAMILIES.map(function(f) {
+      var ic = f[0] === 'kpis' ? iconFor('ticker')
+             : (f[0] === 'cards' ? iconFor('ranking')
+             : (f[0] === 'stars' ? iconFor('star')
+             : (f[0] === 'alerts' ? iconFor('alert')
+             : (f[0] === 'watch' ? iconFor('watch')
+             : (f[0] === 'digest' ? iconFor('digest') : iconFor('macro'))))));
+      return '<button type="button" class="sp-subsec' +
+        (f[0] === fam ? ' is-active' : '') +
+        '" data-hm-family="' + f[0] + '" title="' + esc(f[1]) +
+        ' — clique para focar · ✏️ muda o ícone">' + ic + '<span>' +
+        esc(f[1]) + '</span>' +
+        '<span class="hm-icon-edit" data-hm-icon="' + f[0] +
+        '" role="button" title="Mudar o ícone de ' + esc(f[1]) +
+        '" aria-label="Mudar o ícone de ' + esc(f[1]) + '">✏️</span>' +
+        '</button>';
+    }).join('');
+    ['home-manage-subsecs', 'sp-manage-subsecs'].forEach(function(id) {
+      var row = document.getElementById(id);
+      if (row) row.innerHTML = html;
+    });
+    // both bodies carry the active family (the shared CSS filter)
+    document.querySelectorAll('[data-hm-body]').forEach(function(b) {
+      b.setAttribute('data-subsec', fam);
+    });
+  }
+
+  function _bindTabs() {
+    ['home-manage-subsecs', 'sp-manage-subsecs'].forEach(function(id) {
+      var row = document.getElementById(id);
+      if (!row || row._pgTabsBound) return;
+      row._pgTabsBound = true;
+      row.addEventListener('click', function(e) {
+        // the ✏️ wins the click (the icon editor, not the tab switch)
+        var pen = e.target && e.target.closest
+          ? e.target.closest('[data-hm-icon]') : null;
+        if (pen) {
+          e.stopPropagation();
+          var sec = pen.getAttribute('data-hm-icon');
+          var cur = iconFor(sec);
+          var next = (window.prompt('Emoji para a seção (uma edição ' +
+            'muda em todos os lugares — o Painel, as abas do 🔧 e o ' +
+            'painel lateral):', cur) || '').trim();
+          if (!next || next === cur) return;
+          st.icons[sec] = next.slice(0, 8);
+          fetch('/api/webui/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 'painel.icons': st.icons })
+          }).then(function(r) { return r.ok ? r.json() : null; })
+            .then(function() {
+              msg('✅ Ícone salvo');
+              window._pnlIcons = Object.assign(
+                {}, _HM_ICON_DEFAULTS, st.icons);
+              render();          // the section headers re-render
+              _paintTabs();
+              refreshPainel();   // the page's own headers follow
+            })
+            .catch(function() { msg('⚠️ Falha ao salvar o ícone'); });
+          return;
+        }
+        var ch = e.target && e.target.closest
+          ? e.target.closest('.sp-subsec') : null;
+        if (!ch) return;
+        _panelSubsec = ch.getAttribute('data-hm-family');
+        _paintTabs();
+      });
+    });
+    _paintTabs();
+  }
+
+  function buildPanelChips() { _bindTabs(); }
 
   // ── state loaders ─────────────────────────────────────────────────────
   function loadState(cb) {
@@ -22801,6 +23494,15 @@ function initHomeManage(fromPanel) {
         if (j && j.values && typeof j.values === 'object') {
           Object.keys(j.values).forEach(function(k) { vals[k] = j.values[k]; });
         }
+        // [v2.2.0.6] THE SECTION ICONS — one editable vocabulary
+        // (painel.icons over the defaults); the tabs, the section
+        // headers AND the page's own family headers read it.
+        st.icons = (vals['painel.icons']
+                    && typeof vals['painel.icons'] === 'object')
+          ? vals['painel.icons'] : {};
+        window._pnlIcons = Object.assign(
+          {}, { macro: '📈', ticker: '📊', ranking: '🃏', star: '⭐',
+                alert: '⚠️', watch: '🔎', digest: '🕰️' }, st.icons);
         // [v2.1.0] THE GRID — the saved flat layout is the widget truth;
         // the three legacy lists are the SEED fallback (the server
         // resolves them when painel.layout is unset — the resolved
@@ -23490,6 +24192,9 @@ function initHomeManage(fromPanel) {
         if (e.target === d && downOnDialog) d.close();
       });
     }
+    // [v2.2.0.6] a deep link (the ⭐ table's Gerenciar button) also
+    // switches the TAB — the body filters one family at a time now.
+    if (sec) _panelSubsec = sec;
     loadState(function() {
       render();
       if (sec) {
@@ -23758,6 +24463,9 @@ function initApp() {
     // guard no-ops on every HTMX settle after the first; the panel
     // itself lives in base.html, so it never re-renders).
     initSidePanel();
+    // [v2.2.0.6] the per-page KPI grid system (the 🔧 Gerenciar Grid
+    // button + the shared modal + the gestures) — idempotent per load.
+    PageGrids.init();
     // [v1.21] Carteira page (idempotent — the _booted guard no-ops
     // everywhere but /webui/carteira).
     initCarteiraPage();
@@ -23786,6 +24494,10 @@ function initApp() {
   // [v2.2.0.3] THE SIDE PANEL (base.html — every page): the ⚙️
   // topbar door + the four sections (sync · global · manage · log).
   initSidePanel();
+  // [v2.2.0.6] the per-page KPI grid system — the DIRECT full-page
+  // load twin (the afterSettle block above covers the HTMX swaps; the
+  // view registry resets on both paths).
+  PageGrids.init();
   // [v1.21] Carteira — direct full-page load (the /webui/carteira page
   // is server-rendered; the loader no-ops on every other page) + the
   // Painel's carteira widget + the company page's ⭐ watch button.

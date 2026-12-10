@@ -78,10 +78,16 @@ class TestSgsPreflightCheck:
         assert c["status"] == "warn"
         assert "AGENT_SGS_TRANSPORT=auto" in (c.get("hint") or "")
 
-    def test_legacy_pinned_after_the_sunset_is_a_fail(self, sgs_check,
-                                                       monkeypatch):
+    def test_legacy_pinned_after_the_sunset_stays_a_warn(self, sgs_check,
+                                                          monkeypatch):
         import data_sources.bcb.sgs.catalog as cat
         import data_sources.bcb.sgs.fetcher as fetcher
+        # [v2.2.0.6] openai F5 — the January 15 SOAP sunset does NOT
+        # declare the BCData REST facade dead (this project never spoke
+        # SOAP; BCData has no announced sunset). The old FAIL was an
+        # unsupported conclusion: a pinned legacy after the sunset stays
+        # a WARN with the honest reading until BCB announces BCData's
+        # own retirement (the ROADMAP owns that future contract).
         # The calendar flips past BOTH dates — the check reads the
         # constants fresh on every call (catalog is the source of
         # truth; the fetcher's own import needs the twin).
@@ -90,7 +96,8 @@ class TestSgsPreflightCheck:
         monkeypatch.setattr(fetcher, "ODATA_LIVE_DATE", "2000-01-01")
         monkeypatch.setenv("AGENT_SGS_TRANSPORT", "legacy")
         c = self._check()
-        assert c["status"] == "fail"
+        assert c["status"] == "warn"
+        assert "SEM prazo anunciado" in c["detail"]
 
     def test_odata_pinned_pre_live_warns_with_the_date(self, sgs_check,
                                                         monkeypatch):

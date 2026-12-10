@@ -189,10 +189,13 @@ def _pristine_portfolio_singletons():
     # The settings singleton — same class of state (the reload
     # identity heals per-test, but the reset makes it deterministic
     # from the first read, exactly like the portfolio one above).
+    # [v2.2.0.6] _load_failed rides the reset (deepseek 2: a corrupt-
+    # file latch from one test must not block the next test's saves).
     import webui.services.settings as stmod
     stmod._settings_service._values = {}
     stmod._settings_service._loaded_mtime = None
     stmod._settings_service._loaded_path = None
+    stmod._settings_service._load_failed = False
     # The perf module's TTL caches — key-collision-prone across tests
     # that share (ticker, window) shapes (the [v2.0.14] docstring's own
     # warning, generalized to the suite: 120s TTL spans ~6 tests).
