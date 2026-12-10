@@ -28,6 +28,7 @@ underscore ids):
   GET /webui/company/{ticker}/{tab}                  → tab (slug or legacy id)
   GET /webui/company/{ticker}/{tab}/{sub}           → tab + subtab
   GET /webui/mercado[/{family}[/{sub}]]             → family + subtab
+  GET /webui/ticker[/{family}]                      → Ticker families [v2.2.0.9]
   GET /webui/macro[/{sub}]                           → macro subtab
   GET /webui/tools[/{tool}]                          → Ferramentas tool
   GET /webui/carteira[/usuario/{id}|/conta/{id}]    → carteira level
@@ -59,6 +60,7 @@ from webui.nav import (
     mercado_family_from_slug,
     mercado_sub_from_slug,
     nav_tabs,
+    ticker_family_from_slug,
     tool_from_slug,
 )
 from webui.services.settings import UI_ACCENTS, settings_service
@@ -311,6 +313,45 @@ def mercado_sub_page(request: Request, family: str, sub: str):
         request, "pages/mercado.html",
         _ctx(request, active_tab="mercado", mercado_family=fam["id"],
              mercado_sub=sub_entry["id"]),
+    )
+
+
+@router.get("/ticker", response_class=HTMLResponse)
+def ticker_page(request: Request):
+    """[v2.2.0.9] 🏷️ Ticker page — the market's instruments, by category.
+
+    The user's ask (a new Main tab "Ticker" with sub-tabs Ações, BDR,
+    ETF and FII, each with the intro box, the ranking-card grid and the
+    complete company listing — plus a catalog search pane). The shell
+    follows the mercado page's family-pill pattern; this route renders
+    the landing (Ações — the biggest universe). Data: GET
+    /api/webui/ticker/section/{category} (webui/services/tickers.py —
+    EOD cotahist only, NO live quotes on this page by design; the
+    busca pane rides /api/webui/ticker/filters + /search over the B3
+    instruments.db). app.js boots the panes (initTickerPage).
+    """
+    return templates.TemplateResponse(
+        request, "pages/ticker.html",
+        _ctx(request, active_tab="ticker", ticker_family="acoes"),
+    )
+
+
+@router.get("/ticker/{family}", response_class=HTMLResponse)
+def ticker_family_page(request: Request, family: str):
+    """[v2.2.0.9] Ticker family deep link — /webui/ticker/bdr, /webui/
+    ticker/busca …
+
+    Unknown family → /webui/ticker (a typo must land somewhere
+    usable, never a 404 — the mercado route's own convention). The
+    families' slugs ARE the ids (nav.py's TICKER_FAMILIES), so there
+    are no legacy aliases to 302.
+    """
+    fam = ticker_family_from_slug(family)
+    if not fam:
+        return RedirectResponse(url="/webui/ticker", status_code=302)
+    return templates.TemplateResponse(
+        request, "pages/ticker.html",
+        _ctx(request, active_tab="ticker", ticker_family=fam),
     )
 
 

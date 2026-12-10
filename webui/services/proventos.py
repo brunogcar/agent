@@ -370,18 +370,46 @@ def _split_adjusted_rate(ticker: str, ex_date: str | None,
 # yield twin); nothing else sampled by quarter.
 
 
+def _data_root_key() -> str:
+    """[v2.2.0.9] G15 — THE ROOT IN THE EVENTS-CACHE IDENTITY (the
+    root-isolation sweep): the per-ticker events cache and the
+    b3-dividends self-heal flags below were keyed by ticker alone, so
+    a long-lived ProventosService (the module-level singletons the
+    Carteira join — portfolio_provents._prov_svc — and the Painel's
+    two proventos cards — home._PROV_SERVICE — ride) kept serving the
+    PREVIOUS root's cached events, and never re-healed its own
+    data-less tickers, for the TTL's remainder after a data-root
+    switch. The resolved data root — the ONE catalog chain every
+    data_source rides (imported from data_sources._base.catalog, never
+    core.config directly: the §9 spinoff boundary keeps its import
+    inventory) — joins every key: a different root is a cache miss,
+    never a cross-root hit. The same contract portfolio_provents.py's
+    v2.2.0.8 module caches (_RECV12_CACHE / _ADJ_CACHE) already carry."""
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        return str(resolve_data_root()[0])
+    except Exception:
+        return ""
+
+
 class ProventosService:
     """Proventos data service — dividends.db + (optional) cotahist + DVA."""
 
     def __init__(self) -> None:
-        # ticker → (fetched_at_monotonic, events list)
+        # (data root, ticker) → (fetched_at_monotonic, events list)
         # [v2.1.10] the entry carries the OFFLINE flag (claude 2 — see
-        # _events' cache-read rule).
-        self._events_cache: dict[str, tuple[float, list[dict], bool]] = {}
+        # _events' cache-read rule). [v2.2.0.9] G15 — the resolved
+        # data root rides the key (a root switch is a miss, never the
+        # previous root's cached events — see _data_root_key above).
+        self._events_cache: dict[tuple[str, str],
+                                 tuple[float, list[dict], bool]] = {}
         # [v1.28.6 fix 1] tickers whose b3-dividends self-heal already ran
         # (one network attempt per ticker per process — a data-less ticker
-        # must not re-fire on every visit).
-        self._selfheal_tried: dict[str, bool] = {}
+        # must not re-fire on every visit). [v2.2.0.9] G15 — the flag is
+        # (data root, ticker)-scoped: the verdict belongs to the root it
+        # healed, so a data-root switch re-arms the heal for the new
+        # root's own data-less tickers.
+        self._selfheal_tried: dict[tuple[str, str], bool] = {}
 
     # ── shared: price map (cotahist, graceful) ──────────────────────────────
 
@@ -442,7 +470,13 @@ class ProventosService:
         per-ticker page loads keep the self-heal.
         """
         tk = ticker.upper()
-        hit = self._events_cache.get(tk)
+        # [v2.2.0.9] G15 — THE RESOLVED ROOT JOINS EVERY KEY (see
+        # _data_root_key): the cache read, the self-heal verdict and
+        # the write all speak (root, ticker), so a long-lived service
+        # never serves the previous root's events — and a root switch
+        # re-arms its own tickers' heal — after the data root moves.
+        key = (_data_root_key(), tk)
+        hit = self._events_cache.get(key)
         if hit and time.monotonic() - hit[0] < _EVENTS_TTL:
             # [v2.1.10] claude 2 — an OFFLINE-EMPTY result never blocks
             # the self-heal path: the Painel grid (offline=True) cached
@@ -465,8 +499,8 @@ class ProventosService:
             and os.environ.get("CVM_SKIP_SYNC") != "1"
             and "PYTEST_CURRENT_TEST" not in os.environ
         )
-        if not events and _heal_allowed and not self._selfheal_tried.get(tk):
-            self._selfheal_tried[tk] = True
+        if not events and _heal_allowed and not self._selfheal_tried.get(key):
+            self._selfheal_tried[key] = True
             try:
                 from data_sources.b3.dividends.sync_engine import sync as _b3div
                 res = _b3div(ticker=tk, force=False)
@@ -479,7 +513,7 @@ class ProventosService:
         # (the self-heal path re-reads on the next call); everything
         # else caches under the same 60s TTL.
         if events or not offline:
-            self._events_cache[tk] = (time.monotonic(), events, offline)
+            self._events_cache[key] = (time.monotonic(), events, offline)
         return events
 
     # [v2.1.14] deepseek 2 — the composition disclosure the combined

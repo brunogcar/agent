@@ -335,11 +335,16 @@ class TestV2207UiPins:
         # applyGrid, never its own gridRow write.
         assert self.JS.count("(p.row + 1)") >= 1
         # the LIVE drag preview ([v2.2.0.8] via _live — a COPY, never a
-        # direct _layouts write) + the drop commits through the gate
-        assert "_live = { key: _drag.key, entries: entries }" in self.JS
-        assert "_live = { key: _rs.key, entries: _rs.entries }" in self.JS
+        # direct _layouts write) + the drop commits through the gate.
+        # [v2.2.0.9] G3 — the preview carries the gesture's gid and
+        # the drop commits only its OWN preview + the dragged card's
+        # dirty id (G2)
+        assert "_live = { key: _drag.key, entries: entries, gid: _drag.gid };" \
+            in self.JS
+        assert "_live = { key: _rs.key, entries: _rs.entries, gid: _rs.gid };" \
+            in self.JS
         assert "_drag.dropped = true" in self.JS
-        assert "setEntries(d.key, entries)" in self.JS
+        assert "setEntries(d.key, entries, [d.id])" in self.JS
         # U4 — the pitch counts the gap
         assert "ROW_H + GAP" in self.JS
         # U3 — the load gate (pending until the settings GET lands)

@@ -50,6 +50,12 @@ TABS: list[dict[str, str]] = [
      "icon": "💼", "key": "nav.carteira"},
     {"id": "mercado", "href": "/webui/mercado",
      "icon": "📈", "key": "nav.mercado"},
+    # [v2.2.0.9] 🏷️ Ticker — the Painel's ranking cards + the complete
+    # per-category listings (Ações / BDR / ETF / FII) + the B3
+    # Instruments.db search (right after Mercado, the same market data
+    # neighborhood; EOD only — the page never touches the live chain).
+    {"id": "ticker", "href": "/webui/ticker",
+     "icon": "🏷️", "key": "nav.ticker"},
     {"id": "macro", "href": "/webui/macro",
      "icon": "🌎", "key": "nav.macro"},
     {"id": "tools", "href": "/webui/tools",
@@ -77,7 +83,10 @@ def default_tab_ids() -> list[str]:
     owns both surfaces now); the full catalog above still answers for
     stored lists that name them.
     """
-    return ["dashboard", "carteira", "mercado", "macro", "tools"]
+    # [v2.2.0.9] ticker joins (right after mercado, its market-data
+    # neighbor — the 🏷️ page's families mirror mercado's shell).
+    return ["dashboard", "carteira", "mercado", "ticker", "macro",
+            "tools"]
 
 
 def nav_tabs(active_tab: str, configured: list[str] | None = None) -> list[dict]:
@@ -266,6 +275,14 @@ MERCADO_FAMILIES: list[dict] = [
      ]},
 ]
 
+# [v2.2.0.9] Ticker page families (ticker.html) — a plain id list: the
+# slug IS the id (no label-folding needed — acoes/bdr/etf/fii/busca
+# are already accent-free lowercase ASCII). The four category families
+# (Ações / BDR / ETF / FII — the Painel's ranking cards + the complete
+# per-category listing, EOD only) + the 🔍 Busca pane (the B3
+# Instruments.db catalog search by MktNm / SctyCtgyNm / SgmtNm).
+TICKER_FAMILIES: list[str] = ["acoes", "bdr", "etf", "fii", "busca"]
+
 # Macro page subtabs (macro.html).
 MACRO_SUBS: list[dict] = [
     {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
@@ -385,6 +402,20 @@ def tool_from_slug(slug: str) -> dict | None:
     s = slug.strip().lower()
     return (_TOOLS_BY_SLUG.get(s) or _TOOLS_BY_ID.get(s)
             or _TOOLS_BY_ID.get(s.replace("-", "_")))
+
+
+def ticker_family_from_slug(slug: str) -> str:
+    """[v2.2.0.9] URL slug → the Ticker page family (or "" when unknown).
+
+    The ticker families' slugs ARE the ids (TICKER_FAMILIES — no
+    label-folding needed), so the resolver is a membership check on the
+    lowercased/trimmed slug; "" lets the page route 302 to /webui/ticker
+    (a typo must land somewhere usable, never a 404).
+    """
+    if not slug:
+        return ""
+    s = slug.strip().lower()
+    return s if s in TICKER_FAMILIES else ""
 
 
 # [WebUI v2.0.2] nav_catalog — the slug catalogs as ONE JSON island for

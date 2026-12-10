@@ -746,15 +746,18 @@ def test_overview_memo_busts_on_a_settings_change(tmp_path, monkeypatch):
 
 
 def test_the_painel_page_renders_the_manage_button(client):
-    """dashboard.html carries the ⚙️ top-right button + the modal shell +
-    THE GRID slot ([v2.1.0] the three separate sets' slots became ONE
-    #home-grid — the flat painel.layout renderer's container)."""
+    """dashboard.html carries THE GRID slot ([v2.1.0] the three separate
+    sets' slots became ONE #home-grid — the flat painel.layout renderer's
+    container). [v2.2.0.9] the header 🔧 is RETIRED (the user's ask — 🔧
+    Gerenciar Painel already lives in the ⚙️ right panel's rail; the
+    Painel has no page grids, so 🧩 hides there too)."""
     r = client.get("/webui")
     assert r.status_code == 200
     html = r.text
-    assert 'id="home-manage-btn"' in html
-    # [v2.2.0.7] the manager modal is retired — the 🔧 opens the panel
-    assert '>🔧</button>' in html
+    # [v2.2.0.9] the header 🔧 button is gone — the panel's rail is the
+    # only door (the ⭐ table's data-hm-open doors keep working)
+    assert 'id="home-manage-btn"' not in html
+    assert '>🔧</button>' not in html
     assert "home-head-row" in html
     # [v2.1.0] ONE grid — the three legacy slots are gone
     assert 'id="home-grid"' in html
@@ -825,7 +828,10 @@ def test_observados_row_carries_setor_and_day_range(tmp_path, monkeypatch):
                                                             38.45, 40.87]}]})
     from webui.services.portfolio import PortfolioService
     s = PortfolioService()
-    monkeypatch.setattr(s, "_spawn_meta_refresh", lambda ticker: None)
+    # [v2.2.0.9] G14 — the sequencer passes its pinned origin_path into
+    # the spawn; the no-op stub tolerates it.
+    monkeypatch.setattr(s, "_spawn_meta_refresh",
+                        lambda ticker, _origin_path=None: None)
     assert s.add_watch({"ticker": "PETR4"})["ok"]
 
     # the cadastro's cached meta — the sector the row must now ship
@@ -863,7 +869,10 @@ def test_observados_sector_degrades_to_none(tmp_path, monkeypatch):
                         lambda tk: {"status": "ok", "symbols": []})
     from webui.services.portfolio import PortfolioService
     s = PortfolioService()
-    monkeypatch.setattr(s, "_spawn_meta_refresh", lambda ticker: None)
+    # [v2.2.0.9] G14 — the sequencer passes its pinned origin_path into
+    # the spawn; the no-op stub tolerates it.
+    monkeypatch.setattr(s, "_spawn_meta_refresh",
+                        lambda ticker, _origin_path=None: None)
     assert s.add_watch({"ticker": "VALE3"})["ok"]
     obs = s.overview()["tickers"][0]
     assert obs["sector"] is None
@@ -895,7 +904,10 @@ def test_observados_and_positions_carry_the_pill(tmp_path, monkeypatch):
                                                  "low_52": 30.5}]})
     from webui.services.portfolio import PortfolioService
     s = PortfolioService()
-    monkeypatch.setattr(s, "_spawn_meta_refresh", lambda ticker: None)
+    # [v2.2.0.9] G14 — the sequencer passes its pinned origin_path into
+    # the spawn; the no-op stub tolerates it.
+    monkeypatch.setattr(s, "_spawn_meta_refresh",
+                        lambda ticker, _origin_path=None: None)
     assert s.add_watch({"ticker": "PETR4"})["ok"]
 
     ov = s.overview()

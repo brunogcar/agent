@@ -763,8 +763,12 @@ def test_backfill_targets_incomplete_meta(tmp_path, monkeypatch):
     monkeypatch.setattr(pfmod, "_quotes_for", _fake_quotes_factory({}, {}))
     svc = PortfolioService()
     # Two incomplete tickers + one complete — record the spawn calls.
+    # [v2.2.0.9] G14 — the sequencer passes its PINNED origin_path into
+    # the spawn (the recorder takes it, keeps only the ticker).
     calls: list[str] = []
-    monkeypatch.setattr(svc, "_spawn_meta_refresh", calls.append)
+    monkeypatch.setattr(
+        svc, "_spawn_meta_refresh",
+        lambda tk, _origin_path=None: calls.append(tk))
     svc._store["tickers"] = {
         "KLBN4": {"name": "Klabin", "sector": "", "updated_at": ""},
         "MBRF3": {"name": "", "sector": "", "updated_at": ""},

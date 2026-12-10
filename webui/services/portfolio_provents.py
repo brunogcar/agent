@@ -57,7 +57,11 @@ from webui.services._fmt import (
 _MAX_EVENT_ROWS = 300          # the events table cap (newest first)
 
 # Module-level ProventosService (its per-ticker events cache is the
-# same 60s TTL the Proventos tab rides).
+# same 60s TTL the Proventos tab rides). [v2.2.0.9] G15 — the
+# singleton SURVIVES the round because the fix lives in the service:
+# ProventosService._events_cache/_selfheal_tried are keyed by
+# (resolved data root, ticker), so this long-lived instance can never
+# serve the previous root's events after a data-root switch.
 _prov_svc = None
 
 
@@ -886,7 +890,14 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
     """
     import time as _time
     now = _time.monotonic()
-    hit = _ADJ_CACHE.get(_data_root_key() + "|" + scope)
+    # [v2.2.0.9] G16 — THE ROOT CAPTURED ONCE (the _RECV12_CACHE
+    # pattern, mirrored): the lookup and the publish each recomputed
+    # _data_root_key() on their own, so a data-root switch MID-
+    # computation published root A's snapshot under root B's identity
+    # (the TTL then served the wrong root's walk for 60s). One key,
+    # read AND written — the root cannot move under it.
+    cache_key = _data_root_key() + "|" + scope
+    hit = _ADJ_CACHE.get(cache_key)
     if hit and now - hit[0] < _ADJ_TTL:
         return hit[1]
     svc = portfolio_service()
@@ -1044,7 +1055,7 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
                        "cost": cost,
                        "recv_net": round(recv, 2), "pm_adj": pm_adj,
                        "yoc_adj": yoc_adj}
-    _ADJ_CACHE[_data_root_key() + "|" + scope] = (_time.monotonic(), out)
+    _ADJ_CACHE[cache_key] = (_time.monotonic(), out)
     return out
 
 

@@ -24,6 +24,15 @@ import sqlite3
 from tests.webui.conftest import APP_JS, PETR, _bridge, _seed_b3_events, fake_ddm
 
 
+def _ev_key(ticker: str) -> tuple[str, str]:
+    """[v2.2.0.9] G15 — the events cache key is (resolved data root,
+    ticker): the seeding sites below speak the SAME key
+    ProventosService._events reads (a root switch is a miss, never a
+    cross-root hit)."""
+    from webui.services.proventos import _data_root_key
+    return (_data_root_key(), ticker)
+
+
 # ══════════════════════════════════════════════════════════════════════════
 # FROM test_proventos.py
 # ══════════════════════════════════════════════════════════════════════════
@@ -481,7 +490,7 @@ def test_ttm_excludes_future_ex_dates():
     ]
     for e in events:
         e["pay_date"] = e["ex_date"]
-    svc._events_cache["TEST4"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("TEST4")] = (_t.monotonic(), events)
     res = svc.overview("TEST4")
     by_label = {k["label"]: k for k in res["kpis"]}
     # 0.10 only — the future 5.00 never enters the trailing total
@@ -506,7 +515,7 @@ def test_ttm_demands_a_real_ex_date():
     ]
     for e in events:
         e["event_date"] = e["ex_date"] or e["pay_date"]
-    svc._events_cache["TEST9"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("TEST9")] = (_t.monotonic(), events)
     res = svc.overview("TEST9")
     by_label = {k["label"]: k for k in res["kpis"]}
     assert by_label["Proventos 12M (data-ex)"]["value"] == "R$ 0,10"
@@ -530,7 +539,7 @@ def test_mensal_year_selector_payload():
         _prov_event(f"{y}-08-10", f"{y}-08-20", 2.0, "JCP"),
         _prov_event(f"{y-1}-05-10", f"{y-1}-05-20", 3.0),
     ]
-    svc._events_cache["TEST9"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("TEST9")] = (_t.monotonic(), events)
     # a dense price series (one close per event month — the monthly
     # yield reads the last close ≤ each month's END)
     _pm = [
@@ -583,7 +592,7 @@ def test_anual_yoy_compares_with_the_previous_calendar_year():
     year = date.today().year + 3
     events = [_prov_event(f"{y}-06-01", f"{y}-06-30", float(yi))
               for yi, y in enumerate((year - 2, year - 1, year), 1)]
-    svc._events_cache["TEST4"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("TEST4")] = (_t.monotonic(), events)
     svc._price_map = lambda *a, **k: ([], [])
     res = svc.anual("TEST4")
     tbl = res["sections"][0]
@@ -610,7 +619,7 @@ def test_anual_current_year_is_parcial_with_no_yoy():
     events = [_prov_event(f"{y}-06-01", f"{y}-06-30", float(yi))
               for yi, y in enumerate(
                   (today.year - 2, today.year - 1, today.year), 1)]
-    svc._events_cache["TEST4P"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("TEST4P")] = (_t.monotonic(), events)
     svc._price_map = lambda *a, **k: ([], [])
     tbl = svc.anual("TEST4P")["sections"][0]
     by_year = {r[0]: r for r in tbl["rows"]}
@@ -629,7 +638,7 @@ def test_5a_average_labels_the_event_bearing_years():
     year = date.today().year + 1
     events = [_prov_event(f"{y}-06-01", f"{y}-06-30", 1.0)
               for y in (year - 3, year - 2, year - 1)]
-    svc._events_cache["TEST9"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("TEST9")] = (_t.monotonic(), events)
     res = svc.overview("TEST9")
     by_label = {k["label"]: k for k in res["kpis"]}
     card = by_label["Média dos Anos com Eventos (5A)"]
@@ -657,7 +666,7 @@ def test_last_paid_event_is_chosen_by_payment_date():
     ]
     for e in events:
         e["event_date"] = e["ex_date"]
-    svc._events_cache["TEST9"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("TEST9")] = (_t.monotonic(), events)
     res = svc.overview("TEST9")
     sec = next(s for s in res["sections"]
                if s.get("type") == "two_column"
@@ -683,7 +692,7 @@ def test_anual_tables_read_newest_first():
     year = date.today().year + 1
     events = [_prov_event(f"{y}-06-01", f"{y}-06-30", float(yi))
               for yi, y in enumerate((year - 2, year - 1, year), 1)]
-    svc._events_cache["TEST4"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("TEST4")] = (_t.monotonic(), events)
     svc._price_map = lambda *a, **k: ([], [])
     res = svc.anual("TEST4")
     tbl = res["sections"][0]
@@ -773,7 +782,7 @@ def test_v210_mensal_raw_fields_and_the_restored_overview_charts():
         _prov_event(f"{y}-08-10", f"{y}-08-20", 2.0, "JCP"),
         _prov_event(f"{y-1}-05-10", f"{y-1}-05-20", 3.0),
     ]
-    svc._events_cache["TEST9"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("TEST9")] = (_t.monotonic(), events)
     # a dense price series (one close per event month — the monthly
     # yield reads the last close ≤ each month's END)
     _pm = [
@@ -892,7 +901,7 @@ def test_v211_overview_chart_order_and_the_pay_date_seasonality():
         _prov_event(f"{y-1}-08-10", f"{y-1}-08-20", 4.0),
         _prov_event(f"{y-1}-05-10", f"{y-1}-06-15", 1.0),
     ]
-    svc._events_cache["TEST10"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("TEST10")] = (_t.monotonic(), events)
     # a price map with month-end closes so the monthly yield renders
     svc._price_map = lambda *a, **k: (
         [f"{y-1}-05-30", f"{y-1}-08-30", f"{y-1}-12-31",
@@ -954,7 +963,7 @@ def test_v212_overview_seasonality_reads_the_r_value(monkeypatch):
         _prov_event(f"{y}-08-10", f"{y}-08-20", 1.0),
         _prov_event(f"{y-1}-08-10", f"{y-1}-08-20", 4.0),
     ]
-    svc._events_cache["TEST12"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("TEST12")] = (_t.monotonic(), events)
     svc._price_map = lambda *a, **k: (
         [f"{y-1}-12-31", f"{y}-03-31", f"{y}-06-30", f"{y}-09-30"],
         [100.0, 100.0, 100.0, 100.0])
@@ -1006,7 +1015,7 @@ def test_v212_mensal_history_value_twin(monkeypatch):
         _prov_event(f"{y}-08-10", f"{y}-08-20", 2.0, "JCP"),
         _prov_event(f"{y-1}-05-10", f"{y-1}-05-20", 3.0),
     ]
-    svc._events_cache["TEST13"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("TEST13")] = (_t.monotonic(), events)
     svc._price_map = lambda *a, **k: ([], [])
     # 2.000.000 ações on every date EXCEPT the oldest month's ex-date
     # (that month rides a None — an honest gap, never a fake zero)
@@ -1056,7 +1065,7 @@ def test_v212_mensal_history_value_fallback_without_shares():
     from datetime import date as _d
     y = _d.today().year
     svc = ProventosService()
-    svc._events_cache["TEST14"] = (_t.monotonic(), [
+    svc._events_cache[_ev_key("TEST14")] = (_t.monotonic(), [
         _prov_event(f"{y}-02-10", f"{y}-02-20", 1.0),
     ])
     svc._price_map = lambda *a, **k: ([], [])
@@ -1083,7 +1092,7 @@ def test_v211_mensal_history_payload():
         _prov_event(f"{y}-08-10", f"{y}-08-20", 2.0, "JCP"),
         _prov_event(f"{y-1}-05-10", f"{y-1}-05-20", 3.0),
     ]
-    svc._events_cache["TEST11"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("TEST11")] = (_t.monotonic(), events)
     svc._price_map = lambda *a, **k: ([], [])
 
     res = svc.mensal("TEST11")
@@ -1807,7 +1816,7 @@ def test_v2114_anual_reads_the_split_adjusted_totals(tmp_path, monkeypatch):
     events = [_prov_event(f"{year - 2}-03-10", f"{year - 2}-03-30", 1.0),
               _prov_event(f"{year - 2}-09-10", f"{year - 2}-09-30", 1.0),
               _prov_event(f"{year - 1}-09-10", f"{year - 1}-09-30", 1.0)]
-    svc._events_cache["SPLT4"] = (_t.monotonic(), events)
+    svc._events_cache[_ev_key("SPLT4")] = (_t.monotonic(), events)
     svc._price_map = lambda *a, **k: ([], [])
     res = svc.anual("SPLT4")
     tbl = res["sections"][0]
@@ -1848,7 +1857,7 @@ def test_v2114_rest_excluded_from_ttm_income_and_payout(monkeypatch):
                          (today - timedelta(days=70)).isoformat(), 1.00)
     for e in (rest_ev, div_ev):
         e["event_date"] = e["ex_date"]
-    svc._events_cache["RSTT4"] = (_t.monotonic(), [rest_ev, div_ev])
+    svc._events_cache[_ev_key("RSTT4")] = (_t.monotonic(), [rest_ev, div_ev])
     svc._price_map = lambda *a, **k: ([], [])
     monkeypatch.setattr(
         "skills.cvm.calculations.engines.price.price_at",

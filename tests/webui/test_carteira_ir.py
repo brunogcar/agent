@@ -78,7 +78,10 @@ def svc(tmp_path, monkeypatch):
                         lambda tickers: {"status": "ok", "session_date":
                                          "2026-11-21", "symbols": []})
     s = PortfolioService()
-    monkeypatch.setattr(s, "_spawn_meta_refresh", lambda ticker: None)
+    # [v2.2.0.9] G14 — the sequencer passes its pinned origin_path into
+    # the spawn; the no-op stub tolerates it.
+    monkeypatch.setattr(s, "_spawn_meta_refresh",
+                        lambda ticker, _origin_path=None: None)
     # ir_report reads the module singleton — point it at OUR store.
     monkeypatch.setattr(pfmod, "_portfolio_service", s)
     return s

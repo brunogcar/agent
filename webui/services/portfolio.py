@@ -208,6 +208,9 @@ _WATCH_TITLES: dict[str, str] = dict(_WATCH_COLUMNS)
 
 # [v2.0.19] The ⭐ fundamentals memo (watch_fundamentals) — keyed by
 # the watchlist tuple (an add/remove changes the key), 15-min TTL.
+# [v2.2.0.9] G17 — the resolved data root PREFIXES the key (see
+# _data_root_key): the ratios walk reads the root's own statement
+# DBs, so a root switch is a miss, never the previous root's map.
 _FUND_MEMO: dict[tuple, tuple[float, dict]] = {}
 _FUND_TTL = 900.0
 # [v2.1.13.1] THE FINANCEIRO-TTM FALLBACK'S OWN MEMO — the user's
@@ -220,7 +223,8 @@ _FUND_TTL = 900.0
 # QUARTERLY; a per-ticker 24h memo is generous by an order of
 # magnitude, and a failed compute still caches as {} so a broken
 # ticker can't re-fire the walk every load either.
-_FIN_TTM_MEMO: dict[str, tuple[float, dict]] = {}
+# [v2.2.0.9] G17 — (root, ticker) keys, same contract as _FUND_MEMO.
+_FIN_TTM_MEMO: dict[tuple, tuple[float, dict]] = {}
 _FIN_TTM_TTL = 86400.0
 
 
@@ -247,6 +251,22 @@ def _portfolio_path() -> Path:
     and default settings, silently — the worst fork of them all)."""
     from data_sources._base.catalog import data_file
     return data_file("webui_portfolio.json")
+
+
+def _data_root_key() -> str:
+    """[v2.2.0.9] G17 — THE ROOT IN THE MEMO KEYS (the root-isolation
+    sweep; the same contract portfolio_provents.py's v2.2.0.8 module
+    caches ride): the ⭐ fundamentals memo and the Financeiro-TTM
+    fallback memo below are MODULE-level and were keyed by
+    watchlist/ticker alone, so after a data-root switch the previous
+    root's ratios kept serving until their own TTLs expired (24h for
+    the TTM rows). The resolved store path — the ONE catalog chain —
+    prefixes every key: a different root is a miss, never a
+    cross-root hit."""
+    try:
+        return str(_portfolio_path())
+    except Exception:
+        return ""
 
 
 def _empty_store() -> dict[str, Any]:
@@ -879,7 +899,12 @@ class PortfolioService:
         # mutation/reload invalidates it with the same guarantee.
         self._live_eligible_cache: tuple[int, frozenset] | None = None
         # Background ticker-metadata refreshes (dedup in-flight).
-        self._meta_inflight: set[str] = set()
+        # [v2.2.0.9] G14 — the dedup key is (owned root path, ticker):
+        # a worker pinned to root A must not suppress a LEGITIMATE
+        # worker for the same ticker under root B (the ticker-keyed
+        # set crossed roots — a data-root switch mid-backfill could
+        # drop the new root's own fetch).
+        self._meta_inflight: set[tuple[str, str]] = set()
         # [v1.22.1] The inflight check-then-add raced: _ensure_ticker_meta
         # runs under the MAIN lock but refresh_ticker spawns OUTSIDE it —
         # two concurrent calls could both see "not inflight" and fetch
@@ -1069,7 +1094,14 @@ class PortfolioService:
                     return
                 if _portfolio_path() != origin_path:
                     return                    # the root changed — stop
-                self._spawn_meta_refresh(tk)
+                # [v2.2.0.9] G14 — THE PINNED ROOT RIDES INTO THE
+                # WORKER: the spawn used to re-resolve _portfolio_path()
+                # itself, leaving a TOCTOU window (the root could move
+                # between the check above and the worker's capture —
+                # the worker then ran under the NEW root for the OLD
+                # store's list, invisible to every guard). The worker
+                # now owns EXACTLY the path this check verified.
+                self._spawn_meta_refresh(tk, origin_path)
 
         threading.Thread(target=_sequencer, daemon=True,
                          name="portfolio-meta-backfill").start()
@@ -1445,7 +1477,8 @@ class PortfolioService:
                                     "updated_at": _now_iso()}
         self._spawn_meta_refresh(ticker)
 
-    def _spawn_meta_refresh(self, ticker: str) -> None:
+    def _spawn_meta_refresh(self, ticker: str,
+                            origin_path: Path | None = None) -> None:
         """Background FCA/CAD metadata fetch (deduped, daemon thread).
 
         [v2.2.0.6] openai F10 + mimo's orphaned-worker theory — the
@@ -1454,12 +1487,31 @@ class PortfolioService:
         to run when the root moved underneath (an orphaned worker
         from a previous test/config can no longer write into a later
         generation's store — the wandering-flake class).
+
+        [v2.2.0.9] G14 — the caller's PINNED root: the backfill
+        sequencer passes the origin_path IT captured (before its
+        staggered sleeps), and the worker rides THAT exact path —
+        never re-resolving — so the TOCTOU window between the
+        sequencer's root check and this capture is closed (the root
+        could move in between and the worker would run under the NEW
+        root for the OLD store's ticker list, invisible to every
+        guard). Callers without a pin (the tx-path seeds, the manual
+        ↻ button) keep the [v2.2.0.6] behavior — the live root at
+        spawn time. The inflight dedup carries the same owned
+        identity — (root path, ticker) — so a worker pinned to root A
+        never suppresses a legitimate worker for the same ticker
+        under root B.
         """
-        with self._meta_lock:                    # [v1.22.1] atomic dedup
-            if ticker in self._meta_inflight:
+        if origin_path is None:
+            origin_path = _portfolio_path()     # [v2.2.0.6] owned root
+        with self._meta_lock:                  # [v1.22.1] atomic dedup
+            # [v2.2.0.9] G14 — the dedup key rides the OWNED root too
+            # (see the docstring: a cross-root suppression is a
+            # dropped fetch under the root that actually asked for it).
+            inflight_key = (str(origin_path), ticker)
+            if inflight_key in self._meta_inflight:
                 return
-            self._meta_inflight.add(ticker)
-        origin_path = _portfolio_path()         # [v2.2.0.6] owned root
+            self._meta_inflight.add(inflight_key)
 
         def _work() -> None:
             try:
@@ -1497,7 +1549,7 @@ class PortfolioService:
                       f"{traceback.format_exc()}")
             finally:
                 with self._meta_lock:            # [v1.22.1] matched discard
-                    self._meta_inflight.discard(ticker)
+                    self._meta_inflight.discard(inflight_key)
 
         threading.Thread(target=_work, daemon=True,
                          name=f"portfolio-meta-{ticker}").start()
@@ -5631,7 +5683,13 @@ class PortfolioService:
         watch = sorted({w.get("ticker") for w in snap.get("watchlist", [])
                         if w.get("ticker")})
         now = time.monotonic()
-        hit = _FUND_MEMO.get(tuple(watch))
+        # [v2.2.0.9] G17 — THE ROOT RIDES BOTH MEMO KEYS: captured ONCE
+        # here (the G16 lesson — a root switch mid-walk must not split
+        # the memo identity between its read and its write) and shared
+        # with _fin_ttm_ratios below; a different data root is a miss,
+        # never the previous root's map/TTM rows.
+        root_key = _data_root_key()
+        hit = _FUND_MEMO.get((root_key, tuple(watch)))
         if hit and now - hit[0] < _FUND_TTL:
             return hit[1]
         from webui.services._fmt import brl2 as _fbrl2, pct as _fpct
@@ -5664,8 +5722,11 @@ class PortfolioService:
             # failure/blank caches for 10 min (a transient engine
             # hiccup self-heals on the next load — a broken ticker
             # still can't re-fire the walk every single page).
+            # [v2.2.0.9] G17 — the key carries the root (captured by
+            # the enclosing watch_fundamentals): another root's TTM
+            # walk is its own memo entry.
             _now = time.monotonic()
-            _hit = _FIN_TTM_MEMO.get(tk)
+            _hit = _FIN_TTM_MEMO.get((root_key, tk))
             if _hit:
                 _ttl = _FIN_TTM_TTL if _hit[1] else 600.0
                 if _now - _hit[0] < _ttl:
@@ -5682,7 +5743,7 @@ class PortfolioService:
                            if periods else {})
             except Exception:
                 out = {}
-            _FIN_TTM_MEMO[tk] = (_now, out)
+            _FIN_TTM_MEMO[(root_key, tk)] = (_now, out)
             return out
 
         try:
@@ -5745,7 +5806,7 @@ class PortfolioService:
                     "signature": ",".join(watch)}
         payload = {"ok": True, "tickers": out,
                    "signature": ",".join(watch)}
-        _FUND_MEMO[tuple(watch)] = (time.monotonic(), payload)
+        _FUND_MEMO[(root_key, tuple(watch))] = (time.monotonic(), payload)
         return payload
 
     # ── the Carteira landing/user pages payload ──────────────────────────────

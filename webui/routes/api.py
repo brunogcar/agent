@@ -74,6 +74,13 @@ Routes:
         overview/evolucao; dividendos: overview/bdrs/empresas/
         calendario)
         [v1.12, v1.13, v1.14, v1.15, v1.16, v1.17, v1.18]
+  GET /api/webui/ticker/section/{category}     → 🏷️ Ticker category pane
+        (acoes/bdr/etf/fii — the four ranking cards + the complete
+        listing, EOD only) [v2.2.0.9]
+  GET /api/webui/ticker/filters                → the 🔍 Busca dropdowns
+        (instruments.db MktNm/SctyCtgyNm/SgmtNm distinct) [v2.2.0.9]
+  GET /api/webui/ticker/search?q=&mkt=&ctgy=&sgmt=&limit= → the
+        instruments catalog search [v2.2.0.9]
   GET /api/webui/company/{ticker}/candlestick?range=1A  → OHLCV + MAs (JSON)
   GET /api/webui/company/{ticker}/price-data → full price data (JSON)
   GET /api/webui/company/{ticker}/indicators → RSI/MACD/Stoch/OBV/ADX/CCI/W%R (JSON)
@@ -117,6 +124,7 @@ from webui.services.governance import GovernanceService
 from webui.services.ipe import IpeService
 from webui.services.comparison import ComparisonService
 from webui.services.screener import ScreenerService
+from webui.services.tickers import TickersService
 from webui.templating import templates
 # [v1.22] ONE ticker definition (webui/validators.py).
 from webui.validators import TICKER_PATTERN
@@ -142,6 +150,9 @@ _governance_service = _svc(GovernanceService)
 _ipe_service = _svc(IpeService)
 _comparison_service = _svc(ComparisonService)
 _screener_service = _svc(ScreenerService)
+# [v2.2.0.9] the 🏷️ Ticker page's data service (the registry singleton —
+# its 30s section memo is shared by every request).
+_tickers_service = _svc(TickersService)
 # [v2.1.7] the Ferramentas → Correlação tool (ativos × macro).
 from webui.services.correlacao import correlate as _correlate
 
@@ -684,6 +695,51 @@ def tools_correlacao(tickers: str = Query(""), window: int = Query(2)):
                       window=window)
     status = 400 if data.get("status") == "error" else 200
     return JSONResponse(data, status_code=status)
+
+
+# ── [v2.2.0.9] 🏷️ Ticker — the page's three dedicated endpoints (the
+# service never raises; every miss is a PT-BR payload, so the routes are
+# thin delegates — the dedicated-route pattern the tools endpoints use).
+@router.get("/ticker/section/{category}")
+def ticker_section(category: str):
+    """One category pane: the four ranking cards + the complete listing.
+
+    ``category`` ∈ {acoes, bdr, etf, fii} — the Painel's own universe
+    slices (bdi 2/12/14; BDR by the shared suffix predicate), EOD
+    cotahist only (every row ``live: False`` — the page's no-live
+    contract: hundreds of listed rows must never stress the quote
+    chain). Unknown categories → 404 PT-BR plain text (the mercado
+    sections endpoint's own convention — never reflected into HTML).
+    """
+    if category not in ("acoes", "bdr", "etf", "fii"):
+        return PlainTextResponse(
+            f"Categoria '{category}' não encontrada.", status_code=404
+        )
+    return JSONResponse(_tickers_service.section(category))
+
+
+@router.get("/ticker/filters")
+def ticker_filters():
+    """The 🔍 Busca pane's dropdowns — the instruments table's own
+    MktNm / SctyCtgyNm / SgmtNm distinct values (a missing DB answers
+    the empty sets + the PT-BR note naming the b3-api-instruments
+    source; the pane still renders its "(todos)" defaults)."""
+    return JSONResponse(_tickers_service.filters())
+
+
+@router.get("/ticker/search")
+def ticker_search(q: str = Query(""), mkt: str = Query(""),
+                  ctgy: str = Query(""), sgmt: str = Query(""),
+                  limit: int = Query(200)):
+    """The instruments catalog search — Instruments.db by ticker or
+    company name (LIKE, wildcards escaped) + the exact dropdown filters
+    (MktNm / SctyCtgyNm / SgmtNm), ORDER BY TckrSymb, ``limit`` clamped
+    1..200 server-side. Results can be more than companies — options,
+    forwards, every instrument the sync carried (the columns are
+    dynamic; the payload names the ones it answered). An empty q with
+    no filter answers the EMPTY rows (never a table dump)."""
+    return JSONResponse(_tickers_service.search(q=q, mkt=mkt, ctgy=ctgy,
+                                                 sgmt=sgmt, limit=limit))
 
 
 def _range_years(range_: str) -> float:

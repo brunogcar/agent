@@ -492,13 +492,17 @@ _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
         "btc", "eth", "gold", "silver", "brent", "dxy"]],
     # [v2.2.0.6] THE TAB DEFAULT SHRANK: sync + settings left the bar
     # (the side panel owns both surfaces now). A stored copy of the
-    # OLD seven-tab default upgrades to the CURRENT five-tab one; a
-    # list the user actually edited (any other order/content) is
-    # served verbatim — a deliberate reorder is a choice, the default
-    # is not.
+    # OLD seven-tab default upgrades to the CURRENT one; a list the
+    # user actually edited (any other order/content) is served
+    # verbatim — a deliberate reorder is a choice, the default is not.
+    # [v2.2.0.9] the five-tab default GREW "ticker" (the 🏷️ Ticker
+    # page, right after mercado): a stored copy of the v2.2.0.6
+    # five-tab default upgrades to it (the virtual-migration rule —
+    # what the user never decided about gets appended).
     "ui.tabs": [[
         "dashboard", "carteira", "mercado", "macro", "tools",
-        "sync", "settings"]],
+        "sync", "settings"], [
+        "dashboard", "carteira", "mercado", "macro", "tools"]],
 }
 
 

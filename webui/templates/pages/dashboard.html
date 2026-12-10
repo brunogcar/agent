@@ -14,11 +14,10 @@
       <h1>{{ t("nav.dashboard") }}</h1>
       <p class="subtitle">{{ t("dashboard.subtitle") }}</p>
     </div>
-    {# [v2.2.0.6] the manager's own icon: ⚙️ -> 🔧 (the user's ask —
-       the wrench IS the tooling metaphor the right panel's section
-       already used). #}
-    <button type="button" class="icon-btn home-manage-btn" id="home-manage-btn"
-            title="🔧 {{ t('dashboard.manage') }}" aria-label="🔧 {{ t('dashboard.manage') }}">🔧</button>
+    {# [v2.2.0.9] the header 🔧 is RETIRED (the user's ask — 🔧 Gerenciar
+       Painel already lives in the ⚙️ right panel's rail; the Painel has
+       no page grids, so 🧩 hides here too). The ⭐ table's data-hm-open
+       doors keep working (the delegated handler answers them). #}
   </div>
 
   {# [v1.19] THE LANDING REDESIGN — the sync table that used to open this

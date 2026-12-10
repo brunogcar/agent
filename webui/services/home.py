@@ -993,6 +993,25 @@ def _pos_52(close: float | None, high: float | None,
     return max(0, min(100, int(p)))
 
 
+def _data_root_key() -> str:
+    """[v2.2.0.9] G18 — THE ROOT IN THE PAINEL MEMO'S SIGNATURE (the
+    root-isolation sweep): overview()'s payload memo invalidated on
+    the settings signature + the TTL but NOT on the resolved data
+    root, so a data-root switch served the PREVIOUS root's dashboard
+    (macro KPIs, rankings, proventos cards — every widget reads the
+    root's own DBs) until the TTL expired. The ONE catalog chain
+    (data_sources._base.catalog — the same resolver every data_source
+    and JSON store rides, imported here, never core.config directly)
+    joins the signature: a different root is a different payload,
+    never a cross-root hit. The same contract portfolio_provents.py's
+    v2.2.0.8 module caches carry."""
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        return str(resolve_data_root()[0])
+    except Exception:
+        return ""
+
+
 # ── service ─────────────────────────────────────────────────────────────────
 class HomeService:
     """Painel landing page — KPI row + ticker cards + the managed
@@ -4117,6 +4136,10 @@ class HomeService:
         # [v1.28.3] ticker_kpis + cards joined the key (the ⚙️ Gerenciar
         # Painel box saves them — the Painel must reflect a save
         # immediately, not after the TTL).
+        # [v2.2.0.9] G18 — the resolved DATA ROOT joined the signature
+        # too (see _data_root_key): the payload is the root's own
+        # data, so a root switch busts the memo — never the previous
+        # root's dashboard for the TTL's remainder.
         self._cache_settings: tuple[Any, ...] | None = None
 
     # ── [v2.1.13] THE WHAT-CHANGED DIGEST ─────────────────────────────────
@@ -4320,13 +4343,21 @@ class HomeService:
         any ticker_kpis/cards change (the Gerenciar box's saves).
         [v2.1.0] …and so does any painel.layout change (the grid drag /
         the ⚙️ box — the flat layout is the widget truth now).
+        [v2.2.0.9] G18 …and so does a DATA-ROOT switch (the resolved
+        root rides the signature via _data_root_key — the payload is
+        the root's own data, never the previous root's until expiry).
         """
         with self._lock:
             current = (_card_rows(), _cache_ttl(),
                        tuple(_ticker_kpis()), tuple(_cards_setting()),
                        tuple(_kpis_setting()),
                        json.dumps(_layout_setting(),
-                                  sort_keys=True, ensure_ascii=False))
+                                  sort_keys=True, ensure_ascii=False),
+                       # [v2.2.0.9] G18 — the resolved data root joins
+                       # the signature (appended — current[1] stays the
+                       # TTL): a root switch is a different payload,
+                       # never a memo hit from the previous root.
+                       _data_root_key())
             if (self._cache is not None
                     and current == self._cache_settings
                     and time.monotonic() - self._cached_at < current[1]):

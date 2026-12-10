@@ -7417,7 +7417,10 @@ function initSidePanel() {
 
   window._sidePanel = { open: false, sec: 'sync' };
 
-  var SECS = ['sync', 'global', 'manage', 'grids', 'mov', 'log'];
+  // [v2.2.0.9] 'tx' — the ➕ Transação section joins the rail right
+  // after 'mov' (the Movimentação pattern: the section element ids
+  // follow sp-sec-<id> in base.html; the rail button is carteira-only).
+  var SECS = ['sync', 'global', 'manage', 'grids', 'mov', 'tx', 'log'];
   var SAVE_KEY = 'webui_side_panel_sec';
 
   // [v2.2.0.8] PER-PAGE SECTION VISIBILITY — the rail's own buttons
@@ -7436,7 +7439,11 @@ function initSidePanel() {
     Array.prototype.forEach.call(
       nav.querySelectorAll('.sp-nav-btn'), function(b) {
         var want = b.getAttribute('data-sp-page');
-        b.hidden = !!(want && want !== page);
+        // [v2.2.0.9] the EXCLUSION twin — data-sp-not-page hides the
+        // button on ONE page (🧩 Gerenciar Grid: the Painel has no
+        // page grids, the user's ask — it only shows on its own pages)
+        var not = b.getAttribute('data-sp-not-page');
+        b.hidden = !!(not && not === page) || !!(want && want !== page);
       });
     // the ACTIVE section may no longer belong to this page (a
     // Painel→Carteira swap with 🔧 active) — fall back to 🔄 WITHOUT
@@ -7509,9 +7516,14 @@ function initSidePanel() {
   function setSection(sec) {
     if (SECS.indexOf(sec) < 0) sec = 'sync';
     // [v2.2.0.8] a page-scoped section never activates off its page
-    // (a saved 'manage' landing on the Carteira falls back to 🔄)
+    // (a saved 'manage' landing on the Carteira falls back to 🔄).
+    // [v2.2.0.9] G6 — a page-scoped fallback must not PERSIST: the old
+    // take wrote the fallback 'sync' to localStorage, so a Painel
+    // user whose saved tab was 🔧 lost it the moment a Carteira load
+    // bounced — the fallback shows 🔄 WITHOUT overwriting the choice
     var _want = nav.querySelector('.sp-nav-btn[data-sp-sec="' + sec + '"]');
-    if (_want && _want.hidden) sec = 'sync';
+    var fellBack = false;
+    if (_want && _want.hidden) { sec = 'sync'; fellBack = true; }
     var prev = window._sidePanel.sec;
     // THE LIFECYCLE RIDES EVERY SWITCH — including a re-open on the
     // SAME section (the early return below only skips the DOM churn;
@@ -7520,7 +7532,18 @@ function initSidePanel() {
     // the leaving section's lifecycle: the log feed degrades to poll
     if (prev === 'log' && sec !== 'log' && _syslogFeed) _syslogFeed.deactivate();
     if (sec === 'log' && _syslogFeed) _syslogFeed.activate();
-    if (prev === sec && booted[sec]) return;
+    if (prev === sec && booted[sec]) {
+      // [v2.2.0.9] the same-section RE-OPEN: the body can be STALE — the
+      // page under the panel changed while it was closed (the manager
+      // kept the LAST page's views; refreshManager repaints on the
+      // null signature)
+      if (sec === 'grids' && typeof PageGrids !== 'undefined' &&
+          PageGrids.refreshManager) PageGrids.refreshManager();
+      if (sec === 'global' && booted.global
+          && bootGlobalSection._rev !== (window.__settingsRev || 0)
+          && bootGlobalSection._refresh) bootGlobalSection._refresh();
+      return;
+    }
     window._sidePanel.sec = sec;
     Array.prototype.forEach.call(nav.querySelectorAll('.sp-nav-btn'), function(b) {
       var on = b.getAttribute('data-sp-sec') === sec;
@@ -7531,8 +7554,17 @@ function initSidePanel() {
       var el = document.getElementById('sp-sec-' + s);
       if (el) el.hidden = s !== sec;
     });
-    try { localStorage.setItem(SAVE_KEY, sec); } catch (err) { /* private mode */ }
+    try {
+      // [v2.2.0.9] G6 — a page-scoped fallback shows 🔄 without
+      // overwriting the saved choice (see the fellBack note above)
+      if (!fellBack) localStorage.setItem(SAVE_KEY, sec);
+    } catch (err) { /* private mode */ }
     ensureSection(sec);
+    // [v2.2.0.9] switching TO grids from another section: ensureSection
+    // bails when booted — the body can still hold another page's views
+    // (the same staleness the re-open branch above fixes)
+    if (sec === 'grids' && booted.grids && typeof PageGrids !== 'undefined' &&
+        PageGrids.refreshManager) PageGrids.refreshManager();
     // [v2.2.0.4] openai F6 — the STALE check on (re)activation: another
     // surface saved since this section last loaded (the revision
     // bumped) — refetch now, PRESERVING unsaved edits (the panel and
@@ -7857,25 +7889,23 @@ function initSidePanel() {
           // [v2.2.0.8] U9 — the reset is AUTHORITATIVE: cancel the
           // debounced save first, or an in-flight 400ms timer could
           // write the OLD layouts back after this PUT landed.
+          // [v2.2.0.9] G4 — the PUT now rides PageGrids' SERIALIZED
+          // save chain (resetLayouts): it bumps the save generation
+          // (every queued save dies at the fence), cancels any live
+          // gesture, and lands strictly AFTER any in-flight save —
+          // an older save can never complete after the reset. The
+          // fetch/loadSettings/refreshManager this handler used to
+          // own are resetLayouts' now.
           if (typeof PageGrids !== 'undefined' &&
-              PageGrids.cancelPendingSave) PageGrids.cancelPendingSave();
-          fetch('/api/webui/settings', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ 'page.grids': {} })
-          }).then(function(r) { return r.ok ? r.json() : null; })
-            .then(function(ok) {
-              if (!ok) throw new Error('save failed');
-              if (typeof PageGrids !== 'undefined' && PageGrids.loadSettings) {
-                PageGrids.loadSettings(function() {
-                  if (PageGrids.refreshManager) PageGrids.refreshManager();
-                });
-              }
-              if (msgEl) msgEl.textContent = '✅ Grids restaurados';
-            })
-            .catch(function() {
-              if (msgEl) msgEl.textContent = '⚠️ Falha ao restaurar';
-            });
+              PageGrids.resetLayouts) {
+            PageGrids.resetLayouts(
+              function() {
+                if (msgEl) msgEl.textContent = '✅ Grids restaurados';
+              },
+              function() {
+                if (msgEl) msgEl.textContent = '⚠️ Falha ao restaurar';
+              });
+          }
         });
     }
 
@@ -9589,6 +9619,455 @@ function initToolsPage() {
 
   cmpRenderChips();
   if (cmpState.tickers.length >= 2) cmpLoad(); else cmpShowEmpty();
+}
+
+// ═══ [v2.2.0.9] 🏷️ TICKER PAGE — the four category panes + the busca ══════
+// The new Main tab's boot (template: webui/templates/pages/ticker.html —
+// id-holed only, this block owns every byte of its DOM below the
+// loader placeholder). Three pieces:
+//
+//   1. THE RANKING GRID — each category pane fetches
+//      /api/webui/ticker/section/{family} (the Painel's four ranking
+//      families × this page's four market categories) and renders the
+//      cards through PageGrids.kpis as 📊 ticker-size RICH cards
+//      (draggable/resizable/hideable like every grid card — the
+//      v2.2.0.6 system, key "ticker:<family>").
+//   2. THE LISTING — the complete per-category universe under the grid,
+//      client-side paginated (50/page) with a ticker/nome substring
+//      filter and click-to-sort headers (the RAW numerics ride each
+//      payload row — the *_br formatted strings are display-only).
+//   3. THE 🔍 BUSCA pane — /api/webui/ticker/filters fills the three
+//      catalog dropdowns, the form submits to /api/webui/ticker/search
+//      and the results table renders whatever columns the synced
+//      instruments table carries (PRAGMA-driven, 10 to 52 wide).
+//
+// THE NO-LIVE CONTRACT (the user's explicit rule): every row is the
+// last pregão's EOD close — no live dot, no live chain, the payload's
+// own note says so (homeTickerRow's twin minus the dot).
+//
+// The family pills are plain <a href> server navigations (the deep-nav
+// interceptor's own scope is .page-company/.page-mercado/.page-macro —
+// the ticker page rides the htmx settle), so ONE boot loads only the
+// ACTIVE family; every settle lands on a FRESH #ticker-root and this
+// guard re-runs on it (the element-scoped _booted pattern).
+function rankRowHtml(r) {
+  // [v2.2.0.9] homeTickerRow's EOD twin: NO live dot (every row here
+  // is the last pregão's close — the ring would only add noise ×10
+  // rows ×4 cards), no price palette pill (the payload carries no
+  // {pill,text,range} object — the plain formatted close), and the
+  // SAME signed-variation classes (val-neg/val-pos/val-zero on the
+  // string's own sign char, the home's own rule).
+  var v = r.variation;
+  var vHtml;
+  if (v === null || v === undefined) {
+    vHtml = '<span class="muted">—</span>';
+  } else {
+    var cls = v.charAt(0) === '-' ? 'val-neg'
+            : (v.charAt(0) === '+' ? 'val-pos' : 'val-zero');
+    vHtml = '<span class="' + cls + '">' + valEsc(v) + '</span>';
+  }
+  var name = r.name == null ? '' : String(r.name);
+  return '<a class="ticker-row" href="/webui/company/' +
+    encodeURIComponent(r.ticker) + '" title="' + valEsc(name) + '">' +
+    '<span class="tk">' + tkPillHtml(r.ticker) + '</span>' +
+    '<span class="tk-info" title="' + valEsc(name) + '">' +
+      valEsc(name) + '</span>' +
+    '<span class="tk-val">' + valEsc(r.value) + '</span>' +
+    '<span class="tk-var">' + vHtml + '</span>' +
+    '</a>';
+}
+
+function rankCardHtml(card) {
+  // One 📊 ranking card's body — the .tk-rank-card shape (app.css
+  // [v2.2.0.9]): head (title + the pregão subtitle) + the scrollable
+  // rows. A degraded card names its own missing source (the Painel's
+  // homeCard convention — the error rides the CARD, never the pane).
+  var body;
+  if (card.error) {
+    body = '<div class="home-card-error">' + valEsc(card.error) + '</div>';
+  } else {
+    body = (card.rows || []).map(rankRowHtml).join('') ||
+      '<p class="cart-muted">Sem dados neste pregão.</p>';
+  }
+  return '<div class="tk-rank-card">' +
+    '<div class="tk-rank-head"><h4>' + valEsc(card.title) + '</h4>' +
+    '<span class="tk-rank-sub">' + valEsc(card.subtitle || '') + '</span></div>' +
+    '<div class="tk-rank-scroll">' + body + '</div>' +
+    '</div>';
+}
+
+function initTickerPage() {
+  var root = document.getElementById('ticker-root');
+  // The element-scoped boot guard (initToolsPage's own pattern): the
+  // no-reload tab navigation swaps #content wholesale, so the guard
+  // rides the ELEMENT — a fresh ticker-root re-boots, every later
+  // settle on the same root no-ops.
+  if (!root || root._booted) return;
+  root._booted = true;
+
+  var st = { family: (root.getAttribute('data-family') || 'acoes'),
+             gen: 0, listPage: 1, listFilter: '', listRows: [],
+             sortKey: 'volume', sortDir: -1, listing: null, cards: null,
+             loaded: {} };
+  var FAMILIES = ['acoes', 'bdr', 'etf', 'fii'];
+  var PER_PAGE = 50;
+  // The listing header's sort keys → the payload row's RAW field (the
+  // *_br formatted strings are display-only; "9,99" must never sort
+  // above "10,00").
+  var SORT_FIELD = { ticker: 'ticker', name: 'name', close: 'close',
+                     variation: 'variation_pct', volume: 'volume' };
+  // The busca table's display names (the instruments table's own
+  // column ids are the headers' source of truth; the map only prettifies
+  // the ones we know).
+  var SEARCH_COLS = { TckrSymb: 'Ticker', CrpnNm: 'Nome/Empresa',
+                      SctyCtgyNm: 'Categoria', SgmtNm: 'Segmento',
+                      MktNm: 'Mercado', ISIN: 'ISIN' };
+
+  // ── the listing: filter → sort → the 50-row page slice ────────────
+  function tkFilteredRows() {
+    var q = (st.listFilter || '').trim().toLowerCase();
+    if (!q) return st.listRows.slice();
+    return st.listRows.filter(function(r) {
+      return ((r.ticker || '').toLowerCase().indexOf(q) >= 0) ||
+             ((r.name || '').toLowerCase().indexOf(q) >= 0);
+    });
+  }
+
+  function tkSortedRows(rows) {
+    var f = SORT_FIELD[st.sortKey] || 'volume';
+    var numeric = st.sortKey !== 'ticker' && st.sortKey !== 'name';
+    var dir = st.sortDir;
+    return rows.slice().sort(function(a, b) {
+      var ka = a[f], kb = b[f];
+      if (ka === null || ka === undefined) {
+        if (kb === null || kb === undefined) return 0;
+        return 1;    // empties always last (the val-table's own rule)
+      }
+      if (kb === null || kb === undefined) return -1;
+      if (numeric) return ((Number(ka) || 0) - (Number(kb) || 0)) * dir;
+      return String(ka).localeCompare(String(kb), 'pt-BR') * dir;
+    });
+  }
+
+  function tkArrow(key) {
+    if (st.sortKey !== key) return '';
+    return st.sortDir > 0 ? ' ▲' : ' ▼';
+  }
+
+  function tkVarHtml(v) {
+    if (v === null || v === undefined) return '<span class="muted">—</span>';
+    var cls = v.charAt(0) === '-' ? 'val-neg'
+            : (v.charAt(0) === '+' ? 'val-pos' : 'val-zero');
+    return '<span class="' + cls + '">' + valEsc(v) + '</span>';
+  }
+
+  function tkTableHtml(family) {
+    var rows = tkSortedRows(tkFilteredRows());
+    var pages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
+    if (st.listPage > pages) st.listPage = pages;
+    var slice = rows.slice((st.listPage - 1) * PER_PAGE,
+                           st.listPage * PER_PAGE);
+    var h = '<table class="val-table cart-table" id="ticker-list-table-' +
+      family + '">' +
+      '<thead><tr>' +
+      '<th data-tk-sort="ticker" data-tk-family="' + family + '">Ticker' + tkArrow('ticker') + '</th>' +
+      '<th data-tk-sort="name" data-tk-family="' + family + '">Nome' + tkArrow('name') + '</th>' +
+      '<th class="th-num" data-tk-sort="close" data-tk-family="' + family + '" title="EOD · sem cotações ao vivo">Cotação' + tkArrow('close') + '</th>' +
+      '<th class="th-num" data-tk-sort="variation" data-tk-family="' + family + '">Var %' + tkArrow('variation') + '</th>' +
+      '<th class="th-num" data-tk-sort="volume" data-tk-family="' + family + '">Volume' + tkArrow('volume') + '</th>' +
+      '</tr></thead><tbody>';
+    if (!slice.length) {
+      h += '<tr><td colspan="5"><span class="muted">Nenhum ativo nesta página — ajuste o filtro acima.</span></td></tr>';
+    } else {
+      slice.forEach(function(r) {
+        h += '<tr>' +
+          '<td><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+            tkPillHtml(r.ticker) + '</a></td>' +
+          '<td>' + valEsc(r.name) + '</td>' +
+          '<td class="val-val">' + valEsc(r.close_br) + '</td>' +
+          '<td>' + tkVarHtml(r.variation_br) + '</td>' +
+          '<td class="val-val">' + valEsc(r.volume_br) + '</td>' +
+          '</tr>';
+      });
+    }
+    return h + '</tbody></table>';
+  }
+
+  function tkCountHtml() {
+    var total = st.listRows.length;
+    var shown = tkFilteredRows().length;
+    var txt = (st.listFilter || '').trim()
+      ? shown + ' de ' + total + ' ativos'
+      : total + ' ativos';
+    var d = st.loaded[st.uiFamily] || {};
+    if (d.session) txt += ' · pregão de ' + fmtDate(d.session);
+    return txt;
+  }
+
+  function tkPagerHtml(family) {
+    var pages = Math.max(1,
+      Math.ceil(tkFilteredRows().length / PER_PAGE));
+    return '<button type="button" class="cart-btn" data-tk-page="prev" data-tk-family="' +
+      family + '"' + (st.listPage <= 1 ? ' disabled' : '') + '>‹</button>' +
+      '<span class="ticker-list-count">página ' + st.listPage +
+      ' de ' + pages + '</span>' +
+      '<button type="button" class="cart-btn" data-tk-page="next" data-tk-family="' +
+      family + '"' + (st.listPage >= pages ? ' disabled' : '') + '>›</button>';
+  }
+
+  // The table/pager/count trio re-renders ALONE on every filter/sort/
+  // page step (the ranking grid and the head stay put — the pager's
+  // own element keeps its place in the pane).
+  function renderListTable(family) {
+    var table = document.getElementById('ticker-list-table-' + family);
+    var pager = document.getElementById('ticker-list-pager-' + family);
+    var count = document.getElementById('ticker-list-count-' + family);
+    if (table) table.outerHTML = tkTableHtml(family);
+    if (pager) pager.innerHTML = tkPagerHtml(family);
+    if (count) count.textContent = tkCountHtml();
+  }
+
+  // ── one category pane's whole render: grid + listing ──────────────
+  function renderSection(family) {
+    var pane = document.getElementById('ticker-rank-' + family);
+    if (!pane) return;
+    var data = st.loaded[family] || {};
+    // A fresh family's pane starts a fresh listing state (filter,
+    // page); a re-render of the SAME family keeps the user's view.
+    if (st.uiFamily !== family) {
+      st.uiFamily = family;
+      st.listPage = 1;
+      st.listFilter = '';
+    }
+    var cards = (data.cards || []).map(function(c) {
+      // The 📊 ticker size (2 cols × 9 lines) — the same bucket the
+      // carteira's user cards ride; a PageGrids RICH card (html body,
+      // draggable/resizable/hideable like every grid card).
+      return { id: 'rank-' + c.id, label: c.title,
+               html: rankCardHtml(c), width: 'medium', height: 4.5 };
+    });
+    var html = PageGrids.kpis('ticker:' + family, cards);
+    html += '<div class="cart-sec-head"><h3>📋 ' + valEsc(data.label || family) +
+      ' — a listagem completa</h3>' +
+      '<span class="ticker-list-count" id="ticker-list-count-' + family + '">' +
+      esc(tkCountHtml()) + '</span></div>';
+    if (data.note) {
+      html += '<p class="fin-source-note">' + valEsc(data.note) + '</p>';
+    }
+    html += '<div class="ticker-list-head">' +
+      '<input type="search" class="settings-input ticker-list-filter"' +
+      ' id="ticker-list-filter-' + family + '" data-tk-family="' + family + '"' +
+      ' placeholder="Filtrar por ticker ou nome…"' +
+      ' aria-label="Filtrar a lista"' +
+      (st.listFilter ? ' value="' + esc(st.listFilter) + '"' : '') + '></div>';
+    html += '<div class="cart-table-wrap">' + tkTableHtml(family) + '</div>';
+    html += '<div class="ticker-list-pager" id="ticker-list-pager-' + family + '">' +
+      tkPagerHtml(family) + '</div>';
+    pane.innerHTML = html;
+  }
+
+  function loadSection(family) {
+    if (FAMILIES.indexOf(family) < 0) return;
+    var pane = document.getElementById('ticker-rank-' + family);
+    if (!pane) return;
+    // Idempotent per family — an already-loaded pane only re-renders.
+    if (st.loaded[family]) { renderSection(family); return; }
+    var gen = ++st.gen;    // this flight's token (the mercadoLoader pattern)
+    fetch('/api/webui/ticker/section/' + family + '?_t=' + Date.now())
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        // a superseded flight renders nothing (the token guards the
+        // rejection path too — see loadSection's catch).
+        if (gen !== st.gen) return;
+        if (!data || data.status === 'error') {
+          pane.innerHTML = '<div class="error">Erro: ' +
+            esc((data && data.error) || 'resposta inválida') + '</div>';
+          return;
+        }
+        st.loaded[family] = data;
+        st.cards = data.cards || [];
+        st.listing = data.listing || { rows: [], total: 0 };
+        st.listRows = st.listing.rows || [];
+        renderSection(family);
+      })
+      .catch(function(err) {
+        if (gen !== st.gen) return;
+        pane.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
+      });
+  }
+
+  // ── the 🔍 Busca pane ───────────────────────────────────────────────
+  function tkFillSelect(id, values) {
+    var sel = document.getElementById(id);
+    if (!sel) return;
+    (values || []).forEach(function(v) {
+      if (!v) return;
+      var o = document.createElement('option');
+      o.value = v;
+      o.textContent = v;   // textContent — never innerHTML
+      sel.appendChild(o);
+    });
+  }
+
+  function loadFilters() {
+    fetch('/api/webui/ticker/filters?_t=' + Date.now())
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        if (!d || d.status !== 'ok') throw new Error('resposta inválida');
+        tkFillSelect('ticker-s-mkt', d.mkts);
+        tkFillSelect('ticker-s-ctgy', d.ctgys);
+        tkFillSelect('ticker-s-sgmt', d.sgmts);
+        // The unsynced-DB note (empty sets) rides the results area —
+        // the pane still renders its "(todos)" placeholders.
+        if (d.note) {
+          var res = document.getElementById('ticker-s-results');
+          if (res && !res.innerHTML) {
+            res.innerHTML = '<p class="fin-source-note">' + valEsc(d.note) + '</p>';
+          }
+        }
+      })
+      .catch(function(err) {
+        // The selects keep their placeholders; the miss names itself.
+        var res = document.getElementById('ticker-s-results');
+        if (res) res.innerHTML = '<div class="error">Erro: ' +
+          esc(err.message) + '</div>';
+      });
+  }
+
+  function runSearch(ev) {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    var box = document.getElementById('ticker-s-results');
+    if (!box) return;
+    var val = function(id) {
+      var el = document.getElementById(id);
+      return el ? String(el.value || '').trim() : '';
+    };
+    var q = val('ticker-s-q');
+    var mkt = val('ticker-s-mkt');
+    var ctgy = val('ticker-s-ctgy');
+    var sgmt = val('ticker-s-sgmt');
+    if (!q && !mkt && !ctgy && !sgmt) {
+      // the service's own rule: an empty query never dumps the ~169K
+      // instrument catalog — ask first, then receive.
+      box.innerHTML = '<div class="cart-empty"><h3>🔎 Busque acima</h3>' +
+        '<p>Digite um ticker ou nome de empresa, ou escolha um filtro ' +
+        'do catálogo (MktNm · SctyCtgyNm · SgmtNm).</p></div>';
+      return;
+    }
+    box.innerHTML = '<div class="loading">Buscando instrumentos…</div>';
+    fetch('/api/webui/ticker/search?q=' + encodeURIComponent(q) +
+          '&mkt=' + encodeURIComponent(mkt) +
+          '&ctgy=' + encodeURIComponent(ctgy) +
+          '&sgmt=' + encodeURIComponent(sgmt) + '&limit=200')
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        if (!d) throw new Error('resposta inválida');
+        if (d.status === 'not_synced') {
+          box.innerHTML = '<div class="cart-empty"><h3>🔎 Instrumentos ' +
+            'não sincronizados</h3><p>' + valEsc(d.error || '') + '</p></div>';
+          return;
+        }
+        if (d.status !== 'ok') throw new Error('resposta inválida');
+        var rows = d.rows || [];
+        if (!rows.length) {
+          box.innerHTML = '<div class="cart-empty"><h3>Nenhum instrumento encontrado</h3>' +
+            '<p>Ajuste o termo buscado ou os filtros do catálogo.</p></div>';
+          return;
+        }
+        var cols = d.columns || [];
+        var h = '<div class="cart-sec-head"><h3>🔎 ' + rows.length +
+          ' resultado' + (rows.length > 1 ? 's' : '') + '</h3></div>' +
+          '<div class="cart-table-wrap"><table class="val-table cart-table">' +
+          '<thead><tr>';
+        cols.forEach(function(c) {
+          h += '<th>' + valEsc(SEARCH_COLS[c] || c) + '</th>';
+        });
+        h += '</tr></thead><tbody>';
+        rows.forEach(function(r) {
+          h += '<tr>';
+          cols.forEach(function(c) {
+            if (c === 'TckrSymb') {
+              var tk = String(r[c] == null ? '' : r[c]);
+              h += '<td>' + (tk
+                ? '<a href="/webui/company/' + encodeURIComponent(tk) + '">' +
+                  tkPillHtml(tk) + '</a>'
+                : '<span class="muted">—</span>') + '</td>';
+            } else {
+              h += '<td>' + (r[c] === null || r[c] === undefined ||
+                             r[c] === ''
+                ? '<span class="muted">—</span>' : valEsc(r[c])) + '</td>';
+            }
+          });
+          h += '</tr>';
+        });
+        box.innerHTML = h + '</tbody></table></div>';
+      })
+      .catch(function(err) {
+        box.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
+      });
+  }
+
+  // ── THE DELEGATED LISTING EVENTS — the table/pager re-render their
+  // innerHTML on every step, so the listeners live on the ROOT and the
+  // data-tk-* attrs carry the intent (data-tk-family, data-tk-sort,
+  // data-tk-page) — fresh nodes keep working, no re-wiring.
+  root.addEventListener('input', function(ev) {
+    var inp = ev.target && ev.target.closest
+      ? ev.target.closest('.ticker-list-filter') : null;
+    if (!inp) return;
+    var family = inp.getAttribute('data-tk-family') || st.family;
+    if (FAMILIES.indexOf(family) < 0) return;
+    st.listFilter = inp.value || '';
+    st.listPage = 1;
+    renderListTable(family);
+  });
+  root.addEventListener('click', function(ev) {
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    var btn = t.closest('[data-tk-page]');
+    if (btn) {
+      var bf = btn.getAttribute('data-tk-family') || st.family;
+      if (FAMILIES.indexOf(bf) < 0) return;
+      var pages = Math.max(1,
+        Math.ceil(tkFilteredRows().length / PER_PAGE));
+      var dir = btn.getAttribute('data-tk-page');
+      if (dir === 'prev') st.listPage = Math.max(1, st.listPage - 1);
+      else if (dir === 'next') st.listPage = Math.min(pages, st.listPage + 1);
+      renderListTable(bf);
+      return;
+    }
+    var th = t.closest('th[data-tk-sort]');
+    if (th) {
+      var sf = th.getAttribute('data-tk-family') || st.family;
+      if (FAMILIES.indexOf(sf) < 0) return;
+      var key = th.getAttribute('data-tk-sort') || 'volume';
+      if (st.sortKey === key) {
+        st.sortDir = -st.sortDir;   // the same column toggles
+      } else {
+        st.sortKey = key;
+        // strings open ascending (A→Z), numerics open descending
+        // (biggest first — volume's own default).
+        st.sortDir = (key === 'ticker' || key === 'name') ? 1 : -1;
+      }
+      st.listPage = 1;
+      renderListTable(sf);
+    }
+  });
+
+  // The busca form's submit (one listener — the form itself never
+  // re-renders, only #ticker-s-results does).
+  var form = document.getElementById('ticker-search-form');
+  if (form) form.addEventListener('submit', runSearch);
+
+  // ── the boot: ONLY the active family's pane loads (the pills are
+  // server navigations — each settle re-boots on the fresh root; the
+  // hidden panes' loading placeholders wait for their own URL).
+  if (FAMILIES.indexOf(st.family) >= 0) loadSection(st.family);
+  if (st.family === 'busca') {
+    loadFilters();
+    var q = document.getElementById('ticker-s-q');
+    if (q) { try { q.focus(); } catch (e) { /* noop */ } }
+  }
 }
 
 // ═══ [v2.1.7] FERRAMENTAS → CORRELAÇÃO — ativos × macro ════════════════════
@@ -13267,18 +13746,48 @@ function initHomeGridsSync() {
 //   +   the ✏️ icon editor is GONE (the user's ask — the tabs read the
 //       painel.icons vocabulary, no in-place editing)
 //
+// THE v2.2.0.9 RACE ROUND (G2/G3/G4 + the manager staleness):
+//   G2  the pre-load mutations carry a DIRTY SET — only the cards the
+//       caller TOUCHED win the load merge (the pending list holds
+//       every card, so one pre-load edit used to flatten the whole
+//       saved view back to defaults)
+//   G3  gesture EXCLUSIVITY — every gesture owns a gid; drag/resize
+//       cancel each other at start, a commit/cancel answers only its
+//       own _live preview (they shared one unowned slot before)
+//   G4  saves SERIALIZE on a chain behind a generation fence; the
+//       ♻️ reset (resetLayouts) bumps the generation and rides the
+//       same chain, so an older save can never complete after it
+//   G6  the manager's re-open refresh (setSection) + the signature
+//       recording (managerSig) — the 🧩 body never keeps the LAST
+//       page's views again; the manager retry no longer calls a DOM
+//       node as its callback
+//
 var PageGrids = (function() {
   var _layouts = null;        // null = the settings GET still in flight
   var _loadFailed = false;     // the GET failed — mutations queue, nothing saves
   var _pending = {};           // view → entries (pre-load mutations, merged per-CARD on load)
+  var _dirty = {};             // [v2.2.0.9] G2 — key → {cardId: true} (the pre-load
+                               // DIRTY set; null = whole-view replace). The pending
+                               // list is default-derived, so the load merge only
+                               // trusts the cards the caller TOUCHED — every
+                               // untouched card keeps its saved placement.
   var _live = null;            // [v2.2.0.8] {key, entries} — the in-flight gesture's
                                // preview (dragover/pointermove). NEVER written into
                                // _layouts directly (U1: a null _layouts used to
                                // throw on dragover and strand the gesture).
+                               // [v2.2.0.9] G3 — carries the gesture's gid: a
+                               // commit/cancel only answers its OWN gesture.
   var _views = {};            // key → {cards: [{id,label,html?}], page}
   var _pageKeys = [];         // views seen (registration order)
   var _mo = null;
   var _saveT = null;
+  // [v2.2.0.9] G4 — saves SERIALIZE on a chain behind a generation
+  // fence: the old fire-and-forget PUT could land AFTER the reset's
+  // PUT and write the old layouts back over it (the reset raced its
+  // own tail). Every queued save snapshots its body + generation; a
+  // generation bump kills the stragglers.
+  var _saveGen = 0;
+  var _saveChain = Promise.resolve();
 
   var ROW_H = 38, GAP = 16;   // the pitch (re-read per grid from computed style)
 
@@ -13560,17 +14069,44 @@ var PageGrids = (function() {
   function saveNow() {
     _saveT = null;
     if (_layouts == null || _loadFailed) return;   // never a partial overwrite
-    fetch('/api/webui/settings', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ 'page.grids': _layouts })
+    // [v2.2.0.9] G4 — the body is a SNAPSHOT built at QUEUE time (a
+    // later _layouts must never ride this write — building it inside
+    // the .then would ship whatever _layouts holds by THEN, not by
+    // now), and the write rides the CHAIN, so two quick edits land
+    // in order. The generation fence drops any save queued before an
+    // authoritative reset — an older save can never complete after it.
+    var gen = _saveGen;
+    var body = JSON.stringify({ 'page.grids': _layouts });
+    _saveChain = _saveChain.then(function() {
+      if (gen !== _saveGen) return;
+      return fetch('/api/webui/settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: body
+      });
     }).catch(function() { /* the next mutation re-saves */ });
   }
   function scheduleSave() {
     if (_saveT) clearTimeout(_saveT);
     _saveT = setTimeout(saveNow, 400);
   }
-  function setEntries(key, entries) {
-    if (_layouts == null) { _pending[key] = entries; return; }
+  // [v2.2.0.9] G2 — setEntries(key, entries, dirtyIds, whole): the
+  // pre-load branch now records WHICH cards the caller touched. The
+  // old take queued the whole default-derived list with no annotation,
+  // so the load merge overwrote every UNTOUCHED card's saved placement
+  // with its default the moment any one card was edited before the
+  // settings GET landed. `whole` = a whole-view replace (the manager's
+  // per-view ♻️ reset); a `null` dirty record = the merge's own
+  // whole-replace case (below).
+  function setEntries(key, entries, dirtyIds, whole) {
+    if (_layouts == null) {
+      _pending[key] = entries;
+      if (whole) _dirty[key] = null;
+      else if (dirtyIds && dirtyIds.length) {
+        var d = _dirty[key] || (_dirty[key] = {});
+        dirtyIds.forEach(function(id) { d[id] = true; });
+      }
+      return;
+    }
     _layouts[key] = entries;
     scheduleSave();
   }
@@ -13581,6 +14117,12 @@ var PageGrids = (function() {
 
   // ── the gestures (document-delegated, one set per process) ────────
   var _drag = null, _rs = null;
+  // [v2.2.0.9] G3 — gesture EXCLUSIVITY: the drag and the resize used
+  // to share ONE unowned _live slot, so a drop could commit the OTHER
+  // gesture's preview (it checked only _live.key). Every gesture now
+  // carries a gid; a preview/commit/cancel answers only its OWN.
+  var _gestSeq = 0;
+  var _cancelGestures = null;   // armed inside initGestures (below)
   function gridOf(el) {
     return el && el.closest ? el.closest('.pg-grid') : null;
   }
@@ -13609,6 +14151,11 @@ var PageGrids = (function() {
       e.dataTransfer.effectAllowed = 'move';
       try { e.dataTransfer.setData('text/plain', 'pg'); } catch (err) {}
       var key = grid.getAttribute('data-pg-key');
+      // [v2.2.0.9] G3 — a drag STARTING cancels an active RESIZE first
+      // (and vice versa below): with one shared _live slot the drag's
+      // snapshot could capture the resize's mid-air preview, and the
+      // drop then committed a placement nobody made.
+      if (_rs) _rsEnd(true);
       var cards = (_views[key] || {}).cards || [];
       var snapshot = snapshotOf(entriesFor(key, cards));
       // [v2.2.0.8] U3 — the drag's row clamp: at most ONE row past the
@@ -13621,6 +14168,7 @@ var PageGrids = (function() {
       });
       _drag = { key: key, grid: grid, item: item, dropped: false,
                 id: item.getAttribute('data-pg-id'),
+                gid: ++_gestSeq,
                 maxRow: maxRow + 1,
                 snapshot: snapshot };
       item.classList.add('painel-src');
@@ -13646,7 +14194,7 @@ var PageGrids = (function() {
       });
       if (me) {
         me.row = t.row; me.col = t.col;
-        _live = { key: _drag.key, entries: entries };
+        _live = { key: _drag.key, entries: entries, gid: _drag.gid };
         applyGrid(_drag.grid);
       }
     });
@@ -13661,10 +14209,13 @@ var PageGrids = (function() {
       // into _pending when the layouts haven't loaded (U1's fix: the
       // drop before the GET resolves now lands after the merge, and
       // entriesFor keeps reading _pending so the grid shows it too).
-      var entries = (_live && _live.key === d.key) ? _live.entries : null;
+      // [v2.2.0.9] G3 — only the drag's OWN preview commits (gid);
+      // [v2.2.0.9] G2 — the dropped card is the only dirty one.
+      var entries = (_live && _live.key === d.key && _live.gid === d.gid)
+        ? _live.entries : null;
       _live = null;
       if (entries) {
-        setEntries(d.key, entries);
+        setEntries(d.key, entries, [d.id]);
         applyGrid(d.grid);
         refreshManager();
       }
@@ -13673,8 +14224,10 @@ var PageGrids = (function() {
       if (!_drag) return;
       _drag.item.classList.remove('painel-src');
       // cancel — nothing was ever written: dropping the preview
-      // restores the saved/pending state on the next applyGrid
-      _live = null;
+      // restores the saved/pending state on the next applyGrid.
+      // [v2.2.0.9] G3 — only the drag's OWN preview dies (an orphaned
+      // preview from another gesture survives its owner)
+      if (_live && _live.gid === _drag.gid) _live = null;
       applyGrid(_drag.grid);
       _drag = null;
     });
@@ -13692,7 +14245,9 @@ var PageGrids = (function() {
       entries.forEach(function(en) {
         if (en.id === id) en.hidden = true;
       });
-      setEntries(key, entries);
+      // [v2.2.0.9] G2 — the hidden card is the only dirty one (the
+      // whole default-derived list must not win the load merge)
+      setEntries(key, entries, [id]);
       item.style.display = 'none';
       refreshManager();
     });
@@ -13709,6 +14264,15 @@ var PageGrids = (function() {
       var item = grip.closest('.pg-item'), grid = gridOf(item);
       if (!item || !grid) return;
       e.preventDefault();
+      // [v2.2.0.9] G3 — a resize STARTING cancels an active DRAG first
+      // (the twin of the dragstart guard above): the dead drag's class
+      // and preview must not leak into the resize's own snapshot
+      if (_drag) {
+        try { _drag.item.classList.remove('painel-src'); } catch (err) {}
+        if (_live && _live.gid === _drag.gid) _live = null;
+        applyGrid(_drag.grid);
+        _drag = null;
+      }
       var key = grid.getAttribute('data-pg-key');
       var id = item.getAttribute('data-pg-id');
       var cards = (_views[key] || {}).cards || [];
@@ -13719,7 +14283,7 @@ var PageGrids = (function() {
       var cur = getComputedStyle(item);
       var curCol = parseInt((cur.gridColumn || '1').split(' ')[0], 10) || 1;
       _rs = { key: key, grid: grid, item: item, entry: entry,
-              entries: entries,
+              entries: entries, gid: ++_gestSeq,
               y: e.clientY, h: parseFloat(entry.height) || 1,
               col0: curCol - 1 };
       item.classList.add('painel-resizing');
@@ -13737,7 +14301,7 @@ var PageGrids = (function() {
       var h = Math.max(1, Math.min(9, Math.round(((_rs.h + dh) * 2)) / 2));
       _rs.entry.width = span >= cols ? 'full' : String(span);
       _rs.entry.height = h;
-      _live = { key: _rs.key, entries: _rs.entries };
+      _live = { key: _rs.key, entries: _rs.entries, gid: _rs.gid };
       applyGrid(grid);
     });
     function _rsEnd(cancel) {
@@ -13745,8 +14309,9 @@ var PageGrids = (function() {
       _rs.item.classList.remove('painel-resizing');
       if (!cancel) {
         // commit through the gate — queued into _pending when the
-        // layouts haven't loaded (the resize-before-load gesture)
-        setEntries(_rs.key, _rs.entries);
+        // layouts haven't loaded (the resize-before-load gesture).
+        // [v2.2.0.9] G2 — the resized card is the only dirty one.
+        setEntries(_rs.key, _rs.entries, [_rs.entry.id]);
         refreshManager();
       }
       _live = null;
@@ -13758,6 +14323,18 @@ var PageGrids = (function() {
     document.addEventListener('keydown', function(e) {
       if (e.key === 'Escape' && _rs) { _rsEnd(true); }
     });
+    // [v2.2.0.9] G3 — the cancel-both door (an authoritative layout
+    // change — the ♻️ reset — must not leave a gesture mid-air): each
+    // half is guarded, each drops only its OWN preview.
+    _cancelGestures = function() {
+      if (_drag) {
+        try { _drag.item.classList.remove('painel-src'); } catch (err) {}
+        if (_live && _live.gid === _drag.gid) _live = null;
+        applyGrid(_drag.grid);
+        _drag = null;
+      }
+      if (_rs) _rsEnd(true);
+    };
   }
 
   // ── the 🔧 manager — a RIGHT-SIDE-PANEL section now (the user's
@@ -13909,23 +14486,37 @@ var PageGrids = (function() {
         if (size) hit.width = t.value;
         if (hh) hit.height = parseFloat(t.value) || 1;
       }
-      setEntries(key, entries);
+      // [v2.2.0.9] G2 — the edited card is the only dirty one (the
+      // list is default-derived pre-load; only the touched entry may
+      // win the merge). [v2.2.0.9] G6 — null the signature so the
+      // next sweep repaints (this write changes entries, not views)
+      setEntries(key, entries, [id]);
       invalidate(key);
-      if (vis) host.innerHTML = managerHtml();
+      if (vis) { host.innerHTML = managerHtml(); _mgrKeys = null; }
     });
     host.addEventListener('click', function(e) {
       var rst = e.target && e.target.closest
         ? e.target.closest('[data-pgm-reset]') : null;
       if (rst) {
         var key = rst.getAttribute('data-pgm-reset');
-        setEntries(key, []);
+        // [v2.2.0.9] G2 — `whole`: the pending reset REPLACES the view
+        // (a null dirty record is the merge's whole-replace case); the
+        // same _mgrKeys null as above
+        setEntries(key, [], null, true);
         invalidate(key);
         host.innerHTML = managerHtml();
+        _mgrKeys = null;
         return;
       }
       var rtry = e.target && e.target.closest
         ? e.target.closest('[data-pg-retry]') : null;
-      if (rtry) { _loadFailed = false; loadSettings(host); }
+      // [v2.2.0.9] the retry used to pass the HOST ELEMENT as the
+      // loadSettings callback — cb() called a DOM node (a TypeError
+      // the moment the GET settled, the manager stuck on the error)
+      if (rtry) {
+        _loadFailed = false;
+        loadSettings(function() { renderManager(); });
+      }
     });
   }
 
@@ -13942,21 +14533,35 @@ var PageGrids = (function() {
         // DEFAULTS (the saved layout is unknowable before the GET),
         // and the old whole-view assignment _layouts[k] = _pending[k]
         // threw the user's saved arrangement away when a hide/resize
-        // happened before the GET landed. The pending edit wins per
-        // card; every OTHER card keeps its saved placement.
+        // happened before the GET landed.
+        // [v2.2.0.9] G2 — the merge now keys on the DIRTY SET: the
+        // pending edit wins only for the cards the caller TOUCHED;
+        // every other card keeps its saved placement (the old merge
+        // took every pending entry — and the pending list carried
+        // EVERY card, so one pre-load edit flattened the whole saved
+        // view back to defaults). A NULL dirty record (the manager's
+        // ♻️ per-view reset) replaces the whole view — the reset case.
         Object.keys(_pending).forEach(function(k) {
+          var dirty = _dirty[k];
+          if (!dirty) {
+            _layouts[k] = _pending[k];
+            return;
+          }
           var saved = _layouts[k] || [];
-          var savedIds = {};
-          saved.forEach(function(e) { savedIds[e.id] = true; });
           var by = {};
           saved.forEach(function(e) { by[e.id] = e; });
-          _pending[k].forEach(function(e) { by[e.id] = e; });
-          _layouts[k] = saved.map(function(e) { return by[e.id]; })
+          _pending[k].forEach(function(e) {
+            if (dirty[e.id]) by[e.id] = e;
+          });
+          var savedIds = {};
+          saved.forEach(function(e) { savedIds[e.id] = true; });
+          _layouts[k] = saved.map(function(e) { return by[e.id] || e; })
             .concat(_pending[k].filter(function(e) {
-              return !savedIds[e.id];
+              return dirty[e.id] && !savedIds[e.id];
             }));
         });
         _pending = {};
+        _dirty = {};
         _loadFailed = false;
         Array.prototype.forEach.call(
           document.querySelectorAll('.pg-grid'), function(g) {
@@ -13986,21 +14591,39 @@ var PageGrids = (function() {
   function renderManager() {
     var host = document.getElementById('sp-grids-body');
     if (!host) return;
+    // [v2.2.0.9] G6 — every successful paint records the SIGNATURE
+    // too (a direct renderManager used to leave _mgrKeys stale, so
+    // the setSection re-open refresh repainted a fresh body again)
     if (_loadFailed) {
       host.innerHTML = managerHtml();
+      _mgrKeys = managerSig();
       managerBind();
       return;
     }
     if (_layouts == null) {
       host.innerHTML = '<span class="loading">Carregando configurações…</span>';
-      loadSettings(function() { host.innerHTML = managerHtml(); });
+      loadSettings(function() {
+        host.innerHTML = managerHtml();
+        _mgrKeys = managerSig();
+      });
     } else {
       host.innerHTML = managerHtml();
+      _mgrKeys = managerSig();
     }
     managerBind();
   }
 
   var _mgrKeys = null;
+  // [v2.2.0.9] G6 — the signature computation lives here so a direct
+  // renderManager paint can record it too (the re-open refresh in
+  // setSection repaints on the NULL signature — a fresh paint must
+  // re-arm the no-op or the body paints twice)
+  function managerSig() {
+    return visibleViews().map(function(key) {
+      return key + ':' + (((_views[key] || {}).cards) || [])
+        .map(function(c) { return c.id; }).join(',');
+    }).join('|');
+  }
   function refreshManager() {
     var host = document.getElementById('sp-grids-body');
     if (!host || !window._sidePanel || !window._sidePanel.open
@@ -14009,10 +14632,7 @@ var PageGrids = (function() {
     // that re-registers with a different card list on the same key
     // (the carteira wall after a user rename) never repainted the
     // manager before. Never mid-edit on the same view set.
-    var sig = visibleViews().map(function(key) {
-      return key + ':' + (((_views[key] || {}).cards) || [])
-        .map(function(c) { return c.id; }).join(',');
-    }).join('|');
+    var sig = managerSig();
     if (sig === _mgrKeys) return;
     _mgrKeys = sig;
     host.innerHTML = managerHtml();
@@ -14056,17 +14676,48 @@ var PageGrids = (function() {
   // [v2.2.0.8] U9 — the Global reset must be AUTHORITATIVE: the
   // caller cancels the pending debounced save before the reset PUT,
   // so an older timer can never write the old layouts back after the
-  // reset landed.
+  // reset landed. [v2.2.0.9] G4 — the fence is the GENERATION now (a
+  // cleared timer alone couldn't stop an ALREADY-QUEUED chain write),
+  // and any live gesture dies with it (_cancelGestures).
   function cancelPendingSave() {
+    _saveGen++;
     if (_saveT) { clearTimeout(_saveT); _saveT = null; }
     _pending = {};
+    _dirty = {};
     _live = null;
+    if (_cancelGestures) _cancelGestures();
+  }
+
+  // [v2.2.0.9] G4 — the reset the 🛠️ Global ♻️ button calls: bump the
+  // generation (every queued save dies at the fence), clear the
+  // queues + any live gesture, then chain the reset PUT onto the SAME
+  // serialized chain the saves ride — it lands strictly AFTER any
+  // in-flight save, so an older write can never complete after it
+  // (the old handler fired its PUT in parallel and lost the race).
+  function resetLayouts(done, fail) {
+    cancelPendingSave();
+    _saveChain = _saveChain.then(function() {
+      return fetch('/api/webui/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 'page.grids': {} })
+      }).then(function(r) { return r.ok ? r.json() : null; });
+    }).then(function(ok) {
+      if (!ok) throw new Error('save failed');
+      loadSettings(function() {
+        refreshManager();
+        if (done) done();
+      });
+    }).catch(function() {
+      if (fail) fail();
+    });
   }
 
   return {
     init: init, kpis: kpis, applyGrid: applyGrid, repaint: invalidate,
     openManager: openManager, renderManager: renderManager,
     refreshManager: refreshManager, cancelPendingSave: cancelPendingSave,
+    resetLayouts: resetLayouts,
     invalidate: invalidate, entriesFor: entriesFor, slug: slug,
     visibleViews: visibleViews, loadSettings: loadSettings,
     _views: function() { return _views; },
@@ -15819,7 +16470,12 @@ function initCarteiraPage() {
     var labelBits = [];
     if (d.scope_label) labelBits.push(d.scope_label);
     if (d.session_date) labelBits.push('pregão ' + d.session_date);
-    var html = kpiCardsHtml('carteira:conta', d.kpis || []);
+    // [v2.2.0.9] the user's ask — the five summary KPIs (Patrimônio,
+    // Custo (PM), Lucro não realizado, Lucro %, Lucro realizado)
+    // display ONLY on the 👤 user page; the account pages don't repeat
+    // them (the page starts at the alert banner — the payload's own
+    // KPI list stays unused here).
+    var html = '';
     // [v1.22.3] Alertas disparados — the banner between the KPIs and
     // the view bar (loaded async; hidden when empty).
     html += '<div id="cart-alert-banner"></div>';
@@ -15855,7 +16511,9 @@ function initCarteiraPage() {
         'title="Simular vendas/compras sem gravar nada">🧪 Simular</button>' +
       '<button class="cart-btn" data-act="fund" ' +
         'title="Registrar aporte ou retirada de caixa nesta conta">➕ Movimentação</button>' +
-      '<button class="cart-btn primary" data-act="tx" ' +
+      // [v2.2.0.9] the user's ask — ➕ Transação wears the same neutral
+      // skin as its siblings (no primary class anymore).
+      '<button class="cart-btn" data-act="tx" ' +
         'title="Registrar transação ou evento corporativo nesta conta">➕ Transação</button>' +
       '<button class="cart-btn" data-act="import" ' +
         'title="Importar nota de corretagem (PDF) nesta conta">📥 Importar nota</button>' +
@@ -16507,6 +17165,12 @@ function initCarteiraPage() {
       var ig = j.income_goal;
       var hasGoal = ig.goal > 0;
       var pctFill = Math.max(0, Math.min(100, ig.pct || 0));
+      // [v2.2.0.9] THE GOAL ROW (the user's ask: "make those progress
+      // bars, side by side not one on top of the other") — the mensal
+      // + the anual bars wrap in ONE .prov-goal-row grid (the CSS
+      // twin), sharing the line on wide screens and stacking under
+      // 900px; each bar's own title/read/✏️/bar markup is untouched.
+      html += '<div class="prov-goal-row">';
       html += '<div class="prov-goal" title="A média mensal BRUTA dos ' +
         'últimos 12 meses (' + valEsc(ig.avg_br) + ') rumo à meta de ' +
         (hasGoal ? valEsc(ig.goal_br) + '/mês' : '— (não definida)') +
@@ -16545,6 +17209,8 @@ function initCarteiraPage() {
         '<div class="prov-goal-fill' + (ig.ytd_pct >= 100 ? ' is-done' : '') +
         '" style="width:' + yFill + '%"></div></div>' +
         '</div>';
+      // [v2.2.0.9] the .prov-goal-row close — both bars inside
+      html += '</div>';
     }
     // ── the donut row: 🍩 Renda por tipo + 🍩 Renda por ativo ──
     // [v2.2.0.8] both donuts live side by side with their own names
@@ -16567,35 +17233,48 @@ function initCarteiraPage() {
         (im.rest_br ? valEsc(im.rest_br) : '0,00') +
         ' em restituição de capital (retorno DE capital, não renda).">' +
         '<div class="cart-sec-head prov-mix-title"><h3>🍩 Renda por tipo (12m)</h3></div>' +
-        '<div class="prov-mix-chart"><canvas id="prov-mix-chart" ' +
-          'width="120" height="120" aria-label="Composição da renda por tipo"></canvas></div>' +
-        '<ul class="prov-mix-legend">' +
+        // [v2.2.0.9] THE LEGEND ON TOP (the user's ask: "make legend
+        // with just the items on top, instead of list on the side") —
+        // the legend renders BEFORE the chart wearing the -top twin
+        // and each item is JUST the dot + name; the % / R$ reads the
+        // old side list carried ride the slice's own tooltip now
+        // ("75,8% (R$ 3.784,84)"). The ⚠️ restituição note stays in
+        // the row (it wraps when it must).
+        '<ul class="prov-mix-legend prov-mix-legend-top">' +
         keys.map(function(k) {
-          var pct = im.pct && im.pct[k] != null ? im.pct[k] : 0;
           return '<li><span class="prov-mix-dot" style="background:' +
-            MIX_COLORS[k] + '"></span>' + valEsc(MIX_NAMES[k] || k) +
-            ' <b>' + valEsc(String(pct).replace('.', ',')) + '%</b>' +
-            ' <span class="muted">(' + valEsc(im.by_type_br[k]) + ')</span></li>';
+            MIX_COLORS[k] + '"></span>' + valEsc(MIX_NAMES[k] || k) + '</li>';
         }).join('') +
         (im.rest_br ? '<li class="prov-mix-rest">⚠️ dos quais R$ ' +
           valEsc(im.rest_br) + ' em restituição de capital — retorno ' +
           'DE capital, não renda.</li>' : '') +
-        '</ul></div>';
+        '</ul>' +
+        '<div class="prov-mix-chart"><canvas id="prov-mix-chart" ' +
+          'width="120" height="120" aria-label="Composição da renda por tipo"></canvas></div>' +
+        '</div>';
       // 🍩 Renda por ativo (12m) — the por ativo donut
       if (im.by_ticker && Object.keys(im.by_ticker).length) {
+        // [v2.2.0.9] THE PER-TICKER PALETTE (the user's ask: "the
+        // tickers do not use color scheme, each have its color to
+        // display on the ring chart") — the single-hue brand ramp
+        // retired; each ticker wears its OWN _pieColors slot (the
+        // ring palette the 🏭/🎯 alocação donuts ride — same
+        // initCarteiraPage closure, declared ~line 20271), and the
+        // legend dot wears the SAME inline color as its slice.
+        var tkPal = _pieColors(Object.keys(im.by_ticker).length);
         html += '<div class="prov-mix" title="A renda recebida nos ' +
           'últimos 12 meses por ativo — quem pagou o quê.">' +
           '<div class="cart-sec-head prov-mix-title"><h3>🍩 Renda por ativo (12m)</h3></div>' +
+          // [v2.2.0.9] the -top legend twin (dot + ticker only — the
+          // % / R$ reads ride the slice tooltip: "11,8% (R$ 590,56)")
+          '<ul class="prov-mix-legend prov-mix-legend-top">' +
+          Object.keys(im.by_ticker).map(function(tk, i) {
+            return '<li><span class="prov-mix-dot" style="background:' +
+              tkPal[i] + '"></span>' + tkPillHtml(tk) + '</li>';
+          }).join('') + '</ul>' +
           '<div class="prov-mix-chart"><canvas id="prov-tk-chart" ' +
             'width="120" height="120" aria-label="Renda por ativo"></canvas></div>' +
-          '<ul class="prov-mix-legend">' +
-          Object.keys(im.by_ticker).map(function(tk) {
-            var t = im.by_ticker[tk];
-            return '<li><span class="prov-mix-dot prov-mix-dot-tk"></span>' +
-              tkPillHtml(tk) + ' <b>' +
-              valEsc(String(t.pct).replace('.', ',')) + '%</b>' +
-              ' <span class="muted">(' + valEsc(t.br) + ')</span></li>';
-          }).join('') + '</ul></div>';
+          '</div>';
       }
       html += '</div>';
     }
@@ -16652,9 +17331,22 @@ function initCarteiraPage() {
       return parseFloat(String(v).replace(/\./g, '').replace(',', '.')
         .replace(/[^0-9.-]/g, ''));
     }
+    // [v2.2.0.9] G7 (the LLM review) — the save's OWN honesty. The
+    // old flow checked ONLY res.errors[mapKey], but the settings PUT
+    // can refuse with a GENERIC errors._ key (the latched-store
+    // block: "arquivo de configurações ilegível") or a plain non-200,
+    // and both fell through as success — the silent loadProventos()
+    // repaint put the OLD goal back on the bars and the save looked
+    // like it worked. Now: BOTH fetches check r.ok, the save fails
+    // whenever ok !== true OR res.errors is a non-empty object
+    // (whatever the key), a failure ALERTS the first error message
+    // (no silent refetch), and only a true success refreshes.
     function saveGoalMap(mapKey, num, scopeKey) {
       fetch('/api/webui/settings?_t=' + Date.now())
-        .then(function(r) { return r.json(); })
+        .then(function(r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        })
         .then(function(sj) {
           var map = sj && sj.values && sj.values[mapKey];
           map = (map && typeof map === 'object')
@@ -16669,15 +17361,29 @@ function initCarteiraPage() {
             body: JSON.stringify(put)
           });
         })
-        .then(function(r) { return r.json(); })
+        .then(function(r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        })
         .then(function(res) {
-          if (res && res.errors && res.errors[mapKey]) {
-            alert('Erro: ' + res.errors[mapKey]);
+          if (!res || res.ok !== true ||
+              (res.errors && Object.keys(res.errors).length)) {
+            var msg = (res && res.errors)
+              ? (Object.keys(res.errors).map(function(ek) {
+                  return res.errors[ek];
+                })[0] || 'erro desconhecido')
+              : 'erro desconhecido';
+            alert('Erro ao salvar a meta: ' + msg);
             return;
           }
           loadProventos();
         })
-        .catch(function() { loadProventos(); });
+        .catch(function(err) {
+          // [v2.2.0.9] no more silent refetch on a failed save — the
+          // user hears what broke (network, non-JSON body, HTTP …).
+          alert('Erro ao salvar a meta: ' +
+            (err && err.message ? err.message : 'falha de rede.'));
+        });
     }
     var goalBtn = pane.querySelector('[data-goal-edit]');
     if (goalBtn) goalBtn.addEventListener('click', function() {
@@ -16718,7 +17424,23 @@ function initCarteiraPage() {
           options: {
             cutout: '62%',
             plugins: { legend: { display: false },
-                       tooltip: { enabled: true } },
+                       tooltip: { enabled: true,
+                         // [v2.2.0.9] THE SLICE READ (the user's ask:
+                         // "data on the ring chart display like 75,8%
+                         // (R$ 3.784,84) for each") — the % and the
+                         // BRL the old side list carried ride the
+                         // slice's own tooltip now. by_type_br ships
+                         // "R$ 3.784,84" (brl2 — the R$ comes
+                         // included), so the join reads exact.
+                         callbacks: { label: function(item) {
+                           var k = keys2[item.index];
+                           var p = (im2.pct && im2.pct[k] != null)
+                             ? im2.pct[k] : 0;
+                           var br = (im2.by_type_br &&
+                                     im2.by_type_br[k]) || '';
+                           return String(p).replace('.', ',') +
+                             '% (' + br + ')';
+                         } } } },
             animation: false,
             responsive: false,
           },
@@ -16739,20 +17461,29 @@ function initCarteiraPage() {
               data: tkKeys.map(function(k) {
                 return j.income_mix.by_ticker[k].v;
               }),
-              // the theme's own brand ramp — one hue, the intensity
-              // walks the rank (the type donut's multi-pastel reads
-              // categories; this one reads ONE measure)
-              backgroundColor: tkKeys.map(function(k, i) {
-                return 'color-mix(in srgb, var(--color-brand) ' +
-                  Math.max(30, 86 - i * 8) + '%, #c9c2b8)';
-              }),
+              // [v2.2.0.9] THE PER-TICKER PALETTE — each ticker
+              // wears its OWN _pieColors slot (the same ring palette
+              // the 🏭/🎯 alocação donuts ride), matching the legend
+              // dots' inline colors; the old single-hue brand ramp
+              // retired (the user: "each have its color").
+              backgroundColor: _pieColors(tkKeys.length),
               borderWidth: 1,
             }],
           },
           options: {
             cutout: '62%',
             plugins: { legend: { display: false },
-                       tooltip: { enabled: true } },
+                       tooltip: { enabled: true,
+                         // [v2.2.0.9] the slice read: "11,8% (R$
+                         // 590,56)" — the ticker's own pct + br
+                         // (brl2 ships the R$ included).
+                         callbacks: { label: function(item) {
+                           var t = j.income_mix.by_ticker[
+                             tkKeys[item.index]] || {};
+                           var p = t.pct != null ? t.pct : 0;
+                           return String(p).replace('.', ',') +
+                             '% (' + (t.br || '') + ')';
+                         } } } },
             animation: false,
             responsive: false,
           },
@@ -20689,6 +21420,11 @@ function loadAlloc() {
     return null;
   }
 
+  // The buy/sell/corporate form — [v2.2.0.9] a PANEL SECTION now (the
+  // user's ask: "add ➕ Transação to right side bar as was done to ➕
+  // Movimentação, ofc, its per page"). The fields/masks/errors live on;
+  // the section's wrapper keeps the cart-tx-modal id so every $()
+  // lookup answers.
   function openTxModal(txId, prefill) {
     st.editTx = txId || null;
     // [v2.0.11] a recurrence edit rides this modal too — every FRESH
@@ -20771,7 +21507,10 @@ function loadAlloc() {
     $('cart-tx-msg').textContent = '';
     updatePosCtx();
     updateHints();
-    m.showModal();
+    // [v2.2.0.9] the PANEL door — the section opens like ⚙️ (the form
+    // itself lives in base.html's sp-sec-tx; the wrapper keeps the
+    // cart-tx-modal id so every $() lookup above keeps answering).
+    if (typeof window.__spOpen === 'function') window.__spOpen('tx');
     if (!tx && !prefill.ticker) $('cart-tx-ticker').focus();
   }
 
@@ -21039,9 +21778,10 @@ function loadAlloc() {
         st.pendingNote = { text: res.j.warnings.join(' '),
                            until: Date.now() + 15000 };
       }
-      m.close();
       // [v1.22.3] ↩️ undo toast — the mutation response carries the
       // token; 12s to regret.
+      // [v2.2.0.9] the panel section closes (the old dialog's close)
+      if (typeof window.__spClose === 'function') window.__spClose();
       showUndoToast(res.j && res.j.undo_label, res.j && res.j.undo_token);
       reload();
       // [v1.22.4] The drawer (if open on this ticker) shows the edit —
@@ -21112,7 +21852,8 @@ function loadAlloc() {
         $('cart-tx-msg').textContent = (res.j && res.j._error) || '';
         return;
       }
-      m.close();
+      // [v2.2.0.9] the panel section closes (the old dialog's close)
+      if (typeof window.__spClose === 'function') window.__spClose();
       if (st.editRec) {
         st.editRec = null;
         st.pendingNote = { text: '🔁 Agendamento atualizado — ' +
@@ -22210,7 +22951,31 @@ function loadAlloc() {
   });
   $('cart-user-modal').querySelector('[data-save]').addEventListener('click', saveUser);
   $('cart-account-modal').querySelector('[data-save]').addEventListener('click', saveAccount);
-  $('cart-tx-modal').querySelector('[data-save]').addEventListener('click', saveTx);
+  // [v2.2.0.9] the ➕ Transação form is a PANEL SECTION now too (not a
+  // dialog — the generic dialog wiring above no longer covers it): the
+  // 💾 saves, the cancel closes the drawer, and Enter NEVER submits the
+  // form (a reload would wipe the page state) — the Movimentação
+  // wiring, copied verbatim.
+  var _txPanel = $('cart-tx-modal');
+  if (_txPanel) {
+    // the RAIL's own ➕ button fills the form too (a direct rail click
+    // never left the account select empty — openTxModal is the ONE
+    // populate path)
+    var _txBtn = document.getElementById('sp-tab-tx');
+    if (_txBtn) _txBtn.addEventListener('click', function() {
+      openTxModal();
+    });
+    _txPanel.querySelector('[data-save]').addEventListener('click', saveTx);
+    _txPanel.querySelectorAll('[data-close]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        if (typeof window.__spClose === 'function') window.__spClose();
+      });
+    });
+    var _txForm = _txPanel.querySelector('form');
+    if (_txForm) _txForm.addEventListener('submit', function(e) {
+      e.preventDefault();
+    });
+  }
   // [v2.2.0.8] the aporte/retirada form is a PANEL SECTION now (not
   // a dialog — the generic dialog wiring above no longer covers it):
   // the 💾 saves, the cancel closes the drawer, and Enter NEVER
@@ -22353,10 +23118,17 @@ function loadAlloc() {
   // request was pending is never clobbered (the manual 🔄 re-fetch link
   // still fills over a typed value, by explicit user intent).
   var _priceFetchSeq = 0;
+  // [v2.2.0.9] the tx form is a PANEL SECTION now — the old dialog's
+  // .open becomes "the side panel is open ON the tx section" (the
+  // stale-response guards below keep their meaning).
+  function txPanelOpen() {
+    return !!(window._sidePanel && window._sidePanel.open &&
+              window._sidePanel.sec === 'tx');
+  }
   function maybeFetchPrice() {
     var m = $('cart-tx-modal');
     var seq = ++_priceFetchSeq;         // invalidate the in-flight one
-    if (!m || !m.open) return;
+    if (!m || !txPanelOpen()) return;
     if ($('cart-tx-type').value === 'corp') return;
     var tk = ($('cart-tx-ticker').value || '').trim().toUpperCase();
     var iso = brToIso($('cart-tx-date').value);
@@ -22370,7 +23142,7 @@ function loadAlloc() {
           '&date=' + encodeURIComponent(iso))
         .then(function(res) {
           if (seq !== _priceFetchSeq || !res.ok || !res.j || !res.j.ok) return;
-          if (!m.open) return;          // modal closed mid-flight
+          if (!txPanelOpen()) return;    // panel closed mid-flight
           // the form may have moved on while the request was flying —
           // the response belongs to the (ticker, date) it captured.
           var tkNow = ($('cart-tx-ticker').value || '').trim().toUpperCase();
@@ -22418,14 +23190,23 @@ function loadAlloc() {
     var hintEl = $('cart-tx-price-hint');
     if (hintEl && $('cart-tx-type').value === 'corp') hintEl.hidden = true;
   });
-  root.addEventListener('click', function(e) {
+  // [v2.2.0.9] the price re-fetch link's delegated handler moved to the
+  // tx form's own wrapper — the link renders inside cart-tx-price-hint,
+  // which now lives in the SIDE PANEL (outside #carteira-root, the
+  // v2.2.0.8 date-button lesson), and the wrapper persists across htmx
+  // swaps (the _booted-style guard keeps a re-entry from stacking
+  // duplicate listeners — the _provRcDlg pattern).
+  var _txRefetchHost = $('cart-tx-modal');
+  if (_txRefetchHost && !_txRefetchHost._refetchBooted) {
+    _txRefetchHost._refetchBooted = true;
+    _txRefetchHost.addEventListener('click', function(e) {
     var a = e.target && e.target.closest
       ? e.target.closest('[data-price-refetch]') : null;
     if (!a) return;
     e.preventDefault();
     // a manual re-fetch fills even a typed price
     var m = $('cart-tx-modal');
-    if (!m || !m.open) return;
+    if (!m || !txPanelOpen()) return;
     var tk = ($('cart-tx-ticker').value || '').trim().toUpperCase();
     var iso = brToIso($('cart-tx-date').value);
     if (!tk || !iso) return;
@@ -22447,7 +23228,8 @@ function loadAlloc() {
           esc(res.j.source) + ') carregado — edite se quiser.';
       })
       .catch(function() {});
-  });
+    });
+  }
 
   // [v1.22.2] nota import — the file input and commit button are static
   // in the template; the preview inside is re-rendered per file.
@@ -25025,6 +25807,9 @@ function initApp() {
     // [v1.27] Ferramentas — the Comparação picker + deep-linked comparison
     // (no-op elsewhere: only /webui/tools carries #tools-root).
     initToolsPage();
+    // [v2.2.0.9] Ticker — the category panes' sections + the busca
+    // (no-op elsewhere: only /webui/ticker* carries #ticker-root).
+    initTickerPage();
     // [v1.21] Painel — the carteira widget (⭐ Tickers Observados own
     // box first, then Minhas Carteiras grouped by user; no-op elsewhere
     // and hides itself when nothing is watched).
@@ -25101,6 +25886,10 @@ function initApp() {
   // [v1.27] Ferramentas — direct full-page load (the /webui/tools page
   // is server-rendered; the boot guard no-ops on every other page).
   initToolsPage();
+  // [v2.2.0.9] Ticker — direct full-page load (the /webui/ticker*
+  // pages are server-rendered; the boot guard no-ops on every other
+  // page).
+  initTickerPage();
   // [WebUI 2.0.1] The tools' URL router — back/forward between
   // /webui/tools[/{tool}] switches the family (registered ONCE per
   // process; the popstate handler is window-level).

@@ -66,11 +66,24 @@ INVENTORY: dict[str, set[str]] = {
                      "webui.services.historical",
                      "webui.services.screener",
                      "webui.services.valuation"},
+    # [v2.2.0.9] the root-isolation sweep (G15/G18): proventos' events
+    # cache/self-heal keys and home's Painel payload memo signature
+    # carry the resolved data root — the ONE chain lives here.
     "data_sources._base.catalog": {"webui.services.portfolio",
                                     "webui.services.portfolio_provents",
                                     "webui.services.preflight",
-                                    "webui.services.settings"},
+                                    "webui.services.proventos",
+                                    "webui.services.settings",
+                                    "webui.services.home",
+                                    # [v2.2.0.9] the 🏷️ Ticker page's section
+                                    # memo rides the same root key (the
+                                    # root-isolation sweep's own contract).
+                                    "webui.services.tickers"},
     "data_sources.b3.api.query_engine": {"webui.services.options"},
+    # [v2.2.0.9] the 🏷️ Ticker page's 🔍 Busca pane — the instruments
+    # catalog's own connect() (mode=ro, FileNotFoundError when the DB
+    # is missing — the same contract the options engine rides).
+    "data_sources.b3.api.catalog": {"webui.services.tickers"},
     # [v2.1.9] home's b3.api.catalog import left with the demonstrações
     # cards it fed (the proventos pair now reads through
     # ProventosService's own ddm/b3 dividends catalogs — the offline +
@@ -80,7 +93,12 @@ INVENTORY: dict[str, set[str]] = {
                                               "webui.services.correlacao",
                                               "webui.services.indexes",
                                               "webui.services.options",
-                                              "webui.services.portfolio"},
+                                              "webui.services.portfolio",
+                                              # [v2.2.0.9] the 🏷️ Ticker
+                                              # page's category rankings
+                                              # + listings (market_snapshot,
+                                              # EOD — no live overlay).
+                                              "webui.services.tickers"},
     "data_sources.b3.cotahist.catalog": {"webui.services.correlacao",
                                          "webui.services.portfolio_views"},
     "data_sources.b3.dividends.catalog": {
@@ -381,7 +399,11 @@ INVENTORY: dict[str, set[str]] = {
         {"webui.services.valuation"},
     "skills.ddm.acoes.helpers": {"webui.services.acoes"},
     "skills.ddm.dividends.helpers": {"webui.services.dividendos",
-                                     "webui.services.home"},
+                                     "webui.services.home",
+                                     # [v2.2.0.9] the 🏷️ Ticker page's BDR
+                                     # universe cut (the shared suffix
+                                     # predicate — home.py's own rule).
+                                     "webui.services.tickers"},
     "skills.ddm.fluxo.helpers": {"webui.services.fluxo"},
     "skills.ddm.focus.helpers": {"webui.services.focus"},
     "skills.ddm.inflation.helpers": {"webui.services.inflation",

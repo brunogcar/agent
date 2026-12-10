@@ -47,6 +47,17 @@ options opening tabs" round):
     Histórico com os anos de PREJUÍZO na distribuição + amostra
     mínima + guarda de evento corporativo + a linha quebrando no
     mês sem dado + a data da leitura + UM convencional de percentil.
+  - ?v=156 (app.js/app.css — the v2.2.0.9 round: THE RACE-FENCES +
+    GRID-SMOOTHNESS + TICKER ROUND — the PageGrids race fixes (the
+    pre-load dirty set, gesture exclusivity gids, the serialized save
+    chain behind the generation fence, the authoritative resetLayouts),
+    the 🧩/🔧 rail scoping twins, the ➕ Transação panel section (the
+    tx modal retired), the account KPI row retired, the carteira rich
+    cards' grips + the height-resize break fix, the Proventos goal row
+    side by side + the top legends + the per-ticker donut palette, the
+    goal-save honesty, the fetcher generation fence completed + the
+    preflight OData WARN, the root-isolation sweep, and the NEW 🏷️
+    Ticker tab (rankings + listing + the Instruments.db search)).
   - ?v=155 (app.js/app.css — the v2.2.0.8 round: THE REVIEW-3 ROUND:
     the shared KPI column system (a PageGrids col-1 = a 📈 macro cell),
     the one-line ⓘ label, the load-gate/lifecycle fixes (U1-U9), the
@@ -609,7 +620,15 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=155">
+  {# v2.2.0.9 fixes: v=158 (CSS-only bumps so cached app.css refetches) —
+     v157: the .sp-nav-btn[hidden] rail guard (the flex beat the UA
+     hidden rule; 🧩/➕ leaked onto the Painel rail);
+     v158: the sp-sec-tx .cart-modal-actions sticky twin;
+     v159: both sticky twins rewritten as ID selectors (#sp-sec-mov/
+     #sp-sec-tx — the sections carry the id, not a same-named class,
+     so the original class rule never matched and the footers never
+     stuck). #}
+  <link rel="stylesheet" href="/static/css/app.css?v=159">
 </head>
 <body>
   <div class="app-shell">
@@ -790,7 +809,11 @@ options opening tabs" round):
            as a PANEL SECTION (the user's ask: no more modal boxes —
            every 🔧 on every page opens HERE, scoped to the views that
            are visible on the current page). #}
+        {# [v2.2.0.9] the user's ask — the Painel has no page grids, 🧩
+           only shows on its own pages (data-sp-not-page="dashboard"
+           hides the rail button there; syncSpNav reads the twin). #}
         <button type="button" class="sp-nav-btn" data-sp-sec="grids"
+                data-sp-not-page="dashboard"
                 role="tab" aria-selected="false" id="sp-tab-grids"
                 aria-controls="sp-sec-grids">🧩<span>Gerenciar Grid</span></button>
         {# [v2.2.0.8] ➕ Movimentação — the aporte/retirada form as a
@@ -801,6 +824,15 @@ options opening tabs" round):
                 data-sp-page="carteira"
                 role="tab" aria-selected="false" id="sp-tab-mov"
                 aria-controls="sp-sec-mov">➕<span>Movimentação</span></button>
+        {# [v2.2.0.9] ➕ Transação — the buy/sell/corporate form retired
+           from the modal into the panel (the user's ask: "add ➕
+           Transação to right side bar as was done to ➕ Movimentação,
+           ofc, its per page"); data-sp-page="carteira" — the rail
+           button only exists there. #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="tx"
+                data-sp-page="carteira"
+                role="tab" aria-selected="false" id="sp-tab-tx"
+                aria-controls="sp-sec-tx">➕<span>Transação</span></button>
         <button type="button" class="sp-nav-btn" data-sp-sec="log"
                 role="tab" aria-selected="false" id="sp-tab-log"
                 aria-controls="sp-sec-log">📜<span>Log do sistema</span></button>
@@ -1011,6 +1043,236 @@ options opening tabs" round):
             </div>
           </div>
         </section>
+
+        {# ── [v2.2.0.9] ➕ Transação — the Carteira's buy/sell/corporate
+           form, retired from the modal box into the panel (the user's
+           ask: "add ➕ Transação to right side bar as was done to ➕
+           Movimentação, ofc, its per page"). The wrapper keeps the
+           cart-tx-modal id (every $('cart-tx-modal') lookup in the
+           carteira boot keeps answering); the FORM is prevented from
+           submitting (Enter never reloads — the 💾 button owns the
+           save). The markup is carteira.html's old dialog body, whole. ── #}
+        <section class="sp-section" id="sp-sec-tx" role="tabpanel"
+                 aria-labelledby="sp-tab-tx" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>➕ Transação</span>
+              <span class="cart-modal-msg" id="cart-tx-msg"></span>
+            </div>
+          </div>
+          <div class="sp-scroll" id="sp-tx-body">
+            <div id="cart-tx-modal" class="cart-fund-panel">
+            <form novalidate>
+              <h3 id="cart-tx-title">➕ {{ t("carteira.new_tx") }}</h3>
+              <div id="cart-tx-posctx" class="cart-posctx" hidden></div>
+              <label class="cart-field">
+                <span>{{ t("carteira.account") }}</span>
+                <select id="cart-tx-account" class="cart-select"></select>
+                <em class="cart-err" data-err="account_id" hidden></em>
+              </label>
+              <div class="cart-grid-2">
+                <label class="cart-field">
+                  <span>{{ t("carteira.ticker") }}</span>
+                  <input type="text" id="cart-tx-ticker" maxlength="8" autocomplete="off"
+                         placeholder="POMO4" style="text-transform: uppercase;">
+                  <em class="cart-err" data-err="ticker" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span>{{ t("carteira.type") }}</span>
+                  <select id="cart-tx-type" class="cart-select">
+                    <option value="buy">✅ {{ t("carteira.buy") }}</option>
+                    <option value="sell">❌ {{ t("carteira.sell") }}</option>
+                    <option value="corp">🔀 {{ t("carteira.corp") }}</option>
+                  </select>
+                  <em class="cart-err" data-err="type" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span>🗓️ {{ t("carteira.date") }} (dd/mm/aaaa)</span>
+                  {# [v2.0.10] The 📅 calendar twin — a hidden native <input type="date">
+                     rides beside the masked text field (the user's ask: "if possible,
+                     open calendar to select date"); the button calls showPicker() and
+                     the pick writes back dd/mm/aaaa (the mask + validation stay the
+                     single path — the calendar is just another way to fill it). #}
+                  <span class="cart-date-field">
+                    <input type="text" id="cart-tx-date" inputmode="numeric"
+                           placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+                    <button type="button" class="cart-icon-btn cart-date-btn"
+                            data-for="cart-tx-date" title="Abrir o calendário">📅</button>
+                    <input type="date" id="cart-tx-date-pick" class="cart-date-pick"
+                           aria-hidden="true" tabindex="-1" autocomplete="off">
+                  </span>
+                  <em class="cart-err" data-err="date" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span id="cart-tx-qty-label">{{ t("carteira.quantity") }}</span>
+                  <input type="text" id="cart-tx-qty" inputmode="decimal"
+                         placeholder="0" autocomplete="off">
+                  <em class="cart-err" data-err="quantity" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span>{{ t("carteira.price") }}</span>
+                  <input type="text" id="cart-tx-price" inputmode="decimal"
+                         placeholder="0,00" autocomplete="off">
+                  <em class="cart-err" data-err="price" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span>{{ t("carteira.fees") }}</span>
+                  <input type="text" id="cart-tx-fees" inputmode="decimal"
+                         placeholder="0,00" autocomplete="off">
+                  <em class="cart-err" data-err="fees" hidden></em>
+                </label>
+              </div>
+              {# [v2.0.10] The price autofetch's line — ticker + date set → the
+                 day's price loads into the Preço field (editable; the link
+                 re-fetches). Hidden until there's something to say. #}
+              <div id="cart-tx-price-hint" class="cart-hints cart-price-hint" hidden></div>
+              {# [v1.22.3] Evento corporativo — desdobramento / grupamento /
+                bonificação: the factor re-bases quantity and PM (nothing is
+                traded; the custo total stays). Shown only when type=corp.
+                [v1.22.4] NOTHING pre-selected: pick the event first, then the
+                factor.
+                [v1.28.5] The money/qty fields are HIDDEN in corp mode (only
+                the event fields matter — "quantidade e preço ficam ocultos"),
+                the family grows by INPLIT (grupamento com troca de ticker —
+                RAIZ4 → RAIZ55) and DIREITOS DE SUBSCRIÇÃO (the one action
+                that DOES carry a quantity — the rights received, at zero
+                cost). #}
+              <div id="cart-tx-corp" hidden>
+                <div class="cart-grid-2">
+                  <label class="cart-field">
+                    <span>{{ t("carteira.corp_action") }}</span>
+                    <select id="cart-tx-action" class="cart-select">
+                      <option value="">— selecione o evento —</option>
+                      <option value="split">✂️ {{ t("carteira.corp_split") }}</option>
+                      <option value="group">🧲 {{ t("carteira.corp_group") }}</option>
+                      <option value="bonus">🎁 {{ t("carteira.corp_bonus") }}</option>
+                      <option value="inplit">🔀 {{ t("carteira.corp_inplit") }}</option>
+                      <option value="rights">🔔 {{ t("carteira.corp_rights") }}</option>
+                    </select>
+                    <em class="cart-err" data-err="action" hidden></em>
+                  </label>
+                  <label class="cart-field" id="cart-tx-factor-field">
+                    <span>{{ t("carteira.corp_factor") }}</span>
+                    <input type="text" id="cart-tx-factor" inputmode="decimal"
+                           placeholder="2" autocomplete="off">
+                    <em class="cart-err" data-err="factor" hidden></em>
+                  </label>
+                  <label class="cart-field" id="cart-tx-newticker-field" hidden>
+                    <span>{{ t("carteira.corp_new_ticker") }}</span>
+                    <input type="text" id="cart-tx-newticker" maxlength="8"
+                           autocomplete="off" placeholder="RAIZ55"
+                           style="text-transform: uppercase;">
+                    <em class="cart-err" data-err="new_ticker" hidden></em>
+                  </label>
+                </div>
+                <div class="cart-corp-help">
+                  <b>Como funciona:</b> escolha o evento e salve — nada é
+                  comprado ou vendido (por isso quantidade, preço e taxas ficam
+                  <b>ocultos</b>; o único número é o fator — ou a quantidade, nos
+                  direitos).
+                  <ul>
+                    <li>✂️ <b>Desdobramento</b> — mais ações: fator 2 = cada ação vira 2 (1.000 → 2.000).</li>
+                    <li>🧲 <b>Grupamento</b> — menos ações: fator 0,5 = cada 2 viram 1 (1.000 → 500).</li>
+                    <li>🎁 <b>Bonificação</b> — ações grátis: fator 1,1 = +10% de ações (1.000 → 1.100).</li>
+                    <li>🔀 <b>Inplit</b> — grupamento com <b>troca de ticker</b>
+                      (ex.: RAIZ4 → RAIZ55): informe o fator (0,01 = cada 100
+                      viram 1) e o novo código — a quantidade multiplica, o PM
+                      divide e a posição migra com o <b>custo total intacto</b>.
+                      Fator 1 = só troca o código (renomeação).</li>
+                    <li>🔔 <b>Direitos de subscrição</b> — direitos recebidos
+                      <b>de graça</b> (ex.: RAIZ1/RAIZ14/RAIZ16): informe o
+                      ticker do direito e a quantidade — entram a PM R$ 0,00.
+                      Venda ao preço de mercado para realizar; se vencerem sem
+                      valor, registre a <b>venda a R$ 0,00</b> (zerada, sem
+                      lucro/perda); para exercer, venda os direitos a R$ 0,00 e
+                      compre as ações novas pelo preço de emissão.</li>
+                  </ul>
+                  Registre na <b>data ex</b> (o dia em que a posição já vale o
+                  novo número de ações). Frações a B3 liquida em dinheiro — se
+                  você recebeu, registre uma venda da fração.
+                </div>
+              </div>
+              {# [v2.0.10] 🔁 Agendar — the monthly repetition (the user's ask:
+                 "monthly buy or sell assets automaticly ... at some specific or
+                 repeat dates at the current price at the time"). CREATE-only (the
+                 block hides on edit + corp): Não = the normal one-off tx;
+                 "Todo mês" = a recurrence RULE fires on the chosen day each
+                 month — the price mode picks between the day's own price
+                 (mercado) and the fixed price typed above. #}
+              <div id="cart-tx-repeat" class="cart-repeat">
+                <div class="cart-grid-2">
+                  <label class="cart-field">
+                    <span>🔁 Repetir</span>
+                    <select id="cart-tx-repeat-mode" class="cart-select">
+                      <option value="">Não — só desta vez</option>
+                      <option value="monthly">Todo mês (agendamento automático)</option>
+                    </select>
+                    <em class="cart-err" data-err="repeat" hidden></em>
+                  </label>
+                  <label class="cart-field" id="cart-tx-repeat-day-field" hidden>
+                    <span>Dia do mês</span>
+                    <select id="cart-tx-repeat-day" class="cart-select">
+                      {%- for d in range(1, 29) -%}
+                      <option value="{{ d }}">todo dia {{ d }}</option>
+                      {%- endfor -%}
+                      <option value="29">todo dia 29</option>
+                      <option value="30">todo dia 30</option>
+                      <option value="31">todo dia 31 (ou o último do mês)</option>
+                      <option value="0">no último dia do mês</option>
+                    </select>
+                  </label>
+                  <label class="cart-field" id="cart-tx-repeat-price-field" hidden>
+                    <span>Preço de cada mês</span>
+                    <select id="cart-tx-repeat-price" class="cart-select">
+                      <option value="market">Preço do dia (mercado na data)</option>
+                      <option value="fixed">Preço fixo (o informado acima)</option>
+                    </select>
+                  </label>
+                  <label class="cart-field" id="cart-tx-repeat-end-field" hidden>
+                    <span>Até (opcional — dd/mm/aaaa)</span>
+                    <input type="text" id="cart-tx-repeat-end" inputmode="numeric"
+                           placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+                    <em class="cart-err" data-err="repeat_end" hidden></em>
+                  </label>
+                  {# [v2.1.8] THE DIA-ÚTIL RULE (the user's pick): an occurrence
+                     landing on a weekend/holiday books at the NEXT B3 session,
+                     at that session's close — the session calendar is cotahist's
+                     own distinct dates. #}
+                  <div class="cart-field" id="cart-tx-repeat-bday-field" hidden>
+                    <span>Caiu fora do pregão?</span>
+                    <label class="cart-check-row">
+                      <input type="checkbox" id="cart-tx-repeat-bday">
+                      <span>Ajustar para o <b>próximo pregão</b> (fim de
+                        semana/feriado — e o preço do pregão)</span>
+                    </label>
+                  </div>
+                </div>
+                <div id="cart-tx-repeat-hint" class="cart-hints" hidden>
+                  💡 <b>Agendamento</b> — nada é lançado agora: no dia escolhido de
+                  cada mês a transação é registrada automaticamente (com o preço
+                  do mercado na data, ou o fixo). A data acima vira a
+                  <b>primeira data</b>; acompanhe, pause, <b>edite</b> (✏️) ou
+                  exclua na aba 📅 Agenda. O ajuste «próximo pregão» lê o
+                  calendário de sessões do próprio cotahist (sem cotações
+                  sincronizadas, a ocorrência cai no dia bruto).
+                </div>
+              </div>
+              <label class="cart-field">
+                <span>{{ t("carteira.note") }}</span>
+                <input type="text" id="cart-tx-note" maxlength="200" autocomplete="off">
+                <em class="cart-err" data-err="note" hidden></em>
+              </label>
+              <div id="cart-tx-hints" class="cart-hints" hidden></div>
+              <div class="cart-modal-actions">
+                <button type="button" value="cancel" class="cart-btn"
+                        data-close>{{ t("common.cancel") }}</button>
+                <button type="button" value="save" class="cart-btn primary"
+                        data-save>💾 {{ t("common.save") }}</button>
+              </div>
+            </form>
+            </div>
+          </div>
+        </section>
         <section class="sp-section" id="sp-sec-log" role="tabpanel"
                  aria-labelledby="sp-tab-log" hidden>
           <div class="syslog-head">
@@ -1057,6 +1319,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=155"></script>
+  <script src="/static/js/app.js?v=156"></script>
 </body>
 </html>

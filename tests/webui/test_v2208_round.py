@@ -80,17 +80,22 @@ class TestV2208GridCore:
         never a direct _layouts write; a drop before the settings GET
         lands commits through setEntries (queued into _pending), and
         entriesFor reads the PENDING map pre-load (the mutation shows
-        on the grid AND survives the merge)."""
+        on the grid AND survives the merge).
+        [v2.2.0.9] G2/G3 — the preview carries the gesture's gid and
+        the merge keys on the DIRTY SET (only the touched cards win)."""
         assert "var _live = null;" in self.JS
-        assert "_live = { key: _drag.key, entries: entries };" in self.JS
-        assert "_live = { key: _rs.key, entries: _rs.entries };" in self.JS
+        assert "_live = { key: _drag.key, entries: entries, gid: _drag.gid };" \
+            in self.JS
+        assert "_live = { key: _rs.key, entries: _rs.entries, gid: _rs.gid };" \
+            in self.JS
         # no direct _layouts write from the drag path
         assert "_layouts[_drag.key] = preview" not in self.JS
         # the pre-load fallback + the per-card merge
         assert "((_layouts || _pending)[key])" in self.JS
         assert "U2 — the pre-load mutations merge PER-CARD into" in self.JS
-        assert "_pending[k].forEach(function(e) { by[e.id] = e; });" \
-            in self.JS
+        assert "_pending[k].forEach(function(e) {" in self.JS
+        assert "if (dirty[e.id]) by[e.id] = e;" in self.JS
+        assert "return dirty[e.id] && !savedIds[e.id];" in self.JS
 
     def test_the_drag_row_clamp_and_dom_dedup(self):
         """U3 — at most ONE row past the current bottom; U4 — the sweep
@@ -114,10 +119,14 @@ class TestV2208GridCore:
         # U7 — the width vocabulary the resize writes == the select's
         assert "function widthValOf(w) {" in self.JS
         assert "'full', 'Full · linha'" in self.JS
-        # U9 — the reset cancels the pending save first
+        # U9 — the reset cancels the pending save first.
+        # [v2.2.0.9] G4 — the reset rides PageGrids' SERIALIZED chain
+        # (resetLayouts bumps the save generation and chains its PUT
+        # after any in-flight save — the old parallel fetch raced)
         assert "function cancelPendingSave() {" in self.JS
-        assert "PageGrids.cancelPendingSave) PageGrids.cancelPendingSave();" \
-            in self.JS
+        assert "function resetLayouts(done, fail) {" in self.JS
+        assert "PageGrids.resetLayouts) {" in self.JS
+        assert "resetLayouts: resetLayouts" in self.JS
 
     def test_the_header_buttons_are_retired(self):
         """The user's ask: the 🧩 Gerenciar Grid tab in the ⚙️ panel's
@@ -140,11 +149,15 @@ class TestV2208PanelSections:
 
     def test_gerenciar_painel_is_painel_only(self):
         """The user's ask: 🔧 Gerenciar Painel opens only from the
-        Painel page — the rail button carries data-sp-page."""
+        Painel page — the rail button carries data-sp-page.
+        [v2.2.0.9] the EXCLUSION twin: 🧩 Gerenciar Grid hides on the
+        Painel (data-sp-not-page — the Painel has no page grids)."""
         assert 'data-sp-sec="manage"' in self.BASE
         assert 'data-sp-page="dashboard"' in self.BASE
+        assert 'data-sp-not-page="dashboard"' in self.BASE
         assert "function syncSpNav() {" in self.JS
-        assert "b.hidden = !!(want && want !== page);" in self.JS
+        assert "b.hidden = !!(not && not === page) || " \
+               "!!(want && want !== page);" in self.JS
 
     def test_the_movimentacao_panel_section(self):
         """The user's ask: the ➕ Movimentação box opens in the right
@@ -476,7 +489,12 @@ class TestV2208ModuleCaches:
                ).read_text(encoding="utf-8")
         assert "def _data_root_key() -> str:" in src
         assert "cache_key = (_data_root_key(), scope, cutoff)" in src
-        assert "_ADJ_CACHE[_data_root_key() + \"|\" + scope]" in src
+        # [v2.2.0.9] G16 — the _ADJ_CACHE key is now CAPTURED ONCE
+        # (the old pin was the bug: the publish re-resolved
+        # _data_root_key() on its own, so a root switch mid-computation
+        # stored root A's snapshot under root B's identity).
+        assert 'cache_key = _data_root_key() + "|" + scope' in src
+        assert "_ADJ_CACHE[cache_key] = " in src
         assert "def clear_provents_caches()" in src
 
     def test_a_root_switch_is_a_cache_miss(self, tmp_path, monkeypatch):

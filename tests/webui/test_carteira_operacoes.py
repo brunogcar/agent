@@ -138,7 +138,10 @@ def nota_svc(tmp_path, monkeypatch):
                         lambda tickers: {"status": "ok", "session_date":
                                          "2026-11-21", "symbols": []})
     s = PortfolioService()
-    monkeypatch.setattr(s, "_spawn_meta_refresh", lambda ticker: None)
+    # [v2.2.0.9] G14 — the sequencer passes its pinned origin_path into
+    # the spawn; the no-op stub tolerates it.
+    monkeypatch.setattr(s, "_spawn_meta_refresh",
+                        lambda ticker, _origin_path=None: None)
     return s
 
 
@@ -1342,7 +1345,9 @@ def test_store_boundary_drops_a_malformed_rule(svc, monkeypatch):
     # parse boundary, the good one survives and still materializes.
     import webui.services.portfolio as pfmod
     monkeypatch.setattr(pfmod.PortfolioService, "_spawn_meta_refresh",
-                        lambda self, ticker: None)
+                        # [v2.2.0.9] G14 — the sequencer passes its
+                        # pinned origin_path; tolerate it.
+                        lambda self, ticker, _origin_path=None: None)
     fresh = pfmod.PortfolioService()
     fresh._maybe_reload()               # the boot read (lazy otherwise)
     ids = [r["id"] for r in fresh._store["recurrences"]]

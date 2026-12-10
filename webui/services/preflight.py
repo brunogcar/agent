@@ -536,6 +536,28 @@ class PreflightService:
                 return self._check(
                     "sys:sgs", "BCB SGS — transporte (OData)", _OK,
                     detail)
+            # [v2.2.0.9] G10 — the NON-availability OData failure (400/
+            # 403 — the caller-fault class: the fetcher stamps
+            # error_at.odata, but a status outside _ODATA_UNAVAILABLE
+            # does NOT mark suspect) leaves the gate open with auto
+            # paying the failed OData hop on every fetch before the
+            # legacy fallback serves. The old verdict read suspect==False
+            # + gate_open and answered an unqualified OK ("OData
+            # primeiro") while the health book held a recent OData
+            # failure the verdict never disclosed. WARN whenever the
+            # book shows an OData error NEWER than its last success
+            # with the gate open and no suspect mark (the suspect
+            # branches above already tell their story): the honest
+            # "the last OData request failed; the legacy fallback may
+            # be serving" reading — data is flowing, so never a FAIL.
+            if ts["gate_open"] and not ts["suspect"] and odata_down:
+                return self._check(
+                    "sys:sgs", "BCB SGS — transporte (OData)", _WARN,
+                    f"auto — a última tentativa OData FALHOU (sem "
+                    f"sucesso desde então); o fallback legado pode "
+                    f"estar servindo no lugar (último: {last}). {cal}",
+                    hint="Sincronizar tudo re-testa as duas rotas — o "
+                         "OData segue sendo o caminho pós-migração")
             if ts["suspect"]:
                 detail = (f"auto — OData suspeito ({ts['failures']} falha(s), "
                           f"re-sonda em breve); BCData servindo "

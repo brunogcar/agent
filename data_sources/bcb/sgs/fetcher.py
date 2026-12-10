@@ -295,18 +295,30 @@ def _odata_suspect() -> bool:
 def _mark_odata_suspect(gen: int | None = None) -> None:
     """OData was unavailable -> auto skips it for the cooldown window.
     [v2.2.0.8] ``gen`` — the caller's captured generation (a raced
-    reset makes the mark a no-op; openai F2)."""
-    if not _gen_fresh(gen):
-        return
+    reset makes the mark a no-op; openai F2).
+    [v2.2.0.9] G11 — check-then-mutate under ONE lock acquisition: the
+    old ``if not _gen_fresh(gen): return`` ran OUTSIDE the block, so a
+    reset could land in the gap between the check and the mark
+    (generation bumped, health book cleared) and the raced fetch then
+    stamped its PRE-reset observation into the fresh book — the exact
+    stale write the fence exists to stop. ``_gen_fresh`` itself takes
+    _transport_lock, so inside the block the comparison reads the
+    field directly (``gen=None`` stays ungated — the legacy callers)."""
     with _transport_lock:
+        if gen is not None and _transport_state["generation"] != gen:
+            return
         _transport_state["suspect_until"] = time.time() + _ODATA_REPROBE_AFTER
         _transport_state["failures"] += 1
 
 
 def _mark_transport_used(which: str, gen: int | None = None) -> None:
-    if not _gen_fresh(gen):
-        return
+    """[v2.2.0.9] G11 — check-then-mutate under ONE lock acquisition:
+    the pre-check outside the block raced a mid-flight reset into the
+    fresh health book (the generation moved between the check and the
+    stamp; see _mark_odata_suspect for the full anatomy)."""
     with _transport_lock:
+        if gen is not None and _transport_state["generation"] != gen:
+            return
         _transport_state["last_transport"] = which
         _transport_state["ok_at"][which] = time.time()
 
@@ -314,10 +326,13 @@ def _mark_transport_used(which: str, gen: int | None = None) -> None:
 def _mark_transport_error(which: str, gen: int | None = None) -> None:
     """[v2.2.0.6] A transport answered with an error (per-transport
     stamp — preflight's both-failed verdict reads this, never the
-    configuration alone). [v2.2.0.8] ``gen`` — the fenced variant."""
-    if not _gen_fresh(gen):
-        return
+    configuration alone). [v2.2.0.8] ``gen`` — the fenced variant.
+    [v2.2.0.9] G11 — check-then-mutate under ONE lock acquisition (the
+    pre-check outside the block raced a mid-flight reset into the
+    fresh health book; see _mark_odata_suspect)."""
     with _transport_lock:
+        if gen is not None and _transport_state["generation"] != gen:
+            return
         _transport_state["error_at"][which] = time.time()
 
 
@@ -525,7 +540,8 @@ def _rows_to_observations(rows: list) -> list[dict]:
 
 
 def _fetch_full(code: int, chunks: list[tuple[str, str]],
-                transport: str, mode: str = "auto") -> dict:
+                transport: str, mode: str = "auto",
+                gen: int | None = None) -> dict:
     """Run the whole (already split) window on ONE transport, no fallback.
 
     The shared engine for the primary walk and both fallback directions
@@ -549,6 +565,14 @@ def _fetch_full(code: int, chunks: list[tuple[str, str]],
     _looks_not_found signature) earns the not_found verdict. The
     LEGACY transport keeps the pre-migration contract (unknown shape
     -> not_found) — that behavior shipped years before the migration.
+    [v2.2.0.9] G12 — ``gen``: the caller's captured generation, now
+    threaded to every health-book stamp below. The marks used to run
+    with the default gen=None, which DISABLES the generation fence —
+    an in-flight _fetch_full that raced a reset_transport_state()
+    stamped its ok/error observations into the FRESH book anyway (the
+    exact hole openai F2's fence was built to close). fetch_series
+    passes its captured generation on the primary walk AND both
+    fallback hops, so the whole fetch publishes under one fence.
     """
     merged: dict[str, float | None] = {}
     not_found_chunks = 0
@@ -601,13 +625,15 @@ def _fetch_full(code: int, chunks: list[tuple[str, str]],
         # transport served; the health book records the success so a
         # later suspect-primary + this not_found can never read as
         # "both transports down".
-        _mark_transport_used(transport)
+        # [v2.2.0.9] G12 — fenced: the generation threads through from
+        # fetch_series, so a raced reset discards the stale stamp.
+        _mark_transport_used(transport, gen)
         return {"status": "not_found", "code": code,
                 "error": f"No data for series {code}"}
 
     observations = [{"ref_date": d, "value": merged[d]}
                     for d in sorted(merged)]
-    _mark_transport_used(transport)
+    _mark_transport_used(transport, gen)  # [v2.2.0.9] G12 — fenced
     return {"status": "ok", "code": code, "count": len(observations),
             "observations": observations, "synced_at": _now_iso(),
             "transport": transport}
@@ -682,7 +708,12 @@ def fetch_series(code: int, start: str = "", end: str = "",
               + ")")
 
     try:
-        result = _fetch_full(code, chunks, transport, mode)
+        # [v2.2.0.9] G12 — the captured generation rides the primary
+        # walk too (the health-book marks inside _fetch_full publish
+        # only while it is still current; a raced reset discards the
+        # stale stamps — the marks used to run with gen=None, the
+        # fence disabled).
+        result = _fetch_full(code, chunks, transport, mode, gen)
     except Exception as e:  # _fetch_full guards its own; belt for callers
         return {"status": "error", "code": code, "error": f"bcb.sgs: {e}"}
 
@@ -710,7 +741,9 @@ def fetch_series(code: int, start: str = "", end: str = "",
             _mark_odata_suspect(gen)
         _progress(f"[bcb.sgs] odata unavailable — falling back to legacy "
                   f"for series {code}")
-        fallback = _fetch_full(code, chunks, "legacy", mode)
+        # [v2.2.0.9] G12 — the fallback hop carries the SAME captured
+        # generation: the whole fetch publishes under one fence.
+        fallback = _fetch_full(code, chunks, "legacy", mode, gen)
     else:
         # legacy failed in auto: the reverse hop. Only when the calendar
         # says OData exists (pre-15/12 a 404 would be certain).
@@ -718,7 +751,8 @@ def fetch_series(code: int, start: str = "", end: str = "",
             return result
         _progress(f"[bcb.sgs] legacy failed — retrying series {code} "
                   f"via odata")
-        fallback = _fetch_full(code, chunks, "odata", mode)
+        # [v2.2.0.9] G12 — same fence on the reverse hop.
+        fallback = _fetch_full(code, chunks, "odata", mode, gen)
 
     if fallback.get("status") == "ok":
         with _cache_lock:
@@ -779,6 +813,14 @@ def search_remote(query: str, limit: int = 20) -> dict:
     if not query:
         return {"status": "error", "error": "query is required"}
 
+    # [v2.2.0.9] G13 — the search joins the generation fence: every
+    # health-book mark below used to run with gen=None (the fence
+    # DISABLED), so a search that raced a reset_transport_state()
+    # stamped the fresh book with the old process-era OData
+    # observation. Capture at entry — one generation per search, the
+    # same contract fetch_series already keeps.
+    gen = _generation_now()
+
     # The search has NO legacy fallback (the old API cannot search);
     # auto mode still respects the calendar gate + suspect state so a
     # pre-launch or dead service costs zero requests.
@@ -812,9 +854,11 @@ def search_remote(query: str, limit: int = 20) -> dict:
         # error_at/ok_at; a failed search used to leave the book
         # untouched — a dead endpoint still read OK, a recovered one
         # still read WARN).
-        _mark_transport_error("odata")
+        # [v2.2.0.9] G13 — fenced: the entry generation gates the
+        # stamp (a raced reset discards it).
+        _mark_transport_error("odata", gen)
         if status is None or status in _ODATA_UNAVAILABLE:
-            _mark_odata_suspect()
+            _mark_odata_suspect(gen)
         return {"status": "unavailable",
                 "error": f"Serviço OData indisponível (HTTP {status})."}
     except ValueError as e:
@@ -823,14 +867,16 @@ def search_remote(query: str, limit: int = 20) -> dict:
         # an unknown shape below) marks the transport suspect, or the
         # next ordinary fetch re-probes a service the search just
         # learned is sick.
-        _mark_odata_suspect()
+        # [v2.2.0.9] G13 — fenced (the entry generation).
+        _mark_odata_suspect(gen)
         return {"status": "error",
                 "error": f"bcb.sgs (odata): JSON inválido — {e}"}
 
     rows = _extract_rows(payload)
     if rows is None:
         # [v2.2.0.6] openai F6 — same classifier, same sticky state.
-        _mark_odata_suspect()
+        # [v2.2.0.9] G13 — fenced (the entry generation).
+        _mark_odata_suspect(gen)
         # Unknown shape: report it with the keys we saw (bounded) so a
         # launch-day rename is diagnosable from the error alone.
         sample = ""
@@ -843,7 +889,8 @@ def search_remote(query: str, limit: int = 20) -> dict:
     # [v2.2.0.8] openai F3 — a recognized search response (including
     # a valid EMPTY result) proves the endpoint served: the success
     # stamp moves so a later preflight reads the observation.
-    _mark_transport_used("odata")
+    # [v2.2.0.9] G13 — fenced (the entry generation).
+    _mark_transport_used("odata", gen)
 
     series: list[dict] = []
     for row in rows[:max(1, limit)]:

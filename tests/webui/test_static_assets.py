@@ -209,9 +209,12 @@ def test_css_and_asset_versions():
     # the cache-busting bump ([v2.0.6] moved to v=103 — the navigation
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
-    # follow twice)
-    assert "app.js?v=155" in _BASE
-    assert "app.css?v=155" in _BASE
+    # follow twice). [v2.2.0.9] v=155→156 — the RACE-FENCES +
+    # GRID-SMOOTHNESS + TICKER round.
+    assert "app.js?v=156" in _BASE
+    # [v2.2.0.9] css rides v=159 — the CSS-only mid-round bumps
+    # (v157 rail guard, v158 sticky twin, v159 ID-selector rewrite)
+    assert "app.css?v=159" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -350,7 +353,9 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=155" in base and "app.css?v=155" in base
+    # [v2.2.0.9] the pins ride the CURRENT bumps (js v=156; css v=159 —
+    # the CSS-only mid-round bumps v157–v159)
+    assert "app.js?v=156" in base and "app.css?v=159" in base
     assert "v1.28.6" in base
 
 
@@ -663,6 +668,16 @@ def test_v214_client_fixes_present():
     assert "data-act=\"sim\"" in viewbar
     assert "data-act=\"fund\"" in viewbar
     assert "data-act=\"reload\"" not in viewbar
+    # [v2.2.0.9] the user's asks — the five summary KPIs (Patrimônio/
+    # Custo/Lucro…) display ONLY on the 👤 user page (no account-level
+    # KPI row), and the view-bar ➕ Transação wears the same neutral
+    # skin as its siblings (no primary class — the empty-state CTA in
+    # emptyGuide keeps its own primary)
+    assert "kpiCardsHtml('carteira:conta'" not in viewbar
+    assert "d.kpis" not in viewbar
+    assert "'<button class=\"cart-btn\" data-act=\"tx\" ' +" in viewbar
+    assert "'<button class=\"cart-btn primary\" data-act=\"tx\" ' +" \
+        not in viewbar
     # (6) the compact Red Flags pointer links the subtab
     assert "/financeiro/red-flags" in src
     assert "Ver Red Flags completas" in src
@@ -721,8 +736,9 @@ def test_v2016_client_fixes_present():
     # (1) the link rides the interceptor's own selector
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
-    # (2) the current asset-version pin
-    assert "app.js?v=155" in base and "app.css?v=155" in base
+    # (2) the current asset-version pins ([v2.2.0.9] — js v=156;
+    # css v=159 — the CSS-only mid-round bumps v157–v159)
+    assert "app.js?v=156" in base and "app.css?v=159" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -970,8 +986,9 @@ def test_v218_client_contracts_present():
     assert ".alloc-filter-chip" in css
     # (4) the dia-útil rule — both repeat blocks + the save bodies
     # ([v2.2.0.8] the fund block MOVED to the side panel's sp-sec-mov
-    # section in base.html — the pin follows the markup)
-    assert 'id="cart-tx-repeat-bday"' in carteira
+    # section in base.html — the pin follows the markup; [v2.2.0.9] the
+    # tx block joined it in the side panel's sp-sec-tx section)
+    assert 'id="cart-tx-repeat-bday"' in base
     assert 'id="cart-fund-repeat-bday"' in base
     assert "business_day" in src
     # (5) the IR stale-response guard (the generation + scope check)
@@ -1247,10 +1264,14 @@ def test_static_version_bumped():
     [v2.1.10] workbook-charts + BDR-coverage + roadmap-batch round:
     the Evolução's own charts, the proventos widgets' badge split, the
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
-    column, PM ajustado, the goal bar, the Projeção 90d)."""
+    column, PM ajustado, the goal bar, the Projeção 90d).
+    [v2.2.0.9] the pin rides the CURRENT bump — v=156 (the RACE-FENCES
+    + GRID-SMOOTHNESS + TICKER round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=155" in base
-    assert "app.js?v=155" in base
+    # [v2.2.0.9] css rides v=159 — the CSS-only mid-round bumps
+    # (v157 rail guard, v158 sticky twin, v159 ID-selector rewrite)
+    assert "app.css?v=159" in base
+    assert "app.js?v=156" in base
     assert "?v=102" not in base
 
 
@@ -1869,7 +1890,11 @@ def test_v220_heat_null_and_warn_tint():
 
 
 def test_v220_the_cache_bust_bump():
-    """?v=148 — the round's JS/CSS reach the browser fresh."""
+    """The pin rides the CURRENT bump — [v2.2.0.9] v=156 (the
+    RACE-FENCES + GRID-SMOOTHNESS + TICKER round: the PageGrids race
+    fixes, the ➕ Transação panel section, the Ticker tab)."""
     base = _BASE
-    assert 'app.css?v=155' in base
-    assert 'app.js?v=155' in base
+    # [v2.2.0.9] css rides v=159 — the CSS-only mid-round bumps
+    # (v157 rail guard, v158 sticky twin, v159 ID-selector rewrite)
+    assert 'app.css?v=159' in base
+    assert 'app.js?v=156' in base

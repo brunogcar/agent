@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% block title %}{{ t("nav.ticker") }} — Agent{% endblock %}
+{% block content %}
+{# webui/templates/pages/ticker.html — 🏷️ Ticker page [WebUI v2.2.0.9].
+
+The user's ask: a new Main tab "Ticker". Inside: sub-tabs Ações, BDR,
+ETF and FII (each with an intro box like /webui/mercado). Each
+category has its KPI 🃏 Rankings from the painel as a grid (for Ações:
+Maiores Altas / Maiores Baixas / Mais Negócios / Maiores Volumes (R$)
+— BDR, ETF, FII have their own). Below: rows and columns listing their
+companies — each row like the top part of 📊 KPIs tickers: ticker,
+quote (NOT live — the user's explicit rule: "do not stress yahoo/
+trademap; the list will have hundreds"), name, % change. Last
+sub-tab: 🔍 Busca — the B3 Instruments.db catalog by MktNm (Mercado),
+SctyCtgyNm (Categoria) and SgmtNm (Segmento B3); results can be more
+than just companies (options, forwards — everything the instruments
+table carries).
+
+Structure (the mercado.html family-pill shell, one level simpler —
+families only, no subtabs):
+
+- FAMILY pills (level 1): acoes / bdr / etf / fii / busca. The slugs
+  ARE the ids (nav.py's TICKER_FAMILIES); the switch is a plain <a
+  href> navigation + app.js's deepNavApply on the client side (the
+  data-nav-family hook), same contract as mercado's pills.
+- The four CATEGORY panes carry ONLY the loader container
+  (#ticker-rank-{family} — initTickerPage in app.js fetches
+  /api/webui/ticker/section/{family} and renders the ranking grid +
+  the listing; NO server-side data on this template).
+- The BUSCA pane carries the search form (q + the three dropdowns the
+  /api/webui/ticker/filters endpoint feeds) + the results container
+  (#ticker-s-results — /api/webui/ticker/search). The ids/containers
+  only: this template carries no JS of its own.
+
+Data: GET /api/webui/ticker/section/{category} + /ticker/filters +
+/ticker/search (webui/services/tickers.py — EOD cotahist for the
+rankings/listing, instruments.db for the search). #}
+<div class="page-ticker tab-ticker" id="ticker-root" x-data="{ family: '{{ ticker_family or 'acoes' }}' }" data-family="{{ ticker_family or 'acoes' }}">
+  {# ── The intro box (mercado.html's own .macro-header shape — the
+     user's ask: "each with an intro box like /webui/mercado"): the
+     five families, one line each, equal weight. #}
+  <div class="macro-header">
+    <h1>🏷️ {{ t("nav.ticker") }}</h1>
+    <p class="macro-subtitle">
+      Os instrumentos da B3 por categoria — os rankings do pregão, a
+      listagem completa de cada universo e a busca no catálogo oficial,
+      todas navegáveis por URL direta. Cotações do último pregão
+      sincronizado, sem cotação ao vivo.
+    </p>
+    <ul class="mercado-subtitle-grid">
+      <li><strong>Ações</strong> — as empresas brasileiras listadas no
+        mercado à vista (código BDI 2): os rankings do pregão e a
+        listagem completa com ticker, nome, cotação e variação.</li>
+      <li><strong>BDR</strong> — Brazilian Depositary Receipts, ações
+        de empresas estrangeiras negociadas em reais na B3 (sufixo
+        34/35/36): o pregão dos recibos e a listagem completa.</li>
+      <li><strong>ETF</strong> — Exchange Traded Funds, fundos que
+        replicam índices (código BDI 14): os mais negociados, os de
+        maior volume e a listagem completa da renda variável
+        passiveira.</li>
+      <li><strong>FII</strong> — Fundos de Investimento Imobiliário,
+        imóveis e recebíveis alugados em forma de cota (código BDI 12):
+        os rankings do pregão imobiliário e a listagem completa dos
+        fundos.</li>
+      <li><strong>🔍 Busca</strong> — o catálogo completo do
+        Instruments.db por mercado (MktNm), categoria (SctyCtgyNm) e
+        segmento B3 (SgmtNm): ações, opções e tudo mais que a B3
+        lista, por ticker ou nome da empresa.</li>
+    </ul>
+  </div>
+
+  {# ── Family pills (level 1 — the four categories + the search) ── #}
+  <nav class="subtab-nav mercado-family-nav" aria-label="Categorias do Ticker">
+    <a class="subtab-btn mercado-family-btn{{ ' active' if (ticker_family or 'acoes') == 'acoes' else '' }}"
+       data-nav-family="acoes"
+       href="/webui/ticker">Ações</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if ticker_family == 'bdr' else '' }}"
+       data-nav-family="bdr"
+       href="/webui/ticker/bdr">BDR</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if ticker_family == 'etf' else '' }}"
+       data-nav-family="etf"
+       href="/webui/ticker/etf">ETF</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if ticker_family == 'fii' else '' }}"
+       data-nav-family="fii"
+       href="/webui/ticker/fii">FII</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if ticker_family == 'busca' else '' }}"
+       data-nav-family="busca"
+       href="/webui/ticker/busca">🔍 Busca</a>
+  </nav>
+
+  {# ── Ações family panel — the loader container only (initTickerPage
+     in app.js fetches /api/webui/ticker/section/acoes: the 4 ranking
+     cards as a grid + the complete listing, EOD). #}
+  <div x-show="family === 'acoes'" id="family-acoes">
+    <div class="ticker-rankings" id="ticker-rank-acoes">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── BDR family panel ── #}
+  <div x-show="family === 'bdr'"{{ ' style="display: none;"' if (ticker_family or 'acoes') != 'bdr' else '' }} id="family-bdr">
+    <div class="ticker-rankings" id="ticker-rank-bdr">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── ETF family panel ── #}
+  <div x-show="family === 'etf'"{{ ' style="display: none;"' if (ticker_family or 'acoes') != 'etf' else '' }} id="family-etf">
+    <div class="ticker-rankings" id="ticker-rank-etf">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── FII family panel ── #}
+  <div x-show="family === 'fii'"{{ ' style="display: none;"' if (ticker_family or 'acoes') != 'fii' else '' }} id="family-fii">
+    <div class="ticker-rankings" id="ticker-rank-fii">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── 🔍 Busca family panel — the Instruments.db catalog search. The
+     form is a plain container (id-holed): initTickerPage fills the
+     three dropdowns from /api/webui/ticker/filters, submits to
+     /api/webui/ticker/search and renders into #ticker-s-results. #}
+  <div x-show="family === 'busca'"{{ ' style="display: none;"' if (ticker_family or 'acoes') != 'busca' else '' }} id="family-busca">
+    <div class="cart-sec-head"><h3>🔍 Buscar instrumentos</h3></div>
+    <form id="ticker-search-form" class="ticker-search-grid" autocomplete="off">
+      <input type="search" id="ticker-s-q" class="settings-input"
+             placeholder="Ticker ou nome da empresa…"
+             aria-label="Buscar ticker ou empresa">
+      <select id="ticker-s-mkt" class="settings-select" aria-label="Mercado">
+        <option value="">MktNm — Mercado (todos)</option>
+      </select>
+      <select id="ticker-s-ctgy" class="settings-select" aria-label="Categoria">
+        <option value="">SctyCtgyNm — Categoria (todas)</option>
+      </select>
+      <select id="ticker-s-sgmt" class="settings-select" aria-label="Segmento">
+        <option value="">SgmtNm — Segmento B3 (todos)</option>
+      </select>
+      <button type="submit" class="cart-btn">🔍 Buscar</button>
+    </form>
+    <div id="ticker-s-results"></div>
+  </div>
+
+  {# ── The sources note (the page's own 🛰️ line — EOD cotahist for the
+     four categories, the B3 instruments catalog for the search). #}
+  <p class="fin-source-note">Fontes: B3 — COTAHIST (cotações do último pregão sincronizado — sem cotação ao vivo nesta página) + B3 API — instrumentos (Instruments.db, a busca por MktNm/SctyCtgyNm/SgmtNm). Sincronize as fontes <a href="/webui/sync">cotahist</a> e <a href="/webui/sync">b3-api-instruments</a> na página Sincronização.</p>
+</div>
+{% endblock %}

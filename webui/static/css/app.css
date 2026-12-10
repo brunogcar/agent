@@ -471,18 +471,43 @@ a:hover { text-decoration: underline; }
    agnostic, so only the section's own chrome lives here. */
 .cart-fund-panel { padding: 0 var(--space-1); }
 .cart-fund-panel h3 { margin-bottom: var(--space-3); }
-.sp-sec-mov .cart-modal-actions { position: sticky; bottom: 0;
+/* [v2.2.0.9] THE NEVER-MATCHED SELECTOR — the sections carry the
+   id ("sp-sec-mov"/"sp-sec-tx") but NOT a same-named class, so the
+   original .sp-sec-mov-class rule matched NOTHING and the aporte
+   footer scrolled away with the form. The ID twin (with the ➕
+   Transação panel's own rule right below — the form retired from
+   the tx <dialog> into sp-sec-tx this round) pins the footer class
+   (.cart-modal-actions) at the panel's bottom while the long form
+   (repeat/agenda fields) scrolls under it. */
+#sp-sec-mov .cart-modal-actions { position: sticky; bottom: 0;
+  background: var(--color-bg-card); padding: var(--space-2) 0; }
+/* [v2.2.0.9] the ➕ Transação panel's OWN twin. */
+#sp-sec-tx .cart-modal-actions { position: sticky; bottom: 0;
   background: var(--color-bg-card); padding: var(--space-2) 0; }
 /* the RICH cards (the carteira users/accounts walls — the user's v2.2.0.6
    ask that shipped wrong): the grips sit in their own top strip so
    they never cover the card's own head buttons; the ucard fills the
-   cell */
-.pg-item.pg-rich { display: block; padding-top: 26px; position: relative; }
-.pg-item.pg-rich .cart-ucard { height: 100%; box-sizing: border-box; }
+   cell.
+   [v2.2.0.9] THE HEIGHT-RESIZE BREAK (the user's report: "resizing
+   height, makes css break" — a squeezed rich card bled its wall out
+   over the neighbors): the cell now CLIPS (overflow: hidden) and the
+   ucard becomes its own scroll box (overflow: auto + min-height: 0 —
+   the .home-card-scroll contract: a squeezed wall SCROLLS what no
+   longer fits instead of breaking the layout). */
+.pg-item.pg-rich { display: block; padding-top: 26px; position: relative;
+  overflow: hidden; min-height: 0; }
+.pg-item.pg-rich .cart-ucard { height: 100%; box-sizing: border-box;
+  overflow: auto; min-height: 0; }
 .pg-item.pg-rich .painel-drag,
 .pg-item.pg-rich .painel-hide { top: 3px; }
 .pg-item.pg-rich .painel-drag { left: 4px; }
 .pg-item.pg-rich .painel-hide { right: 4px; }
+/* [v2.2.0.9] the ◢ resize grip rides the TOP STRIP with its siblings —
+   its old bottom-right seat sat ON the ucard's "Abrir posições →"
+   footer corner. The ✕ owns right:4px (a 22px grip), so right:30px
+   keeps the strip's own 4px breathing gap between them; bottom:auto
+   retires the corner seat. */
+.pg-item.pg-rich .painel-resize { top: 3px; right: 30px; bottom: auto; }
 /* the manager's row control cluster */
 .pg-manage-body .cart-manage-list li {
   display: flex; align-items: center; gap: var(--space-2);
@@ -750,6 +775,17 @@ a:hover { text-decoration: underline; }
 .home-card:hover .painel-resize { opacity: .85; }
 .painel-resize:hover { border-color: var(--color-brand); color: var(--color-text); }
 .painel-resize:active { cursor: nwse-resize; }
+/* [v2.2.0.9] THE RICH CARDS' GRIPS NEVER SHOWED (the user's report —
+   "user and carteira pages cards … dont have icons, to move, resize,
+   hide like on the painel"): the 👥 users / 🏦 contas walls render the
+   same ⠿/✕/◢ handles, but the reveal rules above only knew .kpi-card
+   and .home-card. The .pg-rich cell now reveals all three exactly like
+   every other Painel card (opacity .85 — the grips' own .12s opacity
+   transitions carry the fade; no focus-visible twins: the kpi/home
+   reveal rules have none either). */
+.pg-item.pg-rich:hover .painel-drag,
+.pg-item.pg-rich:hover .painel-resize,
+.pg-item.pg-rich:hover .painel-hide { opacity: .85; }
 /* the card the resize is dragging (the drag-src's own outline) */
 .kpi-card.painel-resizing, .home-card.painel-resizing {
   outline: 2px dashed var(--color-brand); outline-offset: 2px;
@@ -2513,6 +2549,18 @@ td[title], .kpi-card[title] { cursor: help; }
   color: var(--color-text-sec);
 }
 .prov-goal-pace b, .prov-goal-pace strong { color: var(--color-text); }
+/* [v2.2.0.9] THE TWO 🪙 META BARS SIDE BY SIDE (the user's ask: "make
+   those progress bars, side by side not one on top of the other") —
+   the JS wraps the two .prov-goal cards (the monthly + annual goals)
+   in one .prov-goal-row; the row's own gap governs, so the bars' own
+   vertical margins zero out inside it. One column under 900px (the
+   .gov-fl precedent's own breakpoint). */
+.prov-goal-row {
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: var(--space-4); align-items: start;
+}
+.prov-goal-row .prov-goal { margin: 0; }
+@media (max-width: 900px) { .prov-goal-row { grid-template-columns: 1fr; } }
 
 /* [v2.1.5] 🌱 SUSTENTABILIDADE badges — the payout-coverage chips (the
    Carteira's Proventos → Sustentabilidade sub-tab table AND the company
@@ -2748,6 +2796,43 @@ td[title], .kpi-card[title] { cursor: help; }
   padding: 8px 16px;
 }
 
+/* ── [v2.2.0.9] 🏷️ Ticker — the catalog page's own pieces ──
+   The new Ticker tab walks the whole universe (template/service/JS
+   ride the other agents' tracks): its ranking cards reuse the GENERIC
+   .ticker-row vocabulary (the v1.28.3 row standard — never scoped
+   under .home-card, so it renders as-is here) and its tables reuse
+   .val-table/.cart-table; only the page's own chrome lives in this
+   section. The rank scroll wears the app's own thin scrollbar (the
+   .home-card-scroll treatment). */
+.tk-rank-card { display: flex; flex-direction: column; height: 100%;
+  min-height: 0; box-sizing: border-box;
+  padding: var(--space-3) var(--space-4); }
+.tk-rank-head { display: flex; justify-content: space-between;
+  align-items: baseline; gap: var(--space-3);
+  padding: 0 var(--space-1) var(--space-2); }
+.tk-rank-head h4 { margin: 0; font-size: 13px; }
+.tk-rank-head .tk-rank-sub { font-size: 11.5px; color: var(--color-text-sec); }
+.tk-rank-scroll { flex: 1; min-height: 0; overflow-y: auto;
+  overscroll-behavior: contain; }
+.tk-rank-scroll::-webkit-scrollbar { width: 8px; }
+.tk-rank-scroll::-webkit-scrollbar-track { background: transparent; }
+.tk-rank-scroll::-webkit-scrollbar-thumb {
+  background: var(--color-border); border-radius: 8px;
+}
+.tk-rank-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-sec);
+}
+.ticker-list-head { display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--space-3); margin: var(--space-3) 0; }
+.ticker-list-count { font-size: 11.5px; color: var(--color-text-sec); }
+.ticker-list-pager { display: flex; align-items: center; gap: var(--space-2);
+  margin: var(--space-3) 0; }
+.ticker-list-pager button { min-width: 34px; }
+.ticker-search-grid { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr;
+  gap: var(--space-3); margin-bottom: var(--space-3); }
+@media (max-width: 960px) { .ticker-search-grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 640px) { .ticker-search-grid { grid-template-columns: 1fr; } }
+
 /* ══════════════════════════════════════════════════════════════════════════
    [WebUI v1.20] System log drawer (the 📜 top-bar button) + the
    schema-driven settings form.
@@ -2824,6 +2909,12 @@ td[title], .kpi-card[title] { cursor: help; }
   border-left-color: var(--color-brand);
   background: var(--color-brand-dim);
 }
+/* [v2.2.0.9] the .sp-nav-btn flex above overrides the UA's
+   [hidden]{display:none} (the v1.21 modal trap again): without this
+   guard the rail's data-sp-page/data-sp-not-page exclusions set
+   b.hidden=true but the button stayed VISIBLE — 🧩 Gerenciar Grid and
+   the ➕ Movimentação/Transação twins leaked onto the Painel rail. */
+.sp-nav-btn[hidden] { display: none !important; }
 
 /* the section body: only the active section renders (JS flips hidden) —
    the flex display would OVERRIDE the hidden attribute's UA display:none
@@ -3446,6 +3537,17 @@ tr.liq-thin td {
 .prov-mix-legend li { display: flex; align-items: center; gap: 6px; }
 .prov-mix-dot { width: 10px; height: 10px; border-radius: 3px;
   display: inline-block; flex: 0 0 auto; }
+/* [v2.2.0.9] THE DONUT LEGEND ON TOP (the user's ask: "make legend with
+   just the items on top, instead of list on the side") — the JS now
+   renders the legend BEFORE the chart wearing this -top twin: the
+   base column list flips to a centered wrapping row of items (the % /
+   values left the legend with the JS — no CSS for them here), and the
+   .prov-mix-row's own column direction stacks it ABOVE the chart. */
+.prov-mix-legend-top {
+  flex-direction: row; flex-wrap: wrap; justify-content: center;
+  gap: var(--space-3) var(--space-4); margin: 0 0 var(--space-2);
+}
+.prov-mix-legend-top li { display: inline-flex; align-items: center; gap: 6px; }
 .prov-mix-rest { color: var(--color-warning, #b45309); font-weight: 600; }
 
 /* [v2.2.0.2] THE THESIS BOX (the position drawer's 📓 block) —

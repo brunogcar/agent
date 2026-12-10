@@ -312,11 +312,15 @@ class TestMetaWorkerRootGuard:
         holder["path"] = str(root2)        # the root moves mid-flight
         release.set()
 
+        # [v2.2.0.9] G14 — the inflight dedup key is (owned root, ticker)
+        def _inflight(tk):
+            return any(k[1] == tk for k in svc._meta_inflight)
+
         for _ in range(200):               # join the daemon worker
-            if "PETR4" not in svc._meta_inflight:
+            if not _inflight("PETR4"):
                 break
             time.sleep(0.01)
-        assert "PETR4" not in svc._meta_inflight
+        assert not _inflight("PETR4")
         # the write-back never ran: the store's ticker row is untouched
         row = svc._store["tickers"].get("PETR4") or {}
         assert row.get("name") != "Nome Novo"
@@ -446,13 +450,17 @@ class TestV2206StaticPins:
         assert "PageGrids.init();" in self.JS
         # every carteira/macro/mercado/company/tools KPI row rides a
         # view key now (the renderers swap)
-        for key in ("'carteira:usuario'", "'carteira:conta'",
+        # [v2.2.0.9] 'carteira:conta' is GONE — the user's ask: the five
+        # summary KPIs display ONLY on the 👤 user page, the account
+        # pages don't repeat them (renderAccountPage has no KPI row)
+        for key in ("'carteira:usuario'",
                     "'carteira:caixa'", "'carteira:evolucao'",
                     "'carteira:taxas'", "'carteira:alocacao'",
                     "'carteira:atribuicao'", "'tools:backtest'",
                     "'tools:screener'", "'carteira:usuarios'",
                     "'carteira:contas'"):
             assert key in self.JS, f"view key {key} missing"
+        assert "'carteira:conta'" not in self.JS
         # the subtab renderers key on the stable pane id
         assert "PageGrids.kpis(panel.id, data.kpis)" in self.JS
         # the grid CSS: same track feel as the Painel
@@ -474,9 +482,11 @@ class TestV2206StaticPins:
         assert "ResizeObserver" in self.JS
         # the live drag preview ([v2.2.0.8] the preview rides _live —
         # the direct _layouts write left with it; the snapshot stays
-        # the dragstart capture)
+        # the dragstart capture. [v2.2.0.9] G3 — the preview carries
+        # the gesture's gid: a commit/cancel answers only its own)
         assert "snapshot: snapshot" in self.JS
-        assert "_live = { key: _drag.key, entries: entries }" in self.JS
+        assert "_live = { key: _drag.key, entries: entries, gid: _drag.gid };" \
+            in self.JS
         # [v2.2.0.8] THE 🔧 BUTTON INJECTION IS RETIRED — the 🧩 panel
         # tab is the only door (the old company/subtab/action hosts)
         assert "injectHeaderButton" not in self.JS
@@ -525,9 +535,12 @@ class TestV2206StaticPins:
         assert '.dropdown-item.is-selected' in self.CSS
 
     def test_the_gerenciar_tabs_and_icons(self):
-        # the 🔧 icon (button; the modal is retired — the panel's
-        # manage section carries the manager + its tab strip)
-        assert ">🔧</button>" in self.DASH
+        # the 🔧 icon: [v2.2.0.9] the header button is RETIRED (the
+        # user's ask — 🔧 Gerenciar Painel lives in the ⚙️ panel's
+        # rail; the modal left in v2.2.0.7 — the panel's manage
+        # section carries the manager + its tab strip)
+        assert ">🔧</button>" not in self.DASH
+        assert 'id="home-manage-btn"' not in self.DASH
         assert 'id="home-manage-modal"' not in self.DASH
         # the shared tab builder paints BOTH rows + filters BOTH bodies
         assert "['home-manage-subsecs', 'sp-manage-subsecs']" in self.JS
