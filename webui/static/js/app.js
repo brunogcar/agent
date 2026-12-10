@@ -7438,7 +7438,8 @@ function initSidePanel() {
   // follow sp-sec-<id> in base.html; the rail button is carteira-only).
   // [v2.2.0.10] 'assets' — the ⭐ Observados & Cadastro section (the
   // old ⚙️ Gerenciar modal, retired into the panel — the user's ask).
-  var SECS = ['sync', 'global', 'manage', 'grids', 'mov', 'tx', 'assets', 'log'];
+  var SECS = ['sync', 'global', 'manage', 'grids', 'mov', 'tx',
+              'assets', 'alerts', 'sim', 'log'];
   var SAVE_KEY = 'webui_side_panel_sec';
 
   // [v2.2.0.8] PER-PAGE SECTION VISIBILITY — the rail's own buttons
@@ -7527,6 +7528,14 @@ function initSidePanel() {
     // never activates (the rail button is carteira-only).
     if (sec === 'assets' && typeof window.__cartManageRender === 'function')
       window.__cartManageRender();
+    // [v2.2.0.12] the 🔔 alertas + 🧪 simular sections — the same
+    // client-rendered-body pattern the assets section owns (the
+    // carteira boot's own renderers, reached through the global
+    // bridges; carteira-only — the rail buttons hide elsewhere).
+    if (sec === 'alerts' && typeof window.__cartAlertsRender === 'function')
+      window.__cartAlertsRender();
+    if (sec === 'sim' && typeof window.__cartSimRender === 'function')
+      window.__cartSimRender();
   }
 
   // [v2.2.0.7] THE PROGRAMMATIC DOOR — every 🔧 on every page opens
@@ -7572,6 +7581,15 @@ function initSidePanel() {
       if (sec === 'assets' &&
           typeof window.__cartManageRender === 'function')
         window.__cartManageRender();
+      // [v2.2.0.12] the same-section re-open twins — the alertas list
+      // and the simulator's form/results re-render on a drawer re-open
+      // (the scope/data may have moved while it was closed).
+      if (sec === 'alerts' &&
+          typeof window.__cartAlertsRender === 'function')
+        window.__cartAlertsRender();
+      if (sec === 'sim' &&
+          typeof window.__cartSimRender === 'function')
+        window.__cartSimRender();
       if (sec === 'global' && booted.global
           && bootGlobalSection._rev !== (window.__settingsRev || 0)
           && bootGlobalSection._refresh) bootGlobalSection._refresh();
@@ -7604,6 +7622,14 @@ function initSidePanel() {
     if (sec === 'assets' && booted.assets &&
         typeof window.__cartManageRender === 'function')
       window.__cartManageRender();
+    // [v2.2.0.12] the switching-to twins (the grids section's own
+    // staleness contract).
+    if (sec === 'alerts' && booted.alerts &&
+        typeof window.__cartAlertsRender === 'function')
+      window.__cartAlertsRender();
+    if (sec === 'sim' && booted.sim &&
+        typeof window.__cartSimRender === 'function')
+      window.__cartSimRender();
     // [v2.2.0.4] openai F6 — the STALE check on (re)activation: another
     // surface saved since this section last loaded (the revision
     // bumped) — refetch now, PRESERVING unsaved edits (the panel and
@@ -7656,8 +7682,22 @@ function initSidePanel() {
     if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch (err) { /* gone */ } }
   }
 
-  if (toggle) toggle.addEventListener('click', function() {
-    window._sidePanel.open ? closePanel() : openPanel();
+  if (toggle) toggle.addEventListener('click', function(ev) {
+    // [v2.2.0.12] THE UNSEEN-ERROR BADGE'S DOOR (the user's report:
+    // "when i click on ⚙️ it doesnt show from where") — a click on the
+    // ⚙️ while the red badge is lit opens the panel straight on 📜 Log
+    // do sistema (the badge's own source; the click that came from the
+    // badge itself is handled above, this is the whole-button click)
+    // and clears it the moment the log is on screen. A click on the
+    // badge rides the badge's own listener (stopPropagation) — the
+    // plain toggle behavior stands.
+    if (!window._sidePanel.open) {
+      var unseen = (typeof window.__syslogUnseenErrors === 'function')
+        ? window.__syslogUnseenErrors() : 0;
+      openPanel(unseen > 0 ? 'log' : undefined);
+    } else {
+      closePanel();
+    }
   });
   if (closeBtn) closeBtn.addEventListener('click', closePanel);
   if (scrim) scrim.addEventListener('click', closePanel);
@@ -8354,6 +8394,24 @@ function initSyslogDrawer() {
   }
 
   _syslogFeed = { activate: activate, deactivate: deactivate };
+
+  // [v2.2.0.12] THE UNSEEN-ERROR DOOR (the user's report: "im seen on
+  // top right on emote to ⚙️ Configurações a red number 1, but when i
+  // click on ⚙️ it doesnt show from where, so i have no idea where the
+  // notification comes from") — the badge counts ERROR-level log
+  // entries ingested while the 📜 Log section was NOT on screen, but
+  // the ⚙️ opened the panel on the LAST-SAVED section, so the red
+  // number's source stayed invisible. TWO doors now: the count is
+  // exposed to the panel (the ⚙️ opens straight on 📜 when the badge
+  // is lit) and the badge ITSELF is clickable (straight to the log,
+  // wherever the panel would otherwise land).
+  window.__syslogUnseenErrors = function() { return unseenErrors; };
+  if (badge) {
+    badge.addEventListener('click', function(ev) {
+      ev.stopPropagation();
+      if (typeof window.__spOpen === 'function') window.__spOpen('log');
+    });
+  }
 
   // ── pause / clear ──
   if (pauseBtn) {
@@ -9692,10 +9750,17 @@ function initToolsPage() {
 function rankRowHtml(r) {
   // [v2.2.0.9] homeTickerRow's EOD twin: NO live dot (every row here
   // is the last pregão's close — the ring would only add noise ×10
-  // rows ×4 cards), no price palette pill (the payload carries no
-  // {pill,text,range} object — the plain formatted close), and the
-  // SAME signed-variation classes (val-neg/val-pos/val-zero on the
-  // string's own sign char, the home's own rule).
+  // rows ×4 cards), and the SAME signed-variation classes
+  // (val-neg/val-pos/val-zero on the string's own sign char, the
+  // home's own rule).
+  // [v2.2.0.12] TWO reads join the row (the user's asks): the extra
+  // slot AFTER THE NAME ("Maiores Altas — after name add Negócios" /
+  // "Maiores Volumes — after name add Volumes (R$)" — the payload's
+  // extra object, now carried by EVERY card: negócios for altas/
+  // baixas/negócios, volume for the volumes card) and the PRICE PILL
+  // on the main value ("apply price color scheme to Cotação" — the
+  // payload now carries the shared {pill, text, range} object; the
+  // pill rides the .tk-val exactly like the Painel's rows).
   var v = r.variation;
   var vHtml;
   if (v === null || v === undefined) {
@@ -9706,12 +9771,25 @@ function rankRowHtml(r) {
     vHtml = '<span class="' + cls + '">' + valEsc(v) + '</span>';
   }
   var name = r.name == null ? '' : String(r.name);
+  // The extra's own read: negócios for the three trade-ranked cards,
+  // volume for the money card — the label rides the tooltip, the
+  // text rides its own muted column (homeTickerRow's info-slot twin,
+  // as a real grid column so every card's rows align).
+  var extraHtml = '<span class="tk-extra muted">—</span>';
+  var extraTip = valEsc(name);
+  if (r.extra && r.extra.text) {
+    extraHtml = '<span class="tk-extra" title="' +
+      valEsc(r.extra.label || '') + ' — ' + valEsc(r.extra.text) + '">' +
+      valEsc(r.extra.text) + '</span>';
+    extraTip = valEsc(r.extra.label || '') + ' — ' + valEsc(r.extra.text);
+  }
   return '<a class="ticker-row" href="/webui/company/' +
-    encodeURIComponent(r.ticker) + '" title="' + valEsc(name) + '">' +
+    encodeURIComponent(r.ticker) + '" title="' + extraTip + '">' +
     '<span class="tk">' + tkPillHtml(r.ticker) + '</span>' +
     '<span class="tk-info" title="' + valEsc(name) + '">' +
       valEsc(name) + '</span>' +
-    '<span class="tk-val">' + valEsc(r.value) + '</span>' +
+    '<span class="tk-extra-col">' + extraHtml + '</span>' +
+    '<span class="tk-val">' + homePricePill(r.price, r.value) + '</span>' +
     '<span class="tk-var">' + vHtml + '</span>' +
     '</a>';
 }
@@ -9783,20 +9861,26 @@ function initTickerPage() {
   // N side-by-side column SETS (each set its own compact table — a
   // different slice of the page), so ~4× the rows read per screen;
   // under 900px the single full table stands (the sets grid hides).
-  // [v2.2.0.11] THE FIVE-SET TAKE (the user's follow-up: "add name to
-  // the sets of columns, make 5 sets of columns, make those sets like
-  // a table — defined borders, not the black page background"): FIVE
-  // sets now, each set a NAMED bordered card (its own position-range
-  // header: "Nº 1–25") and each set's table carries the Nome column
-  // (Ticker · Nome · Cotação · Var % — the company name was the whole
-  // point of the ask). PER_PAGE rides 5 × 25 = 125 rows.
-  var SETS = 5;               // column sets on desktop
-  var PER_PAGE = SETS * 25;   // rows per page (125 — shared with the mobile table)
+  // [v2.2.0.11] each set became a NAMED bordered card (its own
+  // position-range header: "Nº 1–25") carrying the Nome column.
+  // [v2.2.0.12] THE FOUR-SET TAKE (the user's follow-up: "make 4 sets
+  // of columns with tickers") — FOUR sets now (was five; the wider
+  // set table with Negócios + Volumes (R$) after the name reads
+  // better with one fewer band), PER_PAGE 4 × 25 = 100 rows, and the
+  // SET TABLE carries the full column family: Ticker · Nome ·
+  // Negócios · Volumes (R$) · Cotação · Var % (the user's ask: "add to
+  // listagem completa, columns after name — Negócios and Volumes
+  // (R$)").
+  var SETS = 4;               // column sets on desktop
+  var PER_PAGE = SETS * 25;   // rows per page (100 — shared with the mobile table)
   // The listing header's sort keys → the payload row's RAW field (the
   // *_br formatted strings are display-only; "9,99" must never sort
   // above "10,00").
+  // [v2.2.0.12] trades joins the sortable set (the Negócios column's
+  // own header).
   var SORT_FIELD = { ticker: 'ticker', name: 'name', close: 'close',
-                     variation: 'variation_pct', volume: 'volume' };
+                     variation: 'variation_pct', volume: 'volume',
+                     trades: 'trades' };
   // The busca table's display names (the instruments table's own
   // column ids are the headers' source of truth; the map only prettifies
   // the ones we know).
@@ -9855,6 +9939,11 @@ function initTickerPage() {
   // [v2.2.0.11] THE NOME COLUMN JOINS (the user's ask: "add name to
   // the sets of columns") — the company name ellipsizes in its own
   // cell (title carries the full read).
+  // [v2.2.0.12] THE FULL COLUMN FAMILY (the user's ask: "add to
+  // listagem completa, columns after name — Negócios and Volumes
+  // (R$)") + the Cotação cell wears the SHARED price pill ("apply
+  // price color scheme to Cotação") — Ticker · Nome · Negócios ·
+  // Volumes (R$) · Cotação · Var %.
   function tkSetHtml(family, rows, from, to) {
     var h = '<div class="ticker-set-card">' +
       '<div class="ticker-set-name">Nº ' + from + '–' + to + '</div>' +
@@ -9862,18 +9951,22 @@ function initTickerPage() {
       '<thead><tr>' +
       '<th data-tk-sort="ticker" data-tk-family="' + family + '">Ticker' + tkArrow('ticker') + '</th>' +
       '<th data-tk-sort="name" data-tk-family="' + family + '">Nome' + tkArrow('name') + '</th>' +
+      '<th class="th-num" data-tk-sort="trades" data-tk-family="' + family + '">Negócios' + tkArrow('trades') + '</th>' +
+      '<th class="th-num" data-tk-sort="volume" data-tk-family="' + family + '">Volumes (R$)' + tkArrow('volume') + '</th>' +
       '<th class="th-num" data-tk-sort="close" data-tk-family="' + family + '">Cotação' + tkArrow('close') + '</th>' +
       '<th class="th-num" data-tk-sort="variation" data-tk-family="' + family + '">Var %' + tkArrow('variation') + '</th>' +
       '</tr></thead><tbody>';
     if (!rows.length) {
-      h += '<tr><td colspan="4"><span class="muted">—</span></td></tr>';
+      h += '<tr><td colspan="6"><span class="muted">—</span></td></tr>';
     } else {
       rows.forEach(function(r) {
         h += '<tr>' +
             '<td><a href="/webui/company/' + encodeURIComponent(r.ticker) + '" title="' + valEsc(r.name || '') + '">' +
               tkPillHtml(r.ticker) + '</a></td>' +
             '<td class="ticker-set-name-cell" title="' + valEsc(r.name || '') + '">' + valEsc(r.name || '') + '</td>' +
-            '<td class="val-val">' + valEsc(r.close_br) + '</td>' +
+            '<td class="val-val">' + valEsc(r.trades_br || '—') + '</td>' +
+            '<td class="val-val">' + valEsc(r.volume_br || '—') + '</td>' +
+            '<td class="val-val">' + homePricePill(r.price, r.close_br) + '</td>' +
             '<td class="val-val">' + tkVarHtml(r.variation_br) + '</td>' +
             '</tr>';
       });
@@ -9911,26 +10004,33 @@ function initTickerPage() {
     if (fs.page > pages) fs.page = pages;
     var slice = rows.slice((fs.page - 1) * PER_PAGE,
                            fs.page * PER_PAGE);
+    // [v2.2.0.12] THE SINGLE TABLE'S COLUMN ORDER follows the sets'
+    // own family (the user's ask: the Negócios + Volumes (R$) read
+    // rides AFTER the name; the trailing Volume column moved up next
+    // to it — one order everywhere) + the Cotação cell wears the
+    // shared price pill.
     var h = '<table class="val-table cart-table" id="ticker-list-table-' +
       family + '">' +
       '<thead><tr>' +
       '<th data-tk-sort="ticker" data-tk-family="' + family + '">Ticker' + tkArrow('ticker') + '</th>' +
       '<th data-tk-sort="name" data-tk-family="' + family + '">Nome' + tkArrow('name') + '</th>' +
+      '<th class="th-num" data-tk-sort="trades" data-tk-family="' + family + '">Negócios' + tkArrow('trades') + '</th>' +
+      '<th class="th-num" data-tk-sort="volume" data-tk-family="' + family + '">Volumes (R$)' + tkArrow('volume') + '</th>' +
       '<th class="th-num" data-tk-sort="close" data-tk-family="' + family + '" title="EOD · sem cotações ao vivo">Cotação' + tkArrow('close') + '</th>' +
       '<th class="th-num" data-tk-sort="variation" data-tk-family="' + family + '">Var %' + tkArrow('variation') + '</th>' +
-      '<th class="th-num" data-tk-sort="volume" data-tk-family="' + family + '">Volume' + tkArrow('volume') + '</th>' +
       '</tr></thead><tbody>';
     if (!slice.length) {
-      h += '<tr><td colspan="5"><span class="muted">Nenhum ativo nesta página — ajuste o filtro acima.</span></td></tr>';
+      h += '<tr><td colspan="6"><span class="muted">Nenhum ativo nesta página — ajuste o filtro acima.</span></td></tr>';
     } else {
       slice.forEach(function(r) {
         h += '<tr>' +
           '<td><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
             tkPillHtml(r.ticker) + '</a></td>' +
           '<td>' + valEsc(r.name) + '</td>' +
-          '<td class="val-val">' + valEsc(r.close_br) + '</td>' +
+          '<td class="val-val">' + valEsc(r.trades_br || '—') + '</td>' +
+          '<td class="val-val">' + valEsc(r.volume_br || '—') + '</td>' +
+          '<td class="val-val">' + homePricePill(r.price, r.close_br) + '</td>' +
           '<td class="val-val">' + tkVarHtml(r.variation_br) + '</td>' +
-          '<td class="val-val">' + valEsc(r.volume_br) + '</td>' +
           '</tr>';
       });
     }
@@ -9983,11 +10083,14 @@ function initTickerPage() {
     // [v2.2.0.10] the listing state is PER-FAMILY now (famState owns
     // it) — a re-render never resets another family's view.
     var cards = (data.cards || []).map(function(c) {
-      // The 📊 ticker size (2 cols × 9 lines) — the same bucket the
-      // carteira's user cards ride; a PageGrids RICH card (html body,
-      // draggable/resizable/hideable like every grid card).
+      // The 📊 ticker size — the same bucket the carteira's user cards
+      // ride; a PageGrids RICH card (html body, draggable/resizable/
+      // hideable like every grid card). [v2.2.0.12] the default rides
+      // L · 3 cols (the user's ask: "make default L · 3 cols currently
+      // M · 2 cols") — the ranking cards read best one wide column
+      // per row on the widened page grids.
       return { id: 'rank-' + c.id, label: c.title,
-               html: rankCardHtml(c), width: 'medium', height: 4.5 };
+               html: rankCardHtml(c), width: 'large', height: 4.5 };
     });
     var html = PageGrids.kpis('ticker:' + family, cards);
     html += '<div class="cart-sec-head"><h3>📋 ' + valEsc(data.label || family) +
@@ -15413,6 +15516,14 @@ function initCarteiraPage() {
     storeError: null,   // [v1.22] degraded-store banner (corrupt file)
     pendingNote: null,  // [v1.22] {text, until} — post-mutation warnings
     undoTimer: null,    // [v1.22.3] the undo toast's expiry timer
+    // [v2.2.0.12] 🧪 THE SIMULATOR'S OWN MEMORY (the user's ask:
+    // "make simular open on right side bar and store the operations
+    // untill we push a new button clear, or delete the operation"):
+    // the what-if rows now live in the boot's own state — they
+    // survive the panel's close/re-open (and a view switch on the
+    // account level), clearing ONLY by the 🧹 Limpar button or the
+    // per-row ❌ (the old modal wiped them on every open).
+    simRows: [{ ticker: '', type: 'sell', qty: '', price: '' }],
   };
   // [v2.1.15.1] the deep link's SUBTAB (readView stashed it above —
   // st didn't exist yet at that point); applied now, stash cleared.
@@ -15800,42 +15911,51 @@ function initCarteiraPage() {
               'title="Voltar para os usuários">👤 Usuários</button>';
     }
     if (st.level.kind === 'user') {
+      // [v2.2.0.12] ➕, not 🏦 (the user's ask: "everywhere else it is
+      // ➕ Nova conta, change 🏦 to ➕ on top button" — the 🏦 emote
+      // stays the ACCOUNT's own icon on cards/crumbs/headers).
       html += '<button class="cart-btn" data-act="account" ' +
-              'title="Nova conta para este usuário">🏦 Nova conta</button>';
+              'title="Nova conta para este usuário">➕ Nova conta</button>';
     }
-    // [v2.0.14] The account level's ➕ Transação / 📥 Importar nota /
-    // 📊 Importar planilha moved OUT of the header (the user's ask:
-    // "many of the buttons on top are duplicated ... organize better")
-    // — they live ONLY in the view bar now, beside the pills they act
-    // on. The header keeps navigation + global ops; the user/users
-    // levels keep the import twin here (no view bar there, and the
-    // modal picks the destination account itself).
-    if (st.level.kind === 'user' || st.level.kind === 'users') {
-      // [v2.0.11 fix 1] available everywhere — the modal picks the
-      // destination account itself.
-      html += '<button class="cart-btn" data-act="import-sheet" ' +
-              'title="Importar planilha CSV/XLSX de transações — escolhe a conta de destino">📊 Importar planilha</button>';
-    }
+    // [v2.2.0.12] THE IMPORT TWIN LEFT THE HEADER (the user's ask:
+    // "📊 Importar planilha remove from top button, as it will show
+    // only on each individual carteira") — the button lives ONLY in
+    // the account level's view bar now (each carteira's own toolbar,
+    // beside the ➕ Transação it feeds); the modal that picked the
+    // destination account itself is gone with it.
     if (st.level.kind === 'users') {
       html += '<button class="cart-btn primary" data-act="user" ' +
               'title="Criar um usuário">➕ Novo usuário</button>';
     }
+    // [v2.2.0.12] 🔔 ALERTAS — its own top-right door (the user's ask:
+    // "🔔 Alertas de preço remove from inside the config and add to
+    // carteira top right buttons, but clicking it will open on right
+    // side bar") — the section moved out of 🔎 Observados & Cadastro
+    // into its own panel rail tab (sp-sec-alerts).
+    html += '<button class="cart-btn" data-act="alerts" ' +
+            'title="🔔 Alertas de preço — criar, ver o estado e remover">🔔 Alertas de preço</button>';
+    // [v2.2.0.12] 🧩 GERENCIAR GRID — the one-click door to the panel's
+    // grids manager (the user's ask: "🧩 Gerenciar Grid to all"); the
+    // manager lists every grid the CURRENT level owns (usuarios on
+    // 👥, contas on 👤, the account views on 🏦).
+    html += '<button class="cart-btn" data-act="grids" ' +
+            'title="🧩 Gerenciar Grid — os cards desta página (mover, tamanho, ocultar)">🧩 Gerenciar Grid</button>';
     // [v2.2.0.10] THE ⚆ GERENCIAR RETIREMENT (the user's ask: "add a
     // new icon, a more detailed specific name, and add to the right
     // sidebar") — the old ⚆ modal now lives in the panel's 🔎
     // Observados & Cadastro section (base.html sp-sec-assets); the
     // button opens the drawer on it. The name says WHAT it manages:
-    // the ⭐ observados, the 📇 cadastro, 🔔 alertas e o 💾 backup.
+    // the ⭐ observados, the 📇 cadastro e o 💾 backup.
     // [v2.2.0.11] the icon is 🔎 (the user's ask — the ⭐ stays the
     // Painel's own starred-accounts mark).
+    // [v2.2.0.12] the 🔔 alertas LEFT this section (its own tab now).
     html += '<button class="cart-btn" data-act="manage" ' +
-            'title="🔎 Observados (⭐), 📇 cadastro, 🔔 alertas e 💾 backup da carteira">🔎 Observados &amp; Cadastro</button>';
-    // [v2.2.0.10] THE 🔄 TWIN — text added ("Recarregar") and the ghost
-    // chrome dropped for the SAME outline the other header buttons
-    // ride (the user's ask: "add text Recarregar, make outline like the
-    // other buttons").
-    html += '<button class="cart-btn" data-act="reload" ' +
-            'aria-label="Recarregar" title="Recarregar dados">🔄 Recarregar</button>';
+            'title="🔎 Observados (⭐), 📇 cadastro e 💾 backup da carteira">🔎 Observados &amp; Cadastro</button>';
+    // [v2.2.0.12] 🔄 RECARREGAR RETIRED (the user's ask: "🔄 Recarregar
+    // remove that button, as it does nothing on those buttons on top
+    // right") — the header's own reload was a no-op on the users/user
+    // levels (the data loads with the page; the real refresh is the
+    // browser's own F5).
     box.innerHTML = html;
   }
 
@@ -15924,9 +16044,13 @@ function initCarteiraPage() {
     }
     box.innerHTML = PageGrids.kpis('carteira:usuarios',
       d.users.map(function(u) {
+        // [v2.2.0.12] L · 3 cols (the user's ask: "make the users and
+        // carteiras cards default L · 3 cols currently M · 2 cols") —
+        // one user card per row reads the whole stat strip without
+        // the mid-card squeeze.
         return { id: 'user-' + u.id, label: u.name,
                  html: userCard(u),
-                 width: 'medium', height: 3 };   // 📊 ticker size
+                 width: 'large', height: 3 };   // L · 3 cols
       }));
   }
 
@@ -16073,9 +16197,12 @@ function initCarteiraPage() {
       } else {
         html += PageGrids.kpis('carteira:contas',
           u.accounts.map(function(a) {
+            // [v2.2.0.12] L · 3 cols (the users wall's own change —
+            // "make the users and carteiras cards default L · 3
+            // cols").
             return { id: 'acc-' + a.id,
                      label: a.name, html: accountCard(a),
-                     width: 'medium', height: 3 };  // 📊 ticker size
+                     width: 'large', height: 3 };  // L · 3 cols
           }));
       }
     }
@@ -21446,26 +21573,42 @@ function loadAlloc() {
   }
 
   // ── 🧪 what-if simulator (roadmap 6) ──────────────────────────────────
-  function openSimModal() {
-    var m = $('cart-sim-modal');
-    if (!m) return;
-    st.simRows = [{ ticker: '', type: 'sell', qty: '', price: '' }];
+  // [v2.2.0.12] THE PANEL TAKE (the user's asks: “make simular open on
+  // right side bar”, “store the operations untill we push a new button
+  // clear, or delete the operation (needs to add ❌ to delete
+  // operation)”, “if we dont set price it will keep calculating from
+  // current live prices (with fallback if needed)”) — the old modal
+  // retired into the side panel's sim section (the same migration ➕
+  // Movimentação and ➕ Transação rode): the form/results/msg ids ride
+  // the section, the rows PERSIST in st.simRows (the boot's own
+  // state) until the 🧹 Limpar button or the per-row ❌, and an EMPTY
+  // price rides null — the server resolves it from the CURRENT quote
+  // at run time (live first, the last synced close as the fallback),
+  // so every run reads the freshest price without typing it.
+  function renderSimSection() {
     renderSimForm();
-    $('cart-sim-results').innerHTML = '';
-    $('cart-sim-msg').textContent = '';
-    m.showModal();
   }
 
   function renderSimForm() {
     var box = $('cart-sim-form');
     if (!box) return;
+    // The ativo options: the account level's OWN positions when the
+    // book is on screen, else the cadastro's tickers (the users/user
+    // levels' whole-directory read) — the simulator runs on any
+    // scope, the select just offers what that scope holds.
     var held = ((st.pos && st.pos.positions) || []).map(function(p) {
       return p.ticker;
     });
+    if (!held.length) {
+      held = (st.tickers || []).map(function(t) { return t.ticker; });
+    }
     var opts = held.map(function(tk) {
       return '<option value="' + esc(tk) + '">' + esc(tk) + '</option>';
     }).join('');
-    box.innerHTML = st.simRows.map(function(r, i) {
+    var scopeLabel = st.level.kind === 'account'
+      ? 'esta conta' : (st.level.kind === 'user' ? 'as contas deste usuário' : 'todas as contas');
+    box.innerHTML = (st.simRows.length
+        ? st.simRows.map(function(r, i) {
       return '<div class="cart-sim-row">' +
         '<select class="cart-select" data-si="' + i + '" data-sf="ticker" aria-label="Ativo">' +
           '<option value="">— ativo —</option>' + opts + '</select>' +
@@ -21476,16 +21619,27 @@ function loadAlloc() {
         '<input type="text" inputmode="decimal" placeholder="Qtd" data-si="' + i +
           '" data-sf="qty" value="' + esc(r.qty) + '" aria-label="Quantidade">' +
         '<span class="muted">@</span>' +
-        '<input type="text" inputmode="decimal" placeholder="0,00" data-si="' + i +
-          '" data-sf="price" value="' + esc(r.price) + '" aria-label="Preço">' +
-        (st.simRows.length > 1
-          ? '<button class="cart-icon-btn" data-sdel="' + i + '" title="Remover linha">✖</button>'
-          : '') +
+        // [v2.2.0.12] the price is OPTIONAL now — empty = the current
+        // quote at run time (the hint below says so).
+        '<input type="text" inputmode="decimal" placeholder="atual" data-si="' + i +
+          '" data-sf="price" value="' + esc(r.price) + '" aria-label="Preço (vazio = cotação atual)">' +
+        // [v2.2.0.12] ❌ deletes ONE operation (the user's ask) — the
+        // old ✖ could not delete the LAST row (the modal needed one);
+        // the panel can empty the whole list (the run button owns the
+        // empty case).
+        '<button class="cart-icon-btn" data-sdel="' + i +
+          '" title="❌ Remover esta operação">❌</button>' +
         '</div>';
-    }).join('') +
+    }).join('')
+        : '<p class="cart-muted">Nenhuma operação — adicione a primeira abaixo.</p>') +
     '<div class="cart-sim-actions">' +
       '<button class="cart-btn" id="cart-sim-add">➕ Operação</button>' +
-      '<button class="cart-btn primary" id="cart-sim-run">🧪 Simular</button></div>';
+      // [v2.2.0.12] 🧹 LIMPAR — the ONE button that clears the stored
+      // operations (the user's ask: "store the operations untill we
+      // push a new button clear").
+      '<button class="cart-btn" id="cart-sim-clear" title="Remover todas as operações">🧹 Limpar</button>' +
+      '<button class="cart-btn primary" id="cart-sim-run">🧪 Simular</button></div>' +
+    '<p class="cart-note-line">💡 Escopo: ' + esc(scopeLabel) + ' · preço vazio = a cotação ATUAL no momento de simular (ao vivo com fallback no último fechamento) · nada é gravado.</p>';
 
     box.querySelectorAll('[data-sf]').forEach(function(el) {
       el.addEventListener('input', function() {
@@ -21505,11 +21659,20 @@ function loadAlloc() {
         renderSimForm();
       });
     });
-    $('cart-sim-add').addEventListener('click', function() {
+    var addB = box.querySelector('#cart-sim-add');
+    if (addB) addB.addEventListener('click', function() {
       st.simRows.push({ ticker: '', type: 'sell', qty: '', price: '' });
       renderSimForm();
     });
-    $('cart-sim-run').addEventListener('click', runSim);
+    var clearB = box.querySelector('#cart-sim-clear');
+    if (clearB) clearB.addEventListener('click', function() {
+      st.simRows = [];
+      var res = $('cart-sim-results');
+      if (res) res.innerHTML = '';
+      renderSimForm();
+    });
+    var runB = box.querySelector('#cart-sim-run');
+    if (runB) runB.addEventListener('click', runSim);
   }
 
   function runSim() {
@@ -21517,11 +21680,15 @@ function loadAlloc() {
     for (var i = 0; i < st.simRows.length; i++) {
       var r = st.simRows[i];
       var q = parseBr(r.qty), p = parseBr(r.price);
-      if (!r.ticker || q === null || p === null) continue;
-      trades.push({ ticker: r.ticker, type: r.type, quantity: q, price: p });
+      if (!r.ticker || q === null) continue;
+      // [v2.2.0.12] the price rides NULL when empty — the server
+      // resolves it from the CURRENT quote at run time (live first,
+      // last close as the fallback; the note names it in the results).
+      trades.push({ ticker: r.ticker, type: r.type, quantity: q,
+                    price: (p === null ? null : p) });
     }
     if (!trades.length) {
-      $('cart-sim-msg').textContent = 'Preencha ao menos uma operação (ativo, qtd e preço).';
+      $('cart-sim-msg').textContent = 'Preencha ao menos uma operação (ativo e qtd — o preço pode ficar vazio).';
       return;
     }
     $('cart-sim-results').innerHTML = '<span class="loading">⏳ Simulando…</span>';
@@ -21610,7 +21777,7 @@ function loadAlloc() {
             esc(a.ticker) + (a.op === 'above' ? ' acima de ' : ' abaixo de ') +
             esc(a.price_br) + ' — cotação ' + esc(a.current || '—') +
             (a.quote_date ? ' (pregão ' + esc(fmtDate(a.quote_date)) + ')' : '') +
-            '. Gerencie em ⚙️ Gerenciar → Alertas.">' +
+            '. Gerencie em 🔔 Alertas de preço (topo direito).">' +
             '<b>' + esc(a.ticker) + '</b> ' +
             (a.op === 'above' ? '≥' : '≤') + ' ' + esc(a.price_br) +
             ' <span class="muted">(agora ' + esc(a.current || '—') + ')</span></span>';
@@ -23098,21 +23265,12 @@ function loadAlloc() {
       : '<p class="cart-muted">Os tickers aparecem aqui após a primeira transação.</p>';
     html += '</section>';
 
-    // [v1.22.3] 🔔 Alertas de preço (roadmap 6) — the form + the live
-    // list (fetched async into the placeholder div below).
-    html += '<section class="cart-manage-sec"><h4>🔔 Alertas de preço</h4>' +
-      '<p class="cart-muted">💡 Aviso quando a cotação cruza o limite — ' +
-      'aparece no topo da página da conta (e aqui, com a cotação atual).</p>' +
-      '<div class="cart-watch-add">' +
-      '<input type="text" id="cart-alert-ticker" maxlength="8" placeholder="PETR4" ' +
-      'style="text-transform: uppercase;" aria-label="Ticker do alerta">' +
-      '<select id="cart-alert-op" class="cart-select" aria-label="Condição">' +
-        '<option value="above">acima de</option>' +
-        '<option value="below">abaixo de</option></select>' +
-      '<input type="text" id="cart-alert-price" inputmode="decimal" placeholder="0,00" ' +
-        'aria-label="Preço" style="max-width: 110px;">' +
-      '<button class="cart-btn" id="cart-alert-add">➕ Criar</button></div>' +
-      '<div id="cart-alert-list"></div></section>';
+    // [v2.2.0.12] 🔔 ALERTAS DE PREÇO LEFT THIS BODY (the user's ask:
+    // "🔔 Alertas de preço remove from inside the config and add to
+    // carteira top right buttons, but clicking it will open on right
+    // side bar") — the section now renders its OWN panel tab
+    // (sp-sec-alerts, reached by the header's 🔔 button); the form,
+    // the live list and its wiring live in renderAlertsSection.
 
     // [v1.22.3] 💾 Backup — export the store JSON / restore from a file
     // (validate-then-swap on the server; the .bak of the current file
@@ -23127,8 +23285,6 @@ function loadAlloc() {
       '</div></section>';
 
     box.innerHTML = html;
-
-    loadAlertsManage();
 
     box.querySelectorAll('[data-dw]').forEach(function(b) {
       b.addEventListener('click', function() {
@@ -23174,8 +23330,9 @@ function loadAlloc() {
       if (e.key === 'Enter') { e.preventDefault(); doAddWatch(); }
     });
 
-    // [v1.22.3] Alertas + backup wiring (the sections above).
-    wireAlertsManage();
+    // [v1.22.3] backup wiring (the section above).
+    // [v2.2.0.12] wireAlertsManage MOVED OUT — the alerts body lives in
+    // its own panel section now (renderAlertsSection owns its wiring).
     wireBackupManage();
   }
   // [v2.2.0.10] THE PANEL BRIDGE — the side panel's ensureSection
@@ -23184,6 +23341,39 @@ function loadAlloc() {
   // never reach it directly — the same reason initHomeManage is a
   // global for the 'manage' section).
   window.__cartManageRender = renderManage;
+
+  // ── [v2.2.0.12] 🔔 ALERTAS DE PREÇO — its own panel section ──────────
+  // The user's ask: "🔔 Alertas de preço remove from inside the config
+  // and add to carteira top right buttons, but clicking it will open on
+  // right side bar" — the form + the live list render into
+  // #cart-alerts-body (the sp-sec-alerts section), reached by the
+  // header's 🔔 Alertas de preço button and the rail's own tab; the
+  // exact v1.22.3 form/list/wiring the section owned inside 🔎
+  // Observados & Cadastro, promoted to its own surface. ──
+  function renderAlertsSection() {
+    var box = $('cart-alerts-body');
+    if (!box) return;
+    box.innerHTML =
+      '<p class="cart-muted">💡 Aviso quando a cotação cruza o limite — ' +
+      'aparece no topo da página da conta (e aqui, com a cotação atual).</p>' +
+      '<div class="cart-watch-add">' +
+      '<input type="text" id="cart-alert-ticker" maxlength="8" placeholder="PETR4" ' +
+      'style="text-transform: uppercase;" aria-label="Ticker do alerta">' +
+      '<select id="cart-alert-op" class="cart-select" aria-label="Condição">' +
+        '<option value="above">acima de</option>' +
+        '<option value="below">abaixo de</option></select>' +
+      '<input type="text" id="cart-alert-price" inputmode="decimal" placeholder="0,00" ' +
+        'aria-label="Preço" style="max-width: 110px;">' +
+      '<button class="cart-btn" id="cart-alert-add">➕ Criar</button></div>' +
+      '<div id="cart-alert-list"></div>';
+    loadAlertsManage();
+    wireAlertsManage();
+  }
+  // [v2.2.0.12] THE PANEL BRIDGES (the window.__cartManageRender
+  // pattern): the panel's ensureSection reaches these closure-private
+  // renderers through globals.
+  window.__cartAlertsRender = renderAlertsSection;
+  window.__cartSimRender = renderSimSection;
 
   // ── [v1.22.3] Gerenciar: the alerts section ────────────────────────────
   function loadAlertsManage() {
@@ -23362,7 +23552,14 @@ function loadAlloc() {
       else if (act === 'fund') openFundModal();   // [v2.0.9] aporte/retirada
       else if (act === 'import') openImportModal();
       else if (act === 'import-sheet') openSheetModal();  // [v2.0.11 fix 1]
-      else if (act === 'sim') openSimModal();   // [v1.22.3] what-if
+      // [v2.2.0.12] 🧪 Simular opens the RIGHT SIDE BAR now (the
+      // user's ask: "make simular open on right side bar") — the
+      // modal retired into the panel's own sim section; the rows
+      // PERSIST (st.simRows) until 🧹 Limpar or the per-row ❌.
+      else if (act === 'sim') {
+        if (typeof window.__spOpen === 'function')
+          window.__spOpen('sim');
+      }
       else if (act === 'manage') {
         // [v2.2.0.10] the panel door — the modal retired into the ⭐
         // assets section (the user's ask: "add to the right sidebar");
@@ -23372,7 +23569,25 @@ function loadAlloc() {
           $('cart-manage-msg').textContent = '';
           window.__spOpen('assets');
         }
-      } else if (act === 'reload') reload();
+      }
+      // [v2.2.0.12] 🔔 ALERTAS' own door (the user's ask: "remove from
+      // inside the config and add to carteira top right buttons, but
+      // clicking it will open on right side bar") — the section
+      // renders its own rail tab now.
+      else if (act === 'alerts') {
+        if (typeof window.__spOpen === 'function') {
+          var am = $('cart-alerts-msg');
+          if (am) am.textContent = '';
+          window.__spOpen('alerts');
+        }
+      }
+      // [v2.2.0.12] 🧩 GERENCIAR GRID's door (the user's ask: "🧩
+      // Gerenciar Grid to all") — the panel's grids manager, scoped
+      // to the current level's grids.
+      else if (act === 'grids') {
+        if (typeof window.__spOpen === 'function')
+          window.__spOpen('grids');
+      }
       return;
     }
     if (el.hasAttribute('data-nav')) {

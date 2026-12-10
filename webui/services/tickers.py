@@ -85,6 +85,11 @@ from skills._colors.vocab import (
 #    the 2-decimal BRL — the no-forked-numerics rule) ────────────────────────
 from webui.ports import fmt_brl, fmt_num
 from webui.services._fmt import brl2 as _brl2, fmt_date as _fmt_date
+# [v2.2.0.12] the SHARED price color-scheme builder (the user's ask:
+# "apply price color scheme to Cotação") — the same 26-range palette
+# contract every other main price rides (home.py's own import precedent;
+# ONE definition, no forked colors).
+from webui.adapters.contract import price_pill as _pill
 
 # Same wording as the Painel's cards (home.py) — one message per source.
 _COTAHIST_ERR = ("Cotações do pregão indisponíveis — sincronize a fonte "
@@ -319,11 +324,22 @@ class TickersService:
             # The Painel's standardized ranking row (ticker · extra ·
             # price · %) — with the LIVE flags pinned False (the
             # page's no-live contract; the client never badges here).
+            # [v2.2.0.12] TWO reads join every ranking row: the PRICE
+            # PILL (the user's ask: "apply price color scheme to
+            # Cotação" — the same {pill, text, range} object the
+            # Painel's ranking rows carry, the client's homePricePill
+            # twin) and the NEGÓCIOS count in the extra slot for the
+            # altas/baixas cards too (the user's ask: "Maiores Altas —
+            # after name add Negócios" — every card's row answers "how
+            # busy was this paper" at a glance).
+            if extra is None:
+                extra = {"label": "negócios",
+                         "text": fmt_num(s["trade_count"], decimals=0)}
             return {
                 "ticker": s["ticker"],
                 "name": s["name"],
                 "value": _brl2(s.get("close")),
-                "price": s.get("close"),        # the float for the pill
+                "price": _pill(s.get("close")),   # the color-scheme pill
                 "variation": _signed_pct(s.get("variation_pct")),
                 "extra": extra,
                 "live": False,
@@ -386,9 +402,17 @@ class TickersService:
                 # so the client's numeric sort still orders it last.
                 "volume_br": "—" if s.get("volume") is None
                              else fmt_brl(s["volume"]),
+                # [v2.2.0.12] the NEGÓCIOS twin rides every listing row
+                # too (the user's ask: "add to listagem completa,
+                # columns after name — Negócios and Volumes (R$)"), and
+                # the Cotação cell wears the SHARED price pill (the
+                # user's ask: "apply price color scheme to Cotação").
+                "trades_br": fmt_num(s.get("trade_count") or 0, decimals=0),
+                "price": _pill(s.get("close")),
                 "close": s.get("close"),
                 "variation_pct": s.get("variation_pct"),
                 "volume": s.get("volume") or 0.0,
+                "trades": s.get("trade_count") or 0,
             }
             for s in sorted(universe,
                             key=lambda s: -(s.get("volume") or 0.0))

@@ -212,8 +212,8 @@ def test_css_and_asset_versions():
     # follow twice). [v2.2.0.9] v=155→156 — the RACE-FENCES +
     # GRID-SMOOTHNESS + TICKER round.
     # [v2.2.0.10] v=156→157 (JS) · v=159→160 (CSS) — the USER ROUND
-    assert "app.js?v=158" in _BASE
-    assert "app.css?v=161" in _BASE
+    assert "app.js?v=159" in _BASE
+    assert "app.css?v=162" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -352,8 +352,8 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    # [v2.2.0.10] the pins ride the CURRENT bumps (js v=158; css v=161)
-    assert "app.js?v=158" in base and "app.css?v=161" in base
+    # [v2.2.0.12] the pins ride the CURRENT bumps (js v=159; css v=162)
+    assert "app.js?v=159" in base and "app.css?v=162" in base
     assert "v1.28.6" in base
 
 
@@ -651,12 +651,14 @@ def test_v214_client_fixes_present():
     assert "<th class=\"th-num\">Taxas</th>" in src
     assert "Preço derivado: Valor Total ÷ Quantidade" in src
     # (5) the de-duplicated carteira buttons: the header's account-level
-    # block is gone (only the user/users import twin stays)
+    # block is gone ([v2.2.0.12] the user/users import twin left the
+    # header TOO — the button lives ONLY in the account level's view
+    # bar now, "it will show only on each individual carteira")
     actions = src[src.index("function renderActions() {"):
                   src.index("function renderCrumbs() {")]
     assert "data-act=\"tx\"" not in actions
     assert "data-act=\"import\"" not in actions
-    assert actions.count("data-act=\"import-sheet\"") == 1
+    assert "data-act=\"import-sheet\"" not in actions
     # the view bar keeps the account-scoped set + NO reload twin
     viewbar = src[src.index("function renderAccountPage() {"):
                   src.index("function renderPositionsTable(")]
@@ -734,9 +736,9 @@ def test_v2016_client_fixes_present():
     # (1) the link rides the interceptor's own selector
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
-    # (2) the current asset-version pins ([v2.2.0.10] — js v=158;
-    # css v=161)
-    assert "app.js?v=158" in base and "app.css?v=161" in base
+    # (2) the current asset-version pins ([v2.2.0.12] — js v=159;
+    # css v=162)
+    assert "app.js?v=159" in base and "app.css?v=162" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1263,12 +1265,12 @@ def test_static_version_bumped():
     the Evolução's own charts, the proventos widgets' badge split, the
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d).
-    [v2.2.0.10] the pin rides the CURRENT bump — v=158 (the USER
-    ROUND)."""
+    [v2.2.0.12] the pin rides the CURRENT bump — v=159 (the
+    HEADER-BOX + TICKER-COLUMNS + SIM/ALERTAS-PANEL round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    # [v2.2.0.10] css rides v=161
-    assert "app.css?v=161" in base
-    assert "app.js?v=158" in base
+    # [v2.2.0.12] css rides v=162
+    assert "app.css?v=162" in base
+    assert "app.js?v=159" in base
     assert "?v=102" not in base
 
 
@@ -1891,13 +1893,14 @@ def test_v220_heat_null_and_warn_tint():
 
 
 def test_v220_the_cache_bust_bump():
-    """The pin rides the CURRENT bump — [v2.2.0.10] v=158 (the USER
-    ROUND: the ⭐ assets section, the multi-set listing, the macro
-    split, the grips)."""
+    """The pin rides the CURRENT bump — [v2.2.0.12] v=159 (the
+    HEADER-BOX + TICKER-COLUMNS + SIM/ALERTAS-PANEL round: the
+    company-style headers, the 4-set listing, the sim/alerts
+    sections, the badge door)."""
     base = _BASE
-    # [v2.2.0.10] css rides v=161
-    assert 'app.css?v=161' in base
-    assert 'app.js?v=158' in base
+    # [v2.2.0.12] css rides v=162
+    assert 'app.css?v=162' in base
+    assert 'app.js?v=159' in base
 
 
 
@@ -2449,11 +2452,13 @@ class TestV2207UiPins:
         assert ".hm-icon-edit" not in self.CSS
 
     def test_the_rich_user_account_cards(self):
-        # the users + accounts walls ride PageGrids at the 📊 ticker
-        # size (2 cols × 3 rows) — the user's ask that shipped wrong
+        # the users + accounts walls ride PageGrids ([v2.2.0.12] the
+        # L · 3 cols bucket — the user's ask: "make the users and
+        # carteiras cards default L · 3 cols currently M · 2 cols")
         assert "'carteira:usuarios'" in self.JS
         assert "'carteira:contas'" in self.JS
-        assert "width: 'medium', height: 3" in self.JS
+        assert "width: 'large', height: 3" in self.JS
+        assert "width: 'medium', height: 3" not in self.JS
         # the Lucro coloring: green positive (no plus), red negative
         assert "function statCellSigned" in self.JS
         assert "statCellSigned('Lucro não realizado'" in self.JS
@@ -2853,9 +2858,12 @@ class TestV2209SetSection:
     def test_secs_grows_tx(self):
         """The ➕ Transação section joins the rail right after 'mov'.
         [v2.2.0.10] 'assets' joined after 'tx' (the ⭐ Observados &
-        Cadastro section — the Gerenciar modal's retirement)."""
-        assert "var SECS = ['sync', 'global', 'manage', 'grids', 'mov', 'tx', 'assets', 'log'];" \
-            in self.JS
+        Cadastro section — the Gerenciar modal's retirement).
+        [v2.2.0.12] 'alerts' + 'sim' joined after 'assets' (the 🔔
+        Alertas de preço section left the 🔎 config body; the 🧪
+        Simular modal retired into the panel)."""
+        assert ("var SECS = ['sync', 'global', 'manage', 'grids', 'mov', "
+                "'tx',\n              'assets', 'alerts', 'sim', 'log'];") in self.JS
 
     def test_the_manager_retry_calls_renderManager(self):
         """The retry used to pass the HOST ELEMENT as the loadSettings
@@ -2865,6 +2873,124 @@ class TestV2209SetSection:
         assert "loadSettings(function() { renderManager(); });" in self.JS
         assert "function managerSig() {" in self.JS
         assert "_mgrKeys = managerSig();" in self.JS
+
+
+# ── [v2.2.0.12] the alerts/sim panel sections + the badge door ────────────
+
+class TestV22012PanelSections:
+    JS = (REPO / "webui" / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+    BASE = (REPO / "webui" / "templates" / "base.html").read_text(
+        encoding="utf-8")
+    CSS = (REPO / "webui" / "static" / "css" / "app.css"
+           ).read_text(encoding="utf-8")
+    CARTEIRA = (REPO / "webui" / "templates" / "pages" / "carteira.html"
+                 ).read_text(encoding="utf-8")
+
+    def test_the_two_new_rail_sections(self):
+        """The 🔔 Alertas + 🧪 Simular sections ride the panel's rail
+        (carteira-scoped, after 🔎 Observados & Cadastro) — the user's
+        asks: "🔔 Alertas de preço remove from inside the config and
+        add to carteira top right buttons, but clicking it will open
+        on right side bar" + "make simular open on right side bar"."""
+        assert 'id="sp-tab-alerts"' in self.BASE
+        assert 'id="sp-sec-alerts"' in self.BASE
+        assert 'data-sp-sec="alerts"' in self.BASE
+        assert 'id="sp-tab-sim"' in self.BASE
+        assert 'id="sp-sec-sim"' in self.BASE
+        assert 'data-sp-sec="sim"' in self.BASE
+        # both carteira-scoped (the rail buttons hide elsewhere)
+        assert 'data-sp-sec="alerts"\n                data-sp-page="carteira"' \
+            in self.BASE
+        assert 'data-sp-sec="sim"\n                data-sp-page="carteira"' \
+            in self.BASE
+        # the bodies render through the carteira boot's own bridges
+        assert "window.__cartAlertsRender = renderAlertsSection;" \
+            in self.JS
+        assert "window.__cartSimRender = renderSimSection;" in self.JS
+        assert "if (sec === 'alerts' && typeof window.__cartAlertsRender === 'function')" \
+            in self.JS
+        assert "if (sec === 'sim' && typeof window.__cartSimRender === 'function')" \
+            in self.JS
+
+    def test_the_alerts_left_the_config_body(self):
+        """The 🔔 form + list no longer render inside renderManage (the
+        🔎 Observados & Cadastro body) — renderAlertsSection owns them
+        (the #cart-alerts-body section element)."""
+        manage = self.JS[self.JS.index("function renderManage() {"):
+                         self.JS.index("function renderAlertsSection() {")]
+        assert "<h4>🔔 Alertas de preço</h4>" not in manage
+        assert "loadAlertsManage();" not in manage
+        alerts = self.JS[self.JS.index("function renderAlertsSection() {"):
+                         self.JS.index("// ── [v1.22.3] Gerenciar: the alerts section")]
+        assert 'id="cart-alert-ticker"' in alerts
+        assert "loadAlertsManage();" in alerts
+        assert "wireAlertsManage();" in alerts
+        # the alert banner's tooltip points at the new home
+        assert "Gerencie em 🔔 Alertas de preço (topo direito)." in self.JS
+
+    def test_the_sim_modal_retired_into_the_panel(self):
+        """The cart-sim <dialog> is gone from carteira.html — the
+        form/results/msg ids ride the panel's sp-sec-sim; the rows
+        PERSIST (st.simRows seeded ONCE at the boot state, no wipe on
+        open), the per-row ❌ deletes one, and 🧹 Limpar clears all."""
+        assert 'id="cart-sim-modal"' not in self.CARTEIRA
+        assert 'id="cart-sim-form"' in self.BASE
+        assert 'id="cart-sim-results"' in self.BASE
+        assert 'id="cart-sim-msg"' in self.BASE
+        assert "function openSimModal() {" not in self.JS
+        # the boot state seeds the rows ONCE (they survive re-opens)
+        assert "simRows: [{ ticker: '', type: 'sell', qty: '', price: '' }]," \
+            in self.JS
+        # the per-row ❌ + the 🧹 clear + the optional price
+        assert '" title="❌ Remover esta operação">❌</button>' in self.JS
+        assert 'id="cart-sim-clear" title="Remover todas as operações">🧹 Limpar</button>' \
+            in self.JS
+        assert 'placeholder="atual"' in self.JS
+        assert "price: (p === null ? null : p)" in self.JS
+        # the view bar's 🧪 button opens the panel
+        assert "window.__spOpen('sim');" in self.JS
+
+    def test_the_syslog_badge_opens_the_log(self):
+        """The ⚙️ red badge's source is finally findable (the user's
+        report: "when i click on ⚙️ it doesnt show from where") — the
+        unseen count is exposed to the panel, the ⚙️ opens straight on
+        📜 while the badge is lit, and the badge itself is clickable
+        (straight to the log section)."""
+        assert "window.__syslogUnseenErrors = function() " \
+            "{ return unseenErrors; };" in self.JS
+        assert "openPanel(unseen > 0 ? 'log' : undefined);" in self.JS
+        assert "window.__spOpen('log');" in self.JS
+        # the badge's own listener stops the propagation
+        assert "ev.stopPropagation();" in self.JS
+
+    def test_the_company_style_header_boxes(self):
+        """Every main page's header wears the identity-card's chrome
+        (the user's ask: "on company pages, header is a box with
+        lighter background, but it doesnt apply to 🏠 Painel · 💼
+        Carteira · 📈 Mercado · 🏷️ Tickers · 🌎 Macro · 🧰
+        Ferramentas — also on individual headers")."""
+        for sel in (".macro-header {", ".cart-head {", ".home-head-row {"):
+            assert sel in self.CSS
+        # the box chrome rides all three
+        assert self.CSS.count("border-radius: var(--radius-lg);") >= 3
+        # the ticker page's header carries the 🧩 grids door
+        assert "ticker-grids-btn" in (REPO / "webui" / "templates" / "pages"
+                                      / "ticker.html").read_text(
+                                          encoding="utf-8")
+        # the continuous intro texts (max-width: none)
+        assert (".page-macro .macro-subtitle,\n"
+                ".page-ticker .macro-subtitle { max-width: none; }") \
+            in self.CSS
+        # the Macro/Ferramentas subtab intro boxes
+        assert "mercado-subtitle-grid--cols-4" in self.CSS
+        macro_tpl = (REPO / "webui" / "templates" / "pages" / "macro.html"
+                     ).read_text(encoding="utf-8")
+        assert 'class="mercado-subtitle-grid macro-subtabs-grid"' in macro_tpl
+        tools_tpl = (REPO / "webui" / "templates" / "pages" / "tools.html"
+                     ).read_text(encoding="utf-8")
+        assert 'class="mercado-subtitle-grid mercado-subtitle-grid--cols-4"' \
+            in tools_tpl
 
 
 # ── the sidebar scoping twins + the retired 🔧 header ────────────────────
@@ -3077,12 +3203,26 @@ class TestV22010UserRoundPins:
         assert "window._sidePanel.sec === 'assets') renderManage();" in self.JS
 
     def test_the_recarregar_twin(self):
-        """The 🔄 header button carries its text and the SAME outline
-        chrome the other header buttons ride (the ghost class is gone)."""
-        assert ">🔄 Recarregar</button>" in self.JS
-        btn = self.JS.split('data-act="reload"')[0]
-        assert "cart-btn ghost" not in btn[-260:]
-        assert 'class="cart-btn" data-act="reload"' in self.JS
+        """[v2.2.0.12] The 🔄 Recarregar header button is RETIRED (the
+        user's ask: "🔄 Recarregar remove that button, as it does
+        nothing on those buttons on top right") — the header's own
+        reload was a no-op on the users/user levels; the button and
+        its data-act="reload" branch are both gone (the view bar's
+        🔄 Atualizar — the positions' live read — stays where it
+        was)."""
+        actions = self.JS[self.JS.index("function renderActions() {"):
+                         self.JS.index("function renderCrumbs() {")]
+        assert ">🔄 Recarregar</button>" not in actions
+        assert 'data-act="reload"' not in actions
+        assert "else if (act === 'reload')" not in self.JS
+        # the NEW header doors this round: 🔔 Alertas + 🧩 Gerenciar
+        assert 'data-act="alerts"' in actions
+        assert '🔔 Alertas de preço</button>' in actions
+        assert 'data-act="grids"' in actions
+        assert '🧩 Gerenciar Grid</button>' in actions
+        # [v2.2.0.12] the ➕ emote on the user level's Nova conta
+        assert '>➕ Nova conta</button>' in actions
+        assert '🏦 Nova conta</button>' not in actions
 
     # ── u2: the corner grips + the ticker card chrome ────────────────
     def test_the_three_grips_sit_at_the_corners(self):

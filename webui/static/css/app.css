@@ -358,12 +358,21 @@ a:hover { text-decoration: underline; }
 .page-dashboard .subtitle { color: var(--color-text-sec); margin-bottom: var(--space-5); }
 
 /* [v1.28.3] The header row — title on the left, the ⚙️ Gerenciar Painel
-   icon on the top-right corner (the settings box opener). */
+   icon on the top-right corner (the settings box opener).
+   [v2.2.0.12] THE COMPANY-STYLE HEADER BOX (the user's ask: "on
+   company pages, header is a box with lighter background, but it
+   doesnt apply to 🏠 Painel…") — the Painel's own header row rides
+   the identity-card's chrome (the app's card surface: bg-card +
+   border + radius + padding, the macro-header/cart-head twins). */
 .home-head-row {
   display: flex; align-items: flex-start; justify-content: space-between;
   gap: var(--space-3);
+  padding: var(--space-5);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
 }
-.home-head-row .subtitle { margin-bottom: var(--space-5); }
+.home-head-row .subtitle { margin-bottom: var(--space-1); }
 .home-manage-btn { font-size: 17px; padding: 7px 11px; line-height: 1; }
 .home-manage-btn:hover { border-color: var(--color-brand); }
 
@@ -2744,12 +2753,44 @@ td[title], .kpi-card[title] { cursor: help; }
    Server-rendered page shell (not a company tab partial): a compact
    header + the shared .subtab-nav. The panes themselves render through
    the generic section renderer (KPI grid, fin-charts-grid, val-table)
-   — no macro-specific pane styling needed. */
-.macro-header { margin-bottom: var(--space-4); }
+   — no macro-specific pane styling needed.
+   [v2.2.0.12] THE COMPANY-STYLE HEADER BOX (the user's ask: "on
+   company pages, header is a box with lighter background, but it
+   doesnt apply to 🏠 Painel · 💼 Carteira · 📈 Mercado · 🏷️ Tickers ·
+   🌎 Macro · 🧰 Ferramentas — also on individual headers"): the
+   .macro-header (Mercado/Ticker/Macro/Ferramentas), the Carteira's
+   own .cart-head (all three levels) and the Painel's .home-head-row
+   all ride the identity-card's own chrome — the app's card surface
+   (bg-card + border + radius + padding), the company page's own
+   header shape, one rule for every page. */
+.macro-header {
+  margin-bottom: var(--space-4);
+  padding: var(--space-5);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
 .macro-header h1 { font-size: 24px; margin-bottom: var(--space-2); }
+/* [v2.2.0.12] the header's own row (the ticker page's 🧪 grids
+   button rides it — title left, the page's own actions right). */
+.macro-head-row {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: var(--space-3); flex-wrap: wrap;
+}
+.macro-head-row h1 { margin-bottom: var(--space-2); }
 .macro-subtitle {
   color: var(--color-text-sec); font-size: 13px; max-width: 72ch;
 }
+/* [v2.2.0.12] THE CONTINUOUS INTRO TEXT (the user's ask: "🏷️ Tickers
+   — the text is broken in to new lines every number of characters,
+   i want it to be continuous · 🌎 Macro — the same"): the 72ch cap was
+   tuned for the old one-paragraph prose; the Ticker and Macro pages'
+   intros describe whole page families now, so the text flows the
+   FULL width like the Mercado page's own (the .page-mercado rule
+   below keeps its own full-width take — this adds the two pages the
+   user named). */
+.page-macro .macro-subtitle,
+.page-ticker .macro-subtitle { max-width: none; }
 /* [v2.0.7] THE MERCADO OVERVIEW TEXT USES THE PAGE'S FULL LENGTH —
    the user's ask ("doesnt use full length of the page"): the
    72ch cap was tuned for the macro page's one-paragraph prose; the
@@ -2792,6 +2833,14 @@ td[title], .kpi-card[title] { cursor: help; }
 }
 @media (max-width: 640px) {
   .mercado-subtitle-grid { grid-template-columns: repeat(2, 1fr); font-size: 12px; }
+}
+/* [v2.2.0.12] THE FOUR-BOX TAKE (the Ferramentas page's own grid —
+   the user's ask: "create boxes to introduce individual subtabs as
+   was done for 📈 Mercado"): one row of FOUR wider boxes (the tools'
+   own count), stepping down 2 → 2 on narrow screens. */
+.mercado-subtitle-grid--cols-4 { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 1180px) {
+  .mercado-subtitle-grid--cols-4 { grid-template-columns: repeat(2, 1fr); }
 }
 /* Long subtab rows (8 pills) wrap on narrow screens — .subtab-nav already
    flex-wraps; this just tightens the wrap gap so two rows read as one bar. */
@@ -2855,6 +2904,44 @@ td[title], .kpi-card[title] { cursor: help; }
 .tk-rank-head .tk-rank-sub { font-size: 11.5px; color: var(--color-text-sec); }
 .tk-rank-scroll { flex: 1; min-height: 0; overflow-y: auto;
   overscroll-behavior: contain; }
+/* [v2.2.0.12] THE PAGE'S OWN 5-COLUMN RANKING ROW (the user's
+   asks: "Maiores Altas/Baixas/Negócios — after name add Negócios ·
+   Maiores Volumes — after name add Volumes (R$)" + "apply price
+   color scheme to Cotação"): the ticker page's rank rows carry the
+   extra slot as a REAL fifth column (the Painel's own .ticker-row
+   keeps its 4-column shape — this override is scoped to the page's
+   .tk-rank-card so both families stay honest); the extra cell is
+   the muted mono read (negócios for the trade cards, R$ for the
+   volume card), and the main value wears the shared price pill. */
+.tk-rank-card .ticker-row {
+  grid-template-columns: 74px minmax(0, 1fr) 88px 92px 64px;
+}
+.tk-rank-card .ticker-row .tk-extra-col {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: right;
+  color: var(--color-text-sec);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* the container-query twins (a narrow S card keeps the Painel's own
+   compact ladder — the extra column drops below 300px, the whole
+   extra slot under 236px: ticker · name · price · %). */
+.tk-rank-card, .tk-rank-scroll { container-type: inline-size; }
+@container (max-width: 300px) {
+  .tk-rank-card .ticker-row .tk-extra-col { display: none; }
+  .tk-rank-card .ticker-row {
+    grid-template-columns: 74px minmax(0, 1fr) 84px 64px;
+  }
+}
+@container (max-width: 236px) {
+  .tk-rank-card .ticker-row .tk-info { display: none; }
+  .tk-rank-card .ticker-row {
+    grid-template-columns: 74px minmax(0, 1fr) 84px 64px;
+  }
+}
 .tk-rank-scroll::-webkit-scrollbar { width: 8px; }
 .tk-rank-scroll::-webkit-scrollbar-track { background: transparent; }
 .tk-rank-scroll::-webkit-scrollbar-thumb {
@@ -2881,13 +2968,16 @@ td[title], .kpi-card[title] { cursor: help; }
    Nome cell ellipsizes (the title carries the full read). */
 .ticker-list-sets {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  /* [v2.2.0.12] FOUR sets (the user's ask: "make 4 sets of columns
+     with tickers") — the wider set table (Negócios + Volumes (R$)
+     after the name) reads best with one fewer band. */
+  grid-template-columns: repeat(4, 1fr);
   gap: var(--space-3);
   margin: var(--space-3) 0;
   align-items: start;
 }
 @media (max-width: 1280px) and (min-width: 901px) {
-  .ticker-list-sets { grid-template-columns: repeat(3, 1fr); }
+  .ticker-list-sets { grid-template-columns: repeat(2, 1fr); }
 }
 .ticker-set-card {
   background: var(--color-bg-card);
@@ -2903,6 +2993,12 @@ td[title], .kpi-card[title] { cursor: help; }
 }
 .ticker-set-card .ticker-set-table { font-size: 12px; }
 .ticker-set-card .ticker-set-table td { padding: 4px 6px; }
+/* [v2.2.0.12] the six-column set's own anti-clip: the numeric reads
+   (Negócios · Volumes (R$) · Cotação · Var %) never wrap — a set
+   squeezed under 901px's last breakpoint keeps one line per cell and
+   the ellipsis owns the overflow (the title carries the full read). */
+.ticker-set-card .ticker-set-table th,
+.ticker-set-card .ticker-set-table td { white-space: nowrap; }
 .ticker-set-name-cell {
   max-width: 0; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; color: var(--color-text-sec); font-size: 11.5px;
@@ -3935,6 +4031,15 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
 .cart-head {
   display: flex; align-items: flex-start; gap: var(--space-4);
   margin-bottom: var(--space-4); flex-wrap: wrap;
+  /* [v2.2.0.12] THE COMPANY-STYLE HEADER BOX (the user's ask — the
+     identity-card's own chrome on the Carteira's header: the app's
+     card surface, the company page's own header shape; the same
+     rule the .macro-header/.home-head-row twins ride, so every
+     main page's header reads the same). */
+  padding: var(--space-5);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
 }
 .cart-head-title { flex: 1; min-width: 220px; }
 .cart-head-title h1 { margin-bottom: var(--space-2); }

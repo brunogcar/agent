@@ -1041,6 +1041,54 @@ def test_simulate_invalid_trade_rejected(svc):
     assert not res["ok"]
 
 
+def test_simulate_empty_price_resolves_from_quote(svc):
+    """[v2.2.0.12] the what-if's OPTIONAL price (the user's ask: "if we
+    dont set price it will keep calculating from current live prices
+    (with fallback if needed)") — an empty/None price reads the CURRENT
+    quote at run time (live first, the synced close as the fallback),
+    the trade row carries the RESOLVED price, and the notes name it."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    svc._test_quotes["PETR4"] = 15.0
+    svc._test_refdates["PETR4"] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    from webui.services.portfolio_views import simulate
+    # price None AND price "" — both auto
+    res = simulate("all", [{"ticker": "PETR4", "type": "sell",
+                            "quantity": 50, "price": None}])
+    assert res["ok"], res
+    # the resolved price drives the math: 50 × (15 − 10) realized
+    real = next(k for k in res["kpis"] if k["label"] == "Lucro realizado")
+    assert real["after"] == "R$ 250,00"
+    assert res["trades"][0]["price_br"] == "15,00"
+    assert any("cotação ATUAL" in n for n in res["notes"])
+    # the empty STRING rides the same auto path
+    res2 = simulate("all", [{"ticker": "PETR4", "type": "buy",
+                             "quantity": 10, "price": ""}])
+    assert res2["ok"], res2
+    assert res2["trades"][0]["price_br"] == "15,00"
+
+
+def test_simulate_empty_price_no_quote_errors(svc):
+    """[v2.2.0.12] the honest error when an auto-priced ticker has NO
+    quote at all — the user pins the price in that case."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=10, price=10.0)
+    svc._test_quotes.pop("PETR4", None)
+    svc._quotes = None
+    svc._quotes_seen = set()
+    from webui.services.portfolio_views import simulate
+    res = simulate("all", [{"ticker": "PETR4", "type": "sell",
+                            "quantity": 5, "price": None}])
+    assert not res["ok"]
+    assert "Sem cotação para PETR4" in res["_error"]
+    # an explicit price still answers (the pinned path)
+    res2 = simulate("all", [{"ticker": "PETR4", "type": "sell",
+                             "quantity": 5, "price": 12.0}])
+    assert res2["ok"], res2
+
+
 def test_allocation_short_only_book_names_the_empty_rings(svc):
     """[v2.0.13] deepseek 1: a short-only book passed the ``not held``
     gate (the short qty ≠ 0), left ``values`` empty (long-only) and

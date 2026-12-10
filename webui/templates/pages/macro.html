@@ -44,6 +44,33 @@ renders through the SAME generic renderer as the company tabs
       até ~20 anos por série (backfill do SGS OData) — fatie com os
       botões Tudo/20A/10A… do próprio gráfico.
     </p>
+    {# ── [v2.2.0.12] THE SUBTAB INTRO BOXES (the user's ask: "also
+       create boxes to introduce individual subtabs as was done for 📈
+       Mercado" — the .mercado-subtitle-grid the Mercado page's eight
+       families ride): one NAMED box per subtab, the full row across
+       the page's width (app.css owns the layout — 4 → 2 on narrow
+       screens). #}
+    <ul class="mercado-subtitle-grid macro-subtabs-grid">
+      <li><strong>Visão Geral</strong> — os indicadores de hoje: as
+        quatro KPIs de abertura e a tabela Indicadores Atuais com as
+        dez séries-chave do SGS.</li>
+      <li><strong>Juros</strong> — Selic, CDI e Meta Copom num único
+        gráfico % a.a. + a TR + a Selic acumulada + as tabelas
+        mensais.</li>
+      <li><strong>Inflação</strong> — IPCA vs IGP-M: a variação
+        mensal, os acumulados no ano e no 12m, série a série.</li>
+      <li><strong>Câmbio</strong> — o USD/BRL ptax diária + a média
+        mensal + os máximos e mínimos de 12 meses.</li>
+      <li><strong>Atividade</strong> — o PIB nominal trimestral e o
+        salário mínimo, lado a lado.</li>
+      <li><strong>Retorno Real</strong> — a equação de Fisher: a Selic
+        contra o IPCA 12m, o juro real exato.</li>
+      <li><strong>Expectativas Focus</strong> — as medianas ± faixas
+        min/max do Boletim Focus (IPCA · Selic · Câmbio, cada um com
+        sua sub-aba própria).</li>
+      <li><strong>Curva de Juros</strong> — a Selic Focus por ano de
+        referência: a curva a termo completa.</li>
+    </ul>
   </div>
 
   <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas da Macro">

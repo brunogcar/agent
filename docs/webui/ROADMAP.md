@@ -149,6 +149,16 @@
   - **Result**: the suite green on every TZ run — the v2.1.15.9 determinism contract, extended to the singletons.
   - **[v2.2.0.7] mistral's fourth theory is dead too**: the fetcher's module-level `_cache` (keyed on nothing test-local — no root, no test identity) survived every determinism sweep, so a test that fetched against root A could serve root B's answer inside the 5-min TTL — order-dependent, timing-sensitive, exactly the wandering signature. `reset_transport_state()` (the door the suite's transport tests already use) now clears the cache with the probe book.
 
+### v2.2.0.12 round — the honest residuals (the user's round)
+- [ ] **The account-level grids manager rides the ACTIVE view only** (`[ux]`, the 🧩 door's scope)
+  - **Where**: PageGrids' manager (🧩 Gerenciar Grid) on the Carteira's 🏦 account level.
+  - **What changes**: the manager lists the views whose grids exist in the DOM (the page-scoped contract); the ticker page registers all four families eagerly (one shared snapshot walk), but the carteira's lazy views (🪙 Proventos → carteira:taxas, 🥧 Alocação → carteira:atribuicao) only register when their view opens. An eager registration (or a "load the pane hidden" boot) would list every view from any level.
+  - **Result**: 🧩 lists the whole account level's grids without the view pilgrimage.
+- [ ] **The L · 3 default vs the SAVED layouts** (`[ux]`, the honest note)
+  - **Where**: PageGrids' defaults (ticker:{family}, carteira:usuarios, carteira:contas).
+  - **What changes**: v2.2.0.12 changed the DEFAULT bucket to large (L · 3 cols); a user who already saved a layout (any drag/hide/resize persisted the whole view) keeps the saved widths by design — the ♻️ Restaurar padrão button (per view, in the manager) is the one-step path to the new default.
+  - **Result**: no migration wipes a saved arrangement; the reset owns the default.
+
 ### v2.2.0.11 round — the review residuals (the openai/deepseek v2.2.0.10 review)
 - [ ] **The G4 reset's ownership generations** (`[ux]`, openai P1 — half-shipped)
   - **Where**: PageGrids' resetLayouts (the 🛠️ Global ♻️ button).

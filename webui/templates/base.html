@@ -1,5 +1,17 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[v2.2.0.12] THE HEADER-BOX + TICKER-COLUMNS + SIM/ALERTAS-PANEL ROUND —
+the version log:
+  - ?v=159/?v=162 (app.js/app.css — the v2.2.0.12 round: the
+    company-style header box on every main page (macro-header /
+    cart-head / home-head-row), the Ticker listing's 4 sets with
+    Negócios + Volumes (R$) after the name + the price pill on
+    Cotação, the rankings' own 5th column, L · 3 cols defaults, the
+    🧪 Simular + 🔔 Alertas side-panel sections, the ⚙️ badge's
+    log-section door, the Macro/Ferramentas subtab intro boxes, the
+    continuous intro texts, ➕ Nova conta, 🔄 Recarregar/📊
+    Importar planilha retired from the Carteira header).
+
 [WebUI 2.0] THE SD.NEXT SHELL (vladmandic/sdnext — "the tab bars work,
 options opening tabs" round):
   - The SIDEBAR IS GONE; the primary navigation is a horizontal TOP
@@ -641,7 +653,7 @@ options opening tabs" round):
      #sp-sec-tx — the sections carry the id, not a same-named class,
      so the original class rule never matched and the footers never
      stuck). #}
-  <link rel="stylesheet" href="/static/css/app.css?v=161">
+  <link rel="stylesheet" href="/static/css/app.css?v=162">
 </head>
 <body>
   <div class="app-shell">
@@ -856,6 +868,26 @@ options opening tabs" round):
                 data-sp-page="carteira"
                 role="tab" aria-selected="false" id="sp-tab-assets"
                 aria-controls="sp-sec-assets">🔎<span>Observados &amp; Cadastro</span></button>
+        {# [v2.2.0.12] 🔔 Alertas — its own section (the user's ask: "🔔
+           Alertas de preço remove from inside the config and add to
+           carteira top right buttons, but clicking it will open on
+           right side bar"); the form + the live list moved out of 🔎
+           Observados &amp; Cadastro into this carteira-scoped tab; the
+           header's 🔔 button opens it. #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="alerts"
+                data-sp-page="carteira"
+                role="tab" aria-selected="false" id="sp-tab-alerts"
+                aria-controls="sp-sec-alerts">🔔<span>Alertas</span></button>
+        {# [v2.2.0.12] 🧪 Simular — the what-if simulator retired from the
+           modal into the panel (the user's ask: "make simular open on
+           right side bar"); the operations PERSIST until 🧹 Limpar or
+           the per-row ❌; data-sp-page="carteira" — the rail button
+           only exists there (the account view bar's own 🧪 button
+           opens it too). #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="sim"
+                data-sp-page="carteira"
+                role="tab" aria-selected="false" id="sp-tab-sim"
+                aria-controls="sp-sec-sim">🧪<span>Simular</span></button>
         <button type="button" class="sp-nav-btn" data-sp-sec="log"
                 role="tab" aria-selected="false" id="sp-tab-log"
                 aria-controls="sp-sec-log">📜<span>Log do sistema</span></button>
@@ -1318,6 +1350,44 @@ options opening tabs" round):
             </div>
           </div>
         </section>
+        {# ── [v2.2.0.12] 🔔 Alertas de preço — the section the header's
+           🔔 button and the rail tab reach (the user's ask); the body
+           renders client-side through window.__cartAlertsRender (the
+           carteira boot's own form + live list, the assets-section
+           pattern) ── #}
+        <section class="sp-section" id="sp-sec-alerts" role="tabpanel"
+                 aria-labelledby="sp-tab-alerts" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>🔔 Alertas de preço</span>
+              <span class="cart-modal-msg" id="cart-alerts-msg"></span>
+            </div>
+          </div>
+          <div class="sp-scroll" id="sp-alerts-body">
+            <div id="cart-alerts-body" class="cart-manage-body">
+              {% include "partials/_pane_loading.html" %}
+            </div>
+          </div>
+        </section>
+        {# ── [v2.2.0.12] 🧪 Simular — the what-if simulator's panel
+           section (the user's ask: "make simular open on right side
+           bar"); the form/results/msg ids ride the section (the old
+           modal's own ids — every lookup in the carteira boot keeps
+           answering), the body renders through
+           window.__cartSimRender ── #}
+        <section class="sp-section" id="sp-sec-sim" role="tabpanel"
+                 aria-labelledby="sp-tab-sim" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>🧪 Simular — o que acontece se eu vender X a Y?</span>
+              <span class="cart-modal-msg" id="cart-sim-msg"></span>
+            </div>
+          </div>
+          <div class="sp-scroll" id="sp-sim-body">
+            <div id="cart-sim-form" class="cart-manage-body"></div>
+            <div id="cart-sim-results"></div>
+          </div>
+        </section>
         <section class="sp-section" id="sp-sec-log" role="tabpanel"
                  aria-labelledby="sp-tab-log" hidden>
           <div class="syslog-head">
@@ -1364,6 +1434,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=158"></script>
+  <script src="/static/js/app.js?v=159"></script>
 </body>
 </html>

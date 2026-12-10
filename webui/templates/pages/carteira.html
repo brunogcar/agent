@@ -241,26 +241,14 @@
     </div>
   </dialog>
 
-  {# ── [v1.22.3] 🧪 Simulador what-if — hypothetical trades over the
-        current book, NOTHING written (the server replays the scope
-        with the simulated sells/buys and answers before/after). ── #}
-  <dialog id="cart-sim-modal" class="cart-modal cart-modal-wide"
-          aria-labelledby="cart-sim-title">
-    <div class="cart-modal-col">
-      <h3 id="cart-sim-title">🧪 {{ t("carteira.sim_title") }}</h3>
-      <div class="cart-manage-body">
-        <p class="cart-muted">🧪 O que acontece com a carteira se eu vender
-          X a Y? — simule quantas operações quiser; nada é gravado.</p>
-        <div id="cart-sim-form"></div>
-        <div id="cart-sim-results"></div>
-      </div>
-      <div class="cart-modal-actions">
-        <span class="cart-modal-msg" id="cart-sim-msg"></span>
-        <button type="button" value="close" class="cart-btn"
-                data-close>{{ t("common.close") }}</button>
-      </div>
-    </div>
-  </dialog>
+  {# ── [v2.2.0.12] 🧪 Simulador what-if — the modal RETIRED into the
+        right side panel's sim section (base.html sp-sec-sim — the
+        user's ask: "make simular open on right side bar"); the form
+        ids (cart-sim-form/results/msg) ride the panel section now,
+        the operations PERSIST until 🧹 Limpar or the per-row ❌, and
+        an empty price resolves from the CURRENT quote server-side.
+        Nothing written, as always — the server replays the scope with
+        the simulated sells/buys and answers before/after. ── #}
 
   {# ── [v2.1.4] 💳 DARF payment registry dialog — the FULL lifecycle
         (the user's ask: the payment status ladder, the ACTUAL paid

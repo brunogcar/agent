@@ -38,15 +38,26 @@ rankings/listing, instruments.db for the search). #}
 <div class="page-ticker tab-ticker" id="ticker-root" x-data="{ family: '{{ ticker_family or 'acoes' }}' }" data-family="{{ ticker_family or 'acoes' }}">
   {# ── The intro box (mercado.html's own .macro-header shape — the
      user's ask: "each with an intro box like /webui/mercado"): the
-     five families, one line each, equal weight. #}
+     five families, one line each, equal weight. [v2.2.0.12] the
+     header row carries the page's own 🧩 Gerenciar Grid door (the
+     user's ask: "🧩 Gerenciar Grid to all") — one click opens the
+     right side panel on the grids manager (all four families' grids
+     are listed there — the eager four-pane load). #}
   <div class="macro-header">
-    <h1>🏷️ {{ t("nav.ticker") }}</h1>
-    <p class="macro-subtitle">
-      Os instrumentos da B3 por categoria — os rankings do pregão, a
-      listagem completa de cada universo e a busca no catálogo oficial,
-      todas navegáveis por URL direta. Cotações do último pregão
-      sincronizado, sem cotação ao vivo.
-    </p>
+    <div class="macro-head-row">
+      <div>
+        <h1>🏷️ {{ t("nav.ticker") }}</h1>
+        <p class="macro-subtitle">
+          Os instrumentos da B3 por categoria — os rankings do pregão, a
+          listagem completa de cada universo e a busca no catálogo oficial,
+          todas navegáveis por URL direta. Cotações do último pregão
+          sincronizado, sem cotação ao vivo.
+        </p>
+      </div>
+      <button type="button" class="cart-btn ticker-grids-btn"
+              onclick="window.__spOpen('grids')"
+              title="🧩 Gerenciar Grid — os cards de ranking das quatro categorias (mover, tamanho, ocultar)">🧩 Gerenciar Grid</button>
+    </div>
     <ul class="mercado-subtitle-grid">
       <li><strong>Ações</strong> — as empresas brasileiras listadas no
         mercado à vista (código BDI 2): os rankings do pregão e a

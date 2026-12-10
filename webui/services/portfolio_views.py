@@ -627,20 +627,35 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
                 "status": 400}
 
     # Validate + normalize the trades.
+    # [v2.2.0.12] THE PRICE IS OPTIONAL (the user's ask: "if we dont set
+    # price it will keep calculating from current live prices (with
+    # fallback if needed)") — an empty/missing price rides None here and
+    # is resolved from the CURRENT quote AFTER the refresh below (live
+    # first, the last synced close as the fallback — svc._quote's own
+    # overlay chain); every run reads the freshest price, so a standing
+    # simulation follows the market until the user pins a price.
     clean: list[dict[str, Any]] = []
     for i, t in enumerate(trades or []):
         tk = str(t.get("ticker") or "").strip().upper()
         ttype = str(t.get("type") or "").strip().lower()
         try:
             q = float(t.get("quantity") or 0)
-            p = float(t.get("price") or 0)
         except (TypeError, ValueError):
-            q = p = 0.0
-        if ttype not in ("buy", "sell") or q <= 0 or p < 0 or not tk:
+            q = 0.0
+        raw_p = t.get("price")
+        if raw_p is None or raw_p == "":
+            p = None            # auto — the current quote at run time
+        else:
+            try:
+                p = float(raw_p)
+            except (TypeError, ValueError):
+                p = -1.0        # invalid — caught by the gate below
+        if ttype not in ("buy", "sell") or q <= 0 or p is not None and p < 0 or not tk:
             return {"ok": False,
                     "_error": f"Simulação Nº{i + 1} inválida — informe "
                               "ticker, tipo (compra/venda), quantidade > 0 "
-                              "e preço ≥ 0.", "status": 400}
+                              "e preço ≥ 0 (ou vazio para a cotação atual).",
+                    "status": 400}
         clean.append({"ticker": tk, "type": ttype, "qty": q, "price": p})
     if not clean:
         return {"ok": False, "_error": "Informe ao menos uma operação "
@@ -663,6 +678,28 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
     all_tickers = set(merged) | {t["ticker"] for t in clean}
     svc._refresh_quotes(all_tickers)
     quotes_ok = bool(svc._quotes_ok)
+
+    # [v2.2.0.12] RESOLVE THE AUTO PRICES — every trade whose price rode
+    # None (the empty field) reads the CURRENT quote now, AFTER the
+    # refresh: the live overlay's close when the chain answered, the
+    # last synced EOD close otherwise (the _quote overlay's own
+    # fallback — "current live prices with fallback if needed"). A
+    # ticker with NO read at all answers the honest error (the user
+    # pins the price in that case).
+    auto_priced: list[str] = []
+    for t in clean:
+        if t["price"] is not None:
+            continue
+        q = svc._quote(t["ticker"])
+        px = q.get("close") if q else None
+        if px is None:
+            return {"ok": False,
+                    "_error": "Sem cotação para " + t["ticker"] +
+                              " — informe o preço na operação (ou "
+                              "sincronize a fonte cotahist).",
+                    "status": 400}
+        t["price"] = float(px)
+        auto_priced.append(t["ticker"])
 
     def _book_value(sim_prices: dict[str, float]) -> tuple[float, bool]:
         total = 0.0
@@ -777,6 +814,15 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
              "(corretagem, emolumentos, ISS).",
              "Nada foi gravado — a carteira só muda ao registrar a "
              "transação de verdade."]
+    # [v2.2.0.12] the auto-priced read names itself (which trades read
+    # the CURRENT quote — the standing simulation follows the market).
+    if auto_priced:
+        uniq = sorted(set(auto_priced))
+        notes.append("Preço(s) de " + ", ".join(uniq) +
+                     " lidos da cotação ATUAL no momento de simular "
+                     "(ao vivo com fallback no último fechamento) — "
+                     "deixe vazio para acompanhar o mercado, ou preencha "
+                     "para fixar.")
     if not complete:
         notes.append("⚠️ Sem cotação para algum ativo — os valores "
                      "parciais estão marcados com —.")

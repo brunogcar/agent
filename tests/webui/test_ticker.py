@@ -125,20 +125,28 @@ class TestV2209TickerTab:
 
     def test_the_client_boot(self):
         """app.js: initTickerPage (+ the row/card builders), the
-        ranking cards ride PageGrids as RICH medium cards, the listing
-        sorts by the RAW field, and the boot is wired at BOTH
-        call sites (right after initToolsPage)."""
+        ranking cards ride PageGrids as RICH cards ([v2.2.0.12] the
+        L · 3 cols default — the user's ask), the listing sorts by the
+        RAW field, and the boot is wired at BOTH call sites (right
+        after initToolsPage)."""
         assert "function initTickerPage() {" in self.JS
         assert "function rankRowHtml(r) {" in self.JS
         assert "function rankCardHtml(card) {" in self.JS
         assert "'<div class=\"tk-rank-card\">'" in self.JS
         assert "PageGrids.kpis('ticker:' + family, cards)" in self.JS
-        assert "html: rankCardHtml(c), width: 'medium', height: 4.5 };" \
+        assert "html: rankCardHtml(c), width: 'large', height: 4.5 };" \
             in self.JS
-        # the sort keys map to the payload's RAW fields
+        # [v2.2.0.12] the ranking row's 5th column (the extra slot
+        # AFTER the name — negócios/volume) + the price pill on the
+        # main value
+        assert "'<span class=\"tk-extra-col\">' + extraHtml +" in self.JS
+        assert "homePricePill(r.price, r.value)" in self.JS
+        # the sort keys map to the payload's RAW fields ([v2.2.0.12]
+        # trades joins — the Negócios column's own header)
         assert "var SORT_FIELD = { ticker: 'ticker', name: 'name', " \
                "close: 'close'," in self.JS
-        assert "variation: 'variation_pct', volume: 'volume' };" in self.JS
+        assert "variation: 'variation_pct', volume: 'volume'," in self.JS
+        assert "trades: 'trades' };" in self.JS
         assert "function loadFilters() {" in self.JS
         assert "function runSearch(ev) {" in self.JS
         # the two wiring points (afterSettle + the direct full load),
@@ -412,11 +420,13 @@ class TestV22010TickerListingPins:
 
     # ── u4/u5: the ticker listing sets + the busca palette ───────────
     def test_the_multi_set_listing(self):
-        """[v2.2.0.11] the five-set take: NAMED bordered cards (each its
-        own "Nº 1–25" range header), the Nome column in every set, and
-        the table chrome (bg-card + border) instead of the bare page
-        background."""
-        assert "var SETS = 5;" in self.JS
+        """[v2.2.0.11] the named bordered cards (each its own "Nº
+        1–25" range header) + the Nome column in every set; [v2.2.0.12]
+        the FOUR-set take ("make 4 sets of columns with tickers") +
+        the Negócios and Volumes (R$) columns AFTER the name + the
+        price pill on Cotação."""
+        assert "var SETS = 4;" in self.JS
+        assert "var PER_PAGE = SETS * 25;" in self.JS
         assert "ticker-list-sets" in self.JS
         assert "ticker-set-table" in self.JS
         assert ".ticker-list-sets {" in self.CSS
@@ -424,8 +434,30 @@ class TestV22010TickerListingPins:
         assert "ticker-set-name" in self.JS
         assert "Nº ' + from + '–' + to" in self.JS
         assert "ticker-set-name-cell" in self.JS
+        # [v2.2.0.12] the Negócios + Volumes (R$) columns after the name
+        assert ">Negócios' + tkArrow('trades')" in self.JS
+        assert ">Volumes (R$)' + tkArrow('volume')" in self.JS
+        assert "valEsc(r.trades_br || '—')" in self.JS
+        # the price pill on Cotação (the shared color scheme)
+        assert "homePricePill(r.price, r.close_br)" in self.JS
         # the Var % column reads right-aligned (the numeric column)
         assert '<th class="th-num" data-tk-sort="variation"' in self.JS
+
+    def test_the_v22012_payload_columns(self):
+        """[v2.2.0.12] the payload's own columns: every ranking row
+        carries the price-pill object + the negócios extra (the
+        altas/baixas cards too), and every listing row carries
+        trades_br/trades + the pill."""
+        src = (REPO / "webui" / "services" / "tickers.py").read_text(
+            encoding="utf-8")
+        assert 'from webui.adapters.contract import price_pill as _pill' \
+            in src
+        assert '"price": _pill(s.get("close")),   # the color-scheme pill' \
+            in src
+        assert 'extra = {"label": "negócios",' in src
+        assert '"trades_br": fmt_num(s.get("trade_count") or 0, decimals=0)' \
+            in src
+        assert '"trades": s.get("trade_count") or 0' in src
 
     def test_the_busca_vocab_palette_and_isin(self):
         src = (REPO / "webui" / "services" / "tickers.py"

@@ -91,6 +91,28 @@ simulator. #}
 <div class="page-tools" id="tools-root" x-data="{ family: '{{ tools_family or 'comparacao' }}' }">
   <div class="macro-header">
     <h1>🧰 {{ t("nav.tools") }}</h1>
+    {# ── [v2.2.0.12] THE SUBTAB INTRO BOXES (the user's ask: "create
+       boxes to introduce individual subtabs as was done for 📈
+       Mercado") — the .mercado-subtitle-grid shape with its own
+       four-column take (app.css .mercado-subtitle-grid--cols-4): one
+       NAMED box per tool, the full row across the page's width. #}
+    <ul class="mercado-subtitle-grid mercado-subtitle-grid--cols-4">
+      <li><strong>⚖️ Comparação</strong> — 2 a 4 empresas lado a lado:
+        a cotação histórica de cada uma, os indicadores por tema com o
+        melhor valor destacado, o radar de perfil e o desempenho em
+        base 100.</li>
+      <li><strong>🎯 Screener</strong> — um ticker peneirado contra o
+        SETOR inteiro: as medianas (P/L, P/VPA, EV/EBITDA, ROE, Div
+        Yield…) e onde a empresa senta em cada métrica, com o
+        veredito.</li>
+      <li><strong>⏪ Backtest</strong> — o simulador de estratégias:
+        8 táticas (valor, qualidade, renda, médias, buy &amp; hold…)
+        com parâmetros livres, cenários fixados lado a lado e o
+        trade-log completo.</li>
+      <li><strong>🔗 Correlação</strong> — 1 a 4 ativos cruzados com
+        as séries macro sincronizadas (Selic, CDI, IPCA, IGP-M, câmbio)
+        e entre si: o que anda junto com o quê, número por número.</li>
+    </ul>
   </div>
 
   {# ── Family pills (level 1 — one per tool) ──
