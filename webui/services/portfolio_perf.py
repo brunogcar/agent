@@ -1043,7 +1043,8 @@ def cash_projection(scope: str, days: int = 90,
                        if t.get("account_id") == acc["id"]]
             if not acc_txs:
                 continue
-            pos = svc._replay_for(acc["id"], acc_txs)[0]
+            pos = svc._replay_for(
+                acc["id"], acc_txs, rev=snap["rev"])[0]
             acc_today[acc["id"]] = {
                 tk: float(p.get("qty") or 0.0)
                 for tk, p in pos.items()
@@ -2071,7 +2072,8 @@ def attribution_report(scope: str) -> dict[str, Any]:
         acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
         if not acc_txs:
             continue
-        raw = svc._replay_for(acc["id"], acc_txs)[0]
+        raw = svc._replay_for(
+            acc["id"], acc_txs, rev=snap["rev"])[0]
         for tk, p in raw.items():
             m = merged.setdefault(tk, {"qty": 0.0, "cost": 0.0,
                                        "realized": 0.0})
@@ -2427,7 +2429,8 @@ def fees_report(scope: str) -> dict[str, Any]:
             "realized": 0.0})
         a["realized"] += math.fsum(
             p["realized"] for p in
-            svc._replay_for(acc["id"], acc_txs)[0].values())
+            svc._replay_for(
+                acc["id"], acc_txs, rev=snap["rev"])[0].values())
         # [v2.2.0.1] openai F4 — the fees the realized P&L actually
         # consumed (sell fees + the SOLD lots' buy-fee share): the
         # honest Impacto numerator. The open positions' buy fees stay
@@ -2845,7 +2848,8 @@ def intraday_report(scope: str) -> dict[str, Any]:
         acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
         if not acc_txs:
             continue
-        raw = svc._replay_for(acc["id"], acc_txs)[0]
+        raw = svc._replay_for(
+            acc["id"], acc_txs, rev=snap["rev"])[0]
         for tk, p in raw.items():
             if abs(p["qty"]) > 1e-9:
                 held[tk] = held.get(tk, 0.0) + p["qty"]
@@ -3723,7 +3727,8 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
         acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
         if not acc_txs:
             continue
-        for tk in (svc._replay_for(acc["id"], acc_txs)[0] or {}):
+        for tk in (svc._replay_for(
+                acc["id"], acc_txs, rev=snap["rev"])[0] or {}):
             tickers.add(tk)
     if not tickers:
         return {"ok": True, "empty": "no_txs"}

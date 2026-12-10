@@ -521,6 +521,19 @@ class PreflightService:
                                _OK, detail)
         if ts["mode"] == "odata":
             if ts["gate_open"]:
+                # [v2.2.0.7] openai F3 — a pinned transport's health is
+                # an OBSERVATION too: the branch used to answer OK purely
+                # from the calendar (a recorded odata FAILURE newer than
+                # its last success still said "fixado em OData" green —
+                # a launch date is not endpoint health).
+                odata_down = (err_at.get("odata", 0.0)
+                              > ok_at.get("odata", 0.0))
+                if odata_down:
+                    return self._check(
+                        "sys:sgs", "BCB SGS — transporte (OData)", _WARN,
+                        f"fixado em OData, mas a última tentativa FALHOU "
+                        f"(sem sucesso desde então). {cal}",
+                        hint="Sincronizar tudo re-testa o OData fixado")
                 return self._check(
                     "sys:sgs", "BCB SGS — transporte (OData)", _OK,
                     f"fixado em OData (último: {last}). {cal}")

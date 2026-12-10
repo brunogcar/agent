@@ -97,27 +97,7 @@
      manage-modal pattern (wide dialog, .cart-manage-body the ONE
      scroller, pinned title + Fechar); initHomeManage() in app.js owns
      the state, the delegated wiring and the immediate-save flow. ── #}
-<dialog id="home-manage-modal" class="cart-modal cart-modal-wide"
-        aria-labelledby="home-manage-title">
-  <div class="cart-modal-col">
-    {# [v2.2.0.6] 🔧 + THE TAB STRIP — the same family tabs the right
-       panel's 🔧 section owns (the user's ask: "add tabs like on
-       Configuration right side bar"): 📈 KPIs macro · 📊 KPIs tickers
-       · 🃏 Rankings · ⭐ Carteiras · ⚠️ Avisos · ⭐ Observados ·
-       🕰️ Digest. The ✏️ on each tab edits the family's ICON
-       (painel.icons — one edit, every place that names the family
-       follows: the tabs in BOTH surfaces + the page's own headers). #}
-    <h3 id="home-manage-title">🔧 {{ t("dashboard.manage") }}</h3>
-    <nav class="sp-subsec-row" id="home-manage-subsecs"
-         aria-label="Seções do gerenciar"></nav>
-    <div id="home-manage-body" class="cart-manage-body" data-hm-body>
-      <span class="loading">{{ t("dashboard.loading_manage") }}</span>
-    </div>
-    <div class="cart-modal-actions">
-      <span class="cart-modal-msg" id="home-manage-msg"></span>
-      <button type="button" value="close" class="cart-btn"
-              data-close>{{ t("common.close") }}</button>
-    </div>
-  </div>
-</dialog>
+{# ── [v2.2.0.7] the 🔧 Gerenciar Painel lives in the RIGHT
+     SIDE PANEL now (the modal is retired — the button and every
+     data-hm-open door call window.__spOpen('manage')). ── #}
 {% endblock %}

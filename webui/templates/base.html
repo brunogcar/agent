@@ -47,7 +47,7 @@ options opening tabs" round):
     Histórico com os anos de PREJUÍZO na distribuição + amostra
     mínima + guarda de evento corporativo + a linha quebrando no
     mês sem dado + a data da leitura + UM convencional de percentil.
-  - ?v=153 (app.js/app.css — the v2.2.0.6 round: THE PAGE-GRIDS +
+  - ?v=154 (app.js/app.css — the v2.2.0.6 round: THE PAGE-GRIDS +
     GLOBAL-RENAME + ONE-KPI-SYSTEM + GERENCIAR-TABS + REVIEW-HARDENING:
     every page gets its own KPI grid (PageGrids — the 🔧 Gerenciar
     Grid + drag/resize/hide + page.grids), the ONE KPI CARD SYSTEM
@@ -612,7 +612,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=153">
+  <link rel="stylesheet" href="/static/css/app.css?v=154">
 </head>
 <body>
   <div class="app-shell">
@@ -767,7 +767,7 @@ options opening tabs" round):
      background job (sync runs server-side; the log degrades to poll). #}
   <div class="sidepanel-scrim" id="sidepanel-scrim" hidden></div>
   <aside class="side-panel" id="side-panel" role="region"
-         aria-label="{{ t('nav.settings') }} — painel lateral">
+         aria-label="{{ t('nav.panel') }} — painel lateral">
     <div class="side-panel-head">
       {# [v2.2.0.6] the panel's own ⚙️ emote (the user's ask) — the
          title stays “Configurações” even though the TAB renamed itself
@@ -788,6 +788,13 @@ options opening tabs" round):
         <button type="button" class="sp-nav-btn" data-sp-sec="manage"
                 role="tab" aria-selected="false" id="sp-tab-manage"
                 aria-controls="sp-sec-manage">🔧<span>Gerenciar Painel</span></button>
+        {# [v2.2.0.7] 🔧 Gerenciar Grid — the per-page KPI grid manager
+           as a PANEL SECTION (the user's ask: no more modal boxes —
+           every 🔧 on every page opens HERE, scoped to the views that
+           are visible on the current page). #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="grids"
+                role="tab" aria-selected="false" id="sp-tab-grids"
+                aria-controls="sp-sec-grids">🧩<span>Gerenciar Grid</span></button>
         <button type="button" class="sp-nav-btn" data-sp-sec="log"
                 role="tab" aria-selected="false" id="sp-tab-log"
                 aria-controls="sp-sec-log">📜<span>Log do sistema</span></button>
@@ -865,6 +872,18 @@ options opening tabs" round):
 
         {# ── 📜 Log do sistema (the old [v1.20] drawer, whole — the
            ids live on so initSyslogDrawer keeps its machinery) ── #}
+        {# ── 🧩 Gerenciar Grid (client-rendered by PageGrids.openManager
+           — the CURRENT page's visible views; lazy like the others) ── #}
+        <section class="sp-section" id="sp-sec-grids" role="tabpanel"
+                 aria-labelledby="sp-tab-grids" hidden>
+          <div class="sp-sec-head">
+            <nav class="sp-subsec-row" id="sp-grids-subsecs"
+                 aria-label="Visões do grid"></nav>
+          </div>
+          <div class="sp-scroll" id="sp-grids-body" data-pg-manager>
+            <span class="loading">Carregando configurações…</span>
+          </div>
+        </section>
         <section class="sp-section" id="sp-sec-log" role="tabpanel"
                  aria-labelledby="sp-tab-log" hidden>
           <div class="syslog-head">
@@ -900,23 +919,8 @@ options opening tabs" round):
     </div>
   </aside>
 
-  {# ── [v2.2.0.6] THE PER-PAGE GRID MANAGER — one shared modal for the
-     🔧 Gerenciar Grid button every page carries (the user's ask:
-     "add individual grids to all pages, adding 🔧 (Gerenciar Grid) to
-     header… making it possible to move, resize and remove the KPIs").
-     PageGrids.openManager() fills the body with the CURRENT page's
-     views (the checkbox/size/height rows + the per-view reset). ── #}
-  <dialog id="page-grid-modal" class="cart-modal cart-modal-wide"
-          aria-labelledby="page-grid-title">
-    <div class="cart-modal-col">
-      <h3 id="page-grid-title">🔧 Gerenciar Grid</h3>
-      <div id="page-grid-body" class="cart-manage-body pg-manage-body"></div>
-      <div class="cart-modal-actions">
-        <button type="button" value="close" class="cart-btn"
-                data-close>Fechar</button>
-      </div>
-    </div>
-  </dialog>
+  {# ── [v2.2.0.7] the 🔧 Gerenciar Grid lives in the side panel
+     (the #sp-sec-grids section) — the modal is retired. ── #}
 
   {# ── [WebUI v2.0.2] The nav-catalog island — the slug catalogs (webui/nav.py,
      the ONE home) as JSON for app.js's client-side subtab navigation
@@ -926,6 +930,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=153"></script>
+  <script src="/static/js/app.js?v=154"></script>
 </body>
 </html>

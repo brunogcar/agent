@@ -609,3 +609,35 @@ the settings page's own chrome ([WebUI 2.0]) — the panel reuses them.
     the default bar (the panel owns both — a stored old default
     upgrades away via `_DEFAULT_UPGRADES`); the panel's own title is
     ⚙️ Configurações (nav.panel ≠ nav.settings now).
+- **[v2.2.0.7] THE GRIDS REWORK (the user's reports + the round's own
+  review):**
+  - THE LINE BUG (openai U1): the packer's zero-based coordinates were
+    written STRAIGHT as CSS Grid line numbers — line 0 is invalid, so
+    every card fell back to auto-placement in one 38px track (the
+    "all had height 0.5" report). The render boundary now adds +1.
+  - THE MANAGER IS A PANEL SECTION (the user's ask: no more modal
+    boxes): base.html ships `#sp-sec-grids` (🧩 Gerenciar Grid) +
+    `window.__spOpen(sec)`; every 🔧 on every page opens the panel,
+    scoped to the views whose grids are VISIBLE on the current page
+    (per subtab — Mercado/Macro edit only the open tab's grid; the
+    Carteira user level shows usuario + contas, never the other
+    levels'). The Painel's own 🔧 opens the panel's manage section
+    (its modal retired too).
+  - THE LIVE GESTURES: dragover places the card at the pointer cell
+    (evict-and-flow) and repaints live — drop commits, a cancel
+    restores the pre-drag snapshot; resize is gap-aware (the row
+    pitch counts the 16px gap) and previews live. The MutationObserver
+    is rAF-batched and its queue never drops batches; a ResizeObserver
+    per grid recalculates the column count when the container
+    resizes.
+  - THE LOAD GATE (openai U3): mutations before the settings GET
+    resolves (or after it fails) queue in `_pending` — a partial map
+    can never overwrite the saved layouts of other pages.
+  - THE RICH CARDS (the user's ask that shipped wrong in v2.2.0.6):
+    the Carteira users wall + the accounts wall ride PageGrids at the
+    📊 ticker-card size (2 cols × 3 rows), with the grips in their own
+    top strip; Lucro não realizado wears the sign's color (green, no
+    plus / red).
+  - THE GLOBAL RESET: 🛠️ Global carries the ♻️ Grids de KPIs row —
+    one button restores every page's grid (page.grids only; the
+    Painel's own layout is a different key and stays).

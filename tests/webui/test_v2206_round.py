@@ -423,16 +423,33 @@ class TestV2206StaticPins:
                     "'carteira:caixa'", "'carteira:evolucao'",
                     "'carteira:taxas'", "'carteira:alocacao'",
                     "'carteira:atribuicao'", "'tools:backtest'",
-                    "'tools:screener'"):
+                    "'tools:screener'", "'carteira:usuarios'",
+                    "'carteira:contas'"):
             assert key in self.JS, f"view key {key} missing"
         # the subtab renderers key on the stable pane id
         assert "PageGrids.kpis(panel.id, data.kpis)" in self.JS
         # the grid CSS: same track feel as the Painel
         assert ".pg-grid" in self.CSS
         assert "grid-auto-rows: var(--pg-row, 38px)" in self.CSS
-        # the manager modal + the 🔧 button injection
-        assert 'id="page-grid-modal"' in self.BASE
-        assert "pg-manage-btn" in self.JS
+        # [v2.2.0.7] THE MANAGER IS A PANEL SECTION (the modal retired):
+        # base.html ships #sp-sec-grids + the 🔧 opens window.__spOpen
+        assert 'id="sp-sec-grids"' in self.BASE
+        assert 'id="sp-grids-body"' in self.BASE
+        assert 'data-sp-sec="grids"' in self.BASE
+        assert "window.__spOpen" in self.JS
+        assert "page-grid-modal" not in self.BASE
+        # U1 — zero-based pack coords translate at the render boundary
+        assert "(p.row + 1) + ' / span '" in self.JS
+        assert "(p.col + 1) + ' / span '" in self.JS
+        # U2 — the manager checkbox reads the hidden flag
+        assert "!!e && !e.hidden" in self.JS
+        # U5 — the ResizeObserver recalcs the columns
+        assert "ResizeObserver" in self.JS
+        # the live drag preview + the snapshot restore
+        assert "_drag.snapshot" in self.JS
+        # the 🔧 button injection: company slot + subtab rows + actions
+        assert "company-watch-slot" in self.JS
+        assert "subtab-nav" in self.JS
 
     def test_the_no_live_ring(self):
         assert ".live-dot.is-nolive" in self.CSS
@@ -476,14 +493,16 @@ class TestV2206StaticPins:
         assert '.dropdown-item.is-selected' in self.CSS
 
     def test_the_gerenciar_tabs_and_icons(self):
-        # the 🔧 icon (button + modal title) — both surfaces
+        # the 🔧 icon (button; the modal is retired — the panel's
+        # manage section carries the manager + its tab strip)
         assert ">🔧</button>" in self.DASH
-        assert '🔧 {{ t("dashboard.manage") }}' in self.DASH
-        # the modal's tab strip
-        assert 'id="home-manage-subsecs"' in self.DASH
+        assert 'id="home-manage-modal"' not in self.DASH
         # the shared tab builder paints BOTH rows + filters BOTH bodies
         assert "['home-manage-subsecs', 'sp-manage-subsecs']" in self.JS
-        assert "data-hm-icon" in self.JS          # the ✏️ editor
+        # [v2.2.0.7] the ✏️ icon editor is REMOVED (the user's ask) —
+        # the tabs read the vocabulary read-only
+        assert "data-hm-icon" not in self.JS
+        assert "hm-icon-edit" not in self.JS
         assert "painel.icons" in self.JS
         assert "[data-hm-body][data-subsec]" in self.CSS
         # the icons flow: the manager's h4s + the page headers read the
@@ -505,7 +524,7 @@ class TestV2206StaticPins:
         assert "--kpi-value-weight: 600" in self.CSS
         # the home-grid override retired (the base IS the style)
         assert "#home-grid .kpi-card" not in self.CSS
-        # every renderer wraps the label text (the 5 builders that
-        # hand-paint cells: valKpisHtml, homeMacroCard, provMensal,
-        # screener, backtest — the other rows ride PageGrids' builder)
-        assert self.JS.count('<span class="kpi-label-txt">') >= 5
+        # every hand-painting renderer wraps the label text (the ones
+        # left: valKpisHtml, homeMacroCard, screener — the rest ride
+        # PageGrids' own cell builder)
+        assert self.JS.count('<span class="kpi-label-txt">') >= 3

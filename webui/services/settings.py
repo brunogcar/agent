@@ -576,12 +576,29 @@ class SettingsService:
         path = _settings_path()
         try:
             mtime = path.stat().st_mtime_ns    # [v1.22.1] int, not float
-        except OSError:
-            # No file yet — defaults everywhere (a fresh install).
+        except FileNotFoundError:
+            # No file yet — defaults everywhere (a fresh install), and
+            # [v2.2.0.7] openai F5 — a latch left over from a corrupt
+            # file HEALS when the file is genuinely gone (the service
+            # must not stay save-blocked forever on an absent file).
             if self._values:
                 self._values = {}
                 self._loaded_mtime = None
                 self._loaded_path = None
+            self._load_failed = False
+            return
+        except OSError as e:
+            # [v2.2.0.7] openai F5 + mistral 5 — a stat failure that is
+            # NOT "file absent" (a PermissionError from an AV lock, a
+            # sharing violation, a transient fs error) means the store
+            # is UNREADABLE: keep the LAST GOOD values and latch the
+            # failure (update() refuses while latched). The old branch
+            # blanked the values for every OSError — a transient lock
+            # could let the next save persist a near-empty map over
+            # the user's settings.
+            self._load_failed = True
+            print(f"[webui] configurações ilegíveis (stat: {e}) — "
+                  f"mantendo os últimos valores bons", file=sys.stderr)
             return
         if mtime == self._loaded_mtime and self._loaded_path == path:
             return
@@ -793,8 +810,18 @@ class SettingsService:
                             c in cid for c in ",|;+"):
                         continue
                     try:
-                        row = max(0, min(400, int(x.get("row") or 0)))
-                        col = max(0, min(24, int(x.get("col") or 0)))
+                        # [v2.2.0.7] −1 = NEVER PLACED (the packer's own
+                        # sentinel — a missing coordinate flows; the
+                        # old `or 0` fabricated a real 0,0 position for
+                        # every fresh card and pass-1 honored it)
+                        row = int(x.get("row", -1))
+                        col = int(x.get("col", -1))
+                        if row > 400:
+                            row = 400
+                        if col > 24:
+                            col = 24
+                        if row < -1 or col < -1:
+                            continue
                     except (TypeError, ValueError):
                         continue
                     width = str(x.get("width") or "small").strip()

@@ -129,23 +129,28 @@ def brazil_today():
     host's midnight. On a UTC host the old ``datetime.now().date()``
     opened the gate while it was still 14/12 evening in São Paulo —
     the exact premature-probe the docstring promised could not happen.
-    zoneinfo is stdlib (3.9+); a broken tz database falls back to the
-    host clock (worst case: the gate opens one evening early, never
-    late — auto still works through the fallback).
+    zoneinfo is stdlib (3.9+). [v2.2.0.7] openai F1 — the FALLBACK is
+    Brasília too: Brazil has had no DST since 2019, so America/Sao_Paulo
+    is a fixed UTC−3 year-round — a missing tz database reads the UTC
+    clock minus 3h (the host's own date could open the gate hours
+    early on some hosts and hours LATE on others; the docstring's
+    "never late" promise only holds on a fixed-offset fallback).
     """
     try:
         from zoneinfo import ZoneInfo
         return datetime.now(ZoneInfo("America/Sao_Paulo")).date()
     except Exception:
-        return datetime.now().date()
+        return (datetime.now(timezone.utc) - timedelta(hours=3)).date()
 
 
 # HTTP status codes that mean "the OData service is not there (yet)" --
 # availability failures mark OData suspect and fall back in auto mode.
-# Other errors (400/500/…) fall back for THIS call but do NOT mark
-# suspect: a bad parameter is not a dead service, and the next call
-# tries OData again.
-_ODATA_UNAVAILABLE = {404, 405, 501, 502, 503, 504}
+# [v2.2.0.7] mistral 2 — 500 JOINS the set: a server-side 5xx is a dead
+# service, not a bad parameter (400 stays out — a 400 IS the caller's
+# fault). Without the suspect mark a persistent OData 500 made every
+# auto fetch pay the failed hop + the fallback hop, forever, with no
+# cooldown — and after 15/12 OData IS the primary.
+_ODATA_UNAVAILABLE = {404, 405, 500, 501, 502, 503, 504}
 
 # A modest UA for both transports (some WAFs dislike the bare httpx
 # default; the legacy API ignores it, the new platform may log it).
@@ -185,7 +190,14 @@ def _calendar_gate_open() -> bool:
     try:
         live = datetime.strptime(ODATA_LIVE_DATE, "%Y-%m-%d").date()
     except ValueError:
-        return True  # a malformed constant must never pin legacy forever
+        # [v2.2.0.7] mistral 4 — fail CLOSED (legacy): the old fail-open
+        # made a typo'd constant burn the guaranteed 404 on every auto
+        # fetch pre-migration — the exact waste the gate exists to
+        # prevent. A constant typo is a developer error; the stderr
+        # line names it and the preflight's own WARN surfaces it.
+        print(f"[bcb.sgs] ODATA_LIVE_DATE ilegal ({ODATA_LIVE_DATE!r}) "
+              f"— o gate fica FECHADO até corrigir", file=sys.stderr)
+        return False
     return brazil_today() >= live
 
 
@@ -214,12 +226,22 @@ def transport_status() -> dict:
 
 
 def reset_transport_state() -> None:
-    """Reset the sticky probe state (tests + manual re-probe)."""
+    """Reset the sticky probe state (tests + manual re-probe).
+
+    [v2.2.0.7] mistral 3 — the FETCH CACHE rides the reset too: the
+    module-level _cache (keyed on nothing test-local — no root, no
+    test identity) survived every determinism sweep, so a test that
+    fetched against root A could serve root B's answer inside the
+    5-min TTL — order-dependent, timing-sensitive, the wandering-flake
+    signature. Tests reset the transport book through this door; the
+    cache resets with it.
+    """
     with _transport_lock:
         _transport_state.update({"suspect_until": 0.0, "failures": 0,
                                  "last_transport": None,
                                  "ok_at": {"odata": 0.0, "legacy": 0.0},
                                  "error_at": {"odata": 0.0, "legacy": 0.0}})
+    clear_cache()
 
 
 def _odata_suspect() -> bool:
@@ -523,7 +545,12 @@ def _fetch_full(code: int, chunks: list[tuple[str, str]],
 
     if not_found_chunks and not_found_chunks == len(chunks):
         # Every chunk answered BCB's not-found signature — the series
-        # does not exist on that service.
+        # does not exist on that service. [v2.2.0.7] openai F2 — the
+        # endpoint ANSWERED (a definitive, understood verdict): the
+        # transport served; the health book records the success so a
+        # later suspect-primary + this not_found can never read as
+        # "both transports down".
+        _mark_transport_used(transport)
         return {"status": "not_found", "code": code,
                 "error": f"No data for series {code}"}
 
@@ -627,9 +654,14 @@ def fetch_series(code: int, start: str = "", end: str = "",
     if fallback.get("status") == "ok":
         with _cache_lock:
             _cache[cache_key] = (fallback, time.time())
-    else:
+    elif fallback.get("status") == "error":
         # [v2.2.0.6] the fallback transport ALSO failed — stamp it so
         # preflight can tell "both transports down" from "configured".
+        # [v2.2.0.7] mistral 1 — a not_found fallback is a VERDICT (the
+        # endpoint answered definitively), never a failure: stamping it
+        # poisoned error_at and the suspect+legacy-error pair fired a
+        # FALSE "os DOIS transportes caíram" on the panel while the
+        # fallback was serving fine.
         _mark_transport_error("legacy" if transport == "odata" else "odata")
     return fallback
 

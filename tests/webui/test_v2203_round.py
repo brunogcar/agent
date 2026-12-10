@@ -401,10 +401,17 @@ class TestSidePanelShell:
         assert "_wireRulesEditor" in js
 
     def test_the_modal_body_joins_the_dual_render(self):
+        """[v2.2.0.7] the manager's dual-body collapsed to ONE body —
+        the side panel's #sp-manage-body (the modal is retired; the
+        🔧 button + every data-hm-open door call
+        window.__spOpen('manage'))."""
         dash = open("webui/templates/pages/dashboard.html",
                     encoding="utf-8").read()
-        assert 'id="home-manage-body" class="cart-manage-body" data-hm-body' \
-            in dash
+        base = open("webui/templates/base.html", encoding="utf-8").read()
+        # the panel body carries the dual-render contract alone now
+        assert 'id="sp-manage-body"' in base
+        assert 'data-hm-body' in base
+        assert 'id="home-manage-modal"' not in dash
 
 
 # ══════════════════════════════════════════════════════════════════════════

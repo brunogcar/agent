@@ -6645,11 +6645,14 @@ function renderProvMensal(panel, data) {
 function provMensalBodyHtml(data, year) {
   var rows = (data.months || {})[year] || [];
   var ys = ((data.year_summary || {})[year]) || {};
-  var h = '<div class="kpi-grid">';
+  // [v2.2.0.7] openai U7 — the mensal year summary rides the page
+  // grid now (the one KPI row the v2.2.0.6 sweep missed). The key
+  // carries the pane's own identity + the year (the summary is the
+  // year's own read).
+  var gridKey = 'company:prov-mensal-' + year;
+  var cells = [];
   function kpi(label, val, tip) {
-    h += '<div class="kpi-card"' + (tip ? ' title="' + valEsc(tip) + '"' : '') +
-      '><div class="kpi-label"><span class="kpi-label-txt">' + valEsc(label) + '</span></div>' +
-      '<div class="kpi-value">' + val + '</div></div>';
+    cells.push({ label: label, value: val, tooltip: tip || '' });
   }
   kpi('Total no ano', valEsc(ys.total_br || '—'),
       'Total distribuído por ação no ano (por data-ex).');
@@ -6659,12 +6662,13 @@ function provMensalBodyHtml(data, year) {
      (ys.best_month ? valEsc(ys.best_month.label + ' · ' + ys.best_month.br)
        : '<span class="muted">—</span>'),
      'O mês que mais distribuiu no ano.');
-  h += '<div class="kpi-card" title="Yield no ano = total ÷ fechamento de 31/12.">' +
-    '<div class="kpi-label"><span class="kpi-label-txt">Yield no ano</span></div><div class="kpi-value">' +
-    (ys.yield && ys.yield.text
+  var h = PageGrids.kpis(gridKey, cells.concat([{
+    label: 'Yield no ano', raw: true,
+    value: (ys.yield && ys.yield.text
       ? valChipHtml(ys.yield.chip, ys.yield.text)
-      : '<span class="muted">—</span>') + '</div></div>';
-  h += '</div>';
+      : '<span class="muted">—</span>'),
+    tooltip: 'Yield no ano = total ÷ fechamento de 31/12.'
+  }]));
   if (!rows.length) {
     h += '<div class="cart-empty"><h3>💡 Sem eventos em ' + valEsc(year) +
       '</h3><p>Nenhum provento com data-ex neste ano.</p></div>';
@@ -7413,7 +7417,7 @@ function initSidePanel() {
 
   window._sidePanel = { open: false, sec: 'sync' };
 
-  var SECS = ['sync', 'global', 'manage', 'log'];
+  var SECS = ['sync', 'global', 'manage', 'grids', 'log'];
   var SAVE_KEY = 'webui_side_panel_sec';
 
   // ── the page-scroll lock (the v2.0.19 syslog lesson: TWO scrollbars
@@ -7444,7 +7448,17 @@ function initSidePanel() {
     if (sec === 'sync') bootSyncSection();
     if (sec === 'global') bootGlobalSection();
     if (sec === 'manage') bootManageSection();
+    // [v2.2.0.7] the per-page grid manager lives here too (the 🔧 on
+    // every page opens the panel — PageGrids owns the body)
+    if (sec === 'grids' && typeof PageGrids !== 'undefined'
+        && PageGrids.openManager) PageGrids.openManager();
   }
+
+  // [v2.2.0.7] THE PROGRAMMATIC DOOR — every 🔧 on every page opens
+  // this panel (the user's ask: "instead of box that opens lets make
+  // all 🔧 Gerenciar Grid, open right side bar like ⚙️ Configurações,
+  // including 🔧 Gerenciar Painel")
+  window.__spOpen = function(sec) { openPanel(sec); };
 
   function setSection(sec) {
     if (SECS.indexOf(sec) < 0) sec = 'sync';
@@ -7756,7 +7770,54 @@ function initSidePanel() {
     function render() {
       renderChips();
       renderForm();
+      renderGridsReset();
       applyFilter(true);
+    }
+
+    // [v2.2.0.7] THE ♻️ RESTAURAR GRIDS ACTION (the user's ask: "make
+    // an option on 🛠️ Global to ♻️ Restaurar padrão to all those KPI
+    // widgets on all pages BUT the painel") — one button under the
+    // form; it clears page.grids (the Painel's own painel.layout is a
+    // DIFFERENT key and stays), every grid re-flows to its defaults.
+    function renderGridsReset() {
+      var old = document.getElementById('sp-grids-reset-row');
+      if (old) old.remove();
+      var row = document.createElement('div');
+      row.id = 'sp-grids-reset-row';
+      row.className = 'settings-section sp-grids-reset-sec';
+      row.setAttribute('data-sec', 'settings-sec-interface');
+      row.innerHTML =
+        '<div class="setting-row" data-search="grids kpis restaurar padrão páginas">' +
+        '<div class="setting-label"><label>♻️ Grids de KPIs (todas as páginas)</label>' +
+        '<div class="setting-help">Restaura o padrão dos grids de KPIs ' +
+        'de TODAS as páginas (não afeta o Painel) — posições, tamanhos ' +
+        'e cards ocultos voltam ao layout inicial.</div></div>' +
+        '<div class="setting-ctl"><button type="button" class="settings-btn" ' +
+        'id="sp-grids-reset-btn">♻️ Restaurar padrão</button></div></div>';
+      root.appendChild(row);
+      row.querySelector('#sp-grids-reset-btn').addEventListener(
+        'click', function() {
+          if (!window.confirm('Restaurar o layout padrão dos grids de ' +
+              'KPIs de TODAS as páginas (o Painel não é afetado)?'))
+            return;
+          fetch('/api/webui/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 'page.grids': {} })
+          }).then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(ok) {
+              if (!ok) throw new Error('save failed');
+              if (typeof PageGrids !== 'undefined' && PageGrids.loadSettings) {
+                PageGrids.loadSettings(function() {
+                  if (PageGrids.refreshManager) PageGrids.refreshManager();
+                });
+              }
+              if (msgEl) msgEl.textContent = '✅ Grids restaurados';
+            })
+            .catch(function() {
+              if (msgEl) msgEl.textContent = '⚠️ Falha ao restaurar';
+            });
+        });
     }
 
     // one section at a time (the chip filter); a search term overrides
@@ -13114,48 +13175,49 @@ function initHomeGridsSync() {
   }
 }
 
-// ═══ [v2.2.0.6] PAGE GRIDS — every page gets its own KPI grid ═══════════
+// ═══ [v2.2.0.7] PAGE GRIDS — every page gets its own KPI grid ═══════════
 //
-// THE USER'S MAJOR ASK (this round): "add individual grids to all pages,
-// adding 🔧 (Gerenciar Grid) to header, even the ones without KPIs atm,
-// making it possible to move, resize and remove the KPIs". The Painel
-// keeps its own battle-tested engine (5 widget families, the packed
-// layout, its own manager); EVERY OTHER KPI surface now rides THIS
-// module — the same interaction grammar (⠿ drag to move · ◢ drag to
-// resize · ✕ hide · the 🔧 manager to restore/resize), the same
-// vocabulary (width small/medium/large/full + height 1,0–9,0), the
-// same card chrome (the ONE KPI CARD SYSTEM's .kpi-card + the shared
-// .painel-* grips CSS) and one settings home (page.grids — a map of
-// view key → entry list, hidden from the settings page).
+// THE v2.2.0.7 REWORK (the user's reports + openai U1–U7): the round's
+// own review caught the core bug — the packer's zero-based coordinates
+// were written STRAIGHT as CSS Grid line numbers, and line 0 is
+// invalid: every card fell back to auto-placement in a single 38px
+// track (the "all had height 0.5" report), the drag/resize math read
+// positions that never matched the rendered layout, and the whole
+// engine felt nothing like the Painel. This rewrite fixes:
 //
-// The view registry: every renderer that builds a KPI row calls
-// PageGrids.kpis('<viewKey>', kpis) INSTEAD of valKpisHtml — the
-// module owns the grid: it registers the view's cards (the manager's
-// restore list), applies the saved layout and paints the cards with
-// handles. A MutationObserver applies whatever .pg-grid lands in the
-// DOM (JS renders + HTMX swaps) — no per-call-site mount hooks.
+//   U1  zero-based pack coords → +1 at EVERY CSS line write (the
+//       packer stays 0-based internally; the RENDER boundary converts)
+//   U2  the manager's visibility checkbox reads `!e.hidden` (a hidden
+//       card kept a layout entry, so `!!e` marked it checked — the
+//       restore path was dead)
+//   U3  the load gate: mutations before the settings GET resolves (or
+//       after it FAILED) queue in _pending — a partial map can never
+//       overwrite the saved layouts of other pages
+//   U4  the resize row pitch counts the GAP (38+16, read from the
+//       computed style — the old 38-only math made every half-step
+//       feel wrong)
+//   U5  a ResizeObserver per grid: the column count recalculates when
+//       the container changes width (the browser, the 648px side panel)
+//   U6  a view that re-registers (a pane re-rendered in place) gets
+//       its grid INVALIDATED + reapplied (the observer now sees
+//       .pg-item additions too, not just whole .pg-grid nodes)
+//   +   THE LIVE DRAG PREVIEW — the Painel's own feel: dragover places
+//       the card at the pointer cell (evict-and-flow), the grid
+//       repaints live under the pointer; drop commits, a cancel
+//       (dragend without drop) restores the snapshot
+//   +   the ✏️ icon editor is GONE (the user's ask — the tabs read the
+//       painel.icons vocabulary, no in-place editing)
+//
 var PageGrids = (function() {
-  var _layouts = null;        // settings' page.grids — null until loaded
-  var _views = {};            // key -> {cards: [{id,label}], page}
-  var _pageKeys = [];         // views seen on the CURRENT page, in order
-  var _pageTag = '';          // the current page's key (dashboard|carteira|…)
+  var _layouts = null;        // null = the settings GET still in flight
+  var _loadFailed = false;     // the GET failed — mutations queue, nothing saves
+  var _pending = {};           // view → entries (pre-load mutations, merged on load)
+  var _views = {};            // key → {cards: [{id,label,html?}], page}
+  var _pageKeys = [];         // views seen (registration order)
   var _mo = null;
   var _saveT = null;
 
-  // The grip twins (the .painel-* CSS is global — the classes carry
-  // the hover-reveal + positioning; only the titles differ).
-  function dragHandle() {
-    return '<span class="painel-drag" draggable="true" ' +
-      'title="⠿ Arraste para reordenar no grid" aria-hidden="true">⠿</span>';
-  }
-  function resizeHandle() {
-    return '<span class="painel-resize" ' +
-      'title="◢ Arraste para redimensionar o card" aria-hidden="true">◢</span>';
-  }
-  function hideHandle() {
-    return '<span class="painel-hide" ' +
-      'title="Ocultar card — volta pelo 🔧 Gerenciar Grid" aria-hidden="true">✕</span>';
-  }
+  var ROW_H = 38, GAP = 16;   // the pitch (re-read per grid from computed style)
 
   function slug(s) {
     return String(s || '').toLowerCase().normalize('NFD')
@@ -13179,9 +13241,9 @@ var PageGrids = (function() {
     return Math.max(2, Math.round(Math.min(9, h) * 2));
   }
 
-  // The generic packer (the painel's own algorithm, one family): pass 1
-  // honors saved row/col when collision-free; pass 2 flows the rest
-  // first-fit row-major.
+  // The generic packer (0-based rows/cols; the RENDER boundary adds the
+  // +1 CSS lines need): pass 1 honors saved row/col when free; pass 2
+  // flows the rest first-fit row-major.
   function pack(entries, cols) {
     var occ = {};
     function _free(r, c, span, rs) {
@@ -13192,9 +13254,7 @@ var PageGrids = (function() {
       return true;
     }
     var out = [];
-    entries.forEach(function(e) {
-      e._placed = false;
-    });
+    entries.forEach(function(e) { e._placed = false; });
     entries.forEach(function(e) {
       if (e.row == null || e.col == null || e.row < 0 || e.col < 0) return;
       var span = spanFor(e, cols), rs = tracksFor(e);
@@ -13223,85 +13283,119 @@ var PageGrids = (function() {
     return out;
   }
 
-  // A view's layout entries: the saved ones (ids still alive, the
-  // `hidden` flag preserved) + the never-seen-before cards appended
-  // visible at their flow position. HIDDEN lives INSIDE the layout
-  // (an entry with hidden:true) so a hidden card stays registered —
-  // the manager's checkbox and the ✕ both flip the flag, never delete
-  // the row.
+  // A view's entries: saved (ids still alive, `hidden` preserved) +
+  // never-seen cards appended visible with their default bucket.
   function entriesFor(key, cards) {
-    var saved = ((_layouts || {})[key] || []);
+    var saved = (((_layouts || {})[key]) || []);
     var alive = {};
     cards.forEach(function(c) { alive[c.id] = true; });
     var out = saved.filter(function(e) { return alive[e.id]; });
     var seen = {};
     out.forEach(function(e) { seen[e.id] = true; });
     cards.forEach(function(c) {
-      if (!seen[c.id]) out.push({ id: c.id, width: c.defWidth || 'small',
+      if (!seen[c.id]) out.push({ id: c.id,
+                                  width: c.defWidth || 'small',
                                   height: c.defHeight || 1 });
     });
     return out;
   }
 
-  // The public renderer — a drop-in for valKpisHtml: same input shape
-  // (the contract.kpi rows), grid-shaped output with handles. DOM order
-  // is irrelevant (applyGrid writes explicit grid-row/grid-column);
-  // hidden cards stay in the DOM with display:none so the manager can
-  // restore them without a full re-render.
+  // ── the card DOM ─────────────────────────────────────────────────────
+  function dragHandle() {
+    return '<span class="painel-drag" draggable="true" ' +
+      'title="⠿ Arraste para mover no grid" aria-hidden="true">⠿</span>';
+  }
+  function resizeHandle() {
+    return '<span class="painel-resize" ' +
+      'title="◢ Arraste para redimensionar o card" aria-hidden="true">◢</span>';
+  }
+  function hideHandle() {
+    return '<span class="painel-hide" ' +
+      'title="Ocultar card — volta pelo 🔧 Gerenciar Grid" aria-hidden="true">✕</span>';
+  }
+
+  // One .pg-item: a RICH card (the caller's own HTML — the carteira
+  // user/account cards) or a KPI cell (label + value/chip/delta/tone).
+  function cardHtml(key, reg, k) {
+    var h = '<div class="pg-item' + (reg.html ? ' pg-rich' : ' kpi-card') +
+      '" data-pg-key="' + esc(key) + '" data-pg-id="' + esc(reg.id) + '">';
+    h += dragHandle() + resizeHandle() + hideHandle();
+    if (reg.html) {
+      return h + reg.html + '</div>';
+    }
+    var tip = k.tooltip || '';
+    var val = k.raw ? String(k.value || '')
+                    : valChipHtml(k.chip, k.value);
+    if (k.tone) {
+      var tc = k.tone === 'pos' ? 'val-pos'
+             : (k.tone === 'neg' ? 'val-neg' : 'val-zero');
+      val = '<span class="' + tc + '">' + val + '</span>';
+    }
+    h += (tip ? '<span class="pg-item-tip" title="' + valEsc(tip) +
+           '"><span class="val-info">ⓘ</span></span>' : '') +
+      '<div class="kpi-label"><span class="kpi-label-txt">' +
+        valEsc(k.label) + '</span></div>' +
+      '<div class="kpi-value">' + val +
+        (k.delta && k.delta.text
+          ? ' <span class="kpi-delta ' +
+            (k.delta.dir === 1 ? 'val-pos'
+              : (k.delta.dir === -1 ? 'val-neg' : 'val-zero')) + '" ' +
+            'title="vs mês anterior">' + valEsc(String(k.delta.text)) + '</span>'
+          : '') +
+      '</div></div>';
+    return h;
+  }
+
+  // The public renderer — the drop-in for valKpisHtml (KPI cells) and
+  // the rich-card door (the carteira users/accounts walls). Cards may
+  // carry {id?, label, html, width?, height?} — html = the caller's
+  // own card body; width/height = the DEFAULT bucket (the rich cards
+  // default to the 📊 ticker size: 2 cols × 3 rows).
   function kpis(key, cards) {
-    var list = (cards || []).filter(function(k) { return k && k.label; });
+    var list = (cards || []).filter(function(c) {
+      return c && (c.label || c.html);
+    });
     var reg = [], used = {};
-    list.forEach(function(k) {
-      var id = slug(k.label);
+    list.forEach(function(c) {
+      var id = c.id ? String(c.id) : slug(c.label);
       while (used[id]) id = id + '-x';
       used[id] = true;
-      reg.push({ id: id, label: k.label,
-                 defWidth: k.width || 'small', defHeight: k.height || 1 });
+      reg.push({ id: id, label: c.label || (c.id || ''),
+                 html: c.html || null,
+                 defWidth: c.width || 'small',
+                 defHeight: c.height || 1 });
     });
     if (_pageKeys.indexOf(key) < 0) _pageKeys.push(key);
     _views[key] = { cards: reg, page: pageTag() };
     var h = '<div class="pg-grid" data-pg-key="' + esc(key) + '">';
-    list.forEach(function(k, i) {
-      var tip = k.tooltip || '';
-      // `raw` — the caller already rendered the value's HTML (the
-      // attribution strip's signedHtml spans); it bypasses the escaper.
-      var val = k.raw ? String(k.value || '')
-                      : valChipHtml(k.chip, k.value);
-      if (k.tone) {
-        var tc = k.tone === 'pos' ? 'val-pos'
-               : (k.tone === 'neg' ? 'val-neg' : 'val-zero');
-        val = '<span class="' + tc + '">' + val + '</span>';
-      }
-      h += '<div class="kpi-card pg-item" data-pg-key="' + esc(key) +
-        '" data-pg-id="' + esc(reg[i].id) + '"' +
-        (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
-        dragHandle() + resizeHandle() + hideHandle() +
-        '<div class="kpi-label"><span class="kpi-label-txt">' +
-          valEsc(k.label) + '</span>' +
-          (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
-        '<div class="kpi-value">' + val +
-          (k.delta && k.delta.text
-            ? ' <span class="kpi-delta ' +
-              (k.delta.dir === 1 ? 'val-pos'
-                : (k.delta.dir === -1 ? 'val-neg' : 'val-zero')) + '" ' +
-              'title="vs mês anterior">' + valEsc(String(k.delta.text)) +
-              '</span>'
-            : '') +
-        '</div></div>';
-    });
+    list.forEach(function(k, i) { h += cardHtml(key, reg[i], k); });
     return h + '</div>';
   }
 
-  // ── the DOM side: cols from the grid's own width, pack, styles ──
+  // ── apply: cols, pack, the +1 CSS line writes, hide, observe ──────
+  function pitchOf(grid) {
+    try {
+      var cs = getComputedStyle(grid);
+      var g = parseFloat(cs.columnGap);
+      if (isFinite(g)) { GAP = g; }
+    } catch (err) { /* the fallbacks stand */ }
+    return ROW_H + GAP;
+  }
+  function colsOf(grid, w) {
+    var gap = GAP;
+    var width = w != null ? w : (grid.clientWidth || 600);
+    return Math.max(2, Math.min(8,
+      Math.floor((width + gap) / (200 + gap))));
+  }
   function applyGrid(grid) {
-    if (!grid || grid._pgApplied) return;
-    grid._pgApplied = true;
+    if (!grid) return;
     var key = grid.getAttribute('data-pg-key');
     var cards = (_views[key] || {}).cards || [];
     if (!cards.length) return;
-    var gap = 16;
-    var w = grid.clientWidth || 600;
-    var cols = Math.max(2, Math.min(8, Math.floor((w + gap) / (200 + gap))));
+    var pitch = pitchOf(grid);
+    var cols = colsOf(grid);
+    var prevCols = grid._pgCols;
+    grid._pgCols = cols;
     grid.style.setProperty('--pg-cols', String(cols));
     var entries = entriesFor(key, cards);
     var visible = entries.filter(function(e) { return !e.hidden; });
@@ -13319,29 +13413,68 @@ var PageGrids = (function() {
         var p = byPos[id];
         if (!p) { el.style.display = 'none'; return; }
         el.style.display = '';
-        el.style.gridRow = p.row + ' / span ' + p.rspan;
-        el.style.gridColumn = p.col + ' / span ' + p.span;
+        // U1 — CSS Grid lines are ONE-based; the packer is zero-based
+        el.style.gridRow = (p.row + 1) + ' / span ' + p.rspan;
+        el.style.gridColumn = (p.col + 1) + ' / span ' + p.span;
       });
-    grid.style.gridAutoRows = 'var(--pg-row, 38px)';
+    grid._pgApplied = true;
+    // U5 — the column count recalculates when the container changes
+    // (the browser resize, the 648px side panel opening)
+    if (grid._pgRO || typeof ResizeObserver === 'undefined') return;
+    grid._pgRO = new ResizeObserver(function() {
+      if (grid._pgRaf) return;
+      grid._pgRaf = requestAnimationFrame(function() {
+        grid._pgRaf = 0;
+        if (colsOf(grid) !== grid._pgCols) applyGrid(grid);
+      });
+    });
+    grid._pgRO.observe(grid);
   }
 
-  function sweep(mutationsList) {
+  // U6 — a re-rendered pane invalidates its grid explicitly
+  function invalidate(key) {
+    Array.prototype.forEach.call(
+      document.querySelectorAll('.pg-grid[data-pg-key="' + key + '"]'),
+      function(g) { g._pgApplied = false; applyGrid(g); });
+  }
+
+  // ── the observer: .pg-grid AND .pg-item additions, rAF-batched ──
+  function sweep(muts) {
     var pend = [];
-    (mutationsList || []).forEach(function(m) {
+    (muts || []).forEach(function(m) {
       Array.prototype.forEach.call(m.addedNodes || [], function(n) {
         if (!n.querySelectorAll) return;
         if (n.classList && n.classList.contains('pg-grid')) pend.push(n);
+        if (n.classList && n.classList.contains('pg-item')) {
+          var g = n.closest ? n.closest('.pg-grid') : null;
+          if (g) { g._pgApplied = false; pend.push(g); }
+        }
         Array.prototype.forEach.call(
-          n.querySelectorAll('.pg-grid'), function(g) { pend.push(g); });
+          n.querySelectorAll('.pg-grid, .pg-item'), function(el) {
+            if (el.classList.contains('pg-grid')) pend.push(el);
+            else {
+              var g = el.closest('.pg-grid');
+              if (g) { g._pgApplied = false; pend.push(g); }
+            }
+          });
       });
     });
-    pend.forEach(applyGrid);
+    // dedupe + apply (applyGrid is idempotent; hidden panes get their
+    // cols recomputed when they become visible via the ResizeObserver)
+    var seen = {};
+    pend.forEach(function(g) {
+      if (seen[g.getAttribute ? g.getAttribute('data-pg-key') : '']) return;
+      seen[g.getAttribute ? g.getAttribute('data-pg-key') : ''] = 1;
+      applyGrid(g);
+    });
+    injectHeaderButton();
+    refreshManager();
   }
 
-  // ── persistence ───────────────────────────────────────────────────
+  // ── persistence — the U3 load gate ─────────────────────────────────
   function saveNow() {
     _saveT = null;
-    if (_layouts == null) return;
+    if (_layouts == null || _loadFailed) return;   // never a partial overwrite
     fetch('/api/webui/settings', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ 'page.grids': _layouts })
@@ -13352,19 +13485,34 @@ var PageGrids = (function() {
     _saveT = setTimeout(saveNow, 400);
   }
   function setEntries(key, entries) {
-    if (_layouts == null) _layouts = {};
+    if (_layouts == null) { _pending[key] = entries; return; }
     _layouts[key] = entries;
     scheduleSave();
   }
+  function loadedMap(j) {
+    var v = j && (j.values ? j.values['page.grids'] : j['page.grids']);
+    return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+  }
 
-  // ── gestures (document-delegated, one set per process) ───────────
-  var _drag = null;
+  // ── the gestures (document-delegated, one set per process) ────────
+  var _drag = null, _rs = null;
   function gridOf(el) {
     return el && el.closest ? el.closest('.pg-grid') : null;
   }
-  function colsOf(grid) {
-    var n = parseInt(grid && grid.style.getPropertyValue('--pg-cols'), 10);
-    return isFinite(n) && n >= 1 ? n : 6;
+  function cellAt(grid, clientX, clientY) {
+    var cols = grid._pgCols || 6;
+    var rect = grid.getBoundingClientRect();
+    var cellW = (rect.width + GAP) / cols;
+    var pitch = ROW_H + GAP;
+    var col = Math.floor((clientX - rect.left) / cellW);
+    var row = Math.floor((clientY - rect.top) / pitch);
+    return { row: Math.max(0, row), col: Math.max(0, Math.min(cols - 1, col)) };
+  }
+  function snapshotOf(entries) {
+    return entries.map(function(e) {
+      return { id: e.id, row: e.row, col: e.col, width: e.width,
+               height: e.height, hidden: !!e.hidden };
+    });
   }
   function initGestures() {
     document.addEventListener('dragstart', function(e) {
@@ -13376,52 +13524,62 @@ var PageGrids = (function() {
       e.dataTransfer.effectAllowed = 'move';
       try { e.dataTransfer.setData('text/plain', 'pg'); } catch (err) {}
       var key = grid.getAttribute('data-pg-key');
-      _drag = { key: key, grid: grid, item: item,
-                id: item.getAttribute('data-pg-id') };
+      var cards = (_views[key] || {}).cards || [];
+      _drag = { key: key, grid: grid, item: item, dropped: false,
+                id: item.getAttribute('data-pg-id'),
+                snapshot: snapshotOf(entriesFor(key, cards)) };
       item.classList.add('painel-src');
     });
     document.addEventListener('dragover', function(e) {
       if (!_drag) return;
       e.preventDefault();
-      var grid = _drag.grid;
-      var cols = colsOf(grid);
-      var rect = grid.getBoundingClientRect();
-      var gap = 16;
-      var cellW = (rect.width + gap) / cols;
-      var col = Math.max(0, Math.min(cols - 1,
-        Math.floor((e.clientX - rect.left) / cellW)));
-      var rows = Math.max(1, Math.round(
-        (e.clientY - rect.top) / (38 + gap)));
-      _drag.target = { row: Math.max(0, rows), col: col };
+      var t = cellAt(_drag.grid, e.clientX, e.clientY);
+      // THE LIVE PREVIEW — the Painel's own feel: the card lands at
+      // the pointer cell NOW (the packer's pass-2 evicts the clash),
+      // the grid repaints under the pointer; drop commits, a cancel
+      // restores the snapshot.
+      var cards = (_views[_drag.key] || {}).cards || [];
+      var entries = entriesFor(_drag.key, cards);
+      var me = null, rest = [];
+      entries.forEach(function(en) {
+        if (en.id === _drag.id) me = en; else rest.push(en);
+      });
+      if (me) {
+        me.row = t.row; me.col = t.col;
+        var preview = rest.concat([me]);
+        _layouts[_drag.key] = preview;      // in-memory only — no save yet
+        applyGrid(_drag.grid);
+      }
     });
     document.addEventListener('drop', function(e) {
       if (!_drag) return;
       e.preventDefault();
-      var d = _drag; _drag = null;
+      _drag.dropped = true;   // dragend must not restore
+      var d = _drag;
+      _drag = null;
       d.item.classList.remove('painel-src');
-      if (!d.target) return;
-      var key = d.key;
-      var cards = (_views[key] || {}).cards || [];
-      var entries = entriesFor(key, cards);
-      var me = null, rest = [];
-      entries.forEach(function(en) {
-        if (en.id === d.id) me = en; else rest.push(en);
-      });
-      if (!me) return;
-      me.row = d.target.row; me.col = d.target.col;
-      // evict-and-flow: anything under the drop re-flows (the packer's
-      // pass 1 skips collisions — the saved rows/cols that clash fall).
-      setEntries(key, rest.concat([me]));
-      repaint(key, d.grid);
-    });
-    document.addEventListener('dragend', function() {
-      if (_drag) {
-        _drag.item.classList.remove('painel-src');
-        _drag = null;
+      // the previewed entries are in _layouts — COMMIT them (the save
+      // gate sees them as normal mutations now)
+      if (_layouts != null) {
+        setEntries(d.key, _layouts[d.key] || []);
+        applyGrid(d.grid);
+        refreshManager();
       }
     });
-    // the ✕ hide — the entry stays in the layout carrying hidden:true
-    // (the manager's checkbox flips it back; the card's size survives)
+    document.addEventListener('dragend', function() {
+      if (!_drag) return;
+      _drag.item.classList.remove('painel-src');
+      if (!_drag.dropped && _layouts != null) {
+        // cancel — restore the pre-drag snapshot
+        _layouts[_drag.key] = _drag.snapshot;
+        applyGrid(_drag.grid);
+      } else if (!_drag.dropped && _layouts == null) {
+        _pending[_drag.key] = _drag.snapshot;
+        invalidate(_drag.key);
+      }
+      _drag = null;
+    });
+    // the ✕ hide — the entry stays in the layout with hidden:true
     document.addEventListener('click', function(e) {
       var x = e.target && e.target.closest
         ? e.target.closest('.pg-grid .painel-hide') : null;
@@ -13437,10 +13595,9 @@ var PageGrids = (function() {
       });
       setEntries(key, entries);
       item.style.display = 'none';
+      refreshManager();
     });
-    // the ◢ resize — pointer twin of the Painel's (cols under the
-    // pointer; height in 0.5-unit steps clamped 1–9)
-    var _rs = null;
+    // the ◢ resize — live, gap-aware, one save on release
     document.addEventListener('pointerdown', function(e) {
       var grip = e.target && e.target.closest
         ? e.target.closest('.pg-grid .painel-resize') : null;
@@ -13455,60 +13612,57 @@ var PageGrids = (function() {
       var entry = null;
       entries.forEach(function(en) { if (en.id === id) entry = en; });
       if (!entry) return;
-      _rs = { key: key, grid: grid, item: item, id: id, entry: entry,
-              x: e.clientX, y: e.clientY,
-              w: entry.width, h: parseFloat(entry.height) || 1,
-              startW: item.style.gridRow ? item : null };
+      var cur = getComputedStyle(item);
+      var curCol = parseInt((cur.gridColumn || '1').split(' ')[0], 10) || 1;
+      _rs = { key: key, grid: grid, item: item, entry: entry,
+              y: e.clientY, h: parseFloat(entry.height) || 1,
+              col0: curCol - 1,
+              snapshot: snapshotOf(entries) };
       item.classList.add('painel-resizing');
-      try { item.setPointerCapture && grip.setPointerCapture(e.pointerId); }
+      try { grip.setPointerCapture(e.pointerId); }
       catch (err) { /* the doc handlers carry the gesture */ }
     });
     document.addEventListener('pointermove', function(e) {
       if (!_rs) return;
-      var grid = _rs.grid, cols = colsOf(grid);
-      var rect = grid.getBoundingClientRect(), gap = 16;
-      var cellW = (rect.width + gap) / cols;
-      var span = Math.max(1, Math.min(cols,
-        Math.round((e.clientX - rect.left) / cellW) -
-        parseInt(_rs.item.style.gridColumn, 10) + 1));
-      var dh = (e.clientY - _rs.y) / 38;
-      var h = Math.max(1, Math.min(9,
-        Math.round(((_rs.h + dh) * 2)) / 2));
+      var grid = _rs.grid, cols = grid._pgCols || 6;
+      var t = cellAt(grid, e.clientX, e.clientY);
+      var span = Math.max(1, Math.min(cols, t.col - _rs.col0 + 1));
+      // U4 — the pitch counts the gap (a 0.5 step = one more 38px
+      // track + one more gap; the old /38 math undershot every step)
+      var dh = (e.clientY - _rs.y) / (ROW_H + GAP);
+      var h = Math.max(1, Math.min(9, Math.round(((_rs.h + dh) * 2)) / 2));
       _rs.entry.width = span >= cols ? 'full' : String(span);
       _rs.entry.height = h;
-      var placed = pack(entriesFor(_rs.key, (_views[_rs.key] || {}).cards || []),
-                         cols);
-      var byPos = {};
-      placed.forEach(function(p) { byPos[p.id] = p; });
-      Array.prototype.forEach.call(grid.querySelectorAll('.pg-item'),
-        function(el) {
-          var p = byPos[el.getAttribute('data-pg-id')];
-          if (!p) return;
-          el.style.gridRow = p.row + ' / span ' + p.rspan;
-          el.style.gridColumn = p.col + ' / span ' + p.span;
-        });
+      if (_layouts != null) {
+        _layouts[_rs.key] = entriesFor(_rs.key,
+          (_views[_rs.key] || {}).cards || []);
+        applyGrid(grid);
+      }
     });
-    function _rsEnd() {
+    function _rsEnd(cancel) {
       if (!_rs) return;
       _rs.item.classList.remove('painel-resizing');
-      setEntries(_rs.key, entriesFor(_rs.key,
-        (_views[_rs.key] || {}).cards || []));
+      if (cancel && _layouts != null) {
+        _layouts[_rs.key] = _rs.snapshot;
+        applyGrid(_rs.grid);
+      } else {
+        setEntries(_rs.key, entriesFor(_rs.key,
+          (_views[_rs.key] || {}).cards || []));
+        applyGrid(_rs.grid);
+        refreshManager();
+      }
       _rs = null;
     }
-    document.addEventListener('pointerup', _rsEnd);
-    document.addEventListener('pointercancel', _rsEnd);
+    document.addEventListener('pointerup', function() { _rsEnd(false); });
+    document.addEventListener('pointercancel', function() { _rsEnd(true); });
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape' && _rs) { _rsEnd(true); }
+    });
   }
 
-  // Repaint one grid in place (the entries changed): re-pack + styles.
-  function repaint(key, grid) {
-    var host = grid || document.querySelector(
-      '.pg-grid[data-pg-key="' + key + '"]');
-    if (!host) return;
-    host._pgApplied = false;
-    applyGrid(host);
-  }
-
-  // ── the 🔧 manager ────────────────────────────────────────────────
+  // ── the 🔧 manager — a RIGHT-SIDE-PANEL section now (the user's
+  //    ask: no more modal boxes; the manager reads ONLY the views
+  //    whose grids are on the CURRENT page and VISIBLE) ──────────────
   function pageTag() {
     var p = location.pathname;
     if (p.indexOf('/webui/company/') === 0) return 'company';
@@ -13517,17 +13671,55 @@ var PageGrids = (function() {
     return m[1] === 'webui' ? 'dashboard' : m[1];
   }
 
+  function visibleViews() {
+    var out = [];
+    _pageKeys.forEach(function(key) {
+      var grids = document.querySelectorAll(
+        '.pg-grid[data-pg-key="' + key + '"]');
+      var live = false;
+      Array.prototype.forEach.call(grids, function(g) {
+        if (g.offsetParent !== null) live = true;   // VISIBLE (not hidden)
+      });
+      if (live) out.push(key);
+    });
+    return out;
+  }
+
+  function viewLabel(key) {
+    var parts = key.split(':');
+    if (parts[0] === 'macro') {
+      return '🌎 Macro — ' + (parts[1] || '').replace(/-/g, ' ');
+    }
+    if (parts[0] === 'mercado') {
+      return '📈 Mercado — ' + (parts.slice(1).join(' / ') || '')
+        .replace(/-/g, ' ');
+    }
+    if (parts[0] === 'carteira') {
+      return '💼 Carteira — ' + (parts.slice(1).join(' ') || '')
+        .replace(/-/g, ' ');
+    }
+    if (parts[0] === 'tools') {
+      return '🧰 Ferramentas — ' + (parts[1] || '');
+    }
+    return key.replace(/-/g, ' ');
+  }
+
   function managerHtml() {
-    var keys = _pageKeys.slice();
+    var keys = visibleViews();
+    if (_loadFailed) {
+      return '<div class="error">Falha ao carregar os layouts salvos — ' +
+        'tentar de novo antes de editar evita sobrescrever.</div>' +
+        '<button type="button" class="settings-btn sp-retry-btn" ' +
+        'data-pg-retry>Tentar novamente</button>';
+    }
     if (!keys.length) {
       return '<div class="cart-empty"><h3>🔧 Gerenciar Grid</h3>' +
-        '<p>Nenhum KPI nesta página ainda — os grids chegam junto ' +
-        'com os KPIs que as páginas passarem a exibir.</p></div>';
+        '<p>Nenhum KPI visível nesta página ainda — os grids chegam ' +
+        'junto com os KPIs que as páginas exibirem.</p></div>';
     }
     var h = '';
     keys.forEach(function(key) {
-      var v = _views[key] || {};
-      var cards = v.cards || [];
+      var cards = (_views[key] || {}).cards || [];
       var entries = entriesFor(key, cards);
       var inL = {};
       entries.forEach(function(e) { inL[e.id] = e; });
@@ -13536,13 +13728,13 @@ var PageGrids = (function() {
         '<ul class="cart-manage-list">';
       cards.forEach(function(c) {
         var e = inL[c.id];
-        var visible = !!e;
+        var visible = !!e && !e.hidden;   // U2 — the checkbox reads hidden
         var w = e ? e.width : 'small';
         var hh = e ? (parseFloat(e.height) || 1) : 1;
         h += '<li><label class="hm-row">' +
           '<input type="checkbox" data-pgm-vis="' + esc(key) + '|' +
           esc(c.id) + '"' + (visible ? ' checked' : '') + '> ' +
-          esc(c.label) + '</label>' +
+          esc(c.label || c.id) + '</label>' +
           '<span class="hm-row-ctl">' +
           '<select class="settings-select" data-pgm-size="' + esc(key) +
           '|' + esc(c.id) + '">' +
@@ -13570,16 +13762,11 @@ var PageGrids = (function() {
     return h;
   }
 
-  function viewLabel(key) {
-    var tail = key.split(':')[1] || '';
-    return key;   // the raw view key reads fine (carteira:caixa, macro:juros)
-  }
-
   function managerBind() {
-    var dlg = document.getElementById('page-grid-modal');
-    if (!dlg || dlg._pgBound) return;
-    dlg._pgBound = true;
-    dlg.addEventListener('change', function(e) {
+    var host = document.getElementById('sp-grids-body');
+    if (!host || host._pgBound) return;
+    host._pgBound = true;
+    host.addEventListener('change', function(e) {
       var t = e.target;
       var vis = t.getAttribute && t.getAttribute('data-pgm-vis');
       var size = t.getAttribute && t.getAttribute('data-pgm-size');
@@ -13602,59 +13789,116 @@ var PageGrids = (function() {
         if (hh) hit.height = parseFloat(t.value) || 1;
       }
       setEntries(key, entries);
-      repaint(key);
-      if (vis) {
-        var body = document.getElementById('page-grid-body');
-        if (body) body.innerHTML = managerHtml();
-      }
+      invalidate(key);
+      if (vis) host.innerHTML = managerHtml();
     });
-    dlg.addEventListener('click', function(e) {
+    host.addEventListener('click', function(e) {
       var rst = e.target && e.target.closest
         ? e.target.closest('[data-pgm-reset]') : null;
-      if (!rst) return;
-      var key = rst.getAttribute('data-pgm-reset');
-      setEntries(key, []);
-      repaint(key);
-      var body = document.getElementById('page-grid-body');
-      if (body) body.innerHTML = managerHtml();
+      if (rst) {
+        var key = rst.getAttribute('data-pgm-reset');
+        setEntries(key, []);
+        invalidate(key);
+        host.innerHTML = managerHtml();
+        return;
+      }
+      var rtry = e.target && e.target.closest
+        ? e.target.closest('[data-pg-retry]') : null;
+      if (rtry) { _loadFailed = false; loadSettings(host); }
     });
+  }
+
+  function loadSettings(cb) {
+    fetch('/api/webui/settings')
+      .then(function(r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function(j) {
+        _layouts = loadedMap(j);
+        // U3 — the pre-load mutations merge INTO the loaded map
+        Object.keys(_pending).forEach(function(k) {
+          _layouts[k] = _pending[k];
+        });
+        _pending = {};
+        _loadFailed = false;
+        Array.prototype.forEach.call(
+          document.querySelectorAll('.pg-grid'), function(g) {
+            applyGrid(g);
+          });
+        if (cb) cb();
+      })
+      .catch(function() {
+        // the layouts are UNKNOWN (not empty) — mutations keep queuing,
+        // nothing saves, the manager offers the retry
+        _loadFailed = true;
+        if (cb) cb();
+      });
   }
 
   function openManager() {
-    var dlg = document.getElementById('page-grid-modal');
-    if (!dlg) return;
-    managerBind();
-    var body = document.getElementById('page-grid-body');
-    if (body) body.innerHTML = managerHtml();
-    if (typeof dlg.showModal === 'function') dlg.showModal();
-    else dlg.setAttribute('open', '');
+    // the user's ask: the manager opens the RIGHT SIDE PANEL (like
+    // ⚙️ Configurações), never a modal box
+    if (typeof window.__spOpen === 'function') {
+      window.__spOpen('grids');
+    }
+    var host = document.getElementById('sp-grids-body');
+    if (host) {
+      host.innerHTML = '<span class="loading">Carregando configurações…</span>';
+      if (_layouts != null && !_loadFailed) {
+        host.innerHTML = managerHtml();
+      } else {
+        loadSettings(function() { host.innerHTML = managerHtml(); });
+      }
+      managerBind();
+    }
   }
 
-  // The 🔧 button injection — one per page, next to the page's own
-  // header (the user's ask: "adding 🔧 (Gerenciar Grid) to header").
+  var _mgrKeys = null;
+  function refreshManager() {
+    var host = document.getElementById('sp-grids-body');
+    if (!host || !window._sidePanel || !window._sidePanel.open
+        || window._sidePanel.sec !== 'grids') return;
+    // only re-render when the VISIBLE VIEW SET changed (a subtab
+    // switch / a level navigation) — never mid-edit on the same view
+    var keys = visibleViews().join('|');
+    if (keys === _mgrKeys) return;
+    _mgrKeys = keys;
+    host.innerHTML = managerHtml();
+  }
+
+  // The 🔧 button injection — one per page, grouped with the page's
+  // own controls (the user's placements: company rides the ⭐/💾 slot;
+  // Mercado/Macro/Ferramentas ride the TAB row's far right; Carteira
+  // rides .cart-head-actions).
   function injectHeaderButton() {
-    if (document.getElementById('pg-manage-btn')) return;
-    var host = null;
-    var tag = pageTag();
-    if (tag === 'dashboard') return;   // the Painel has its own 🔧 manager
-    var act = document.querySelector('.cart-head-actions');
-    var hdr = document.querySelector('.macro-header');
-    var ctabs = document.querySelector('.company-tabs');
-    var h1 = document.querySelector('.page-content h1, main h1, .content h1');
-    if (tag === 'carteira' && act) host = act;
-    else if (hdr) host = hdr;
-    else if (ctabs) host = ctabs;
-    else if (h1 && h1.parentElement) host = h1.parentElement;
-    if (!host) return;
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'pg-manage-btn';
-    btn.className = 'icon-btn pg-manage-btn';
-    btn.title = '🔧 Gerenciar Grid — mover, redimensionar e ocultar os KPIs desta página';
-    btn.setAttribute('aria-label', 'Gerenciar Grid');
-    btn.textContent = '🔧';
-    btn.addEventListener('click', openManager);
-    host.appendChild(btn);
+    if (pageTag() === 'dashboard') return;   // the Painel has its own 🔧
+    var hosts = [];
+    var slot = document.querySelector('.company-watch-slot');
+    var acts = document.querySelector('.cart-head-actions');
+    if (slot) hosts.push(slot);
+    if (acts) hosts.push(acts);
+    // the subtab rows (Mercado/Macro/Ferramentas — every family's own
+    // row gets its button: whichever row is visible carries it)
+    Array.prototype.forEach.call(
+      document.querySelectorAll('.subtab-nav'), function(n) {
+        hosts.push(n);
+      });
+    if (!hosts.length) {
+      var h1 = document.querySelector('.content h1');
+      if (h1 && h1.parentElement) hosts.push(h1.parentElement);
+    }
+    hosts.forEach(function(host) {
+      if (host.querySelector('.pg-manage-btn')) return;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'icon-btn pg-manage-btn';
+      btn.title = '🔧 Gerenciar Grid — mover, redimensionar e ocultar os KPIs desta página';
+      btn.setAttribute('aria-label', 'Gerenciar Grid');
+      btn.textContent = '🔧';
+      btn.addEventListener('click', openManager);
+      host.appendChild(btn);
+    });
   }
 
   // ── boot ──────────────────────────────────────────────────────────
@@ -13662,35 +13906,34 @@ var PageGrids = (function() {
     _pageKeys = [];
     injectHeaderButton();
     if (_mo) return;
-    fetch('/api/webui/settings')
-      .then(function(r) { return r.ok ? r.json() : null; })
-      .then(function(j) {
-        var v = j && (j.values
-          ? j.values['page.grids'] : j['page.grids']);
-        _layouts = (v && typeof v === 'object' && !Array.isArray(v))
-          ? v : {};
-        // the saved layouts arrived — every grid already applied with
-        // the pre-load defaults re-applies from the REAL layout now
-        Array.prototype.forEach.call(
-          document.querySelectorAll('.pg-grid'), function(g) {
-            g._pgApplied = false;
-            applyGrid(g);
-          });
-      })
-      .catch(function() { _layouts = {}; });
     if (typeof MutationObserver !== 'undefined') {
       _mo = new MutationObserver(function(muts) {
-        sweep(muts);
-        injectHeaderButton();
+        // rAF-batched — busy pages mutate constantly; one sweep a
+        // frame. The QUEUE always takes the batch FIRST (the early
+        // return when a frame is pending must never DROP mutations —
+        // the carteira page's grid insert rode a dropped batch and
+        // never applied).
+        _pgMuts = (_pgMuts || []).concat(muts);
+        if (window.__pgRaf) return;
+        window.__pgRaf = requestAnimationFrame(function() {
+          window.__pgRaf = 0;
+          var batch = _pgMuts;
+          _pgMuts = [];
+          sweep(batch);
+        });
       });
       _mo.observe(document.body, { childList: true, subtree: true });
     }
     initGestures();
+    loadSettings(function() { refreshManager(); });
   }
+  var _pgMuts = [];
 
   return {
-    init: init, kpis: kpis, applyGrid: applyGrid, repaint: repaint,
-    openManager: openManager, entriesFor: entriesFor,
+    init: init, kpis: kpis, applyGrid: applyGrid, repaint: invalidate,
+    openManager: openManager, refreshManager: refreshManager,
+    invalidate: invalidate, entriesFor: entriesFor, slug: slug,
+    visibleViews: visibleViews, loadSettings: loadSettings,
     _views: function() { return _views; },
     _layouts: function() { return _layouts; }
   };
@@ -14397,8 +14640,12 @@ function initCarteiraPage() {
       box.innerHTML = emptyGuide('no_users');
       return;
     }
-    box.innerHTML = '<div class="cart-ucard-grid">' +
-      d.users.map(userCard).join('') + '</div>';
+    box.innerHTML = PageGrids.kpis('carteira:usuarios',
+      d.users.map(function(u) {
+        return { id: 'user-' + PageGrids.slug(u.name), label: u.name,
+                 html: userCard(u),
+                 width: 'medium', height: 3 };   // 📊 ticker size
+      }));
   }
 
   function statCell(label, val, tooltip) {
@@ -14407,6 +14654,22 @@ function initCarteiraPage() {
     return '<div class="cart-stat"' + (tooltip ? ' title="' + esc(tooltip) + '"' : '') + '>' +
       '<span class="cart-stat-l">' + esc(label) + '</span>' +
       '<span class="cart-stat-v">' + v + '</span></div>';
+  }
+
+  // [v2.2.0.7] the user's ask — Lucro não realizado wears the SIGN's
+  // own color on the user/account cards: green when positive (NO plus
+  // sign — the number reads as-is), red when negative.
+  function statCellSigned(label, val, tooltip) {
+    // [v2.2.0.7] the plus sign is STRIPPED (the user: "doesnt need +
+    // sign") — the color alone carries the side; the minus stays.
+    var s = String(val == null ? '' : val).trim();
+    var shown = s.replace(/^\+/, '');
+    var cell = statCell(label, shown || s, tooltip);
+    if (!s || s === '—') return cell;
+    var neg = s.charAt(0) === '-' || s.charAt(0) === '−' ||
+              s.charAt(1) === '-' || s.charAt(1) === '−';
+    return cell.replace('<span class="cart-stat-v">',
+      '<span class="cart-stat-v ' + (neg ? 'val-neg' : 'val-pos') + '">');
   }
 
   function userCard(u) {
@@ -14420,7 +14683,7 @@ function initCarteiraPage() {
         '</span></div>' +
       '<div class="cart-ucard-stats">' +
         statCell('Patrimônio', u.value, 'Soma das contas deste usuário ao último pregão com cotação') +
-        statCell('Lucro não realizado', u.profit, 'Patrimônio − custo das posições abertas') +
+        statCellSigned('Lucro não realizado', u.profit, 'Patrimônio − custo das posições abertas') +
         statCell('Lucro %', u.profit_pct, 'Lucro sobre o custo (PM)') +
       '</div>' +
       '<div class="cart-ucard-meta">🏦 ' + esc(String(u.account_count)) + ' conta(s) · 📋 ' +
@@ -14509,7 +14772,12 @@ function initCarteiraPage() {
       if (!(u.accounts || []).length) {
         html += emptyGuide('no_accounts');
       } else {
-        html += '<div class="cart-ucard-grid">' + u.accounts.map(accountCard).join('') + '</div>';
+        html += PageGrids.kpis('carteira:contas',
+          u.accounts.map(function(a) {
+            return { id: 'acc-' + PageGrids.slug(a.name + (a.broker || '')),
+                     label: a.name, html: accountCard(a),
+                     width: 'medium', height: 3 };  // 📊 ticker size
+          }));
       }
     }
     box.innerHTML = html;
@@ -15325,7 +15593,7 @@ function initCarteiraPage() {
       (a.broker ? '<div class="cart-ucard-broker">🏢 ' + esc(a.broker) + '</div>' : '') +
       '<div class="cart-ucard-stats">' +
         statCell('Patrimônio', a.value, 'Posições desta conta ao último pregão com cotação') +
-        statCell('Lucro não realizado', a.profit, 'Patrimônio − custo das posições abertas') +
+        statCellSigned('Lucro não realizado', a.profit, 'Patrimônio − custo das posições abertas') +
         statCell('Lucro %', a.profit_pct, 'Lucro sobre o custo (PM)') +
       '</div>' +
       '<div class="cart-ucard-meta">📋 ' + esc(String(a.asset_count)) + ' ativo(s) · 🧾 ' +
@@ -22565,9 +22833,11 @@ function initHomeManage(fromPanel) {
   // layout. The panel's lazy body load is now its own IDEMPOTENT
   // step exposed by the booted manager (`_panelRender`, at the tail).
   var btn = document.getElementById('home-manage-btn');
-  var dlg = document.getElementById('home-manage-modal');
+  // [v2.2.0.7] the modal is retired — the manager renders into the
+  // side panel's #sp-manage-body (base.html, every page); the boot
+  // needs the panel body (the button alone no longer implies one).
   var panelBody = document.getElementById('sp-manage-body');
-  if ((!btn || !dlg) && !panelBody) return;
+  if (!panelBody) return;
   if (initHomeManage._booted) {
     if (fromPanel && initHomeManage._panelRender) initHomeManage._panelRender();
     return;
@@ -23399,12 +23669,7 @@ function initHomeManage(fromPanel) {
       return '<button type="button" class="sp-subsec' +
         (f[0] === fam ? ' is-active' : '') +
         '" data-hm-family="' + f[0] + '" title="' + esc(f[1]) +
-        ' — clique para focar · ✏️ muda o ícone">' + ic + '<span>' +
-        esc(f[1]) + '</span>' +
-        '<span class="hm-icon-edit" data-hm-icon="' + f[0] +
-        '" role="button" title="Mudar o ícone de ' + esc(f[1]) +
-        '" aria-label="Mudar o ícone de ' + esc(f[1]) + '">✏️</span>' +
-        '</button>';
+        '">' + ic + '<span>' + esc(f[1]) + '</span></button>';
     }).join('');
     ['home-manage-subsecs', 'sp-manage-subsecs'].forEach(function(id) {
       var row = document.getElementById(id);
@@ -23422,34 +23687,6 @@ function initHomeManage(fromPanel) {
       if (!row || row._pgTabsBound) return;
       row._pgTabsBound = true;
       row.addEventListener('click', function(e) {
-        // the ✏️ wins the click (the icon editor, not the tab switch)
-        var pen = e.target && e.target.closest
-          ? e.target.closest('[data-hm-icon]') : null;
-        if (pen) {
-          e.stopPropagation();
-          var sec = pen.getAttribute('data-hm-icon');
-          var cur = iconFor(sec);
-          var next = (window.prompt('Emoji para a seção (uma edição ' +
-            'muda em todos os lugares — o Painel, as abas do 🔧 e o ' +
-            'painel lateral):', cur) || '').trim();
-          if (!next || next === cur) return;
-          st.icons[sec] = next.slice(0, 8);
-          fetch('/api/webui/settings', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ 'painel.icons': st.icons })
-          }).then(function(r) { return r.ok ? r.json() : null; })
-            .then(function() {
-              msg('✅ Ícone salvo');
-              window._pnlIcons = Object.assign(
-                {}, _HM_ICON_DEFAULTS, st.icons);
-              render();          // the section headers re-render
-              _paintTabs();
-              refreshPainel();   // the page's own headers follow
-            })
-            .catch(function() { msg('⚠️ Falha ao salvar o ícone'); });
-          return;
-        }
         var ch = e.target && e.target.closest
           ? e.target.closest('.sp-subsec') : null;
         if (!ch) return;
@@ -24173,35 +24410,12 @@ function initHomeManage(fromPanel) {
   // freshly arrived modal dead. open() re-reads the modal at every
   // call; the 🗑 close/backdrop handlers re-arm on every open too.
   function open(sec) {
-    var d = document.getElementById('home-manage-modal');
-    if (!d || typeof d.showModal !== 'function') return;
-    d.showModal();
-    msg('');
-    // Fechar + the classic backdrop cancel (the carteira modal
-    // pattern) — re-armed per open (a late-arriving modal needs them).
-    d.querySelectorAll('[data-close]').forEach(function(b) {
-      if (b._hmCloseWired) return;
-      b._hmCloseWired = true;
-      b.addEventListener('click', function() { d.close(); });
-    });
-    if (!d._hmBackdropWired) {
-      d._hmBackdropWired = true;
-      var downOnDialog = false;
-      d.addEventListener('mousedown', function(e) { downOnDialog = (e.target === d); });
-      d.addEventListener('click', function(e) {
-        if (e.target === d && downOnDialog) d.close();
-      });
-    }
-    // [v2.2.0.6] a deep link (the ⭐ table's Gerenciar button) also
-    // switches the TAB — the body filters one family at a time now.
+    // [v2.2.0.7] THE RIGHT SIDE PANEL IS THE MANAGER'S HOME (the
+    // user's ask: every 🔧 opens the panel — no more modal boxes).
+    // A deep link (the ⭐ table's Gerenciar button) switches the tab.
     if (sec) _panelSubsec = sec;
-    loadState(function() {
-      render();
-      if (sec) {
-        var el = d.querySelector('[data-hm-sec="' + sec + '"]');
-        if (el) el.scrollIntoView({ block: 'start' });
-      }
-    });
+    if (typeof window.__spOpen === 'function') window.__spOpen('manage');
+    loadState(function() { render(); });
   }
 
   // The Painel's own ⚙️ button + the widget's "⚙️ Gerenciar ⭐" button

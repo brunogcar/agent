@@ -753,7 +753,8 @@ def test_the_painel_page_renders_the_manage_button(client):
     assert r.status_code == 200
     html = r.text
     assert 'id="home-manage-btn"' in html
-    assert 'id="home-manage-modal"' in html
+    # [v2.2.0.7] the manager modal is retired — the 🔧 opens the panel
+    assert '>🔧</button>' in html
     assert "home-head-row" in html
     # [v2.1.0] ONE grid — the three legacy slots are gone
     assert 'id="home-grid"' in html

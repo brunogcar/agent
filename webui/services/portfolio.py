@@ -904,14 +904,17 @@ class PortfolioService:
 
     # ── store plumbing ───────────────────────────────────────────────────────
 
-    def _maybe_reload(self) -> None:
+    def _maybe_reload(self, path: Path | None = None) -> None:
         """Re-read the JSON when its mtime changed (external edit / reload).
 
         [v1.22] A file that cannot be read/parsed is NEVER answered with
         an empty store — the next mutation would save that emptiness and
         silently destroy the portfolio. See ``_degrade``.
+        [v2.2.0.7] openai F6 — ``path`` is the caller's captured root
+        (the meta worker reloads the store it OWNS, not whatever the
+        live root resolved to mid-flight).
         """
-        path = _portfolio_path()
+        path = path or _portfolio_path()
         try:
             mtime = path.stat().st_mtime_ns
         except FileNotFoundError:
@@ -990,17 +993,23 @@ class PortfolioService:
         self._syslog("error", f"arquivo da carteira ilegível: {err!r}"
                               + (f" — cópia em {qname}" if qname else ""))
 
-    def _save(self) -> None:
+    def _save(self, path: Path | None = None) -> None:
         """Persist the store (caller holds the lock).
 
         [v1.22] Never writes while degraded (overwriting a file we
         could not read is the data-loss bug), and keeps a ``.bak`` of
         the previous good file on every write (best-effort — a locked
         .bak logs a warning but must not block the save).
+        [v2.2.0.7] openai F6 — ``path`` is the CALLER'S captured root
+        (the meta worker passes the path it owned at spawn; the default
+        resolves the live one for every other caller): a worker whose
+        root moved between its guard and the write can no longer write
+        through whatever the live root resolved to mid-flight — the
+        TOCTOU window between the check and the write closes.
         """
         if self._load_error:
             raise PortfolioStoreError(self._load_error)
-        path = _portfolio_path()
+        path = path or _portfolio_path()
         try:
             if path.exists():
                 shutil.copy2(path, path.with_name(path.name + ".bak"))
@@ -1445,7 +1454,11 @@ class PortfolioService:
                 with self._lock:
                     if _portfolio_path() != origin_path:
                         return            # root moved — not our store anymore
-                    self._maybe_reload()
+                    # [v2.2.0.7] openai F6 — the reload AND the save ride
+                    # the OWNED path: the live root could move between
+                    # this guard and the write (the TOCTOU window); a
+                    # worker writes only through the root it captured.
+                    self._maybe_reload(origin_path)
                     cur = dict(self._store["tickers"].get(ticker) or {})
                     # Never clobber a manual edit with empty values.
                     changed = False
@@ -1459,7 +1472,7 @@ class PortfolioService:
                         return            # [v1.22.4] no no-op store writes
                     cur["updated_at"] = _now_iso()
                     self._store["tickers"][ticker] = cur
-                    self._save()
+                    self._save(origin_path)
                 self._syslog("info", f"cadastro do {ticker} atualizado "
                                      f"({meta.get('sector') or 'sem setor'})")
             except Exception as e:  # never raise in a daemon thread
@@ -3800,7 +3813,8 @@ class PortfolioService:
             if t.get("account_id") in account_ids:
                 by_acc.setdefault(t.get("account_id") or "", []).append(t)
         for aid, txs in by_acc.items():
-            shorts |= set(self._replay_for(aid, txs)[1])
+            shorts |= set(
+                self._replay_for(aid, txs, rev=snap["rev"])[1])
         rows, total = self._tx_rows(
             snap, account_ids, limit=per_page, short_ids=shorts,
             page=page, ticker=ticker, ttype=ttype,
@@ -4772,7 +4786,8 @@ class PortfolioService:
             acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
             if not acc_txs:
                 continue
-            raw, acc_shorts = self._replay_for(acc["id"], acc_txs)
+            raw, acc_shorts = self._replay_for(
+                acc["id"], acc_txs, rev=snap["rev"])
             by_account[acc["id"]] = raw
             short_ids |= set(acc_shorts)
             for tk, pos in raw.items():
@@ -5255,7 +5270,8 @@ class PortfolioService:
         for acc in watched:
             txs = [t for t in snap["txs"] if t.get("account_id") == acc["id"]]
             txs_by_acc[acc["id"]] = txs
-            raw_by_acc[acc["id"]] = self._replay_for(acc["id"], txs)[0]
+            raw_by_acc[acc["id"]] = self._replay_for(
+                acc["id"], txs, rev=snap["rev"])[0]
 
         def _acc_kpis(acc: dict, raw: dict) -> dict[str, Any]:
             cost = math.fsum(p["qty"] * p["pm"] for p in raw.values())
@@ -5735,7 +5751,8 @@ class PortfolioService:
 
         def _account_row(acc: dict) -> dict[str, Any]:
             txs = txs_by_acc.get(acc["id"], [])
-            raw = self._replay_for(acc["id"], txs)[0]
+            raw = self._replay_for(
+                acc["id"], txs, rev=snap["rev"])[0]
             cost_parts: list[float] = []
             value_parts: list[float] = []
             realized_parts: list[float] = []
@@ -5790,8 +5807,9 @@ class PortfolioService:
             u_assets: set[str] = set()
             complete = quotes_ok
             for acc in accs:
-                raw = self._replay_for(acc["id"],
-                                       txs_by_acc.get(acc["id"], []))[0]
+                raw = self._replay_for(
+                    acc["id"], txs_by_acc.get(acc["id"], []),
+                    rev=snap["rev"])[0]
                 u_realized_parts.extend(p["realized"] for p in raw.values())
                 u_txs += tx_count.get(acc["id"], 0)
                 for tk, p in raw.items():

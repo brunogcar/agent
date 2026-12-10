@@ -461,11 +461,25 @@ a:hover { text-decoration: underline; }
 }
 .pg-grid .pg-item { height: 100%; }
 .pg-grid .pg-item[style*="display: none"] { display: none !important; }
-/* the 🔧 header button (injected next to each page's own header) */
+/* the 🔧 header button — grouped with the page's own controls (the
+   user's placements: the company ⭐/💾 slot, the Carteira actions, the
+   subtab rows' far right) */
 .pg-manage-btn { font-size: 15px; line-height: 1; }
-.macro-header .pg-manage-btn { margin-left: var(--space-3); }
-.company-tabs .pg-manage-btn { margin-left: auto; }
+.company-watch-slot .pg-manage-btn { margin-left: var(--space-2); }
 .cart-head-actions .pg-manage-btn { font-size: 16px; }
+/* the app's own .subtab-nav rule (flex-wrap pills) stays the boss —
+   only the 🔧 rides it, pushed to the row's far right */
+.subtab-nav .pg-manage-btn { margin-left: auto; flex: none; align-self: center; }
+/* the RICH cards (the carteira users/accounts walls — the user's v2.2.0.6
+   ask that shipped wrong): the grips sit in their own top strip so
+   they never cover the card's own head buttons; the ucard fills the
+   cell */
+.pg-item.pg-rich { display: block; padding-top: 26px; position: relative; }
+.pg-item.pg-rich .cart-ucard { height: 100%; box-sizing: border-box; }
+.pg-item.pg-rich .painel-drag,
+.pg-item.pg-rich .painel-hide { top: 3px; }
+.pg-item.pg-rich .painel-drag { left: 4px; }
+.pg-item.pg-rich .painel-hide { right: 4px; }
 /* the manager's row control cluster */
 .pg-manage-body .cart-manage-list li {
   display: flex; align-items: center; gap: var(--space-2);
@@ -2896,16 +2910,6 @@ td[title], .kpi-card[title] { cursor: help; }
 [data-hm-body][data-subsec="digest"] .cart-manage-sec[data-hm-sec="digest"] {
   display: block;
 }
-/* the ✏️ icon editor inside each family tab (small, quiet — the
-   hover reveals it; the click opens the prompt) */
-.hm-icon-edit {
-  display: inline-block;
-  margin-left: 4px;
-  font-size: 10px;
-  opacity: 0.55;
-  cursor: pointer;
-}
-.sp-subsec:hover .hm-icon-edit { opacity: 1; }
 /* the modal's own tab row needs its own scroll context safety + the
    strip spacing (the panel's row CSS owns .sp-subsec-row already) */
 #home-manage-subsecs { margin-bottom: var(--space-3); }
