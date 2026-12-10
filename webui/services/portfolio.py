@@ -1046,12 +1046,29 @@ class PortfolioService:
                    or not (meta or {}).get("name")]
         if not pending:
             return
+        # [v2.2.0.8] openai F5 + deepseek — THE SEQUENCER'S ROOT GUARD:
+        # the ticker list derives from the CURRENT store; the worker
+        # (v2.2.0.7) captures its root at spawn time, but the sequencer
+        # SLEEPS between tickers — a root change mid-sleep used to
+        # schedule workers under the NEW root for an OLD store's list
+        # (the worker's own guard cannot see it: the new root is what
+        # it captured). The origin path is pinned here; before every
+        # delayed spawn the pin must still match, else the walk stops.
+        # NOTE: this runs UNDER self._lock (called from _snapshot) —
+        # no nested acquire (the lock is a plain Lock, not an RLock).
+        # The rev is deliberately NOT part of the pin: the backfill's
+        # OWN workers bump it on every write-back (a rev guard would
+        # stop the walk after the first ticker); the ROOT is the
+        # identity that must hold (openai F5's cross-generation case).
+        origin_path = _portfolio_path()
 
         def _sequencer() -> None:
             for i, tk in enumerate(sorted(pending)):
                 time.sleep(0.35 * i)          # stagger the herd
                 if self._load_error:
                     return
+                if _portfolio_path() != origin_path:
+                    return                    # the root changed — stop
                 self._spawn_meta_refresh(tk)
 
         threading.Thread(target=_sequencer, daemon=True,
@@ -4989,16 +5006,24 @@ class PortfolioService:
                 "Total original — quantidade × preço médio de compra "
                 "(taxas de compra incluídas no PM; eventos corporativos "
                 "re-basam quantidade e PM sem alterar o custo total)."),
+            # [v2.2.0.8] the user's ask — the Lucro cards wear the SIGN's
+            # own color: green positive (NO plus sign — _brl_auto formats
+            # positives unsigned), red negative; the tone rides cardHtml.
             kpi("Lucro não realizado",
-                _signed_brl(lucro) if complete else "—",
-                "Patrimônio − custo das posições abertas."),
+                _brl_auto(lucro) if complete else "—",
+                "Patrimônio − custo das posições abertas.",
+                tone=("pos" if (lucro or 0) > 1e-9 else
+                      "neg" if (lucro or 0) < -1e-9 else "zero")
+                if complete and lucro is not None else None),
             kpi("Lucro %",
                 _signed_pct(lucro_pct / 100.0 if lucro_pct is not None
                             else None) if complete else "—",
                 "Lucro não realizado sobre o custo."),
-            kpi("Lucro realizado", _signed_brl(total_realized),
+            kpi("Lucro realizado", _brl_auto(total_realized),
                 "Vendas já efetuadas: (preço de venda − PM) × quantidade "
-                "− taxas, acumulado."),
+                "− taxas, acumulado.",
+                tone=("pos" if total_realized > 1e-9 else
+                      "neg" if total_realized < -1e-9 else "zero")),
         ]
         # [v1.22.3] Exposure cards only when a short book exists — for
         # a long-only book they would just repeat Patrimônio twice.

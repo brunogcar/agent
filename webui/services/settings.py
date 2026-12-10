@@ -326,6 +326,26 @@ SCHEMA: list[dict[str, Any]] = [
         "help": "[oculto] {escopo: R$/mês} — o ✏️ na barra da meta "
                 "escreve a chave do escopo aberto.",
     },
+    # [v2.2.0.8] THE ANNUAL GOAL — the Meta anual renda passiva bar
+    # reads its OWN value (the user: "another goal value"), the same
+    # per-scope map + legacy-global fallback pattern the mensal bar
+    # owns; the ✏️ on the anual bar writes this scope's key.
+    {
+        "key": "portfolio.income_goal_year", "section": "Carteira",
+        "label": "Meta anual de renda passiva (legado global)",
+        "type": "number", "default": 0, "min": 0, "max": 100000000,
+        "unit": "R$/ano", "hidden": True,
+        "help": "[oculto] O fallback global da meta ANUAL — o ✏️ na "
+                "barra azul escreve a meta por escopo.",
+    },
+    {
+        "key": "portfolio.income_goal_year_map", "section": "Carteira",
+        "label": "Metas anuais de renda passiva por escopo",
+        "type": "map", "default": {}, "hidden": True,
+        "map_keys": "scope",
+        "help": "[oculto] {escopo: R$/ano} — o ✏️ na barra da meta "
+                "anual escreve a chave do escopo aberto.",
+    },
     {
         "key": "portfolio.watch_targets", "section": "Carteira",
         "label": "Preços-alvo dos ⭐",
@@ -581,10 +601,13 @@ class SettingsService:
             # [v2.2.0.7] openai F5 — a latch left over from a corrupt
             # file HEALS when the file is genuinely gone (the service
             # must not stay save-blocked forever on an absent file).
-            if self._values:
-                self._values = {}
-                self._loaded_mtime = None
-                self._loaded_path = None
+            # [v2.2.0.8] openai F4 — the identity clears UNCONDITIONALLY
+            # (the old `if self._values:` guard left the stamps when a
+            # legitimately-empty file with no overrides was deleted —
+            # a recreated file with the same mtime could be skipped).
+            self._values = {}
+            self._loaded_mtime = None
+            self._loaded_path = None
             self._load_failed = False
             return
         except OSError as e:
@@ -596,11 +619,26 @@ class SettingsService:
             # blanked the values for every OSError — a transient lock
             # could let the next save persist a near-empty map over
             # the user's settings.
+            # [v2.2.0.8] openai F5-adjacent / deepseek 5 — THE LATCH
+            # NEVER HEALED on an mtime-preserving lock: the identity
+            # early-return below ran BEFORE the latch check, so a
+            # transient PermissionError (the AV scan) kept the store
+            # save-blocked FOREVER — the lock lifts, the file was never
+            # rewritten (mtime unchanged), and every later read
+            # early-returned with _load_failed still set. The identity
+            # is now CLEARED in the branch itself, so the next call
+            # retries the read and heals on the first success.
             self._load_failed = True
+            self._loaded_mtime = None
+            self._loaded_path = None
             print(f"[webui] configurações ilegíveis (stat: {e}) — "
                   f"mantendo os últimos valores bons", file=sys.stderr)
             return
-        if mtime == self._loaded_mtime and self._loaded_path == path:
+        # [v2.2.0.8] deepseek 5 — the identity skip only answers when
+        # the store is HEALTHY: a latched store always retries (the
+        # latch heals on the first readable file).
+        if (not self._load_failed and mtime == self._loaded_mtime
+                and self._loaded_path == path):
             return
         try:
             data = json.loads(path.read_text(encoding="utf-8"))

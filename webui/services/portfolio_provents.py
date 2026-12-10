@@ -494,6 +494,10 @@ def proventos_report(scope: str, year: str = "",
                  "atualizacao monetaria": "atm"}
     mix_12m: dict[str, float] = {"div": 0.0, "jcp": 0.0, "rest": 0.0,
                                  "rend": 0.0, "atm": 0.0, "outros": 0.0}
+    # [v2.2.0.8] THE POR ATIVO TWIN — the same 12m walk accumulates
+    # per-TICKER receipts (the por ativos donut beside the type donut,
+    # the user's ask); top 8 + the rest lumped as "outros".
+    mix_tk: dict[str, float] = {}
     for e in events_out:
         if e["future"] or (e.get("pay_date") or "") < one_year_ago_iso:
             continue
@@ -504,7 +508,33 @@ def proventos_report(scope: str, year: str = "",
                 key = k
                 break
         mix_12m[key] += e["valor"]
+        tk_key = str(e.get("ticker") or "?").upper()
+        mix_tk[tk_key] = mix_tk.get(tk_key, 0.0) + e["valor"]
     mix_total = math.fsum(mix_12m.values())
+
+    def _by_ticker_payload() -> dict[str, Any] | None:
+        """Top 8 tickers + 'outros', each {v, br, pct} — the donut's
+        chart data + legend read it straight (None when nothing paid
+        in the window)."""
+        if not mix_tk or mix_total <= 1e-9:
+            return None
+        ranked = sorted(mix_tk.items(), key=lambda kv: -kv[1])
+        top, rest = ranked[:8], ranked[8:]
+        out: dict[str, Any] = {}
+        for tk, v in top:
+            out[tk] = {
+                "v": round(v, 2),
+                "br": _brl(v),
+                "pct": round(v / mix_total * 100.0, 1),
+            }
+        if rest:
+            rv = math.fsum(v for _, v in rest)
+            out["outros"] = {
+                "v": round(rv, 2), "br": _brl(rv),
+                "pct": round(rv / mix_total * 100.0, 1),
+            }
+        return out
+
     income_mix = {
         "total": round(mix_total, 2),
         "total_br": _brl(mix_total),
@@ -514,6 +544,8 @@ def proventos_report(scope: str, year: str = "",
         "pct": {k: round(v / mix_total * 100.0, 1)
                 for k, v in mix_12m.items()
                 if v > 0.009 and mix_total > 1e-9},
+        # [v2.2.0.8] the por ativo donut's own data
+        "by_ticker": _by_ticker_payload(),
     } if mix_total > 1e-9 else None
 
     kpis = [
@@ -534,7 +566,11 @@ def proventos_report(scope: str, year: str = "",
     #    one settings key (portfolio.income_goal, R$/mês — 0 = off) and
     #    the progress read the user is actually working toward — the
     #    monthly average of the last 12 months' proventos vs the goal,
-    #    as a 5th KPI + the progress bar payload the client renders.
+    #    as a progress bar payload the client renders. [v2.2.0.8] the
+    #    KPI card twin is RETIRED (the user's ask: the BARS carry the
+    #    read — a KPI that repeats the bar's own number is noise) and
+    #    the ANNUAL goal joins (portfolio.income_goal_year_map — its
+    #    own value, the Meta anual bar).
     income_goal: dict[str, Any] | None = None
     try:
         from webui.services.settings import settings_service as _ss
@@ -544,74 +580,75 @@ def proventos_report(scope: str, year: str = "",
         # the ✏️ on the Meta bar writes THIS scope's key — and the
         # legacy GLOBAL key stays the fallback (an old book keeps
         # reading its configured goal until re-set per scope).
-        _goal = 0.0
-        try:
-            _map = _ss().get("portfolio.income_goal_map", {}) or {}
-            if isinstance(_map, dict) and scope in _map:
-                _goal = float(_map[scope] or 0)
-        except (TypeError, ValueError):
-            _goal = 0.0
-        if not _goal:
-            _goal = _ss().get("portfolio.income_goal", 0) or 0
-        try:
-            _goal = float(_goal)
-        except (TypeError, ValueError):
-            _goal = 0.0
+        def _goal_for(map_key: str, legacy_key: str) -> float:
+            try:
+                _m = _ss().get(map_key, {}) or {}
+                if isinstance(_m, dict) and scope in _m:
+                    _g = float(_m[scope] or 0)
+                    if _g > 0:
+                        return _g
+            except (TypeError, ValueError):
+                pass
+            try:
+                return float(_ss().get(legacy_key, 0) or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        _goal = _goal_for("portfolio.income_goal_map",
+                          "portfolio.income_goal")
+        _goal_year = _goal_for("portfolio.income_goal_year_map",
+                               "portfolio.income_goal_year")
         _avg = received_12m / 12.0
         _pct = (min(1000.0, _avg / _goal * 100.0) if _goal > 0
                 else None)
         _pct_txt = (f"{_pct:.1f}".replace(".", ",") + "%"
                     if _pct is not None else "")
-        # [v2.2.0.2] the dict ALWAYS rides the payload (goal 0 = the
-        # unset state — the bar renders with the ✏️ so the user can
-        # SET the meta right where it reads; the KPI card only exists
-        # once a goal is set).
         # [v2.2.0.2] "NO RITMO DE" — the YTD pace twin (mistral's
-        # proposal 2, the roadmap item): YTD received ÷ months elapsed
-        # × 12, the calendar-year read the trailing-12m average can't
-        # answer ("am I on pace THIS year?").
+        # proposal 2, the roadmap item): the calendar-year read the
+        # trailing-12m average can't answer ("am I on pace THIS
+        # year?").
         # [v2.2.0.3] mistral S5 — the year/month read the Brasília
         # clock (the one-clock convention), not the host's UTC date
         # (a UTC host flips the year one BRT day early).
+        # [v2.2.0.8] THE PACE READ — the user's correction: the pace
+        # line's OWN number is the year's monthly AVERAGE (YTD ÷ 12),
+        # not the annualized YTD/months×12 (the old take printed
+        # "No ritmo de R$ 4.483,07/mês" beside "YTD R$ 4.483,07 em 12
+        # meses" — the SAME number twice, the annualization adds
+        # nothing once the year has ended).
         from webui.ports import brazil_now as _brazil_now
         _bnow = _brazil_now().date()
         _yr = str(_bnow.year)
         _ytd = math.fsum(v for m, v in monthly.items()
                          if m.startswith(_yr))
         _months_elapsed = max(1, _bnow.month)
-        _pace = _ytd / _months_elapsed * 12.0
+        _pace = _ytd / 12.0
+        # [v2.2.0.8] the ANNUAL goal's own progress: YTD vs the
+        # year's goal (a goal of 0 = unset — the bar renders its
+        # "define a meta" state).
+        _ytd_pct = (min(1000.0, _ytd / _goal_year * 100.0)
+                    if _goal_year > 0 else None)
+        _ytd_pct_txt = (f"{_ytd_pct:.1f}".replace(".", ",") + "%"
+                        if _ytd_pct is not None else "")
         income_goal = {
             "goal": _goal, "monthly_avg": round(_avg, 2),
             "received_12m": round(received_12m, 2),
             "pct": (round(_pct, 1) if _pct is not None else None),
             "goal_br": _brl(_goal), "avg_br": _brl(_avg),
             "pct_br": _pct_txt or "—",
-            # [v2.2.0.2] the bar's own ✏️ writes this scope's key
+            # [v2.2.0.8] the annual twins (the Meta anual bar)
+            "goal_year": _goal_year,
+            "goal_year_br": _brl(_goal_year),
+            "ytd_pct": (round(_ytd_pct, 1) if _ytd_pct is not None
+                         else None),
+            "ytd_pct_br": _ytd_pct_txt or "—",
+            # the bar's own ✏️ writes this scope's key
             "scope": scope,
             # the YTD pace riders
             "ytd": round(_ytd, 2), "ytd_br": _brl(_ytd),
             "months_elapsed": _months_elapsed,
             "pace_br": _brl(_pace),
         }
-        if _goal > 0:
-            kpis.append({
-                "label": "Meta de renda passiva",
-                "value": f"{_brl(_avg)} de {_brl(_goal)}/mês · "
-                         f"{_pct_txt}",
-                # [v2.1.11] openai 5.4 — the convention is named: the
-                # average follows the Proventos report's BRUTO JCP /
-                # posição comprada basis (not net-of-IRFF cash), and
-                # the label says so.
-                # [v2.1.12] mistral 2 — "no ano" read as year-to-date
-                # but the window is the trailing 365 days: the number
-                # says "nos últimos 12 meses" now (the KPI card's own
-                # label was already right).
-                "tooltip": "A média mensal BRUTA dos proventos dos "
-                           "últimos 12 meses (" + _brl(received_12m)
-                           + " nos últimos 12 meses; JCP pelo valor "
-                           "declarado, antes do IRRF de 15%) sobre a "
-                           "meta — o ✏️ na barra da meta edita este escopo.",
-            })
     except Exception:
         income_goal = None
     month_rows = [{"month": m, "total_br": _brl(v)}
@@ -747,8 +784,39 @@ def proventos_report(scope: str, year: str = "",
 #    (60s — the same TTL the provents tab rides) so the Carteira page
 #    does not re-walk every ladder on every load.
 
-_RECV12_CACHE: dict[tuple[str, str], tuple[float, dict[str, float]]] = {}
+_RECV12_CACHE: dict[tuple[str, str, str],
+                    tuple[float, dict[str, float]]] = {}
 _RECV12_TTL = 60.0
+
+
+def _data_root_key() -> str:
+    """[v2.2.0.8] THE ROOT IN THE CACHE KEY (the wandering-flake
+    theory — deepseek's next candidate): a module-level cache keyed
+    only on (scope, cutoff) served the PREVIOUS root's report inside
+    its TTL after the data root moved — the disk file carried one
+    store while the report answered another. Every module cache key
+    now carries the resolved store path (the same catalog chain the
+    portfolio store itself rides), so a different root is a different
+    key (a cache miss, never a cross-root hit)."""
+    try:
+        return str(_portfolio_store_path())
+    except Exception:
+        return ""
+
+
+def _portfolio_store_path():
+    """The resolved store path — the portfolio service's own root
+    (data_sources/_base.catalog's ONE chain, no cfg import: the §9
+    spinoff boundary keeps its import inventory)."""
+    from data_sources._base.catalog import data_file
+    return data_file("webui_portfolio.json")
+
+
+def clear_provents_caches() -> None:
+    """[v2.2.0.8] the determinism sweep's reset door — every
+    module-level TTL cache this module owns (tests + root switches)."""
+    _RECV12_CACHE.clear()
+    _ADJ_CACHE.clear()
 
 
 def received_12m_by_ticker(scope: str) -> dict[str, float]:
@@ -818,7 +886,7 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
     """
     import time as _time
     now = _time.monotonic()
-    hit = _ADJ_CACHE.get(scope)
+    hit = _ADJ_CACHE.get(_data_root_key() + "|" + scope)
     if hit and now - hit[0] < _ADJ_TTL:
         return hit[1]
     svc = portfolio_service()
@@ -976,14 +1044,14 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
                        "cost": cost,
                        "recv_net": round(recv, 2), "pm_adj": pm_adj,
                        "yoc_adj": yoc_adj}
-    _ADJ_CACHE[scope] = (_time.monotonic(), out)
+    _ADJ_CACHE[_data_root_key() + "|" + scope] = (_time.monotonic(), out)
     return out
 
 
 def _received_by_ticker(scope: str, cutoff: str) -> dict[str, float]:
     """The entitlement join behind both received maps (see callers)."""
     import time as _time
-    cache_key = (scope, cutoff)
+    cache_key = (_data_root_key(), scope, cutoff)
     now = _time.monotonic()
     hit = _RECV12_CACHE.get(cache_key)
     if hit and now - hit[0] < _RECV12_TTL:

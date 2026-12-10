@@ -67,6 +67,7 @@ INVENTORY: dict[str, set[str]] = {
                      "webui.services.screener",
                      "webui.services.valuation"},
     "data_sources._base.catalog": {"webui.services.portfolio",
+                                    "webui.services.portfolio_provents",
                                     "webui.services.preflight",
                                     "webui.services.settings"},
     "data_sources.b3.api.query_engine": {"webui.services.options"},

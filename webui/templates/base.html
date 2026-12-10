@@ -47,15 +47,12 @@ options opening tabs" round):
     Histórico com os anos de PREJUÍZO na distribuição + amostra
     mínima + guarda de evento corporativo + a linha quebrando no
     mês sem dado + a data da leitura + UM convencional de percentil.
-  - ?v=154 (app.js/app.css — the v2.2.0.6 round: THE PAGE-GRIDS +
-    GLOBAL-RENAME + ONE-KPI-SYSTEM + GERENCIAR-TABS + REVIEW-HARDENING:
-    every page gets its own KPI grid (PageGrids — the 🔧 Gerenciar
-    Grid + drag/resize/hide + page.grids), the ONE KPI CARD SYSTEM
-    (the four typography variables), the 🔧 Gerenciar Painel tab
-    strip + the editable painel.icons, the 🔴 no-live ring, 🛠️ Global
-    (the tab) + the ⚙️ panel title, the theme/lang selected states, the
-    SGS review fixes (the Brasília clock, the pinned-transport cache,
-    honest preflight verdicts, the chunk splitter's off-by-one).
+  - ?v=155 (app.js/app.css — the v2.2.0.8 round: THE REVIEW-3 ROUND:
+    the shared KPI column system (a PageGrids col-1 = a 📈 macro cell),
+    the one-line ⓘ label, the load-gate/lifecycle fixes (U1-U9), the
+    🔧 header buttons retired (🧩 Gerenciar Grid lives in the rail),
+    🔧 Gerenciar Painel painel-only, the ➕ Movimentação panel section,
+    the Proventos Visão geral refactor + its subtab URLs)
   - ?v=151 (app.js/app.css — the v2.2.0.3 round: THE SIDE-PANEL +
     LIGHT-RAMP + DIAS-SCALE round — the ⚙️ topbar door + the four-section
     right panel (sync · global · manage · log, subsection chips), the
@@ -612,7 +609,7 @@ options opening tabs" round):
   <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
 
   {# ── App CSS ── #}
-  <link rel="stylesheet" href="/static/css/app.css?v=154">
+  <link rel="stylesheet" href="/static/css/app.css?v=155">
 </head>
 <body>
   <div class="app-shell">
@@ -786,6 +783,7 @@ options opening tabs" round):
                 role="tab" aria-selected="false" id="sp-tab-global"
                 aria-controls="sp-sec-global">🛠️<span>Global</span></button>
         <button type="button" class="sp-nav-btn" data-sp-sec="manage"
+                data-sp-page="dashboard"
                 role="tab" aria-selected="false" id="sp-tab-manage"
                 aria-controls="sp-sec-manage">🔧<span>Gerenciar Painel</span></button>
         {# [v2.2.0.7] 🔧 Gerenciar Grid — the per-page KPI grid manager
@@ -795,6 +793,14 @@ options opening tabs" round):
         <button type="button" class="sp-nav-btn" data-sp-sec="grids"
                 role="tab" aria-selected="false" id="sp-tab-grids"
                 aria-controls="sp-sec-grids">🧩<span>Gerenciar Grid</span></button>
+        {# [v2.2.0.8] ➕ Movimentação — the aporte/retirada form as a
+           PANEL SECTION (the user's ask: the ➕ Movimentação box opens
+           in the right side bar of the Carteira page, never a modal);
+           data-sp-page="carteira" — the rail button only exists there. #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="mov"
+                data-sp-page="carteira"
+                role="tab" aria-selected="false" id="sp-tab-mov"
+                aria-controls="sp-sec-mov">➕<span>Movimentação</span></button>
         <button type="button" class="sp-nav-btn" data-sp-sec="log"
                 role="tab" aria-selected="false" id="sp-tab-log"
                 aria-controls="sp-sec-log">📜<span>Log do sistema</span></button>
@@ -872,7 +878,7 @@ options opening tabs" round):
 
         {# ── 📜 Log do sistema (the old [v1.20] drawer, whole — the
            ids live on so initSyslogDrawer keeps its machinery) ── #}
-        {# ── 🧩 Gerenciar Grid (client-rendered by PageGrids.openManager
+        {# ── 🧩 Gerenciar Grid (client-rendered by PageGrids.renderManager
            — the CURRENT page's visible views; lazy like the others) ── #}
         <section class="sp-section" id="sp-sec-grids" role="tabpanel"
                  aria-labelledby="sp-tab-grids" hidden>
@@ -882,6 +888,127 @@ options opening tabs" round):
           </div>
           <div class="sp-scroll" id="sp-grids-body" data-pg-manager>
             <span class="loading">Carregando configurações…</span>
+          </div>
+        </section>
+
+        {# ── [v2.2.0.8] ➕ Movimentação — the Carteira's aporte/retirada
+           form, retired from the modal box into the panel (the user's
+           ask: “the ➕ Movimentação box opens in the right side bar of
+           its page”). The wrapper keeps the cart-fund-modal id (every
+           $('cart-fund-modal') lookup in the carteira boot keeps
+           answering); the FORM is prevented from submitting (Enter
+           never reloads — the 💾 button owns the save). ── #}
+        <section class="sp-section" id="sp-sec-mov" role="tabpanel"
+                 aria-labelledby="sp-tab-mov" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>➕ Movimentação de caixa</span>
+              <span class="cart-modal-msg" id="cart-fund-msg"></span>
+            </div>
+          </div>
+          <div class="sp-scroll" id="sp-mov-body">
+            <div id="cart-fund-modal" class="cart-fund-panel">
+            <form novalidate>
+              <h3 id="cart-fund-title">➕ Nova movimentação de caixa</h3>
+              <label class="cart-field">
+                <span>{{ t("carteira.account") }}</span>
+                <select id="cart-fund-account" class="cart-select"></select>
+                <em class="cart-err" data-err="account_id" hidden></em>
+              </label>
+              <div class="cart-grid-2">
+                <label class="cart-field">
+                  <span>Tipo</span>
+                  <select id="cart-fund-kind" class="cart-select">
+                    <option value="deposit">➕ Aporte (dinheiro entrou)</option>
+                    <option value="withdraw">➖ Retirada (dinheiro saiu)</option>
+                  </select>
+                  <em class="cart-err" data-err="kind" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span>🗓️ {{ t("carteira.date") }} (dd/mm/aaaa)</span>
+                  <span class="cart-date-field">
+                    <input type="text" id="cart-fund-date" inputmode="numeric"
+                           placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+                    <button type="button" class="cart-icon-btn cart-date-btn"
+                            data-for="cart-fund-date" title="Abrir o calendário">📅</button>
+                    <input type="date" id="cart-fund-date-pick" class="cart-date-pick"
+                           aria-hidden="true" tabindex="-1" autocomplete="off">
+                  </span>
+                  <em class="cart-err" data-err="date" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span>Valor (R$)</span>
+                  <input type="text" id="cart-fund-amount" inputmode="decimal"
+                         placeholder="0,00" autocomplete="off">
+                  <em class="cart-err" data-err="amount" hidden></em>
+                </label>
+              </div>
+              <div id="cart-fund-repeat" class="cart-repeat">
+                <div class="cart-grid-2">
+                  <label class="cart-field">
+                    <span>🔁 Repetir</span>
+                    <select id="cart-fund-repeat-mode" class="cart-select">
+                      <option value="">Não — só desta vez</option>
+                      <option value="monthly">Todo mês (agendamento automático)</option>
+                    </select>
+                    <em class="cart-err" data-err="repeat" hidden></em>
+                  </label>
+                  <label class="cart-field" id="cart-fund-repeat-day-field" hidden>
+                    <span>Dia do mês</span>
+                    <select id="cart-fund-repeat-day" class="cart-select">
+                      {%- for d in range(1, 29) -%}
+                      <option value="{{ d }}">todo dia {{ d }}</option>
+                      {%- endfor -%}
+                      <option value="29">todo dia 29</option>
+                      <option value="30">todo dia 30</option>
+                      <option value="31">todo dia 31 (ou o último do mês)</option>
+                      <option value="0">no último dia do mês</option>
+                    </select>
+                  </label>
+                  <label class="cart-field" id="cart-fund-repeat-end-field" hidden>
+                    <span>Até (opcional — dd/mm/aaaa)</span>
+                    <input type="text" id="cart-fund-repeat-end" inputmode="numeric"
+                           placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+                    <em class="cart-err" data-err="repeat_end" hidden></em>
+                  </label>
+                  <div class="cart-field" id="cart-fund-repeat-bday-field" hidden>
+                    <span>Caiu fora do pregão?</span>
+                    <label class="cart-check-row">
+                      <input type="checkbox" id="cart-fund-repeat-bday">
+                      <span>Ajustar para o <b>próximo pregão</b> (fim de
+                        semana/feriado — a data que vale)</span>
+                    </label>
+                  </div>
+                </div>
+                <div id="cart-fund-repeat-hint" class="cart-hints" hidden>
+                  💡 <b>Agendamento</b> — nada é lançado agora: no dia escolhido de
+                  cada mês o aporte/retirada é registrado automaticamente. A data
+                  acima vira a <b>primeira data</b>; acompanhe, pause, <b>edite</b>
+                  (✏️) ou exclua na aba 📅 Agenda. O ajuste «próximo pregão» lê o
+                  calendário de sessões do próprio cotahist (sem cotações
+                  sincronizadas, a ocorrência cai no dia bruto).
+                </div>
+              </div>
+              <label class="cart-field">
+                <span>{{ t("carteira.note") }}</span>
+                <input type="text" id="cart-fund-note" maxlength="120" autocomplete="off">
+                <em class="cart-err" data-err="note" hidden></em>
+              </label>
+              <div class="cart-hints">
+                💡 Aporte = transferência que <b>entrou</b> na corretora;
+                retirada = o que <b>saiu</b>. Compras e vendas NÃO vão aqui (são
+                internas — o caixa desconta sozinho). Compra sem saldo vira
+                aporte implícito na própria data — o Retorno total continua
+                certo mesmo sem registro.
+              </div>
+              <div class="cart-modal-actions">
+                <button type="button" value="cancel" class="cart-btn"
+                        data-close>{{ t("common.cancel") }}</button>
+                <button type="button" value="save" class="cart-btn primary"
+                        data-save>💾 {{ t("common.save") }}</button>
+              </div>
+            </form>
+            </div>
           </div>
         </section>
         <section class="sp-section" id="sp-sec-log" role="tabpanel"
@@ -930,6 +1057,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=154"></script>
+  <script src="/static/js/app.js?v=155"></script>
 </body>
 </html>

@@ -54,6 +54,9 @@ class TestPreflightBothFailed:
         self._auto_ok(monkeypatch)
         # OData suspect (a 503 led to a fallback) AND the legacy
         # fallback ALSO failed — the sticky book remembers both.
+        # [v2.2.0.8] deepseek 6 — FAIL needs BOTH legs down (the odata
+        # error stamp too: suspect + a legacy error with odata SERVING
+        # is the fallback working, never a both-failed).
         now = time.time()
         monkeypatch.setattr(fetcher, "_odata_suspect", lambda: True)
         with fetcher._transport_lock:
@@ -61,9 +64,33 @@ class TestPreflightBothFailed:
             fetcher._transport_state["failures"] = 1
             fetcher._transport_state["error_at"]["legacy"] = now
             fetcher._transport_state["ok_at"]["legacy"] = now - 10.0
+            fetcher._transport_state["error_at"]["odata"] = now
+            fetcher._transport_state["ok_at"]["odata"] = now - 10.0
         c = self._check()
         assert c["status"] == "fail"
         assert "DOIS transportes" in c["detail"]
+
+    def test_suspect_legacy_down_but_odata_serving_is_ok(
+            self, sgs_check, monkeypatch):
+        """[v2.2.0.8] deepseek 6 — the inverted both-failed verdict:
+        auto+suspect makes LEGACY the primary; a fresh legacy error
+        with the odata hop SERVING (its ok stamp past its error) is
+        the fallback WORKING — never the false "os DOIS transportes
+        caíram"."""
+        import data_sources.bcb.sgs.fetcher as fetcher
+        self._auto_ok(monkeypatch)
+        now = time.time()
+        monkeypatch.setattr(fetcher, "_odata_suspect", lambda: True)
+        with fetcher._transport_lock:
+            fetcher._transport_state["suspect_until"] = now + 3600.0
+            fetcher._transport_state["failures"] = 1
+            fetcher._transport_state["error_at"]["legacy"] = now
+            fetcher._transport_state["ok_at"]["legacy"] = now - 10.0
+            fetcher._transport_state["error_at"]["odata"] = now - 30.0
+            fetcher._transport_state["ok_at"]["odata"] = now - 5.0
+        c = self._check()
+        assert c["status"] == "ok"
+        assert "BCData está servindo" in c["detail"]
 
     def test_suspect_with_a_serving_fallback_stays_ok(self, sgs_check,
                                                        monkeypatch):
@@ -445,11 +472,16 @@ class TestV2206StaticPins:
         assert "!!e && !e.hidden" in self.JS
         # U5 — the ResizeObserver recalcs the columns
         assert "ResizeObserver" in self.JS
-        # the live drag preview + the snapshot restore
-        assert "_drag.snapshot" in self.JS
-        # the 🔧 button injection: company slot + subtab rows + actions
-        assert "company-watch-slot" in self.JS
-        assert "subtab-nav" in self.JS
+        # the live drag preview ([v2.2.0.8] the preview rides _live —
+        # the direct _layouts write left with it; the snapshot stays
+        # the dragstart capture)
+        assert "snapshot: snapshot" in self.JS
+        assert "_live = { key: _drag.key, entries: entries }" in self.JS
+        # [v2.2.0.8] THE 🔧 BUTTON INJECTION IS RETIRED — the 🧩 panel
+        # tab is the only door (the old company/subtab/action hosts)
+        assert "injectHeaderButton" not in self.JS
+        assert "pg-manage-btn" not in self.JS
+        assert "subtab-nav" in self.CSS
 
     def test_the_no_live_ring(self):
         assert ".live-dot.is-nolive" in self.CSS

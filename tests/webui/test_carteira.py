@@ -124,7 +124,8 @@ def test_flip_buy_fees_split(svc):
     assert row["qty"] == "50"
     assert row["pm"] == "10,10"
     kpi_realizado = next(k for k in p["kpis"] if k["label"] == "Lucro realizado")
-    assert kpi_realizado["value"] == "+R$ 495,00"
+    assert kpi_realizado["value"] == "R$ 495,00"   # [v2.2.0.8] unsigned
+    assert kpi_realizado["tone"] == "pos"       # green, no plus sign
 
 
 def test_flip_sell_fees_all_realized(svc):
@@ -142,7 +143,8 @@ def test_flip_sell_fees_all_realized(svc):
     assert row["pm"] == "20,00"
     assert row["cost"] == "-R$ 1.000,00"
     kpi_realizado = next(k for k in p["kpis"] if k["label"] == "Lucro realizado")
-    assert kpi_realizado["value"] == "+R$ 490,00"
+    assert kpi_realizado["value"] == "R$ 490,00"   # [v2.2.0.8] unsigned
+    assert kpi_realizado["tone"] == "pos"
 
 
 def test_same_second_seq_order(svc):
@@ -165,7 +167,8 @@ def test_same_second_seq_order(svc):
     assert row["qty"] == "100"
     assert row["pm"] == "15,00"
     kpi_realizado = next(k for k in p["kpis"] if k["label"] == "Lucro realizado")
-    assert kpi_realizado["value"] == "+R$ 250,00"   # 50 · (15 − 10)
+    assert kpi_realizado["value"] == "R$ 250,00"    # 50 · (15 − 10)
+    assert kpi_realizado["tone"] == "pos"       # [v2.2.0.8] unsigned + tone
 
 
 @pytest.mark.parametrize("field,bad", [
@@ -2202,7 +2205,14 @@ class TestCarteiraViewUrls:
               "evolucao-diario": "perf:live:diario",
               "evolucao-live": "perf:live",
               "evolucao-live-anual": "perf:live:anual",
-              "evolucao-live-mensal": "perf:live:mensal"}
+              "evolucao-live-mensal": "perf:live:mensal",
+              # [v2.2.0.8] the Proventos subtabs (the user's ask: the
+              # tabs carry URLs — Visão geral is the bare slug's
+              # default; the dash slugs arm st.provTab).
+              "proventos-visao": "proventos:visao",
+              "proventos-eventos": "proventos:eventos",
+              "proventos-previsao": "proventos:previsao",
+              "proventos-sustentabilidade": "proventos:sust"}
 
     def test_the_slug_map_covers_every_view_id(self):
         """The route's map ↔ app.js's CART_VIEW_IDS must never drift (the

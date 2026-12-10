@@ -461,15 +461,18 @@ a:hover { text-decoration: underline; }
 }
 .pg-grid .pg-item { height: 100%; }
 .pg-grid .pg-item[style*="display: none"] { display: none !important; }
-/* the 🔧 header button — grouped with the page's own controls (the
-   user's placements: the company ⭐/💾 slot, the Carteira actions, the
-   subtab rows' far right) */
-.pg-manage-btn { font-size: 15px; line-height: 1; }
-.company-watch-slot .pg-manage-btn { margin-left: var(--space-2); }
-.cart-head-actions .pg-manage-btn { font-size: 16px; }
-/* the app's own .subtab-nav rule (flex-wrap pills) stays the boss —
-   only the 🔧 rides it, pushed to the row's far right */
-.subtab-nav .pg-manage-btn { margin-left: auto; flex: none; align-self: center; }
+/* [v2.2.0.8] THE 🔧 HEADER BUTTONS ARE RETIRED — the 🧩 Gerenciar
+   Grid tab in the ⚙️ panel's rail is the only door; the per-page 🔧
+   injections and their button rules left with them. */
+/* [v2.2.0.8] THE ➕ MOVIMENTAÇÃO PANEL FORM — the aporte/retirada
+   form retired from the <dialog> into the side panel's sp-sec-mov
+   section (the user's ask: the box opens in the right side bar): the
+   .cart-field/.cart-grid-2/.cart-modal-actions styles are dialog-
+   agnostic, so only the section's own chrome lives here. */
+.cart-fund-panel { padding: 0 var(--space-1); }
+.cart-fund-panel h3 { margin-bottom: var(--space-3); }
+.sp-sec-mov .cart-modal-actions { position: sticky; bottom: 0;
+  background: var(--color-bg-card); padding: var(--space-2) 0; }
 /* the RICH cards (the carteira users/accounts walls — the user's v2.2.0.6
    ask that shipped wrong): the grips sit in their own top strip so
    they never cover the card's own head buttons; the ucard fills the
@@ -3419,11 +3422,24 @@ tr.liq-thin td {
 .home-star-heat-cell.is-empty { color: var(--color-border); }
 
 /* [v2.2.0.2] THE INCOME MIX DONUT (mistral's proposal 1) — the last
-   12 months' receipts by type, beside the Meta bar. */
+   12 months' receipts by type, beside the Meta bar.
+   [v2.2.0.8] THE DONUT ROW — the Visão geral pane's two donuts
+   (renda por tipo + renda por ativo) sit side by side, each with its
+   own name; the por ativo dot wears the brand color (one measure,
+   not a category palette). */
 .prov-mix { display: flex; align-items: center; gap: 14px;
   border: 1px solid var(--color-border); border-radius: var(--radius-md, 8px);
   padding: 10px 12px; margin-bottom: var(--space-3);
   background: var(--bg-card, #fff); }
+.prov-mix-row { display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: var(--space-3); margin-bottom: var(--space-4); }
+.prov-mix-row .prov-mix { margin-bottom: 0; flex-direction: column;
+  align-items: stretch; }
+.prov-mix-row .prov-mix-chart { margin: 0 auto; }
+.prov-mix-title { margin-bottom: var(--space-2); }
+.prov-mix-title h3 { font-size: 13px; }
+.prov-mix-dot-tk { background: var(--color-brand); }
 .prov-mix-chart { flex: 0 0 auto; width: 120px; height: 120px; }
 .prov-mix-legend { list-style: none; margin: 0; padding: 0;
   display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }

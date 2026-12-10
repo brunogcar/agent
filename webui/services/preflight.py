@@ -475,8 +475,20 @@ class PreflightService:
                 f"módulo sgs indisponível ({e})")
 
         today = brazil_today()
-        live = datetime.strptime(ODATA_LIVE_DATE, "%Y-%m-%d").date()
-        sunset = datetime.strptime(SOAP_SUNSET_DATE, "%Y-%m-%d").date()
+        # [v2.2.0.8] openai F1 — THE MALFORMED-DATE GUARD: the fetcher's
+        # own _calendar_gate_open fails closed on a typo'd constant;
+        # the preflight must never 500 on the same input (the old bare
+        # strptime raised and broke the WHOLE diagnostic response).
+        try:
+            live = datetime.strptime(ODATA_LIVE_DATE, "%Y-%m-%d").date()
+            sunset = datetime.strptime(SOAP_SUNSET_DATE, "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            return self._check(
+                "sys:sgs", "BCB SGS — transporte (OData)", _WARN,
+                f"ODATA_LIVE_DATE/SOAP_SUNSET_DATE ilegais "
+                f"({ODATA_LIVE_DATE!r} / {SOAP_SUNSET_DATE!r}) — o "
+                f"fetcher fica no legado (gate fechado) até corrigir",
+                hint="a constante mora em data_sources/bcb/sgs/catalog.py")
         d_live = (live - today).days
         d_sunset = (sunset - today).days
 
@@ -500,7 +512,16 @@ class PreflightService:
         ok_at = ts.get("ok_at") or {}
         legacy_down = (err_at.get("legacy", 0.0) > ok_at.get("legacy", 0.0))
         if ts["mode"] == "auto":
-            if ts["suspect"] and legacy_down:
+            # [v2.2.0.8] deepseek 6 — FAIL only when BOTH legs are down:
+            # in auto+suspect LEGACY is the primary and OData the
+            # fallback, so a fresh legacy error with the odata hop
+            # SERVING (its ok stamp moved) is the fallback WORKING —
+            # the old `ts["suspect"] and legacy_down` alone fired the
+            # false "os DOIS transportes caíram" while OData was
+            # serving the very fetch that just succeeded.
+            odata_down = (err_at.get("odata", 0.0)
+                          > ok_at.get("odata", 0.0))
+            if ts["suspect"] and legacy_down and odata_down:
                 return self._check(
                     "sys:sgs", "BCB SGS — transporte (OData)", _FAIL,
                     f"auto — OData suspeito ({ts['failures']} falha(s)) e "
@@ -508,6 +529,13 @@ class PreflightService:
                     f"DOIS transportes caíram. {cal}",
                     hint="verifique rede/proxy — Sincronizar tudo re-testa "
                          "os dois transportes")
+            if ts["suspect"] and legacy_down:
+                detail = (f"auto — OData suspeito ({ts['failures']} "
+                          f"falha(s)); o legado falhou, mas o BCData está "
+                          f"servindo (último: {last}). {cal}")
+                return self._check(
+                    "sys:sgs", "BCB SGS — transporte (OData)", _OK,
+                    detail)
             if ts["suspect"]:
                 detail = (f"auto — OData suspeito ({ts['failures']} falha(s), "
                           f"re-sonda em breve); BCData servindo "

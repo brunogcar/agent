@@ -440,6 +440,14 @@ _CARTEIRA_VIEW_SLUGS: dict[str, str] = {
     "evolucao-live": "perf:live",
     "evolucao-live-anual": "perf:live:anual",
     "evolucao-live-mensal": "perf:live:mensal",
+    # [v2.2.0.8] the Proventos subtabs (the user's ask: assign URLs
+    # to the tabs — Visão geral is the new first tab, the bare
+    # proventos slug's default).
+    "proventos": "proventos",
+    "proventos-visao": "proventos:visao",
+    "proventos-eventos": "proventos:eventos",
+    "proventos-previsao": "proventos:previsao",
+    "proventos-sustentabilidade": "proventos:sust",
 }
 
 

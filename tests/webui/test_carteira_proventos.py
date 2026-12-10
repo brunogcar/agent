@@ -971,8 +971,10 @@ class TestIncomeGoal:
         assert rep["income_goal"]["monthly_avg"] == pytest.approx(
             100.0 / 12, abs=0.01)
         assert rep["income_goal"]["pct"] == pytest.approx(8.3, abs=0.1)
+        # [v2.2.0.8] the Meta KPI card is RETIRED (the bars carry the
+        # read) — the goal rides the payload, never the KPI row
         labels = [k["label"] for k in rep["kpis"]]
-        assert "Meta de renda passiva" in labels
+        assert "Meta de renda passiva" not in labels
 
 
 

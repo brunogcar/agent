@@ -210,8 +210,8 @@ def test_css_and_asset_versions():
     # round's assets: the nav lock + the drag-and-drop + the pane
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice)
-    assert "app.js?v=154" in _BASE
-    assert "app.css?v=154" in _BASE
+    assert "app.js?v=155" in _BASE
+    assert "app.css?v=155" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -350,7 +350,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    assert "app.js?v=154" in base and "app.css?v=154" in base
+    assert "app.js?v=155" in base and "app.css?v=155" in base
     assert "v1.28.6" in base
 
 
@@ -722,7 +722,7 @@ def test_v2016_client_fixes_present():
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pin
-    assert "app.js?v=154" in base and "app.css?v=154" in base
+    assert "app.js?v=155" in base and "app.css?v=155" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -954,6 +954,8 @@ def test_v218_client_contracts_present():
         encoding="utf-8")
     carteira = (REPO / "webui" / "templates" / "pages"
                 / "carteira.html").read_text(encoding="utf-8")
+    base = (REPO / "webui" / "templates" / "base.html"
+            ).read_text(encoding="utf-8")
     # (1) the tools family pills sync their active class client-side
     assert "var _toolsRoot = document.getElementById('tools-root');" in src
     assert "_syncSubActive(_toolsRoot, 'data-family', fam)" in src
@@ -967,8 +969,10 @@ def test_v218_client_contracts_present():
     assert "cart-sector-row" in src and "cart-sector-row" in css
     assert ".alloc-filter-chip" in css
     # (4) the dia-útil rule — both repeat blocks + the save bodies
+    # ([v2.2.0.8] the fund block MOVED to the side panel's sp-sec-mov
+    # section in base.html — the pin follows the markup)
     assert 'id="cart-tx-repeat-bday"' in carteira
-    assert 'id="cart-fund-repeat-bday"' in carteira
+    assert 'id="cart-fund-repeat-bday"' in base
     assert "business_day" in src
     # (5) the IR stale-response guard (the generation + scope check)
     assert "st.irGen" in src
@@ -1245,8 +1249,8 @@ def test_static_version_bumped():
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=154" in base
-    assert "app.js?v=154" in base
+    assert "app.css?v=155" in base
+    assert "app.js?v=155" in base
     assert "?v=102" not in base
 
 
@@ -1867,5 +1871,5 @@ def test_v220_heat_null_and_warn_tint():
 def test_v220_the_cache_bust_bump():
     """?v=148 — the round's JS/CSS reach the browser fresh."""
     base = _BASE
-    assert 'app.css?v=154' in base
-    assert 'app.js?v=154' in base
+    assert 'app.css?v=155' in base
+    assert 'app.js?v=155' in base

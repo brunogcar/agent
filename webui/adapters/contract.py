@@ -78,12 +78,18 @@ SECTION_TYPES = ("chart", "table", "two_column", "ratio_grid", "heatmap")
 # description/note keys) so payloads stay minimal — but they do NOT
 # silently fix wrong shapes: dispatch-time validation reports those.
 
-def kpi(label: str, value: Any, tooltip: str = "") -> dict[str, Any]:
+def kpi(label: str, value: Any, tooltip: str = "",
+        tone: str | None = None) -> dict[str, Any]:
     """One KPI card / table row cell pair. `value` should be a formatted
-    string (use tools.report_ops.formats.apply_fmt specs upstream)."""
+    string (use tools.report_ops.formats.apply_fmt specs upstream).
+    [v2.2.0.8] `tone` ('pos'|'neg'|'zero') — the signed cards' own
+    color: the client's cardHtml wraps the value in a val-pos/val-neg
+    span when present (green positive, red negative)."""
     out: dict[str, Any] = {"label": label, "value": value}
     if tooltip:
         out["tooltip"] = tooltip
+    if tone:
+        out["tone"] = tone
     return out
 
 

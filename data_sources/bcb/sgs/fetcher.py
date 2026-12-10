@@ -110,12 +110,30 @@ _concurrency_semaphore = threading.Semaphore(5)
 #
 _ODATA_REPROBE_AFTER = 3600.0  # seconds an OData failure stays suspect
 
+# [v2.2.0.8] deepseek 7 — one-shot latch for the malformed-constant
+# warning (transport_status polls the gate at panel frequency).
+_GATE_WARNED = False
+
+# [v2.2.0.8] deepseek 8 — the NEGATIVE cache: a definitive not_found
+# (the typo'd series code class) re-pays BOTH hops on every call — a
+# 60s short-TTL answer matches the live-quotes chain's own negative
+# cache (a not_found is stable for at least a minute; the ok cache's
+# 5-min TTL stands).
+_NEG_CACHE_TTL = 60.0
+
 _transport_state: dict = {
     "suspect_until": 0.0,
     "failures": 0,
     "last_transport": None,
     "ok_at": {"odata": 0.0, "legacy": 0.0},
     "error_at": {"odata": 0.0, "legacy": 0.0},
+    # [v2.2.0.8] openai F2 — THE GENERATION: reset_transport_state()
+    # bumps it; a fetch captures the generation at entry and publishes
+    # (cache entries + health stamps) ONLY while it is still current —
+    # an in-flight fetch that raced the reset can no longer
+    # repopulate the cleared cache or contaminate the fresh health
+    # book with the OLD process-era observations.
+    "generation": 0,
 }
 _transport_lock = threading.Lock()
 
@@ -195,8 +213,15 @@ def _calendar_gate_open() -> bool:
         # fetch pre-migration — the exact waste the gate exists to
         # prevent. A constant typo is a developer error; the stderr
         # line names it and the preflight's own WARN surfaces it.
-        print(f"[bcb.sgs] ODATA_LIVE_DATE ilegal ({ODATA_LIVE_DATE!r}) "
-              f"— o gate fica FECHADO até corrigir", file=sys.stderr)
+        # [v2.2.0.8] deepseek 7 — the warning prints ONCE: the gate is
+        # read on every preflight render AND every auto fetch, and a
+        # malformed constant spammed stderr at panel frequency.
+        global _GATE_WARNED
+        if not _GATE_WARNED:
+            _GATE_WARNED = True
+            print(f"[bcb.sgs] ODATA_LIVE_DATE ilegal "
+                  f"({ODATA_LIVE_DATE!r}) — o gate fica FECHADO até "
+                  f"corrigir", file=sys.stderr)
         return False
     return brazil_today() >= live
 
@@ -240,8 +265,26 @@ def reset_transport_state() -> None:
         _transport_state.update({"suspect_until": 0.0, "failures": 0,
                                  "last_transport": None,
                                  "ok_at": {"odata": 0.0, "legacy": 0.0},
-                                 "error_at": {"odata": 0.0, "legacy": 0.0}})
+                                 "error_at": {"odata": 0.0, "legacy": 0.0},
+                                 "generation":
+                                     _transport_state["generation"] + 1})
     clear_cache()
+
+
+def _generation_now() -> int:
+    """[v2.2.0.8] The current transport generation (the fence the
+    in-flight fetches race — openai F2)."""
+    with _transport_lock:
+        return _transport_state["generation"]
+
+
+def _gen_fresh(gen: int | None) -> bool:
+    """True when the caller's captured generation is still current
+    (None = ungated — the legacy callers keep their behavior)."""
+    if gen is None:
+        return True
+    with _transport_lock:
+        return _transport_state["generation"] == gen
 
 
 def _odata_suspect() -> bool:
@@ -249,23 +292,31 @@ def _odata_suspect() -> bool:
         return _transport_state["suspect_until"] > time.time()
 
 
-def _mark_odata_suspect() -> None:
-    """OData was unavailable -> auto skips it for the cooldown window."""
+def _mark_odata_suspect(gen: int | None = None) -> None:
+    """OData was unavailable -> auto skips it for the cooldown window.
+    [v2.2.0.8] ``gen`` — the caller's captured generation (a raced
+    reset makes the mark a no-op; openai F2)."""
+    if not _gen_fresh(gen):
+        return
     with _transport_lock:
         _transport_state["suspect_until"] = time.time() + _ODATA_REPROBE_AFTER
         _transport_state["failures"] += 1
 
 
-def _mark_transport_used(which: str) -> None:
+def _mark_transport_used(which: str, gen: int | None = None) -> None:
+    if not _gen_fresh(gen):
+        return
     with _transport_lock:
         _transport_state["last_transport"] = which
         _transport_state["ok_at"][which] = time.time()
 
 
-def _mark_transport_error(which: str) -> None:
+def _mark_transport_error(which: str, gen: int | None = None) -> None:
     """[v2.2.0.6] A transport answered with an error (per-transport
     stamp — preflight's both-failed verdict reads this, never the
-    configuration alone)."""
+    configuration alone). [v2.2.0.8] ``gen`` — the fenced variant."""
+    if not _gen_fresh(gen):
+        return
     with _transport_lock:
         _transport_state["error_at"][which] = time.time()
 
@@ -592,11 +643,22 @@ def fetch_series(code: int, start: str = "", end: str = "",
     # policy's cached result (the operator's pin is authoritative).
     mode = transport_mode()
     cache_key = f"series:{code}:{start}:{end}:{mode}"
+    # [v2.2.0.8] openai F2 — the GENERATION fence: everything this
+    # fetch publishes (cache entries + health stamps) only lands while
+    # the generation it captured is still current (a reset_transport_
+    # state() mid-flight cannot be answered by the raced fetch).
+    gen = _generation_now()
 
     with _cache_lock:
         if not force and cache_key in _cache:
             data, ts = _cache[cache_key]
-            if time.time() - ts < _CACHE_TTL:
+            # [v2.2.0.8] deepseek 8 — the NEGATIVE cache rides a SHORT
+            # ttl (a definitive not_found re-paid both hops on every
+            # call before; 60s matches the live-quotes chain's own
+            # negative cache).
+            ttl = (_NEG_CACHE_TTL
+                   if data.get("status") == "not_found" else _CACHE_TTL)
+            if time.time() - ts < ttl:
                 return data
 
     # [v4] ALWAYS include date params - the legacy BCB API returns 406
@@ -626,19 +688,26 @@ def fetch_series(code: int, start: str = "", end: str = "",
 
     if result.get("status") == "ok":
         with _cache_lock:
-            _cache[cache_key] = (result, time.time())
+            if _gen_fresh(gen):
+                _cache[cache_key] = (result, time.time())
         return result
     if result.get("status") == "not_found":
+        # [v2.2.0.8] deepseek 8 — the negative cache: a definitive
+        # not_found is stable for at least a minute (a typo'd series
+        # code re-paid BOTH hops on every call before).
+        with _cache_lock:
+            if _gen_fresh(gen):
+                _cache[cache_key] = (result, time.time())
         return result  # the series does not exist -- final
 
     # status == "error" — one fallback hop in auto mode, none when pinned.
-    _mark_transport_error(transport)   # [v2.2.0.6] preflight's both-failed read
+    _mark_transport_error(transport, gen)   # [v2.2.0.6] preflight's both-failed read
     if mode != "auto":
         return result
     if transport == "odata":
         status = result.get("http_status")
         if status is None or status in _ODATA_UNAVAILABLE:
-            _mark_odata_suspect()
+            _mark_odata_suspect(gen)
         _progress(f"[bcb.sgs] odata unavailable — falling back to legacy "
                   f"for series {code}")
         fallback = _fetch_full(code, chunks, "legacy", mode)
@@ -653,7 +722,8 @@ def fetch_series(code: int, start: str = "", end: str = "",
 
     if fallback.get("status") == "ok":
         with _cache_lock:
-            _cache[cache_key] = (fallback, time.time())
+            if _gen_fresh(gen):
+                _cache[cache_key] = (fallback, time.time())
     elif fallback.get("status") == "error":
         # [v2.2.0.6] the fallback transport ALSO failed — stamp it so
         # preflight can tell "both transports down" from "configured".
@@ -662,7 +732,8 @@ def fetch_series(code: int, start: str = "", end: str = "",
         # poisoned error_at and the suspect+legacy-error pair fired a
         # FALSE "os DOIS transportes caíram" on the panel while the
         # fallback was serving fine.
-        _mark_transport_error("legacy" if transport == "odata" else "odata")
+        _mark_transport_error("legacy" if transport == "odata" else "odata",
+                              gen)
     return fallback
 
 
@@ -736,6 +807,12 @@ def search_remote(query: str, limit: int = 20) -> dict:
         payload = resp.json()
     except httpx.HTTPError as e:
         status = _http_status(e)
+        # [v2.2.0.8] openai F3 — the search's OData observations join
+        # the health book (the preflight's pinned-odata verdict reads
+        # error_at/ok_at; a failed search used to leave the book
+        # untouched — a dead endpoint still read OK, a recovered one
+        # still read WARN).
+        _mark_transport_error("odata")
         if status is None or status in _ODATA_UNAVAILABLE:
             _mark_odata_suspect()
         return {"status": "unavailable",
@@ -762,6 +839,11 @@ def search_remote(query: str, limit: int = 20) -> dict:
         return {"status": "error",
                 "error": f"Formato OData inesperado "
                          f"(payload keys: {sample or type(payload).__name__})."}
+
+    # [v2.2.0.8] openai F3 — a recognized search response (including
+    # a valid EMPTY result) proves the endpoint served: the success
+    # stamp moves so a later preflight reads the observation.
+    _mark_transport_used("odata")
 
     series: list[dict] = []
     for row in rows[:max(1, limit)]:

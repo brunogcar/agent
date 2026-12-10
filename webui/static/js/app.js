@@ -7417,8 +7417,46 @@ function initSidePanel() {
 
   window._sidePanel = { open: false, sec: 'sync' };
 
-  var SECS = ['sync', 'global', 'manage', 'grids', 'log'];
+  var SECS = ['sync', 'global', 'manage', 'grids', 'mov', 'log'];
   var SAVE_KEY = 'webui_side_panel_sec';
+
+  // [v2.2.0.8] PER-PAGE SECTION VISIBILITY — the rail's own buttons
+  // can carry data-sp-page="dashboard"|"carteira": the section only
+  // belongs to that page (the user's ask: 🔧 Gerenciar Painel opens
+  // only from the Painel; ➕ Movimentação only from the Carteira).
+  // Runs at boot + on every htmx content swap (the shell persists
+  // across swaps — the page class under it changes).
+  function pageClassNow() {
+    if (document.querySelector('.page-dashboard')) return 'dashboard';
+    if (document.querySelector('.page-carteira')) return 'carteira';
+    return '';
+  }
+  function syncSpNav() {
+    var page = pageClassNow();
+    Array.prototype.forEach.call(
+      nav.querySelectorAll('.sp-nav-btn'), function(b) {
+        var want = b.getAttribute('data-sp-page');
+        b.hidden = !!(want && want !== page);
+      });
+    // the ACTIVE section may no longer belong to this page (a
+    // Painel→Carteira swap with 🔧 active) — fall back to 🔄 WITHOUT
+    // persisting (the saved section stays whatever the user chose)
+    var act = nav.querySelector('.sp-nav-btn.is-active');
+    if (act && act.hidden) {
+      SECS.forEach(function(s) {
+        var el = document.getElementById('sp-sec-' + s);
+        if (el) el.hidden = s !== 'sync';
+      });
+      Array.prototype.forEach.call(nav.querySelectorAll('.sp-nav-btn'),
+        function(b) {
+          var on = b.getAttribute('data-sp-sec') === 'sync';
+          b.classList.toggle('is-active', on);
+          b.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+      window._sidePanel.sec = 'sync';
+      ensureSection('sync');
+    }
+  }
 
   // ── the page-scroll lock (the v2.0.19 syslog lesson: TWO scrollbars
   // side by side read odd on Windows' classic bars — one scrollbar at a
@@ -7448,10 +7486,15 @@ function initSidePanel() {
     if (sec === 'sync') bootSyncSection();
     if (sec === 'global') bootGlobalSection();
     if (sec === 'manage') bootManageSection();
-    // [v2.2.0.7] the per-page grid manager lives here too (the 🔧 on
-    // every page opens the panel — PageGrids owns the body)
+    // [v2.2.0.8] U8 — the grids section boots through renderManager
+    // (the BODY render), NEVER openManager: openManager opens THIS
+    // panel (window.__spOpen), so the v2.2.0.7 openManager→spOpen→
+    // ensureSection→openManager chain rendered the manager twice and
+    // fired two settings GETs.
     if (sec === 'grids' && typeof PageGrids !== 'undefined'
-        && PageGrids.openManager) PageGrids.openManager();
+        && PageGrids.renderManager) PageGrids.renderManager();
+    // 'mov' — the ➕ Movimentação form is static markup (the carteira
+    // boot owns its wiring); nothing to fetch on activation.
   }
 
   // [v2.2.0.7] THE PROGRAMMATIC DOOR — every 🔧 on every page opens
@@ -7459,9 +7502,16 @@ function initSidePanel() {
   // all 🔧 Gerenciar Grid, open right side bar like ⚙️ Configurações,
   // including 🔧 Gerenciar Painel")
   window.__spOpen = function(sec) { openPanel(sec); };
+  // [v2.2.0.8] the CLOSE twin (the Movimentação panel form's
+  // cancel/save closes the drawer — the old dialog's m.close()).
+  window.__spClose = function() { closePanel(); };
 
   function setSection(sec) {
     if (SECS.indexOf(sec) < 0) sec = 'sync';
+    // [v2.2.0.8] a page-scoped section never activates off its page
+    // (a saved 'manage' landing on the Carteira falls back to 🔄)
+    var _want = nav.querySelector('.sp-nav-btn[data-sp-sec="' + sec + '"]');
+    if (_want && _want.hidden) sec = 'sync';
     var prev = window._sidePanel.sec;
     // THE LIFECYCLE RIDES EVERY SWITCH — including a re-open on the
     // SAME section (the early return below only skips the DOM churn;
@@ -7540,6 +7590,10 @@ function initSidePanel() {
   });
   if (closeBtn) closeBtn.addEventListener('click', closePanel);
   if (scrim) scrim.addEventListener('click', closePanel);
+  // [v2.2.0.8] the per-page rail visibility — boot + every content
+  // swap (the shell persists; the page class under it changes)
+  syncSpNav();
+  document.body.addEventListener('htmx:afterSettle', syncSpNav);
   // the closed panel starts inert (the drawer lives in every page's
   // DOM — its buttons must never answer Tab before it opens).
   setPanelInert(true);
@@ -7800,6 +7854,11 @@ function initSidePanel() {
           if (!window.confirm('Restaurar o layout padrão dos grids de ' +
               'KPIs de TODAS as páginas (o Painel não é afetado)?'))
             return;
+          // [v2.2.0.8] U9 — the reset is AUTHORITATIVE: cancel the
+          // debounced save first, or an in-flight 400ms timer could
+          // write the OLD layouts back after this PUT landed.
+          if (typeof PageGrids !== 'undefined' &&
+              PageGrids.cancelPendingSave) PageGrids.cancelPendingSave();
           fetch('/api/webui/settings', {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
@@ -13211,7 +13270,11 @@ function initHomeGridsSync() {
 var PageGrids = (function() {
   var _layouts = null;        // null = the settings GET still in flight
   var _loadFailed = false;     // the GET failed — mutations queue, nothing saves
-  var _pending = {};           // view → entries (pre-load mutations, merged on load)
+  var _pending = {};           // view → entries (pre-load mutations, merged per-CARD on load)
+  var _live = null;            // [v2.2.0.8] {key, entries} — the in-flight gesture's
+                               // preview (dragover/pointermove). NEVER written into
+                               // _layouts directly (U1: a null _layouts used to
+                               // throw on dragover and strand the gesture).
   var _views = {};            // key → {cards: [{id,label,html?}], page}
   var _pageKeys = [];         // views seen (registration order)
   var _mo = null;
@@ -13283,10 +13346,15 @@ var PageGrids = (function() {
     return out;
   }
 
-  // A view's entries: saved (ids still alive, `hidden` preserved) +
-  // never-seen cards appended visible with their default bucket.
+  // A view's entries: the LIVE gesture preview (dragover/resize — a
+  // copy, never the saved objects), else saved (ids still alive,
+  // `hidden` preserved) + never-seen cards appended visible with their
+  // default bucket. [v2.2.0.8] U2 — before the settings GET lands the
+  // PENDING map answers (a pre-load hide/resize/move reads its own
+  // edit, not the defaults), and the load MERGES per-card (below).
   function entriesFor(key, cards) {
-    var saved = (((_layouts || {})[key]) || []);
+    if (_live && _live.key === key) return _live.entries;
+    var saved = (((_layouts || _pending)[key]) || []);
     var alive = {};
     cards.forEach(function(c) { alive[c.id] = true; });
     var out = saved.filter(function(e) { return alive[e.id]; });
@@ -13331,10 +13399,15 @@ var PageGrids = (function() {
              : (k.tone === 'neg' ? 'val-neg' : 'val-zero');
       val = '<span class="' + tc + '">' + val + '</span>';
     }
-    h += (tip ? '<span class="pg-item-tip" title="' + valEsc(tip) +
-           '"><span class="val-info">ⓘ</span></span>' : '') +
-      '<div class="kpi-label"><span class="kpi-label-txt">' +
-        valEsc(k.label) + '</span></div>' +
+    // [v2.2.0.8] THE ONE-LINE LABEL — the ⓘ rides AFTER the label
+    // text on the SAME line (the house style every other KPI renderer
+    // owns — "Ações Totais ⓘ"); the v2.2.0.6 take put a standalone
+    // tip span BEFORE the .kpi-label block, so the label wrapped to
+    // its own line and read "Ⓧ / Ações Totais" (the user's report).
+    h += '<div class="kpi-label"><span class="kpi-label-txt">' +
+        valEsc(k.label) + '</span>' +
+        (tip ? ' <span class="val-info" title="' + valEsc(tip) +
+           '">ⓘ</span>' : '') + '</div>' +
       '<div class="kpi-value">' + val +
         (k.delta && k.delta.text
           ? ' <span class="kpi-delta ' +
@@ -13384,8 +13457,16 @@ var PageGrids = (function() {
   function colsOf(grid, w) {
     var gap = GAP;
     var width = w != null ? w : (grid.clientWidth || 600);
-    return Math.max(2, Math.min(8,
-      Math.floor((width + gap) / (200 + gap))));
+    // [v2.2.0.8] THE SHARED KPI COLUMN SYSTEM — the SAME math the
+    // Painel's syncHomeGrids owns (K = how many 300px ticker cards
+    // fit → cols = 2K): a PageGrids span-1 cell is EXACTLY one 📈
+    // KPIs macro cell and a span-2 card exactly one 📊 ticker card.
+    // The v2.2.0.6/0.7 take used a 200px floor (half the columns),
+    // so a configured col-1 card rendered as wide as the macro
+    // grid's col-2 and the user could never make a card narrower
+    // (the report: "renders 2 cols while the config says col 1").
+    var K = Math.max(1, Math.floor((width + gap) / (300 + gap)));
+    return Math.min(16, Math.max(2, 2 * K));
   }
   function applyGrid(grid) {
     if (!grid) return;
@@ -13460,14 +13541,18 @@ var PageGrids = (function() {
       });
     });
     // dedupe + apply (applyGrid is idempotent; hidden panes get their
-    // cols recomputed when they become visible via the ResizeObserver)
-    var seen = {};
+    // cols recomputed when they become visible via the ResizeObserver).
+    // [v2.2.0.8] U4 — dedupe by DOM NODE, not view key: two live grids
+    // CAN share a key (the same view rendered in two panes — the
+    // company subtabs share pane keys by design), and the old
+    // seen-by-key skip left the second grid unapplied (no placement,
+    // no ResizeObserver).
+    var seenNodes = [];
     pend.forEach(function(g) {
-      if (seen[g.getAttribute ? g.getAttribute('data-pg-key') : '']) return;
-      seen[g.getAttribute ? g.getAttribute('data-pg-key') : ''] = 1;
+      if (seenNodes.indexOf(g) >= 0) return;
+      seenNodes.push(g);
       applyGrid(g);
     });
-    injectHeaderButton();
     refreshManager();
   }
 
@@ -13525,29 +13610,43 @@ var PageGrids = (function() {
       try { e.dataTransfer.setData('text/plain', 'pg'); } catch (err) {}
       var key = grid.getAttribute('data-pg-key');
       var cards = (_views[key] || {}).cards || [];
+      var snapshot = snapshotOf(entriesFor(key, cards));
+      // [v2.2.0.8] U3 — the drag's row clamp: at most ONE row past the
+      // current bottom (the old document-wide cellAt had no upper
+      // bound — a pointer dragged far below the grid persisted an
+      // arbitrarily large row + a huge empty band).
+      var maxRow = 0;
+      snapshot.forEach(function(en) {
+        if (en.row != null && en.row > maxRow) maxRow = en.row;
+      });
       _drag = { key: key, grid: grid, item: item, dropped: false,
                 id: item.getAttribute('data-pg-id'),
-                snapshot: snapshotOf(entriesFor(key, cards)) };
+                maxRow: maxRow + 1,
+                snapshot: snapshot };
       item.classList.add('painel-src');
     });
     document.addEventListener('dragover', function(e) {
       if (!_drag) return;
       e.preventDefault();
       var t = cellAt(_drag.grid, e.clientX, e.clientY);
+      if (t.row > _drag.maxRow) t.row = _drag.maxRow;   // U3
       // THE LIVE PREVIEW — the Painel's own feel: the card lands at
       // the pointer cell NOW (the packer's pass-2 evicts the clash),
-      // the grid repaints under the pointer; drop commits, a cancel
-      // restores the snapshot.
+      // the grid repaints under the pointer; drop commits through
+      // setEntries (which QUEUES when the settings GET hasn't landed —
+      // U1), a cancel just drops the preview. The preview lives in
+      // _live — a COPY, never a direct _layouts write (the v2.2.0.7
+      // take wrote _layouts[key] here and threw mid-air when _layouts
+      // was still null).
       var cards = (_views[_drag.key] || {}).cards || [];
-      var entries = entriesFor(_drag.key, cards);
-      var me = null, rest = [];
+      var entries = snapshotOf(entriesFor(_drag.key, cards));
+      var me = null;
       entries.forEach(function(en) {
-        if (en.id === _drag.id) me = en; else rest.push(en);
+        if (en.id === _drag.id) me = en;
       });
       if (me) {
         me.row = t.row; me.col = t.col;
-        var preview = rest.concat([me]);
-        _layouts[_drag.key] = preview;      // in-memory only — no save yet
+        _live = { key: _drag.key, entries: entries };
         applyGrid(_drag.grid);
       }
     });
@@ -13558,10 +13657,14 @@ var PageGrids = (function() {
       var d = _drag;
       _drag = null;
       d.item.classList.remove('painel-src');
-      // the previewed entries are in _layouts — COMMIT them (the save
-      // gate sees them as normal mutations now)
-      if (_layouts != null) {
-        setEntries(d.key, _layouts[d.key] || []);
+      // COMMIT the preview through the save gate — setEntries queues
+      // into _pending when the layouts haven't loaded (U1's fix: the
+      // drop before the GET resolves now lands after the merge, and
+      // entriesFor keeps reading _pending so the grid shows it too).
+      var entries = (_live && _live.key === d.key) ? _live.entries : null;
+      _live = null;
+      if (entries) {
+        setEntries(d.key, entries);
         applyGrid(d.grid);
         refreshManager();
       }
@@ -13569,14 +13672,10 @@ var PageGrids = (function() {
     document.addEventListener('dragend', function() {
       if (!_drag) return;
       _drag.item.classList.remove('painel-src');
-      if (!_drag.dropped && _layouts != null) {
-        // cancel — restore the pre-drag snapshot
-        _layouts[_drag.key] = _drag.snapshot;
-        applyGrid(_drag.grid);
-      } else if (!_drag.dropped && _layouts == null) {
-        _pending[_drag.key] = _drag.snapshot;
-        invalidate(_drag.key);
-      }
+      // cancel — nothing was ever written: dropping the preview
+      // restores the saved/pending state on the next applyGrid
+      _live = null;
+      applyGrid(_drag.grid);
       _drag = null;
     });
     // the ✕ hide — the entry stays in the layout with hidden:true
@@ -13597,7 +13696,12 @@ var PageGrids = (function() {
       item.style.display = 'none';
       refreshManager();
     });
-    // the ◢ resize — live, gap-aware, one save on release
+    // the ◢ resize — live, gap-aware, one save on release. [v2.2.0.8]
+    // the preview rides _live (a COPY of the view's entries — the
+    // v2.2.0.7 take mutated the SAVED entry objects in place and
+    // wrote _layouts directly, so a resize before the settings GET
+    // landed was a no-op gesture and a failed GET left the panel
+    // showing a layout that would never persist).
     document.addEventListener('pointerdown', function(e) {
       var grip = e.target && e.target.closest
         ? e.target.closest('.pg-grid .painel-resize') : null;
@@ -13608,16 +13712,16 @@ var PageGrids = (function() {
       var key = grid.getAttribute('data-pg-key');
       var id = item.getAttribute('data-pg-id');
       var cards = (_views[key] || {}).cards || [];
-      var entries = entriesFor(key, cards);
+      var entries = snapshotOf(entriesFor(key, cards));
       var entry = null;
       entries.forEach(function(en) { if (en.id === id) entry = en; });
       if (!entry) return;
       var cur = getComputedStyle(item);
       var curCol = parseInt((cur.gridColumn || '1').split(' ')[0], 10) || 1;
       _rs = { key: key, grid: grid, item: item, entry: entry,
+              entries: entries,
               y: e.clientY, h: parseFloat(entry.height) || 1,
-              col0: curCol - 1,
-              snapshot: snapshotOf(entries) };
+              col0: curCol - 1 };
       item.classList.add('painel-resizing');
       try { grip.setPointerCapture(e.pointerId); }
       catch (err) { /* the doc handlers carry the gesture */ }
@@ -13633,24 +13737,20 @@ var PageGrids = (function() {
       var h = Math.max(1, Math.min(9, Math.round(((_rs.h + dh) * 2)) / 2));
       _rs.entry.width = span >= cols ? 'full' : String(span);
       _rs.entry.height = h;
-      if (_layouts != null) {
-        _layouts[_rs.key] = entriesFor(_rs.key,
-          (_views[_rs.key] || {}).cards || []);
-        applyGrid(grid);
-      }
+      _live = { key: _rs.key, entries: _rs.entries };
+      applyGrid(grid);
     });
     function _rsEnd(cancel) {
       if (!_rs) return;
       _rs.item.classList.remove('painel-resizing');
-      if (cancel && _layouts != null) {
-        _layouts[_rs.key] = _rs.snapshot;
-        applyGrid(_rs.grid);
-      } else {
-        setEntries(_rs.key, entriesFor(_rs.key,
-          (_views[_rs.key] || {}).cards || []));
-        applyGrid(_rs.grid);
+      if (!cancel) {
+        // commit through the gate — queued into _pending when the
+        // layouts haven't loaded (the resize-before-load gesture)
+        setEntries(_rs.key, _rs.entries);
         refreshManager();
       }
+      _live = null;
+      applyGrid(_rs.grid);
       _rs = null;
     }
     document.addEventListener('pointerup', function() { _rsEnd(false); });
@@ -13678,7 +13778,12 @@ var PageGrids = (function() {
         '.pg-grid[data-pg-key="' + key + '"]');
       var live = false;
       Array.prototype.forEach.call(grids, function(g) {
-        if (g.offsetParent !== null) live = true;   // VISIBLE (not hidden)
+        // [v2.2.0.8] VISIBLE = laid out AND with a real height — the
+        // v2.2.0.7 offsetParent test alone counted a visibility:hidden
+        // or collapsed-but-rendered pane (a manager entry for a grid
+        // the user cannot see).
+        if (g.offsetParent !== null &&
+            g.getBoundingClientRect().height > 0) live = true;
       });
       if (live) out.push(key);
     });
@@ -13704,6 +13809,20 @@ var PageGrids = (function() {
     return key.replace(/-/g, ' ');
   }
 
+  // [v2.2.0.8] U7 — the width VOCABULARY the resize writes and the
+  // manager's select now SHARE: 1..8 columns + full (the old select
+  // only knew small/medium/large/full, so a card resized to "2" read
+  // as "S · 1 col" in the manager — a lie that overwrote the real
+  // size on the next edit).
+  function widthValOf(w) {
+    if (w === 'full') return 'full';
+    if (w === 'small') return '1';
+    if (w === 'medium') return '2';
+    if (w === 'large') return '3';
+    var n = parseInt(w, 10);
+    return (isFinite(n) && n >= 2 && n <= 8) ? String(n) : '1';
+  }
+
   function managerHtml() {
     var keys = visibleViews();
     if (_loadFailed) {
@@ -13713,7 +13832,7 @@ var PageGrids = (function() {
         'data-pg-retry>Tentar novamente</button>';
     }
     if (!keys.length) {
-      return '<div class="cart-empty"><h3>🔧 Gerenciar Grid</h3>' +
+      return '<div class="cart-empty"><h3>🧩 Gerenciar Grid</h3>' +
         '<p>Nenhum KPI visível nesta página ainda — os grids chegam ' +
         'junto com os KPIs que as páginas exibirem.</p></div>';
     }
@@ -13729,7 +13848,7 @@ var PageGrids = (function() {
       cards.forEach(function(c) {
         var e = inL[c.id];
         var visible = !!e && !e.hidden;   // U2 — the checkbox reads hidden
-        var w = e ? e.width : 'small';
+        var w = widthValOf(e ? e.width : 'small');
         var hh = e ? (parseFloat(e.height) || 1) : 1;
         h += '<li><label class="hm-row">' +
           '<input type="checkbox" data-pgm-vis="' + esc(key) + '|' +
@@ -13737,15 +13856,17 @@ var PageGrids = (function() {
           esc(c.label || c.id) + '</label>' +
           '<span class="hm-row-ctl">' +
           '<select class="settings-select" data-pgm-size="' + esc(key) +
-          '|' + esc(c.id) + '">' +
-          '<option value="small"' + (w === 'small' ? ' selected' : '') +
-            '>S · 1 col</option>' +
-          '<option value="medium"' + (w === 'medium' ? ' selected' : '') +
-            '>M · 2 cols</option>' +
-          '<option value="large"' + (w === 'large' ? ' selected' : '') +
-            '>L · 3 cols</option>' +
-          '<option value="full"' + (w === 'full' ? ' selected' : '') +
-            '>Full · linha</option></select>' +
+          '|' + esc(c.id) + '">';
+        var W_OPTS = [['1', 'S · 1 col'], ['2', 'M · 2 cols'],
+                      ['3', 'L · 3 cols'], ['4', '4 cols'],
+                      ['5', '5 cols'], ['6', '6 cols'],
+                      ['7', '7 cols'], ['8', '8 cols'],
+                      ['full', 'Full · linha']];
+        W_OPTS.forEach(function(o) {
+          h += '<option value="' + o[0] + '"' + (w === o[0] ? ' selected' : '') +
+            '>' + o[1] + '</option>';
+        });
+        h += '</select>' +
           '<select class="settings-select" data-pgm-h="' + esc(key) + '|' +
           esc(c.id) + '">';
         for (var i = 1; i <= 9; i += 0.5) {
@@ -13816,9 +13937,24 @@ var PageGrids = (function() {
       })
       .then(function(j) {
         _layouts = loadedMap(j);
-        // U3 — the pre-load mutations merge INTO the loaded map
+        // U3/[v2.2.0.8] U2 — the pre-load mutations merge PER-CARD into
+        // the loaded view: the pending entry list was built off the
+        // DEFAULTS (the saved layout is unknowable before the GET),
+        // and the old whole-view assignment _layouts[k] = _pending[k]
+        // threw the user's saved arrangement away when a hide/resize
+        // happened before the GET landed. The pending edit wins per
+        // card; every OTHER card keeps its saved placement.
         Object.keys(_pending).forEach(function(k) {
-          _layouts[k] = _pending[k];
+          var saved = _layouts[k] || [];
+          var savedIds = {};
+          saved.forEach(function(e) { savedIds[e.id] = true; });
+          var by = {};
+          saved.forEach(function(e) { by[e.id] = e; });
+          _pending[k].forEach(function(e) { by[e.id] = e; });
+          _layouts[k] = saved.map(function(e) { return by[e.id]; })
+            .concat(_pending[k].filter(function(e) {
+              return !savedIds[e.id];
+            }));
         });
         _pending = {};
         _loadFailed = false;
@@ -13836,75 +13972,63 @@ var PageGrids = (function() {
       });
   }
 
+  // [v2.2.0.8] U8 — THE OPEN/RENDER SPLIT: openManager ONLY opens the
+  // panel (window.__spOpen('grids') → setSection → ensureSection →
+  // renderManager); the BODY render is renderManager alone, so the
+  // v2.2.0.7 re-entrant path (openManager → __spOpen → ensureSection →
+  // openManager again — two renders, two settings GETs) is gone.
   function openManager() {
-    // the user's ask: the manager opens the RIGHT SIDE PANEL (like
-    // ⚙️ Configurações), never a modal box
     if (typeof window.__spOpen === 'function') {
       window.__spOpen('grids');
     }
+  }
+
+  function renderManager() {
     var host = document.getElementById('sp-grids-body');
-    if (host) {
-      host.innerHTML = '<span class="loading">Carregando configurações…</span>';
-      if (_layouts != null && !_loadFailed) {
-        host.innerHTML = managerHtml();
-      } else {
-        loadSettings(function() { host.innerHTML = managerHtml(); });
-      }
+    if (!host) return;
+    if (_loadFailed) {
+      host.innerHTML = managerHtml();
       managerBind();
+      return;
     }
+    if (_layouts == null) {
+      host.innerHTML = '<span class="loading">Carregando configurações…</span>';
+      loadSettings(function() { host.innerHTML = managerHtml(); });
+    } else {
+      host.innerHTML = managerHtml();
+    }
+    managerBind();
   }
 
   var _mgrKeys = null;
   function refreshManager() {
     var host = document.getElementById('sp-grids-body');
     if (!host || !window._sidePanel || !window._sidePanel.open
-        || window._sidePanel.sec !== 'grids') return;
-    // only re-render when the VISIBLE VIEW SET changed (a subtab
-    // switch / a level navigation) — never mid-edit on the same view
-    var keys = visibleViews().join('|');
-    if (keys === _mgrKeys) return;
-    _mgrKeys = keys;
+        || window._sidePanel.sec !== 'grids') { _mgrKeys = null; return; }
+    // [v2.2.0.8] U5 — the signature carries the CARD IDS too: a view
+    // that re-registers with a different card list on the same key
+    // (the carteira wall after a user rename) never repainted the
+    // manager before. Never mid-edit on the same view set.
+    var sig = visibleViews().map(function(key) {
+      return key + ':' + (((_views[key] || {}).cards) || [])
+        .map(function(c) { return c.id; }).join(',');
+    }).join('|');
+    if (sig === _mgrKeys) return;
+    _mgrKeys = sig;
     host.innerHTML = managerHtml();
   }
 
-  // The 🔧 button injection — one per page, grouped with the page's
-  // own controls (the user's placements: company rides the ⭐/💾 slot;
-  // Mercado/Macro/Ferramentas ride the TAB row's far right; Carteira
-  // rides .cart-head-actions).
-  function injectHeaderButton() {
-    if (pageTag() === 'dashboard') return;   // the Painel has its own 🔧
-    var hosts = [];
-    var slot = document.querySelector('.company-watch-slot');
-    var acts = document.querySelector('.cart-head-actions');
-    if (slot) hosts.push(slot);
-    if (acts) hosts.push(acts);
-    // the subtab rows (Mercado/Macro/Ferramentas — every family's own
-    // row gets its button: whichever row is visible carries it)
-    Array.prototype.forEach.call(
-      document.querySelectorAll('.subtab-nav'), function(n) {
-        hosts.push(n);
-      });
-    if (!hosts.length) {
-      var h1 = document.querySelector('.content h1');
-      if (h1 && h1.parentElement) hosts.push(h1.parentElement);
-    }
-    hosts.forEach(function(host) {
-      if (host.querySelector('.pg-manage-btn')) return;
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'icon-btn pg-manage-btn';
-      btn.title = '🔧 Gerenciar Grid — mover, redimensionar e ocultar os KPIs desta página';
-      btn.setAttribute('aria-label', 'Gerenciar Grid');
-      btn.textContent = '🔧';
-      btn.addEventListener('click', openManager);
-      host.appendChild(btn);
-    });
-  }
+  // [v2.2.0.8] THE 🔧 HEADER BUTTONS ARE RETIRED — the user's ask:
+  // “instead of box that opens lets make all 🔧 Gerenciar Grid open
+  // right side bar like ⚙️ Configurações” — the 🧩 Gerenciar Grid tab
+  // in the panel's rail IS the door now (every page, scoped to the
+  // views visible on the current page); the per-page 🔧 injections
+  // (company ⭐/💾 slot, the Carteira actions, the subtab rows) are
+  // gone — the injector itself left with them.
 
   // ── boot ──────────────────────────────────────────────────────────
   function init() {
     _pageKeys = [];
-    injectHeaderButton();
     if (_mo) return;
     if (typeof MutationObserver !== 'undefined') {
       _mo = new MutationObserver(function(muts) {
@@ -13929,9 +14053,20 @@ var PageGrids = (function() {
   }
   var _pgMuts = [];
 
+  // [v2.2.0.8] U9 — the Global reset must be AUTHORITATIVE: the
+  // caller cancels the pending debounced save before the reset PUT,
+  // so an older timer can never write the old layouts back after the
+  // reset landed.
+  function cancelPendingSave() {
+    if (_saveT) { clearTimeout(_saveT); _saveT = null; }
+    _pending = {};
+    _live = null;
+  }
+
   return {
     init: init, kpis: kpis, applyGrid: applyGrid, repaint: invalidate,
-    openManager: openManager, refreshManager: refreshManager,
+    openManager: openManager, renderManager: renderManager,
+    refreshManager: refreshManager, cancelPendingSave: cancelPendingSave,
     invalidate: invalidate, entriesFor: entriesFor, slug: slug,
     visibleViews: visibleViews, loadSettings: loadSettings,
     _views: function() { return _views; },
@@ -14143,7 +14278,15 @@ var CART_VIEW_IDS = { posicoes: 'positions', transacoes: 'txs', caixa: 'caixa',
                        'evolucao-live-mensal': 'perf',
                        // [v2.2.0] the 💸 Taxas subtab (the fee-drag
                        // analyzer's UI — backend shipped at .9).
-                       'evolucao-taxas': 'perf' };
+                       'evolucao-taxas': 'perf',
+                       // [v2.2.0.8] the Proventos subtabs (the user's
+                       // ask: assign URLs to the tabs) — all four open
+                       // the proventos view; readView arms data-provsub.
+                       'proventos': 'proventos',
+                       'proventos-visao': 'proventos',
+                       'proventos-eventos': 'proventos',
+                       'proventos-previsao': 'proventos',
+                       'proventos-sustentabilidade': 'proventos' };
 var CART_VIEW_SLUGS = { positions: 'posicoes', txs: 'transacoes', caixa: 'caixa',
                         proventos: 'proventos', agenda: 'agenda', events: 'eventos',
                         perf: 'evolucao', alloc: 'alocacao' };
@@ -14175,6 +14318,8 @@ function initCarteiraPage() {
     // [v2.1.15.4] the 🔴 LIVE family's own sub-subtab (anual/mensal/
     // diario — the deep link arms it beside the perf sub)
     _liveSub: (root.getAttribute('data-livesub') || ''),
+    // [v2.2.0.8] the proventos deep link's subtab
+    _provSub: (root.getAttribute('data-provsub') || ''),
     fundRows: null,        // [v2.0.9] id → movement row (the edit modal)
     storeError: null,   // [v1.22] degraded-store banner (corrupt file)
     pendingNote: null,  // [v1.22] {text, until} — post-mutation warnings
@@ -14185,6 +14330,9 @@ function initCarteiraPage() {
   // [v2.1.15.4] the LIVE sub-subtab rides the same pattern.
   if (st._perfSub) { st.perfTab = st._perfSub; st._perfSub = ''; }
   if (st._liveSub) { st.liveTab = st._liveSub; st._liveSub = ''; }
+  // [v2.2.0.8] the proventos deep link's subtab (readView stashed it
+  // on the root — the perf precedent)
+  if (st._provSub) { st.provTab = st._provSub; st._provSub = ''; }
 
   function $(id) { return document.getElementById(id); }
 
@@ -14294,6 +14442,15 @@ function initCarteiraPage() {
       root.setAttribute('data-perfsub', 'curva');
     } else if (v === 'evolucao-taxas') {
       root.setAttribute('data-perfsub', 'taxas');
+    } else if (v === 'proventos-eventos') {
+      // [v2.2.0.8] the Proventos subtabs reach the URL too (the
+      // user's ask): the bare proventos (and the proventos-visao
+      // alias) is the Visão geral default; these three arm the sub.
+      root.setAttribute('data-provsub', 'eventos');
+    } else if (v === 'proventos-previsao') {
+      root.setAttribute('data-provsub', 'previsao');
+    } else if (v === 'proventos-sustentabilidade') {
+      root.setAttribute('data-provsub', 'sust');
     } else if (v === 'evolucao-atribuicao') {
       root.setAttribute('data-perfsub', 'attr');
     } else if (v === 'evolucao-diario') {
@@ -14363,6 +14520,15 @@ function initCarteiraPage() {
     if (vseg === 'evolucao-live') { wantPerf = 'live'; wantLive = 'diario'; }
     if (vseg === 'evolucao-live-anual') { wantPerf = 'live'; wantLive = 'anual'; }
     if (vseg === 'evolucao-live-mensal') { wantPerf = 'live'; wantLive = 'mensal'; }
+    // [v2.2.0.8] the Proventos subtabs (visao = the bare proventos
+    // default; the dash slugs arm the sub)
+    var wantProv = null;
+    if (!vseg || vseg === 'proventos' || vseg === 'proventos-visao') {
+      if (vseg) wantProv = 'visao';
+    }
+    if (vseg === 'proventos-eventos') wantProv = 'eventos';
+    if (vseg === 'proventos-previsao') wantProv = 'previsao';
+    if (vseg === 'proventos-sustentabilidade') wantProv = 'sust';
     // the ON-SCREEN selection before the state arms — the repaint
     // decision below compares what the DOM shows vs what the popped
     // URL asks for.
@@ -14390,12 +14556,23 @@ function initCarteiraPage() {
                  prevLive !== wantLive))) {
         loadPerf();
       }
+      // [v2.2.0.8] the proventos twin — a Back/Forward between
+      // …/proventos-eventos and …/proventos-previsao repaints the
+      // sub-tab (the same repaint the perf family owns)
+      else if (vid === 'proventos' && wantProv &&
+               (st.provTab || 'visao') !== wantProv) {
+        st.provTab = wantProv;
+        loadProventos();
+      }
       return;
     }
     _carteiraSilent = true;
     try {
       goto(kind, id);
       if (kind === 'account' && vid !== 'positions') st.view = vid;
+      // [v2.2.0.8] the proventos subtab arms BEFORE the first render
+      if (kind === 'account' && vid === 'proventos' && wantProv)
+        st.provTab = wantProv;
     } finally { _carteiraSilent = false; }
   }
   // The listener is registered ONCE per process; the HANDLER is always the
@@ -14642,10 +14819,25 @@ function initCarteiraPage() {
     }
     box.innerHTML = PageGrids.kpis('carteira:usuarios',
       d.users.map(function(u) {
-        return { id: 'user-' + PageGrids.slug(u.name), label: u.name,
+        return { id: 'user-' + u.id, label: u.name,
                  html: userCard(u),
                  width: 'medium', height: 3 };   // 📊 ticker size
       }));
+  }
+
+  // [v2.2.0.8] the user's ask (the KPI row's own twin of
+  // statCellSigned) — the Lucro KPIs wear the SIGN's own color:
+  // green when positive (NO plus sign — the number reads as-is),
+  // red when negative; the tone rides PageGrids' cardHtml tone span.
+  function signedKpi(label, val, tip) {
+    var s = String(val == null ? '' : val).trim();
+    var k = { label: label,
+              value: s ? s.replace(/^\+/, '') : s, tooltip: tip };
+    if (!s || s === '—') return k;
+    var neg = s.charAt(0) === '-' || s.charAt(0) === '−' ||
+              s.charAt(1) === '-' || s.charAt(1) === '−';
+    k.tone = neg ? 'neg' : 'pos';
+    return k;
   }
 
   function statCell(label, val, tooltip) {
@@ -14721,12 +14913,14 @@ function initCarteiraPage() {
         tooltip: 'Soma das contas deste usuário ao último pregão com cotação' },
       { label: 'Custo (PM)', value: u.cost,
         tooltip: 'Total original — quantidade × preço médio (taxas incluídas)' },
-      { label: 'Lucro não realizado', value: u.profit,
-        tooltip: 'Patrimônio − custo das posições abertas' },
+      // [v2.2.0.8] the user's ask — Lucro não realizado/Lucro realizado
+      // wear the sign's color: green positive (NO plus), red negative
+      signedKpi('Lucro não realizado', u.profit,
+        'Patrimônio − custo das posições abertas'),
       { label: 'Lucro %', value: u.profit_pct,
         tooltip: 'Lucro não realizado sobre o custo' },
-      { label: 'Lucro realizado', value: u.realized,
-        tooltip: 'Vendas já efetuadas: (preço de venda − PM) × quantidade − taxas' },
+      signedKpi('Lucro realizado', u.realized,
+        'Vendas já efetuadas: (preço de venda − PM) × quantidade − taxas'),
     ];
     var html = kpiCardsHtml('carteira:usuario', kpis);
     // the subtab bar — Contas (the default) · IR (the v1.22.2
@@ -14774,7 +14968,7 @@ function initCarteiraPage() {
       } else {
         html += PageGrids.kpis('carteira:contas',
           u.accounts.map(function(a) {
-            return { id: 'acc-' + PageGrids.slug(a.name + (a.broker || '')),
+            return { id: 'acc-' + a.id,
                      label: a.name, html: accountCard(a),
                      width: 'medium', height: 3 };  // 📊 ticker size
           }));
@@ -16173,6 +16367,11 @@ function initCarteiraPage() {
       try { st.mixChart.destroy(); } catch (e) {}
       st.mixChart = null;
     }
+    // [v2.2.0.8] the por ativo donut's twin
+    if (st.tkChart) {
+      try { st.tkChart.destroy(); } catch (e) {}
+      st.tkChart = null;
+    }
     // [v2.0.11] same flight token as loadTxs (openai 1.7): a slow
     // account-A response can no longer overwrite account B's pane.
     var gen = (st.provGen = (st.provGen || 0) + 1);
@@ -16203,6 +16402,10 @@ function initCarteiraPage() {
         try { st.mixChart.destroy(); } catch (e) {}
         st.mixChart = null;
       }
+      if (st.tkChart) {
+        try { st.tkChart.destroy(); } catch (e) {}
+        st.tkChart = null;
+      }
       box.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
       return;
     }
@@ -16212,37 +16415,44 @@ function initCarteiraPage() {
         try { st.mixChart.destroy(); } catch (e) {}
         st.mixChart = null;
       }
+      if (st.tkChart) {
+        try { st.tkChart.destroy(); } catch (e) {}
+        st.tkChart = null;
+      }
       box.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
         '<p>Registre transações para ver os proventos recebidos por posição.</p></div>';
       return;
     }
-    // [v2.1.5] THE SUB-TAB BAR — the Proventos view reads in THREE passes
-    // now (the old single flow stayed the first one, untouched): 📋
-    // Eventos recebidos (por ativo + o mapa ano × mês + a tabela de
-    // eventos — everything the /proventos payload carries), 🔮 Previsão
-    // (the 30/60/90-day cash calendar, off the AGENDA payload's own
-    // forecast block) and 🌱 Sustentabilidade (the payout × lucro × FCO
-    // coverage badges). The active sub-tab rides st.provTab (the
-    // st.provYear precedent — it survives re-renders); a switch re-runs
-    // loadProventos so the active pane's own loader runs with its own
-    // flight token — the same lazy-refetch cadence every view pill
-    // uses. The stashed payload (st.provLast) feeds the client-side
-    // type/month filters without a refetch.
+    // [v2.1.5] THE SUB-TAB BAR — [v2.2.0.8] THE RESTRUCTURE (the
+    // user's ask): the new FIRST tab 📊 Visão geral owns the KPI row,
+    // the two Meta bars (mensal + anual), the TWO donuts (por tipo +
+    // por ativo) and the 🪙 Por ativo table; 📋 Eventos recebidos
+    // keeps only the heatmap + the events table; 🔮 Previsão and 🌱
+    // Sustentabilidade stand as they were. The active sub-tab rides
+    // st.provTab; a switch re-runs loadProventos (the same lazy-refetch
+    // cadence every view pill uses) AND pushes its own URL
+    // (/proventos, /proventos-eventos, /proventos-previsao,
+    // /proventos-sustentabilidade — the deep links arm st.provTab
+    // before the first render; the user's "assign URLs to the tabs").
     st.provLast = j;
-    var tab = st.provTab || 'eventos';
+    var tab = st.provTab || 'visao';
     var pill = function(key, label, tip) {
       return '<button class="cart-pill' + (tab === key ? ' is-active' : '') +
         '" data-provtab="' + key + '" title="' + esc(tip) + '">' + label + '</button>';
     };
     box.innerHTML =
       '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Proventos">' +
+      pill('visao', '📊 Visão geral',
+        'O resumo: KPIs, as metas de renda passiva (mensal e anual), a renda por tipo e por ativo') +
       pill('eventos', '📋 Eventos recebidos',
-        'O que já caiu: por ativo, o mapa ano × mês e cada evento recebido') +
+        'O que já caiu: o mapa ano × mês e cada evento recebido') +
       pill('previsao', '🔮 Previsão',
         'O calendário de recebimentos — janelas de 30/60/90 dias, garantido vs estimado') +
       pill('sust', '🌱 Sustentabilidade',
         'Payout × lucro × FCO de cada ativo em carteira — quem distribui dentro do que ganha') +
       '</div></div>' +
+      '<div id="cart-prov-visao" class="cart-view"' +
+        (tab === 'visao' ? '' : ' hidden') + '></div>' +
       '<div id="cart-prov-eventos" class="cart-view"' +
         (tab === 'eventos' ? '' : ' hidden') + '></div>' +
       '<div id="cart-prov-previsao" class="cart-view"' +
@@ -16251,33 +16461,48 @@ function initCarteiraPage() {
         (tab === 'sust' ? '' : ' hidden') + '></div>';
     box.querySelectorAll('[data-provtab]').forEach(function(b) {
       b.addEventListener('click', function() {
-        if (b.getAttribute('data-provtab') === (st.provTab || 'eventos')) return;
+        if (b.getAttribute('data-provtab') === (st.provTab || 'visao')) return;
         st.provTab = b.getAttribute('data-provtab');
+        pushProvUrl();
         loadProventos();
       });
     });
+    renderProvVisao(j);
     renderProvEventos(j);
     if (tab === 'previsao') loadProvPrevisao();
     if (tab === 'sust') loadProvSust();
   }
 
-  // The first sub-tab's own body — the old single flow, untouched
-  // except for the [v2.1.5] type pills + the heatmap drill-down.
-  function renderProvEventos(j) {
-    var pane = $('cart-prov-eventos');
+  // [v2.2.0.8] THE PROVENTOS SUBTAB'S OWN URL — the same deep-link
+  // contract the conta views + the evolucao subtabs own: the pill
+  // pushes, the back/forward walk repops.
+  var PROV_SUB_SLUGS = { visao: 'proventos', eventos: 'proventos-eventos',
+                          previsao: 'proventos-previsao',
+                          sust: 'proventos-sustentabilidade' };
+  function pushProvUrl() {
+    if (st.level.kind !== 'account') return;
+    var s = PROV_SUB_SLUGS[st.provTab || 'visao'] || 'proventos';
+    var url = levelUrl(st.level) + '/' + s;
+    if (location.pathname === url) return;
+    try {
+      history.pushState({ webuiNav: 'self' }, '', url + location.search);
+    } catch (err) { /* noop */ }
+  }
+
+  // [v2.2.0.8] THE VISÃO GERAL PANE — the restructure's new first
+  // read: the KPI row, the 🎯 Meta mensal + the new 🎯 Meta anual
+  // bars, the TWO named donuts (renda por tipo + renda por ativo,
+  // side by side) and the 🪙 Por ativo table.
+  function renderProvVisao(j) {
+    var pane = $('cart-prov-visao');
     if (!pane) return;
     var html = kpiCardsHtml('carteira:proventos', j.kpis);
-    // [v2.1.10] THE PASSIVE-INCOME GOAL BAR (roadmap, ~90% reuse): the
-    // server computes the read (12m monthly average ÷ the user's goal,
-    // settings key portfolio.income_goal); the bar carries the progress
-    // and the KPI beside it names the numbers.
-    // [v2.2.0.2] THE GOAL IS PER-SCOPE + the bar's own ✏️: the value
-    // lives in portfolio.income_goal_map {scope: R$/mês} (the user:
-    // "that is per account on carteira, not global config") and the
-    // pencil writes THIS scope's key right where the bar reads — an
-    // unset scope renders the bar in its "define a meta" state instead
-    // of disappearing. The "no ritmo de" YTD pace twin (mistral's
-    // proposal 2) rides the caption.
+    // ── 🎯 Meta mensal + 🎯 Meta anual (the two progress bars) ──
+    // [v2.2.0.2] the goal is PER-SCOPE (portfolio.income_goal_map,
+    // the ✏️ writes THIS scope's key); [v2.2.0.8] the bar pair —
+    // MENSAL (the 12m monthly average vs the monthly goal) + ANUAL
+    // (the YTD vs its OWN goal, portfolio.income_goal_year_map), the
+    // user: "another goal value".
     if (j.income_goal) {
       var ig = j.income_goal;
       var hasGoal = ig.goal > 0;
@@ -16286,41 +16511,62 @@ function initCarteiraPage() {
         'últimos 12 meses (' + valEsc(ig.avg_br) + ') rumo à meta de ' +
         (hasGoal ? valEsc(ig.goal_br) + '/mês' : '— (não definida)') +
         ' — o ✏️ edita a meta DESTE escopo (conta ou usuário).">' +
-        '<div class="prov-goal-head"><span>🎯 Meta de renda passiva</span>' +
+        '<div class="prov-goal-head"><span>🎯 Meta mensal renda passiva</span>' +
         '<span class="prov-goal-read">' + valEsc(ig.avg_br) + ' de ' +
         (hasGoal ? valEsc(ig.goal_br) + '/mês · ' + valEsc(ig.pct_br)
                  : '—/mês') + '</span>' +
         '<button class="cart-icon-btn" data-goal-edit="1" ' +
-          'title="Definir a meta deste escopo (R$/mês)">✏️</button></div>' +
+          'title="Definir a meta mensal deste escopo (R$/mês)">✏️</button></div>' +
         '<div class="prov-goal-bar" role="progressbar" aria-valuemin="0" ' +
         'aria-valuemax="100" aria-valuenow="' + pctFill + '"' +
-        ' aria-label="Progresso da meta de renda passiva">' +
+        ' aria-label="Progresso da meta mensal de renda passiva">' +
         '<div class="prov-goal-fill' + (ig.pct >= 100 ? ' is-done' : '') +
         '" style="width:' + pctFill + '%"></div></div>' +
         '<div class="prov-goal-pace">📈 No ritmo de ' + valEsc(ig.pace_br) +
           '/mês — YTD ' + valEsc(ig.ytd_br) + ' em ' + ig.months_elapsed +
           (ig.months_elapsed === 1 ? ' mês' : ' meses') + ' neste ano.</div>' +
         '</div>';
+      // the ANUAL twin — YTD vs its own goal
+      var hasYear = (ig.goal_year || 0) > 0;
+      var yFill = Math.max(0, Math.min(100, ig.ytd_pct || 0));
+      html += '<div class="prov-goal" title="O recebido NESTE ano (YTD ' +
+        valEsc(ig.ytd_br) + ') rumo à meta anual de ' +
+        (hasYear ? valEsc(ig.goal_year_br) : '— (não definida)') +
+        ' — o ✏️ edita a meta DESTE escopo.">' +
+        '<div class="prov-goal-head"><span>🎯 Meta anual renda passiva</span>' +
+        '<span class="prov-goal-read">' + valEsc(ig.ytd_br) + ' de ' +
+        (hasYear ? valEsc(ig.goal_year_br) + ' · ' + valEsc(ig.ytd_pct_br)
+                 : '—') + '</span>' +
+        '<button class="cart-icon-btn" data-goal-edit-year="1" ' +
+          'title="Definir a meta anual deste escopo (R$/ano)">✏️</button></div>' +
+        '<div class="prov-goal-bar" role="progressbar" aria-valuemin="0" ' +
+        'aria-valuemax="100" aria-valuenow="' + yFill + '"' +
+        ' aria-label="Progresso da meta anual de renda passiva">' +
+        '<div class="prov-goal-fill' + (ig.ytd_pct >= 100 ? ' is-done' : '') +
+        '" style="width:' + yFill + '%"></div></div>' +
+        '</div>';
     }
-    // [v2.2.0.2] THE INCOME MIX DONUT (mistral's v2.1.11 proposal 1 —
-    // the roadmap item): the last 12 months' receipts by type, once,
-    // beside the Meta bar — "cash that is return of capital stops
-    // reading as income" (the restituição rider is the honest
-    // labeling half of the question).
+    // ── the donut row: 🍩 Renda por tipo + 🍩 Renda por ativo ──
+    // [v2.2.0.8] both donuts live side by side with their own names
+    // (the user's ask: the chart AND the table get names), the type
+    // donut moved from the old eventos pane, the por ativo donut is
+    // NEW (income_mix.by_ticker).
+    var MIX_COLORS = { div: '#F9CEA2', jcp: '#ECA6A6', rest: '#FFD96B',
+                       rend: '#DCB1C4', atm: '#BFB3DA', outros: '#CCD5E1' };
+    var MIX_NAMES = { div: 'Dividendos', jcp: 'JCP', rest: 'Restituição',
+                      rend: 'Rendimento', atm: 'At. monetária',
+                      outros: 'Outros' };
     if (j.income_mix && j.income_mix.by_type &&
-        Object.keys(j.income_mix.by_type).length > 1) {
+        Object.keys(j.income_mix.by_type).length) {
       var im = j.income_mix;
-      var MIX_COLORS = { div: '#F9CEA2', jcp: '#ECA6A6',
-                         rest: '#FFD96B', rend: '#DCB1C4',
-                         atm: '#BFB3DA', outros: '#CCD5E1' };
-      var MIX_NAMES = { div: 'Dividendos', jcp: 'JCP', rest: 'Restituição',
-                        rend: 'Rendimento', atm: 'At. monetária',
-                        outros: 'Outros' };
+      html += '<div class="prov-mix-row">';
+      // 🍩 Renda por tipo (12m) — the name rides its own header
       var keys = Object.keys(im.by_type);
       html += '<div class="prov-mix" title="A composição da renda recebida ' +
         'nos últimos 12 meses por tipo — dos quais R$ ' +
         (im.rest_br ? valEsc(im.rest_br) : '0,00') +
         ' em restituição de capital (retorno DE capital, não renda).">' +
+        '<div class="cart-sec-head prov-mix-title"><h3>🍩 Renda por tipo (12m)</h3></div>' +
         '<div class="prov-mix-chart"><canvas id="prov-mix-chart" ' +
           'width="120" height="120" aria-label="Composição da renda por tipo"></canvas></div>' +
         '<ul class="prov-mix-legend">' +
@@ -16335,7 +16581,25 @@ function initCarteiraPage() {
           valEsc(im.rest_br) + ' em restituição de capital — retorno ' +
           'DE capital, não renda.</li>' : '') +
         '</ul></div>';
+      // 🍩 Renda por ativo (12m) — the por ativo donut
+      if (im.by_ticker && Object.keys(im.by_ticker).length) {
+        html += '<div class="prov-mix" title="A renda recebida nos ' +
+          'últimos 12 meses por ativo — quem pagou o quê.">' +
+          '<div class="cart-sec-head prov-mix-title"><h3>🍩 Renda por ativo (12m)</h3></div>' +
+          '<div class="prov-mix-chart"><canvas id="prov-tk-chart" ' +
+            'width="120" height="120" aria-label="Renda por ativo"></canvas></div>' +
+          '<ul class="prov-mix-legend">' +
+          Object.keys(im.by_ticker).map(function(tk) {
+            var t = im.by_ticker[tk];
+            return '<li><span class="prov-mix-dot prov-mix-dot-tk"></span>' +
+              tkPillHtml(tk) + ' <b>' +
+              valEsc(String(t.pct).replace('.', ',')) + '%</b>' +
+              ' <span class="muted">(' + valEsc(t.br) + ')</span></li>';
+          }).join('') + '</ul></div>';
+      }
+      html += '</div>';
     }
+    // ── 🪙 Por ativo (the table, moved from the old eventos pane) ──
     if ((j.by_ticker || []).length) {
       html += '<div class="cart-sec-head"><h3>🪙 Por ativo</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
@@ -16343,14 +16607,7 @@ function initCarteiraPage() {
         '<th class="th-num">Qtd atual</th><th class="th-num">PM</th>' +
         '<th class="th-num">Recebido</th><th class="th-num">A receber</th>' +
         '<th class="th-num" title="Yield sobre o custo — total recebido ÷ custo atual">YOC</th>' +
-        // [v2.0.19] DY 12m (the roadmap's ask): proventos recebidos nos
-        // últimos 12 meses ÷ o preço ATUAL — the buy-more/skip number
-        // (YOC lê o custo; DY lê o preço; a divergência é o sinal).
         '<th class="th-num" title="Dividend yield 12m — recebido nos últimos 12 meses ÷ preço atual">DY 12m</th>' +
-        // [v2.0.11] th-num (the user's report): the Período header was
-        // left-aligned while its data cells ride the generic
-        // ``.val-table td:last-child`` right-align — the column read
-        // diagonally off its data.
         '<th class="th-num">Período</th></tr></thead><tbody>' +
         j.by_ticker.map(function(r) {
           return '<tr>' +
@@ -16375,6 +16632,144 @@ function initCarteiraPage() {
         'as fontes <b>dividendos</b> e <b>ddm-dividends</b> na página ' +
         'Sincronização se faltar histórico.</p></div>';
     }
+    pane.innerHTML = html;
+    // [v2.2.0.2] THE GOAL'S OWN ✏️ (mensal) — writes THIS scope's key
+    // in portfolio.income_goal_map, then refetches so both bars
+    // repaint from the store. [v2.2.0.8] the ANUAL ✏️ twin writes
+    // income_goal_year_map.
+    function goalPrompt(kind) {
+      var ig2 = (j.income_goal || {});
+      var year = kind === 'year';
+      var cur = year
+        ? (ig2.goal_year > 0 ? String(ig2.goal_year).replace('.', ',') : '')
+        : (ig2.goal > 0 ? String(ig2.goal).replace('.', ',') : '');
+      var v = window.prompt(year
+        ? 'Meta ANUAL de renda passiva deste escopo (R$/ano)' +
+          ' — o ✏️ deixa vazio para apagar:'
+        : 'Meta mensal de renda passiva deste escopo (R$/mês)' +
+          ' — o ✏️ deixa vazio para apagar:', cur);
+      if (v === null) return null;          // cancelled
+      return parseFloat(String(v).replace(/\./g, '').replace(',', '.')
+        .replace(/[^0-9.-]/g, ''));
+    }
+    function saveGoalMap(mapKey, num, scopeKey) {
+      fetch('/api/webui/settings?_t=' + Date.now())
+        .then(function(r) { return r.json(); })
+        .then(function(sj) {
+          var map = sj && sj.values && sj.values[mapKey];
+          map = (map && typeof map === 'object')
+            ? JSON.parse(JSON.stringify(map)) : {};
+          if (isNaN(num) || num <= 0) delete map[scopeKey];
+          else map[scopeKey] = num;
+          var put = {};
+          put[mapKey] = map;
+          return fetch('/api/webui/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(put)
+          });
+        })
+        .then(function(r) { return r.json(); })
+        .then(function(res) {
+          if (res && res.errors && res.errors[mapKey]) {
+            alert('Erro: ' + res.errors[mapKey]);
+            return;
+          }
+          loadProventos();
+        })
+        .catch(function() { loadProventos(); });
+    }
+    var goalBtn = pane.querySelector('[data-goal-edit]');
+    if (goalBtn) goalBtn.addEventListener('click', function() {
+      var ig2 = (j.income_goal || {});
+      var num = goalPrompt('month');
+      if (num === null) return;
+      saveGoalMap('portfolio.income_goal_map', num, ig2.scope || 'all');
+    });
+    var goalYearBtn = pane.querySelector('[data-goal-edit-year]');
+    if (goalYearBtn) goalYearBtn.addEventListener('click', function() {
+      var ig2 = (j.income_goal || {});
+      var num = goalPrompt('year');
+      if (num === null) return;
+      saveGoalMap('portfolio.income_goal_year_map', num, ig2.scope || 'all');
+    });
+    // [v2.2.0.2] mount the income-mix doughnut + [v2.2.0.8] the por
+    // ativo doughnut (the canvases only exist when they rendered)
+    var mixCv = pane.querySelector('#prov-mix-chart');
+    if (mixCv && typeof Chart !== 'undefined' && j.income_mix) {
+      var im2 = j.income_mix;
+      var MIX_COLORS2 = { div: '#F9CEA2', jcp: '#ECA6A6', rest: '#FFD96B',
+                         rend: '#DCB1C4', atm: '#BFB3DA', outros: '#CCD5E1' };
+      var keys2 = Object.keys(im2.by_type || {});
+      if (keys2.length) {
+        if (st.mixChart) { try { st.mixChart.destroy(); } catch (e) {} }
+        st.mixChart = new Chart(mixCv, {
+          type: 'doughnut',
+          data: {
+            labels: keys2,
+            datasets: [{
+              data: keys2.map(function(k) { return im2.by_type[k]; }),
+              backgroundColor: keys2.map(function(k) {
+                return MIX_COLORS2[k] || '#CCD5E1';
+              }),
+              borderWidth: 1,
+            }],
+          },
+          options: {
+            cutout: '62%',
+            plugins: { legend: { display: false },
+                       tooltip: { enabled: true } },
+            animation: false,
+            responsive: false,
+          },
+        });
+      }
+    }
+    var tkCv = pane.querySelector('#prov-tk-chart');
+    if (tkCv && typeof Chart !== 'undefined' && j.income_mix &&
+        j.income_mix.by_ticker) {
+      var tkKeys = Object.keys(j.income_mix.by_ticker);
+      if (tkKeys.length) {
+        if (st.tkChart) { try { st.tkChart.destroy(); } catch (e) {} }
+        st.tkChart = new Chart(tkCv, {
+          type: 'doughnut',
+          data: {
+            labels: tkKeys,
+            datasets: [{
+              data: tkKeys.map(function(k) {
+                return j.income_mix.by_ticker[k].v;
+              }),
+              // the theme's own brand ramp — one hue, the intensity
+              // walks the rank (the type donut's multi-pastel reads
+              // categories; this one reads ONE measure)
+              backgroundColor: tkKeys.map(function(k, i) {
+                return 'color-mix(in srgb, var(--color-brand) ' +
+                  Math.max(30, 86 - i * 8) + '%, #c9c2b8)';
+              }),
+              borderWidth: 1,
+            }],
+          },
+          options: {
+            cutout: '62%',
+            plugins: { legend: { display: false },
+                       tooltip: { enabled: true } },
+            animation: false,
+            responsive: false,
+          },
+        });
+      }
+    }
+  }
+
+  // The 📋 Eventos recebidos pane — [v2.2.0.8] THE RESTRUCTURE: the
+  // KPI row, the Meta bars, the donuts and the 🪙 Por ativo table
+  // moved to the 📊 Visão geral pane (renderProvVisao); what stays
+  // here is what the tab's own name promises — the type pills, the
+  // 🔥 ano × mês heatmap and the events table.
+  function renderProvEventos(j) {
+    var pane = $('cart-prov-eventos');
+    if (!pane) return;
+    var html = '';
     // [v2.1.5] TYPE PILLS — "Todos · Dividendo · JCP · Rendimento ·
     // Restituição" (type_keys div/jcp/rend/rest; at_monetaria exists
     // in the palette but the roadmap keeps the four + Todos). They
@@ -16524,77 +16919,6 @@ function initCarteiraPage() {
         '</ul>';
     }
     pane.innerHTML = html;
-    // [v2.2.0.2] THE GOAL'S OWN ✏️ — writes THIS scope's key in
-    // portfolio.income_goal_map (the user's "per account on carteira,
-    // not global config" ask), then refetches the view so the bar,
-    // the pace read and the KPI all repaint from the store.
-    var goalBtn = pane.querySelector('[data-goal-edit]');
-    if (goalBtn) goalBtn.addEventListener('click', function() {
-      var ig2 = (j.income_goal || {});
-      var cur = ig2.goal > 0 ? String(ig2.goal).replace('.', ',') : '';
-      var v = window.prompt('Meta de renda passiva deste escopo (R$/mês)' +
-        ' — o ✏️ deixa vazio para apagar:', cur);
-      if (v === null) return;              // cancelled
-      var num = parseFloat(String(v).replace(/\./g, '').replace(',', '.')
-        .replace(/[^0-9.-]/g, ''));
-      var scopeKey = ig2.scope || 'all';
-      fetch('/api/webui/settings?_t=' + Date.now())
-        .then(function(r) { return r.json(); })
-        .then(function(sj) {
-          // the flat values map carries the hidden keys too (the UI
-          // sections skip them — the values are the storage truth)
-          var map = sj && sj.values &&
-            sj.values['portfolio.income_goal_map'];
-          map = (map && typeof map === 'object')
-            ? JSON.parse(JSON.stringify(map)) : {};
-          if (isNaN(num) || num <= 0) delete map[scopeKey];
-          else map[scopeKey] = num;
-          return fetch('/api/webui/settings', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ 'portfolio.income_goal_map': map })
-          });
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(res) {
-          if (res && res.errors && res.errors['portfolio.income_goal_map']) {
-            alert('Erro: ' + res.errors['portfolio.income_goal_map']);
-            return;
-          }
-          loadProventos();
-        })
-        .catch(function() { loadProventos(); });
-    });
-    // [v2.2.0.2] mount the income-mix doughnut (the canvas only
-    // exists when the mix rendered)
-    var mixCv = pane.querySelector('#prov-mix-chart');
-    if (mixCv && typeof Chart !== 'undefined' && j.income_mix) {
-      var im2 = j.income_mix;
-      var MIX_COLORS2 = { div: '#F9CEA2', jcp: '#ECA6A6', rest: '#FFD96B',
-                         rend: '#DCB1C4', atm: '#BFB3DA', outros: '#CCD5E1' };
-      var keys2 = Object.keys(im2.by_type || {});
-      if (st.mixChart) { try { st.mixChart.destroy(); } catch (e) {} }
-      st.mixChart = new Chart(mixCv, {
-        type: 'doughnut',
-        data: {
-          labels: keys2,
-          datasets: [{
-            data: keys2.map(function(k) { return im2.by_type[k]; }),
-            backgroundColor: keys2.map(function(k) {
-              return MIX_COLORS2[k] || '#CCD5E1';
-            }),
-            borderWidth: 1,
-          }],
-        },
-        options: {
-          cutout: '62%',
-          plugins: { legend: { display: false },
-                     tooltip: { enabled: true } },
-          animation: false,
-          responsive: false,
-        },
-      });
-    }
     var yearSel = $('prov-year-sel');
     if (yearSel) yearSel.addEventListener('change', function() {
       st.provYear = yearSel.value || '';
@@ -17403,8 +17727,10 @@ function initCarteiraPage() {
     });
   }
 
-  // The aporte/retirada modal — the tx modal's own pattern (account
-  // select, BR date mask, cents-fill money, field errors, undo toast).
+  // The aporte/retirada form — [v2.2.0.8] a PANEL SECTION now (the
+  // user's ask: the ➕ Movimentação box opens in the right side bar,
+  // never a modal). The fields/masks/errors live on; the section's
+  // wrapper keeps the cart-fund-modal id so every $() lookup answers.
   function openFundModal(fundId) {
     st.editFund = fundId || null;
     // [v2.0.11] a recurrence edit rides this modal too — every FRESH
@@ -17440,8 +17766,11 @@ function initCarteiraPage() {
     // block (an existing movement never becomes a rule from here).
     resetRepeatFields('cart-fund', !!f);
     fieldErrs(m, {});
-    $('cart-fund-msg').textContent = '';
-    m.showModal();
+    var msg = $('cart-fund-msg');
+    if (msg) msg.textContent = '';
+    // [v2.2.0.8] the PANEL door — the section opens like ⚙️ (the
+    // form itself lives in base.html's sp-sec-mov)
+    if (typeof window.__spOpen === 'function') window.__spOpen('mov');
     if (!f) $('cart-fund-amount').focus();
   }
 
@@ -17472,7 +17801,8 @@ function initCarteiraPage() {
         $('cart-fund-msg').textContent = (res.j && res.j._error) || '';
         return;
       }
-      m.close();
+      // [v2.2.0.8] the panel section closes (the old dialog's close)
+      if (typeof window.__spClose === 'function') window.__spClose();
       showUndoToast(res.j && res.j.undo_label, res.j && res.j.undo_token);
       reload();
     }).catch(function() {
@@ -17530,7 +17860,8 @@ function initCarteiraPage() {
         $('cart-fund-msg').textContent = (res.j && res.j._error) || '';
         return;
       }
-      m.close();
+      // [v2.2.0.8] the panel section closes (the old dialog's close)
+      if (typeof window.__spClose === 'function') window.__spClose();
       if (st.editRec) {
         st.editRec = null;
         st.pendingNote = { text: '🔁 Agendamento atualizado — ' +
@@ -21794,8 +22125,17 @@ function loadAlloc() {
       switchView(el.getAttribute('data-view'));
       if (!_carteiraSilent && st.level.kind === 'account' &&
           location.pathname !== viewUrl(st.view)) {
+        // [v2.2.0.8] the proventos view's URL carries its SUBTAB (the
+        // last-chosen sub survives the reload — the deep-link the
+        // prov pills push, kept honest when the view pill itself is
+        // the door)
+        var _vu = viewUrl(st.view);
+        if (st.view === 'proventos') {
+          _vu = levelUrl(st.level) + '/' +
+            (PROV_SUB_SLUGS[st.provTab || 'visao'] || 'proventos');
+        }
         try { history.pushState({ webuiNav: 'self' }, '',
-                                viewUrl(st.view) + location.search); }
+                                _vu + location.search); }
         catch (err) { /* noop */ }
       }
       return;
@@ -21871,8 +22211,30 @@ function loadAlloc() {
   $('cart-user-modal').querySelector('[data-save]').addEventListener('click', saveUser);
   $('cart-account-modal').querySelector('[data-save]').addEventListener('click', saveAccount);
   $('cart-tx-modal').querySelector('[data-save]').addEventListener('click', saveTx);
-  // [v2.0.9] the aporte/retirada modal rides the same wiring.
-  $('cart-fund-modal').querySelector('[data-save]').addEventListener('click', saveFund);
+  // [v2.2.0.8] the aporte/retirada form is a PANEL SECTION now (not
+  // a dialog — the generic dialog wiring above no longer covers it):
+  // the 💾 saves, the cancel closes the drawer, and Enter NEVER
+  // submits the form (a reload would wipe the page state).
+  var _fundPanel = $('cart-fund-modal');
+  if (_fundPanel) {
+    // the RAIL's own ➕ button fills the form too (a direct rail click
+    // never left the account select empty — openFundModal is the ONE
+    // populate path)
+    var _movBtn = document.getElementById('sp-tab-mov');
+    if (_movBtn) _movBtn.addEventListener('click', function() {
+      openFundModal();
+    });
+    _fundPanel.querySelector('[data-save]').addEventListener('click', saveFund);
+    _fundPanel.querySelectorAll('[data-close]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        if (typeof window.__spClose === 'function') window.__spClose();
+      });
+    });
+    var _fundForm = _fundPanel.querySelector('form');
+    if (_fundForm) _fundForm.addEventListener('submit', function(e) {
+      e.preventDefault();
+    });
+  }
   // [fix 2] the 🗑️ confirmation's OK runs the stored action
   $('cart-confirm-ok').addEventListener('click', function() {
     var cb = confirmAction;
@@ -21930,7 +22292,10 @@ function loadAlloc() {
   // event, so the mask, the position context and the price autofetch all
   // react like a typed date. showPicker() throws when unsupported (older
   // browsers / no user gesture) — the fallback focuses + clicks the input.
-  root.querySelectorAll('.cart-date-btn').forEach(function(btn) {
+  // [v2.2.0.8] document-level — the Movimentação form's date buttons
+  // live OUTSIDE #carteira-root (the side panel), so the root-scoped
+  // query missed them (the calendar button did nothing).
+  document.querySelectorAll('.cart-date-btn').forEach(function(btn) {
     var textId = btn.getAttribute('data-for');
     var textEl = $(textId);
     var pick = $(textId + '-pick');

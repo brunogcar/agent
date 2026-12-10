@@ -321,11 +321,25 @@ class TestV2207UiPins:
         # U1 — the render boundary translates zero-based → CSS lines
         assert "(p.row + 1) + ' / span '" in self.JS
         assert "(p.col + 1) + ' / span '" in self.JS
-        assert "gridRow = (p.row + 1)" not in self.JS.replace(
-            "(p.row + 1) + ' / span '", "")  # no raw zero-based write left
-        # the LIVE drag preview + the cancel restore
-        assert "_drag.snapshot" in self.JS
+        # [v2.2.0.8] deepseek 2 — the ABSENCE check that actually
+        # answers the question: no raw zero-based p.row/p.col CSS write
+        # survives anywhere (the old replace-then-literal was a
+        # tautology — a differently-phrased raw write passed it).
+        import re
+        stripped = self.JS.replace("(p.row + 1) + ' / span '", "") \
+                           .replace("(p.col + 1) + ' / span '", "")
+        assert not re.search(
+            r"grid(Row|Column)\s*=\s*p\.(row|col)\b", stripped)
+        # ONE translated write (applyGrid) serves the apply AND the
+        # _live preview path now — the dragover repaint goes through
+        # applyGrid, never its own gridRow write.
+        assert self.JS.count("(p.row + 1)") >= 1
+        # the LIVE drag preview ([v2.2.0.8] via _live — a COPY, never a
+        # direct _layouts write) + the drop commits through the gate
+        assert "_live = { key: _drag.key, entries: entries }" in self.JS
+        assert "_live = { key: _rs.key, entries: _rs.entries }" in self.JS
         assert "_drag.dropped = true" in self.JS
+        assert "setEntries(d.key, entries)" in self.JS
         # U4 — the pitch counts the gap
         assert "ROW_H + GAP" in self.JS
         # U3 — the load gate (pending until the settings GET lands)
