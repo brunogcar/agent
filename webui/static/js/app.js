@@ -568,6 +568,16 @@ function _syncSubActive(root, attr, want) {
     root.querySelectorAll('.subtab-nav a.subtab-btn, nav a.subtab-btn'),
     function(a) {
       var on = (a.getAttribute(attr) || '') === want;
+      // [v2.2.0.11] THE ALSO LIST — a pill may stay active for MORE
+      // than its own sub (the macro's "Expectativas Focus" main pill
+      // owns the whole focus* family: data-nav-also="focus_selic,
+      // focus_cambio,focus" keeps it lit while any inner sub rides).
+      if (!on) {
+        var also = (a.getAttribute('data-nav-also') || '').split(',');
+        for (var i = 0; i < also.length; i++) {
+          if (also[i] === want) { on = true; break; }
+        }
+      }
       a.classList.toggle('active', on);
       a.setAttribute('aria-selected', on ? 'true' : 'false');   // [v2.0.6] a11y
     });
@@ -7554,6 +7564,14 @@ function initSidePanel() {
       // null signature)
       if (sec === 'grids' && typeof PageGrids !== 'undefined' &&
           PageGrids.refreshManager) PageGrids.refreshManager();
+      // [v2.2.0.11] openai P1-1 — the ⭐ assets body's own re-open
+      // twin: the observados/cadastro state (st.watchlist/tickers)
+      // can be stale from the LAST page's boot — a backup restore or
+      // a directory reload while the drawer was closed left the old
+      // HTML. The render is idempotent (fresh read + fresh binds).
+      if (sec === 'assets' &&
+          typeof window.__cartManageRender === 'function')
+        window.__cartManageRender();
       if (sec === 'global' && booted.global
           && bootGlobalSection._rev !== (window.__settingsRev || 0)
           && bootGlobalSection._refresh) bootGlobalSection._refresh();
@@ -7580,6 +7598,12 @@ function initSidePanel() {
     // (the same staleness the re-open branch above fixes)
     if (sec === 'grids' && booted.grids && typeof PageGrids !== 'undefined' &&
         PageGrids.refreshManager) PageGrids.refreshManager();
+    // [v2.2.0.11] openai P1-1 — the assets twin: switching TO the
+    // section after the first boot re-renders (the boot's data may
+    // have moved under it — the same-refresh contract grids owns).
+    if (sec === 'assets' && booted.assets &&
+        typeof window.__cartManageRender === 'function')
+      window.__cartManageRender();
     // [v2.2.0.4] openai F6 — the STALE check on (re)activation: another
     // surface saved since this section last loaded (the revision
     // bumped) — refetch now, PRESERVING unsaved edits (the panel and
@@ -9720,9 +9744,26 @@ function initTickerPage() {
   if (!root || root._booted) return;
   root._booted = true;
 
-  var st = { family: (root.getAttribute('data-family') || 'acoes'),
-             gens: {}, fam: {}, loaded: {},
-             sortKey: 'volume', sortDir: -1, listing: null, cards: null };
+  // [v2.2.0.11] openai P1-3 — THE FAMILY STATE SURVIVES NAVIGATION: the
+  // no-reload tab swap destroys #ticker-root wholesale, and every
+  // re-boot built a FRESH st (the user's page/filter/sort per family —
+  // and the shared sort — all reset the moment they left the tab and
+  // came back). The state object rides window now: a re-boot reuses
+  // the same st (the per-family rows + pages + filters + the shared
+  // sort), only the per-boot FLIGHT TOKENS reset (the panes are fresh
+  // DOM — an old token would never match a new pane anyway). The
+  // family itself re-reads the deep link the route shipped (the pill
+  // the user clicked owns the family), falling back to the SURVIVING
+  // family when the route carries none.
+  var _survived = window.__tickerPageState || null;
+  var st = { family: (root.getAttribute('data-family')
+                      || (_survived ? _survived.family : 'acoes')),
+             gens: {}, fam: (_survived ? _survived.fam : {}),
+             loaded: (_survived ? _survived.loaded : {}),
+             sortKey: (_survived ? _survived.sortKey : 'volume'),
+             sortDir: (_survived ? _survived.sortDir : -1),
+             listing: null, cards: null };
+  window.__tickerPageState = st;
   var FAMILIES = ['acoes', 'bdr', 'etf', 'fii'];
   // [v2.2.0.10] THE LISTING'S PER-FAMILY STATE (the eager-load fix):
   // with the four panes loading in parallel, the page/filter/rows set
@@ -9742,8 +9783,15 @@ function initTickerPage() {
   // N side-by-side column SETS (each set its own compact table — a
   // different slice of the page), so ~4× the rows read per screen;
   // under 900px the single full table stands (the sets grid hides).
-  var SETS = 4;               // column sets on desktop
-  var PER_PAGE = SETS * 25;   // rows per page (100 — shared with the mobile table)
+  // [v2.2.0.11] THE FIVE-SET TAKE (the user's follow-up: "add name to
+  // the sets of columns, make 5 sets of columns, make those sets like
+  // a table — defined borders, not the black page background"): FIVE
+  // sets now, each set a NAMED bordered card (its own position-range
+  // header: "Nº 1–25") and each set's table carries the Nome column
+  // (Ticker · Nome · Cotação · Var % — the company name was the whole
+  // point of the ask). PER_PAGE rides 5 × 25 = 125 rows.
+  var SETS = 5;               // column sets on desktop
+  var PER_PAGE = SETS * 25;   // rows per page (125 — shared with the mobile table)
   // The listing header's sort keys → the payload row's RAW field (the
   // *_br formatted strings are display-only; "9,99" must never sort
   // above "10,00").
@@ -9801,42 +9849,57 @@ function initTickerPage() {
   }
 
   // [v2.2.0.10] ONE COMPACT SET of the multi-set listing — Ticker ·
-  // Cotação · Var % (the quote's essentials; Nome/Volume stay on the
-  // single full table the narrow screens render). The headers carry
-  // the SAME data-tk-sort attrs, so a click on any set's column sorts
+  // Cotação · Var % (the quote's essentials). The headers carry the
+  // SAME data-tk-sort attrs, so a click on any set's column sorts
   // the whole listing and every set re-slices.
-  function tkSetHtml(family, rows) {
-    var h = '<table class="val-table cart-table ticker-set-table">' +
+  // [v2.2.0.11] THE NOME COLUMN JOINS (the user's ask: "add name to
+  // the sets of columns") — the company name ellipsizes in its own
+  // cell (title carries the full read).
+  function tkSetHtml(family, rows, from, to) {
+    var h = '<div class="ticker-set-card">' +
+      '<div class="ticker-set-name">Nº ' + from + '–' + to + '</div>' +
+      '<table class="val-table cart-table ticker-set-table">' +
       '<thead><tr>' +
       '<th data-tk-sort="ticker" data-tk-family="' + family + '">Ticker' + tkArrow('ticker') + '</th>' +
+      '<th data-tk-sort="name" data-tk-family="' + family + '">Nome' + tkArrow('name') + '</th>' +
       '<th class="th-num" data-tk-sort="close" data-tk-family="' + family + '">Cotação' + tkArrow('close') + '</th>' +
       '<th class="th-num" data-tk-sort="variation" data-tk-family="' + family + '">Var %' + tkArrow('variation') + '</th>' +
       '</tr></thead><tbody>';
     if (!rows.length) {
-      h += '<tr><td colspan="3"><span class="muted">—</span></td></tr>';
+      h += '<tr><td colspan="4"><span class="muted">—</span></td></tr>';
     } else {
       rows.forEach(function(r) {
         h += '<tr>' +
             '<td><a href="/webui/company/' + encodeURIComponent(r.ticker) + '" title="' + valEsc(r.name || '') + '">' +
               tkPillHtml(r.ticker) + '</a></td>' +
+            '<td class="ticker-set-name-cell" title="' + valEsc(r.name || '') + '">' + valEsc(r.name || '') + '</td>' +
             '<td class="val-val">' + valEsc(r.close_br) + '</td>' +
             '<td class="val-val">' + tkVarHtml(r.variation_br) + '</td>' +
             '</tr>';
       });
     }
-    return h + '</tbody></table>';
+    return h + '</tbody></table></div>';
   }
 
   // [v2.2.0.10] THE SETS GRID — the page's slice split across N
   // side-by-side tables (each set its own vertical band of the slice).
+  // [v2.2.0.11] each set rides its own named bordered card (the
+  // position range header names the set: "Nº 1–25").
   function tkSetsHtml(family) {
     var rows = tkSortedRows(tkFilteredRows(family));
     var fs = famState(family);
     var slice = rows.slice((fs.page - 1) * PER_PAGE, fs.page * PER_PAGE);
     var perSet = Math.ceil(PER_PAGE / SETS);
+    var first = (fs.page - 1) * PER_PAGE;
     var h = '<div class="ticker-list-sets">';
     for (var s = 0; s < SETS; s++) {
-      h += tkSetHtml(family, slice.slice(s * perSet, (s + 1) * perSet));
+      // the header reads the set's NOMINAL range (an empty tail set
+      // still names the band it would hold — the honest slice math
+      // stays in the rows themselves).
+      var from = first + s * perSet + 1;
+      var to = first + (s + 1) * perSet;
+      h += tkSetHtml(family, slice.slice(s * perSet, (s + 1) * perSet),
+                     from, to);
     }
     return h + '</div>';
   }
@@ -10100,6 +10163,12 @@ function initTickerPage() {
     var ctgy = val('ticker-s-ctgy');
     var sgmt = val('ticker-s-sgmt');
     if (!q && !mkt && !ctgy && !sgmt) {
+      // [v2.2.0.11] openai P1-2 — an EMPTY submit invalidates any
+      // outstanding search (the early return used to leave an in-flight
+      // older query's generation current, so its late landing painted
+      // over this "🔎 Busque acima" prompt — the prompt was supposed to
+      // own the pane). Bumping the token retires the stale flight.
+      ++searchGen;
       // the service's own rule: an empty query never dumps the ~169K
       // instrument catalog — ask first, then receive.
       box.innerHTML = '<div class="cart-empty"><h3>🔎 Busque acima</h3>' +
@@ -14280,7 +14349,23 @@ var PageGrids = (function() {
   // ── persistence — the U3 load gate ─────────────────────────────────
   function saveNow() {
     _saveT = null;
-    if (_layouts == null || _loadFailed || _resetting) return;   // never a partial overwrite — and never a pre-reset write
+    // [v2.2.0.11] G4 — THE RE-ARM DURING A RESET (the deepseek review:
+    // a save whose timer fires while `_resetting` is up used to die
+    // silently — the queued mutations lived in _pending but never
+    // persisted if no further edit re-armed the timer). The reset's
+    // own refresh GET (or its catch) always clears `_resetting`, so a
+    // bounded re-arm keeps the pending save alive until the store is
+    // authoritative again — never an infinite spin (a reset that
+    // never settles leaves the parked edits un-saved exactly as
+    // before, after `_resetRearms` gives up).
+    if (_resetting) {
+      if (_resetRearms < 25) {   // ~10s at the 400ms cadence
+        _resetRearms++;
+        _saveT = setTimeout(saveNow, 400);
+      }
+      return;
+    }
+    if (_layouts == null || _loadFailed) return;   // never a partial overwrite
     // [v2.2.0.9] G4 — the body is a SNAPSHOT built at QUEUE time (a
     // later _layouts must never ride this write — building it inside
     // the .then would ship whatever _layouts holds by THEN, not by
@@ -14319,8 +14404,12 @@ var PageGrids = (function() {
   // [v2.2.0.10] G4 — the failed-save counter (see saveNow): bounded
   // retries, reset by every successful write and every fresh edit.
   var _saveFails = 0;
+  // [v2.2.0.11] G4 — the reset-parked save's own re-arm counter (see
+  // saveNow's resetting branch).
+  var _resetRearms = 0;
   function scheduleSave() {
     if (_saveT) clearTimeout(_saveT);
+    _resetRearms = 0;   // a fresh edit owns a fresh re-arm budget
     _saveT = setTimeout(saveNow, 400);
   }
   // [v2.2.0.9] G2 — setEntries(key, entries, dirtyIds, whole): the
@@ -15008,6 +15097,21 @@ var PageGrids = (function() {
   // until the refresh GET repopulates `_layouts` from the server's
   // now-authoritative (empty) store.
   function resetLayouts(done, fail) {
+    // [v2.2.0.11] G4 — THE FAILURE SNAPSHOT (the openai review's P1:
+    // a failed reset left `_layouts = {}` — the wipe had already run,
+    // so the client carried an empty map that a later save could
+    // persist as a destructive partial reset). The pre-reset map is
+    // snapshotted FIRST; the catch path RESTORES it and re-applies
+    // every grid, so a failed reset is a no-op instead of a wipe.
+    var _preReset = null;
+    if (_layouts && typeof _layouts === 'object') {
+      _preReset = {};
+      for (var _k in _layouts) {
+        if (Object.prototype.hasOwnProperty.call(_layouts, _k)) {
+          _preReset[_k] = JSON.parse(JSON.stringify(_layouts[_k]));
+        }
+      }
+    }
     cancelPendingSave();
     _resetting = true;
     _layouts = {};       // the stale snapshot dies with the reset — no resurrection window
@@ -15028,10 +15132,21 @@ var PageGrids = (function() {
         if (done) done();
       });
     }).catch(function() {
-      // the PUT failed — the reset never became authoritative: drop
-      // the resetting park (the in-memory map stays as it was) so
-      // later edits still save; the caller's fail() reports it.
+      // the PUT failed — the reset never became authoritative. The
+      // pre-reset snapshot comes BACK (the empty-map hole the review
+      // named): the grids re-apply, the parked mutations (queued in
+      // _pending during the window) stay queued, and later edits
+      // save against the restored state instead of persisting a
+      // destructive empty layout.
       _resetting = false;
+      if (_preReset) {
+        _layouts = _preReset;
+      }
+      Array.prototype.forEach.call(
+        document.querySelectorAll('.pg-grid'), function(g) {
+          applyGrid(g);
+        });
+      refreshManager();
       if (fail) fail();
     });
   }
@@ -15707,12 +15822,14 @@ function initCarteiraPage() {
     }
     // [v2.2.0.10] THE ⚆ GERENCIAR RETIREMENT (the user's ask: "add a
     // new icon, a more detailed specific name, and add to the right
-    // sidebar") — the old ⚆ modal now lives in the panel's ⭐
+    // sidebar") — the old ⚆ modal now lives in the panel's 🔎
     // Observados & Cadastro section (base.html sp-sec-assets); the
     // button opens the drawer on it. The name says WHAT it manages:
     // the ⭐ observados, the 📇 cadastro, 🔔 alertas e o 💾 backup.
+    // [v2.2.0.11] the icon is 🔎 (the user's ask — the ⭐ stays the
+    // Painel's own starred-accounts mark).
     html += '<button class="cart-btn" data-act="manage" ' +
-            'title="⭐ Tickers observados, 📇 cadastro, 🔔 alertas e 💾 backup da carteira">⭐ Observados &amp; Cadastro</button>';
+            'title="🔎 Observados (⭐), 📇 cadastro, 🔔 alertas e 💾 backup da carteira">🔎 Observados &amp; Cadastro</button>';
     // [v2.2.0.10] THE 🔄 TWIN — text added ("Recarregar") and the ghost
     // chrome dropped for the SAME outline the other header buttons
     // ride (the user's ask: "add text Recarregar, make outline like the
@@ -17573,15 +17690,21 @@ function initCarteiraPage() {
         '<div class="cart-sec-head prov-mix-title"><h3>🍩 Renda por tipo (12m)</h3></div>' +
         // [v2.2.0.9] THE LEGEND ON TOP (the user's ask: "make legend
         // with just the items on top, instead of list on the side") —
-        // the legend renders BEFORE the chart wearing the -top twin
-        // and each item is JUST the dot + name; the % / R$ reads the
-        // old side list carried ride the slice's own tooltip now
-        // ("75,8% (R$ 3.784,84)"). The ⚠️ restituição note stays in
-        // the row (it wraps when it must).
+        // the legend renders BEFORE the chart wearing the -top twin.
+        // [v2.2.0.11] THE READ IS BACK IN THE LEGEND (the user's report:
+        // "data in the ring charts are 0% () while it should display
+        // like 11,8% (R$ 590,56)") — the % + R$ reads ride the legend
+        // item BESIDE the dot + name again (the hover tooltip keeps
+        // its own read; the legend now carries it without hovering).
+        // The pct read formats pt-BR (11,8) with the R$ from
+        // by_type_br (brl2 — the R$ comes included).
         '<ul class="prov-mix-legend prov-mix-legend-top">' +
         keys.map(function(k) {
+          var kp = (im.pct && im.pct[k] != null) ? String(im.pct[k]).replace('.', ',') : '—';
+          var kb = (im.by_type_br && im.by_type_br[k]) || '—';
           return '<li><span class="prov-mix-dot" style="background:' +
-            MIX_COLORS[k] + '"></span>' + valEsc(MIX_NAMES[k] || k) + '</li>';
+            MIX_COLORS[k] + '"></span>' + valEsc(MIX_NAMES[k] || k) +
+            ' <span class="prov-mix-read">' + kp + '% (' + valEsc(kb) + ')</span></li>';
         }).join('') +
         (im.rest_br ? '<li class="prov-mix-rest">⚠️ dos quais R$ ' +
           valEsc(im.rest_br) + ' em restituição de capital — retorno ' +
@@ -17603,12 +17726,17 @@ function initCarteiraPage() {
         html += '<div class="prov-mix" title="A renda recebida nos ' +
           'últimos 12 meses por ativo — quem pagou o quê.">' +
           '<div class="cart-sec-head prov-mix-title"><h3>🍩 Renda por ativo (12m)</h3></div>' +
-          // [v2.2.0.9] the -top legend twin (dot + ticker only — the
-          // % / R$ reads ride the slice tooltip: "11,8% (R$ 590,56)")
+          // [v2.2.0.11] the read twin — each legend item carries its
+          // own "11,8% (R$ 590,56)" beside the dot + ticker (the
+          // user's report; the tooltip keeps its hover read).
           '<ul class="prov-mix-legend prov-mix-legend-top">' +
           Object.keys(im.by_ticker).map(function(tk, i) {
+            var t = im.by_ticker[tk] || {};
+            var tp = t.pct != null ? String(t.pct).replace('.', ',') : '—';
             return '<li><span class="prov-mix-dot" style="background:' +
-              tkPal[i] + '"></span>' + tkPillHtml(tk) + '</li>';
+              tkPal[i] + '"></span>' + tkPillHtml(tk) +
+              ' <span class="prov-mix-read">' + tp + '% (' +
+              valEsc(t.br || '—') + ')</span></li>';
           }).join('') + '</ul>' +
           '<div class="prov-mix-chart"><canvas id="prov-tk-chart" ' +
             'width="120" height="120" aria-label="Renda por ativo"></canvas></div>' +
@@ -20326,11 +20454,19 @@ function initCarteiraPage() {
     // (factually wrong — there IS one observation); now a single
     // point renders, with the point radius grown so it reads alone.
     if ((series.labels || []).length >= 1) {
-      html += '<div class="cart-sec-head"><h3>' + head + '</h3></div>' +
-        // [v2.1.15.7] +50% taller (the user's ask — 300px → 450px):
-        // the LIVE family's own modifier class (the shared .cart-chart-
-        // box stays 300px for the Curva/planilha charts).
-        '<div class="cart-chart-box cart-chart-box--live"><canvas id="cart-live-' + which + '-chart" height="225"></canvas></div>';
+      // [v2.2.0.11] THE COMPANY CHART STYLE (the user's ask: "make
+      // charts have style as the company chart — chart name inside the
+      // box, clear background, no need for period selection"): the
+      // bare .cart-chart-box (the PAGE background bled through it —
+      // the "black box" the user reported) retired for the live
+      // family; the title rides INSIDE the .chart-section card (the
+      // same .chart-header/.reg-title contract the company + macro
+      // charts own), the box wearing the card surface. No range bar —
+      // the pane owns its window (the year/the month).
+      html += '<div class="chart-section live-chart-section">' +
+        '<div class="chart-header"><div class="reg-title">' + head + '</div></div>' +
+        '<div class="chart-container live-chart-container"><canvas id="cart-live-' + which + '-chart" height="225"></canvas></div>' +
+        '</div>';
     } else {
       html += '<div class="cart-empty"><p>' +
         (which === 'anual'
@@ -20558,9 +20694,12 @@ function initCarteiraPage() {
     if (((j.chart || {}).labels || []).length > 1) {
       // [v2.1.15.5] the emote the user asked to improve — ⚡ reads
       // the intraday energy (the 🔴 retires with the LIVE dot).
-      html += '<div class="cart-sec-head"><h3>⚡ Ganho do dia — carteira × IBOV × S&P 500</h3></div>' +
-        // [v2.1.15.7] +50% taller — the LIVE family's own modifier.
-        '<div class="cart-chart-box cart-chart-box--live"><canvas id="cart-perf-diario-chart" height="210"></canvas></div>';
+      // [v2.2.0.11] the company chart style — title inside the card,
+      // the card surface behind it (the bare box bled the page bg).
+      html += '<div class="chart-section live-chart-section">' +
+        '<div class="chart-header"><div class="reg-title">⚡ Ganho do dia — carteira × IBOV × S&P 500</div></div>' +
+        '<div class="chart-container live-chart-container"><canvas id="cart-perf-diario-chart" height="210"></canvas></div>' +
+        '</div>';
     }
     html += '<ul class="cart-notes-list">' +
       (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
@@ -22914,6 +23053,16 @@ function loadAlloc() {
   function renderManage() {
     var box = $('cart-manage-body');
     var html = '';
+
+    // [v2.2.0.11] openai/deepseek — THE RAIL-BEFORE-DATA HONESTY: the
+    // section can open BEFORE the directory GET lands (the panel's
+    // ensureSection fires at drawer-open; st.watchlist/tickers are the
+    // BOOT's own state). A null st.dir rendered "Nenhum ticker
+    // observado" — a false empty indistinguishable from "nothing
+    // watched". The loading state says what is actually happening.
+    if (st.dir === null) {
+      html += '<p class="cart-muted">⏳ Carregando observados e cadastro…</p>';
+    }
 
     // ⭐ Tickers observados
     html += '<section class="cart-manage-sec"><h4>⭐ Tickers observados no Painel</h4>' +

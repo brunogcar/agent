@@ -37,7 +37,7 @@ renders through the SAME generic renderer as the company tabs
 #}
 <div class="page-macro tab-macro" x-data="{ subtab: '{{ macro_sub or 'overview' }}' }" data-subtab="{{ macro_sub or 'overview' }}">
   <div class="macro-header">
-    <h1>{{ t("nav.macro") }}</h1>
+    <h1>🌎 {{ t("nav.macro") }}</h1>
     <p class="macro-subtitle">
       Indicadores macroeconômicos do Banco Central — Selic, IPCA, câmbio,
       atividade e expectativas Focus. Fontes: BCB SGS + Focus. Janelas de
@@ -65,21 +65,40 @@ renders through the SAME generic renderer as the company tabs
     <a class="subtab-btn{{ ' active' if macro_sub == 'retorno_real' else '' }}"
        data-nav-sub="retorno_real"
        href="/webui/macro/retorno-real">Retorno Real</a>
-    {# [v2.2.0.10] THE FOCUS SPLIT (the user's ask) — three pills
-       where "Expectativas Focus" rode; the legacy pane keeps its
-       deep-link (no pill points at it). #}
-    <a class="subtab-btn{{ ' active' if macro_sub == 'focus_ipca' else '' }}"
+    {# [v2.2.0.10] THE FOCUS SPLIT; [v2.2.0.11] RESTRUCTURED (the
+       user's follow-up: the three Focus pills belong INSIDE the
+       Expectativas Focus subtab, not at the main level) — ONE main
+       pill again, carrying its own INNER subtab bar below (Focus IPCA /
+       Focus Selic / Focus Câmbio). The main pill stays active for every
+       focus* sub (data-nav-also); the legacy trio pane keeps its deep
+       link (/webui/macro/expectativas-focus). #}
+    <a class="subtab-btn{{ ' active' if (macro_sub or 'overview').startswith('focus') else '' }}"
        data-nav-sub="focus_ipca"
-       href="/webui/macro/focus-ipca">Focus IPCA</a>
-    <a class="subtab-btn{{ ' active' if macro_sub == 'focus_selic' else '' }}"
-       data-nav-sub="focus_selic"
-       href="/webui/macro/focus-selic">Focus Selic</a>
-    <a class="subtab-btn{{ ' active' if macro_sub == 'focus_cambio' else '' }}"
-       data-nav-sub="focus_cambio"
-       href="/webui/macro/focus-cambio">Focus Câmbio</a>
+       data-nav-also="focus_selic,focus_cambio,focus"
+       href="/webui/macro/focus-ipca">Expectativas Focus</a>
     <a class="subtab-btn{{ ' active' if macro_sub == 'curva' else '' }}"
        data-nav-sub="curva"
        href="/webui/macro/curva-de-juros">Curva de Juros</a>
+  </nav>
+
+  {# ── [v2.2.0.11] THE FOCUS INNER BAR — the three sub-subtabs INSIDE
+     the Expectativas Focus subtab (the user's ask: "i asked to create
+     3 new subtabs inside old subtab expectativas-focus, not add to
+     main subtab"). The bar rides under the main nav and shows only
+     on a focus* subtab (the same x-show contract the panes own; the
+     server-side style hides it pre-boot when landing elsewhere). #}
+  <nav class="subtab-nav macro-subtab-nav macro-focus-subnav"
+       aria-label="Sub-abas do Expectativas Focus"
+       x-show="['focus','focus_ipca','focus_selic','focus_cambio'].includes(subtab)"{{ ' style="display: none;"' if not (macro_sub or '').startswith('focus') else '' }}>
+    <a class="subtab-btn{{ ' active' if macro_sub == 'focus_ipca' else '' }}"
+       data-nav-sub="focus_ipca"
+       href="/webui/macro/focus-ipca" title="As expectativas de mercado para o IPCA — mediana, mínimos e máximos">Focus IPCA</a>
+    <a class="subtab-btn{{ ' active' if macro_sub == 'focus_selic' else '' }}"
+       data-nav-sub="focus_selic"
+       href="/webui/macro/focus-selic" title="As expectativas de mercado para a Selic — mediana, mínimos e máximos">Focus Selic</a>
+    <a class="subtab-btn{{ ' active' if macro_sub == 'focus_cambio' else '' }}"
+       data-nav-sub="focus_cambio"
+       href="/webui/macro/focus-cambio" title="As expectativas de mercado para o câmbio — mediana, mínimos e máximos">Focus Câmbio</a>
   </nav>
 
   {# ── Visão Geral (loads on page open — see initApp) ── #}

@@ -18,7 +18,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 import pytest
 
-from tests.webui.conftest import _fake_events, _fake_prices, _seed, _tx
+from tests.webui.conftest import REPO, _fake_events, _fake_prices, _seed, _tx
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -268,8 +268,9 @@ def test_proventos_monthly_bars_match_the_received_card(svc, monkeypatch):
 def test_proventos_12m_window_survives_feb_29():
     """The 12m window builder uses timedelta (the old .replace(year=-1)
     crashed the WHOLE Proventos view on Feb 29 — minimax's P1)."""
-    src = open("webui/services/portfolio_provents.py",
-               encoding="utf-8").read()
+    with open("webui/services/portfolio_provents.py",
+              encoding="utf-8") as _fh:
+        src = _fh.read()
     assert "timedelta(days=365)).isoformat()" in src
     assert ".replace(year=date.today().year - 1)" not in src
 
@@ -1392,3 +1393,190 @@ class TestV2115Projection12mStatus:
         # February stays pattern (nothing lands there)
         assert monthly[f"02/{y:04d}"]["status"] == "pattern"
         assert monthly[f"02/{y:04d}"]["base_br"] == "R$ 0,00"
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the review-3 round's proventos Visão geral refactor + income-goal payload
+# (was tests/webui/test_v2208_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ── the proventos refactor: Visão geral + the URLs ───────────────────────
+
+class TestV2208ProventosVisao:
+    JS = (REPO / "webui" / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+    ROUTES = (REPO / "webui" / "routes" / "pages.py"
+              ).read_text(encoding="utf-8")
+
+    def test_the_visao_geral_first_tab(self):
+        """The restructure: 📊 Visão geral (the KPIs, the two Meta
+        bars, the two donuts, the por ativo table) is the FIRST tab;
+        📋 Eventos recebidos keeps the heatmap + events table."""
+        assert "pill('visao', '📊 Visão geral'," in self.JS
+        assert "var tab = st.provTab || 'visao';" in self.JS
+        assert "function renderProvVisao(j) {" in self.JS
+        # the KPI row renders in the VISÃO pane
+        assert "$('cart-prov-visao')" in self.JS
+
+    def test_the_meta_mensal_and_anual_bars(self):
+        """The bar pair: 🎯 Meta mensal renda passiva (renamed) + 🎯
+        Meta anual renda passiva (its OWN goal — the user: "another
+        goal value")."""
+        assert "🎯 Meta mensal renda passiva" in self.JS
+        assert "🎯 Meta anual renda passiva" in self.JS
+        assert "data-goal-edit-year=" in self.JS
+        assert "income_goal_year_map" in self.JS
+
+    def test_the_pace_is_ytd_over_12(self):
+        """The user's correction: "No ritmo de R$ 4.483,07/mês — YTD
+        R$ 4.483,07 em 12 meses" printed the SAME number twice — the
+        pace line's own number is the year's monthly AVERAGE
+        (YTD ÷ 12), not the annualized YTD/months×12."""
+        src = (REPO / "webui" / "services" / "portfolio_provents.py"
+               ).read_text(encoding="utf-8")
+        assert "_pace = _ytd / 12.0" in src
+        assert "_ytd / _months_elapsed * 12.0" not in src
+
+    def test_the_por_ativo_donut(self):
+        """The donut pair: 🍩 Renda por tipo + 🍩 Renda por ativo side
+        by side, both named (the chart AND the table get names)."""
+        assert "🍩 Renda por tipo (12m)" in self.JS
+        assert "🍩 Renda por ativo (12m)" in self.JS
+        assert 'id="prov-tk-chart"' in self.JS
+        assert "prov-mix-row" in self.JS
+        css = (REPO / "webui" / "static" / "css" / "app.css"
+               ).read_text(encoding="utf-8")
+        assert ".prov-mix-row" in css
+
+    def test_the_proventos_subtab_urls(self):
+        """The user's ask: assign URLs to the tabs — client slugs +
+        server slugs + the pill's pushState + the deep-link arming."""
+        assert "var PROV_SUB_SLUGS = { visao: 'proventos'" in self.JS
+        assert "function pushProvUrl() {" in self.JS
+        assert "'proventos-eventos': 'proventos'," in self.JS
+        assert "'proventos-sustentabilidade': 'proventos' };" in self.JS
+        assert "root.setAttribute('data-provsub', 'eventos');" in self.JS
+        assert '"proventos-eventos": "proventos:eventos",' in self.ROUTES
+        assert '"proventos-sustentabilidade": "proventos:sust",' \
+            in self.ROUTES
+        assert '"proventos-previsao": "proventos:previsao",' in self.ROUTES
+
+    def test_the_meta_kpi_is_retired(self):
+        """The KPI card that repeated the bar's own number is gone —
+        the bars carry the read."""
+        src = (REPO / "webui" / "services" / "portfolio_provents.py"
+               ).read_text(encoding="utf-8")
+        assert '"Meta de renda passiva"' not in src
+
+    def test_income_mix_carries_by_ticker(self):
+        src = (REPO / "webui" / "services" / "portfolio_provents.py"
+               ).read_text(encoding="utf-8")
+        assert '"by_ticker": _by_ticker_payload(),' in src
+
+
+class TestV2208IncomeGoalPayload:
+    """The annual goal + the pace correction ride the payload."""
+
+    def test_goal_year_and_pace_ride_the_payload(self):
+        src = (REPO / "webui" / "services" / "portfolio_provents.py"
+               ).read_text(encoding="utf-8")
+        assert '"goal_year": _goal_year,' in src
+        assert '"ytd_pct": (round(_ytd_pct, 1) if _ytd_pct is not None' \
+            in src
+        assert '_goal_for("portfolio.income_goal_year_map",' in src
+        # the settings schema ships the annual keys
+        settings = (REPO / "webui" / "services" / "settings.py"
+                    ).read_text(encoding="utf-8")
+        assert '"portfolio.income_goal_year_map"' in settings
+        assert '"portfolio.income_goal_year"' in settings
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the race-fences round's proventos Visão geral (goal row, legends, palette, save honesty)
+# (was tests/webui/test_v2209_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ── the proventos Visão geral: goal row, legends, palette, save honesty ──
+
+class TestV2209ProventosVisao:
+    JS = (REPO / "webui" / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+    CSS = (REPO / "webui" / "static" / "css" / "app.css"
+           ).read_text(encoding="utf-8")
+
+    def test_the_goal_row_wraps_both_bars(self):
+        """The user's ask — the two 🎯 bars side by side, not one on
+        top of the other: the mensal + the anual wrap in ONE
+        .prov-goal-row grid."""
+        assert "html += '<div class=\"prov-goal-row\">';" in self.JS
+        assert "html += '</div>';" in self.JS   # the row's own close
+        assert ".prov-goal-row {" in self.CSS
+        assert ".prov-goal-row .prov-goal { margin: 0; }" in self.CSS
+        # stacking under 900px
+        assert "@media (max-width: 900px) { .prov-goal-row { " \
+               "grid-template-columns: 1fr; } }" in self.CSS
+
+    def test_both_legends_moved_on_top(self):
+        """The legends render BEFORE the chart wearing the -top twin
+        (the user's ask: legend with just the items on top, not the
+        list on the side)."""
+        legend_top = "'<ul class=\"prov-mix-legend prov-mix-legend-top\">'"
+        assert self.JS.count(legend_top) == 2   # by-type + by-ticker
+        # the legend markup precedes the chart markup in BOTH builders
+        assert "prov-mix-legend-top\"></li>' +" not in self.JS   # never last
+        assert '<div class="prov-mix-chart"><canvas id="prov-mix-chart"' in self.JS
+        assert '<div class="prov-mix-chart"><canvas id="prov-tk-chart"' in self.JS
+        assert ".prov-mix-legend-top {" in self.CSS
+        assert ".prov-mix-legend-top li { display: inline-flex;" in self.CSS
+        # the chart comes AFTER the legend in both panes
+        by_type = self.JS.split("🍩 Renda por tipo (12m)</h3></div>'")[1] \
+                          .split("'</div>';")[0]
+        assert by_type.index("prov-mix-legend-top") < by_type.index("prov-mix-chart")
+        by_tk = self.JS.split("🍩 Renda por ativo (12m)</h3></div>'")[1] \
+                       .split("'</div>';")[0]
+        assert by_tk.index("prov-mix-legend-top") < by_tk.index("prov-mix-chart")
+
+    def test_the_legend_items_carry_the_read(self):
+        """[v2.2.0.11] A legend item is the dot + the name + its OWN
+        "11,8% (R$ 590,56)" read (the user's report: the ring charts'
+        data read 0% () — the % / R$ rides the legend beside the
+        tooltip now, no hover needed)."""
+        assert "class=\"prov-mix-read\">" in self.JS
+        assert "kp + '% (' + valEsc(kb)" in self.JS
+        assert "tp + '% (' +" in self.JS
+        assert ".prov-mix-read {" in self.CSS
+
+    def test_the_por_ativo_donut_wears_the_pie_palette(self):
+        """The user's ask — each ticker has its own color on the ring:
+        the legend dots AND the chart's backgroundColor ride
+        _pieColors."""
+        assert "var tkPal = _pieColors(" \
+               "Object.keys(im.by_ticker).length);" in self.JS
+        assert "backgroundColor: _pieColors(tkKeys.length)," in self.JS
+
+    def test_the_tooltip_slice_read(self):
+        """The slice's own tooltip carries the % + the BRL — the
+        "88,3% (R$ 715,23)" shape (brl2 ships the R$ included)."""
+        assert "'% (' + br + ')'" in self.JS
+        assert "'% (' + (t.br || '') + ')'" in self.JS
+
+    def test_the_goal_save_is_honest(self):
+        """G7 — both fetches check r.ok; the save fails whenever
+        ok !== true OR res.errors is a non-empty object (whatever the
+        key — the latched-store block answers errors._), a failure
+        ALERTS the first message, and only a true success refetches."""
+        save = self.JS.split("function saveGoalMap(")[1] \
+                      .split(".catch(function(err) {")[0]
+        assert save.count("if (!r.ok) throw new Error('HTTP ' + r.status);") == 2
+        assert "if (!res || res.ok !== true ||" in save
+        assert "(res.errors && Object.keys(res.errors).length)) {" in save
+        assert "alert('Erro ao salvar a meta: ' + msg);" in save
+        # the failure path alerts — never a silent repaint
+        tail = self.JS.split("function saveGoalMap(")[1] \
+                      .split("var goalBtn")[0]
+        assert "alert('Erro ao salvar a meta: ' +" in tail
+        assert "loadProventos();" in save  # only the true success

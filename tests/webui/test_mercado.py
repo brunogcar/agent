@@ -2373,3 +2373,342 @@ def test_proventos_period_badges(monkeypatch):
     assert "janelas diferentes" in nat["tooltip"]
     # empty agenda → no badge (nothing to name)
     assert dmod._period_kpi([], "x") is None
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the side-panel + light-ramp + dias-scale round's mercado half (options heat + fluxo asks)
+# (was tests/webui/test_v2203_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# A⑦ — THE DIAS SCALE (the uploaded dias.png, read rule-by-rule)
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestDiasScale:
+    """The posições' Dias column — the Google-Sheets conditional format
+    rules from the user's screenshot, read via OCR ("Value is between
+    N and M…") + pixel sampling of each rule's own swatch. The exact
+    18-band scale, pinned to the byte."""
+
+    def test_the_18_exact_hexes_in_band_order(self):
+        from webui.services.options import _DIAS_STEPS
+        assert _DIAS_STEPS == (
+            (1, "#CC0000"), (2, "#E06666"), (5, "#EA9999"),
+            (10, "#F4CCCC"), (15, "#F1C232"), (20, "#FFE599"),
+            (25, "#FFE599"), (30, "#FFF2CC"), (40, "#D9EAD3"),
+            (50, "#B6D7A8"), (60, "#93C47D"), (70, "#6AA84F"),
+            (80, "#38761D"), (100, "#274E13"), (200, "#9FC5E8"),
+            (300, "#6FA8DC"), (400, "#3D85C6"), (10 ** 9, "#073763"),
+        )
+
+    def test_band_boundaries_pick_their_own_color(self):
+        from webui.services.options import _dias_cell
+        # one probe per band: the boundary itself, the middle, the
+        # next band's start minus 1 (a 400 → navy not blue; a 401 is
+        # STILL #3D85C6's band until... no — 401 > 400 → navy? no:
+        # the sheet's LAST rule is >400; a 450 lands the navy).
+        probes = [
+            (0, "#CC0000"), (1, "#CC0000"), (1.5, "#E06666"), (2, "#E06666"),
+            (3, "#EA9999"), (5, "#EA9999"), (7, "#F4CCCC"), (10, "#F4CCCC"),
+            (12, "#F1C232"), (15, "#F1C232"), (17, "#FFE599"), (20, "#FFE599"),
+            (22, "#FFE599"), (25, "#FFE599"), (28, "#FFF2CC"), (30, "#FFF2CC"),
+            (35, "#D9EAD3"), (40, "#D9EAD3"), (45, "#B6D7A8"), (50, "#B6D7A8"),
+            (55, "#93C47D"), (60, "#93C47D"), (65, "#6AA84F"), (70, "#6AA84F"),
+            (75, "#38761D"), (80, "#38761D"), (90, "#274E13"), (100, "#274E13"),
+            (150, "#9FC5E8"), (200, "#9FC5E8"), (250, "#6FA8DC"), (300, "#6FA8DC"),
+            (350, "#3D85C6"), (400, "#3D85C6"), (450, "#073763"),
+            (999999, "#073763"),
+        ]
+        for d, want in probes:
+            cell = _dias_cell(d)
+            assert cell["heat"]["bg"] == want, (d, cell["heat"]["bg"], want)
+
+    def test_non_numeric_day_stays_the_plain_dash(self):
+        from webui.services.options import _dias_cell
+        assert _dias_cell(None) == "-"
+        # the cell shape a renderer consumes: text + tooltip + heat
+        cell = _dias_cell(12)
+        assert cell["text"] == "12"
+        assert "vencendo" in cell["tooltip"]
+        assert cell["heat"]["color"]  # the WCAG flip answered
+
+    def test_the_text_flip_on_the_dark_anchors(self):
+        from webui.services.options import _heat_text
+        # the sheet's own text colors: white on the saturated bands
+        assert _heat_text("#CC0000") == "#ffffff"
+        assert _heat_text("#073763") == "#ffffff"
+        assert _heat_text("#274E13") == "#ffffff"
+        assert _heat_text("#38761D") == "#ffffff"
+        # dark on the pale bands
+        assert _heat_text("#F4CCCC") == "#1f2937"
+        assert _heat_text("#FFE599") == "#1f2937"
+        assert _heat_text("#D9EAD3") == "#1f2937"
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# A④ — the P/C Ratio traffic light
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestPCRatioTrafficLight:
+    """> 1 verde (puts), = 1 amarelo, < 1 vermelho (calls) — the user's
+    discrete three-color ask on the Últimas Observações table."""
+
+    def test_the_three_states(self):
+        from webui.services.options import _pc_ratio_cell
+        assert _pc_ratio_cell(1.35)["cls"] == "val-pos"
+        assert _pc_ratio_cell(0.72)["cls"] == "val-neg"
+        assert _pc_ratio_cell(1.0)["cls"] == "val-warn"
+        # a hair off 1 is its own side (floats, not string equality)
+        assert _pc_ratio_cell(1.0000001)["cls"] == "val-pos"
+        assert _pc_ratio_cell(0.9999999)["cls"] == "val-neg"
+
+    def test_missing_ratio_stays_the_dash(self):
+        from webui.services.options import _pc_ratio_cell
+        assert _pc_ratio_cell(None) == "-"
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# A⑤⑦ — the LIGHT ramp (light red 1 / yellow / light green 1)
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestLightRamp:
+    """The user's SECOND Google-Sheets palette (the cadeia's Volume
+    financeiro + the posições' OI): light red 1 #F4CCCC → yellow
+    #FFD966 → light green 1 #D9EAD3 — the same machinery, its own
+    anchors, its own tooltip names, its own cell formatter."""
+
+    def test_the_light_anchors(self):
+        from webui.services.options import (_HEAT_L_MIN, _HEAT_L_MED,
+                                            _HEAT_L_MAX, _heat_bg)
+        ramp = (_HEAT_L_MIN, _HEAT_L_MED, _HEAT_L_MAX)
+        assert _heat_bg(1, 1, 5, 10, ramp=ramp) == "#f4cccc"
+        assert _heat_bg(10, 1, 5, 10, ramp=ramp) == "#d9ead3"
+        # a flat column reads as its own median — the LIGHT yellow
+        assert _heat_bg(7, 7, 7, 7, ramp=ramp) == "#ffd966"
+
+    def test_the_light_interior(self):
+        from webui.services.options import (_HEAT_L_MIN, _HEAT_L_MED,
+                                            _HEAT_L_MAX, _heat_bg)
+        ramp = (_HEAT_L_MIN, _HEAT_L_MED, _HEAT_L_MAX)
+        # red→yellow on the low half: 3 of the way up the 1→5 band
+        mid = _heat_bg(3.4, 1, 5, 10, ramp=ramp)
+        assert mid.startswith("#f") and mid != "#f4cccc" and mid != "#ffd966"
+
+    def test_the_column_carries_its_own_names_and_fmt(self):
+        """_heat_column(ramp=…, names=…, fmt=format_brl) — the cadeia's
+        volume tooltip reads R$, not the integer vocabulary."""
+        from webui.services.options import (_heat_column, _HEAT_L_MIN,
+                                            _HEAT_L_MED, _HEAT_L_MAX,
+                                            _heat_text)
+        rows = [["x", "-"], ["y", "-"], ["z", "-"]]
+        values = [100.0, 200.0, 300.0]
+        _heat_column(rows, values, 1, "Volume financeiro",
+                     ramp=(_HEAT_L_MIN, _HEAT_L_MED, _HEAT_L_MAX),
+                     names=("vermelho claro", "amarelo",
+                            "verde claro"),
+                     fmt=lambda v: "R$ " + str(int(v)))
+        tt = rows[0][1]["tooltip"]
+        assert "R$ 100" in tt and "R$ 300" in tt
+        assert "vermelho claro = menor" in tt
+        assert "verde claro = maior" in tt
+        assert rows[0][1]["heat"]["bg"] == "#f4cccc"
+        assert rows[2][1]["heat"]["bg"] == "#d9ead3"
+        assert rows[1][1]["heat"]["color"] == _heat_text(
+            rows[1][1]["heat"]["bg"])
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# A④⑥ — the collapsible tables + the Últimas Observações heat
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestCollapsibleTables:
+    """Últimas Observações (④) + Volume por Strike — Detalhe (⑥) ride
+    the server's ``collapsed`` flag — the val-collapse treatment the
+    CSS ships (the same one the red-flags explain table wears)."""
+
+    def test_the_static_collapse_css_pins(self):
+        with open("webui/static/css/app.css", encoding="utf-8") as _fh:
+            base = _fh.read()
+        # the v2.2.0.3 residual-scrollbar kill (A①②): the collapsed
+        # table's width subtracts its own two side margins
+        assert "width: calc(100% - (2 * var(--space-3)));" in base
+        # the panel's own styles (B)
+        assert ".side-panel {" in base
+        assert ".sp-nav-btn" in base
+        assert ".sp-subsec" in base
+
+    @staticmethod
+    def _patch_engines(monkeypatch):
+        """The module-attr seams the overview + activity paths read
+        through _safe — 3 pc observations (the heat needs ≥2 numeric
+        values), one maturity, a few strikes."""
+        import webui.services.options as optmod
+        obs = [
+            {"ref_date": f"2026-12-0{d}", "call_volume": 1000 * d,
+             "put_volume": 500 * d, "ratio": 0.5 + 0.3 * d}
+            for d in (1, 2, 3)
+        ]
+
+        def _pc(underlying="", days=90):
+            return {"status": "ok", "underlying": "PETR",
+                    "count": len(obs), "observations": obs}
+
+        def _op(underlying=""):
+            return {"status": "ok", "refdate": "2026-12-03",
+                    "summary": {
+                        "CALL": {"oi": 2_000, "var_oi": 0, "covered": 1_000,
+                                 "blocked": 0, "uncovered": 1_000,
+                                 "total": 2_000, "holders": 1_200,
+                                 "writers": 800, "covered_pct": 50.0,
+                                 "uncovered_pct": 50.0},
+                        "PUT": {"oi": 800, "var_oi": 0, "covered": 400,
+                                 "blocked": 0, "uncovered": 400,
+                                 "total": 800, "holders": 500,
+                                 "writers": 300, "covered_pct": 50.0,
+                                 "uncovered_pct": 50.0}},
+                    "by_strike": [], "detail": [],
+                    "underlying": "PETR", "underlying_class": "PETR4",
+                    "class_filter": "exact", "instruments_ok": True}
+
+        def _mats(underlying=""):
+            return {"status": "ok", "underlying": "PETR",
+                    "maturities": [{"maturity": "2099-01-15",
+                                    "count": 5}]}
+
+        def _vbs(underlying="", maturity=""):
+            return {"status": "ok", "refdate": "2026-12-03",
+                    "maturity": maturity or "2099-01-15",
+                    "strikes": [
+                        {"strike": 30.0, "call_volume": 1_000.0,
+                         "call_count": 10, "put_volume": 400.0,
+                         "put_count": 4},
+                        {"strike": 35.0, "call_volume": 5_000.0,
+                         "call_count": 50, "put_volume": 2_000.0,
+                         "put_count": 20},
+                        {"strike": 40.0, "call_volume": 9_000.0,
+                         "call_count": 90, "put_volume": 8_000.0,
+                         "put_count": 80},
+                    ]}
+
+        monkeypatch.setattr(optmod, "put_call_ratio", _pc)
+        monkeypatch.setattr(optmod, "_open_positions", _op)
+        monkeypatch.setattr(optmod, "available_maturities", _mats)
+        monkeypatch.setattr(optmod, "volume_by_strike", _vbs)
+        monkeypatch.setattr(optmod, "_fetch_spot_price",
+                            lambda u: (41.0, "2026-12-03"))
+        monkeypatch.setattr(optmod, "exercise_summary",
+                            lambda **kw: {"status": "ok",
+                                          "observations": []})
+
+    def test_server_flags_the_two_tables_collapsed(self, monkeypatch):
+        """The payload contract: the Últimas Observações section (④)
+        and the Volume por Strike — Detalhe (⑥) carry ``collapsed:
+        True`` — and the obs table wears its heat + the P/C light."""
+        self._patch_engines(monkeypatch)
+        from webui.services.options import OptionsService
+        r = OptionsService().overview("PETR4")
+        assert r["status"] == "ok"
+        obs_secs = [s for s in r["sections"]
+                   if "Últimas" in (s.get("title") or "")]
+        assert obs_secs, "the Últimas Observações section must exist"
+        assert obs_secs[0].get("collapsed") is True
+        assert obs_secs[0].get("sortable") is True
+        # the volume columns wear the STANDARD ramp heat cells (the
+        # min day light red, the max day dark green) and the P/C
+        # column its traffic light
+        # newest first: row[0] is the d=3 day (the MAX volumes, the
+        # ratio 1.4 > 1 → verde), row[-1] the d=1 day (the MIN, 0.8
+        # < 1 → vermelho)
+        rows = obs_secs[0]["rows"]
+        assert isinstance(rows[0][1], dict) and "heat" in rows[0][1]
+        assert rows[0][1]["heat"]["bg"] == "#38761d"    # the max volume
+        assert rows[-1][1]["heat"]["bg"] == "#ea9999"   # the min volume
+        assert rows[0][3]["cls"] == "val-pos"           # 1.4 > 1
+        assert rows[-1][3]["cls"] == "val-neg"          # 0.8 < 1
+
+        act = OptionsService().activity("PETR4")
+        vps = [s for s in act["sections"]
+               if "Detalhe" in (s.get("title") or "")]
+        assert vps, "the Volume por Strike — Detalhe section must exist"
+        assert vps[0].get("collapsed") is True
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# A③ — fluxo: the 1M default + the 1.5× canvas + the signed tables
+# (the module names carry the _v2203 suffix: this file's OWN
+# _FLUXO_OBS/fluxo_fx pair — the por-investidor fixture above — stays
+# the one the section 11 family reads)
+# ══════════════════════════════════════════════════════════════════════════
+
+_FLUXO_OBS_V2203 = [
+    {"ref_date": "2026-01-02", "estrangeiro": 100.0,
+     "institucional": -60.0, "pessoa_fisica": 5.0,
+     "inst_financeira": 4.0, "outros": 1.5},
+    {"ref_date": "2026-01-05", "estrangeiro": -40.0,
+     "institucional": 30.0, "pessoa_fisica": None,
+     "inst_financeira": 0.0, "outros": None},
+]
+
+
+@pytest.fixture()
+def fluxo_fx_v2203(monkeypatch):
+    import webui.services.fluxo as flx
+    monkeypatch.setattr(flx, "_fluxo_data",
+                        lambda: {"status": "ok",
+                                 "observations": _FLUXO_OBS_V2203})
+    monkeypatch.setattr(flx, "_summary", lambda: {
+        "status": "ok", "last_date": "2026-01-05",
+        "first_date": "2026-01-02", "row_count": 2})
+
+
+class TestFluxoAsks:
+    """The user's three asks on /webui/mercado/fluxo: the chart boots at
+    1M (not Tudo), the canvas is 1.5× taller (250 → 375px), and the
+    Visão Geral / Mensal / Anual tables color their sign (positive
+    green, negative red — a genuine zero stays plain)."""
+
+    def test_chart_defaults_to_1m_and_the_taller_canvas(self, fluxo_fx_v2203):
+        from webui.services.fluxo import FluxoService
+        r = FluxoService().overview()
+        charts = [s for s in r["sections"] if s.get("chart_data")]
+        assert charts, "the overview chart must exist"
+        first = charts[0]
+        assert first["title"] == "Fluxo diário por investidor"
+        assert first["range_default"] == "1m"
+        assert first["chart_height"] == 375
+        assert first.get("price_range_selector") is True
+
+    def test_the_three_tables_color_their_sign(self, fluxo_fx_v2203):
+        from webui.services.fluxo import FluxoService
+        # Visão Geral — the complete daily table
+        r = FluxoService().overview()
+        tbl = [s for s in r["sections"] if s["type"] == "table"][0]
+        row = tbl["rows"][0]  # newest first: the 01-05 day
+        # estrangeiro −40 → val-neg; institucional +30 → val-pos;
+        # pessoa_física None → the honest dash; inst_financeira 0.0
+        # (a genuine zero) → plain text, no cls
+        cells = {i: c for i, c in enumerate(row)}
+        assert cells[1]["cls"] == "val-neg"      # −40 estrangeiro
+        assert cells[2]["cls"] == "val-pos"      # +30 institucional
+        assert cells[3] == "-"                   # missing
+        assert not isinstance(cells[4], dict) or \
+            "cls" not in cells[4]                # genuine zero stays plain
+        # the total −9.5 → val-neg (the day's net flow)
+        assert cells[6]["cls"] == "val-neg"
+
+    def test_mensal_and_anual_tables_color_their_sign(self, fluxo_fx_v2203):
+        from webui.services.fluxo import FluxoService
+        mens = FluxoService().mensal()
+        tbl = [s for s in mens["sections"] if s["type"] == "table"][0]
+        # jan/2026: estrangeiro +60 → val-pos; institucional −30 → neg
+        row = tbl["rows"][0]
+        assert row[1]["cls"] == "val-pos"
+        assert row[2]["cls"] == "val-neg"
+
+        anul = FluxoService().anual()
+        tbl = [s for s in anul["sections"] if s["type"] == "table"][0]
+        row = tbl["rows"][0]
+        assert row[1]["cls"] == "val-pos"
+        assert row[2]["cls"] == "val-neg"

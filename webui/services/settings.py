@@ -890,6 +890,22 @@ class SettingsService:
                                     if x.get("hidden") else {})})
                 if clean:
                     out_g[k.strip()] = clean
+            # [v2.2.0.11] deepseek 4 — THE FOCUS-SPLIT MIGRATION: the
+            # macro Focus pane split into three (tab-macro-focus →
+            # tab-macro-focus_ipca/_selic/_cambio), so a saved layout
+            # for the OLD key no longer matched any registered view —
+            # the user's arrangement was silently orphaned. The old
+            # key's entries copy to each new pane; the per-card ids the
+            # new panes don't know drop at the client's own resolve
+            # (the v2.1.13.1 contract), so each pane keeps exactly the
+            # cards it owns. The old key itself retires.
+            legacy = out_g.pop("tab-macro-focus", None)
+            if legacy:
+                for new_key in ("tab-macro-focus_ipca",
+                                "tab-macro-focus_selic",
+                                "tab-macro-focus_cambio"):
+                    if new_key not in out_g:
+                        out_g[new_key] = [dict(e) for e in legacy]
             return True, out_g
 
         if t == "map":

@@ -164,7 +164,14 @@ def sync_series(code: int, force: bool = False) -> dict:
 
     _progress(f"[bcb.sgs] Series {code}: {len(rows)} observations synced"
               + (f" (incremental from {start})" if start else ""))
-    return {"status": "ok", "code": code, "rows": len(rows), "synced_at": now}
+    # [v2.2.0.11] openai F15 — a partial fetch is ok-with-a-note: the
+    # rows write (data is data) but the caller SEES the incompleteness.
+    out = {"status": "ok", "code": code, "rows": len(rows),
+           "synced_at": now}
+    if result.get("partial"):
+        out["status"] = "partial"
+        out["note"] = result.get("partial_note")
+    return out
 
 
 def sync_all(force: bool = False) -> dict:
@@ -185,8 +192,36 @@ def sync_all(force: bool = False) -> dict:
     start moved back to that floor (incremental + backfill in ONE
     fetch; INSERT OR REPLACE is idempotent), guarded so a backfill
     miss never fails the sync.
+    [v2.2.0.11] THE VISIBILITY TWIN — the forced path (the WebUI sync
+    button rides force=True) fetches the full 20y window by default,
+    but it never SAID so: the user's report ("I resynced and still
+    don't see any difference") needed one honest progress line naming
+    what the sync is about to do.
     """
     codes = list(SERIES_CATALOG.keys())
+
+    # [v2.2.0.11] THE DEPTH PROBE — runs on every path (forced too):
+    # one read-only walk naming how many series carry a window
+    # younger than 20y, so the sync log says so BEFORE the fetch.
+    try:
+        conn_probe = connect(read_only=True)
+        _floor = (datetime.now(timezone.utc)
+                  - timedelta(days=20 * 365)).strftime("%Y-%m-%d")
+        _shallow = 0
+        for code in codes:
+            try:
+                earliest = _get_earliest_ref_date(conn_probe, code)
+            except Exception:
+                continue
+            if earliest and earliest > _floor:
+                _shallow += 1
+        conn_probe.close()
+        if _shallow:
+            _progress(f"[bcb.sgs] {_shallow}/{len(codes)} series carry "
+                      f"a window younger than 20y — this sync fetches "
+                      f"the full ~20-year window (from {_floor})")
+    except FileNotFoundError:
+        pass  # DB doesn't exist yet — full fetch
 
     # [I12] Check latest ref_date per series for incremental sync.
     incremental_starts: dict[int, str] = {}
@@ -235,6 +270,7 @@ def sync_all(force: bool = False) -> dict:
 
     series_synced = 0
     series_failed = 0
+    series_partial = 0   # [v2.2.0.11] openai F15 — the partial counter
     rows_total = 0
     per_series: dict[int, dict] = {}
 
@@ -242,7 +278,7 @@ def sync_all(force: bool = False) -> dict:
     ensure_schema(conn)
     try:
         for code, fetched in fetch_results.items():
-            if fetched.get("status") != "ok":
+            if fetched.get("status") not in ("ok",):
                 series_failed += 1
                 per_series[code] = fetched
                 continue
@@ -260,15 +296,29 @@ def sync_all(force: bool = False) -> dict:
             _record_sync_state(conn, code, observations, now)
             series_synced += 1
             rows_total += len(rows)
-            per_series[code] = {"status": "ok", "code": code,
-                                "rows": len(rows), "synced_at": now}
+            # [v2.2.0.11] openai F15 — a PARTIAL fetch wrote its rows
+            # (data is data; INSERT OR REPLACE is idempotent so the
+            # retry lands whole) but the per-series book names the
+            # incompleteness, and the overall status carries it.
+            if fetched.get("partial"):
+                series_partial += 1
+                per_series[code] = {
+                    "status": "partial", "code": code,
+                    "rows": len(rows), "synced_at": now,
+                    "note": fetched.get("partial_note")}
+            else:
+                per_series[code] = {"status": "ok", "code": code,
+                                    "rows": len(rows), "synced_at": now}
         conn.commit()
     finally:
         conn.close()
 
-    status = "ok" if series_failed == 0 else "partial"
+    status = ("ok" if series_failed == 0 and series_partial == 0
+              else "partial")
     _progress(f"[bcb.sgs] sync_all: {series_synced}/{len(codes)} series, "
-              f"{rows_total} total rows ({series_failed} failed)"
+              f"{rows_total} total rows"
+              + (f" ({series_failed} failed)" if series_failed else "")
+              + (f" ({series_partial} partial)" if series_partial else "")
               + (f" (incremental)" if not force and any(incremental_starts.values()) else ""))
     return {
         "status": status,

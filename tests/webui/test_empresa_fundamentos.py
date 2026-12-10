@@ -2249,7 +2249,8 @@ def test_export_5a_sheet_writes_numbers():
     carries the formula; the drilldown was its duplicate): the export,
     the standalone HTML and the payload all dropped it.
     """
-    api = open("webui/routes/api.py", encoding="utf-8").read()
+    with open("webui/routes/api.py", encoding="utf-8") as _fh:
+        api = _fh.read()
     # the 5A sheet writes NUMBERS when the cell carries value_num
     assert 'float(c["value_num"])' in api
     # ...and formats them through the spec's Excel format
@@ -2259,12 +2260,14 @@ def test_export_5a_sheet_writes_numbers():
     assert '"Como foi calculado?"' not in api
     assert 'm.get("provenance", "")' not in api
     # the standalone HTML report dropped the drilldown too
-    tpl = open("webui/templates/reports/company_report.html",
-               encoding="utf-8").read()
+    with open("webui/templates/reports/company_report.html",
+              encoding="utf-8") as _fh:
+        tpl = _fh.read()
     assert "🧮 Como foi calculado?" not in tpl
     assert "{% if m.provenance %}" not in tpl
     # ...and so did the payload builder
-    val = open("webui/services/valuation.py", encoding="utf-8").read()
+    with open("webui/services/valuation.py", encoding="utf-8") as _fh:
+        val = _fh.read()
     assert '"provenance":' not in val
 
 
@@ -2381,3 +2384,54 @@ def test_v2116_one_percentile_convention_with_quartiles():
     mid2[-1]["pe"] = 3.0
     out3 = compute_summary(mid2, spec, allow_negative=False)
     assert out3["percentile"] == pytest.approx(33.3, abs=0.15)
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the review-fix round's thesis route + FCO double warning
+# (was tests/webui/test_v2203_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+class TestV2203ThesisRouteAndFco:
+    """mistral F1 (the /thesis route on the wire) + openai F6 (the
+    FCO double warning) — the [v2.2.0.3] review batch's company-area
+    half (the digest/alert/paragraph-splitter half lives in
+    test_webui_core.py)."""
+
+    def test_thesis_route_answers_on_the_wire(self, memory_root):
+        """mistral F1 — the round v2.2.0.2 shipped the service + the
+        client but NEVER the route (a proven 404); v2.2.0.3 registers
+        it. POST + read-back via the REAL app."""
+        import webui.app as m
+        from fastapi.testclient import TestClient
+        client = TestClient(m.create_app(), base_url="http://127.0.0.1:8000")
+        # the PROVEN v2.2.0.2 bug was the route itself: a 404 from
+        # the real app while the sibling /watchlist answered 200. The
+        # route answering 200 + ok IS the fix (the service-level
+        # set/read round-trip has its own tests in test_carteira).
+        r = client.post("/api/webui/portfolio/thesis",
+                        json={"ticker": "PETR4",
+                              "note": "teste", "target": 38.0})
+        assert r.status_code == 200, r.text
+        assert r.json().get("ok") is True
+
+    def test_fco_analysis_carries_both_warning_kinds(self):
+        """openai F6 — a 3-year decline where one year ALSO has
+        positive profit + negative FCO: the structured cell keeps the
+        accrual line (the v2.2.0.2 one dropped it)."""
+        from webui.services.financials import FinancialsService as RFS
+        annual = []
+        for y, fco, lucro in ((2023, -50.0, 100.0), (2022, 200.0, 50.0),
+                              (2021, 300.0, -20.0)):
+            annual.append({"period": str(y),
+                           "metrics": {"fco": fco, "lucro_liquido": lucro}})
+        cell = RFS._rf_fco_analysis(annual)
+        assert cell is not None
+        # the decline reads in the analysis + its year lines
+        assert "3 anos" in cell["analysis"]
+        assert any("FCO" in ln for ln in cell["lines"])
+        # the accrual year rides too — the F6 regression (the v2.2.0.2
+        # structured cell dropped it)
+        assert any("lucro sem caixa" in ln for ln in cell["lines"])
+        assert "accruals" in cell["analysis"]

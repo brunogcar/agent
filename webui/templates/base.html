@@ -641,7 +641,7 @@ options opening tabs" round):
      #sp-sec-tx — the sections carry the id, not a same-named class,
      so the original class rule never matched and the footers never
      stuck). #}
-  <link rel="stylesheet" href="/static/css/app.css?v=160">
+  <link rel="stylesheet" href="/static/css/app.css?v=161">
 </head>
 <body>
   <div class="app-shell">
@@ -850,11 +850,12 @@ options opening tabs" round):
            Gerenciar modal retired into the panel (the user's ask: "add
            to the right sidebar" — the same migration ➕ Movimentação and
            ➕ Transação rode); data-sp-page="carteira" — the rail button
-           only exists there. #}
+           only exists there. [v2.2.0.11] the icon is 🔎 now (the user's
+           ask — the ⭐ stays the Painel's own starred-accounts mark). #}
         <button type="button" class="sp-nav-btn" data-sp-sec="assets"
                 data-sp-page="carteira"
                 role="tab" aria-selected="false" id="sp-tab-assets"
-                aria-controls="sp-sec-assets">⭐<span>Observados &amp; Cadastro</span></button>
+                aria-controls="sp-sec-assets">🔎<span>Observados &amp; Cadastro</span></button>
         <button type="button" class="sp-nav-btn" data-sp-sec="log"
                 role="tab" aria-selected="false" id="sp-tab-log"
                 aria-controls="sp-sec-log">📜<span>Log do sistema</span></button>
@@ -1307,7 +1308,7 @@ options opening tabs" round):
                  aria-labelledby="sp-tab-assets" hidden>
           <div class="sp-sec-head">
             <div class="sp-subhead-row">
-              <span>⭐ Observados &amp; Cadastro</span>
+              <span>🔎 Observados &amp; Cadastro</span>
               <span class="cart-modal-msg" id="cart-manage-msg"></span>
             </div>
           </div>
@@ -1363,6 +1364,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=157"></script>
+  <script src="/static/js/app.js?v=158"></script>
 </body>
 </html>

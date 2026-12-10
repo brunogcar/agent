@@ -493,11 +493,25 @@ a:hover { text-decoration: underline; }
    over the neighbors): the cell now CLIPS (overflow: hidden) and the
    ucard becomes its own scroll box (overflow: auto + min-height: 0 —
    the .home-card-scroll contract: a squeezed wall SCROLLS what no
-   longer fits instead of breaking the layout). */
+   longer fits instead of breaking the layout).
+   [v2.2.0.11] THE CELL OWNS THE CARD SURFACE (the user's report: "the
+   grips are in the correct corners but OUTSIDE the card" — the 26px
+   grip strip painted NO background of its own, so the ⠿/✕ floats rode
+   the PAGE background above the ucard's own box and read as outside
+   the card). The cell itself carries the card chrome now (bg + border
+   + radius — the same .kpi-card treatment the Painel's cells own) and
+   the inner ucard/rank-card go chrome-less: the strip the grips live
+   in IS the card's top, exactly like the Painel. */
 .pg-item.pg-rich { display: block; padding-top: 26px; position: relative;
-  overflow: hidden; min-height: 0; }
+  overflow: hidden; min-height: 0;
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg); }
+.pg-item.pg-rich:hover { border-color: var(--color-brand); }
 .pg-item.pg-rich .cart-ucard { height: 100%; box-sizing: border-box;
-  overflow: auto; min-height: 0; }
+  overflow: auto; min-height: 0; background: transparent;
+  border: none; border-radius: 0;
+  padding: var(--space-1) var(--space-4) var(--space-3); }
 .pg-item.pg-rich .painel-drag,
 .pg-item.pg-rich .painel-hide { top: 3px; }
 .pg-item.pg-rich .painel-drag { left: 4px; }
@@ -2559,6 +2573,11 @@ td[title], .kpi-card[title] { cursor: help; }
 .prov-goal-row {
   display: grid; grid-template-columns: 1fr 1fr;
   gap: var(--space-4); align-items: start;
+  /* [v2.2.0.11] THE ROW'S OWN BREATHER — the row follows the KPI grid
+     (whose own margin-bottom retired with the KPI-card merger); the
+     donut row below rode right on top of the 🎯 bars (the user's
+     report). The pair of margin twins below own the same contract. */
+  margin: var(--space-5) 0 var(--space-4);
 }
 .prov-goal-row .prov-goal { margin: 0; }
 @media (max-width: 900px) { .prov-goal-row { grid-template-columns: 1fr; } }
@@ -2777,6 +2796,16 @@ td[title], .kpi-card[title] { cursor: help; }
 /* Long subtab rows (8 pills) wrap on narrow screens — .subtab-nav already
    flex-wraps; this just tightens the wrap gap so two rows read as one bar. */
 .macro-subtab-nav { row-gap: var(--space-1); }
+/* [v2.2.0.11] THE FOCUS INNER BAR — the three Focus sub-subtabs that
+   live INSIDE the Expectativas Focus subtab (the user's ask): one
+   step smaller than the main bar and slightly indented, so the two
+   levels read as parent → child. */
+.macro-focus-subnav {
+  margin-top: calc(-1 * var(--space-2));
+  padding-left: var(--space-3);
+  font-size: 12px;
+}
+.macro-focus-subnav .subtab-btn { padding: 5px 10px; font-size: 12px; }
 
 /* ── Mercado page [WebUI v1.12] ──
    Reuses the macro header (.macro-header/.macro-subsubtitle). The page
@@ -2810,15 +2839,14 @@ td[title], .kpi-card[title] { cursor: help; }
   padding: var(--space-3) var(--space-4); }
 /* [v2.2.0.10] THE RICH TICKER CARD'S OWN CHROME (the user's report:
    "the ticker page background is black like the page; should match
-   the painel styling") — the rank card renders inside .pg-item.pg-rich
-   which paints NO background of its own (the carteira's rich cards
-   carry theirs in .cart-ucard), so the transparent body let the page
-   background through. The .kpi-card chrome verbatim: the same card
-   surface the Painel's cells ride. */
+   the painel styling"). [v2.2.0.11] THE CELL OWNS THE SURFACE now
+   (the grips-outside-the-card fix above): the rank card goes
+   chrome-less inside the cell — the cell's own bg/border/radius IS
+   the card, the grips sit inside it like on the Painel. */
 .pg-item.pg-rich > .tk-rank-card {
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  background: transparent;
+  border: none;
+  border-radius: 0;
 }
 .tk-rank-head { display: flex; justify-content: space-between;
   align-items: baseline; gap: var(--space-3);
@@ -2843,16 +2871,42 @@ td[title], .kpi-card[title] { cursor: help; }
    side-by-side column SETS — each set its own compact table carrying a
    different slice of the same page. Under 900px the single full table
    stands (the one the .cart-table-wrap rule below sizes) and the sets
-   grid hides. */
+   grid hides.
+   [v2.2.0.11] THE TABLED TAKE (the user's follow-up: "make those sets
+   of columns like a table, to have defined borders and not black
+   background"): FIVE sets, each wrapped in its own NAMED card — the
+   app's card surface (bg-card + border + radius) with the set's own
+   position-range header ("Nº 1–25") — so every set reads as the
+   bordered table it is, never as floating rows on the page bg. The
+   Nome cell ellipsizes (the title carries the full read). */
 .ticker-list-sets {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: var(--space-3);
   margin: var(--space-3) 0;
   align-items: start;
 }
-.ticker-list-sets .ticker-set-table { font-size: 12.5px; }
-.ticker-list-sets .ticker-set-table td { padding: 5px 8px; }
+@media (max-width: 1280px) and (min-width: 901px) {
+  .ticker-list-sets { grid-template-columns: repeat(3, 1fr); }
+}
+.ticker-set-card {
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  min-width: 0;
+}
+.ticker-set-name {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+  color: var(--color-text-sec); text-transform: uppercase;
+  padding: 2px 2px var(--space-2);
+}
+.ticker-set-card .ticker-set-table { font-size: 12px; }
+.ticker-set-card .ticker-set-table td { padding: 4px 6px; }
+.ticker-set-name-cell {
+  max-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; color: var(--color-text-sec); font-size: 11.5px;
+}
 @media (max-width: 900px) { .ticker-list-sets { display: none; } }
 /* the full listing table stands ALONE under 900px (its own wrap shows
    from 900px down; above that the sets grid owns the read). The table
@@ -3571,7 +3625,12 @@ tr.liq-thin td {
   background: var(--bg-card, #fff); }
 .prov-mix-row { display: grid;
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: var(--space-3); margin-bottom: var(--space-4); }
+  gap: var(--space-3); margin-bottom: var(--space-4);
+  /* [v2.2.0.11] THE ROW'S OWN TOP BREATHER (the user's report: "make
+     space between the 🎯 Meta bars and the 🍩 donuts — they are just
+     on top of the charts") — the donut row follows the goal row and
+     the 🍩 titles read as pasted over the bars without it. */
+  margin-top: var(--space-5); }
 .prov-mix-row .prov-mix { margin-bottom: 0; flex-direction: column;
   align-items: stretch; }
 .prov-mix-row .prov-mix-chart { margin: 0 auto; }
@@ -3595,6 +3654,14 @@ tr.liq-thin td {
   gap: var(--space-3) var(--space-4); margin: 0 0 var(--space-2);
 }
 .prov-mix-legend-top li { display: inline-flex; align-items: center; gap: 6px; }
+/* [v2.2.0.11] THE LEGEND'S OWN READ — the "11,8% (R$ 590,56)" beside
+   the dot + name (the user's report): the mono tabular twin the goal
+   bar's own read rides, muted so the name leads and the number
+   carries the detail. */
+.prov-mix-read {
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  color: var(--color-text-sec); white-space: nowrap;
+}
 .prov-mix-rest { color: var(--color-warning, #b45309); font-weight: 600; }
 
 /* [v2.2.0.2] THE THESIS BOX (the position drawer's 📓 block) —
@@ -4135,6 +4202,16 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
    charts in 🗓️ Anual / 📅 Mensal / ⚡ Diário 1.5 bigger, height"):
    300px × 1.5 = 450px; the Curva/planilha charts keep the shared box. */
 .cart-chart-box--live { height: 450px; }
+/* [v2.2.0.11] THE COMPANY-STYLE LIVE CHARTS (the user's ask: "make
+   charts have style as the company chart — chart name inside the box,
+   clear background"): the live family rides the .chart-section card
+   now (the same chrome the company/macro charts own — bg-card +
+   border + radius + shadow, the title inside via .chart-header); this
+   container keeps the LIVE family's own 450px height (the 1.5× ask
+   the bare box carried). */
+.live-chart-section { margin-bottom: var(--space-5); }
+.live-chart-container { height: 450px; }
+@media (max-width: 640px) { .live-chart-container { height: 360px; } }
 
 /* ── 🥧 Alocação: one doughnut + its table per section ──
    [v2.0.12] the user's ask — each section (🏭 Por setor / 🎯 Por

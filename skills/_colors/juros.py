@@ -215,17 +215,33 @@ def _label_daily(band: Band) -> str:
 def juros_daily_range_color(value: float | None) -> dict:
     """DAILY rate level (% a.d., e.g. 0.0503 == 0,0503% a.d.) →
     {"bg", "color", "range"} — the annual ladder's own stance bands at
-    the ÷252 scale (same hues, same verdicts, daily-named edges)."""
+    the ÷252 scale (same hues, same verdicts, daily-named edges).
+
+    [v2.2.0.11] deepseek 2 — THE BOUNDARY STRADDLE IS DEAD: the chip no
+    longer matches the RAW daily value against the daily edges (a daily
+    value sitting exactly on an edge — BCB publishes 4-decimal dailies,
+    the edges are annual÷252 rounded — could read ONE band while its
+    compounded annual twin read the NEXT; the review's "same rate, two
+    chips, on the same page"). The BAND is resolved on the value's
+    compounded annualization (the same (1+d/100)^252-1 fold the macro
+    service's tooltips carry) against the ANNUAL ladder, and the answer
+    is the DAILY twin at the SAME INDEX — the two ladders are parallel
+    by construction, so the daily read and the annual read can never
+    disagree, at an edge or anywhere else."""
     if value is None:
         return {"bg": "", "color": "", "range": "-"}
     try:
         v = float(value)
     except (ValueError, TypeError):
         return {"bg": "", "color": "", "range": "-"}
-    for band in _DAILY_RANGES:
-        if _matches(v, band[0], band[1]):
-            return {"bg": band[2], "color": band[3],
-                    "range": _label_daily(band)}
+    # the compounded annualized twin (base 252) — the macro service's
+    # own _annualize fold, kept local so the module stays self-contained.
+    annual = ((1.0 + v / 100.0) ** 252 - 1.0) * 100.0
+    for i, band in enumerate(_RANGES):
+        if _matches(annual, band[0], band[1]):
+            daily = _DAILY_RANGES[i]
+            return {"bg": daily[2], "color": daily[3],
+                    "range": _label_daily(daily)}
     return {"bg": "", "color": "", "range": "-"}
 
 

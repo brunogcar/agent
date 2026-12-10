@@ -14,6 +14,7 @@ Run:  python -m pytest tests/webui/test_settings.py -v"""
 
 from __future__ import annotations
 
+import json
 import re
 
 from tests.webui.conftest import REPO
@@ -452,3 +453,296 @@ def test_settings_map_accepts_the_price_dir_shape(tmp_path, monkeypatch):
     assert got["PETR4"] == {"price": 30.0, "dir": "abaixo"}
     assert got["VALE3"] == {"price": 62.5, "dir": "acima"}
     assert got["BOVA11"] == 129.9
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the review-hardening round's corrupt-file latch + one-path save
+# (was tests/webui/test_v2206_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ── settings: the corrupt-file latch + the one-path save ───────────────────
+
+class TestSettingsHardening:
+
+    def test_corrupt_reload_keeps_last_good_and_refuses_saves(
+            self, tmp_path, monkeypatch):
+        """deepseek 2 — the old code blanked the values, marked the
+        corrupt file loaded, and the next save persisted the defaults
+        over the user's settings (the exact data-loss class the
+        portfolio store fixed in v1.22)."""
+        import webui.services.settings as st
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "memory_root", str(tmp_path),
+                            raising=False)
+        svc = st.SettingsService()
+        r1 = svc.update({"home.cache_seconds": 120})
+        assert r1["ok"], r1
+        # corrupt the file on disk (a hand-edit mid-save)
+        path = st._settings_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{not json", encoding="utf-8")
+        # force a reload — mtime may not move on coarse filesystems,
+        # so clear the identity the direct way (the read retries)
+        svc._loaded_mtime = None
+        assert svc.get("home.cache_seconds") == 120   # last good kept
+        assert svc._load_failed is True
+        # the save is REFUSED while the file is unreadable
+        r2 = svc.update({"home.cache_seconds": 60})
+        assert not r2["ok"] and "ilegível" in r2["errors"]["_"]
+        # the file heals -> the save works again
+        path.write_text(json.dumps({"home.cache_seconds": 90}),
+                        encoding="utf-8")
+        svc._loaded_mtime = None   # force the re-read
+        r3 = svc.update({"home.cache_seconds": 60})
+        assert r3["ok"], r3
+        assert svc.get("home.cache_seconds") == 60
+
+    def test_the_save_transaction_captures_its_path_once(
+            self, tmp_path, monkeypatch):
+        """openai F9 — the write, the mtime stamp and the identity
+        stamp must all read the SAME captured path (the old code
+        evaluated _settings_path() three times INSIDE the write
+        transaction — write, mtime, identity — plus the reload reads;
+        a memory_root change mid-save could write root A while
+        stamping root B). The counter pins the transaction's read
+        budget: reload(1) + capture(2) + the post-write values()
+        re-read(3) — the old code spent 5 (a write/mtime/identity
+        triple read).
+        """
+        import webui.services.settings as st
+        paths = [tmp_path / f"root{i}.json" for i in range(6)]
+        calls = {"n": 0}
+
+        def _rotating():
+            p = paths[min(calls["n"], len(paths) - 1)]
+            calls["n"] += 1
+            return p
+
+        monkeypatch.setattr(st, "_settings_path", _rotating)
+        svc = st.SettingsService()
+        r = svc.update({"home.cache_seconds": 90})
+        assert r["ok"], r
+        # the transaction spent exactly THREE path reads — one reload,
+        # ONE capture for write+mtime+identity, one post-write re-read
+        # (the unfixed code spent five: the write/mtime/identity trio
+        # each re-evaluated the path).
+        assert calls["n"] == 3
+        # the write went to the CAPTURED path (the second evaluation) —
+        # and nowhere else
+        assert paths[1].exists()
+        assert json.loads(paths[1].read_text())["home.cache_seconds"] == 90
+        for i in (2, 3, 4, 5):
+            assert not paths[i].exists()
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the grids-rework round's OSError split
+# (was tests/webui/test_v2207_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ── settings: the OSError split ────────────────────────────────────────────
+
+class TestSettingsOSErrorSplit:
+    """openai F5 + mistral 5 — FileNotFoundError is the fresh-install
+    case (defaults + the latch HEALS); every other OSError is an
+    unreadable store (last good kept, the latch set, saves refused)."""
+
+    def test_a_permission_error_keeps_last_good_and_latches(
+            self, tmp_path, monkeypatch):
+        import webui.services.settings as st
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "memory_root", str(tmp_path))
+        svc = st.SettingsService()
+        assert svc.update({"home.cache_seconds": 120})["ok"]
+        real_path = st._settings_path()
+        svc._loaded_mtime = None     # force the re-read
+
+        class _DeniedPath:
+            """A path whose .stat() raises — an AV lock / a sharing
+            violation (anything but FileNotFoundError)."""
+
+            def stat(self):
+                raise PermissionError("locked by the AV")
+
+        monkeypatch.setattr(st, "_settings_path", lambda: _DeniedPath())
+        svc.get("home.cache_seconds")            # the read survives
+        assert svc._load_failed is True
+        assert svc.get("home.cache_seconds") == 120   # the last good
+        r = svc.update({"home.cache_seconds": 60})
+        assert not r["ok"]                        # saves refused
+
+        # the lock lifts -> the file heals -> the latch clears
+        monkeypatch.setattr(st, "_settings_path", lambda: real_path)
+        svc._loaded_mtime = None
+        assert svc.update({"home.cache_seconds": 90})["ok"]
+        assert svc.get("home.cache_seconds") == 90
+
+    def test_a_deleted_file_heals_the_latch(self, tmp_path, monkeypatch):
+        import webui.services.settings as st
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "memory_root", str(tmp_path))
+        svc = st.SettingsService()
+        svc._load_failed = True          # a stale latch from a corrupt file
+        path = st._settings_path()
+        # no file exists -> the fresh-install read CLEARS the latch
+        assert not path.exists()
+        svc._maybe_reload()
+        assert svc._load_failed is False
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the review-3 round's settings latch heal
+# (was tests/webui/test_v2208_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ── the server round: settings / preflight / fetcher / portfolio ─────────
+
+class TestV2208SettingsLatchHeal:
+    """deepseek 5 (the only P1) + openai F4 — the corrupt/unreadable
+    latch never healed when the file's mtime didn't change (a
+    transient AV lock); the missing-file path left the identity when
+    the store was legitimately empty."""
+
+    def test_a_transient_lock_heals_without_the_workaround(
+            self, tmp_path, monkeypatch):
+        import webui.services.settings as st
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "memory_root", str(tmp_path))
+        svc = st.SettingsService()
+        assert svc.update({"home.cache_seconds": 120})["ok"]
+        real_path = st._settings_path()
+        mtime = real_path.stat().st_mtime_ns
+
+        class _DeniedPath:
+            def stat(self):
+                raise PermissionError("AV scan lock")
+
+            def read_text(self, *a, **k):
+                raise PermissionError("AV scan lock")
+
+        monkeypatch.setattr(st, "_settings_path", lambda: _DeniedPath())
+        svc.get("home.cache_seconds")            # the read latches
+        assert svc._load_failed is True
+        assert svc.update({"home.cache_seconds": 60})["ok"] is False
+
+        # THE LOCK LIFTS — the file was NEVER rewritten (mtime
+        # unchanged): the old identity early-return kept the latch on
+        # forever; the store must heal on its own (no workaround).
+        monkeypatch.setattr(st, "_settings_path", lambda: real_path)
+        assert real_path.stat().st_mtime_ns == mtime
+        assert svc.update({"home.cache_seconds": 90})["ok"]
+        assert svc._load_failed is False
+        assert svc.get("home.cache_seconds") == 90
+
+    def test_the_missing_file_clears_the_identity_unconditionally(
+            self, tmp_path, monkeypatch):
+        import webui.services.settings as st
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "memory_root", str(tmp_path))
+        svc = st.SettingsService()
+        # a legitimately-empty store: a file with NO overrides loads
+        # (values {}) and stamps the identity
+        path = st._settings_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+        svc._maybe_reload()
+        assert svc._values == {}
+        assert svc._loaded_mtime is not None
+        assert svc._loaded_path is not None
+        # deleted → the identity clears even with empty values (openai
+        # F4 — a recreated same-mtime file must not be skipped)
+        path.unlink()
+        svc._maybe_reload()
+        assert svc._loaded_mtime is None
+        assert svc._loaded_path is None
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the review-fixes round's page-grids null coercion
+# (was tests/webui/test_v22010_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ── settings: an explicit JSON null row/col ─────────────────────────────────
+
+class TestV22010SettingsPgridsNulls:
+    def test_an_explicit_null_row_col_keeps_the_entry(self):
+        """int(None) used to raise TypeError and drop the WHOLE entry —
+        a client shipping nulls lost its card; both now map to −1."""
+        from webui.services.settings import SettingsService
+        ok, out = SettingsService._coerce(
+            {"type": "pgrids"},
+            {"carteira": [{"id": "a", "row": None, "col": None}]})
+        assert ok is True
+        assert out["carteira"][0]["id"] == "a"
+        assert out["carteira"][0]["row"] == -1
+        assert out["carteira"][0]["col"] == -1
+
+    def test_a_missing_row_col_still_maps_to_never_placed(self):
+        from webui.services.settings import SettingsService
+        ok, out = SettingsService._coerce(
+            {"type": "pgrids"},
+            {"painel": [{"id": "b"}]})
+        assert ok is True
+        assert out["painel"][0]["row"] == -1
+        assert out["painel"][0]["col"] == -1
+
+    def test_junk_coordinates_still_drop_individually(self):
+        from webui.services.settings import SettingsService
+        ok, out = SettingsService._coerce(
+            {"type": "pgrids"},
+            {"carteira": [{"id": "a", "row": "x"},
+                          {"id": "b", "row": 3, "col": 4}]})
+        assert ok is True
+        assert [e["id"] for e in out["carteira"]] == ["b"]
+
+
+# ── [v2.2.0.11] deepseek 4 — THE FOCUS-SPLIT GRID-KEY MIGRATION ─────────────
+
+def test_the_legacy_focus_grid_layout_migrates_to_the_split_panes():
+    """A saved page.grids for the OLD tab-macro-focus pane (the pre-split
+    trio) must NOT be orphaned: the coerce copies its entries to each new
+    split pane (tab-macro-focus_ipca/_selic/_cambio) and retires the old
+    key — the per-card ids the new panes don't know drop at the client's
+    own resolve, so each pane keeps exactly its own cards."""
+    from webui.services.settings import SettingsService as SC, _SCHEMA_BY_KEY
+    spec = _SCHEMA_BY_KEY["page.grids"]
+    raw = {"tab-macro-focus": [
+        {"id": "ipca-mediana", "row": 0, "col": 0, "width": "medium",
+         "height": 1},
+        {"id": "selic-mediana", "row": 1, "col": 0, "width": "medium",
+         "height": 2, "hidden": True},
+    ]}
+    ok, out = SC._coerce(spec, raw)
+    assert ok, out
+    assert "tab-macro-focus" not in out
+    for new_key in ("tab-macro-focus_ipca", "tab-macro-focus_selic",
+                    "tab-macro-focus_cambio"):
+        assert new_key in out
+        ids = [e["id"] for e in out[new_key]]
+        assert ids == ["ipca-mediana", "selic-mediana"]
+        assert out[new_key][1].get("hidden") is True
+
+
+def test_the_focus_grid_migration_never_overwrites_newer_panes():
+    """A user who already arranged a split pane keeps THEIR layout: the
+    migration only fills keys that don't exist yet."""
+    from webui.services.settings import SettingsService as SC, _SCHEMA_BY_KEY
+    spec = _SCHEMA_BY_KEY["page.grids"]
+    raw = {"tab-macro-focus": [{"id": "ipca-mediana", "row": 0,
+                                 "col": 0, "width": "small",
+                                 "height": 1}],
+           "tab-macro-focus_ipca": [{"id": "ipca-mediana", "row": 3,
+                                     "col": 4, "width": "large",
+                                     "height": 2}]}
+    ok, out = SC._coerce(spec, raw)
+    assert ok
+    ipca = out["tab-macro-focus_ipca"]
+    assert ipca[0]["row"] == 3 and ipca[0]["col"] == 4   # the user's own

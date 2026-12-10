@@ -1030,3 +1030,91 @@ def test_tr_scheme_monotonic_up_yield_ladder():
     assert [b["range"] for b in d if b["count"]] == [
         "0,15 < X ≤ 0,18 — Normal", "0,18 < X ≤ 0,22 — Generosa"]
     assert tr_range_color(None) == {"bg": "", "color": "", "range": "-"}
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the dias-scale round's WCAG + unbounded-band fixes
+# (was tests/webui/test_v2204_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# THE DIAS SCALE'S OWN v2.2.0.4 FIXES (openai F4 + F9)
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestDiasWCAGAndBound:
+    """openai F4 — the fixed #1f2937 fallback failed AA on #E06666
+    (4,38:1) and #3D85C6 (3,75:1): the dark pick is now the BEST
+    contrast among #1f2937 and #000000, so every one of the 18 anchors
+    carries ≥ 4,5:1. openai F9 — the >400 band is unbounded (a value
+    past the 10⁹ sentinel used to fall through to a raw number,
+    breaking the heat-cell contract)."""
+
+    @staticmethod
+    def _contrast(hexbg, hexfg):
+        def lum(h):
+            r, g, b = (int(h[i:i + 2], 16) for i in (1, 3, 5))
+            def ch(c):
+                c = c / 255.0
+                return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+            return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+        a, b = lum(hexbg), lum(hexfg)
+        hi, lo = max(a, b), min(a, b)
+        return (hi + 0.05) / (lo + 0.05)
+
+    def test_every_anchor_meets_aa_selected(self):
+        from webui.services.options import _DIAS_STEPS, _heat_text
+        for _bound, hexc in _DIAS_STEPS:
+            fg = _heat_text(hexc)
+            ratio = self._contrast(hexc, fg)
+            assert ratio >= 4.5, (hexc, fg, ratio)
+
+    def test_the_two_failing_anchors_take_black(self):
+        from webui.services.options import _heat_text
+        # openai's computed failures — the softer #1f2937 read 4,38:1
+        # and 3,75:1; black clears 6,26:1 / 5,37:1.
+        assert _heat_text("#E06666") == "#000000"
+        assert _heat_text("#3D85C6") == "#000000"
+
+    def test_the_pale_anchors_keep_the_softer_dark(self):
+        from webui.services.options import _heat_text
+        assert _heat_text("#F4CCCC") == "#1f2937"
+        assert _heat_text("#FFE599") == "#1f2937"
+        assert _heat_text("#D9EAD3") == "#1f2937"
+
+    def test_the_last_band_is_unbounded(self):
+        from webui.services.options import _dias_cell
+        for d in (401, 450, 10 ** 9, 10 ** 9 + 1, 2 * 10 ** 9):
+            cell = _dias_cell(d)
+            assert isinstance(cell, dict), d
+            assert cell["heat"]["bg"] == "#073763", d
+            assert cell["text"]  # format_int answered
+
+
+# ── [v2.2.0.11] deepseek 2 — THE DAILY/ANNUAL BOUNDARY AGREEMENT ────────────
+
+def test_the_daily_cdi_chip_agrees_with_its_annual_twin_at_every_edge():
+    """The daily CDI chip resolves its band on the value's COMPOUNDED
+    annualization against the ANNUAL ladder, answering the parallel
+    daily band at the same index — so the daily read and the annual
+    read can never straddle two bands at a boundary (the review's
+    "same rate, two chips, on the same page")."""
+    from skills._colors.juros import (
+        juros_range_color, juros_daily_range_color)
+    # every annual edge, probed INSIDE each adjacent band (the exact
+    # seam is a float round-trip coin-flip at the 1e-12 level — the
+    # review's straddle was the 4-DECIMAL kind, which is what the
+    # annualized-index fix kills; ±0.01 probes both sides of every
+    # seam deterministically).
+    for edge in (0.0, 1.2, 2.4, 3.6, 4.8, 6.0, 7.2, 8.4, 9.6, 10.8, 12.0):
+        for annual in (edge - 0.01, edge + 0.01):
+            # the daily value whose compounded annualization IS the twin
+            daily = ((1.0 + annual / 100.0) ** (1.0 / 252.0) - 1.0) * 100.0
+            a = juros_range_color(annual)
+            d = juros_daily_range_color(daily)
+            a_verdict = a["range"].rsplit("— ", 1)[-1].strip()
+            d_verdict = d["range"].rsplit("— ", 1)[-1].strip()
+            assert a_verdict == d_verdict, (
+                f"annual {annual} reads {a_verdict!r} while its daily "
+                f"twin {daily!r} reads {d_verdict!r}")

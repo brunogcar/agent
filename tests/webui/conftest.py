@@ -1,31 +1,50 @@
 """tests/webui/conftest.py — the webui suite's shared scaffolding.
 
-[v2.1.12.1] THE REORG — the suite's ONE map: 42 scattered files → 19
-(one file per AREA, the standing rule of INSTRUCTIONS.md §20 again —
-the per-round files test_v2110_round / test_v2112_round /
-test_half_ticker_round are dissolved into their topical homes):
+[v2.1.12.1] THE REORG + [v2.2.0.12] THE ROUND DISSOLUTION — the
+suite's ONE map (the standing rule of INSTRUCTIONS.md §20: one file
+per AREA, never per-round): the 42 scattered files folded into 18
+topical homes, and the v2.2.0 per-round files (test_v2203_round …
+test_v22010_round) are DISSOLVED into those same homes — every landed
+block carries a "[v2.2.0 → dissolved]" lineage banner naming its
+round. No test_v22*_round.py files remain:
 
   test_painel.py            — the home page (absorbed test_home.py)
   test_carteira.py          — the money engine (test_portfolio.py +
                               test_portfolio_corp_actions.py + the
-                              watch/alvo sections of the round files)
+                              watch/alvo sections of the round files +
+                              the v2.2.0 fee-mirror books)
   test_carteira_proventos.py — the portfolio proventos entitlement +
                               the honest PM ajustado + the income goal
+                              (the v2.2.0.8/9 Visão-geral + donut pins)
   test_carteira_perf.py     — perf/views + the 💰 projection
   test_carteira_ir.py       — the IR helper (was test_ir_helper.py)
   test_carteira_operacoes.py — nota import + recurrence
   test_empresa_fundamentos.py — financials/filers/valuation/historical
+                              (+ the v2.2.0.3 thesis route + FCO fixes)
   test_empresa_proventos.py — the dividends family + BDR agenda
   test_empresa_governanca.py — governance/IPE + shareholders + insiders
-  test_mercado.py           — mercado + índices + correlação
+  test_mercado.py           — mercado + índices + correlação + fluxo +
+                              the opções heat/P-C/light-ramp pins
+  test_macro.py             — the macro page's service + the page's own
+                              UI pins (the 20y windows, the CDI daily,
+                              the focus split, the atividade pairs —
+                              was scattered across the v2.2.10 round
+                              file)
+  test_ticker.py            — the 🏷️ Ticker page (the TickersService
+                              sections/snapshot/busca + the page's
+                              listing/busca UI pins)
   test_ferramentas.py       — comparison + screener + backtest
   test_opcoes.py            — the opções evolução + maturity pills
-  test_engines.py           — quotes/live/sync/db_source + BDRx seed
+  test_engines.py           — quotes/live/sync/db_source + BDRx seed +
+                              the SGS transport/preflight health book +
+                              the v2.2.0 root-isolation/rev sweeps
   test_static_assets.py     — every app.js/app.css/template pin
                               (absorbed test_nav_polish.py + the
-                              half_ticker frontend tests)
+                              half_ticker frontend tests + every
+                              v2.2.0 round's static pins)
   test_colors_registry.py   — the vocabulary registry + its JS mirror
   test_settings.py          — the ⚙️ schema + the accent palettes
+                              (+ the v2.2.0 store-latch hardening)
   test_webui_core.py        — contract + validators + syslog
   test_boundary.py          — the spinoff seam (unchanged)
 
@@ -230,6 +249,13 @@ def _pristine_portfolio_singletons():
     import webui.routes.api as _api
     _api._tickers_service._section_memo.clear()
     _api._tickers_service._snap_memo.clear()
+    # [v2.2.0.11] openai F9/F10 — the live-history walk's OWN memos:
+    # the memo + its lock registry are root-scoped keys now, but a
+    # cross-TTL serve (same scope/day/rev under a NEW root inside the
+    # 90s window) needs the reset the rest of the sweep owns.
+    with pfperf._LIVEHIST_MEMO_REGISTRY_LOCK:
+        pfperf._LIVEHIST_MEMO.clear()
+        pfperf._LIVEHIST_MEMO_LOCKS.clear()
     yield
 
 

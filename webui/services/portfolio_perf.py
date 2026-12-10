@@ -3512,11 +3512,21 @@ _B3_HOLIDAYS: dict[int, frozenset[str]] = {
 _LIVEHIST_MEMO_TTL = 90.0
 # [v2.1.15.7] the key is (scope, today, store-rev) — see live_history_report
 # (deepseek #3: a mutation busts the memo).
-_LIVEHIST_MEMO: dict[tuple[str, str, int], tuple[float, dict[str, Any]]] = {}
+# [v2.2.0.11] openai F9 — THE ROOT JOINS THE KEY: the walk reads the
+# RESOLVED data root's portfolio (portfolio_service() resolves
+# WEBUI_DATA_ROOT per call), but the memo keyed only (scope, today,
+# rev) — two roots with the same scope/day/rev (the test fixture's
+# every-test root swap; a multi-root deployment) shared one entry, so
+# root A's walk could serve as root B's "fresh" 90s answer. The root
+# identity rides the key (the same signature the v2.2.0.9/0.10 root-
+# isolation sweep applied to the home/tickers memos).
+_LIVEHIST_MEMO: dict[tuple[str, str, int, str], tuple[float, dict[str, Any]]] = {}
 # [v2.1.15.6] openai P3 #8 — the per-key single-flight locks (one walk
 # per (scope, today, rev); concurrent callers wait and serve the memo the
 # first walker wrote, never a second walk).
-_LIVEHIST_MEMO_LOCKS: dict[tuple[str, str, int], Any] = {}
+# [v2.2.0.11] F9's own twin — the lock registry rides the same
+# root-scoped key shape.
+_LIVEHIST_MEMO_LOCKS: dict[tuple[str, str, int, str], Any] = {}
 # [v2.1.15.8] openai P3 #3 / mistral F4 — THE REGISTRY GUARD: every
 # request mutates the lock registry (setdefault) and every walker prunes
 # it, but the v2.1.15.7 prune ran UNGUARDED — (a) the .items()
@@ -3645,7 +3655,15 @@ def live_history_report(scope: str, force: bool = False) -> dict[str, Any]:
         _rev = int(portfolio_service()._snapshot().get("rev") or 0)
     except Exception:
         _rev = 0
-    memo_key = (scope, today_iso, _rev)
+    # [v2.2.0.11] openai F9 — the ROOT IDENTITY joins the key (see
+    # _LIVEHIST_MEMO's own note): the walk reads the resolved root's
+    # portfolio store, so the memo must key on the same identity.
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        _root_id = str(resolve_data_root()[0])
+    except Exception:
+        _root_id = ""
+    memo_key = (scope, today_iso, _rev, _root_id)
 
     # [v2.1.15.6] openai P3 #6 — the MEMOIZED clock never serves: a
     # memo-served payload can carry a b3_open up to 90s old while the

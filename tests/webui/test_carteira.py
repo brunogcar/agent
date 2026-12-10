@@ -22,6 +22,7 @@ from __future__ import annotations
 from pathlib import Path
 from webui.services.portfolio import PortfolioService
 import json
+import math
 import os
 import pytest
 import webui.services.portfolio as pfmod
@@ -2586,3 +2587,240 @@ class TestV2202Thesis:
         # another scope falls back to the legacy global (0 here)
         rep2 = pp.proventos_report("all")
         assert rep2["income_goal"]["goal"] == 0.0
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the fee-parity-edge round's corporate-action books
+# (was tests/webui/test_v2204_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# THE FEE MIRROR'S CORPORATE-ACTION EDGE CASES (openai F3 Case A + F8)
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestFeeMirrorCorporateEdges:
+    """The two deterministic books the random oracle can't be trusted
+    to construct (openai's review): the net-zero inplit destination (the
+    engine DISCARDS the merged basis — the mirror used to keep the fee
+    money alive) and the rights cover of an inplit-embedded short (the
+    engine realizes the pm's fee slice at the cover — the mirror used
+    to recognize nothing)."""
+
+    def _tx(self, i, typ, tk, q, p, fees=0.0, **extra):
+        d = {"id": f"t{i}", "seq": i, "type": typ, "ticker": tk,
+             "date": f"2026-01-{i + 2:02d}", "quantity": q,
+             "price": p, "fees": fees}
+        d.update(extra)
+        return d
+
+    def _diff(self, txs):
+        """consumed = realized_without − realized_with (the docstring's
+        own convention) vs the mirror."""
+        from webui.services.portfolio import PortfolioService
+        from webui.services.portfolio_perf import _fees_recognized
+        svc = PortfolioService.__new__(PortfolioService)
+        zeroed = [dict(t, **({"fees": 0.0}
+                             if t.get("type") in ("buy", "sell") else {}))
+                  for t in txs]
+        without = math.fsum(p["realized"] for p in
+                           svc._positions_raw(zeroed).values())
+        with_fees = math.fsum(p["realized"] for p in
+                              svc._positions_raw(txs).values())
+        return round(without - with_fees, 2), round(_fees_recognized(txs), 2)
+
+    def test_case_a_the_net_zero_inplit_destination(self):
+        """openai F3 Case A: a short TARGET −10 + a long SOURCE 20 with
+        R$50 of fees inplits in (factor 0.5) onto TARGET — the merged
+        position nets to ZERO and the engine throws the basis away; the
+        later trades must recognize NOTHING (the v2.2.0.3 mirror kept
+        the R$50 and the tail sell recognized money the engine never
+        carried)."""
+        txs = [
+            self._tx(0, "sell", "TGT", 10, 10),
+            self._tx(1, "buy", "SRC", 20, 20, fees=50),
+            self._tx(2, "corp", "SRC", 0, 0, action="inplit",
+                     factor=0.5, new_ticker="TGT"),
+            self._tx(3, "buy", "TGT", 10, 10),
+            self._tx(4, "sell", "TGT", 10, 20),
+        ]
+        consumed, mirror = self._diff(txs)
+        assert consumed == mirror == 0.0
+
+    def test_case_a_with_destination_own_fees(self):
+        """the same shape with the destination short's own fee content —
+        the WHOLE merged basis dies at the net-zero merge."""
+        txs = [
+            self._tx(0, "sell", "TGT", 10, 10, fees=4),
+            self._tx(1, "buy", "SRC", 20, 20, fees=50),
+            self._tx(2, "corp", "SRC", 0, 0, action="inplit",
+                     factor=0.5, new_ticker="TGT"),
+            self._tx(3, "buy", "TGT", 5, 11, fees=2),
+            self._tx(4, "sell", "TGT", 5, 13, fees=1),
+        ]
+        consumed, mirror = self._diff(txs)
+        assert consumed == mirror == 7.0
+
+    def test_case_b_rights_covering_an_embedded_short(self):
+        """openai F8: a short TARGET −10 + a long SOURCE 5 @20 with
+        R$50 fees inplits in (factor 1) — the merged short's pm carries
+        the fee content (pm −10 vs 0); one right covering a share
+        realizes −R$10 on the engine — the fee differential is R$10 the
+        mirror must recognize at the cover."""
+        txs = [
+            self._tx(0, "sell", "TGT", 10, 10),
+            self._tx(1, "buy", "SRC", 5, 20, fees=50),
+            self._tx(2, "corp", "SRC", 0, 0, action="inplit",
+                     factor=1.0, new_ticker="TGT"),
+            self._tx(3, "corp", "TGT", 1, 0, action="rights", factor=1.0),
+        ]
+        consumed, mirror = self._diff(txs)
+        assert consumed == mirror == 10.0
+
+    def test_case_b_with_the_buy_sell_tail(self):
+        """the embedded short keeps living after the rights cover —
+        every later trade's differential must stay exact."""
+        txs = [
+            self._tx(0, "sell", "TGT", 10, 10),
+            self._tx(1, "buy", "SRC", 5, 20, fees=50),
+            self._tx(2, "corp", "SRC", 0, 0, action="inplit",
+                     factor=1.0, new_ticker="TGT"),
+            self._tx(3, "corp", "TGT", 1, 0, action="rights", factor=1.0),
+            self._tx(4, "buy", "TGT", 2, 12, fees=3),
+            self._tx(5, "sell", "TGT", 1, 15, fees=1),
+        ]
+        consumed, mirror = self._diff(txs)
+        assert consumed == mirror == 34.0
+
+    def test_case_b_full_cover_excess_flips_long(self):
+        """rights beyond the embedded short: the whole content realizes
+        at the cover, the free excess carries none."""
+        txs = [
+            self._tx(0, "sell", "TGT", 10, 10),
+            self._tx(1, "buy", "SRC", 5, 20, fees=50),
+            self._tx(2, "corp", "SRC", 0, 0, action="inplit",
+                     factor=1.0, new_ticker="TGT"),
+            self._tx(3, "corp", "TGT", 8, 0, action="rights", factor=1.0),
+            self._tx(4, "sell", "TGT", 3, 9, fees=2),
+        ]
+        consumed, mirror = self._diff(txs)
+        assert consumed == mirror == 52.0
+
+    def test_the_docstring_lost_the_scaled_formula(self):
+        """mistral F6 — the docstring used to state the WRONG inplit
+        formula (f × fees_cap — exactly the bug the round before
+        fixed); a maintainer trusting it would reintroduce the drift."""
+        from webui.services import portfolio_perf
+        doc = portfolio_perf._fees_recognized.__doc__
+        assert "f × fees_cap" not in doc
+        assert "WHOLE" in doc
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the review-hardening round's fee-mirror vectors
+# (was tests/webui/test_v2206_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ── the fee mirror's remaining deterministic vectors (openai's 3rd
+#    v2.2.0.4 priority: "expand deterministic coverage around
+#    factor-below-one inplits, exact rights coverage and destination
+#    merges") ────────────────────────────────────────────────────────
+
+class TestFeeMirror2206Vectors:
+    """The shapes the v2.2.0.4 round did not pin: the EXACT rights
+    cover, the factor-below-one inplit onto a SHORT THAT SURVIVES, a
+    net-zero merge that only the 1e-9 float guard sees, and several
+    corporate actions on the SAME effective date. Every vector rides
+    the differential oracle (engine_without − engine_with == mirror)."""
+
+    def _tx(self, i, typ, tk, q, p, fees=0.0, **extra):
+        d = {"id": f"t{i}", "seq": i, "type": typ, "ticker": tk,
+             "date": f"2026-01-{i + 2:02d}", "quantity": q,
+             "price": p, "fees": fees}
+        d.update(extra)
+        return d
+
+    def _diff(self, txs):
+        import math
+        from webui.services.portfolio import PortfolioService
+        from webui.services.portfolio_perf import _fees_recognized
+        svc = PortfolioService.__new__(PortfolioService)
+        zeroed = [dict(t, **({"fees": 0.0}
+                             if t.get("type") in ("buy", "sell") else {}))
+                  for t in txs]
+        without = math.fsum(p["realized"] for p in
+                           svc._positions_raw(zeroed).values())
+        with_fees = math.fsum(p["realized"] for p in
+                              svc._positions_raw(txs).values())
+        return round(without - with_fees, 2), round(_fees_recognized(txs), 2)
+
+    def test_rights_exactly_equal_to_the_short(self):
+        """rights qty == the embedded short: the ENTIRE fee content
+        realizes at the cover — nothing survives, nothing double. (The
+        inplit leaves the short SURVIVING — 4 long onto −10 → −6;
+        the rights then cover the −6 EXACTLY.)"""
+        txs = [
+            self._tx(0, "sell", "TGT", 10, 10, fees=6),
+            self._tx(1, "buy", "SRC", 4, 20, fees=50),
+            self._tx(2, "corp", "SRC", 0, 0, action="inplit",
+                     factor=1.0, new_ticker="TGT"),
+            self._tx(3, "corp", "TGT", 6, 0, action="rights", factor=1.0),
+        ]
+        consumed, mirror = self._diff(txs)
+        assert consumed == mirror == 56.0
+
+    def test_factor_below_one_inplit_onto_a_surviving_short(self):
+        """factor 0.5 onto a short that does NOT net to zero (the
+        destination stays short): the fee content scales with the
+        merged pm and the tail trades' differential stays exact."""
+        txs = [
+            self._tx(0, "sell", "TGT", 10, 10),
+            self._tx(1, "buy", "SRC", 8, 20, fees=40),
+            self._tx(2, "corp", "SRC", 0, 0, action="inplit",
+                     factor=0.5, new_ticker="TGT"),
+            self._tx(3, "buy", "TGT", 4, 11, fees=5),
+            self._tx(4, "sell", "TGT", 5, 14, fees=2),
+        ]
+        consumed, mirror = self._diff(txs)
+        assert consumed == mirror
+
+    def test_net_zero_only_the_float_guard_sees_it(self):
+        """3 shares × factor 1/3 onto a short of 1: the merged qty is
+        ~1.1e-16 — the engine's 1e-9 net-zero guard discards the basis
+        (a float residue, not a hand-built zero); the mirror must not
+        resurrect the fee content."""
+        txs = [
+            self._tx(0, "sell", "TGT", 1, 10, fees=3),
+            self._tx(1, "buy", "SRC", 3, 30, fees=51),
+            self._tx(2, "corp", "SRC", 0, 0, action="inplit",
+                     factor=0.3333333333333333, new_ticker="TGT"),
+            self._tx(3, "buy", "TGT", 2, 11, fees=4),
+            self._tx(4, "sell", "TGT", 2, 12, fees=1),
+        ]
+        consumed, mirror = self._diff(txs)
+        assert consumed == mirror == 8.0
+
+    def test_several_corporate_actions_on_the_same_date(self):
+        """two inplits + a rights, all effective on the same date —
+        the mirror's day-by-day walk must stay exact (no ordering
+        assumptions between same-date actions)."""
+        txs = [
+            self._tx(0, "sell", "AAA", 10, 10, fees=8),
+            self._tx(1, "sell", "BBB", 5, 20),
+            self._tx(2, "buy", "S1", 10, 10, fees=30),
+            self._tx(3, "buy", "S2", 6, 12, fees=24),
+            # all three effective 2026-01-06
+            self._tx(4, "corp", "S1", 0, 0, action="inplit", factor=1.0,
+                     new_ticker="AAA", date="2026-01-06"),
+            self._tx(5, "corp", "S2", 0, 0, action="inplit", factor=1.0,
+                     new_ticker="BBB", date="2026-01-06"),
+            self._tx(6, "corp", "AAA", 3, 0, action="rights", factor=1.0,
+                     date="2026-01-06"),
+            self._tx(7, "sell", "BBB", 4, 30, fees=2),
+            self._tx(8, "buy", "AAA", 1, 9, fees=1),
+        ]
+        consumed, mirror = self._diff(txs)
+        assert consumed == mirror

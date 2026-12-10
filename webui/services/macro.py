@@ -111,10 +111,16 @@ SALARIO_MIN = 1619   # R$ (mensal)
 # ODATA fetcher's backfill [v2.2.0.5] the local DBs carry ~20 years,
 # so the subtabs' row caps follow — 3650 → 7305 daily rows, 60 → 240
 # monthly rows; the range bar's own 20A chip slices it client-side).
+# [v2.2.0.11] THE TABLE CAPS FOLLOW (the user's report: "I don't see
+# any difference in the data" — the charts carried the 20y but the
+# monthly tables still capped at 24 rows, so the read looked
+# unchanged): the tables show 60 monthly rows now (5 years — a
+# scannable table; the chart's Tudo/20A chips own the deep window).
+# _MONTHS_TABLE also feeds the atividade (PIB/salário) tables.
 _DAYS = 7305          # daily-series row cap (~20 years)
 _MONTHS = 240         # monthly-series row cap (~20 years)
-_MONTHS_TABLE = 24    # monthly table rows shown
-_FX_TABLE = 24        # câmbio monthly-average table rows
+_MONTHS_TABLE = 60    # monthly table rows shown
+_FX_TABLE = 60        # câmbio monthly-average table rows
 
 # ── palette (same accents as the skill's static report) ─────────────────────
 _C_SELIC = "#0d9488"   # teal    — Selic / juros
@@ -280,6 +286,41 @@ def _macro_freshness(parts: list[dict[str, Any]]) -> str | None:
         return freshness_line(parts, get_freshness())
     except Exception:
         return None
+
+
+def _window_note(observations: list[dict[str, Any]] | None) -> str:
+    """[v2.2.0.11] THE WINDOW-DEPTH READ — "Janela SGS: dez/2006 →
+    nov/2026 (≈20 anos)".
+
+    The user's report ("I resynced and still don't see any difference
+    in the data or charts") needed ONE honest read: the subtab now
+    says exactly which window the DB carries, so a backfill that
+    landed (or didn't) is visible at a glance. Reads the series' own
+    first/last ref dates; an empty series answers the ask-to-sync
+    hint (never raises — a disclosure, not a blocker)."""
+    try:
+        if not observations:
+            return ("Janela SGS: — (sincronize a fonte sgs para o "
+                    "backfill de ~20 anos)")
+        dates = [str(o.get("ref_date") or "")[:10] for o in observations
+                 if o.get("ref_date")]
+        if not dates:
+            return "Janela SGS: —"
+        first, last = dates[0], dates[-1]
+        span = ""
+        try:
+            from datetime import date as _date
+            d0 = _date.fromisoformat(first)
+            d1 = _date.fromisoformat(last)
+            years = (d1 - d0).days / 365.25
+            if years >= 1.5:
+                span = f" (≈{years:.0f} anos)"
+        except ValueError:
+            pass
+        return (f"Janela SGS: {_br_month(first[:7])} → "
+                f"{_br_month(last[:7])}{span}")
+    except Exception:
+        return ""
 
 
 # ── chart helpers ────────────────────────────────────────────────────────────
@@ -636,7 +677,7 @@ class MacroService:
             if v is None:
                 return "-"
             inner = _chip_cell(_pct(v, 4), _juros_daily_color(v))
-            tip = (f"Anualizada: {_pct(_annualize(v))} % a.a. "
+            tip = (f"Anualizada: {_pct(_annualize(v))} a.a. "
                    "(base 252)")
             if isinstance(inner, dict):
                 cell = {"text": inner.get("text"), "tooltip": tip}
@@ -913,8 +954,13 @@ class MacroService:
              "last_obs": str(m_last.get("ref_date") or ""),
              "monthly": False},
         ]
+        # [v2.2.0.11] the window-depth read (see _window_note) — the
+        # honest "which window does my DB carry" line.
+        _fr = _macro_freshness(_fr_parts)
+        _win = _window_note(selic.get("observations"))
         return {"status": "ok", "kpis": kpis, "sections": sections,
-                "freshness": _macro_freshness(_fr_parts)}
+                "freshness": (_fr + " · " + _win) if (_fr and _win)
+                else (_fr or _win or None)}
 
     # ── Inflação ────────────────────────────────────────────────────────────
     def inflacao(self) -> dict[str, Any]:
@@ -1042,8 +1088,13 @@ class MacroService:
              "last_obs": str(g_last.get("ref_date") or ""),
              "monthly": True},
         ]
+        # [v2.2.0.11] the window-depth read (see _window_note) — the
+        # honest "which window does my DB carry" line.
+        _fr = _macro_freshness(_fr_parts)
+        _win = _window_note(ipca.get("observations"))
         return {"status": "ok", "kpis": kpis, "sections": sections,
-                "freshness": _macro_freshness(_fr_parts)}
+                "freshness": (_fr + " · " + _win) if (_fr and _win)
+                else (_fr or _win or None)}
 
     # ── Câmbio ──────────────────────────────────────────────────────────────
     def cambio(self) -> dict[str, Any]:
@@ -1141,8 +1192,13 @@ class MacroService:
              "last_obs": str(eur_last.get("ref_date") or ""),
              "monthly": False},
         ]
+        # [v2.2.0.11] the window-depth read (see _window_note) — the
+        # honest "which window does my DB carry" line.
+        _fr = _macro_freshness(_fr_parts)
+        _win = _window_note(fx.get("observations"))
         return {"status": "ok", "kpis": kpis, "sections": sections,
-                "freshness": _macro_freshness(_fr_parts)}
+                "freshness": (_fr + " · " + _win) if (_fr and _win)
+                else (_fr or _win or None)}
 
     # ── Atividade ───────────────────────────────────────────────────────────
     def atividade(self) -> dict[str, Any]:
@@ -1261,8 +1317,13 @@ class MacroService:
              "last_obs": str(s_last.get("ref_date") or ""),
              "monthly": False},
         ]
+        # [v2.2.0.11] the window-depth read (see _window_note) — the
+        # honest "which window does my DB carry" line.
+        _fr = _macro_freshness(_fr_parts)
+        _win = _window_note(pib.get("observations"))
         return {"status": "ok", "kpis": kpis, "sections": sections,
-                "freshness": _macro_freshness(_fr_parts)}
+                "freshness": (_fr + " · " + _win) if (_fr and _win)
+                else (_fr or _win or None)}
 
     # ── Retorno Real (Fisher) ───────────────────────────────────────────────
     def retorno_real(self) -> dict[str, Any]:
@@ -1357,8 +1418,13 @@ class MacroService:
              "last_obs": str(i_last.get("ref_date") or ""),
              "monthly": True},
         ]
+        # [v2.2.0.11] the window-depth read (see _window_note) — the
+        # honest "which window does my DB carry" line.
+        _fr = _macro_freshness(_fr_parts)
+        _win = _window_note(selic.get("observations"))
         return {"status": "ok", "kpis": kpis, "sections": sections,
-                "freshness": _macro_freshness(_fr_parts)}
+                "freshness": (_fr + " · " + _win) if (_fr and _win)
+                else (_fr or _win or None)}
 
     # ── Expectativas Focus ──────────────────────────────────────────────────
     # [v2.2.0.10] THE SPLIT (the user's ask: "create subtabs IPCA, Selic,
@@ -1407,8 +1473,16 @@ class MacroService:
         # chart's own): the nearest FUTURE reference period the newest
         # survey carries, falling back to the farthest past one when
         # everything is historical.
+        # [v2.2.0.11] openai F18 — THE BRASÍLIA CLOCK owns the "now"
+        # (the host date straddles the day between 21:00-00:00 BRT: a
+        # UTC host rolled "today" a month/year early for three hours
+        # every night, shifting the horizon pick; the same seam the
+        # live-history walk's own memo fixed in v2.1.15.6). The host
+        # date stays the fallback when the zone clock can't answer.
         from datetime import date as _date
-        _today = _date.today()
+        from webui.ports import brazil_now as _brazil_now
+        _now = _brazil_now()
+        _today = (_now.date() if _now is not None else _date.today())
         _now_key = (_today.strftime("%Y-%m") if frequency == "monthly"
                     else str(_today.year))
         _horizons = sorted({str(o.get("data_referencia") or "")

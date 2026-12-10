@@ -553,3 +553,81 @@ def test_contract_v2201_heat_cell_shape():
     bad = {"type": "table", "columns": ["A"],
            "rows": [[{"text": "x", "heat": {"bg": None, "color": "#000"}}]]}
     assert validate_section(bad)
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the review-fix round's digest/alert/paragraph-splitter fixes
+# (was tests/webui/test_v2203_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+class TestV2203ReviewFixes:
+    """[v2.2.0.3] F3/openai F9 (the digest-kind order) + minimax
+    (the alert unit read) + openai F11/mistral S6 (the colon
+    split) + openai F4 (the unknown-date alert state) — the
+    home-service + financials text-shape review fixes (the
+    thesis-route + FCO twins live in test_empresa_fundamentos.py)."""
+
+    def test_digest_kind_order_units_before_the_bdi2_default(
+            self, tmp_path, monkeypatch):
+        """mistral F3 + openai F9: the SPECIFIC BDI codes win (FII 12,
+        ETF 14, BDR 34-36), then the SUFFIX (11/12 = unit — real B3
+        units trade under BDI 02 lote padrão, so the bdi==2 default
+        must NOT fire first), then BDR 32-39, then acao."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        k = homemod._digest_kind
+        # a real unit: SANB11 under BDI 02 → UNIT (the v2.2.0.2 bug
+        # read "acao" — the whole UNIT class was dead)
+        assert k("SANB11", 2) == "unit"
+        # a FII's bdi 12 still wins over its 11 suffix
+        assert k("HGLG11", 12) == "fii"
+        # an ETF's bdi 14 too
+        assert k("BOVA11", 14) == "etf"
+        # a bdi-less 11 suffix stays the documented unit fallback
+        assert k("TAEE11", None) == "unit"
+        # the plain share
+        assert k("PETR4", 2) == "acao"
+        # a BDR by bdi AND by suffix
+        assert k("AAPB34", 34) == "bdr"
+        assert k("MSFT34", None) == "bdr"
+
+    def test_alert_value_unit_before_the_number(self):
+        """minimax (low) — "R$ 12,00", never "12,00R$"."""
+        from webui.services.home import _alert_val_br
+        assert _alert_val_br(12.0, "R$") == "R$ 12,00"
+        assert _alert_val_br(5.4, "%") == "5,40 %"
+        assert _alert_val_br(6.1, None) == "6,10"
+
+    def test_paragraph_splitter_now_splits_on_colons(self):
+        """openai F11 + mistral S6 — the docstring always claimed
+        ". ; :" but the code split only "." and ";": a colon boundary
+        now folds too (and the abbreviation guard holds)."""
+        from webui.services.financials import _rf_paragraph_lines
+        text = "Cenário: A empresa consumiu caixa. Lucro alto; mas o FCO caiu."
+        lines = _rf_paragraph_lines(text)
+        assert len(lines) >= 3
+        assert " ".join(lines) == text  # lossless, always
+        assert any(ln.startswith("A empresa") for ln in lines)
+        # the abbreviation guard: "S.A. Petrobras" stays one line
+        guarded = _rf_paragraph_lines(
+            "A Petrobras S.A. Divulgou o resultado.")
+        assert " ".join(guarded) == "A Petrobras S.A. Divulgou o resultado."
+
+    def test_market_alert_without_a_ref_date_reads_unknown(
+            self, tmp_path, monkeypatch):
+        """openai F4 — a source that fires a threshold with NO
+        as_of must read 'SEM data de referência', never 'fresh'."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        monkeypatch.setattr(
+            homemod.HomeService, "_market_metric_value",
+            staticmethod(lambda metric: (5.4, 5.1, "%", "")))  # no date
+        from webui.services.settings import SettingsService
+        assert SettingsService().update({"painel.market_alerts": [
+            {"metric": "ipca_12m", "op": ">", "value": 5}]})["ok"]
+        card = homemod.HomeService._market_alert_card()
+        assert card["items"]
+        assert "SEM data de referência" in card["items"][0]["due_br"]
+        assert card["items"][0]["flag"] == "⚠️"

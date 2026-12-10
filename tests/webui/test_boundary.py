@@ -491,7 +491,8 @@ def _webui_py_files() -> tuple[tuple[str, str, ast.Module], ...]:
                 continue
             path = os.path.join(dirpath, fn)
             mod = path[:-3].replace(os.sep, ".")
-            tree = ast.parse(open(path, encoding="utf-8-sig").read())
+            with open(path, encoding="utf-8-sig") as _fh:
+                tree = ast.parse(_fh.read())
             out.append((mod, path, tree))
     return tuple(out)
 
@@ -758,7 +759,8 @@ def test_no_agent_tree_imports_webui():
                     continue
                 path = os.path.join(dirpath, fn)
                 rel = path[:-3].replace(os.sep, ".")
-                tree = ast.parse(open(path, encoding="utf-8-sig").read())
+                with open(path, encoding="utf-8-sig") as _fh:
+                    tree = ast.parse(_fh.read())
                 for node in ast.walk(tree):
                     if isinstance(node, ast.Import):
                         names = [a.name for a in node.names]

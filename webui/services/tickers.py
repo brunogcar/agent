@@ -513,8 +513,12 @@ class TickersService:
             cols = {r["name"] for r in col_rows}
             # TckrSymb is the one column that must exist (it's the
             # table's pk); the rest ride if the sync carried them.
-            wanted = ["TckrSymb", "CrpnNm", "SctyCtgyNm", "SgmtNm",
-                      "MktNm", "ISIN"]
+            # [v2.2.0.11] THE ORDER SWAP (the user's ask: Mercado -
+            # Categoria - Segmento, was Categoria - Segmento - Mercado)
+            # — the payload's columns drive BOTH the dropdown order and
+            # the results table's headers.
+            wanted = ["TckrSymb", "CrpnNm", "MktNm", "SctyCtgyNm",
+                      "SgmtNm", "ISIN"]
             select_cols = [c for c in wanted if c in cols]
             if "TckrSymb" not in select_cols:
                 # A table without the pk column is not the instruments

@@ -212,8 +212,8 @@ def test_css_and_asset_versions():
     # follow twice). [v2.2.0.9] v=155→156 — the RACE-FENCES +
     # GRID-SMOOTHNESS + TICKER round.
     # [v2.2.0.10] v=156→157 (JS) · v=159→160 (CSS) — the USER ROUND
-    assert "app.js?v=157" in _BASE
-    assert "app.css?v=160" in _BASE
+    assert "app.js?v=158" in _BASE
+    assert "app.css?v=161" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -352,8 +352,8 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    # [v2.2.0.10] the pins ride the CURRENT bumps (js v=157; css v=160)
-    assert "app.js?v=157" in base and "app.css?v=160" in base
+    # [v2.2.0.10] the pins ride the CURRENT bumps (js v=158; css v=161)
+    assert "app.js?v=158" in base and "app.css?v=161" in base
     assert "v1.28.6" in base
 
 
@@ -734,9 +734,9 @@ def test_v2016_client_fixes_present():
     # (1) the link rides the interceptor's own selector
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
-    # (2) the current asset-version pins ([v2.2.0.10] — js v=157;
-    # css v=160)
-    assert "app.js?v=157" in base and "app.css?v=160" in base
+    # (2) the current asset-version pins ([v2.2.0.10] — js v=158;
+    # css v=161)
+    assert "app.js?v=158" in base and "app.css?v=161" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1263,12 +1263,12 @@ def test_static_version_bumped():
     the Evolução's own charts, the proventos widgets' badge split, the
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d).
-    [v2.2.0.10] the pin rides the CURRENT bump — v=157 (the USER
+    [v2.2.0.10] the pin rides the CURRENT bump — v=158 (the USER
     ROUND)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    # [v2.2.0.10] css rides v=160
-    assert "app.css?v=160" in base
-    assert "app.js?v=157" in base
+    # [v2.2.0.10] css rides v=161
+    assert "app.css?v=161" in base
+    assert "app.js?v=158" in base
     assert "?v=102" not in base
 
 
@@ -1723,10 +1723,14 @@ def test_the_v21157_subtab_url_and_round_pins():
     assert ("else if (vid === 'perf' && wantPerf &&" in _JS)
     assert "(prevPerf !== wantPerf ||" in _JS
     # the LIVE family's tall chart box (+50%: 300→450px desktop,
-    # 240→360px mobile)
-    assert "cart-chart-box--live" in _JS
-    assert ".cart-chart-box--live { height: 450px; }" in _CSS
-    assert ".cart-chart-box--live { height: 360px; }" in _CSS
+    # 240→360px mobile). [v2.2.0.11] the box retired for the COMPANY
+    # chart style (title inside the .chart-section card); the height
+    # contract rides .live-chart-container now, the bare box class
+    # staying for the Curva/planilha charts.
+    assert ".live-chart-container { height: 450px; }" in _CSS
+    assert ".live-chart-container { height: 360px; }" in _CSS
+    assert "live-chart-section" in _JS
+    assert 'reg-title\"' + "" in _JS or "reg-title" in _JS
     # the ⭐ cards keep their grid POSITION through a settings rebuild
     # (the missing stars counter — openai #5) and name their session on
     # a fully-EOD book (deepseek #4)
@@ -1887,10 +1891,1242 @@ def test_v220_heat_null_and_warn_tint():
 
 
 def test_v220_the_cache_bust_bump():
-    """The pin rides the CURRENT bump — [v2.2.0.10] v=157 (the USER
+    """The pin rides the CURRENT bump — [v2.2.0.10] v=158 (the USER
     ROUND: the ⭐ assets section, the multi-set listing, the macro
     split, the grips)."""
     base = _BASE
-    # [v2.2.0.10] css rides v=160
-    assert 'app.css?v=160' in base
-    assert 'app.js?v=157' in base
+    # [v2.2.0.10] css rides v=161
+    assert 'app.css?v=161' in base
+    assert 'app.js?v=158' in base
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the side-panel + light-ramp + dias-scale round's panel shell
+# (was tests/webui/test_v2203_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# B — THE SIDE PANEL (the SD.Next-style right drawer)
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestSidePanelShell:
+    """The ⚙️ door in the topbar (the old 📜 position) + the four
+    sections + the shared builders — the static contract the panel
+    rides (the behavior is client-side; these pins keep the shell
+    honest against accidental template/JS drift)."""
+
+    def test_the_topbar_door_and_the_four_sections(self):
+        with open("webui/templates/base.html", encoding="utf-8") as _fh:
+            base = _fh.read()
+        # the ⚙️ door replaced the 📜 button (the badge rides it)
+        assert 'id="sidepanel-toggle"' in base
+        assert "⚙️\n" in base
+        # the four sections + the rail
+        assert 'id="side-panel"' in base
+        assert 'data-sp-sec="sync"' in base
+        assert 'data-sp-sec="global"' in base
+        assert 'data-sp-sec="manage"' in base
+        assert 'data-sp-sec="log"' in base
+        assert 'id="sp-sec-sync"' in base
+        assert 'id="sp-sec-global"' in base
+        assert 'id="sp-sec-manage"' in base
+        assert 'id="sp-sec-log"' in base
+        # the log drawer's ids MOVED IN (initSyslogDrawer keeps them)
+        assert 'id="syslog-list"' in base
+        assert 'id="syslog-filters"' in base
+        # the OLD standalone drawer is gone
+        assert 'id="syslog-drawer"' not in base
+        assert 'id="syslog-toggle"' not in base
+
+    def test_the_panel_owns_its_boot_in_the_js(self):
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        assert "function initSidePanel()" in js
+        assert "initSidePanel();" in js
+        # the syslog feed degrades to poll (its activation hooks)
+        assert "_syslogFeed" in js
+        assert "window._sidePanel" in js
+        # the manage dual-body: the delegated [data-hm-body] guard
+        assert "_inHmBody" in js
+        assert "[data-hm-body]" in js
+        # the shared settings vocabulary — ONE copy, two chrome modes
+        assert "_settingsControlHtml" in js
+        assert "_settingsRowHtml" in js
+        assert "_wireRulesEditor" in js
+
+    def test_the_modal_body_joins_the_dual_render(self):
+        """[v2.2.0.7] the manager's dual-body collapsed to ONE body —
+        the side panel's #sp-manage-body (the modal is retired; the
+        🔧 button + every data-hm-open door call
+        window.__spOpen('manage'))."""
+        with open("webui/templates/pages/dashboard.html",
+                  encoding="utf-8") as _fh:
+            dash = _fh.read()
+        with open("webui/templates/base.html", encoding="utf-8") as _fh:
+            base = _fh.read()
+        # the panel body carries the dual-render contract alone now
+        assert 'id="sp-manage-body"' in base
+        assert 'data-hm-body' in base
+        assert 'id="home-manage-modal"' not in dash
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the panel-widen round's panel pins + deepseek's verify list
+# (was tests/webui/test_v2204_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+class TestPanelShellPins:
+    """U1 width · U3 toolbar · U4 stacked rows · the inert drawer
+    (openai F5) · the ESC modal guard (mistral F4) · the sync hint
+    count (mistral F3) · the settings stale-sync (openai F6) · the
+    lazy-boot retry (openai F7) · the SSE poll fallback (openai F10)."""
+
+    def test_u1_the_panel_is_1_2x_wider(self):
+        with open("webui/static/css/app.css", encoding="utf-8") as _fh:
+            css = _fh.read()
+        assert "width: min(648px, 100vw);" in css
+        assert "width: min(540px, 100vw);" not in css
+
+    def test_u3_the_manage_toolbar_is_back_on_the_panel(self):
+        with open("webui/static/css/app.css", encoding="utf-8") as _fh:
+            css = _fh.read()
+        # the v2.2.0.3 hide rule is GONE
+        assert "#sp-manage-body .hm-toolbar { display: none; }" not in css
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        # the four data-hm-tool actions still render (the shared body)
+        assert 'data-hm-tool="reset"' in js
+        assert 'data-hm-tool="undo"' in js
+        assert 'data-hm-tool="copy"' in js
+        assert 'data-hm-tool="paste"' in js
+
+    def test_u4_the_panel_settings_rows_stack(self):
+        with open("webui/static/css/app.css", encoding="utf-8") as _fh:
+            css = _fh.read()
+        assert "#sp-settings-root .setting-row {" in css
+        assert "flex-direction: column" in css
+        assert "#sp-settings-root .rules-editor { max-width: none; }" in css
+
+    def test_u2_the_diagnostics_tab_on_sync(self):
+        with open("webui/templates/base.html", encoding="utf-8") as _fh:
+            base = _fh.read()
+        assert 'id="sp-sync-subsecs"' in base
+        assert 'data-sync-view="fontes"' in base
+        assert 'data-sync-view="diag"' in base
+        assert 'id="sp-preflight-holder"' in base
+        assert 'data-preflight-root' in base
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        assert "loadPreflight" in js
+        assert "/api/webui/preflight/panel" in js
+        # the sync page's own host is root-scoped too
+        with open("webui/templates/pages/sync.html", encoding="utf-8") as _fh:
+            sync = _fh.read()
+        assert 'id="preflight-panel" data-preflight-root' in sync
+
+    def test_the_rerun_is_root_scoped(self):
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        assert "rerun.closest('[data-preflight-root]')" in js
+
+    def test_openai_f1_one_manager_one_boot(self):
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        assert "if (initHomeManage._booted) {" in js
+        assert "initHomeManage._panelRender" in js
+        # the old bypass guard is gone
+        assert "initHomeManage._booted && !fromPanel" not in js
+
+    def test_openai_f2_no_duplicate_ids_in_the_dual_body(self):
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        assert 'id="hm-kpi-input"' not in js
+        assert 'id="hm-kpi-add"' not in js
+        assert 'id="hm-watch-input"' not in js
+        assert 'id="hm-watch-add"' not in js
+        # the data-attribute vocabulary + the body-scoped lookups
+        assert 'data-hm-add="kpi"' in js
+        assert 'data-hm-add="watch"' in js
+        assert "_addBody.querySelector('.hm-kpi-input')" in js
+        assert "_addBody.querySelector('.hm-watch-input')" in js
+
+    def test_openai_f5_the_closed_panel_is_inert(self):
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        assert "setPanelInert" in js
+        assert "panel.inert = true" in js
+        assert "panel.inert = false" in js
+        assert 'panel.setAttribute(\'aria-hidden\', \'true\')' in js
+        # the focus trap while open
+        assert "e.key === 'Tab' && window._sidePanel.open" in js
+        # the focus MOVES IN on open
+        assert "closeBtn.focus()" in js
+
+    def test_mistral_f4_the_esc_modal_guard(self):
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        assert "document.querySelector('dialog[open]')" in js
+
+    def test_mistral_f3_the_sync_hint_excludes_the_note_row(self):
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        assert "'.sync-table tbody tr[data-source]:not(.sync-row-note)')" in js
+
+    def test_openai_f6_the_settings_stale_sync(self):
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        assert "window.__settingsRev" in js
+        assert "webui:settings-saved" in js
+        assert "bootGlobalSection._refresh" in js
+        assert "bootGlobalSection._rev !== (window.__settingsRev || 0)" in js
+
+    def test_mistral_f2_the_panel_save_applies_the_shell_keys(self):
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        # the panel's savePatch carries the applied-reload block (the
+        # page's own v2.0.9 block — searched INSIDE bootGlobalSection's
+        # neighborhood: the panel's copy sits before the page's)
+        assert "bootGlobalSection._rev = window.__settingsRev;" in js
+
+    def test_openai_f7_the_lazy_boots_retry(self):
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        assert 'data-sp-retry="sync"' in js
+        assert 'data-sp-retry="diag"' in js
+        assert 'data-sp-retry="global"' in js
+        assert 'data-hm-retry-panel' in js
+
+    def test_openai_f10_the_sse_fallback_keeps_polling(self):
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        assert "typeof EventSource === 'undefined'" in js
+        # the fallback STARTS the poll instead of returning
+        assert "es = null;\n      startPolling();" in js
+
+    def test_u6_the_default_range_bakes_at_mount(self):
+        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
+            js = _fh.read()
+        assert "_valRangeSlice" in js
+        assert "data-range-default" in js
+        # the stale-DB tail fallback (never a lone bar)
+        assert "n - tail" in js
+
+    def test_mistral_s1_the_home_clocks_read_brasilia(self):
+        with open("webui/services/home.py", encoding="utf-8") as _fh:
+            src = _fh.read()
+        # the five card-family clocks (agenda · pagamentos · ⭐ alvos ·
+        # cadência · digest) migrated to the brazil_now seam — the
+        # count of imports proves each spot carries its own seam.
+        assert src.count("from webui.ports import brazil_now") >= 7
+        # no BARE host-clock read remains OUTSIDE the except fallbacks:
+        # every remaining date.today() sits inside an except block.
+        import re
+        bare = [m.start() for m in re.finditer(
+            r"today = date\.today\(\)", src)]
+        for pos in bare:
+            window = src[max(0, pos - 90):pos]
+            assert "except Exception:" in window, src[pos - 90:pos + 30]
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# deepseek's verify list — the confirmed-clean pins
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestDeepseekVerifyList:
+    """deepseek 1 — val-warn IS whitelisted (the P/C traffic light's
+    own cell); deepseek 4 — the light ramp rides its own anchors at
+    the call sites."""
+
+    def test_val_warn_is_whitelisted(self):
+        from webui.adapters.contract import _CELL_CLS_VALUES
+        assert "val-warn" in _CELL_CLS_VALUES
+
+    def test_the_light_ramp_call_sites(self):
+        from webui.services.options import (_HEAT_L_MIN, _HEAT_L_MAX,
+                                            OptionsService)
+        assert _HEAT_L_MIN == (0xF4, 0xCC, 0xCC)
+        assert _HEAT_L_MAX == (0xD9, 0xEA, 0xD3)
+        with open("webui/services/options.py", encoding="utf-8") as _fh:
+            src = _fh.read()
+        assert "ramp=(_HEAT_L_MIN, _HEAT_L_MED, _HEAT_L_MAX)" in src
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the SGS-OData-ready round's doc/manifest pins
+# (was tests/webui/test_v2205_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# T5 — the static pins (docs + manifest + changelog)
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestStaticPins:
+
+    def test_sgs_doc_carries_the_migration_and_the_21620_fix(self):
+        from pathlib import Path
+        doc = (Path(__file__).resolve().parents[2]
+               / "docs" / "data_sources" / "bcb" / "SGS.md").read_text(
+                   encoding="utf-8")
+        assert "46.468" in doc
+        assert "sgspub/rest/odata" in doc
+        assert "AGENT_SGS_TRANSPORT" in doc
+        # the stale 24369 row never comes back (21620 replaced it in
+        # v2.1.3; the doc table had missed the swap)
+        assert "| 24369 |" not in doc
+        assert "| 21620 |" in doc
+
+    def test_architecture_doc_carries_the_transport_design(self):
+        from pathlib import Path
+        doc = (Path(__file__).resolve().parents[2]
+               / "docs" / "data_sources" / "bcb" / "sgs"
+               / "ARCHITECTURE.md").read_text(encoding="utf-8")
+        assert "dual-transport" in doc
+        assert "suspect" in doc and "calendar-gated" in doc
+
+    def test_roadmap_registers_the_odata_residuals(self):
+        from pathlib import Path
+        doc = (Path(__file__).resolve().parents[2]
+               / "docs" / "webui" / "ROADMAP.md").read_text(encoding="utf-8")
+        assert "OData cutover" in doc
+        assert "OData catalog search in the UI" in doc
+
+    def test_changelog_row_exists_and_stays_short(self):
+        from pathlib import Path
+        doc = (Path(__file__).resolve().parents[2]
+               / "docs" / "webui" / "CHANGELOG.md").read_text(encoding="utf-8")
+        row = next((ln for ln in doc.splitlines()
+                    if ln.startswith("| **v2.2.0.5**")), "")
+        assert row, "v2.2.0.5 row missing"
+        assert len(row) < 500
+        assert "SGS-ODATA-READY" in row
+
+    def test_manifest_declares_both_transports(self):
+        from data_sources.bcb.sgs import MANIFEST
+        src = MANIFEST["source"]
+        assert "OData" in src and "BCData" in src
+        search = MANIFEST["modes"]["search"]
+        assert "remote" in search["params"]
+        assert any('"remote":true' in ex for ex in search["examples"])
+
+    def test_preflight_doc_row_mentions_sys_sgs(self):
+        from pathlib import Path
+        doc = (Path(__file__).resolve().parents[2]
+               / "docs" / "webui" / "ARCHITECTURE.md").read_text(
+                   encoding="utf-8")
+        assert "sys:sgs" in doc
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the review-hardening round's UI pins
+# (was tests/webui/test_v2206_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ── the v2.2.0.6 UI pins (the static-asset contract) ─────────────────────
+
+class TestV2206StaticPins:
+    """The round's UI surfaces, pinned the way the other rounds pin
+    theirs (source-text contracts — the regressions they prevent are
+    the exact ones the rounds fixed)."""
+
+    JS = (Path(__file__).resolve().parents[2] / "webui" / "static" /
+          "js" / "app.js").read_text(encoding="utf-8")
+    CSS = (Path(__file__).resolve().parents[2] / "webui" / "static" /
+           "css" / "app.css").read_text(encoding="utf-8")
+    BASE = (Path(__file__).resolve().parents[2] / "webui" / "templates" /
+            "base.html").read_text(encoding="utf-8")
+    DASH = (Path(__file__).resolve().parents[2] / "webui" / "templates" /
+            "pages" / "dashboard.html").read_text(encoding="utf-8")
+
+    def test_the_page_grids_module(self):
+        import re
+        assert "var PageGrids = (function() {" in self.JS
+        assert "PageGrids.init();" in self.JS
+        # every carteira/macro/mercado/company/tools KPI row rides a
+        # view key now (the renderers swap)
+        # [v2.2.0.9] 'carteira:conta' is GONE — the user's ask: the five
+        # summary KPIs display ONLY on the 👤 user page, the account
+        # pages don't repeat them (renderAccountPage has no KPI row)
+        for key in ("'carteira:usuario'",
+                    "'carteira:caixa'", "'carteira:evolucao'",
+                    "'carteira:taxas'", "'carteira:alocacao'",
+                    "'carteira:atribuicao'", "'tools:backtest'",
+                    "'tools:screener'", "'carteira:usuarios'",
+                    "'carteira:contas'"):
+            assert key in self.JS, f"view key {key} missing"
+        assert "'carteira:conta'" not in self.JS
+        # the subtab renderers key on the stable pane id
+        assert "PageGrids.kpis(panel.id, data.kpis)" in self.JS
+        # the grid CSS: same track feel as the Painel
+        assert ".pg-grid" in self.CSS
+        assert "grid-auto-rows: var(--pg-row, 38px)" in self.CSS
+        # [v2.2.0.7] THE MANAGER IS A PANEL SECTION (the modal retired):
+        # base.html ships #sp-sec-grids + the 🔧 opens window.__spOpen
+        assert 'id="sp-sec-grids"' in self.BASE
+        assert 'id="sp-grids-body"' in self.BASE
+        assert 'data-sp-sec="grids"' in self.BASE
+        assert "window.__spOpen" in self.JS
+        assert "page-grid-modal" not in self.BASE
+        # U1 — zero-based pack coords translate at the render boundary
+        assert "(p.row + 1) + ' / span '" in self.JS
+        assert "(p.col + 1) + ' / span '" in self.JS
+        # U2 — the manager checkbox reads the hidden flag
+        assert "!!e && !e.hidden" in self.JS
+        # U5 — the ResizeObserver recalcs the columns
+        assert "ResizeObserver" in self.JS
+        # the live drag preview ([v2.2.0.8] the preview rides _live —
+        # the direct _layouts write left with it; the snapshot stays
+        # the dragstart capture. [v2.2.0.9] G3 — the preview carries
+        # the gesture's gid: a commit/cancel answers only its own)
+        assert "snapshot: snapshot" in self.JS
+        assert "_live = { key: _drag.key, entries: entries, gid: _drag.gid };" \
+            in self.JS
+        # [v2.2.0.8] THE 🔧 BUTTON INJECTION IS RETIRED — the 🧩 panel
+        # tab is the only door (the old company/subtab/action hosts)
+        assert "injectHeaderButton" not in self.JS
+        assert "pg-manage-btn" not in self.JS
+        assert "subtab-nav" in self.CSS
+
+    def test_the_no_live_ring(self):
+        assert ".live-dot.is-nolive" in self.CSS
+        assert "Sem cotação ao vivo (Yahoo/TradingView)" in self.JS
+        # the macro card wears the twin (SGS series are never live)
+        assert "dado síncrono (BCB/fechamento)" in self.JS
+
+    def test_the_global_rename_and_hidden_tabs(self):
+        from webui.nav import TABS, default_tab_ids
+        by_id = {t["id"]: t for t in TABS}
+        assert by_id["settings"]["icon"] == "🛠️"
+        assert "sync" not in default_tab_ids()
+        assert "settings" not in default_tab_ids()
+        # the ids stay in the catalog (stored ui.tabs may name them)
+        assert "sync" in by_id and "settings" in by_id
+        # the locale: the tab reads "Global", the panel keeps its own
+        # name (⚙️ Configurações)
+        import json
+        for loc, tab, panel in (("pt-BR", "Global", "Configurações"),
+                                ("en-US", "Global", "Settings")):
+            d = json.loads((Path(__file__).resolve().parents[2] /
+                            "webui" / "locales" / f"{loc}.json")
+                           .read_text(encoding="utf-8"))
+            assert d["nav"]["settings"] == tab
+            assert d["nav"]["panel"] == panel
+        # the old default upgrades away (a stored copy of the seven)
+        import webui.services.settings as st
+        assert "ui.tabs" in st._DEFAULT_UPGRADES
+        # the panel title carries the ⚙️ emote
+        assert "⚙️ {{ t('nav.panel') }}" in self.BASE
+
+    def test_the_theme_and_language_selected_state(self):
+        # the dropdowns mark the ACTIVE entry like the accent always did
+        assert ("{% if th.id == theme %} is-selected{% endif %}"
+                in self.BASE)
+        assert ("{% if th.id == theme %} ✓{% endif %}" in self.BASE)
+        assert "dropdown-item{% if locale == 'pt-BR' %} is-selected" \
+            in self.BASE
+        # the lang button shows the emote ONLY
+        assert '>🌐</button>' in self.BASE
+        assert '.dropdown-item.is-selected' in self.CSS
+
+    def test_the_gerenciar_tabs_and_icons(self):
+        # the 🔧 icon: [v2.2.0.9] the header button is RETIRED (the
+        # user's ask — 🔧 Gerenciar Painel lives in the ⚙️ panel's
+        # rail; the modal left in v2.2.0.7 — the panel's manage
+        # section carries the manager + its tab strip)
+        assert ">🔧</button>" not in self.DASH
+        assert 'id="home-manage-btn"' not in self.DASH
+        assert 'id="home-manage-modal"' not in self.DASH
+        # the shared tab builder paints BOTH rows + filters BOTH bodies
+        assert "['home-manage-subsecs', 'sp-manage-subsecs']" in self.JS
+        # [v2.2.0.7] the ✏️ icon editor is REMOVED (the user's ask) —
+        # the tabs read the vocabulary read-only
+        assert "data-hm-icon" not in self.JS
+        assert "hm-icon-edit" not in self.JS
+        assert "painel.icons" in self.JS
+        assert "[data-hm-body][data-subsec]" in self.CSS
+        # the icons flow: the manager's h4s + the page headers read the
+        # same vocabulary (watch defaults to 🔎 — the user's example)
+        assert "iconFor('watch')" in self.JS
+        assert "window._pnlIcons" in self.JS
+        assert "'🔎'" in self.JS
+        # home.py ships the icons on BOTH payloads
+        h = (Path(__file__).resolve().parents[2] / "webui" / "services" /
+             "home.py").read_text(encoding="utf-8")
+        assert '"icons": _icons_setting()' in h
+        assert '"watch": "🔎"' in h
+
+    def test_the_one_kpi_card_system(self):
+        import re
+        # the four typography variables — the one-edit contract
+        assert "--kpi-label-size: 11.5px" in self.CSS
+        assert "--kpi-value-size: 15.5px" in self.CSS
+        assert "--kpi-value-weight: 600" in self.CSS
+        # the home-grid override retired (the base IS the style)
+        assert "#home-grid .kpi-card" not in self.CSS
+        # every hand-painting renderer wraps the label text (the ones
+        # left: valKpisHtml, homeMacroCard, screener — the rest ride
+        # PageGrids' own cell builder)
+        assert self.JS.count('<span class="kpi-label-txt">') >= 3
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the grids-rework round's UI pins
+# (was tests/webui/test_v2207_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ── the v2.2.0.7 UI pins ───────────────────────────────────────────────────
+
+class TestV2207UiPins:
+    JS = (REPO / "webui" / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+    CSS = (REPO / "webui" / "static" / "css" / "app.css"
+          ).read_text(encoding="utf-8")
+    BASE = (REPO / "webui" / "templates" / "base.html"
+            ).read_text(encoding="utf-8")
+
+    def test_the_grid_line_fix_and_the_live_preview(self):
+        # U1 — the render boundary translates zero-based → CSS lines
+        assert "(p.row + 1) + ' / span '" in self.JS
+        assert "(p.col + 1) + ' / span '" in self.JS
+        # [v2.2.0.8] deepseek 2 — the ABSENCE check that actually
+        # answers the question: no raw zero-based p.row/p.col CSS write
+        # survives anywhere (the old replace-then-literal was a
+        # tautology — a differently-phrased raw write passed it).
+        import re
+        stripped = self.JS.replace("(p.row + 1) + ' / span '", "") \
+                           .replace("(p.col + 1) + ' / span '", "")
+        assert not re.search(
+            r"grid(Row|Column)\s*=\s*p\.(row|col)\b", stripped)
+        # ONE translated write (applyGrid) serves the apply AND the
+        # _live preview path now — the dragover repaint goes through
+        # applyGrid, never its own gridRow write.
+        assert self.JS.count("(p.row + 1)") >= 1
+        # the LIVE drag preview ([v2.2.0.8] via _live — a COPY, never a
+        # direct _layouts write) + the drop commits through the gate.
+        # [v2.2.0.9] G3 — the preview carries the gesture's gid and
+        # the drop commits only its OWN preview + the dragged card's
+        # dirty id (G2)
+        assert "_live = { key: _drag.key, entries: entries, gid: _drag.gid };" \
+            in self.JS
+        assert "_live = { key: _rs.key, entries: _rs.entries, gid: _rs.gid };" \
+            in self.JS
+        assert "_drag.dropped = true" in self.JS
+        assert "setEntries(d.key, entries, [d.id])" in self.JS
+        # U4 — the pitch counts the gap
+        assert "ROW_H + GAP" in self.JS
+        # U3 — the load gate (pending until the settings GET lands)
+        assert "_pending[key] = entries" in self.JS
+        assert "_loadFailed" in self.JS
+
+    def test_the_manager_is_a_panel_section(self):
+        # base.html ships the section; the 🔧 opens window.__spOpen
+        assert 'id="sp-sec-grids"' in self.BASE
+        assert 'id="sp-grids-body"' in self.BASE
+        assert 'data-sp-sec="grids"' in self.BASE
+        assert "window.__spOpen" in self.JS
+        assert "window.__spOpen('manage')" in self.JS
+        # the manager lists only the VISIBLE views (per-tab scoping)
+        assert "function visibleViews()" in self.JS
+        assert "offsetParent !== null" in self.JS
+        # the modals are retired
+        assert "page-grid-modal" not in self.BASE
+        dash = (REPO / "webui" / "templates" / "pages" / "dashboard.html"
+                ).read_text(encoding="utf-8")
+        assert "home-manage-modal" not in dash
+
+    def test_the_pencil_editor_is_gone(self):
+        assert "data-hm-icon" not in self.JS
+        assert "hm-icon-edit" not in self.JS
+        assert ".hm-icon-edit" not in self.CSS
+
+    def test_the_rich_user_account_cards(self):
+        # the users + accounts walls ride PageGrids at the 📊 ticker
+        # size (2 cols × 3 rows) — the user's ask that shipped wrong
+        assert "'carteira:usuarios'" in self.JS
+        assert "'carteira:contas'" in self.JS
+        assert "width: 'medium', height: 3" in self.JS
+        # the Lucro coloring: green positive (no plus), red negative
+        assert "function statCellSigned" in self.JS
+        assert "statCellSigned('Lucro não realizado'" in self.JS
+        assert self.JS.count("statCellSigned('Lucro não realizado'") == 2
+        # the rich-card chrome (the grip strip)
+        assert ".pg-item.pg-rich" in self.CSS
+
+    def test_the_global_reset_action(self):
+        # the ♻️ Restaurar grids row on 🛠️ Global (page.grids only —
+        # the Painel's own layout is a different key and stays)
+        assert "sp-grids-reset-row" in self.JS
+        assert "'page.grids': {}" in self.JS
+        assert "não afeta o Painel" in self.JS
+
+    def test_provmensal_rides_the_grid(self):
+        # openai U7 — the one missed surface
+        assert "company:prov-mensal-" in self.JS
+
+    def test_the_panel_aria_name_matches_its_title(self):
+        # openai U10 — the aside reads nav.panel (Configurações), not
+        # the renamed tab (Global)
+        assert "aria-label=\"{{ t('nav.panel') }} — painel lateral\"" \
+            in self.BASE
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the review-3 round's grid core + panel sections + carteira KPI pins
+# (was tests/webui/test_v2208_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ── the PageGrids core: column math + the one-line label ────────────────
+
+class TestV2208GridCore:
+    JS = (REPO / "webui" / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+    CSS = (REPO / "webui" / "static" / "css" / "app.css"
+           ).read_text(encoding="utf-8")
+    BASE = (REPO / "webui" / "templates" / "base.html"
+            ).read_text(encoding="utf-8")
+    CARTEIRA = (REPO / "webui" / "templates" / "pages" / "carteira.html"
+                ).read_text(encoding="utf-8")
+
+    def test_the_shared_kpi_column_system(self):
+        """The user's report: a configured col-1 card rendered as wide
+        as the 📈 macro grid's col-2 — the 200px floor halved the
+        column count. PageGrids now rides the Painel's OWN math
+        (K 300px ticker cards fit → cols = 2K), so a span-1 cell is
+        exactly one macro cell and a span-2 card exactly one 📊
+        ticker card."""
+        assert "var K = Math.max(1, Math.floor((width + gap) / (300 + gap)))" \
+            in self.JS
+        assert "Math.min(16, Math.max(2, 2 * K))" in self.JS
+        # the old 200px floor is gone
+        assert "(200 + gap)" not in self.JS
+
+    def test_the_one_line_info_label(self):
+        """The user's report: the ⓘ rendered BEFORE the name and the
+        name wrapped to its own line — the one-line house style
+        ("Ações Totais ⓘ") is restored: the tip rides INSIDE
+        .kpi-label after the text, exactly like valKpisHtml."""
+        # the tip rides inside the label, after the text
+        assert "valEsc(k.label) + '</span>' +\n" \
+               "        (tip ? ' <span class=\"val-info\"" in self.JS
+        # the standalone before-the-label span is gone
+        assert "pg-item-tip" not in self.JS
+        assert "pg-item-tip" not in self.CSS
+
+    def test_the_live_preview_load_gate(self):
+        """U1/U2 — the gesture's preview lives in _live (a COPY),
+        never a direct _layouts write; a drop before the settings GET
+        lands commits through setEntries (queued into _pending), and
+        entriesFor reads the PENDING map pre-load (the mutation shows
+        on the grid AND survives the merge).
+        [v2.2.0.9] G2/G3 — the preview carries the gesture's gid and
+        the merge keys on the DIRTY SET (only the touched cards win)."""
+        assert "var _live = null;" in self.JS
+        assert "_live = { key: _drag.key, entries: entries, gid: _drag.gid };" \
+            in self.JS
+        assert "_live = { key: _rs.key, entries: _rs.entries, gid: _rs.gid };" \
+            in self.JS
+        # no direct _layouts write from the drag path
+        assert "_layouts[_drag.key] = preview" not in self.JS
+        # the pre-load fallback + the per-card merge
+        # [v2.2.0.10] G4 — the read parks on _pending while an
+        # authoritative reset is in flight (the openai review's race).
+        assert "((_resetting ? _pending : (_layouts || _pending))[key])" \
+            in self.JS
+        assert "U2 — the pre-load mutations merge PER-CARD into" in self.JS
+        assert "_pending[k].forEach(function(e) {" in self.JS
+        # [v2.2.0.10] the merge keys on the dirty set + the G2
+        # no-orphans guard (a vanished card's zombie entry never rides)
+        assert "if (dirty[e.id] && (!cards.length || reg[e.id])) " \
+               "by[e.id] = e;" in self.JS
+        assert "return dirty[e.id] && !savedIds[e.id]" in self.JS
+
+    def test_the_drag_row_clamp_and_dom_dedup(self):
+        """U3 — at most ONE row past the current bottom; U4 — the sweep
+        dedupes by DOM NODE (two grids may share a view key)."""
+        assert "maxRow: maxRow + 1," in self.JS
+        assert "if (t.row > _drag.maxRow) t.row = _drag.maxRow;" in self.JS
+        assert "var seenNodes = [];" in self.JS
+        assert "seenNodes.indexOf(g) >= 0" in self.JS
+
+    def test_the_manager_open_render_split(self):
+        """U8 — openManager ONLY opens the panel; renderManager owns
+        the body (the re-entrant ensureSection chain is gone)."""
+        assert "function renderManager() {" in self.JS
+        assert "renderManager: renderManager," in self.JS
+        assert "PageGrids.renderManager) PageGrids.renderManager();" \
+            in self.JS
+        assert "PageGrids.openManager) PageGrids.openManager();" \
+            not in self.JS
+        # U5 — the refresh signature carries the CARD IDS
+        assert "key + ':' + (((_views[key] || {}).cards) || [])" in self.JS
+        # U7 — the width vocabulary the resize writes == the select's
+        assert "function widthValOf(w) {" in self.JS
+        assert "'full', 'Full · linha'" in self.JS
+        # U9 — the reset cancels the pending save first.
+        # [v2.2.0.9] G4 — the reset rides PageGrids' SERIALIZED chain
+        # (resetLayouts bumps the save generation and chains its PUT
+        # after any in-flight save — the old parallel fetch raced)
+        assert "function cancelPendingSave() {" in self.JS
+        assert "function resetLayouts(done, fail) {" in self.JS
+        assert "PageGrids.resetLayouts) {" in self.JS
+        assert "resetLayouts: resetLayouts" in self.JS
+
+    def test_the_header_buttons_are_retired(self):
+        """The user's ask: the 🧩 Gerenciar Grid tab in the ⚙️ panel's
+        rail IS the door — every per-page 🔧 injection is gone."""
+        assert "injectHeaderButton" not in self.JS
+        assert "pg-manage-btn" not in self.JS
+        assert "pg-manage-btn" not in self.CSS
+        assert 'data-sp-sec="grids"' in self.BASE
+
+
+# ── the panel: per-page sections + the Movimentação form ────────────────
+
+class TestV2208PanelSections:
+    JS = (REPO / "webui" / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+    BASE = (REPO / "webui" / "templates" / "base.html"
+            ).read_text(encoding="utf-8")
+    CARTEIRA = (REPO / "webui" / "templates" / "pages" / "carteira.html"
+                ).read_text(encoding="utf-8")
+
+    def test_gerenciar_painel_is_painel_only(self):
+        """The user's ask: 🔧 Gerenciar Painel opens only from the
+        Painel page — the rail button carries data-sp-page.
+        [v2.2.0.9] the EXCLUSION twin: 🧩 Gerenciar Grid hides on the
+        Painel (data-sp-not-page — the Painel has no page grids)."""
+        assert 'data-sp-sec="manage"' in self.BASE
+        assert 'data-sp-page="dashboard"' in self.BASE
+        assert 'data-sp-not-page="dashboard"' in self.BASE
+        assert "function syncSpNav() {" in self.JS
+        assert "b.hidden = !!(not && not === page) || " \
+               "!!(want && want !== page);" in self.JS
+
+    def test_the_movimentacao_panel_section(self):
+        """The user's ask: the ➕ Movimentação box opens in the right
+        side bar of its page — the form moved from the carteira
+        <dialog> into the panel's sp-sec-mov section (carteira-only
+        rail button), the wrapper keeps the cart-fund-modal id, and
+        the panel door replaces the dialog's showModal/close."""
+        assert 'id="sp-sec-mov"' in self.BASE
+        assert 'data-sp-sec="mov"' in self.BASE
+        assert 'data-sp-page="carteira"' in self.BASE
+        assert 'id="cart-fund-modal"' in self.BASE
+        # the form's fields live in the panel now, NOT in a dialog
+        assert "<dialog" not in self.BASE
+        assert 'id="cart-fund-modal"' not in self.CARTEIRA
+        assert "window.__spOpen('mov')" in self.JS
+        assert "window.__spClose" in self.JS
+        # the FUND form opens the panel, never a dialog (other dialogs
+        # — the what-if sim — keep their own showModal)
+        assert "window.__spOpen('mov');" in self.JS
+        # the panel form's own wiring (submit never reloads)
+        assert "_fundForm.addEventListener('submit'" in self.JS
+        assert "document.querySelectorAll('.cart-date-btn')" in self.JS
+
+    def test_the_segs_carry_mov(self):
+        assert "'mov'" in self.JS.split("var SECS")[1].split("]")[0]
+
+
+# ── the carteira KPIs: the Lucro coloring + the stable wall ids ─────────
+
+class TestV2208CarteiraKpis:
+    JS = (REPO / "webui" / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+
+    def test_the_lucro_kpi_coloring_client(self):
+        """The user's ask on BOTH pages: Lucro não realizado/Lucro
+        realizado wear the sign's color — green positive (NO plus
+        sign), red negative. The usuario row's client-built KPIs ride
+        signedKpi (the tone span)."""
+        assert "function signedKpi(label, val, tip) {" in self.JS
+        assert "signedKpi('Lucro não realizado'" in self.JS
+        assert "signedKpi('Lucro realizado'" in self.JS
+
+    def test_the_lucro_kpi_coloring_server(self):
+        """The conta row's server KPIs carry the tone + the UNSIGNED
+        format (_brl_auto — positives carry no plus)."""
+        src = (REPO / "webui" / "services" / "portfolio.py"
+               ).read_text(encoding="utf-8")
+        contract = (REPO / "webui" / "adapters" / "contract.py"
+                    ).read_text(encoding="utf-8")
+        assert "tone: str | None = None" in contract
+        assert 'tone=("pos" if (lucro or 0) > 1e-9 else' in src
+        assert 'tone=("pos" if total_realized > 1e-9 else' in src
+        # the value is the UNSIGNED format
+        assert 'kpi("Lucro não realizado",\n                _brl_auto(lucro)' \
+            in src
+
+    def test_the_stable_wall_ids(self):
+        """U6 — the wall ids ride the ENTITY ids (u.id/a.id), not the
+        names (a rename or a same-name pair used to re-key a saved
+        layout to a different person)."""
+        assert "id: 'user-' + u.id, label: u.name," in self.JS
+        assert "id: 'acc-' + a.id," in self.JS
+        assert "PageGrids.slug(u.name)" not in self.JS
+        assert "PageGrids.slug(a.name" not in self.JS
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the race-fences round's grid/panel/carteira pins
+# (was tests/webui/test_v2209_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+# ── G2/G3/G4: the PageGrids race fixes ──────────────────────────────────
+
+class TestV2209GridRaceFixes:
+    JS = (REPO / "webui" / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+
+    def test_setentries_carries_the_dirty_set(self):
+        """G2 — the pre-load branch records WHICH cards the caller
+        touched: setEntries(key, entries, dirtyIds, whole); `whole` (the
+        manager's per-view ♻️) writes the null whole-replace record."""
+        assert "function setEntries(key, entries, dirtyIds, whole) {" \
+            in self.JS
+        assert "_pending[key] = entries;" in self.JS
+        # [v2.2.0.10] G2 hardening — the whole-replace sentinel SURVIVES
+        # a later per-card edit (the old `if (whole)` re-accumulate
+        # treated the null as absence and demoted the whole-replace to
+        # a per-card merge, resurrecting the placements the ♻️ dropped).
+        assert "if (whole || _dirty[key] === null) {" in self.JS
+        assert "var d = _dirty[key] || (_dirty[key] = {});" in self.JS
+        assert "dirtyIds.forEach(function(id) { d[id] = true; });" in self.JS
+
+    def test_the_dirty_map_and_the_load_merge(self):
+        """G2 — the module owns a _dirty map and the load merge keys on
+        it: a NULL record replaces the whole view (the reset case),
+        otherwise only the touched cards win over the saved placement
+        (an untouched card keeps its saved entry; a NEW dirty card is
+        appended)."""
+        assert "var _dirty = {};" in self.JS
+        assert "var dirty = _dirty[k];" in self.JS
+        assert "if (!dirty) {\n            _layouts[k] = _pending[k];" \
+            in self.JS
+        # [v2.2.0.10] the G4 reset fence rides the merge's guards — the
+        # entriesFor read parks on _pending while a reset is in flight
+        assert "((_resetting ? _pending : (_layouts || _pending))[key])" \
+            in self.JS
+        # [v2.2.0.10] G2 — no orphans: a dirty card that vanished from
+        # the registration never persists as a zombie entry
+        assert "if (dirty[e.id] && (!cards.length || reg[e.id])) " \
+               "by[e.id] = e;" in self.JS
+        assert "return dirty[e.id] && !savedIds[e.id]" in self.JS
+        assert "&& (!cards.length || reg[e.id]);" in self.JS
+        # the queues clear together once the merge lands
+        assert "_pending = {};\n        _dirty = {};" in self.JS
+        # the hide/resize/manager edits name their ONE dirty card
+        assert "setEntries(key, entries, [id]);" in self.JS
+        assert "setEntries(_rs.key, _rs.entries, [_rs.entry.id]);" in self.JS
+        assert "setEntries(d.key, entries, [d.id]);" in self.JS
+        assert "setEntries(key, [], null, true);" in self.JS
+
+    def test_every_gesture_owns_a_gid(self):
+        """G3 — the shared unowned _live slot is gone: each gesture
+        captures gid: ++_gestSeq and its preview writes the gid."""
+        assert "var _gestSeq = 0;" in self.JS
+        assert "gid: ++_gestSeq,\n                maxRow: maxRow + 1," \
+            in self.JS
+        assert "entries: entries, gid: ++_gestSeq," in self.JS
+        assert "_live = { key: _drag.key, entries: entries, gid: _drag.gid };" \
+            in self.JS
+        assert "_live = { key: _rs.key, entries: _rs.entries, gid: _rs.gid };" \
+            in self.JS
+
+    def test_the_commit_and_cancel_answer_their_own_gesture(self):
+        """G3 — the drop commits ONLY the drag's own preview (key AND
+        gid); the dragend cancel only kills its own; _rsEnd commits
+        only the resize's entries (the _rs object it owns)."""
+        assert "(_live && _live.key === d.key && _live.gid === d.gid)" \
+            in self.JS
+        assert "if (_live && _live.gid === _drag.gid) _live = null;" \
+            in self.JS
+        assert "setEntries(_rs.key, _rs.entries, [_rs.entry.id]);" in self.JS
+
+    def test_dragstart_cancels_resize_and_vice_versa(self):
+        """G3 — a drag STARTING ends an active resize first (the drag's
+        snapshot must not capture the resize's mid-air preview); a
+        pointerdown RESIZE cancels an active drag first (the twin)."""
+        assert "if (_rs) _rsEnd(true);" in self.JS
+        assert "if (_drag) {\n" \
+               "        try { _drag.item.classList.remove('painel-src'); } catch (err) {}\n" \
+            in self.JS
+        assert "if (_live && _live.gid === _drag.gid) _live = null;\n" \
+               "        applyGrid(_drag.grid);\n        _drag = null;" in self.JS
+
+    def test_the_cancel_both_door(self):
+        """G3 — _cancelGestures: each half guarded, each drops only its
+        OWN preview (an authoritative layout change never leaves a
+        gesture mid-air)."""
+        assert "_cancelGestures = function() {" in self.JS
+        assert "var _cancelGestures = null;" in self.JS
+        assert "if (_rs) _rsEnd(true);\n    };" in self.JS
+
+    def test_saves_serialize_behind_the_generation_fence(self):
+        """G4 — saveNow snapshots the body at QUEUE time and rides the
+        chain; a generation bump kills the straggler at the fence."""
+        assert "var _saveGen = 0;" in self.JS
+        assert "var _saveChain = Promise.resolve();" in self.JS
+        assert "var gen = _saveGen;" in self.JS
+        assert "var body = JSON.stringify({ 'page.grids': _layouts });" \
+            in self.JS
+        assert "_saveChain = _saveChain.then(function() {\n" \
+               "      if (gen !== _saveGen) return;" in self.JS
+
+    def test_cancelPendingSave_bumps_and_clears_everything(self):
+        """G4 — the reset's first act: bump the generation (every queued
+        chain write dies at the fence), clear the timer + the queues +
+        the preview, and cancel any live gesture."""
+        assert "function cancelPendingSave() {" in self.JS
+        assert "_saveGen++;" in self.JS
+        assert "_pending = {};\n    _dirty = {};\n    _live = null;" in self.JS
+        assert "if (_cancelGestures) _cancelGestures();" in self.JS
+
+    def test_resetLayouts_is_exported_and_chains_the_put(self):
+        """G4 — the 🛠️ Global ♻️ handler calls the EXPORTED
+        resetLayouts (cancel + the reset PUT chained onto the SAME
+        serialized chain, so an older save can never complete after
+        it), and the fetch/loadSettings/refreshManager the old inline
+        handler owned are resetLayouts' now."""
+        assert "function resetLayouts(done, fail) {" in self.JS
+        # [v2.2.0.10] G4 — the reset is a STATE TRANSITION now: the
+        # _resetting park (mutations queue, saves refused) + the
+        # in-memory wipe land BEFORE the chained PUT.
+        assert "cancelPendingSave();\n    _resetting = true;" in self.JS
+        assert "body: JSON.stringify({ 'page.grids': {} })" in self.JS
+        assert "resetLayouts: resetLayouts," in self.JS
+        assert "PageGrids.resetLayouts) {" in self.JS
+        assert "PageGrids.resetLayouts(\n" \
+               "              function() {" in self.JS
+        # the old inline fetch the handler used to own is gone
+        reset_sec = self.JS.split("function renderGridsReset()")[1] \
+                        .split("function applyFilter")[0]
+        assert "fetch('/api/webui/settings'" not in reset_sec
+
+
+# ── setSection: the fellBack guard + the refresh hooks ──────────────────
+
+class TestV2209SetSection:
+    JS = (REPO / "webui" / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+
+    def test_the_page_scoped_fallback_never_persists(self):
+        """A saved 🔧 landing on the Carteira falls back to 🔄 — the
+        fallback must show WITHOUT overwriting the saved choice (the
+        old take wrote 'sync' to localStorage, so a Painel user lost
+        their saved tab the moment a Carteira load bounced)."""
+        assert "var fellBack = false;" in self.JS
+        assert "if (_want && _want.hidden) { sec = 'sync'; fellBack = true; }" \
+            in self.JS
+        assert "if (!fellBack) localStorage.setItem(SAVE_KEY, sec);" in self.JS
+
+    def test_the_same_section_reopen_refreshes_grids(self):
+        """The re-open branch: the body can be STALE (the page under
+        the panel changed while it was closed) — 🧩 refreshManager
+        repaints on the null signature."""
+        assert "if (prev === sec && booted[sec]) {" in self.JS
+        assert "if (sec === 'grids' && typeof PageGrids !== 'undefined' &&\n" \
+               "          PageGrids.refreshManager) PageGrids.refreshManager();" \
+            in self.JS
+
+    def test_switching_to_grids_refreshes_after_ensureSection(self):
+        """ensureSection bails when booted — the after-call refresh
+        fixes the same staleness (a fresh section switch onto 🧩)."""
+        assert "if (sec === 'grids' && booted.grids && " \
+               "typeof PageGrids !== 'undefined' &&" in self.JS
+        assert "PageGrids.refreshManager) PageGrids.refreshManager();" \
+            in self.JS
+
+    def test_secs_grows_tx(self):
+        """The ➕ Transação section joins the rail right after 'mov'.
+        [v2.2.0.10] 'assets' joined after 'tx' (the ⭐ Observados &
+        Cadastro section — the Gerenciar modal's retirement)."""
+        assert "var SECS = ['sync', 'global', 'manage', 'grids', 'mov', 'tx', 'assets', 'log'];" \
+            in self.JS
+
+    def test_the_manager_retry_calls_renderManager(self):
+        """The retry used to pass the HOST ELEMENT as the loadSettings
+        callback (a DOM node called as a function the moment the GET
+        settled); it now renders, and every successful paint records
+        the signature too."""
+        assert "loadSettings(function() { renderManager(); });" in self.JS
+        assert "function managerSig() {" in self.JS
+        assert "_mgrKeys = managerSig();" in self.JS
+
+
+# ── the sidebar scoping twins + the retired 🔧 header ────────────────────
+
+class TestV2209SidebarScoping:
+    JS = (REPO / "webui" / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+    BASE = (REPO / "webui" / "templates" / "base.html"
+            ).read_text(encoding="utf-8")
+    DASH = (REPO / "webui" / "templates" / "pages" / "dashboard.html"
+            ).read_text(encoding="utf-8")
+
+    def test_the_grids_button_is_excluded_on_the_painel(self):
+        """🧩 Gerenciar Grid hides on the Painel (the Painel has no
+        page grids) — the data-sp-not-page exclusion twin."""
+        assert 'data-sp-not-page="dashboard"' in self.BASE
+        assert 'data-sp-sec="grids"' in self.BASE
+        # the manage button keeps its page-scoped twin
+        assert 'data-sp-sec="manage"' in self.BASE
+        assert 'data-sp-page="dashboard"' in self.BASE
+
+    def test_the_tx_button_is_carteira_scoped(self):
+        """The ➕ Transação rail button only exists on the Carteira."""
+        assert 'data-sp-sec="tx"' in self.BASE
+        assert 'data-sp-page="carteira"' in self.BASE
+
+    def test_syncspnav_reads_both_twins(self):
+        """One line decides visibility: the exclusion attr hides on
+        ONE page, the want attr requires its own."""
+        assert "b.hidden = !!(not && not === page) || " \
+               "!!(want && want !== page);" in self.JS
+
+    def test_the_dashboard_header_button_is_retired(self):
+        """The 🔧 in the Painel header is GONE (the user's ask — 🔧
+        Gerenciar Painel already lives in the ⚙️ right panel's rail;
+        the ⭐ table's data-hm-open doors keep working, so the
+        delegated handler stays)."""
+        assert "home-manage-btn" not in self.DASH
+        # nothing CREATES the button anymore (the delegated closest
+        # keeps answering it defensively — a dead id selector is
+        # harmless, a live injection is not)
+        assert "createElement('home-manage-btn')" not in self.JS
+        assert 'id="home-manage-btn"' not in self.JS
+
+
+# ── the carteira: the tx panel section + the KPI row retirement ──────────
+
+class TestV2209CarteiraTxPanel:
+    JS = (REPO / "webui" / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+    BASE = (REPO / "webui" / "templates" / "base.html"
+            ).read_text(encoding="utf-8")
+    CARTEIRA = (REPO / "webui" / "templates" / "pages" / "carteira.html"
+                ).read_text(encoding="utf-8")
+
+    def test_the_account_kpi_row_is_retired(self):
+        """The user's ask — the five summary KPIs display ONLY on the 👤
+        user page; renderAccountPage starts at the alert banner (the
+        page's own payload KPI list stays unused)."""
+        assert "function renderAccountPage() {" in self.JS
+        assert "kpiCardsHtml('carteira:conta'" not in self.JS
+        # the pane still opens with the banner (var html = '' — no KPI row)
+        assert "var html = '';" in self.JS
+        assert "html += '<div id=\"cart-alert-banner\"></div>';" in self.JS
+
+    def test_the_tx_button_wears_the_neutral_skin(self):
+        """➕ Transação lost the primary class (the same cart-btn skin
+        as its siblings) — the whole renderAccountPage view bar carries
+        no primary button (the empty-guide's own ➕ keeps its primary,
+        a different surface)."""
+        acct = self.JS.split("function renderAccountPage() {")[1] \
+                       .split("function emptyGuide")[0]
+        assert "'<button class=\"cart-btn\" data-act=\"tx\" ' +" in acct
+        # no button in the view bar wears the primary class anymore
+        assert "cart-btn primary" not in acct
+
+    def test_opentxmodal_opens_the_panel(self):
+        """openTxModal's door is the panel section now (the form lives
+        in base.html's sp-sec-tx; the wrapper keeps the cart-tx-modal
+        id so every $() lookup answers)."""
+        assert "function openTxModal(txId, prefill) {" in self.JS
+        assert "if (typeof window.__spOpen === 'function')" \
+               " window.__spOpen('tx');" in self.JS
+        # the dialog API is gone from the tx path
+        assert "cart-tx-modal').showModal()" not in self.JS
+
+    def test_the_panel_section_ships_the_form_wrapper(self):
+        """base.html carries the #sp-sec-tx section with the
+        cart-tx-modal wrapper (the carteira.html dialog body moved
+        whole)."""
+        assert 'id="sp-sec-tx"' in self.BASE
+        assert 'id="cart-tx-modal"' in self.BASE
+        # the tx modal is NOT a <dialog> in carteira.html anymore (the
+        # other CRUD dialogs keep their own)
+        assert "<dialog id=\"cart-tx-modal\"" not in self.CARTEIRA
+        assert 'id="cart-tx-modal"' not in self.CARTEIRA
+
+    def test_the_saves_close_the_panel(self):
+        """saveTx + saveTxRecurrence close the panel section on
+        success (the old dialog's close())."""
+        save_tx = self.JS.split("function saveTx()")[1] \
+                      .split("function saveTxRecurrence")[0]
+        assert "if (typeof window.__spClose === 'function')" \
+               " window.__spClose();" in save_tx
+        save_rec = self.JS.split("function saveTxRecurrence(m) {")[1] \
+                          .split("function parseRepeatEnd")[0]
+        assert "if (typeof window.__spClose === 'function')" \
+               " window.__spClose();" in save_rec
+
+    def test_txpanelopen_and_the_price_refetch_rehost(self):
+        """txPanelOpen() replaces the dialog's .open check (the stale
+        response guards keep their meaning), and the
+        [data-price-refetch] click handler re-hosts onto the tx
+        wrapper (a panel section, not a modal)."""
+        assert "function txPanelOpen() {" in self.JS
+        assert "window._sidePanel.sec === 'tx');" in self.JS
+        assert "if (!m || !txPanelOpen()) return;" in self.JS
+        assert "var _txRefetchHost = $('cart-tx-modal');" in self.JS
+        assert "_txRefetchHost.addEventListener('click'" in self.JS
+        assert "? e.target.closest('[data-price-refetch]') : null;" in self.JS
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the race-fences round's CSS pins
+# (was tests/webui/test_v2209_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+class TestV2209CssPins:
+    CSS = (REPO / "webui" / "static" / "css" / "app.css"
+           ).read_text(encoding="utf-8")
+
+    def test_the_rich_card_grips_reveal(self):
+        """The 👥/🏦 walls' cards reveal their ⠿/◢/✕ on hover exactly
+        like every other Painel card."""
+        assert ".pg-item.pg-rich:hover .painel-drag," in self.CSS
+        assert ".pg-item.pg-rich:hover .painel-resize," in self.CSS
+        assert ".pg-item.pg-rich:hover .painel-hide { opacity: .85; }" \
+            in self.CSS
+
+    def test_the_rich_height_resize_break(self):
+        """A squeezed rich card CLIPS and its ucard scrolls (the
+        height-resize layout break)."""
+        assert ".pg-item.pg-rich { display: block; padding-top: 26px; " \
+               "position: relative;" in self.CSS
+        assert "overflow: hidden; min-height: 0;" in self.CSS
+        # [v2.2.0.11] the cell OWNS the card surface (the grips-inside
+        # fix): bg + border + radius on the cell, the ucard chrome-less.
+        assert "background: var(--color-bg-card);" in self.CSS
+        assert ".pg-item.pg-rich .cart-ucard { height: 100%; " \
+               "box-sizing: border-box;" in self.CSS
+        assert "overflow: auto; min-height: 0; background: transparent;" \
+            in self.CSS
+
+    def test_the_proventos_and_ticker_shapes(self):
+        assert ".prov-goal-row {" in self.CSS
+        assert ".prov-mix-legend-top {" in self.CSS
+        assert ".tk-rank-card {" in self.CSS
+        assert ".ticker-list-head {" in self.CSS
+        assert ".ticker-list-count {" in self.CSS
+        assert ".ticker-list-pager {" in self.CSS
+        assert ".ticker-search-grid {" in self.CSS
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.0 → dissolved] the v2.2.0.10 USER ROUND's panel/proventos/chart pins
+# (was tests/webui/test_v22010_round.py — see the conftest's ONE map)
+# ════════════════════════════════════════════════════════════════════════════
+
+
+class TestV22010UserRoundPins:
+    """The user's v2.2.0.10 batch: the Gerenciar retirement into the
+    side panel, the corner grips, the proventos trio, and the two
+    chart tweaks. Static pins over the shipped sources (the batch's
+    ticker-listing/busca pins live in test_ticker.py; the macro
+    20y/CDI-daily/focus pins live in test_macro.py)."""
+
+    JS = (REPO / "webui" / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+    CSS = (REPO / "webui" / "static" / "css" / "app.css"
+           ).read_text(encoding="utf-8")
+    BASE = (REPO / "webui" / "templates" / "base.html"
+            ).read_text(encoding="utf-8")
+    CARTEIRA = (REPO / "webui" / "templates" / "pages" / "carteira.html"
+                ).read_text(encoding="utf-8")
+
+    # ── u1: the ⭐ Observados & Cadastro retirement ──────────────────
+    def test_the_gerenciar_modal_moved_to_the_side_panel(self):
+        assert 'id="sp-sec-assets"' in self.BASE
+        assert 'data-sp-sec="assets"' in self.BASE
+        assert 'data-sp-page="carteira"' in self.BASE
+        assert 'id="cart-manage-body"' in self.BASE
+        assert 'id="cart-manage-msg"' in self.BASE
+        # the modal box is GONE from the carteira page
+        assert "cart-manage-modal" not in self.CARTEIRA
+        # the header button: the new icon + the specific name, opening
+        # the panel's section (never a dialog)
+        assert "data-act=\"manage\"" in self.JS
+        # [v2.2.0.11] the icon is 🔎 (the user's ask — ⭐ stays the
+        # Painel's starred-accounts mark)
+        assert "🔎 Observados &amp; Cadastro</button>" in self.JS
+        assert "⭐ Observados &amp; Cadastro</button>" not in self.JS
+        assert "window.__spOpen('assets');" in self.JS
+        assert "window.__cartManageRender = renderManage;" in self.JS
+        # the panel boot renders the section's body (bootManageSection
+        # pattern) and the reload path re-renders it while on screen
+        assert "window.__cartManageRender();" in self.JS
+        assert "window._sidePanel.sec === 'assets') renderManage();" in self.JS
+
+    def test_the_recarregar_twin(self):
+        """The 🔄 header button carries its text and the SAME outline
+        chrome the other header buttons ride (the ghost class is gone)."""
+        assert ">🔄 Recarregar</button>" in self.JS
+        btn = self.JS.split('data-act="reload"')[0]
+        assert "cart-btn ghost" not in btn[-260:]
+        assert 'class="cart-btn" data-act="reload"' in self.JS
+
+    # ── u2: the corner grips + the ticker card chrome ────────────────
+    def test_the_three_grips_sit_at_the_corners(self):
+        """move → top left · hide → top right · resize → bottom right
+        (the user's ask; the v2.2.0.9 top-strip resize seat retired)."""
+        assert ".pg-item.pg-rich .painel-drag { left: 4px; }" in self.CSS
+        assert ".pg-item.pg-rich .painel-hide { right: 4px; }" in self.CSS
+        assert ".pg-item.pg-rich .painel-resize { bottom: 3px; " \
+               "right: 4px; top: auto; }" in self.CSS
+        # the base seats: the same three corners on every grid card
+        assert ".painel-drag {\n  position: absolute;\n  top: 6px; " \
+               "left: 6px;" in self.CSS
+        assert ".painel-hide {\n  position: absolute;\n  top: 6px; " \
+               "right: 6px;" in self.CSS
+        assert ".painel-resize {\n  position: absolute;\n  bottom: 6px; " \
+               "right: 6px;" in self.CSS
+
+    def test_the_ticker_rank_cards_wear_the_painel_chrome(self):
+        """The rich ticker cards paint their OWN card surface (the
+        transparent body let the black page background through)."""
+        assert ".pg-item.pg-rich > .tk-rank-card {" in self.CSS
+        assert "background: var(--color-bg-card);" in self.CSS
+
+    # ── u3: the proventos trio ───────────────────────────────────────
+    def test_the_media_12m_kpi_card(self):
+        src = (REPO / "webui" / "services" / "portfolio_provents.py"
+               ).read_text(encoding="utf-8")
+        assert '"Média Proventos Últ. 12 Meses"' in src
+        assert "_brl(received_12m / 12.0)" in src
+
+    def test_the_meta_mensal_pace_line_is_gone(self):
+        assert "prov-goal-pace" not in self.JS
+        assert "No ritmo de" not in self.JS
+
+    def test_the_donut_tooltips_index_with_dataindex(self):
+        """Chart.js 4's tooltip item carries the slice under
+        dataIndex (never `index` — the v2 leftover read produced the
+        literal "0% ()")."""
+        assert "keys2[item.dataIndex]" in self.JS
+        assert "tkKeys[item.dataIndex]" in self.JS
+        assert "keys2[item.index]" not in self.JS
+        assert "tkKeys[item.index]" not in self.JS
+
+    # ── u9: the two chart tweaks ─────────────────────────────────────
+    def test_the_anual_legend_and_the_company_chart_height(self):
+        assert "legend: { display: which !== 'anual'," in self.JS
+        assert "#price-chart-wrap { height: 450px; }" in self.CSS

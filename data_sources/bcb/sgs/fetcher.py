@@ -565,9 +565,32 @@ def _rows_to_observations(rows: list) -> list[dict]:
 # bug that always answers a nextLink would otherwise walk forever).
 _NEXTLINK_MAX_PAGES = 50
 _NEXTLINK_MAX_ROWS = 100_000
+# [v2.2.0.11] openai F14 — THE DESTINATION ALLOW-LIST: the nextLink is
+# SERVER-PROVIDED, so following it blind is an SSRF hole (a hostile or
+# compromised endpoint could steer this process at any internal host
+# — the loopback-bound WebUI shares it). Only the BCB's own SGS hosts
+# may be followed; anything else STOPS the walk (the collected rows
+# survive, the walk degrades exactly like a paging failure).
+_NEXTLINK_ALLOWED_HOSTS = frozenset({
+    "www3.bcb.gov.br",      # the OData service root (ODATA_BASE)
+    "api.bcb.gov.br",       # the legacy BCData facade
+})
 
 
-def _follow_next_links(payload, rows: list) -> list:
+def _nextlink_allowed(link: str) -> bool:
+    """[v2.2.0.11] openai F14 — one nextLink destination passes only
+    when it names an ALLOWED BCB host over https (a scheme pin too: an
+    http:// downgrade or a crafted userinfo prefix never rides)."""
+    try:
+        from urllib.parse import urlsplit
+        parts = urlsplit(link)
+        return (parts.scheme == "https"
+                and parts.hostname in _NEXTLINK_ALLOWED_HOSTS)
+    except Exception:
+        return False
+
+
+def _follow_next_links(payload, rows: list) -> tuple[list, bool]:
     """[v2.2.0.10] Follow OData paged responses — a payload dict that
     carries ``@odata.nextLink`` (a str) has MORE pages; each is fetched
     with the SAME transport/session the chunk used (_http_get) and its
@@ -575,27 +598,38 @@ def _follow_next_links(payload, rows: list) -> list:
     the walk degrades to what was collected so far (NEVER raises — a
     paging miss is a partial-window miss, not an error). Caps:
     _NEXTLINK_MAX_PAGES followed links / _NEXTLINK_MAX_ROWS total rows.
+
+    [v2.2.0.11] openai F15 — the return is (rows, complete) now: a
+    walk that stops EARLY (a refused destination, a failed page, a
+    shape miss, a cap) answers ``complete=False`` so the caller can
+    name the partial window instead of blessing it whole (the old
+    contract silently answered a truncated series as a full one).
     """
     out = list(rows)
     pages = 0
     while isinstance(payload, dict):
         link = payload.get("@odata.nextLink")
         if not isinstance(link, str) or not link:
-            break
+            return out, True     # the walk ran out of pages on its own
         if pages >= _NEXTLINK_MAX_PAGES or len(out) >= _NEXTLINK_MAX_ROWS:
-            break
+            return out, False    # capped — an honest partial
+        # F14 — only BCB's own hosts may be followed
+        if not _nextlink_allowed(link):
+            _progress(f"[bcb.sgs] refusing @odata.nextLink destination: "
+                      f"{link!r} (host not allowed)")
+            return out, False
         pages += 1
         try:
             resp = _http_get(link)     # absolute link — params ride the URL
             resp.raise_for_status()
             payload = resp.json()
         except Exception:
-            break   # degrade to what was collected — never raise
+            return out, False   # degrade to what was collected — never raise
         page_rows = _extract_rows(payload)
         if page_rows is None:
-            break
+            return out, False
         out.extend(page_rows)
-    return out
+    return out, True
 
 
 def _fetch_full(code: int, chunks: list[tuple[str, str]],
@@ -635,6 +669,9 @@ def _fetch_full(code: int, chunks: list[tuple[str, str]],
     """
     merged: dict[str, float | None] = {}
     not_found_chunks = 0
+    # [v2.2.0.11] openai F15 — a nextLink walk that stopped early marks
+    # the whole fetch partial (see _follow_next_links).
+    partial = False
     try:
         for c_start, c_end in chunks:
             if transport == "odata":
@@ -670,7 +707,11 @@ def _fetch_full(code: int, chunks: list[tuple[str, str]],
             # [v2.2.0.10] @odata.nextLink — a dict payload carrying a
             # nextLink has MORE pages; follow them (same transport,
             # capped, degrading to what was collected on any failure).
-            rows = _follow_next_links(payload, rows)
+            # [v2.2.0.11] openai F15 — the tuple names the walk's own
+            # completeness; a partial chunk marks the WHOLE fetch.
+            rows, chunk_complete = _follow_next_links(payload, rows)
+            if not chunk_complete:
+                partial = True
             for obs in _rows_to_observations(rows):
                 merged[obs["ref_date"]] = obs["value"]
     except (httpx.HTTPError, ValueError) as e:
@@ -697,9 +738,19 @@ def _fetch_full(code: int, chunks: list[tuple[str, str]],
     observations = [{"ref_date": d, "value": merged[d]}
                     for d in sorted(merged)]
     _mark_transport_used(transport, gen)  # [v2.2.0.9] G12 — fenced
-    return {"status": "ok", "code": code, "count": len(observations),
-            "observations": observations, "synced_at": _now_iso(),
-            "transport": transport}
+    # [v2.2.0.11] openai F15 — a partial walk is NEVER a silent ok:
+    # the payload carries ``partial: True`` + the honest note, and
+    # fetch_series refuses to CACHE it (a truncated window must never
+    # come back as a "fresh" answer inside the TTL).
+    result = {"status": "ok", "code": code, "count": len(observations),
+              "observations": observations, "synced_at": _now_iso(),
+              "transport": transport}
+    if partial:
+        result["partial"] = True
+        result["partial_note"] = ("@odata.nextLink walk stopped early — "
+                                  "the window may be incomplete; "
+                                  "re-sync to retry the missing pages")
+    return result
 
 
 def _http_status(e: Exception) -> int | None:
@@ -797,9 +848,14 @@ def fetch_series(code: int, start: str = "", end: str = "",
         return {"status": "error", "code": code, "error": f"bcb.sgs: {e}"}
 
     if result.get("status") == "ok":
-        with _cache_lock:
-            if _gen_fresh(gen):
-                _cache[cache_key] = (result, time.time())
+        # [v2.2.0.11] openai F15 — a PARTIAL ok never publishes to the
+        # cache (a truncated window must not serve as the fresh answer
+        # for the TTL — every caller re-pays the walk until it lands
+        # whole, which is the honest cost of an incomplete answer).
+        if not result.get("partial"):
+            with _cache_lock:
+                if _gen_fresh(gen):
+                    _cache[cache_key] = (result, time.time())
         return result
     if result.get("status") == "not_found":
         # [v2.2.0.8] deepseek 8 — the negative cache: a definitive
@@ -834,9 +890,11 @@ def fetch_series(code: int, start: str = "", end: str = "",
         fallback = _fetch_full(code, chunks, "odata", mode, gen)
 
     if fallback.get("status") == "ok":
-        with _cache_lock:
-            if _gen_fresh(gen):
-                _cache[cache_key] = (fallback, time.time())
+        # [v2.2.0.11] openai F15 — the fallback hop's partial twin.
+        if not fallback.get("partial"):
+            with _cache_lock:
+                if _gen_fresh(gen):
+                    _cache[cache_key] = (fallback, time.time())
     elif fallback.get("status") == "error":
         # [v2.2.0.6] the fallback transport ALSO failed — stamp it so
         # preflight can tell "both transports down" from "configured".
