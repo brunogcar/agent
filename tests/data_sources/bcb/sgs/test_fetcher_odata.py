@@ -33,11 +33,19 @@ from data_sources.bcb.sgs import catalog
 # ── the mock HTTP layer ─────────────────────────────────────────────────────
 
 class FakeResp:
-    """A minimal httpx.Response stand-in (json + raise_for_status)."""
+    """A minimal httpx.Response stand-in (json + raise_for_status).
+
+    [v2.2.0.13] the interface grew with the redirect-fenced nextLink
+    hop: ``has_redirect_location`` (False — the fake never redirects),
+    ``headers`` and ``url`` (the hop's Location inspection reads
+    them; the fields model the real httpx.Response contract)."""
 
     def __init__(self, payload, status: int = 200):
         self._payload = payload
         self.status_code = status
+        self.has_redirect_location = False
+        self.headers: dict = {}
+        self.url = ""
 
     def raise_for_status(self):
         if self.status_code >= 400:

@@ -89,14 +89,18 @@ class TestV2209TickerTab:
         assert '("negocios", "Mais Negócios")' in src
         assert '("volumes", "Maiores Volumes (R$)")' in src
         assert "_MIN_TRADES = 100" in src
-        assert "s[\"trade_count\"] >= _MIN_TRADES" in src
+        # [v2.2.0.13] the None-safe gate (a partial sync's missing
+        # column fails the gate, never a TypeError)
+        assert '(s.get("trade_count") or 0) >= _MIN_TRADES' in src
         assert "from skills.ddm.dividends.helpers import is_bdr as _is_bdr" \
             in src
         assert 'if _is_bdr(s["ticker"])]' in src
         # the listing carries the raw numerics alongside the _br strings
         assert '"close": s.get("close"),' in src
         assert '"variation_pct": s.get("variation_pct"),' in src
-        assert '"volume": s.get("volume") or 0.0,' in src
+        # [v2.2.0.13] the raw volume keeps None (the null-last client
+        # comparator finally sees the None the backend used to zero)
+        assert '"volume": s.get("volume"),' in src
         # the instance memo is root-keyed + TTL'd
         assert "_SECTION_TTL = 30.0" in src
         assert "self._section_memo: dict[tuple[str, str], " \
@@ -298,8 +302,10 @@ class TestV22010TickersService:
 
     def test_a_null_volume_formats_as_a_dash(self, monkeypatch):
         """Fix e — a NULL volume is a MISSING read, not R$ 0,00: the
-        formatted string says "—", the RAW numeric stays 0.0 so the
-        client's numeric sort still orders it last."""
+        formatted string says "—". [v2.2.0.13] the RAW numeric keeps
+        None too (openai's follow-up: the client's null-last
+        comparator finally sees the None the backend used to zero —
+        an ascending sort had put the missing rows FIRST)."""
         import webui.services.tickers as tk
         svc = tk.TickersService()
         monkeypatch.setattr(tk, "_market_snapshot",
@@ -307,7 +313,7 @@ class TestV22010TickersService:
         r = svc.section("acoes")
         rows = {row["ticker"]: row for row in r["listing"]["rows"]}
         assert rows["VALE3"]["volume_br"] == "—"
-        assert rows["VALE3"]["volume"] == 0.0        # the sort stays numeric
+        assert rows["VALE3"]["volume"] is None      # nulls last, client-side
         assert rows["PETR4"]["volume_br"].startswith("R$")
         # the volumes ranking card's extra text rides the same rule
         vol_card = next(c for c in r["cards"] if c["id"] == "volumes")
@@ -447,7 +453,10 @@ class TestV22010TickerListingPins:
         """[v2.2.0.12] the payload's own columns: every ranking row
         carries the price-pill object + the negócios extra (the
         altas/baixas cards too), and every listing row carries
-        trades_br/trades + the pill."""
+        trades_br/trades + the pill. [v2.2.0.13] the trades/volume
+        nulls keep None in BOTH the display ("—") and the raw sort
+        field (deepseek 2 + openai's follow-up, the v2.2.0.12
+        review)."""
         src = (REPO / "webui" / "services" / "tickers.py").read_text(
             encoding="utf-8")
         assert 'from webui.adapters.contract import price_pill as _pill' \
@@ -455,9 +464,28 @@ class TestV22010TickerListingPins:
         assert '"price": _pill(s.get("close")),   # the color-scheme pill' \
             in src
         assert 'extra = {"label": "negócios",' in src
-        assert '"trades_br": fmt_num(s.get("trade_count") or 0, decimals=0)' \
-            in src
-        assert '"trades": s.get("trade_count") or 0' in src
+        assert '"trades_br": "—" if s.get("trade_count") is None' in src
+        assert '"volume": s.get("volume"),' in src
+        assert '"trades": s.get("trade_count"),' in src
+
+    def test_a_null_trade_count_formats_as_a_dash(self, monkeypatch):
+        """[v2.2.0.13] deepseek 2 (the v2.2.0.12 review) — the volume
+        fix mirrored: a None trade_count reads "—" (a MISSING column
+        never reads as a fabricated "0"), and the raw field keeps None
+        so the null-last sort contract actually works."""
+        import webui.services.tickers as tk
+
+        snap = _v22010_snap()
+        for s in snap["symbols"]:
+            if s["ticker"] == "VALE3":
+                s["trade_count"] = None
+        svc = tk.TickersService()
+        monkeypatch.setattr(tk, "_market_snapshot", lambda: snap)
+        r = svc.section("acoes")
+        rows = {row["ticker"]: row for row in r["listing"]["rows"]}
+        assert rows["VALE3"]["trades_br"] == "—"
+        assert rows["VALE3"]["trades"] is None
+        assert rows["PETR4"]["trades_br"] == "88.000"
 
     def test_the_busca_vocab_palette_and_isin(self):
         src = (REPO / "webui" / "services" / "tickers.py"

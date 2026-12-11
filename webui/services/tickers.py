@@ -1,5 +1,11 @@
 """webui/services/tickers.py — Ticker page data service (DDM/B3, EOD only).
 
+[v2.2.0.13] The file's header now dates its LAST round (deepseek 3,
+the v2.2.0.12 review: the docstring still said v2.2.0.9 while the body
+carried the .10/.12/.13 markers). The round's own changes: the listing
+row's trades/volume reads keep None in BOTH the display ("—") and the
+RAW sort field (the null-last client comparator finally sees the None).
+
 [v2.2.0.9] The 🏷️ Ticker main tab (the user's ask: "a new Main tab
 'Ticker'. Inside: sub-tabs Ações, BDR, ETF and FII… Each category has
 its KPI 🃏 Rankings from the painel as a grid… Below: rows and columns
@@ -347,16 +353,21 @@ class TickersService:
             }
 
         # Altas/Baixas — the >= 100-trades liquidity gate (home.py).
+        # [v2.2.0.13] a None trade_count (a partial sync's missing
+        # column) fails the gate — never a TypeError mid-render.
         liquid = [s for s in universe
                   if s.get("variation_pct") is not None
-                  and s["trade_count"] >= _MIN_TRADES]
+                  and (s.get("trade_count") or 0) >= _MIN_TRADES]
         gainers = sorted(liquid,
                          key=lambda s: -s["variation_pct"])[:_TOP]
         losers = sorted(liquid,
                         key=lambda s: s["variation_pct"])[:_TOP]
-        # Negócios — by trade_count (ungated, the Painel's rule).
+        # Negócios — by trade_count (ungated, the Painel's rule); a
+        # None trade_count sorts LAST (the None-coalescing key).
         by_trades = sorted(universe,
-                           key=lambda s: -s["trade_count"])[:_TOP]
+                           key=lambda s: -((s.get("trade_count") or 0)
+                                           if s.get("trade_count") is not
+                                           None else -1))[:_TOP]
         # Volumes — the session's financial volume (ungated).
         by_volume = sorted(universe,
                            key=lambda s: -(s.get("volume") or 0.0))[:_TOP]
@@ -365,8 +376,13 @@ class TickersService:
             "altas": [row(s) for s in gainers],
             "baixas": [row(s) for s in losers],
             "negocios": [row(s, {"label": "negócios",
-                                 "text": fmt_num(s["trade_count"],
-                                                 decimals=0)})
+                                 # [v2.2.0.13] the None twin (deepseek
+                                 # 2): a MISSING trade_count reads
+                                 # "—", never a fabricated "0".
+                                 "text": "—"
+                                 if s.get("trade_count") is None
+                                 else fmt_num(s["trade_count"],
+                                              decimals=0)})
                          for s in by_trades],
             "volumes": [row(s, {"label": "volume",
                                 # [v2.2.0.10] fix e — a NULL volume
@@ -407,15 +423,24 @@ class TickersService:
                 # columns after name — Negócios and Volumes (R$)"), and
                 # the Cotação cell wears the SHARED price pill (the
                 # user's ask: "apply price color scheme to Cotação").
-                "trades_br": fmt_num(s.get("trade_count") or 0, decimals=0),
+                # [v2.2.0.13] deepseek 2 (the v2.2.0.12 review) — the
+                # NULL ASYMMETRY IS GONE: a None trade_count formats as
+                # “—” (the volume line's own v2.2.0.10 fix, mirrored —
+                # a MISSING column never reads as a fabricated “0”),
+                # and BOTH raw numerics keep None (openai's follow-up:
+                # the client's null-last comparator never saw the None
+                # the backend zeroed — an ascending sort put the
+                # missing rows FIRST).
+                "trades_br": "—" if s.get("trade_count") is None
+                             else fmt_num(s["trade_count"], decimals=0),
                 "price": _pill(s.get("close")),
                 "close": s.get("close"),
                 "variation_pct": s.get("variation_pct"),
-                "volume": s.get("volume") or 0.0,
-                "trades": s.get("trade_count") or 0,
+                "volume": s.get("volume"),
+                "trades": s.get("trade_count"),
             }
             for s in sorted(universe,
-                            key=lambda s: -(s.get("volume") or 0.0))
+                            key=lambda s: -((s.get("volume") or 0.0)))
         ]
 
         return ({

@@ -1409,6 +1409,10 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
         # [v2.1.14] the round's card — the 12-month income projection
         # (the Agenda's own 📊 Projeção 12m tab, one walk two surfaces).
         ("alert:proj12", "alert", "medium"),
+        # [v2.2.0.13] the what-if widget (the 🧪 Simular card — the
+        # ⚠️ Avisos family's interactive seat; 4 row units on a fresh
+        # grid).
+        ("alert:sim", "alert", "medium"),
     ]
     # [v2.1.1 · the ratio rework] the seed rides UNPLACED (row/col 0 =
     # never placed): the client flows the flat order at the LIVE column
@@ -1429,9 +1433,9 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     assert [(e["row"], e["col"]) for e in lay] == [
         (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
         (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
-        (0, 0), (0, 0)]
+        (0, 0), (0, 0), (0, 0)]
     assert [e["height"] for e in lay] == [
-        1, 1, 3, 4.5, 4.5, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3]
+        1, 1, 3, 4.5, 4.5, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3, 4]
     # the alert family rides the payload (the two proventos cards
     # seed in, their empty states render in this isolated fixture —
     # offline + shared, no network ever on the grid path) + the
@@ -1440,7 +1444,7 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     assert [c["key"] for c in out["alert_cards"]] == [
         "prov", "prov_last", "watch", "cash", "market",
         "insider_cluster", "div_stopped", "div_heat", "port",
-        "proj12"]
+        "proj12", "sim"]
     assert out["alert_catalog"] == [
         {"key": "prov", "title": "📅 Próximos proventos"},
         {"key": "prov_last", "title": "💰 Últimos proventos"},
@@ -1453,7 +1457,9 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
         {"key": "div_heat", "title": "🔥 Proventos ano × mês"},
         {"key": "port", "title": "💼 Carteira (resumo)"},
         # [v2.1.14] the round's card — the 12m income projection.
-        {"key": "proj12", "title": "📊 Renda projetada 12m"}]
+        {"key": "proj12", "title": "📊 Renda projetada 12m"},
+        # [v2.2.0.13] the what-if widget (the user's ask).
+        {"key": "sim", "title": "🧪 Simular (what-if)"}]
     # the sync-stamp line is GONE (the live-chain note stays None-safe)
     assert "kpis_freshness" not in out
 
@@ -1497,7 +1503,9 @@ def test_v219_retired_alert_widgets_leave_the_grid(tmp_path, monkeypatch):
         "prov", "prov_last", "watch", "cash", "market",
         "insider_cluster", "div_stopped", "div_heat", "port",
         # [v2.1.14] the round's card (the 12m income projection).
-        "proj12"]
+        "proj12",
+        # [v2.2.0.13] the what-if widget (the 🧪 Simular card).
+        "sim"]
     assert all(c["key"] not in ("darfs", "dfp", "dfp_last")
                for c in out["alert_catalog"])
 
@@ -3310,3 +3318,41 @@ class TestV21155StarCards:
         assert "1/3 ao vivo" in subs["altas_etf"], subs["altas_etf"]
         assert "1 desatualizado" in subs["altas_etf"]
         assert "demais: fechamento" in subs["altas_etf"]
+
+    # ── [v2.2.0.13] the 🧪 what-if widget's payload ─────────────────────
+
+    def test_sim_card_carries_the_held_tickers(self, svc, tmp_path,
+                                               monkeypatch):
+        """The user's ask (the ⚠️ Avisos family gains the 🧪 Simular
+        widget): the card is the LIGHTWEIGHT seat — the held tickers
+        ride the payload (the client's interactive form offers them),
+        and no quotes are fetched at build time."""
+        from tests.webui.conftest import _isolated_settings, _seed, _tx
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+        _tx(svc, aid, ticker="VALE3", quantity=10, price=18.0)
+        import webui.services.portfolio as pfmod
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        card = homemod.HomeService._sim_card()
+        assert card["key"] == "sim"
+        assert card["sim_kind"] is True
+        assert card["tickers"] == ["PETR4", "VALE3"]
+        # the honest empty names the door
+        assert "Carteira" in card["empty"]
+
+    def test_sim_card_empty_without_a_book(self, tmp_path, monkeypatch):
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        card = homemod.HomeService._sim_card()
+        assert card["key"] == "sim"
+        assert card["tickers"] == []
+        assert card["items"] == []
+
+    def test_sim_card_registered_in_the_alert_catalog(self):
+        """The ⚙️ manager's ⚠️ Avisos family lists the widget (the
+        catalog + the height bucket for a fresh grid)."""
+        import webui.services.home as homemod
+        keys = [k for k, _t in homemod._ALERT_CATALOG]
+        assert "sim" in keys
+        assert homemod._ALERT_KEY_HEIGHT.get("sim") == 4

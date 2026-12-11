@@ -289,9 +289,13 @@ def _tradingview_batch(syms: list[str]
             "https://scanner.tradingview.com/global/scan", data=payload,
             headers={"User-Agent": _UA,
                      "Content-Type": "application/json"})
-        data = json.loads(
-            urllib.request.urlopen(req, timeout=_TIMEOUT)
-            .read().decode("utf-8", errors="replace"))
+        # [v2.2.0.13] openai (the v2.2.0.11 review, the warning-hygiene
+        # sweep) — the response is an explicit CONTEXT MANAGER now (the
+        # bare ``urlopen(req).read()`` leaked the socket on every call —
+        # a ResourceWarning under -W error and a FD held per fetch).
+        with urllib.request.urlopen(req, timeout=_TIMEOUT) as _tv_resp:
+            data = json.loads(
+                _tv_resp.read().decode("utf-8", errors="replace"))
         out: dict[str, dict[str, Any]] = {}
         for row in data.get("data") or []:
             s, d = row.get("s"), row.get("d") or []

@@ -380,5 +380,15 @@ def sync_series_range(code: int, start: str, end: str,
         conn.close()
 
     _progress(f"[bcb.sgs] Series {code} [{start}..{end}]: {len(rows)} rows")
+    # [v2.2.0.13] openai 2 (the v2.2.0.11 review) — THE PARTIAL STATUS
+    # PROPAGATES: sync_all() carried partial/note in its per-series book,
+    # but the RANGE twin returned "ok" for a partial walk (the caller
+    # blessed a possibly-truncated window as whole). The rows are still
+    # written (INSERT OR REPLACE is idempotent — the retry lands whole);
+    # the status + note name the incompleteness.
+    if result.get("partial"):
+        return {"status": "partial", "code": code, "rows": len(rows),
+                "start": start, "end": end, "synced_at": now,
+                "note": result.get("partial_note")}
     return {"status": "ok", "code": code, "rows": len(rows),
             "start": start, "end": end, "synced_at": now}

@@ -149,6 +149,28 @@
   - **Result**: the suite green on every TZ run — the v2.1.15.9 determinism contract, extended to the singletons.
   - **[v2.2.0.7] mistral's fourth theory is dead too**: the fetcher's module-level `_cache` (keyed on nothing test-local — no root, no test identity) survived every determinism sweep, so a test that fetched against root A could serve root B's answer inside the 5-min TTL — order-dependent, timing-sensitive, exactly the wandering signature. `reset_transport_state()` (the door the suite's transport tests already use) now clears the cache with the probe book.
 
+### v2.2.0.13 round — the review residuals (the openai/deepseek v2.2.0.11/.12 reviews)
+- [ ] **PageGrids: the failed reset's parked saves + the pre-settings-load case** (`[ux]`, openai P1 — the G4 item's extension)
+  - **Where**: PageGrids' resetLayouts (the 🛠️ Global ♻️ button) — see the v2.2.0.11 G4 item below for the ownership-generations half.
+  - **What changes**: the failure snapshot restores `_layouts` but NOT `_pending`/`_dirty` — the parked mutations stay queued and invisible (the comment that says they "stay queued" is misleading: `entriesFor()` prefers `_layouts`, so they never surface in the restored grid). And a reset whose settings GET had not completed (`_preReset` null) leaves `_layouts = {}` rather than an authoritative snapshot. The transactional restore must carry the parked saves into the restored map (or flush them after) and handle the cold-load case.
+  - **Result**: a failed reset loses NOTHING — neither the saved arrangement nor the edits made during the window.
+- [ ] **The Macro "20 years" is a row cap, not a date window** (`[dados]`, openai 1 — the v2.2.0.11 review)
+  - **Where**: webui/services/macro.py (`_DAYS = 7305`) + the freshness line.
+  - **What changes**: the SGS query engine's `days` reads most-recent OBSERVATIONS (business-day series ≈ 29 years at 7.305 rows), so the "≈20 anos" label overstates the window; the honest options are an explicit date boundary (a true 20-calendar-year read) or renaming/documenting `_DAYS` as an observation cap. The freshness line (`_window_note`) also reports the FETCHED SAMPLE's bounds, not `MIN(ref_date)` from the DB — a deeper DB reads as narrower than it is.
+  - **Result**: the label and the data agree — the window named is the window served.
+- [ ] **The saved-grid migration's explicitly-empty destination** (`[ux]`, openai 2 — the v2.2.0.11 review)
+  - **Where**: webui/services/settings.py (the Focus-split migration).
+  - **What changes**: the normalizer drops a stored `tab-macro-focus_ipca: []` before the migration checks key presence, so an explicitly EMPTY layout can be overwritten by the legacy pane's copy. Preserving valid empty lists (or tracking original key presence) closes the never-overwrite contract's last edge.
+  - **Result**: a user who deliberately emptied a split pane keeps it empty across the migration.
+- [ ] **Browser-level tests for the panel interactions** (`[ux]`, openai — the v2.2.0.12 review's test-quality note)
+  - **Where**: tests/webui (the static-asset pins' honest limit).
+  - **What changes**: the new-panel assertions pin strings and ids (that is how the wrong Alerts message target and the clear-vs-in-flight race passed) — the behavioral checks (an invalid alert answering INSIDE the alerts section; 🧹 Limpar during an in-flight simulation leaving the results empty; a scope switch never painting another account's answer) are selenium-class tests the suite's httpx client cannot express. The v2.2.0.13 round fences the races in code (the generation counter + the section invalidation); the browser-level pin is the open work.
+  - **Result**: the panel's interaction contracts stay pinned when they regress, not just when they ship.
+- [ ] **The recorded CI test run** (`[dados]`, openai — both reviews)
+  - **Where**: the repo's CI (the commit-message test counts).
+  - **What changes**: both reviews note the "1.3xx passing tests, -W error under UTC and America/Sao_Paulo" claims are unverifiable from GitHub (no workflow-run records). A recorded CI job that runs `pytest tests/webui -W error` under both TZs and publishes the count makes every round's test claim independently auditable.
+  - **Result**: the test count is a build artifact, not a commit-message assertion.
+
 ### v2.2.0.12 round — the honest residuals (the user's round)
 - [ ] **The account-level grids manager rides the ACTIVE view only** (`[ux]`, the 🧩 door's scope)
   - **Where**: PageGrids' manager (🧩 Gerenciar Grid) on the Carteira's 🏦 account level.

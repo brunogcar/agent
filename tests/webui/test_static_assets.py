@@ -211,9 +211,10 @@ def test_css_and_asset_versions():
     # spinners; v99→102 were the earlier bumps this pin failed to
     # follow twice). [v2.2.0.9] v=155→156 — the RACE-FENCES +
     # GRID-SMOOTHNESS + TICKER round.
-    # [v2.2.0.10] v=156→157 (JS) · v=159→160 (CSS) — the USER ROUND
-    assert "app.js?v=159" in _BASE
-    assert "app.css?v=162" in _BASE
+    # [v2.2.0.13] v=160 (JS) · v=163 (CSS) — the SIM-DEEPEN +
+    # GOAL-TONES + SIM-WIDGET + REVIEW-5 round.
+    assert "app.js?v=160" in _BASE
+    assert "app.css?v=163" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -352,8 +353,8 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    # [v2.2.0.12] the pins ride the CURRENT bumps (js v=159; css v=162)
-    assert "app.js?v=159" in base and "app.css?v=162" in base
+    # [v2.2.0.13] the pins ride the CURRENT bumps (js v=160; css v=163)
+    assert "app.js?v=160" in base and "app.css?v=163" in base
     assert "v1.28.6" in base
 
 
@@ -736,9 +737,9 @@ def test_v2016_client_fixes_present():
     # (1) the link rides the interceptor's own selector
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
-    # (2) the current asset-version pins ([v2.2.0.12] — js v=159;
-    # css v=162)
-    assert "app.js?v=159" in base and "app.css?v=162" in base
+    # (2) the current asset-version pins ([v2.2.0.13] — js v=160;
+    # css v=163)
+    assert "app.js?v=160" in base and "app.css?v=163" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1265,12 +1266,12 @@ def test_static_version_bumped():
     the Evolução's own charts, the proventos widgets' badge split, the
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d).
-    [v2.2.0.12] the pin rides the CURRENT bump — v=159 (the
-    HEADER-BOX + TICKER-COLUMNS + SIM/ALERTAS-PANEL round)."""
+    [v2.2.0.13] the pin rides the CURRENT bump — v=160 (the
+    SIM-DEEPEN + GOAL-TONES + SIM-WIDGET + REVIEW-5 round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    # [v2.2.0.12] css rides v=162
-    assert "app.css?v=162" in base
-    assert "app.js?v=159" in base
+    # [v2.2.0.13] css rides v=163
+    assert "app.css?v=163" in base
+    assert "app.js?v=160" in base
     assert "?v=102" not in base
 
 
@@ -1893,14 +1894,14 @@ def test_v220_heat_null_and_warn_tint():
 
 
 def test_v220_the_cache_bust_bump():
-    """The pin rides the CURRENT bump — [v2.2.0.12] v=159 (the
-    HEADER-BOX + TICKER-COLUMNS + SIM/ALERTAS-PANEL round: the
-    company-style headers, the 4-set listing, the sim/alerts
-    sections, the badge door)."""
+    """The pin rides the CURRENT bump — [v2.2.0.13] v=160 (the
+    SIM-DEEPEN + GOAL-TONES + SIM-WIDGET + REVIEW-5 round: the sim
+    selection/totals/live cadence, the Painel's sim card, the goal
+    tones, the review fences)."""
     base = _BASE
-    # [v2.2.0.12] css rides v=162
-    assert 'app.css?v=162' in base
-    assert 'app.js?v=159' in base
+    # [v2.2.0.13] css rides v=163
+    assert 'app.css?v=163' in base
+    assert 'app.js?v=160' in base
 
 
 
@@ -3270,3 +3271,127 @@ class TestV22010UserRoundPins:
     def test_the_anual_legend_and_the_company_chart_height(self):
         assert "legend: { display: which !== 'anual'," in self.JS
         assert "#price-chart-wrap { height: 450px; }" in self.CSS
+
+
+# ── [v2.2.0.13] the user round + the review fences ────────────────────────
+
+class TestV22013UserRound:
+    JS = (REPO / "webui" / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+    CSS = (REPO / "webui" / "static" / "css" / "app.css"
+           ).read_text(encoding="utf-8")
+    BASE = (REPO / "webui" / "templates" / "base.html"
+            ).read_text(encoding="utf-8")
+
+    def test_the_sim_ativo_survives_the_rerender(self):
+        """The user's report ("everytime i hit ➕ Operação, selection box
+        desselect the ativo, after simulate, the ativos are not saved on
+        selection boxes") — the ticker option now carries its own
+        selected flag from st.simRows (opts became a function; the
+        selection rides every re-render)."""
+        assert "var opts = function(sel) {" in self.JS
+        assert "return tk === r.ticker ? ' selected' : '';" in self.JS
+
+    def test_the_sim_delta_and_totals(self):
+        """The user's asks: no "+" on positive Δ Lucro realizado (red
+        when negative), the Σ Δ Lucro realizado total, the buys/sells
+        totals, and the per-KPI difference line."""
+        # the Δ read without the "+" prefix, painted by sign
+        assert "function simDeltaHtml(s) {" in self.JS
+        assert 'neg ? \'val-neg\' : \'val-pos\'' in self.JS
+        # the KPI delta line + the totals strip
+        assert "cart-sim-delta-row" in self.JS
+        assert "cart-sim-totals" in self.JS
+        assert "Σ Δ Lucro realizado" in self.JS
+        assert "❌ Vendas: <b>" in self.JS
+        assert "✅ Compras: <b>" in self.JS
+        # the trades table gained the Valor (R$) column
+        assert '"<th class=\\"th-num\\">Valor (R$)</th>"' in self.JS \
+            or '<th class="th-num">Valor (R$)</th>' in self.JS
+        # the backend contract rides the response
+        assert '"totals": {' in (REPO / "webui" / "services"
+                                 / "portfolio_views.py").read_text(
+                                     encoding="utf-8")
+
+    def test_the_sim_live_cadence_and_the_generation_fence(self):
+        """The user's ask ("as i didnt set price, i want it to continue
+        updating prices for the ativos") + openai P2 (the race): the
+        auto-priced result re-runs silently every 30s while the sim
+        section is open; 🧹 Limpar / the per-row ❌ / a level switch /
+        leaving the section all bump the generation (a late response is
+        a no-op)."""
+        assert "function armSimLive(j) {" in self.JS
+        assert "function stopSimLive() {" in self.JS
+        assert "function bumpSimGen() {" in self.JS
+        assert "if (gen !== _simGen || scope !== _simScopeStr) return;" \
+            in self.JS
+        assert "window.__cartSimInvalidate = function() {" in self.JS
+        # leaving the section invalidates
+        assert ("prev === 'sim' && sec !== 'sim'" in self.JS)
+        # a level switch clears the results + raises the fence
+        assert "a LEVEL SWITCH invalidates the standing simulation" \
+            in self.JS
+
+    def test_the_sim_delete_button_sits_to_the_right(self):
+        """The user's report ("the x to cancel the operation is below
+        the operation that added, place it after, to the right of it")
+        — the row is nowrap, the ❌ owns margin-left:auto."""
+        assert ".cart-sim-row {" in self.CSS
+        assert "flex-wrap: nowrap" in self.CSS.split(".cart-sim-row {")[1] \
+            .split("}")[0]
+        assert ".cart-sim-row .cart-sim-del { margin-left: auto;" in self.CSS
+
+    def test_the_painel_gains_the_sim_widget(self):
+        """The user's ask ("🏠 Painel > ⚙️ Configurações > 🔧 Gerenciar
+        Painel > ⚠️ Avisos — add 🧪 Simular card (widget)") — the
+        catalog entry, the payload's tickers, and the interactive
+        renderer (the alert family's sim key)."""
+        home = (REPO / "webui" / "services" / "home.py"
+                ).read_text(encoding="utf-8")
+        assert '("sim", "🧪 Simular (what-if)")' in home
+        assert "sim_kind" in home
+        assert 'homeSimCard(m.d, e.width)' in self.JS
+        assert "function homeSimRenderBody(cardData) {" in self.JS
+        assert "homeSimRows" in self.JS            # the localStorage rows
+        assert "data-hs-run" in self.JS
+
+    def test_the_proventos_meta_thresholds(self):
+        """The user's ask ("make progress bar red if under 1/3, from
+        1/3 to 2/3 make it yellow, after 2/3 make it green") — the
+        goalTone helper + the three CSS tone classes."""
+        assert "var goalTone = function(pct) {" in self.JS
+        assert "if (pct < 100 / 3) return ' is-low';" in self.JS
+        assert ".prov-goal-fill.is-low" in self.CSS
+        assert ".prov-goal-fill.is-mid" in self.CSS
+        assert ".prov-goal-fill.is-high" in self.CSS
+
+    def test_the_digest_header_breather(self):
+        """The user's ask ("make space between header and 🕰️ O que
+        mudou") — the digest carries the panel's own gap var as its TOP
+        margin."""
+        rule = self.CSS.split(".home-digest {")[1].split("}")[0]
+        assert "margin: var(--painel-gap" in rule
+
+    def test_the_alerts_message_targets_their_own_section(self):
+        """openai P1 (the v2.2.0.12 review) — the alert validation
+        feedback writes cart-alerts-msg (the alerts section's own
+        element), never the assets section's cart-manage-msg."""
+        wire = self.JS.split("function wireAlertsManage() {")[1] \
+                    .split("addBtn.addEventListener")[0]
+        assert "var msgEl = $('cart-alerts-msg');" in wire
+        # the old target is only NAMED in the explanatory comment —
+        # no live $() lookup writes it anymore
+        assert "$('cart-manage-msg')" not in wire
+
+    def test_the_money_mask_hints_are_opt_in(self):
+        """openai P3 — brCents/brQtyMask's updateHints callback is
+        OPT-IN ({ hints: true }); the transaction fields pass it, the
+        alerts price types silently."""
+        assert "function brCents(el, opts) {" in self.JS
+        assert "if (hints) updateHints();" in self.JS
+        assert "brQtyMask($('cart-tx-qty'), { hints: true });" in self.JS
+        assert "brCents($('cart-tx-price'), { hints: true });" in self.JS
+        # the alerts price rides the silent default
+        alerts = self.JS.split("function wireAlertsManage() {")[1] \
+                       .split("function doAddAlert() {")[0]
+        assert "brCents(priceEl);" in alerts

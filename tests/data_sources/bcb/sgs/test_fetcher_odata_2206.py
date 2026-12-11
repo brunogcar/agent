@@ -27,12 +27,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import httpx
 import pytest
 
 import data_sources.bcb.sgs.fetcher as f
 
 from tests.data_sources.bcb.sgs.test_fetcher_odata import (
-    FakeHTTP, LEGACY_ROWS, ODATA_WRAPPER,
+    FakeHTTP, FakeResp, LEGACY_ROWS, ODATA_WRAPPER,
 )
 
 
@@ -286,3 +287,150 @@ class TestSplitterBoundaries:
         a, b = f._window_chunks("2016-01-01", "2025-11-10")
         assert (a, b) == (("2016-01-01", "2025-11-09"),
                           ("2025-11-10", "2025-11-10"))
+
+
+# ── [v2.2.0.13] the redirect fence + the empty-array verdict ───────────────
+# openai's v2.2.0.11 review (the SSRF redirect gap) + deepseek's
+# v2.2.0.11 empty-OData finding + openai's malformed-nextLink/range-sync
+# partial follow-ups — the review-hardening round's own class.
+
+class TestNextlinkFence2213:
+
+    def test_allowlist_rejects_userinfo(self):
+        # a crafted user@host prefix never rides (the hostname alone
+        # used to pass)
+        assert not f._nextlink_allowed(
+            "https://user@www3.bcb.gov.br/odata/Values")
+
+    def test_allowlist_rejects_nonstandard_port(self):
+        assert not f._nextlink_allowed(
+            "https://www3.bcb.gov.br:8443/odata/Values")
+
+    def test_allowlist_rejects_http_downgrade_and_foreign_host(self):
+        assert not f._nextlink_allowed("http://www3.bcb.gov.br/x")
+        assert not f._nextlink_allowed("https://evil.example.com/x")
+
+    def test_allowlist_accepts_plain_https_bcb(self):
+        assert f._nextlink_allowed(
+            "https://www3.bcb.gov.br/odata/Sicrem/Values")
+
+    def test_redirect_hop_revalidated_before_following(self, monkeypatch):
+        """The nextLink fetch NEVER follows a redirect blindly: an
+        allowed BCB URL that 302s at a foreign host raises (the walk
+        degrades to the honest partial — the SSRF path is closed)."""
+        class RedirectResp:
+            status_code = 302
+            has_redirect_location = True
+            url = "https://www3.bcb.gov.br/odata/page1"
+            headers = {"location": "http://169.254.169.254/latest/meta-data"}
+
+            def raise_for_status(self):
+                raise AssertionError("must not be reached")
+
+        monkeypatch.setattr(f, "_http_get_no_redirect",
+                            lambda url: RedirectResp())
+        with pytest.raises(httpx.HTTPError):
+            f._nextlink_get("https://www3.bcb.gov.br/odata/page1")
+
+    def test_redirect_chain_to_allowed_host_is_followed(self, monkeypatch):
+        """Two hops INSIDE the allow-list answer the final page."""
+        class Hop:
+            def __init__(self, loc):
+                self.status_code = 302
+                self.has_redirect_location = bool(loc)
+                self.url = "https://www3.bcb.gov.br/odata/page1"
+                self.headers = {"location": loc} if loc else {}
+
+        class Final(FakeResp):
+            has_redirect_location = False
+            url = "https://www3.bcb.gov.br/odata/page2"
+            headers = {}
+
+        seq = {"n": 0}
+
+        def fake_get(url):
+            if seq["n"] == 0:
+                seq["n"] += 1
+                return Hop("https://api.bcb.gov.br/odata/page2")
+            return Final({"value": [{"data": "01/01/2026",
+                                     "valor": "0.05"}]})
+        monkeypatch.setattr(f, "_http_get_no_redirect", fake_get)
+        resp = f._nextlink_get("https://www3.bcb.gov.br/odata/page1")
+        assert resp.json()["value"][0]["data"] == "01/01/2026"
+
+    def test_every_chunk_empty_array_is_the_missing_series(self,
+                                                           monkeypatch):
+        """[deepseek] an EMPTY OData wrapper ({"value": []}) is the
+        transport's own "no data" answer — every-chunk-empty reads
+        not_found (the same verdict the legacy string body earns; the
+        old code answered ok-with-0-rows)."""
+        _gate_open(monkeypatch, True)
+        fake = FakeHTTP([{"value": []}, {"value": []}, {"value": []}])
+        monkeypatch.setattr(f.httpx, "get", fake)
+        r = f.fetch_series(11, start="2000-01-01", end="2026-12-09")
+        assert r["status"] == "not_found"
+
+    def test_mid_window_empty_chunk_keeps_the_rows(self, monkeypatch):
+        """A series born mid-window: the empty early chunk counts toward
+        not_found_chunks but the populated chunk's rows survive."""
+        _gate_open(monkeypatch, True)
+        rows = {"value": [{"data": "05/01/2026", "valor": "1.0"}]}
+        fake = FakeHTTP([{"value": []}, {"value": []}, rows])
+        monkeypatch.setattr(f.httpx, "get", fake)
+        r = f.fetch_series(11, start="2000-01-01", end="2026-12-09")
+        assert r["status"] == "ok"
+        assert [o["ref_date"] for o in r["observations"]] == ["2026-01-05"]
+
+    def test_malformed_nextlink_type_is_a_partial_not_an_end(self,
+                                                             monkeypatch):
+        """[openai] a PRESENT-but-malformed nextLink (a dict/int) is NOT
+        the walk's own end — the honest answer is complete=False (the
+        collected rows survive; the fetch names the partial)."""
+        payload = {"value": [{"data": "01/01/2026", "valor": "0.05"}],
+                   "@odata.nextLink": {"url": "not-a-string"}}
+        rows, complete = f._follow_next_links(payload, payload["value"])
+        assert rows == payload["value"]
+        assert complete is False
+
+    def test_absent_nextlink_still_ends_complete(self):
+        payload = {"value": [{"data": "01/01/2026", "valor": "0.05"}]}
+        rows, complete = f._follow_next_links(payload, payload["value"])
+        assert complete is True
+
+
+class TestRangeSyncPartial2213:
+
+    def test_range_sync_propagates_the_partial_status(self, monkeypatch):
+        """[openai] sync_series_range() blessed a partial walk as ok;
+        the rows still write, the status + note name the truncation."""
+        import data_sources.bcb.sgs.sync_engine as se
+        partial_fetch = {"status": "ok",
+                         "observations": [
+                             {"ref_date": "2026-01-01", "value": 1.0}],
+                         "partial": True,
+                         "partial_note": "nextLink refused after page 1"}
+
+        class _Conn:
+            def execute(self, *a, **k):
+                return []
+
+            def executemany(self, *a, **k):
+                return None
+
+            def commit(self):
+                return None
+
+            def close(self):
+                return None
+
+        monkeypatch.setattr(se, "fetch_series",
+                            lambda *a, **k: partial_fetch)
+        monkeypatch.setattr(se, "connect", lambda **k: _Conn())
+        monkeypatch.setattr(se, "ensure_schema", lambda c: None)
+        monkeypatch.setattr(se, "_record_sync_state",
+                            lambda *a, **k: None)
+        monkeypatch.setattr(se, "_now", lambda: "2026-12-11T00:00:00")
+        out = se.sync_series_range(11, "2026-01-01", "2026-01-31")
+        assert out["status"] == "partial"
+        assert out["rows"] == 1
+        assert "nextLink refused" in out["note"]

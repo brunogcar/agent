@@ -701,9 +701,16 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
         t["price"] = float(px)
         auto_priced.append(t["ticker"])
 
+    # [v2.2.0.13] openai P1 (the v2.2.0.12 review) — COMPLETENESS READS
+    # THE ACTUAL MISSING PRICES, NOT THE AGGREGATE _quotes_ok FLAG: the
+    # historical quote lookup can fail (its own source-health signal)
+    # while the LIVE overlay still answers every held ticker — the old
+    # blanket veto suppressed perfectly computable valuations whenever
+    # the historical hop alone missed. A position with NO usable price
+    # (neither live nor synced) is the one honest incomplete.
     def _book_value(sim_prices: dict[str, float]) -> tuple[float, bool]:
         total = 0.0
-        complete = quotes_ok
+        complete = True
         for tk, m in merged.items():
             if abs(m["qty"]) < 1e-9:
                 continue
@@ -724,6 +731,14 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
 
     # Apply the simulated trades (scope-merged book — the same weighted-
     # PM semantics as positions()).
+    # [v2.2.0.13] THE OPERATION VALUES + THE TOTALS (the user's ask:
+    # "also show total of Δ Lucro realizado" + "i want the total of
+    # values from buys and sells") — every trade row carries its own
+    # qty × price value; the response carries the three footer totals
+    # (Δ Lucro realizado + the buys' Σ value + the sells' Σ value).
+    buys_total = 0.0
+    sells_total = 0.0
+    delta_total = 0.0
     per_ticker: list[dict[str, Any]] = []
     for t in clean:
         tk = t["ticker"]
@@ -767,6 +782,12 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
                 else:
                     m["cost"] = m["qty"] * pm
         m["realized"] += delta_realized
+        op_value = t["qty"] * t["price"]
+        if t["type"] == "buy":
+            buys_total += op_value
+        else:
+            sells_total += op_value
+        delta_total += delta_realized
         per_ticker.append({
             "ticker": tk,
             "type": t["type"],
@@ -774,9 +795,14 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
             if float(t["qty"]).is_integer() else
             fmt_num(t["qty"], decimals=2),
             "price_br": fmt_num(t["price"], decimals=2),
+            # [v2.2.0.13] the operation's own R$ (qty × price — the
+            # buys/sells footer reads these) + Δ Lucro realizado with
+            # NO "+" prefix (the user's ask: "no need for + when
+            # positive, but when negative use red font" — the client
+            # paints the sign's own color).
+            "value_br": _brl2(op_value),
             "delta_realized": round(delta_realized, 2),
-            "delta_realized_br": ("+" if delta_realized > 0 else "")
-                                 + _brl2(delta_realized),
+            "delta_realized_br": _brl2(delta_realized),
             "qty_before": round(before_m["qty"], 4),
             "qty_after": round(m["qty"], 4),
             "qty_after_br": fmt_num(m["qty"], decimals=0)
@@ -790,25 +816,46 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
     complete = before_complete and after_complete
 
     def _kpi_row(label: str, before: str | None, after: str | None,
-                 tooltip: str) -> dict[str, Any]:
-        return {"label": label, "before": before, "after": after,
-                "tooltip": tooltip}
+                 tooltip: str,
+                 delta: float | None = None,
+                 delta_ok: bool = True) -> dict[str, Any]:
+        # [v2.2.0.13] THE DIFFERENCE LINE (the user's ask: "for
+        # Patrimônio / Custo (PM) / Lucro não realizado / Lucro
+        # realizado i want the difference it shows currently") — each
+        # KPI keeps its before → after read AND carries the numeric
+        # delta (after − before); the client paints the delta's own
+        # color (green up / red down, no "+" prefix per the round's
+        # own rule). delta=None means "no honest delta" (an
+        # incomplete side renders — the client hides the line).
+        row: dict[str, Any] = {"label": label, "before": before,
+                               "after": after, "tooltip": tooltip}
+        if delta is not None and delta_ok:
+            row["delta"] = round(delta, 2)
+            row["delta_br"] = _brl2(delta)
+        return row
 
     kpis = [
         _kpi_row("Patrimônio", _brl(before_value) if before_complete else "—",
                  _brl(after_value) if complete else "—",
                  "Valor de mercado das posições — o ativo simulado usa o "
-                 "preço da simulação."),
+                 "preço da simulação.",
+                 after_value - before_value,
+                 before_complete and complete),
         _kpi_row("Custo (PM)", _brl(before_cost), _brl(after_cost),
-                 "Quantidade × preço médio das posições abertas."),
+                 "Quantidade × preço médio das posições abertas.",
+                 after_cost - before_cost),
         _kpi_row("Lucro não realizado",
                  _brl(before_value - before_cost) if before_complete else "—",
                  _brl(after_value - after_cost) if complete else "—",
-                 "Patrimônio − custo."),
+                 "Patrimônio − custo.",
+                 (after_value - after_cost)
+                 - (before_value - before_cost),
+                 before_complete and complete),
         _kpi_row("Lucro realizado", _brl(before_realized),
                  _brl(after_realized),
                  "Vendas efetuadas acumuladas — a simulação adiciona o "
-                 "resultado sobre o PM (sem taxas)."),
+                 "resultado sobre o PM (sem taxas).",
+                 after_realized - before_realized),
     ]
     notes = ["Simulação sem taxas — o resultado real depende da nota "
              "(corretagem, emolumentos, ISS).",
@@ -823,6 +870,14 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
                      "(ao vivo com fallback no último fechamento) — "
                      "deixe vazio para acompanhar o mercado, ou preencha "
                      "para fixar.")
+        # [v2.2.0.13] the standing read (the user's ask: "as i didnt
+        # set price, i want it to continue updating prices for the
+        # ativos, so i can see when its on the point to make the
+        # deals") — the response names the AUTO-PRICED tickers so the
+        # client can re-run the simulation on its live cadence and
+        # keep the numbers following the market.
+        notes.append("🔄 Preço(s) automático(s) acompanham o mercado — "
+                     "o painel atualiza a simulação sozinho.")
     if not complete:
         notes.append("⚠️ Sem cotação para algum ativo — os valores "
                      "parciais estão marcados com —.")
@@ -832,4 +887,15 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
         "kpis": kpis,
         "trades": per_ticker,
         "notes": notes,
+        # [v2.2.0.13] THE TOTALS (the user's asks: the Δ Lucro
+        # realizado total + the buys/sells Σ) + the auto-priced ticker
+        # set (the client's live-refresh contract reads it).
+        "totals": {
+            "delta_realized_br": _brl2(delta_total),
+            "delta_realized": round(delta_total, 2),
+            "buys_br": _brl2(buys_total),
+            "sells_br": _brl2(sells_total),
+        },
+        "auto_tickers": sorted(set(auto_priced)),
+        "complete": complete,
     }

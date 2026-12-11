@@ -1089,6 +1089,135 @@ def test_simulate_empty_price_no_quote_errors(svc):
     assert res2["ok"], res2
 
 
+def test_simulate_totals_and_delta_rows(svc):
+    """[v2.2.0.13] THE TOTALS + THE Δ LINES (the user's asks: "also
+    show total of Δ Lucro realizado", "i want the total of values from
+    buys and sells", "for Patrimônio / Custo (PM) / Lucro não
+    realizado / Lucro realizado i want the difference") — every KPI
+    row carries its numeric delta, the trades table gains the Valor
+    (R$) column, the response carries the three totals, and Δ Lucro
+    realizado wears NO "+" prefix (negative = the client's red)."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    svc._test_quotes["PETR4"] = 10.0
+    svc._test_refdates["PETR4"] = "2026-11-21"
+    svc._test_quotes["VALE3"] = 20.0
+    svc._test_refdates["VALE3"] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    _tx(svc, aid, ticker="VALE3", quantity=10, price=18.0,
+        date="2026-01-05")
+    from webui.services.portfolio_views import simulate
+    res = simulate("all", [
+        {"ticker": "PETR4", "type": "sell", "quantity": 50,
+         "price": 12.0},                      # +50×(12−10)  = +100
+        {"ticker": "VALE3", "type": "buy", "quantity": 5,
+         "price": 22.0},                      # buys value    = 110
+    ])
+    assert res["ok"], res
+    # every KPI row carries the delta (after − before), formatted
+    pat = next(k for k in res["kpis"] if k["label"] == "Patrimônio")
+    # before: 100×10 + 10×20 = 1200 · after: 50×12 + 15×22 = 930
+    assert pat["delta"] == pytest.approx(-270.0)
+    assert pat["delta_br"] == "R$ -270,00"
+    real = next(k for k in res["kpis"] if k["label"] == "Lucro realizado")
+    assert real["delta_br"] == "R$ 100,00"
+    # the trades carry their own R$ value (qtd × price)
+    t1 = next(t for t in res["trades"] if t["ticker"] == "PETR4")
+    assert t1["value_br"] == "R$ 600,00"
+    assert t1["delta_realized_br"] == "R$ 100,00"     # NO "+" prefix
+    t2 = next(t for t in res["trades"] if t["ticker"] == "VALE3")
+    assert t2["value_br"] == "R$ 110,00"
+    assert t2["delta_realized_br"] == "R$ 0,00"
+    # the three totals: Σ Δ Lucro realizado + buys Σ + sells Σ
+    assert res["totals"]["delta_realized_br"] == "R$ 100,00"
+    assert res["totals"]["sells_br"] == "R$ 600,00"
+    assert res["totals"]["buys_br"] == "R$ 110,00"
+    # a NEGATIVE realized delta stays sign-honest (the client's red)
+    res2 = simulate("all", [{"ticker": "PETR4", "type": "sell",
+                             "quantity": 50, "price": 8.0}])
+    assert res2["ok"], res2
+    assert res2["trades"][0]["delta_realized_br"] == "R$ -100,00"
+    assert res2["totals"]["delta_realized_br"] == "R$ -100,00"
+
+
+def test_simulate_negative_delta_keeps_sign(svc):
+    """[v2.2.0.13] the negative Δ Lucro realizado and the KPI delta
+    both carry the minus sign (the client paints it red; the old
+    signed string put a "+" on positives — retired)."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    svc._test_quotes["PETR4"] = 10.0
+    svc._test_refdates["PETR4"] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    from webui.services.portfolio_views import simulate
+    res = simulate("all", [{"ticker": "PETR4", "type": "sell",
+                            "quantity": 100, "price": 9.0}])
+    assert res["ok"], res
+    pat = next(k for k in res["kpis"] if k["label"] == "Patrimônio")
+    assert pat["before"] == "R$ 1.000,00"
+    assert pat["after"] == "R$ 0,00"          # 0 shares left at 9,00
+    assert pat["delta_br"] == "R$ -1.000,00"
+    # NO KPI row carries a "+" prefix anywhere
+    assert not any(str(k.get("delta_br", "")).startswith("+")
+                   for k in res["kpis"])
+
+
+def test_simulate_degraded_quotes_live_overlay_still_completes(svc,
+                                                                monkeypatch):
+    """[v2.2.0.13] openai P1 (the v2.2.0.12 review) — COMPLETENESS
+    READS THE ACTUAL MISSING PRICES, NOT THE AGGREGATE _quotes_ok: the
+    historical cotahist read can fail while a quote still resolves
+    (the live overlay's own row); the old blanket veto suppressed the
+    valuation (before/after "—") even though every held ticker had a
+    usable price. The valuation now answers COMPLETE."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    # the historical hop FAILS (quotes_ok=False) but the singleton's
+    # published map still carries the quote — the live overlay's own
+    # shape (simulate reads portfolio_service(), the SINGLETON — the
+    # map must land THERE, not on the fixture's own instance).
+    def _degraded(_tickers):
+        return {"status": "error", "error": "cotahist db missing"}
+    import webui.services.portfolio as pfmod
+    monkeypatch.setattr(pfmod, "_quotes_for", _degraded)
+    from types import MappingProxyType as _MPT
+    sing = pfmod.portfolio_service()
+    sing._quotes = _MPT({"PETR4": {"ticker": "PETR4", "close": 10.0,
+                                    "refdate": "2026-11-21"}})
+    sing._quotes_ok = False
+    sing._quotes_seen = set()
+    sing._quotes_at = 0.0
+    from webui.services.portfolio_views import simulate
+    res = simulate("all", [{"ticker": "PETR4", "type": "sell",
+                            "quantity": 50, "price": 12.0}])
+    assert res["ok"], res
+    pat = next(k for k in res["kpis"] if k["label"] == "Patrimônio")
+    assert pat["before"] == "R$ 1.000,00"       # NOT "—" — complete
+    assert pat["after"] == "R$ 600,00"
+    assert res["complete"] is True
+
+
+def test_simulate_explicit_zero_price_pinned(svc):
+    """[v2.2.0.13] openai P2 (the v2.2.0.12 review) — an EXPLICIT 0
+    price stays pinned at 0 (a bonificação-style leg); only
+    None/"" ride the auto-quote path. The parse contract, pinned."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    svc._test_quotes["PETR4"] = 15.0
+    svc._test_refdates["PETR4"] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+    from webui.services.portfolio_views import simulate
+    res = simulate("all", [{"ticker": "PETR4", "type": "buy",
+                            "quantity": 10, "price": 0}])
+    assert res["ok"], res
+    t = res["trades"][0]
+    assert t["price_br"] == "0,00"              # pinned, NOT 15,00
+    assert "PETR4" not in (res.get("auto_tickers") or [])
+
+
 def test_allocation_short_only_book_names_the_empty_rings(svc):
     """[v2.0.13] deepseek 1: a short-only book passed the ``not held``
     gate (the short qty ≠ 0), left ``values`` empty (long-only) and

@@ -511,6 +511,18 @@ def _http_get(url: str, params: dict | None = None) -> httpx.Response:
                           timeout=30, follow_redirects=True)
 
 
+def _http_get_no_redirect(url: str) -> httpx.Response:
+    """[v2.2.0.13] openai/deepseek (the v2.2.0.11/.12 reviews) — the
+    nextLink hop's OWN transport: ``follow_redirects=True`` let an
+    allowed BCB URL 302 at ANY internal host with no re-validation
+    (the allow-list gated only the FIRST link, never the redirect
+    chain). This twin never follows blindly — every hop is re-checked
+    by the caller (``_nextlink_get`` below) before it is taken."""
+    with _concurrency_semaphore:
+        return httpx.get(url, headers=_HEADERS,
+                         timeout=30, follow_redirects=False)
+
+
 # ── [v2.2.0.5] Transport call-outs (one window each) ───────────────────────
 #
 # _fetch_legacy/_fetch_odata raise httpx errors (and ValueError on a
@@ -580,14 +592,54 @@ _NEXTLINK_ALLOWED_HOSTS = frozenset({
 def _nextlink_allowed(link: str) -> bool:
     """[v2.2.0.11] openai F14 — one nextLink destination passes only
     when it names an ALLOWED BCB host over https (a scheme pin too: an
-    http:// downgrade or a crafted userinfo prefix never rides)."""
+    http:// downgrade or a crafted userinfo prefix never rides).
+    [v2.2.0.13] THE FENCE IS COMPLETE (openai's v2.2.0.11 review, the
+    redirect gap): USERINFO and NONSTANDARD PORTS are rejected
+    explicitly (``https://user@www3.bcb.gov.br:8443/…`` and friends
+    never pass), and every REDIRECT HOP re-runs this same check (see
+    _nextlink_get — the initial-link gate alone never fenced the
+    chain)."""
     try:
         from urllib.parse import urlsplit
         parts = urlsplit(link)
-        return (parts.scheme == "https"
-                and parts.hostname in _NEXTLINK_ALLOWED_HOSTS)
+        if parts.scheme != "https":
+            return False
+        if parts.hostname not in _NEXTLINK_ALLOWED_HOSTS:
+            return False
+        # userinfo never rides (a crafted user@host prefix)
+        if parts.username is not None or parts.password is not None:
+            return False
+        # port 443 (or absent) only — anything else is a different door
+        try:
+            port = parts.port
+        except ValueError:            # an unparseable port string
+            return False
+        return port is None or port == 443
     except Exception:
         return False
+
+
+def _nextlink_get(link: str, max_hops: int = 5) -> httpx.Response:
+    """[v2.2.0.13] THE REDIRECT-FENCED nextLink fetch — fetch WITHOUT
+    following, inspect EVERY Location hop, re-validate each hop
+    through _nextlink_allowed (scheme + host + no userinfo + port),
+    and give up past ``max_hops``. Anything else raises (the walk's
+    own except answers the honest partial — the same degradation a
+    refused destination already rides)."""
+    url = link
+    for _hop in range(max_hops):
+        resp = _http_get_no_redirect(url)
+        if not resp.has_redirect_location:
+            return resp
+        from urllib.parse import urljoin
+        nxt = resp.headers.get("location", "")
+        url = urljoin(str(resp.url), nxt)
+        if not _nextlink_allowed(url):
+            _progress(f"[bcb.sgs] refusing @odata.nextLink redirect "
+                      f"destination: {url!r} (host not allowed)")
+            raise httpx.HTTPError(
+                f"nextLink redirect destination not allowed: {url!r}")
+    raise httpx.HTTPError("too many redirects on @odata.nextLink walk")
 
 
 def _follow_next_links(payload, rows: list) -> tuple[list, bool]:
@@ -609,8 +661,15 @@ def _follow_next_links(payload, rows: list) -> tuple[list, bool]:
     pages = 0
     while isinstance(payload, dict):
         link = payload.get("@odata.nextLink")
+        # [v2.2.0.13] openai 3 (the v2.2.0.11 review) — ABSENT/None is
+        # the walk's own end; a PRESENT-but-malformed value (a dict, an
+        # int) is NOT: it is a shape surprise, and answering
+        # complete=True would bless a possibly-truncated walk. The
+        # honest answer is the partial (the collected rows survive).
+        if link is None:
+            return out, True         # the key is absent — the walk ended
         if not isinstance(link, str) or not link:
-            return out, True     # the walk ran out of pages on its own
+            return out, False        # malformed nextLink — honest partial
         if pages >= _NEXTLINK_MAX_PAGES or len(out) >= _NEXTLINK_MAX_ROWS:
             return out, False    # capped — an honest partial
         # F14 — only BCB's own hosts may be followed
@@ -620,7 +679,10 @@ def _follow_next_links(payload, rows: list) -> tuple[list, bool]:
             return out, False
         pages += 1
         try:
-            resp = _http_get(link)     # absolute link — params ride the URL
+            # [v2.2.0.13] THE REDIRECT-FENCED HOP — _nextlink_get
+            # re-validates every Location hop (never follows blindly;
+            # a foreign-host 302 ends the walk as the honest partial).
+            resp = _nextlink_get(link)   # absolute link — params ride the URL
             resp.raise_for_status()
             payload = resp.json()
         except Exception:
@@ -712,6 +774,19 @@ def _fetch_full(code: int, chunks: list[tuple[str, str]],
             rows, chunk_complete = _follow_next_links(payload, rows)
             if not chunk_complete:
                 partial = True
+            if not rows:
+                # [v2.2.0.13] deepseek 1 (the v2.2.0.11 review) — an
+                # EMPTY ARRAY body ({"value": []}) is the OData
+                # transport's own "no data for this window" answer,
+                # the SAME verdict the legacy string body earns: the
+                # chunk counts toward not_found_chunks (an unknown
+                # series read identically on BOTH transports now —
+                # ok-with-0-rows vs not_found was the ambiguity). A
+                # series that legitimately starts mid-window keeps
+                # its other chunks' rows: only EVERY-chunk-empty is
+                # the missing-series verdict (the gate below).
+                not_found_chunks += 1
+                continue
             for obs in _rows_to_observations(rows):
                 merged[obs["ref_date"]] = obs["value"]
     except (httpx.HTTPError, ValueError) as e:

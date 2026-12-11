@@ -614,7 +614,12 @@ _ROW_HEIGHT = {"macro": 1, "ticker": 3, "ranking": 4.5,
 # "no scroll" round.
 _ALERT_KEY_HEIGHT = {"prov": 3, "prov_last": 3, "div_heat": 3,
                      "port": 3, "proj12": 3, "cash": 3,
-                     "insider_cluster": 3, "market": 3}
+                     "insider_cluster": 3, "market": 3,
+                     # [v2.2.0.13] the 🧪 what-if widget — the form +
+                     # the KPI/total reads ride 4 units on a fresh
+                     # grid (the interactive pair the carteira's own
+                     # panel section carries).
+                     "sim": 4}
 
 
 def _valid_width(width: Any) -> Any:
@@ -699,6 +704,13 @@ _ALERT_CATALOG: list[tuple[str, str]] = [
     # projection card (the Agenda's own 📊 Projeção 12m tab, one number
     # per month + the 12m total).
     ("proj12", "📊 Renda projetada 12m"),
+    # [v2.2.0.13] THE WHAT-IF WIDGET (the user's ask: "🏠 Painel >
+    # ⚙️ Configurações > 🔧 Gerenciar Painel > ⚠️ Avisos — add 🧪
+    # Simular card (widget)") — the Carteira's 🧪 simulator promoted
+    # to a Painel card: the panel's own body renders the interactive
+    # form (the held tickers ride the payload); every run hits the
+    # same /simulate the carteira's own section rides, scope "all".
+    ("sim", "🧪 Simular (what-if)"),
 ]
 
 
@@ -2658,11 +2670,14 @@ class HomeService:
             "port": HomeService._portfolio_card,
             # [v2.1.14] the 12-month income projection card.
             "proj12": HomeService._proj12_card,
+            # [v2.2.0.13] the what-if widget (the interactive client
+            # body rides the payload's tickers — see _sim_card).
+            "sim": HomeService._sim_card,
         }
         cards: list[dict[str, Any]] = []
         for k in ("prov", "prov_last", "watch", "cash", "market",
                   "insider_cluster", "div_stopped", "div_heat", "port",
-                  "proj12"):
+                  "proj12", "sim"):
             if k not in keys:
                 continue
             _t0 = _time.monotonic()
@@ -4130,6 +4145,57 @@ class HomeService:
             card["items"] = []
         return card
 
+    @staticmethod
+    def _sim_card() -> dict[str, Any]:
+        """[v2.2.0.13] 🧪 Simular (what-if) — the Carteira's simulator
+        promoted to a Painel card (the user's ask: the ⚙️ Gerenciar
+        Painel's ⚠️ Avisos family gains the widget). The card is the
+        LIGHTWEIGHT seat: the held tickers ride the payload (the
+        client's interactive form offers them), every run hits the
+        same /simulate endpoint the carteira's own 🧪 section rides
+        (scope "all" — the Painel is the whole-book read), and the
+        honest empty names the door to the Carteira when no position
+        exists. NO quotes are fetched here (the run resolves them —
+        the card builds as fast as the book replay)."""
+        card: dict[str, Any] = {
+            "key": "sim", "title": "🧪 Simular (what-if)",
+            "subtitle": "O que acontece se eu vender X a Y?",
+            "sim_kind": True,
+            "href": "/webui/carteira",
+            "empty": "Sem posições abertas — registre a primeira compra "
+                     "na aba Carteira e o simulador acende aqui.",
+            "tooltip": "Crie operações hipotéticas (vender X a Y) sobre "
+                       "o livro CONSOLIDADO — nada é gravado; preço "
+                       "vazio = a cotação ATUAL (ao vivo com fallback "
+                       "no último fechamento).",
+            "items": [],
+            "tickers": [],
+        }
+        try:
+            from webui.services.portfolio import portfolio_service
+            svc = portfolio_service()
+            snap = svc._snapshot()
+            if not snap["users"] or not snap["accounts"] \
+                    or not snap["txs"]:
+                return card
+            held: set[str] = set()
+            for acc in snap["accounts"]:
+                acc_txs = [t for t in snap["txs"]
+                           if t.get("account_id") == acc["id"]]
+                if not acc_txs:
+                    continue
+                raw, _shorts = svc._replay_for(acc["id"], acc_txs,
+                                               rev=snap["rev"])
+                for tk, pos in raw.items():
+                    if abs(pos.get("qty", 0.0)) > 1e-9:
+                        held.add(str(tk).strip().upper())
+            card["tickers"] = sorted(held)
+            if not held:
+                card["empty"] = ("Posição zerada — o simulador acende "
+                                "com a primeira posição aberta.")
+            return card
+        except Exception:
+            return card
 
     # ── the landing payload ─────────────────────────────────────────────────
     def __init__(self) -> None:

@@ -71,5 +71,11 @@ class TestServerAtexitRegistration:
         # Read server.py and check for the function
         import server
         # Can't easily test atexit registration without running the server,
-        # but we can verify the function exists
-        assert hasattr(server, "_shutdown_kgraph") or "_shutdown_kgraph" in open("server.py").read()
+        # but we can verify the function exists.
+        # [v2.2.0.13] openai (the v2.2.0.11 review's warning-hygiene
+        # sweep) — Path.read_text() replaces the bare ``open().read()``
+        # fallback (the unclosed file handle leaked a ResourceWarning
+        # under -W error whenever the attribute branch ran).
+        from pathlib import Path
+        assert hasattr(server, "_shutdown_kgraph") or \
+            "_shutdown_kgraph" in Path("server.py").read_text()

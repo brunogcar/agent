@@ -7566,6 +7566,12 @@ function initSidePanel() {
     // the leaving section's lifecycle: the log feed degrades to poll
     if (prev === 'log' && sec !== 'log' && _syslogFeed) _syslogFeed.deactivate();
     if (sec === 'log' && _syslogFeed) _syslogFeed.activate();
+    // [v2.2.0.13] leaving the 🧪 sim section invalidates its standing
+    // read (the live cadence stops; the generation fence rises — a
+    // late response can never repaint into another section's body).
+    if (prev === 'sim' && sec !== 'sim' &&
+        typeof window.__cartSimInvalidate === 'function')
+      window.__cartSimInvalidate();
     if (prev === sec && booted[sec]) {
       // [v2.2.0.9] the same-section RE-OPEN: the body can be STALE — the
       // page under the panel changed while it was closed (the manager
@@ -12957,6 +12963,302 @@ function homeAlertCard(card, width) {
   return h + '</div>';
 }
 
+// ═══ [v2.2.0.13] 🧪 SIMULAR — THE PAINEL'S WHAT-IF WIDGET ═══════════════
+// The user's ask: "🏠 Painel > ⚙️ Configurações > 🔧 Gerenciar Painel >
+// ⚠️ Avisos — add 🧪 Simular card (widget)". The Carteira's own 🧪
+// panel section, promoted to a home-grid card (the ⚠️ Avisos family):
+// the SAME operation rows (ativo · vender/comprar · qtd · preço-vazio-
+// =cotação-atual · ❌), the SAME 🧹 Limpar + ➕ Operação + 🧪 Simular
+// actions, the SAME KPI before→after+Δ reads and totals — running
+// against the WHOLE book (scope "all") through the same /simulate
+// endpoint. The rows persist in localStorage (a reload keeps the
+// standing operations); a result with AUTO-PRICED trades re-runs
+// silently every 30s so the read follows the market (the user's ask:
+// "as i didnt set price, i want it to continue updating prices for
+// the ativos, so i can see when its on the point to make the deals").
+var _homeSim = { rows: null, gen: 0, timer: null };
+(function() {
+  try {
+    var saved = localStorage.getItem('homeSimRows');
+    if (saved) {
+      var parsed = JSON.parse(saved);
+      if (parsed && typeof parsed.length === 'number' &&
+          parsed.every(function(r) { return r && typeof r === 'object'; }))
+        _homeSim.rows = parsed;
+    }
+  } catch (e) { /* noop */ }
+})();
+
+function _homeSimSave() {
+  try { localStorage.setItem('homeSimRows', JSON.stringify(_homeSim.rows)); }
+  catch (e) { /* noop */ }
+}
+
+// the standalone BR-number parser (the carteira boot's parseBr is
+// closure-private — same semantics, compact).
+function _hsParseBr(v) {
+  var raw = String(v === null || v === undefined ? '' : v).trim();
+  if (raw.indexOf(',') < 0 && /^\d+\.\d+$/.test(raw) &&
+      !/^\d{1,3}\.\d{3}$/.test(raw)) {
+    var dn = parseFloat(raw);
+    return isNaN(dn) ? null : dn;
+  }
+  var s = raw.replace(/\./g, '').replace(',', '.');
+  var n = parseFloat(s);
+  return isNaN(n) ? null : n;
+}
+
+// the Δ read (green up / red down / NO "+" prefix — the round's own
+// rule; mirrors the panel section's simDeltaHtml, the zero case
+// included: a R$ 0,00 delta wears the neutral tone, never green).
+function _hsDeltaHtml(s) {
+  if (s === null || s === undefined || s === '') return '';
+  var str = String(s);
+  var neg = str.indexOf('-') >= 0;
+  var nums = str.replace(/[^\d,-]/g, '').replace('.', '').replace(',', '.');
+  var n = parseFloat(nums);
+  var zero = !isNaN(n) && Math.abs(n) < 0.005;
+  var cls = zero ? 'val-zero' : (neg ? 'val-neg' : 'val-pos');
+  return '<span class="cart-sim-delta ' + cls + '">' + esc(s) + '</span>';
+}
+
+function _homeSimRows() {
+  if (!_homeSim.rows || !_homeSim.rows.length) {
+    _homeSim.rows = [{ ticker: '', type: 'sell', qty: '', price: '' }];
+  }
+  return _homeSim.rows;
+}
+
+function homeSimCard(card, width) {
+  var h = '<div class="home-card home-sim-card painel-w-' +
+    valEsc(width || 'medium') +
+    '" data-painel-key="sim" data-painel-id="alert:sim"' +
+    (card.tooltip ? ' title="' + valEsc(card.tooltip) + '"' : '') + '>' +
+    painelDragHandle() +
+    painelResizeHandle() +
+    painelHideHandle() +
+    '<div class="home-card-head"><div class="home-card-title">' +
+    valEsc(card.title || '🧪 Simular (what-if)') + '</div>' +
+    '<div class="home-card-sub">O que acontece se eu vender X a Y? · ' +
+    'escopo: TODAS as contas · preço vazio = cotação atual · nada é gravado</div></div>' +
+    '<div class="home-sim-body" id="home-sim-body"></div></div>';
+  return h;
+}
+
+// the widget's OWN render pass (renderHome paints the shell; this
+// fills the body + wires the events — called after the grid lands).
+function homeSimRenderBody(cardData) {
+  var body = document.getElementById('home-sim-body');
+  if (!body) return;
+  var tickers = (cardData && cardData.tickers) || [];
+  if (!tickers.length) {
+    body.innerHTML = '<div class="home-alert-empty">' +
+      valEsc((cardData && cardData.empty) ||
+        'Sem posições abertas — o simulador acende com a primeira posição.') +
+      '</div>';
+    return;
+  }
+  var rows = _homeSimRows();
+  var opts = function(sel) {
+    return tickers.map(function(tk) {
+      return '<option value="' + esc(tk) + '"' + (sel ? sel(tk) : '') +
+        '>' + esc(tk) + '</option>';
+    }).join('');
+  };
+  var h = '<div class="home-sim-rows">' +
+    rows.map(function(r, i) {
+      return '<div class="cart-sim-row">' +
+        '<select class="cart-select" data-hs-i="' + i + '" data-hs-f="ticker" aria-label="Ativo">' +
+          '<option value="">— ativo —</option>' +
+          opts(function(tk) { return tk === r.ticker ? ' selected' : ''; }) +
+        '</select>' +
+        '<select class="cart-select" data-hs-i="' + i + '" data-hs-f="type" aria-label="Operação">' +
+          '<option value="sell"' + (r.type === 'sell' ? ' selected' : '') + '>❌ Vender</option>' +
+          '<option value="buy"' + (r.type === 'buy' ? ' selected' : '') + '>✅ Comprar</option>' +
+        '</select>' +
+        '<input type="text" inputmode="decimal" placeholder="Qtd" data-hs-i="' + i +
+          '" data-hs-f="qty" value="' + esc(r.qty) + '" aria-label="Quantidade">' +
+        '<span class="muted">@</span>' +
+        '<input type="text" inputmode="decimal" placeholder="atual" data-hs-i="' + i +
+          '" data-hs-f="price" value="' + esc(r.price) + '" aria-label="Preço (vazio = cotação atual)">' +
+        '<button class="cart-icon-btn cart-sim-del" data-hs-del="' + i +
+          '" title="❌ Remover esta operação">❌</button>' +
+        '</div>';
+    }).join('') + '</div>' +
+    '<div class="cart-sim-actions">' +
+      '<button class="cart-btn" data-hs-add="1">➕ Operação</button>' +
+      '<button class="cart-btn" data-hs-clear="1" title="Remover todas as operações">🧹 Limpar</button>' +
+      '<button class="cart-btn primary" data-hs-run="1">🧪 Simular</button></div>' +
+    '<div class="cart-modal-msg" data-hs-msg="1"></div>' +
+    '<div data-hs-results="1"></div>';
+  body.innerHTML = h;
+  body.querySelectorAll('[data-hs-f]').forEach(function(el) {
+    var handler = function() {
+      var i = parseInt(el.getAttribute('data-hs-i'), 10);
+      var f = el.getAttribute('data-hs-f');
+      rows[i][f] = el.value;
+      _homeSimSave();
+    };
+    el.addEventListener('input', handler);
+    el.addEventListener('change', handler);
+  });
+  body.querySelectorAll('[data-hs-del]').forEach(function(b) {
+    b.addEventListener('click', function() {
+      rows.splice(parseInt(b.getAttribute('data-hs-del'), 10), 1);
+      if (!rows.length) rows.push({ ticker: '', type: 'sell', qty: '', price: '' });
+      _homeSimSave();
+      _homeSimInvalidate();
+      homeSimRenderBody(cardData);
+    });
+  });
+  var addB = body.querySelector('[data-hs-add]');
+  if (addB) addB.addEventListener('click', function() {
+    rows.push({ ticker: '', type: 'sell', qty: '', price: '' });
+    _homeSimSave();
+    homeSimRenderBody(cardData);
+  });
+  var clearB = body.querySelector('[data-hs-clear]');
+  if (clearB) clearB.addEventListener('click', function() {
+    _homeSim.rows = [{ ticker: '', type: 'sell', qty: '', price: '' }];
+    _homeSimSave();
+    var resB = body.querySelector('[data-hs-results]');
+    if (resB) resB.innerHTML = '';
+    var msgB = body.querySelector('[data-hs-msg]');
+    if (msgB) msgB.textContent = '';
+    _homeSimInvalidate();
+    homeSimRenderBody(cardData);
+  });
+  var runB = body.querySelector('[data-hs-run]');
+  if (runB) runB.addEventListener('click', function() {
+    _homeSimRun(cardData, false);
+  });
+  // the standing read restores with the card (a refreshPainel re-
+  // render keeps the last answer on screen).
+  if (_homeSim.lastHtml) {
+    var resB = body.querySelector('[data-hs-results]');
+    if (resB) resB.innerHTML = _homeSim.lastHtml;
+    _homeSimArmLive(cardData);
+  }
+}
+
+function _homeSimInvalidate() {
+  _homeSim.gen++;
+  if (_homeSim.timer) {
+    clearTimeout(_homeSim.timer);
+    _homeSim.timer = null;
+  }
+}
+
+function _homeSimRun(cardData, silent) {
+  var rows = _homeSim.rows || [];
+  var trades = [];
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    var q = _hsParseBr(r.qty), p = _hsParseBr(r.price);
+    if (!r.ticker || q === null) continue;
+    trades.push({ ticker: r.ticker, type: r.type, quantity: q,
+                  price: (p === null ? null : p) });
+  }
+  var body = document.getElementById('home-sim-body');
+  if (!body) return;
+  var msgB = body.querySelector('[data-hs-msg]');
+  var resB = body.querySelector('[data-hs-results]');
+  if (!trades.length) {
+    if (!silent && msgB) msgB.textContent =
+      'Preencha ao menos uma operação (ativo e qtd — o preço pode ficar vazio).';
+    return;
+  }
+  var gen = ++_homeSim.gen;
+  if (!silent && resB) resB.innerHTML = '<span class="loading">⏳ Simulando…</span>';
+  fetch('/api/webui/portfolio/simulate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scope: 'all', trades: trades }),
+  }).then(function(r) { return r.json(); }).then(function(j) {
+    if (gen !== _homeSim.gen) return;
+    var ok = j && j.ok;
+    if (!ok) {
+      _homeSim.timer && clearTimeout(_homeSim.timer); _homeSim.timer = null;
+      if (silent) return;
+      if (resB) resB.innerHTML = '';
+      if (msgB) msgB.textContent = (j && (j._error || j.error)) || 'Erro.';
+      return;
+    }
+    if (msgB) msgB.textContent = '';
+    _homeSim.lastHtml = _homeSimResultsHtml(j);
+    if (resB) resB.innerHTML = _homeSim.lastHtml;
+    _homeSimArmLive(cardData, j);
+  }).catch(function() {
+    if (gen !== _homeSim.gen) return;
+    _homeSim.timer && clearTimeout(_homeSim.timer); _homeSim.timer = null;
+    if (!silent) {
+      if (resB) resB.innerHTML = '';
+      if (msgB) msgB.textContent = 'Erro de rede ao simular — tente de novo.';
+    }
+  });
+}
+
+// the same KPI/totals/table markup the panel's own section renders
+// (compact card edition — the before→after + the Δ line, the totals
+// strip, the trades table).
+function _homeSimResultsHtml(j) {
+  var h = '<div class="cart-sim-kpis">' +
+    (j.kpis || []).map(function(k) {
+      return '<div class="cart-sim-kpi"' + (k.tooltip ? ' title="' + esc(k.tooltip) + '"' : '') + '>' +
+        '<span class="cart-stat-l">' + esc(k.label) + '</span>' +
+        '<span class="cart-sim-vals">' +
+          '<span class="cart-sim-before">' + (k.before ? esc(k.before) : '—') + '</span>' +
+          '<span class="cart-sim-arrow">→</span>' +
+          '<span class="cart-sim-after">' + (k.after ? esc(k.after) : '—') + '</span>' +
+        '</span>' +
+        (k.delta_br ? '<span class="cart-sim-delta-row">' + _hsDeltaHtml(k.delta_br) + '</span>' : '') +
+        '</div>';
+    }).join('') + '</div>';
+  var tot = j.totals || {};
+  if (tot.delta_realized_br || tot.buys_br || tot.sells_br) {
+    h += '<div class="cart-sim-totals">' +
+      '<span title="O valor total das VENDAS simuladas (Σ qtd × preço)">❌ Vendas: <b>' +
+        esc(tot.sells_br || '—') + '</b></span>' +
+      '<span title="O valor total das COMPRAS simuladas (Σ qtd × preço)">✅ Compras: <b>' +
+        esc(tot.buys_br || '—') + '</b></span>' +
+      '<span title="O resultado realizado TOTAL da simulação (Σ Δ Lucro realizado)">Σ Δ Lucro realizado: <b>' +
+        _hsDeltaHtml(tot.delta_realized_br || 'R$ 0,00') + '</b></span>' +
+      '</div>';
+  }
+  h += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+    '<th>Ativo</th><th>Operação</th><th class="th-num">Qtd</th>' +
+    '<th class="th-num">Preço</th><th class="th-num">Valor (R$)</th>' +
+    '<th class="th-num">Δ Lucro realizado</th>' +
+    '<th class="th-num">Qtd após</th></tr></thead><tbody>' +
+    (j.trades || []).map(function(t) {
+      return '<tr><td class="cart-tk">' + esc(t.ticker) + '</td>' +
+        '<td>' + (t.type === 'sell' ? '❌ Venda' : '✅ Compra') + '</td>' +
+        '<td class="val-val">' + esc(t.qty_br) + '</td>' +
+        '<td class="val-val">' + esc(t.price_br) + '</td>' +
+        '<td class="val-val">' + esc(t.value_br || '—') + '</td>' +
+        '<td class="val-val">' + _hsDeltaHtml(t.delta_realized_br) + '</td>' +
+        '<td class="val-val">' + esc(t.qty_after_br) + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+  h += '<ul class="cart-notes-list">' +
+    (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+    '</ul>';
+  return h;
+}
+
+// the live cadence — the standing read keeps following the market
+// while the auto-priced trades stay empty-priced (30s ticks through
+// the same generation fence).
+function _homeSimArmLive(cardData, j) {
+  if (_homeSim.timer) { clearTimeout(_homeSim.timer); _homeSim.timer = null; }
+  var auto = (j && j.auto_tickers) || [];
+  if (!auto.length) return;
+  _homeSim.timer = setTimeout(function() {
+    _homeSim.timer = null;
+    if (document.getElementById('home-sim-body'))
+      _homeSimRun(cardData, true);
+  }, 30000);
+}
+
 // [v2.1.0] THE GRID PAINEL — one renderer, one grid. The payload carries
 // the resolved flat `layout` + the widget data lists (kpis / ticker_cards
 // / cards / alert_cards); the renderer keys every widget by its GLOBAL
@@ -13095,9 +13397,26 @@ function renderHome(grid, data) {
     // [v2.1.15.5] the ⭐ account card — its own renderer (the header's
     // day-gain strip + the ranking row family underneath).
     else if (m.w === 'star') html += homeStarCard(m.d, e.width, e);
+    // [v2.2.0.13] the 🧪 what-if widget rides its own interactive
+    // renderer (the form + results body — the alert family's sim key;
+    // the body wires itself after the grid lands).
+    else if (m.w === 'alert' && m.d && m.d.key === 'sim')
+      html += homeSimCard(m.d, e.width);
     else if (m.w === 'alert') html += homeAlertCard(m.d, e.width);
   });
   grid.innerHTML = html || '<div class="muted home-card-empty">Nenhum widget — gerencie pelo ⚙️.</div>';
+  // [v2.2.0.13] the 🧪 widget's own boot — the shell landed above;
+  // the interactive body (rows + results) wires itself NOW (the
+  // saved rows and the standing read restore with it).
+  var _simCardData = null;
+  layout.forEach(function(e) {
+    if (e && e.id === 'alert:sim') {
+      var m = byId[e.id];
+      if (m) _simCardData = m.d;
+    }
+  });
+  if (_simCardData && document.getElementById('home-sim-body'))
+    homeSimRenderBody(_simCardData);
   applyPainelLayout();
   syncHomeGrids();
 }
@@ -15687,6 +16006,14 @@ function initCarteiraPage() {
     st.txFilters = { ticker: '', type: '', from: '', to: '', q: '' };
     $('cart-level').innerHTML = '<span class="loading">⏳ Carregando…</span>';
     hideNote();
+    // [v2.2.0.13] a LEVEL SWITCH invalidates the standing simulation
+    // (the scope fence's client half — openai P2): the results box
+    // belongs to the OLD scope, so it clears and the generation rises
+    // (a late answer from the old scope can never repaint here).
+    if (typeof window.__cartSimInvalidate === 'function')
+      window.__cartSimInvalidate();
+    var _simRes = $('cart-sim-results');
+    if (_simRes) _simRes.innerHTML = '';
     loadLevel();
   }
 
@@ -17746,6 +18073,18 @@ function initCarteiraPage() {
       var ig = j.income_goal;
       var hasGoal = ig.goal > 0;
       var pctFill = Math.max(0, Math.min(100, ig.pct || 0));
+      // [v2.2.0.13] THE THRESHOLD PALETTE (the user's ask: "make
+      // progress bar red if under 1/3, from 1/3 to 2/3 make it
+      // yellow, after 2/3 make it green") — the fill's own color
+      // reads the GOAL's progress third: < 33,3% red · 33,3–66,6%
+      // yellow · > 66,6% green (both bars — the mensal twin below
+      // rides the same helper).
+      var goalTone = function(pct) {
+        if (pct == null) return '';
+        if (pct < 100 / 3) return ' is-low';
+        if (pct < 200 / 3) return ' is-mid';
+        return ' is-high';
+      };
       // [v2.2.0.9] THE GOAL ROW (the user's ask: "make those progress
       // bars, side by side not one on top of the other") — the mensal
       // + the anual bars wrap in ONE .prov-goal-row grid (the CSS
@@ -17765,8 +18104,9 @@ function initCarteiraPage() {
         '<div class="prov-goal-bar" role="progressbar" aria-valuemin="0" ' +
         'aria-valuemax="100" aria-valuenow="' + pctFill + '"' +
         ' aria-label="Progresso da meta mensal de renda passiva">' +
-        '<div class="prov-goal-fill' + (ig.pct >= 100 ? ' is-done' : '') +
-        '" style="width:' + pctFill + '%"></div></div>' +
+        '<div class="prov-goal-fill' + goalTone(hasGoal ? (ig.pct || 0) : null) +
+          (ig.pct >= 100 ? ' is-done' : '') +
+          '" style="width:' + pctFill + '%"></div></div>' +
         // [v2.2.0.10] THE PACE LINE RETIRED (the user's ask: remove the
         // text below the bar) — the bar's own head carries the read
         // (avg de goal/mês); the YTD pace stays on the ANUAL twin
@@ -17788,8 +18128,9 @@ function initCarteiraPage() {
         '<div class="prov-goal-bar" role="progressbar" aria-valuemin="0" ' +
         'aria-valuemax="100" aria-valuenow="' + yFill + '"' +
         ' aria-label="Progresso da meta anual de renda passiva">' +
-        '<div class="prov-goal-fill' + (ig.ytd_pct >= 100 ? ' is-done' : '') +
-        '" style="width:' + yFill + '%"></div></div>' +
+        '<div class="prov-goal-fill' + goalTone(hasYear ? (ig.ytd_pct || 0) : null) +
+          (ig.ytd_pct >= 100 ? ' is-done' : '') +
+          '" style="width:' + yFill + '%"></div></div>' +
         '</div>';
       // [v2.2.0.9] the .prov-goal-row close — both bars inside
       html += '</div>';
@@ -21602,16 +21943,32 @@ function loadAlloc() {
     if (!held.length) {
       held = (st.tickers || []).map(function(t) { return t.ticker; });
     }
-    var opts = held.map(function(tk) {
-      return '<option value="' + esc(tk) + '">' + esc(tk) + '</option>';
-    }).join('');
+    // [v2.2.0.13] opts became a FUNCTION (sel) — each row's option
+    // list carries its own selected flag (the ativo survives every
+    // re-render; see the row template below).
+    var opts = function(sel) {
+      return held.map(function(tk) {
+        return '<option value="' + esc(tk) + '"' +
+          (sel ? sel(tk) : '') + '>' + esc(tk) + '</option>';
+      }).join('');
+    };
     var scopeLabel = st.level.kind === 'account'
       ? 'esta conta' : (st.level.kind === 'user' ? 'as contas deste usuário' : 'todas as contas');
     box.innerHTML = (st.simRows.length
         ? st.simRows.map(function(r, i) {
       return '<div class="cart-sim-row">' +
         '<select class="cart-select" data-si="' + i + '" data-sf="ticker" aria-label="Ativo">' +
-          '<option value="">— ativo —</option>' + opts + '</select>' +
+          '<option value="">— ativo —</option>' +
+          // [v2.2.0.13] THE SELECTION SURVIVES THE RE-RENDER (the
+          // user's report: "everytime i hit ➕ Operação, selection box
+          // desselect the ativo, after simulate, the ativos are not
+          // saved on selection boxes") — the option now carries its
+          // own selected flag from st.simRows (the type select always
+          // did; the ticker one never did, so every re-render — ➕,
+          // ❌, 🧹-less edits — reset it to "— ativo —").
+          opts(function(tk) {
+            return tk === r.ticker ? ' selected' : '';
+          }) + '</select>' +
         '<select class="cart-select" data-si="' + i + '" data-sf="type" aria-label="Operação">' +
           '<option value="sell"' + (r.type === 'sell' ? ' selected' : '') + '>❌ Vender</option>' +
           '<option value="buy"' + (r.type === 'buy' ? ' selected' : '') + '>✅ Comprar</option>' +
@@ -21627,7 +21984,12 @@ function loadAlloc() {
         // old ✖ could not delete the LAST row (the modal needed one);
         // the panel can empty the whole list (the run button owns the
         // empty case).
-        '<button class="cart-icon-btn" data-sdel="' + i +
+        // [v2.2.0.13] THE ❌ SITS AFTER, TO THE RIGHT (the user's
+        // report: "the x to cancel the operation is below the
+        // operation that added, place it after, to the right of it
+        // instead") — the row is nowrap now and the button owns
+        // margin-left:auto (the CSS twin), so it never wraps under.
+        '<button class="cart-icon-btn cart-sim-del" data-sdel="' + i +
           '" title="❌ Remover esta operação">❌</button>' +
         '</div>';
     }).join('')
@@ -21656,6 +22018,10 @@ function loadAlloc() {
     box.querySelectorAll('[data-sdel]').forEach(function(b) {
       b.addEventListener('click', function() {
         st.simRows.splice(parseInt(b.getAttribute('data-sdel'), 10), 1);
+        // [v2.2.0.13] the row's death invalidates the standing read
+        // (the generation fence below drops any in-flight answer).
+        stopSimLive();
+        bumpSimGen();
         renderSimForm();
       });
     });
@@ -21669,13 +22035,62 @@ function loadAlloc() {
       st.simRows = [];
       var res = $('cart-sim-results');
       if (res) res.innerHTML = '';
+      var msg = $('cart-sim-msg');
+      if (msg) msg.textContent = '';
+      // [v2.2.0.13] openai P2 (the v2.2.0.12 review) — 🧹 LIMPAR
+      // INVALIDATES the in-flight read: the response's .then used to
+      // restore the cleared results after the fact (and a scope
+      // switch could paint another account's answer); the generation
+      // counter below makes every late answer a no-op, and the live
+      // cadence stops with it.
+      stopSimLive();
+      bumpSimGen();
       renderSimForm();
     });
     var runB = box.querySelector('#cart-sim-run');
     if (runB) runB.addEventListener('click', runSim);
   }
 
-  function runSim() {
+  // [v2.2.0.13] THE SIMULATION GENERATION FENCE + THE LIVE CADENCE —
+  // two shared pieces for the panel's sim and every future sim host
+  // (openai P2 + the user's ask: "as i didnt set price, i want it to
+  // continue updating prices for the ativos"):
+  //  · _simGen — every run/clear/row-delete/scope-switch increments
+  //    it; a response renders ONLY when its captured generation and
+  //    scope still match (a late answer after 🧹 Limpar or an
+  //    account switch is a silent no-op, never a resurrection).
+  //  · the live cadence — a result whose trades read the CURRENT
+  //    quote (empty price) re-runs SILENTLY every 30s while the sim
+  //    section is the open one, so the standing simulation follows
+  //    the market until the user pins a price or clears it.
+  var _simGen = 0;
+  var _simScopeStr = '';
+  var _simLiveTimer = null;
+
+  function bumpSimGen() {
+    _simGen++;
+    return _simGen;
+  }
+
+  function stopSimLive() {
+    if (_simLiveTimer) {
+      clearTimeout(_simLiveTimer);
+      _simLiveTimer = null;
+    }
+  }
+
+  // [v2.2.0.13] delta read — green when positive, red when negative,
+  // NO "+" prefix (the user's ask: "no need for + when positive, but
+  // when negative use red font").
+  function simDeltaHtml(s) {
+    if (s === null || s === undefined) return '';
+    var neg = String(s).indexOf('-') >= 0;
+    var zero = Math.abs(parseFloat(String(s).replace(/[^\d,.-]/g, '').replace('.', '').replace(',', '.')) || 0) < 0.005;
+    var cls = zero ? 'val-zero' : (neg ? 'val-neg' : 'val-pos');
+    return '<span class="cart-sim-delta ' + cls + '">' + esc(s) + '</span>';
+  }
+
+  function runSim(silent) {
     var trades = [];
     for (var i = 0; i < st.simRows.length; i++) {
       var r = st.simRows[i];
@@ -21688,44 +22103,111 @@ function loadAlloc() {
                     price: (p === null ? null : p) });
     }
     if (!trades.length) {
-      $('cart-sim-msg').textContent = 'Preencha ao menos uma operação (ativo e qtd — o preço pode ficar vazio).';
+      if (!silent) $('cart-sim-msg').textContent =
+        'Preencha ao menos uma operação (ativo e qtd — o preço pode ficar vazio).';
       return;
     }
-    $('cart-sim-results').innerHTML = '<span class="loading">⏳ Simulando…</span>';
-    api('POST', '/simulate', { scope: scopeStr(), trades: trades })
+    // [v2.2.0.13] the fence: this run's generation + scope ride the
+    // closure; only a matching answer renders (the review's race — a
+    // late response after 🧹/❌ or an account switch — dies here).
+    var gen = bumpSimGen();
+    var scope = scopeStr();
+    _simScopeStr = scope;
+    if (!silent) {
+      $('cart-sim-results').innerHTML = '<span class="loading">⏳ Simulando…</span>';
+    }
+    api('POST', '/simulate', { scope: scope, trades: trades })
       .then(function(res) {
+        if (gen !== _simGen || scope !== _simScopeStr) return;
         if (!res.ok) {
+          // the silent cadence's honest read: a degraded answer stops
+          // the follow (the user's pinned run names the error).
+          stopSimLive();
+          if (silent) return;
           $('cart-sim-results').innerHTML = '';
           $('cart-sim-msg').textContent = (res.j && res.j._error) || 'Erro.';
           return;
         }
         $('cart-sim-msg').textContent = '';
         renderSimResults(res.j);
+        armSimLive(res.j);
+      })
+      .catch(function() {
+        if (gen !== _simGen || scope !== _simScopeStr) return;
+        stopSimLive();
+        if (!silent) {
+          $('cart-sim-results').innerHTML = '';
+          $('cart-sim-msg').textContent = 'Erro de rede ao simular — tente de novo.';
+        }
       });
+  }
+
+  // [v2.2.0.13] the live cadence — only when the standing read still
+  // has AUTO-PRICED trades (the server's auto_tickers set) AND the
+  // sim section is the side panel's open one. Every tick re-runs
+  // silently through the same fence.
+  function armSimLive(j) {
+    stopSimLive();
+    var auto = (j && j.auto_tickers) || [];
+    if (!auto.length) return;
+    _simLiveTimer = setTimeout(function() {
+      _simLiveTimer = null;
+      if (window._sidePanel && window._sidePanel.open &&
+          window._sidePanel.sec === 'sim') {
+        runSim(true);
+      }
+    }, 30000);
   }
 
   function renderSimResults(j) {
     var box = $('cart-sim-results');
     var html = '<div class="cart-sim-kpis">' +
       (j.kpis || []).map(function(k) {
+        // [v2.2.0.13] THE DIFFERENCE LINE (the user's ask: "for
+        // Patrimônio / Custo (PM) / Lucro não realizado / Lucro
+        // realizado i want the difference") — each KPI keeps its
+        // before → after read and GAINS the painted delta (green/red,
+        // no "+" prefix) under it.
         return '<div class="cart-sim-kpi"' + (k.tooltip ? ' title="' + esc(k.tooltip) + '"' : '') + '>' +
           '<span class="cart-stat-l">' + esc(k.label) + '</span>' +
           '<span class="cart-sim-vals">' +
             '<span class="cart-sim-before">' + (k.before ? esc(k.before) : '—') + '</span>' +
             '<span class="cart-sim-arrow">→</span>' +
-            '<span class="cart-sim-after">' + (k.after ? signedHtml(k.after) : '—') + '</span>' +
-          '</span></div>';
+            '<span class="cart-sim-after">' + (k.after ? esc(k.after) : '—') + '</span>' +
+          '</span>' +
+          (k.delta_br ? '<span class="cart-sim-delta-row">' + simDeltaHtml(k.delta_br) + '</span>' : '') +
+          '</div>';
       }).join('') + '</div>';
+    // [v2.2.0.13] THE TOTALS STRIP (the user's asks: the Δ Lucro
+    // realizado TOTAL + the buys/sells Σ) — one line over the trades
+    // table: what the sells raise · what the buys cost · the realized
+    // result's own total.
+    var tot = j.totals || {};
+    if (tot.delta_realized_br || tot.buys_br || tot.sells_br) {
+      html += '<div class="cart-sim-totals">' +
+        '<span title="O valor total das VENDAS simuladas (Σ qtd × preço)">❌ Vendas: <b>' +
+          esc(tot.sells_br || '—') + '</b></span>' +
+        '<span title="O valor total das COMPRAS simuladas (Σ qtd × preço)">✅ Compras: <b>' +
+          esc(tot.buys_br || '—') + '</b></span>' +
+        '<span title="O resultado realizado TOTAL da simulação (Σ Δ Lucro realizado)">Σ Δ Lucro realizado: <b>' +
+          simDeltaHtml(tot.delta_realized_br || 'R$ 0,00') + '</b></span>' +
+        '</div>';
+    }
     html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
       '<th>Ativo</th><th>Operação</th><th class="th-num">Qtd</th>' +
-      '<th class="th-num">Preço</th><th class="th-num">Δ Lucro realizado</th>' +
+      '<th class="th-num">Preço</th><th class="th-num">Valor (R$)</th>' +
+      '<th class="th-num">Δ Lucro realizado</th>' +
       '<th class="th-num">Qtd após</th></tr></thead><tbody>' +
       (j.trades || []).map(function(t) {
         return '<tr><td class="cart-tk">' + esc(t.ticker) + '</td>' +
           '<td>' + (t.type === 'sell' ? '❌ Venda' : '✅ Compra') + '</td>' +
           '<td class="val-val">' + esc(t.qty_br) + '</td>' +
           '<td class="val-val">' + esc(t.price_br) + '</td>' +
-          '<td class="val-val">' + signedHtml(t.delta_realized_br) + '</td>' +
+          '<td class="val-val">' + esc(t.value_br || '—') + '</td>' +
+          // [v2.2.0.13] Δ Lucro realizado WITHOUT the "+" prefix —
+          // negative wears the red font, positive the green (the
+          // simDeltaHtml read; the user's own rule).
+          '<td class="val-val">' + simDeltaHtml(t.delta_realized_br) + '</td>' +
           '<td class="val-val">' + esc(t.qty_after_br) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     html += '<ul class="cart-notes-list">' +
@@ -21807,7 +22289,15 @@ function loadAlloc() {
     el._explicit = ((el.value.split(',')[1] || '').length > 2);
   }
 
-  function brCents(el) {
+  // [v2.2.0.13] openai P3 (the v2.2.0.12 review) — THE OPTIONAL HINTS
+  // CALLBACK: brCents/brQtyMask used to call updateHints() on every
+  // input/paste — the TRANSACTION form's own hint updater. Every other
+  // masked field (the 🔔 Alerts price, any future mask host) triggered
+  // an unrelated transaction-hint refresh on each keystroke. Callers
+  // now pass { hints: true } ONLY when they own the transaction hints;
+  // every other mask host types silently.
+  function brCents(el, opts) {
+    var hints = opts && opts.hints;
     // [fix 2] POS-style money mask, CORRECTED: digits fill from the
     // cents — typing 1·2·3·4 reads 0,01 → 0,12 → 1,23 → 12,34. The
     // fix 1 version appended AFTER its own mask comma ("0,01" + "2"
@@ -21834,7 +22324,7 @@ function loadAlloc() {
       var txt = e.clipboardData ? e.clipboardData.getData('text') : '';
       e.preventDefault();
       setMoney(el, parseBr(txt));    // "3,65"/"3.65"/"0,0432" all land right
-      updateHints();
+      if (hints) updateHints();
     });
     el.addEventListener('input', function() {
       var v = el.value;
@@ -21854,11 +22344,12 @@ function loadAlloc() {
         var dd = v.replace(/\D/g, '').slice(0, 11);
         el.value = dd === '' ? '' : centsFmt(parseInt(dd, 10));
       }
-      updateHints();
+      if (hints) updateHints();
     });
   }
 
-  function brQtyMask(el) {
+  function brQtyMask(el, opts) {
+    var hints = opts && opts.hints;
     // Quantity: digits + ONE comma (fractional lots), max 4 decimals.
     el.addEventListener('input', function() {
       var v = el.value;
@@ -21866,7 +22357,7 @@ function loadAlloc() {
       var int = parts[0].replace(/\D/g, '');
       var dec = parts.length > 1 ? ',' + parts[1].replace(/\D/g, '').slice(0, 4) : '';
       el.value = int + dec;
-      updateHints();
+      if (hints) updateHints();
     });
   }
 
@@ -23374,6 +23865,15 @@ function loadAlloc() {
   // renderers through globals.
   window.__cartAlertsRender = renderAlertsSection;
   window.__cartSimRender = renderSimSection;
+  // [v2.2.0.13] THE INVALIDATION TWIN (openai P2's other half) — the
+  // panel's own lifecycle calls this when the user LEAVES the sim
+  // section: the live cadence stops and the generation fence rises,
+  // so a late answer can never repaint into another section's body.
+  window.__cartSimInvalidate = function() {
+    stopSimLive();
+    bumpSimGen();
+    _simScopeStr = '';
+  };
 
   // ── [v1.22.3] Gerenciar: the alerts section ────────────────────────────
   function loadAlertsManage() {
@@ -23429,13 +23929,20 @@ function loadAlloc() {
       api('POST', '/alerts', {
         ticker: tk, op: $('cart-alert-op').value, price: price,
       }).then(function(res) {
+        // [v2.2.0.13] openai P1 (the v2.2.0.12 review) — THE MESSAGE
+        // TARGET IS THE ALERTS' OWN (cart-alerts-msg): the old writes
+        // landed on cart-manage-msg (the 🔎 Assets section's element)
+        // — an invalid alert answered INVISIBLY, its error painted
+        // inside a hidden section. Both the error and the clear ride
+        // the section the user is looking at now.
+        var msgEl = $('cart-alerts-msg');
         if (!res.ok) {
-          $('cart-manage-msg').textContent =
+          if (msgEl) msgEl.textContent =
             (res.j && res.j.errors && (res.j.errors.ticker ||
                                        res.j.errors.price)) || 'Alerta inválido.';
           return;
         }
-        $('cart-manage-msg').textContent = '';
+        if (msgEl) msgEl.textContent = '';
         $('cart-alert-ticker').value = '';
         priceEl.value = '';
         loadState();
@@ -23747,10 +24254,13 @@ function loadAlloc() {
   });
 
   // BR masks — attached once; the modal is static in the DOM.
+  // [v2.2.0.13] { hints: true } — THESE fields own the transaction
+  // hints (the mask's optional callback; every other host — the 🔔
+  // Alerts price — types silently now).
   brDateMask($('cart-tx-date'));
-  brQtyMask($('cart-tx-qty'));
-  brCents($('cart-tx-price'));
-  brCents($('cart-tx-fees'));
+  brQtyMask($('cart-tx-qty'), { hints: true });
+  brCents($('cart-tx-price'), { hints: true });
+  brCents($('cart-tx-fees'), { hints: true });
   // [v2.0.9] the caixa modal's own pair.
   brDateMask($('cart-fund-date'));
   brCents($('cart-fund-amount'));

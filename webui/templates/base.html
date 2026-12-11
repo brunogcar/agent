@@ -1,5 +1,20 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[v2.2.0.13] THE SIM-DEEPEN + GOAL-TONES + SIM-WIDGET + REVIEW-5 ROUND —
+the version log:
+  - ?v=160/?v=163 (app.js/app.css — the v2.2.0.13 round: the 🧪
+    simulator's ativo selection SURVIVES the re-render (➕/simular
+    never resets it), Δ Lucro realizado without the "+" (red when
+    negative) + the Σ Δ Lucro realizado and buys/sells totals + the
+    per-KPI difference line, the auto-priced read FOLLOWS THE MARKET
+    (a silent 30s re-run while the sim section is open), the ❌ to
+    the RIGHT of the row, the 🧪 Simular CARD in the Painel's ⚠️
+    Avisos family (localStorage rows, scope all), the 🎯 meta bars'
+    red/yellow/green thirds, the header→🕰️ digest breather, the
+    alerts' message in their OWN section (openai P1), the simulator
+    completeness from per-ticker prices (openai P1), the generation
+    fence (openai P2), the opt-in money-mask hints (openai P3)).
+
 [v2.2.0.12] THE HEADER-BOX + TICKER-COLUMNS + SIM/ALERTAS-PANEL ROUND —
 the version log:
   - ?v=159/?v=162 (app.js/app.css — the v2.2.0.12 round: the
@@ -653,7 +668,7 @@ options opening tabs" round):
      #sp-sec-tx — the sections carry the id, not a same-named class,
      so the original class rule never matched and the footers never
      stuck). #}
-  <link rel="stylesheet" href="/static/css/app.css?v=162">
+  <link rel="stylesheet" href="/static/css/app.css?v=163">
 </head>
 <body>
   <div class="app-shell">
@@ -1434,6 +1449,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=159"></script>
+  <script src="/static/js/app.js?v=160"></script>
 </body>
 </html>
