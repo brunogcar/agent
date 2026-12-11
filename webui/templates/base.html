@@ -1,5 +1,30 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[v2.2.1.1] THE EXTRA-REAL-DATA + SIM-PER-ACCOUNT-STORE ROUND — the
+version log:
+  - ?v=162/?v=165 (app.js/app.css — the v2.2.1.1 round: the Extra
+    tables' REAL-DATA PASS — the doubled/tripled catalog rows deduped
+    at the source (the instruments full-snapshot sync repair) AND at
+    the read (GROUP BY TckrSymb), the probed columns (ISIN · Asst ·
+    TradgStartDt · TradgEndDt — the user's "important columns"), the
+    ativo-objeto with the Asst fallback (the futures carry their
+    underlying there), the Empresa fallback (the futures' empty
+    CrpnNm borrows the issuer's own share-row name), the trades.db
+    daily market read (Último with the price-range palette · Osc. %
+    · Vol. R$), the vocabulary color pills (Segmento · Mercado ·
+    ISIN), the th-num/val-val alignment (the headers sat left over
+    right-aligned data — the exact diagonal the v1.6 rule prevents),
+    the root-boundary fence (PETRAB1 never rides PETR4's page), the
+    fail-open Extra capability (a missing/locked DB keeps the tab),
+    the 100× exercise-price fix, the rights history's Classe column
+    + dedup, the goal bar's yellow-at-50% milestone, and the 🧪
+    SIM STORE: the operations AND the calculations save PER ACCOUNT
+    (rows + the whole result payload, kept until cleared), the
+    Painel's widget becomes the READ-ONLY display of what the
+    Carteira saved (with the 🔄 re-executar + the live follow), and
+    the results table's compact Op. icon column (✅/❌ + tooltip,
+    header "Op.") + the Preço color scheme).
+
 [v2.2.1.0] THE COMPANY-PAGES-ROUND-1 + EXTRA-TICKER-FAMILY + SIM-PER-
 ACCOUNT + REVIEW-6 ROUND — the version log:
   - ?v=161/?v=164 (app.js/app.css — the v2.2.1.0 round: the company
@@ -691,7 +716,7 @@ options opening tabs" round):
      #sp-sec-tx — the sections carry the id, not a same-named class,
      so the original class rule never matched and the footers never
      stuck). #}
-  <link rel="stylesheet" href="/static/css/app.css?v=164">
+  <link rel="stylesheet" href="/static/css/app.css?v=165">
 </head>
 <body>
   <div class="app-shell">
@@ -1472,6 +1497,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=161"></script>
+  <script src="/static/js/app.js?v=162"></script>
 </body>
 </html>

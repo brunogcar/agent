@@ -333,8 +333,11 @@ INVENTORY: dict[str, set[str]] = {
     # [v2.2.0.10] tickers joined (the Busca vocab palette — the user's
     # ask: the MktNm/Categoria/Segmento colors ride the dropdowns and
     # the results table).
+    # [v2.2.1.1] extra joined (the Extra tables' Segmento/Mercado/ISIN
+    # vocabulary pills — the user's "apply color scheme" ask).
     "skills._colors.vocab": {"webui.services.acoes",
                              "webui.services.dividendos",
+                             "webui.services.extra",
                              "webui.services.indexes",
                              "webui.services.insiders",
                              "webui.services.tickers"},

@@ -5667,6 +5667,25 @@ ul.cart-manage-list > li.hm-dragging {
   text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap;
 }
 .home-sim-acc { flex: 1; min-width: 0; font-size: 12px; }
+/* [v2.2.1.1] THE COMPACT Op. READ (the user's ask: "to save a bit
+   more space and make it fit on right side bar, just place icon ✅
+   and tooltip Compra and header Op.") — the icon-only operation cell
+   (❌ venda · ✅ compra, the tooltip carries the word) on BOTH sim
+   surfaces' results tables. */
+.cart-op-ico { cursor: help; font-size: 13px; line-height: 1;
+  display: inline-block; }
+/* [v2.2.1.1] THE READ-ONLY WIDGET ROWS — the saved operations list
+   (the widget displays what the Carteira saved; no inputs here — a
+   static one-line read per operation: pill · icon · qtd @ preço). */
+.home-sim-body .cart-sim-row.home-sim-ro {
+  flex-wrap: nowrap; align-items: center; justify-content: flex-start;
+  gap: var(--space-2); padding: 3px 6px;
+  background: color-mix(in srgb, var(--color-card, #111) 60%, transparent);
+  border-radius: 6px;
+}
+.home-sim-body .cart-sim-row.home-sim-ro .val-val {
+  font-size: 11.5px; white-space: nowrap;
+}
 /* [v2.2.1.0] THE PANEL SECTION'S OWN COMPACT PASS — the 🧪 section in
    the right side panel fits WITHOUT its own scrollbar (the user's
    ask: "reduce the size or the spacing of things on that simulation

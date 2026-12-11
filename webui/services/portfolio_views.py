@@ -26,6 +26,11 @@ from typing import Any
 from webui.ports import fmt_num
 
 from webui.services.portfolio import portfolio_service
+# [v2.2.1.1] the price-range palette entry ({pill, text, range} —
+# the Preço column's own color scheme, the same contract.price_pill
+# every MAIN price rides; precomputed server-side, the client only
+# renders (homePricePill is the one renderer).
+from webui.adapters.contract import price_pill as _price_pill
 # [v2.0.18] mistral I-O2 (the v2.0.17 review round) — the SIGNED
 # formatter (a positive Lucro riding the client's signedHtml reads
 # warning-yellow when the server ships it unsigned — "+R$ 4.000,00"
@@ -795,6 +800,10 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
             if float(t["qty"]).is_integer() else
             fmt_num(t["qty"], decimals=2),
             "price_br": fmt_num(t["price"], decimals=2),
+            # [v2.2.1.1] the price color scheme on Preço (the user's
+            # ask: "add price color scheme to preço") — the price-range
+            # palette dict the client renders as the solid chip.
+            "price_color": _price_pill(t["price"]),
             # [v2.2.0.13] the operation's own R$ (qty × price — the
             # buys/sells footer reads these) + Δ Lucro realizado with
             # NO "+" prefix (the user's ask: "no need for + when

@@ -1,4 +1,4 @@
-"""tests/webui/test_extra_tab.py — the v2.2.1.0 Extra round.
+"""tests/webui/test_extra_tab.py — the v2.2.1.0 + v2.2.1.1 Extra rounds.
 
 The COMPANY-PAGE EXTRA TAB (the non-common instruments: stock futures /
 receipts / rights / warrants / block trading — SctyCtgyNm + the
@@ -7,6 +7,15 @@ receipts / rights / warrants / block trading — SctyCtgyNm + the
 PER-ACCOUNT SIM WIDGET, THE GRADIENT GOAL BARS, and the review fixes
 that rode the round (the strike repair, the SGS partial precedence, the
 sector peer isolation, the F1/F2 cadence re-arms).
+
+[v2.2.1.1] THE EXTRA-REAL-DATA ROUND (the user's report: "got you real
+exemples from tickers and companies … some of the data seems doubled,
+some data missing"): the instruments FULL-SNAPSHOT SYNC (the duplicate
+rows' root cause), the read-side dedup + the probed columns (ISIN ·
+Asst · TradgStartDt · TradgEndDt), the root-boundary fence, the
+fail-open capability, the 100× money parser, the per-account SIM STORE
+(rows + results), the read-only Painel widget, the Op. icon column, the
+Preço color scheme, and the goal bar's yellow-at-50% milestone.
 """
 from __future__ import annotations
 
@@ -162,15 +171,19 @@ class TestTheSimWidgetPerAccount(unittest.TestCase):
     def test_the_client_account_select_and_scope(self):
         """The select row, the persisted scope, the per-account options,
         the scope-aware run, and the rows-keep-saved contracts."""
-        assert "homeSimScope" in self.JS              # the persisted scope
-        assert "cartSimRows" in self.JS               # the panel rows persist
+        # [v2.2.1.1] THE SHARED PER-ACCOUNT STORE — one home for both
+        # surfaces (cartSimState): every scope keeps its OWN rows and
+        # its last RESULT; the widget is the read-only display.
+        assert "cartSimState" in self.JS              # the shared store key
+        assert "homeSimScope" in self.JS              # the v1 migration key
         assert 'id="home-sim-acc"' in self.JS         # the account select
-        assert "'account:' + _homeSim.scope" in self.JS  # the run's scope
+        assert "'account:' + accSel.value" in self.JS  # the select's scope
+        # the run rides the store's own full scope key
+        assert "_cartSimGet(scopeKey)" in self.JS
+        assert "_cartSimSet(scopeKey, slot.rows, j)" in self.JS
         # the rows cap + schema normalization on restore (openai)
         assert ".slice(0, 20)" in self.JS
         assert "type: (r.type === 'buy') ? 'buy' : 'sell'," in self.JS
-        # the panel's own rows now persist too
-        assert "localStorage.getItem('cartSimRows')" in self.JS
 
     def test_the_cadence_re_arms(self):
         """F1 (the home widget's restore re-arms with the LAST AUTO SET)
@@ -181,6 +194,12 @@ class TestTheSimWidgetPerAccount(unittest.TestCase):
         assert "_homeSim.lastAuto = (j.auto_tickers || []);" in self.JS
         assert "armSimLive({ auto_tickers: st.simAuto });" in self.JS
         assert "var gen = _simGen;" in self.JS          # the captured fence
+        # [v2.2.1.1] openai Finding D — the HOME timer captures the
+        # generation + scope too (a queued tick after an account
+        # switch never starts a phantom run)
+        assert "var scopeKey = _homeSim.scope || 'all';" in self.JS
+        assert ("if (gen !== _homeSim.gen || scopeKey !== (_homeSim.scope || 'all'))"
+                in self.JS)
 
     def test_the_compact_pass(self):
         """The user's ask ("reduce the size or the spacing … to fit
@@ -282,6 +301,287 @@ class TestTheExtraRoutesHttp(unittest.TestCase):
             self.assertNotIn("_error", j, sub)
             self.assertEqual(j.get("status"), "ok", sub)
             self.assertTrue(j.get("sections"), sub)
+
+
+class TestTheExtraRealDataPass(unittest.TestCase):
+    """[v2.2.1.1] THE REAL-DATA PASS (the user's report: "some of the
+    data seems doubled, some data missing") — the duplicate rows' ROOT
+    CAUSE (the full-snapshot instruments sync), the dedup'd reads, the
+    probed columns, the root-boundary fence, and the per-account sim
+    store's source contracts."""
+
+    def setUp(self):
+        self.SYNC = _read("data_sources/b3/api/sync_engine.py")
+        self.CAT = _read("data_sources/b3/api/catalog.py")
+        self.EXTRA = _read("webui/services/extra.py")
+        self.TK = _read("webui/services/tickers.py")
+        self.PAGES = _read("webui/routes/pages.py")
+        self.JS = _read("webui/static/js/app.js")
+        self.VIEWS = _read("webui/services/portfolio_views.py")
+
+    def test_the_full_snapshot_sync(self):
+        """The instruments CSV is a WHOLE-catalog file each day — the
+        sync REPLACES the table (the old date-keyed DELETE never
+        matched an instruments row, so every daily sync doubled the
+        catalog: the user's tripled tables)."""
+        self.assertIn('"full_snapshot": True,', self.CAT)
+        self.assertIn('if B3_TABLES[table].get("full_snapshot"):',
+                      self.SYNC)
+        self.assertIn("conn.execute(f\"DELETE FROM {db_table}\")",
+                      self.SYNC)
+
+    def test_the_read_side_dedup_and_probe(self):
+        """The reads GROUP BY TckrSymb (an as-yet-unresynced catalog
+        still renders deduped) and PROBE the columns (ISIN · Asst ·
+        TradgStartDt · TradgEndDt — the user's 'important columns'
+        listing; a fixture DB with a subset keeps working)."""
+        self.assertIn('" GROUP BY TckrSymb ORDER BY TckrSymb",',
+                      self.EXTRA)
+        self.assertIn("GROUP BY TckrSymb", self.TK)
+        for col in ("Asst", "ISIN", "TradgStartDt", "TradgEndDt"):
+            self.assertIn(col, self.EXTRA)
+            self.assertIn(col, self.TK)
+
+    def test_the_root_boundary_fence(self):
+        """PETRAB1 never rides PETR4's page — the issuer-ownership
+        post-filter (the ticker/underlying/Asst root + the futures'
+        own ROOT+month-code shape)."""
+        self.assertIn("def _norm_root(ticker: str) -> str:", self.EXTRA)
+        self.assertIn("_FUT_SHAPE = re.compile", self.EXTRA)
+        self.assertIn("def _row_in_root(r: dict[str, Any], root: str) -> bool:",
+                      self.EXTRA)
+
+    def test_the_fail_open_capability(self):
+        """A missing/locked instruments DB keeps the Extra tab VISIBLE
+        (capabilities answers db_ok=False; pages.py maps unknown →
+        True — deepseek #1 / openai P1)."""
+        self.assertIn('"db_ok": False,', self.EXTRA)
+        self.assertIn('caps_res.get("db_ok")', self.PAGES)
+        self.assertIn("caps[\"has_extra\"] = True",
+                      self.PAGES)
+
+    def test_the_money_parser(self):
+        """The 100× exercise price (a dot-decimal '26.00' read
+        R$ 2.600,00) — numeric-first, the comma-PT-BR string second."""
+        from webui.services.extra import _money_br
+        self.assertEqual(_money_br("26.00"), "R$ 26,00")
+        self.assertEqual(_money_br("26,00"), "R$ 26,00")
+        self.assertEqual(_money_br("1.234,56"), "R$ 1.234,56")
+        self.assertEqual(_money_br(26.0), "R$ 26,00")
+        self.assertEqual(_money_br(""), "—")
+
+    def test_the_trades_join_and_the_pills(self):
+        """The trades.db daily read (Último · Osc. % · Vol. R$) + the
+        vocabulary pills (Segmento · Mercado · ISIN) + the price-range
+        palette on Último."""
+        self.assertIn("def _trades_latest(tickers: list[str])",
+                      self.EXTRA)
+        self.assertIn("_price_pill(last)", self.EXTRA)
+        self.assertIn("_sgmt_color", self.EXTRA)
+        self.assertIn("_mkt_color", self.EXTRA)
+        self.assertIn("_isin_color", self.EXTRA)
+
+    def test_the_alignment_and_the_columns(self):
+        """The Tickers Extra table's headers align with their data
+        (th-num over val-val — the user's 'headers are not alighed'
+        report) and the new columns ride (ISIN · Negociação · Último ·
+        Osc. · Vol.)."""
+        self.assertIn('<th class="th-num">Vencimento</th>', self.JS)
+        self.assertIn("<th class='th-num'>Vencimento</th>"
+                      .replace("'", '"'), self.JS)
+        self.assertIn('<th class="th-num">ISIN</th>', self.JS)
+        self.assertIn('<th class="th-num">Negociação</th>', self.JS)
+
+    def test_the_subs_classe_column(self):
+        """The rights history names WHICH class owns the event (the
+        user's BBDC3 example showed every event 3× with no class
+        column) + the rows deduplicate."""
+        self.assertIn('"SELECT DISTINCT ticker, approved_on',
+                      self.EXTRA)
+        self.assertIn('["Classe", "Aprovado em", "Data com"',
+                      self.EXTRA)
+
+    def test_the_sim_store_contracts(self):
+        """The per-account store (rows + the whole RESULT — 'not only
+        the operations, but the calculations per account are saved
+        kept'), the compact Op. read, and the Preço color scheme."""
+        self.assertIn("var _CART_SIM_KEY = 'cartSimState';", self.JS)
+        self.assertIn("function _cartSimSet(scopeKey, rows, result",
+                      self.JS)
+        self.assertIn('"price_color": _price_pill(t["price"]),',
+                      self.VIEWS)
+        self.assertIn('t.price_color\n            ? homePricePill(t.price_color, t.price_br)',
+                      self.JS.replace("\n", "\n"))
+        # the compact Op. column (the icon + tooltip, header 'Op.')
+        self.assertIn("cart-op-ico", self.JS)
+        self.assertIn("title=\"Operação — ❌ venda · ✅ compra\">Op.<",
+                      self.JS)
+
+
+class TestTheStrikeMigrationRetry(unittest.TestCase):
+    """[v2.2.1.1] deepseek #3 — the migration marks its key only AFTER
+    the commit (a locked DB at the first options query used to retire
+    the repair for the whole process)."""
+
+    def test_the_retry_order(self):
+        dq = _read("data_sources/b3/cotahist/derivatives_query.py")
+        add_after = ("        return\n    _STRIKE_MIGRATED.add(key)"
+                     .replace("\\", "\\"))
+        self.assertIn("    _STRIKE_MIGRATED.add(key)",
+                      dq.split("def _migrate_strike_parsed")[1]
+                        .split("def _class_symbols")[0]
+                        .rsplit("return", 1)[-1])
+
+
+class TestTheGoalGradMilestone(unittest.TestCase):
+    """[v2.2.1.1] openai — the yellow milestone sits at its own
+    journey spot (50/t of the fill's width), never a fixed 60%."""
+
+    def test_the_milestone_position(self):
+        js = _read("webui/static/js/app.js")
+        self.assertIn("Math.round(50 / t)", js)
+
+
+class TestTheExtraRealDataFunctional(unittest.TestCase):
+    """[v2.2.1.1] The REAL-DATA pass against a synthetic catalog that
+    mirrors the user's report EXACTLY: duplicated rows (the old
+    sync's accumulation), the futures' empty CrpnNm + Asst underlying,
+    the odd-lot/block-lot suffix tickers, the PETRAB1 impostor, the
+    trades.db daily read, and the tripled subscriptions."""
+
+    def _build_root(self, tmp: Path) -> None:
+        import sqlite3
+        cols = ["TckrSymb", "SctyCtgyNm", "CrpnNm", "UndrlygTckrSymb1",
+                "Asst", "ISIN", "SgmtNm", "MktNm", "ExrcPric", "XprtnDt",
+                "OptnStyle", "OptnTp", "TradgStartDt", "TradgEndDt"]
+        b3 = tmp / "b3"
+        b3.mkdir(parents=True, exist_ok=True)
+        c = sqlite3.connect(str(b3 / "instruments.db"))
+        c.execute("CREATE TABLE instruments (" + ",".join(cols) + ")")
+
+        def ins(*v):
+            c.execute("INSERT INTO instruments VALUES (" +
+                      ",".join("?" * len(v)) + ")", v)
+        ins("PETR4", "SHARES", "PETROLEO BRASILEIRO S.A. PETROBRAS", "",
+            "", "BRPETRACNPR4", "CASH", "EQUITY-CASH", "", "", "", "",
+            "2020-01-01", "")
+        # stock futures ×3 (the accumulated duplicates), empty CrpnNm,
+        # the underlying on Asst (the user's 'Ativo-objeto —' report)
+        for tk, xpr in (("PETROQ26", "2026-08-21"),
+                        ("PETROU26", "2026-09-18")):
+            for _ in range(3):
+                ins(tk, "STOCK FUTURE", "", "", "PETR4",
+                    "BRPETROQ26FUT", "FINANCIAL", "FUTURE", "", xpr,
+                    "", "", "2026-01-02", xpr)
+        # the odd-lot twin + the block-lot suffix
+        ins("PETR11", "RIGHTS", "PETROLEO BRASILEIRO S.A. PETROBRAS",
+            "PETR4", "", "BRPETRACNOR1", "CASH", "EQUITY-CASH", "",
+            "2027-01-04", "AMER", "Call", "2026-11-01", "2027-01-04")
+        ins("PETR11F", "RIGHTS", "PETROLEO BRASILEIRO S.A. PETROBRAS",
+            "PETR4", "", "BRPETRACNOR1F", "ODD LOT", "EQUITY-CASH", "",
+            "2027-01-04", "AMER", "Call", "2026-11-01", "2027-01-04")
+        ins("PETR12", "WARRANT", "PETROLEO BRASILEIRO S.A. PETROBRAS",
+            "PETR4", "", "BRPETRACNOR2", "CASH", "EQUITY-CASH",
+            "26.00", "2027-06-18", "EURO", "Call", "2026-11-01",
+            "2027-06-18")
+        ins("PETR4M", "SHARES", "", "PETR4", "", "BRPETRACNPR4M",
+            "Equity Block Trading Lot", "EQUITY-CASH", "", "", "", "",
+            "", "")
+        # the PETRAB1 impostor — a DIFFERENT issuer whose ticker begins
+        # with PETR (deepseek #7's exact probe)
+        ins("PETRAB1", "SHARES", "PETRA MINERACAO LTDA", "", "",
+            "BRPETRAB1", "CASH", "EQUITY-CASH", "", "", "", "", "", "")
+        c.commit()
+        c.close()
+        # trades.db — the daily market read (the RptDt append history)
+        c = sqlite3.connect(str(b3 / "trades.db"))
+        c.execute("CREATE TABLE trades (TckrSymb,RptDt,LastPric,"
+                   "OscnPctg,NtlFinVol,TradQty)")
+        c.execute("INSERT INTO trades VALUES (?,?,?,?,?,?)",
+                  ("PETROQ26", "2026-12-09", "38,45", "1,23",
+                   "123456789,00", "45000"))
+        c.execute("INSERT INTO trades VALUES (?,?,?,?,?,?)",
+                  ("PETROQ26", "2026-12-10", "39,10", "1,69",
+                   "150000000,00", "51000"))
+        c.commit()
+        c.close()
+        # dividends.db — the user's BBDC-style tripled subscriptions
+        c = sqlite3.connect(str(b3 / "dividends.db"))
+        c.execute("""CREATE TABLE subscriptions (
+            ticker TEXT, label TEXT, isin_code TEXT, approved_on TEXT,
+            last_date_prior TEXT, percentage REAL, asset_issued TEXT,
+            price_unit REAL, subscription_date TEXT,
+            trading_period TEXT, remarks TEXT)""")
+        for tk in ("BBDC3", "BBDC4", "BBDC11"):
+            for isin, price in (("BRBBDCACNOR1", 1543.00),
+                                ("BRBBDCACNPR8", 1764.00)):
+                c.execute(
+                    "INSERT INTO subscriptions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (tk, "ESUB", isin, "2026-07-29", "2026-08-04", 5.72,
+                     isin, price, "2026-09-04",
+                     "2026-08-06 a 2026-09-01", ""))
+        c.commit()
+        c.close()
+
+    def test_the_dedup_the_fallbacks_and_the_fence(self):
+        import tempfile
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            self._build_root(Path(td))
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                xs = ExtraService()
+                caps = xs.capabilities("PETR4")
+                # the ×3 duplicated futures collapse to the REAL count
+                self.assertEqual(caps["stock_futures_count"], 2)
+                self.assertEqual(caps["rights_count"], 2)
+                self.assertEqual(caps["warrants_count"], 1)
+                self.assertEqual(caps["block_trading_count"], 1)
+                self.assertTrue(caps["any"])
+                # the STOCK FUTURE table: the futures' empty CrpnNm
+                # borrows the issuer's own share-row name; the
+                # ativo-objeto reads the Asst; the Último/Osc./Vol
+                # ride the LATEST trades session; the PETRAB1
+                # impostor never shows
+                sf = xs._subtab("PETR4", "stock_futures")
+                rows = sf["sections"][0]["rows"]
+                self.assertEqual(len(rows), 2)
+                r0 = rows[0]
+                self.assertEqual(r0[8], "PETR4")  # ativo-objeto (Asst)
+                self.assertEqual(r0[-1],
+                                 "PETROLEO BRASILEIRO S.A. PETROBRAS")
+                self.assertEqual(r0[11]["text"], "39,10")  # Último
+                self.assertEqual(r0[12]["text"], "1,69%")   # Osc.
+                self.assertEqual(r0[13], "150.000.000")     # Vol. R$
+                self.assertTrue(r0[11].get("price"))       # the palette
+                # the WARRANT's dot-decimal exercise price reads 26 —
+                # the 100× bug (deepseek #2)
+                wa = xs._subtab("PETR4", "warrants")
+                self.assertEqual(wa["sections"][0]["rows"][0][4],
+                                 "R$ 26,00")
+                # the RIGHTS subscriptions: the Classe column names
+                # the event's own ticker + the rows deduplicate
+                subs = xs._subscriptions_for("BBDC3")
+                self.assertEqual(len(subs), 6)  # 3 classes × 2 events
+                self.assertEqual({r[0] for r in subs},
+                                 {"BBDC3", "BBDC4", "BBDC11"})
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_fail_open_on_a_missing_root(self):
+        import shutil
+        import tempfile
+        from webui.services.extra import ExtraService
+        td = Path(tempfile.mkdtemp())
+        os.environ["WEBUI_DATA_ROOT"] = str(td / "definitely-missing")
+        try:
+            xs = ExtraService()
+            caps = xs.capabilities("PETR4")
+            self.assertIsNone(caps["any"])
+            self.assertFalse(caps["db_ok"])
+        finally:
+            os.environ.pop("WEBUI_DATA_ROOT", None)
+            shutil.rmtree(td, ignore_errors=True)
 
 
 if __name__ == "__main__":

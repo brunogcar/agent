@@ -92,7 +92,6 @@ def _migrate_strike_parsed() -> None:
         key = ""
     if key in _STRIKE_MIGRATED:
         return
-    _STRIKE_MIGRATED.add(key)
     try:
         conn = connect(read_only=False)
         try:
@@ -105,10 +104,17 @@ def _migrate_strike_parsed() -> None:
         finally:
             conn.close()
     except Exception:
-        # A locked/missing DB defers the repair to the next process —
-        # the queries below keep answering the pre-migration values
-        # rather than failing the whole pane.
-        pass
+        # A locked/missing DB defers the repair — [v2.2.1.1] the key
+        # is marked migrated ONLY AFTER the commit succeeds (deepseek
+        # #3 / openai: the old add-before-try permanently retired the
+        # repair for the whole process when the FIRST attempt hit a
+        # locked DB, and a long-running WebUI is exactly that process
+        # — PETRL14 kept reading R$ 14,00 until a restart); a failed
+        # attempt retries on the next query, and the queries below
+        # keep answering the pre-migration values rather than failing
+        # the whole pane.
+        return
+    _STRIKE_MIGRATED.add(key)
 
 
 def _class_symbols(root: str, class_ticker: str) -> "list[str] | None":

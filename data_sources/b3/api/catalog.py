@@ -53,6 +53,14 @@ B3_TABLES = {
         "db_file":    "instruments.db",
         "table":      "instruments",
         "pk":         "TckrSymb",
+        # [v2.2.1.1] FULL SNAPSHOT — the CSV carries the WHOLE catalog
+        # every day (not a per-date delta), so the sync REPLACES the
+        # table wholesale (the old RptDt-keyed DELETE never matched an
+        # instruments row — the file carries no RptDt — and every daily
+        # sync re-INSERTed the full ~169K rows: each instrument read
+        # twice, three times … on the WebUI's Extra tables, exactly
+        # the user's report: "some of the data seems doubled").
+        "full_snapshot": True,
         "description": "Master instrument reference: all listed securities with company info, segment, governance",
         "indexes":    ["TckrSymb", "ISIN", "SgmtNm", "CrpnNm"],
     },

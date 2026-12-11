@@ -310,6 +310,99 @@ they need shared-engine moves, not service-layer patches:
   cadence tick, and the home-widget vs panel cadence arbitration (two
   concurrent 30s POSTs when both surfaces stand — cosmetic).
 
+## 🧮 [v2.2.1.1] REVIEW-7 — the v2.2.1.0 review backlog (deepseek + openai)
+
+The v2.2.1.0 review round (two full LLM reviews on f9cf5bb) confirmed
+the honest-visibility architecture and named the next layer. The
+quick wins shipped in v2.2.1.1: the instruments full-snapshot sync
+(the doubled/tripled catalog rows — the root cause of every inflated
+Extra table), the read-side dedup + the probed columns (ISIN · Asst ·
+TradgStartDt · TradgEndDt), the root-boundary fence (PETRAB1 never
+rides PETR4), the fail-open Extra capability (a missing/locked DB
+keeps the tab), the 100× `_money_br` strike read, the strike
+migration retry-after-commit, the yellow-at-50% goal-gradient
+milestone, the per-account sim store (rows + the whole saved result),
+the read-only Painel widget, the Op. icon column, the Preço color
+scheme, and the subscriptions Classe column + dedup. Still open:
+
+### The company-pages calculation backlog (carried, still P1)
+- `ercado]` **Class-aware market cap** — the `market_cap_at` engine
+  (ON×total understates PETR4 ~4,4%); ship FIRST (every multiple
+  inherits the error; the canonical-snapshot fix would standardize
+  the wrong number if it lands before this).
+- `ercado]` **The unreachable B3 `company_info` share fallback** —
+  `shares_at()` returns None on an empty CNPJ before the
+  ticker-keyed fallback (a fresh install blanks LPA/VPA/P-L).
+- `ercado]` **The canonical valuation snapshot** — one price basis per
+  response ({price, price_source, price_date, shares_date,
+  market_cap, enterprise_value}); the header, the manual ratios and
+  the registry each own a price path today.
+- `ercado]` **Proventos × DPA unification** — data com/ex, the
+  split-adjusted DPA, UNIT ON+PN aggregation, the gross-vs-net JCP
+  labels, and the TTM date-basis choice (last_date_prior vs payment
+  — one documented canonical DPA).
+- `ercado]` **DCF split** — normalized FCF as the headline + the
+  sensitivity Base (one number), TTM as the labeled fallback.
+- `ercado]` **Bank/FII/BDR policies** + **the DFP currency guard**
+  (MOEDA/ESCALA_MOEDA persisted but never read — the prerequisite for
+  any BDR fundamentals).
+
+### The Extra surfaces' next layer (round 3 — the user's own words:
+"i first want to see how you implement those, then i will give my
+ideas" — the catalog read now works; these need new data joins)
+- `[extra]` **Stock Future — the market read beyond the catalog**: the
+  roll calendar (maturity × Último), volume/OI rankings (trades.db
+  daily + the derivatives.db open-position table — the user named
+  both), and basis vs spot (future − spot, annualized; honest "—" when
+  the spot close is missing).
+- `[extra]` **Rights — the theoretical value**: TERP = (P + r·S)/(1+r)
+  and V_right = (P − S)/(1+r) off the subscriptions table's own
+  ratio/price (a REFERENCE read, labeled as such), the deadline
+  countdown (prazo final − hoje), and the arbitrage vs the underlying.
+- `[extra]` **Receipts — the conversion read**: premium/desconto vs
+  the underlying only when a conversion ratio is confirmed (a missing
+  ratio reads "—", never an assumed 1:1).
+- `[extra]` **Warrants — moneyness**: spot − strike, intrinsic vs
+  market, the premium over intrinsic (the conversion/multiplier
+  resolution first — never assume 1:1).
+- `[tickers]` **The Extra family's ranking cards** — the other
+  families' own shape (próximos vencimentos, maior volume, maior OI)
+  once the market reads land; the counts already answer.
+- `[tickers]` **The instrument-family registry** — the SctyCtgyNm
+  taxonomy as ONE registry (22 categories; TERM/BDI-26 and the
+  RENDA FIXA family are the real gaps; OPTION ON INDEX belongs to
+  Opções; FX/forward families belong to a market-wide derivatives
+  area, never a company page).
+
+### The simulator's evolution (both reviews' proposals — the
+user's own ask: "ask the other llms tips and suggestions to improve
+the simulation")
+- `[sim]` **Transaction costs** — an optional execution-cost profile
+  (corretagem, emolumentos, ISS, spread/slippage, day-trade vs
+  swing); keep the fee-free read as the default comparison. The
+  replay engine's algebra is feeless by contract today.
+- `[sim]` **Cash balance + the honest Patrimônio** — the KPI is the
+  POSITIONS' market value, not total wealth; either rename (Valor das
+  posições) or carry opening cash through buys/sells (caixa antes →
+  depois, alocação, capital comprometido).
+- `[sim]` **Short-covering breakdown** — a covering buy over a short
+  shows qty_closed + realized-on-cover vs qty_opened (the legs
+  exist in the engine; the row blends them today).
+- `[sim]` **Date-aware prices** — a reference date/session per run
+  (price-by-date lookup + the provenance label: ao vivo · último
+  fechamento · informado); never present a stale EOD price as a
+  current quote.
+- `[sim]` **Per-row notes** + **the shareable link** — notes stay in
+  the scenario; the URL encodes only the hypothetical trades (no
+  account ids, no positions).
+- `[sim]` **Scenario comparison + multi-day timelines** — the big
+  evolutions (a sequence engine with cash/dividends/splits), kept
+  separate from the lightweight what-if.
+- `[sim]` **The honesty fences** — separate before/after completeness
+  (the after-book is computable when only the before side missed a
+  price), a visible staleness marker when a cadence tick fails, and
+  the two-surface cadence arbitration.
+
 ## 🚫 Deferred / Out of Scope
 
 - **User authentication / multi-user** — the WebUI is a local

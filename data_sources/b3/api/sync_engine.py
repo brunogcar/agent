@@ -223,8 +223,22 @@ def sync(
         # a transaction within a transaction" — sqlite3 Python opens an
         # implicit transaction on the DELETE, and conn.execute("BEGIN")
         # would conflict with it. Instead, just do DELETE + INSERT + COMMIT.
-        date_col = "RptDt" if "RptDt" in columns else columns[0]
-        conn.execute(f"DELETE FROM {db_table} WHERE {date_col} LIKE ?", (f"%{actual_date}%",))
+        # [v2.2.1.1] FULL-SNAPSHOT TABLES DELETE EVERYTHING — the B3
+        # instruments CSV is the WHOLE catalog each day (never a per-date
+        # delta), so the old date-keyed DELETE (`WHERE RptDt LIKE …` — the
+        # file carries no RptDt, and the first-column fallback matched
+        # nothing) left every previous day's rows standing: each daily
+        # sync INSERTED the full ~169K rows again and the same instrument
+        # read 2×, 3× … on every Extra surface (the user's report:
+        # "some of the data seems doubled"). A full-table DELETE + the
+        # whole-file INSERT is the honest replace for a snapshot file;
+        # the RptDt-keyed append tables (trades / after_hours /
+        # derivatives) keep the per-date refresh.
+        if B3_TABLES[table].get("full_snapshot"):
+            conn.execute(f"DELETE FROM {db_table}")
+        else:
+            date_col = "RptDt" if "RptDt" in columns else columns[0]
+            conn.execute(f"DELETE FROM {db_table} WHERE {date_col} LIKE ?", (f"%{actual_date}%",))
         conn.commit()  # close the DELETE transaction
 
         # Bulk insert in a single transaction.

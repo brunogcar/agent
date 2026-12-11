@@ -213,10 +213,10 @@ def test_css_and_asset_versions():
     # GRID-SMOOTHNESS + TICKER round.
     # [v2.2.0.13] v=160 (JS) · v=163 (CSS) — the SIM-DEEPEN +
     # GOAL-TONES + SIM-WIDGET + REVIEW-5 round.
-    # [v2.2.1.0] v=161 (JS) · v=164 (CSS) — the COMPANY-PAGES-ROUND-1 +
+    # [v2.2.1.1] v=162 (JS) · v=165 (CSS) — the EXTRA-REAL-DATA +
     # EXTRA-TICKER-FAMILY + SIM-PER-ACCOUNT + REVIEW-6 round.
-    assert "app.js?v=161" in _BASE
-    assert "app.css?v=164" in _BASE
+    assert "app.js?v=162" in _BASE
+    assert "app.css?v=165" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -355,8 +355,8 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    # [v2.2.1.0] the pins ride the CURRENT bumps (js v=161; css v=164)
-    assert "app.js?v=161" in base and "app.css?v=164" in base
+    # [v2.2.1.1] the pins ride the CURRENT bumps (js v=162; css v=165)
+    assert "app.js?v=162" in base and "app.css?v=165" in base
     assert "v1.28.6" in base
 
 
@@ -739,9 +739,9 @@ def test_v2016_client_fixes_present():
     # (1) the link rides the interceptor's own selector
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
-    # (2) the current asset-version pins ([v2.2.1.0] — js v=161;
-    # css v=164)
-    assert "app.js?v=161" in base and "app.css?v=164" in base
+    # (2) the current asset-version pins ([v2.2.1.1] — js v=162;
+    # css v=165)
+    assert "app.js?v=162" in base and "app.css?v=165" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1237,14 +1237,18 @@ def test_main_tabs_tablist_roles(client):
 
 def test_company_tabs_tablist_roles(client):
     """The company tab bar carries the same contract (role=tablist +
-    role=tab + aria-selected on the 11 tabs — counted INSIDE the
-    company nav: the base shell's main tabs wear the same roles)."""
+    role=tab + aria-selected on the 12 tabs — counted INSIDE the
+    company nav: the base shell's main tabs wear the same roles).
+    [v2.2.1.1] 11 → 12: the Extra tab now renders under the FAIL-OPEN
+    capability read too (the client fixture's EMPTY data root — a
+    missing instruments DB is 'unavailable', never 'no data'; the
+    v2.2.1.0 fail-closed read hid it, deepseek #1 / openai P1)."""
     r = client.get("/webui/company/PETR4/valuation")
     assert r.status_code == 200
     m = re.search(r'<nav class="company-tabs" role="tablist".*?</nav>',
                   r.text, re.S)
     assert m, "the company tab bar must be a role=tablist nav"
-    assert m.group(0).count('role="tab"') == 11
+    assert m.group(0).count('role="tab"') == 12
     assert 'aria-selected="true"' in m.group(0)
 
 
@@ -1268,12 +1272,12 @@ def test_static_version_bumped():
     the Evolução's own charts, the proventos widgets' badge split, the
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d).
-    [v2.2.1.0] the pin rides the CURRENT bump — v=161 (the
+    [v2.2.1.1] the pin rides the CURRENT bump — v=162 (the
     SIM-DEEPEN + GOAL-TONES + SIM-WIDGET + REVIEW-5 round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    # [v2.2.1.0] css rides v=164
-    assert "app.css?v=164" in base
-    assert "app.js?v=161" in base
+    # [v2.2.1.1] css rides v=165
+    assert "app.css?v=165" in base
+    assert "app.js?v=162" in base
     assert "?v=102" not in base
 
 
@@ -1896,14 +1900,14 @@ def test_v220_heat_null_and_warn_tint():
 
 
 def test_v220_the_cache_bust_bump():
-    """The pin rides the CURRENT bump — [v2.2.1.0] v=161 (the
+    """The pin rides the CURRENT bump — [v2.2.1.1] v=162 (the
     SIM-DEEPEN + GOAL-TONES + SIM-WIDGET + REVIEW-5 round: the sim
     selection/totals/live cadence, the Painel's sim card, the goal
     tones, the review fences)."""
     base = _BASE
-    # [v2.2.1.0] css rides v=164
-    assert 'app.css?v=164' in base
-    assert 'app.js?v=161' in base
+    # [v2.2.1.1] css rides v=165
+    assert 'app.css?v=165' in base
+    assert 'app.js?v=162' in base
 
 
 
@@ -2948,8 +2952,13 @@ class TestV22012PanelSections:
         # untill cleared, etc") — the normalize-on-restore caps at 20
         # rows and keeps only the four known fields, the default row
         # answers when the key is absent.
-        assert "localStorage.getItem('cartSimRows')" in self.JS
-        assert "return [{ ticker: '', type: 'sell', qty: '', price: '' }];" \
+        # [v2.2.1.1] the seed moved into the SHARED PER-ACCOUNT STORE
+        # (cartSimState): the v1 cartSimRows key migrates in (the
+        # seed helper reads it), every scope owns its rows + its last
+        # result, and the default row still answers when absent.
+        assert "seed('cartSimRows')" in self.JS
+        assert "var _CART_SIM_KEY = 'cartSimState';" in self.JS
+        assert "rows: [{ ticker: '', type: 'sell', qty: '', price: '' }]," \
             in self.JS
         # the per-row ❌ + the 🧹 clear + the optional price
         assert '" title="❌ Remover esta operação">❌</button>' in self.JS
@@ -3360,8 +3369,13 @@ class TestV22013UserRound:
         assert "sim_kind" in home
         assert 'homeSimCard(m.d, e.width)' in self.JS
         assert "function homeSimRenderBody(cardData) {" in self.JS
-        assert "homeSimRows" in self.JS            # the localStorage rows
-        assert "data-hs-run" in self.JS
+        assert "homeSimRows" in self.JS            # the v1 migration key
+        # [v2.2.1.1] THE READ-ONLY WIDGET (the user's ask: "on the
+        # widget we dont add/remove operations, we just display the
+        # simulations from carteiras") — the 🔄 re-executar button
+        # re-runs the SAVED rows; no add/remove controls live here.
+        assert "data-hs-rerun" in self.JS
+        assert "data-hs-add" not in self.JS
 
     def test_the_proventos_meta_thresholds(self):
         """[v2.2.1.0] The threshold palette retired into THE GRADIENT

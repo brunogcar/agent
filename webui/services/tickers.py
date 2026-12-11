@@ -82,6 +82,7 @@ from skills.ddm.dividends.helpers import is_bdr as _is_bdr
 # company page's Instrumento B3 pills ride — skills/_colors/vocab.py,
 # ONE home, the anti-drift rule).
 from skills._colors.vocab import (
+    isin_type_color as _isin_color,
     mkt_name_color as _mkt_color,
     scty_ctgy_color as _ctgy_color,
     sgmt_name_color as _sgmt_color,
@@ -470,19 +471,31 @@ class TickersService:
         RECEIPTS, RIGHTS, WARRANT and Block Trading create subtab for
         each and display relevant info for each").
 
-        Every instrument in the B3 catalog whose SctyCtgyNm carries the
-        category (block trading rides the SgmtNm twin too — the 'Equity
-        Block Trading Lot' case), grouped by company, with the
-        instrument's own reads (categoria, segmento, mercado, ativo-
-        objeto, exercício, vencimento, tipo, estilo). Custom payload —
-        the pane's own renderer (initTickerPage's Extra pane), not the
+        [v2.2.1.1] THE REAL-DATA PASS (the user's report: "got you real
+        exemples from tickers and companies … some of the data seems
+        doubled, some data missing"): the rows now ride the SAME
+        shared reads the company Extra tab owns (webui/services/
+        extra.py — one home): the deduplicated catalog (GROUP BY
+        TckrSymb — the B3 instruments CSV is a full daily snapshot and
+        the old counts read every instrument 2×/3×), the PROBED
+        columns (ISIN · Asst · TradgStartDt · TradgEndDt — the user's
+        own listing), the ativo-objeto with the Asst fallback (the
+        futures carry their underlying there), the company-name
+        fallback for the futures' empty CrpnNm, the trades.db daily
+        market read (Último · Osc. % · Vol. R$) and the vocabulary
+        color pills (Segmento · Mercado · ISIN). Custom payload — the
+        pane's own renderer (initTickerPage's Extra pane), not the
         generic section contract.
         """
+        from webui.services.extra import (
+            _FUT_SHAPE, _money_br, _norm_root, _trades_latest,
+            _trading_window,
+        )
         sub_id = sub if sub in self._EXTRA_SUBS else "stock_futures"
         meta = self._EXTRA_SUBS[sub_id]
         out: dict[str, Any] = {"status": "ok", "sub": sub_id,
                                "label": meta["label"], "rows": [],
-                               "total": 0, "companies": 0,
+                               "total": 0, "companies": 0, "shown": 0,
                                "counts": {k: 0 for k in self._EXTRA_SUBS}}
         try:
             conn = _instruments_connect("instruments", read_only=True)
@@ -495,79 +508,167 @@ class TickersService:
             out["error"] = f"Instrumentos indisponíveis — {e}."
             return out
         try:
-            def _rows(ctgy_like: str | None, sgmt_like: str | None,
-                      count_only: bool = False) -> list:
-                # block trading rides OR (the user's ask names the
-                # category AND the SgmtNm 'Equity Block Trading Lot'
-                # case — either one qualifies); the other four ride the
-                # category match only (sgmt is None).
-                or_mode = bool(ctgy_like and sgmt_like)
-                conds: list[str] = []
-                params: list[Any] = []
-                if ctgy_like:
-                    conds.append("SctyCtgyNm LIKE ?")
-                    params.append(f"%{ctgy_like}%")
-                if sgmt_like:
-                    conds.append("SgmtNm LIKE ?")
-                    params.append(f"%{sgmt_like}%")
-                if not conds:
-                    wsql = ""
-                else:
-                    wsql = " WHERE " + (" OR ".join(conds) if or_mode
-                                        else " AND ".join(conds))
-                if count_only:
-                    return conn.execute(
-                        "SELECT COUNT(*) FROM instruments" + wsql,
-                        params).fetchall()
-                return conn.execute(
-                    "SELECT TckrSymb, CrpnNm, SctyCtgyNm, SgmtNm, MktNm,"
-                    " UndrlygTckrSymb1, ExrcPric, XprtnDt, OptnStyle,"
-                    " OptnTp FROM instruments" + wsql +
-                    " ORDER BY CrpnNm, TckrSymb LIMIT 500",
-                    params).fetchall()
+            avail = {r[1] for r in conn.execute(
+                "PRAGMA table_info(instruments)").fetchall()}
+            want = ("TckrSymb", "CrpnNm", "UndrlygTckrSymb1", "Asst",
+                    "ISIN", "SctyCtgyNm", "SgmtNm", "MktNm", "ExrcPric",
+                    "XprtnDt", "OptnStyle", "OptnTp", "TradgStartDt",
+                    "TradgEndDt")
+            cols = [c for c in want if c in avail] or \
+                ["TckrSymb", "SctyCtgyNm", "SgmtNm", "MktNm"]
 
-            # the five counts (the pane's own pill badges)
-            for k, m in self._EXTRA_SUBS.items():
-                try:
-                    out["counts"][k] = _rows(m["ctgy"], m["sgmt"],
-                                             count_only=True)[0][0]
-                except Exception:
-                    out["counts"][k] = 0
+            def _bucket_of(c: str, s: str) -> list[str]:
+                """The SAME predicates the company Extra tab rides
+                (extra.py's _classified — block trading rides OR: the
+                user's ask names the category AND the SgmtNm 'Equity
+                Block Trading Lot' case; the other four ride the
+                category match only)."""
+                hits: list[str] = []
+                for k, m in self._EXTRA_SUBS.items():
+                    ctgy = str(m.get("ctgy") or "").strip().upper()
+                    sgmt = str(m.get("sgmt") or "").strip().upper()
+                    if k == "block_trading":
+                        if (ctgy and ctgy in c) or (sgmt and sgmt in s):
+                            hits.append(k)
+                    elif ctgy and ctgy in c:
+                        hits.append(k)
+                return hits
 
-            rows = _rows(meta["ctgy"], meta["sgmt"])
+            # [v2.2.1.1] THE FIVE COUNTS IN ONE DEDUPLICATED PASS —
+            # GROUP BY TckrSymb collapses the full-snapshot catalog's
+            # duplicate rows first (the old COUNT(*) read every daily
+            # insert; the user's "500 instrumentos" was the LIMIT
+            # riding the inflation), then one Python classification
+            # answers all five pill badges (openai: no five scans).
+            counts = {k: 0 for k in self._EXTRA_SUBS}
+            for r in conn.execute(
+                "SELECT SctyCtgyNm, SgmtNm FROM instruments"
+                " GROUP BY TckrSymb"
+            ).fetchall():
+                for k in _bucket_of(str(r[0] or "").strip().upper(),
+                                    str(r[1] or "").strip().upper()):
+                    counts[k] += 1
+            out["counts"] = counts
+            out["total"] = counts[sub_id]
+
+            # the CURRENT sub's rows — the same WHERE the classification
+            # owns (block trading OR, the others AND the category),
+            # deduplicated by TckrSymb, the fallback name resolved after
+            ctgy = str(meta["ctgy"] or "").strip().upper()
+            sgmt = str(meta["sgmt"] or "").strip().upper()
+            conds: list[str] = []
+            params: list[Any] = []
+            if ctgy:
+                conds.append("SctyCtgyNm LIKE ?")
+                params.append(f"%{ctgy}%")
+            if sgmt:
+                conds.append("SgmtNm LIKE ?")
+                params.append(f"%{sgmt}%")
+            or_mode = bool(ctgy and sgmt)   # block trading rides OR
+            wsql = (" WHERE " + (" OR ".join(conds) if or_mode
+                                 else " AND ".join(conds))) if conds else ""
+            raw = conn.execute(
+                "SELECT " + ", ".join(cols) + " FROM instruments" + wsql +
+                " GROUP BY TckrSymb", params).fetchall()
+
+            # the company-name map — the futures rows carry an EMPTY
+            # CrpnNm (the user's "Empresa —" report): every named row of
+            # the deduplicated catalog lends its name to the issuer's
+            # root (PETR4 → PETR → PETROLEO BRASILEIRO…).
+            name_by_root: dict[str, str] = {}
+            for r in conn.execute(
+                "SELECT TckrSymb, CrpnNm FROM instruments"
+                " WHERE CrpnNm IS NOT NULL AND TRIM(CrpnNm) != ''"
+                " GROUP BY TckrSymb"
+            ).fetchall():
+                root = _norm_root(str(r[0] or ""))
+                if root and len(root) >= 4 and root not in name_by_root:
+                    name_by_root[root] = str(r[1] or "").strip()
+
+            def _issuer_name(d: dict) -> str:
+                nm = str(d.get("CrpnNm") or "").strip()
+                if nm:
+                    return nm
+                tk = str(d.get("TckrSymb") or "").strip().upper()
+                und = str(d.get("UndrlygTckrSymb1") or "").strip() or \
+                    str(d.get("Asst") or "").strip()
+                root = _norm_root(und) if und else ""
+                # a stock-future's own shape names its root (ROOT +
+                # type-letter + month-code + YY — ABEVOQ26 → ABEV)
+                if root not in name_by_root and tk and \
+                        _FUT_SHAPE.match(tk):
+                    root = tk[:-4]
+                if not root:
+                    root = _norm_root(tk)
+                return name_by_root.get(root, "")
+
+            # [v2.2.1.1] the daily market read — ONE trades.db pass for
+            # the whole table (the user's tip: the futures' trading data
+            # lives in trades.db — MinPric/MaxPric/TradAvrgPric/
+            # LastPric/OscnPctg/RefPric/TradQty/FinInstrmQty/NtlFinVol)
+            rows_d = [dict(zip(cols, r)) for r in raw]
+            trades = _trades_latest(
+                [str(d.get("TckrSymb") or "") for d in rows_d])
+
             companies: set[str] = set()
             out_rows = []
-            for r in rows:
-                d = dict(r)
-                companies.add(str(d.get("CrpnNm") or d.get("TckrSymb") or "—"))
-                # the ISO → dd/mm/yyyy + comma-decimal PT-BR reads
+            for d in rows_d:
+                name = _issuer_name(d)
+                tk = str(d.get("TckrSymb") or "—")
+                companies.add(name or tk)
+                tr = trades.get(tk) or {}
+                last, osc = tr.get("last"), tr.get("osc")
                 xpr = str(d.get("XprtnDt") or "").strip()
                 if len(xpr) == 10 and xpr[4] == "-" and xpr[7] == "-":
                     xpr = xpr[8:10] + "/" + xpr[5:7] + "/" + xpr[:4]
-                exr = str(d.get("ExrcPric") or "").strip()
-                if exr:
-                    try:
-                        exr = "R$ " + fmt_num(
-                            float(exr.replace(".", "").replace(",", ".")),
-                            decimals=2)
-                    except ValueError:
-                        pass
-                else:
-                    exr = "—"
                 out_rows.append({
-                    "ticker": d.get("TckrSymb") or "—",
-                    "name": d.get("CrpnNm") or "—",
+                    "ticker": tk,
+                    "name": name or "—",
                     "ctgy": d.get("SctyCtgyNm") or "—",
                     "sgmt": d.get("SgmtNm") or "—",
                     "mkt": d.get("MktNm") or "—",
-                    "underlying": d.get("UndrlygTckrSymb1") or "—",
-                    "exercise": exr,
+                    # Ativo-objeto — UndrlygTckrSymb1 with the Asst
+                    # fallback (the futures carry the underlying on Asst)
+                    "underlying": (str(d.get("UndrlygTckrSymb1") or
+                                       "").strip()
+                                   or str(d.get("Asst") or "").strip()
+                                   or "—"),
+                    "exercise": _money_br(d.get("ExrcPric")),
                     "expiry": xpr or "—",
                     "opt_style": d.get("OptnStyle") or "—",
                     "opt_type": d.get("OptnTp") or "—",
+                    "isin": str(d.get("ISIN") or "").strip() or "—",
+                    # the trading window (TradgStartDt → TradgEndDt — the
+                    # user's "important columns" listing)
+                    "trading": _trading_window(d),
+                    # the trades.db daily read
+                    "last_br": (fmt_num(last, decimals=2)
+                                if last is not None else "—"),
+                    "osc_br": (fmt_num(osc, decimals=2) + "%"
+                               if osc is not None else "—"),
+                    "osc_dir": (1 if (osc or 0) > 0 else
+                                (-1 if (osc or 0) < 0 else 0)),
+                    "vol_br": (fmt_num(tr.get("vol"), decimals=0)
+                               if tr.get("vol") is not None else "—"),
+                    # [v2.2.1.1] the vocabulary color pills (the user's
+                    # ask: "apply color scheme to Segmento and Mercado /
+                    # make new column with ISIN - apply color scheme") —
+                    # the same palette homes the Busca pane rides
+                    # (skills/_colors/vocab.py — ONE definition).
+                    "sgmt_color": _sgmt_color(d.get("SgmtNm")),
+                    "mkt_color": _mkt_color(d.get("MktNm")),
+                    "isin_color": _isin_color(d.get("ISIN")
+                                             if str(d.get("ISIN") or
+                                                    "").strip() else None),
+                    # the price-range palette on the MAIN price (the
+                    # same {pill, text, range} the Ações Última rides)
+                    "last_pill": _pill(last),
                 })
-            out["rows"] = out_rows
-            out["total"] = len(out_rows)
+            # company order (the fallback name included), then ticker
+            out_rows.sort(key=lambda r: (str(r["name"]), str(r["ticker"])))
+            SHOWN_CAP = 500
+            out["rows"] = out_rows[:SHOWN_CAP]
+            out["shown"] = len(out["rows"])
             out["companies"] = len(companies)
             return out
         except Exception as e:
@@ -579,7 +680,6 @@ class TickersService:
                 conn.close()
             except Exception:
                 pass
-
     # ── the 🔍 Busca dropdowns ──────────────────────────────────────────────
     def filters(self) -> dict[str, Any]:
         """The three search dropdowns' options — SELECT DISTINCT of the

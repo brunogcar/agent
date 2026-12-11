@@ -208,10 +208,23 @@ def _company_caps(ticker: str) -> dict[str, bool]:
     try:
         from webui.services.extra import ExtraService
         from webui.adapters.registry import service as _reg_service
-        caps["has_extra"] = bool(
-            _reg_service(ExtraService).capabilities(tk).get("any"))
+        caps_res = _reg_service(ExtraService).capabilities(tk)
+        # [v2.2.1.1] THE FAIL-OPEN READ (deepseek #1 / openai P1 — the
+        # v2.2.1.0 path failed CLOSED: a missing/locked instruments DB
+        # answered capabilities() as "no data" and the Extra tab —
+        # whose own empty message names the source to sync — vanished,
+        # inverting the honest-visibility rule). db_ok=False (an
+        # unavailable catalog) keeps the tab VISIBLE; only a real
+        # empty (any=False) hides it.
+        if caps_res.get("db_ok"):
+            caps["has_extra"] = bool(caps_res.get("any"))
+        else:
+            caps["has_extra"] = True
     except Exception:
-        caps["has_extra"] = False
+        # a missing/locked DB is NOT a "no data" verdict — the tab
+        # stays (the pane's own honest empty owns the story), the
+        # same fail-open contract the Proventos/Opções probes own.
+        caps["has_extra"] = True
     if len(_CAPS_MEMO) >= 64:
         _CAPS_MEMO.clear()
     _CAPS_MEMO[tk] = (now, caps)

@@ -14,10 +14,14 @@ sync engine writes to both tables row-by-row in one ZIP parse).
   83 (index calls), 84 (index puts), 26 (term/forward). The equities BDI
   filter {02, 12, 14, 96} writes to the `cotahist` table; this sub-domain
   reads the OTHER BDI codes into a separate table.
-- **Derived columns** — `underlying`, `option_type`, `expiration_month`,
-  `strike_parsed` are parsed from the option ticker during sync (not in
-  the raw COTAHIST record). This makes per-underlying + per-strike queries
-  fast (indexed) without runtime ticker parsing.
+- **Derived columns** — `underlying`, `option_type`, `expiration_month`
+  are parsed from the option ticker during sync (not in the raw COTAHIST
+  record); `strike_parsed` is the FILE's own `strike` field (positions
+  189–201) as the canonical source, with the ticker digit-decode only as
+  the ingest fallback for rows whose file field is absent/zero — plus a
+  one-time per-process migration (`strike_parsed = strike` for CALL/PUT
+  rows of already-synced DBs, v2.2.1.0). This makes per-underlying +
+  per-strike queries fast (indexed) without runtime ticker parsing.
 - **No rate limits / no auth** — bulk file download (inherits from COTAHIST).
 - **Best for** — options chain queries, put/call ratio, volume-by-strike
   analytics, options dashboard.

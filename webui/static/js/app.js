@@ -10538,16 +10538,53 @@ function tkExtraRender(data) {
       'catálogo.</p></div>';
     return;
   }
+  // [v2.2.1.1] THE REAL-DATA PASS (the user's report on every Extra
+  // subtab: "headers are not alighed with data on table / apply color
+  // scheme to Segmento and Mercado / make new column with ISIN - apply
+  // color scheme / data from columns Empresa Ativo-objeto Exercício
+  // Vencimento Tipo Estilo are missing"):
+  //  · THE ALIGNMENT — the numeric/date columns wear th-num on the
+  //    header AND val-val on the cell (the old plain <th> sat
+  //    left-aligned over right-aligned data — the exact diagonal the
+  //    v1.6 header rule exists to prevent).
+  //  · THE VOCABULARY PILLS — Segmento · Mercado · ISIN ride the
+  //    payload's own palette colors (the same skills/_colors/vocab.py
+  //    homes the Busca pane rides) as v-pills.
+  //  · THE NEW COLUMNS — ISIN · Negociação (TradgStartDt →
+  //    TradgEndDt — the user's "important columns" listing) and the
+  //    trades.db daily read: Último (the price-range palette — the
+  //    same {pill, text, range} the Ações Última rides) · Osc. % ·
+  //    Vol. (R$).
+  //  · THE TRUNCATION HONESTY — the header reads the REAL total (the
+  //    deduplicated count) and the note names the shown cap when the
+  //    table truncates (the old "500 instrumentos" was the LIMIT
+  //    riding the inflated rows).
+  var total = (data.total != null) ? data.total : rows.length;
+  var shown = data.shown != null ? data.shown : rows.length;
+  var vPill = function(color, text, tip) {
+    if (!text || text === '—' || text === '' || text == null)
+      return '<span class="muted">—</span>';
+    if (!color) return valEsc(String(text));
+    return '<span class="v-pill" style="border-color:' + safeColor(color) +
+      ';color:' + safeColor(color) + ';background:' + safeColor(color) +
+      '14"' + (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
+      valEsc(String(text)) + '</span>';
+  };
   var h = '<div class="cart-sec-head"><h3>' +
-    valEsc(data.label || '') + ' — ' + rows.length + ' instrumento' +
-    (rows.length === 1 ? '' : 's') + ' · ' + (data.companies || 0) +
+    valEsc(data.label || '') + ' — ' + total + ' instrumento' +
+    (total === 1 ? '' : 's') + ' · ' + (data.companies || 0) +
     ' empresa' + ((data.companies || 0) === 1 ? '' : 's') +
     '</h3></div>' +
     '<div class="cart-table-wrap"><table class="val-table cart-table">' +
     '<thead><tr><th>Ticker</th><th>Empresa</th><th>Ativo-objeto</th>' +
-    '<th>Exercício</th><th>Vencimento</th><th>Tipo</th><th>Estilo</th>' +
-    '<th>Segmento</th><th>Mercado</th></tr></thead><tbody>' +
+    '<th class="th-num">Exercício</th><th class="th-num">Vencimento</th>' +
+    '<th>Tipo</th><th>Estilo</th><th class="th-num">ISIN</th>' +
+    '<th>Segmento</th><th>Mercado</th><th class="th-num">Negociação</th>' +
+    '<th class="th-num">Último</th><th class="th-num">Osc.</th>' +
+    '<th class="th-num">Vol. (R$)</th></tr></thead><tbody>' +
     rows.map(function(r) {
+      var oscCls = r.osc_dir === 1 ? 'val-pos' :
+                   (r.osc_dir === -1 ? 'val-neg' : '');
       return '<tr>' +
         '<td class="cart-tk"><a href="/webui/company/' +
           encodeURIComponent(r.ticker) + '">' + tkPillHtml(r.ticker) +
@@ -10562,12 +10599,30 @@ function tkExtraRender(data) {
         '<td class="val-val">' + valEsc(r.expiry) + '</td>' +
         '<td>' + valEsc(r.opt_type) + '</td>' +
         '<td>' + valEsc(r.opt_style) + '</td>' +
-        '<td>' + valEsc(r.sgmt) + '</td>' +
-        '<td>' + valEsc(r.mkt) + '</td></tr>';
+        '<td class="val-val">' + vPill(r.isin_color, r.isin,
+          'ISIN — o código do instrumento (a paleta por tipo pinta o valor)') + '</td>' +
+        '<td>' + vPill(r.sgmt_color, r.sgmt,
+          'SgmtNm — o segmento de negociação') + '</td>' +
+        '<td>' + vPill(r.mkt_color, r.mkt,
+          'MktNm — o mercado') + '</td>' +
+        '<td class="val-val">' + valEsc(r.trading || '—') + '</td>' +
+        '<td class="val-val">' + (r.last_pill
+          ? homePricePill(r.last_pill, r.last_br)
+          : '<span class="muted">—</span>') + '</td>' +
+        '<td class="val-val"' + (oscCls ? ' style="font-weight:600"' : '') +
+          '>' + (r.last_br && r.last_br !== '—' && r.osc_br && r.osc_br !== '—'
+            ? '<span class="' + oscCls + '">' + valEsc(r.osc_br) + '</span>'
+            : '<span class="muted">—</span>') + '</td>' +
+        '<td class="val-val">' + valEsc(r.vol_br || '—') + '</td></tr>';
     }).join('') + '</tbody></table></div>' +
     '<p class="fin-source-note">Catálogo B3 (Instruments.db — fonte ' +
-    'b3-api-instruments); os tickers de instrumentos não-comuns ' +
-    'abrem a página da empresa quando existe uma. [v2.2.1.0]</p>';
+    'b3-api-instruments, deduplicado por ticker — o catálogo é um ' +
+    'snapshot diário) · Último · Osc. % · Vol. R$ do último pregão da ' +
+    'fonte b3-api-trades (trades.db) quando o instrumento negociou · ' +
+    'os tickers de instrumentos não-comuns abrem a página da empresa ' +
+    'quando existe uma.' +
+    (total > shown ? ' Mostrando os primeiros ' + shown + ' de ' +
+      total + ' instrumentos.' : '') + ' [v2.2.1.1]</p>';
   body.innerHTML = h;
 }
 
@@ -13174,54 +13229,145 @@ function homeAlertCard(card, width) {
 // silently every 30s so the read follows the market (the user's ask:
 // "as i didnt set price, i want it to continue updating prices for
 // the ativos, so i can see when its on the point to make the deals").
-var _homeSim = { rows: null, gen: 0, timer: null, scope: null,
-                 lastAuto: null, lastHtml: '' };
-(function() {
+// [v2.2.1.1] THE PER-ACCOUNT SIM STORE — ONE HOME for both surfaces
+// (the user's ask: "not only the operations, but the calculations per
+// account are saved kept" + "on the widget we dont add/remove
+// operations, we just display the simulations from carteiras, atm its
+// not even loading the ones i have saved"): every scope ("all" ·
+// "user:{id}" · "account:{id}") keeps its OWN rows AND its last
+// RESULT (the whole calculations payload — KPIs, totals, the trades
+// table, the auto-priced set), saved until cleared. The carteira's
+// 🧪 section writes it; the Painel's widget reads it. localStorage
+// key cartSimState; the v1 keys (cartSimRows · homeSimRows ·
+// homeSimScope) migrate in — nothing is lost.
+var _CART_SIM_KEY = 'cartSimState';
+var _cartSimStore = null;
+var _cartSimNormRows = function(arr) {
+  // the schema fence (the v2.2.1.0 contract — every row keeps ONLY
+  // the four known string fields, the type defaults to sell, the
+  // list caps at 20; a malformed ROW is dropped, never the whole
+  // standing set — openai's parser note).
+  return (Array.isArray(arr) ? arr : [])
+    .filter(function(r) { return r && typeof r === 'object'; })
+    .slice(0, 20)
+    .map(function(r) {
+      return {
+        ticker: String(r.ticker || '').slice(0, 12).toUpperCase(),
+        type: (r.type === 'buy') ? 'buy' : 'sell',
+        qty: String(r.qty == null ? '' : r.qty).slice(0, 24),
+        price: String(r.price == null ? '' : r.price).slice(0, 24),
+      };
+    });
+};
+function _cartSimLoad() {
+  if (_cartSimStore) return _cartSimStore;
+  var s = null;
   try {
-    var saved = localStorage.getItem('homeSimRows');
-    if (saved) {
-      var parsed = JSON.parse(saved);
-      if (parsed && typeof parsed.length === 'number' &&
-          parsed.every(function(r) { return r && typeof r === 'object'; })) {
-        // [v2.2.1.0] THE ROW SCHEMA IS NORMALIZED (openai's
-        // recommendation — a hand-edited key could smuggle a bogus
-        // "price": "abc" in as auto-pricing, or 10.000 rows of junk):
-        // every row keeps ONLY the four known string fields, the type
-        // defaults to sell, and the list caps at 20 rows (a malformed
-        // ROW is dropped, never the whole standing set).
-        _homeSim.rows = parsed
-          .filter(function(r) {
-            return r && typeof r === 'object';
-          })
-          .slice(0, 20)
-          .map(function(r) {
-            return {
-              ticker: String(r.ticker || '').slice(0, 12).toUpperCase(),
-              type: (r.type === 'buy') ? 'buy' : 'sell',
-              qty: String(r.qty == null ? '' : r.qty).slice(0, 24),
-              price: String(r.price == null ? '' : r.price).slice(0, 24),
-            };
-          });
+    var raw = localStorage.getItem(_CART_SIM_KEY);
+    if (raw) {
+      var p = JSON.parse(raw);
+      if (p && p.v === 2 && p.perScope && typeof p.perScope === 'object') {
+        s = p;
       }
     }
-    // [v2.2.1.0] the selected account rides its own key (the ⭐
-    // per-account read — the saved rows repeat against whichever
-    // account is selected, until cleared).
-    var savedScope = localStorage.getItem('homeSimScope');
-    if (savedScope) _homeSim.scope = String(savedScope).slice(0, 64);
-  } catch (e) { /* noop */ }
-})();
-
-function _homeSimSave() {
-  try { localStorage.setItem('homeSimRows', JSON.stringify(_homeSim.rows)); }
-  catch (e) { /* noop */ }
+  } catch (e) { s = null; }
+  if (!s) s = { v: 2, scope: 'all', perScope: {} };
+  // the v1 migration — the carteira's shared rows (cartSimRows) seed
+  // the consolidated scope; the old home widget's own rows + its
+  // saved account seed the per-account slot. Old keys stay (nothing
+  // is deleted until the user clears the ops themselves).
+  if (!Object.keys(s.perScope).length) {
+    var seed = function(k) {
+      try {
+        var raw2 = localStorage.getItem(k);
+        if (!raw2) return null;
+        var rows = _cartSimNormRows(JSON.parse(raw2));
+        return rows.length ? { rows: rows, result: null, savedAt: '' }
+                           : null;
+      } catch (e) { return null; }
+    };
+    var all = seed('cartSimRows');
+    if (all) s.perScope.all = all;
+    var hscope = '';
+    try {
+      hscope = String(localStorage.getItem('homeSimScope') || '')
+        .slice(0, 64);
+    } catch (e) { /* storage disabled */ }
+    var home = seed('homeSimRows');
+    if (home) {
+      if (hscope && hscope !== 'all') {
+        s.perScope['account:' + hscope] = home;
+      } else if (!all) {
+        s.perScope.all = home;
+      }
+    }
+    s.scope = (hscope && hscope !== 'all')
+      ? ('account:' + hscope) : (s.scope || 'all');
+  }
+  _cartSimStore = s;
+  return s;
 }
-
-function _homeSimSaveScope() {
+function _cartSimPersist() {
   try {
-    localStorage.setItem('homeSimScope', _homeSim.scope || '');
-  } catch (e) { /* noop */ }
+    localStorage.setItem(_CART_SIM_KEY, JSON.stringify(_cartSimStore));
+  } catch (e) { /* private mode */ }
 }
+function _cartSimGet(scopeKey) {
+  var s = _cartSimLoad();
+  var slot = s.perScope[scopeKey];
+  if (slot && Array.isArray(slot.rows)) {
+    slot.rows = _cartSimNormRows(slot.rows);
+    return slot;
+  }
+  return { rows: [{ ticker: '', type: 'sell', qty: '', price: '' }],
+           result: null, savedAt: '' };
+}
+function _cartSimSet(scopeKey, rows, result, keepOldResult) {
+  var s = _cartSimLoad();
+  var prev = s.perScope[scopeKey] || {};
+  var res = (result !== undefined && result !== null) ? result
+    : (keepOldResult ? (prev.result || null) : null);
+  // the result rides the store ONLY as plain JSON (a live fetch body
+  // is fine — it is a plain object by contract); a corrupt slot never
+  // poisons the read (the get normalizes).
+  s.perScope[scopeKey] = {
+    rows: _cartSimNormRows(rows),
+    result: (res && typeof res === 'object') ? res : null,
+    savedAt: new Date().toISOString(),
+  };
+  _cartSimPersist();
+}
+function _cartSimDropResult(scopeKey) {
+  var s = _cartSimLoad();
+  var slot = s.perScope[scopeKey];
+  if (slot) {
+    slot.result = null;
+    _cartSimPersist();
+  }
+}
+function _cartSimSetScope(scopeKey) {
+  var s = _cartSimLoad();
+  s.scope = String(scopeKey || 'all').slice(0, 64);
+  _cartSimPersist();
+}
+// the scope's own SAVED-OPS count (the account select's own hint —
+// which accounts own a standing simulation).
+function _cartSimOpsCount(scopeKey) {
+  var slot = _cartSimLoad().perScope[scopeKey];
+  if (!slot || !Array.isArray(slot.rows)) return 0;
+  return slot.rows.filter(function(r) {
+    return r && r.ticker && String(r.qty).trim() !== '';
+  }).length;
+}
+
+var _homeSim = { gen: 0, timer: null, scope: null, lastAuto: null };
+(function() {
+  // [v2.2.1.1] the selected account rides the SHARED store (the old
+  // homeSimScope key migrated above); the widget is READ-ONLY now —
+  // it displays the simulations the carteira saved (the user's ask:
+  // "we just display the simulations from carteiras").
+  _homeSim.scope = (_cartSimLoad().scope || 'all');
+})();
 
 // [v2.2.1.0] the scope's own KPI subtitle — the account select's
 // label reads the scope back ("escopo: todas as contas" vs the
@@ -13229,9 +13375,10 @@ function _homeSimSaveScope() {
 function _hsScopeLabel(cardData) {
   var s = _homeSim.scope || 'all';
   if (s === 'all') return 'todas as contas';
+  var id = s.indexOf('account:') === 0 ? s.slice(8) : s;
   var accs = (cardData && cardData.accounts) || [];
   for (var i = 0; i < accs.length; i++) {
-    if (accs[i].id === s) return accs[i].name || s;
+    if (accs[i].id === id) return accs[i].name || s;
   }
   return 'todas as contas';
 }
@@ -13264,12 +13411,6 @@ function _hsDeltaHtml(s) {
   return '<span class="cart-sim-delta ' + cls + '">' + esc(s) + '</span>';
 }
 
-function _homeSimRows() {
-  if (!_homeSim.rows || !_homeSim.rows.length) {
-    _homeSim.rows = [{ ticker: '', type: 'sell', qty: '', price: '' }];
-  }
-  return _homeSim.rows;
-}
 
 function homeSimCard(card, width) {
   var h = '<div class="home-card home-sim-card painel-w-' +
@@ -13292,165 +13433,155 @@ function homeSimCard(card, width) {
 
 // the widget's OWN render pass (renderHome paints the shell; this
 // fills the body + wires the events — called after the grid lands).
+// [v2.2.1.1] THE READ-ONLY WIDGET (the user's ask: "on the widget we
+// dont add/remove operations, we just display the simulations from
+// carteiras, atm its not even loading the ones i have saved") — the
+// Painel card now DISPLAYS the per-account simulations the Carteira's
+// 🧪 section saved (the shared cartSimState store): the account
+// select re-scopes the read, the saved OPERATIONS render as a compact
+// read-only list, the saved RESULT (the whole calculations payload —
+// the KPIs, the totals, the trades table) restores with it, and a 🔄
+// re-executar silently re-runs the SAME saved rows against fresh
+// quotes (the standing read keeps following the market while the
+// auto-priced rows ride it). No add/remove buttons live here anymore.
+function _hsSavedAtHtml(savedAt) {
+  if (!savedAt) return '';
+  try {
+    var d = new Date(savedAt);
+    if (isNaN(d.getTime())) return '';
+    var hh = ('0' + d.getHours()).slice(-2);
+    var mm = ('0' + d.getMinutes()).slice(-2);
+    return ' · salva às ' + hh + ':' + mm;
+  } catch (e) { return ''; }
+}
+
 function homeSimRenderBody(cardData) {
   var body = document.getElementById('home-sim-body');
   if (!body) return;
   var accounts = (cardData && cardData.accounts) || [];
-  var tickers = (cardData && cardData.tickers) || [];
-  if (tickers.length) {
-    // [v2.2.1.0] THE ⭐ PER-ACCOUNT OPTIONS (the user's ask: "is for
-    // ⭐ shared accounts and its per account, so on the widget on
-    // painel we need to select the account to repeat the values
-    // saved") — the selected account's OWN positions drive the ativo
-    // options (the whole-book union only for "todas as contas"); the
-    // ⭐ starred/shared accounts read first in the select.
-    var scope = _homeSim.scope || 'all';
-    var scopeAcc = null;
-    for (var ai = 0; ai < accounts.length; ai++) {
-      if (accounts[ai].id === scope) { scopeAcc = accounts[ai]; break; }
-    }
-    if (scopeAcc && (scopeAcc.tickers || []).length) {
-      tickers = scopeAcc.tickers;
-    } else if (scopeAcc) {
-      tickers = [];
-    }
+  var anyPositions = (cardData && cardData.tickers || []).length > 0 ||
+    accounts.some(function(a) {
+      return (a.tickers || []).length > 0;
+    });
+  // [v2.2.1.1] openai Finding B — the account selector ALWAYS renders
+  // first (the old build returned the zeroed-account empty BEFORE the
+  // select existed, trapping the user inside the empty account).
+  var scopeKey = _homeSim.scope || 'all';
+  // openai Finding C — the saved scope normalizes against the LIVE
+  // accounts (a deleted account — or one that lost its ⭐ — falls
+  // back to 'all', never a phantom scope the request still rides).
+  var valid = scopeKey === 'all' ||
+    accounts.some(function(a) {
+      return ('account:' + a.id) === scopeKey;
+    });
+  if (!valid) {
+    scopeKey = 'all';
+    _homeSim.scope = 'all';
+    _cartSimSetScope('all');
   }
-  if (!tickers.length && !accounts.length) {
-    body.innerHTML = '<div class="home-alert-empty">' +
-      valEsc((cardData && cardData.empty) ||
-        'Sem posições abertas — o simulador acende com a primeira posição.') +
-      '</div>';
-    return;
-  }
-  if (!tickers.length) {
-    body.innerHTML = '<div class="home-alert-empty">' +
-      'A conta selecionada está com a posição zerada — escolha outra ' +
-      'conta (ou "todas as contas") no seletor acima.</div>';
-    return;
-  }
-  var rows = _homeSimRows();
-  var opts = function(sel) {
-    return tickers.map(function(tk) {
-      return '<option value="' + esc(tk) + '"' + (sel ? sel(tk) : '') +
-        '>' + esc(tk) + '</option>';
-    }).join('');
-  };
   var h = '';
-  // [v2.2.1.0] THE ACCOUNT SELECT — "todas as contas" + every
-  // account (⭐ first), the saved scope pre-selected; a change
-  // persists, re-renders the options and re-runs the standing read.
   if (accounts.length) {
     h += '<div class="home-sim-scope"><label for="home-sim-acc" ' +
       'class="home-sim-scope-l">Conta:</label>' +
       '<select class="cart-select home-sim-acc" id="home-sim-acc" ' +
       'aria-label="Conta do simulador">' +
-      '<option value="all"' +
-        ((_homeSim.scope || 'all') === 'all' ? ' selected' : '') +
+      '<option value="all"' + (scopeKey === 'all' ? ' selected' : '') +
         '>Todas as contas</option>' +
       accounts.map(function(a) {
+        var k = 'account:' + a.id;
+        var ops = _cartSimOpsCount(k);
         return '<option value="' + esc(a.id) + '"' +
-          ((_homeSim.scope || 'all') === a.id ? ' selected' : '') + '>' +
+          (scopeKey === k ? ' selected' : '') + '>' +
           (a.watch ? '⭐ ' : '') + esc(a.name) +
-          ' (' + ((a.tickers || []).length) + ' ativos)</option>';
+          ' (' + ((a.tickers || []).length) + ' ativos' +
+          (ops ? ' · ' + ops + ' op' + (ops === 1 ? '' : 's') + ' salva'
+            + (ops === 1 ? '' : 's') : '') + ')</option>';
       }).join('') +
       '</select></div>';
   }
+  if (!anyPositions && !accounts.length) {
+    body.innerHTML = h + '<div class="home-alert-empty">' +
+      valEsc((cardData && cardData.empty) ||
+        'Sem posições abertas — o simulador acende com a primeira posição.') +
+      '</div>';
+    return;
+  }
+  // the scope's OWN saved read (rows + result) — the shared store
+  var slot = _cartSimGet(scopeKey);
+  var rows = (slot.rows || []).filter(function(r) {
+    return r && r.ticker && String(r.qty).trim() !== '';
+  });
+  if (!rows.length) {
+    body.innerHTML = h + '<div class="home-alert-empty">' +
+      'Nenhuma simulação salva ' + (scopeKey === 'all'
+        ? 'no escopo consolidado'
+        : 'nesta conta') +
+      ' — crie as operações no 🧪 Simular da 💼 Carteira; elas ficam ' +
+      'salvas aqui por conta até serem limpas.</div>';
+    return;
+  }
+  // the saved operations — a compact READ-ONLY list (✅/❌ + qtd @
+  // preço — the compact Op. read the results table owns)
   h += '<div class="home-sim-rows">' +
-    rows.map(function(r, i) {
-      return '<div class="cart-sim-row">' +
-        '<select class="cart-select" data-hs-i="' + i + '" data-hs-f="ticker" aria-label="Ativo">' +
-          '<option value="">— ativo —</option>' +
-          opts(function(tk) { return tk === r.ticker ? ' selected' : ''; }) +
-        '</select>' +
-        '<select class="cart-select" data-hs-i="' + i + '" data-hs-f="type" aria-label="Operação">' +
-          '<option value="sell"' + (r.type === 'sell' ? ' selected' : '') + '>❌ Vender</option>' +
-          '<option value="buy"' + (r.type === 'buy' ? ' selected' : '') + '>✅ Comprar</option>' +
-        '</select>' +
-        '<input type="text" inputmode="decimal" placeholder="Qtd" data-hs-i="' + i +
-          '" data-hs-f="qty" value="' + esc(r.qty) + '" aria-label="Quantidade">' +
+    rows.map(function(r) {
+      var priceTxt = (String(r.price).trim() !== '')
+        ? ('R$ ' + valEsc(r.price)) : '<span class="muted">atual</span>';
+      return '<div class="cart-sim-row home-sim-ro" title="' +
+        (r.type === 'sell' ? 'Venda simulada' : 'Compra simulada') +
+        ' — salva no 🧪 Simular da Carteira">' +
+        '<span class="cart-tk">' + tkPillHtml(r.ticker) + '</span>' +
+        '<span class="cart-op-ico" title="' +
+          (r.type === 'sell' ? 'Venda' : 'Compra') + '">' +
+          (r.type === 'sell' ? '❌' : '✅') + '</span>' +
+        '<span class="val-val">' + valEsc(r.qty) + '</span>' +
         '<span class="muted">@</span>' +
-        '<input type="text" inputmode="decimal" placeholder="atual" data-hs-i="' + i +
-          '" data-hs-f="price" value="' + esc(r.price) + '" aria-label="Preço (vazio = cotação atual)">' +
-        '<button class="cart-icon-btn cart-sim-del" data-hs-del="' + i +
-          '" title="❌ Remover esta operação">❌</button>' +
+        '<span class="val-val">' + priceTxt + '</span>' +
         '</div>';
-    }).join('') + '</div>' +
-    '<div class="cart-sim-actions">' +
-      '<button class="cart-btn" data-hs-add="1">➕ Operação</button>' +
-      '<button class="cart-btn" data-hs-clear="1" title="Remover todas as operações">🧹 Limpar</button>' +
-      '<button class="cart-btn primary" data-hs-run="1">🧪 Simular</button></div>' +
-    '<div class="cart-modal-msg" data-hs-msg="1"></div>' +
-    '<div data-hs-results="1"></div>';
+    }).join('') + '</div>';
+  h += '<div class="cart-sim-actions">' +
+    '<button class="cart-btn primary" data-hs-rerun="1" title="Re-executar ' +
+    'as operações salvas desta conta com cotações frescas (o ' +
+    'acompanhamento ao vivo continua enquanto houver preço automático)">' +
+    '🔄 Re-executar</button>' +
+    '<span class="cart-note-line" data-hs-savedat="1">' +
+    _hsSavedAtHtml(slot.savedAt).replace(' · ', '') + '</span></div>';
+  h += '<div data-hs-results="1"></div>';
   body.innerHTML = h;
-  body.querySelectorAll('[data-hs-f]').forEach(function(el) {
-    var handler = function() {
-      var i = parseInt(el.getAttribute('data-hs-i'), 10);
-      var f = el.getAttribute('data-hs-f');
-      rows[i][f] = el.value;
-      _homeSimSave();
-    };
-    el.addEventListener('input', handler);
-    el.addEventListener('change', handler);
-  });
-  body.querySelectorAll('[data-hs-del]').forEach(function(b) {
-    b.addEventListener('click', function() {
-      rows.splice(parseInt(b.getAttribute('data-hs-del'), 10), 1);
-      if (!rows.length) rows.push({ ticker: '', type: 'sell', qty: '', price: '' });
-      _homeSimSave();
-      _homeSimInvalidate();
-      homeSimRenderBody(cardData);
-    });
-  });
-  var addB = body.querySelector('[data-hs-add]');
-  if (addB) addB.addEventListener('click', function() {
-    rows.push({ ticker: '', type: 'sell', qty: '', price: '' });
-    _homeSimSave();
-    homeSimRenderBody(cardData);
-  });
-  var clearB = body.querySelector('[data-hs-clear]');
-  if (clearB) clearB.addEventListener('click', function() {
-    _homeSim.rows = [{ ticker: '', type: 'sell', qty: '', price: '' }];
-    _homeSimSave();
-    var resB = body.querySelector('[data-hs-results]');
-    if (resB) resB.innerHTML = '';
-    var msgB = body.querySelector('[data-hs-msg]');
-    if (msgB) msgB.textContent = '';
-    _homeSimInvalidate();
-    homeSimRenderBody(cardData);
-  });
-  var runB = body.querySelector('[data-hs-run]');
-  if (runB) runB.addEventListener('click', function() {
+  // the saved result restores (the user's ask: "not only the
+  // operations, but the calculations per account are saved kept")
+  var resB = body.querySelector('[data-hs-results]');
+  if (slot.result && resB) {
+    resB.innerHTML = _homeSimResultsHtml(slot.result);
+    _homeSim.lastAuto = (slot.result.auto_tickers || []);
+  } else {
+    _homeSim.lastAuto = null;
+  }
+  // [v2.2.1.0] F1 (mistral, the v2.2.0.13 review) — the restore
+  // re-arms the cadence with the LAST AUTO SET (a refreshPainel
+  // rebuild keeps the market follow alive); the timer captures the
+  // generation + scope (openai Finding D, the v2.2.1.1 fence).
+  if (slot.result && (_homeSim.lastAuto || []).length) {
+    _homeSimArmLive(cardData, { auto_tickers: _homeSim.lastAuto || [] });
+  }
+  var rerunB = body.querySelector('[data-hs-rerun]');
+  if (rerunB) rerunB.addEventListener('click', function() {
     _homeSimRun(cardData, false);
   });
-  // [v2.2.1.0] THE ACCOUNT SELECT — the ⭐ per-account read: the
-  // choice persists (homeSimScope), the ativo options rebuild from
-  // the account's OWN positions, the header label re-reads, and a
-  // standing result RE-RUNS silently under the new scope (the saved
-  // rows repeat against the selected account — the user's ask).
   var accSel = body.querySelector('#home-sim-acc');
   if (accSel) accSel.addEventListener('change', function() {
-    _homeSim.scope = accSel.value || 'all';
-    _homeSimSaveScope();
+    _homeSim.scope = accSel.value === 'all'
+      ? 'all' : ('account:' + accSel.value);
+    _cartSimSetScope(_homeSim.scope);
     var lbl = body.closest('.home-sim-card')
       ? body.closest('.home-sim-card').querySelector('[data-hs-scope-label]')
       : null;
     if (lbl) lbl.textContent = _hsScopeLabel(cardData);
     _homeSimInvalidate();
     homeSimRenderBody(cardData);
-    var resB2 = document.querySelector('#home-sim-body [data-hs-results]');
-    if (resB2 && resB2.innerHTML.trim()) _homeSimRun(cardData, true);
+    // a standing saved result re-runs silently under the new scope
+    var slot2 = _cartSimGet(_homeSim.scope);
+    if (slot2.result) _homeSimRun(cardData, true);
   });
-  // the standing read restores with the card (a refreshPainel re-
-  // render keeps the last answer on screen).
-  if (_homeSim.lastHtml) {
-    var resB = body.querySelector('[data-hs-results]');
-    if (resB) resB.innerHTML = _homeSim.lastHtml;
-    // [v2.2.1.0] F1 (mistral, the v2.2.0.13 review) — the restore
-    // re-arms the cadence with the LAST AUTO SET (the old one-arg
-    // call read auto_tickers as [] and silently killed the live
-    // follow on every refreshPainel rebuild/reload).
-    _homeSimArmLive(cardData, { auto_tickers: _homeSim.lastAuto || [] });
-  }
 }
 
 function _homeSimInvalidate() {
@@ -13461,8 +13592,19 @@ function _homeSimInvalidate() {
   }
 }
 
+// [v2.2.1.1] THE RE-RUN — the saved rows repeat against the selected
+// scope's book, the fresh result SAVES BACK into the store (the
+// calculations stay saved per account — the whole point), and the
+// DOM re-resolves AFTER the response (openai Finding E — a
+// refreshPainel rebuild mid-flight left the old captured node
+// detached and the fresh answer painted nowhere).
 function _homeSimRun(cardData, silent) {
-  var rows = _homeSim.rows || [];
+  var scopeKey = _homeSim.scope || 'all';
+  var slot = _cartSimGet(scopeKey);
+  var rows = (slot.rows || []).filter(function(r) {
+    return r && r.ticker && String(r.qty).trim() !== '';
+  });
+  if (!rows.length) return;
   var trades = [];
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
@@ -13473,20 +13615,17 @@ function _homeSimRun(cardData, silent) {
   }
   var body = document.getElementById('home-sim-body');
   if (!body) return;
-  var msgB = body.querySelector('[data-hs-msg]');
-  var resB = body.querySelector('[data-hs-results]');
   if (!trades.length) {
-    if (!silent && msgB) msgB.textContent =
-      'Preencha ao menos uma operação (ativo e qtd — o preço pode ficar vazio).';
+    if (!silent) {
+      var msgB = body.querySelector('[data-hs-savedat]');
+      if (msgB) msgB.textContent = 'Preencha a operação na Carteira (ativo e qtd).';
+    }
     return;
   }
   var gen = ++_homeSim.gen;
+  var scope = scopeKey === 'all' ? 'all' : scopeKey;   // the full store key IS the API scope
+  var resB = body.querySelector('[data-hs-results]');
   if (!silent && resB) resB.innerHTML = '<span class="loading">⏳ Simulando…</span>';
-  // [v2.2.1.0] THE SCOPE — "all" or the selected account
-  // ("account:{id}" — the ⭐ per-account read; the saved rows repeat
-  // against whichever account the select carries).
-  var scope = (_homeSim.scope && _homeSim.scope !== 'all')
-    ? ('account:' + _homeSim.scope) : 'all';
   fetch('/api/webui/portfolio/simulate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -13497,23 +13636,34 @@ function _homeSimRun(cardData, silent) {
     if (!ok) {
       _homeSim.timer && clearTimeout(_homeSim.timer); _homeSim.timer = null;
       if (silent) return;
-      if (resB) resB.innerHTML = '';
-      if (msgB) msgB.textContent = (j && (j._error || j.error)) || 'Erro.';
+      var body2 = document.getElementById('home-sim-body');
+      var res2 = body2 && body2.querySelector('[data-hs-results]');
+      if (res2) res2.innerHTML = '';
+      var savedAt2 = body2 && body2.querySelector('[data-hs-savedat]');
+      if (savedAt2) savedAt2.textContent =
+        (j && (j._error || j.error)) || 'Erro.';
       return;
     }
-    if (msgB) msgB.textContent = '';
-    _homeSim.lastHtml = _homeSimResultsHtml(j);
-    // [v2.2.1.0] F1 — the auto set rides the state (the restore's
-    // re-arm reads it; the old restore lost the cadence).
+    // the fresh result SAVES (rows + result — the per-account
+    // calculations contract)
+    _cartSimSet(scopeKey, slot.rows, j);
+    var body3 = document.getElementById('home-sim-body');   // re-resolve (openai E)
+    var resB3 = body3 && body3.querySelector('[data-hs-results]');
+    if (resB3) resB3.innerHTML = _homeSimResultsHtml(j);
+    var savedAt3 = body3 && body3.querySelector('[data-hs-savedat]');
+    if (savedAt3) savedAt3.textContent =
+      _hsSavedAtHtml(new Date().toISOString()).replace(' · ', '');
     _homeSim.lastAuto = (j.auto_tickers || []);
-    if (resB) resB.innerHTML = _homeSim.lastHtml;
     _homeSimArmLive(cardData, j);
   }).catch(function() {
     if (gen !== _homeSim.gen) return;
     _homeSim.timer && clearTimeout(_homeSim.timer); _homeSim.timer = null;
     if (!silent) {
-      if (resB) resB.innerHTML = '';
-      if (msgB) msgB.textContent = 'Erro de rede ao simular — tente de novo.';
+      var body4 = document.getElementById('home-sim-body');
+      var res4 = body4 && body4.querySelector('[data-hs-results]');
+      if (res4) res4.innerHTML = '';
+      var savedAt4 = body4 && body4.querySelector('[data-hs-savedat]');
+      if (savedAt4) savedAt4.textContent = 'Erro de rede — tente de novo.';
     }
   });
 }
@@ -13521,6 +13671,10 @@ function _homeSimRun(cardData, silent) {
 // the same KPI/totals/table markup the panel's own section renders
 // (compact card edition — the before→after + the Δ line, the totals
 // strip, the trades table).
+// [v2.2.1.1] THE COMPACT Op. READ (the user's ask: "to save a bit
+// more space and make it fit on right side bar, just place icon ✅
+// and tooltip Compra and header Op.") + the price color scheme on
+// Preço (the same {pill, text, range} the Ações Última rides).
 function _homeSimResultsHtml(j) {
   var h = '<div class="cart-sim-kpis">' +
     (j.kpis || []).map(function(k) {
@@ -13546,15 +13700,19 @@ function _homeSimResultsHtml(j) {
       '</div>';
   }
   h += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-    '<th>Ativo</th><th>Operação</th><th class="th-num">Qtd</th>' +
+    '<th>Ativo</th><th title="Operação — ❌ venda · ✅ compra">Op.</th><th class="th-num">Qtd</th>' +
     '<th class="th-num">Preço</th><th class="th-num">Valor (R$)</th>' +
     '<th class="th-num">Δ Lucro realizado</th>' +
     '<th class="th-num">Qtd após</th></tr></thead><tbody>' +
     (j.trades || []).map(function(t) {
       return '<tr><td class="cart-tk">' + esc(t.ticker) + '</td>' +
-        '<td>' + (t.type === 'sell' ? '❌ Venda' : '✅ Compra') + '</td>' +
+        '<td><span class="cart-op-ico" title="' +
+          (t.type === 'sell' ? 'Venda' : 'Compra') + '">' +
+          (t.type === 'sell' ? '❌' : '✅') + '</span></td>' +
         '<td class="val-val">' + esc(t.qty_br) + '</td>' +
-        '<td class="val-val">' + esc(t.price_br) + '</td>' +
+        '<td class="val-val">' + (t.price_color
+          ? homePricePill(t.price_color, t.price_br)
+          : esc(t.price_br)) + '</td>' +
         '<td class="val-val">' + esc(t.value_br || '—') + '</td>' +
         '<td class="val-val">' + _hsDeltaHtml(t.delta_realized_br) + '</td>' +
         '<td class="val-val">' + esc(t.qty_after_br) + '</td></tr>';
@@ -13567,13 +13725,22 @@ function _homeSimResultsHtml(j) {
 
 // the live cadence — the standing read keeps following the market
 // while the auto-priced trades stay empty-priced (30s ticks through
-// the same generation fence).
+// the same generation + scope fence).
+// [v2.2.1.1] openai Finding D — THE TIMER CAPTURES THE FENCE: the
+// queued callback used to re-check nothing, so an invalidated
+// cadence (an account switch that raced the already-queued tick)
+// could still START a new request; the captured generation + scope
+// make the late tick a silent no-op (the panel section's own twin).
 function _homeSimArmLive(cardData, j) {
   if (_homeSim.timer) { clearTimeout(_homeSim.timer); _homeSim.timer = null; }
   var auto = (j && j.auto_tickers) || [];
   if (!auto.length) return;
+  var gen = _homeSim.gen;
+  var scopeKey = _homeSim.scope || 'all';
   _homeSim.timer = setTimeout(function() {
     _homeSim.timer = null;
+    if (gen !== _homeSim.gen || scopeKey !== (_homeSim.scope || 'all'))
+      return;
     if (document.getElementById('home-sim-body'))
       _homeSimRun(cardData, true);
   }, 30000);
@@ -16162,34 +16329,14 @@ function initCarteiraPage() {
     // survive the panel's close/re-open (and a view switch on the
     // account level), clearing ONLY by the 🧹 Limpar button or the
     // per-row ❌ (the old modal wiped them on every open).
-    // [v2.2.1.0] THE ROWS NOW SURVIVE A RELOAD TOO (the user's ask:
-    // "the simulation is supposed to keep saved untill cleared, etc")
-    // — cartSimRows in localStorage; the normalize-on-restore caps at
-    // 20 rows and keeps only the four known string fields.
-    simRows: (function() {
-      try {
-        var saved = localStorage.getItem('cartSimRows');
-        if (!saved) {
-          return [{ ticker: '', type: 'sell', qty: '', price: '' }];
-        }
-        var parsed = JSON.parse(saved);
-        if (parsed && typeof parsed.length === 'number' && parsed.length) {
-          var norm = parsed
-            .filter(function(r) { return r && typeof r === 'object'; })
-            .slice(0, 20)
-            .map(function(r) {
-              return {
-                ticker: String(r.ticker || '').slice(0, 12).toUpperCase(),
-                type: (r.type === 'buy') ? 'buy' : 'sell',
-                qty: String(r.qty == null ? '' : r.qty).slice(0, 24),
-                price: String(r.price == null ? '' : r.price).slice(0, 24),
-              };
-            });
-          if (norm.length) return norm;
-        }
-      } catch (e) { /* private mode / junk key */ }
-      return [{ ticker: '', type: 'sell', qty: '', price: '' }];
-    })(),
+    // [v2.2.1.1] THE ROWS LIVE PER-SCOPE NOW (the user's ask: "not
+    // only the operations, but the calculations per account are saved
+    // kept") — null until renderSimSection loads the current scope's
+    // slot from the SHARED cartSimState store (the same store the
+    // Painel's read-only widget displays; the rows still survive
+    // reloads, cleared only by the 🧹/❌, and the schema fence rides
+    // the store's own normalizer).
+    simRows: null,
   };
   // [v2.1.15.1] the deep link's SUBTAB (readView stashed it above —
   // st didn't exist yet at that point); applied now, stash cleared.
@@ -16339,6 +16486,13 @@ function initCarteiraPage() {
   function goto(kind, id) {
     st.level = kind === 'users' ? { kind: 'users' }
              : { kind: kind, id: id };
+    // [v2.2.1.1] the simulator is the LEVEL's own read now (the
+    // per-scope store): a live switch with the 🧪 panel open re-renders
+    // the section so the rows + the saved result swap with the scope.
+    if (window._sidePanel && window._sidePanel.open &&
+        window._sidePanel.sec === 'sim' &&
+        typeof window.__cartSimRender === 'function')
+      window.__cartSimRender();
     // [WebUI 2.0.1] The URL follows the level (a history entry per
     // drill-down/back-to-users — back/forward walks the levels).
     if (!_carteiraSilent && location.pathname !== levelUrl(st.level)) {
@@ -18441,12 +18595,24 @@ function initCarteiraPage() {
                          : mix(YEL, GRN, (t - 0.5) / 0.5);
         return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
       };
+      // [v2.2.1.1] THE YELLOW MILESTONE SITS AT ITS OWN JOURNEY SPOT
+      // (openai's finding: the old middle stop — hue(t * 0.85) at
+      // max(12, t * 60)% — never placed pure yellow at 50% of the
+      // walk; at 100% the yellow read at 60% as a yellow-green). The
+      // journey maps onto the FILL's own width: red at 0, yellow at
+      // the 50% milestone's relative position (50/t), the current
+      // color at the leading edge — at 100% exactly the user's spec:
+      // "starting from 0 red, until 50% percentil yellow, then at
+      // 100 green, as it progresses, color changes and mixes".
       var goalGrad = function(pct) {
         if (pct == null) return '';
         var t = Math.max(0, Math.min(100, pct)) / 100;
-        return ';background:linear-gradient(90deg,' +
-          'var(--color-danger, #ef4444) 0%,' + _goalHue(t * 0.85) + ' ' +
-          Math.max(12, Math.round(t * 60)) + '%,' + _goalHue(t) + ' 100%)';
+        var stops = 'var(--color-danger, #ef4444) 0%';
+        if (t > 0.5) {
+          stops += ',#eab308 ' + Math.round(50 / t) + '%';
+        }
+        stops += ',' + _goalHue(t) + ' 100%';
+        return ';background:linear-gradient(90deg,' + stops + ')';
       };
       // [v2.2.0.9] THE GOAL ROW (the user's ask: "make those progress
       // bars, side by side not one on top of the other") — the mensal
@@ -22287,7 +22453,33 @@ function loadAlloc() {
   // price rides null — the server resolves it from the CURRENT quote
   // at run time (live first, the last synced close as the fallback),
   // so every run reads the freshest price without typing it.
+  // [v2.2.1.1] THE CURRENT SIM SCOPE — the per-scope swap's own
+  // fence (a level switch — conta/usuário/todas — swaps the rows AND
+  // the last SAVED RESULT; the whole simulator state is the scope's).
+  var _simCurScope = null;
+
   function renderSimSection() {
+    // [v2.2.1.1] THE PER-SCOPE SWAP (the user's ask: "not only the
+    // operations, but the calculations per account are saved kept")
+    // — every scope ("all" · "user:{id}" · "account:{id}") keeps its
+    // OWN rows and its last result in the SHARED cartSimState store;
+    // the first render loads the current scope's slot and a level
+    // switch swaps it (the saved result restores with it, the F2
+    // re-arm below re-arms the cadence off the restored auto set).
+    var sc = scopeStr();
+    if (_simCurScope !== sc || !st.simRows) {
+      _simCurScope = sc;
+      stopSimLive();
+      bumpSimGen();
+      var slot = _cartSimGet(sc);
+      st.simRows = slot.rows;
+      st.simAuto = (slot.result && slot.result.auto_tickers) || null;
+      var resR = $('cart-sim-results');
+      if (resR) {
+        resR.innerHTML = '';
+        if (slot.result) renderSimResults(slot.result);
+      }
+    }
     renderSimForm();
     // [v2.2.1.0] F2 (mistral, the v2.2.0.13 review) — THE RE-OPEN
     // RE-ARMS THE CADENCE: a panel close let the armed 30s timer
@@ -22398,7 +22590,11 @@ function loadAlloc() {
         // (the generation fence below drops any in-flight answer).
         stopSimLive();
         bumpSimGen();
-        _cartSimSave();
+        // [v2.2.1.1] the row's death drops the scope's SAVED RESULT
+        // too (a stale calculation must never restore over a
+        // different set of operations).
+        st.simAuto = null;
+        _cartSimSave(true);
         renderSimForm();
       });
     });
@@ -22426,7 +22622,7 @@ function loadAlloc() {
       // [v2.2.1.0] the cleared read also drops the auto set (the
       // F2 re-arm must not resurrect a dead cadence).
       st.simAuto = null;
-      _cartSimSave();
+      _cartSimSave(true);
       renderSimForm();
     });
     var runB = box.querySelector('#cart-sim-run');
@@ -22434,13 +22630,21 @@ function loadAlloc() {
   }
 
   // [v2.2.1.0] THE ROWS' OWN PERSISTENCE (the user's ask: "the
-  // simulation is supposed to keep saved untill cleared, etc") — the
-  // panel section's rows now ride cartSimRows in localStorage, the
-  // same keep-saved-until-🧹/❌ contract the home widget owns.
-  function _cartSimSave() {
-    try {
-      localStorage.setItem('cartSimRows', JSON.stringify(st.simRows));
-    } catch (e) { /* private mode */ }
+  // simulation is supposed to keep saved untill cleared, etc") —
+  // [v2.2.1.1] the rows now persist into the CURRENT SCOPE's slot of
+  // the SHARED cartSimState store (per-account: the user's ask "not
+  // only the operations, but the calculations per account are saved
+  // kept"); the slot's last saved result rides along until a
+  // structural change drops it (the 🧹/❌ below) or a fresh run
+  // replaces it (runSim below).
+  function _cartSimSave(dropResult) {
+    if (!st.simRows) return;
+    var sc = _simCurScope || scopeStr();
+    if (dropResult) {
+      _cartSimSet(sc, st.simRows, null);
+    } else {
+      _cartSimSet(sc, st.simRows, undefined, true);
+    }
   }
 
   // [v2.2.0.13] THE SIMULATION GENERATION FENCE + THE LIVE CADENCE —
@@ -22522,6 +22726,12 @@ function loadAlloc() {
         }
         $('cart-sim-msg').textContent = '';
         renderSimResults(res.j);
+        // [v2.2.1.1] THE RESULT SAVES PER SCOPE (the user's ask: "not
+        // only the operations, but the calculations per account are
+        // saved kept") — the rows + the whole result payload persist
+        // into the shared store's current scope slot; the Painel's
+        // read-only widget and the next reload restore from it.
+        _cartSimSet(scope, st.simRows, res.j);
         // [v2.2.1.0] the auto set rides the state (the F2 re-open
         // re-arm reads it — the standing read's own follow-the-market
         // set survives the panel close).
@@ -22598,15 +22808,27 @@ function loadAlloc() {
         '</div>';
     }
     html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-      '<th>Ativo</th><th>Operação</th><th class="th-num">Qtd</th>' +
+      // [v2.2.1.1] THE COMPACT Op. READ (the user's ask: "to save a
+      // bit more space and make it fit on right side bar, just place
+      // icon ✅ and tooltip Compra and header Op.") — the icon-only
+      // cell with its tooltip, the header shrunk to "Op.".
+      '<th>Ativo</th><th title="Operação — ❌ venda · ✅ compra">Op.</th><th class="th-num">Qtd</th>' +
       '<th class="th-num">Preço</th><th class="th-num">Valor (R$)</th>' +
       '<th class="th-num">Δ Lucro realizado</th>' +
       '<th class="th-num">Qtd após</th></tr></thead><tbody>' +
       (j.trades || []).map(function(t) {
         return '<tr><td class="cart-tk">' + esc(t.ticker) + '</td>' +
-          '<td>' + (t.type === 'sell' ? '❌ Venda' : '✅ Compra') + '</td>' +
+          '<td><span class="cart-op-ico" title="' +
+            (t.type === 'sell' ? 'Venda' : 'Compra') + '">' +
+            (t.type === 'sell' ? '❌' : '✅') + '</span></td>' +
           '<td class="val-val">' + esc(t.qty_br) + '</td>' +
-          '<td class="val-val">' + esc(t.price_br) + '</td>' +
+          // [v2.2.1.1] THE PRICE COLOR SCHEME on Preço (the user's
+          // ask) — the same {pill, text, range} palette the Ações
+          // Última rides (contract.price_pill precomputed server-
+          // side; homePricePill is the one renderer).
+          '<td class="val-val">' + (t.price_color
+            ? homePricePill(t.price_color, t.price_br)
+            : esc(t.price_br)) + '</td>' +
           '<td class="val-val">' + esc(t.value_br || '—') + '</td>' +
           // [v2.2.0.13] Δ Lucro realizado WITHOUT the "+" prefix —
           // negative wears the red font, positive the green (the
