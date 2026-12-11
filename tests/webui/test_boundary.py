@@ -84,6 +84,12 @@ INVENTORY: dict[str, set[str]] = {
                                     "webui.services.company",
                                     "webui.services.ir_helper",
                                     "webui.services.portfolio_perf",
+                                    # [v2.2.1.2] pages.py's own
+                                    # _CAPS_MEMO data-root signature
+                                    # (openai — a WEBUI_DATA_ROOT switch
+                                    # must re-probe immediately, not
+                                    # after the 5-minute TTL).
+                                    "webui.routes.pages",
                                     # [v2.2.0.9] the 🏷️ Ticker page's section
                                     # memo rides the same root key (the
                                     # root-isolation sweep's own contract).

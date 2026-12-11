@@ -234,14 +234,39 @@ def sync(
         # whole-file INSERT is the honest replace for a snapshot file;
         # the RptDt-keyed append tables (trades / after_hours /
         # derivatives) keep the per-date refresh.
+        # [v2.2.1.2] THE ATOMIC REPLACE (deepseek #3 / openai — the old
+        # flow committed the DELETE and the INSERT SEPARATELY, so a
+        # reader between the two commits saw an EMPTY catalog and an
+        # insert failure left it empty for good): the full-snapshot
+        # replace now requires the file to be FINAL and non-empty
+        # first, then DELETE + INSERT land in ONE transaction (sqlite3's
+        # implicit transaction spans both statements — the separate
+        # middle commit is simply GONE) with a rollback on any failure.
         if B3_TABLES[table].get("full_snapshot"):
+            if file_status != "Final" or not rows:
+                _progress(
+                    f"[b3_sync] Keeping previous {table} snapshot — the "
+                    f"file is not a Final one (status="
+                    f"{file_status or 'N/A'}, rows={len(rows)}).")
+                existing = conn.execute(
+                    "SELECT * FROM sync_state WHERE table_name=? AND date=?",
+                    (table, actual_date),
+                ).fetchone()
+                return {
+                    "status": "skipped_partial",
+                    "table": table, "date": actual_date,
+                    "rows": (existing["row_count"] if existing else 0),
+                    "message": ("A full-snapshot table only replaces on a "
+                                "Final non-empty file — previous snapshot "
+                                "preserved."),
+                }
             conn.execute(f"DELETE FROM {db_table}")
         else:
             date_col = "RptDt" if "RptDt" in columns else columns[0]
             conn.execute(f"DELETE FROM {db_table} WHERE {date_col} LIKE ?", (f"%{actual_date}%",))
-        conn.commit()  # close the DELETE transaction
 
-        # Bulk insert in a single transaction.
+        # Bulk insert in the SAME transaction as the DELETE above (the
+        # [v2.2.1.2] atomic replace — one commit for both).
         col_str = ", ".join(columns) + ", _ingested_at"
         placeholders = ", ".join(["?"] * (len(columns) + 1))
         insert_sql = f"INSERT INTO {db_table} ({col_str}) VALUES ({placeholders})"
@@ -256,8 +281,19 @@ def sync(
             batch.append(tuple(vals))
 
         t_insert = time.time()
-        conn.executemany(insert_sql, batch)
-        conn.commit()
+        try:
+            conn.executemany(insert_sql, batch)
+            conn.commit()
+        except Exception as exc:
+            # the atomic replace's rollback — a failed INSERT never
+            # leaves the post-DELETE/pre-INSERT state standing.
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            return {"status": "error", "table": table,
+                    "date": actual_date,
+                    "error": f"Insert failed after delete — rolled back: {exc}"}
         elapsed_insert = time.time() - t_insert
 
         total_rows = len(batch)

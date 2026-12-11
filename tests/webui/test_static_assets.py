@@ -213,10 +213,11 @@ def test_css_and_asset_versions():
     # GRID-SMOOTHNESS + TICKER round.
     # [v2.2.0.13] v=160 (JS) · v=163 (CSS) — the SIM-DEEPEN +
     # GOAL-TONES + SIM-WIDGET + REVIEW-5 round.
-    # [v2.2.1.1] v=162 (JS) · v=165 (CSS) — the EXTRA-REAL-DATA +
+    # [v2.2.1.2] v=163 (JS) · v=166 (CSS) — the EXTRA-COMPACT +
+    # (v2.2.1.1 was v=162/v=165 — the EXTRA-REAL-DATA +
     # EXTRA-TICKER-FAMILY + SIM-PER-ACCOUNT + REVIEW-6 round.
-    assert "app.js?v=162" in _BASE
-    assert "app.css?v=165" in _BASE
+    assert "app.js?v=163" in _BASE
+    assert "app.css?v=166" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -355,8 +356,8 @@ def test_css_vpill_shape_exists():
     assert ".v-pill {" in css
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
-    # [v2.2.1.1] the pins ride the CURRENT bumps (js v=162; css v=165)
-    assert "app.js?v=162" in base and "app.css?v=165" in base
+    # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
+    assert "app.js?v=163" in base and "app.css?v=166" in base
     assert "v1.28.6" in base
 
 
@@ -739,9 +740,9 @@ def test_v2016_client_fixes_present():
     # (1) the link rides the interceptor's own selector
     assert "data-nav-sub=\"red_flags\"" in src
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
-    # (2) the current asset-version pins ([v2.2.1.1] — js v=162;
-    # css v=165)
-    assert "app.js?v=162" in base and "app.css?v=165" in base
+    # (2) the current asset-version pins ([v2.2.1.2] — js v=163;
+    # css v=166)
+    assert "app.js?v=163" in base and "app.css?v=166" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1272,12 +1273,12 @@ def test_static_version_bumped():
     the Evolução's own charts, the proventos widgets' badge split, the
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d).
-    [v2.2.1.1] the pin rides the CURRENT bump — v=162 (the
-    SIM-DEEPEN + GOAL-TONES + SIM-WIDGET + REVIEW-5 round)."""
+    [v2.2.1.2] the pin rides the CURRENT bump — v=163 (the
+    EXTRA-COMPACT + SIM-FLOW + Z-DECEMBER + REVIEW-8 round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    # [v2.2.1.1] css rides v=165
-    assert "app.css?v=165" in base
-    assert "app.js?v=162" in base
+    # [v2.2.1.2] css rides v=166
+    assert "app.css?v=166" in base
+    assert "app.js?v=163" in base
     assert "?v=102" not in base
 
 
@@ -1900,14 +1901,14 @@ def test_v220_heat_null_and_warn_tint():
 
 
 def test_v220_the_cache_bust_bump():
-    """The pin rides the CURRENT bump — [v2.2.1.1] v=162 (the
-    SIM-DEEPEN + GOAL-TONES + SIM-WIDGET + REVIEW-5 round: the sim
-    selection/totals/live cadence, the Painel's sim card, the goal
-    tones, the review fences)."""
+    """The pin rides the CURRENT bump — [v2.2.1.2] v=163 (the
+    EXTRA-COMPACT + SIM-FLOW + Z-DECEMBER + REVIEW-8 round: the
+    Compras − Vendas totals read, the widget's every-scope selector,
+    the with-quote filter + sortable Extra tables, the Z month code)."""
     base = _BASE
-    # [v2.2.1.1] css rides v=165
-    assert 'app.css?v=165' in base
-    assert 'app.js?v=162' in base
+    # [v2.2.1.2] css rides v=166
+    assert 'app.css?v=166' in base
+    assert 'app.js?v=163' in base
 
 
 

@@ -145,7 +145,20 @@ def dashboard(request: Request):
 # [v2.2.1.0] The per-ticker capabilities memo — {ticker: (monotonic_ts,
 # caps)}; a tiny instance-level TTL cache so the tab bar's probes never
 # own the company-page request (5 minutes, cleared on every write).
-_CAPS_MEMO: dict[str, tuple[float, dict[str, bool]]] = {}
+# [v2.2.1.2] THE KEY GAINS THE DATA-ROOT SIGNATURE (openai — a
+# WEBUI_DATA_ROOT switch could serve the previous root's visibility for
+# up to five minutes; the sig rides the key AND the entry, so a root
+# switch re-probes immediately).
+_CAPS_MEMO: dict[str, tuple[float, str, dict[str, bool]]] = {}
+
+
+def _caps_sig() -> str:
+    """The memo's data-root signature (an unreadable root answers "")."""
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        return str(resolve_data_root()[0])
+    except Exception:
+        return ""
 
 
 def _company_caps(ticker: str) -> dict[str, bool]:
@@ -164,9 +177,10 @@ def _company_caps(ticker: str) -> dict[str, bool]:
     import time as _time
     tk = (ticker or "").strip().upper()
     now = _time.monotonic()
+    sig = _caps_sig()
     hit = _CAPS_MEMO.get(tk)
-    if hit and now - hit[0] < 300:
-        return hit[1]
+    if hit and now - hit[0] < 300 and hit[1] == sig:
+        return hit[2]
     caps = {"has_proventos": False, "has_options": False,
             "has_extra": False}
     try:
@@ -227,7 +241,7 @@ def _company_caps(ticker: str) -> dict[str, bool]:
         caps["has_extra"] = True
     if len(_CAPS_MEMO) >= 64:
         _CAPS_MEMO.clear()
-    _CAPS_MEMO[tk] = (now, caps)
+    _CAPS_MEMO[tk] = (now, sig, caps)
     return caps
 
 

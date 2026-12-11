@@ -47,6 +47,7 @@ test_colors_registry.py asserts both sides stay identical (anti-drift).
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 # ── Insiders: Tipo_Cargo (moved verbatim from webui/services/insiders.py) ──
@@ -394,6 +395,72 @@ def isin_type_color(isin: Any) -> str:
     if hit:
         return hit
     return _fallback_color(str(isin or "").strip().upper())
+
+
+def isin_type_color_known(isin: Any) -> "str | None":
+    """[v2.2.1.2] The CALM variant — a color ONLY when the ISIN carries a
+    KNOWN type code (ACNOR/ACNPR/…/BDR/CTF/PA). The plain fallback above
+    hashes the WHOLE ISIN, so the extra families' codes (a future's
+    BRABEV380038, a receipt's BRABCBR21PR7, a right's BRBBDCD14OR9, a
+    warrant's BRAZEVN01M14) each painted a DIFFERENT bright hue — a
+    random rainbow the user's report called "strange for all extra
+    pages". An unknown type now answers None: the caller renders the
+    plain mono text, and the color stays meaningful (a known type
+    paints; nothing else does)."""
+    return ISIN_TYPE_COLORS.get(isin_type(isin)) or None
+
+
+# the stock-future ticker shape (the [v2.2.1.2] vocab-side twin — the
+# month-code table includes Z: December, the B3's own listing:
+# F G H J K M N Q U V X Z).
+_FUT_SHAPE_V2 = re.compile(
+    r"^[A-Z]{3,6}[A-Z][FGHJKMNQUVXZ]\d{2}$")
+
+
+def issuer_root_of(ticker: Any) -> str:
+    """[v2.2.1.2] The ISSUER root of an instrument ticker — strips the
+    trailing digits AND the market-suffix letters (the odd-lot F, the
+    block-lot M/Q, the direito D, the receipt E) that sit right after
+    a digit: ABEVOQ26 → ABEV · AGXY3M → AGXY · BBDC1F → BBDC · GFSA15F
+    → GFSA. A stock-future's own shape (ROOT + class-letter + month +
+    YY — ABEVOQ26) carries the class letter BEFORE the month code, so
+    the plain digit-strip alone would keep 'ABEVO'; the shape rule
+    takes the whole last-4 block off (tk[:-4] = ABEV)."""
+    t = (ticker or "").strip().upper()
+    if not t:
+        return ""
+    # the stock-future shape: ROOT + ONE class letter + month + YY —
+    # the issuer root is everything except the last 4 characters.
+    if _FUT_SHAPE_V2.match(t):
+        return t[:-4]
+    t = t.rstrip("0123456789")
+    # one market-suffix letter sitting right after a digit
+    while len(t) > 1 and t[-1] in "FMQDE" and t[-2].isdigit():
+        t = t[:-1].rstrip("0123456789")
+    return t
+
+
+def issuer_root_color(ticker: Any) -> str:
+    """[v2.2.1.2] ONE HUE PER ISSUER FAMILY — the extra families'
+    tickers (futures with month codes, odd-lot/block-lot suffixes) had
+    no vocabulary suffix to paint, so the fallback hashed the WHOLE
+    ticker and every row read a different bright hue. The root keys the
+    color now: ABEVOQ26 · ABEVOU26 · ABEV3 all wear AMBEV's one hue, so
+    a family reads as a family (the hash stays stable per issuer)."""
+    root = issuer_root_of(ticker)
+    if not root:
+        return _fallback_color(str(ticker or "").strip().upper())
+    return _fallback_color(root)
+
+
+def ticker_suffix_color_known(ticker: Any) -> "str | None":
+    """[v2.2.1.2] The CALM ticker variant — a color ONLY when the
+    ticker's numeric suffix is a KNOWN class (3=ON · 4=PN · 11=unit ·
+    BDR 31-39 …); AZEV3 paints the ON hue, AZEV11 the unit hue, and a
+    root without a known suffix answers None (the caller renders the
+    neutral text — never the whole-ticker hash rainbow)."""
+    key = ticker_suffix(ticker)
+    return TICKER_SUFFIX_COLORS.get(key) or None
 
 
 def isin_type_label(isin: Any) -> str:

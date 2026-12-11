@@ -3340,6 +3340,13 @@ class TestV21155StarCards:
         assert card["tickers"] == ["PETR4", "VALE3"]
         # the honest empty names the door
         assert "Carteira" in card["empty"]
+        # [v2.2.1.2] THE USER MAP — every account rides with its
+        # owner's id + name and the users list rides with it (the
+        # widget's selector names WHOSE account each option is and
+        # offers the user:{id} scopes the Carteira saves under).
+        assert card["users"], "the payload carries the users list"
+        assert card["accounts"][0]["user_id"]
+        assert "user_name" in card["accounts"][0]
 
     def test_sim_card_empty_without_a_book(self, tmp_path, monkeypatch):
         from tests.webui.conftest import _isolated_settings

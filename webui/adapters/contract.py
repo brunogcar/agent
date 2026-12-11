@@ -136,20 +136,27 @@ def price_pill(price: float | int | None) -> dict[str, str] | None:
 
 
 def table_section(title: str, columns: list, rows: list[list[Any]],
-                  description: str = "", note: str = "") -> dict[str, Any]:
+                  description: str = "", note: str = "",
+                  sortable: bool = False) -> dict[str, Any]:
     """Table section. Cells are strings or {text, tooltip} dicts —
     [v1.28.3] or {text, tooltip?, price} for a MAIN-price cell
     (the price-range palette pill; see price_pill()) — [v2.0.7] or
     {text, chip} for a range-chip cell (valChipHtml's {bg, color,
     range}). A COLUMN entry can be a string or a {box, tooltip, text?}
     dict — the color-box header (a hex or a list of hexes rendered as a
-    gradient strip; the Ações Evolução "Distribuição por data" bands)."""
+    gradient strip; the Ações Evolução "Distribuição por data" bands).
+    [v2.2.1.2] sortable=True marks the table's headers val-sortable
+    (the user's ask: "make the tables sortable" — the generic
+    renderer + initValTableSort own the click/sort; the PT-BR
+    number/date parsers live there)."""
     out: dict[str, Any] = {"type": "table", "title": title,
                            "columns": columns, "rows": rows}
     if description:
         out["description"] = description
     if note:
         out["note"] = note
+    if sortable:
+        out["sortable"] = True
     return out
 
 

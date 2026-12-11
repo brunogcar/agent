@@ -81,10 +81,20 @@ _CLASS_SYMBOLS_MAX = 900
 # locked DB (the next process answers it again), and idempotent re-runs
 # change nothing.
 _STRIKE_MIGRATED: set[str] = set()
+# [v2.2.1.2] THE RETRY COOLDOWN (deepseek/openai — a permanently
+# locked DB made EVERY options query retry the write, each waiting
+# out SQLite's connection timeout): a failed attempt backs off 300s
+# per data root before trying again (a success still retires the
+# repair for the whole process).
+_STRIKE_MIGRATE_ATTEMPTED: dict[str, float] = {}
+_STRIKE_MIGRATE_COOLDOWN = 300.0
 
 
 def _migrate_strike_parsed() -> None:
-    """One-time per (process, data root) strike_parsed repair."""
+    """One-time per (process, data root) strike_parsed repair — a
+    failed attempt retries at most once per cooldown window (never
+    once per query)."""
+    import time as _time
     try:
         from data_sources._base.catalog import resolve_data_root
         key = str(resolve_data_root()[0])
@@ -92,6 +102,11 @@ def _migrate_strike_parsed() -> None:
         key = ""
     if key in _STRIKE_MIGRATED:
         return
+    now = _time.monotonic()
+    last = _STRIKE_MIGRATE_ATTEMPTED.get(key)
+    if last is not None and (now - last) < _STRIKE_MIGRATE_COOLDOWN:
+        return    # the cooldown — a locked DB no longer taxes every query
+    _STRIKE_MIGRATE_ATTEMPTED[key] = now
     try:
         conn = connect(read_only=False)
         try:
@@ -110,11 +125,12 @@ def _migrate_strike_parsed() -> None:
         # repair for the whole process when the FIRST attempt hit a
         # locked DB, and a long-running WebUI is exactly that process
         # — PETRL14 kept reading R$ 14,00 until a restart); a failed
-        # attempt retries on the next query, and the queries below
-        # keep answering the pre-migration values rather than failing
-        # the whole pane.
+        # attempt retries after the cooldown (never once per query),
+        # and the queries below keep answering the pre-migration
+        # values rather than failing the whole pane.
         return
     _STRIKE_MIGRATED.add(key)
+    _STRIKE_MIGRATE_ATTEMPTED.pop(key, None)
 
 
 def _class_symbols(root: str, class_ticker: str) -> "list[str] | None":

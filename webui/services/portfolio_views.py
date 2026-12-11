@@ -843,23 +843,28 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
             row["delta_br"] = _brl2(delta)
         return row
 
+    # [v2.2.1.2] THE COMPLETENESS SPLIT (openai — the old read gated
+    # the AFTER value on `complete = before_complete and
+    # after_complete`, so a book whose BEFORE side was incomplete hid
+    # an honestly computable AFTER value; each side wears its own flag
+    # and only the DELTA requires both).
     kpis = [
         _kpi_row("Patrimônio", _brl(before_value) if before_complete else "—",
-                 _brl(after_value) if complete else "—",
+                 _brl(after_value) if after_complete else "—",
                  "Valor de mercado das posições — o ativo simulado usa o "
                  "preço da simulação.",
                  after_value - before_value,
-                 before_complete and complete),
+                 before_complete and after_complete),
         _kpi_row("Custo (PM)", _brl(before_cost), _brl(after_cost),
                  "Quantidade × preço médio das posições abertas.",
                  after_cost - before_cost),
         _kpi_row("Lucro não realizado",
                  _brl(before_value - before_cost) if before_complete else "—",
-                 _brl(after_value - after_cost) if complete else "—",
+                 _brl(after_value - after_cost) if after_complete else "—",
                  "Patrimônio − custo.",
                  (after_value - after_cost)
                  - (before_value - before_cost),
-                 before_complete and complete),
+                 before_complete and after_complete),
         _kpi_row("Lucro realizado", _brl(before_realized),
                  _brl(after_realized),
                  "Vendas efetuadas acumuladas — a simulação adiciona o "
@@ -904,6 +909,12 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
             "delta_realized": round(delta_total, 2),
             "buys_br": _brl2(buys_total),
             "sells_br": _brl2(sells_total),
+            # [v2.2.1.2] THE COMPRAS − VENDAS READ (the user's ask:
+            # "instead of Σ Δ Lucro realizado i want the difference
+            # between compras e vendas") — the operations' own net flow
+            # (173.100 − 160.560 = R$ 12.540 on the user's own example).
+            "flow_br": _brl2(buys_total - sells_total),
+            "flow": round(buys_total - sells_total, 2),
         },
         "auto_tickers": sorted(set(auto_priced)),
         "complete": complete,

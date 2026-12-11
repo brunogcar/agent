@@ -3008,6 +3008,34 @@ a.subtab-btn.active .tk-extra-count {
   border-color: var(--color-accent);
   color: var(--color-accent);
 }
+/* [v2.2.1.2] 🏷️ Ticker → Extra — the with-quote filter's own toggle
+   (the header row's right-side chip: "Só com negócio" ↔ "Mostrar
+   todos") and the MAIN-ticker chips after the Empresa cell (the
+   company's own tickers — ABEVOQ26's row links ABEV3; ITUB carries
+   ITUB3 · ITUB4). */
+.tk-extra-filter {
+  font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  white-space: nowrap;
+}
+.cart-sec-head .tk-extra-filter { margin-left: auto; }
+.tk-extra-mains a {
+  display: inline-block; margin-left: 4px; padding: 0 5px;
+  border-radius: 999px; font-size: 10px; font-weight: 700;
+  line-height: 15px; text-decoration: none;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-inset, rgba(127, 127, 127, 0.12));
+  color: var(--color-accent);
+}
+.tk-extra-mains a:hover { border-color: var(--color-accent); }
+/* [v2.2.1.2] the sim widget's STALE badge — the rows changed in the
+   Carteira after the result was saved (the saved numbers stay, but
+   they read as desatualizado, never as fresh). */
+.cart-sim-stale {
+  color: var(--color-warn, #b45309);
+  font-weight: 600;
+  margin: 4px 0 0;
+}
+[data-hs-stale] { opacity: 0.75; }
 .ticker-set-name {
   font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
   color: var(--color-text-sec); text-transform: uppercase;

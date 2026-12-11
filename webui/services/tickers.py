@@ -82,7 +82,10 @@ from skills.ddm.dividends.helpers import is_bdr as _is_bdr
 # company page's Instrumento B3 pills ride — skills/_colors/vocab.py,
 # ONE home, the anti-drift rule).
 from skills._colors.vocab import (
-    isin_type_color as _isin_color,
+    # [v2.2.1.2] THE CALM VARIANT — an ISIN paints only when its type
+    # code is known (the whole-ISIN hash painted a random rainbow on
+    # every extra family — the user's "strange" report).
+    isin_type_color_known as _isin_color,
     mkt_name_color as _mkt_color,
     scty_ctgy_color as _ctgy_color,
     sgmt_name_color as _sgmt_color,
@@ -488,8 +491,8 @@ class TickersService:
         generic section contract.
         """
         from webui.services.extra import (
-            _FUT_SHAPE, _money_br, _norm_root, _trades_latest,
-            _trading_window,
+            _FUT_SHAPE, _iso2br, _money_br, _norm_root, _root_color,
+            _trading_end, _trading_start, _trades_latest,
         )
         sub_id = sub if sub in self._EXTRA_SUBS else "stock_futures"
         meta = self._EXTRA_SUBS[sub_id]
@@ -540,10 +543,18 @@ class TickersService:
             # insert; the user's "500 instrumentos" was the LIMIT
             # riding the inflation), then one Python classification
             # answers all five pill badges (openai: no five scans).
+            # [v2.2.1.2] THE COMPOSITE GROUP KEY (openai #1/#8) —
+            # TckrSymb + SgmtNm + MktNm: a ticker carrying two
+            # segment/market rows keeps BOTH honest listings while
+            # identical duplicates still collapse (GROUP BY TckrSymb
+            # alone let SQLite pick arbitrary metadata).
+            grp_cols = [c for c in ("TckrSymb", "SgmtNm", "MktNm")
+                        if c in avail] or ["TckrSymb"]
+            grp = ", ".join(grp_cols)
             counts = {k: 0 for k in self._EXTRA_SUBS}
             for r in conn.execute(
                 "SELECT SctyCtgyNm, SgmtNm FROM instruments"
-                " GROUP BY TckrSymb"
+                f" GROUP BY {grp}"
             ).fetchall():
                 for k in _bucket_of(str(r[0] or "").strip().upper(),
                                     str(r[1] or "").strip().upper()):
@@ -569,7 +580,7 @@ class TickersService:
                                  else " AND ".join(conds))) if conds else ""
             raw = conn.execute(
                 "SELECT " + ", ".join(cols) + " FROM instruments" + wsql +
-                " GROUP BY TckrSymb", params).fetchall()
+                " GROUP BY " + grp, params).fetchall()
 
             # the company-name map — the futures rows carry an EMPTY
             # CrpnNm (the user's "Empresa —" report): every named row of
@@ -579,27 +590,63 @@ class TickersService:
             for r in conn.execute(
                 "SELECT TckrSymb, CrpnNm FROM instruments"
                 " WHERE CrpnNm IS NOT NULL AND TRIM(CrpnNm) != ''"
-                " GROUP BY TckrSymb"
+                " GROUP BY TckrSymb, SgmtNm, MktNm"
             ).fetchall():
                 root = _norm_root(str(r[0] or ""))
                 if root and len(root) >= 4 and root not in name_by_root:
                     name_by_root[root] = str(r[1] or "").strip()
 
-            def _issuer_name(d: dict) -> str:
-                nm = str(d.get("CrpnNm") or "").strip()
-                if nm:
-                    return nm
+            # [v2.2.1.2] THE MAIN-TICKER MAP (the user's ask: "after
+            # Empresa we should try to link to the real company MAIN
+            # Ticker not just the TckrSymb for that security — for
+            # ABEVO its ABEV3, for ITUB its ITUB3 and ITUB4, for KLBNI
+            # its KLBN3, KLBN4 and KLBN11") — one pass over the
+            # share-like universe builds issuer-root → the company's
+            # own listed tickers (ON/PN/UNIT/FUNDS/BDR, ordered by the
+            # numeric suffix: 3, 4, 11 …; ABCB10F-style suffixed rows
+            # are NOT mains, a rights BBDC1 is NOT a main).
+            mains_by_root: dict[str, list[str]] = {}
+            main_ctgy = {"SHARES", "COMMON EQUITIES", "UNIT", "FUNDS",
+                         "BDR"}
+            for r in conn.execute(
+                "SELECT TckrSymb, SctyCtgyNm FROM instruments"
+                " GROUP BY TckrSymb, SctyCtgyNm"
+            ).fetchall():
+                tk = str(r[0] or "").strip().upper()
+                if str(r[1] or "").strip().upper() not in main_ctgy \
+                        or not tk:
+                    continue
+                root = _norm_root(tk)
+                if not root or len(root) < 3:
+                    continue
+                rest = tk[len(root):]
+                if not rest or not rest.isdigit():
+                    continue    # ABCB10F (suffix letter) is not a main
+                lst = mains_by_root.setdefault(root, [])
+                if tk not in lst:
+                    lst.append(tk)
+            for root, lst in mains_by_root.items():
+                lst.sort(key=lambda t: (int(t[len(root):]), t))
+
+            def _issuer_root(d: dict) -> str:
+                """The row's ISSUER root — a stock-future's own shape
+                (ABEVOQ26 → ABEV — the class letter sits before the
+                month code, so a plain strip would keep ABEVO), else
+                the underlying's/Asst's/ticker's own root."""
                 tk = str(d.get("TckrSymb") or "").strip().upper()
+                if tk and _FUT_SHAPE.match(tk):
+                    return tk[:-4]
                 und = str(d.get("UndrlygTckrSymb1") or "").strip() or \
                     str(d.get("Asst") or "").strip()
                 root = _norm_root(und) if und else ""
-                # a stock-future's own shape names its root (ROOT +
-                # type-letter + month-code + YY — ABEVOQ26 → ABEV)
-                if root not in name_by_root and tk and \
-                        _FUT_SHAPE.match(tk):
-                    root = tk[:-4]
-                if not root:
-                    root = _norm_root(tk)
+                if root in name_by_root or root in mains_by_root:
+                    return root
+                return root or _norm_root(tk)
+
+            def _issuer_name(d: dict, root: str) -> str:
+                nm = str(d.get("CrpnNm") or "").strip()
+                if nm:
+                    return nm
                 return name_by_root.get(root, "")
 
             # [v2.2.1.1] the daily market read — ONE trades.db pass for
@@ -613,7 +660,8 @@ class TickersService:
             companies: set[str] = set()
             out_rows = []
             for d in rows_d:
-                name = _issuer_name(d)
+                root = _issuer_root(d)
+                name = _issuer_name(d, root)
                 tk = str(d.get("TckrSymb") or "—")
                 companies.add(name or tk)
                 tr = trades.get(tk) or {}
@@ -621,6 +669,17 @@ class TickersService:
                 xpr = str(d.get("XprtnDt") or "").strip()
                 if len(xpr) == 10 and xpr[4] == "-" and xpr[7] == "-":
                     xpr = xpr[8:10] + "/" + xpr[5:7] + "/" + xpr[:4]
+                # [v2.2.1.2] the MAIN tickers of this row's issuer —
+                # ABEVOQ26's Empresa links ABEV3 (the user's own
+                # examples: ITUB → ITUB3+ITUB4 · KLBNI → KLBN3/4/11);
+                # a BDR's main is its own 3x ticker (AURA → AURA33).
+                mains = mains_by_root.get(root) or []
+                # [v2.2.1.2] the session read — the pregão date + the
+                # block-lot's via provenance ride the payload (the
+                # client tooltips them: a stale trades.db must not
+                # read as today, a lot's borrowed quote must not read
+                # as its own negócio).
+                ses_d = str(tr.get("_d") or "")[:10]
                 out_rows.append({
                     "ticker": tk,
                     "name": name or "—",
@@ -638,9 +697,12 @@ class TickersService:
                     "opt_style": d.get("OptnStyle") or "—",
                     "opt_type": d.get("OptnTp") or "—",
                     "isin": str(d.get("ISIN") or "").strip() or "—",
-                    # the trading window (TradgStartDt → TradgEndDt — the
-                    # user's "important columns" listing)
-                    "trading": _trading_window(d),
+                    # [v2.2.1.2] NEGOCIAÇÃO SPLIT (the user's ask: "split
+                    # Negociação into start and end columns instead of
+                    # both in negociação") — Início/Fim on their own, the
+                    # 31/12/9999 sentinel wearing the honest '—'.
+                    "trading_start": _trading_start(d),
+                    "trading_end": _trading_end(d),
                     # the trades.db daily read
                     "last_br": (fmt_num(last, decimals=2)
                                 if last is not None else "—"),
@@ -650,16 +712,33 @@ class TickersService:
                                 (-1 if (osc or 0) < 0 else 0)),
                     "vol_br": (fmt_num(tr.get("vol"), decimals=0)
                                if tr.get("vol") is not None else "—"),
+                    # [v2.2.1.2] the with-quote FILTER'S OWN KEYS (the
+                    # user's ask: "i think we should only display if the
+                    # entries that has data in Último / Osc. / Vol. (R$)
+                    # columns - but also say total of entries") — an OWN
+                    # quote counts (a via fallback — the ativo-objeto's
+                    # price on a block lot — does NOT: the filter keeps
+                    # the honest read).
+                    "has_own_quote": bool(tr) and not tr.get("via"),
+                    "quote_via": bool(tr.get("via")),
+                    "session_br": _iso2br(ses_d),
                     # [v2.2.1.1] the vocabulary color pills (the user's
                     # ask: "apply color scheme to Segmento and Mercado /
                     # make new column with ISIN - apply color scheme") —
                     # the same palette homes the Busca pane rides
                     # (skills/_colors/vocab.py — ONE definition).
+                    # [v2.2.1.2] THE CALM VARIANTS — isin/ticker paint
+                    # ONLY when the vocabulary really owns the value
+                    # (the user's report: "solor scheme for Ticker and
+                    # ISIN are strange for all extra pages"); the ticker
+                    # pill keys the ISSUER ROOT (one hue per family).
                     "sgmt_color": _sgmt_color(d.get("SgmtNm")),
                     "mkt_color": _mkt_color(d.get("MktNm")),
                     "isin_color": _isin_color(d.get("ISIN")
-                                             if str(d.get("ISIN") or
-                                                    "").strip() else None),
+                                              if str(d.get("ISIN") or
+                                                     "").strip() else None),
+                    "root_color": _root_color(tk),
+                    "mains": mains,
                     # the price-range palette on the MAIN price (the
                     # same {pill, text, range} the Ações Última rides)
                     "last_pill": _pill(last),
@@ -670,6 +749,10 @@ class TickersService:
             out["rows"] = out_rows[:SHOWN_CAP]
             out["shown"] = len(out["rows"])
             out["companies"] = len(companies)
+            # [v2.2.1.2] the quoted count rides the payload (the
+            # client's own filter badge: "N com negócio de M")
+            out["quoted"] = sum(1 for r in out["rows"]
+                                if r.get("has_own_quote"))
             return out
         except Exception as e:
             out["status"] = "error"

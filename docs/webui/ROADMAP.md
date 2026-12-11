@@ -403,6 +403,100 @@ the simulation")
   price), a visible staleness marker when a cadence tick fails, and
   the two-surface cadence arbitration.
 
+## 🧮 [v2.2.1.2] REVIEW-8 — the v2.2.1.1 review round (deepseek + openai)
+
+The v2.2.1.1 review round (on 495856fa) confirmed the full-snapshot
+repair and the per-account store, and named the gaps. Shipped in
+v2.2.1.2: the December **Z** month code (the user's own B3 table —
+`ABEVOZ26` failed the fence), the futures fence's exact-root
+**remainder** (a PETROOQ26 rode issuer PETR on the raw startswith),
+the D/E suffixes in `_norm_root` (a rights ticker's own `D` —
+`PETR4D` — never normalized), the currency thousands rule
+(`"1.234"` → 1234 — the numeric-first parse read it 1.234), the
+**atomic** full-snapshot replace (a Final non-empty file required
+before any DELETE; DELETE+INSERT in ONE transaction with rollback),
+the scan-memo freshness (TTL 300s + the instruments mtime — a sync
+re-answers, never waits a restart), the `_CAPS_MEMO` data-root
+signature, the strike-migration retry **cooldown** (a locked DB no
+longer taxes every options query), the composite GROUP key
+(TckrSymb+SgmtNm+MktNm — a ticker with two honest listings keeps
+both), the trades read moved into SQL (MAX(RptDt) join) + the
+block-lot **via** fallback (the ativo-objeto's price, tooltiped as
+such) + the pregão date on every quote, the subscriptions issuer-root
+fence + the **ISIN-family fallback** (the user's vanished BBDC
+histórico — events keyed by their class ISINs answer when the ticker
+path finds nothing), and the sim-store integrity set (the rows
+fingerprint + the desatualizado badge, the result schema fence, the
+request-time rows snapshot, the 20-cap at the ➕, the cross-tab
+storage reload, the migration that preserves both v1 sets, and the
+before/after completeness split). Still open:
+
+### The company-pages calculation backlog (carried — unchanged P1s)
+- `[mercado]` **Class-aware market cap** — the `market_cap_at` engine
+  (ON×total understates PETR4 ~4,4%); ship FIRST (every multiple
+  inherits the error; the canonical-snapshot fix would standardize
+  the wrong number if it lands before this).
+- `[mercado]` **The unreachable B3 `company_info` share fallback** —
+  `shares_at()` returns None on an empty CNPJ before the
+  ticker-keyed fallback (a fresh install blanks LPA/VPA/P-L).
+- `[mercado]` **The canonical valuation snapshot** — one price basis per
+  response ({price, price_source, price_date, shares_date,
+  market_cap, enterprise_value}); the header, the manual ratios and
+  the registry each own a price path today.
+- `[mercado]` **Proventos × DPA unification** — data com/ex, the
+  split-adjusted DPA, UNIT ON+PN aggregation, the gross-vs-net JCP
+  labels, and the TTM date-basis choice (last_date_prior vs payment
+  — one documented canonical DPA).
+- `[mercado]` **DCF split** — normalized FCF as the headline + the
+  sensitivity Base (one number), TTM as the labeled fallback.
+- `[mercado]` **Bank/FII/BDR policies** + **the DFP currency guard**
+  (MOEDA/ESCALA_MOEDA persisted but never read — the prerequisite for
+  any BDR fundamentals).
+
+### The Extra surfaces' next layer (carried — the reads above are
+still the next layer; the catalog + trades.db join now works)
+- `[extra]` **Stock Future — the market read beyond the catalog**: the
+  roll calendar (maturity × Último), volume/OI rankings (trades.db
+  daily + the derivatives.db open-position table), and basis vs spot
+  (future − spot, annualized; honest "—" when the spot close is
+  missing). The open interest needs the DerivativesOpenPosition
+  source (FinInstrmQty/TradQty are traded, not open).
+- `[extra]` **Rights — the theoretical value**: TERP = (P + r·S)/(1+r)
+  and V_right = (P − S)/(1+r) off the subscriptions table's own
+  ratio/price (a REFERENCE read, labeled as such — the r× factor
+  distinction the review named), the deadline countdown, and the
+  arbitrage vs the underlying.
+- `[extra]` **Receipts — the conversion read** (the ratio is
+  mandatory; a missing ratio reads "—", never an assumed 1:1) ·
+  **Warrants — moneyness** (spot − strike, intrinsic vs market, the
+  premium over intrinsic; the conversion multiplier first).
+- `[extra]` **The instrument-family registry** — the SctyCtgyNm
+  taxonomy as ONE registry (22 categories; TERM/BDI-26 and the RENDA
+  FIXA family are the real gaps; OPTION ON INDEX belongs to Opções;
+  FX/forward families belong to a market-wide derivatives area).
+- `[tickers]` **The Extra family's ranking cards** — próximos
+  vencimentos, maior volume, maior OI (once the OI read lands).
+
+### The simulator's evolution (carried — the integrity set shipped;
+these remain)
+- `[sim]` **Transaction costs** — an optional execution-cost profile
+  (corretagem, emolumentos, ISS, spread/slippage, day-trade vs
+  swing); keep the fee-free read as the default comparison.
+- `[sim]` **Cash balance + the honest Patrimônio** — rename (Valor das
+  posições) or carry opening cash through buys/sells (caixa antes →
+  depois, alocação, capital comprometido).
+- `[sim]` **Short-covering breakdown** — a covering buy over a short
+  shows qty_closed + realized-on-cover vs qty_opened.
+- `[sim]` **Date-aware prices** — a reference date/session per run +
+  the provenance label (ao vivo · último fechamento · informado).
+- `[sim]` **Per-row notes** + **the shareable link** (the URL encodes
+  only the hypothetical trades) · **Scenario comparison** (A/B
+  against the same snapshot) · **multi-day timelines** (the separate
+  sequence engine).
+- `[sim]` **The two-surface cadence arbitration** — the cross-tab
+  store reload shipped; the single-cadence arbitration (one timer per
+  store slot, not per surface) remains.
+
 ## 🚫 Deferred / Out of Scope
 
 - **User authentication / multi-user** — the WebUI is a local

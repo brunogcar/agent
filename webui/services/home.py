@@ -4180,6 +4180,7 @@ class HomeService:
             "items": [],
             "tickers": [],
             "accounts": [],
+            "users": [],
         }
         try:
             from webui.services.portfolio import portfolio_service
@@ -4195,8 +4196,18 @@ class HomeService:
             # held tickers, so the client's account select rebuilds the
             # ativo options per scope (the ⭐ starred/shared accounts
             # first, the widget's own contract).
+            # [v2.2.1.2] THE USER MAP (the user's report: "i see
+            # another user, that i have not ⭐ any wallet" — the widget's
+            # account selector must name WHOSE account each option is
+            # and offer the USER scopes the Carteira's simulator saves
+            # under): every account rides with its owner's id + name,
+            # and the users list rides with it (the client renders
+            # "usuário · conta" options and the user:{id} slots).
+            users_by_id = {str(u.get("id")): u for u in snap["users"]}
             held: set[str] = set()
             accounts_out: list[dict[str, Any]] = []
+            users_out: list[dict[str, Any]] = []
+            seen_users: set[str] = set()
             for acc in snap["accounts"]:
                 acc_txs = [t for t in snap["txs"]
                            if t.get("account_id") == acc["id"]]
@@ -4208,16 +4219,25 @@ class HomeService:
                     str(tk).strip().upper()
                     for tk, pos in raw.items()
                     if abs(pos.get("qty", 0.0)) > 1e-9)
+                uid = str(acc.get("user_id") or "")
+                usr = users_by_id.get(uid) or {}
                 accounts_out.append({
                     "id": acc["id"], "name": acc["name"],
+                    "user_id": uid,
+                    "user_name": str(usr.get("name") or ""),
                     "watch": bool(acc.get("watch")),
                     "tickers": acc_held,
                 })
+                if uid and uid not in seen_users:
+                    seen_users.add(uid)
+                    users_out.append({"id": uid,
+                                      "name": str(usr.get("name") or "")})
                 held.update(acc_held)
             # the ⭐ shared accounts first (the select reads them at
             # the top — the widget is FOR them, the user's words).
             accounts_out.sort(key=lambda a: (not a["watch"], a["name"]))
             card["accounts"] = accounts_out
+            card["users"] = sorted(users_out, key=lambda u: u["name"])
             card["tickers"] = sorted(held)
             if not held:
                 card["empty"] = ("Posição zerada — o simulador acende "

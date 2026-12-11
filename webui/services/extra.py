@@ -100,11 +100,21 @@ from webui.services._fmt import fmt_date as _fmt_date, fmt_num as _fmt_num
 from data_sources.b3.api.catalog import connect as _instruments_connect
 
 # ── the vocabulary palette homes (ONE definition, no forked colors —
-#    the company page's Instrumento B3 pills ride the same source) ──────────
+#    the company page's Instrumento B3 pills ride the same source) ──
+# [v2.2.1.2] THE CALM VARIANTS — the plain isin_type_color hashed the
+#    WHOLE ISIN on an unknown type, so every extra family's code (a
+#    future's BRABEV380038, a receipt's BRABCBR21PR7 …) painted a
+#    different bright hue — the random rainbow the user's report
+#    called "strange for all extra pages". The KNOWN variants answer a
+#    color only when the vocabulary really owns the value (else None
+#    → the neutral mono text); the ticker pills key the ISSUER ROOT
+#    (one hue per family — ABEVOQ26 and ABEV3 read as AMBEV).
 from skills._colors.vocab import (
-    isin_type_color as _isin_color,
+    isin_type_color_known as _isin_color,
+    issuer_root_color as _root_color,
     mkt_name_color as _mkt_color,
     sgmt_name_color as _sgmt_color,
+    ticker_suffix_color_known as _suffix_color,
 )
 
 
@@ -148,7 +158,16 @@ _WANT_COLS = ("TckrSymb", "CrpnNm", "UndrlygTckrSymb1", "Asst", "ISIN",
 # (ABEVOQ26 · ABEVOU26 · ABEVOV26 — the user's real examples). The
 # month-code fence keeps a PETRAB1-style foreign root OUT (B is not a
 # month code and the year is 2 digits — deepseek #7's exact probe).
-_FUT_SHAPE = re.compile(r"^[A-Z]{3,6}[A-Z][FGHJKMNQUVX]\d{2}$")
+# [v2.2.1.2] Z JOINS THE SET — the user's own B3 table ("Janeiro F …
+# Dezembro Z"): the v2.2.1.1 set omitted December, so a legitimate
+# ABEVOZ26 failed the fence (openai's find).
+_FUT_SHAPE = re.compile(r"^[A-Z]{3,6}[A-Z][FGHJKMNQUVXZ]\d{2}$")
+# [v2.2.1.2] THE EXACT-ROOT REMAINDER — ONE class letter + month + YY
+# after the KNOWN root (deepseek #2/openai: `startswith` alone let a
+# PETROQ26 ride issuer PETR — a prefix is discovery, never ownership;
+# the remainder test accepts PETR+O+Q+26 (Petrobras' own ON future)
+# and rejects a two-letter drift — PETRRQ26 is not PETR's).
+_FUT_REST = re.compile(r"^[A-Z][FGHJKMNQUVXZ]\d{2}$")
 
 
 def _root_of(ticker: str) -> str:
@@ -168,11 +187,19 @@ def _norm_root(ticker: str) -> str:
     families carry (the odd-lot F: BBDC1F → BBDC · the block-lot
     M/Q: AGXY3M → AGXY · GFSA15F → GFSA). The plain digit strip alone
     left BBDC1F's root as BBDC1F (a trailing letter stops the strip —
-    the whole Extra family mis-bucketed before)."""
+    the whole Extra family mis-bucketed before).
+    [v2.2.1.2] D (direito — a rights ticker's own suffix) and E join
+    the strip set (deepseek #1: PETR4D's root stayed PETR4D, so the
+    fence threw the very row the Rights subtab exists to serve).
+    [v2.2.1.2] the stock-future SHAPE takes its own root (ABEVOQ26 →
+    ABEV — the class letter sits before the month code; a plain strip
+    would keep ABEVO)."""
     t = (ticker or "").strip().upper()
+    if _FUT_SHAPE.match(t):
+        return t[:-4]
     t = t.rstrip("0123456789")
-    # one market-suffix letter (F/M/Q) sitting right after a digit
-    while len(t) > 1 and t[-1] in "FMQ" and len(t) > 1 and t[-2].isdigit():
+    # one market-suffix letter (F/M/Q/D/E) sitting right after a digit
+    while len(t) > 1 and t[-1] in "FMQDE" and len(t) > 1 and t[-2].isdigit():
         t = t[:-1].rstrip("0123456789")
     return t
 
@@ -183,7 +210,12 @@ def _row_in_root(r: dict[str, Any], root: str) -> bool:
     roots?"): the row belongs to the issuer when the issuer's root
     really owns the ticker, the underlying, the Asst, or (the futures'
     own shape) the ROOT+month-code ticker. A 4-letter prefix alone is
-    discovery, never ownership."""
+    discovery, never ownership.
+    [v2.2.1.2] THE EXACT-ROOT REMAINDER — the old branch kept the raw
+    `tk.startswith(root)`, so a PETROQ26 (a foreign 5-letter root's
+    own future) rode issuer PETR: the remainder after the KNOWN root
+    must be EXACTLY one class letter + month code + YY (PETR + OQ26 ✓
+    — Petrobras' own ON future; PETR + ROQ26 ✗ — a two-letter drift)."""
     if not root:
         return False
     for col in ("TckrSymb", "UndrlygTckrSymb1", "Asst"):
@@ -191,7 +223,8 @@ def _row_in_root(r: dict[str, Any], root: str) -> bool:
         if v and _norm_root(v) == root:
             return True
     tk = str(r.get("TckrSymb") or "").strip().upper()
-    if tk and _FUT_SHAPE.match(tk) and tk.startswith(root):
+    if tk and _FUT_SHAPE.match(tk) and _FUT_REST.match(tk[len(root):]) \
+            and tk[:len(root)] == root:
         return True
     return False
 
@@ -201,23 +234,33 @@ def _like(v: str | None) -> str:
 
 
 def _iso2br(v: Any) -> str:
-    """ISO 'YYYY-MM-DD' → dd/mm/yyyy (pass-through otherwise)."""
-    s = str(v or "").strip()
+    """ISO 'YYYY-MM-DD' → dd/mm/yyyy (pass-through otherwise).
+    [v2.2.1.2] a TIMESTAMP first loses its time half (deepseek #7 —
+    '2026-12-10T00:00:00' shipped raw because the length test
+    guarded the whole string; the date slice owns the parse)."""
+    s = str(v or "").strip()[:10]
     if len(s) == 10 and s[4] == "-" and s[7] == "-":
         try:
             return _dt.date(int(s[:4]), int(s[5:7]), int(s[8:10])) \
                 .strftime("%d/%m/%Y")
         except ValueError:
-            return s
-    return s
+            return str(v or "").strip()
+    return str(v or "").strip()
 
 
-def _br_float(v: Any) -> float | None:
+def _br_float(v: Any, thousands: bool = False) -> float | None:
     """[v2.2.1.1] the shared BR-number parser — numeric-first (a
     sqlite float, an API number, a dot-decimal "26.00"), the
     comma-PT-BR string second ("1.234,56"). The old _money_br stripped
     the dots BEFORE parsing, so a plain "26.00" read 2600 — a 100×
-    exercise price (deepseek #2)."""
+    exercise price (deepseek #2).
+    [v2.2.1.2] THE THOUSANDS RULE (deepseek #4/openai) — a single dot
+    with EXACTLY three digits after it and a non-empty integer part
+    ("1.234") reads as PT-BR thousands (1234), not 1.234: B3 prices
+    carry two decimals, so a 3-decimal dot on a CURRENCY field is a
+    thousands separator in disguise. Applied only when thousands=True
+    (_money_br — the currency fields); volumes/percentages keep the
+    plain numeric-first read (they can honestly carry 3 decimals)."""
     if v is None:
         return None
     if isinstance(v, (int, float)):
@@ -225,6 +268,14 @@ def _br_float(v: Any) -> float | None:
     s = str(v).strip()
     if not s:
         return None
+    # the CURRENCY thousands rule runs BEFORE the plain float parse
+    # (float("1.234") succeeds — the rule would never see it after)
+    if thousands:
+        parts = s.split(".")
+        if (len(parts) == 2 and parts[0].isdigit() and int(parts[0]) > 0
+                and len(parts[1]) == 3 and parts[1].isdigit()
+                and "," not in s):
+            return float(parts[0] + parts[1])   # "1.234" → 1234
     try:
         return float(s)
     except ValueError:
@@ -238,8 +289,10 @@ def _br_float(v: Any) -> float | None:
 def _money_br(v: Any) -> str:
     """B3 sends exercise prices as comma-decimal strings ('26,00') —
     and the file/sqlite read can also be a plain float (26.0) or a
-    dot-decimal ('26.00'): numeric-first (the _br_float rule)."""
-    n = _br_float(v)
+    dot-decimal ('26.00'): numeric-first (the _br_float rule) with
+    the [v2.2.1.2] CURRENCY thousands rule ('1.234' → 1234 — B3
+    prices carry two decimals, so a 3-decimal dot is thousands)."""
+    n = _br_float(v, thousands=True)
     if n is None:
         return "—" if v is None or str(v).strip() == "" else str(v)
     return "R$ " + _fmt_num(n, decimals=2)
@@ -265,7 +318,20 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
     columns TckrSymb and ISIN to link and MinPric MaxPric
     TradAvrgPric LastPric OscnPctg RefPric TradQty FinInstrmQty
     NtlFinVol". A missing/locked DB answers {} (every column reads
-    the honest '—', never a crash)."""
+    the honest '—', never a crash).
+
+    [v2.2.1.2] THREE REVIEW FENCES (deepseek #6 · openai #4):
+      · THE LATEST ROW MOVES INTO SQL — a MAX(RptDt) join per chunk
+        replaces the fetch-every-history-row-then-pick read (the cost
+        grew with the stored sessions, not the 500 shown).
+      · THE BLOCK-LOT FALLBACK — AGXY3M (a block lot) is its OWN
+        TckrSymb and often never trades in the consolidated tape;
+        when the exact ticker has no row, the BASE ticker's quote
+        answers marked "_via" (the UI tooltips it as the
+        ativo-objeto's price — never the lot's own negocio).
+      · THE SESSION DATE RIDES THE ENTRY ("_d") — a stale trades.db
+        must not read as today's session (the tooltip names the
+        pregão)."""
     out: dict[str, dict[str, Any]] = {}
     tks = sorted({str(t).strip().upper() for t in tickers if t})
     if not tks:
@@ -275,29 +341,53 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
         conn = _tr_connect("trades", read_only=True)
     except Exception:
         return out
+
+    def _read_chunk(chunk: list[str], via: bool) -> None:
+        ph = ",".join("?" * len(chunk))
+        rows = conn.execute(
+            "SELECT t.TckrSymb, t.RptDt, t.LastPric, t.OscnPctg,"
+            " t.NtlFinVol, t.TradQty FROM trades t"
+            " JOIN (SELECT TckrSymb, MAX(RptDt) mx FROM trades"
+            f"  WHERE TckrSymb IN ({ph}) GROUP BY TckrSymb) m"
+            " ON t.TckrSymb = m.TckrSymb AND t.RptDt = m.mx"
+            f" WHERE t.TckrSymb IN ({ph})", chunk + chunk).fetchall()
+        for r in rows:
+            tk = str(r[0] or "").strip().upper()
+            if not tk or tk in out:
+                continue
+            d = str(r[1] or "")
+            out[tk] = {
+                "_d": d,
+                "last": _br_float(r[2]),
+                "osc": _br_float(r[3]),
+                "vol": _br_float(r[4]),
+                "qty": _br_float(r[5]),
+                "via": via,
+            }
+
     try:
         for i in range(0, len(tks), 200):
-            chunk = tks[i:i + 200]
-            ph = ",".join("?" * len(chunk))
-            rows = conn.execute(
-                "SELECT TckrSymb, RptDt, LastPric, OscnPctg, NtlFinVol,"
-                " TradQty FROM trades"
-                f" WHERE TckrSymb IN ({ph})", chunk).fetchall()
-            for r in rows:
-                tk = str(r[0] or "").strip().upper()
-                if not tk:
-                    continue
-                d = str(r[1] or "")
-                prev = out.get(tk)
-                if prev and str(prev.get("_d") or "") >= d:
-                    continue     # keep the LATEST session per ticker
-                out[tk] = {
-                    "_d": d,
-                    "last": _br_float(r[2]),
-                    "osc": _br_float(r[3]),
-                    "vol": _br_float(r[4]),
-                    "qty": _br_float(r[5]),
-                }
+            _read_chunk(tks[i:i + 200], False)
+        # the block-lot fallback — the exact symbol missed: the BASE
+        # ticker (suffix F/M/Q stripped) answers with "via" marked
+        misses = [t for t in tks if t not in out]
+        bases = []
+        for t in misses:
+            b = t.rstrip("FMQ")
+            if b != t and b and b[-1].isdigit() and b not in out:
+                bases.append(b)
+        bases = sorted(set(bases) - {t for t in tks})
+        for i in range(0, len(bases), 200):
+            _read_chunk(bases[i:i + 200], True)
+        # map the via answers back onto the missing suffixed tickers
+        if bases:
+            for t in misses:
+                b = t.rstrip("FMQ")
+                hit = out.get(b)
+                if hit and hit.get("via") and not hit.get("_mapped"):
+                    out[t] = {**hit}
+                    out[t]["via"] = True
+                    out[t]["_mapped"] = True
     except Exception:
         return out
     finally:
@@ -308,22 +398,45 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _trading_window(r: dict[str, Any]) -> str:
-    """TradgStartDt → TradgEndDt as one compact 'Negociação' read."""
-    s, e = _iso2br(r.get("TradgStartDt")), _iso2br(r.get("TradgEndDt"))
-    if s == "—" or not s:
-        return e if e and e != "—" else "—"
-    if e == "—" or not e:
-        return s
-    return s + " → " + e
+# [v2.2.1.2] THE 9999/1900 SENTINELS — B3 records 'no date' as
+# 31/12/9999 (an open-ended trading window) and 'never' as 01/01/1900;
+# both read as the honest '—' (the user's ABCB10 row carried
+# '31/12/9999 → 31/12/9999' — meaningless as a window).
+_NO_DATE = {"31/12/9999", "01/01/1900"}
+
+
+def _trading_start(r: dict[str, Any]) -> str:
+    """[v2.2.1.2] TradgStartDt as its own read — the user's ask: 'split
+    Negociação into start and end columns instead of both in
+    negociação'."""
+    s = _iso2br(r.get("TradgStartDt"))
+    return "—" if (not s or s in _NO_DATE) else s
+
+
+def _trading_end(r: dict[str, Any]) -> str:
+    """[v2.2.1.2] TradgEndDt as its own read (31/12/9999 = '—', the
+    open-ended window)."""
+    s = _iso2br(r.get("TradgEndDt"))
+    return "—" if (not s or s in _NO_DATE) else s
 
 
 class ExtraService:
     """🧩 Extra tab — the non-common B3 instruments per company."""
 
+    # [v2.2.1.2] THE MEMO GAINS A FRESHNESS CONTRACT (openai #3 — the
+    # five-minute _CAPS_MEMO TTL guaranteed nothing: the service-side
+    # memo had NO TTL and NO sync invalidation, so a previously-empty
+    # company stayed empty until a process restart — and a cached
+    # db_ok=False outlived the DB becoming available). Every entry now
+    # carries (sig, monotonic_ts, the instruments DB's own mtime_ns,
+    # classified, db_ok, company): a TTL of 300s AND an mtime change
+    # (a fresh b3-api-instruments sync rewrites the file) both
+    # invalidate the memo — a sync completes, the next read re-answers.
+    _SCAN_TTL = 300.0
+
     def __init__(self) -> None:
-        # {root: (root_signature, classified, db_ok, company)} — a tiny
-        # INSTANCE
+        # {root: (root_signature, mono_ts, mtime_ns, classified, db_ok,
+        #         company)} — a tiny INSTANCE
         # memo (the registry's singleton shares it); the root key is the
         # v2.2.0.9 root-isolation rule (a WEBUI_DATA_ROOT switch must
         # never serve the previous root's probes). [v2.2.1.1] the memo
@@ -333,7 +446,19 @@ class ExtraService:
         # first 64 tickers forever) and the classified scan is shared
         # by the capability probe AND every subtab payload (one read,
         # five answers — openai Finding B's five-scans probe).
-        self._scan_memo: dict[str, tuple[str, dict[str, list], bool, str]] = {}
+        self._scan_memo: dict[str, tuple[str, float, int, dict[str, list], bool, str]] = {}
+
+    @staticmethod
+    def _instruments_mtime() -> int:
+        """The instruments DB file's own mtime (0 when unreadable) —
+        the memo's sync-triggered invalidation (a full-snapshot sync
+        rewrites the file; the stamp changes with it)."""
+        import os
+        try:
+            from data_sources.b3.api.catalog import db_path
+            return os.stat(db_path("instruments")).st_mtime_ns
+        except Exception:
+            return 0
 
 
     # ── the catalog read ───────────────────────────────────────────────
@@ -366,10 +491,18 @@ class ExtraService:
             if "Asst" in avail:
                 where.append("Asst LIKE ?")
                 params.append(root + "%")
+            # [v2.2.1.2] THE COMPOSITE GROUP KEY (openai #1/#8 — GROUP BY
+            # TckrSymb alone let SQLite choose ARBITRARY metadata for a
+            # ticker carrying two segment/market rows; TckrSymb + SgmtNm
+            # + MktNm keeps genuinely distinct listings — a ticker in
+            # the cash AND the block segment is TWO honest rows — while
+            # identical duplicates still collapse).
+            grp = ", ".join(c for c in ("TckrSymb", "SgmtNm", "MktNm")
+                            if c in avail) or "TckrSymb"
             rows = conn.execute(
                 "SELECT " + ", ".join(cols) + " FROM instruments"
                 " WHERE " + " OR ".join(where) +
-                " GROUP BY TckrSymb ORDER BY TckrSymb",
+                f" GROUP BY {grp} ORDER BY TckrSymb",
                 params).fetchall()
             out = [dict(zip(cols, r)) for r in rows]
             # the issuer-ownership fence (PETRAB1 never rides PETR4)
@@ -386,16 +519,22 @@ class ExtraService:
     def _classified(self, ticker: str) -> tuple[dict[str, list], bool, str]:
         """One scan, five buckets + the shared company-name fallback —
         the memoized read both capabilities() and every subtab ride.
-        Returns (buckets, db_ok, company_name)."""
+        Returns (buckets, db_ok, company_name).
+        [v2.2.1.2] the memo hit requires the data-root signature AND
+        the TTL AND an unchanged instruments mtime (openai #3 — a
+        fresh sync must re-answer, not wait for a restart)."""
         root = _root_of((ticker or "").strip().upper())
         try:
             from data_sources._base.catalog import resolve_data_root
             sig = str(resolve_data_root()[0])
         except Exception:
             sig = ""
+        import time as _time
+        now = _time.monotonic()
         hit = self._scan_memo.get(root)
-        if hit and hit[0] == sig:
-            return hit[1], hit[2], hit[3]
+        if hit and hit[0] == sig and (now - hit[1]) < self._SCAN_TTL \
+                and hit[2] == self._instruments_mtime():
+            return hit[3], hit[4], hit[5]
         rows, db_ok = self._rows_for_root(root)
         # the company-name fallback — the futures/receipts rows can
         # carry an empty CrpnNm while the SAME scan carries the
@@ -427,7 +566,8 @@ class ExtraService:
                     buckets[b["id"]].append(r)
         # the memo keeps the NEWEST entries (deepseek #4)
         self._scan_memo = dict(list(self._scan_memo.items())[-63:])
-        self._scan_memo[root] = (sig, buckets, db_ok, company)
+        self._scan_memo[root] = (sig, now, self._instruments_mtime(),
+                                 buckets, db_ok, company)
         return buckets, db_ok, company
 
     def _bucket_rows(self, ticker: str, bucket_id: str) -> list[dict]:
@@ -505,9 +645,16 @@ class ExtraService:
 
         sections: list[dict[str, Any]] = []
 
+        # [v2.2.1.2] NEGOCIAÇÃO SPLIT INTO ITS OWN COLUMNS (the user's
+        # ask: "split Negociação into start and end columns instead of
+        # both in negociação") — Início (TradgStartDt) and Fim
+        # (TradgEndDt) read on their own, the 31/12/9999 sentinel
+        # wearing the honest '—'. The table is SORTABLE (the user's
+        # ask: "make the tables sortable" — the generic renderer's own
+        # val-sortable headers ride initValTableSort).
         columns = ["Ticker", "Categoria", "Segmento", "Mercado",
                    "Exercício", "Vencimento", "Tipo", "Estilo",
-                   "Ativo-objeto", "ISIN", "Negociação",
+                   "Ativo-objeto", "ISIN", "Início", "Fim",
                    "Último", "Osc.", "Vol. (R$)", "Empresa"]
         trows = []
         for r in rows:
@@ -520,10 +667,27 @@ class ExtraService:
             nm = str(r.get("CrpnNm") or "").strip() or company or "—"
             last = tr.get("last")
             osc = tr.get("osc")
+            # [v2.2.1.2] the session read — the price's own pregão date
+            # and the block-lot's via provenance ride the tooltip (a
+            # stale trades.db must not read as today; a lot's borrowed
+            # underlying quote must not read as its own negócio).
+            ses_tip = ""
+            if tr:
+                d = _iso2br(str(tr.get("_d") or "")) \
+                    if str(tr.get("_d") or "")[:10].count("-") == 2 else ""
+                ses_tip = ("Pregão de " + d + " — a última sessão "
+                           "sincronizada da fonte b3-api-trades."
+                           if d else "") + \
+                          (" Preço do ATIVO-OBJETO (o lote não tem "
+                           "negócio próprio no pregão)."
+                           if tr.get("via") else "")
             row = [
-                {"text": tk,
-                 "tooltip": "A página deste instrumento (a categoria "
-                            "não-comum ainda não tem página própria)."},
+                # [v2.2.1.2] the ticker pill keys the ISSUER ROOT (one
+                # hue per family — ABEVOQ26 and ABEV3 read as AMBEV;
+                # the whole-ticker hash painted a rainbow before).
+                _pill(tk, _root_color(tk),
+                      "O emissor deste instrumento (a família "
+                      f"{_norm_root(tk)} pinta a cor)."),
                 str(r.get("SctyCtgyNm") or "—"),
                 _pill(str(r.get("SgmtNm") or "—"),
                       _sgmt_color(r.get("SgmtNm")),
@@ -538,18 +702,27 @@ class ExtraService:
                 str(r.get("OptnTp") or "—"),
                 str(r.get("OptnStyle") or "—"),
                 und,
+                # [v2.2.1.2] the ISIN paints ONLY when the type code is
+                # known (ACNOR/ACNPR/…/BDR/CTF — else the neutral mono
+                # text; the whole-ISIN hash rainbow is gone).
                 _pill(str(r.get("ISIN") or "—"),
                       _isin_color(r.get("ISIN")),
                       "ISIN — o código do instrumento (a paleta por tipo "
-                      "pinta o valor)."),
-                _trading_window(r),
+                      "pinta o valor quando o código carrega um tipo "
+                      "conhecido)."),
+                _trading_start(r),
+                _trading_end(r),
                 ({"text": _fmt_num(last, decimals=2),
-                  "price": _price_pill(last)} if last is not None else "—"),
+                  "price": _price_pill(last),
+                  "tooltip": ses_tip}
+                 if last is not None else "—"),
                 ({"text": _fmt_num(osc, decimals=2) + "%",
                   "cls": ("val-pos" if osc > 0 else
-                          "val-neg" if osc < 0 else "")}
+                          "val-neg" if osc < 0 else ""),
+                  "tooltip": ses_tip}
                  if osc is not None else "—"),
-                (_fmt_num(tr.get("vol"), decimals=0)
+                ({"text": _fmt_num(tr.get("vol"), decimals=0),
+                  "tooltip": ses_tip}
                  if tr.get("vol") is not None else "—"),
                 nm,
             ]
@@ -557,14 +730,16 @@ class ExtraService:
         if trows:
             sections.append(table_section(
                 "Instrumentos", columns, trows,
+                sortable=True,
                 note="Catálogo B3 (InstrumentsConsolidated) deduplicado "
-                     "por ticker — o ticker, o ativo-objeto ou o Asst "
-                     f"pertence à companhia ({tk}); Último · Osc. % · "
+                     "por ticker + segmento — o ticker, o ativo-objeto ou "
+                     "o Asst pertence à companhia "
+                     f"({tk}); Último · Osc. % · "
                      "Vol. R$ vêm do último pregão da fonte b3-api-trades "
                      "(trades.db) quando o instrumento negociou."))
         else:
             sections.append(table_section(
-                "Instrumentos", columns, [],
+                "Instrumentos", columns, [], sortable=True,
                 note=b["empty"]))
 
         # [v2.2.1.0] RIGHTS carries the subscriptions events — the B3
@@ -575,15 +750,19 @@ class ExtraService:
         # the rows deduplicate (the user's BBDC3 example showed every
         # event 3× — the share classes each carry the same event and
         # the plain root-LIKE read them all without naming which class).
+        # [v2.2.1.2] PERÍODO DE NEGOCIAÇÃO SPLIT INTO Início/Fim (the
+        # user's ask) and the ISIN emitido wears the type palette (the
+        # user's ask: "apply color scheme to ISIN").
         if bucket_id == "rights":
             sub_rows = self._subscriptions_for(tk)
             if sub_rows:
                 sections.append(table_section(
                     "Histórico de subscrições (B3)",
                     ["Classe", "Aprovado em", "Data com", "Proporção",
-                     "Preço/sub", "Prazo final", "Período de negociação",
-                     "ISIN emitido"],
+                     "Preço/sub", "Prazo final", "Neg. início",
+                     "Neg. fim", "ISIN emitido"],
                     sub_rows,
+                    sortable=True,
                     note="Eventos de subscrição da companhia — a tabela "
                          "subscriptions da fonte dividendos (B3); a "
                          "Classe é o ativo-objeto do evento (ON/PN/UNIT) "
@@ -599,6 +778,23 @@ class ExtraService:
                 "sections": sections}
 
     def _subscriptions_for(self, ticker: str) -> list[list[Any]]:
+        """[v2.2.1.2] THE HARDENED READ (the user's report: BBDC4's
+        Histórico vanished while AZEV4's shows — "this no longer shows
+        at the company table for that company, but it shows in other
+        companies, investigate"): the WHERE is unchanged (the ticker
+        LIKE rides the issuer root) but TWO fences and ONE fallback now
+        own it:
+          · THE ISSUER-ROOT POST-FENCE (openai — a PETRAB1-style
+            sibling ticker must not ride the root LIKE);
+          · THE ISIN-FAMILY FALLBACK — when the ticker path answers
+            NOTHING, the events keyed by their ISIN family answer
+            instead (`isin_code LIKE 'BR'||root||'%'`: the class ISINs
+            carry BR+root — BRBBDCACNOR3 reads BBDC's ON share). A
+            re-sync that re-keys or re-names the event tickers can no
+            longer hide the company's own history.
+        Período de negociação ('04/05/2026 a 28/05/2026') splits into
+        Início/Fim and the ISIN emitido wears the type palette; the
+        31/12/9999 sentinel reads the honest '—'."""
         root = _root_of(ticker)
         try:
             from data_sources.b3.dividends.catalog import connect as _div_connect
@@ -612,32 +808,76 @@ class ExtraService:
             rows = conn.execute(
                 "SELECT DISTINCT ticker, approved_on, last_date_prior,"
                 " percentage, price_unit, subscription_date,"
-                " trading_period, asset_issued FROM subscriptions"
+                " trading_period, asset_issued, isin_code"
+                " FROM subscriptions"
                 " WHERE ticker LIKE ? OR ticker = ?"
                 " ORDER BY COALESCE(approved_on, '') DESC,"
                 " ticker, asset_issued",
                 (root + "%", ticker),
             ).fetchall()
         except Exception:
-            return []
-        finally:
+            rows = []
+        # [v2.2.1.2] the issuer-root post-fence (PETRAB1 never rides
+        # PETR) — a row whose event ticker belongs to another issuer is
+        # discovery noise, never the company's event.
+        rows = [r for r in rows
+                if _norm_root(str(r[0] or "")) == root
+                or str(r[0] or "").strip().upper() == ticker.strip().upper()]
+        if not rows:
+            # the ISIN-family fallback (see the docstring) — events
+            # keyed by their class ISINs (BR + root …) still answer.
             try:
-                conn.close()
+                rows = conn.execute(
+                    "SELECT DISTINCT ticker, approved_on, last_date_prior,"
+                    " percentage, price_unit, subscription_date,"
+                    " trading_period, asset_issued, isin_code"
+                    " FROM subscriptions"
+                    " WHERE isin_code LIKE ?"
+                    " ORDER BY COALESCE(approved_on, '') DESC,"
+                    " ticker, asset_issued",
+                    ("BR" + root + "%",),
+                ).fetchall()
             except Exception:
-                pass
+                rows = []
+        try:
+            conn.close()
+        except Exception:
+            pass
         out = []
         for r in rows:
             pct = r[3]
             pct_br = _fmt_num(pct, decimals=2) + "%" if pct is not None else "—"
+            # '04/05/2026 a 28/05/2026' (the B3 read) or an ISO pair
+            # ('2026-08-06 a 2026-09-01' — a fixture/sync variant)
+            # → (início, fim); the 9999 sentinel reads '—'
+            period = str(r[6] or "")
+            bits = [p.strip() for p in period.split(" a ")] \
+                if " a " in period else [period.strip(), ""]
+            per_s = _iso2br(bits[0]) if bits[0] else "—"
+            per_e = _iso2br(bits[1]) if len(bits) > 1 and bits[1] else "—"
+            if per_s in _NO_DATE:
+                per_s = "—"
+            if per_e in _NO_DATE:
+                per_e = "—"
             out.append([
-                str(r[0] or "—"),
+                # [v2.2.1.2] the Classe wears its OWN suffix palette when
+                # known (AZEV3 = ON hue, AZEV11 = unit hue — else the
+                # neutral text), and the ISIN emitido the type palette.
+                _pill(str(r[0] or "—"),
+                      _suffix_color(str(r[0] or "")),
+                      "A classe do evento (ON/PN/UNIT — a paleta por "
+                      "sufixo pinta quando é conhecido)."),
                 _iso2br(r[1]),
                 _iso2br(r[2]),
                 pct_br,
                 _money_br(r[4]),
                 _iso2br(r[5]),
-                str(r[6] or "—"),
-                str(r[7] or "—"),
+                per_s,
+                per_e,
+                _pill(str(r[7] or "—"),
+                      _isin_color(r[7]),
+                      "O código do ativo emitido (a paleta por tipo pinta "
+                      "quando o código carrega um tipo conhecido)."),
             ])
         return out
 

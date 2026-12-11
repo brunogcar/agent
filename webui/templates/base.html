@@ -1,5 +1,21 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[v2.2.1.2] THE EXTRA-COMPACT + SIM-FLOW + Z-DECEMBER + REVIEW-8 ROUND
+— the version log:
+  - ?v=163/?v=166 (app.js/app.css — the v2.2.1.2 round: the Carteira
+    simulator's totals strip reads Compras − Vendas (the user's ask:
+    "instead of Σ Δ Lucro realizado i want the difference between
+    compras e vendas") and the Δ left the table header ("remove Δ
+    from Δ Lucro realizado" — the horizontal scrollbar's own width);
+    the Painel widget loads EVERY saved scope (the user:{id} slots the
+    Carteira saves under — "i still cant load from widged the saved
+    ⭐") and its selector offers only ⭐ accounts + the scopes with
+    saved ops ("i see another user, that i have not ⭐ any wallet");
+    the Tickers Extra tables gain the with-quote filter + the
+    sortable headers + the Início/Fim split + the MAIN-ticker links
+    (ABEVOQ26 → ABEV3) + the calm Ticker/ISIN palette (the issuer-root
+    family hue; the ISIN paints only on a known type code).
+
 [v2.2.1.1] THE EXTRA-REAL-DATA + SIM-PER-ACCOUNT-STORE ROUND — the
 version log:
   - ?v=162/?v=165 (app.js/app.css — the v2.2.1.1 round: the Extra
@@ -716,7 +732,7 @@ options opening tabs" round):
      #sp-sec-tx — the sections carry the id, not a same-named class,
      so the original class rule never matched and the footers never
      stuck). #}
-  <link rel="stylesheet" href="/static/css/app.css?v=165">
+  <link rel="stylesheet" href="/static/css/app.css?v=166">
 </head>
 <body>
   <div class="app-shell">
@@ -1497,6 +1513,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=162"></script>
+  <script src="/static/js/app.js?v=163"></script>
 </body>
 </html>
