@@ -1,5 +1,28 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[v2.2.1.0] THE COMPANY-PAGES-ROUND-1 + EXTRA-TICKER-FAMILY + SIM-PER-
+ACCOUNT + REVIEW-6 ROUND — the version log:
+  - ?v=161/?v=164 (app.js/app.css — the v2.2.1.0 round: the company
+    page's EXTRA tab (stock future / receipts / rights / warrants /
+    block trading — the SctyCtgyNm non-common buckets + the
+    'Equity Block Trading Lot' SgmtNm case, five lazy subtabs over
+    the generic /sections/extra:* dispatcher), THE HONEST-VISIBILITY
+    RULE (Proventos/Opções/Extra hide only when there is no data —
+    the cheap capability probes; the deep links stay live), the
+    🏷️ Ticker's EXTRA family (one sub-pill per bucket, the live
+    count badges), the 🎯 meta bars' GRADIENT JOURNEY (red → yellow
+    → green, continuous interpolation), the 🍩 legends' values
+    retired (the ring's own tooltip owns the read), the 🧪 Simular
+    widget's ⭐ PER-ACCOUNT SELECT (the saved rows repeat against
+    the selected account; scope + rows persist until cleared), the
+    compact sim pass (2×2 KPI grid — no scrollbar on the panel
+    section, fits a 2-col painel card), and the review fixes: the
+    option strikes read the FILE's own column (mistral B6-F1 — 90%+
+    of series were digit-decoded wrong + the one-time migration),
+    the SGS malformed-empty partial precedence (openai P1), the
+    sector peer isolation (openai P2), the F1/F2 cadence re-arms
+    (mistral) + the queued-tick fence capture (openai P2)).
+
 [v2.2.0.13] THE SIM-DEEPEN + GOAL-TONES + SIM-WIDGET + REVIEW-5 ROUND —
 the version log:
   - ?v=160/?v=163 (app.js/app.css — the v2.2.0.13 round: the 🧪
@@ -668,7 +691,7 @@ options opening tabs" round):
      #sp-sec-tx — the sections carry the id, not a same-named class,
      so the original class rule never matched and the footers never
      stuck). #}
-  <link rel="stylesheet" href="/static/css/app.css?v=163">
+  <link rel="stylesheet" href="/static/css/app.css?v=164">
 </head>
 <body>
   <div class="app-shell">
@@ -1449,6 +1472,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=160"></script>
+  <script src="/static/js/app.js?v=161"></script>
 </body>
 </html>

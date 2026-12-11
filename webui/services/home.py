@@ -4153,10 +4153,19 @@ class HomeService:
         LIGHTWEIGHT seat: the held tickers ride the payload (the
         client's interactive form offers them), every run hits the
         same /simulate endpoint the carteira's own 🧪 section rides
-        (scope "all" — the Painel is the whole-book read), and the
-        honest empty names the door to the Carteira when no position
-        exists. NO quotes are fetched here (the run resolves them —
-        the card builds as fast as the book replay)."""
+        (scope "all" — the whole-book read), and the honest empty
+        names the door to the Carteira when no position exists. NO
+        quotes are fetched here (the run resolves them — the card
+        builds as fast as the book replay).
+
+        [v2.2.1.0] THE ⭐ PER-ACCOUNT READ (the user's ask: "is for ⭐
+        shared accounts and its per account, so on the widget on painel
+        we need to select the account to repeat the values saved") —
+        the payload carries every account with its OWN held tickers
+        (⭐ watched/shared first), so the client's account select
+        re-scopes the run (scope "account:{id}") and rebuilds the
+        ativo options per scope. The rows stay saved until cleared
+        (localStorage) whichever scope is selected."""
         card: dict[str, Any] = {
             "key": "sim", "title": "🧪 Simular (what-if)",
             "subtitle": "O que acontece se eu vender X a Y?",
@@ -4170,6 +4179,7 @@ class HomeService:
                        "no último fechamento).",
             "items": [],
             "tickers": [],
+            "accounts": [],
         }
         try:
             from webui.services.portfolio import portfolio_service
@@ -4178,7 +4188,15 @@ class HomeService:
             if not snap["users"] or not snap["accounts"] \
                     or not snap["txs"]:
                 return card
+            # [v2.2.1.0] THE ⭐ PER-ACCOUNT READ (the user's ask: "is
+            # for ⭐ shared accounts and its per account, so on the
+            # widget on painel we need to select the account to repeat
+            # the values saved") — every account rides with its OWN
+            # held tickers, so the client's account select rebuilds the
+            # ativo options per scope (the ⭐ starred/shared accounts
+            # first, the widget's own contract).
             held: set[str] = set()
+            accounts_out: list[dict[str, Any]] = []
             for acc in snap["accounts"]:
                 acc_txs = [t for t in snap["txs"]
                            if t.get("account_id") == acc["id"]]
@@ -4186,9 +4204,20 @@ class HomeService:
                     continue
                 raw, _shorts = svc._replay_for(acc["id"], acc_txs,
                                                rev=snap["rev"])
-                for tk, pos in raw.items():
-                    if abs(pos.get("qty", 0.0)) > 1e-9:
-                        held.add(str(tk).strip().upper())
+                acc_held = sorted(
+                    str(tk).strip().upper()
+                    for tk, pos in raw.items()
+                    if abs(pos.get("qty", 0.0)) > 1e-9)
+                accounts_out.append({
+                    "id": acc["id"], "name": acc["name"],
+                    "watch": bool(acc.get("watch")),
+                    "tickers": acc_held,
+                })
+                held.update(acc_held)
+            # the ⭐ shared accounts first (the select reads them at
+            # the top — the widget is FOR them, the user's words).
+            accounts_out.sort(key=lambda a: (not a["watch"], a["name"]))
+            card["accounts"] = accounts_out
             card["tickers"] = sorted(held)
             if not held:
                 card["empty"] = ("Posição zerada — o simulador acende "

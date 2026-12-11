@@ -341,8 +341,9 @@ def sync_series_range(code: int, start: str, end: str,
         force: Re-fetch even if recently synced.
 
     Returns:
-        {"status": "ok"|"error", "code": <int>, "rows": <int>,
-         "synced_at": <iso>}
+        {"status": "ok"|"error"|"partial", "code": <int>, "rows": <int>,
+         "synced_at": <iso>, "partial_note"?: <why the window may be
+         incomplete (a malformed @odata.nextLink stopped the walk)>}
     """
     if code not in SERIES_CATALOG:
         return {"status": "error", "code": code,

@@ -184,7 +184,7 @@ _ADAPTER_KEY_RE = re.compile(r"^[a-z0-9_-]+:[a-z0-9_-]+$")
 # page (its own picker, ?b= deep link; "lets move backtest from
 # companies to tools"). The /backtest/meta + /backtest/run endpoints
 # stay — the tool calls them per selected ticker.
-_ALLOWED_TABS = {"visao_geral", "valuation", "preco", "financials", "historical", "proventos", "options", "shareholders", "insiders", "governance", "ipe"}
+_ALLOWED_TABS = {"visao_geral", "valuation", "preco", "financials", "historical", "proventos", "options", "extra", "shareholders", "insiders", "governance", "ipe"}
 
 # Shared range map (was duplicated ×2 and silently fell back to 1A on typos).
 _RANGE_YEARS = {
@@ -701,7 +701,8 @@ def tools_correlacao(tickers: str = Query(""), window: int = Query(2)):
 # service never raises; every miss is a PT-BR payload, so the routes are
 # thin delegates — the dedicated-route pattern the tools endpoints use).
 @router.get("/ticker/section/{category}")
-def ticker_section(category: str):
+def ticker_section(category: str, request: Request,
+                   sub: str = Query("")):
     """One category pane: the four ranking cards + the complete listing.
 
     ``category`` ∈ {acoes, bdr, etf, fii} — the Painel's own universe
@@ -710,7 +711,15 @@ def ticker_section(category: str):
     contract: hundreds of listed rows must never stress the quote
     chain). Unknown categories → 404 PT-BR plain text (the mercado
     sections endpoint's own convention — never reflected into HTML).
+
+    [v2.2.1.0] ``extra`` is the non-common family (the user's ask:
+    "make an Extra subtab in 🏷️Tickers") — a ``?sub=`` subtab picks
+    the bucket (stock futures / receipts / rights / warrants / block
+    trading; the five-bucket contract the TickersService's
+    extra_section owns).
     """
+    if category == "extra":
+        return JSONResponse(_tickers_service.extra_section(sub=sub))
     if category not in ("acoes", "bdr", "etf", "fii"):
         return PlainTextResponse(
             f"Categoria '{category}' não encontrada.", status_code=404
@@ -1062,6 +1071,17 @@ def company_tab_fragment(request: Request, ticker: Ticker, tab: str,
         return templates.TemplateResponse(
             request,
             "partials/tab_options.html",
+            ctx,
+        )
+    elif tab == "extra":
+        # [v2.2.1.0] Extra — the NON-COMMON instruments tab (stock
+        # futures / receipts / rights / warrants / block trading — the
+        # B3 instruments catalog's SctyCtgyNm + the 'Equity Block
+        # Trading Lot' SgmtNm case). Shell only — the five panes fetch
+        # through the generic /sections/extra:<sub> endpoint.
+        return templates.TemplateResponse(
+            request,
+            "partials/tab_extra.html",
             ctx,
         )
     elif tab == "shareholders":

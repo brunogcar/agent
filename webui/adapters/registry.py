@@ -404,6 +404,24 @@ def _register_builtins() -> None:
     register("governance:overview", _bind(GovernanceService, "overview"),
              family="governance", label="Governança — Visão Geral")
 
+    # [v2.2.1.0] Extra — the NON-COMMON instruments tab (the user's
+    # ask: STOCK FUTURE / RECEIPTS / RIGHTS / WARRANT from SctyCtgyNm
+    # + Block Trading — the 'Equity Block Trading Lot' SgmtNm case).
+    # All five subtabs are FLAT payloads → generic renderer; the tab
+    # itself only renders when capabilities() finds any bucket
+    # (routes/pages.py's probe — the honest-visibility rule).
+    from webui.services.extra import ExtraService
+    register("extra:stock_futures", _bind(ExtraService, "stock_futures"),
+             family="extra", label="Extra — Stock Future")
+    register("extra:receipts", _bind(ExtraService, "receipts"),
+             family="extra", label="Extra — Receipts")
+    register("extra:rights", _bind(ExtraService, "rights"),
+             family="extra", label="Extra — Rights")
+    register("extra:warrants", _bind(ExtraService, "warrants"),
+             family="extra", label="Extra — Warrants")
+    register("extra:block_trading", _bind(ExtraService, "block_trading"),
+             family="extra", label="Extra — Block Trading")
+
     # [v1.11] Macro — the /webui/macro page (reference: skills/bcb/macro
     # static report + macro_dashboard.html). Ticker-less FLAT payloads
     # (market-wide — no company scope) served by the dedicated

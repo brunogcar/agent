@@ -22,8 +22,11 @@ from skills.cvm.screener.helpers import (
 # Lock guarding the seen_cnpjs dedup set shared across worker threads.
 # Each worker checks + adds its CNPJ atomically to avoid double-fetching
 # PETR3/PETR4 (which share a CNPJ).
+# [v2.2.1.0] openai P2 — THE SET ITSELF IS INVOCATION-LOCAL NOW (the
+# module-global let a FIRST sector request populate it and every LATER
+# request skip those companies — cross-request contamination; the lock
+# stays: the workers of ONE invocation still race each other).
 _seen_cnpjs_lock = threading.Lock()
-_seen_cnpjs: set[str] = set()
 
 
 @register_mode(
@@ -54,7 +57,13 @@ def sector(setor: str = "", limit: int = 20) -> dict:
 
     # 1. Search CAD for companies in this sector
     from data_sources.cvm.cad.query_engine import search as cad_search
-    cad_result = cad_search(setor=setor, active_only=True, limit=limit)
+    # [v2.2.1.0] openai P2 — THE OVERSAMPLING IS REAL NOW: the query
+    # used to fetch only `limit` results and slice [:limit*2] over
+    # them (a no-op — duplicates and no-ticker companies ate the
+    # budget and the final peer count fell short of the ask); the
+    # candidate pool is genuinely 2× now.
+    cad_result = cad_search(setor=setor, active_only=True,
+                             limit=limit * 2)
     if cad_result.get("status") != "ok":
         return {"status": "error", "error": f"CAD search failed: {cad_result.get('error','')}"}
 
@@ -82,9 +91,14 @@ def sector(setor: str = "", limit: int = 20) -> dict:
     # Fetch extra to account for skipped duplicates / no-ticker companies.
     fetch_targets = companies[: limit * 2]
 
+    # [v2.2.1.0] the invocation-local dedup set (see the lock's note
+    # above — a module-global contaminated every later request).
+    seen_cnpjs: set[str] = set()
+
     with ThreadPoolExecutor(max_workers=5) as executor:
         future_to_comp = {
-            executor.submit(_fetch_peer, comp, limit, consolidado): comp
+            executor.submit(_fetch_peer, comp, limit, consolidado,
+                            seen_cnpjs): comp
             for comp in fetch_targets
         }
         for future in as_completed(future_to_comp):
@@ -121,7 +135,8 @@ def sector(setor: str = "", limit: int = 20) -> dict:
 
 # ── Internal: per-peer fetch (runs inside a worker thread) ───────────────────
 
-def _fetch_peer(comp: dict, limit: int, consolidado: int):
+def _fetch_peer(comp: dict, limit: int, consolidado: int,
+               seen_cnpjs: "set[str] | None" = None):
     """Fetch valuation + financials for a single CAD company.
 
     Runs inside a ThreadPoolExecutor worker thread. Best-effort: never raises
@@ -146,12 +161,15 @@ def _fetch_peer(comp: dict, limit: int, consolidado: int):
     name = comp.get("DENOM_COMERC") or comp.get("DENOM_SOCIAL") or ""
 
     # Deduplicate by CNPJ (PETR3 + PETR4 share the same CNPJ → same company).
-    # Use the shared lock so the check+add is atomic across worker threads.
+    # Use the shared lock so the check+add is atomic across worker threads
+    # (the set is INVOCATION-LOCAL since v2.2.1.0 — one sector call's
+    # companies never leak into the next call's dedup).
     if cnpj:
         with _seen_cnpjs_lock:
-            if cnpj in _seen_cnpjs:
+            seen = seen_cnpjs if seen_cnpjs is not None else set()
+            if cnpj in seen:
                 return None
-            _seen_cnpjs.add(cnpj)
+            seen.add(cnpj)
 
     # Bridge reverse-lookup: CD_CVM -> ticker
     ticker = None

@@ -253,6 +253,63 @@
   - **Result**: what the agent did while you were away.
 
 
+## 🧮 [v2.2.1.0] REVIEW-6 — the calculation-integrity backlog
+
+The v2.2.0.13 deep review (openai + deepseek ×2 + mistral) found a
+family of numerical-integrity gaps on the COMPANY PAGES. The quick
+wins shipped in v2.2.1.0 (the option strikes read the FILE's own
+column — B6-F1; the SGS empty+malformed-nextLink partial precedence;
+the sector seen-CNPJ isolation + the real 2× oversampling; the F1/F2
+sim-cadence re-arms). The big calculation unifications stay open —
+they need shared-engine moves, not service-layer patches:
+
+- `[mercado]` **Class-aware market cap** (PETR4 understated ~4,4% — one
+  class's close × the ON+PN issuer total; the `shares_at(company,
+  date, "on"/"pn")` class lane exists and no valuation path asks for
+  it) — `MarketCap = Preço_ON × Shares_ON + Preço_PN × Shares_PN`, an
+  ENGINE (`market_cap_at`), consumed by every multiple (the identity
+  card, P/L, P/VPA, EV/EBITDA).
+- `[mercado]` **The B3 `company_info` share fallback is unreachable**
+  (shares.py returns None on an empty CNPJ BEFORE the ticker-keyed
+  fallback — a fresh install blanks every per-share read although the
+  count sits in the B3 DB).
+- `[mercado]` **One canonical valuation snapshot** — manual ratios use
+  B3-trades-then-COTAHIST; the registry uses COTAHIST; the same
+  response can mix two price timestamps. Build {price, price_source,
+  price_date, shares_date, market_cap, enterprise_value} once; every
+  multiple consumes it. Add the SESSION STAMP on the company page's
+  numbers ("fechamento: 29/06/2026").
+- `[mercado]` **DCF — one model, not two** — the headline TTM-FCF DCF
+  and the sensitivity table's normalized 5Y-median Base scenario can
+  legitimately disagree today; make the normalized model canonical (or
+  label the two explicitly: "TTM DCF" vs "FCF Normalizado").
+- `[mercado]` **Proventos × DPA engine unification** — THE P1: data com
+  vs data ex semantics (B3's lastDatePriorEx is the DATA COM; the
+  ex-date is the NEXT session; the yield-at-ex reference close reads
+  the com's close), split-adjusted DPA (the engine sums raw rates; the
+  service adjusts), UNIT ON+PN aggregation (the engine takes max(); the
+  service combines — TAEE11 reads half), and the gross-vs-net JCP
+  disclosure (company page gross; Carteira net of 15% IRRF — label
+  both). One corporate-actions engine (splits + data-com/ex + class
+  selection) consumed by Proventos, Valuation DPA/DY and the Carteira.
+- `[mercado]` **CompanyService.ratios vs ValuationService._ratios** —
+  the header and the Valuation tab can show different P/L for the same
+  company (the direct `compute_all_ratios` call vs the ratios mode);
+  route both through the mode.
+- `[mercado]` **Bank/FII/BDR valuation policies** — suppress
+  corporate EV/EBITDA for banks (P/B, ROE, NIM, cost-to-income instead);
+  a dedicated FII model (FNET: FFO/AFFO, P/VP, vacancy, CRI exposure);
+  BDR — link the underlying + the sibling BDR classes (Ativos
+  relacionados) and never run BR DFP formulas on a foreign issuer.
+- `[dados]` **The DFP `moeda` column** — persisted at sync, ignored by
+  the earnings engine (every row is REAL today, but a USD filer would
+  divide by a BRL close with no guard anywhere).
+- `[painel]` **Simulator niceties** — separate before/after completeness
+  (a sold-out ticker's after-value is computable even when the before
+  book missed its price), a staleness marker on a silently-failed
+  cadence tick, and the home-widget vs panel cadence arbitration (two
+  concurrent 30s POSTs when both surfaces stand — cosmetic).
+
 ## 🚫 Deferred / Out of Scope
 
 - **User authentication / multi-user** — the WebUI is a local

@@ -452,6 +452,134 @@ class TickersService:
             "note": _EOD_NOTE,
         }, True)   # [v2.2.0.10] snapshot_ok — section() memoizes
 
+    # ── [v2.2.1.0] the Extra family (the non-common instruments) ─────────
+    _EXTRA_SUBS: dict[str, dict[str, Any]] = {
+        "stock_futures": {"label": "📈 Stock Future", "ctgy": "STOCK FUTURE",
+                          "sgmt": None},
+        "receipts": {"label": "🧾 Receipts", "ctgy": "RECEIPT", "sgmt": None},
+        "rights": {"label": "⚖️ Rights", "ctgy": "RIGHT", "sgmt": None},
+        "warrants": {"label": "🎟️ Warrants", "ctgy": "WARRANT", "sgmt": None},
+        "block_trading": {"label": "🧊 Block Trading", "ctgy": "BLOCK",
+                          "sgmt": "BLOCK"},
+    }
+
+    def extra_section(self, sub: str = "") -> dict[str, Any]:
+        """[v2.2.1.0] The 🏷️ Ticker page's Extra family — one subtab per
+        non-common category (the user's ask: "make an Extra subtab in
+        🏷️Tickers just to show if any company has atm has STOCK FUTURE,
+        RECEIPTS, RIGHTS, WARRANT and Block Trading create subtab for
+        each and display relevant info for each").
+
+        Every instrument in the B3 catalog whose SctyCtgyNm carries the
+        category (block trading rides the SgmtNm twin too — the 'Equity
+        Block Trading Lot' case), grouped by company, with the
+        instrument's own reads (categoria, segmento, mercado, ativo-
+        objeto, exercício, vencimento, tipo, estilo). Custom payload —
+        the pane's own renderer (initTickerPage's Extra pane), not the
+        generic section contract.
+        """
+        sub_id = sub if sub in self._EXTRA_SUBS else "stock_futures"
+        meta = self._EXTRA_SUBS[sub_id]
+        out: dict[str, Any] = {"status": "ok", "sub": sub_id,
+                               "label": meta["label"], "rows": [],
+                               "total": 0, "companies": 0,
+                               "counts": {k: 0 for k in self._EXTRA_SUBS}}
+        try:
+            conn = _instruments_connect("instruments", read_only=True)
+        except FileNotFoundError:
+            out["status"] = "not_synced"
+            out["error"] = _INSTRUMENTS_ERR
+            return out
+        except Exception as e:
+            out["status"] = "error"
+            out["error"] = f"Instrumentos indisponíveis — {e}."
+            return out
+        try:
+            def _rows(ctgy_like: str | None, sgmt_like: str | None,
+                      count_only: bool = False) -> list:
+                # block trading rides OR (the user's ask names the
+                # category AND the SgmtNm 'Equity Block Trading Lot'
+                # case — either one qualifies); the other four ride the
+                # category match only (sgmt is None).
+                or_mode = bool(ctgy_like and sgmt_like)
+                conds: list[str] = []
+                params: list[Any] = []
+                if ctgy_like:
+                    conds.append("SctyCtgyNm LIKE ?")
+                    params.append(f"%{ctgy_like}%")
+                if sgmt_like:
+                    conds.append("SgmtNm LIKE ?")
+                    params.append(f"%{sgmt_like}%")
+                if not conds:
+                    wsql = ""
+                else:
+                    wsql = " WHERE " + (" OR ".join(conds) if or_mode
+                                        else " AND ".join(conds))
+                if count_only:
+                    return conn.execute(
+                        "SELECT COUNT(*) FROM instruments" + wsql,
+                        params).fetchall()
+                return conn.execute(
+                    "SELECT TckrSymb, CrpnNm, SctyCtgyNm, SgmtNm, MktNm,"
+                    " UndrlygTckrSymb1, ExrcPric, XprtnDt, OptnStyle,"
+                    " OptnTp FROM instruments" + wsql +
+                    " ORDER BY CrpnNm, TckrSymb LIMIT 500",
+                    params).fetchall()
+
+            # the five counts (the pane's own pill badges)
+            for k, m in self._EXTRA_SUBS.items():
+                try:
+                    out["counts"][k] = _rows(m["ctgy"], m["sgmt"],
+                                             count_only=True)[0][0]
+                except Exception:
+                    out["counts"][k] = 0
+
+            rows = _rows(meta["ctgy"], meta["sgmt"])
+            companies: set[str] = set()
+            out_rows = []
+            for r in rows:
+                d = dict(r)
+                companies.add(str(d.get("CrpnNm") or d.get("TckrSymb") or "—"))
+                # the ISO → dd/mm/yyyy + comma-decimal PT-BR reads
+                xpr = str(d.get("XprtnDt") or "").strip()
+                if len(xpr) == 10 and xpr[4] == "-" and xpr[7] == "-":
+                    xpr = xpr[8:10] + "/" + xpr[5:7] + "/" + xpr[:4]
+                exr = str(d.get("ExrcPric") or "").strip()
+                if exr:
+                    try:
+                        exr = "R$ " + fmt_num(
+                            float(exr.replace(".", "").replace(",", ".")),
+                            decimals=2)
+                    except ValueError:
+                        pass
+                else:
+                    exr = "—"
+                out_rows.append({
+                    "ticker": d.get("TckrSymb") or "—",
+                    "name": d.get("CrpnNm") or "—",
+                    "ctgy": d.get("SctyCtgyNm") or "—",
+                    "sgmt": d.get("SgmtNm") or "—",
+                    "mkt": d.get("MktNm") or "—",
+                    "underlying": d.get("UndrlygTckrSymb1") or "—",
+                    "exercise": exr,
+                    "expiry": xpr or "—",
+                    "opt_style": d.get("OptnStyle") or "—",
+                    "opt_type": d.get("OptnTp") or "—",
+                })
+            out["rows"] = out_rows
+            out["total"] = len(out_rows)
+            out["companies"] = len(companies)
+            return out
+        except Exception as e:
+            out["status"] = "error"
+            out["error"] = f"Instrumentos indisponíveis — {e}."
+            return out
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
     # ── the 🔍 Busca dropdowns ──────────────────────────────────────────────
     def filters(self) -> dict[str, Any]:
         """The three search dropdowns' options — SELECT DISTINCT of the

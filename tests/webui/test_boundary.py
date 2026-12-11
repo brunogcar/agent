@@ -78,6 +78,9 @@ INVENTORY: dict[str, set[str]] = {
                                     "webui.services.proventos",
                                     "webui.services.settings",
                                     "webui.services.home",
+                                    # [v2.2.1.0] the Extra tab's own
+                                    # root-scoped capabilities memo.
+                                    "webui.services.extra",
                                     "webui.services.company",
                                     "webui.services.ir_helper",
                                     "webui.services.portfolio_perf",
@@ -89,7 +92,12 @@ INVENTORY: dict[str, set[str]] = {
     # [v2.2.0.9] the 🏷️ Ticker page's 🔍 Busca pane — the instruments
     # catalog's own connect() (mode=ro, FileNotFoundError when the DB
     # is missing — the same contract the options engine rides).
-    "data_sources.b3.api.catalog": {"webui.services.tickers"},
+    # [v2.2.1.0] the Extra tab's own service joined (the non-common
+    # instruments per company — the five buckets the tab's subtabs
+    # read: stock futures / receipts / rights / warrants / block
+    # trading).
+    "data_sources.b3.api.catalog": {"webui.services.tickers",
+                                    "webui.services.extra"},
     # [v2.1.9] home's b3.api.catalog import left with the demonstrações
     # cards it fed (the proventos pair now reads through
     # ProventosService's own ddm/b3 dividends catalogs — the offline +
@@ -105,13 +113,24 @@ INVENTORY: dict[str, set[str]] = {
                                               # + listings (market_snapshot,
                                               # EOD — no live overlay).
                                               "webui.services.tickers"},
+    # [v2.2.1.0] routes/pages joined — the company tab bar's own
+    # capabilities probe (the honest-visibility rule: the Opções link
+    # only renders when the cotahist derivatives chain answers for
+    # the underlying root).
     "data_sources.b3.cotahist.catalog": {"webui.services.correlacao",
-                                         "webui.services.portfolio_views"},
+                                         "webui.services.portfolio_views",
+                                         "webui.routes.pages"},
+    # [v2.2.1.0] webui.services.extra (the Extra tab's RIGHTS subtab
+    # reads the subscriptions history) + webui.routes.pages (the
+    # Proventos link's own visibility probe) joined the dividends
+    # catalog's consumers.
     "data_sources.b3.dividends.catalog": {
                                           "webui.services.dividendos",
+                                          "webui.services.extra",
                                           "webui.services.home",
                                           "webui.services.proventos",
-                                          "webui.services.screener"},
+                                          "webui.services.screener",
+                                          "webui.routes.pages"},
     # [v2.1.14] + webui.services.dividendos (the BDRs subtab's BDRX seed
     # disclosure — roadmap) + webui.routes.sync (the sync status page's
     # live seed line under the b3_dividends row). Both read the OFFLINE
@@ -153,9 +172,13 @@ INVENTORY: dict[str, set[str]] = {
                                            "webui.services.insiders"},
     "data_sources.ddm.acoes.catalog": {"webui.app"},
     "data_sources.ddm.acoes.query_engine": {"webui.services.acoes"},
+    # [v2.2.1.0] webui.routes.pages joined (the Proventos visibility
+    # probe's DDM-agenda fallback read — a B3-empty ticker with DDM
+    # events keeps its tab).
     "data_sources.ddm.dividends.catalog": {
                                           "webui.services.home",
-                                          "webui.services.proventos"},
+                                          "webui.services.proventos",
+                                          "webui.routes.pages"},
     "data_sources.ddm.dividends.query_engine": {"webui.services.dividendos"},
     "data_sources.ddm.fluxo.query_engine": {"webui.services.fluxo"},
     "data_sources.ddm.focus.query_engine": {"webui.services.focus"},

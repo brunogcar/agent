@@ -351,6 +351,9 @@ var _COMPANY_SUB_BOOT = [
   ['.tab-valuation', 'loadValSubtab', 'overview'],
   ['.tab-proventos', 'loadProvSubtab', 'overview'],
   ['.tab-options', 'loadOptSubtab', 'overview'],
+  // [v2.2.1.0] Extra — the non-common instruments (stock futures /
+  // receipts / rights / warrants / block trading).
+  ['.tab-extra', 'loadExtraSubtab', 'stock_futures'],
   ['.tab-shareholders', 'loadShSubtab', 'overview'],
   ['.tab-insiders', 'loadInsSubtab', 'overview'],
   ['.tab-governance', 'loadGovSubtab', 'overview'],
@@ -385,7 +388,8 @@ function bootCompanyTabs() {
 var _TAB_ROOT_TO_ID = {
   'tab-preco': 'preco', 'tab-financials': 'financials',
   'tab-valuation': 'valuation', 'tab-proventos': 'proventos',
-  'tab-options': 'options', 'tab-shareholders': 'shareholders',
+  'tab-options': 'options', 'tab-extra': 'extra',
+  'tab-shareholders': 'shareholders',
   'tab-insiders': 'insiders', 'tab-governance': 'governance',
   'tab-historical': 'historical', 'tab-visao-geral': 'visao_geral',
   'tab-ipe': 'ipe'
@@ -3478,6 +3482,42 @@ window.loadGovSubtab = function(sub) {
     govPr.ticker = ticker;
     govPracticesLoad(panel);
   }
+};
+
+// ═══ [v2.2.1.0] Extra tab — the NON-COMMON instruments ═══════════════
+// The user's ask: "i want to add an Extra tab page, for non common
+// situations have subtabs, where we have from SctyCtgyNm STOCK FUTURE,
+// RECEIPTS, RIGHTS, WARRANT and Block Trading … also from SgmtNm
+// Equity Block Trading Lot". Five lazy panes over the generic
+// /sections/extra:<sub> endpoint (FLAT payloads — KPIs + sections; the
+// loadGovSubtab pattern, no custom renderer).
+window.loadExtraSubtab = function(sub) {
+  var panel = document.getElementById('tab-extra-' + sub);
+  if (!panel || panel._loaded || panel._loading) return;
+  var ticker = panel.getAttribute('data-ticker');
+  if (!ticker) return;
+  panel._loading = true;
+  var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
+  fetch('/api/webui/company/' + encodeURIComponent(ticker) +
+        '/sections/extra:' + encodeURIComponent(sub) + '?_t=' + Date.now())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      panel._loading = false;
+      // [v2.0.8] (a) a superseded request renders nothing; (b) a
+      // structured _error payload does NOT mark the pane loaded.
+      if (gen !== (panel._gen || 0)) return;
+      if (data && data._error) {
+        panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
+        return;
+      }
+      panel._loaded = true;
+      renderValSubtab('overview', panel, data);
+    })
+    .catch(function(err) {
+      if (gen !== (panel._gen || 0)) return;
+      panel._loading = false;
+      panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
+    });
 };
 
 // .. Práticas (CGVN) — Exercício/Capítulo/Situação selects + busca .....
@@ -10441,6 +10481,164 @@ function initTickerPage() {
     var q = document.getElementById('ticker-s-q');
     if (q) { try { q.focus(); } catch (e) { /* noop */ } }
   }
+  // [v2.2.1.0] the Extra family — the non-common instruments (one
+  // lazy pane + five sub-pills; the pills switch client-side with
+  // pushState, the plain href carries a no-JS click).
+  if (st.family === 'extra') initTickerExtra();
+}
+
+// ═══ [v2.2.1.0] 🏷️ Ticker → Extra — the non-common instruments ══════
+// The user's ask: "make an Extra subtab in 🏷️Tickers just to show if
+// any company has atm has STOCK FUTURE, RECEIPTS, RIGHTS, WARRANT and
+// Block Trading — create subtab for each and display relevant info for
+// each". One body + five sub-pills (data-extra-sub), ONE flight token
+// per pane (the loadSection pattern — a superseded flight renders
+// nothing), the count badges on every pill (the payload's counts).
+var _tkExtraGen = 0;
+var _TK_EXTRA_LABELS = { stock_futures: '📈 Stock Future',
+                         receipts: '🧾 Receipts', rights: '⚖️ Rights',
+                         warrants: '🎟️ Warrants',
+                         block_trading: '🧊 Block Trading' };
+var _TK_EXTRA_NAMES = { stock_futures: 'stock futures',
+                        receipts: 'recibos (receipts)',
+                        rights: 'direitos de subscrição (rights)',
+                        warrants: 'warrants',
+                        block_trading: 'instrumentos de block trading' };
+
+function tkExtraRender(data) {
+  var body = document.getElementById('ticker-extra-body');
+  if (!body) return;
+  var rows = (data && data.rows) || [];
+  var counts = (data && data.counts) || {};
+  // the five pills repaint with their live count badges (the payload
+  // carries all five — one fetch answers the whole bar).
+  var nav = document.getElementById('ticker-extra-subs');
+  if (nav) {
+    Array.prototype.forEach.call(
+      nav.querySelectorAll('a[data-extra-sub]'), function(a) {
+        var k = a.getAttribute('data-extra-sub');
+        var badge = counts[k] != null ? counts[k] : '';
+        var span = a.querySelector('.tk-extra-count');
+        if (span) span.remove();
+        if (badge !== '' && badge !== null) {
+          var s = document.createElement('span');
+          s.className = 'tk-extra-count';
+          s.textContent = String(badge);
+          a.appendChild(s);
+        }
+      });
+  }
+  if (!rows.length) {
+    body.innerHTML = '<div class="cart-empty"><h3>Nenhum ' +
+      valEsc(_TK_EXTRA_NAMES[data && data.sub] || 'instrumento') +
+      ' no catálogo</h3><p>A categoria existe no vocabulário da B3 ' +
+      'mas o catálogo sincronizado (fonte b3-api-instruments) não ' +
+      'carrega nenhum instrumento dela agora — sincronize a fonte ' +
+      'na página <a href="/webui/sync">Sincronização</a> se faltar ' +
+      'catálogo.</p></div>';
+    return;
+  }
+  var h = '<div class="cart-sec-head"><h3>' +
+    valEsc(data.label || '') + ' — ' + rows.length + ' instrumento' +
+    (rows.length === 1 ? '' : 's') + ' · ' + (data.companies || 0) +
+    ' empresa' + ((data.companies || 0) === 1 ? '' : 's') +
+    '</h3></div>' +
+    '<div class="cart-table-wrap"><table class="val-table cart-table">' +
+    '<thead><tr><th>Ticker</th><th>Empresa</th><th>Ativo-objeto</th>' +
+    '<th>Exercício</th><th>Vencimento</th><th>Tipo</th><th>Estilo</th>' +
+    '<th>Segmento</th><th>Mercado</th></tr></thead><tbody>' +
+    rows.map(function(r) {
+      return '<tr>' +
+        '<td class="cart-tk"><a href="/webui/company/' +
+          encodeURIComponent(r.ticker) + '">' + tkPillHtml(r.ticker) +
+          '</a></td>' +
+        '<td class="cart-name" title="' + valEsc(r.name) + '">' +
+          valEsc(r.name) + '</td>' +
+        '<td class="cart-tk">' + (r.underlying && r.underlying !== '—'
+          ? '<a href="/webui/company/' + encodeURIComponent(r.underlying) +
+            '">' + valEsc(r.underlying) + '</a>'
+          : '<span class="muted">—</span>') + '</td>' +
+        '<td class="val-val">' + valEsc(r.exercise) + '</td>' +
+        '<td class="val-val">' + valEsc(r.expiry) + '</td>' +
+        '<td>' + valEsc(r.opt_type) + '</td>' +
+        '<td>' + valEsc(r.opt_style) + '</td>' +
+        '<td>' + valEsc(r.sgmt) + '</td>' +
+        '<td>' + valEsc(r.mkt) + '</td></tr>';
+    }).join('') + '</tbody></table></div>' +
+    '<p class="fin-source-note">Catálogo B3 (Instruments.db — fonte ' +
+    'b3-api-instruments); os tickers de instrumentos não-comuns ' +
+    'abrem a página da empresa quando existe uma. [v2.2.1.0]</p>';
+  body.innerHTML = h;
+}
+
+function loadTickerExtra(sub) {
+  var body = document.getElementById('ticker-extra-body');
+  if (!body) return;
+  var want = sub || body.getAttribute('data-sub') || 'stock_futures';
+  body.setAttribute('data-sub', want);
+  var gen = ++_tkExtraGen;
+  body.innerHTML = '<span class="loading">⏳ Carregando ' +
+    valEsc(_TK_EXTRA_LABELS[want] || '') + '…</span>';
+  fetch('/api/webui/ticker/section/extra?sub=' + encodeURIComponent(want) +
+        '&_t=' + Date.now())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (gen !== _tkExtraGen) return;   // a superseded flight renders nothing
+      if (!data || data.status === 'error' || data.status === 'not_synced') {
+        body.innerHTML = '<div class="error">' +
+          esc((data && data.error) || 'resposta inválida') + '</div>';
+        return;
+      }
+      tkExtraRender(data);
+    })
+    .catch(function(err) {
+      if (gen !== _tkExtraGen) return;
+      body.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
+    });
+}
+
+function initTickerExtra() {
+  var body = document.getElementById('ticker-extra-body');
+  if (!body || body._booted) return;
+  body._booted = true;
+  var nav = document.getElementById('ticker-extra-subs');
+  if (nav) {
+    nav.addEventListener('click', function(e) {
+      var a = e.target && e.target.closest
+        ? e.target.closest('a[data-extra-sub]') : null;
+      if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1)
+        return;
+      var sub = a.getAttribute('data-extra-sub');
+      if (!sub) return;
+      e.preventDefault();
+      Array.prototype.forEach.call(
+        nav.querySelectorAll('a[data-extra-sub]'), function(b) {
+          b.classList.toggle('active', b === a);
+        });
+      try {
+        history.pushState({ webuiNav: 'self' }, '',
+          '/webui/ticker/extra' + (sub === 'stock_futures' ? ''
+            : '?sub=' + encodeURIComponent(sub)));
+      } catch (err) { /* noop */ }
+      loadTickerExtra(sub);
+    });
+    window.addEventListener('popstate', function(e) {
+      if (e.state && e.state.webuiNav === 'self' && body) {
+        var sub = 'stock_futures';
+        try {
+          var v = new URLSearchParams(window.location.search).get('sub');
+          if (v) sub = v;
+        } catch (err) { /* noop */ }
+        Array.prototype.forEach.call(
+          nav.querySelectorAll('a[data-extra-sub]'), function(b) {
+            b.classList.toggle('active',
+              b.getAttribute('data-extra-sub') === sub);
+          });
+        loadTickerExtra(sub);
+      }
+    });
+  }
+  loadTickerExtra(body.getAttribute('data-sub') || 'stock_futures');
 }
 
 // ═══ [v2.1.7] FERRAMENTAS → CORRELAÇÃO — ativos × macro ════════════════════
@@ -12976,22 +13174,66 @@ function homeAlertCard(card, width) {
 // silently every 30s so the read follows the market (the user's ask:
 // "as i didnt set price, i want it to continue updating prices for
 // the ativos, so i can see when its on the point to make the deals").
-var _homeSim = { rows: null, gen: 0, timer: null };
+var _homeSim = { rows: null, gen: 0, timer: null, scope: null,
+                 lastAuto: null, lastHtml: '' };
 (function() {
   try {
     var saved = localStorage.getItem('homeSimRows');
     if (saved) {
       var parsed = JSON.parse(saved);
       if (parsed && typeof parsed.length === 'number' &&
-          parsed.every(function(r) { return r && typeof r === 'object'; }))
-        _homeSim.rows = parsed;
+          parsed.every(function(r) { return r && typeof r === 'object'; })) {
+        // [v2.2.1.0] THE ROW SCHEMA IS NORMALIZED (openai's
+        // recommendation — a hand-edited key could smuggle a bogus
+        // "price": "abc" in as auto-pricing, or 10.000 rows of junk):
+        // every row keeps ONLY the four known string fields, the type
+        // defaults to sell, and the list caps at 20 rows (a malformed
+        // ROW is dropped, never the whole standing set).
+        _homeSim.rows = parsed
+          .filter(function(r) {
+            return r && typeof r === 'object';
+          })
+          .slice(0, 20)
+          .map(function(r) {
+            return {
+              ticker: String(r.ticker || '').slice(0, 12).toUpperCase(),
+              type: (r.type === 'buy') ? 'buy' : 'sell',
+              qty: String(r.qty == null ? '' : r.qty).slice(0, 24),
+              price: String(r.price == null ? '' : r.price).slice(0, 24),
+            };
+          });
+      }
     }
+    // [v2.2.1.0] the selected account rides its own key (the ⭐
+    // per-account read — the saved rows repeat against whichever
+    // account is selected, until cleared).
+    var savedScope = localStorage.getItem('homeSimScope');
+    if (savedScope) _homeSim.scope = String(savedScope).slice(0, 64);
   } catch (e) { /* noop */ }
 })();
 
 function _homeSimSave() {
   try { localStorage.setItem('homeSimRows', JSON.stringify(_homeSim.rows)); }
   catch (e) { /* noop */ }
+}
+
+function _homeSimSaveScope() {
+  try {
+    localStorage.setItem('homeSimScope', _homeSim.scope || '');
+  } catch (e) { /* noop */ }
+}
+
+// [v2.2.1.0] the scope's own KPI subtitle — the account select's
+// label reads the scope back ("escopo: todas as contas" vs the
+// account's own name).
+function _hsScopeLabel(cardData) {
+  var s = _homeSim.scope || 'all';
+  if (s === 'all') return 'todas as contas';
+  var accs = (cardData && cardData.accounts) || [];
+  for (var i = 0; i < accs.length; i++) {
+    if (accs[i].id === s) return accs[i].name || s;
+  }
+  return 'todas as contas';
 }
 
 // the standalone BR-number parser (the carteira boot's parseBr is
@@ -13039,8 +13281,11 @@ function homeSimCard(card, width) {
     painelHideHandle() +
     '<div class="home-card-head"><div class="home-card-title">' +
     valEsc(card.title || '🧪 Simular (what-if)') + '</div>' +
-    '<div class="home-card-sub">O que acontece se eu vender X a Y? · ' +
-    'escopo: TODAS as contas · preço vazio = cotação atual · nada é gravado</div></div>' +
+    // [v2.2.1.0] the subtitle reads the SELECTED account (the ⭐
+    // per-account read — the label updates with the scope).
+    '<div class="home-card-sub home-sim-scope-sub">O que acontece se eu vender X a Y? · ' +
+    'escopo: <b data-hs-scope-label="1">' +
+    valEsc(_hsScopeLabel(card)) + '</b> · preço vazio = cotação atual · nada é gravado</div></div>' +
     '<div class="home-sim-body" id="home-sim-body"></div></div>';
   return h;
 }
@@ -13050,12 +13295,37 @@ function homeSimCard(card, width) {
 function homeSimRenderBody(cardData) {
   var body = document.getElementById('home-sim-body');
   if (!body) return;
+  var accounts = (cardData && cardData.accounts) || [];
   var tickers = (cardData && cardData.tickers) || [];
-  if (!tickers.length) {
+  if (tickers.length) {
+    // [v2.2.1.0] THE ⭐ PER-ACCOUNT OPTIONS (the user's ask: "is for
+    // ⭐ shared accounts and its per account, so on the widget on
+    // painel we need to select the account to repeat the values
+    // saved") — the selected account's OWN positions drive the ativo
+    // options (the whole-book union only for "todas as contas"); the
+    // ⭐ starred/shared accounts read first in the select.
+    var scope = _homeSim.scope || 'all';
+    var scopeAcc = null;
+    for (var ai = 0; ai < accounts.length; ai++) {
+      if (accounts[ai].id === scope) { scopeAcc = accounts[ai]; break; }
+    }
+    if (scopeAcc && (scopeAcc.tickers || []).length) {
+      tickers = scopeAcc.tickers;
+    } else if (scopeAcc) {
+      tickers = [];
+    }
+  }
+  if (!tickers.length && !accounts.length) {
     body.innerHTML = '<div class="home-alert-empty">' +
       valEsc((cardData && cardData.empty) ||
         'Sem posições abertas — o simulador acende com a primeira posição.') +
       '</div>';
+    return;
+  }
+  if (!tickers.length) {
+    body.innerHTML = '<div class="home-alert-empty">' +
+      'A conta selecionada está com a posição zerada — escolha outra ' +
+      'conta (ou "todas as contas") no seletor acima.</div>';
     return;
   }
   var rows = _homeSimRows();
@@ -13065,7 +13335,27 @@ function homeSimRenderBody(cardData) {
         '>' + esc(tk) + '</option>';
     }).join('');
   };
-  var h = '<div class="home-sim-rows">' +
+  var h = '';
+  // [v2.2.1.0] THE ACCOUNT SELECT — "todas as contas" + every
+  // account (⭐ first), the saved scope pre-selected; a change
+  // persists, re-renders the options and re-runs the standing read.
+  if (accounts.length) {
+    h += '<div class="home-sim-scope"><label for="home-sim-acc" ' +
+      'class="home-sim-scope-l">Conta:</label>' +
+      '<select class="cart-select home-sim-acc" id="home-sim-acc" ' +
+      'aria-label="Conta do simulador">' +
+      '<option value="all"' +
+        ((_homeSim.scope || 'all') === 'all' ? ' selected' : '') +
+        '>Todas as contas</option>' +
+      accounts.map(function(a) {
+        return '<option value="' + esc(a.id) + '"' +
+          ((_homeSim.scope || 'all') === a.id ? ' selected' : '') + '>' +
+          (a.watch ? '⭐ ' : '') + esc(a.name) +
+          ' (' + ((a.tickers || []).length) + ' ativos)</option>';
+      }).join('') +
+      '</select></div>';
+  }
+  h += '<div class="home-sim-rows">' +
     rows.map(function(r, i) {
       return '<div class="cart-sim-row">' +
         '<select class="cart-select" data-hs-i="' + i + '" data-hs-f="ticker" aria-label="Ativo">' +
@@ -13132,12 +13422,34 @@ function homeSimRenderBody(cardData) {
   if (runB) runB.addEventListener('click', function() {
     _homeSimRun(cardData, false);
   });
+  // [v2.2.1.0] THE ACCOUNT SELECT — the ⭐ per-account read: the
+  // choice persists (homeSimScope), the ativo options rebuild from
+  // the account's OWN positions, the header label re-reads, and a
+  // standing result RE-RUNS silently under the new scope (the saved
+  // rows repeat against the selected account — the user's ask).
+  var accSel = body.querySelector('#home-sim-acc');
+  if (accSel) accSel.addEventListener('change', function() {
+    _homeSim.scope = accSel.value || 'all';
+    _homeSimSaveScope();
+    var lbl = body.closest('.home-sim-card')
+      ? body.closest('.home-sim-card').querySelector('[data-hs-scope-label]')
+      : null;
+    if (lbl) lbl.textContent = _hsScopeLabel(cardData);
+    _homeSimInvalidate();
+    homeSimRenderBody(cardData);
+    var resB2 = document.querySelector('#home-sim-body [data-hs-results]');
+    if (resB2 && resB2.innerHTML.trim()) _homeSimRun(cardData, true);
+  });
   // the standing read restores with the card (a refreshPainel re-
   // render keeps the last answer on screen).
   if (_homeSim.lastHtml) {
     var resB = body.querySelector('[data-hs-results]');
     if (resB) resB.innerHTML = _homeSim.lastHtml;
-    _homeSimArmLive(cardData);
+    // [v2.2.1.0] F1 (mistral, the v2.2.0.13 review) — the restore
+    // re-arms the cadence with the LAST AUTO SET (the old one-arg
+    // call read auto_tickers as [] and silently killed the live
+    // follow on every refreshPainel rebuild/reload).
+    _homeSimArmLive(cardData, { auto_tickers: _homeSim.lastAuto || [] });
   }
 }
 
@@ -13170,10 +13482,15 @@ function _homeSimRun(cardData, silent) {
   }
   var gen = ++_homeSim.gen;
   if (!silent && resB) resB.innerHTML = '<span class="loading">⏳ Simulando…</span>';
+  // [v2.2.1.0] THE SCOPE — "all" or the selected account
+  // ("account:{id}" — the ⭐ per-account read; the saved rows repeat
+  // against whichever account the select carries).
+  var scope = (_homeSim.scope && _homeSim.scope !== 'all')
+    ? ('account:' + _homeSim.scope) : 'all';
   fetch('/api/webui/portfolio/simulate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ scope: 'all', trades: trades }),
+    body: JSON.stringify({ scope: scope, trades: trades }),
   }).then(function(r) { return r.json(); }).then(function(j) {
     if (gen !== _homeSim.gen) return;
     var ok = j && j.ok;
@@ -13186,6 +13503,9 @@ function _homeSimRun(cardData, silent) {
     }
     if (msgB) msgB.textContent = '';
     _homeSim.lastHtml = _homeSimResultsHtml(j);
+    // [v2.2.1.0] F1 — the auto set rides the state (the restore's
+    // re-arm reads it; the old restore lost the cadence).
+    _homeSim.lastAuto = (j.auto_tickers || []);
     if (resB) resB.innerHTML = _homeSim.lastHtml;
     _homeSimArmLive(cardData, j);
   }).catch(function() {
@@ -15842,7 +16162,34 @@ function initCarteiraPage() {
     // survive the panel's close/re-open (and a view switch on the
     // account level), clearing ONLY by the 🧹 Limpar button or the
     // per-row ❌ (the old modal wiped them on every open).
-    simRows: [{ ticker: '', type: 'sell', qty: '', price: '' }],
+    // [v2.2.1.0] THE ROWS NOW SURVIVE A RELOAD TOO (the user's ask:
+    // "the simulation is supposed to keep saved untill cleared, etc")
+    // — cartSimRows in localStorage; the normalize-on-restore caps at
+    // 20 rows and keeps only the four known string fields.
+    simRows: (function() {
+      try {
+        var saved = localStorage.getItem('cartSimRows');
+        if (!saved) {
+          return [{ ticker: '', type: 'sell', qty: '', price: '' }];
+        }
+        var parsed = JSON.parse(saved);
+        if (parsed && typeof parsed.length === 'number' && parsed.length) {
+          var norm = parsed
+            .filter(function(r) { return r && typeof r === 'object'; })
+            .slice(0, 20)
+            .map(function(r) {
+              return {
+                ticker: String(r.ticker || '').slice(0, 12).toUpperCase(),
+                type: (r.type === 'buy') ? 'buy' : 'sell',
+                qty: String(r.qty == null ? '' : r.qty).slice(0, 24),
+                price: String(r.price == null ? '' : r.price).slice(0, 24),
+              };
+            });
+          if (norm.length) return norm;
+        }
+      } catch (e) { /* private mode / junk key */ }
+      return [{ ticker: '', type: 'sell', qty: '', price: '' }];
+    })(),
   };
   // [v2.1.15.1] the deep link's SUBTAB (readView stashed it above —
   // st didn't exist yet at that point); applied now, stash cleared.
@@ -18073,17 +18420,33 @@ function initCarteiraPage() {
       var ig = j.income_goal;
       var hasGoal = ig.goal > 0;
       var pctFill = Math.max(0, Math.min(100, ig.pct || 0));
-      // [v2.2.0.13] THE THRESHOLD PALETTE (the user's ask: "make
-      // progress bar red if under 1/3, from 1/3 to 2/3 make it
-      // yellow, after 2/3 make it green") — the fill's own color
-      // reads the GOAL's progress third: < 33,3% red · 33,3–66,6%
-      // yellow · > 66,6% green (both bars — the mensal twin below
-      // rides the same helper).
-      var goalTone = function(pct) {
+      // [v2.2.0.13] the threshold palette retired in [v2.2.1.0] —
+      // THE GRADIENT JOURNEY (the user's ask: "instead of the 1/3
+      // hardcoded with set colors i want it now to be gradient —
+      // starting from 0 red, until 50% percentil yellow, then at
+      // 100 green, as it progresses, color changes and mixes with
+      // gradiant"): the fill's leading edge reads the CONTINUOUS
+      // interpolation (red → yellow over 0–50%, yellow → green over
+      // 50–100%) and the fill itself paints the journey up to there
+      // (a horizontal gradient from red to the current color — at
+      // 100% the whole red→yellow→green walk shows).
+      var _goalHue = function(t) {
+        function mix(a, b, f) {
+          return [Math.round(a[0] + (b[0] - a[0]) * f),
+                  Math.round(a[1] + (b[1] - a[1]) * f),
+                  Math.round(a[2] + (b[2] - a[2]) * f)];
+        }
+        var RED = [239, 68, 68], YEL = [234, 179, 8], GRN = [34, 197, 94];
+        var c = t <= 0.5 ? mix(RED, YEL, t / 0.5)
+                         : mix(YEL, GRN, (t - 0.5) / 0.5);
+        return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
+      };
+      var goalGrad = function(pct) {
         if (pct == null) return '';
-        if (pct < 100 / 3) return ' is-low';
-        if (pct < 200 / 3) return ' is-mid';
-        return ' is-high';
+        var t = Math.max(0, Math.min(100, pct)) / 100;
+        return ';background:linear-gradient(90deg,' +
+          'var(--color-danger, #ef4444) 0%,' + _goalHue(t * 0.85) + ' ' +
+          Math.max(12, Math.round(t * 60)) + '%,' + _goalHue(t) + ' 100%)';
       };
       // [v2.2.0.9] THE GOAL ROW (the user's ask: "make those progress
       // bars, side by side not one on top of the other") — the mensal
@@ -18104,9 +18467,8 @@ function initCarteiraPage() {
         '<div class="prov-goal-bar" role="progressbar" aria-valuemin="0" ' +
         'aria-valuemax="100" aria-valuenow="' + pctFill + '"' +
         ' aria-label="Progresso da meta mensal de renda passiva">' +
-        '<div class="prov-goal-fill' + goalTone(hasGoal ? (ig.pct || 0) : null) +
-          (ig.pct >= 100 ? ' is-done' : '') +
-          '" style="width:' + pctFill + '%"></div></div>' +
+        '<div class="prov-goal-fill' + (ig.pct >= 100 ? ' is-done' : '') +
+          '" style="width:' + pctFill + '%' + goalGrad(hasGoal ? (ig.pct || 0) : null) + '"></div></div>' +
         // [v2.2.0.10] THE PACE LINE RETIRED (the user's ask: remove the
         // text below the bar) — the bar's own head carries the read
         // (avg de goal/mês); the YTD pace stays on the ANUAL twin
@@ -18128,9 +18490,8 @@ function initCarteiraPage() {
         '<div class="prov-goal-bar" role="progressbar" aria-valuemin="0" ' +
         'aria-valuemax="100" aria-valuenow="' + yFill + '"' +
         ' aria-label="Progresso da meta anual de renda passiva">' +
-        '<div class="prov-goal-fill' + goalTone(hasYear ? (ig.ytd_pct || 0) : null) +
-          (ig.ytd_pct >= 100 ? ' is-done' : '') +
-          '" style="width:' + yFill + '%"></div></div>' +
+        '<div class="prov-goal-fill' + (ig.ytd_pct >= 100 ? ' is-done' : '') +
+          '" style="width:' + yFill + '%' + goalGrad(hasYear ? (ig.ytd_pct || 0) : null) + '"></div></div>' +
         '</div>';
       // [v2.2.0.9] the .prov-goal-row close — both bars inside
       html += '</div>';
@@ -18168,11 +18529,13 @@ function initCarteiraPage() {
         // by_type_br (brl2 — the R$ comes included).
         '<ul class="prov-mix-legend prov-mix-legend-top">' +
         keys.map(function(k) {
-          var kp = (im.pct && im.pct[k] != null) ? String(im.pct[k]).replace('.', ',') : '—';
-          var kb = (im.by_type_br && im.by_type_br[k]) || '—';
+          // [v2.2.1.0] THE VALUES LEFT THE LEGEND (the user's ask: "no
+          // need to put the values like 10% (R$ 6.724,14) on the
+          // legent, just on the ring, as it already has") — the legend
+          // carries the dot + name only; the % + R$ read rides the
+          // ring's own slice tooltip.
           return '<li><span class="prov-mix-dot" style="background:' +
-            MIX_COLORS[k] + '"></span>' + valEsc(MIX_NAMES[k] || k) +
-            ' <span class="prov-mix-read">' + kp + '% (' + valEsc(kb) + ')</span></li>';
+            MIX_COLORS[k] + '"></span>' + valEsc(MIX_NAMES[k] || k) + '</li>';
         }).join('') +
         (im.rest_br ? '<li class="prov-mix-rest">⚠️ dos quais R$ ' +
           valEsc(im.rest_br) + ' em restituição de capital — retorno ' +
@@ -18199,12 +18562,10 @@ function initCarteiraPage() {
           // user's report; the tooltip keeps its hover read).
           '<ul class="prov-mix-legend prov-mix-legend-top">' +
           Object.keys(im.by_ticker).map(function(tk, i) {
-            var t = im.by_ticker[tk] || {};
-            var tp = t.pct != null ? String(t.pct).replace('.', ',') : '—';
+            // [v2.2.1.0] the read twin left the legend too (the ring's
+            // slice tooltip owns the "11,8% (R$ 590,56)" read).
             return '<li><span class="prov-mix-dot" style="background:' +
-              tkPal[i] + '"></span>' + tkPillHtml(tk) +
-              ' <span class="prov-mix-read">' + tp + '% (' +
-              valEsc(t.br || '—') + ')</span></li>';
+              tkPal[i] + '"></span>' + tkPillHtml(tk) + '</li>';
           }).join('') + '</ul>' +
           '<div class="prov-mix-chart"><canvas id="prov-tk-chart" ' +
             'width="120" height="120" aria-label="Renda por ativo"></canvas></div>' +
@@ -21928,6 +22289,19 @@ function loadAlloc() {
   // so every run reads the freshest price without typing it.
   function renderSimSection() {
     renderSimForm();
+    // [v2.2.1.0] F2 (mistral, the v2.2.0.13 review) — THE RE-OPEN
+    // RE-ARMS THE CADENCE: a panel close let the armed 30s timer
+    // fire with the drawer shut (a no-op that killed it), and the
+    // re-open twin only re-rendered the form — the standing read
+    // froze while the 🔄 note kept promising the market follow. Now
+    // the section's own render re-arms when a standing auto-priced
+    // read exists (the run's own auto set, st.simAuto).
+    if (st.simAuto && st.simAuto.length) {
+      var res0 = $('cart-sim-results');
+      if (res0 && res0.innerHTML.trim()) {
+        armSimLive({ auto_tickers: st.simAuto });
+      }
+    }
   }
 
   function renderSimForm() {
@@ -22008,11 +22382,13 @@ function loadAlloc() {
         var i = parseInt(el.getAttribute('data-si'), 10);
         var f = el.getAttribute('data-sf');
         st.simRows[i][f] = el.value;
+        _cartSimSave();
       });
       el.addEventListener('change', function() {
         var i = parseInt(el.getAttribute('data-si'), 10);
         var f = el.getAttribute('data-sf');
         st.simRows[i][f] = el.value;
+        _cartSimSave();
       });
     });
     box.querySelectorAll('[data-sdel]').forEach(function(b) {
@@ -22022,12 +22398,14 @@ function loadAlloc() {
         // (the generation fence below drops any in-flight answer).
         stopSimLive();
         bumpSimGen();
+        _cartSimSave();
         renderSimForm();
       });
     });
     var addB = box.querySelector('#cart-sim-add');
     if (addB) addB.addEventListener('click', function() {
       st.simRows.push({ ticker: '', type: 'sell', qty: '', price: '' });
+      _cartSimSave();
       renderSimForm();
     });
     var clearB = box.querySelector('#cart-sim-clear');
@@ -22045,10 +22423,24 @@ function loadAlloc() {
       // cadence stops with it.
       stopSimLive();
       bumpSimGen();
+      // [v2.2.1.0] the cleared read also drops the auto set (the
+      // F2 re-arm must not resurrect a dead cadence).
+      st.simAuto = null;
+      _cartSimSave();
       renderSimForm();
     });
     var runB = box.querySelector('#cart-sim-run');
     if (runB) runB.addEventListener('click', runSim);
+  }
+
+  // [v2.2.1.0] THE ROWS' OWN PERSISTENCE (the user's ask: "the
+  // simulation is supposed to keep saved untill cleared, etc") — the
+  // panel section's rows now ride cartSimRows in localStorage, the
+  // same keep-saved-until-🧹/❌ contract the home widget owns.
+  function _cartSimSave() {
+    try {
+      localStorage.setItem('cartSimRows', JSON.stringify(st.simRows));
+    } catch (e) { /* private mode */ }
   }
 
   // [v2.2.0.13] THE SIMULATION GENERATION FENCE + THE LIVE CADENCE —
@@ -22130,6 +22522,10 @@ function loadAlloc() {
         }
         $('cart-sim-msg').textContent = '';
         renderSimResults(res.j);
+        // [v2.2.1.0] the auto set rides the state (the F2 re-open
+        // re-arm reads it — the standing read's own follow-the-market
+        // set survives the panel close).
+        st.simAuto = (res.j && res.j.auto_tickers) || [];
         armSimLive(res.j);
       })
       .catch(function() {
@@ -22146,12 +22542,20 @@ function loadAlloc() {
   // has AUTO-PRICED trades (the server's auto_tickers set) AND the
   // sim section is the side panel's open one. Every tick re-runs
   // silently through the same fence.
+  // [v2.2.1.0] openai P2 — THE TIMER CALLBACK CAPTURES THE FENCE: the
+  // queued callback used to re-check only the panel state, so an
+  // invalidated cadence (a 🧹/❌/level-switch that raced the already-
+  // queued tick) could still START a new request; the captured
+  // generation + scope make the late tick a silent no-op.
   function armSimLive(j) {
     stopSimLive();
     var auto = (j && j.auto_tickers) || [];
     if (!auto.length) return;
+    var gen = _simGen;
+    var scope = _simScopeStr;
     _simLiveTimer = setTimeout(function() {
       _simLiveTimer = null;
+      if (gen !== _simGen || scope !== _simScopeStr) return;
       if (window._sidePanel && window._sidePanel.open &&
           window._sidePanel.sec === 'sim') {
         runSim(true);

@@ -67,6 +67,8 @@ from webui.services.settings import UI_ACCENTS, settings_service
 from webui.theme import available_themes, render_all_themes_css
 from webui.templating import templates
 
+from typing import Any
+
 router = APIRouter(prefix="/webui", tags=["webui-pages"])
 
 
@@ -140,6 +142,82 @@ def dashboard(request: Request):
     )
 
 
+# [v2.2.1.0] The per-ticker capabilities memo — {ticker: (monotonic_ts,
+# caps)}; a tiny instance-level TTL cache so the tab bar's probes never
+# own the company-page request (5 minutes, cleared on every write).
+_CAPS_MEMO: dict[str, tuple[float, dict[str, bool]]] = {}
+
+
+def _company_caps(ticker: str) -> dict[str, bool]:
+    """[v2.2.1.0] The honest-visibility probes (the user's rule: the
+    not-common tabs — Proventos, Opções, Extra — hide ONLY when there
+    is no data AND no saved history; the deep links stay live either
+    way, a bookmark never 404s).
+
+    Cheap COUNT/EXISTS probes, memoized per ticker for 5 minutes (the
+    tab bar renders on every company page; the probes must never own
+    the request): Proventos reads the B3 dividends DB + the DDM agenda
+    (the two sources the tab itself merges); Opções reads the
+    cotahist derivatives chain (the underlying root); Extra reads the
+    ExtraService capabilities (the five non-common buckets).
+    """
+    import time as _time
+    tk = (ticker or "").strip().upper()
+    now = _time.monotonic()
+    hit = _CAPS_MEMO.get(tk)
+    if hit and now - hit[0] < 300:
+        return hit[1]
+    caps = {"has_proventos": False, "has_options": False,
+            "has_extra": False}
+    try:
+        from data_sources.b3.dividends.catalog import \
+            connect as _b3div
+        conn = _b3div(read_only=True)
+        n = conn.execute(
+            "SELECT (SELECT COUNT(*) FROM cash_dividends WHERE ticker=?)"
+            " + (SELECT COUNT(*) FROM subscriptions WHERE ticker=?)"
+            " + (SELECT COUNT(*) FROM stock_dividends WHERE ticker=?)",
+            (tk, tk, tk)).fetchone()[0]
+        conn.close()
+        if not n:
+            from data_sources.ddm.dividends.catalog import \
+                connect as _ddm
+            conn = _ddm(read_only=True)
+            n = conn.execute(
+                "SELECT COUNT(*) FROM dividends WHERE ticker=?",
+                (tk,)).fetchone()[0]
+            conn.close()
+        caps["has_proventos"] = bool(n)
+    except Exception:
+        # A missing/locked DB is NOT a "no data" verdict — the tab
+        # stays visible (the pane's own honest empty owns the story).
+        caps["has_proventos"] = True
+    try:
+        from data_sources.b3.cotahist.catalog import connect as _cot
+        root = tk
+        while root and root[-1].isdigit():
+            root = root[:-1]
+        conn = _cot(read_only=True)
+        row = conn.execute(
+            "SELECT 1 FROM cotahist_derivatives WHERE underlying = ?"
+            " LIMIT 1", (root,)).fetchone()
+        conn.close()
+        caps["has_options"] = row is not None
+    except Exception:
+        caps["has_options"] = True
+    try:
+        from webui.services.extra import ExtraService
+        from webui.adapters.registry import service as _reg_service
+        caps["has_extra"] = bool(
+            _reg_service(ExtraService).capabilities(tk).get("any"))
+    except Exception:
+        caps["has_extra"] = False
+    if len(_CAPS_MEMO) >= 64:
+        _CAPS_MEMO.clear()
+    _CAPS_MEMO[tk] = (now, caps)
+    return caps
+
+
 @router.get("/company/{ticker}", response_class=HTMLResponse)
 def company_overview(request: Request, ticker: str):
     """Company overview page (default tab: visao_geral).
@@ -156,7 +234,7 @@ def company_overview(request: Request, ticker: str):
     return templates.TemplateResponse(
         request, "pages/company.html",
         _ctx(request, ticker=ticker.upper(), active_tab="visao_geral",
-             active_sub=""),
+             active_sub="", **_company_caps(ticker.upper())),
     )
 
 
@@ -180,7 +258,8 @@ def company_tab(request: Request, ticker: str, tab: str):
         return RedirectResponse(url=canonical, status_code=302)
     return templates.TemplateResponse(
         request, "pages/company.html",
-        _ctx(request, ticker=tk, active_tab=entry["id"], active_sub=""),
+        _ctx(request, ticker=tk, active_tab=entry["id"], active_sub="",
+             **_company_caps(tk)),
     )
 
 
@@ -209,7 +288,7 @@ def company_subtab(request: Request, ticker: str, tab: str, sub: str):
     return templates.TemplateResponse(
         request, "pages/company.html",
         _ctx(request, ticker=tk, active_tab=tab_entry["id"],
-             active_sub=sub_entry["id"]),
+             active_sub=sub_entry["id"], **_company_caps(tk)),
     )
 
 
@@ -337,7 +416,8 @@ def ticker_page(request: Request):
 
 
 @router.get("/ticker/{family}", response_class=HTMLResponse)
-def ticker_family_page(request: Request, family: str):
+def ticker_family_page(request: Request, family: str,
+                       sub: str = ""):
     """[v2.2.0.9] Ticker family deep link — /webui/ticker/bdr, /webui/
     ticker/busca …
 
@@ -345,13 +425,20 @@ def ticker_family_page(request: Request, family: str):
     usable, never a 404 — the mercado route's own convention). The
     families' slugs ARE the ids (nav.py's TICKER_FAMILIES), so there
     are no legacy aliases to 302.
+
+    [v2.2.1.0] ``?sub=`` — the Extra family's own sub-pill (stock
+    futures / receipts / rights / warrants / block trading); the
+    template marks the active sub-pill and the client boots it.
     """
     fam = ticker_family_from_slug(family)
     if not fam:
         return RedirectResponse(url="/webui/ticker", status_code=302)
+    ctx: dict[str, Any] = {"active_tab": "ticker", "ticker_family": fam}
+    if fam == "extra" and sub:
+        ctx["ticker_extra_sub"] = sub
     return templates.TemplateResponse(
         request, "pages/ticker.html",
-        _ctx(request, active_tab="ticker", ticker_family=fam),
+        _ctx(request, **ctx),
     )
 
 

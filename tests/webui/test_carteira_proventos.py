@@ -1541,14 +1541,18 @@ class TestV2209ProventosVisao:
         assert by_tk.index("prov-mix-legend-top") < by_tk.index("prov-mix-chart")
 
     def test_the_legend_items_carry_the_read(self):
-        """[v2.2.0.11] A legend item is the dot + the name + its OWN
-        "11,8% (R$ 590,56)" read (the user's report: the ring charts'
-        data read 0% () — the % / R$ rides the legend beside the
-        tooltip now, no hover needed)."""
-        assert "class=\"prov-mix-read\">" in self.JS
-        assert "kp + '% (' + valEsc(kb)" in self.JS
-        assert "tp + '% (' +" in self.JS
-        assert ".prov-mix-read {" in self.CSS
+        """[v2.2.0.11] the values joined the legend; [v2.2.1.0] THE
+        VALUES LEFT THE LEGEND AGAIN (the user's ask: "no need to put
+        the values like 10% (R$ 6.724,14) on the legent, just on the
+        ring, as it already has") — the legend is the dot + name only;
+        the % + R$ read rides the ring's own slice tooltip (the
+        Chart.js callback), which it always carried."""
+        assert "class=\"prov-mix-read\">" not in self.JS
+        assert "kp + '% (' + valEsc(kb)" not in self.JS
+        assert "tp + '% (' +" not in self.JS
+        # the ring's slice tooltip still carries the read (both donuts)
+        assert "return String(p).replace('.', ',') +" in self.JS
+        assert "'% (' + br + ')'" in self.JS
 
     def test_the_por_ativo_donut_wears_the_pie_palette(self):
         """The user's ask — each ticker has its own color on the ring:

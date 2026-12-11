@@ -1,0 +1,60 @@
+{# webui/templates/partials/tab_extra.html — [v2.2.1.0] the Extra tab.
+
+The NON-COMMON instruments (the user's ask: "i want to add an Extra
+(actuall name) tab page, for non common situations have subtabs, where
+we have from SctyCtgyNm STOCK FUTURE, RECEIPTS, RIGHTS, WARRANT and
+Block Trading with SgmtNm = CASH. also from SgmtNm Equity Block Trading
+Lot is another non common case").
+
+Five subtabs, every pane a lazy /sections/extra:<sub> fetch through the
+GENERIC renderer (the governance/historical pattern — KPIs + sections;
+no custom client code beyond loadExtraSubtab in app.js):
+
+- 📈 Stock Future  — SctyCtgyNm 'STOCK FUTURE'
+- 🧾 Receipts      — SctyCtgyNm 'RECEIPTS'
+- ⚖️ Rights        — SctyCtgyNm 'RIGHTS' (+ the B3 subscriptions
+                     events history — %, preço, prazos)
+- 🎟️ Warrants     — SctyCtgyNm 'WARRANT'
+- 🧊 Block Trading — SgmtNm 'Equity Block Trading Lot' (and any
+                     SctyCtgyNm/SgmtNm carrying BLOCK)
+
+The tab itself only renders when the company has instruments in any
+bucket (routes/pages.py's has_extra probe); each subtab answers its own
+honest empty when ITS bucket is empty.
+#}
+<div class="tab-extra" x-data="{ subtab: '{{ subtab or 'stock_futures' }}' }" data-subtab="{{ subtab or 'stock_futures' }}">
+  <nav class="subtab-nav">
+    <a class="subtab-btn{{ ' active' if (subtab or 'stock_futures') == 'stock_futures' else '' }}"
+       data-nav-sub="stock_futures"
+       href="/webui/company/{{ ticker }}/extra/stock-future">📈 Stock Future</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'receipts' else '' }}"
+       data-nav-sub="receipts"
+       href="/webui/company/{{ ticker }}/extra/receipts">🧾 Receipts</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'rights' else '' }}"
+       data-nav-sub="rights"
+       href="/webui/company/{{ ticker }}/extra/rights">⚖️ Rights</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'warrants' else '' }}"
+       data-nav-sub="warrants"
+       href="/webui/company/{{ ticker }}/extra/warrants">🎟️ Warrants</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'block_trading' else '' }}"
+       data-nav-sub="block_trading"
+       href="/webui/company/{{ ticker }}/extra/block-trading">🧊 Block Trading</a>
+  </nav>
+
+  {# ── the five lazy panes (only the non-initial one hides) ── #}
+  <div x-show="subtab === 'stock_futures'" id="tab-extra-stock_futures" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+  <div x-show="subtab === 'receipts'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'receipts' else '' }} id="tab-extra-receipts" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+  <div x-show="subtab === 'rights'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'rights' else '' }} id="tab-extra-rights" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+  <div x-show="subtab === 'warrants'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'warrants' else '' }} id="tab-extra-warrants" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+  <div x-show="subtab === 'block_trading'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'block_trading' else '' }} id="tab-extra-block_trading" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+</div>

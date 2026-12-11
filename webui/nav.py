@@ -187,6 +187,22 @@ COMPANY_TABS: list[dict] = [
          # the count-based simple PM is obsolete).
          {"id": "evolucao", "slug": "evolucao", "label": "Evolução"},
      ]},
+    # [v2.2.1.0] Extra — the NON-COMMON instruments tab (the user's
+    # ask: "i want to add an Extra tab page, for non common situations
+    # have subtabs, where we have from SctyCtgyNm STOCK FUTURE,
+    # RECEIPTS, RIGHTS, WARRANT and Block Trading … also from SgmtNm
+    # Equity Block Trading Lot"). The tab only RENDERS when the company
+    # has instruments in any bucket (the capabilities probe — the
+    # honest-visibility rule: not-common tabs hide when there is no
+    # data, but the deep links stay live).
+    {"id": "extra", "slug": "extra", "label": "Extra",
+     "subs": [
+         {"id": "stock_futures", "slug": "stock-future", "label": "Stock Future"},
+         {"id": "receipts", "slug": "receipts", "label": "Receipts"},
+         {"id": "rights", "slug": "rights", "label": "Rights"},
+         {"id": "warrants", "slug": "warrants", "label": "Warrants"},
+         {"id": "block_trading", "slug": "block-trading", "label": "Block Trading"},
+     ]},
     {"id": "shareholders", "slug": "acionistas", "label": "Acionistas",
      "subs": [
          {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
@@ -281,7 +297,7 @@ MERCADO_FAMILIES: list[dict] = [
 # (Ações / BDR / ETF / FII — the Painel's ranking cards + the complete
 # per-category listing, EOD only) + the 🔍 Busca pane (the B3
 # Instruments.db catalog search by MktNm / SctyCtgyNm / SgmtNm).
-TICKER_FAMILIES: list[str] = ["acoes", "bdr", "etf", "fii", "busca"]
+TICKER_FAMILIES: list[str] = ["acoes", "bdr", "etf", "fii", "extra", "busca"]
 
 # Macro page subtabs (macro.html).
 MACRO_SUBS: list[dict] = [

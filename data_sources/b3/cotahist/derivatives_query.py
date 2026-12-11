@@ -69,6 +69,47 @@ _CLASS_NEG_TTL = 120.0
 # a surprise OperationalError on an unusually wide universe.
 _CLASS_SYMBOLS_MAX = 900
 
+# [v2.2.1.0] mistral B6-F1 — THE ONE-TIME STRIKE MIGRATION (the
+# already-synced DBs' repair; the ingest path's own fix lives in
+# sync_engine.py): strike_parsed used to carry ONLY the digit-decode
+# of the ticker (B3's old nomenclature — the adjusted strikes froze
+# the digits, and 90%+ of 2026 option rows disagreed with the file's
+# own strike column: PETRL14 displayed "R$ 14,00" where the file
+# carries 42,2). Every OPTION row now reads strike_parsed = strike
+# (the file's own field, always present); the migration runs ONCE per
+# process+data-root on the first options query, quietly no-ops on a
+# locked DB (the next process answers it again), and idempotent re-runs
+# change nothing.
+_STRIKE_MIGRATED: set[str] = set()
+
+
+def _migrate_strike_parsed() -> None:
+    """One-time per (process, data root) strike_parsed repair."""
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        key = str(resolve_data_root()[0])
+    except Exception:
+        key = ""
+    if key in _STRIKE_MIGRATED:
+        return
+    _STRIKE_MIGRATED.add(key)
+    try:
+        conn = connect(read_only=False)
+        try:
+            conn.execute(
+                "UPDATE cotahist_derivatives SET strike_parsed = strike"
+                " WHERE (option_type = 'CALL' OR option_type = 'PUT')"
+                " AND strike IS NOT NULL AND strike > 0"
+                " AND (strike_parsed IS NULL OR strike_parsed != strike)")
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        # A locked/missing DB defers the repair to the next process —
+        # the queries below keep answering the pre-migration values
+        # rather than failing the whole pane.
+        pass
+
 
 def _class_symbols(root: str, class_ticker: str) -> "list[str] | None":
     """Option symbols whose EXACT underlying is class_ticker.
@@ -163,6 +204,8 @@ def options_chain(underlying: str = "", maturity: str = "", limit: int = 200) ->
          "options": [{symbol, bdi_code, option_type, strike, strike_parsed,
                       maturity, close, volume, best_bid, best_ask, ...}, ...]}
     """
+    _migrate_strike_parsed()   # [v2.2.1.0] B6-F1 — the one-time strike repair
+
     if not underlying:
         return {"status": "error", "error": "underlying is required"}
 
@@ -265,6 +308,8 @@ def available_maturities(underlying: str = "") -> dict:
     series (the class resolution from the instruments metadata; the
     root fallback carries "class_filter": "unavailable").
     """
+    _migrate_strike_parsed()   # [v2.2.1.0] B6-F1 — the one-time strike repair
+
     if not underlying:
         return {"status": "error", "error": "underlying is required"}
 
@@ -372,6 +417,8 @@ def volume_by_strike(underlying: str = "", maturity: str = "") -> dict:
     strikes only (instruments class resolution; root fallback carries
     "class_filter": "unavailable").
     """
+    _migrate_strike_parsed()   # [v2.2.1.0] B6-F1 — the one-time strike repair
+
     if not underlying:
         return {"status": "error", "error": "underlying is required"}
 

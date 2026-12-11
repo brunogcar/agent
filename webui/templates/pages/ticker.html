@@ -94,6 +94,13 @@ rankings/listing, instruments.db for the search). #}
     <a class="subtab-btn mercado-family-btn{{ ' active' if ticker_family == 'fii' else '' }}"
        data-nav-family="fii"
        href="/webui/ticker/fii">FII</a>
+    {# [v2.2.1.0] Extra — the non-common instruments family (the user's
+       ask: "make an Extra subtab in 🏷️Tickers just to show if any
+       company has atm has STOCK FUTURE, RECEIPTS, RIGHTS, WARRANT and
+       Block Trading — create subtab for each"). #}
+    <a class="subtab-btn mercado-family-btn{{ ' active' if ticker_family == 'extra' else '' }}"
+       data-nav-family="extra"
+       href="/webui/ticker/extra">Extra</a>
     <a class="subtab-btn mercado-family-btn{{ ' active' if ticker_family == 'busca' else '' }}"
        data-nav-family="busca"
        href="/webui/ticker/busca">🔍 Busca</a>
@@ -125,6 +132,24 @@ rankings/listing, instruments.db for the search). #}
   {# ── FII family panel ── #}
   <div x-show="family === 'fii'"{{ ' style="display: none;"' if (ticker_family or 'acoes') != 'fii' else '' }} id="family-fii">
     <div class="ticker-rankings" id="ticker-rank-fii">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── [v2.2.1.0] Extra family panel — the NON-COMMON instruments.
+     Five sub-pills (stock future / receipts / rights / warrants /
+     block trading), one table each — which companies have them and
+     what they are (initTickerPage fetches
+     /api/webui/ticker/section/extra?sub=…). #}
+  <div x-show="family === 'extra'"{{ ' style="display: none;"' if (ticker_family or 'acoes') != 'extra' else '' }} id="family-extra">
+    <nav class="subtab-nav" id="ticker-extra-subs" aria-label="Categorias Extra">
+      <a class="subtab-btn{{ ' active' if (ticker_extra_sub or 'stock_futures') == 'stock_futures' else '' }}" data-extra-sub="stock_futures" href="/webui/ticker/extra">📈 Stock Future</a>
+      <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'receipts' else '' }}" data-extra-sub="receipts" href="/webui/ticker/extra?sub=receipts">🧾 Receipts</a>
+      <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'rights' else '' }}" data-extra-sub="rights" href="/webui/ticker/extra?sub=rights">⚖️ Rights</a>
+      <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'warrants' else '' }}" data-extra-sub="warrants" href="/webui/ticker/extra?sub=warrants">🎟️ Warrants</a>
+      <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'block_trading' else '' }}" data-extra-sub="block_trading" href="/webui/ticker/extra?sub=block_trading">🧊 Block Trading</a>
+    </nav>
+    <div id="ticker-extra-body" data-sub="{{ ticker_extra_sub or 'stock_futures' }}">
       {% include "partials/_pane_loading.html" %}
     </div>
   </div>

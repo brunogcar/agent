@@ -42,9 +42,10 @@ class TestV2209TickerTab:
         # default_tab_ids carries it too (right after mercado)
         assert 'return ["dashboard", "carteira", "mercado", "ticker", ' \
                '"macro",\n            "tools"]' in src
-        # the families + the resolver
+        # the families + the resolver ([v2.2.1.0] "extra" joined —
+        # the non-common instruments family)
         assert 'TICKER_FAMILIES: list[str] = ["acoes", "bdr", "etf", ' \
-               '"fii", "busca"]' in src
+               '"fii", "extra", "busca"]' in src
         assert "def ticker_family_from_slug(slug: str) -> str:" in src
         assert 'return s if s in TICKER_FAMILIES else ""' in src
 
@@ -57,11 +58,13 @@ class TestV2209TickerTab:
         assert "def ticker_page(request: Request):" in src
         assert '@router.get("/ticker/{family}", response_class=HTMLResponse)' \
             in src
-        assert "def ticker_family_page(request: Request, family: str):" in src
+        assert "def ticker_family_page(request: Request, family: str," in src
         assert 'fam = ticker_family_from_slug(family)' in src
         assert 'return RedirectResponse(url="/webui/ticker", status_code=302)' \
             in src
-        assert 'active_tab="ticker", ticker_family=fam)' in src
+        # [v2.2.1.0] the ctx dict build (the ?sub= deep link for the
+        # Extra family joined the family context)
+        assert '"active_tab": "ticker", "ticker_family": fam' in src
 
     def test_the_api_routes(self):
         """api.py: the three dedicated endpoints (section/filters/
@@ -70,7 +73,7 @@ class TestV2209TickerTab:
         src = (REPO / "webui" / "routes" / "api.py"
                ).read_text(encoding="utf-8")
         assert '@router.get("/ticker/section/{category}")' in src
-        assert "def ticker_section(category: str):" in src
+        assert "def ticker_section(category: str, request: Request," in src
         assert "f\"Categoria '{category}' não encontrada.\"" in src
         assert '@router.get("/ticker/filters")' in src
         assert "def ticker_filters():" in src

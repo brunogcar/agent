@@ -785,7 +785,15 @@ def _fetch_full(code: int, chunks: list[tuple[str, str]],
                 # series that legitimately starts mid-window keeps
                 # its other chunks' rows: only EVERY-chunk-empty is
                 # the missing-series verdict (the gate below).
-                not_found_chunks += 1
+                # [v2.2.1.0] openai P1 — THE PARTIAL PRECEDENCE: an
+                # empty array WITH a present-but-malformed nextLink
+                # is NOT a definitive not-found (the walk could not
+                # complete — the series may exist on the pages we
+                # never reached). Only a COMPLETE empty chunk counts
+                # toward not_found_chunks; the incomplete one keeps
+                # the fetch on the partial path below.
+                if chunk_complete:
+                    not_found_chunks += 1
                 continue
             for obs in _rows_to_observations(rows):
                 merged[obs["ref_date"]] = obs["value"]

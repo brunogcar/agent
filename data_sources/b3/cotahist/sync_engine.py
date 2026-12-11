@@ -417,7 +417,20 @@ def _parse_and_store(conn: sqlite3.Connection, zip_bytes: bytes, year: int,
                     row["underlying"] = parsed["underlying"]
                     row["option_type"] = parsed["option_type"]
                     row["expiration_month"] = parsed["expiration_month"]
-                    row["strike_parsed"] = parsed["strike_parsed"]
+                    # [v2.2.1.0] mistral B6-F1 — THE FILE'S OWN STRIKE
+                    # WINS (the digit-decode is the OLD nomenclature:
+                    # adjusted strikes rebased the contract and froze
+                    # the digits — 90%+ of 2026 option rows disagreed
+                    # with the file's strike field, and PETRL14 read
+                    # "R$ 14,00" where the file carries 42,2). The
+                    # COTAHIST positions-189-201 strike (mapped at
+                    # catalog.py as `strike`) is ALWAYS present for
+                    # options; the decode only stands as the fallback.
+                    _file_strike = row.get("strike")
+                    row["strike_parsed"] = (
+                        float(_file_strike) if _file_strike not in
+                        (None, "", 0, "0", "0.0")
+                        else parsed["strike_parsed"])
                 else:
                     # Not an option ticker (term/forward/exercise).
                     # [v2] Derive underlying by stripping trailing digits from symbol
@@ -544,7 +557,14 @@ def _parse_and_store_filtered(conn: sqlite3.Connection, zip_bytes: bytes, year: 
                     row["underlying"] = parsed["underlying"]
                     row["option_type"] = parsed["option_type"]
                     row["expiration_month"] = parsed["expiration_month"]
-                    row["strike_parsed"] = parsed["strike_parsed"]
+                    # [v2.2.1.0] mistral B6-F1 — the file's own strike
+                    # wins over the digit-decode (see the annual path's
+                    # note above).
+                    _file_strike = row.get("strike")
+                    row["strike_parsed"] = (
+                        float(_file_strike) if _file_strike not in
+                        (None, "", 0, "0", "0.0")
+                        else parsed["strike_parsed"])
                 else:
                     sym = row.get("symbol", "")
                     u_base = sym.strip().upper()

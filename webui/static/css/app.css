@@ -2569,13 +2569,14 @@ td[title], .kpi-card[title] { cursor: help; }
   transition: width 0.4s ease;
 }
 .prov-goal-fill.is-done { background: var(--color-success, #22c55e); }
-/* [v2.2.0.13] THE THRESHOLD PALETTE (the user's ask: "make progress
-   bar red if under 1/3, from 1/3 to 2/3 make it yellow, after 2/3
-   make it green") — the fill's color reads the GOAL's progress third;
-   is-done (≥ 100%) stays the deepest green it already was. */
-.prov-goal-fill.is-low { background: var(--color-danger, #ef4444); }
-.prov-goal-fill.is-mid { background: var(--color-warning, #eab308); }
-.prov-goal-fill.is-high { background: var(--color-success, #22c55e); }
+/* [v2.2.1.0] THE THRESHOLD PALETTE RETIRED — the user's new ask
+   ("instead of the 1/3 hardcoded with set colors i want it now to be
+   gradient — starting from 0 red, until 50% percentil yellow, then
+   at 100 green, as it progresses color changes and mixes with
+   gradiant") — the fill's background now rides an INLINE
+   linear-gradient built by app.js's goalGrad (red → the continuous
+   interpolated current color; at 100% the whole red→yellow→green
+   walk shows); the is-low/is-mid/is-high classes are gone. */
 /* [v2.2.0.3] minimax (med) — the pace caption rule. [v2.2.0.10] the
    pace line itself RETIRED (the user's ask: the text under the 🎯 Meta
    mensal bar goes); the rule stays — the class is the generic footnote
@@ -2992,6 +2993,20 @@ td[title], .kpi-card[title] { cursor: help; }
   border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-3) var(--space-3);
   min-width: 0;
+}
+/* [v2.2.1.0] 🏷️ Ticker → Extra — the sub-pill count badge (how many
+   instruments each non-common category carries). */
+.tk-extra-count {
+  display: inline-block; margin-left: 6px; padding: 0 6px;
+  border-radius: 999px; font-size: 10px; font-weight: 700;
+  line-height: 16px; vertical-align: 1px;
+  background: var(--color-bg-inset, rgba(127, 127, 127, 0.12));
+  border: 1px solid var(--color-border);
+  color: var(--color-text-sec);
+}
+a.subtab-btn.active .tk-extra-count {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
 }
 .ticker-set-name {
   font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
@@ -5606,9 +5621,77 @@ ul.cart-manage-list > li.hm-dragging {
    The Carteira's simulator promoted to a home-grid card (the ⚠️ Avisos
    family): the card body owns the operation rows + the results (the
    same .cart-sim-* classes the panel's own section rides); the inner
-   reads scroll inside the card's cell (the grid's own height contract). */
-.home-sim-body { font-size: 13px; }
-.home-sim-body .cart-sim-kpi { padding: 6px 10px; }
-.home-sim-rows { display: flex; flex-direction: column; gap: var(--space-1); }
-.home-sim-card .cart-sim-actions { margin: var(--space-2) 0; }
-.home-sim-card .cart-table-wrap { font-size: 12px; }
+   reads scroll inside the card's cell (the grid's own height contract).
+   [v2.2.1.0] THE COMPACT PASS (the user's ask: "reduce the size or the
+   spacing of things on that simulation a bit to fit properly without
+   scroll bar on right side bar and even squeeze in a 2 col width on
+   painel card") — the KPI grid reads 2×2 (fits the narrow 2-column
+   painel slot), the rows/actions/totals all tightened, and the
+   [v2.2.1.0] account select row owns its own strip. */
+.home-sim-body { font-size: 12px; }
+.home-sim-body .cart-sim-kpi { padding: 4px 8px; font-size: 12px; }
+.home-sim-body .cart-sim-kpis {
+  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1);
+  margin: var(--space-2) 0;
+}
+.home-sim-body .cart-sim-kpi { flex-wrap: wrap; row-gap: 2px; }
+.home-sim-body .cart-sim-vals { font-size: 11px; gap: 4px; }
+.home-sim-body .cart-sim-delta-row { font-size: 11px; }
+.home-sim-rows { display: flex; flex-direction: column; gap: 4px; }
+.home-sim-card .cart-sim-actions {
+  margin: var(--space-1) 0; gap: var(--space-1); flex-wrap: wrap;
+}
+.home-sim-card .cart-sim-actions .cart-btn { padding: 4px 10px; font-size: 12px; }
+.home-sim-card .cart-table-wrap { font-size: 11px; }
+.home-sim-card .cart-sim-totals {
+  font-size: 11px; padding: 4px 8px; gap: 4px var(--space-2);
+  margin: var(--space-1) 0;
+}
+.home-sim-card .cart-notes-list { font-size: 11px; margin: var(--space-1) 0; }
+/* the widget's operation rows wrap (a 2-column slot is narrower than
+   the panel — the old nowrap+overflow-x read as a scrollbar) */
+.home-sim-body .cart-sim-row {
+  flex-wrap: wrap; gap: 4px; margin-bottom: 0; row-gap: 4px;
+}
+.home-sim-body .cart-sim-row input { width: 72px; }
+.home-sim-body .cart-sim-row input[data-sf="price"] { width: 84px; }
+/* [v2.2.1.0] THE ACCOUNT SELECT STRIP — "Conta: [Todas as contas ▾]"
+   (the ⭐ per-account read; the ⭐ starred/shared accounts first). */
+.home-sim-scope {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding-bottom: var(--space-2); margin-bottom: var(--space-1);
+  border-bottom: 1px dashed var(--color-border);
+}
+.home-sim-scope-l {
+  font-size: 11px; font-weight: 700; color: var(--color-text-sec);
+  text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap;
+}
+.home-sim-acc { flex: 1; min-width: 0; font-size: 12px; }
+/* [v2.2.1.0] THE PANEL SECTION'S OWN COMPACT PASS — the 🧪 section in
+   the right side panel fits WITHOUT its own scrollbar (the user's
+   ask: "reduce the size or the spacing of things on that simulation
+   a bit to fit properly without scroll bar on right side bar"): the
+   KPI grid 2×2, the rows/actions/totals tightened, the notes 11px. */
+#sp-sec-sim .cart-sim-kpis {
+  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1);
+  margin: var(--space-2) 0;
+}
+#sp-sec-sim .cart-sim-kpi { padding: 4px 8px; font-size: 12px; }
+#sp-sec-sim .cart-sim-vals { font-size: 11px; gap: 4px; }
+#sp-sec-sim .cart-sim-delta-row { font-size: 11px; }
+#sp-sec-sim .cart-sim-actions {
+  margin: var(--space-1) 0; gap: var(--space-1); flex-wrap: wrap;
+}
+#sp-sec-sim .cart-sim-actions .cart-btn {
+  padding: 4px 10px; font-size: 12px;
+}
+#sp-sec-sim .cart-sim-totals {
+  font-size: 11px; padding: 4px 8px; gap: 4px var(--space-2);
+  margin: var(--space-1) 0;
+}
+#sp-sec-sim .cart-sim-row { gap: var(--space-1); margin-bottom: var(--space-1); }
+#sp-sec-sim .cart-sim-row input { width: 76px; }
+#sp-sec-sim .cart-sim-row input[data-sf="price"] { width: 88px; }
+#sp-sec-sim .cart-table-wrap { font-size: 11px; }
+#sp-sec-sim .cart-notes-list { font-size: 11px; margin: var(--space-1) 0; }
+#sp-sec-sim .cart-note-line { font-size: 11px; }

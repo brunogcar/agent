@@ -75,6 +75,16 @@ slug segment). #}
        hx-push-url="/webui/company/{{ ticker }}/historico">
       {{ t("company.historical") }}
     </a>
+    {# [v2.2.1.0] THE HONEST-VISIBILITY RULE (the user's ask: tabs
+       that are not common "should be not hidden just when those have
+       data" — i.e. HIDE when there is no data and no saved history):
+       Proventos, Opções and the new Extra link only render when the
+       cheap capability probes found data (routes/pages.py's
+       _company_caps — B3 dividends/DDM events, the cotahist options
+       chain, the instruments catalog's non-common buckets). The deep
+       links stay live either way — the fragment endpoints keep
+       answering the honest empty payload, a bookmark never 404s. #}
+    {% if has_proventos %}
     <a href="/webui/company/{{ ticker }}/proventos"
        class="tab-btn{{ ' active' if active_tab == 'proventos' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'proventos' else 'false' }}"
        hx-get="/api/webui/company/{{ ticker }}/tab/proventos"
@@ -83,8 +93,10 @@ slug segment). #}
        hx-push-url="/webui/company/{{ ticker }}/proventos">
       {{ t("company.dividends") }}
     </a>
+    {% endif %}
     {# [WebUI v1.8] Opções tab — the reorganized options dashboard
        (reference: PETR4_options_dashboard.html / skills/b3/options). #}
+    {% if has_options %}
     <a href="/webui/company/{{ ticker }}/opcoes"
        class="tab-btn{{ ' active' if active_tab == 'options' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'options' else 'false' }}"
        hx-get="/api/webui/company/{{ ticker }}/tab/options"
@@ -93,6 +105,24 @@ slug segment). #}
        hx-push-url="/webui/company/{{ ticker }}/opcoes">
       {{ t("company.options") }}
     </a>
+    {% endif %}
+    {# [v2.2.1.0] Extra tab — the NON-COMMON instruments (STOCK FUTURE,
+       RECEIPTS, RIGHTS, WARRANT from SctyCtgyNm + Block Trading from
+       the 'Equity Block Trading Lot' SgmtNm). The user's ask: "i want
+       to add an Extra tab page, for non common situations have
+       subtabs" — five subtabs, each driven by the B3 instruments
+       catalog; the tab only renders when the company HAS any of them
+       (the capabilities probe — has_extra). #}
+    {% if has_extra %}
+    <a href="/webui/company/{{ ticker }}/extra"
+       class="tab-btn{{ ' active' if active_tab == 'extra' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'extra' else 'false' }}"
+       hx-get="/api/webui/company/{{ ticker }}/tab/extra"
+       hx-target="#tab-content"
+       hx-swap="innerHTML show:window:top"
+       hx-push-url="/webui/company/{{ ticker }}/extra">
+      Extra
+    </a>
+    {% endif %}
     {# [WebUI v1.9] Acionistas tab — FRE posição acionária + free float +
        DFP estrutura patrimonial. #}
     <a href="/webui/company/{{ ticker }}/acionistas"
