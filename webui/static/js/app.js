@@ -2147,6 +2147,14 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
   // Ativo (Receita/Ativo) per EXERCISE — computed client-side from the same
   // annual periods the Trajetória chart renders, one line each, the ROE
   // answer "is ROE improving?" over the years the table can't show.
+  // [v2.2.1.3] THE INTERACTIVE GROUPS (the user's ask: "add charts
+  // showing the data changing over time on the companies pages" —
+  // fin_review2's own suggestion, ~100% reuse): the card grew a
+  // three-group pill bar — 📈 Rentabilidade (ROE · ROA · Giro) · 💰
+  // Margens (Bruta · EBITDA · EBIT · Líquida) · ⚖️ Alavancagem (D/E
+  // bruta · D/E líquida · Payout) — one click re-renders the lines
+  // (client-side, no refetch: the annual payload already carries every
+  // per-year ratio), and the legend's own click toggles each line.
   var annForRatios = (annualPeriods || []).slice().reverse();
   var hasRatioTrend = annForRatios.length >= 2 && annForRatios.some(function(p) {
     var mm = p.metrics || {};
@@ -2154,9 +2162,14 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
   });
   if (hasRatioTrend) {
     html += '<div class="chart-section fin-traj-card">';
-    html += '<div class="chart-header"><div class="reg-title">Indicadores na Trajetória (anual)</div></div>';
-    html += '<div class="chart-container"><canvas id="fin-ratios-chart" aria-label="ROE, Dívida/PL e Giro do Ativo por exercício"></canvas></div>' +
-      '<div class="muted fin-wf-note">ROE = lucro ÷ PL · D/E = dívida bruta ÷ PL · Giro = receita ÷ ativo — um por exercício anual (DFP).</div></div>';
+    html += '<div class="chart-header"><div class="reg-title">Indicadores na Trajetória (anual)</div>' +
+      '<div class="prov-pills fin-ratio-pills">' +
+      '<button type="button" class="prov-pill is-active" data-fratio="rent">📈 Rentabilidade</button>' +
+      '<button type="button" class="prov-pill" data-fratio="margens">💰 Margens</button>' +
+      '<button type="button" class="prov-pill" data-fratio="alav">⚖️ Alavancagem</button>' +
+      '</div></div>';
+    html += '<div class="chart-container"><canvas id="fin-ratios-chart" aria-label="Indicadores por exercício — rentabilidade, margens e alavancagem"></canvas></div>' +
+      '<div class="muted fin-wf-note" data-fratio-note="1">ROE = lucro ÷ PL · ROA = lucro ÷ ativo · Giro = receita ÷ ativo — um por exercício anual (DFP). Clique na legenda para ligar/desligar cada linha; o grupo troca pelos botões acima.</div></div>';
   }
 
   // ── [v2.1.7] Section 2c: Qualidade dos Lucros — FCO × Lucro (the v2.1.1
@@ -2351,46 +2364,122 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
     renderFinTrendTable(tab);
   }
   // [v2.1.7] the two new chart cards + the WACC calculator.
-  if (hasRatioTrend) renderFinRatiosChart(tab);
+  // [v2.2.1.3] the ratio groups' pill switcher boots with the card.
+  if (hasRatioTrend) { renderFinRatiosChart(tab); initFinRatioPills(tab); }
   if (hasFcoLucro) renderFinFcoLucroChart(tab);
   initFinWaccWhatIf(tab, waccOfficial, roicVal);
 }
 
 // ── [v2.1.7] Indicadores na Trajetória — ROE · D/E · Giro per year ──────
-function renderFinRatiosChart(tab) {
+// [v2.2.1.3] THE THREE GROUPS (the user's ask: charts showing the data
+// changing over time on the companies pages): 📈 Rentabilidade (ROE ·
+// ROA · Giro) · 💰 Margens (Bruta · EBITDA · EBIT · Líquida) · ⚖️
+// Alavancagem (D/E bruta · D/E líquida · Payout). The values read the
+// annual payload's OWN per-year ratios first (p.ratios — the server's
+// numbers), with the client-side recomputation (the metrics pair) as
+// the fallback when a ratio is absent; every line toggles via the
+// legend's own click, and the group pills re-render client-side (no
+// refetch — the payload already carries everything).
+var _FIN_RATIO_GROUPS = {
+  rent: {
+    note: 'ROE = lucro ÷ PL · ROA = lucro ÷ ativo · Giro = receita ÷ ' +
+          'ativo — um por exercício anual (DFP). Clique na legenda para ' +
+          'ligar/desligar cada linha; o grupo troca pelos botões acima.',
+    lines: [
+      { label: 'ROE (%)', color: '#0d9488',
+        fn: function(p) { return _finRatioOf(p, 'roe',
+          function(mm) { return (mm.lucro_liquido != null && mm.patrimonio_liquido)
+            ? mm.lucro_liquido / mm.patrimonio_liquido : null; }); } },
+      { label: 'ROA (%)', color: '#6366f1',
+        fn: function(p) { return _finRatioOf(p, 'roa',
+          function(mm) { return (mm.lucro_liquido != null && mm.ativo_total)
+            ? mm.lucro_liquido / mm.ativo_total : null; }); } },
+      { label: 'Giro do ativo (%)', color: '#f59e0b',
+        fn: function(p) { return _finRatioOf(p, null,
+          function(mm) { return (mm.receita_liquida != null && mm.ativo_total)
+            ? mm.receita_liquida / mm.ativo_total : null; }); } },
+    ] },
+  margens: {
+    note: 'Margem = cada subtotal da DRE ÷ a receita líquida do ' +
+          'exercício — Bruta · EBITDA · EBIT · Líquida, um ponto por ' +
+          'exercício anual (DFP). Clique na legenda para ligar/desligar ' +
+          'cada linha.',
+    lines: [
+      { label: 'Margem Bruta (%)', color: '#10b981',
+        fn: function(p) { return _finRatioOf(p, 'marg_bruta',
+          function(mm) { return (mm.lucro_bruto != null && mm.receita_liquida)
+            ? mm.lucro_bruto / mm.receita_liquida : null; }); } },
+      { label: 'Margem EBITDA (%)', color: '#0d9488',
+        fn: function(p) { return _finRatioOf(p, 'marg_ebitda',
+          function(mm) { return (mm.ebitda != null && mm.receita_liquida)
+            ? mm.ebitda / mm.receita_liquida : null; }); } },
+      { label: 'Margem EBIT (%)', color: '#f59e0b',
+        fn: function(p) { return _finRatioOf(p, 'marg_ebit',
+          function(mm) { return (mm.ebit != null && mm.receita_liquida)
+            ? mm.ebit / mm.receita_liquida : null; }); } },
+      { label: 'Margem Líquida (%)', color: '#a855f7',
+        fn: function(p) { return _finRatioOf(p, 'marg_liquida',
+          function(mm) { return (mm.lucro_liquido != null && mm.receita_liquida)
+            ? mm.lucro_liquido / mm.receita_liquida : null; }); } },
+    ] },
+  alav: {
+    note: 'D/E bruta = dívida bruta ÷ PL · D/E líquida = dívida líquida ÷ ' +
+          'PL · Payout = (JCP + dividendos) ÷ lucro líquido — um por ' +
+          'exercício anual (DFP). Clique na legenda para ligar/desligar ' +
+          'cada linha.',
+    lines: [
+      { label: 'D/E bruta (%)', color: '#dc2626',
+        fn: function(p) { return _finRatioOf(p, 'divida_bruta_pl',
+          function(mm) { return (mm.divida_bruta != null && mm.patrimonio_liquido)
+            ? mm.divida_bruta / mm.patrimonio_liquido : null; }); } },
+      { label: 'D/E líquida (%)', color: '#f97316',
+        fn: function(p) { return _finRatioOf(p, 'divida_liquida_pl',
+          function(mm) { return (mm.divida_liquida != null && mm.patrimonio_liquido)
+            ? mm.divida_liquida / mm.patrimonio_liquido : null; }); } },
+      { label: 'Payout (%)', color: '#0ea5e9',
+        fn: function(p) { return _finRatioOf(p, 'payout', null); } },
+    ] },
+};
+
+// the per-period ratio read — the payload's own ratio first (the
+// server's number), the client-side recomputation (or null) as the
+// fallback; every answer × 100 (the chart renders percents).
+function _finRatioOf(p, key, fallback) {
+  var r = p.ratios || {};
+  var v = null;
+  if (key && r[key] != null && isFinite(Number(r[key]))) {
+    v = Number(r[key]);
+  } else if (fallback) {
+    v = fallback(p.metrics || {});
+  }
+  return (v === null || v === undefined || !isFinite(v)) ? null : v * 100;
+}
+
+function renderFinRatiosChart(tab, group) {
   var canvas = document.getElementById('fin-ratios-chart');
   if (!canvas) return;
   var periods = ((tab._finPeriod && tab._finPeriod.annual) || [])
     .slice().reverse();   // oldest-first
   if (!periods.length) return;
+  var g = _FIN_RATIO_GROUPS[group] || _FIN_RATIO_GROUPS.rent;
   var labels = periods.map(function(p) { return p.period || ''; });
-  function series(fn) {
-    return periods.map(function(p) {
-      var v = fn(p.metrics || {});
-      return (v === null || v === undefined || !isFinite(v)) ? null : v * 100;
-    });
-  }
-  var roe = series(function(mm) {
-    return (mm.lucro_liquido != null && mm.patrimonio_liquido)
-      ? mm.lucro_liquido / mm.patrimonio_liquido : null; });
-  var de = series(function(mm) {
-    return (mm.divida_bruta != null && mm.patrimonio_liquido)
-      ? mm.divida_bruta / mm.patrimonio_liquido : null; });
-  var giro = series(function(mm) {
-    return (mm.receita_liquida != null && mm.ativo_total)
-      ? mm.receita_liquida / mm.ativo_total : null; });
+  var datasets = g.lines.map(function(line) {
+    return {
+      label: line.label,
+      data: periods.map(function(p) {
+        var v = line.fn(p);
+        return (v === null || v === undefined || !isFinite(v)) ? null : v;
+      }),
+      borderColor: line.color, backgroundColor: line.color,
+      borderWidth: 2, pointRadius: 3, tension: 0.25, fill: false,
+      spanGaps: true,
+    };
+  });
   var th = chartTheme();
   if (canvas._chart) canvas._chart.destroy();
   canvas._chart = new Chart(canvas.getContext('2d'), {
     type: 'line',
-    data: { labels: labels, datasets: [
-      { label: 'ROE (%)', data: roe, borderColor: '#0d9488', backgroundColor: '#0d9488',
-        borderWidth: 2, pointRadius: 3, tension: 0.25, fill: false, spanGaps: true },
-      { label: 'D/E — dívida ÷ PL (%)', data: de, borderColor: '#dc2626', backgroundColor: '#dc2626',
-        borderWidth: 2, pointRadius: 3, tension: 0.25, fill: false, spanGaps: true },
-      { label: 'Giro do ativo (%)', data: giro, borderColor: '#f59e0b', backgroundColor: '#f59e0b',
-        borderWidth: 2, pointRadius: 3, tension: 0.25, fill: false, spanGaps: true },
-    ] },
+    data: { labels: labels, datasets: datasets },
     options: { responsive: true, maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
       scales: { x: { grid: { color: th.grid }, ticks: { color: th.text } },
@@ -2402,6 +2491,30 @@ function renderFinRatiosChart(tab) {
             Number(ctx.parsed.y).toFixed(1).replace('.', ',') + '%';
         } } } }
     }
+  });
+}
+
+// [v2.2.1.3] the group pill switcher — one click re-renders the card's
+// lines (client-side, no refetch) and swaps the formula note; the pill
+// state rides the tab element itself (the renderFinRatiosChart caller
+// passes the current group).
+function initFinRatioPills(tab) {
+  var card = document.querySelector('.fin-ratio-pills');
+  if (!card || card._booted) return;
+  card._booted = true;
+  card.addEventListener('click', function(e) {
+    var b = e.target && e.target.closest
+      ? e.target.closest('[data-fratio]') : null;
+    if (!b) return;
+    var group = b.getAttribute('data-fratio');
+    if (!group || !_FIN_RATIO_GROUPS[group]) return;
+    Array.prototype.forEach.call(
+      card.querySelectorAll('[data-fratio]'), function(p) {
+        p.classList.toggle('is-active', p === b);
+      });
+    renderFinRatiosChart(tab, group);
+    var note = document.querySelector('[data-fratio-note]');
+    if (note) note.textContent = _FIN_RATIO_GROUPS[group].note;
   });
 }
 
@@ -13728,6 +13841,8 @@ function homeSimRenderBody(cardData) {
       valEsc((cardData && cardData.empty) ||
         'Sem posições abertas — o simulador acende com a primeira posição.') +
       '</div>';
+    // [v2.2.1.3] THE WIRING rides EVERY path now (the real fix below).
+    _hsWireSimBody(cardData);
     return;
   }
   // the scope's OWN saved read (rows + result) — the shared store
@@ -13743,6 +13858,16 @@ function homeSimRenderBody(cardData) {
           ? 'neste usuário' : 'nesta conta')) +
       ' — crie as operações no 🧪 Simular da 💼 Carteira; elas ficam ' +
       'salvas aqui por conta até serem limpas.</div>';
+    // [v2.2.1.3] THE REAL FIX (the user's bug: "the widget selects the
+    // account — '⭐ Jésus · 350417-4 (8 ativos · 5 ops salvas)' — but
+    // never displays the saved data"): the account select RENDERED in
+    // this empty state (it rides `h`) but its change listener lived at
+    // the function's tail — AFTER this early return — so picking an
+    // account with saved ops did NOTHING (the select kept the pick,
+    // the body kept the empty state). The wiring now runs on EVERY
+    // render path (the empty states included), through the shared
+    // _hsWireSimBody helper.
+    _hsWireSimBody(cardData);
     return;
   }
   // the saved operations — a compact READ-ONLY list (✅/❌ + qtd @
@@ -13797,18 +13922,29 @@ function homeSimRenderBody(cardData) {
   if (slot.result && (_homeSim.lastAuto || []).length) {
     _homeSimArmLive(cardData, { auto_tickers: _homeSim.lastAuto || [] });
   }
+  _hsWireSimBody(cardData);
+}
+
+// [v2.2.1.3] THE SHARED WIRING — the account select's change handler
+// and the 🔄 Re-executar button attach on EVERY render path (the
+// empty states included). The user's bug was exactly here: the
+// listener lived at homeSimRenderBody's tail, so the empty state's
+// select was a dead pick. The handler accepts the option's value as
+// a full scope key when it is one ('all' · 'user:{id}' ·
+// 'account:{id}') and prefixes only BARE account ids (the account
+// options carry the bare id).
+function _hsWireSimBody(cardData) {
+  var body = document.getElementById('home-sim-body');
+  if (!body) return;
   var rerunB = body.querySelector('[data-hs-rerun]');
   if (rerunB) rerunB.addEventListener('click', function() {
     _homeSimRun(cardData, false);
   });
   var accSel = body.querySelector('#home-sim-acc');
   if (accSel) accSel.addEventListener('change', function() {
-    // [v2.2.1.2] the value is a scope KEY now — 'all' · 'user:{id}'
-    // · a bare account id (the Carteira's own three levels; the old
-    // handler only knew 'all' and account ids).
     var v = String(accSel.value || 'all');
-    _homeSim.scope = v === 'all' ? 'all'
-      : (v.indexOf('user:') === 0 ? v : 'account:' + v);
+    _homeSim.scope = (v === 'all' || v.indexOf('user:') === 0 ||
+                     v.indexOf('account:') === 0) ? v : 'account:' + v;
     _cartSimSetScope(_homeSim.scope);
     var lbl = body.closest('.home-sim-card')
       ? body.closest('.home-sim-card').querySelector('[data-hs-scope-label]')
@@ -13937,7 +14073,10 @@ function _homeSimResultsHtml(j) {
         esc(tot.sells_br || '—') + '</b></span>' +
       '<span title="O valor total das COMPRAS simuladas (Σ qtd × preço)">✅ Compras: <b>' +
         esc(tot.buys_br || '—') + '</b></span>' +
-      '<span title="A diferença entre as compras e as vendas simuladas (Compras − Vendas — o fluxo líquido das operações)">Compras − Vendas: <b>' +
+      // [v2.2.1.3] "Compras − Vendas" → "Resultado" (the user's ask —
+      // the short label reads as THE bottom line of the strip; the
+      // tooltip keeps the math).
+      '<span title="O resultado líquido das operações simuladas (Σ compras − Σ vendas — o fluxo líquido das operações)">Resultado: <b>' +
         _hsDeltaHtml(tot.flow_br || 'R$ 0,00') + '</b></span>' +
       '</div>';
   }
@@ -16583,6 +16722,14 @@ function initCarteiraPage() {
     // reloads, cleared only by the 🧹/❌, and the schema fence rides
     // the store's own normalizer).
     simRows: null,
+    // [v2.2.1.3] ⚙️ OBSERVADOS & CADASTRO — the section's own SUBTABS
+    // (the user's ask: the four management items — ⭐ observados · 📇
+    // cadastro · 🧱 colunas · 💾 backup — organized as sub-tabs
+    // instead of one long scroll). assetsTab survives re-renders and
+    // panel close/re-open; watchColsCfg caches the resolved
+    // home.watch_columns (null until the first 🧱 open fetches them).
+    assetsTab: 'watch',
+    watchColsCfg: null,
   };
   // [v2.1.15.1] the deep link's SUBTAB (readView stashed it above —
   // st didn't exist yet at that point); applied now, stash cleared.
@@ -17113,9 +17260,18 @@ function initCarteiraPage() {
     showNote(d);
     if (d.empty === 'no_users' || !(d.users || []).length) {
       hideNote();
-      box.innerHTML = emptyGuide('no_users');
+      // [v2.2.1.3] THE ⭐ READ RIDES THE EMPTY STATE TOO (the user's
+      // ask: "add the Tickers Observados below the grid" — a carteira
+      // with no users yet still owns its watched tickers; the box
+      // simply stays empty when nothing is watched).
+      box.innerHTML = emptyGuide('no_users') +
+        '<div id="cart-watch-box" class="cart-watch-below"></div>';
+      loadCartWatch();
       return;
     }
+    // [v2.2.1.3] 🔎 Tickers Observados BELOW THE GRID (the user's
+    // ask — the same ⭐ table the Painel renders, under the users
+    // wall; the account-level page keeps its own book-only read).
     box.innerHTML = PageGrids.kpis('carteira:usuarios',
       d.users.map(function(u) {
         // [v2.2.0.12] L · 3 cols (the user's ask: "make the users and
@@ -17125,7 +17281,9 @@ function initCarteiraPage() {
         return { id: 'user-' + u.id, label: u.name,
                  html: userCard(u),
                  width: 'large', height: 3 };   // L · 3 cols
-      }));
+      })) +
+      '<div id="cart-watch-box" class="cart-watch-below"></div>';
+    loadCartWatch();
   }
 
   // [v2.2.0.8] the user's ask (the KPI row's own twin of
@@ -17280,7 +17438,14 @@ function initCarteiraPage() {
           }));
       }
     }
+    // [v2.2.1.3] 🔎 Tickers Observados BELOW THE GRID (the user's ask —
+    // the same ⭐ table the Painel renders, under the accounts grid;
+    // it rides every subtab of the user page — the watchlist is a
+    // page-level read, not a tab's content; the account-level page
+    // keeps its own book-only read).
+    html += '<div id="cart-watch-box" class="cart-watch-below"></div>';
     box.innerHTML = html;
+    loadCartWatch();
     if (tab === 'ir') loadIR();
     if (tab === 'caixa') loadCaixa('cart-user-caixa');
   }
@@ -22792,7 +22957,7 @@ function loadAlloc() {
         // quote at run time (the hint below says so).
         '<input type="text" inputmode="decimal" placeholder="atual" data-si="' + i +
           '" data-sf="price" value="' + esc(r.price) + '" aria-label="Preço (vazio = cotação atual)">' +
-        // [v2.2.0.12] ❌ deletes ONE operation (the user's ask) — the
+        // [v2.2.0.12] 🚫 deletes ONE operation (the user's ask) — the
         // old ✖ could not delete the LAST row (the modal needed one);
         // the panel can empty the whole list (the run button owns the
         // empty case).
@@ -22801,8 +22966,11 @@ function loadAlloc() {
         // operation that added, place it after, to the right of it
         // instead") — the row is nowrap now and the button owns
         // margin-left:auto (the CSS twin), so it never wraps under.
+        // [v2.2.1.3] ❌ → 🚫 (the user's ask — the prohibition sign
+        // reads as "cancel/remove this operation", never as an error
+        // state).
         '<button class="cart-icon-btn cart-sim-del" data-sdel="' + i +
-          '" title="❌ Remover esta operação">❌</button>' +
+          '" title="🚫 Remover esta operação">🚫</button>' +
         '</div>';
     }).join('')
         : '<p class="cart-muted">Nenhuma operação — adicione a primeira abaixo.</p>') +
@@ -23070,7 +23238,10 @@ function loadAlloc() {
           esc(tot.sells_br || '—') + '</b></span>' +
         '<span title="O valor total das COMPRAS simuladas (Σ qtd × preço)">✅ Compras: <b>' +
           esc(tot.buys_br || '—') + '</b></span>' +
-        '<span title="A diferença entre as compras e as vendas simuladas (Compras − Vendas — o fluxo líquido das operações)">Compras − Vendas: <b>' +
+        // [v2.2.1.3] "Compras − Vendas" → "Resultado" (the user's ask
+        // — the short label reads as THE bottom line of the strip; the
+        // tooltip keeps the math; the widget edition reads the same).
+        '<span title="O resultado líquido das operações simuladas (Σ compras − Σ vendas — o fluxo líquido das operações)">Resultado: <b>' +
           simDeltaHtml(tot.flow_br || 'R$ 0,00') + '</b></span>' +
         '</div>';
     }
@@ -24605,53 +24776,137 @@ function loadAlloc() {
   //   #cart-manage-body (the panel section's own scroller); the panel's
   //   ensureSection and the header button both reach it through
   //   __cartManageRender (the bootManageSection pattern). ──
+  // [v2.2.1.3] THE SUBTABS (the user's ask: the section's management
+  // items organized as sub-tabs — ⭐ Observados · 📇 Cadastro · 🧱
+  // Colunas · 💾 Backup — instead of one long scroll; the new 🧱
+  // Colunas da tabela manages the SAME home.watch_columns the Painel's
+  // ⚙️ owns: one list, every surface). The column-drag state lives at
+  // the closure level (it survives the per-mutation re-renders).
+  var _cwDragLi = null;
   function renderManage() {
     var box = $('cart-manage-body');
     var html = '';
+    var tab = st.assetsTab || 'watch';
+    var TABS = [
+      { key: 'watch', label: '⭐ Observados',
+        title: 'Adicionar/remover os tickers observados no Painel' },
+      { key: 'cadastro', label: '📇 Cadastro',
+        title: 'Nome e setor dos tickers da carteira (fonte CVM)' },
+      { key: 'cols', label: '🧱 Colunas',
+        title: 'Quais colunas a tabela 🔎 Tickers Observados mostra e em que ordem (Painel e Carteira — a mesma lista)' },
+      { key: 'backup', label: '💾 Backup',
+        title: 'Exportar/restaurar o arquivo da carteira' },
+    ];
+    html += '<div class="subtab-nav" role="tablist">' + TABS.map(function(t) {
+      return '<button type="button" role="tab" class="subtab-btn' +
+        (t.key === tab ? ' active' : '') +
+        '" data-assets-tab="' + esc(t.key) + '" aria-selected="' +
+        (t.key === tab) + '" title="' + esc(t.title) + '">' +
+        esc(t.label) + '</button>';
+    }).join('') + '</div>';
 
     // [v2.2.0.11] openai/deepseek — THE RAIL-BEFORE-DATA HONESTY: the
     // section can open BEFORE the directory GET lands (the panel's
     // ensureSection fires at drawer-open; st.watchlist/tickers are the
     // BOOT's own state). A null st.dir rendered "Nenhum ticker
     // observado" — a false empty indistinguishable from "nothing
-    // watched". The loading state says what is actually happening.
-    if (st.dir === null) {
+    // watched". The loading state says what is actually happening
+    // ([v2.2.1.3] only on the two tabs that actually read st.dir).
+    if (st.dir === null && (tab === 'watch' || tab === 'cadastro')) {
       html += '<p class="cart-muted">⏳ Carregando observados e cadastro…</p>';
     }
 
     // ⭐ Tickers observados
-    html += '<section class="cart-manage-sec"><h4>⭐ Tickers observados no Painel</h4>' +
-      '<div class="cart-watch-add">' +
-      '<input type="text" id="cart-watch-input" maxlength="8" placeholder="PETR4" ' +
-      'style="text-transform: uppercase;" aria-label="Ticker">' +
-      '<button class="cart-btn" id="cart-watch-add">➕ Adicionar</button></div>';
-    html += st.watchlist.length ? '<ul class="cart-manage-list">' +
-      st.watchlist.map(function(w) {
-        return '<li><span class="cart-mname">' + esc(w.ticker) + '</span>' +
-          '<span class="cart-actions">' +
-          '<button class="cart-icon-btn" data-dw="' + esc(w.ticker) +
-          '" title="🗑️ Remover dos observados">🗑️</button>' +
-          '</span></li>';
-      }).join('') + '</ul>'
-      : '<p class="cart-muted">💡 Nenhum ticker observado — adicione pelo campo ' +
-        'acima ou pela ⭐ na página da empresa.</p>';
-    html += '</section>';
+    if (tab === 'watch') {
+      html += '<section class="cart-manage-sec"><h4>⭐ Tickers observados no Painel</h4>' +
+        '<div class="cart-watch-add">' +
+        '<input type="text" id="cart-watch-input" maxlength="8" placeholder="PETR4" ' +
+        'style="text-transform: uppercase;" aria-label="Ticker">' +
+        '<button class="cart-btn" id="cart-watch-add">➕ Adicionar</button></div>';
+      html += st.watchlist.length ? '<ul class="cart-manage-list">' +
+        st.watchlist.map(function(w) {
+          return '<li><span class="cart-mname">' + esc(w.ticker) + '</span>' +
+            '<span class="cart-actions">' +
+            '<button class="cart-icon-btn" data-dw="' + esc(w.ticker) +
+            '" title="🗑️ Remover dos observados">🗑️</button>' +
+            '</span></li>';
+        }).join('') + '</ul>'
+        : '<p class="cart-muted">💡 Nenhum ticker observado — adicione pelo campo ' +
+          'acima ou pela ⭐ na página da empresa.</p>';
+      html += '<p class="cart-muted">💡 A tabela 🔎 Tickers Observados aparece no ' +
+        'Painel e aqui na Carteira (página de usuários e de cada usuário); a ' +
+        'página da conta mantém o foco no livro dela.</p>';
+      html += '</section>';
+    }
 
     // 📇 Cadastro (ticker metadata)
-    html += '<section class="cart-manage-sec"><h4>📇 Cadastro de tickers</h4>' +
-      '<p class="cart-muted">💡 Nome e setor vêm do CVM (FCA/CAD) na primeira ' +
-      'transação; use 🔄 para buscar de novo.</p>';
-    html += st.tickers.length ? '<div class="cart-table-wrap"><table class="val-table">' +
-      '<thead><tr><th>Ticker</th><th>Nome</th><th>Setor</th><th></th></tr></thead><tbody>' +
-      st.tickers.map(function(t) {
-        return '<tr><td class="cart-tk">' + esc(t.ticker) + '</td>' +
-          '<td class="cart-name" title="' + esc(t.name) + '">' + esc(t.name || '—') + '</td>' +
-          '<td class="cart-sector" title="' + esc(t.sector) + '">' + esc(t.sector || '—') + '</td>' +
-          '<td class="cart-actions"><button class="cart-icon-btn" data-rt="' + esc(t.ticker) +
-          '" title="🔄 Buscar nome/setor no CVM">🔄</button></td></tr>';
-      }).join('') + '</tbody></table></div>'
-      : '<p class="cart-muted">Os tickers aparecem aqui após a primeira transação.</p>';
-    html += '</section>';
+    if (tab === 'cadastro') {
+      html += '<section class="cart-manage-sec"><h4>📇 Cadastro de tickers</h4>' +
+        '<p class="cart-muted">💡 Nome e setor vêm do CVM (FCA/CAD) na primeira ' +
+        'transação; use 🔄 para buscar de novo.</p>';
+      html += st.tickers.length ? '<div class="cart-table-wrap"><table class="val-table">' +
+        '<thead><tr><th>Ticker</th><th>Nome</th><th>Setor</th><th></th></tr></thead><tbody>' +
+        st.tickers.map(function(t) {
+          return '<tr><td class="cart-tk">' + esc(t.ticker) + '</td>' +
+            '<td class="cart-name" title="' + esc(t.name) + '">' + esc(t.name || '—') + '</td>' +
+            '<td class="cart-sector" title="' + esc(t.sector) + '">' + esc(t.sector || '—') + '</td>' +
+            '<td class="cart-actions"><button class="cart-icon-btn" data-rt="' + esc(t.ticker) +
+            '" title="🔄 Buscar nome/setor no CVM">🔄</button></td></tr>';
+        }).join('') + '</tbody></table></div>'
+        : '<p class="cart-muted">Os tickers aparecem aqui após a primeira transação.</p>';
+      html += '</section>';
+    }
+
+    // [v2.2.1.3] 🧱 Colunas da tabela — the ⭐ table's column manager
+    // (the user's ask: the ⚙️ gains the missing management item). It
+    // edits the SAME home.watch_columns list the Painel's own ⚙️
+    // Gerenciar ⭐ owns — one source of truth, every surface (Painel,
+    // the Carteira's users/user pages) re-renders from it; the
+    // account-level page does not render the table, but the manager
+    // stays reachable from any carteira page (the columns are a
+    // global preference, not a page's own).
+    if (tab === 'cols') {
+      html += '<section class="cart-manage-sec"><h4>🧱 Colunas da tabela</h4>' +
+        '<p class="cart-muted">💡 Quais colunas a tabela 🔎 Tickers Observados ' +
+        'mostra e em que ordem — a mesma lista do Painel (uma só fonte: ' +
+        'mude aqui, mude lá). Desmarque ou 🗑️ para ocultar, ordene com ' +
+        '▲▼ ou arrastando pelo ⠿.</p>';
+      if (st.watchColsCfg === null) {
+        html += '<p class="cart-muted">⏳ Carregando as colunas…</p>';
+      } else {
+        var colsAll = Object.keys(WATCH_COLUMNS);
+        var colsCur = st.watchColsCfg.slice();
+        var hiddenCols = colsAll.filter(function(c) {
+          return colsCur.indexOf(c) < 0;
+        });
+        html += colsCur.length
+          ? '<ul class="cart-manage-list" data-cw-list>' +
+              colsCur.map(function(c, i) {
+                return '<li data-cw-key="' + esc(c) + '">' +
+                  '<span class="hm-drag-handle" draggable="true" ' +
+                  'title="⠿ Arraste para reordenar" aria-label="Arraste para reordenar">⠿</span>' +
+                  '<label class="hm-card-label">' +
+                  '<input type="checkbox" checked data-cw-col="' + esc(c) + '">' +
+                  '<span class="cart-mname">' + esc(WATCH_COLUMNS[c].title) + '</span></label>' +
+                  '<span class="cart-actions">' +
+                  '<button class="cart-icon-btn" data-cw-up="' + i + '"' +
+                    (i === 0 ? ' disabled' : '') + ' title="▲ Mover para cima">▲</button>' +
+                  '<button class="cart-icon-btn" data-cw-down="' + i + '"' +
+                    (i === colsCur.length - 1 ? ' disabled' : '') + ' title="▼ Mover para baixo">▼</button>' +
+                  '<button class="cart-icon-btn" data-cw-del="' + i +
+                    '" title="🗑️ Ocultar coluna">🗑️</button></span></li>';
+              }).join('') + '</ul>'
+          : '<p class="cart-muted">Nenhuma coluna marcada — a tabela ⭐ usa o catálogo padrão.</p>';
+        if (hiddenCols.length) {
+          html += '<div class="hm-hidden-row"><span class="hm-hidden-title">Ocultas:</span>' +
+            hiddenCols.map(function(c) {
+              return '<button class="cart-btn hm-enable" data-cw-show="' + esc(c) +
+                '" title="Mostrar na tabela">+ ' + esc(WATCH_COLUMNS[c].title) + '</button>';
+            }).join('') + '</div>';
+        }
+      }
+      html += '</section>';
+    }
 
     // [v2.2.0.12] 🔔 ALERTAS DE PREÇO LEFT THIS BODY (the user's ask:
     // "🔔 Alertas de preço remove from inside the config and add to
@@ -24663,16 +24918,29 @@ function loadAlloc() {
     // [v1.22.3] 💾 Backup — export the store JSON / restore from a file
     // (validate-then-swap on the server; the .bak of the current file
     // is automatic).
-    html += '<section class="cart-manage-sec"><h4>💾 Backup da carteira</h4>' +
-      '<p class="cart-muted">💡 O arquivo é o webui_portfolio.json completo — ' +
-      'usuários, contas, transações, alertas e notas importadas.</p>' +
-      '<div class="cart-backup-row">' +
-      '<button class="cart-btn" id="cart-export-btn">⬇️ Exportar (JSON)</button>' +
-      '<button class="cart-btn" id="cart-restore-btn">⬆️ Restaurar arquivo…</button>' +
-      '<input type="file" id="cart-restore-file" accept="application/json,.json" hidden>' +
-      '</div></section>';
+    if (tab === 'backup') {
+      html += '<section class="cart-manage-sec"><h4>💾 Backup da carteira</h4>' +
+        '<p class="cart-muted">💡 O arquivo é o webui_portfolio.json completo — ' +
+        'usuários, contas, transações, alertas e notas importadas.</p>' +
+        '<div class="cart-backup-row">' +
+        '<button class="cart-btn" id="cart-export-btn">⬇️ Exportar (JSON)</button>' +
+        '<button class="cart-btn" id="cart-restore-btn">⬆️ Restaurar arquivo…</button>' +
+        '<input type="file" id="cart-restore-file" accept="application/json,.json" hidden>' +
+        '</div></section>';
+    }
 
     box.innerHTML = html;
+
+    // [v2.2.1.3] the subtab switches — st.assetsTab survives the
+    // re-renders (and the panel close/re-open).
+    box.querySelectorAll('[data-assets-tab]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        var v = b.getAttribute('data-assets-tab');
+        st.assetsTab = (v === 'cadastro' || v === 'cols' || v === 'backup')
+          ? v : 'watch';
+        renderManage();
+      });
+    });
 
     box.querySelectorAll('[data-dw]').forEach(function(b) {
       b.addEventListener('click', function() {
@@ -24718,10 +24986,134 @@ function loadAlloc() {
       if (e.key === 'Enter') { e.preventDefault(); doAddWatch(); }
     });
 
+    // [v2.2.1.3] 🧱 the column manager's own wiring (the same
+    // immediate-save flow the Painel's ⚙️ Gerenciar ⭐ owns: a
+    // mutation re-renders, PUTs home.watch_columns, and reloads every
+    // ⭐ surface).
+    function saveWatchCols(cols) {
+      st.watchColsCfg = cols.slice();
+      if (WATCH_WIDGET.ovData) WATCH_WIDGET.ovData.watch_columns = cols.slice();
+      renderManage();
+      fetch('/api/webui/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 'home.watch_columns': cols })
+      }).then(function(r) { return r.json(); }).then(function(j) {
+        var m = $('cart-manage-msg');
+        if (m) m.textContent = j && j.ok
+          ? '✅ Colunas salvas' : '⚠️ Não foi possível salvar as colunas';
+        loadCartWatch();   // the carteira's own ⭐ read repaints
+      }).catch(function() {
+        var m = $('cart-manage-msg');
+        if (m) m.textContent = '⚠️ Erro de rede ao salvar as colunas';
+      });
+    }
+    box.querySelectorAll('[data-cw-col]').forEach(function(cb) {
+      cb.addEventListener('change', function() {
+        var c = cb.getAttribute('data-cw-col');
+        var cols = (st.watchColsCfg || []).slice();
+        if (!cb.checked) cols = cols.filter(function(x) { return x !== c; });
+        saveWatchCols(cols);
+      });
+    });
+    box.querySelectorAll('[data-cw-up]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        var i = parseInt(b.getAttribute('data-cw-up'), 10);
+        var cols = (st.watchColsCfg || []).slice();
+        if (i > 0) {
+          var t = cols[i - 1]; cols[i - 1] = cols[i]; cols[i] = t;
+          saveWatchCols(cols);
+        }
+      });
+    });
+    box.querySelectorAll('[data-cw-down]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        var i = parseInt(b.getAttribute('data-cw-down'), 10);
+        var cols = (st.watchColsCfg || []).slice();
+        if (i >= 0 && i < cols.length - 1) {
+          var t = cols[i + 1]; cols[i + 1] = cols[i]; cols[i] = t;
+          saveWatchCols(cols);
+        }
+      });
+    });
+    box.querySelectorAll('[data-cw-del]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        var i = parseInt(b.getAttribute('data-cw-del'), 10);
+        var cols = (st.watchColsCfg || []).slice();
+        cols.splice(i, 1);
+        saveWatchCols(cols);
+      });
+    });
+    box.querySelectorAll('[data-cw-show]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        var c = b.getAttribute('data-cw-show');
+        var cols = (st.watchColsCfg || []).slice();
+        if (cols.indexOf(c) < 0) cols.push(c);
+        saveWatchCols(cols);
+      });
+    });
+    // the ⠿ drag — dragstart arms, dragover reorders live, the drop
+    // commits the DOM order back into the list (the Painel's own
+    // pattern, one immediate save).
+    var cwList = box.querySelector('[data-cw-list]');
+    if (cwList) {
+      cwList.querySelectorAll('li[data-cw-key]').forEach(function(li) {
+        li.addEventListener('dragstart', function() { _cwDragLi = li; });
+        li.addEventListener('dragend', function() { _cwDragLi = null; });
+        li.addEventListener('dragover', function(e) {
+          if (!_cwDragLi || _cwDragLi === li) return;
+          e.preventDefault();
+          var r = li.getBoundingClientRect();
+          var after = (e.clientY - r.top) > r.height / 2;
+          if (after && li.nextElementSibling !== _cwDragLi) {
+            li.parentNode.insertBefore(_cwDragLi, li.nextElementSibling);
+          } else if (!after && li.previousElementSibling !== _cwDragLi) {
+            li.parentNode.insertBefore(_cwDragLi, li);
+          }
+        });
+        li.addEventListener('drop', function(e) {
+          if (!_cwDragLi) return;
+          e.preventDefault();
+          var order = [];
+          cwList.querySelectorAll('li[data-cw-key]').forEach(function(n) {
+            order.push(n.getAttribute('data-cw-key'));
+          });
+          _cwDragLi = null;
+          saveWatchCols(order);
+        });
+      });
+    }
+    // the lazy columns fetch — the first 🧱 open resolves
+    // home.watch_columns (fail-open: a failed fetch falls back to the
+    // client catalog, the manager stays usable).
+    if (tab === 'cols' && st.watchColsCfg === null) {
+      fetch('/api/webui/settings?_t=' + Date.now())
+        .then(function(r) { return r.json(); })
+        .then(function(j) {
+          var vals = {};
+          (j && j.sections || []).forEach(function(s) {
+            (s.settings || []).forEach(function(x) { vals[x.key] = x.value; });
+          });
+          if (j && j.values && typeof j.values === 'object') {
+            Object.keys(j.values).forEach(function(k) { vals[k] = j.values[k]; });
+          }
+          var cols = (Array.isArray(vals['home.watch_columns'])
+            ? vals['home.watch_columns'] : []).map(String)
+            .filter(function(c) { return WATCH_COLUMNS[c]; });
+          if (!cols.length) cols = Object.keys(WATCH_COLUMNS);
+          st.watchColsCfg = cols;
+          renderManage();
+        })
+        .catch(function() {
+          st.watchColsCfg = Object.keys(WATCH_COLUMNS);
+          renderManage();
+        });
+    }
+
     // [v1.22.3] backup wiring (the section above).
     // [v2.2.0.12] wireAlertsManage MOVED OUT — the alerts body lives in
     // its own panel section now (renderAlertsSection owns its wiring).
-    wireBackupManage();
+    if (tab === 'backup') wireBackupManage();
   }
   // [v2.2.0.10] THE PANEL BRIDGE — the side panel's ensureSection
   // renders the ⭐ assets section through this door (renderManage is
@@ -24729,6 +25121,14 @@ function loadAlloc() {
   // never reach it directly — the same reason initHomeManage is a
   // global for the 'manage' section).
   window.__cartManageRender = renderManage;
+  // [v2.2.1.3] THE SUBTAB DEEP LINK — the ⭐ table's own Gerenciar
+  // button (data-cw-manage) opens the assets section straight on the
+  // 🧱 Colunas subtab; any surface can request another subtab too.
+  window.__cartAssetsOpenSub = function(sub) {
+    st.assetsTab = (sub === 'cadastro' || sub === 'cols' || sub === 'backup')
+      ? sub : 'watch';
+    renderManage();
+  };
 
   // ── [v2.2.0.12] 🔔 ALERTAS DE PREÇO — its own panel section ──────────
   // The user's ask: "🔔 Alertas de preço remove from inside the config
@@ -25664,7 +26064,14 @@ function ensureWatchFundamentals(needsFund) {
         WATCH_WIDGET.fund = null;
         WATCH_WIDGET.fundError = true;
       }
-      if (WATCH_WIDGET.ovData) renderPortfolioWidget(WATCH_WIDGET.ovData);
+      if (WATCH_WIDGET.ovData) {
+        // [v2.2.1.3] THE SURFACE-AWARE REPAINT — the Painel and the
+        // Carteira's own ⭐ read both stash into WATCH_WIDGET.ovData;
+        // whichever surface RENDERED last owns the repaint (its
+        // reRender callback), so the fundamentals land on the table
+        // the user is actually looking at.
+        (WATCH_WIDGET.reRender || renderPortfolioWidget)(WATCH_WIDGET.ovData);
+      }
     })
     .catch(function() {
       WATCH_WIDGET.fundLoading = false;
@@ -25758,74 +26165,258 @@ function loadPortfolioWidget(force) {
 // [v2.0.19] The render extracted: the ⭐ FUNDAMENTALS lazy map lands
 // AFTER the first paint and re-renders from the STASHED payload (no
 // refetch, no flicker) — the ratios walk must not hold the Painel.
+// [v2.2.1.3] THE SHARED ⭐ SURFACE — the watch table the Painel owns
+// now also lives on the Carteira page (the user's ask: "add 🔎
+// Tickers Observados below the grid"). The box HTML + the wiring are
+// ONE surface-agnostic pair; renderPortfolioWidget and the carteira's
+// renderCartWatch both consume them — the only per-surface difference
+// is the Gerenciar button (the Painel's deep link vs the Carteira's
+// own ⚙️ Observados & Cadastro section) and the rerender callback
+// (which surface a sort/drag repaints).
+function resolveWatchCols(d) {
+  // [v2.0.18] The resolved COLUMN order (home.watch_columns — the
+  // ⚙️ Gerenciar ⭐ section owns it); the payload's own catalog
+  // wins when the server speaks, the client map is the fallback.
+  var cols = d.watch_columns
+    ? d.watch_columns.filter(function(c) { return WATCH_COLUMNS[c]; })
+    : Object.keys(WATCH_COLUMNS);
+  if (!cols.length) cols = Object.keys(WATCH_COLUMNS);
+  return cols;
+}
+
+// [v2.2.1.3] The ⭐ box HTML — surface-agnostic. `manageBtnHtml` is
+// the Gerenciar button the calling surface owns (the Painel's
+// data-hm-open="watch" deep link vs the Carteira's own assets
+// section). Everything else — the title, the pregão stamp, the
+// quotes note, the honest degraded-fundamentals note, the sorted
+// rows — is the SAME read both surfaces show.
+function watchTableBoxHtml(d, cols, manageBtnHtml) {
+  // [v1.28.3] the ⭐ Máx/Mín 52 sem columns join the table ("add
+  // more info like max and min 52 weeks").
+  // [v2.0.18] The table renders from the home.watch_columns order —
+  // "add after the column Preço, Fechamento Anterior (display Fech.
+  // Anterior) and Abertura" + "also make ⚙️ Gerenciar ⭐ management
+  // of only this box, to add, remove and organize the columns".
+  // Every min/max stays PLAIN (the main-price-only rule — only the
+  // Preço wears the band pill).
+  var wIcon = (window._pnlIcons && window._pnlIcons.watch) || '🔎';
+  var html = '<div class="cart-widget"><div class="cart-widget-head"><h2>' + wIcon + ' Tickers Observados' +
+    (d.session_date ? ' <span class="cart-widget-sub">· pregão ' + esc(d.session_date) + '</span>' : '') +
+    '</h2>' + manageBtnHtml + '</div>';
+  if (d.quotes_note) html += '<div class="home-note">' + esc(d.quotes_note) + '</div>';
+  // [v2.0.20] The honest degraded note when the lazy fundamentals
+  // map FAILED (openai 5 — a failed load is not an empty map): the
+  // retry rides the next render (the ⚙️ save or a refresh).
+  if (WATCH_WIDGET.fundError) {
+    html += '<div class="home-note">⚠️ Fundamentos indisponíveis ' +
+      'agora — as colunas de fundamentos tentam de novo na ' +
+      'próxima atualização.</div>';
+  }
+  // [v2.0.20] EVERY column is CLICK-SORTABLE (the user's ask —
+  // "make all the columns sortable") and the header is DRAGGABLE to
+  // reorder (the user's ask — "make columns able to grab and drag
+  // columns to organize columns as well"): click = sort (numeric via
+  // the raw values — the PT-BR string sort was the transações bug's
+  // exact class), drag = the column order (home.watch_columns — the
+  // same list the ⚙️ box owns, one immediate save).
+  var sortKey = WATCH_WIDGET.sortKey;
+  var sortDir = WATCH_WIDGET.sortDir;
+  html += '<div class="cart-table-wrap"><table class="val-table cart-watch-table"><thead><tr>' +
+    cols.map(function(c) {
+      var arrow = '';
+      if (sortKey === c) {
+        arrow = sortDir > 0 ? ' <span class="wsort-arrow">▲</span>'
+                            : ' <span class="wsort-arrow">▼</span>';
+      }
+      return '<th' + (WATCH_COLUMNS[c].num ? ' class="th-num"' : '') +
+        ' data-wcol="' + esc(c) + '" draggable="true"' +
+        ' title="Clique = ordenar · arraste = mover a coluna"' +
+        '>' + esc(WATCH_COLUMNS[c].title) + arrow + '</th>';
+    }).join('') + '</tr></thead><tbody>' +
+    watchSortedRows(d.tickers, cols).map(function(t) {
+      return '<tr>' + cols.map(function(c) {
+        return watchCellHtml(t, c);
+      }).join('') + '</tr>';
+    }).join('') + '</tbody></table></div></div>';
+  return html;
+}
+
+// [v2.2.1.3] The ⭐ box WIRING — surface-agnostic. `rerender` is the
+// calling surface's own repaint (a sort toggle or a column drop
+// repaints the surface the table lives on, never the other one).
+// The Alvo cell prompt, the header click-sort and the header column
+// drag-and-drop are the same contract on both surfaces.
+function wireWatchTable(box, d, rerender) {
+  // [v2.1.10] THE TARGET EDIT (the Alvo column's own click): one
+  // prompt, one settings PUT (portfolio.watch_targets), one widget
+  // reload — the user's own number, right in the cell. An empty
+  // answer REMOVES the target.
+  // [v2.1.12] openai's ⭐ Alvo direction: a SECOND prompt takes the
+  // SIDE — acima (vender quando SUBIR até o alvo) / abaixo
+  // (comprar quando CAIR até o alvo); Enter accepts the inferred
+  // default (the target vs the current close). The settings value
+  // is {price, dir}; a bare number (legacy) still reads fine.
+  box.querySelectorAll('.watch-target-cell').forEach(function(td) {
+    td.addEventListener('click', function(ev) {
+      ev.stopPropagation();
+      var tk = td.getAttribute('data-wt');
+      if (!tk) return;
+      var row = (WATCH_WIDGET.ovData && WATCH_WIDGET.ovData.tickers || [])
+        .filter(function(t) { return t.ticker === tk; })[0];
+      var cur = row && row.target_raw != null ? String(row.target_raw) : '';
+      var curDir = row && row.target_dir || null;
+      var ans = window.prompt('Preço-alvo de ' + tk +
+        ' (vazio = remover o alvo):', cur);
+      if (ans === null) return;           // cancelled — no change
+      var map = {};
+      (WATCH_WIDGET.ovData && WATCH_WIDGET.ovData.tickers || [])
+        .forEach(function(t) {
+          if (t.target_raw != null && t.target_raw > 0)
+            map[t.ticker] = t.target_dir
+              ? {price: t.target_raw, dir: t.target_dir}
+              : t.target_raw;
+        });
+      var v = String(ans).trim().replace(',', '.');
+      if (v === '') { delete map[tk]; }
+      else {
+        var n = parseFloat(v);
+        if (!isFinite(n) || n <= 0) {
+          alert('Valor inválido — informe um número positivo (ex.: 38,50).');
+          return;
+        }
+        // the SIDE — the inferred default rides the prompt
+        var px = row && row.price_raw;
+        var defDir = (curDir || (px != null
+          ? (n >= px ? 'acima' : 'abaixo') : 'acima'));
+        var ans2 = window.prompt('O alvo de ' + tk + ' é para ONDE?\n' +
+          'acima = vender quando a cotação SUBIR até R$ ' +
+          String(n).replace('.', ',') + '\n' +
+          'abaixo = comprar quando a cotação CAIR até R$ ' +
+          String(n).replace('.', ','), defDir);
+        if (ans2 === null) return;        // cancelled — no change
+        var dir = String(ans2).trim().toLowerCase();
+        if (!dir) dir = defDir;
+        // acima / cima / c / a-c… → acima · abaixo / baixo / b / ab… → abaixo
+        if (dir === 'abaixo' || dir === 'baixo' || dir === 'b'
+          || dir === 'ab') dir = 'abaixo';
+        else if (dir === 'acima' || dir === 'cima' || dir === 'c'
+          || dir === 'ac') dir = 'acima';
+        else dir = defDir;
+        map[tk] = {price: n, dir: dir === 'abaixo' ? 'abaixo' : 'acima'};
+      }
+      fetch('/api/webui/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 'portfolio.watch_targets': map }),
+      }).then(function(r) { return r.json(); }).then(function(j) {
+        if (j && j.errors && j.errors['portfolio.watch_targets']) {
+          alert('Erro: ' + j.errors['portfolio.watch_targets']);
+          return;
+        }
+        // [v2.2.1.3] the surface's own reload — the Painel refetches
+        // its box; the Carteira reloads its own ⭐ read.
+        (WATCH_WIDGET.reload || loadPortfolioWidget)(true);
+      }).catch(function() {
+        alert('Erro ao salvar o alvo — tente de novo.');
+      });
+    });
+  });
+  // [v2.0.20] The ⭐ header wiring — CLICK sorts (numeric by the
+  // raw values; the arrow rides the th), DRAG reorders the columns
+  // (live during the dragover, one immediate save on the drop — the
+  // same home.watch_columns list the ⚙️ box owns).
+  var watchTable = box.querySelector('.cart-watch-table');
+  if (watchTable) {
+    watchTable.querySelectorAll('th[data-wcol]').forEach(function(th) {
+      th.addEventListener('click', function() {
+        var c = th.getAttribute('data-wcol');
+        if (!c) return;
+        if (WATCH_WIDGET.sortKey === c) {
+          WATCH_WIDGET.sortDir = -WATCH_WIDGET.sortDir;
+        } else {
+          WATCH_WIDGET.sortKey = c;
+          WATCH_WIDGET.sortDir = -1;   // newest/highest first
+        }
+        rerender(WATCH_WIDGET.ovData);
+      });
+      th.addEventListener('dragstart', function(e) {
+        _wcolDrag = th;
+        try {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain',
+            th.getAttribute('data-wcol') || '');
+        } catch (err) { /* IE-era guard */ }
+      });
+      th.addEventListener('dragend', function() { _wcolDrag = null; });
+      th.addEventListener('dragover', function(e) {
+        if (!_wcolDrag || _wcolDrag === th) return;
+        e.preventDefault();
+        // live reorder: the dragged header previews the drop
+        var r = th.getBoundingClientRect();
+        var after = (e.clientX - r.left) > r.width / 2;
+        if (after && th.nextElementSibling !== _wcolDrag) {
+          th.parentNode.insertBefore(_wcolDrag, th.nextElementSibling);
+        } else if (!after && th.previousElementSibling !== _wcolDrag) {
+          th.parentNode.insertBefore(_wcolDrag, th);
+        }
+      });
+      th.addEventListener('drop', function(e) {
+        if (!_wcolDrag) return;
+        e.preventDefault();
+        var order = [];
+        watchTable.querySelectorAll('th[data-wcol]').forEach(function(h) {
+          var k = h.getAttribute('data-wcol');
+          if (k) order.push(k);
+        });
+        _wcolDrag = null;
+        if (order.length) {
+          // the DOM order becomes the saved column order (the
+          // stashed payload carries it for the re-render)
+          WATCH_WIDGET.ovData.watch_columns = order;
+          fetch('/api/webui/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 'home.watch_columns': order })
+          })
+            .then(function(r) { return r.json(); })
+            .then(function(j) {
+              painelOrderMsg(j && j.ok
+                ? '✅ Ordem das colunas salva'
+                : '⚠️ Não foi possível salvar a ordem das colunas');
+            })
+            .catch(function() {
+              painelOrderMsg('⚠️ Erro de rede ao salvar a ordem');
+            });
+          rerender(WATCH_WIDGET.ovData);
+        }
+      });
+    });
+  }
+}
+
 function renderPortfolioWidget(d) {
   var box = document.getElementById('home-portfolio');
   if (!box) return;
   WATCH_WIDGET.ovData = d;
+  // [v2.2.1.3] the surface's own repaint + reload (ensureWatchFundamentals
+  // re-renders WHICHEVER surface asked for the lazy map — the Painel
+  // or the Carteira's own ⭐ read; the 🎯 Alvo save reloads the same).
+  WATCH_WIDGET.reRender = renderPortfolioWidget;
+  WATCH_WIDGET.reload = loadPortfolioWidget;
   {
-      // [v2.0.18] The resolved COLUMN order (home.watch_columns — the
-      // ⚙️ Gerenciar ⭐ section owns it); the payload's own catalog
-      // wins when the server speaks, the client map is the fallback.
-      var cols = d.watch_columns
-        ? d.watch_columns.filter(function(c) { return WATCH_COLUMNS[c]; })
-        : Object.keys(WATCH_COLUMNS);
-      if (!cols.length) cols = Object.keys(WATCH_COLUMNS);
+      var cols = resolveWatchCols(d);
       var html = '';
 
       // ⭐ Tickers observados — own box, FIRST.
-      // [v1.28.3] the ⭐ Máx/Mín 52 sem columns join the table ("add
-      // more info like max and min 52 weeks") and "Gerenciar" opens
-      // the ⚙️ box IN the Painel (data-hm-open="watch" → the modal's ⭐
-      // section) — the old link detoured through /webui/carteira
-      // ("clicking from painel Gerenciar goes to …/carteira / it should
-      // open a management box to do it in painel, not in carteira").
-      // [v2.0.18] The table renders from the home.watch_columns order
-      // — "add after the column Preço, Fechamento Anterior (display
-      // Fech. Anterior) and Abertura" + "also make ⚙️ Gerenciar ⭐
-      // management of only this box, to add, remove and organize the
-      // columns". Every min/max stays PLAIN (the main-price-only
-      // rule — only the Preço wears the band pill).
+      // [v1.28.3] "Gerenciar" opens the ⚙️ box IN the Painel
+      // (data-hm-open="watch") — the old link detoured through
+      // /webui/carteira ("clicking from painel Gerenciar goes to
+      // …/carteira / it should open a management box to do it in
+      // painel, not in carteira").
       if (d.tickers && d.tickers.length) {
-        var wIcon = (window._pnlIcons && window._pnlIcons.watch) || '🔎';
-        html += '<div class="cart-widget"><div class="cart-widget-head"><h2>' + wIcon + ' Tickers Observados' +
-          (d.session_date ? ' <span class="cart-widget-sub">· pregão ' + esc(d.session_date) + '</span>' : '') +
-          '</h2><button type="button" class="cart-widget-link hm-open-btn" data-hm-open="watch">⚙️ Gerenciar ⭐</button></div>';
-        if (d.quotes_note) html += '<div class="home-note">' + esc(d.quotes_note) + '</div>';
-        // [v2.0.20] The honest degraded note when the lazy fundamentals
-        // map FAILED (openai 5 — a failed load is not an empty map):
-        // the retry rides the next render (the ⚙️ save or a refresh).
-        if (WATCH_WIDGET.fundError) {
-          html += '<div class="home-note">⚠️ Fundamentos indisponíveis ' +
-            'agora — as colunas de fundamentos tentam de novo na ' +
-            'próxima atualização.</div>';
-        }
-        // [v2.0.20] EVERY column is CLICK-SORTABLE (the user's ask —
-        // "make all the columns sortable") and the header is
-        // DRAGGABLE to reorder (the user's ask — "make columns able
-        // to grab and drag columns to organize columns as well"):
-        // click = sort (numeric via the raw values — the PT-BR string
-        // sort was the transações bug's exact class), drag = the
-        // column order (home.watch_columns — the same list the ⚙️ box
-        // owns, one immediate save).
-        var sortKey = WATCH_WIDGET.sortKey;
-        var sortDir = WATCH_WIDGET.sortDir;
-        html += '<div class="cart-table-wrap"><table class="val-table cart-watch-table"><thead><tr>' +
-          cols.map(function(c) {
-            var arrow = '';
-            if (sortKey === c) {
-              arrow = sortDir > 0 ? ' <span class="wsort-arrow">▲</span>'
-                                 : ' <span class="wsort-arrow">▼</span>';
-            }
-            return '<th' + (WATCH_COLUMNS[c].num ? ' class="th-num"' : '') +
-              ' data-wcol="' + esc(c) + '" draggable="true"' +
-              ' title="Clique = ordenar · arraste = mover a coluna"' +
-              '>' + esc(WATCH_COLUMNS[c].title) + arrow + '</th>';
-          }).join('') + '</tr></thead><tbody>' +
-          watchSortedRows(d.tickers, cols).map(function(t) {
-            return '<tr>' + cols.map(function(c) {
-              return watchCellHtml(t, c);
-            }).join('') + '</tr>';
-          }).join('') + '</tbody></table></div></div>';
+        html += watchTableBoxHtml(d, cols,
+          '<button type="button" class="cart-widget-link hm-open-btn" ' +
+          'data-hm-open="watch">⚙️ Gerenciar ⭐</button>');
       }
 
       // 💼 Minhas Carteiras — contas observadas, grouped by user.
@@ -25881,78 +26472,12 @@ function renderPortfolioWidget(d) {
       }
 
       box.innerHTML = html;
-      // [v2.1.10] THE TARGET EDIT (the Alvo column's own click): one
-      // prompt, one settings PUT (portfolio.watch_targets), one widget
-      // reload — the user's own number, right in the cell. An empty
-      // answer REMOVES the target.
-      // [v2.1.12] openai's ⭐ Alvo direction: a SECOND prompt takes the
-      // SIDE — acima (vender quando SUBIR até o alvo) / abaixo
-      // (comprar quando CAIR até o alvo); Enter accepts the inferred
-      // default (the target vs the current close). The settings value
-      // is {price, dir}; a bare number (legacy) still reads fine.
-      box.querySelectorAll('.watch-target-cell').forEach(function(td) {
-        td.addEventListener('click', function(ev) {
-          ev.stopPropagation();
-          var tk = td.getAttribute('data-wt');
-          if (!tk) return;
-          var row = (WATCH_WIDGET.ovData && WATCH_WIDGET.ovData.tickers || [])
-            .filter(function(t) { return t.ticker === tk; })[0];
-          var cur = row && row.target_raw != null ? String(row.target_raw) : '';
-          var curDir = row && row.target_dir || null;
-          var ans = window.prompt('Preço-alvo de ' + tk +
-            ' (vazio = remover o alvo):', cur);
-          if (ans === null) return;           // cancelled — no change
-          var map = {};
-          (WATCH_WIDGET.ovData && WATCH_WIDGET.ovData.tickers || [])
-            .forEach(function(t) {
-              if (t.target_raw != null && t.target_raw > 0)
-                map[t.ticker] = t.target_dir
-                  ? {price: t.target_raw, dir: t.target_dir}
-                  : t.target_raw;
-            });
-          var v = String(ans).trim().replace(',', '.');
-          if (v === '') { delete map[tk]; }
-          else {
-            var n = parseFloat(v);
-            if (!isFinite(n) || n <= 0) {
-              alert('Valor inválido — informe um número positivo (ex.: 38,50).');
-              return;
-            }
-            // the SIDE — the inferred default rides the prompt
-            var px = row && row.price_raw;
-            var defDir = (curDir || (px != null
-              ? (n >= px ? 'acima' : 'abaixo') : 'acima'));
-            var ans2 = window.prompt('O alvo de ' + tk + ' é para ONDE?\n' +
-              'acima = vender quando a cotação SUBIR até R$ ' +
-              String(n).replace('.', ',') + '\n' +
-              'abaixo = comprar quando a cotação CAIR até R$ ' +
-              String(n).replace('.', ','), defDir);
-            if (ans2 === null) return;        // cancelled — no change
-            var dir = String(ans2).trim().toLowerCase();
-            if (!dir) dir = defDir;
-            // acima / cima / c / a-c… → acima · abaixo / baixo / b / ab… → abaixo
-            if (dir === 'abaixo' || dir === 'baixo' || dir === 'b'
-              || dir === 'ab') dir = 'abaixo';
-            else if (dir === 'acima' || dir === 'cima' || dir === 'c'
-              || dir === 'ac') dir = 'acima';
-            else dir = defDir;
-            map[tk] = {price: n, dir: dir === 'abaixo' ? 'abaixo' : 'acima'};
-          }
-          fetch('/api/webui/settings', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ 'portfolio.watch_targets': map }),
-          }).then(function(r) { return r.json(); }).then(function(j) {
-            if (j && j.errors && j.errors['portfolio.watch_targets']) {
-              alert('Erro: ' + j.errors['portfolio.watch_targets']);
-              return;
-            }
-            loadPortfolioWidget(true);
-          }).catch(function() {
-            alert('Erro ao salvar o alvo — tente de novo.');
-          });
-        });
-      });
+      // [v2.2.1.3] THE SHARED WIRING — the ⭐ table's Alvo prompts, the
+      // header click-sort and the column drag-and-drop live in ONE
+      // surface-agnostic function now (the Carteira's own ⭐ read
+      // consumes the same pair; the rerender callback repaints THIS
+      // surface).
+      wireWatchTable(box, d, renderPortfolioWidget);
       box.querySelectorAll('[data-acc]').forEach(function(tr) {
         tr.addEventListener('click', function() {
           // [fix 2] ONE-SHOT deep link: entering Carteira via the
@@ -25966,77 +26491,6 @@ function renderPortfolioWidget(d) {
           window.location.href = '/webui/carteira';
         });
       });
-      // [v2.0.20] The ⭐ header wiring — CLICK sorts (numeric by the
-      // raw values; the arrow rides the th), DRAG reorders the columns
-      // (live during the dragover, one immediate save on the drop —
-      // the same home.watch_columns list the ⚙️ box owns).
-      var watchTable = box.querySelector('.cart-watch-table');
-      if (watchTable) {
-        watchTable.querySelectorAll('th[data-wcol]').forEach(function(th) {
-          th.addEventListener('click', function() {
-            var c = th.getAttribute('data-wcol');
-            if (!c) return;
-            if (WATCH_WIDGET.sortKey === c) {
-              WATCH_WIDGET.sortDir = -WATCH_WIDGET.sortDir;
-            } else {
-              WATCH_WIDGET.sortKey = c;
-              WATCH_WIDGET.sortDir = -1;   // newest/highest first
-            }
-            renderPortfolioWidget(WATCH_WIDGET.ovData);
-          });
-          th.addEventListener('dragstart', function(e) {
-            _wcolDrag = th;
-            try {
-              e.dataTransfer.effectAllowed = 'move';
-              e.dataTransfer.setData('text/plain',
-                th.getAttribute('data-wcol') || '');
-            } catch (err) { /* IE-era guard */ }
-          });
-          th.addEventListener('dragend', function() { _wcolDrag = null; });
-          th.addEventListener('dragover', function(e) {
-            if (!_wcolDrag || _wcolDrag === th) return;
-            e.preventDefault();
-            // live reorder: the dragged header previews the drop
-            var r = th.getBoundingClientRect();
-            var after = (e.clientX - r.left) > r.width / 2;
-            if (after && th.nextElementSibling !== _wcolDrag) {
-              th.parentNode.insertBefore(_wcolDrag, th.nextElementSibling);
-            } else if (!after && th.previousElementSibling !== _wcolDrag) {
-              th.parentNode.insertBefore(_wcolDrag, th);
-            }
-          });
-          th.addEventListener('drop', function(e) {
-            if (!_wcolDrag) return;
-            e.preventDefault();
-            var order = [];
-            watchTable.querySelectorAll('th[data-wcol]').forEach(function(h) {
-              var k = h.getAttribute('data-wcol');
-              if (k) order.push(k);
-            });
-            _wcolDrag = null;
-            if (order.length) {
-              // the DOM order becomes the saved column order (the
-              // stashed payload carries it for the re-render)
-              WATCH_WIDGET.ovData.watch_columns = order;
-              fetch('/api/webui/settings', {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 'home.watch_columns': order })
-              })
-                .then(function(r) { return r.json(); })
-                .then(function(j) {
-                  painelOrderMsg(j && j.ok
-                    ? '✅ Ordem das colunas salva'
-                    : '⚠️ Não foi possível salvar a ordem das colunas');
-                })
-                .catch(function() {
-                  painelOrderMsg('⚠️ Erro de rede ao salvar a ordem');
-                });
-              renderPortfolioWidget(WATCH_WIDGET.ovData);
-            }
-          });
-        });
-      }
       // [v2.0.19] The ⭐ fundamentals lazy fetch — only when a
       // fundamentals column is actually enabled; the re-render rides
       // the stashed payload when the map lands.
@@ -26049,6 +26503,74 @@ function renderPortfolioWidget(d) {
 // [v2.0.20] The ⭐ column-drag state (module scope — the header's
 // dragstart sets it, the drop commits).
 var _wcolDrag = null;
+
+// ── [v2.2.1.3] 🔎 Tickers Observados NA CARTEIRA — the user's ask:
+//   "add the Tickers Observados widget from the Painel below the grid
+//   on the Carteira page" (the /webui/carteira users wall and the
+//   /webui/carteira/usuario/{id} accounts grid). The SAME ⭐ table the
+//   Painel renders — the same columns (home.watch_columns), the same
+//   sort state, the same 🎯 Alvo prompts, the same drag-to-reorder
+//   header — through the same surface-agnostic builder/wiring pair.
+//   The account-level page (/carteira/conta/{id}) keeps its own
+//   book-only read: the watchlist is a Painel-level concern, not an
+//   account-level one (the widget is simply absent there — the ⚙️
+//   Colunas manager below still manages the shared columns from any
+//   carteira page). ──
+var _cartWatchGen = 0;
+function loadCartWatch() {
+  var box = document.getElementById('cart-watch-box');
+  if (!box) return;
+  var gen = ++_cartWatchGen;
+  box.innerHTML = '<span class="loading">⏳ Carregando observados…</span>';
+  fetch('/api/webui/portfolio/overview?_t=' + Date.now())
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (gen !== _cartWatchGen) return;   // a level switch won the race
+      if (!d || d._error || !d.tickers || !d.tickers.length) {
+        // the honest empty — a watchlist with nothing watched reads
+        // as nothing (the Painel's own contract), never an error box.
+        box.innerHTML = '';
+        return;
+      }
+      renderCartWatch(d);
+    })
+    .catch(function() {
+      if (gen !== _cartWatchGen) return;
+      box.innerHTML = '';
+    });
+}
+
+function renderCartWatch(d) {
+  var box = document.getElementById('cart-watch-box');
+  if (!box) return;
+  WATCH_WIDGET.ovData = d;
+  // the surface's own repaint + reload (ensureWatchFundamentals and
+  // the 🎯 Alvo save re-render/reload THIS surface when the carteira
+  // rendered last — never the Painel's box the user cannot see).
+  WATCH_WIDGET.reRender = renderCartWatch;
+  WATCH_WIDGET.reload = loadCartWatch;
+  var cols = resolveWatchCols(d);
+  box.innerHTML = watchTableBoxHtml(d, cols,
+    '<button type="button" class="cart-widget-link" data-cw-manage="1" ' +
+    'title="Abrir o ⚙️ Gerenciar ⭐ da Carteira (observados e colunas)">⚙️ Gerenciar ⭐</button>');
+  wireWatchTable(box, d, renderCartWatch);
+  var mBtn = box.querySelector('[data-cw-manage]');
+  if (mBtn) mBtn.addEventListener('click', function() {
+    // the Carteira's OWN manager (the Painel's data-hm-open="watch"
+    // deep link opens a dashboard-scoped section that does not exist
+    // here) — the assets section + the 🧱 Colunas subtab.
+    if (typeof window.__spOpen === 'function') window.__spOpen('assets');
+    if (typeof window.__cartAssetsOpenSub === 'function') {
+      window.__cartAssetsOpenSub('cols');
+    }
+  });
+  // the ⭐ fundamentals lazy fetch — the same contract the Painel
+  // rides (the map lands async and repaints through the surface's
+  // own reRender above).
+  ensureWatchFundamentals(cols.some(function(c) {
+    return WATCH_COLUMNS[c] && WATCH_COLUMNS[c].fund;
+  }));
+}
 
 // [v2.0.20] The ⭐ rows in the SORTED order — numeric sorts read the
 // RAW values the payload ships (never the PT-BR strings: "9,90" above

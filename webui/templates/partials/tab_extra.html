@@ -6,7 +6,7 @@ we have from SctyCtgyNm STOCK FUTURE, RECEIPTS, RIGHTS, WARRANT and
 Block Trading with SgmtNm = CASH. also from SgmtNm Equity Block Trading
 Lot is another non common case").
 
-Five subtabs, every pane a lazy /sections/extra:<sub> fetch through the
+Seven subtabs, every pane a lazy /sections/extra:<sub> fetch through the
 GENERIC renderer (the governance/historical pattern — KPIs + sections;
 no custom client code beyond loadExtraSubtab in app.js):
 
@@ -17,10 +17,17 @@ no custom client code beyond loadExtraSubtab in app.js):
 - 🎟️ Warrants     — SctyCtgyNm 'WARRANT'
 - 🧊 Block Trading — SgmtNm 'Equity Block Trading Lot' (and any
                      SctyCtgyNm/SgmtNm carrying BLOCK)
+- 🧮 Termo         — [v2.2.1.3] the EQUITY FORWARD book (derivatives.db
+                     — PETR4T: the same positions source the Opções
+                     tab reads; OI · quantidade · valor · preço/ação)
+- 🌙 After Hours   — [v2.2.1.3] the after-market session's negócios
+                     (after_hours.db — the closing auction and the
+                     post-pregão prints, per class)
 
-The tab itself only renders when the company has instruments in any
-bucket (routes/pages.py's has_extra probe); each subtab answers its own
-honest empty when ITS bucket is empty.
+The tab itself only renders when the company has data in any bucket
+(routes/pages.py's has_extra probe — the termo/after-hours probes ride
+the same capabilities read); each subtab answers its own honest empty
+when ITS bucket is empty.
 #}
 <div class="tab-extra" x-data="{ subtab: '{{ subtab or 'stock_futures' }}' }" data-subtab="{{ subtab or 'stock_futures' }}">
   <nav class="subtab-nav">
@@ -39,9 +46,15 @@ honest empty when ITS bucket is empty.
     <a class="subtab-btn{{ ' active' if subtab == 'block_trading' else '' }}"
        data-nav-sub="block_trading"
        href="/webui/company/{{ ticker }}/extra/block-trading">🧊 Block Trading</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'termo' else '' }}"
+       data-nav-sub="termo"
+       href="/webui/company/{{ ticker }}/extra/termo">🧮 Termo</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'after_hours' else '' }}"
+       data-nav-sub="after_hours"
+       href="/webui/company/{{ ticker }}/extra/after-hours">🌙 After Hours</a>
   </nav>
 
-  {# ── the five lazy panes (only the non-initial one hides) ── #}
+  {# ── the seven lazy panes (only the non-initial one hides) ── #}
   <div x-show="subtab === 'stock_futures'" id="tab-extra-stock_futures" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
@@ -55,6 +68,12 @@ honest empty when ITS bucket is empty.
     {% include "partials/_pane_loading.html" %}
   </div>
   <div x-show="subtab === 'block_trading'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'block_trading' else '' }} id="tab-extra-block_trading" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+  <div x-show="subtab === 'termo'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'termo' else '' }} id="tab-extra-termo" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+  <div x-show="subtab === 'after_hours'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'after_hours' else '' }} id="tab-extra-after_hours" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
 </div>

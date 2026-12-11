@@ -474,6 +474,12 @@ still the next layer; the catalog + trades.db join now works)
   taxonomy as ONE registry (22 categories; TERM/BDI-26 and the RENDA
   FIXA family are the real gaps; OPTION ON INDEX belongs to Opções;
   FX/forward families belong to a market-wide derivatives area).
+  **[v2.2.1.3] partial**: the company Extra now owns a 🧮 **Termo**
+  subtab (derivatives.db — EQUITY FORWARD: the term book per class,
+  OI · quantidade · valor · preço/ação + the per-session history)
+  and a 🌙 **After Hours** subtab (after_hours.db — the post-market
+  session's negócios per class); the registry itself (one routing
+  table for every family) stays open.
 - `[tickers]` **The Extra family's ranking cards** — próximos
   vencimentos, maior volume, maior OI (once the OI read lands).
 

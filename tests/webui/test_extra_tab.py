@@ -177,10 +177,28 @@ class TestTheSimWidgetPerAccount(unittest.TestCase):
         assert "cartSimState" in self.JS              # the shared store key
         assert "homeSimScope" in self.JS              # the v1 migration key
         assert 'id="home-sim-acc"' in self.JS         # the account select
-        # [v2.2.1.2] the select's scope — the value is a full scope key
-        # ('all' · 'user:{id}' · a bare account id; the Carteira's own
-        # three levels, so a user-level simulation loads too)
-        assert "v.indexOf('user:') === 0 ? v : 'account:' + v" in self.JS
+        # [v2.2.1.3] THE WIRING RIDES EVERY PATH (the user's bug: the
+        # widget selected the account but never displayed the saved
+        # data). The account select RENDERED in the empty state (it
+        # rides `h`) but its change listener lived at the render
+        # function's tail — AFTER the `!rows.length` early return —
+        # so picking an account with saved ops did NOTHING. The
+        # wiring now runs through the shared _hsWireSimBody helper on
+        # EVERY path (both empty states included), and the handler
+        # accepts the option's value as a full scope key when it is
+        # one ('all' · 'user:{id}' · 'account:{id}') — the account
+        # options carry the BARE id and gain the prefix.
+        assert "function _hsWireSimBody(cardData)" in self.JS
+        # the wiring call before BOTH early returns
+        empty_idx = self.JS.find("Nenhuma simulação salva ")
+        assert empty_idx > 0
+        ret_idx = self.JS.find("return;", empty_idx)
+        wire_idx = self.JS.find("_hsWireSimBody(cardData);", empty_idx)
+        assert 0 < wire_idx < ret_idx, \
+            "the empty state must wire the select before returning"
+        assert ("(v === 'all' || v.indexOf('user:') === 0 ||"
+                "\n                     v.indexOf('account:') === 0) ? v"
+                " : 'account:' + v") in self.JS
         assert "_cartSimScopesWithOps()" in self.JS    # every scope with ops
         # the run rides the store's own full scope key
         assert "_cartSimGet(scopeKey)" in self.JS
@@ -698,11 +716,17 @@ class TestTheV2212Round(unittest.TestCase):
     def test_the_totals_strip_reads_the_flow(self):
         """The user's ask — 'instead of Σ Δ Lucro realizado i want the
         difference between compras e vendas': the totals gain
-        flow_br (buys − sells) and BOTH surfaces render Compras −
-        Vendas; the Δ left the table header."""
+        flow_br (buys − sells) and BOTH surfaces render the flow.
+        [v2.2.1.3] the label reads "Resultado" (the user's ask — the
+        short bottom-line read; the tooltip keeps the Σ compras − Σ
+        vendas math); the Δ left the table header."""
         self.assertIn('"flow_br": _brl2(buys_total - sells_total),',
                       self.VIEWS)
-        self.assertIn("Compras − Vendas: <b>", self.JS)
+        self.assertIn("Resultado: <b>", self.JS)
+        self.assertIn(
+            "O resultado líquido das operações simuladas"
+            " (Σ compras − Σ vendas", self.JS)
+        self.assertNotIn("Compras − Vendas: <b>", self.JS)
         self.assertNotIn("Σ Δ Lucro realizado: <b>", self.JS)
         self.assertIn('<th class="th-num">Lucro realizado</th>', self.JS)
         self.assertNotIn("Δ Lucro realizado</th>", self.JS)
@@ -881,6 +905,189 @@ class TestTheV2212Round(unittest.TestCase):
         self.assertIn('"quote_via": bool(tr.get("via")),', self.TK)
         self.assertIn('out["quoted"] = sum(1 for r in out["rows"]',
                       self.TK)
+
+
+class TestTheV2213Round(unittest.TestCase):
+    """[v2.2.1.3] THE WATCH-ON-CARTEIRA + SIM-DOUBLE-PREFIX +
+    TERMO/AFTER-HOURS + INDICATOR-GROUPS ROUND — the user's asks: the
+    🔎 Tickers Observados table below the Carteira's grids (the same
+    ⭐ surface the Painel owns), the ⚙️ Observados & Cadastro organized
+    as sub-tabs with the new 🧱 Colunas da tabela manager, the 🧪
+    widget's saved-data display fix (the double-prefix bug), the 🧮
+    Termo (derivatives.db — EQUITY FORWARD) and 🌙 After Hours
+    (after_hours.db) Extra subtabs, and the Financeiro's interactive
+    indicator-trend groups."""
+
+    def setUp(self):
+        self.EXTRA = _read("webui/services/extra.py")
+        self.NAV = _read("webui/nav.py")
+        self.REG = _read("webui/adapters/registry.py")
+        self.TPL = _read("webui/templates/partials/tab_extra.html")
+        self.JS = _read("webui/static/js/app.js")
+        self.CSS = _read("webui/static/css/app.css")
+
+    # ── the sim widget's dead-select fix (the user's bug) ────────────
+    def test_the_widget_select_works_from_the_empty_state(self):
+        """The user's bug — the widget selected the account ('⭐ Jésus ·
+        350417-4 (8 ativos · 5 ops salvas)') but never displayed the
+        saved data. THE ROOT CAUSE: the account select RENDERED inside
+        the empty state but its change listener attached only at the
+        render function's tail — AFTER the `!rows.length` early return
+        — so the pick was dead. The wiring (_hsWireSimBody) now runs on
+        EVERY render path."""
+        # the shared wiring helper
+        self.assertIn("function _hsWireSimBody(cardData)", self.JS)
+        # and the wiring call before the empty state's early return
+        empty_idx = self.JS.find("Nenhuma simulação salva ")
+        assert empty_idx > 0
+        ret_idx = self.JS.find("return;", empty_idx)
+        wire_idx = self.JS.find("_hsWireSimBody(cardData);", empty_idx)
+        assert 0 < wire_idx < ret_idx
+        # the handler normalizes full scope keys (the account options
+        # carry the BARE id and gain the prefix)
+        self.assertIn(
+            "(v === 'all' || v.indexOf('user:') === 0 ||"
+            "\n                     v.indexOf('account:') === 0) ? v"
+            " : 'account:' + v", self.JS)
+
+    # ── the ⭐ watch table on the Carteira page ──────────────────────
+    def test_the_watch_box_below_the_grids(self):
+        """The user's ask ('add the Tickers Observados widget from the
+        Painel below the grid on the Carteira page'): the users wall
+        (L0), the empty state, and the user page (L1) all carry the
+        #cart-watch-box container + loadCartWatch(); the L2 account
+        page keeps its own book-only read (no container)."""
+        # the container + the loader on BOTH surfaces
+        self.assertIn("'<div id=\"cart-watch-box\" class=\"cart-watch-below\">"
+                      "</div>';", self.JS)
+        self.assertIn("loadCartWatch();", self.JS)
+        # the shared surface-agnostic pair (the Painel's own box reads
+        # the same builder/wiring)
+        self.assertIn("function watchTableBoxHtml(d, cols, manageBtnHtml)",
+                      self.JS)
+        self.assertIn("function wireWatchTable(box, d, rerender)", self.JS)
+        # the surface-aware repaint (the lazy fundamentals land on the
+        # table the user is actually looking at)
+        self.assertIn("(WATCH_WIDGET.reRender || renderPortfolioWidget)",
+                      self.JS)
+        # the account page renders its OWN body (no watch container —
+        # the carteira's renderAccountPage has no cart-watch-box line
+        # between the view pills and the notas registry)
+        acc_idx = self.JS.find("function renderAccountPage()")
+        self.assertGreaterEqual(acc_idx, 0)
+        nxt = self.JS.find("function ", acc_idx + 10)
+        self.assertNotIn('cart-watch-box', self.JS[acc_idx:nxt])
+
+    def test_the_cols_manager_subtabs(self):
+        """The user's ask — the ⚙️ section's management items organized
+        as sub-tabs: ⭐ Observados · 📇 Cadastro · 🧱 Colunas (the NEW
+        one — the same home.watch_columns list the Painel's ⚙️ owns) ·
+        💾 Backup."""
+        # the sub-tab bar + the four tabs
+        self.assertIn("data-assets-tab=", self.JS)
+        for tab in ("'watch'", "'cadastro'", "'cols'", "'backup'"):
+            self.assertIn(tab, self.JS)
+        # the column manager's own wiring (the immediate-save flow)
+        self.assertIn("'home.watch_columns': cols", self.JS)
+        self.assertIn("data-cw-up=", self.JS)
+        self.assertIn("data-cw-down=", self.JS)
+        self.assertIn("data-cw-show=", self.JS)
+        # the deep link (the ⭐ table's own Gerenciar button)
+        self.assertIn("window.__cartAssetsOpenSub = function(sub)", self.JS)
+
+    # ── the Termo + After Hours Extra subtabs ─────────────────────────
+    def test_the_termo_and_after_hours_registry(self):
+        """The user's ask — the two new Extra subtabs registered + in
+        the nav + in the template (the generic /sections/extra:<sub>
+        dispatch)."""
+        self.assertIn('register("extra:termo"', self.REG)
+        self.assertIn('register("extra:after_hours"', self.REG)
+        self.assertIn('{"id": "termo", "slug": "termo", "label": "Termo"}',
+                      self.NAV)
+        self.assertIn('{"id": "after_hours", "slug": "after-hours",'
+                      ' "label": "After Hours"}', self.NAV)
+        self.assertIn("id=\"tab-extra-termo\"", self.TPL)
+        self.assertIn("id=\"tab-extra-after_hours\"", self.TPL)
+        self.assertIn("🧮 Termo</a>", self.TPL)
+        self.assertIn("🌙 After Hours</a>", self.TPL)
+
+    def test_the_termo_read(self):
+        """The EQUITY FORWARD read — derivatives.db (the same source
+        the Opções tab reads): the Asst ownership fence, the
+        per-class symbol ({CLASS}T), the OI/quantidade/valor/preço
+        columns, and the fail-open empty when the DB is absent."""
+        from webui.services.extra import ExtraService
+        svc = ExtraService()
+        # the honest empty (no derivatives rows for an unknown root)
+        res = svc.termo("ZZZZ9")
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(len(res["sections"]), 1)
+        self.assertEqual(len(res["sections"][0]["rows"]), 0)
+        # the code contracts (the fence + the per-share price)
+        self.assertIn('" WHERE (SgmtNm = \'EQUITY FORWARD\''
+                      " OR SgmtNm = 'FORWARD')\"", self.EXTRA)
+        self.assertIn('if asst and asst != root:', self.EXTRA)
+        self.assertIn('val / qty', self.EXTRA)
+
+    def test_the_after_hours_read(self):
+        """The after-market read — after_hours.db (the same schema as
+        trades): the ROOT+digits fence (only the company's own share
+        classes — a termo PETR4T or an option-like drift never rides
+        the page), the latest-session KPIs, and the fail-open empty."""
+        from webui.services.extra import ExtraService
+        svc = ExtraService()
+        res = svc.after_hours("ZZZZ9")
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(len(res["sections"][0]["rows"]), 0)
+        # the fence — only the share classes
+        self.assertIn("t.startswith(root)", self.EXTRA)
+        self.assertIn("and t[len(root):].isdigit()):", self.EXTRA)
+
+    def test_the_capabilities_probes_light_the_tab(self):
+        """A company with no extra INSTRUMENTS can still own term
+        contracts and/or after-hours trades — both probes ride
+        capabilities() (fail-open: a missing DB answers True, never
+        a false 'no data')."""
+        self.assertIn('caps["termo"] = True   # unknown — the fail-open read',
+                      self.EXTRA)
+        self.assertIn('caps["after_hours"] = True'
+                      "   # unknown — the fail-open read", self.EXTRA)
+        self.assertIn("caps[\"termo\"] = hit is not None", self.EXTRA)
+
+    # ── the interactive indicator-trend groups (the Financeiro tab) ──
+    def test_the_indicator_trend_groups(self):
+        """The user's ask ('add charts showing the data changing over
+        time on the companies pages') — the Indicadores na Trajetória
+        card's three pill groups: 📈 Rentabilidade (ROE · ROA · Giro) ·
+        💰 Margens (Bruta · EBITDA · EBIT · Líquida) · ⚖️ Alavancagem
+        (D/E bruta · D/E líquida · Payout), one client-side click, no
+        refetch (the annual payload already carries every ratio)."""
+        self.assertIn("_FIN_RATIO_GROUPS = {", self.JS)
+        for g in ("rent:", "margens:", "alav:"):
+            self.assertIn("  " + g, self.JS)
+        for line in ("ROE (%)", "ROA (%)", "Margem Bruta (%)",
+                     "Margem EBITDA (%)", "Margem Líquida (%)",
+                     "D/E bruta (%)", "D/E líquida (%)", "Payout (%)"):
+            self.assertIn(f"label: '{line}'", self.JS)
+        # the pill switcher + the payload-first ratio read
+        self.assertIn("function initFinRatioPills(tab)", self.JS)
+        self.assertIn("function _finRatioOf(p, key, fallback)", self.JS)
+        # the pills render in the card header
+        self.assertIn("data-fratio=\"rent\"", self.JS)
+        self.assertIn("data-fratio=\"margens\"", self.JS)
+        self.assertIn("data-fratio=\"alav\"", self.JS)
+
+    # ── the round's UI reads ──────────────────────────────────────────
+    def test_the_round_ui_reads(self):
+        """The 🚫 delete-op icon (never an error-state ❌), the
+        'Resultado' totals label, the +20% panel width, and the
+        watch-below CSS."""
+        self.assertIn('" title="🚫 Remover esta operação">🚫</button>',
+                      self.JS)
+        self.assertIn("Resultado: <b>", self.JS)
+        self.assertIn("width: min(778px, 100vw);", self.CSS)
+        self.assertIn(".cart-watch-below:not(:empty) { margin-top:",
+                      self.CSS)
 
 
 if __name__ == "__main__":

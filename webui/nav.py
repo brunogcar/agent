@@ -202,6 +202,12 @@ COMPANY_TABS: list[dict] = [
          {"id": "rights", "slug": "rights", "label": "Rights"},
          {"id": "warrants", "slug": "warrants", "label": "Warrants"},
          {"id": "block_trading", "slug": "block-trading", "label": "Block Trading"},
+         # [v2.2.1.3] the two non-catalog reads (the user's ask: "Termo
+         # uses derivatives.db — the same source opções reads; After
+         # Hours uses after_hours.db"): the termo book (EQUITY
+         # FORWARD) and the after-market session's negócios.
+         {"id": "termo", "slug": "termo", "label": "Termo"},
+         {"id": "after_hours", "slug": "after-hours", "label": "After Hours"},
      ]},
     {"id": "shareholders", "slug": "acionistas", "label": "Acionistas",
      "subs": [

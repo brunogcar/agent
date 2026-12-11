@@ -3104,8 +3104,12 @@ a.subtab-btn.active .tk-extra-count {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 100;
   /* [v2.2.0.4] the user's ask — "a bit wider, i would say 1.2": 540 →
      648px (the 🛠️ Global rules editor and 🔧 Gerenciar Painel's rows
-     breathe; still capped by the viewport on small screens). */
-  width: min(648px, 100vw);
+     breathe; still capped by the viewport on small screens).
+     [v2.2.1.3] the user's ask — "+20% de largura": 648 → 778px
+     (the 📇 Cadastro de tickers rows and the ⚙️ sections' own
+     two-column bodies breathe; still viewport-capped on small
+     screens). */
+  width: min(778px, 100vw);
   display: flex; flex-direction: column;
   background: var(--color-bg-sec);
   border-left: 1px solid var(--color-border);
@@ -4057,6 +4061,13 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
   margin-bottom: var(--painel-gap, var(--space-4));
 }
 .cart-widget:last-child { margin-bottom: 0; }
+/* [v2.2.1.3] 🔎 Tickers Observados below the Carteira's grids (the
+   users wall and each user's accounts wall — the user's ask) — the
+   same .cart-widget box the Painel renders, wrapped with the page's
+   own top separation; :empty keeps it invisible when nothing is
+   watched (no dead gap under the grid). */
+.cart-watch-below:not(:empty) { margin-top: var(--space-6); }
+.cart-watch-below:empty { display: none; }
 .cart-widget-head {
   display: flex; align-items: baseline; gap: var(--space-3);
   margin-bottom: var(--space-3);

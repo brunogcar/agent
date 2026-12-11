@@ -216,8 +216,10 @@ def test_css_and_asset_versions():
     # [v2.2.1.2] v=163 (JS) · v=166 (CSS) — the EXTRA-COMPACT +
     # (v2.2.1.1 was v=162/v=165 — the EXTRA-REAL-DATA +
     # EXTRA-TICKER-FAMILY + SIM-PER-ACCOUNT + REVIEW-6 round.
-    assert "app.js?v=163" in _BASE
-    assert "app.css?v=166" in _BASE
+    # [v2.2.1.3] v=164 (JS) · v=167 (CSS) — the WATCH-ON-CARTEIRA +
+    # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
+    assert "app.js?v=164" in _BASE
+    assert "app.css?v=167" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -357,7 +359,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=163" in base and "app.css?v=166" in base
+    assert "app.js?v=164" in base and "app.css?v=167" in base
     assert "v1.28.6" in base
 
 
@@ -742,7 +744,7 @@ def test_v2016_client_fixes_present():
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.2] — js v=163;
     # css v=166)
-    assert "app.js?v=163" in base and "app.css?v=166" in base
+    assert "app.js?v=164" in base and "app.css?v=167" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1273,12 +1275,13 @@ def test_static_version_bumped():
     the Evolução's own charts, the proventos widgets' badge split, the
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d).
-    [v2.2.1.2] the pin rides the CURRENT bump — v=163 (the
-    EXTRA-COMPACT + SIM-FLOW + Z-DECEMBER + REVIEW-8 round)."""
+    [v2.2.1.3] the pin rides the CURRENT bump — v=164 (the
+    WATCH-ON-CARTEIRA + SIM-FIX + TERMO/AFTER-HOURS +
+    INDICATOR-GROUPS round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    # [v2.2.1.2] css rides v=166
-    assert "app.css?v=166" in base
-    assert "app.js?v=163" in base
+    # [v2.2.1.3] css rides v=167
+    assert "app.css?v=167" in base
+    assert "app.js?v=164" in base
     assert "?v=102" not in base
 
 
@@ -1901,14 +1904,15 @@ def test_v220_heat_null_and_warn_tint():
 
 
 def test_v220_the_cache_bust_bump():
-    """The pin rides the CURRENT bump — [v2.2.1.2] v=163 (the
-    EXTRA-COMPACT + SIM-FLOW + Z-DECEMBER + REVIEW-8 round: the
-    Compras − Vendas totals read, the widget's every-scope selector,
-    the with-quote filter + sortable Extra tables, the Z month code)."""
+    """The pin rides the CURRENT bump — [v2.2.1.3] v=164 (the
+    WATCH-ON-CARTEIRA + SIM-FIX + TERMO/AFTER-HOURS +
+    INDICATOR-GROUPS round: the ⭐ table below the Carteira's grids,
+    the 🧱 Colunas manager, the sim widget's double-prefix fix, the
+    🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
-    # [v2.2.1.2] css rides v=166
-    assert 'app.css?v=166' in base
-    assert 'app.js?v=163' in base
+    # [v2.2.1.3] css rides v=167
+    assert 'app.css?v=167' in base
+    assert 'app.js?v=164' in base
 
 
 
@@ -1999,7 +2003,10 @@ class TestPanelShellPins:
     def test_u1_the_panel_is_1_2x_wider(self):
         with open("webui/static/css/app.css", encoding="utf-8") as _fh:
             css = _fh.read()
-        assert "width: min(648px, 100vw);" in css
+        # [v2.2.1.3] +20% de largura (the user's ask): 648 → 778px
+        # (the v2.2.0.4 1,2× was 540 → 648 — the old pins stay gone)
+        assert "width: min(778px, 100vw);" in css
+        assert "width: min(648px, 100vw);" not in css
         assert "width: min(540px, 100vw);" not in css
 
     def test_u3_the_manage_toolbar_is_back_on_the_panel(self):
@@ -2961,8 +2968,11 @@ class TestV22012PanelSections:
         assert "var _CART_SIM_KEY = 'cartSimState';" in self.JS
         assert "rows: [{ ticker: '', type: 'sell', qty: '', price: '' }]," \
             in self.JS
-        # the per-row ❌ + the 🧹 clear + the optional price
-        assert '" title="❌ Remover esta operação">❌</button>' in self.JS
+        # the per-row delete (the 🚫 since v2.2.1.3 — the user's ask:
+        # the prohibition sign reads as "cancel/remove this operation",
+        # never as an error state) + the 🧹 clear + the optional price
+        assert '" title="🚫 Remover esta operação">🚫</button>' in self.JS
+        assert '" title="❌ Remover esta operação">❌</button>' not in self.JS
         assert 'id="cart-sim-clear" title="Remover todas as operações">🧹 Limpar</button>' \
             in self.JS
         assert 'placeholder="atual"' in self.JS

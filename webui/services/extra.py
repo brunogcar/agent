@@ -583,7 +583,13 @@ class ExtraService:
         a missing/locked instruments DB answers ``db_ok=False`` with
         ``any=None`` — the page route keeps the tab VISIBLE (the old
         fail-closed read hid the very tab whose empty message names
-        the source to sync)."""
+        the source to sync).
+
+        [v2.2.1.3] THE TWO NON-CATALOG PROBES — a company with no
+        extra INSTRUMENTS can still own term contracts (PETR4T answers
+        in derivatives.db) and/or after-hours trades: they light the
+        tab too (a missing DB stays fail-open — the honest-visibility
+        contract: unknown is never "no data")."""
         tk = (ticker or "").strip().upper()
         buckets, db_ok, _company = self._classified(tk)
         if not db_ok:
@@ -597,6 +603,56 @@ class ExtraService:
             caps[b["id"] + "_count"] = n
             if n:
                 caps["any"] = True
+        # the termo probe — EQUITY FORWARD positions for the root
+        root = _root_of(tk)
+        try:
+            from data_sources.b3.api.catalog import \
+                connect as _fwd_connect
+            conn = _fwd_connect("derivatives", read_only=True)
+            try:
+                hit = conn.execute(
+                    "SELECT 1 FROM derivatives"
+                    " WHERE (SgmtNm = 'EQUITY FORWARD'"
+                    " OR SgmtNm = 'FORWARD') AND Asst = ?"
+                    " LIMIT 1", (root,)).fetchone()
+                caps["termo"] = hit is not None
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        except Exception:
+            caps["termo"] = True   # unknown — the fail-open read
+        if caps["termo"]:
+            caps["any"] = True
+        # the after-hours probe — the company's classes in the
+        # post-market session (the SAME ROOT+digits fence the subtab
+        # owns: a termo PETR4T or an option-like drift never lights
+        # the tab alone)
+        caps["after_hours"] = False
+        try:
+            from data_sources.b3.api.catalog import \
+                connect as _ah_connect
+            conn = _ah_connect("after_hours", read_only=True)
+            try:
+                cand = conn.execute(
+                    "SELECT DISTINCT TckrSymb FROM after_hours"
+                    " WHERE TckrSymb LIKE ? LIMIT 200",
+                    (root + "%",)).fetchall()
+                for c in cand:
+                    t = str(c[0] or "").strip().upper()
+                    if t.startswith(root) and t[len(root):].isdigit():
+                        caps["after_hours"] = True
+                        break
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        except Exception:
+            caps["after_hours"] = True   # unknown — the fail-open read
+        if caps["after_hours"]:
+            caps["any"] = True
         return caps
 
     # ── the subtab payloads (FLAT contract) ────────────────────────────
@@ -896,3 +952,309 @@ class ExtraService:
 
     def block_trading(self, ticker: str) -> dict[str, Any]:
         return self._subtab(ticker, "block_trading")
+
+    # ── [v2.2.1.3] THE TWO NON-CATALOG SUBTABS (the user's ask:
+    #    "Termo uses derivatives.db — the same source the Opções tab
+    #    reads; After Hours uses after_hours.db — the after-market
+    #    session's negócios"). They are NOT instruments-catalog buckets
+    #    (a termo symbol PETR4T never rides InstrumentsConsolidated),
+    #    so they own dedicated methods instead of _subtab()'s catalog
+    #    scan — every read is fail-open (a missing/locked DB answers
+    #    the honest empty, never a crash).
+
+    def termo(self, ticker: str) -> dict[str, Any]:
+        """🧮 Termo — the company's EQUITY FORWARD book (derivatives.db).
+
+        The termo de ações contracts live in the B3 API's
+        DerivativesOpenPosition file (segment 'EQUITY FORWARD'; the
+        symbol is the share class + 'T' — PETR4T is PETR4's forward).
+        The same DB the Opções tab's positions read owns; the term
+        skill's own forward_positions() reads the same table. The
+        read: the latest session's open contracts per class + the
+        recent sessions' history (OI · quantidade · valor financeiro ·
+        preço a termo por ação = FwdPric ÷ CurQty)."""
+        tk = (ticker or "").strip().upper()
+        root = _root_of(tk)
+        kpis: list[dict[str, Any]] = []
+        sections: list[dict[str, Any]] = []
+        rows_by_sym: dict[str, list[dict[str, Any]]] = {}
+        db_note = ("Fonte derivatives.db (B3 API — "
+                   "DerivativesOpenPosition, segmento EQUITY FORWARD); "
+                   "a mesma fonte de posições que a aba Opções lê.")
+        try:
+            from data_sources.b3.api.catalog import \
+                connect as _fwd_connect
+            conn = _fwd_connect("derivatives", read_only=True)
+        except Exception:
+            conn = None
+        try:
+            if conn is not None:
+                # the ownership fence — Asst carries the issuer ROOT
+                # (PETR); a TckrSymb LIKE alone would let a foreign
+                # root's drift ride the page (the discovery-then-fence
+                # contract every Extra read owns).
+                for r in conn.execute(
+                    "SELECT TckrSymb, Asst, RptDt, OpnIntrst, CurQty,"
+                    " FwdPric FROM derivatives"
+                    " WHERE (SgmtNm = 'EQUITY FORWARD' OR SgmtNm = 'FORWARD')"
+                    " AND (Asst = ? OR TckrSymb LIKE ?)"
+                    " ORDER BY RptDt DESC, TckrSymb",
+                    (root, root + "%"),
+                ).fetchall():
+                    sym = str(r[0] or "").strip().upper()
+                    asst = str(r[1] or "").strip().upper()
+                    # the fence: the Asst answers the root, or the
+                    # symbol itself is root+class+T
+                    if asst and asst != root:
+                        continue
+                    if not sym.startswith(root):
+                        continue
+                    qty = _br_float(r[4]) or 0.0
+                    val = _br_float(r[5])
+                    rows_by_sym.setdefault(sym, []).append({
+                        "sym": sym, "d": str(r[2] or ""),
+                        "oi": _br_float(r[3]) or 0.0,
+                        "qty": qty,
+                        "val": val,
+                        "per": ((val / qty) if (val is not None
+                                and qty > 0) else None),
+                    })
+        except Exception:
+            rows_by_sym = {}
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        if not rows_by_sym:
+            return {"ticker": tk, "status": "ok", "kpis": [
+                        kpi("Contratos em aberto", "—",
+                            "Nenhuma posição a termo em aberto para as "
+                            "classes desta companhia na última leitura da "
+                            "fonte. " + db_note)],
+                    "sections": [table_section(
+                        "Termo (posições em aberto)",
+                        ["Termo", "Classe", "Pregão", "OI (contratos)",
+                         "Qtd (ações)", "Valor (R$)", "Preço/ação"],
+                        [], sortable=True,
+                        note="Nenhum contrato a termo (EQUITY FORWARD) "
+                             "em aberto para esta companhia — o termo de "
+                             "ações é roteado ao Balcão Organizado e a "
+                             "posição aparece aqui quando houver. "
+                             + db_note)]}
+        # the LATEST session per symbol (the snapshot table)
+        latest_by_sym = {s: v[0] for s, v in rows_by_sym.items()}
+        latest_dates = sorted({r["d"] for r in latest_by_sym.values()},
+                              reverse=True)
+        latest = latest_dates[0] if latest_dates else ""
+        # the page's OWN class first (PETR4 on the PETR4 page), else
+        # the largest-OI class — the KPI's price/share reads it
+        page_sym = tk + "T" if tk[-1].isdigit() else None
+        main = latest_by_sym.get(page_sym or "")
+        if main is None:
+            main = max(latest_by_sym.values(),
+                       key=lambda r: r["oi"]) if latest_by_sym else None
+        tot_oi = sum(r["oi"] for r in latest_by_sym.values())
+        tot_val = sum((r["val"] or 0.0) for r in latest_by_sym.values())
+        kpis = [
+            kpi("Termos em aberto", str(len(latest_by_sym)),
+                "Quantas classes da companhia têm contratos a termo em "
+                "aberto no último pregão da fonte (" + _iso2br(latest)
+                + ")."),
+            kpi("Contratos em aberto", _fmt_num(tot_oi, decimals=0),
+                "Σ OpnIntrst das classes da companhia no último pregão "
+                "(" + _iso2br(latest) + ")."),
+            kpi("Valor financeiro", _fmt_num(tot_val, decimals=2),
+                "Σ FwdPric (o valor financeiro das posições a termo em "
+                "aberto, em R$) no último pregão."),
+            kpi("Preço a termo",
+                _fmt_num(main["per"], decimals=2) if main and main["per"]
+                else "—",
+                "FwdPric ÷ CurQty — o preço a termo por ação da classe "
+                + (main["sym"] if main else "") + " no último pregão (o "
+                "spot + o custo de carregamento até o vencimento)."),
+        ]
+        snap_rows = []
+        for sym in sorted(latest_by_sym):
+            r = latest_by_sym[sym]
+            cls = sym[:-1] if sym.endswith("T") else sym
+            snap_rows.append([
+                _pill(sym, _root_color(sym),
+                      "O contrato a termo da classe " + cls +
+                      " (a família " + root + " pinta a cor)."),
+                _pill(cls, _suffix_color(cls),
+                      "A classe-objeto (ON/PN/UNIT — a paleta por sufixo "
+                      "pinta quando é conhecida)."),
+                {"text": _iso2br(r["d"]),
+                 "tooltip": "O pregão da leitura (RptDt)."},
+                _fmt_num(r["oi"], decimals=0),
+                _fmt_num(r["qty"], decimals=0),
+                _fmt_num(r["val"], decimals=2),
+                (_fmt_num(r["per"], decimals=2)
+                 if r["per"] is not None else "—"),
+            ])
+        sections.append(table_section(
+            "Posições em aberto — último pregão",
+            ["Termo", "Classe", "Pregão", "OI (contratos)",
+             "Qtd (ações)", "Valor (R$)", "Preço/ação"],
+            snap_rows, sortable=True,
+            note="A posição a termo em aberto de cada classe da "
+                 "companhia no último pregão sincronizado ("
+                 + _iso2br(latest) + "). " + db_note))
+        # the HISTORY — every (symbol × session), newest first
+        hist_rows: list[list[Any]] = []
+        for sym in sorted(rows_by_sym):
+            for r in rows_by_sym[sym]:
+                hist_rows.append([
+                    _pill(sym, _root_color(sym),
+                          "O contrato a termo (a família " + root +
+                          " pinta a cor)."),
+                    {"text": _iso2br(r["d"]),
+                     "tooltip": "O pregão da leitura (RptDt)."},
+                    _fmt_num(r["oi"], decimals=0),
+                    _fmt_num(r["qty"], decimals=0),
+                    _fmt_num(r["val"], decimals=2),
+                    (_fmt_num(r["per"], decimals=2)
+                     if r["per"] is not None else "—"),
+                ])
+        hist_rows.sort(key=lambda row: str(row[1]["text"]), reverse=True)
+        sections.append(table_section(
+            "Histórico por pregão",
+            ["Termo", "Pregão", "OI (contratos)", "Qtd (ações)",
+             "Valor (R$)", "Preço/ação"],
+            hist_rows, sortable=True,
+            note="Cada pregão sincronizado da posição a termo — o OI, a "
+                 "quantidade, o valor financeiro e o preço por ação de "
+                 "cada classe. " + db_note))
+        return {"ticker": tk, "status": "ok", "kpis": kpis,
+                "sections": sections}
+
+    def after_hours(self, ticker: str) -> dict[str, Any]:
+        """🌙 After Hours — the company's after-market negócios.
+
+        after_hours.db (the B3 API's
+        TradeInformationConsolidatedAfterHours — the same schema as
+        the regular-session trades): the leilão de fechamento and the
+        post-market session's prints, per class. The user's ask: "the
+        after-market operations — closing positions etc.". The fence:
+        the row's ticker is one of the company's own share classes
+        (ROOT + digits — PETR3/PETR4/PETR11)."""
+        tk = (ticker or "").strip().upper()
+        root = _root_of(tk)
+        kpis: list[dict[str, Any]] = []
+        sections: list[dict[str, Any]] = []
+        rows: list[dict[str, Any]] = []
+        db_note = ("Fonte after_hours.db (B3 API — "
+                   "TradeInformationConsolidatedAfterHours, o mesmo "
+                   "esquema do trades.db — a sessão pós-pregão).")
+        try:
+            from data_sources.b3.api.catalog import \
+                connect as _ah_connect
+            conn = _ah_connect("after_hours", read_only=True)
+        except Exception:
+            conn = None
+        try:
+            if conn is not None:
+                for r in conn.execute(
+                    "SELECT TckrSymb, RptDt, LastPric, OscnPctg,"
+                    " MinPric, MaxPric, TradAvrgPric, TradQty, NtlFinVol"
+                    " FROM after_hours WHERE TckrSymb LIKE ?"
+                    " ORDER BY RptDt DESC, TckrSymb",
+                    (root + "%",),
+                ).fetchall():
+                    t = str(r[0] or "").strip().upper()
+                    # the fence — only the company's own SHARE classes
+                    # (ROOT+digits): a termo PETR4T or a foreign root's
+                    # drift never rides the read.
+                    if not (t.startswith(root)
+                            and t[len(root):].isdigit()):
+                        continue
+                    rows.append({
+                        "tk": t, "d": str(r[1] or ""),
+                        "last": _br_float(r[2]),
+                        "osc": _br_float(r[3]),
+                        "min": _br_float(r[4]),
+                        "max": _br_float(r[5]),
+                        "avg": _br_float(r[6]),
+                        "qty": _br_float(r[7]),
+                        "vol": _br_float(r[8]),
+                    })
+        except Exception:
+            rows = []
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        if not rows:
+            return {"ticker": tk, "status": "ok", "kpis": [
+                        kpi("Negócios pós-pregão", "—",
+                            "Nenhum negócio no after-market para as "
+                            "classes desta companhia. " + db_note)],
+                    "sections": [table_section(
+                        "After Hours (negócios pós-pregão)",
+                        ["Ticker", "Pregão", "Último", "Osc.", "Mín",
+                         "Máx", "Preço médio", "Qtd", "Vol. (R$)"],
+                        [], sortable=True,
+                        note="Nenhum negócio da sessão pós-pregão para "
+                             "esta companhia — o after-market é um "
+                             "leilão de baixa liquidez; a maioria dos "
+                             "tickers não negocia. " + db_note)]}
+        latest = rows[0]["d"]
+        latest_rows = [r for r in rows if r["d"] == latest]
+        latest_tks = {r["tk"] for r in latest_rows}
+        latest_vol = sum((r["vol"] or 0.0) for r in latest_rows)
+        kpis = [
+            kpi("Tickers no after-market", str(len(latest_tks)),
+                "Quantas classes da companhia negociaram na sessão "
+                "pós-pregão de " + _iso2br(latest) + "."),
+            kpi("Pregão mais recente", _iso2br(latest),
+                "A última sessão pós-pregão sincronizada da fonte "
+                "(RptDt)."),
+            kpi("Volume pós-pregão", _fmt_num(latest_vol, decimals=2),
+                "Σ NtlFinVol das classes da companhia na sessão de "
+                + _iso2br(latest) + " (o valor financeiro do "
+                "after-market)."),
+        ]
+        trows: list[list[Any]] = []
+        for r in rows:
+            osc_cls = ("val-pos" if (r["osc"] or 0) > 0 else
+                       "val-neg" if (r["osc"] or 0) < 0 else "")
+            trows.append([
+                _pill(r["tk"], _suffix_color(r["tk"]),
+                      "A classe que negociou no after-market (a paleta "
+                      "por sufixo pinta quando é conhecida)."),
+                {"text": _iso2br(r["d"]),
+                 "tooltip": "O pregão da leitura (RptDt)."},
+                ({"text": _fmt_num(r["last"], decimals=2),
+                  "price": _price_pill(r["last"]),
+                  "tooltip": "O último negócio da sessão pós-pregão."}
+                 if r["last"] is not None else "—"),
+                ({"text": _fmt_num(r["osc"], decimals=2) + "%",
+                  "cls": osc_cls,
+                  "tooltip": "A oscilação da sessão pós-pregão."}
+                 if r["osc"] is not None else "—"),
+                _fmt_num(r["min"], decimals=2) if r["min"] is not None
+                    else "—",
+                _fmt_num(r["max"], decimals=2) if r["max"] is not None
+                    else "—",
+                _fmt_num(r["avg"], decimals=2) if r["avg"] is not None
+                    else "—",
+                _fmt_num(r["qty"], decimals=0) if r["qty"] is not None
+                    else "—",
+                _fmt_num(r["vol"], decimals=2) if r["vol"] is not None
+                    else "—",
+            ])
+        sections.append(table_section(
+            "Negócios da sessão pós-pregão",
+            ["Ticker", "Pregão", "Último", "Osc.", "Mín", "Máx",
+             "Preço médio", "Qtd", "Vol. (R$)"],
+            trows, sortable=True,
+            note="Cada negócio after-market das classes da companhia — "
+                 "o leilão de fechamento e a sessão pós-pregão (as "
+                 "operações de fechamento de posição e ajuste que o "
+                 "usuário nomeou). " + db_note))
+        return {"ticker": tk, "status": "ok", "kpis": kpis,
+                "sections": sections}

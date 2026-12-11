@@ -410,6 +410,11 @@ def _register_builtins() -> None:
     # All five subtabs are FLAT payloads → generic renderer; the tab
     # itself only renders when capabilities() finds any bucket
     # (routes/pages.py's probe — the honest-visibility rule).
+    # [v2.2.1.3] TWO MORE (the user's ask: "Termo uses derivatives.db
+    # — the same source the Opções tab reads; After Hours uses
+    # after_hours.db — the after-market session's negócios"): the
+    # termo book (EQUITY FORWARD — PETR4T) and the after-market
+    # prints — both non-catalog reads, both the same FLAT contract.
     from webui.services.extra import ExtraService
     register("extra:stock_futures", _bind(ExtraService, "stock_futures"),
              family="extra", label="Extra — Stock Future")
@@ -421,6 +426,10 @@ def _register_builtins() -> None:
              family="extra", label="Extra — Warrants")
     register("extra:block_trading", _bind(ExtraService, "block_trading"),
              family="extra", label="Extra — Block Trading")
+    register("extra:termo", _bind(ExtraService, "termo"),
+             family="extra", label="Extra — Termo")
+    register("extra:after_hours", _bind(ExtraService, "after_hours"),
+             family="extra", label="Extra — After Hours")
 
     # [v1.11] Macro — the /webui/macro page (reference: skills/bcb/macro
     # static report + macro_dashboard.html). Ticker-less FLAT payloads
