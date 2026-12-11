@@ -342,8 +342,22 @@ def _shares_at_impl(company: str, date: str,
     if not cnpj:
         _auto_sync_bridge(company)
         cnpj, _ = _resolve_via_bridge(company)
+    # [WebUI v2.2.1.4] THE UNREACHABLE B3 FALLBACK (the roadmap's P1 —
+    # "shares_at() returns None on an empty CNPJ before the ticker-
+    # keyed fallback"): the hard None gate here killed step 3's own
+    # TICKER-KEYED lookup — _b3_company_info_row() resolves by TICKER
+    # first and only uses the CNPJ to reverse-resolve, so an issuer the
+    # bridge never mapped (a fresh install, an un-synced bridge) never
+    # reached the one source that could answer. The gate now degrades
+    # to the B3 ticker-keyed read before giving up; FRE still needs the
+    # real CNPJ (unchanged — FRE's schema is CNPJ-keyed).
     if not cnpj:
-        return None
+        row = _b3_company_info_row(company, "")
+        if share_class in ("on", "pn"):
+            shares = _b3_company_info_class_shares(row, share_class)
+        else:
+            shares = _b3_company_info_shares(row)
+        return shares or None
 
     # [v2.1.14] FRE first (capital_social's ISSUED count, then the
     # circulating fallback) — the class columns when a share_class rides

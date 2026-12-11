@@ -218,8 +218,8 @@ def test_css_and_asset_versions():
     # EXTRA-TICKER-FAMILY + SIM-PER-ACCOUNT + REVIEW-6 round.
     # [v2.2.1.3] v=164 (JS) · v=167 (CSS) — the WATCH-ON-CARTEIRA +
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
-    assert "app.js?v=164" in _BASE
-    assert "app.css?v=167" in _BASE
+    assert "app.js?v=165" in _BASE
+    assert "app.css?v=168" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -359,7 +359,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=164" in base and "app.css?v=167" in base
+    assert "app.js?v=165" in base and "app.css?v=168" in base
     assert "v1.28.6" in base
 
 
@@ -744,7 +744,7 @@ def test_v2016_client_fixes_present():
     assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.2] — js v=163;
     # css v=166)
-    assert "app.js?v=164" in base and "app.css?v=167" in base
+    assert "app.js?v=165" in base and "app.css?v=168" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1275,13 +1275,13 @@ def test_static_version_bumped():
     the Evolução's own charts, the proventos widgets' badge split, the
     índices Drift checkboxes + the dark-theme selector, the ⭐ Alvo
     column, PM ajustado, the goal bar, the Projeção 90d).
-    [v2.2.1.3] the pin rides the CURRENT bump — v=164 (the
-    WATCH-ON-CARTEIRA + SIM-FIX + TERMO/AFTER-HOURS +
-    INDICATOR-GROUPS round)."""
+    [v2.2.1.4] the pin rides the CURRENT bump — v=165 (the
+    FINANCEIRO-PERF + SIM-CONCURRENCY + EXTRA-ON-TICKERS +
+    EXTRA-CHARTS round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.3] css rides v=167
-    assert "app.css?v=167" in base
-    assert "app.js?v=164" in base
+    assert "app.css?v=168" in base
+    assert "app.js?v=165" in base
     assert "?v=102" not in base
 
 
@@ -1911,8 +1911,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=167' in base
-    assert 'app.js?v=164' in base
+    assert 'app.css?v=168' in base
+    assert 'app.js?v=165' in base
 
 
 

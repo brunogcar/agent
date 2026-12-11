@@ -38,7 +38,7 @@ slug segment). #}
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
        hx-push-url="/webui/company/{{ ticker }}">
-      Visão Geral
+      🏠 Visão Geral
     </a>
     <a href="/webui/company/{{ ticker }}/preco"
        class="tab-btn{{ ' active' if active_tab == 'preco' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'preco' else 'false' }}"
@@ -46,7 +46,7 @@ slug segment). #}
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
        hx-push-url="/webui/company/{{ ticker }}/preco">
-      Preço
+      📈 Preço
     </a>
     <a href="/webui/company/{{ ticker }}/financeiro"
        class="tab-btn{{ ' active' if active_tab == 'financials' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'financials' else 'false' }}"
@@ -54,7 +54,7 @@ slug segment). #}
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
        hx-push-url="/webui/company/{{ ticker }}/financeiro">
-      {{ t("company.financials") }}
+      📊 {{ t("company.financials") }}
     </a>
     <a href="/webui/company/{{ ticker }}/valuation"
        class="tab-btn{{ ' active' if active_tab == 'valuation' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'valuation' else 'false' }}"
@@ -62,7 +62,7 @@ slug segment). #}
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
        hx-push-url="/webui/company/{{ ticker }}/valuation">
-      {{ t("company.valuation") }}
+      🎯 {{ t("company.valuation") }}
     </a>
     {# [WebUI v1.24] Histórico tab — the company vs its OWN 5A history
        (percentis, band charts side by side, tendência). Sits right after
@@ -73,7 +73,7 @@ slug segment). #}
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
        hx-push-url="/webui/company/{{ ticker }}/historico">
-      {{ t("company.historical") }}
+      🕰️ {{ t("company.historical") }}
     </a>
     {# [v2.2.1.0] THE HONEST-VISIBILITY RULE (the user's ask: tabs
        that are not common "should be not hidden just when those have
@@ -91,7 +91,7 @@ slug segment). #}
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
        hx-push-url="/webui/company/{{ ticker }}/proventos">
-      {{ t("company.dividends") }}
+      💰 {{ t("company.dividends") }}
     </a>
     {% endif %}
     {# [WebUI v1.8] Opções tab — the reorganized options dashboard
@@ -103,7 +103,7 @@ slug segment). #}
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
        hx-push-url="/webui/company/{{ ticker }}/opcoes">
-      {{ t("company.options") }}
+      🎛️ {{ t("company.options") }}
     </a>
     {% endif %}
     {# [v2.2.1.0] Extra tab — the NON-COMMON instruments (STOCK FUTURE,
@@ -120,7 +120,7 @@ slug segment). #}
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
        hx-push-url="/webui/company/{{ ticker }}/extra">
-      Extra
+      🧩 Extra
     </a>
     {% endif %}
     {# [WebUI v1.9] Acionistas tab — FRE posição acionária + free float +
@@ -131,7 +131,7 @@ slug segment). #}
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
        hx-push-url="/webui/company/{{ ticker }}/acionistas">
-      {{ t("company.shareholders") }}
+      👥 {{ t("company.shareholders") }}
     </a>
     {# [WebUI v1.10] Insiders tab — VLMO movimentações de administradores
        (reference: PETR4_insider_dashboard.html / skills/cvm/insider). #}
@@ -141,7 +141,7 @@ slug segment). #}
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
        hx-push-url="/webui/company/{{ ticker }}/insiders">
-      {{ t("company.insiders") }}
+      🕵️ {{ t("company.insiders") }}
     </a>
     {# [v1.26] Governança tab — CGVN (Código de Melhores Práticas:
        score, 54 práticas, evolução por exercício) — the
@@ -157,7 +157,7 @@ slug segment). #}
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
        hx-push-url="/webui/company/{{ ticker }}/governanca">
-      {{ t("company.governance") }}
+      🏛️ {{ t("company.governance") }}
     </a>
     {# [v1.26 fix 1] Informações Periódicas tab — the IPE event index
        (AGO/AGE, avisos aos acionistas, fatos relevantes, calendário
@@ -169,7 +169,7 @@ slug segment). #}
        hx-target="#tab-content"
        hx-swap="innerHTML show:window:top"
        hx-push-url="/webui/company/{{ ticker }}/informacoes-periodicas">
-      {{ t("company.ipe") }}
+      📋 {{ t("company.ipe") }}
     </a>
     {# [v1.28.1] Backtest tab REMOVED — the simulator moved to the
        Ferramentas page (🧰 → Backtest, its own ticker picker): "lets

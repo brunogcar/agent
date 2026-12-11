@@ -89,12 +89,16 @@ from skills._colors.vocab import (
     mkt_name_color as _mkt_color,
     scty_ctgy_color as _ctgy_color,
     sgmt_name_color as _sgmt_color,
+    ticker_suffix_color_known as _suffix_color,
 )
 
 # ── formatting (the ONE homes: ports for the compact BRL/int, _fmt for
 #    the 2-decimal BRL — the no-forked-numerics rule) ────────────────────────
 from webui.ports import fmt_brl, fmt_num
 from webui.services._fmt import brl2 as _brl2, fmt_date as _fmt_date
+# [v2.2.1.4] the 2-decimal/int BRL formatter for the source-DB Extra
+# subs' *_br strings (the same home the payload convention rides).
+from webui.services._fmt import fmt_num as _fmt_num
 # [v2.2.0.12] the SHARED price color-scheme builder (the user's ask:
 # "apply price color scheme to Cotação") — the same 26-range palette
 # contract every other main price rides (home.py's own import precedent;
@@ -465,6 +469,18 @@ class TickersService:
         "warrants": {"label": "🎟️ Warrants", "ctgy": "WARRANT", "sgmt": None},
         "block_trading": {"label": "🧊 Block Trading", "ctgy": "BLOCK",
                           "sgmt": "BLOCK"},
+        # [WebUI v2.2.1.4] THE USER'S ASK ("you didnt add after and term
+        # like the other extras") — the two v2.2.1.3 company-Extra reads
+        # join the Tickers Extra family: 🧮 Termo (derivatives.db —
+        # EQUITY FORWARD open positions, market-wide) and 🌙 After Hours
+        # (after_hours.db — the post-market session's prints). These do
+        # NOT live in the instruments catalog (a PETR4T symbol never
+        # rides InstrumentsConsolidated), so they carry a "src" marker
+        # and route to their own dedicated readers below.
+        "termo": {"label": "🧮 Termo", "ctgy": None, "sgmt": None,
+                  "src": "derivatives"},
+        "after_hours": {"label": "🌙 After Hours", "ctgy": None, "sgmt": None,
+                        "src": "after_hours"},
     }
 
     def extra_section(self, sub: str = "") -> dict[str, Any]:
@@ -500,6 +516,73 @@ class TickersService:
                                "label": meta["label"], "rows": [],
                                "total": 0, "companies": 0, "shown": 0,
                                "counts": {k: 0 for k in self._EXTRA_SUBS}}
+        # [WebUI v2.2.1.4] the SOURCE-DB subs (termo · after_hours) do
+        # not need the instruments catalog to ANSWER — the counts come
+        # from their own DBs, and a missing catalog just leaves the
+        # Empresa column name-less (the rows still render). The catalog
+        # subs keep the fail-closed not_synced read.
+        if meta.get("src"):
+            try:
+                conn = _instruments_connect("instruments", read_only=True)
+            except Exception:
+                conn = None
+            try:
+                name_by_root: dict[str, str] = {}
+                mains_by_root: dict[str, list[str]] = {}
+                if conn is not None:
+                    out["counts"].update(self._extra_src_counts())
+                    try:
+                        for r in conn.execute(
+                            "SELECT TckrSymb, CrpnNm FROM instruments"
+                            " WHERE CrpnNm IS NOT NULL AND TRIM(CrpnNm) != ''"
+                            " GROUP BY TckrSymb, SgmtNm, MktNm"
+                        ).fetchall():
+                            rt = _norm_root(str(r[0] or ""))
+                            if rt and len(rt) >= 4 and rt not in name_by_root:
+                                name_by_root[rt] = str(r[1] or "").strip()
+                        _main_ctgy = {"SHARES", "COMMON EQUITIES", "UNIT",
+                                      "FUNDS", "BDR"}
+                        for r in conn.execute(
+                            "SELECT TckrSymb, SctyCtgyNm FROM instruments"
+                            " GROUP BY TckrSymb, SctyCtgyNm"
+                        ).fetchall():
+                            tk = str(r[0] or "").strip().upper()
+                            if (str(r[1] or "").strip().upper()
+                                    not in _main_ctgy or not tk):
+                                continue
+                            rt = _norm_root(tk)
+                            if not rt or len(rt) < 3:
+                                continue
+                            rest = tk[len(rt):]
+                            if not rest or not rest.isdigit():
+                                continue
+                            lst = mains_by_root.setdefault(rt, [])
+                            if tk not in lst:
+                                lst.append(tk)
+                        for rt, lst in mains_by_root.items():
+                            lst.sort(key=lambda t: (int(t[len(rt):]), t))
+                    except Exception:
+                        name_by_root = {}
+                        mains_by_root = {}
+                if meta["src"] == "derivatives":
+                    self._extra_termo_rows(out, name_by_root, mains_by_root)
+                else:
+                    self._extra_after_hours_rows(out, name_by_root,
+                                                mains_by_root)
+                out["total"] = out["counts"].get(sub_id, 0) or len(
+                    out["rows"])
+                out["shown"] = len(out["rows"])
+                out["companies"] = len(
+                    {(r.get("name") or r.get("ticker"))
+                     for r in out["rows"]})
+                out["quoted"] = out["shown"]
+                return out
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
         try:
             conn = _instruments_connect("instruments", read_only=True)
         except FileNotFoundError:
@@ -559,8 +642,66 @@ class TickersService:
                 for k in _bucket_of(str(r[0] or "").strip().upper(),
                                     str(r[1] or "").strip().upper()):
                     counts[k] += 1
-            out["counts"] = counts
-            out["total"] = counts[sub_id]
+            # [WebUI v2.2.1.4] the two SOURCE-DATABASE counts join the
+            # pill bar (termo/after_hours never ride the instruments
+            # catalog — their own DBs answer; fail-open 0 like every
+            # other Extra read).
+            out["counts"].update(self._extra_src_counts())
+            out["total"] = out["counts"][sub_id]
+
+            # the company-name map — the futures rows carry an EMPTY
+            # CrpnNm (the user's "Empresa —" report): every named row of
+            # the deduplicated catalog lends its name to the issuer's
+            # root (PETR4 → PETR → PETROLEO BRASILEIRO…).
+            def _build_name_map() -> dict[str, str]:
+                m: dict[str, str] = {}
+                for r in conn.execute(
+                    "SELECT TckrSymb, CrpnNm FROM instruments"
+                    " WHERE CrpnNm IS NOT NULL AND TRIM(CrpnNm) != ''"
+                    " GROUP BY TckrSymb, SgmtNm, MktNm"
+                ).fetchall():
+                    root = _norm_root(str(r[0] or ""))
+                    if root and len(root) >= 4 and root not in m:
+                        m[root] = str(r[1] or "").strip()
+                return m
+
+            # [v2.2.1.2] THE MAIN-TICKER MAP (the user's ask: "after
+            # Empresa we should try to link to the real company MAIN
+            # Ticker not just the TckrSymb for that security — for
+            # ABEVO its ABEV3, for ITUB its ITUB3 and ITUB4, for KLBNI
+            # its KLBN3, KLBN4 and KLBN11") — one pass over the
+            # share-like universe builds issuer-root → the company's
+            # own listed tickers (ON/PN/UNIT/FUNDS/BDR, ordered by the
+            # numeric suffix: 3, 4, 11 …; ABCB10F-style suffixed rows
+            # are NOT mains, a rights BBDC1 is NOT a main).
+            def _build_mains_map() -> dict[str, list[str]]:
+                m: dict[str, list[str]] = {}
+                main_ctgy = {"SHARES", "COMMON EQUITIES", "UNIT", "FUNDS",
+                             "BDR"}
+                for r in conn.execute(
+                    "SELECT TckrSymb, SctyCtgyNm FROM instruments"
+                    " GROUP BY TckrSymb, SctyCtgyNm"
+                ).fetchall():
+                    tk = str(r[0] or "").strip().upper()
+                    if str(r[1] or "").strip().upper() not in main_ctgy \
+                            or not tk:
+                        continue
+                    root = _norm_root(tk)
+                    if not root or len(root) < 3:
+                        continue
+                    rest = tk[len(root):]
+                    if not rest or not rest.isdigit():
+                        continue    # ABCB10F (suffix letter) is not a main
+                    lst = m.setdefault(root, [])
+                    if tk not in lst:
+                        lst.append(tk)
+                for root, lst in m.items():
+                    lst.sort(key=lambda t: (int(t[len(root):]), t))
+                return m
+
+            # [WebUI v2.2.1.4] NOTE — the SOURCE-DB subs (termo ·
+            # after_hours) returned EARLY above (their own readers,
+            # market-wide); only the catalog subs reach this point.
 
             # the CURRENT sub's rows — the same WHERE the classification
             # owns (block trading OR, the others AND the category),
@@ -582,51 +723,8 @@ class TickersService:
                 "SELECT " + ", ".join(cols) + " FROM instruments" + wsql +
                 " GROUP BY " + grp, params).fetchall()
 
-            # the company-name map — the futures rows carry an EMPTY
-            # CrpnNm (the user's "Empresa —" report): every named row of
-            # the deduplicated catalog lends its name to the issuer's
-            # root (PETR4 → PETR → PETROLEO BRASILEIRO…).
-            name_by_root: dict[str, str] = {}
-            for r in conn.execute(
-                "SELECT TckrSymb, CrpnNm FROM instruments"
-                " WHERE CrpnNm IS NOT NULL AND TRIM(CrpnNm) != ''"
-                " GROUP BY TckrSymb, SgmtNm, MktNm"
-            ).fetchall():
-                root = _norm_root(str(r[0] or ""))
-                if root and len(root) >= 4 and root not in name_by_root:
-                    name_by_root[root] = str(r[1] or "").strip()
-
-            # [v2.2.1.2] THE MAIN-TICKER MAP (the user's ask: "after
-            # Empresa we should try to link to the real company MAIN
-            # Ticker not just the TckrSymb for that security — for
-            # ABEVO its ABEV3, for ITUB its ITUB3 and ITUB4, for KLBNI
-            # its KLBN3, KLBN4 and KLBN11") — one pass over the
-            # share-like universe builds issuer-root → the company's
-            # own listed tickers (ON/PN/UNIT/FUNDS/BDR, ordered by the
-            # numeric suffix: 3, 4, 11 …; ABCB10F-style suffixed rows
-            # are NOT mains, a rights BBDC1 is NOT a main).
-            mains_by_root: dict[str, list[str]] = {}
-            main_ctgy = {"SHARES", "COMMON EQUITIES", "UNIT", "FUNDS",
-                         "BDR"}
-            for r in conn.execute(
-                "SELECT TckrSymb, SctyCtgyNm FROM instruments"
-                " GROUP BY TckrSymb, SctyCtgyNm"
-            ).fetchall():
-                tk = str(r[0] or "").strip().upper()
-                if str(r[1] or "").strip().upper() not in main_ctgy \
-                        or not tk:
-                    continue
-                root = _norm_root(tk)
-                if not root or len(root) < 3:
-                    continue
-                rest = tk[len(root):]
-                if not rest or not rest.isdigit():
-                    continue    # ABCB10F (suffix letter) is not a main
-                lst = mains_by_root.setdefault(root, [])
-                if tk not in lst:
-                    lst.append(tk)
-            for root, lst in mains_by_root.items():
-                lst.sort(key=lambda t: (int(t[len(root):]), t))
+            name_by_root = _build_name_map()
+            mains_by_root = _build_mains_map()
 
             def _issuer_root(d: dict) -> str:
                 """The row's ISSUER root — a stock-future's own shape
@@ -758,6 +856,230 @@ class TickersService:
             out["status"] = "error"
             out["error"] = f"Instrumentos indisponíveis — {e}."
             return out
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    # ── [WebUI v2.2.1.4] the SOURCE-DB Extra subs (termo · after hours) ────
+
+    @staticmethod
+    def _src_connect(which: str):
+        """Open derivatives.db / after_hours.db read-only (None on any
+        miss — the fail-open contract every Extra read owns)."""
+        try:
+            from data_sources.b3.api.catalog import connect as _api_connect
+            return _api_connect(which, read_only=True)
+        except Exception:
+            return None
+
+    @classmethod
+    def _extra_src_counts(cls) -> dict[str, int]:
+        """The termo/after_hours pill counts — the latest session's
+        DISTINCT symbols in each source DB (0 on a missing/locked DB —
+        the same fail-open 0 every other Extra count answers)."""
+        counts: dict[str, int] = {"termo": 0, "after_hours": 0}
+        # termo — EQUITY FORWARD open positions
+        conn = cls._src_connect("derivatives")
+        if conn is not None:
+            try:
+                row = conn.execute(
+                    "SELECT MAX(RptDt) FROM derivatives"
+                    " WHERE SgmtNm = 'EQUITY FORWARD' OR SgmtNm = 'FORWARD'"
+                ).fetchone()
+                if row and row[0]:
+                    counts["termo"] = conn.execute(
+                        "SELECT COUNT(DISTINCT TckrSymb) FROM derivatives"
+                        " WHERE (SgmtNm = 'EQUITY FORWARD'"
+                        " OR SgmtNm = 'FORWARD') AND RptDt = ?",
+                        (row[0],),
+                    ).fetchone()[0]
+            except Exception:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        # after hours — the post-market session's prints
+        conn = cls._src_connect("after_hours")
+        if conn is not None:
+            try:
+                row = conn.execute(
+                    "SELECT MAX(RptDt) FROM after_hours").fetchone()
+                if row and row[0]:
+                    # the share-class fence in the COUNT too (ROOT+digits
+                    # only — a termo PETR4T must not inflate the badge):
+                    # DISTINCT symbols are few; the digit-tail test runs
+                    # in Python (SQL GLOB can't express 'letters-then-
+                    # digits-only').
+                    from webui.services.extra import _norm_root
+                    n = 0
+                    for (t,) in conn.execute(
+                        "SELECT DISTINCT TckrSymb FROM after_hours"
+                        " WHERE RptDt = ?", (row[0],),
+                    ).fetchall():
+                        t = str(t or "").strip().upper()
+                        rt = _norm_root(t)
+                        if rt and t[len(rt):].isdigit():
+                            n += 1
+                    counts["after_hours"] = n
+            except Exception:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        return counts
+
+    def _extra_termo_rows(self, out: dict[str, Any],
+                          name_by_root: dict[str, str],
+                          mains_by_root: dict[str, list[str]]) -> None:
+        """🧮 Termo — the MARKET-WIDE EQUITY FORWARD book, latest session
+        (derivatives.db — the same source the company Extra's Termo
+        subtab reads; here one row per class symbol, market-wide).
+
+        [WebUI v2.2.1.4] the user's ask: "you didnt add after and term
+        like the other extras" — the Tickers Extra family's own 🧮
+        Termo sub. Rows carry BOTH the raw numbers (the client's sort)
+        and the formatted strings (the payload's own *_br convention).
+        """
+        from webui.services.extra import _br_float, _norm_root, _root_color
+        out["src_note"] = ("Fonte derivatives.db (B3 API — "
+                           "DerivativesOpenPosition, segmento EQUITY "
+                           "FORWARD) — a mesma fonte da aba Termo da "
+                           "página da empresa.")
+        conn = self._src_connect("derivatives")
+        if conn is None:
+            out["db_missing"] = True
+            return
+        try:
+            mx = conn.execute(
+                "SELECT MAX(RptDt) FROM derivatives"
+                " WHERE SgmtNm = 'EQUITY FORWARD' OR SgmtNm = 'FORWARD'"
+            ).fetchone()
+            latest = (mx[0] if mx else None) or ""
+            if not latest:
+                return
+            out["session_br"] = _fmt_date(latest)
+            rows: list[dict[str, Any]] = []
+            for r in conn.execute(
+                "SELECT TckrSymb, RptDt, OpnIntrst, CurQty, FwdPric"
+                " FROM derivatives"
+                " WHERE (SgmtNm = 'EQUITY FORWARD' OR SgmtNm = 'FORWARD')"
+                " AND RptDt = ?"
+                " ORDER BY TckrSymb", (latest,),
+            ).fetchall():
+                sym = str(r[0] or "").strip().upper()
+                if not sym:
+                    continue
+                # the shape fence — a term symbol is root+class digits+T
+                # (PETR4T); Asst carries the issuer ROOT (PETR). A row
+                # whose symbol doesn't end in T never rides the read.
+                cls = sym[:-1] if sym.endswith("T") else sym
+                root = _norm_root(cls)
+                oi = _br_float(r[2]) or 0.0
+                qty = _br_float(r[3]) or 0.0
+                val = _br_float(r[4])
+                per = ((val / qty) if (val is not None and qty > 0)
+                       else None)
+                rows.append({
+                    "ticker": sym, "cls": cls, "root": root,
+                    "name": name_by_root.get(root, ""),
+                    "mains": mains_by_root.get(root) or [],
+                    "oi": oi, "qty": qty, "val": val, "per": per,
+                    "oi_br": _fmt_num(oi, decimals=0),
+                    "qty_br": _fmt_num(qty, decimals=0),
+                    "val_br": _fmt_num(val, decimals=2),
+                    "per_br": (_fmt_num(per, decimals=2)
+                               if per is not None else "—"),
+                    "root_color": _root_color(sym),
+                    "cls_color": _suffix_color(cls),
+                })
+            rows.sort(key=lambda d: (-(d["val"] or 0.0), d["ticker"]))
+            out["rows"] = rows
+        except Exception:
+            out["rows"] = []
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _extra_after_hours_rows(self, out: dict[str, Any],
+                               name_by_root: dict[str, str],
+                               mains_by_root: dict[str, list[str]]) -> None:
+        """🌙 After Hours — the MARKET-WIDE post-market session, latest
+        RptDt (after_hours.db — the same source the company Extra's
+        After Hours subtab reads; one row per class, market-wide).
+
+        The share-class fence from the company read applies here too:
+        ROOT+digits only (PETR3/PETR4/PETR11 — a termo PETR4T or an
+        option PETRL260 never rides the read).
+        """
+        from webui.services.extra import _br_float, _norm_root, _root_color
+        out["src_note"] = ("Fonte after_hours.db (B3 API — "
+                           "TradeInformationConsolidatedAfterHours — a "
+                           "sessão pós-pregão; o mesmo esquema do "
+                           "trades.db).")
+        conn = self._src_connect("after_hours")
+        if conn is None:
+            out["db_missing"] = True
+            return
+        try:
+            mx = conn.execute(
+                "SELECT MAX(RptDt) FROM after_hours").fetchone()
+            latest = (mx[0] if mx else None) or ""
+            if not latest:
+                return
+            out["session_br"] = _fmt_date(latest)
+            rows: list[dict[str, Any]] = []
+            for r in conn.execute(
+                "SELECT TckrSymb, RptDt, LastPric, OscnPctg, MinPric,"
+                " MaxPric, TradAvrgPric, TradQty, NtlFinVol"
+                " FROM after_hours WHERE RptDt = ?"
+                " ORDER BY TckrSymb", (latest,),
+            ).fetchall():
+                t = str(r[0] or "").strip().upper()
+                if not t:
+                    continue
+                root = _norm_root(t)
+                rest = t[len(root):] if root else ""
+                # the share-class fence (ROOT+digits)
+                if not (root and rest.isdigit()):
+                    continue
+                last = _br_float(r[2])
+                osc = _br_float(r[3])
+                vol = _br_float(r[8])
+                rows.append({
+                    "ticker": t, "root": root,
+                    "name": name_by_root.get(root, ""),
+                    "mains": mains_by_root.get(root) or [],
+                    "last": last, "osc": osc,
+                    "min": _br_float(r[4]), "max": _br_float(r[5]),
+                    "avg": _br_float(r[6]),
+                    "qty": _br_float(r[7]), "vol": vol,
+                    "last_br": (_fmt_num(last, decimals=2)
+                               if last is not None else "—"),
+                    "osc_br": (_fmt_num(osc, decimals=2) + "%"
+                               if osc is not None else "—"),
+                    "osc_dir": (1 if (osc or 0) > 0 else
+                                (-1 if (osc or 0) < 0 else 0)),
+                    "min_br": _fmt_num(_br_float(r[4]), decimals=2),
+                    "max_br": _fmt_num(_br_float(r[5]), decimals=2),
+                    "avg_br": _fmt_num(_br_float(r[6]), decimals=2),
+                    "qty_br": _fmt_num(_br_float(r[7]), decimals=0),
+                    "vol_br": (_fmt_num(vol, decimals=2)
+                               if vol is not None else "—"),
+                    "root_color": _root_color(t),
+                    "last_pill": _pill(last),
+                })
+            rows.sort(key=lambda d: (-(d["vol"] or 0.0), d["ticker"]))
+            out["rows"] = rows
+        except Exception:
+            out["rows"] = []
         finally:
             try:
                 conn.close()

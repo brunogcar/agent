@@ -429,16 +429,29 @@ path finds nothing), and the sim-store integrity set (the rows
 fingerprint + the desatualizado badge, the result schema fence, the
 request-time rows snapshot, the 20-cap at the ➕, the cross-tab
 storage reload, the migration that preserves both v1 sets, and the
-before/after completeness split). Still open:
+before/after completeness split). **[v2.2.1.4]** the review-9 round
+closed the remaining fences: the D/E strip joined the via fallback
+(`rstrip("FMQDE")`), the same-day trades tie-break is the biggest
+NtlFinVol, the complete-row GROUP key (a row differing in ISIN/strike
+never collapses), the own-quote predicate (a via/all-null quote
+doesn't count as negotiated), the ISIN-family fallback's shape fence
+(12-char well-formed ISINs only), the after-hours probe lost its
+LIMIT-before-fence, the class-aware market cap (ON × preço(ON) +
+PN × preço(PN), fail-open), the B3 shares fallback reads by TICKER
+without a CNPJ, and the sim-store's concurrency set (the in-flight
+commit fingerprint, the legacy-no-fp stale rule, the cross-tab
+storage invalidation of both hosts' pending work). Still open:
 
-### The company-pages calculation backlog (carried — unchanged P1s)
-- `[mercado]` **Class-aware market cap** — the `market_cap_at` engine
-  (ON×total understates PETR4 ~4,4%); ship FIRST (every multiple
-  inherits the error; the canonical-snapshot fix would standardize
-  the wrong number if it lands before this).
-- `[mercado]` **The unreachable B3 `company_info` share fallback** —
-  `shares_at()` returns None on an empty CNPJ before the
-  ticker-keyed fallback (a fresh install blanks LPA/VPA/P-L).
+### The company-pages calculation backlog (carried P1s — two shipped
+### in v2.2.1.4)
+- `[mercado]` ~~**Class-aware market cap**~~ — **[v2.2.1.4] SHIPPED**
+  (the header's card now weights ON × preço(ON) + PN × preço(PN)
+  through the FRE class lanes, fail-open to total × page price; the
+  multiples still ride their own paths until the canonical snapshot
+  lands).
+- `[mercado]` ~~**The unreachable B3 `company_info` share fallback**~~
+  — **[v2.2.1.4] SHIPPED** (an empty CNPJ degrades to the B3
+  ticker-keyed read instead of None; a fresh install keeps LPA/VPA).
 - `[mercado]` **The canonical valuation snapshot** — one price basis per
   response ({price, price_source, price_date, shares_date,
   market_cap, enterprise_value}); the header, the manual ratios and

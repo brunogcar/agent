@@ -344,13 +344,23 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
 
     def _read_chunk(chunk: list[str], via: bool) -> None:
         ph = ",".join("?" * len(chunk))
+        # [v2.2.1.4] THE DETERMINISTIC TIE-BREAK (openai #9C · deepseek
+        # Part B 9): two same-ticker/same-date rows answered arbitrarily
+        # (the MAX(RptDt) join kept both; the first-wins guard then
+        # picked whichever SQLite returned first). The biggest financial
+        # volume wins now — a documented business tie-break, one row per
+        # (ticker, date), reproducible.
         rows = conn.execute(
             "SELECT t.TckrSymb, t.RptDt, t.LastPric, t.OscnPctg,"
             " t.NtlFinVol, t.TradQty FROM trades t"
             " JOIN (SELECT TckrSymb, MAX(RptDt) mx FROM trades"
             f"  WHERE TckrSymb IN ({ph}) GROUP BY TckrSymb) m"
             " ON t.TckrSymb = m.TckrSymb AND t.RptDt = m.mx"
-            f" WHERE t.TckrSymb IN ({ph})", chunk + chunk).fetchall()
+            f" WHERE t.TckrSymb IN ({ph})"
+            " ORDER BY t.TckrSymb,"
+            "  (CASE WHEN t.NtlFinVol IS NULL OR t.NtlFinVol = ''"
+            "   THEN NULL ELSE CAST(t.NtlFinVol AS REAL) END) DESC",
+            chunk + chunk).fetchall()
         for r in rows:
             tk = str(r[0] or "").strip().upper()
             if not tk or tk in out:
@@ -369,11 +379,16 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
         for i in range(0, len(tks), 200):
             _read_chunk(tks[i:i + 200], False)
         # the block-lot fallback — the exact symbol missed: the BASE
-        # ticker (suffix F/M/Q stripped) answers with "via" marked
+        # ticker (suffix F/M/Q stripped) answers with "via" marked.
+        # [v2.2.1.4] D/E JOIN THE STRIP (deepseek P2 #3, carried from
+        # the v2.2.1.2 review): a rights lot PETR4D/PETR1D missed the
+        # exact TckrSymb, the fallback re-looked PETR4D (nothing), and
+        # Último/Osc./Vol. read "—" — _norm_root accepts D/E ("FMQDE"),
+        # so the strip mirrors it.
         misses = [t for t in tks if t not in out]
         bases = []
         for t in misses:
-            b = t.rstrip("FMQ")
+            b = t.rstrip("FMQDE")
             if b != t and b and b[-1].isdigit() and b not in out:
                 bases.append(b)
         bases = sorted(set(bases) - {t for t in tks})
@@ -382,7 +397,7 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
         # map the via answers back onto the missing suffixed tickers
         if bases:
             for t in misses:
-                b = t.rstrip("FMQ")
+                b = t.rstrip("FMQDE")
                 hit = out.get(b)
                 if hit and hit.get("via") and not hit.get("_mapped"):
                     out[t] = {**hit}
@@ -497,8 +512,17 @@ class ExtraService:
             # + MktNm keeps genuinely distinct listings — a ticker in
             # the cash AND the block segment is TWO honest rows — while
             # identical duplicates still collapse).
-            grp = ", ".join(c for c in ("TckrSymb", "SgmtNm", "MktNm")
-                            if c in avail) or "TckrSymb"
+            # [v2.2.1.4] THE COMPLETE-ROW DEDUP (openai #10A — deepseek
+            # Part B 10): the selected BUSINESS columns (ISIN · Asst ·
+            # ExrcPric …) were NOT in the group key, so SQLite could
+            # still pick arbitrary values among rows sharing
+            # ticker+segment+market but differing in ISIN/strike. The
+            # group key now carries EVERY selected business column —
+            # a genuinely different instrument/listing row survives;
+            # a true duplicate (the full-snapshot catalog's daily
+            # re-insert) still collapses.
+            grp = ", ".join(c for c in cols
+                            if c != "_ingested_at") or "TckrSymb"
             rows = conn.execute(
                 "SELECT " + ", ".join(cols) + " FROM instruments"
                 " WHERE " + " OR ".join(where) +
@@ -603,7 +627,15 @@ class ExtraService:
             caps[b["id"] + "_count"] = n
             if n:
                 caps["any"] = True
-        # the termo probe — EQUITY FORWARD positions for the root
+        # the termo probe — EQUITY FORWARD positions for the root.
+        # [v2.2.1.4] THE TWO-SHAPE FENCE (deepseek's P1, adapted): this
+        # DB's EQUITY FORWARD rows carry the issuer ROOT on Asst
+        # (PETR — verified against the synced data; the OPTIONS rows
+        # carry the class PETR4, but the term probe never reads those).
+        # A NULL/empty Asst still needs a fence though — the probe now
+        # ALSO accepts root+class+T symbols via TckrSymb, mirroring
+        # termo()'s own discovery-then-fence read, so a shape change on
+        # either side of the pair can't silently blank the subtab.
         root = _root_of(tk)
         try:
             from data_sources.b3.api.catalog import \
@@ -613,8 +645,9 @@ class ExtraService:
                 hit = conn.execute(
                     "SELECT 1 FROM derivatives"
                     " WHERE (SgmtNm = 'EQUITY FORWARD'"
-                    " OR SgmtNm = 'FORWARD') AND Asst = ?"
-                    " LIMIT 1", (root,)).fetchone()
+                    " OR SgmtNm = 'FORWARD')"
+                    " AND (Asst = ? OR TckrSymb LIKE ?)"
+                    " LIMIT 1", (root, root + "%")).fetchone()
                 caps["termo"] = hit is not None
             finally:
                 try:
@@ -628,18 +661,25 @@ class ExtraService:
         # the after-hours probe — the company's classes in the
         # post-market session (the SAME ROOT+digits fence the subtab
         # owns: a termo PETR4T or an option-like drift never lights
-        # the tab alone)
+        # the tab alone).
+        # [v2.2.1.4] THE UNBOUNDED FENCE (deepseek P2 #2): the old
+        # probe read DISTINCT symbols with LIMIT 200 BEFORE the
+        # digit-tail fence — a crowded prefix (200+ option-like
+        # PETR… symbols ahead of PETR3/PETR4 in the DISTINCT order)
+        # hid the tab for a company that HAS after-hours trades. The
+        # fence now runs in ONE unbounded pass (the after-hours
+        # universe is a per-ticker handful of rows — the cap bought
+        # nothing).
         caps["after_hours"] = False
         try:
             from data_sources.b3.api.catalog import \
                 connect as _ah_connect
             conn = _ah_connect("after_hours", read_only=True)
             try:
-                cand = conn.execute(
+                for c in conn.execute(
                     "SELECT DISTINCT TckrSymb FROM after_hours"
-                    " WHERE TckrSymb LIKE ? LIMIT 200",
-                    (root + "%",)).fetchall()
-                for c in cand:
+                    " WHERE TckrSymb LIKE ?",
+                    (root + "%",)).fetchall():
                     t = str(c[0] or "").strip().upper()
                     if t.startswith(root) and t[len(root):].isdigit():
                         caps["after_hours"] = True
@@ -670,9 +710,12 @@ class ExtraService:
 
         kpis: list[dict[str, Any]] = [
             kpi("Instrumentos", str(len(rows)),
-                "Quantidade de instrumentos desta categoria cujo ticker "
-                "ou ativo-objeto pertence à companhia (deduplicados — "
-                "o catálogo da B3 é um snapshot diário)."),
+                "Quantidade de REGISTROS DE COTAÇÃO desta categoria cujo "
+                "ticker ou ativo-objeto pertence à companhia (deduplicados "
+                "por linha completa — o catálogo da B3 é um snapshot "
+                "diário). Um ticker listado em dois segmentos/mercados "
+                "conta DUAS listagens honestas, não um instrumento "
+                "único."),
             kpi("Categoria B3", b["label"].split(" ", 1)[-1] if " " in b["label"] else b["label"],
                 "SctyCtgyNm — a classificação do instrumento no catálogo "
                 "da B3 (InstrumentsConsolidated)."),
@@ -689,15 +732,29 @@ class ExtraService:
         # the daily market read's own honest pill — how many of this
         # bucket actually traded the last session (the futures' data
         # lives in trades.db; receipts/rights lots can be quiet)
+        # [v2.2.1.4] THE OWN-QUOTE PREDICATE (openai #10C — deepseek
+        # Part B 10): the old count treated ANY trades entry as
+        # "negotiated" — an all-None row (the dict exists but last/
+        # osc/vol are all null) or a via=True borrowed quote (the
+        # ativo-objeto's price on a block lot) lit the count too. The
+        # honest rule: an OWN quote needs via=false AND at least one
+        # real display field.
+        def _own_quote(tk: str) -> bool:
+            tr = trades.get(tk) or {}
+            return (bool(tr) and not tr.get("via")
+                    and any(tr.get(k) is not None
+                            for k in ("last", "osc", "vol", "qty")))
         with_trades = sum(1 for r in rows
-                          if trades.get(str(r.get("TckrSymb") or "")))
+                          if _own_quote(str(r.get("TckrSymb") or "")))
         if rows and with_trades:
             kpis.append(kpi(
                 "Negociados (último pregão)",
                 str(with_trades) + " de " + str(len(rows)),
-                "Instrumentos com negócios no último pregão sincronizado "
-                "da fonte b3-api-trades (TradeInformationConsolidated) — "
-                "Último · Osc. % · Vol. R$ vêm de lá."))
+                "Instrumentos com negócio PRÓPRIO no último pregão "
+                "sincronizado da fonte b3-api-trades "
+                "(TradeInformationConsolidated) — Último · Osc. % · "
+                "Vol. R$ vêm de lá; um lote sem negócio próprio (o "
+                "preço do ativo-objeto) não conta."))
 
         sections: list[dict[str, Any]] = []
 
@@ -826,12 +883,127 @@ class ExtraService:
                          "subscreve (ex.: 20% = 1 direito a cada 5 "
                          "ações)."))
                 kpis.append(kpi(
-                    "Eventos de subscrição", str(len(sub_rows)),
-                    "A quantidade de eventos de subscrição registrados "
-                    "para a companhia (fonte dividendos — B3)."))
+                    "Registros de subscrição", str(len(sub_rows)),
+                    "A quantidade de REGISTROS POR CLASSE registrados para "
+                    "a companhia (fonte dividendos — B3): o mesmo evento "
+                    "corporativo pode aparecer uma vez por classe (ON/PN/"
+                    "UNIT), cada uma com sua proporção — a contagem é de "
+                    "linhas-classe, não de eventos corporativos únicos."))
+
+        # [WebUI v2.2.1.4] THE EVOLUTION CHARTS (the user's ask on the
+        # company Extra page: "you didnt add charts to show evolution of
+        # those extra") — the family's own per-session history from
+        # trades.db: Σ Vol. R$ per pregão (the family's activity) +
+        # Último lines for the top-3 traded symbols of the last session.
+        chart = self._trades_history_chart(rows, trades)
+        if chart:
+            sections.append(chart)
 
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections}
+
+    # ── [WebUI v2.2.1.4] the per-session history read (trades.db) ──────
+
+    @staticmethod
+    def _trades_history(symbols: list[str],
+                        max_sessions: int = 30) -> dict[str, dict[str, dict]]:
+        """Every session's prints for the given symbols — {date:
+        {symbol: {last, vol}}} from trades.db (the LAST
+        ``max_sessions`` sessions; a missing/locked DB answers {}).
+        The chart read behind the Extra evolution charts."""
+        syms = sorted({str(s).strip().upper() for s in symbols if s})
+        if not syms:
+            return {}
+        out: dict[str, dict[str, dict]] = {}
+        try:
+            from data_sources.b3.api.catalog import connect as _tr_connect
+            conn = _tr_connect("trades", read_only=True)
+        except Exception:
+            return {}
+        try:
+            # the last N sessions that actually carry the family's rows
+            dates = [str(r[0] or "") for r in conn.execute(
+                "SELECT DISTINCT RptDt FROM trades WHERE RptDt IN ("
+                " SELECT RptDt FROM trades WHERE TckrSymb IN (" +
+                ",".join("?" * len(syms)) + ")"
+                " GROUP BY RptDt ORDER BY RptDt DESC LIMIT ?)",
+                (*syms, max_sessions)).fetchall()]
+            if not dates:
+                return {}
+            ph = ",".join("?" * len(syms))
+            dph = ",".join("?" * len(dates))
+            for r in conn.execute(
+                "SELECT RptDt, TckrSymb, LastPric, NtlFinVol FROM trades"
+                f" WHERE TckrSymb IN ({ph}) AND RptDt IN ({dph})"
+                " ORDER BY RptDt", (*syms, *dates)).fetchall():
+                d = str(r[0] or "")[:10]
+                s = str(r[1] or "").strip().upper()
+                if not d or not s:
+                    continue
+                out.setdefault(d, {})[s] = {
+                    "last": _br_float(r[2]),
+                    "vol": _br_float(r[3]),
+                }
+            return out
+        except Exception:
+            return {}
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _trades_history_chart(
+            self, rows: list[dict], trades: dict[str, dict]) -> dict | None:
+        """The catalog subtab's evolution chart — Σ Vol. R$ per pregão
+        (the family's activity line) + the top-3 traded symbols' Último
+        lines (one hue each). None when the family never traded trades.db
+        (the honest no-chart read — the table alone stays)."""
+        syms = [str(r.get("TckrSymb") or "") for r in rows]
+        hist = self._trades_history(syms)
+        dates = sorted(hist.keys())
+        if len(dates) < 2:
+            return None
+        # the top symbols by the LAST session's volume
+        last = hist.get(dates[-1]) or {}
+        ranked = sorted(
+            ((s, (last.get(s) or {}).get("vol") or 0.0) for s in last),
+            key=lambda p: -p[1])
+        top = [s for s, _v in ranked[:3]]
+        labels = [_iso2br(d) for d in dates]
+        datasets: list[dict[str, Any]] = [{
+            "label": "Σ Vol. (R$) da família",
+            "data": [round(sum((v.get("vol") or 0.0)
+                               for v in hist[d].values()), 2)
+                     for d in dates],
+            "borderColor": "#0d9488", "borderWidth": 2,
+            "pointRadius": 0, "tension": 0.25, "fill": False,
+            "yAxisID": "y",
+        }]
+        palette = ["#f59e0b", "#6366f1", "#e11d48"]
+        for i, s in enumerate(top):
+            datasets.append({
+                "label": f"Último — {s}",
+                "data": [((hist[d].get(s) or {}).get("last"))
+                         for d in dates],
+                "borderColor": palette[i % len(palette)], "borderWidth": 1.5,
+                "pointRadius": 0, "tension": 0.25, "fill": False,
+                "yAxisID": "y1",
+            })
+        return {
+            "type": "chart",
+            "title": "Evolução por pregão",
+            "description": (
+                "A atividade da família nos últimos pregões sincronizados "
+                "da fonte b3-api-trades (trades.db) — Σ Vol. R$ (eixo "
+                "esq.) e o Último dos instrumentos mais negociados da "
+                "última sessão (eixo dir.). Linhas quebradas = sem "
+                "negócio no pregão."),
+            "chart_data": {
+                "type": "line",
+                "data": {"labels": labels, "datasets": datasets},
+                },
+        }
 
     def _subscriptions_for(self, ticker: str) -> list[list[Any]]:
         """[v2.2.1.2] THE HARDENED READ (the user's report: BBDC4's
@@ -882,6 +1054,17 @@ class ExtraService:
         if not rows:
             # the ISIN-family fallback (see the docstring) — events
             # keyed by their class ISINs (BR + root …) still answer.
+            # [v2.2.1.4] THE ISIN-SHAPE FENCE (openai #9A / deepseek
+            # Part B 9): 'BR'||root||'%' is a PREFIX discovery, not an
+            # issuer identity check — a sibling issuer (or a fixture
+            # impostor) whose isin merely SHARES the prefix could ride
+            # the page as this company's event. The fence: the row's
+            # own isin_code must be a WELL-FORMED B3 ISIN of exactly
+            # this issuer family — 12 chars, BR + root + a type
+            # segment (letters) + a digit check char. A re-keyed event
+            # (the ticker column carries junk — the user's BBDC case)
+            # answers because its ISIN is well-formed; a sibling's
+            # truncated/prefix-sharing junk never does.
             try:
                 rows = conn.execute(
                     "SELECT DISTINCT ticker, approved_on, last_date_prior,"
@@ -895,6 +1078,19 @@ class ExtraService:
                 ).fetchall()
             except Exception:
                 rows = []
+            def _isin_family(isin: str) -> bool:
+                """A well-formed B3 ISIN of THIS issuer's family: 12
+                chars · BR + root + <type letters> + <check digit>."""
+                v = str(isin or "").strip().upper()
+                if len(v) != 12 or not v.startswith("BR" + root):
+                    return False
+                rest = v[2 + len(root):]          # type + check digit
+                return (len(rest) >= 2
+                        and rest[:-1].isalpha() and rest[-1].isdigit())
+            rows = [r for r in rows
+                    if _norm_root(str(r[0] or "")) == root
+                    or str(r[0] or "").strip().upper() == ticker.strip().upper()
+                    or _isin_family(r[8])]
         try:
             conn.close()
         except Exception:
@@ -998,7 +1194,10 @@ class ExtraService:
                     " FwdPric FROM derivatives"
                     " WHERE (SgmtNm = 'EQUITY FORWARD' OR SgmtNm = 'FORWARD')"
                     " AND (Asst = ? OR TckrSymb LIKE ?)"
-                    " ORDER BY RptDt DESC, TckrSymb",
+                    # [v2.2.1.4] the deterministic same-day tie-break —
+                    # the largest open interest wins (openai #4: two
+                    # same (symbol, RptDt) rows were non-deterministic).
+                    " ORDER BY RptDt DESC, TckrSymb, OpnIntrst DESC",
                     (root, root + "%"),
                 ).fetchall():
                     sym = str(r[0] or "").strip().upper()
@@ -1127,6 +1326,48 @@ class ExtraService:
             note="Cada pregão sincronizado da posição a termo — o OI, a "
                  "quantidade, o valor financeiro e o preço por ação de "
                  "cada classe. " + db_note))
+        # [WebUI v2.2.1.4] THE EVOLUTION CHART (the user's ask on the
+        # Extra page: "you didnt add charts to show evolution of those
+        # extra") — the company's Σ OI and Σ Valor (R$) per pregão,
+        # straight off the history rows the section above renders.
+        by_date: dict[str, dict[str, float]] = {}
+        for _s, lst in rows_by_sym.items():
+            for r in lst:
+                d = str(r.get("d") or "")[:10]
+                if not d:
+                    continue
+                acc = by_date.setdefault(d, {"oi": 0.0, "val": 0.0})
+                acc["oi"] += (r.get("oi") or 0.0)
+                acc["val"] += (r.get("val") or 0.0)
+        dates = sorted(by_date.keys())
+        if len(dates) >= 2:
+            labels = [_iso2br(d) for d in dates]
+            sections.append({
+                "type": "chart",
+                "title": "Evolução do termo por pregão",
+                "description": (
+                    "A posição a termo da companhia em cada pregão "
+                    "sincronizado (derivatives.db) — Σ contratos em "
+                    "aberto (eixo esq.) e Σ valor financeiro em R$ "
+                    "(eixo dir.) das classes da companhia."),
+                "chart_data": {
+                    "type": "line",
+                    "data": {"labels": labels, "datasets": [
+                        {"label": "Σ OI (contratos)",
+                         "data": [round(by_date[d]["oi"], 0)
+                                  for d in dates],
+                         "borderColor": "#0d9488", "borderWidth": 2,
+                         "pointRadius": 0, "tension": 0.25,
+                         "fill": False, "yAxisID": "y"},
+                        {"label": "Σ Valor (R$)",
+                         "data": [round(by_date[d]["val"], 2)
+                                  for d in dates],
+                         "borderColor": "#f59e0b", "borderWidth": 2,
+                         "pointRadius": 0, "tension": 0.25,
+                         "fill": False, "yAxisID": "y1"},
+                    ]},
+                        },
+            })
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections}
 
@@ -1256,5 +1497,58 @@ class ExtraService:
                  "o leilão de fechamento e a sessão pós-pregão (as "
                  "operações de fechamento de posição e ajuste que o "
                  "usuário nomeou). " + db_note))
+        # [WebUI v2.2.1.4] THE EVOLUTION CHART (the user's ask on the
+        # Extra page: "you didnt add charts to show evolution of those
+        # extra") — Σ Vol. (R$) per sessão pós-pregão + the most-traded
+        # class's Último line (eixo dir.).
+        vol_by_date: dict[str, float] = {}
+        last_by_date: dict[str, dict[str, float]] = {}
+        for r in rows:
+            d = str(r.get("d") or "")[:10]
+            if not d:
+                continue
+            vol_by_date[d] = vol_by_date.get(d, 0.0) + (r.get("vol") or 0.0)
+            if r.get("last") is not None:
+                last_by_date.setdefault(d, {})[r["tk"]] = r["last"]
+        dates = sorted(vol_by_date.keys())
+        if len(dates) >= 2:
+            # the most consistent class across the window (the mode of
+            # the per-date maps — the page's own class usually)
+            seen: dict[str, int] = {}
+            for _d, m in last_by_date.items():
+                for s in m:
+                    seen[s] = seen.get(s, 0) + 1
+            top_cls = (max(seen.items(), key=lambda p: p[1])[0]
+                       if seen else "")
+            labels = [_iso2br(d) for d in dates]
+            datasets: list[dict[str, Any]] = [{
+                "label": "Σ Vol. (R$) pós-pregão",
+                "data": [round(vol_by_date[d], 2) for d in dates],
+                "borderColor": "#0d9488", "borderWidth": 2,
+                "pointRadius": 0, "tension": 0.25, "fill": False,
+                "yAxisID": "y",
+            }]
+            if top_cls:
+                datasets.append({
+                    "label": f"Último — {top_cls}",
+                    "data": [((last_by_date.get(d) or {}).get(top_cls))
+                             for d in dates],
+                    "borderColor": "#f59e0b", "borderWidth": 1.5,
+                    "pointRadius": 0, "tension": 0.25, "fill": False,
+                    "yAxisID": "y1",
+                })
+            sections.append({
+                "type": "chart",
+                "title": "Evolução do after-market por sessão",
+                "description": (
+                    "A sessão pós-pregão da companhia em cada pregão "
+                    "sincronizado (after_hours.db) — Σ Vol. R$ (eixo "
+                    "esq.) e o Último da classe mais constante (eixo "
+                    "dir.). Linhas quebradas = sem negócio na sessão."),
+                "chart_data": {
+                    "type": "line",
+                    "data": {"labels": labels, "datasets": datasets},
+                        },
+            })
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections}

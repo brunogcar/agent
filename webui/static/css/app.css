@@ -5682,6 +5682,19 @@ ul.cart-manage-list > li.hm-dragging {
 }
 .home-sim-card .cart-sim-actions .cart-btn { padding: 4px 10px; font-size: 12px; }
 .home-sim-card .cart-table-wrap { font-size: 11px; }
+/* [v2.2.1.4] THE WIDGET'S OWN COMPACT TABLE (the user's ask: "make it
+   fit 2 columns") — the widget's results table carries 5 columns now
+   (Ativo · Op. · Qtd · Preço · Lucro realizado; Valor + Qtd após ride
+   the row's tooltip) and every cell tightens so the 2-column painel
+   slot never scrolls horizontally. */
+.home-sim-tblwrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.home-sim-tbl { table-layout: auto; }
+.home-sim-tbl th, .home-sim-tbl td {
+  padding: 3px 5px; font-size: 11px; white-space: nowrap;
+}
+.home-sim-tbl th { padding: 4px 5px; }
+.home-sim-tbl .cart-tk { font-weight: 700; }
+.home-sim-tbl td[title] { cursor: help; }
 .home-sim-card .cart-sim-totals {
   font-size: 11px; padding: 4px 8px; gap: 4px var(--space-2);
   margin: var(--space-1) 0;

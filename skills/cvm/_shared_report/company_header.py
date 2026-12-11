@@ -366,6 +366,39 @@ def build_company_header(company: str) -> dict:
             header["total_shares"] = shares
             if header["last_close"]:
                 header["market_cap"] = shares * header["last_close"]
+                # [WebUI v2.2.1.4] CLASS-AWARE MARKET CAP (the roadmap's
+                # carried P1 — "ON×total understates PETR4 ~4,4%"): the
+                # page-class price × the TOTAL count understates a
+                # dual-class issuer whose other class trades at a
+                # different price (PETR4's PN price over the ON+PN
+                # total misses the ON premium). The FRE class lanes
+                # exist (shares_at share_class) — the cap now weights
+                # each class by its OWN class price: ON × preço(ON) +
+                # PN × preço(PN). Fail-open everywhere: any miss (a
+                # single-class issuer, a sibling that doesn't trade,
+                # FRE without class columns) keeps the total × page
+                # price read above.
+                try:
+                    on_n = shares_at(company, today, share_class="on") or 0
+                    pn_n = shares_at(company, today, share_class="pn") or 0
+                    suf = company[-1] if (company and
+                                         company[-1].isdigit()) else ""
+                    root = company[:-1] if suf else company
+                    if on_n > 0 and pn_n > 0 and root and len(root) >= 4:
+                        from skills.cvm.calculations.engines.price import (
+                            price_at,
+                        )
+                        on_px = (header["last_close"] if suf == "3"
+                                 else price_at(root + "3", today))
+                        pn_px = (header["last_close"] if suf == "4"
+                                 else price_at(root + "4", today))
+                        if (on_px and on_px > 0 and pn_px and pn_px > 0
+                                and abs(on_n + pn_n - shares)
+                                <= max(1, shares * 0.01)):
+                            header["market_cap"] = (on_n * on_px
+                                                   + pn_n * pn_px)
+                except Exception:
+                    pass
     except Exception:
         pass
 

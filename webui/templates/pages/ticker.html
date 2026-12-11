@@ -148,6 +148,11 @@ rankings/listing, instruments.db for the search). #}
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'rights' else '' }}" data-extra-sub="rights" href="/webui/ticker/extra?sub=rights">⚖️ Rights</a>
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'warrants' else '' }}" data-extra-sub="warrants" href="/webui/ticker/extra?sub=warrants">🎟️ Warrants</a>
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'block_trading' else '' }}" data-extra-sub="block_trading" href="/webui/ticker/extra?sub=block_trading">🧊 Block Trading</a>
+      {# [v2.2.1.4] the two SOURCE-DB subs (the user's ask: "you didnt
+         add after and term like the other extras") — derivatives.db and
+         after_hours.db, the same sources the company Extra tab reads. #}
+      <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'termo' else '' }}" data-extra-sub="termo" href="/webui/ticker/extra?sub=termo">🧮 Termo</a>
+      <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'after_hours' else '' }}" data-extra-sub="after_hours" href="/webui/ticker/extra?sub=after_hours">🌙 After Hours</a>
     </nav>
     <div id="ticker-extra-body" data-sub="{{ ticker_extra_sub or 'stock_futures' }}">
       {% include "partials/_pane_loading.html" %}

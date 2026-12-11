@@ -51,6 +51,7 @@ per-(ticker, trimestre) metrics are now materialized in one place.
 from __future__ import annotations
 
 import sys
+import threading
 import traceback
 from typing import Any
 
@@ -133,6 +134,24 @@ class FinancialsService:
     # v3 payloads must not shadow the new checks.
     _NS_RED_FLAGS = "financials_red_flags_v4"
 
+    # [WebUI v2.2.1.4] PERF — SINGLE-FLIGHT. The overview build is the
+    # heaviest payload in the app; the user's reload-while-pending
+    # pattern fired a SECOND full build per reload (each minutes-long,
+    # and both writing the same payload row). One per-ticker lock now:
+    # the first caller builds, late arrivals wait and then re-check the
+    # payload cache — which the builder just wrote — and return the hit.
+    _BUILD_LOCKS: dict[str, "threading.Lock"] = {}
+    _BUILD_LOCKS_GUARD = threading.Lock()
+
+    @classmethod
+    def _build_lock(cls, tk: str) -> "threading.Lock":
+        with cls._BUILD_LOCKS_GUARD:
+            lock = cls._BUILD_LOCKS.get(tk)
+            if lock is None:
+                lock = threading.Lock()
+                cls._BUILD_LOCKS[tk] = lock
+            return lock
+
     @staticmethod
     def _fingerprint(tk: str) -> str | None:
         """Composite DFP+ITR × COTAHIST fingerprint (None → skip cache)."""
@@ -190,14 +209,29 @@ class FinancialsService:
                     cached["cache_note"] = note
                 return cached
 
-        result = self._build_overview(tk)
+        # [WebUI v2.2.1.4] single-flight — see _BUILD_LOCKS. Late
+        # arrivals re-check the payload cache once the builder's
+        # set_webui_payload lands; a build error degrades to building.
+        with self._build_lock(tk):
+            if fp:
+                try:
+                    from data_sources import _cache as _dc
+                    cached = _dc.get_webui_payload(self._NS_OVERVIEW, tk, fp)
+                except Exception:
+                    cached = None
+                if cached is not None:
+                    note = self._cache_note(cached.pop("_cached_at", None))
+                    if note:
+                        cached["cache_note"] = note
+                    return cached
+            result = self._build_overview(tk)
 
-        if fp and "_error" not in result:
-            try:
-                from data_sources import _cache as _dc
-                _dc.set_webui_payload(self._NS_OVERVIEW, tk, fp, result)
-            except Exception:
-                pass
+            if fp and "_error" not in result:
+                try:
+                    from data_sources import _cache as _dc
+                    _dc.set_webui_payload(self._NS_OVERVIEW, tk, fp, result)
+                except Exception:
+                    pass
         return result
 
     def _build_overview(self, tk: str) -> dict[str, Any]:
@@ -414,19 +448,18 @@ class FinancialsService:
 
     # ── [v2.1.7] the WACC what-if pre-fill — the latest wacc_history row
     # (COE, Kd, weights, and the effective tax rate the registry used).
+    # [WebUI v2.2.1.4] PERF: was wacc_history(ticker, today−120d, today)
+    # — a DAILY-axis walk (~80 trading days × COE/beta+price+shares+debt
+    # +Kd+tax recomputes ≈ 640 engine calls, minutes on big COTAHISTs)
+    # to keep only the LAST row. Now the one-date read with a small
+    # back-off (wacc_components_latest) — same row, seconds not minutes.
     @staticmethod
     def _wacc_components(ticker: str) -> dict[str, Any] | None:
         try:
-            from datetime import date as _date, timedelta as _td
-            from skills.cvm.calculations.metrics.wacc import wacc_history
-            to = _date.today().isoformat()
-            fr = (_date.today() - _td(days=120)).isoformat()
-            hist = wacc_history(ticker, fr, to) or []
-            row = None
-            for r in reversed(hist):
-                if r.get("wacc") is not None or r.get("coe") is not None:
-                    row = r
-                    break
+            from skills.cvm.calculations.metrics.wacc import (
+                wacc_components_latest,
+            )
+            row = wacc_components_latest(ticker) or None
             if not row:
                 return None
             w = row.get("weights") or {}

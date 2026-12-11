@@ -357,9 +357,12 @@ class TestTheExtraRealDataPass(unittest.TestCase):
         MktNm — identical duplicates collapse, a ticker with two honest
         segment/market listings keeps both) and PROBE the columns
         (ISIN · Asst · TradgStartDt · TradgEndDt — the user's 'important
-        columns' listing; a fixture DB with a subset keeps working)."""
-        # [v2.2.1.2] openai #1/#8 — the composite group key
-        self.assertIn('grp = ", ".join(c for c in ("TckrSymb", "SgmtNm", "MktNm")',
+        columns' listing; a fixture DB with a subset keeps working).
+        [v2.2.1.4] openai #10A — the group key carries EVERY selected
+        business column now (a row differing in ISIN/strike never
+        collapses into a sibling)."""
+        # [v2.2.1.4] the COMPLETE-ROW dedup (openai #10A)
+        self.assertIn('grp = ", ".join(c for c in cols',
                       self.EXTRA)
         self.assertIn('grp_cols = [c for c in ("TckrSymb", "SgmtNm", "MktNm")',
                       self.TK)
@@ -749,9 +752,14 @@ class TestTheV2212Round(unittest.TestCase):
 
     def test_the_stale_result_badge(self):
         """openai #2 — an EDIT kept the old result with a fresh-looking
-        savedAt; the fingerprint now marks the read desatualizado."""
+        savedAt; the fingerprint now marks the read desatualizado.
+        [v2.2.1.4] the stale rule grew the LEGACY-UNKNOWN branch (openai
+        #8B): a result WITHOUT a fingerprint (a pre-fp slot) is stale
+        too — the old truthiness check read it as fresh."""
         self.assertIn("function _cartSimFp(rows)", self.JS)
-        self.assertIn("slot.stale = !!(slot.result && slot.fp &&", self.JS)
+        self.assertIn("slot.stale = !!slot.result &&", self.JS)
+        self.assertIn(
+            "String(slot.fp || '') !== _cartSimFp(slot.rows)", self.JS)
         self.assertIn("cart-sim-stale", self.JS)
         self.assertIn("function _cartSimNormResult(j)", self.JS)
         # openai #3 — the request saves the ROWS SNAPSHOT, never the
@@ -759,10 +767,19 @@ class TestTheV2212Round(unittest.TestCase):
         self.assertIn("var rowsSnap = _cartSimNormRows(st.simRows)",
                       self.JS)
         self.assertIn("_cartSimSet(scope, rowsSnap, res.j);", self.JS)
+        # [v2.2.1.4] openai #8A — the COMMIT FENCE: the request-time
+        # fingerprint rides the closure and a mid-flight edit
+        # discards the late answer (never a lost update).
+        self.assertIn("var rowsFp = _cartSimFp(rowsSnap);", self.JS)
+        self.assertIn(
+            "'As operações mudaram durante a simulação", self.JS)
+        # openai #8C — the cross-tab storage event invalidates BOTH
+        # hosts' pending work (the reload was never a fence before)
+        self.assertIn("window.__bumpSimGenShared = bumpSimGen;", self.JS)
         # openai #4 — the 20-row cap at the ➕ button
         self.assertIn("Limite de 20 operações por simulação.", self.JS)
         # openai #8 — the cross-tab store reload
-        self.assertIn("if (e && e.key === _CART_SIM_KEY) _cartSimStore = null;",
+        self.assertIn("if (!e || e.key !== _CART_SIM_KEY) return;",
                       self.JS)
 
     def test_the_composite_group_and_the_fresh_memo(self):
@@ -806,11 +823,17 @@ class TestTheV2212Round(unittest.TestCase):
         """deepseek #6/openai #4 — the latest row moves into SQL (a
         MAX(RptDt) join, not the fetch-every-history read), the
         block-lot fallback marks its via provenance, and the session
-        date rides the entry."""
+        date rides the entry.
+        [v2.2.1.4] the strip grew D/E (deepseek P2 #3 — a rights lot
+        PETR4D never found its base) and the same-day tie-break is the
+        biggest financial volume (openai #9C)."""
         self.assertIn("MAX(RptDt) mx", self.EXTRA)
         self.assertIn('"via": via,', self.EXTRA)
-        self.assertIn('b = t.rstrip("FMQ")', self.EXTRA)
+        self.assertIn('b = t.rstrip("FMQDE")', self.EXTRA)
         self.assertIn('"_d": d,', self.EXTRA)
+        # the deterministic same-day tie-break (openai #9C)
+        self.assertIn("ORDER BY t.TckrSymb,", self.EXTRA)
+        self.assertIn("CAST(t.NtlFinVol AS REAL) END) DESC", self.EXTRA)
 
     def test_the_subscriptions_isin_family_fallback(self):
         """The user's BBDC report ('this no longer shows at the company

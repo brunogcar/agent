@@ -172,6 +172,13 @@ def connect(read_only: bool = False) -> sqlite3.Connection:
     Args:
         read_only: If True, opens in read-only mode (for get/is_valid queries).
                    If False, opens for writes (creates the DB + schema if missing).
+
+    [WebUI v2.2.1.4] PERF: the schema executescript+commit ran on EVERY
+    write-mode connect — every set_cached()/set_cached_periods() call
+    (≈100+ per Financeiro/Valuation build) re-ran 6 CREATE statements and
+    an extra commit before its real write. On Windows/antivirus disks each
+    commit is an fsync — the engine-cache dance alone could add seconds
+    per request. Schema now initializes ONCE per process (per path).
     """
     path = db_path()
     if read_only:
@@ -182,10 +189,18 @@ def connect(read_only: bool = False) -> sqlite3.Connection:
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
-        conn.executescript(_SCHEMA)
-        conn.commit()
+        key = str(path)
+        with _aux_lock:
+            if not _SCHEMA_ONCE.get(key):
+                conn.executescript(_SCHEMA)
+                conn.commit()
+                _SCHEMA_ONCE[key] = True
     conn.row_factory = sqlite3.Row
     return conn
+
+
+# [WebUI v2.2.1.4] one-time schema init per process (see connect()).
+_SCHEMA_ONCE: dict[str, bool] = {}
 
 
 # ── Fingerprint cache (60s TTL) ──────────────────────────────────────────────
@@ -227,7 +242,7 @@ def is_enabled() -> bool:
 
 # ── Company → CNPJ resolution ────────────────────────────────────────────────
 
-_cnpj_cache: dict[str, str] = {}
+_cnpj_cache: dict[str, tuple[str | None, float | None]] = {}
 _cnpj_cache_lock = threading.Lock()
 
 
@@ -236,6 +251,14 @@ def resolve_cnpj(company: str) -> str | None:
 
     Uses the bridge resolver (FCA first, then bridge.db). Results are cached
     in-process to avoid repeated bridge lookups for the same company.
+
+    [WebUI v2.2.1.4] PERF: negative results now cache with a short TTL.
+    A ticker that can't resolve (FCA/bridge miss) was re-queried on EVERY
+    engine call's is_valid()/get_cached()/set_cached() — on a cold
+    Financeiro build that's hundreds of FCA + bridge.db opens for the
+    same unresolvable name (0.3ms each, ≈0.5s of pure re-lookups in the
+    sandbox profile). Negatives now live 60s (a sync landing mid-TTL
+    repairs within a minute); positives stay cached forever as before.
 
     Returns None if the company can't be resolved.
     """
@@ -250,9 +273,14 @@ def resolve_cnpj(company: str) -> str | None:
         return digits
 
     # Check in-process cache
+    import time as _time
+    now = _time.time()
     with _cnpj_cache_lock:
-        if company in _cnpj_cache:
-            return _cnpj_cache[company]
+        hit = _cnpj_cache.get(company)
+        if hit is not None:
+            val, exp = hit
+            if val is not None or now < exp:
+                return val
 
     # Resolve via bridge
     try:
@@ -263,11 +291,14 @@ def resolve_cnpj(company: str) -> str | None:
             cnpj_digits = "".join(c for c in cnpj if c.isdigit())
             if len(cnpj_digits) == 14:
                 with _cnpj_cache_lock:
-                    _cnpj_cache[company] = cnpj_digits
+                    _cnpj_cache[company] = (cnpj_digits, None)
                 return cnpj_digits
     except Exception:
         pass
 
+    # Negative: short-TTL (a later sync may make it resolvable)
+    with _cnpj_cache_lock:
+        _cnpj_cache[company] = (None, now + 60.0)
     return None
 
 
@@ -575,11 +606,33 @@ class _StrictJSONEncoder(json.JSONEncoder):
 
 # ── Cache read/write ─────────────────────────────────────────────────────────
 
+# [WebUI v2.2.1.4] PERF — is_valid() short-TTL memo. Every @engine_cached
+# call on a scope miss runs is_valid() → one engine_cache.db open + meta
+# query under the global _lock. A Financeiro/Valuation build issues ~100+
+# of those for the same (engine, company) pairs. Memoized for 30s; the
+# memo is keyed by the CURRENT fingerprint too, so a fingerprint change
+# (new sync) never serves a stale verdict. set_cached()/set_cached_periods
+# invalidate the pair after writing a fresh meta row.
+_ISVALID_TTL = 30.0
+_isvalid_memo: dict[tuple[str, str], tuple[str, bool, float]] = {}
+
+
+def _isvalid_memo_invalidate(engine_name: str, cnpj: str) -> None:
+    with _aux_lock:
+        _isvalid_memo.pop((engine_name, cnpj), None)
+
+
 def is_valid(engine_name: str, company: str) -> bool:
     """Check if the cached engine data for this company is still valid.
 
     Compares the current data fingerprint with the cached fingerprint in
     engine_cache_meta. If they match, the cache is valid.
+
+    [WebUI v2.2.1.4] Memoized (30s TTL, see above) — the answer can only
+    change when the fingerprint changes (already TTL-cached) or a fresh
+    meta row is written (which invalidates the memo), so a 30s window is
+    safe even across processes (a stale False just costs one recompute,
+    exactly like a cold cache).
     """
     if not is_enabled():
         return False
@@ -592,6 +645,16 @@ def is_valid(engine_name: str, company: str) -> bool:
     if current_fp is None:
         return False  # can't determine → don't trust cache
 
+    import time as _time
+    now = _time.time()
+    memo_key = (engine_name, cnpj)
+    with _aux_lock:
+        hit = _isvalid_memo.get(memo_key)
+        if hit is not None:
+            fp, verdict, exp = hit
+            if fp == current_fp and now < exp:
+                return verdict
+
     try:
         with _lock:
             conn = connect(read_only=True)
@@ -601,13 +664,15 @@ def is_valid(engine_name: str, company: str) -> bool:
                     "WHERE engine_name = ? AND cnpj = ?",
                     (engine_name, cnpj),
                 ).fetchone()
-                if row is None:
-                    return False  # no cache entry → miss
-                return row["source_version"] == current_fp
+                verdict = bool(row is not None
+                              and row["source_version"] == current_fp)
             finally:
                 conn.close()
     except (FileNotFoundError, Exception):
         return False
+    with _aux_lock:
+        _isvalid_memo[memo_key] = (current_fp, verdict, now + _ISVALID_TTL)
+    return verdict
 
 
 def get_cached(engine_name: str, company: str, date: str) -> dict | None:
@@ -703,6 +768,8 @@ def set_cached(engine_name: str, company: str, date: str, value: float | None) -
                 conn.close()
     except Exception:
         pass  # never break the engine call on cache write failure
+    finally:
+        _isvalid_memo_invalidate(engine_name, cnpj)
 
 
 # ── Cache read/write — *_periods() (JSON-serialized lists) ───────────────────
@@ -772,6 +839,8 @@ def set_cached_periods(engine_name: str, company: str, periods: list | dict,
                 conn.close()
     except Exception:
         pass  # never break on cache write failure
+    finally:
+        _isvalid_memo_invalidate(engine_name, cnpj)
 
 
 # ── WebUI payload cache (v1.26.1) ────────────────────────────────────────────

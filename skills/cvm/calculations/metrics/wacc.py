@@ -334,6 +334,83 @@ def wacc_history(company: str, date_from: str, date_to: str) -> list[dict]:
     return result
 
 
+def wacc_components_at(company: str, date: str) -> dict:
+    """Compute ONE wacc_history-shaped row directly at a single date.
+
+    [WebUI v2.2.1.4] THE FINANCEIRO PERF FIX — the one-date read. The
+    WebUI's WACC what-if pre-fill only needs the LATEST row; walking
+    wacc_history() built a DAILY date axis (price_series' union — ~80
+    trading days per 120-day window) and recomputed COE (beta: a 5Y
+    IBOV proxy fetch + OLS per distinct end-date), price, shares, debt,
+    Kd and tax for EVERY one of them (~640 engine calls) to then throw
+    everything but the last row away — the 3-minute Financeiro load.
+    This function computes exactly one row with the SAME logic
+    (no wacc_at() beta=1 COE fallback — a None COE row stays None, so
+    callers can back off to an earlier date exactly like the history
+    walk's "last row with coe or wacc non-None" semantics).
+
+    Returns a wacc_history() row dict:
+    {"date", "wacc", "coe", "kd", "tax", "weights"}.
+    """
+    coe = coe_at(company, date)
+
+    price = price_at(company, date)
+    shares = shares_at(company, date)
+    e = (price * shares) if (price is not None and shares is not None
+                             and price > 0 and shares > 0) else None
+
+    d = debt_at(company, date)
+
+    kd = None
+    if d is not None and d > 0:
+        kd = _compute_kd(company, date, d)
+
+    tax = effective_tax_rate_at(company, date)
+    tax_eff = tax if tax is not None else DEFAULT_TAX_RATE
+
+    wacc: float | None = None
+    weights: dict = {"e": e, "d": d, "e_weight": None, "d_weight": None}
+
+    if (coe is not None and e is not None and d is not None
+            and (d + e) != 0):
+        v = d + e
+        w_e = e / v
+        w_d = d / v
+        weights["e_weight"] = w_e
+        weights["d_weight"] = w_d
+        if d == 0:
+            wacc = coe
+        elif kd is not None:
+            wacc = coe * w_e + kd * (1.0 - tax_eff) * w_d
+
+    return {
+        "date": date,
+        "wacc": wacc,
+        "coe": coe,
+        "kd": kd,
+        "tax": tax_eff,
+        "weights": weights,
+    }
+
+
+def wacc_components_latest(company: str, max_back_days: int = 14) -> dict | None:
+    """The latest computable WACC row — a small back-off walk, not a history.
+
+    Tries today, then yesterday, … up to ``max_back_days`` back, returning
+    the FIRST row (newest-first) whose COE or WACC is non-None — the same
+    selection wacc_history()'s consumer used, at ~1/max_back_days of the
+    cost (one row per tried date instead of a full daily-axis walk).
+    Returns None when no date in the window yields a computable row.
+    """
+    from datetime import date as _date, timedelta as _td
+    today = _date.today()
+    for i in range(max_back_days):
+        row = wacc_components_at(company, (today - _td(days=i)).isoformat())
+        if row.get("coe") is not None or row.get("wacc") is not None:
+            return row
+    return None
+
+
 # -- Register with the metric registry ----------------------------------------
 
 register_metric(MetricSpec(

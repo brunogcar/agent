@@ -6589,6 +6589,22 @@ function renderValChart(canvas, cd) {
         y: yScale
       }
     };
+    // [v2.2.1.4] DUAL-AXIS LINES (the Extra evolution charts — the
+    // family's Σ Vol. on the left, the Último on the right): a dataset
+    // carrying yAxisID 'y1' now finds its scale actually defined (the
+    // old renderer silently ignored it and Chart.js threw the dataset
+    // onto the single y axis — two magnitudes, one scale, one of them
+    // unreadable). The right axis keeps the theme; position 'right'.
+    var _hasY1 = (cd.data.datasets || []).some(function(d) {
+      return d && d.yAxisID === 'y1';
+    });
+    if (_hasY1 && type !== 'pie' && type !== 'doughnut') {
+      options.scales.y1 = {
+        position: 'right',
+        grid: { drawOnChartArea: false },
+        ticks: { color: th.text }
+      };
+    }
     // [v2.0.11] Pies/doughnuts carry NO cartesian scales — the generic
     // x/y pair above leaked onto the Índices composition rings (the
     // external review's VLM pass caught it live: numeric tick rails
@@ -10618,12 +10634,150 @@ var _tkExtraGen = 0;
 var _TK_EXTRA_LABELS = { stock_futures: '📈 Stock Future',
                          receipts: '🧾 Receipts', rights: '⚖️ Rights',
                          warrants: '🎟️ Warrants',
-                         block_trading: '🧊 Block Trading' };
+                         block_trading: '🧊 Block Trading',
+                         termo: '🧮 Termo',
+                         after_hours: '🌙 After Hours' };
 var _TK_EXTRA_NAMES = { stock_futures: 'stock futures',
                         receipts: 'recibos (receipts)',
                         rights: 'direitos de subscrição (rights)',
                         warrants: 'warrants',
-                        block_trading: 'instrumentos de block trading' };
+                        block_trading: 'instrumentos de block trading',
+                        termo: 'contrato a termo (EQUITY FORWARD)',
+                        after_hours: 'negócio pós-pregão (after hours)' };
+
+// [v2.2.1.4] THE SOURCE-DB RENDERER — the Extra family's two
+// source-database subs (🧮 Termo · derivatives.db EQUITY FORWARD open
+// positions, and 🌙 After Hours · after_hours.db post-market prints,
+// market-wide, the latest session). The user's ask: "you didnt add
+// after and term like the other extras". One renderer, one column
+// family per sub; the same ticker-pill + mains-link vocabulary the
+// generic catalog table rides; every numeric header sortable
+// (val-sortable · the delegated initValTableSort listener).
+function tkExtraSrcRender(data, body, rows) {
+  var isTermo = data.sub === 'termo';
+  var pill = function(color, text, tip) {
+    if (!text || text === '—' || text === '' || text == null)
+      return '<span class="muted">—</span>';
+    if (!color) return valEsc(String(text));
+    return '<span class="v-pill" style="border-color:' +
+      safeColor(color) + ';color:' + safeColor(color) + ';background:' +
+      safeColor(color) + '14"' + (tip ? ' title="' + valEsc(tip) + '"' : '') +
+      '>' + valEsc(String(text)) + '</span>';
+  };
+  var headCols = isTermo
+    ? ['Termo', 'Empresa', 'Classe', 'Pregão', 'OI (contratos)',
+       'Qtd (ações)', 'Valor (R$)', 'Preço/ação']
+    : ['Ticker', 'Empresa', 'Pregão', 'Último', 'Osc.', 'Mín', 'Máx',
+       'Preço médio', 'Qtd', 'Vol. (R$)'];
+  var headNum = isTermo ? [3, 4, 5, 6, 7] : [2, 3, 4, 5, 6, 7, 8, 9];
+  if (!rows.length) {
+    body.innerHTML = '<div class="cart-empty"><h3>Nenhum ' +
+      valEsc(_TK_EXTRA_NAMES[data.sub]) + '</h3><p>' +
+      (data.db_missing
+        ? 'A fonte (derivatives.db / after_hours.db) não foi encontrada ' +
+          '— sincronize a fonte correspondente na página ' +
+          '<a href="/webui/sync">Sincronização</a>.'
+        : 'Nenhum registro na última sessão sincronizada da fonte — ' +
+          'sincronize a fonte correspondente na página ' +
+          '<a href="/webui/sync">Sincronização</a> se faltar dados.') +
+      '</p></div>';
+    return;
+  }
+  var companiesShown = {};
+  rows.forEach(function(r) {
+    companiesShown[r.name || r.ticker] = true;
+  });
+  var nCompanies = Object.keys(companiesShown).length;
+  var h = '<div class="cart-sec-head"><h3>' + valEsc(data.label || '') +
+    ' — ' + rows.length + ' registro' + (rows.length === 1 ? '' : 's') +
+    ' · ' + nCompanies + ' empresa' + (nCompanies === 1 ? '' : 's') +
+    (data.session_br
+      ? ' <span class="muted">(pregão ' + valEsc(data.session_br) +
+        ')</span>' : '') +
+    '</h3></div>' +
+    '<div class="cart-table-wrap"><table class="val-table cart-table">' +
+    '<thead><tr>' + headCols.map(function(c, i) {
+      return '<th class="' + (headNum.indexOf(i) >= 0 ? 'th-num ' : '') +
+        'val-sortable">' + valEsc(c) + '<span class="th-arrow"></span></th>';
+    }).join('') + '</tr></thead><tbody>' +
+    rows.map(function(r) {
+      var mains = r.mains || [];
+      var mainHref = mains.length
+        ? '/webui/company/' + encodeURIComponent(mains[0])
+        : '/webui/company/' + encodeURIComponent(r.cls || r.ticker);
+      var mainChips = mains.length
+        ? ' <span class="tk-extra-mains">' + mains.map(function(m) {
+            return '<a href="/webui/company/' + encodeURIComponent(m) +
+              '" title="A página do ticker principal da empresa">' +
+              valEsc(m) + '</a>';
+          }).join('') + '</span>'
+        : '';
+      var nameCell = '<td class="cart-name" title="' + valEsc(r.name) +
+        '">' + valEsc(r.name || '—') + mainChips + '</td>';
+      var oscCls = r.osc_dir === 1 ? 'val-pos' :
+                   (r.osc_dir === -1 ? 'val-neg' : '');
+      if (isTermo) {
+        return '<tr>' +
+          '<td class="cart-tk"><a href="' + mainHref + '" title="' +
+            (mains.length ? 'A página da empresa (' + mains.join(' · ') + ')'
+                          : 'A página da empresa') + '">' +
+            pill(r.root_color, r.ticker,
+                 'O contrato a termo da classe ' + r.cls +
+                 ' — a família do emissor pinta a cor') + '</a></td>' +
+          nameCell +
+          '<td class="cart-tk"><a href="/webui/company/' +
+            encodeURIComponent(r.cls) + '">' +
+            pill(r.cls_color, r.cls,
+                 'A classe-objeto (ON/PN/UNIT — a paleta por sufixo)') +
+            '</a></td>' +
+          '<td class="val-val">' + valEsc(data.session_br || '—') + '</td>' +
+          '<td class="val-val" data-sort-value="' + (r.oi || 0) + '">' +
+            valEsc(r.oi_br) + '</td>' +
+          '<td class="val-val" data-sort-value="' + (r.qty || 0) + '">' +
+            valEsc(r.qty_br) + '</td>' +
+          '<td class="val-val" data-sort-value="' + (r.val || 0) + '">' +
+            valEsc(r.val_br) + '</td>' +
+          '<td class="val-val"' +
+            (r.per != null ? ' data-sort-value="' + r.per + '"' : '') +
+            '>' + valEsc(r.per_br) + '</td></tr>';
+      }
+      return '<tr>' +
+        '<td class="cart-tk"><a href="' + mainHref + '" title="' +
+          (mains.length ? 'A página da empresa (' + mains.join(' · ') + ')'
+                        : 'A página da empresa') + '">' +
+          pill(r.root_color, r.ticker,
+               'A classe que negociou no after-market — a família do ' +
+               'emissor pinta a cor') + '</a></td>' +
+        nameCell +
+        '<td class="val-val">' + valEsc(data.session_br || '—') + '</td>' +
+        '<td class="val-val"' + (r.last != null
+            ? ' data-sort-value="' + r.last + '"' : '') + '>' +
+          (r.last_pill ? homePricePill(r.last_pill, r.last_br)
+                       : '<span class="muted">—</span>') + '</td>' +
+        '<td class="val-val"' + (oscCls ? ' style="font-weight:600"' : '') +
+          (r.osc != null ? ' data-sort-value="' + r.osc + '"' : '') + '>' +
+          (oscCls ? '<span class="' + oscCls + '">' +
+            valEsc(r.osc_br) + '</span>' : '<span class="muted">—</span>') +
+          '</td>' +
+        '<td class="val-val"' + (r.min != null
+            ? ' data-sort-value="' + r.min + '"' : '') + '>' +
+          valEsc(r.min_br || '—') + '</td>' +
+        '<td class="val-val"' + (r.max != null
+            ? ' data-sort-value="' + r.max + '"' : '') + '>' +
+          valEsc(r.max_br || '—') + '</td>' +
+        '<td class="val-val"' + (r.avg != null
+            ? ' data-sort-value="' + r.avg + '"' : '') + '>' +
+          valEsc(r.avg_br || '—') + '</td>' +
+        '<td class="val-val" data-sort-value="' + (r.qty || 0) + '">' +
+          valEsc(r.qty_br || '—') + '</td>' +
+        '<td class="val-val" data-sort-value="' + (r.vol || 0) + '">' +
+          valEsc(r.vol_br || '—') + '</td></tr>';
+    }).join('') + '</tbody></table></div>' +
+    '<p class="fin-source-note">' + valEsc(data.src_note || '') +
+    ' · tabela do ÚLTIMO pregão sincronizado de cada fonte' +
+    ' [v2.2.1.4]</p>';
+  body.innerHTML = h;
+}
 
 function tkExtraRender(data) {
   var body = document.getElementById('ticker-extra-body');
@@ -10647,6 +10801,17 @@ function tkExtraRender(data) {
           a.appendChild(s);
         }
       });
+  }
+  // [v2.2.1.4] THE SOURCE-DB SUBS — 🧮 Termo (derivatives.db) and 🌙
+  // After Hours (after_hours.db) carry their own column families (OI ·
+  // Qtd · Valor · Preço/ação; Último · Mín · Máx · Médio …) — never the
+  // catalog's Exercício/Vencimento/ISIN set. The dedicated renderer
+  // owns them (the same pill/ticker-link vocabulary the generic table
+  // rides) and its own empty state (a missing/empty source DB is not a
+  // "catálogo" miss).
+  if (data.sub === 'termo' || data.sub === 'after_hours') {
+    tkExtraSrcRender(data, body, rows);
+    return;
   }
   if (!rows.length) {
     body.innerHTML = '<div class="cart-empty"><h3>Nenhum ' +
@@ -13574,8 +13739,27 @@ function _cartSimPersist() {
 // independent 30s cadences and last-writer-won the localStorage slot):
 // another tab's write reloads the shared store here, so both tabs read
 // the same state before the next write.
+// [v2.2.1.4] THE CONCURRENCY FENCE (openai #8C / deepseek Part B 8.3 —
+// the reload was cache invalidation, NOT a fence): an external write
+// now also INVALIDATES the pending work of both simulation hosts —
+// the generations bump (an in-flight response can never commit against
+// the reloaded store) and the cadence timers cancel (the next tick
+// re-arms from the fresh state). The widget repaints from its cached
+// card data when mounted.
 window.addEventListener('storage', function(e) {
-  if (e && e.key === _CART_SIM_KEY) _cartSimStore = null;
+  if (!e || e.key !== _CART_SIM_KEY) return;
+  _cartSimStore = null;
+  _homeSimInvalidate();
+  if (typeof window.__bumpSimGenShared === 'function') {
+    window.__bumpSimGenShared();
+  }
+  if (typeof window.__stopSimLiveShared === 'function') {
+    window.__stopSimLiveShared();
+  }
+  var body = document.getElementById('home-sim-body');
+  if (body && window.__homeSimCardData) {
+    homeSimRenderBody(window.__homeSimCardData);
+  }
 });
 function _cartSimGet(scopeKey) {
   var s = _cartSimLoad();
@@ -13585,7 +13769,14 @@ function _cartSimGet(scopeKey) {
     slot.result = _cartSimNormResult(slot.result);
     // the STALE read — a result whose rows were edited afterwards
     // (the fingerprint no longer matches) paints itself desatualizado.
-    slot.stale = !!(slot.result && slot.fp && slot.fp !== _cartSimFp(slot.rows));
+    // [v2.2.1.4] LEGACY UNKNOWN (openai #8B / deepseek Part B 8.2):
+    // a result WITHOUT a fingerprint (a v2.2.1.1-era slot that
+    // predates the fp field) is stale too — the old truthiness check
+    // (slot.fp && …) treated it as fresh, pairing unverifiable numbers
+    // with whatever rows stand now. No fingerprint is ever invented;
+    // re-run validates.
+    slot.stale = !!slot.result &&
+      String(slot.fp || '') !== _cartSimFp(slot.rows);
     return slot;
   }
   return { rows: [{ ticker: '', type: 'sell', qty: '', price: '' }],
@@ -13758,6 +13949,10 @@ function _hsSavedAtHtml(savedAt) {
 function homeSimRenderBody(cardData) {
   var body = document.getElementById('home-sim-body');
   if (!body) return;
+  // [v2.2.1.4] the cached card data — the cross-tab storage fence
+  // repaints the widget from this snapshot when another tab writes
+  // the shared sim store (openai #8C).
+  window.__homeSimCardData = cardData;
   var accounts = (cardData && cardData.accounts) || [];
   var users = (cardData && cardData.users) || [];
   var anyPositions = (cardData && cardData.tickers || []).length > 0 ||
@@ -13870,24 +14065,11 @@ function homeSimRenderBody(cardData) {
     _hsWireSimBody(cardData);
     return;
   }
-  // the saved operations — a compact READ-ONLY list (✅/❌ + qtd @
-  // preço — the compact Op. read the results table owns)
-  h += '<div class="home-sim-rows">' +
-    rows.map(function(r) {
-      var priceTxt = (String(r.price).trim() !== '')
-        ? ('R$ ' + valEsc(r.price)) : '<span class="muted">atual</span>';
-      return '<div class="cart-sim-row home-sim-ro" title="' +
-        (r.type === 'sell' ? 'Venda simulada' : 'Compra simulada') +
-        ' — salva no 🧪 Simular da Carteira">' +
-        '<span class="cart-tk">' + tkPillHtml(r.ticker) + '</span>' +
-        '<span class="cart-op-ico" title="' +
-          (r.type === 'sell' ? 'Venda' : 'Compra') + '">' +
-          (r.type === 'sell' ? '❌' : '✅') + '</span>' +
-        '<span class="val-val">' + valEsc(r.qty) + '</span>' +
-        '<span class="muted">@</span>' +
-        '<span class="val-val">' + priceTxt + '</span>' +
-        '</div>';
-    }).join('') + '</div>';
+  // [v2.2.1.4] THE OPERATIONS LIST LEFT THE WIDGET (the user's ask: "no
+  // need to display the top operations" — the saved ops stay readable
+  // in the results table below (Ativo · Op. · Qtd · Preço), and the
+  // Carteira's own 🧪 section keeps the full read; the widget's 2-
+  // column card now spends its height on the KPIs + the table).
   h += '<div class="cart-sim-actions">' +
     '<button class="cart-btn primary" data-hs-rerun="1" title="Re-executar ' +
     'as operações salvas desta conta com cotações frescas (o ' +
@@ -13998,6 +14180,12 @@ function _homeSimRun(cardData, silent) {
   }
   var gen = ++_homeSim.gen;
   var scope = scopeKey === 'all' ? 'all' : scopeKey;   // the full store key IS the API scope
+  // [v2.2.1.4] THE COMMIT FENCE (openai #8A — the widget's twin of the
+  // Carteira's runSim fence): the request-time rows fingerprint rides
+  // the closure; a response whose current slot no longer matches is
+  // DISCARDED for persistence (the widget is read-only — the newer
+  // saved rows always win, the result stays marked desatualizado).
+  var rowsFp = _cartSimFp(rows);
   var resB = body.querySelector('[data-hs-results]');
   if (!silent && resB) resB.innerHTML = '<span class="loading">⏳ Simulando…</span>';
   fetch('/api/webui/portfolio/simulate', {
@@ -14016,6 +14204,14 @@ function _homeSimRun(cardData, silent) {
       var savedAt2 = body2 && body2.querySelector('[data-hs-savedat]');
       if (savedAt2) savedAt2.textContent =
         (j && (j._error || j.error)) || 'Erro.';
+      return;
+    }
+    // [v2.2.1.4] the fence's own check — the saved rows changed under
+    // the request (a Carteira edit mid-flight): the answer pairs with
+    // the OLD rows and is discarded; the widget re-reads the store.
+    var cur = _cartSimGet(scopeKey);
+    if (_cartSimFp(cur.rows) !== rowsFp) {
+      _homeSim.timer && clearTimeout(_homeSim.timer); _homeSim.timer = null;
       return;
     }
     // the fresh result SAVES (rows + result — the per-account
@@ -14080,17 +14276,28 @@ function _homeSimResultsHtml(j) {
         _hsDeltaHtml(tot.flow_br || 'R$ 0,00') + '</b></span>' +
       '</div>';
   }
-  h += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+  // [v2.2.1.4] THE WIDGET'S OWN COMPACT TABLE (the user's ask: "is
+  // bigger than 2 columns on the widget … make it fit 2 columns") —
+  // the full 7-column family (Valor (R$) · Qtd após included) stays
+  // on the 💼 Carteira's 🧪 Simular section; the widget's 2-column
+  // card keeps the essentials: Ativo · Op. · Qtd · Preço · Lucro
+  // realizado (Valor rides the row's tooltip; Qtd após rides the
+  // KPIs' after read).
+  h += '<div class="cart-table-wrap home-sim-tblwrap"><table class="val-table cart-table home-sim-tbl"><thead><tr>' +
     '<th>Ativo</th><th title="Operação — ❌ venda · ✅ compra">Op.</th><th class="th-num">Qtd</th>' +
-    '<th class="th-num">Preço</th><th class="th-num">Valor (R$)</th>' +
+    '<th class="th-num">Preço</th>' +
     // [v2.2.1.2] THE Δ LEFT THE HEADER (the user's ask: "remove Δ
     // from Δ Lucro realizado" — the narrow side-panel table fits
     // again, no horizontal scroll) — the column keeps its painted
     // values (no "+" prefix, red/green by sign).
-    '<th class="th-num">Lucro realizado</th>' +
-    '<th class="th-num">Qtd após</th></tr></thead><tbody>' +
+    '<th class="th-num">Lucro realizado</th></tr></thead><tbody>' +
     (j.trades || []).map(function(t) {
-      return '<tr><td class="cart-tk">' + esc(t.ticker) + '</td>' +
+      return '<tr title="' + esc(t.ticker) + ' · ' +
+          (t.type === 'sell' ? 'venda' : 'compra') +
+          ' — valor ' + esc(t.value_br || '—') +
+          (t.qty_after_br ? (' · qtd após ' + esc(t.qty_after_br)) : '') +
+          '">' +
+        '<td class="cart-tk">' + esc(t.ticker) + '</td>' +
         '<td><span class="cart-op-ico" title="' +
           (t.type === 'sell' ? 'Venda' : 'Compra') + '">' +
           (t.type === 'sell' ? '❌' : '✅') + '</span></td>' +
@@ -14098,13 +14305,11 @@ function _homeSimResultsHtml(j) {
         '<td class="val-val">' + (t.price_color
           ? homePricePill(t.price_color, t.price_br)
           : esc(t.price_br)) + '</td>' +
-        '<td class="val-val">' + esc(t.value_br || '—') + '</td>' +
-        '<td class="val-val">' + _hsDeltaHtml(t.delta_realized_br) + '</td>' +
-        '<td class="val-val">' + esc(t.qty_after_br) + '</td></tr>';
+        '<td class="val-val">' + _hsDeltaHtml(t.delta_realized_br) + '</td></tr>';
     }).join('') + '</tbody></table></div>';
-  h += '<ul class="cart-notes-list">' +
-    (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
-    '</ul>';
+  // [v2.2.1.4] THE ℹ️ NOTES LEFT THE WIDGET (the user's ask: "doenst
+  // need to be shown in the widget") — the taxas/nada-foi-gravado/
+  // preço-atual notes stay on the 💼 Carteira's 🧪 Simular section.
   return h;
 }
 
@@ -23090,6 +23295,13 @@ function loadAlloc() {
     _simGen++;
     return _simGen;
   }
+  // [v2.2.1.4] THE SHARED FENCE HOOKS — the cross-tab storage listener
+  // (the cartSimState store's own) calls these on another tab's
+  // write: this host's pending answers die with the generation bump
+  // and the cadence timer cancels (openai #8C — the reload was cache
+  // invalidation, never a fence, before).
+  window.__bumpSimGenShared = bumpSimGen;
+  window.__stopSimLiveShared = function() { stopSimLive(); };
 
   function stopSimLive() {
     if (_simLiveTimer) {
@@ -23131,6 +23343,15 @@ function loadAlloc() {
     // mid-flight could park new rows beside the old inputs' result;
     // the snapshot at request time is the set the answer answers).
     var rowsSnap = _cartSimNormRows(st.simRows).slice(0, 20);
+    // [v2.2.1.4] THE COMMIT FENCE (openai #8A / deepseek Part B 8.1 —
+    // the highest-priority integrity fix of the v2.2.1.3 review): the
+    // snapshot's own FINGERPRINT rides the closure; an edit made
+    // while this request was pending changes the live rows' fp, and
+    // the late response then checks it BEFORE rendering or saving — a
+    // mismatched answer is DISCARDED (the newer rows win, the old
+    // result stays marked desatualizado — never a lost update, never
+    // old inputs' numbers beside new rows).
+    var rowsFp = _cartSimFp(rowsSnap);
     // [v2.2.0.13] the fence: this run's generation + scope ride the
     // closure; only a matching answer renders (the review's race — a
     // late response after 🧹/❌ or an account switch — dies here).
@@ -23152,6 +23373,21 @@ function loadAlloc() {
           $('cart-sim-msg').textContent = (res.j && res.j._error) || 'Erro.';
           return;
         }
+        // [v2.2.1.4] the fence's own check — the live rows changed
+        // under the request (an edit while pending): the answer is
+        // for the OLD inputs, so it neither renders nor saves; the
+        // newer rows stand and a re-run validates them.
+        var curSlot = _cartSimGet(scope);
+        if (_cartSimFp(_cartSimNormRows(st.simRows)) !== rowsFp ||
+            _cartSimFp(curSlot.rows) !== rowsFp) {
+          stopSimLive();
+          if (!silent) {
+            $('cart-sim-results').innerHTML = '';
+            $('cart-sim-msg').textContent =
+              'As operações mudaram durante a simulação — execute de novo.';
+          }
+          return;
+        }
         $('cart-sim-msg').textContent = '';
         renderSimResults(res.j);
         // [v2.2.1.1] THE RESULT SAVES PER SCOPE (the user's ask: "not
@@ -23161,6 +23397,8 @@ function loadAlloc() {
         // read-only widget and the next reload restore from it.
         // [v2.2.1.2] the SNAPSHOT saves — never the live rows a late
         // edit could have changed under the response.
+        // [v2.2.1.4] the fence above guarantees the snapshot still
+        // matches the live rows — the save can never roll them back.
         _cartSimSet(scope, rowsSnap, res.j);
         // [v2.2.1.0] the auto set rides the state (the F2 re-open
         // re-arm reads it — the standing read's own follow-the-market
@@ -25129,6 +25367,16 @@ function loadAlloc() {
       ? sub : 'watch';
     renderManage();
   };
+  // [v2.2.1.4] THE CROSS-SURFACE COLS CACHE INVALIDATION (deepseek #4
+  // — the v2.2.1.3 review): the Carteira caches the resolved
+  // home.watch_columns in st.watchColsCfg; a save made through the
+  // PAINEL's own ⚙️ (the shared ⭐ table's drag order) never
+  // invalidated it, so reopening the Carteira's 🧱 served the stale
+  // order until a full reload. Every Painel-side column save calls
+  // this hook — the next 🧱 open refetches.
+  window.__cartWatchColsInvalidate = function() {
+    st.watchColsCfg = null;
+  };
 
   // ── [v2.2.0.12] 🔔 ALERTAS DE PREÇO — its own panel section ──────────
   // The user's ask: "🔔 Alertas de preço remove from inside the config
@@ -26383,6 +26631,12 @@ function wireWatchTable(box, d, rerender) {
               painelOrderMsg(j && j.ok
                 ? '✅ Ordem das colunas salva'
                 : '⚠️ Não foi possível salvar a ordem das colunas');
+              // [v2.2.1.4] the Carteira's own 🧱 cache invalidates on
+              // every PAINEL-side save (deepseek #4) — the next open
+              // refetches instead of serving the stale order.
+              if (j && j.ok && typeof window.__cartWatchColsInvalidate === 'function') {
+                window.__cartWatchColsInvalidate();
+              }
             })
             .catch(function() {
               painelOrderMsg('⚠️ Erro de rede ao salvar a ordem');
