@@ -305,7 +305,8 @@ def company_header_fragment(request: Request, ticker: Ticker):
 def company_sections(ticker: Ticker, key: str,
                      period: str = Query("annual"),
                      periods: int = Query(10),
-                     maturity: str = Query("")):
+                     maturity: str = Query(""),
+                     view: str = Query("full")):
     """[v1.7] Generic subtab endpoint — dispatches ANY registered adapter.
 
     Key format "<family>:<sub>" (e.g. valuation:overview,
@@ -313,6 +314,15 @@ def company_sections(ticker: Ticker, key: str,
     to the adapter (period/periods matter only for financials:
     demonstracoes; maturity only for the [v1.8] options chain/activity/iv
     subtabs; every other adapter ignores them).
+
+    [v2.2.1.7] ``view`` joins the passthrough (deepseek's carried #1
+    from the v2.2.1.5/v2.2.1.6 reviews: the WebUI client rides the
+    DEDICATED /financials-overview?view= route, but the generic
+    /sections/financials:overview endpoint ignored the param — any
+    other consumer got the full build whatever it asked for). The
+    financials:overview adapter forwards it to
+    FinancialsService.overview (main/trajetoria/risco/full; anything
+    else reads full).
 
     Unknown/malformed keys → 404 PT-BR plain text (never reflected into
     HTML). Registered keys: webui.adapters.registry.adapter_keys().
@@ -322,7 +332,7 @@ def company_sections(ticker: Ticker, key: str,
             f"Subtab '{key}' não encontrada.", status_code=404
         )
     data = dispatch(key, ticker.upper(), period=period, periods=periods,
-                    maturity=maturity)
+                    maturity=maturity, view=view)
     return JSONResponse(data)
 
 

@@ -122,7 +122,7 @@ a:hover { text-decoration: underline; }
   align-items: center;
   gap: var(--space-2);
   flex-shrink: 0;
-  /* [v2.2.1.6] the brand is a LINK now (BrFin → 🏠 Painel — the
+  /* [v2.2.1.6] the brand is a LINK now (the mark → 🏠 Painel — the
      same HTMX swap the tab bar rides); an <a> never paints the
      link chrome under its own flex row. */
   text-decoration: none;
@@ -1786,6 +1786,16 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   .fin-tables-grid .reg-table { min-width: 0; }
   .fin-tables-grid .cart-table-wrap { overflow-x: auto; }
 }
+/* [v2.2.1.7] THE TRIMESTRAL STACK (the user's ask: the Trimestral mode
+   shows 20 quarters now — too wide for a half column): the tables grid
+   folds to ONE column with the Tendência table FIRST (grid order -1;
+   the Alocação card follows), each keeping its own horizontal scroll.
+   Anual keeps the side-by-side pair (the v2.2.1.6 layout). */
+@media (min-width: 980px) {
+  .fin-tables-grid[data-fp-mode="trimestral"] { grid-template-columns: 1fr; }
+  .fin-tables-grid[data-fp-mode="trimestral"] .fin-trend-card { order: -1; }
+}
+.fin-tables-grid[data-fp-mode="trimestral"] .cart-table-wrap { overflow-x: auto; }
 /* [v2.1.7] THE FINANCEIRO REVIEW PICKS — the benchmark inline median, the
    WACC what-if inputs and the allocation card. The median reads as a
    small muted pill beside the row's own value (the price-table rows are
@@ -3883,16 +3893,31 @@ tr.liq-thin td {
   border-radius: var(--radius-lg);
   margin-bottom: var(--space-4);
 }
-.cart-pills { display: flex; gap: var(--space-1); flex-wrap: wrap; }
+.cart-pills { display: flex; gap: 2px; flex-wrap: wrap; }
+/* [v2.2.1.7] THE PILL RETIRED (the user's consistency ask: the carteira
+   tabs wore a rounded cylinder that lit its border on hover and a
+   solid-green background when active — no other page's tabs do). The
+   .cart-pill now wears the app-wide tab look (.tab-btn/.subtab-btn's
+   own grammar): transparent background, text-only hover, and the
+   active state = brand text + the 2px brand UNDERLINE on the row the
+   .cart-pills container anchors (the same border-bottom the
+   .subtab-nav wears). */
+.cart-pills { border-bottom: 1px solid var(--color-border); padding-bottom: 0; }
 .cart-pill {
-  background: none; border: 1px solid var(--color-border);
-  border-radius: 999px; padding: 5px 14px;
-  font-size: 12px; cursor: pointer; color: var(--color-text-sec);
+  background: none; border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: 13px; cursor: pointer; color: var(--color-text-sec);
+  transition: color 0.15s, border-color 0.15s;
 }
-.cart-pill:hover { color: var(--color-text); border-color: var(--color-brand); }
+.cart-pill:hover { color: var(--color-text); }
+.cart-pill:focus-visible { outline: 2px solid var(--color-brand); outline-offset: -2px; }
 .cart-pill.is-active {
-  background: var(--color-brand); border-color: var(--color-brand);
-  color: #fff; font-weight: 600;
+  color: var(--color-brand);
+  border-bottom-color: var(--color-brand);
+  font-weight: 600;
+  background: none;
 }
 .cart-scope-label {
   font-size: 12px; color: var(--color-text-sec);
@@ -5827,17 +5852,11 @@ ul.cart-manage-list > li.hm-dragging {
    [v2.2.1.0] account select row owns its own strip. */
 .home-sim-body { font-size: 12px; }
 .home-sim-body .cart-sim-kpi { padding: 4px 8px; font-size: 12px; }
-.home-sim-body .cart-sim-kpis {
-  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1);
-  margin: var(--space-2) 0;
-}
 .home-sim-body .cart-sim-kpi { flex-wrap: wrap; row-gap: 2px; }
 .home-sim-body .cart-sim-vals { font-size: 11px; gap: 4px; }
 .home-sim-body .cart-sim-delta-row { font-size: 11px; }
 .home-sim-rows { display: flex; flex-direction: column; gap: 4px; }
-.home-sim-card .cart-sim-actions {
-  margin: var(--space-1) 0; gap: var(--space-1); flex-wrap: wrap;
-}
+.home-sim-card .cart-sim-actions { margin: 0; gap: var(--space-1); flex-wrap: wrap; }
 .home-sim-card .cart-sim-actions .cart-btn { padding: 4px 10px; font-size: 12px; }
 .home-sim-card .cart-table-wrap { font-size: 11px; }
 /* [v2.2.1.4] THE WIDGET'S OWN COMPACT TABLE (the user's ask: "make it
@@ -5866,10 +5885,14 @@ ul.cart-manage-list > li.hm-dragging {
 .home-sim-body .cart-sim-row input { width: 72px; }
 .home-sim-body .cart-sim-row input[data-sf="price"] { width: 84px; }
 /* [v2.2.1.0] THE ACCOUNT SELECT STRIP — "Conta: [Todas as contas ▾]"
-   (the ⭐ per-account read; the ⭐ starred/shared accounts first). */
+   (the ⭐ per-account read; the ⭐ starred/shared accounts first).
+   [v2.2.1.7] THE HALVED GAP (the user's ask: half the space between
+   the Conta line and the Patrimônio/Custo (PM) boxes) — the strip's
+   own padding/margin tightened and the results' KPI grid moved up
+   (the empty .cart-sim-actions row collapses to 0 on the widget). */
 .home-sim-scope {
   display: flex; align-items: center; gap: var(--space-2);
-  padding-bottom: var(--space-2); margin-bottom: var(--space-1);
+  padding-bottom: var(--space-1); margin-bottom: 2px;
   border-bottom: 1px dashed var(--color-border);
 }
 .home-sim-scope-l {
@@ -5877,6 +5900,14 @@ ul.cart-manage-list > li.hm-dragging {
   text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap;
 }
 .home-sim-acc { flex: 1; min-width: 0; font-size: 12px; }
+/* [v2.2.1.7] the widget's results block rides closer under the strip:
+   the empty actions row (it only carries the hidden status span now)
+   collapses and the KPI grid's own margin halves. */
+.home-sim-card .cart-sim-actions { margin: 0; }
+.home-sim-body .cart-sim-kpis {
+  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1);
+  margin: var(--space-1) 0;
+}
 /* [v2.2.1.1] THE COMPACT Op. READ (the user's ask: "to save a bit
    more space and make it fit on right side bar, just place icon ✅
    and tooltip Compra and header Op.") — the icon-only operation cell

@@ -252,18 +252,20 @@ function syncMainTabs() {
   } else {
     var m = path.match(/^\/webui\/([a-z]+)/i);
     if (m) active = m[1].toLowerCase();
-    // company pages keep no main tab (the pre-2.0 convention — the
+    // company pages keep no drawer entry (the pre-2.0 convention — the
     // search box is their path; "company" matches no tab id, so the
-    // tabs simply all read inactive).
+    // links simply all read inactive).
   }
+  // [v2.2.1.7] THE DRAWER IS THE TAB BAR (the header's bar left this
+  // round — the ☰ Menu's links are the primary navigation). The
+  // active state + the document's <title> ride the drawer's own
+  // links (each carries data-title, the same attribute the retired
+  // .main-tab wore).
   var titleFor = '';
-  var tabs = document.querySelectorAll('.main-tabs .main-tab');
-  Array.prototype.forEach.call(tabs, function(a) {
+  var dlinks = document.querySelectorAll('.left-drawer-link');
+  Array.prototype.forEach.call(dlinks, function(a) {
     var on = a.getAttribute('data-tab') === active;
     a.classList.toggle('active', on);
-    // [v2.0.6] aria-selected rides the same toggle (the a11y pass —
-    // role=tab + aria-selected ship server-side in base.html).
-    a.setAttribute('aria-selected', on ? 'true' : 'false');
     if (on) {
       a.setAttribute('aria-current', 'page');
       titleFor = a.getAttribute('data-title') || '';
@@ -271,16 +273,8 @@ function syncMainTabs() {
       a.removeAttribute('aria-current');
     }
   });
-  // [v2.2.1.6] THE LEFT DRAWER — the ☰ Menu's links follow the same
-  // active state (one URL → one highlighted page everywhere; the
-  // drawer is part of the shell, never re-rendered by the swaps).
-  var dlinks = document.querySelectorAll('.left-drawer-link');
-  Array.prototype.forEach.call(dlinks, function(a) {
-    a.classList.toggle('active',
-                       a.getAttribute('data-tab') === active);
-  });
-  // The page's <title> rides the tab (the swapped fragment carries no
-  // <title>; htmx doesn't touch it for non-boosted swaps).
+  // The page's <title> rides the active page (the swapped fragment
+  // carries no <title>; htmx doesn't touch it for non-boosted swaps).
   if (titleFor) document.title = titleFor;
 }
 
@@ -294,8 +288,11 @@ function initMainTabs() {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (ev.altKey && !ev.ctrlKey && !ev.metaKey &&
         ev.key >= '1' && ev.key <= '9') {
-      var tabs = document.querySelectorAll('.main-tabs .main-tab');
-      var t = tabs[parseInt(ev.key, 10) - 1];
+      // [v2.2.1.7] Alt+1..9 ride the DRAWER's links now (the header's
+      // tab bar left; the drawer links are anchors — .click() swaps
+      // the content even while the drawer is closed).
+      var dlinks = document.querySelectorAll('.left-drawer-link');
+      var t = dlinks[parseInt(ev.key, 10) - 1];
       if (t) { ev.preventDefault(); t.click(); }
     } else if (ev.key === '/' && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
       var inp = document.querySelector('.search-box input');
@@ -2128,7 +2125,11 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
     title = 'Resultado Anual — ' + ((annualPeriods[0] || {}).period || '—');
   }
   html += '<div class="preco-grid">';
-  html += '<div class="reg-table"><div class="reg-title">' + title + '</div><table class="price-table">';
+  html += '<div class="reg-table"><div class="reg-title">' + title + '</div>' +
+    '<table class="price-table"><thead><tr><th>Indicador</th>' +
+    '<th class="th-num">Valor</th>' +
+    '<th class="th-num" title="Variação vs o mesmo período um ano antes (Δ 1A — a janela TTM de 12 meses atrás)">Δ 1A</th>' +
+    '</tr></thead><tbody>';
   html += finRowDelta('Receita Líquida', m.receita_liquida, prevM.receita_liquida);
   html += finRowDelta('Lucro Bruto', m.lucro_bruto, prevM.lucro_bruto);
   html += finRowDelta('EBIT', m.ebit, prevM.ebit);
@@ -2143,7 +2144,7 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
       : 'EBITDA',
     m.ebitda, prevM.ebitda);
   html += finRowDelta('Lucro Líquido', m.lucro_liquido, prevM.lucro_liquido);
-  html += '</table></div>';
+  html += '</tbody></table></div>';
   // [v2.2.1.5] THE 3-DATA-COLUMN MARGINS TABLE (the user's ask: the
   // "50,60% · 31,83% +18,8 p.p." pile-up becomes one cell per column —
   // Valor · Mediana do setor · Δ vs mediana). The value keeps the
@@ -2160,30 +2161,45 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
     valEsc((sectorMedians && sectorMedians.sector) || '') +
     ' na mesma métrica (a leitura do Comparação)">Setor</th>' +
     '<th title="Valor − mediana do setor, em pontos percentuais">Δ</th></tr></thead><tbody>';
+  // [v2.2.1.7] THE MARGINS LADDER ORDER (the user's ask): Bruta →
+  // Líquida → Operacional (EBIT) → EBITDA (the DRE's own cascade,
+  // gross first, the shareholder's bottom line second).
   html += finRowPct3('Margem Bruta', r.marg_bruta, mchips.marg_bruta, _med, 'Marg. Bruta', _hasBench);
-  html += finRowPct3('Margem EBITDA', r.marg_ebitda, mchips.marg_ebitda, _med, 'Marg. EBITDA', _hasBench);
-  html += finRowPct3('Margem Operacional (EBIT)', r.marg_ebit, mchips.marg_ebit, _med, 'Marg. EBIT', _hasBench);
   html += finRowPct3('Margem Líquida', r.marg_liquida, mchips.marg_liquida, _med, 'Marg. Líquida', _hasBench);
+  html += finRowPct3('Margem Operacional (EBIT)', r.marg_ebit, mchips.marg_ebit, _med, 'Marg. EBIT', _hasBench);
+  html += finRowPct3('Margem EBITDA', r.marg_ebitda, mchips.marg_ebitda, _med, 'Marg. EBITDA', _hasBench);
   html += finRowPct3('ROE', r.roe, mchips.roe, _med, 'ROE', _hasBench);
   html += finRowPct3('ROA', r.roa, mchips.roa, _med, 'ROA', _hasBench);
   html += finRowPct3('ROIC', data.roic, mchips.roic, _med, null, _hasBench);
   html += '</tbody></table></div>';
   // [v1.7.1 fix1] Balanço: Δ column now real — latest TTM (4-quarter average
   // snapshot) vs TTM one year ago, same semantics as the Resultado table.
-  html += '<div class="reg-table"><div class="reg-title">Balanço Patrimonial</div><table class="price-table">';
+  // [v2.2.1.7] the header row (the same Indicador · Valor · Δ 1A the
+  // Resultado and Margens tables wear — the user's consistency ask).
+  html += '<div class="reg-table"><div class="reg-title">Balanço Patrimonial</div>' +
+    '<table class="price-table"><thead><tr><th>Indicador</th>' +
+    '<th class="th-num">Valor</th>' +
+    '<th class="th-num" title="Variação vs o mesmo período um ano antes (Δ 1A)">Δ 1A</th>' +
+    '</tr></thead><tbody>';
   html += finRowDelta('Ativo Total', m.ativo_total, prevM.ativo_total);
   html += finRowDelta('Caixa e Equivalentes', m.caixa, prevM.caixa);
   html += finRowDelta('Dívida Bruta', m.divida_bruta, prevM.divida_bruta);
   html += finRowDelta('Dívida Líquida', numSub(m.divida_bruta, m.caixa), numSub(prevM.divida_bruta, prevM.caixa));
   html += finRowDelta('Patrimônio Líquido', m.patrimonio_liquido, prevM.patrimonio_liquido);
-  html += '</table></div>';
+  html += '</tbody></table></div>';
   // [v1.7.1 fix1] Fluxo de Caixa: same Δ 1A treatment as Resultado/Balanço
   // (was a hardcoded "—" placeholder column).
-  html += '<div class="reg-table"><div class="reg-title">Fluxo de Caixa ' + (isTTM ? '(TTM)' : '') + '</div><table class="price-table">';
+  // [v2.2.1.7] the header row (the same Indicador · Valor · Δ 1A the
+  // others wear).
+  html += '<div class="reg-table"><div class="reg-title">Fluxo de Caixa ' + (isTTM ? '(TTM)' : '') + '</div>' +
+    '<table class="price-table"><thead><tr><th>Indicador</th>' +
+    '<th class="th-num">Valor</th>' +
+    '<th class="th-num" title="Variação vs o mesmo período um ano antes (Δ 1A)">Δ 1A</th>' +
+    '</tr></thead><tbody>';
   html += finRowDelta('FCO (Operacional)', m.fco, prevM.fco);
   html += finRowDelta('FCI (Investimento)', m.fci, prevM.fci);
   html += finRowDelta('FCF (FCO+FCI)', numAdd(m.fco, m.fci), numAdd(prevM.fco, prevM.fci));
-  html += '</table></div>';
+  html += '</tbody></table></div>';
   html += '</div>';
 
   // ── Section 1.5: Conversão da Receita em Lucro (DRE waterfall) ──
@@ -2364,10 +2380,16 @@ function renderFinTrajetoria(tab, ticker, data) {
 
 // [v2.2.1.5] the one re-render pass the master switch owns — every
 // chart, table and title on the Trajetória subtab follows the mode.
+// [v2.2.1.7] THE TABLES GRID FOLLOWS TOO: trimestral mode stacks the
+// two tables (the 20-quarter reads are too wide for a half column)
+// with Tendência FIRST (the user's ask); anual keeps the side-by-side
+// pair (Alocação + Tendência — the v2.2.1.6 layout).
 function renderFinTrajMode(tab) {
   var st = tab._finPeriod; if (!st) return;
   var anual = st.mode === 'anual';
   syncFinPeriodPills(tab);
+  var _tablesGrid = tab.querySelector('.fin-tables-grid');
+  if (_tablesGrid) _tablesGrid.setAttribute('data-fp-mode', st.mode);
   renderFinTrajChart(tab);
   renderFinRatiosChart(tab, tab._finRatioGroup || 'rent');
   renderFinFcoLucroChart(tab);

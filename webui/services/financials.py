@@ -136,9 +136,31 @@ class FinancialsService:
     # the Trajetória subtab never pays for the TTM/red-flags it
     # doesn't render.
     _OVERVIEW_VIEWS = {"full", "main", "trajetoria", "risco"}
+    # [v2.2.1.7] ns bumps: traj_v1 → v2 (the quarterly series grew 8 →
+    # 20 periods — cached v1 rows would render 8) and risco_v1 → v2
+    # (the ratios dict is SCOPED now — only the metrics the pane
+    # renders, not the 79-walk's full set; a v1 row is a superset but
+    # the new contract is the scoped one).
     _NS_OVERVIEW_MAIN = "financials_overview_main_v1"
-    _NS_OVERVIEW_TRAJ = "financials_overview_traj_v1"
-    _NS_OVERVIEW_RISCO = "financials_overview_risco_v1"
+    _NS_OVERVIEW_TRAJ = "financials_overview_traj_v2"
+    _NS_OVERVIEW_RISCO = "financials_overview_risco_v2"
+    # [v2.2.1.7] THE RISCO METRIC MANIFEST (the user's "not having to
+    # compute all 79" ask + PERF-A/B's picks): the Risco & Retorno pane
+    # renders SEVEN registry numbers (app.js renderFinRiscoRetorno) —
+    # WACC's official title read, the DuPont trio (margem líquida ·
+    # giro · alavancagem), the dupont product, altman_z — plus roic
+    # (the chips section's own single read). The full 79-metric walk
+    # cost minutes on a full COTAHIST for numbers the pane throws
+    # away; ``only=`` scopes the walk to exactly these (each still the
+    # engine-cached ratio_fn the walk itself rides). The ``full`` view
+    # keeps the whole walk (the legacy one-payload contract).
+    _RISCO_METRICS = ("wacc", "net_margin", "asset_turnover",
+                      "financial_leverage", "dupont", "altman_z")
+    # [v2.2.1.7] THE TRIMESTRAL DEPTH (the user's ask: the Trajetória
+    # subtab's Trimestral mode shows 20 periods): the trajetória view's
+    # quarterly read ships 20 quarters (5 years); every OTHER consumer
+    # keeps the 8-quarter default (main trims to 1, full keeps 8).
+    _QUARTERLY_PERIODS_TRAJ = 20
     # [v2.0.14] The Red Flags subtab's own namespace (the full-detail
     # payload — its own cache so the subtab never recomputes the
     # 1-SQL-pass after the first visit).
@@ -180,13 +202,25 @@ class FinancialsService:
     class _PinnedLock:
         """A handed-out lock + its unpin (the waiter count drops when
         the `with` releases — the sweep can only reclaim a key whose
-        every hand-out has returned AND whose lock is unheld)."""
+        every hand-out has returned AND whose lock is unheld).
 
-        __slots__ = ("_lk", "_unpin")
+        [v2.2.1.7] THE DISCARDED-WRAPPER NET (the reviews' hardening
+        pick — openai: "a wrapper abandoned without entering never
+        unpins"; deepseek #3): a caller that discards the wrapper
+        without a `with` leaked its hand-out pin forever (registry
+        growth only, never a deadlock — production always `with`s).
+        ``__del__`` now unpins a wrapper that was NEVER entered (the
+        CPython refcount makes that immediate; the try/except guards
+        interpreter-shutdown ordering). An entered-and-exited wrapper
+        carries ``_entered`` and never double-unpins.
+        """
+
+        __slots__ = ("_lk", "_unpin", "_entered")
 
         def __init__(self, lk: "threading.Lock", unpin) -> None:
             self._lk = lk
             self._unpin = unpin
+            self._entered = False
 
         def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
             return self._lk.acquire(blocking, timeout)  # type: ignore[arg-type]
@@ -198,14 +232,23 @@ class FinancialsService:
             return self._lk.locked()
 
         def __enter__(self) -> "FinancialsService._PinnedLock":
+            self._entered = True
             self._lk.acquire()
             return self
 
         def __exit__(self, *exc: object) -> None:
+            self._entered = True
             try:
                 self._lk.release()
             finally:
                 self._unpin()
+
+        def __del__(self) -> None:
+            if not self._entered:
+                try:
+                    self._unpin()
+                except Exception:
+                    pass
 
     @classmethod
     def _build_lock(cls, tk: str) -> "FinancialsService._PinnedLock":
@@ -245,6 +288,23 @@ class FinancialsService:
         try:
             from data_sources import _cache as _dc
             return _dc.webui_fingerprint(tk)
+        except Exception:
+            return None
+
+    # [v2.2.1.7] THE STATEMENTS-ONLY FINGERPRINT (PERF-B's fix 1 — the
+    # 180s reload's structural root): the composite embeds
+    # cot:MAX(refdate), so EVERY daily COTAHIST sync invalidated EVERY
+    # payload — including the ones that are 100% statement-derived.
+    # The MAIN view's whole payload (TTM tables · margins chips · ROIC
+    # single read) derives from DFP/ITR/FRE only: it now caches on
+    # the statements side alone and survives a quotes sync (the
+    # risco/full views keep the full composite — they read prices).
+    @staticmethod
+    def _fingerprint_statements(tk: str) -> str | None:
+        try:
+            from data_sources import _cache as _dc
+            fp = _dc.webui_fingerprint_statements(tk)
+            return fp or _dc.webui_fingerprint(tk)
         except Exception:
             return None
 
@@ -295,9 +355,14 @@ class FinancialsService:
         ns = {"full": self._NS_OVERVIEW, "main": self._NS_OVERVIEW_MAIN,
               "trajetoria": self._NS_OVERVIEW_TRAJ,
               "risco": self._NS_OVERVIEW_RISCO}[view]
+        # [v2.2.1.7] main caches on the STATEMENTS-ONLY fingerprint (its
+        # whole payload is DFP/ITR/FRE-derived — see
+        # _fingerprint_statements; a quotes sync no longer rebuilds the
+        # landing subtab). Every other view keeps the full composite.
+        fp = (self._fingerprint_statements(tk) if view == "main"
+              else self._fingerprint(tk))
 
         # ── [v1.26.1] payload cache ──
-        fp = self._fingerprint(tk)
         if fp:
             try:
                 from data_sources import _cache as _dc
@@ -313,6 +378,8 @@ class FinancialsService:
         # [WebUI v2.2.1.4] single-flight — see _BUILD_LOCKS. Late
         # arrivals re-check the payload cache once the builder's
         # set_webui_payload lands; a build error degrades to building.
+        import time as _time
+        _t0 = _time.perf_counter()
         with self._build_lock(tk + ":" + view):
             if fp:
                 try:
@@ -333,6 +400,13 @@ class FinancialsService:
                     _dc.set_webui_payload(ns, tk, fp, result)
                 except Exception:
                     pass
+        # [v2.2.1.7] THE BUILD TIMING LINE — one line per build (the
+        # user's 180s loads become diagnosable from the server log:
+        # which view, which ticker, how long the build took; a cached
+        # load never prints). Section-level detail stays behind
+        # AGENT_VERBOSE_FINANCIALS (the ratios walk's own gate).
+        print(f"[webui] financials.overview({tk},{view}) built in "
+              f"{_time.perf_counter() - _t0:.1f}s", file=sys.stderr)
         return result
 
     def _build_overview(self, tk: str, view: str = "full") -> dict[str, Any]:
@@ -356,8 +430,16 @@ class FinancialsService:
         # only the LATEST annual period + the LATEST standalone quarter
         # — the main subtab trims both series to 1 period each (the
         # Trajetória subtab owns the full 10y/8q reads).
+        # [v2.2.1.7] THE TRIMESTRAL DEPTH: the Trajetória subtab asks 20
+        # quarters now (the user's ask — five years of Tendência); the
+        # full view keeps the 8-quarter default.
         annual_periods = 1 if view == "main" else _ANNUAL_PERIODS
-        quarterly_periods = 1 if view == "main" else _QUARTERLY_PERIODS
+        if view == "main":
+            quarterly_periods = 1
+        elif view == "trajetoria":
+            quarterly_periods = self._QUARTERLY_PERIODS_TRAJ
+        else:
+            quarterly_periods = _QUARTERLY_PERIODS
 
         # ── 1. Latest TTM (real trailing twelve months) ──
         # The ttm mode returns periods OLDEST-FIRST; the last entry is the
@@ -401,16 +483,40 @@ class FinancialsService:
         if sec["quarterly"]:
             try:
                 from skills.cvm.financials.modes.quarterly import quarterly
-                quarterly_data = quarterly(company=tk, periods=quarterly_periods)
+                # [v2.2.1.7] include_ttm=False — the WebUI reads only
+                # ``periods`` from this response (its own ttm section
+                # rides the TTM mode above); the response's own 8-
+                # engine ttm chain was computed and discarded on every
+                # build (PERF-B's fix 2 — the same skip the TTM mode
+                # itself and the comparison keeps opting out of).
+                quarterly_data = quarterly(
+                    company=tk, periods=quarterly_periods,
+                    include_ttm=False)
                 result["quarterly"] = quarterly_data if quarterly_data.get("status") == "ok" else None
             except Exception as e:
                 result["quarterly"] = None
                 result["quarterly_error"] = str(e)
 
         # ── 4. Ratios (WACC / DuPont / Altman — point-in-time) ──
+        # [v2.2.1.7] THE SCOPED WALK (the user's "not having to compute
+        # all 79" ask): the RISCO view's pane renders six registry
+        # numbers — the walk now asks for exactly those (``only=`` —
+        # the registry's own engine-cached ratio_fns, the same cache the
+        # full walk rides). The FULL view keeps the 79-metric walk (the
+        # legacy one-payload contract — the generic /sections/ adapter's
+        # consumers and the comparador still ride it).
         if sec["ratios"]:
             try:
-                ratios = _company.ratios(tk)
+                from datetime import date as _date
+                from skills._base import engine_cache_scope
+                from skills.cvm.calculations._registry import (
+                    compute_all_ratios as _car,
+                )
+                today = _date.today().isoformat()
+                with engine_cache_scope():
+                    ratios = _car(tk, today,
+                                  only=self._RISCO_METRICS) \
+                        if view == "risco" else _car(tk, today)
                 result["ratios"] = ratios if "_error" not in ratios else None
             except Exception as e:
                 result["ratios"] = None
@@ -668,11 +774,14 @@ class FinancialsService:
         line read only the CURRENT symbol, so a 2025 rename showed a
         2025-only line over 10 years of bars. The identity source the
         app already trusts — bridge.db's ticker_map (cd_cvm + CNPJ,
-        one row per ticker ever resolved) — answers the siblings: every
-        OTHER ticker carrying the same cd_cvm (or CNPJ when the code is
-        empty) is the same company. Ordered longest-history-first is
-        left to the caller (each sibling is tried for the MISSING
-        years only, newest sibling wins by order).
+        one row per ticker ever resolved) — answers the siblings.
+
+        [v2.2.1.7] THE MUTUALLY-EXCLUSIVE IDENTITY (openai's finding:
+        the old loop matched cd_cvm AND cnpj when both exist — a CNPJ
+        match could pull tickers with a DIFFERENT cd_cvm, an unrelated
+        historical series): cd_cvm when present, CNPJ only as the
+        fallback when the code is empty — the one identity rule the
+        docstring always claimed.
         """
         try:
             from data_sources.cvm._db import cvm_db_path
@@ -692,17 +801,21 @@ class FinancialsService:
                     return []
                 cd_cvm, cnpj = (str(row[0] or "").strip(),
                                 str(row[1] or "").strip())
+                # [v2.2.1.7] ONE key — cd_cvm first, CNPJ only when the
+                # code is empty (never both).
+                key = "cd_cvm" if cd_cvm else ("cnpj" if cnpj else "")
+                if not key:
+                    return []
+                cand = cd_cvm or cnpj
                 sibs: list[str] = []
-                for cand, key in ((cd_cvm, "cd_cvm"), (cnpj, "cnpj")):
-                    if not cand:
-                        continue
-                    for r in conn.execute(
-                        f"SELECT ticker FROM ticker_map"
-                        f" WHERE {key} = ? AND ticker != ?",
-                        (cand, tk)).fetchall():
-                        s = str(r[0] or "").strip().upper()
-                        if s and s not in sibs:
-                            sibs.append(s)
+                for r in conn.execute(
+                    f"SELECT ticker FROM ticker_map"
+                    f" WHERE {key} = ? AND ticker != ?"
+                    f" ORDER BY ticker",
+                    (cand, tk)).fetchall():
+                    s = str(r[0] or "").strip().upper()
+                    if s and s not in sibs:
+                        sibs.append(s)
                 return sibs
             finally:
                 conn.close()
@@ -725,6 +838,18 @@ class FinancialsService:
         line spans the bars' whole range. A year with NO price under
         any of the company's tickers stays honestly absent (the line
         breaks — spanGaps is off for a reason).
+
+        [v2.2.1.7] DETERMINISTIC SELECTION (openai's finding: the old
+        fill took the FIRST sibling that covered a missing year — the
+        SQLite return order decided which series won, not the closest
+        year-end date). The walk now keeps the (date, close) pair per
+        year across the current ticker and every eligible sibling and
+        picks the LATEST date in each still-missing year — the current
+        ticker's own years always won already (they were never
+        missing) and stay untouched. The sibling read is CAPPED at 2
+        symbols (PERF-B's fence — a many-alias company paid one 10y
+        price_series per alias; two covers renames + old class codes,
+        the fill's own cases).
         """
         try:
             periods = (annual_result or {}).get("periods") or []
@@ -733,27 +858,40 @@ class FinancialsService:
                 return {}
             from skills.cvm.calculations.engines.price import price_series
             d_from, d_to = f"{min(years)}-01-01", f"{max(years)}-12-31"
-            series = price_series(ticker, d_from, d_to)
-            by_year: dict[str, float] = {}
-            for point in series or []:
+            # per year: (date, close) — the LAST point per year wins
+            # (the series arrives oldest-first, so a later row is a
+            # later trading date inside the same year).
+            best: dict[str, tuple[str, float]] = {}
+            series = price_series(ticker, d_from, d_to) or []
+            for point in series:
                 d = point.get("date") or ""
                 if len(d) >= 4 and point.get("close") is not None:
-                    by_year[d[:4]] = float(point["close"])
-            out = {y: by_year[y] for y in years if y in by_year}
-            missing = [y for y in years if y not in by_year]
+                    best[d[:4]] = (d, float(point["close"]))
+            out = {y: best[y][1] for y in years if y in best}
+            missing = [y for y in years if y not in best]
             if missing:
-                for sib in cls._company_sibling_tickers(ticker):
+                # [v2.2.1.7] no early break: the BEST date across
+                # siblings requires visiting them all (the [:2] cap
+                # already bounds the cost — the old break-after-first-
+                # complete-fill stopped at whichever sibling SQLite
+                # returned first).
+                for sib in cls._company_sibling_tickers(ticker)[:2]:
                     s2 = price_series(sib, d_from, d_to) or []
-                    by2: dict[str, float] = {}
                     for point in s2:
                         d = point.get("date") or ""
                         if len(d) >= 4 and point.get("close") is not None:
-                            by2[d[:4]] = float(point["close"])
+                            y = d[:4]
+                            if y in missing and y not in best:
+                                best[y] = (d, float(point["close"]))
+                            elif (y in best and y in missing
+                                  and d > best[y][0]):
+                                best[y] = (d, float(point["close"]))
                     for y in missing:
-                        if y in by2 and y not in out:
-                            out[y] = by2[y]
-                    if all(y in out for y in years):
-                        break
+                        # overwrite, not first-wins: a later sibling
+                        # with a LATER date in the same year improves
+                        # the read (best[y] already carries the max).
+                        if y in best:
+                            out[y] = best[y][1]
             return out
         except Exception:
             return {}

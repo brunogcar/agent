@@ -76,19 +76,35 @@ TABS: list[dict[str, str]] = [
 _TABS_BY_ID: dict[str, dict[str, str]] = {t["id"]: t for t in TABS}
 
 # [v2.2.1.6] THE LEFT DRAWER — the ☰ Menu button's own six (the
-# primary pages, fixed — the drawer is the always-there shortcut, not
-# a second configurable bar; sync/settings stay panel/URL-only).
+# primary pages). [v2.2.1.7] THE TAB BAR RETIRED (the user's ask: the
+# drawer IS the primary navigation) — the ``ui.tabs`` setting now
+# drives the DRAWER (order + visibility), so the Interface > Abas
+# setting keeps its meaning one surface down.
 DRAWER_TAB_IDS: list[str] = [
     "dashboard", "carteira", "mercado", "ticker", "macro", "tools",
 ]
 
 
-def drawer_tabs(active_tab: str) -> list[dict[str, str]]:
-    """Render-ready tabs for the ☰ left drawer (the six primary pages
-    with the active flag; see DRAWER_TAB_IDS — the user's ask: the
-    hamburger opens one sidebar with the whole app in it)."""
+def drawer_tabs(active_tab: str,
+                configured: list[str] | None = None) -> list[dict[str, str]]:
+    """Render-ready tabs for the ☰ left drawer.
+
+    [v2.2.1.7] ``configured`` is the ``ui.tabs`` setting (ids, in
+    order) — the tab bar that setting used to drive left the header
+    this round, so the drawer carries it now: the order/visibility
+    the user set keeps working, one surface down. Unknown ids drop
+    (a typo must not render a dead link); a missing/emptied list
+    falls back to the fixed six (DRAWER_TAB_IDS — hiding every page
+    is not a state the shell supports). ``sync/settings`` stay
+    reachable by URL/panel regardless (the drawer's own default
+    never lists them, but a stored ui.tabs that names them renders
+    them — the nav_tabs contract, kept).
+    """
+    ids = [i for i in (configured or []) if i in _TABS_BY_ID]
+    if not ids:
+        ids = DRAWER_TAB_IDS
     out: list[dict] = []
-    for tid in DRAWER_TAB_IDS:
+    for tid in ids:
         t = dict(_TABS_BY_ID[tid])
         t["active"] = tid == active_tab
         out.append(t)

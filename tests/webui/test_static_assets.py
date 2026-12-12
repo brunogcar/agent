@@ -218,8 +218,10 @@ def test_css_and_asset_versions():
     # EXTRA-TICKER-FAMILY + SIM-PER-ACCOUNT + REVIEW-6 round.
     # [v2.2.1.3] v=164 (JS) · v=167 (CSS) — the WATCH-ON-CARTEIRA +
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
-    assert "app.js?v=167" in _BASE
-    assert "app.css?v=170" in _BASE
+    # [v2.2.1.7] v=168 (JS) · v=171 (CSS) — the TAB-BAR-RETIRE +
+    # CART-PILL-UNIFY + SCOPED-RISCO round.
+    assert "app.js?v=168" in _BASE
+    assert "app.css?v=171" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -365,7 +367,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=167" in base and "app.css?v=170" in base
+    assert "app.js?v=168" in base and "app.css?v=171" in base
     assert "v1.28.6" in base
 
 
@@ -760,7 +762,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=167" in base and "app.css?v=170" in base
+    assert "app.js?v=168" in base and "app.css?v=171" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1244,14 +1246,23 @@ def test_manage_modal_drag_and_drop():
 # ── 5. The a11y tablists ─────────────────────────────────────────────────────
 
 def test_main_tabs_tablist_roles(client):
-    """The main tab bar is a real tablist server-side: role=tablist on
-    the nav, role=tab + aria-selected on every link."""
+    """[v2.2.1.7] THE TAB BAR RETIRED (the user's ask: the ☰ Menu
+    drawer IS the primary navigation — the header's second bar said
+    the same six pages twice). The shell now renders: NO .main-tabs
+    nav, the drawer's own .left-drawer-nav with the six primary links
+    (the active one server-flagged with .active + aria-current), and
+    the drawer links carry data-title (syncMainTabs' <title> source —
+    the attribute the retired .main-tab used to wear)."""
     r = client.get("/webui/")
     assert r.status_code == 200
-    assert '<nav class="main-tabs" role="tablist"' in r.text
-    assert 'role="tab"' in r.text
-    assert 'aria-selected="true"' in r.text
-    assert 'aria-selected="false"' in r.text
+    # the bar is GONE (no second row of the same six pages)
+    assert '<nav class="main-tabs"' not in r.text
+    assert 'class="main-tab' not in r.text
+    # the drawer carries the navigation
+    assert '<nav class="left-drawer-nav"' in r.text
+    assert 'class="left-drawer-link active"' in r.text
+    assert 'aria-current="page"' in r.text
+    assert 'data-title="' in r.text
 
 
 def test_company_tabs_tablist_roles(client):
@@ -1296,8 +1307,8 @@ def test_static_version_bumped():
     EXTRA-CHARTS round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.3] css rides v=167
-    assert "app.css?v=170" in base
-    assert "app.js?v=167" in base
+    assert "app.css?v=171" in base
+    assert "app.js?v=168" in base
     assert "?v=102" not in base
 
 
@@ -1927,8 +1938,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=170' in base
-    assert 'app.js?v=167' in base
+    assert 'app.css?v=171' in base
+    assert 'app.js?v=168' in base
 
 
 
@@ -2359,15 +2370,32 @@ class TestV2206StaticPins:
         assert "⚙️ {{ t('nav.panel') }}" in self.BASE
 
     def test_the_theme_and_language_selected_state(self):
-        # the dropdowns mark the ACTIVE entry like the accent always did
-        assert ("{% if th.id == theme %} is-selected{% endif %}"
-                in self.BASE)
-        assert ("{% if th.id == theme %} ✓{% endif %}" in self.BASE)
-        assert "dropdown-item{% if locale == 'pt-BR' %} is-selected" \
-            in self.BASE
-        # the lang button shows the emote ONLY
-        assert '>🌐</button>' in self.BASE
-        assert '.dropdown-item.is-selected' in self.CSS
+        """[v2.2.1.7] THE 🎨/🌐 SWITCHERS LEFT THE TOPBAR
+        (the user's ask: they live in ⚙️ Configurações → 🛠️ Global
+        → Interface now). The header carries neither button; the
+        settings SCHEMA owns the three cookie-backed entries
+        (ui.theme · ui.accent · ui.locale — the theme options read
+        the actual theme registry, so a dropped-in theme joins the
+        list with no schema edit)."""
+        # the header buttons are GONE
+        assert '>🎨</button>' not in self.BASE
+        assert '>🌐</button>' not in self.BASE
+        assert 'class="theme-switcher"' not in self.BASE
+        assert 'class="lang-switcher"' not in self.BASE
+        # the settings schema carries the three (Interface section)
+        from webui.services.settings import SCHEMA as _SCHEMA
+        by_key = {s["key"]: s for s in _SCHEMA}
+        for k in ("ui.theme", "ui.accent", "ui.locale"):
+            assert k in by_key, f"{k} missing from the schema"
+            assert by_key[k]["section"] == "Interface", (
+                f"{k} must live in the Interface section")
+        # no section named Aparência anymore (the entries moved up)
+        assert "Aparência" not in {s["section"] for s in _SCHEMA}
+        # the theme options read the real registry (dark + light ship)
+        assert {o["value"] for o in by_key["ui.theme"]["options"]} == {
+            "dark", "light"}
+        # the ⚙️ panel door stays (the settings' only surface)
+        assert 'id="sidepanel-toggle"' in self.BASE
 
     def test_the_gerenciar_tabs_and_icons(self):
         # the 🔧 icon: [v2.2.0.9] the header button is RETIRED (the
@@ -3681,14 +3709,17 @@ class TestTheV2216Round:
         icon with brazilian flag and finance; when click on this it
         goes to painel': the SVG mark (green field · yellow rhombus ·
         blue globe · the rising quote line) + the name + the HTMX
-        link to /webui."""
+        link to /webui. [v2.2.1.7] the rename round: BrFin → BraFin
+        (the user's ask) — every surface reads BraFin."""
         assert 'class="brand-logo"' in self.BASE
         assert '#009c3b' in self.BASE and '#ffdf00' in self.BASE
         assert '#002776' in self.BASE
-        assert "<span class=\"brand-title\">BrFin</span>" in self.BASE
+        assert "<span class=\"brand-title\">BraFin</span>" in self.BASE
         assert ">WebUI</span>" not in self.BASE
+        assert "BrFin" not in self.BASE  # the rename is total
         # the brand link rides the shell's own HTMX contract → Painel
         assert ('<a class="topbar-brand" href="/webui"' in self.BASE)
+        assert 'title="BraFin — 🏠 Painel"' in self.BASE
 
     def test_the_left_drawer(self):
         """The user's ask — 'before logo + Brfin add emote and text

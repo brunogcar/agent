@@ -430,19 +430,37 @@ def wacc_components_latest(company: str, max_back_days: int = 14) -> dict | None
     #    only fail the same way — COE is None on all of them). The
     #    walk now takes the COE HISTORY's own dates first (the dates a
     #    row can actually qualify on), then the rest of the union.
+    #
+    #    [v2.2.1.7] TWO REVIEW FIXES (openai: the coe_history read ran
+    #    TWICE — once for coe_dates, once for the union; deepseek #5:
+    #    coe_dates included the axis's None-COE dates, so the "first"
+    #    segment was dates that can only fail):
+    #    a) coe_history is read ONCE and the result feeds both sets;
+    #    b) coe_dates carries ONLY the dates the COE history actually
+    #       COMPUTED (coe non-None — the dates a row can qualify on).
+    #       A stale-beta company (no computable COE in the 120d window
+    #       on the history's axis) falls through to the union — its
+    #       per-date coe_at reads may still resolve older betas, so
+    #       skipping the union outright (deepseek's proposal) would
+    #       break that case; the QUALIFYING dates first still stops the
+    #       walk on the first try for every healthy name.
     candidates: set[str] = set()
     coe_dates: set[str] = set()
     date_to = today.isoformat()
     date_from = (today - _td(days=120)).isoformat()
     try:
-        for entry in coe_history(company, date_from, date_to) or []:
-            d = (entry or {}).get("date")
-            if d:
-                coe_dates.add(str(d))
+        coe_rows = coe_history(company, date_from, date_to) or []
     except Exception:
-        pass
+        coe_rows = []
+    for entry in coe_rows:
+        d = (entry or {}).get("date")
+        if not d:
+            continue
+        d = str(d)
+        candidates.add(d)
+        if (entry or {}).get("coe") is not None:
+            coe_dates.add(d)
     for reader in (
-        lambda: coe_history(company, date_from, date_to),
         lambda: price_series(company, date_from, date_to),
     ):
         try:
@@ -472,12 +490,18 @@ def wacc_components_latest(company: str, max_back_days: int = 14) -> dict | None
     except Exception:
         pass
 
+    # [v2.2.1.7] THE SHARED ENGINE SCOPE — the walk's per-date
+    # wacc_components_at calls share one engine_cache_scope (the same
+    # series fetches underneath COE/price/debt/tax are (company,
+    # window)-shaped, and the scope is the registry's own contract).
+    from skills._base import engine_cache_scope
     if candidates or coe_dates:
-        for d in (sorted(coe_dates, reverse=True)
-                  + sorted(candidates - coe_dates, reverse=True)):
-            row = wacc_components_at(company, d)
-            if row.get("coe") is not None or row.get("wacc") is not None:
-                return row
+        with engine_cache_scope():
+            for d in (sorted(coe_dates, reverse=True)
+                      + sorted(candidates - coe_dates, reverse=True)):
+                row = wacc_components_at(company, d)
+                if row.get("coe") is not None or row.get("wacc") is not None:
+                    return row
         return None
 
     # 2) degenerate fallback — no candidate dates at all: a short

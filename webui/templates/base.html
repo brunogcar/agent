@@ -747,7 +747,7 @@ options opening tabs" round):
      #sp-sec-tx — the sections carry the id, not a same-named class,
      so the original class rule never matched and the footers never
      stuck). #}
-  <link rel="stylesheet" href="/static/css/app.css?v=170">
+  <link rel="stylesheet" href="/static/css/app.css?v=171">
 </head>
 <body>
   <div class="app-shell">
@@ -776,16 +776,16 @@ options opening tabs" round):
             <span aria-hidden="true">☰</span><span class="drawer-toggle-label">Menu</span>
           </button>
         </div>
-        {# [v2.2.1.6] THE BRFIN BRAND — the old "📊 WebUI" became
-           BrFin: a Brazilian-flag + finance mark (the green field, the
-           yellow rhombus and the blue globe carrying a rising white
-           quote line) + the name; clicking it goes to the 🏠 Painel
-           (the app's home — the same HTMX swap the tab bar rides, no
-           full reload). #}
+        {# [v2.2.1.6] THE BRAND — the old "📊 WebUI" became a mark and
+           [v2.2.1.7] named it BraFin: a Brazilian-flag + finance mark (the
+           green field, the yellow rhombus and the blue globe carrying
+           a rising white quote line) + the name; clicking it goes to
+           the 🏠 Painel (the app's home — the same HTMX swap the
+           drawer links ride, no full reload). #}
         <a class="topbar-brand" href="/webui"
            hx-get="/webui" hx-select="#content" hx-target="#content"
            hx-swap="outerHTML show:window:top" hx-push-url="true"
-           title="BrFin — 🏠 Painel" aria-label="BrFin — voltar ao Painel">
+           title="BraFin — 🏠 Painel" aria-label="BraFin — voltar ao Painel">
           <svg class="brand-logo" width="26" height="26" viewBox="0 0 26 26"
                role="img" aria-hidden="true"
                focusable="false">
@@ -799,7 +799,7 @@ options opening tabs" round):
                   stroke="#ffffff" stroke-width="1.5" fill="none"
                   stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
-          <span class="brand-title">BrFin</span>
+          <span class="brand-title">BraFin</span>
         </a>
         <div class="search-box">
           <input type="text"
@@ -813,51 +813,11 @@ options opening tabs" round):
           <div id="search-results" class="search-results"></div>
         </div>
         <div class="topbar-actions">
-          {# Theme toggle — button sets the cookie + reloads (charts sample
-             colors at render time, so a live switch would leave them with
-             the old palette). [v1.5] was <a href="?theme="> — dead param.
-             [v2.0.9] The ACCENT entries join the dropdown — the color of
-             the chrome (títulos de seção, abas ativas, links, focos),
-             cookie-backed exactly like the theme (the v2.0.7 feature
-             the user couldn't find: it only lived in Configurações). #}
-          <div class="theme-switcher" x-data="{ open: false }">
-            <button @click="open = !open" class="icon-btn" aria-label="Trocar tema">🎨</button>
-            <div x-show="open" class="dropdown" @click.outside="open = false">
-              {# [v2.2.0.6] the ACTIVE theme highlights exactly like the
-                 accent below (the tab-selected look + ✓) — the user's
-                 ask: “Cor de destaque displays which one is selected
-                 with V as thick, theme isnt”. #}
-              {% for th in themes %}
-              <button class="dropdown-item{% if th.id == theme %} is-selected{% endif %}"
-                      onclick="document.cookie='webui_theme={{ th.id }};path=/;max-age=31536000'; location.reload();">
-                {{ th.name }}{% if th.id == theme %} ✓{% endif %}
-              </button>
-              {% endfor %}
-              <div class="dropdown-sep" role="separator"></div>
-              <div class="dropdown-head">Cor de destaque</div>
-              {% for ac in accents %}
-              <button class="dropdown-item{% if ac.id == accent %} is-selected{% endif %}"
-                      onclick="document.cookie='webui_accent={{ ac.id }};path=/;max-age=31536000'; location.reload();">
-                {{ ac.name }}{% if ac.id == accent %} ✓{% endif %}
-              </button>
-              {% endfor %}
-            </div>
-          </div>
-          {# Language switcher — same button pattern (no href navigation).
-             [v2.2.0.6] the button carries the emote ONLY (the user's
-             ask: “make it just display the emote at the page, not
-             pt-BR”) and the dropdown marks the SELECTED language with
-             the same tab-selected highlight as 🎨 (nothing was
-             highlighted before). #}
-          <div class="lang-switcher" x-data="{ open: false }">
-            <button @click="open = !open" class="icon-btn" aria-label="Trocar idioma — {{ locale }}">🌐</button>
-            <div x-show="open" class="dropdown" @click.outside="open = false">
-              <button class="dropdown-item{% if locale == 'pt-BR' %} is-selected{% endif %}"
-                      onclick="document.cookie='webui_locale=pt-BR;path=/;max-age=31536000'; location.reload();">Português (BR){% if locale == 'pt-BR' %} ✓{% endif %}</button>
-              <button class="dropdown-item{% if locale == 'en-US' %} is-selected{% endif %}"
-                      onclick="document.cookie='webui_locale=en-US;path=/;max-age=31536000'; location.reload();">English (US){% if locale == 'en-US' %} ✓{% endif %}</button>
-            </div>
-          </div>
+          {# [v2.2.1.7] THE 🎨/🌐 SWITCHERS LEFT THE TOPBAR (the user's ask:
+             they live in ⚙️ Configurações → 🛠️ Global → Interface now —
+             Tema · Cor de destaque · Idioma, cookie-backed exactly as
+             they always were; the settings form applies them on save).
+             The ⚙️ panel door and the search stay the header's chrome. #}
           {# [v2.2.0.3] THE SIDE PANEL DOOR — the user's SD.Next ask: the
              📜 Log do sistema position in the topbar becomes a ⚙️
              Configurações button (not a settings page — the ENTRY that
@@ -876,39 +836,12 @@ options opening tabs" round):
           </div>
         </div>
       </header>
-      {# [v2.0.6] THE ACCESSIBILITY PASS (the roadmap's item): the bar is a
-         real tablist now — role=tab per link + aria-selected riding the
-         active flag (syncMainTabs in app.js keeps both honest on every
-         no-reload settle), and initTabLists walks ←/→/Home/End through
-         the tabs. The plain href + hx-get contract is untouched. #}
-      <nav class="main-tabs" role="tablist" aria-label="{{ t('nav.main_aria') }}">
-        {% for tab in nav_tabs %}
-        <a href="{{ tab.href }}"
-           class="main-tab{{ ' active' if tab.active else '' }}"
-           role="tab"
-           aria-selected="{{ 'true' if tab.active else 'false' }}"
-           data-tab="{{ tab.id }}"
-           data-title="{{ t(tab.key) }} — Agent"
-           hx-get="{{ tab.href }}"
-           hx-select="#content"
-           hx-target="#content"
-           hx-swap="outerHTML show:window:top"
-           hx-push-url="true"
-           {% if tab.active %}aria-current="page"{% endif %}>
-          <span class="icon" aria-hidden="true">{{ tab.icon }}</span>
-          <span class="label">{{ t(tab.key) }}</span>
-        </a>
-        {% endfor %}
-      </nav>
-
-      {# [v2.2.1.6] THE LEFT DRAWER — the ☰ Menu's sidebar (the user's
-         ask: 🏠 Painel · 💼 Carteira · 📈 Mercado · 🏷️ Tickers · 🌎
-         Macro · 🧰 Ferramentas). Same HTMX contract as the tab bar
-         (hx-get + hx-select #content — the shell never re-renders);
-         initLeftDrawer in app.js owns the open/close (scrim + ESC +
-         the active state); company pages highlight no drawer entry
-         (the tab bar's own convention). #}
-      <div class="drawer-scrim" id="drawer-scrim" hidden></div>
+        {# [v2.2.1.7] THE MAIN TAB BAR LEFT (the user's ask: the ☰ Menu
+           drawer IS the primary navigation now — a second bar saying the
+           same six pages was redundant chrome; every tab's href/key lives
+           in nav.py once, the drawer renders it). syncMainTabs() in
+           app.js keeps the drawer's active state honest after every swap. #}
+        <div class="drawer-scrim" id="drawer-scrim" hidden></div>
       <aside class="left-drawer" id="left-drawer" role="dialog"
              aria-modal="false" aria-label="Menu — navegação" hidden>
         <div class="left-drawer-head">
@@ -922,7 +855,9 @@ options opening tabs" round):
           <a href="{{ tab.href }}"
              class="left-drawer-link{{ ' active' if tab.active else '' }}"
              data-tab="{{ tab.id }}"
+             data-title="{{ t(tab.key) }} — Agent"
              title="{{ t(tab.key) }}"
+             {% if tab.active %}aria-current="page"{% endif %}
              hx-get="{{ tab.href }}"
              hx-select="#content"
              hx-target="#content"
@@ -933,7 +868,7 @@ options opening tabs" round):
           </a>
           {% endfor %}
         </nav>
-        <p class="left-drawer-foot muted">BrFin — mercados brasileiros em uma tela</p>
+        <p class="left-drawer-foot muted">BraFin — mercados brasileiros em uma tela</p>
       </aside>
     </div>
 
@@ -1596,6 +1531,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=167"></script>
+  <script src="/static/js/app.js?v=168"></script>
 </body>
 </html>

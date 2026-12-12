@@ -64,6 +64,34 @@ from webui.ports import atomic_write
 # can never drift apart (one home for the tab ids).
 from webui.nav import default_tab_ids as _default_tab_ids
 
+# [v2.0.8] ONE accent tuple for every consumer — the external review's
+# finding: pages.py whitelisted the cookie (falling back to teal) while
+# system.py passed the raw cookie through, so a stray
+# webui_accent=chartreuse made the settings select render empty while
+# the shell silently wore teal. Both routes read THIS tuple now.
+# [v2.2.1.7] moved UP beside the imports — the SCHEMA's ui.accent
+# options read it at module-eval time (it used to live at the bottom,
+# fine while only pages.py imported it).
+UI_ACCENTS: tuple[str, ...] = ("teal", "blue", "violet", "orange")
+
+
+def _theme_options() -> list[dict[str, str]]:
+    """[v2.2.1.7] The ui.theme select's options — the ACTUAL theme
+    registry (webui/themes/*.json), so a dropped-in theme joins the
+    settings list with no schema edit. Falls back to the dark/light
+    pair when the registry can't be read (kept honest).
+    """
+    try:
+        from webui.theme import available_themes
+        out = [{"value": th["id"], "label": th.get("name") or th["id"]}
+               for th in available_themes()]
+        if out:
+            return out
+    except Exception:
+        pass
+    return [{"value": "dark", "label": "Escuro"},
+            {"value": "light", "label": "Claro"}]
+
 # ── storage path (the ONE catalog chain — v1.28.14) ──────────────────────────
 def _settings_path() -> Path:
     """memory_db/webui_settings.json — via ``data_sources/_base.catalog``
@@ -93,13 +121,51 @@ SCHEMA: list[dict[str, Any]] = [
     # falls back to the default order.
     {
         "key": "ui.tabs", "section": "Interface",
-        "label": "Abas visíveis",
+        "label": "Páginas do menu (☰)",
         "type": "list", "default": _default_tab_ids(),
-        "help": "Quais abas aparecem na barra superior e em que ordem "
-                "(ids: dashboard, carteira, mercado, macro, tools, sync, "
-                "settings). 🔄 Sincronização e 🛠️ Global saíram do padrão "
-                "— os dois moram no painel lateral (⚙️ à direita); "
-                "re-adicione os ids aqui se quiser as abas de volta.",
+        "help": "[v2.2.1.7] Quais páginas aparecem no menu ☰ (a barra "
+                "superior saiu — o menu lateral é a navegação principal) e "
+                "em que ordem (ids: dashboard, carteira, mercado, ticker, "
+                "macro, tools, sync, settings). 🔄 Sincronização e 🛠️ "
+                "Global seguem no painel lateral (⚙️ à direita); adicione "
+                "os ids aqui se quiser as páginas no menu.",
+    },
+    # [v2.2.1.7] THE 🎨/🌐 SWITCHERS MOVED IN (the user's ask: the
+    # theme/accent/locale dropdowns left the header — they live in the
+    # ⚙️ Configurações → 🛠️ Global → Interface section now, cookie-
+    # backed exactly as they always were; the theme options read the
+    # ACTUAL theme registry (webui/themes/*.json — a dropped-in theme
+    # joins the list, no schema edit needed).
+    {
+        "key": "ui.theme", "section": "Interface",
+        "label": "🎨 Tema",
+        "type": "select", "default": "dark",
+        "options": _theme_options(),
+        "help": "Aplica ao salvar (os gráficos amostram as cores no "
+                "render). [v2.2.1.7] o seletor saiu do cabeçalho — "
+                "morou em 🎨 até esta versão.",
+    },
+    {
+        "key": "ui.accent", "section": "Interface",
+        "label": "Cor de destaque",
+        "type": "select", "default": "teal",
+        "options": [{"value": a, "label": n} for a, n in (
+            ("teal", "Turquesa (padrão)"),
+            ("blue", "Azul"),
+            ("violet", "Violeta"),
+            ("orange", "Laranja"),
+        ) if a in UI_ACCENTS],
+        "help": "A cor de destaque da interface (links, botões, focos, "
+                "charts). Aplica ao salvar.",
+    },
+    {
+        "key": "ui.locale", "section": "Interface",
+        "label": "🌐 Idioma",
+        "type": "select", "default": "pt-BR",
+        "options": [{"value": "pt-BR", "label": "Português (BR)"},
+                    {"value": "en-US", "label": "English (US)"}],
+        "help": "Traduz o shell da interface (o conteúdo de dados é "
+                "pt-BR). Aplica ao salvar.",
     },
     {
         "key": "page.grids", "section": "Interface",
@@ -391,39 +457,10 @@ SCHEMA: list[dict[str, Any]] = [
                 "automaticamente a cada visita; limpar força o resumo "
                 "a tratar a próxima visita como a primeira.",
     },
-    # ── Aparência (cookie-backed — o cookie continua a fonte da verdade) ──
-    {
-        "key": "ui.theme", "section": "Aparência",
-        "label": "Tema",
-        "type": "select", "default": "dark",
-        "options": [{"value": "dark", "label": "Escuro"},
-                    {"value": "light", "label": "Claro"}],
-        "help": "Aplica ao salvar (os gráficos amostram as cores no render).",
-    },
-    {
-        "key": "ui.locale", "section": "Aparência",
-        "label": "Idioma",
-        "type": "select", "default": "pt-BR",
-        "options": [{"value": "pt-BR", "label": "Português (BR)"},
-                    {"value": "en-US", "label": "English (US)"}],
-        "help": "Traduz o shell da interface (o conteúdo de dados é pt-BR).",
-    },
-    # [v2.0.7] The roadmap's "theme accent color" — user-selectable accent
-    # via CSS variable override (app.css's [data-accent] blocks override
-    # --brand/--accent/--brand-dim per theme), cookie-backed exactly like
-    # ui.theme (Set-Cookie on save + reload; the charts sample the vars
-    # on render, so the accent reaches them too).
-    {
-        "key": "ui.accent", "section": "Aparência",
-        "label": "Cor de destaque",
-        "type": "select", "default": "teal",
-        "options": [{"value": "teal", "label": "Turquesa (padrão)"},
-                    {"value": "blue", "label": "Azul"},
-                    {"value": "violet", "label": "Violeta"},
-                    {"value": "orange", "label": "Laranja"}],
-        "help": "A cor de destaque da interface (links, botões, focos, "
-                "charts). Aplica ao salvar.",
-    },
+    # ── Aparência — [v2.2.1.7] VACATED: the three cookie-backed
+    # entries (Tema · Cor de destaque · Idioma) moved UP into the
+    # Interface section (the 🎨/🌐 header switchers left the topbar —
+    # the settings form is their only surface now).
     # ── Logs ──
     {
         "key": "logs.level", "section": "Logs",
@@ -1283,13 +1320,6 @@ class SettingsService:
             sections.append({"name": name, "settings": settings})
         return sections
 
-
-# [v2.0.8] ONE accent tuple for every consumer — the external review's
-# finding: pages.py whitelisted the cookie (falling back to teal) while
-# system.py passed the raw cookie through, so a stray
-# webui_accent=chartreuse made the settings select render empty while
-# the shell silently wore teal. Both routes read THIS tuple now.
-UI_ACCENTS: tuple[str, ...] = ("teal", "blue", "violet", "orange")
 
 # ── module-level singleton (imported by syslog, sync, home, app, routes) ─────
 _settings_service = SettingsService()

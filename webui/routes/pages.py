@@ -122,8 +122,12 @@ def _ctx(request: Request, **extra) -> dict:
     active = extra.get("active_tab", "")
     ctx["nav_tabs"] = nav_tabs(
         active, settings_service().get("ui.tabs"))
-    # [v2.2.1.6] the ☰ drawer's own six (the primary pages, fixed).
-    ctx["drawer_tabs"] = drawer_tabs(active)
+    # [v2.2.1.6] the ☰ drawer's own six; [v2.2.1.7] it rides the
+    # ui.tabs setting now (the header's tab bar left — the drawer is
+    # the primary navigation and carries the configured order/
+    # visibility).
+    ctx["drawer_tabs"] = drawer_tabs(
+        active, settings_service().get("ui.tabs"))
     ctx.update(extra)
     return ctx
 

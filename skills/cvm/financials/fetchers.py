@@ -46,10 +46,12 @@ from skills.cvm.financials.helpers import _compute_ttm_section
 
 # ── Internal: build summary (annual or quarterly) ────────────────────────────
 
-def _build_summary(company: str, periods: int, consolidado: int, is_quarterly: bool) -> dict:
+def _build_summary(company: str, periods: int, consolidado: int,
+                  is_quarterly: bool, include_ttm: bool = True) -> dict:
     """Build summary metrics + ratios for annual or quarterly."""
     if is_quarterly:
-        return _build_quarterly_summary(company, periods, consolidado)
+        return _build_quarterly_summary(company, periods, consolidado,
+                                        include_ttm=include_ttm)
     else:
         return _build_annual_summary(company, periods, consolidado)
 
@@ -134,8 +136,19 @@ def _build_annual_summary(company: str, periods: int, consolidado: int) -> dict:
         conn.close()
 
 
-def _build_quarterly_summary(company: str, periods: int, consolidado: int) -> dict:
-    """Quarterly summary with standalone quarters derived from ITR + DFP."""
+def _build_quarterly_summary(company: str, periods: int, consolidado: int,
+                            include_ttm: bool = True) -> dict:
+    """Quarterly summary with standalone quarters derived from ITR + DFP.
+
+    [WebUI v2.2.1.7] ``include_ttm`` — PERF-B's fix 2: the response's
+    ``ttm`` section ran the full 8-engine TTM chain on EVERY call, and
+    two big consumers throw it away (the TTM mode reads only
+    ``periods`` — it computes its OWN windows; the WebUI's financials
+    quarterly section reads only ``periods`` too). Those callers now
+    pass ``include_ttm=False`` and skip the chain; the comparison
+    skill (which reads ``ttm`` for its roe_ttm/marg_ebitda rows) keeps
+    the default.
+    """
     # [v1.0.1 P0 fix] Resolve empresa_ids SEPARATELY for DFP and ITR.
     # DFP and ITR are separate SQLite files with independent autoincrement IDs.
     # Using DFP's IDs to query ITR returns wrong/empty rows in production.
@@ -229,9 +242,12 @@ def _build_quarterly_summary(company: str, periods: int, consolidado: int) -> di
             "ratios": ratios,
         })
 
+    if include_ttm:
+        return {"status": "ok", "company": company_name,
+                "period_type": "quarterly", "periods": result_periods,
+                "ttm": _compute_ttm_section(company, result_periods)}
     return {"status": "ok", "company": company_name,
-            "period_type": "quarterly", "periods": result_periods,
-            "ttm": _compute_ttm_section(company, result_periods)}
+            "period_type": "quarterly", "periods": result_periods}
 
 
 # ── Internal: data fetching helpers ──────────────────────────────────────────

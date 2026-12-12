@@ -75,7 +75,12 @@ def ttm(company: str = "", periods: int = 8, consolidado: int = 1) -> dict:
     # Fetch enough quarters to compute `periods` TTM data points.
     # Need `periods + 3` quarters (first 3 can't produce TTM).
     quarters_needed = periods + 3
-    qrt = quarterly(company=company, periods=quarters_needed, consolidado=consolidado)
+    # [WebUI v2.2.1.7] include_ttm=False — the TTM mode reads ONLY
+    # ``periods`` (it computes its own windows right below); the
+    # quarterly response's own ttm section was an 8-engine chain
+    # computed and thrown away on every call (PERF-B's fix 2).
+    qrt = quarterly(company=company, periods=quarters_needed,
+                    consolidado=consolidado, include_ttm=False)
     if qrt.get("status") != "ok":
         return qrt
 

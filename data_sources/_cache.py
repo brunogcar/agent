@@ -956,6 +956,55 @@ def webui_fingerprint(ticker: str) -> str | None:
     return composite
 
 
+def webui_fingerprint_statements(ticker: str) -> str | None:
+    """[WebUI v2.2.1.7] The STATEMENTS-ONLY composite (PERF-B's fix 1).
+
+    The full composite embeds ``cot:MAX(refdate)`` (and the dividends
+    MAX), so EVERY daily COTAHIST sync invalidated every payload —
+    including the ones that are 100% statement-derived (the Financeiro
+    main view's TTM tables + margins chips + ROIC read derive from
+    DFP/ITR/FRE alone). This variant joins ONLY the statements side
+    (dfp + fre): a quotes sync no longer rebuilds those payloads, and
+    a DFP/ITR/FRE sync still does (a new filing → new fingerprint →
+    honest rebuild). Views that read prices (risco/full — WACC,
+    multiples) keep the FULL composite.
+
+    Same 60s in-memory TTL, same None-when-no-sources contract.
+    """
+    tk = (ticker or "").strip().upper()
+    if not tk:
+        return None
+    key = f"webui_statements|{_PAYLOAD_GEN}|{tk}"
+    import time as _time
+    now = _time.time()
+    with _aux_lock:
+        hit = _fp_cache.get(key)
+        if hit and now - hit[1] < _FP_TTL:
+            return hit[0]
+    parts: list[str] = [_PAYLOAD_GEN]
+    try:
+        cnpj = resolve_cnpj(tk)
+    except Exception:
+        cnpj = None
+    if cnpj:
+        try:
+            fp = _get_dfp_fingerprint(cnpj)
+            if fp:
+                parts.append("dfp:" + fp)
+        except Exception:
+            pass
+        try:
+            fp = _get_fre_fingerprint(cnpj)
+            if fp:
+                parts.append("fre:" + fp)
+        except Exception:
+            pass
+    composite = "|".join(parts) if len(parts) > 1 else None
+    with _aux_lock:
+        _fp_cache[key] = (composite, now)
+    return composite
+
+
 def get_webui_payload(namespace: str, key: str,
                       fingerprint: str | None) -> dict | None:
     """Read a cached WebUI payload. None on miss / mismatch / any error.

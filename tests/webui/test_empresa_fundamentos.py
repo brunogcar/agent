@@ -2495,7 +2495,13 @@ class TestTheV2215ScopedViews:
         """The review's #1 fix — wacc_components_latest walks the
         HISTORY's own candidate dates (the union the walk builds),
         newest-first; the 14-day calendar walk only runs when the
-        union is empty (the degenerate case)."""
+        union is empty (the degenerate case).
+
+        [v2.2.1.7] the walk gained TWO review fixes — the coe_history
+        read happens ONCE (openai) and coe_dates carries only the
+        dates the COE history COMPUTED (deepseek #5 — the qualifying
+        dates first, never the axis's None-COE dates), all inside one
+        shared engine_cache_scope."""
         with open("skills/cvm/calculations/metrics/wacc.py",
                   encoding="utf-8") as _fh:
             src = _fh.read()
@@ -2503,10 +2509,16 @@ class TestTheV2215ScopedViews:
         assert "candidates: set[str] = set()" in src
         # [v2.2.1.6] deepseek #4 — the COE dates walk FIRST (the dates
         # a row can qualify on), then the rest of the union.
+        # [v2.2.1.7] the scope wrap + the once-read: the coe rows feed
+        # both sets and the qualifying filter keeps None-COE dates out
+        # of the first segment.
         assert "coe_dates: set[str] = set()" in src
+        assert "coe_rows = coe_history(company, date_from, date_to) or []" in src
+        assert 'if (entry or {}).get("coe") is not None:' in src
         assert ("for d in (sorted(coe_dates, reverse=True)"
-                "\n                  + sorted(candidates - coe_dates,"
-                " reverse=True)):" in src)
+                "\n                      + sorted(candidates - coe_dates,"
+                " reverse=True)):") in src
+        assert "with engine_cache_scope():" in src
         assert "degenerate fallback" in src
 
     def test_the_quarterly_returns_engine(self):
@@ -2541,12 +2553,17 @@ class TestTheV2216Round:
         """openai 6.1 — a lock handed out but not yet acquired is
         PINNED against the bounded sweep (the pre-acquisition race
         minted a second lock for the same key and both built); the
-        waiter count releases on the `with` exit."""
+        waiter count releases on the `with` exit.
+
+        [v2.2.1.7] THE DISCARDED-WRAPPER NET (openai/deepseek #3): a
+        wrapper handed out and abandoned WITHOUT a `with` no longer
+        leaks its hand-out pin — ``__del__`` unpins a wrapper that was
+        never entered (CPython's refcount makes the discard's pin
+        release immediate)."""
         from webui.services.financials import FinancialsService as S
         # isolate the class registry (the process's other tests share
-        # it); a discarded wrapper never fires __exit__, so every
-        # hand-out below that is not `with`-ed leaks its waiter — the
-        # reset keeps the leak inside the test.
+        # it); every hand-out below stays REFERENCED until the test's
+        # own `with`-es release them.
         S._BUILD_LOCKS, S._BUILD_LOCKS_WAIT = {}, {}
         try:
             # hand out more than the cap WITHOUT acquiring: the sweep
@@ -2554,7 +2571,15 @@ class TestTheV2216Round:
             # (waiters > 0)
             handed = [S._build_lock(f"TK{i}:full") for i in range(70)]
             assert len(S._BUILD_LOCKS_WAIT) >= 70
+            # [v2.2.1.7] the DISCARDED wrapper: handed out, never
+            # entered, immediately garbage-collected — its pin is
+            # released by __del__ (the old code leaked it forever; a
+            # leak only ever grew the registry, never a deadlock).
             S._build_lock("THE-71ST:full")        # triggers the sweep
+            import gc as _gc
+            _gc.collect()
+            assert "THE-71ST:full" not in S._BUILD_LOCKS_WAIT, (
+                "a discarded wrapper's hand-out pin must release")
             for i, lk in enumerate(handed):
                 assert f"TK{i}:full" in S._BUILD_LOCKS, (
                     f"the sweep dropped a handed-out lock (TK{i})")
@@ -2569,7 +2594,7 @@ class TestTheV2216Round:
                     pass
             # EVERY hand-out returned and no lock is held: the sweep
             # a new key triggers drops the unpinned registry
-            assert S._BUILD_LOCKS_WAIT == {"THE-71ST:full": 1}
+            assert S._BUILD_LOCKS_WAIT == {}
             S._build_lock("SWEEP:full")
             assert "TK0:full" not in S._BUILD_LOCKS
             assert "TK1:full" not in S._BUILD_LOCKS
@@ -2650,3 +2675,212 @@ class TestTheV2216Round:
         out7 = FinancialsService._year_end_prices("AXIA3", annual7)
         assert "2020" not in out7
         assert out7["2021"] == 3.0
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.7] THE TAB-BAR-RETIRE + CART-PILL-UNIFY + SCOPED-RISCO ROUND —
+# the review fixes (sibling identity + best-date, the scoped metric
+# walk, the statements-only fingerprint) and the user's layout asks
+# (the drawer honors ui.tabs; the 20-quarter trajetória).
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestTheV2217Round:
+    """The round's contracts, pinned the way the other rounds pin."""
+
+    def test_the_sibling_identity_is_mutually_exclusive(self, tmp_path,
+                                                         monkeypatch):
+        """openai's finding — cd_cvm when present, CNPJ ONLY as the
+        fallback (the old loop matched BOTH when both existed: a CNPJ
+        match could pull tickers with a DIFFERENT cd_cvm — an
+        unrelated historical series)."""
+        import sqlite3
+        from core.config import cfg
+        cvm = tmp_path / "cvm"
+        cvm.mkdir(parents=True)
+        monkeypatch.setattr(cfg, "memory_root", str(tmp_path),
+                            raising=False)
+        b = sqlite3.connect(str(cvm / "bridge.db"))
+        b.execute("""CREATE TABLE ticker_map (
+            ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT,
+            trading_name TEXT, cnpj TEXT, denom_social TEXT,
+            denom_comerc TEXT, sit TEXT, setor_ativ TEXT,
+            tp_merc TEXT, synced_at TEXT)""")
+        # NEW3 carries cd_cvm 111 + cnpj A; SAME-CNPJ-DIFFERENT-CVM
+        # carries cnpj A but cd_cvm 999 (must NOT be a sibling when
+        # the cd_cvm exists); OLDB3 shares cd_cvm 111 (the rename).
+        rows = (
+            ("NEW3", "111", "A"),
+            ("OLDB3", "111", "X"),
+            ("OTHER9", "999", "A"),
+        )
+        for tk, cd, cnpj in rows:
+            b.execute("INSERT INTO ticker_map (ticker, cd_cvm, cnpj) "
+                      "VALUES (?, ?, ?)", (tk, cd, cnpj))
+        b.commit()
+        b.close()
+
+        from webui.services.financials import FinancialsService
+        sibs = FinancialsService._company_sibling_tickers("NEW3")
+        assert sibs == ["OLDB3"], (
+            "the cnpj match with a different cd_cvm must not ride "
+            "when the cd_cvm identity exists")
+
+    def test_the_sibling_best_date_is_deterministic(self, tmp_path,
+                                                    monkeypatch):
+        """openai's finding — two siblings covering the same missing
+        year: the LATEST trading date in the year wins (the old fill
+        took whichever sibling SQLite returned first)."""
+        import sqlite3
+        from core.config import cfg
+        cvm = tmp_path / "cvm"
+        cvm.mkdir(parents=True)
+        monkeypatch.setattr(cfg, "memory_root", str(tmp_path),
+                            raising=False)
+        b = sqlite3.connect(str(cvm / "bridge.db"))
+        b.execute("""CREATE TABLE ticker_map (
+            ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT,
+            trading_name TEXT, cnpj TEXT, denom_social TEXT,
+            denom_comerc TEXT, sit TEXT, setor_ativ TEXT,
+            tp_merc TEXT, synced_at TEXT)""")
+        for tk, cd in (("NEW3", "111"), ("OLD1", "111"), ("OLD2", "111")):
+            b.execute("INSERT INTO ticker_map (ticker, cd_cvm) "
+                      "VALUES (?, ?)", (tk, cd))
+        b.commit()
+        b.close()
+
+        series = {
+            "NEW3": [{"date": "2025-06-30", "close": 10.0}],
+            # OLD1 knows mid-2024 only
+            "OLD1": [{"date": "2024-06-28", "close": 4.0}],
+            # OLD2 knows the year-END of 2024 (the better Dec-31 read)
+            "OLD2": [{"date": "2024-12-30", "close": 6.5}],
+        }
+
+        def fake_series(ticker, d_from, d_to):
+            return [p for p in series.get(ticker, [])
+                    if d_from <= p["date"] <= d_to]
+
+        monkeypatch.setattr(
+            "skills.cvm.calculations.engines.price.price_series",
+            fake_series)
+
+        from webui.services.financials import FinancialsService
+        annual = {"periods": [{"period": y} for y in ("2024", "2025")]}
+        out = FinancialsService._year_end_prices("NEW3", annual)
+        # the CURRENT ticker's own year never overwritten
+        assert out["2025"] == 10.0
+        # the missing 2024 reads the LATEST date any sibling offers
+        # (OLD2's Dec-30 beats OLD1's Jun-28 — whichever order the
+        # registry returned them in)
+        assert out["2024"] == 6.5, (
+            "the deterministic fill must take the closest-to-Dec-31 "
+            "close across siblings")
+
+    def test_the_scoped_risco_walk(self):
+        """The user's 'not having to compute all 79' — the registry's
+        ``only=`` manifest: the risco view's walk computes EXACTLY the
+        six rendered metrics (aliases resolve; unknown names ride as
+        None, the walk's own honest miss)."""
+        from skills.cvm.calculations._registry import compute_all_ratios
+        r = compute_all_ratios(
+            "PETR4", "2026-06-30",
+            only=("wacc", "net_margin", "asset_turnover",
+                  "financial_leverage", "dupont", "altman_z"))
+        assert sorted(r.keys()) == ["altman_z", "asset_turnover",
+                                    "dupont", "financial_leverage",
+                                    "net_margin", "wacc"]
+        # an alias resolves to its CANONICAL metric (the result rides
+        # the registry's own key — the client's net_margin fallback
+        # reads the same number)
+        r2 = compute_all_ratios("PETR4", "2026-06-30",
+                                only=("margem_liquida",))
+        assert sorted(r2.keys()) == ["net_margin"]
+        # an unknown name rides as None (never silently dropped)
+        r3 = compute_all_ratios("PETR4", "2026-06-30",
+                                 only=("wacc", "no_such_metric"))
+        assert r3["no_such_metric"] is None
+        assert "wacc" in r3
+        # the manifest itself — the pane's six + the source wiring
+        from webui.services.financials import FinancialsService
+        assert FinancialsService._RISCO_METRICS == (
+            "wacc", "net_margin", "asset_turnover", "financial_leverage",
+            "dupont", "altman_z")
+
+    def test_the_statements_only_fingerprint(self):
+        """PERF-B's fix 1 — the statements-only composite: dfp+fre
+        WITHOUT the cot/div sides (a quotes sync no longer
+        invalidates the statement-derived payloads; main rides it,
+        risco/full keep the full composite)."""
+        from data_sources import _cache as dc
+        # the module carries the variant
+        assert hasattr(dc, "webui_fingerprint_statements")
+        src_fp = dc.webui_fingerprint_statements("PETR4")
+        full_fp = dc.webui_fingerprint("PETR4")
+        # the statements side is a PREFIX-SHAPE of the composite (gen
+        # tag + dfp/fre parts only); a None statements side degrades
+        # to the full composite (the service's own fallback)
+        if src_fp is not None:
+            assert src_fp != full_fp or "cot:" not in full_fp
+            assert "cot:" not in (src_fp or "") and "div:" not in (src_fp or "")
+        from webui.services.financials import FinancialsService
+        with open("webui/services/financials.py",
+                  encoding="utf-8") as _fh:
+            src = _fh.read()
+        assert "_fingerprint_statements" in src
+        assert ('fp = (self._fingerprint_statements(tk) if view == "main"'
+                in src)
+
+    def test_the_trajetoria_twenty_quarters(self):
+        """The user's ask — the Trajetória subtab's Trimestral mode
+        shows 20 periods: the view's quarterly read ships 20 quarters
+        (main trims to 1, full keeps the 8-quarter default)."""
+        from webui.services.financials import FinancialsService as S
+        assert S._QUARTERLY_PERIODS_TRAJ == 20
+        with open("webui/services/financials.py",
+                  encoding="utf-8") as _fh:
+            src = _fh.read()
+        assert ("elif view == \"trajetoria\":\n"
+                "            quarterly_periods = "
+                "self._QUARTERLY_PERIODS_TRAJ") in src
+        # the namespaces bumped (the traj payload grew 8 → 20 rows;
+        # the risco payload went scoped)
+        assert S._NS_OVERVIEW_TRAJ == "financials_overview_traj_v2"
+        assert S._NS_OVERVIEW_RISCO == "financials_overview_risco_v2"
+
+    def test_the_quarterly_ttm_opt_out(self):
+        """PERF-B's fix 2 — the quarterly response's own ttm section
+        (an 8-engine chain) is opt-out: the TTM mode and the WebUI's
+        quarterly read skip it (they discard it); the comparison
+        skill keeps the default."""
+        with open("skills/cvm/financials/modes/ttm.py",
+                  encoding="utf-8") as _fh:
+            ttm_src = _fh.read()
+        assert "include_ttm=False" in ttm_src
+        with open("webui/services/financials.py",
+                  encoding="utf-8") as _fh:
+            src = _fh.read()
+        assert "include_ttm=False" in src
+        with open("skills/cvm/financials/modes/quarterly.py",
+                  encoding="utf-8") as _fh:
+            q_src = _fh.read()
+        assert "include_ttm: bool = True" in q_src
+
+    def test_the_build_timing_line(self):
+        """One line per build on stderr — the user's 180s loads become
+        diagnosable from the server log (which view, which ticker,
+        how long the build took)."""
+        with open("webui/services/financials.py",
+                  encoding="utf-8") as _fh:
+            src = _fh.read()
+        assert ("financials.overview({tk},{view}) built in"
+                in src)
+
+    def test_the_generic_sections_view_param(self):
+        """deepseek's carried #1, closed for good — the GENERIC
+        /sections/ endpoint forwards ?view= too (the WebUI client
+        rides the dedicated route, but no consumer of the generic
+        endpoint pays the full build for a scoped ask anymore)."""
+        with open("webui/routes/api.py",
+                  encoding="utf-8") as _fh:
+            src = _fh.read()
+        assert 'view: str = Query("full")' in src
+        assert "maturity=maturity, view=view" in src

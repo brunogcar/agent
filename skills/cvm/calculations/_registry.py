@@ -282,6 +282,7 @@ def compute_all_ratios(
     date: str,
     categories: list[str] | None = None,
     exclude: list[str] | None = None,
+    only: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, float | None]:
     """Compute all (or filtered) ratios for a company at a given date.
 
@@ -316,6 +317,14 @@ def compute_all_ratios(
         exclude: If provided, skip these metric names (canonical names).
                  Example: ["lpa", "vpa", "dpa", "rps"] to exclude per-share
                  metrics from financials.
+        only: [WebUI v2.2.1.7] If provided, compute EXACTLY these metric
+                 names (the view-scoped manifest — the WebUI's Risco pane
+                 renders 6 numbers and no longer pays the 79-metric walk
+                 for them). Resolved through ALIASES too (a name the
+                 registry knows by alias resolves to its canonical spec);
+                 an unknown name is set to None (the walk's own failure
+                 policy — a typo must not silently shrink the result).
+                 Takes precedence over ``categories``.
 
     Returns:
         Dict mapping metric name -> ratio value (float or None).
@@ -334,17 +343,46 @@ def compute_all_ratios(
     result: dict[str, float | None] = {}
     exclude_set = set(exclude or [])
 
+    # [WebUI v2.2.1.7] THE VIEW-SCOPED MANIFEST — ``only`` resolves each
+    # requested name through the registry (canonical ids AND aliases),
+    # then computes exactly that set: the WebUI's Risco pane renders 6
+    # numbers (wacc · net_margin · asset_turnover · financial_leverage
+    # · dupont · altman_z) and the full 79-metric walk cost minutes on
+    # a full COTAHIST for values the pane throws away. An unknown
+    # name rides through as None (visible in the result — the consumer
+    # sees the key it asked for with the walk's honest miss value).
+    if only is not None:
+        _alias_index: dict[str, str] = {}
+        for _name, _spec in METRICS.items():
+            _alias_index[_name] = _name
+            for _al in (_spec.aliases or []):
+                _alias_index[_al] = _name
+        _canon = [_alias_index.get(n, n) for n in set(only or [])]
+        for n, can in zip(set(only or []), _canon):
+            if can not in METRICS:
+                result[n] = None        # unknown name — the honest miss
+        metrics_to_compute = [
+            (name, METRICS[name]) for name in sorted(
+                can for can in set(_canon)
+                if can in METRICS and can not in exclude_set
+            )
+        ]
+    else:
+        metrics_to_compute = [
+            (name, spec) for name, spec in METRICS.items()
+            if (categories is None or spec.category in categories)
+            and name not in exclude_set
+        ]
+
     # [v1.9] Cache engines for the duration of this call. Engines shared
     # across metrics (earnings used by 11 metrics, pl by 10, debt by 10,
     # revenue by 15) are queried ONCE per (company, date) instead of N times.
     # The scope is re-entrancy-safe: if a scope is already active (nested
     # compute_all_ratios call), this is a no-op (reuses the outer cache).
     with engine_cache_scope():
-        metrics_to_compute = [
-            (name, spec) for name, spec in METRICS.items()
-            if (categories is None or spec.category in categories)
-            and name not in exclude_set
-        ]
+        # [v2.2.1.7] the selection moved OUT (``only`` resolves before
+        # the scope — see above); the scope keeps wrapping ONLY the
+        # compute loop (the shared engine cache, its own v1.9 contract).
         total = len(metrics_to_compute)
 
         # [v6] SEQUENTIAL — NOT parallel. Parallel workers each get their own
