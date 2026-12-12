@@ -1268,6 +1268,60 @@ def compute_annual_returns(dates: list[str], closes: list[float | None]) -> list
     return results
 
 
+def compute_quarterly_returns(dates: list[str], closes: list[float | None]) -> list[dict]:
+    """[WebUI v2.2.1.5] Per-quarter Início + Fim prices + % return.
+
+    The quarterly twin of compute_annual_returns (the user's ask — the
+    Preço tab's "Início vs Fim" card gained an Anual | Trimestral
+    switch): groups the daily closes by calendar quarter. For each
+    quarter:
+
+      - label = "1T2025" (trimestre + ano)
+      - Início = first non-None close of the quarter
+      - Fim = last non-None close of the quarter
+      - % = (Fim − Início) / Início
+
+    Returns the list oldest-first. The current (incomplete) quarter is
+    included with Fim = latest close.
+
+    Args:
+        dates:  list of YYYY-MM-DD strings.
+        closes: daily close prices.
+
+    Returns:
+        List of ``{year, quarter, label, inicio, fim, return_pct}`` dicts.
+    """
+    if not dates:
+        return []
+
+    by_q: dict[tuple[int, int], list[float]] = {}
+    for d, c in zip(dates, closes):
+        try:
+            y = int(d[:4])
+            m = int(d[5:7])
+        except (ValueError, IndexError):
+            continue
+        if c is None:
+            continue
+        by_q.setdefault((y, (m - 1) // 3 + 1), []).append(c)
+
+    results: list[dict] = []
+    for (y, q) in sorted(by_q.keys()):
+        prices = by_q[(y, q)]
+        inicio = prices[0]
+        fim = prices[-1]
+        ret = (fim - inicio) / inicio if inicio else None
+        results.append({
+            "year": y,
+            "quarter": q,
+            "label": f"{q}T{y}",
+            "inicio": inicio,
+            "fim": fim,
+            "return_pct": ret,
+        })
+    return results
+
+
 def compute_price_histogram(closes: list[float | None], n_bins: int = 30) -> dict:
     """[v1.4] Compute a price histogram (distribution of daily closes).
 

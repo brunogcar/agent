@@ -138,6 +138,16 @@ COMPANY_TABS: list[dict] = [
     {"id": "financials", "slug": "financeiro", "label": "Financeiro",
      "subs": [
          {"id": "visao_geral", "slug": "visao-geral", "label": "Visão Geral"},
+         # [v2.2.1.5] THE SUBTAB SPLIT (the user's ask — the Financeiro tab
+         # took minutes to build everything at once): Visão Geral keeps
+         # the TTM tables + the DRE waterfall; Trajetória owns the
+         # 10y/8q series + DVA (its own Anual/Trimestral switch drives
+         # every chart/table in it); Risco & Retorno owns the ratios
+         # walk + WACC/DuPont/Altman. Each subtab asks its own scoped
+         # payload (?view= — no more batch compute of engines a
+         # subtab doesn't render).
+         {"id": "trajetoria", "slug": "trajetoria", "label": "Trajetória"},
+         {"id": "risco_retorno", "slug": "risco-retorno", "label": "Risco & Retorno"},
          {"id": "demonstracoes", "slug": "demonstracoes", "label": "Demonstrações"},
          # [v2.0.14] The user's ask: the Red Flags Contábeis table that
          # lived crammed at the bottom of the financeiro Visão Geral

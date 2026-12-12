@@ -210,18 +210,23 @@ class TestTheSimWidgetPerAccount(unittest.TestCase):
     def test_the_cadence_re_arms(self):
         """F1 (the home widget's restore re-arms with the LAST AUTO SET)
         + F2 (the panel section's re-open re-arm) + the timer callback
-        captures the fence (openai's queued-tick race)."""
+        captures the fence (openai's queued-tick race).
+        [v2.2.1.5] THE ARBITRATION — the two surfaces no longer own
+        their own timers: the SHARED coordinator arms ONE timer per
+        store slot (_simCadenceArm), its tick runs ONE POST and
+        notifies every subscriber (each surface repaints only when
+        visible)."""
         assert "_homeSimArmLive(cardData, { auto_tickers: _homeSim.lastAuto || [] });" \
             in self.JS
         assert "_homeSim.lastAuto = (j.auto_tickers || []);" in self.JS
         assert "armSimLive({ auto_tickers: st.simAuto });" in self.JS
-        assert "var gen = _simGen;" in self.JS          # the captured fence
-        # [v2.2.1.1] openai Finding D — the HOME timer captures the
-        # generation + scope too (a queued tick after an account
-        # switch never starts a phantom run)
-        assert "var scopeKey = _homeSim.scope || 'all';" in self.JS
-        assert ("if (gen !== _homeSim.gen || scopeKey !== (_homeSim.scope || 'all'))"
-                in self.JS)
+        # the shared per-slot coordinator (the review's P2 — one timer
+        # per store slot, not per surface)
+        assert "var _simCadence = { timers: {}, inflight: {}, subs: [] };" in self.JS
+        assert "_simCadenceArm(_homeSim.scope || 'all');" in self.JS
+        assert "_simCadenceArm(_simScopeStr || 'all');" in self.JS
+        assert "_simCadence.subs.forEach(function(fn) {" in self.JS
+        assert "_simCadenceSetCarteiraSub(function(scopeKey, j) {" in self.JS
 
     def test_the_compact_pass(self):
         """The user's ask ("reduce the size or the spacing … to fit
@@ -829,11 +834,17 @@ class TestTheV2212Round(unittest.TestCase):
         biggest financial volume (openai #9C)."""
         self.assertIn("MAX(RptDt) mx", self.EXTRA)
         self.assertIn('"via": via,', self.EXTRA)
-        self.assertIn('b = t.rstrip("FMQDE")', self.EXTRA)
+        # [v2.2.1.5] openai 5.5 — the strip removes EXACTLY ONE suffix
+        # (a suffix-stack never rode the via fallback)
+        self.assertIn("def _strip_one_suffix(t: str) -> str:", self.EXTRA)
+        self.assertIn('if len(t) >= 2 and t[-1] in "FMQDE" and t[-2].isdigit():',
+                      self.EXTRA)
         self.assertIn('"_d": d,', self.EXTRA)
-        # the deterministic same-day tie-break (openai #9C)
+        # the deterministic same-day tie-break (openai #9C) + the
+        # stable secondary ordering (openai 5.4)
         self.assertIn("ORDER BY t.TckrSymb,", self.EXTRA)
         self.assertIn("CAST(t.NtlFinVol AS REAL) END) DESC", self.EXTRA)
+        self.assertIn("CAST(t.LastPric AS REAL) END) DESC", self.EXTRA)
 
     def test_the_subscriptions_isin_family_fallback(self):
         """The user's BBDC report ('this no longer shows at the company
@@ -922,8 +933,13 @@ class TestTheV2212Round(unittest.TestCase):
         Último / Osc. / Vol. (R$) columns - but also say total of
         entries': every row carries has_own_quote (a via fallback —
         the ativo-objeto's price on a block lot — does NOT count) and
-        the payload names the quoted count."""
-        self.assertIn('"has_own_quote": bool(tr) and not tr.get("via"),',
+        the payload names the quoted count.
+        [v2.2.1.5] openai 5.3 — an own quote now ALSO requires at
+        least one meaningful field (last · osc · vol): an all-NULL
+        direct record is not 'negotiated'."""
+        self.assertIn('"has_own_quote": bool(tr) and not tr.get("via") and any(',
+                      self.TK)
+        self.assertIn('tr.get(k) is not None for k in ("last", "osc", "vol"))',
                       self.TK)
         self.assertIn('"quote_via": bool(tr.get("via")),', self.TK)
         self.assertIn('out["quoted"] = sum(1 for r in out["rows"]',
@@ -1115,3 +1131,65 @@ class TestTheV2213Round(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTheV2215TermoFences(unittest.TestCase):
+    """The review's termo fixes — the T-shape fence (a forward symbol
+    is root + class digits + 'T', enforced now, not just documented)
+    and the (symbol × session) dedup (the badge's count and the
+    rendered rows agree; the history/chart sums never double-count)."""
+
+    def test_the_t_shape_fence_and_dedup(self):
+        import os
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            c = sqlite3.connect(str(b3 / "derivatives.db"))
+            c.execute("""CREATE TABLE derivatives (
+                TckrSymb TEXT, Asst TEXT, RptDt TEXT, OpnIntrst REAL,
+                CurQty REAL, FwdPric REAL, SgmtNm TEXT)""")
+            # the honest PETR4 forward — two sessions
+            for d, oi, qty, val in (("2026-12-10", 100.0, 1000.0, 11500.0),
+                                    ("2026-12-11", 110.0, 1000.0, 11600.0)):
+                c.execute("INSERT INTO derivatives VALUES (?,?,?,?,?,?,?)",
+                          ("PETR4T", "PETR", d, oi, qty, val,
+                           "EQUITY FORWARD"))
+            # the DUPLICATE (same symbol, same session, smaller OI) —
+            # dedup keeps the biggest OI (the badge/rows agreement)
+            c.execute("INSERT INTO derivatives VALUES (?,?,?,?,?,?,?)",
+                      ("PETR4T", "PETR", "2026-12-11", 5.0, 10.0, 110.0,
+                       "EQUITY FORWARD"))
+            # the NON-T imposter inside the segment (openai 3.2 — the
+            # fence must reject it, the old comment promised it would)
+            c.execute("INSERT INTO derivatives VALUES (?,?,?,?,?,?,?)",
+                      ("PETR4", "PETR", "2026-12-11", 999.0, 10.0, 9999.0,
+                       "EQUITY FORWARD"))
+            # the suffix impostor (root + letters + T, no class digits)
+            c.execute("INSERT INTO derivatives VALUES (?,?,?,?,?,?,?)",
+                      ("PETRXT", "PETR", "2026-12-11", 500.0, 10.0, 5000.0,
+                       "EQUITY FORWARD"))
+            c.commit()
+            c.close()
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService().termo("PETR4")
+                # one symbol survived — the honest forward, the
+                # impostors (PETR4 · PETRXT) never rode the read
+                kpi_txt = {k["value"] for k in out["kpis"]}
+                self.assertEqual(out["status"], "ok")
+                snap = out["sections"][0]["rows"]
+                self.assertEqual(len(snap), 1)
+                self.assertEqual(snap[0][0]["text"], "PETR4T")
+                # the latest session's OI (the dedup kept the biggest)
+                self.assertEqual(snap[0][3], "110")
+                # the history table: 2 sessions, not 3 (the duplicate
+                # collapsed)
+                hist = out["sections"][1]["rows"]
+                self.assertEqual(len(hist), 2)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)

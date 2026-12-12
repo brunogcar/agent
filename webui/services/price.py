@@ -118,7 +118,8 @@ class PriceService:
             from skills.b3.price.engines import (
                 compute_52w_range,
                 compute_price_snapshot, compute_period_returns,
-                compute_annual_returns, compute_price_histogram,
+                compute_annual_returns, compute_quarterly_returns,
+                compute_price_histogram,
                 latest_quote,
             )
             ohlcv = self._ohlcv(ticker, 10)
@@ -131,6 +132,10 @@ class PriceService:
             snapshot = compute_price_snapshot(ohlcv, range_52w)
             period_returns = compute_period_returns(dates, closes)
             annual_returns = compute_annual_returns(dates, closes)
+            # [v2.2.1.5] the quarterly twin — the Preço tab's
+            # "Início vs Fim" card's Anual | Trimestral switch reads
+            # it (labels "1T2025", the same Início/Fim/retorno shape).
+            quarterly_returns = compute_quarterly_returns(dates, closes)
             histogram = compute_price_histogram(closes, n_bins=30)
             quote = latest_quote(ticker.upper())
             prev_close = closes[-2] if len(closes) >= 2 else None
@@ -139,6 +144,7 @@ class PriceService:
                 "snapshot": snapshot,
                 "period_returns": period_returns,
                 "annual_returns": annual_returns,
+                "quarterly_returns": quarterly_returns,
                 "histogram": histogram,
                 "quote": quote,
                 "prev_close": prev_close,

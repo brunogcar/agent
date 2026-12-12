@@ -1203,10 +1203,43 @@ function renderPrecoTab(tab, ticker, data) {
   html += '</table></div>';
   html += '</div>';
   if (hist && hist.bins) { html += '<div class="chart-section" style="margin-bottom: var(--space-5);"><div class="chart-header"><div class="reg-title">Histograma de Preço</div></div><div class="chart-container"><canvas id="histogram-chart"></canvas></div></div>'; }
-  if (ar && ar.length > 0) { html += '<div class="chart-section"><div class="chart-header"><div class="reg-title">Início vs Fim</div></div><div class="chart-container"><canvas id="inicio-fim-chart"></canvas></div></div>'; }
+  // [v2.2.1.5] THE SWITCH (the user's ask — "Início vs Fim: make a
+  // switch from anual to trimestral as well"): the card re-renders
+  // client-side between the annual years and the standalone quarters
+  // (both payloads ride the same response — no refetch).
+  if (ar && ar.length > 0) {
+    var hasQr = (data.quarterly_returns || []).length > 0;
+    html += '<div class="chart-section"><div class="chart-header"><div class="reg-title">Início vs Fim</div>' +
+      (hasQr ? '<div class="prov-pills">' +
+        '<button type="button" class="prov-pill is-active" data-iniciofim="anual">Anual</button>' +
+        '<button type="button" class="prov-pill" data-iniciofim="trimestral">Trimestral</button>' +
+        '</div>' : '') +
+      '</div><div class="chart-container"><canvas id="inicio-fim-chart"></canvas></div>' +
+      '<div class="muted fin-wf-note">Início = o primeiro fechamento do período · Fim = o último — a linha entre eles é a oscilação dentro de cada ' +
+      (hasQr ? 'ano (Anual) ou trimestre (Trimestral)' : 'ano') + '.</div></div>';
+  }
   tab.innerHTML = html;
   if (hist && hist.bins) renderHistogram(hist, snap.current);
-  if (ar && ar.length > 0) renderInicioFim(ar);
+  if (ar && ar.length > 0) {
+    renderInicioFim(ar);
+    // the switch — flips the card's chart between the annual years and
+    // the quarterly labels (client-side, both series already loaded).
+    if ((data.quarterly_returns || []).length > 0) {
+      tab.querySelectorAll('[data-iniciofim]').forEach(function(b) {
+        b.addEventListener('click', function() {
+          var m = b.getAttribute('data-iniciofim');
+          if (!m || tab._inicioFimMode === m) return;
+          tab._inicioFimMode = m;
+          tab.querySelectorAll('[data-iniciofim]').forEach(function(p) {
+            p.classList.toggle('is-active', p === b);
+          });
+          renderInicioFim(m === 'trimestral'
+            ? (data.quarterly_returns || [])
+            : ar, m);
+        });
+      });
+    }
+  }
   // Close preco-charts div if it was opened
   // (already closed in the HTML above)
 }
@@ -1252,12 +1285,17 @@ function renderHistogram(hist, currentPrice) {
   });
 }
 
-function renderInicioFim(ar) {
+function renderInicioFim(ar, mode) {
   var canvas = document.getElementById('inicio-fim-chart'); if (!canvas) return; var th = chartTheme();
   if (canvas._chart) canvas._chart.destroy();
+  // [v2.2.1.5] the quarterly mode labels read the row's own label
+  // ("1T2025") — the annual mode keeps the year.
+  var labels = ar.map(function(a) {
+    return mode === 'trimestral' ? String(a.label || a.quarter || '') : String(a.year);
+  });
   canvas._chart = new Chart(canvas.getContext('2d'), {
     type: 'line',
-    data: { labels: ar.map(function(a) { return String(a.year); }), datasets: [
+    data: { labels: labels, datasets: [
       { label: 'Início', data: ar.map(function(a) { return a.inicio; }), borderColor: '#22c55e', backgroundColor: '#22c55e', borderWidth: 2, pointRadius: 3, tension: 0.1, fill: false },
       { label: 'Fim', data: ar.map(function(a) { return a.fim; }), borderColor: '#ef4444', backgroundColor: '#ef4444', borderWidth: 2, pointRadius: 3, tension: 0.1, fill: false }
     ]},
@@ -1730,6 +1768,16 @@ function recalcFib() {
 
   var content = document.getElementById('fib-content');
   var html = '';
+  // [v2.2.1.5] the line-swatch vocabulary the COMPRA/VENDA tables share
+  // with the evolution charts' own line styles (dot/dash pairs — the
+  // same arrays mountFibEvolutionCharts passes to borderDash).
+  var dot = [2, 3], dash = [7, 4];
+
+  function fibSwatch(color, style) {
+    return '<span class="fib-swatch" style="border-top-color:' + color +
+      ';border-top-style:' + (style === dot ? 'dotted' : 'dashed') +
+      '" aria-hidden="true"></span>';
+  }
 
   swings.forEach(function(sw, idx) {
     var lb = sw.lookback_days;
@@ -1765,11 +1813,17 @@ function recalcFib() {
     html += '<div class="reg-table fib-setup compra">';
     html += '<div class="reg-title">COMPRA (High ' + fmtBRL(high) + ' \u2192 Low ' + fmtBRL(low) + ')</div>';
     html += '<table class="price-table">';
-    html += '<tr><td>Entrada 1 (' + e1.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(compraE1) + '</td><td class="pct">' + fmtPctColored(current ? (compraE1 - current) / current : null) + '</td></tr>';
-    html += '<tr><td>Entrada 2 (' + e2.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(compraE2) + '</td><td class="pct">' + fmtPctColored(current ? (compraE2 - current) / current : null) + '</td></tr>';
-    html += '<tr><td>Sa\u00edda 1 (' + e1.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(compraS1) + '</td><td class="pct">' + fmtPctColored(current ? (compraS1 - current) / current : null) + '</td></tr>';
-    html += '<tr><td>Sa\u00edda 2 (' + e2.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(compraS2) + '</td><td class="pct">' + fmtPctColored(current ? (compraS2 - current) / current : null) + '</td></tr>';
-    html += '<tr><td>STOP (' + (stopBuf * 100).toFixed(0) + '%)</td><td class="val">' + fmtBRL(compraStop) + '</td><td class="pct">' + fmtPctColored(current ? (compraStop - current) / current : null) + '</td></tr>';
+    // [v2.2.1.5] THE LINE-COLORED ROWS (the user's ask: "use same
+    // colors as the lines in the charts below"): each label carries a
+    // small line swatch in its chart line's OWN color + dash style —
+    // Entrada 1/2 yellow (dotted/dashed), Saída 1/2 blue (dotted/
+    // dashed), STOP purple (dotted) — the table and the chart under it
+    // read as the same series.
+    html += '<tr><td>' + fibSwatch('#f5c211', dot) + 'Entrada 1 (' + e1.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(compraE1) + '</td><td class="pct">' + fmtPctColored(current ? (compraE1 - current) / current : null) + '</td></tr>';
+    html += '<tr><td>' + fibSwatch('#f5c211', dash) + 'Entrada 2 (' + e2.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(compraE2) + '</td><td class="pct">' + fmtPctColored(current ? (compraE2 - current) / current : null) + '</td></tr>';
+    html += '<tr><td>' + fibSwatch('#3b82f6', dot) + 'Sa\u00edda 1 (' + e1.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(compraS1) + '</td><td class="pct">' + fmtPctColored(current ? (compraS1 - current) / current : null) + '</td></tr>';
+    html += '<tr><td>' + fibSwatch('#3b82f6', dash) + 'Sa\u00edda 2 (' + e2.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(compraS2) + '</td><td class="pct">' + fmtPctColored(current ? (compraS2 - current) / current : null) + '</td></tr>';
+    html += '<tr><td>' + fibSwatch('#a855f7', dot) + 'STOP (' + (stopBuf * 100).toFixed(0) + '%)</td><td class="val">' + fmtBRL(compraStop) + '</td><td class="pct">' + fmtPctColored(current ? (compraStop - current) / current : null) + '</td></tr>';
     html += '</table>';
     // [v2.1.12] THE EVOLUTION CHART under the COMPRA table (the user's
     // buy52/sell52 examples) — cotação + the period's OWN rolling
@@ -1783,11 +1837,13 @@ function recalcFib() {
     html += '<div class="reg-table fib-setup venda">';
     html += '<div class="reg-title">VENDA (Low ' + fmtBRL(low) + ' \u2192 High ' + fmtBRL(high) + ')</div>';
     html += '<table class="price-table">';
-    html += '<tr><td>Entrada 1 (' + e1.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(vendaE1) + '</td><td class="pct">' + fmtPctColored(current ? (vendaE1 - current) / current : null) + '</td></tr>';
-    html += '<tr><td>Entrada 2 (' + e2.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(vendaE2) + '</td><td class="pct">' + fmtPctColored(current ? (vendaE2 - current) / current : null) + '</td></tr>';
-    html += '<tr><td>Sa\u00edda 1 (' + e1.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(vendaS1) + '</td><td class="pct">' + fmtPctColored(current ? (vendaS1 - current) / current : null) + '</td></tr>';
-    html += '<tr><td>Sa\u00edda 2 (' + e2.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(vendaS2) + '</td><td class="pct">' + fmtPctColored(current ? (vendaS2 - current) / current : null) + '</td></tr>';
-    html += '<tr><td>STOP (' + (stopBuf * 100).toFixed(0) + '%)</td><td class="val">' + fmtBRL(vendaStop) + '</td><td class="pct">' + fmtPctColored(current ? (vendaStop - current) / current : null) + '</td></tr>';
+    // [v2.2.1.5] the same line-colored swatches as the COMPRA table —
+    // each row pairs with its own evolution chart's line right below.
+    html += '<tr><td>' + fibSwatch('#f5c211', dot) + 'Entrada 1 (' + e1.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(vendaE1) + '</td><td class="pct">' + fmtPctColored(current ? (vendaE1 - current) / current : null) + '</td></tr>';
+    html += '<tr><td>' + fibSwatch('#f5c211', dash) + 'Entrada 2 (' + e2.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(vendaE2) + '</td><td class="pct">' + fmtPctColored(current ? (vendaE2 - current) / current : null) + '</td></tr>';
+    html += '<tr><td>' + fibSwatch('#3b82f6', dot) + 'Sa\u00edda 1 (' + e1.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(vendaS1) + '</td><td class="pct">' + fmtPctColored(current ? (vendaS1 - current) / current : null) + '</td></tr>';
+    html += '<tr><td>' + fibSwatch('#3b82f6', dash) + 'Sa\u00edda 2 (' + e2.toFixed(3).replace('.', ',') + ')</td><td class="val">' + fmtBRL(vendaS2) + '</td><td class="pct">' + fmtPctColored(current ? (vendaS2 - current) / current : null) + '</td></tr>';
+    html += '<tr><td>' + fibSwatch('#a855f7', dot) + 'STOP (' + (stopBuf * 100).toFixed(0) + '%)</td><td class="val">' + fmtBRL(vendaStop) + '</td><td class="pct">' + fmtPctColored(current ? (vendaStop - current) / current : null) + '</td></tr>';
     html += '</table>';
     // [v2.1.12] the VENDA twin under its table (six charts in total —
     // COMPRA + VENDA × 4/12/52 semanas).
@@ -1965,8 +2021,12 @@ window.initFinVisaoGeral = function(ticker) {
   // benchmark column — the review's ~80% pick): the medians read the
   // payload-cached screener walk (first build is the sector's own,
   // every later one is ⚡), and a failure simply renders no column.
+  // [v2.2.1.5] THE SPLIT — this pane asks the SCOPED payload
+  // (?view=main: TTM + the latest annual/quarterly periods + the
+  // margins chips; the ratios walk + WACC + red flags + the 10y
+  // series live on their own subtabs now).
   Promise.all([
-    fetch('/api/webui/company/' + encodeURIComponent(ticker) + '/financials-overview?_t=' + Date.now())
+    fetch('/api/webui/company/' + encodeURIComponent(ticker) + '/financials-overview?view=main&_t=' + Date.now())
       .then(function(r) { return r.json(); }),
     fetch('/api/webui/tools/comparison/medians?ticker=' + encodeURIComponent(ticker))
       .then(function(r) { return r.json(); })
@@ -1985,7 +2045,6 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
   var ttm = data.ttm || null;
   var annual = data.annual || {};
   var quarterly = data.quarterly || {};
-  var ratios = data.ratios || {};
   var annualPeriods = annual.periods || [];
   var quarterlyPeriods = quarterly.periods || [];
   var html = '';
@@ -2031,62 +2090,30 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
     m.ebitda, prevM.ebitda);
   html += finRowDelta('Lucro Líquido', m.lucro_liquido, prevM.lucro_liquido);
   html += '</table></div>';
-  // [v1.7.1 fix1] Margens: single-column rows — the trailing Δ column was
-  // always "—" (margins are ratios, Δ vs year-ago isn't shown), so it's gone
-  // (finRowPct1, same as the WACC/DuPont/Altman boxes).
-  // [v2.1.7] THE BENCHMARK COLUMN (the v2.1.2 review's ~80% pick): when
-  // the sector medians resolved, every Margens row that has a twin metric
-  // carries "vs o setor" — the company's number beside the MEDIAN of its
-  // whole sector (the same medians the Comparação grid's Mediana do Setor
-  // column reads), the delta painted green/red. The column only exists
-  // when the median exists (a metric the sector doesn't carry reads "—").
+  // [v2.2.1.5] THE 3-DATA-COLUMN MARGINS TABLE (the user's ask: the
+  // "50,60% · 31,83% +18,8 p.p." pile-up becomes one cell per column —
+  // Valor · Mediana do setor · Δ vs mediana). The value keeps the
+  // profitability/margins ladder chip; the median cell carries the
+  // sector tooltip; the Δ is painted green/red. Without medians the
+  // two extra columns render "—" honestly.
   var _med = (sectorMedians && sectorMedians.medians) || {};
   var _hasBench = !!(_med['ROE'] || _med['Marg. Líquida'] || _med['Marg. Bruta']
                      || _med['Marg. EBITDA'] || _med['ROA']);
-  function finRowPctBench(label, value, chip, medLabel) {
-    var base = finRowPct1(label, value, chip);
-    if (!_hasBench) return base;
-    var m = _med[medLabel];
-    var cell;
-    if (m && m.fmt) {
-      var delta = null;
-      if (m.raw !== null && m.raw !== undefined && value !== null
-          && value !== undefined) delta = value - m.raw;
-      cell = '<span class="fin-bench-med" title="Mediana do setor de ' +
-        valEsc(sectorMedians.sector || '') + ' — ' + valEsc(String(medLabel)) +
-        '">' + valEsc(m.fmt) + '</span>' +
-        (delta === null ? '' : ' <span style="font-size:10px;color:' +
-          (delta >= 0 ? 'var(--color-success)' : 'var(--color-danger)') +
-          '">' + (delta >= 0 ? '+' : '−') +
-          Math.abs(delta * 100).toFixed(1).replace('.', ',') + ' p.p.</span>');
-    } else {
-      cell = '<span class="muted">—</span>';
-    }
-    // the bench cell goes INTO the row's second cell (the price-table rows
-    // are 2-col; the medians stack under the value — the mobile-safe read)
-    return base.replace('</td></tr>', ' · ' + cell + '</td></tr>');
-  }
-  html += '<div class="reg-table"><div class="reg-title">Margens ' + (isTTM ? '(TTM)' : '') + '</div><table class="price-table">';
-  // [WebUI 2.0.1] The ROE/ROA/ROIC rows wear the profitability ladder —
-  // the SAME scheme the Retornos grid + the Resultado TTM table wear
-  // (the user's ask: "ROE and ROA didnt get the color scheme, also add
-  // ROIC here"). ROE/ROA read the TTM ratios; ROIC rides the payload
-  // (data.roic — the registry's own TTM ROIC, shipped by
-  // financials.overview) — the chips come with them (margin_chips).
-  // [WebUI 2.0.2] The four MARGIN rows join them — the user's NEW margins
-  // sheet (upload/Margem-bruta-liquida-ebit-ebitda.png →
-  // skills/_colors/margins.py: ≤0 salmão Prejuízo / 0–10% creme Fina /
-  // 10–20% verde Saudável / >20% azul Forte — the same {bg, color, range}
-  // chip shape; plain value when the chip is absent).
   var mchips = data.margin_chips || {};
-  html += finRowPctBench('Margem Bruta', r.marg_bruta, mchips.marg_bruta, 'Marg. Bruta');
-  html += finRowPctBench('Margem EBITDA', r.marg_ebitda, mchips.marg_ebitda, 'Marg. EBITDA');
-  html += finRowPctBench('Margem Operacional (EBIT)', r.marg_ebit, mchips.marg_ebit, 'Marg. EBIT');
-  html += finRowPctBench('Margem Líquida', r.marg_liquida, mchips.marg_liquida, 'Marg. Líquida');
-  html += finRowPctBench('ROE', r.roe, mchips.roe, 'ROE');
-  html += finRowPctBench('ROA', r.roa, mchips.roa, 'ROA');
-  html += finRowPct1('ROIC', data.roic, mchips.roic);
-  html += '</table></div>';
+  html += '<div class="reg-table"><div class="reg-title">Margens ' + (isTTM ? '(TTM)' : '') + '</div>';
+  html += '<table class="price-table fin-marg-table"><thead><tr><th>Indicador</th>' +
+    '<th>Valor</th><th title="A mediana das empresas do setor de ' +
+    valEsc((sectorMedians && sectorMedians.sector) || '') +
+    ' na mesma métrica (a leitura do Comparação)">Setor</th>' +
+    '<th title="Valor − mediana do setor, em pontos percentuais">Δ</th></tr></thead><tbody>';
+  html += finRowPct3('Margem Bruta', r.marg_bruta, mchips.marg_bruta, _med, 'Marg. Bruta', _hasBench);
+  html += finRowPct3('Margem EBITDA', r.marg_ebitda, mchips.marg_ebitda, _med, 'Marg. EBITDA', _hasBench);
+  html += finRowPct3('Margem Operacional (EBIT)', r.marg_ebit, mchips.marg_ebit, _med, 'Marg. EBIT', _hasBench);
+  html += finRowPct3('Margem Líquida', r.marg_liquida, mchips.marg_liquida, _med, 'Marg. Líquida', _hasBench);
+  html += finRowPct3('ROE', r.roe, mchips.roe, _med, 'ROE', _hasBench);
+  html += finRowPct3('ROA', r.roa, mchips.roa, _med, 'ROA', _hasBench);
+  html += finRowPct3('ROIC', data.roic, mchips.roic, _med, null, _hasBench);
+  html += '</tbody></table></div>';
   // [v1.7.1 fix1] Balanço: Δ column now real — latest TTM (4-quarter average
   // snapshot) vs TTM one year ago, same semantics as the Resultado table.
   html += '<div class="reg-table"><div class="reg-title">Balanço Patrimonial</div><table class="price-table">';
@@ -2114,6 +2141,9 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
   // [v1.7.1 fix2] These pills now drive the SAME shared state as the
   // Trajetória chart and the Tendência table (tab._finPeriod) — clicking
   // Anual/Trimestral here switches all THREE cards together.
+  // [v2.2.1.5] the waterfall's pills drive THIS pane's own _finPeriod
+  // (the main subtab's copy — the 10y series live on the Trajetória
+  // subtab now; the main copy carries the 1 latest period per mode).
   var hasWf = (annualPeriods.length > 0) || (quarterlyPeriods.length > 0);
   if (hasWf) {
     html += '<div class="chart-section fin-wf-card">';
@@ -2129,104 +2159,222 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
     html += '</div>';
   }
 
-  // ── Section 2: Trajetória chart — Anual | Trimestral ──
-  // [v1.7.1 fix1] The card now renders when EITHER dataset exists and gets
-  // the same Anual/Trimestral toggle as the Tendência table below. The toggle
-  // is client-side only (annual + quarterly payloads are already on the page).
-  // [v1.7.1 fix2] The pills share ONE state (tab._finPeriod) with the DRE
-  // waterfall above — ALL THREE cards always show the same period type.
-  var hasTraj = (annualPeriods.length > 0) || (quarterlyPeriods.length > 0);
-  if (hasTraj) {
-    html += '<div class="chart-section fin-traj-card">';
-    html += '<div class="chart-header"><div class="reg-title" id="fin-traj-title">Trajetória</div>' + finPeriodPillsHtml() + '</div>';
-    html += '<div class="chart-container"><canvas id="fin-trend-chart" aria-label="Trajetória: receita, EBITDA e lucro por período"></canvas></div></div>';
+  // [v2.2.1.5] THE RED FLAGS POINTER LEFT THE PANE (the user's ask: "we
+  // have a tab for that, it isnt needed to have that table") — the
+  // full-detail read lives on the financeiro → Red Flags subtab; the
+  // Trajetória series moved to its own subtab; the WACC/DuPont/Altman
+  // boxes moved to Risco & Retorno.
+
+  tab.innerHTML = html;
+
+  // [v1.7.1 fix2] ONE shared Anual/Trimestral state (tab._finPeriod) now
+  // drives the waterfall (the pane's own 1-period copies — the 10y
+  // series belong to the Trajetória subtab). Default = Anual when the
+  // DFP year exists, Trimestral otherwise.
+  tab._finPeriod = {
+    annual: annualPeriods, quarterly: quarterlyPeriods,
+    yearEndPrices: {},
+    mode: annualPeriods.length > 0 ? 'anual' : 'trimestral'
+  };
+  syncFinPeriodPills(tab);
+  if (hasWf) renderFinWaterfall(tab);
+}
+
+// ── [v2.2.1.5] THE TRAJETÓRIA SUBTAB — everything that used to live
+// below the waterfall on the Visão Geral pane, now its own lazy
+// subtab with its own scoped payload (?view=trajetoria: the 10y
+// annual + 8 quarterly series + DVA payout + year-end prices) and
+// ONE Anual/Trimestral switch that drives EVERY chart and table in
+// it (the user's ask: "when the switch changes from anual for
+// trimestral, all the data from those charts and tables change in
+// sync").
+window.initFinTrajetoria = function(ticker) {
+  var tab = document.getElementById('tab-fin-trajetoria'); if (!tab) return;
+  fetch('/api/webui/company/' + encodeURIComponent(ticker) + '/financials-overview?view=trajetoria&_t=' + Date.now())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (data._error) { tab.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>'; return; }
+      renderFinTrajetoria(tab, ticker, data);
+    })
+    .catch(function(err) { tab.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>'; });
+};
+
+function renderFinTrajetoria(tab, ticker, data) {
+  var annualPeriods = (data.annual || {}).periods || [];
+  var quarterlyPeriods = (data.quarterly || {}).periods || [];
+  var dvaRows = (data.dva_payout && data.dva_payout.rows) || [];
+  var hasAny = annualPeriods.length > 0 || quarterlyPeriods.length > 0;
+  var html = '';
+  if (!hasAny) {
+    tab.innerHTML = '<div class="cart-empty"><h3>Sem histórico disponível</h3>' +
+      '<p>Nenhuma série anual (DFP) ou trimestral (ITR) sincronizada para ' +
+      esc(ticker) + ' — sincronize as fontes CVM e volte.</p></div>';
+    return;
+  }
+  if (data.cache_note) {
+    html += '<div class="fin-cache-note"><span class="fin-cache-bolt">⚡</span> ' + esc(data.cache_note) + '</div>';
   }
 
-  // ── [v2.1.7] Section 2b: Indicadores na Trajetória (the v2.1.2 review's
-  // ratio trend chart, ~100% reuse): ROE · D/E (Dívida Bruta/PL) · Giro do
-  // Ativo (Receita/Ativo) per EXERCISE — computed client-side from the same
-  // annual periods the Trajetória chart renders, one line each, the ROE
-  // answer "is ROE improving?" over the years the table can't show.
-  // [v2.2.1.3] THE INTERACTIVE GROUPS (the user's ask: "add charts
-  // showing the data changing over time on the companies pages" —
-  // fin_review2's own suggestion, ~100% reuse): the card grew a
-  // three-group pill bar — 📈 Rentabilidade (ROE · ROA · Giro) · 💰
-  // Margens (Bruta · EBITDA · EBIT · Líquida) · ⚖️ Alavancagem (D/E
-  // bruta · D/E líquida · Payout) — one click re-renders the lines
-  // (client-side, no refetch: the annual payload already carries every
-  // per-year ratio), and the legend's own click toggles each line.
-  var annForRatios = (annualPeriods || []).slice().reverse();
+  // THE MASTER SWITCH — one pill group at the top owns the mode; every
+  // chart and table below reads tab._finPeriod.mode and re-renders
+  // together (the old per-card pills left cards behind each other).
+  html += '<div class="fin-traj-switch"><span class="reg-title" style="margin:0;">Período</span>' +
+    '<div class="prov-pills fin-period-pills">' +
+    '<button type="button" class="prov-pill" data-fp-mode="anual">Anual</button>' +
+    '<button type="button" class="prov-pill" data-fp-mode="trimestral">Trimestral</button>' +
+    '</div></div>';
+
+  // The charts SIDE BY SIDE (the user's ask): Trajetória +
+  // Indicadores share one 2-column grid; Qualidade spans full width
+  // under it. Each chart keeps its own renderer; the grid collapses to
+  // one column on narrow screens (the same auto-fit the preco-grid
+  // family rides).
+  var annForRatios = annualPeriods.slice().reverse();
   var hasRatioTrend = annForRatios.length >= 2 && annForRatios.some(function(p) {
     var mm = p.metrics || {};
     return mm.lucro_liquido != null && mm.patrimonio_liquido;
-  });
+  }) || quarterlyPeriods.length >= 2;
+  var hasFcoLucro = (annForRatios.length >= 2 && annForRatios.some(function(p) {
+    return (p.metrics || {}).fco != null;
+  })) || (quarterlyPeriods.length >= 2 && quarterlyPeriods.some(function(p) {
+    return (p.metrics || {}).fco != null;
+  }));
+
+  html += '<div class="fin-traj-grid">';
+  html += '<div class="chart-section fin-traj-card">';
+  html += '<div class="chart-header"><div class="reg-title" id="fin-traj-title">Trajetória</div></div>';
+  html += '<div class="chart-container"><canvas id="fin-trend-chart" aria-label="Trajetória: receita, EBITDA e lucro por período"></canvas></div></div>';
   if (hasRatioTrend) {
     html += '<div class="chart-section fin-traj-card">';
-    html += '<div class="chart-header"><div class="reg-title">Indicadores na Trajetória (anual)</div>' +
+    html += '<div class="chart-header"><div class="reg-title" id="fin-ratios-title">Indicadores na Trajetória</div>' +
       '<div class="prov-pills fin-ratio-pills">' +
       '<button type="button" class="prov-pill is-active" data-fratio="rent">📈 Rentabilidade</button>' +
       '<button type="button" class="prov-pill" data-fratio="margens">💰 Margens</button>' +
       '<button type="button" class="prov-pill" data-fratio="alav">⚖️ Alavancagem</button>' +
       '</div></div>';
-    html += '<div class="chart-container"><canvas id="fin-ratios-chart" aria-label="Indicadores por exercício — rentabilidade, margens e alavancagem"></canvas></div>' +
-      '<div class="muted fin-wf-note" data-fratio-note="1">ROE = lucro ÷ PL · ROA = lucro ÷ ativo · Giro = receita ÷ ativo — um por exercício anual (DFP). Clique na legenda para ligar/desligar cada linha; o grupo troca pelos botões acima.</div></div>';
+    html += '<div class="chart-container"><canvas id="fin-ratios-chart" aria-label="Indicadores por período — rentabilidade, margens e alavancagem"></canvas></div>' +
+      '<div class="muted fin-wf-note" data-fratio-note="1"></div></div>';
   }
-
-  // ── [v2.1.7] Section 2c: Qualidade dos Lucros — FCO × Lucro (the v2.1.1
-  // review's still-open pick, ~85% reuse): the FCO bars against the Lucro
-  // Líquido line per exercise — where they diverge, accruals build (lucro
-  // sem caixa); where FCO leads, the cash conversion is real.
-  var hasFcoLucro = annForRatios.length >= 2 && annForRatios.some(function(p) {
-    return (p.metrics || {}).fco != null;
-  });
   if (hasFcoLucro) {
-    html += '<div class="chart-section fin-traj-card">';
-    html += '<div class="chart-header"><div class="reg-title">Qualidade dos Lucros — FCO × Lucro (anual)</div></div>';
-    html += '<div class="chart-container"><canvas id="fin-fco-lucro-chart" aria-label="Fluxo de caixa operacional contra lucro líquido por exercício"></canvas></div>' +
+    html += '<div class="chart-section fin-traj-card fin-traj-span">';
+    html += '<div class="chart-header"><div class="reg-title" id="fin-fco-title">Qualidade dos Lucros — FCO × Lucro</div></div>';
+    html += '<div class="chart-container"><canvas id="fin-fco-lucro-chart" aria-label="Fluxo de caixa operacional contra lucro líquido por período"></canvas></div>' +
       '<div class="muted fin-wf-note">FCO acima do lucro = caixa convertendo melhor que o resultado contábil; FCO abaixo por mais de um exercício = acumulação de accruals.</div></div>';
   }
+  html += '</div>';
 
-  // ── [v2.1.7] Section 2d: Alocação de Capital (the review's FCO−FCI=FCL
-  // card, 100% reuse) + the DVA payout per exercise (the v2.1.1 pick):
-  // per year — FCO | FCI | FCL (FCO+FCI) | Proventos pagos × o lucro do
-  // exercício — where the cash went, exercise by exercise.
-  var hasAlloc = annForRatios.length > 0 && annForRatios.some(function(p) {
-    var mm = p.metrics || {};
-    return mm.fco != null || mm.fci != null;
+  // Alocação de Capital + Distribuição por Exercício (annual mode rides
+  // the DVA columns; trimestral mode is the FCO/FCI/FCL read — DVA is an
+  // annual statement by nature, its columns don't ride quarters).
+  html += '<div class="reg-table fin-alloc-card">';
+  html += '<div class="fin-trend-head"><div class="reg-title" id="fin-alloc-title">Alocação de Capital</div></div>';
+  html += '<div id="fin-alloc-wrap"></div>';
+  html += '</div>';
+
+  // Tendência table (same master mode).
+  html += '<div class="reg-table fin-trend-card">';
+  html += '<div class="fin-trend-head"><div class="reg-title" id="fin-trend-title">Tendência</div></div>';
+  html += '<div id="fin-trend-table-wrap"></div>';
+  html += '</div>';
+
+  tab.innerHTML = html;
+
+  // the pane's shared state — the master switch flips .mode and every
+  // renderer below re-reads it.
+  tab._finPeriod = {
+    annual: annualPeriods, quarterly: quarterlyPeriods,
+    yearEndPrices: data.year_end_prices || {},
+    dvaRows: dvaRows,
+    mode: annualPeriods.length > 0 ? 'anual' : 'trimestral'
+  };
+  tab._finRatioGroup = 'rent';
+
+  // THE MASTER SWITCH — one delegated handler: flip the mode, re-sync
+  // every pill, re-render every chart and table (nothing left behind).
+  tab.querySelectorAll('.fin-period-pills .prov-pill').forEach(function(p) {
+    p.addEventListener('click', function() {
+      var m = p.getAttribute('data-fp-mode');
+      if (!m || m === tab._finPeriod.mode) return;
+      tab._finPeriod.mode = m;
+      renderFinTrajMode(tab);
+    });
   });
-  var dvaRows = (data.dva_payout && data.dva_payout.rows) || [];
-  if (hasAlloc || dvaRows.length) {
-    html += '<div class="reg-table fin-alloc-card">';
-    html += '<div class="fin-trend-head"><div class="reg-title">Alocação de Capital (anual)' +
-      (dvaRows.length ? ' + Distribuição por Exercício' : '') + '</div></div>';
-    html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-      '<th>Exercício</th><th class="th-num">FCO</th><th class="th-num">FCI</th>' +
-      '<th class="th-num">FCL (FCO+FCI)</th>' +
-      (dvaRows.length ? '<th class="th-num">JCP</th><th class="th-num">Dividendos</th><th class="th-num">Retidos</th><th class="th-num">Payout</th>' : '') +
-      '</tr></thead><tbody>';
-    annForRatios.forEach(function(p) {
-      var mm = p.metrics || {};
-      var fcl = numAdd(mm.fco, mm.fci);
-      html += '<tr><td class="cart-name">' + esc(String(p.period || '')) + '</td>' +
-        '<td class="val-val">' + fmtCompact(mm.fco) + '</td>' +
-        '<td class="val-val">' + fmtCompact(mm.fci) + '</td>' +
-        '<td class="val-val"' + (fcl !== null && fcl < 0 ? ' style="color:var(--color-danger)"' : '') + '>' +
-        fmtCompact(fcl) + '</td>';
+
+  renderFinTrajMode(tab);
+  initFinRatioPills(tab);
+}
+
+// [v2.2.1.5] the one re-render pass the master switch owns — every
+// chart, table and title on the Trajetória subtab follows the mode.
+function renderFinTrajMode(tab) {
+  var st = tab._finPeriod; if (!st) return;
+  var anual = st.mode === 'anual';
+  syncFinPeriodPills(tab);
+  renderFinTrajChart(tab);
+  renderFinRatiosChart(tab, tab._finRatioGroup || 'rent');
+  renderFinFcoLucroChart(tab);
+  renderFinAllocTable(tab);
+  renderFinTrendTable(tab);
+  var t;
+  t = document.getElementById('fin-ratios-title');
+  if (t) t.textContent = 'Indicadores na Trajetória (' + (anual ? 'anual' : 'trimestral') + ')';
+  t = document.getElementById('fin-fco-title');
+  if (t) t.textContent = 'Qualidade dos Lucros — FCO × Lucro (' + (anual ? 'anual' : 'trimestral') + ')';
+  t = document.getElementById('fin-alloc-title');
+  if (t) t.textContent = 'Alocação de Capital (' + (anual ? 'anual' : 'trimestral') + ')';
+  var note = document.querySelector('[data-fratio-note]');
+  if (note) note.textContent = _FIN_RATIO_GROUPS[tab._finRatioGroup || 'rent'].note;
+}
+
+// [v2.2.1.5] the Alocação de Capital table — mode-aware: annual rows
+// carry the DVA distribution columns (JCP · Dividendos · Retidos ·
+// Payout, the years the DFP table doesn't know appended under); the
+// trimestral read is the FCO/FCI/FCL walk per quarter (DVA is an
+// annual statement — its columns never ride quarters).
+function renderFinAllocTable(tab) {
+  var st = tab._finPeriod; if (!st) return;
+  var wrap = document.getElementById('fin-alloc-wrap');
+  if (!wrap) return;
+  var anual = st.mode === 'anual';
+  var periods = anual
+    ? (st.annual || []).slice().reverse()
+    : (st.quarterly || []);
+  var dvaRows = anual ? (st.dvaRows || []) : [];
+  if (!periods.length && !dvaRows.length) {
+    wrap.innerHTML = '<div class="loading">Sem dados para esta visão.</div>';
+    return;
+  }
+  var hasDva = dvaRows.length > 0;
+  var html = '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
+    '<th>' + (anual ? 'Exercício' : 'Trimestre') + '</th>' +
+    '<th class="th-num">FCO</th><th class="th-num">FCI</th>' +
+    '<th class="th-num">FCL (FCO+FCI)</th>' +
+    (hasDva ? '<th class="th-num">JCP</th><th class="th-num">Dividendos</th><th class="th-num">Retidos</th><th class="th-num">Payout</th>' : '') +
+    '</tr></thead><tbody>';
+  periods.forEach(function(p) {
+    var mm = p.metrics || {};
+    var fcl = numAdd(mm.fco, mm.fci);
+    html += '<tr><td class="cart-name">' + esc(String(p.period || '')) + '</td>' +
+      '<td class="val-val">' + fmtCompact(mm.fco) + '</td>' +
+      '<td class="val-val">' + fmtCompact(mm.fci) + '</td>' +
+      '<td class="val-val"' + (fcl !== null && fcl < 0 ? ' style="color:var(--color-danger)"' : '') + '>' +
+      fmtCompact(fcl) + '</td>';
+    if (hasDva) {
       var dv = null;
       for (var i = 0; i < dvaRows.length; i++) {
         if (String(dvaRows[i].year) === String(p.year || (p.period || ''))) { dv = dvaRows[i]; break; }
       }
-      if (dvaRows.length) {
-        html += '<td class="val-val">' + (dv && dv.jcp != null ? valNumHtml(fmtCompact(dv.jcp)) : '<span class="muted">—</span>') + '</td>' +
-          '<td class="val-val">' + (dv && dv.dividendos != null ? valNumHtml(fmtCompact(dv.dividendos)) : '<span class="muted">—</span>') + '</td>' +
-          '<td class="val-val">' + (dv && dv.retidos != null ? valNumHtml(fmtCompact(dv.retidos)) : '<span class="muted">—</span>') + '</td>' +
-          '<td class="val-val">' + (dv && dv.payout != null ? valNumHtml((dv.payout * 100).toFixed(1).replace('.', ',') + '%') : '<span class="muted">—</span>') + '</td>';
-      }
-      html += '</tr>';
-    });
+      html += '<td class="val-val">' + (dv && dv.jcp != null ? valNumHtml(fmtCompact(dv.jcp)) : '<span class="muted">—</span>') + '</td>' +
+        '<td class="val-val">' + (dv && dv.dividendos != null ? valNumHtml(fmtCompact(dv.dividendos)) : '<span class="muted">—</span>') + '</td>' +
+        '<td class="val-val">' + (dv && dv.retidos != null ? valNumHtml(fmtCompact(dv.retidos)) : '<span class="muted">—</span>') + '</td>' +
+        '<td class="val-val">' + (dv && dv.payout != null ? valNumHtml((dv.payout * 100).toFixed(1).replace('.', ',') + '%') : '<span class="muted">—</span>') + '</td>';
+    }
+    html += '</tr>';
+  });
+  if (hasDva) {
     // DVA years the annual table doesn't carry (older/other basis).
     dvaRows.forEach(function(dv) {
-      var known = annForRatios.some(function(p) {
+      var known = (st.annual || []).some(function(p) {
         return String(p.year || (p.period || '')) === String(dv.year);
       });
       if (known) return;
@@ -2239,23 +2387,36 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
         '<td class="val-val">' + (dv.retidos != null ? valNumHtml(fmtCompact(dv.retidos)) : '<span class="muted">—</span>') + '</td>' +
         '<td class="val-val">' + (dv.payout != null ? valNumHtml((dv.payout * 100).toFixed(1).replace('.', ',') + '%') : '<span class="muted">—</span>') + '</td></tr>';
     });
-    html += '</tbody></table></div>';
-    html += '<div class="muted fin-wf-note">FCL = FCO + FCI (o caixa livre depois de investir) — o que sobrou paga dividendo, abate dívida ou vira caixa. JCP/Dividendos/Retidos vêm do DVA de cada exercício; Payout = (JCP + Dividendos) ÷ lucro líquido do exercício.</div>';
-    html += '</div>';
   }
+  html += '</tbody></table></div>';
+  html += '<div class="muted fin-wf-note">FCL = FCO + FCI (o caixa livre depois de investir) — o que sobrou paga dividendo, abate dívida ou vira caixa.' +
+    (hasDva ? ' JCP/Dividendos/Retidos vêm do DVA de cada exercício; Payout = (JCP + Dividendos) ÷ lucro líquido do exercício.' : '') + '</div>';
+  wrap.innerHTML = html;
+}
 
-  // ── Section 3: Tendência table — Anual | Trimestral ──
-  // [v1.7.1 fix1] Was "Quarterly Trend" (quarterly-only, English title).
-  // Now PT-BR and driven by the same shared toggle: Anual = 10 DFP years with
-  // YoY deltas, Trimestral = 8 standalone quarters with QoQ deltas (as before).
-  // [v1.7.1 fix2] Also follows the waterfall pills (shared tab._finPeriod).
-  if (hasTraj) {
-    html += '<div class="reg-table fin-trend-card">';
-    html += '<div class="fin-trend-head"><div class="reg-title" id="fin-trend-title">Tendência</div>' + finPeriodPillsHtml() + '</div>';
-    html += '<div id="fin-trend-table-wrap"></div>';
-    html += '</div>';
+// ── [v2.2.1.5] THE RISCO & RETORNO SUBTAB — the ratios walk's home:
+// WACC what-if + DuPont + Altman, one scoped payload (?view=risco —
+// the 79-ratio walk + the WACC components pre-fill), three cards side
+// by side (the user's "im not sure about the name" — Risco & Retorno
+// reads what the three boxes answer: custo de capital, decomposição
+// do retorno, risco de distress).
+window.initFinRiscoRetorno = function(ticker) {
+  var tab = document.getElementById('tab-fin-risco-retorno'); if (!tab) return;
+  fetch('/api/webui/company/' + encodeURIComponent(ticker) + '/financials-overview?view=risco&_t=' + Date.now())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (data._error) { tab.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>'; return; }
+      renderFinRiscoRetorno(tab, ticker, data);
+    })
+    .catch(function(err) { tab.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>'; });
+};
+
+function renderFinRiscoRetorno(tab, ticker, data) {
+  var ratios = data.ratios || {};
+  var html = '';
+  if (data.cache_note) {
+    html += '<div class="fin-cache-note"><span class="fin-cache-bolt">⚡</span> ' + esc(data.cache_note) + '</div>';
   }
-
   // ── Section 4: Análise de Risco — WACC (what-if) + DuPont + Altman Z ──
   // [WebUI v1.3 fix 2] Single-column tables — the old trailing Δ column was
   // always "—" in these boxes, so it is gone (finRow1/finRowPct1 helpers).
@@ -2265,22 +2426,31 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
   // the weighted average, and the verdict line reads it against the ROIC
   // (valor criado quando ROIC > WACC). The inputs pre-fill from the
   // registry's own components when the payload carries them.
+  // [v2.2.1.5] THE PER-INPUT TOOLTIPS (the user's ask): each input's
+  // label explains WHAT it is and WHERE the pre-fill came from.
   var wc = data.wacc_components || null;
   var waccOfficial = ratios.wacc;
   var roicVal = data.roic;
+  html += '<div class="preco-grid">';
   html += '<div class="reg-table fin-wacc-card">';
   html += '<div class="reg-title">WACC' +
     (waccOfficial !== null && waccOfficial !== undefined
        ? ' — oficial ' + (waccOfficial * 100).toFixed(2).replace('.', ',') + '%' : '') +
     ' <span class="val-info" title="WACC = Ke × E/(D+E) + Kd × (1−IR) × D/(D+E) — o custo do capital que o ROIC precisa superar para criar valor. Mexa nos inputs e o WACC recalcula na hora.">ⓘ</span></div>';
   html += '<div class="fin-wacc-inputs">' +
-    '<label>Ke %<input type="number" id="wacc-ke" step="0.1" min="0" max="100" value="' +
+    '<label title="Ke — custo do capital próprio (CAPM): Selic (livre de risco) + beta × prêmio de risco (5,5%). O pré-fill vem do COE oficial do registro' +
+      (wc && wc.coe != null ? ' (' + (wc.coe * 100).toFixed(1).replace('.', ',') + '%)' : '') + '.">Ke %<input type="number" id="wacc-ke" step="0.1" min="0" max="100" value="' +
       ((wc && wc.coe != null ? wc.coe * 100 : 15).toFixed(1)) + '"></label>' +
-    '<label>Kd %<input type="number" id="wacc-kd" step="0.1" min="0" max="100" value="' +
+    '<label title="Kd — custo da dívida antes do imposto: juros pagos ÷ dívida bruta (TTM). O pré-fill vem do Kd oficial' +
+      (wc && wc.kd != null ? ' (' + (wc.kd * 100).toFixed(1).replace('.', ',') + '%)' : '') +
+      ' — sem dívida, o peso da dívida é 0 e o Kd não move o WACC.">Kd %<input type="number" id="wacc-kd" step="0.1" min="0" max="100" value="' +
       ((wc && wc.kd != null ? wc.kd * 100 : 10).toFixed(1)) + '"></label>' +
-    '<label>IR %<input type="number" id="wacc-tax" step="0.5" min="0" max="100" value="' +
+    '<label title="IR — alíquota efetiva de imposto que abate o Kd (o juro é dedutível). O pré-fill é a alíquota efetiva da própria empresa' +
+      (wc && wc.tax != null ? ' (' + (wc.tax * 100).toFixed(1).replace('.', ',') + '%' + (wc.tax_default ? ' — padrão do registro' : '') + ')' : '') +
+      '.">IR %<input type="number" id="wacc-tax" step="0.5" min="0" max="100" value="' +
       ((wc && wc.tax != null ? wc.tax * 100 : 34.0).toFixed(1)) + '"></label>' +
-    '<label>% Dívida<input type="number" id="wacc-dw" step="1" min="0" max="100" value="' +
+    '<label title="% Dívida — o peso da dívida no capital total: D ÷ (D + E), com D = dívida bruta e E = valor de mercado (preço × ações). O pré-fill vem da estrutura oficial' +
+      (wc && wc.d_weight != null ? ' (' + (wc.d_weight * 100).toFixed(0) + '%)' : '') + '.">% Dívida<input type="number" id="wacc-dw" step="1" min="0" max="100" value="' +
       ((wc && wc.d_weight != null ? wc.d_weight * 100 : 0).toFixed(0)) + '"></label>' +
     '</div>';
   html += '<table class="price-table" style="margin-top:8px;">' +
@@ -2306,67 +2476,7 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
   html += '</table></div>';
   html += '</div>';
 
-  // ── Section 5: Red Flags — the compact POINTER [v2.0.14] ──
-  // The user's ask: the Red Flags Contábeis table "lets split into new
-  // sub tab". The full table (with untruncated detail + per-check
-  // explanations) now lives on the financeiro → Red Flags subtab; the
-  // Visão Geral keeps the one-line verdict + the link. rf.error = the
-  // check itself failed (distinct from "no rows").
-  var rf = data.red_flags;
-  html += '<div class="reg-table"><div class="reg-title">Red Flags Contábeis' +
-          (rf && rf.error ? '' : (rf && rf.has_warnings ? ' — \u26a0 atenção' : (rf ? ' — OK' : ''))) + '</div>';
-  if (rf && rf.error) {
-    html += '<div class="error" style="margin:0;">' + esc(rf.error) + '</div>';
-  } else if (rf && rf.rows && rf.rows.length > 0) {
-    var rfWarn = 0;
-    (rf.rows || []).forEach(function(row) {
-      if (String(row[1] || '').indexOf('\u26a0') >= 0) rfWarn++;
-    });
-    html += '<div style="display:flex;align-items:center;gap:var(--space-3);' +
-            'flex-wrap:wrap;">' +
-      '<span class="' + (rfWarn ? 'val-neg' : 'val-pos') + '" style="font-weight:600;">' +
-      (rfWarn ? '\u26a0 ' + rfWarn + ' verifica\u00e7\u00e3o(\u00f5es) com aten\u00e7\u00e3o' :
-               '\u2713 ' + rf.rows.length + ' verifica\u00e7\u00f5es OK') +
-      '</span>' +
-      '<span class="muted" style="font-size:11px;">' + rf.rows.length +
-      ' identidades cont\u00e1beis checadas (toler\u00e2ncia 5%)</span>' +
-      // [v2.0.16] mistral F-B1 (carried from Round F) — data-nav-sub
-      // rides the link: the deep-nav interceptor only catches
-      // a.subtab-btn[data-nav-sub], so this link did a FULL page
-      // reload on every click (the one remaining v2.0.14 regression-
-      // class interaction break — one attribute).
-      '<a class="subtab-btn" data-nav-sub="red_flags" href="/webui/company/' + encodeURIComponent(tab.getAttribute('data-ticker') || '') +
-      '/financeiro/red-flags" style="margin-left:auto;">' +
-      '\u26a0 Ver Red Flags completas \u2192</a></div>';
-  } else {
-    html += '<div class="loading">Nenhum dado contábil disponível para validação.</div>';
-  }
-  html += '</div>';
-
   tab.innerHTML = html;
-
-  // [v1.7.1 fix2] ONE shared Anual/Trimestral state (tab._finPeriod) now
-  // drives ALL THREE period cards: the DRE waterfall, the Trajetória chart
-  // and the Tendência table. v1.7.1/fix1 kept the waterfall on a separate
-  // tab._wf state, so its pills didn't move the other two cards (user
-  // report: toggling "Conversão da Receita em Lucro" left Trajetória/
-  // Tendência behind). Default = Anual when DFP years exist, Trimestral
-  // otherwise; every pill group stays in sync via syncFinPeriodPills.
-  tab._finPeriod = {
-    annual: annualPeriods, quarterly: quarterlyPeriods,
-    yearEndPrices: data.year_end_prices || {},
-    mode: annualPeriods.length > 0 ? 'anual' : 'trimestral'
-  };
-  syncFinPeriodPills(tab);
-  if (hasWf) renderFinWaterfall(tab);
-  if (hasTraj) {
-    renderFinTrajChart(tab);
-    renderFinTrendTable(tab);
-  }
-  // [v2.1.7] the two new chart cards + the WACC calculator.
-  // [v2.2.1.3] the ratio groups' pill switcher boots with the card.
-  if (hasRatioTrend) { renderFinRatiosChart(tab); initFinRatioPills(tab); }
-  if (hasFcoLucro) renderFinFcoLucroChart(tab);
   initFinWaccWhatIf(tab, waccOfficial, roicVal);
 }
 
@@ -2381,10 +2491,12 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
 // legend's own click, and the group pills re-render client-side (no
 // refetch — the payload already carries everything).
 var _FIN_RATIO_GROUPS = {
+  // [v2.2.1.5] the notes are mode-neutral now (the Trajetória subtab's
+  // master switch renders them under both Anual and Trimestral).
   rent: {
     note: 'ROE = lucro ÷ PL · ROA = lucro ÷ ativo · Giro = receita ÷ ' +
-          'ativo — um por exercício anual (DFP). Clique na legenda para ' +
-          'ligar/desligar cada linha; o grupo troca pelos botões acima.',
+          'ativo — um ponto por período da visão ativa. Clique na legenda ' +
+          'para ligar/desligar cada linha; o grupo troca pelos botões acima.',
     lines: [
       { label: 'ROE (%)', color: '#0d9488',
         fn: function(p) { return _finRatioOf(p, 'roe',
@@ -2401,8 +2513,8 @@ var _FIN_RATIO_GROUPS = {
     ] },
   margens: {
     note: 'Margem = cada subtotal da DRE ÷ a receita líquida do ' +
-          'exercício — Bruta · EBITDA · EBIT · Líquida, um ponto por ' +
-          'exercício anual (DFP). Clique na legenda para ligar/desligar ' +
+          'período — Bruta · EBITDA · EBIT · Líquida, um ponto por ' +
+          'período da visão ativa. Clique na legenda para ligar/desligar ' +
           'cada linha.',
     lines: [
       { label: 'Margem Bruta (%)', color: '#10b981',
@@ -2424,8 +2536,8 @@ var _FIN_RATIO_GROUPS = {
     ] },
   alav: {
     note: 'D/E bruta = dívida bruta ÷ PL · D/E líquida = dívida líquida ÷ ' +
-          'PL · Payout = (JCP + dividendos) ÷ lucro líquido — um por ' +
-          'exercício anual (DFP). Clique na legenda para ligar/desligar ' +
+          'PL · Payout = (JCP + dividendos) ÷ lucro líquido — um ponto ' +
+          'por período da visão ativa. Clique na legenda para ligar/desligar ' +
           'cada linha.',
     lines: [
       { label: 'D/E bruta (%)', color: '#dc2626',
@@ -2458,8 +2570,15 @@ function _finRatioOf(p, key, fallback) {
 function renderFinRatiosChart(tab, group) {
   var canvas = document.getElementById('fin-ratios-chart');
   if (!canvas) return;
-  var periods = ((tab._finPeriod && tab._finPeriod.annual) || [])
-    .slice().reverse();   // oldest-first
+  // [v2.2.1.5] mode-aware: the master switch drives the periods the
+  // lines read — annual (reversed to oldest-first) or the standalone
+  // quarters (already oldest-first). The quarterly payload carries
+  // its own per-period ratios (the server's numbers) + the metrics
+  // pairs the fallback recomputes from.
+  var st = tab._finPeriod || {};
+  var periods = st.mode === 'trimestral'
+    ? (st.quarterly || [])
+    : (st.annual || []).slice().reverse();   // oldest-first
   if (!periods.length) return;
   var g = _FIN_RATIO_GROUPS[group] || _FIN_RATIO_GROUPS.rent;
   var labels = periods.map(function(p) { return p.period || ''; });
@@ -2519,11 +2638,15 @@ function initFinRatioPills(tab) {
 }
 
 // ── [v2.1.7] Qualidade dos Lucros — FCO (bars) × Lucro Líquido (line) ───
+// [v2.2.1.5] mode-aware (the Trajetória subtab's master switch owns
+// the periods — annual exercises or standalone quarters).
 function renderFinFcoLucroChart(tab) {
   var canvas = document.getElementById('fin-fco-lucro-chart');
   if (!canvas) return;
-  var periods = ((tab._finPeriod && tab._finPeriod.annual) || [])
-    .slice().reverse();
+  var st = tab._finPeriod || {};
+  var periods = st.mode === 'trimestral'
+    ? (st.quarterly || [])
+    : ((st.annual) || []).slice().reverse();
   if (!periods.length) return;
   var labels = periods.map(function(p) { return p.period || ''; });
   var fco = periods.map(function(p) {
@@ -2839,6 +2962,33 @@ function finRowPct1(label, value, chip) {
   return '<tr><td>' + label + '</td><td class="val"' + (color && !(chip && chip.bg) ? ' style="color:' + color + '"' : '') + '>' + inner + '</td></tr>';
 }
 
+// [v2.2.1.5] THE 3-DATA-COLUMN MARGINS ROW (the user's ask — the old row
+// piled "50,60% · 31,83% +18,8 p.p." into ONE cell): Valor (chip when the
+// ladder has it) · Mediana do setor (the sector tooltip) · Δ vs mediana
+// (green/red p.p.). Without medians the extra two cells read "—".
+function finRowPct3(label, value, chip, med, medLabel, hasBench) {
+  var v = value !== null && value !== undefined ? (value * 100).toFixed(2).replace('.', ',') + '%' : '—';
+  var inner = (chip && chip.bg)
+    ? '<span class="dpa-chip" style="background:' + safeColor(chip.bg) +
+      ';color:' + safeColor(chip.color) + '"' +
+      (chip.range ? ' title="Faixa: ' + valEsc(chip.range) + '"' : '') + '>' + valEsc(v) + '</span>'
+    : v;
+  var medCell = '<span class="muted">—</span>';
+  var dCell = '<span class="muted">—</span>';
+  var m = medLabel ? med[medLabel] : null;
+  if (hasBench && m && m.fmt) {
+    medCell = '<span class="fin-bench-med" title="Mediana do setor">' + valEsc(m.fmt) + '</span>';
+    if (m.raw !== null && m.raw !== undefined && value !== null && value !== undefined) {
+      var dpp = (value - m.raw) * 100;
+      dCell = '<span style="color:' +
+        (dpp >= 0 ? 'var(--color-success)' : 'var(--color-danger)') + '">' +
+        (dpp >= 0 ? '+' : '−') + Math.abs(dpp).toFixed(1).replace('.', ',') + ' p.p.</span>';
+    }
+  }
+  return '<tr><td>' + label + '</td><td class="val">' + inner + '</td>' +
+    '<td class="val">' + medCell + '</td><td class="pct">' + dCell + '</td></tr>';
+}
+
 function renderFinTrajChart(tab) {
   // [v1.7.1 fix1] Trajetória bars (Receita/EBITDA/Lucro) for the shared
   // Anual | Trimestral mode. Anual adds the Dec-31 price overlay (right
@@ -2967,15 +3117,9 @@ function renderFinTrendTable(tab) {
   wrap.innerHTML = html;
 }
 
-function finPeriodPillsHtml() {
-  // Shared Anual/Trimestral pills — used by BOTH the Trajetória card and the
-  // Tendência table. No 'active' class here; syncFinPeriodPills() sets it
-  // right after the pane renders (default mode comes from the data).
-  return '<div class="prov-pills fin-period-pills">' +
-         '<button type="button" class="prov-pill" data-fp-mode="anual">Anual</button>' +
-         '<button type="button" class="prov-pill" data-fp-mode="trimestral">Trimestral</button>' +
-         '</div>';
-}
+// [v2.2.1.5] finPeriodPillsHtml removed — the ONE master switch on the
+// Trajetória subtab renders its pills inline (renderFinTrajetoria); the
+// Visão Geral pane keeps only its own waterfall pills (data-wf-mode).
 
 function syncFinPeriodPills(tab) {
   // [v1.7.1 fix2] Syncs EVERY Anual/Trimestral pill group on the pane — the
@@ -5308,6 +5452,13 @@ function valSectionsHtml(sections, panel) {
       // the chart config (the movers visible, the rest hidden); the box
       // flips per-member visibility client-side from the stashed chart.
       if (sec.rank_selector) h += valRankSelHtml(sec.rank_selector);
+      // [v2.2.1.5] the chart-less chart section (the honest empty
+      // state — one session only): the title + description render, the
+      // canvas box does not (nothing to draw, no blank rectangle).
+      if (!sec.chart_data) {
+        h += '</div>';
+        return;
+      }
       // [v2.0.10] The section's own chart height (px) — a server-side
       // ask ("increase the height of charts X and Y by 50%") that
       // rides as data instead of a new CSS rule per chart.
@@ -7403,6 +7554,27 @@ window.loadFinSubtab = function(sub) {
   // [v2.0.14] THREE subtabs — visao_geral/demonstracoes (custom
   // renderers) + red_flags (the generic /sections/ adapter — the
   // user's ask: the Red Flags Contábeis table split into its own tab).
+  // [v2.2.1.5] FIVE subtabs — visao_geral · trajetoria · risco_retorno
+  // · demonstracoes · red_flags (the Financeiro split: each pane owns
+  // its own scoped payload — see _build_overview's view sets).
+  if (sub === 'trajetoria') {
+    var tjPanel = document.getElementById('tab-fin-trajetoria');
+    if (!tjPanel || tjPanel._loaded) return;
+    var tjTicker = tjPanel.getAttribute('data-ticker');
+    if (!tjTicker) return;
+    tjPanel._loaded = true;
+    initFinTrajetoria(tjTicker);
+    return;
+  }
+  if (sub === 'risco_retorno') {
+    var rrPanel = document.getElementById('tab-fin-risco-retorno');
+    if (!rrPanel || rrPanel._loaded) return;
+    var rrTicker = rrPanel.getAttribute('data-ticker');
+    if (!rrTicker) return;
+    rrPanel._loaded = true;
+    initFinRiscoRetorno(rrTicker);
+    return;
+  }
   if (sub === 'red_flags') {
     var rfPanel = document.getElementById('tab-fin-red-flags');
     if (!rfPanel || rfPanel._loaded || rfPanel._loading) return;
@@ -9306,14 +9478,12 @@ function initPriceRangeBar() {
   });
 }
 
-// ── [v1.7.1 fix2] Unified Anual/Trimestral pills — ONE delegated listener ─
-// for ALL THREE cards: the DRE waterfall (.fin-wf-pills, data-wf-mode) and
-// the Trajetória + Tendência pair (.fin-period-pills, data-fp-mode). Both
-// pill groups drive the SAME tab._finPeriod state, so clicking Anual or
-// Trimestral on ANY card switches the waterfall, the Trajetória chart and
-// the Tendência table together (pure client-side, payloads cached on
-// tab._finPeriod). v1.7.1/fix1 had two separate listeners/states — the
-// waterfall pills ignored the other two cards and vice versa.
+// ── [v1.7.1 fix2] The Anual/Trimestral pills — ONE delegated listener.
+// [v2.2.1.5] THE SPLIT — this listener now serves the Visão Geral pane's
+// own waterfall pills only (the pane's own _finPeriod copy drives the
+// DRE waterfall); the Trajetória subtab's master switch wires its own
+// per-pane listener in renderFinTrajetoria (the body walk below no-ops
+// there — the pill is not inside #tab-fin-visao-geral).
 function initFinPeriodPills() {
   document.body.addEventListener('click', function(e) {
     var pill = e.target && e.target.closest
@@ -13812,6 +13982,121 @@ function _cartSimDropResult(scopeKey) {
     _cartSimPersist();
   }
 }
+// ── [v2.2.1.5] THE TWO-SURFACE CADENCE ARBITRATION (the review's P2,
+//    both rounds: "one timer per store slot, not per surface") ──
+//    The Carteira's runSim and the Painel's widget each armed their OWN
+//    30s timer for the SAME scope — two concurrent POSTs for one book.
+//    The coordinator owns ONE timer per STORE SLOT: the tick runs ONE
+//    POST (surface-agnostic — the slot's saved rows), saves the fresh
+//    result into the shared store (the v2.2.1.4 fingerprint fence
+//    included), and notifies every subscriber; each surface repaints
+//    itself only if it is visible. Both hosts' own fences (the
+//    generations) keep their manual paths; this is the standing read.
+var _simCadence = { timers: {}, inflight: {}, subs: [] };
+// [v2.2.1.5] the carteira's subscription slot — the carteira boot
+// re-runs on every HTMX arrival (a fresh closure with a fresh
+// renderSimResults); the CURRENT boot's subscription replaces the
+// previous one so a tick paints once, never per-boot.
+var _simCadenceCarteiraSub = null;
+function _simCadenceSetCarteiraSub(fn) {
+  if (_simCadenceCarteiraSub) {
+    var ix = _simCadence.subs.indexOf(_simCadenceCarteiraSub);
+    if (ix >= 0) _simCadence.subs.splice(ix, 1);
+  }
+  _simCadenceCarteiraSub = fn;
+  if (fn) _simCadence.subs.push(fn);
+}
+
+// is ANY surface showing this slot? (the widget's body exists with the
+// matching scope · the Carteira's sim section is open on it)
+function _simCadenceVisible(scopeKey) {
+  var body = document.getElementById('home-sim-body');
+  if (body && (_homeSim.scope || 'all') === scopeKey) return true;
+  if (window._sidePanel && window._sidePanel.open &&
+      window._sidePanel.sec === 'sim' &&
+      typeof window.__cartSimScopeNow === 'function' &&
+      window.__cartSimScopeNow() === scopeKey) return true;
+  return false;
+}
+
+// ONE timer per slot — armed only when the slot's saved result rides
+// auto-priced rows (the cadence's own reason to exist).
+function _simCadenceArm(scopeKey) {
+  var slot = _cartSimGet(scopeKey);
+  var auto = (slot.result && slot.result.auto_tickers) || [];
+  if (!auto.length) return;                      // nothing standing to follow
+  if (_simCadence.timers[scopeKey]) return;       // already armed
+  _simCadence.timers[scopeKey] = setTimeout(function() {
+    delete _simCadence.timers[scopeKey];
+    var slotNow = _cartSimGet(scopeKey);
+    var autoNow = (slotNow.result && slotNow.result.auto_tickers) || [];
+    if (!autoNow.length) return;                  // the standing read ended
+    if (!_simCadenceVisible(scopeKey)) return;    // nobody is watching —
+                                                  // the surface re-arms on
+                                                  // its next render
+    _simCadenceRun(scopeKey);
+  }, 30000);
+}
+
+// stop one slot's timer (null/undefined = every slot — the storage
+// invalidation path).
+function _simCadenceStop(scopeKey) {
+  if (scopeKey) {
+    if (_simCadence.timers[scopeKey]) {
+      clearTimeout(_simCadence.timers[scopeKey]);
+      delete _simCadence.timers[scopeKey];
+    }
+    return;
+  }
+  Object.keys(_simCadence.timers).forEach(function(k) {
+    clearTimeout(_simCadence.timers[k]);
+  });
+  _simCadence.timers = {};
+}
+
+// THE ONE POST — the slot's saved rows against fresh quotes. The
+// request-time fingerprint rides the closure (the v2.2.1.4 commit
+// fence): a response whose slot changed under it is discarded for
+// persistence; a fresh answer saves and notifies every subscriber.
+function _simCadenceRun(scopeKey) {
+  if (_simCadence.inflight[scopeKey]) return;    // one request per slot
+  var slot = _cartSimGet(scopeKey);
+  var rows = (slot.rows || []).filter(function(r) {
+    return r && r.ticker && String(r.qty).trim() !== '';
+  });
+  if (!rows.length) return;
+  var trades = [];
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    var q = _hsParseBr(r.qty), p = _hsParseBr(r.price);
+    if (!r.ticker || q === null) continue;
+    trades.push({ ticker: r.ticker, type: r.type, quantity: q,
+                  price: (p === null ? null : p) });
+  }
+  if (!trades.length) return;
+  var rowsFp = _cartSimFp(rows);
+  _simCadence.inflight[scopeKey] = true;
+  fetch('/api/webui/portfolio/simulate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scope: scopeKey === 'all' ? 'all' : scopeKey,
+                           trades: trades }),
+  }).then(function(r) { return r.json(); }).then(function(j) {
+    delete _simCadence.inflight[scopeKey];
+    if (!(j && j.ok)) return;
+    var cur = _cartSimGet(scopeKey);
+    if (_cartSimFp(cur.rows) !== rowsFp) return;  // rows changed — the
+                                                  // surface's own run owns it
+    _cartSimSet(scopeKey, cur.rows, j);
+    _simCadence.subs.forEach(function(fn) {
+      try { fn(scopeKey, j); } catch (e) { /* one surface's paint never
+                                              kills the others */ }
+    });
+    _simCadenceArm(scopeKey);                    // the standing read rides on
+  }).catch(function() {
+    delete _simCadence.inflight[scopeKey];
+  });
+}
 function _cartSimSetScope(scopeKey) {
   var s = _cartSimLoad();
   s.scope = String(scopeKey || 'all').slice(0, 64);
@@ -13852,27 +14137,9 @@ var _homeSim = { gen: 0, timer: null, scope: null, lastAuto: null };
 // [v2.2.1.0] the scope's own KPI subtitle — the account select's
 // label reads the scope back ("escopo: todas as contas" vs the
 // account's own name).
-function _hsScopeLabel(cardData) {
-  var s = _homeSim.scope || 'all';
-  if (s === 'all') return 'todas as contas';
-  // [v2.2.1.2] the USER scopes read their own name (the Carteira's
-  // "as contas deste usuário" level saves here — the widget loads it
-  // now).
-  if (s.indexOf('user:') === 0) {
-    var uid = s.slice(5);
-    var users = (cardData && cardData.users) || [];
-    for (var i = 0; i < users.length; i++) {
-      if (users[i].id === uid) return (users[i].name || 'usuário') + ' — suas contas';
-    }
-    return 'as contas do usuário';
-  }
-  var id = s.indexOf('account:') === 0 ? s.slice(8) : s;
-  var accs = (cardData && cardData.accounts) || [];
-  for (var j = 0; j < accs.length; j++) {
-    if (accs[j].id === id) return accs[j].name || s;
-  }
-  return 'todas as contas';
-}
+// [v2.2.1.5] _hsScopeLabel removed — the subtitle line left the
+// widget (the user's ask); the account selector itself carries the
+// scope now.
 
 // the standalone BR-number parser (the carteira boot's parseBr is
 // closure-private — same semantics, compact).
@@ -13913,11 +14180,11 @@ function homeSimCard(card, width) {
     painelHideHandle() +
     '<div class="home-card-head"><div class="home-card-title">' +
     valEsc(card.title || '🧪 Simular (what-if)') + '</div>' +
-    // [v2.2.1.0] the subtitle reads the SELECTED account (the ⭐
-    // per-account read — the label updates with the scope).
-    '<div class="home-card-sub home-sim-scope-sub">O que acontece se eu vender X a Y? · ' +
-    'escopo: <b data-hs-scope-label="1">' +
-    valEsc(_hsScopeLabel(card)) + '</b> · preço vazio = cotação atual · nada é gravado</div></div>' +
+    // [v2.2.1.5] THE SUBTITLE LEFT (the user's ask: remove the "O que
+    // acontece se eu vender X a Y? · escopo: … · preço vazio = cotação
+    // atual · nada é gravado" line) — the account selector itself
+    // carries the scope; the notes live on the Carteira's 🧪 section.
+    '</div>' +
     '<div class="home-sim-body" id="home-sim-body"></div></div>';
   return h;
 }
@@ -13935,16 +14202,9 @@ function homeSimCard(card, width) {
 // re-executar silently re-runs the SAME saved rows against fresh
 // quotes (the standing read keeps following the market while the
 // auto-priced rows ride it). No add/remove buttons live here anymore.
-function _hsSavedAtHtml(savedAt) {
-  if (!savedAt) return '';
-  try {
-    var d = new Date(savedAt);
-    if (isNaN(d.getTime())) return '';
-    var hh = ('0' + d.getHours()).slice(-2);
-    var mm = ('0' + d.getMinutes()).slice(-2);
-    return ' · salva às ' + hh + ':' + mm;
-  } catch (e) { return ''; }
-}
+// [v2.2.1.5] the "salva às HH:MM" helper left with the rerun button
+// (the user's ask); the cadence is silent and the status span only
+// surfaces on error.
 
 function homeSimRenderBody(cardData) {
   var body = document.getElementById('home-sim-body');
@@ -14070,13 +14330,13 @@ function homeSimRenderBody(cardData) {
   // in the results table below (Ativo · Op. · Qtd · Preço), and the
   // Carteira's own 🧪 section keeps the full read; the widget's 2-
   // column card now spends its height on the KPIs + the table).
-  h += '<div class="cart-sim-actions">' +
-    '<button class="cart-btn primary" data-hs-rerun="1" title="Re-executar ' +
-    'as operações salvas desta conta com cotações frescas (o ' +
-    'acompanhamento ao vivo continua enquanto houver preço automático)">' +
-    '🔄 Re-executar</button>' +
-    '<span class="cart-note-line" data-hs-savedat="1">' +
-    _hsSavedAtHtml(slot.savedAt).replace(' · ', '') + '</span></div>';
+  // [v2.2.1.5] THE RERUN BUTTON + "SALVA ÀS" LEFT TOO (the user's ask:
+  // remove the "🔄 Re-executar / salva às 18:59" pair) — the cadence
+  // still re-runs auto-priced rows silently (30s ticks) and the
+  // Carteira's own 🧪 section owns the manual run; a status span stays
+  // (hidden until it carries an error/staleness note the fence writes).
+  h += '<div class="cart-sim-actions"><span class="cart-note-line" data-hs-savedat="1"' +
+    ' style="display:none;"></span></div>';
   // [v2.2.1.2] THE STALE BADGE (openai #2) — the rows were edited in
   // the Carteira after this result was saved: the saved numbers stay
   // (the user's ask) but they read as desatualizado, never as fresh.
@@ -14118,20 +14378,15 @@ function homeSimRenderBody(cardData) {
 function _hsWireSimBody(cardData) {
   var body = document.getElementById('home-sim-body');
   if (!body) return;
-  var rerunB = body.querySelector('[data-hs-rerun]');
-  if (rerunB) rerunB.addEventListener('click', function() {
-    _homeSimRun(cardData, false);
-  });
+  // [v2.2.1.5] the rerun button left with the "salva às" pair (the
+  // user's ask) — the manual run lives on the Carteira's own 🧪
+  // section; the widget's silent cadence re-runs the auto-priced rows.
   var accSel = body.querySelector('#home-sim-acc');
   if (accSel) accSel.addEventListener('change', function() {
     var v = String(accSel.value || 'all');
     _homeSim.scope = (v === 'all' || v.indexOf('user:') === 0 ||
                      v.indexOf('account:') === 0) ? v : 'account:' + v;
     _cartSimSetScope(_homeSim.scope);
-    var lbl = body.closest('.home-sim-card')
-      ? body.closest('.home-sim-card').querySelector('[data-hs-scope-label]')
-      : null;
-    if (lbl) lbl.textContent = _hsScopeLabel(cardData);
     _homeSimInvalidate();
     homeSimRenderBody(cardData);
     // a standing saved result re-runs silently under the new scope
@@ -14174,7 +14429,7 @@ function _homeSimRun(cardData, silent) {
   if (!trades.length) {
     if (!silent) {
       var msgB = body.querySelector('[data-hs-savedat]');
-      if (msgB) msgB.textContent = 'Preencha a operação na Carteira (ativo e qtd).';
+      if (msgB) { msgB.textContent = 'Preencha a operação na Carteira (ativo e qtd).'; msgB.style.display = ''; }
     }
     return;
   }
@@ -14202,8 +14457,8 @@ function _homeSimRun(cardData, silent) {
       var res2 = body2 && body2.querySelector('[data-hs-results]');
       if (res2) res2.innerHTML = '';
       var savedAt2 = body2 && body2.querySelector('[data-hs-savedat]');
-      if (savedAt2) savedAt2.textContent =
-        (j && (j._error || j.error)) || 'Erro.';
+      if (savedAt2) { savedAt2.textContent =
+        (j && (j._error || j.error)) || 'Erro.'; savedAt2.style.display = ''; }
       return;
     }
     // [v2.2.1.4] the fence's own check — the saved rows changed under
@@ -14220,9 +14475,8 @@ function _homeSimRun(cardData, silent) {
     var body3 = document.getElementById('home-sim-body');   // re-resolve (openai E)
     var resB3 = body3 && body3.querySelector('[data-hs-results]');
     if (resB3) resB3.innerHTML = _homeSimResultsHtml(j);
-    var savedAt3 = body3 && body3.querySelector('[data-hs-savedat]');
-    if (savedAt3) savedAt3.textContent =
-      _hsSavedAtHtml(new Date().toISOString()).replace(' · ', '');
+    // [v2.2.1.5] the "salva às HH:MM" write left with the rerun button
+    // (the user's ask) — the status span stays hidden on success.
     _homeSim.lastAuto = (j.auto_tickers || []);
     _homeSimArmLive(cardData, j);
   }).catch(function() {
@@ -14233,7 +14487,7 @@ function _homeSimRun(cardData, silent) {
       var res4 = body4 && body4.querySelector('[data-hs-results]');
       if (res4) res4.innerHTML = '';
       var savedAt4 = body4 && body4.querySelector('[data-hs-savedat]');
-      if (savedAt4) savedAt4.textContent = 'Erro de rede — tente de novo.';
+      if (savedAt4) { savedAt4.textContent = 'Erro de rede — tente de novo.'; savedAt4.style.display = ''; }
     }
   });
 }
@@ -14321,20 +14575,28 @@ function _homeSimResultsHtml(j) {
 // cadence (an account switch that raced the already-queued tick)
 // could still START a new request; the captured generation + scope
 // make the late tick a silent no-op (the panel section's own twin).
+// [v2.2.1.5] THE ARBITRATION (the review's P2): the widget no longer
+// owns its own timer — the SHARED coordinator arms ONE timer per
+// store slot; its tick runs ONE POST and notifies the subscribers
+// (the widget's own repaint is registered once below, next to
+// _homeSim). The generations keep the widget's manual paths fenced.
 function _homeSimArmLive(cardData, j) {
   if (_homeSim.timer) { clearTimeout(_homeSim.timer); _homeSim.timer = null; }
-  var auto = (j && j.auto_tickers) || [];
-  if (!auto.length) return;
-  var gen = _homeSim.gen;
-  var scopeKey = _homeSim.scope || 'all';
-  _homeSim.timer = setTimeout(function() {
-    _homeSim.timer = null;
-    if (gen !== _homeSim.gen || scopeKey !== (_homeSim.scope || 'all'))
-      return;
-    if (document.getElementById('home-sim-body'))
-      _homeSimRun(cardData, true);
-  }, 30000);
+  _homeSim.lastAuto = (j && j.auto_tickers) || [];
+  _simCadenceArm(_homeSim.scope || 'all');
 }
+
+// [v2.2.1.5] the widget's cadence SUBSCRIPTION (registered once): the
+// coordinator's fresh answer repaints the results only when the
+// widget's body is on screen under the same scope — the Carteira's
+// standing POST did the work, nobody re-fetches.
+_simCadence.subs.push(function(scopeKey, j) {
+  if ((_homeSim.scope || 'all') !== scopeKey) return;
+  var body = document.getElementById('home-sim-body');
+  if (!body) return;
+  var resB = body.querySelector('[data-hs-results]');
+  if (resB) resB.innerHTML = _homeSimResultsHtml(j);
+});
 
 // [v2.1.0] THE GRID PAINEL — one renderer, one grid. The payload carries
 // the resolved flat `layout` + the widget data lists (kpis / ticker_cards
@@ -20157,6 +20419,61 @@ function initCarteiraPage() {
       });
   }
 
+  // [v2.2.1.5] THE CASH-BALANCE SPARKLINE (the roadmap's item — "the
+  // ledger walk already produces every balance point — a small inline
+  // sparkline renders it. Result: the cash trajectory reads at a
+  // glance, no scroll needed"): the ledger's running saldo (newest
+  // first) reversed to chronological, one SVG polyline + area — min ·
+  // max · the current saldo labeled, the zero line dashed when the
+  // range crosses it. No canvas, no Chart lifecycle — pure markup.
+  function caixaSparklineHtml(ledger) {
+    var pts = [];
+    for (var i = (ledger || []).length - 1; i >= 0; i--) {
+      var b = ledger[i] && ledger[i].balance;
+      if (typeof b === 'number' && isFinite(b)) pts.push(b);
+    }
+    if (pts.length < 2) return '';
+    var W = 600, H = 56, PAD = 4;
+    var mn = Math.min.apply(null, pts), mx = Math.max.apply(null, pts);
+    if (mx === mn) mx = mn + 1;
+    var zeroY = null;
+    if (mn < 0 && mx > 0) {
+      zeroY = PAD + (mx / (mx - mn)) * (H - 2 * PAD);
+    }
+    var xy = pts.map(function(v, i) {
+      var x = PAD + (i / (pts.length - 1)) * (W - 2 * PAD);
+      var y = PAD + (mx - v) / (mx - mn) * (H - 2 * PAD);
+      return [x.toFixed(1), y.toFixed(1)];
+    });
+    var line = xy.map(function(p) { return p[0] + ',' + p[1]; }).join(' ');
+    var area = PAD + ',' + (H - PAD) + ' ' + line + ' ' + (W - PAD) + ',' + (H - PAD);
+    var last = pts[pts.length - 1];
+    var lastBrl = fmtBRL(last);
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" ' +
+      'role="img" aria-label="Trajetória do saldo de caixa — mínimo ' +
+      esc(fmtBRL(mn)) + ', máximo ' +
+      esc(fmtBRL(mx)) + ', atual ' +
+      esc(lastBrl) + '" style="width:100%;height:' + H + 'px;display:block;">' +
+      (zeroY !== null
+        ? '<line x1="0" x2="' + W + '" y1="' + zeroY.toFixed(1) + '" y2="' +
+          zeroY.toFixed(1) + '" stroke="currentColor" stroke-opacity="0.25" ' +
+          'stroke-dasharray="4 4" stroke-width="1"/>'
+        : '') +
+      '<polygon points="' + area + '" fill="#0d9488" fill-opacity="0.12"/>' +
+      '<polyline points="' + line + '" fill="none" stroke="#0d9486" ' +
+      'stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>' +
+      '</svg>';
+    return '<div class="reg-table cart-spark-card">' +
+      '<div class="reg-title">Trajetória do Saldo' +
+      ' <span class="val-info" title="Cada ponto é o saldo consolidado depois de cada linha do 📖 Livro de caixa — aportes, retiradas, aportes implícitos, proventos, compras e vendas. A linha tracejada é o zero.">ⓘ</span></div>' +
+      svg +
+      '<div class="cart-spark-meta"><span class="muted">mín ' +
+      esc(fmtBRL(mn)) + '</span>' +
+      '<span class="muted">máx ' + esc(fmtBRL(mx)) + '</span>' +
+      '<span style="font-weight:600;">atual ' + esc(lastBrl) + '</span></div>' +
+      '</div>';
+  }
+
   function renderCaixa(j) {
     var box = $(st.caixaBox || 'cart-caixa');
     if (!box) return;
@@ -20199,6 +20516,13 @@ function initCarteiraPage() {
     var pane = $('cart-caixa-mov');
     if (!pane) return;
     var html = kpiCardsHtml('carteira:caixa', j.kpis);
+    // [v2.2.1.5] THE CASH-BALANCE SPARKLINE (the roadmap's item —
+    // "the ledger walk already produces every balance point — a small
+    // inline sparkline renders it"): the saldo trajectory at a
+    // glance, right above the movements table — min · max · the last
+    // balance labeled, one SVG line (no chart lifecycle to manage).
+    var _spark = caixaSparklineHtml(j.ledger || []);
+    if (_spark) html += _spark;
     // Stash the rows for the edit modal (id → row).
     st.fundRows = {};
     (j.movements || []).forEach(function(m) { st.fundRows[m.id] = m; });
@@ -20245,6 +20569,33 @@ function initCarteiraPage() {
         'por <b>aportes implícitos</b> na própria data (o Retorno total ' +
         'continua certo). Registre aportes para separar o que entrou de ' +
         'fora do que o caixa rendeu.</p></div>';
+    }
+    // [v2.2.1.5] THE IMPLICIT-CASH DRILL-DOWN (the roadmap's item —
+    // "a drill-down on the implicit-cash lines… the 'where did this
+    // cash number come from' answer, one click deep"): every implicit
+    // fill as its own line — date × account × value — collapsible
+    // under the movements table, reconcilable line by line against
+    // the brokerage statement. Registering the real aporte on the same
+    // date replaces the line (the ledger's own ⓘ tooltip says so).
+    if ((j.implicit_rows || []).length) {
+      html += '<details class="cart-implicit-details">' +
+        '<summary>🔍 Aportes implícitos — ' + esc(String(j.implicit_count)) +
+        ' linha(s) · ' + esc(String(j.implicit_total_br || '—')) +
+        ' <span class="muted">(clique para ver data × conta × valor)</span></summary>' +
+        '<div class="cart-table-wrap" style="max-height:320px;overflow-y:auto;">' +
+        '<table class="val-table cart-table"><thead><tr><th>Data</th>' +
+        '<th>Conta</th><th class="th-num">Valor implícito</th></tr></thead><tbody>' +
+        j.implicit_rows.map(function(r) {
+          return '<tr><td>' + esc(r.date_br || '') + '</td>' +
+            '<td class="cart-name" title="' + esc(r.account_name || '') +
+            '">' + esc(r.account_name || r.account_id || '—') + '</td>' +
+            '<td class="val-val"><span class="val-warn">+ ' +
+            esc(r.amount_br || '—') + '</span></td></tr>';
+        }).join('') + '</tbody></table></div>' +
+        '<p class="cart-note-line">Cada linha é uma compra sem saldo na ' +
+        'própria data — o caixa inventou a cobertura. Registre o aporte ' +
+        'real na mesma data (➕ Movimentação) para substituí-la.</p>' +
+        '</details>';
     }
     if ((j.notes || []).length) {
       html += '<ul class="cart-notes-list">' +
@@ -23289,7 +23640,6 @@ function loadAlloc() {
   //    the market until the user pins a price or clears it.
   var _simGen = 0;
   var _simScopeStr = '';
-  var _simLiveTimer = null;
 
   function bumpSimGen() {
     _simGen++;
@@ -23300,14 +23650,22 @@ function loadAlloc() {
   // write: this host's pending answers die with the generation bump
   // and the cadence timer cancels (openai #8C — the reload was cache
   // invalidation, never a fence, before).
+  // [v2.2.1.5] the cadence stop is the SHARED coordinator's (one
+  // timer per store slot — every scope's standing read dies with the
+  // store write, not just this host's own).
   window.__bumpSimGenShared = bumpSimGen;
-  window.__stopSimLiveShared = function() { stopSimLive(); };
+  window.__stopSimLiveShared = function() { _simCadenceStop(); };
+  // the coordinator's visibility probe reads this host's CURRENT
+  // scope (the sim section's own lane — the per-surface state the
+  // shared tick cannot reach from module level).
+  window.__cartSimScopeNow = function() { return _simScopeStr; };
 
   function stopSimLive() {
-    if (_simLiveTimer) {
-      clearTimeout(_simLiveTimer);
-      _simLiveTimer = null;
-    }
+    // [v2.2.1.5] the carteira's own timer left with the arbitration
+    // (the shared coordinator owns the per-slot timer); this host's
+    // stop now just disarms every slot's standing read (the old
+    // _simLiveTimer behavior, one scope wider).
+    _simCadenceStop();
   }
 
   // [v2.2.0.13] delta read — green when positive, red when negative,
@@ -23425,21 +23783,27 @@ function loadAlloc() {
   // invalidated cadence (a 🧹/❌/level-switch that raced the already-
   // queued tick) could still START a new request; the captured
   // generation + scope make the late tick a silent no-op.
+  // [v2.2.1.5] THE ARBITRATION (the review's P2): this host no longer
+  // owns its own timer — the SHARED coordinator arms ONE timer per
+  // store slot; the tick's ONE POST saves into the store and the
+  // subscription below repaints THIS section when it is the open one
+  // (the widget's twin repaint lives at module level). A fresh manual
+  // run re-arms through the coordinator for its own scope.
   function armSimLive(j) {
-    stopSimLive();
-    var auto = (j && j.auto_tickers) || [];
-    if (!auto.length) return;
-    var gen = _simGen;
-    var scope = _simScopeStr;
-    _simLiveTimer = setTimeout(function() {
-      _simLiveTimer = null;
-      if (gen !== _simGen || scope !== _simScopeStr) return;
-      if (window._sidePanel && window._sidePanel.open &&
-          window._sidePanel.sec === 'sim') {
-        runSim(true);
-      }
-    }, 30000);
+    _simCadenceArm(_simScopeStr || 'all');
   }
+
+  // [v2.2.1.5] the carteira's cadence SUBSCRIPTION (registered once
+  // per carteira boot — the closure owns renderSimResults; a RE-boot
+  // replaces the previous boot's subscription, never stacks): the
+  // coordinator's fresh answer repaints the sim section only when
+  // the side panel has it open on the same scope.
+  _simCadenceSetCarteiraSub(function(scopeKey, j) {
+    if (!(window._sidePanel && window._sidePanel.open &&
+          window._sidePanel.sec === 'sim')) return;
+    if (!_simScopeStr || String(scopeKey) !== String(_simScopeStr)) return;
+    renderSimResults(j);
+  });
 
   function renderSimResults(j) {
     var box = $('cart-sim-results');

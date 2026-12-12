@@ -359,7 +359,17 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
             f" WHERE t.TckrSymb IN ({ph})"
             " ORDER BY t.TckrSymb,"
             "  (CASE WHEN t.NtlFinVol IS NULL OR t.NtlFinVol = ''"
-            "   THEN NULL ELSE CAST(t.NtlFinVol AS REAL) END) DESC",
+            "   THEN NULL ELSE CAST(t.NtlFinVol AS REAL) END) DESC,"
+            # [v2.2.1.5] openai 5.4 — the STABLE SECONDARY ordering: two
+            # rows sharing (ticker, date, NtlFinVol) still answered
+            # arbitrarily (the source table has no primary key); the
+            # biggest price, then the biggest quantity, then the symbol
+            # itself make the pick reproducible.
+            "  (CASE WHEN t.LastPric IS NULL OR t.LastPric = ''"
+            "   THEN NULL ELSE CAST(t.LastPric AS REAL) END) DESC,"
+            "  (CASE WHEN t.TradQty IS NULL OR t.TradQty = ''"
+            "   THEN NULL ELSE CAST(t.TradQty AS REAL) END) DESC,"
+            "  t.TckrSymb ASC",
             chunk + chunk).fetchall()
         for r in rows:
             tk = str(r[0] or "").strip().upper()
@@ -385,10 +395,19 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
         # exact TckrSymb, the fallback re-looked PETR4D (nothing), and
         # Último/Osc./Vol. read "—" — _norm_root accepts D/E ("FMQDE"),
         # so the strip mirrors it.
+        # [v2.2.1.5] openai 5.5 + deepseek #2 — the strip removes EXACTLY
+        # ONE trailing suffix now: rstrip("FMQDE") could eat MULTIPLE
+        # trailing chars (a hypothetical PETR4FM would read PETR4's
+        # quote "via"), and a stray suffix-stack never should. A base
+        # that ends in a digit is the honest share-class shape.
+        def _strip_one_suffix(t: str) -> str:
+            if len(t) >= 2 and t[-1] in "FMQDE" and t[-2].isdigit():
+                return t[:-1]
+            return t
         misses = [t for t in tks if t not in out]
         bases = []
         for t in misses:
-            b = t.rstrip("FMQDE")
+            b = _strip_one_suffix(t)
             if b != t and b and b[-1].isdigit() and b not in out:
                 bases.append(b)
         bases = sorted(set(bases) - {t for t in tks})
@@ -397,7 +416,7 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
         # map the via answers back onto the missing suffixed tickers
         if bases:
             for t in misses:
-                b = t.rstrip("FMQDE")
+                b = _strip_one_suffix(t)
                 hit = out.get(b)
                 if hit and hit.get("via") and not hit.get("_mapped"):
                     out[t] = {**hit}
@@ -957,12 +976,32 @@ class ExtraService:
             self, rows: list[dict], trades: dict[str, dict]) -> dict | None:
         """The catalog subtab's evolution chart — Σ Vol. R$ per pregão
         (the family's activity line) + the top-3 traded symbols' Último
-        lines (one hue each). None when the family never traded trades.db
-        (the honest no-chart read — the table alone stays)."""
+        lines (one hue each).
+
+        [v2.2.1.5] openai 4.1 — the honest EMPTY STATES: the old None
+        hid three different truths behind one silence. The chart
+        section now ANSWERS as a note when the family never printed
+        ("sem histórico sincronizado") vs printed exactly ONE session
+        ("apenas um pregão — sem trajetória ainda"); only a real
+        2+session history renders lines.
+        """
         syms = [str(r.get("TckrSymb") or "") for r in rows]
         hist = self._trades_history(syms)
         dates = sorted(hist.keys())
         if len(dates) < 2:
+            # [v2.2.1.5] the distinguishing note — one honest sentence
+            # per case, rendered by the same sections pipeline (the
+            # generic table renderer already carries notes; a chart-less
+            # note rides the same shape with rows=[]).
+            if len(dates) == 1:
+                return {"type": "chart", "title": "Evolução por pregão",
+                        "description": (
+                            "A família negociou em apenas UM pregão "
+                            "sincronizado (" + _iso2br(dates[0])
+                            + ") — sem trajetória para desenhar ainda; "
+                              "o gráfico aparece no segundo pregão com "
+                              "negócio da família."),
+                        "chart_data": None}
             return None
         # the top symbols by the LAST session's volume
         last = hist.get(dates[-1]) or {}
@@ -1065,6 +1104,40 @@ class ExtraService:
             # (the ticker column carries junk — the user's BBDC case)
             # answers because its ISIN is well-formed; a sibling's
             # truncated/prefix-sharing junk never does.
+            # [v2.2.1.5] THE ISSUER-IDENTITY FENCE (openai 5.1 — the
+            # shape fence is a malformed-data filter, not an identity
+            # one: a genuine sibling whose root EXTENDS this issuer's
+            # root — PETRAB beside PETR — passes every shape test; the
+            # B3 ISIN layout cannot tell the two families apart by
+            # form alone): the instruments CATALOG is the authority —
+            # the family's own tickers' ISINs form the exact accept
+            # set. A sibling's ISIN is never in it (its root differs,
+            # the catalog lists it under its OWN family). A missing
+            # catalog degrades to the shape fence (fail-open, the
+            # re-keyed-event case still answers).
+            fam_isins: set[str] = set()
+            try:
+                from data_sources.b3.api.catalog import (
+                    connect as _ins_connect,
+                )
+                ic = _ins_connect("instruments", read_only=True)
+                try:
+                    for r in ic.execute(
+                        "SELECT TckrSymb, isin FROM instruments"
+                        " WHERE isin IS NOT NULL AND TRIM(isin) != ''"
+                    ).fetchall():
+                        tk = str(r[0] or "").strip().upper()
+                        v = str(r[1] or "").strip().upper()
+                        if (len(v) == 12 and v.startswith("BR" + root)
+                                and _norm_root(tk) == root):
+                            fam_isins.add(v)
+                finally:
+                    try:
+                        ic.close()
+                    except Exception:
+                        pass
+            except Exception:
+                fam_isins = set()
             try:
                 rows = conn.execute(
                     "SELECT DISTINCT ticker, approved_on, last_date_prior,"
@@ -1087,10 +1160,16 @@ class ExtraService:
                 rest = v[2 + len(root):]          # type + check digit
                 return (len(rest) >= 2
                         and rest[:-1].isalpha() and rest[-1].isdigit())
+            def _isin_own(isin: str) -> bool:
+                """The EXACT identity read: the catalog says this ISIN
+                belongs to the family (the accept set above)."""
+                return str(isin or "").strip().upper() in fam_isins
+            _shape_ok = bool(fam_isins)
             rows = [r for r in rows
                     if _norm_root(str(r[0] or "")) == root
                     or str(r[0] or "").strip().upper() == ticker.strip().upper()
-                    or _isin_family(r[8])]
+                    or (_isin_own(r[8]) if _shape_ok
+                        else _isin_family(r[8]))]
         try:
             conn.close()
         except Exception:
@@ -1208,6 +1287,17 @@ class ExtraService:
                         continue
                     if not sym.startswith(root):
                         continue
+                    # [v2.2.1.5] THE T-SHAPE FENCE (openai 3.2 — the
+                    # comment said "a row whose symbol doesn't end in T
+                    # never rides the read" but the code never enforced
+                    # it): a termo symbol is root + share-class digits
+                    # + 'T' (PETR4T). A non-T symbol inside the EQUITY
+                    # FORWARD segment is not this company's forward —
+                    # the advertised contract now holds by construction.
+                    _rest = sym[len(root):]
+                    if not (_rest.endswith("T") and _rest[:-1].isdigit()
+                            and _rest[:-1]):
+                        continue
                     qty = _br_float(r[4]) or 0.0
                     val = _br_float(r[5])
                     rows_by_sym.setdefault(sym, []).append({
@@ -1226,6 +1316,23 @@ class ExtraService:
                     conn.close()
                 except Exception:
                     pass
+        # [v2.2.1.5] THE (symbol × session) DEDUP (openai 3.3 — the
+        # source table has NO primary key, so a duplicate (sym, RptDt)
+        # row made the badge's count disagree with the rendered rows
+        # and double-counted the history/chart sums): one row per
+        # (symbol, session) — the largest OI wins, the same tie-break
+        # the read orders by.
+        deduped: dict[str, list[dict[str, Any]]] = {}
+        for sym, lst in rows_by_sym.items():
+            best: dict[tuple, tuple] = {}
+            for r in lst:
+                k = (sym, r["d"])
+                cur = best.get(k)
+                if cur is None or r["oi"] > cur[0]:
+                    best[k] = (r["oi"], r)
+            deduped[sym] = [best[k][1] for k in best]
+            deduped[sym].sort(key=lambda r: r["d"], reverse=True)
+        rows_by_sym = deduped
         if not rows_by_sym:
             return {"ticker": tk, "status": "ok", "kpis": [
                         kpi("Contratos em aberto", "—",
@@ -1346,10 +1453,19 @@ class ExtraService:
                 "type": "chart",
                 "title": "Evolução do termo por pregão",
                 "description": (
-                    "A posição a termo da companhia em cada pregão "
-                    "sincronizado (derivatives.db) — Σ contratos em "
-                    "aberto (eixo esq.) e Σ valor financeiro em R$ "
-                    "(eixo dir.) das classes da companhia."),
+                    # [v2.2.1.5] openai 4.3 — the honest COMPOSITION
+                    # disclosure: the series sums the classes with
+                    # records in each session, so its membership can
+                    # change per pregão (a class that leaves the book
+                    # stops contributing — a fall is not necessarily a
+                    # position close).
+                    "Σ das posições das classes com registros em cada "
+                    "pregão; a composição da série pode variar conforme "
+                    "entradas e saídas do livro. A posição a termo da "
+                    "companhia em cada pregão sincronizado "
+                    "(derivatives.db) — Σ contratos em aberto (eixo esq.) "
+                    "e Σ valor financeiro em R$ (eixo dir.) das classes "
+                    "da companhia."),
                 "chart_data": {
                     "type": "line",
                     "data": {"labels": labels, "datasets": [

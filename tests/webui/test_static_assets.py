@@ -218,8 +218,8 @@ def test_css_and_asset_versions():
     # EXTRA-TICKER-FAMILY + SIM-PER-ACCOUNT + REVIEW-6 round.
     # [v2.2.1.3] v=164 (JS) · v=167 (CSS) — the WATCH-ON-CARTEIRA +
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
-    assert "app.js?v=165" in _BASE
-    assert "app.css?v=168" in _BASE
+    assert "app.js?v=166" in _BASE
+    assert "app.css?v=169" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -267,16 +267,22 @@ def test_roadmap_honest_state():
     # roadmap is open work only, so it correctly leaves.
     assert "Passive-income goal" not in _ROADMAP, \
         "shipped at v2.1.10 — belongs in the CHANGELOG, not here"
+    # [v2.2.1.5] the Caixa audit pair shipped (the roadmap's [caixa]
+    # section records the closure; the CHANGELOG owns the detail).
+    for gone in ("Cash ledger audit-trail UI",
+                 "Cash-balance sparkline"):
+        assert gone not in _ROADMAP, f"{gone} shipped at v2.2.1.5 — CHANGELOG"
     # [v2.2.0.1] the RESTORE: the v2.2.0 cut dropped the user's
     # curated backlog (210 → 79 lines); the full set is back — the
     # receipts the .6 categories note named.
+    # [v2.2.1.5] the two Caixa items SHIPPED (the implicit-fill
+    # drill-down + the saldo sparkline — see the CHANGELOG): they left
+    # the survive list and joined the shipped set.
     for item in ("Digest: event-ID tracking",
                  "Dividend payback",
                  "True 21-market-session baseline",
                  "DPA-cut flag",
                  "IRPF export",
-                 "Cash ledger audit-trail UI",
-                 "Cash-balance sparkline",
                  "Radar de resultados",
                  "Color-scheme expansion",
                  "i18n honesty pass",
@@ -359,7 +365,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=165" in base and "app.css?v=168" in base
+    assert "app.js?v=166" in base and "app.css?v=169" in base
     assert "v1.28.6" in base
 
 
@@ -685,8 +691,13 @@ def test_v214_client_fixes_present():
     assert "'<button class=\"cart-btn primary\" data-act=\"tx\" ' +" \
         not in viewbar
     # (6) the compact Red Flags pointer links the subtab
-    assert "/financeiro/red-flags" in src
-    assert "Ver Red Flags completas" in src
+    # [v2.2.1.5] THE SPLIT — the pointer LEFT the Financeiro Visão
+    # Geral pane (the user's ask: "we have a tab for that"); the
+    # deep link lives on the subtab nav itself (the template's own
+    # link — the pane no longer repeats it).
+    tpl = (REPO / "webui" / "templates" / "partials" /
+           "tab_financials.html").read_text(encoding="utf-8")
+    assert "/financeiro/red-flags" in tpl
 
 
 def test_v2015_client_fixes_present():
@@ -740,11 +751,16 @@ def test_v2016_client_fixes_present():
     base = (REPO / "webui" / "templates" / "base.html").read_text(
         encoding="utf-8")
     # (1) the link rides the interceptor's own selector
-    assert "data-nav-sub=\"red_flags\"" in src
-    assert "'/financeiro/red-flags\"" in src  # the href stays a deep link
-    # (2) the current asset-version pins ([v2.2.1.2] — js v=163;
-    # css v=166)
-    assert "app.js?v=165" in base and "app.css?v=168" in base
+    # [v2.2.1.5] THE SPLIT — the Red Flags subtab link lives on the
+    # template's subtab nav (data-nav-sub + the deep-link href); the
+    # Visão Geral pane's own pointer is gone (the user's ask).
+    tpl = (REPO / "webui" / "templates" / "partials" /
+           "tab_financials.html").read_text(encoding="utf-8")
+    assert 'data-nav-sub="red_flags"' in tpl
+    assert "/financeiro/red-flags" in tpl   # the href stays a deep link
+    # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
+    # css v=169)
+    assert "app.js?v=166" in base and "app.css?v=169" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1280,8 +1296,8 @@ def test_static_version_bumped():
     EXTRA-CHARTS round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.3] css rides v=167
-    assert "app.css?v=168" in base
-    assert "app.js?v=165" in base
+    assert "app.css?v=169" in base
+    assert "app.js?v=166" in base
     assert "?v=102" not in base
 
 
@@ -1911,8 +1927,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=168' in base
-    assert 'app.js?v=165' in base
+    assert 'app.css?v=169' in base
+    assert 'app.js?v=166' in base
 
 
 
@@ -3383,10 +3399,15 @@ class TestV22013UserRound:
         assert "homeSimRows" in self.JS            # the v1 migration key
         # [v2.2.1.1] THE READ-ONLY WIDGET (the user's ask: "on the
         # widget we dont add/remove operations, we just display the
-        # simulations from carteiras") — the 🔄 re-executar button
-        # re-runs the SAVED rows; no add/remove controls live here.
-        assert "data-hs-rerun" in self.JS
+        # simulations from carteiras") — no add/remove controls live
+        # here.
+        # [v2.2.1.5] the 🔄 re-executar button + the "salva às HH:MM"
+        # read LEFT the widget too (the user's ask: "remove button and
+        # text"); the silent per-slot cadence owns the standing read.
+        assert "data-hs-rerun" not in self.JS
         assert "data-hs-add" not in self.JS
+        assert "_hsSavedAtHtml" not in self.JS
+        assert "home-sim-scope-sub" not in self.JS
 
     def test_the_proventos_meta_thresholds(self):
         """[v2.2.1.0] The threshold palette retired into THE GRADIENT
@@ -3434,3 +3455,161 @@ class TestV22013UserRound:
         alerts = self.JS.split("function wireAlertsManage() {")[1] \
                        .split("function doAddAlert() {")[0]
         assert "brCents(priceEl);" in alerts
+
+
+# ── [v2.2.1.5] THE FINANCEIRO-SPLIT + CAIXA-AUDIT + SIM-ARBITRATION ROUND ───
+
+class TestTheV2215Round:
+    """The round's contracts, pinned the way the other rounds pin them
+    (the exact strings the round shipped — the Financeiro subtab
+    split with scoped payloads, the 3-column Margens, the master
+    Anual/Trimestral switch, the Preço + Fibonacci reads, the Caixa
+    audit pair, and the sim cadence's single-timer arbitration)."""
+
+    def setup_method(self):
+        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+            encoding="utf-8")
+        self.CSS = (REPO / "webui" / "static" / "css" / "app.css").read_text(
+            encoding="utf-8")
+        self.FIN = (REPO / "webui" / "templates" / "partials" /
+                    "tab_financials.html").read_text(encoding="utf-8")
+        self.NAV = (REPO / "webui" / "nav.py").read_text(encoding="utf-8")
+        self.FINPY = (REPO / "webui" / "services" /
+                      "financials.py").read_text(encoding="utf-8")
+
+    def test_the_financeiro_subtab_split(self):
+        """The user's ask ('still takes long to load and fails; lets
+        split that tab into subtabs') — FIVE subtabs: Visão Geral ·
+        Trajetória · Risco & Retorno · Demonstrações · Red Flags, each
+        pane lazy with its own scoped payload."""
+        assert 'href="/webui/company/{{ ticker }}/financeiro/trajetoria"' \
+            in self.FIN
+        assert ('href="/webui/company/{{ ticker }}/financeiro/'
+                'risco-retorno"') in self.FIN
+        assert 'id="tab-fin-trajetoria"' in self.FIN
+        assert 'id="tab-fin-risco-retorno"' in self.FIN
+        assert '{"id": "trajetoria", "slug": "trajetoria"' in self.NAV
+        assert '"Risco & Retorno"' in self.NAV
+        # the loader boots the new panes
+        assert "if (sub === 'trajetoria') {" in self.JS
+        assert "if (sub === 'risco_retorno') {" in self.JS
+        assert "window.initFinTrajetoria = function(ticker)" in self.JS
+        assert "window.initFinRiscoRetorno = function(ticker)" in self.JS
+
+    def test_the_scoped_payload_views(self):
+        """The batch-calc fix (the user's report: 'its calculated in
+        batch even if its to call just one engine or metric') — each
+        subtab asks ONLY its sections (?view=main/trajetoria/risco);
+        the ratios walk + WACC live on the Risco pane alone."""
+        assert 'financials-overview?view=main' in self.JS
+        assert 'financials-overview?view=trajetoria' in self.JS
+        assert 'financials-overview?view=risco' in self.JS
+        assert '_NS_OVERVIEW_MAIN = "financials_overview_main_v1"' \
+            in self.FINPY
+        assert 'if sec["ratios"]:' in self.FINPY
+        assert 'if sec["red_flags"]:' in self.FINPY
+        assert 'annual_periods = 1 if view == "main"' in self.FINPY
+
+    def test_the_master_period_switch(self):
+        """The user's ask ('when the switch changes from anual for
+        trimestral, all the data from those charts and tables change
+        in sync') — ONE pill group at the top drives every renderer on
+        the Trajetória pane."""
+        assert 'fin-traj-switch' in self.JS
+        assert "function renderFinTrajMode(tab) {" in self.JS
+        assert "tab._finPeriod.mode = m;" in self.JS
+        assert "renderFinAllocTable(tab);" in self.JS
+        assert "function renderFinAllocTable(tab) {" in self.JS
+        # the charts side by side (the 2-col grid + the span row)
+        assert "fin-traj-grid" in self.JS and "fin-traj-grid" in self.CSS
+        assert "fin-traj-span" in self.CSS
+
+    def test_the_margins_three_data_columns(self):
+        """The user's ask (the '50,60% · 31,83% +18,8 p.p.' pile-up
+        becomes one cell per column) — Valor · Setor · Δ."""
+        assert "function finRowPct3(label, value, chip, med, medLabel, hasBench) {" \
+            in self.JS
+        assert "fin-marg-table" in self.JS and "fin-marg-table" in self.CSS
+        assert "<th>Valor</th>" in self.JS
+        # the old one-cell bench pile-up is gone
+        assert "function finRowPctBench(" not in self.JS
+
+    def test_the_red_flags_pointer_left_the_pane(self):
+        """The user's ask ('we have a tab for that, it isnt needed to
+        have that table') — the compact pointer block is gone from the
+        Visão Geral pane."""
+        assert "Red Flags Contábeis" not in self.JS.split(
+            "function renderFinVisaoGeral")[1].split(
+            "// ── [v2.2.1.5] THE TRAJETÓRIA SUBTAB")[0]
+
+    def test_the_wacc_input_tooltips(self):
+        """The user's ask ('add tooltip for Ke %, Kd %, IR %, % Dívida')
+        — each label carries its own title; the server ships the
+        tax_default provenance flag."""
+        assert 'title="Ke — custo do capital próprio (CAPM)' in self.JS
+        assert 'title="Kd — custo da dívida antes do imposto' in self.JS
+        assert 'title="IR — alíquota efetiva de imposto' in self.JS
+        assert 'title="% Dívida — o peso da dívida no capital total' in self.JS
+        assert '"tax_default": row.get("tax") is None,' in self.FINPY
+
+    def test_the_inicio_vs_fim_switch(self):
+        """The user's ask ('Início vs Fim: make a switch from anual to
+        trimestral as well') — the card's pills flip the chart
+        client-side; the quarterly engine feeds it."""
+        assert 'data-iniciofim="anual"' in self.JS
+        assert 'data-iniciofim="trimestral"' in self.JS
+        assert "function renderInicioFim(ar, mode) {" in self.JS
+        eng = (REPO / "skills" / "b3" / "price" / "engines.py").read_text(
+            encoding="utf-8")
+        assert "def compute_quarterly_returns(" in eng
+        svc = (REPO / "webui" / "services" / "price.py").read_text(
+            encoding="utf-8")
+        assert '"quarterly_returns": quarterly_returns,' in svc
+
+    def test_the_fibonacci_line_colored_rows(self):
+        """The user's ask ('use same colors as the lines in the charts
+        below') — the COMPRA/VENDA rows carry their chart line's own
+        color + dash swatch."""
+        assert "function fibSwatch(color, style) {" in self.JS
+        assert "fibSwatch('#f5c211', dot)" in self.JS
+        assert "fibSwatch('#3b82f6', dot)" in self.JS
+        assert "fibSwatch('#a855f7', dot)" in self.JS
+        assert ".fib-swatch" in self.CSS
+
+    def test_the_caixa_audit_pair(self):
+        """The roadmap's two Caixa items — the saldo sparkline above
+        the movements table + the implicit-fill drill-down (date ×
+        account × value, one click deep)."""
+        assert "function caixaSparklineHtml(ledger) {" in self.JS
+        assert "cart-spark-card" in self.JS and "cart-spark-card" in self.CSS
+        assert "Trajetória do Saldo" in self.JS
+        assert "cart-implicit-details" in self.JS
+        assert "implicit_rows" in self.JS
+        perf = (REPO / "webui" / "services" / "portfolio_perf.py"
+                ).read_text(encoding="utf-8")
+        assert '"implicit_rows": implicit_rows,' in perf
+        assert ('implicit_rows.sort(key=lambda r: (r["date"],'
+                 ' r["account_id"]),') in perf
+
+    def test_the_cadence_single_timer_arbitration(self):
+        """The review's P2 (one timer per store slot, not per surface)
+        — the shared coordinator owns the tick; both surfaces
+        subscribe and repaint only when visible."""
+        assert "var _simCadence = { timers: {}, inflight: {}, subs: [] };" \
+            in self.JS
+        assert "function _simCadenceRun(scopeKey) {" in self.JS
+        assert "window.__cartSimScopeNow = function() { return _simScopeStr; };" \
+            in self.JS
+        # the old per-surface timers are gone
+        assert "var _simLiveTimer = null;" not in self.JS
+        assert "_simCadenceArm(_simScopeStr || 'all');" in self.JS
+
+    def test_the_widget_cleanup(self):
+        """The user's ask — the helper text ('O que acontece se eu
+        vender X a Y? …') and the 🔄 Re-executar/salva-às pair left
+        the widget."""
+        assert "O que acontece se eu vender X a Y?" not in self.JS
+        assert "🔄 Re-executar</button>" not in self.JS
+        assert "salva às ' + hh + ':' + mm" not in self.JS
+        # the error-status span stays (hidden until an error lands)
+        assert 'data-hs-savedat="1"' in self.JS

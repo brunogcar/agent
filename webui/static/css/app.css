@@ -1672,6 +1672,28 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .fin-wf-card .chart-container { height: 340px; }
 .fin-wf-period { color: var(--color-text-sec); font-weight: 400; font-size: 0.9em; }
 .fin-wf-note { font-size: 11px; margin-top: var(--space-3); }
+/* [v2.2.1.5] THE FINANCEIRO SPLIT — the 3-data-column Margens table
+   (Valor · Setor · Δ), the Trajetória subtab's master switch and its
+   side-by-side chart grid, and the Risco & Retorno pane's cards. */
+.fin-marg-table { width: 100%; }
+.fin-marg-table th {
+  font-size: 10.5px; color: var(--color-text-sec);
+  text-align: right; padding: 2px 8px;
+}
+.fin-marg-table th:first-child { text-align: left; }
+.fin-marg-table td.val, .fin-marg-table td.pct { white-space: nowrap; }
+.fin-traj-switch {
+  display: flex; align-items: center; gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+}
+.fin-traj-grid {
+  display: grid; grid-template-columns: 1fr;
+  gap: var(--space-5);
+}
+@media (min-width: 960px) {
+  .fin-traj-grid { grid-template-columns: 1fr 1fr; }
+  .fin-traj-grid .fin-traj-span { grid-column: 1 / -1; }
+}
 /* [v2.1.7] THE FINANCEIRO REVIEW PICKS — the benchmark inline median, the
    WACC what-if inputs and the allocation card. The median reads as a
    small muted pill beside the row's own value (the price-table rows are
@@ -1698,6 +1720,36 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   outline: none; border-color: var(--color-brand);
 }
 .fin-alloc-card { display: flex; flex-direction: column; gap: var(--space-2); }
+/* [v2.2.1.5] THE FIBONACCI LINE SWATCHES — the COMPRA/VENDA table rows
+   carry their evolution chart's own line color + dash style (the user's
+   ask: "use same colors as the lines in the charts below"). */
+.fib-swatch {
+  display: inline-block; vertical-align: middle;
+  width: 18px; height: 0;
+  border-top-width: 3px; border-top-style: dotted;
+  margin-right: 6px;
+  border-radius: 2px;
+}
+/* [v2.2.1.5] THE CAIXA SPARKLINE + THE IMPLICIT DRILL-DOWN — the saldo
+   trajectory card (SVG + the min/máx/atual meta row) and the
+   collapsible aportes-implícitos table under the movements. */
+.cart-spark-card { display: flex; flex-direction: column; gap: 6px; }
+.cart-spark-meta {
+  display: flex; justify-content: space-between; gap: var(--space-3);
+  font-size: 11px; font-family: var(--font-mono);
+  flex-wrap: wrap;
+}
+.cart-implicit-details {
+  margin-top: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+.cart-implicit-details summary {
+  cursor: pointer; font-weight: 600; font-size: 12.5px;
+}
+.cart-implicit-details summary .muted { font-weight: 400; }
+.cart-implicit-details .cart-note-line { margin: var(--space-2) 0 0; }
 /* [v2.1.7] THE CORRELAÇÃO MATRIX — teal = +, red = −, the alpha
    carries |r| (inline backgrounds from corrCellBg); the cells read
    mono tabular so the columns align, the diagonal carries its 1,00. */

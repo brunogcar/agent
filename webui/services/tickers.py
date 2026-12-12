@@ -531,39 +531,12 @@ class TickersService:
                 mains_by_root: dict[str, list[str]] = {}
                 if conn is not None:
                     out["counts"].update(self._extra_src_counts())
-                    try:
-                        for r in conn.execute(
-                            "SELECT TckrSymb, CrpnNm FROM instruments"
-                            " WHERE CrpnNm IS NOT NULL AND TRIM(CrpnNm) != ''"
-                            " GROUP BY TckrSymb, SgmtNm, MktNm"
-                        ).fetchall():
-                            rt = _norm_root(str(r[0] or ""))
-                            if rt and len(rt) >= 4 and rt not in name_by_root:
-                                name_by_root[rt] = str(r[1] or "").strip()
-                        _main_ctgy = {"SHARES", "COMMON EQUITIES", "UNIT",
-                                      "FUNDS", "BDR"}
-                        for r in conn.execute(
-                            "SELECT TckrSymb, SctyCtgyNm FROM instruments"
-                            " GROUP BY TckrSymb, SctyCtgyNm"
-                        ).fetchall():
-                            tk = str(r[0] or "").strip().upper()
-                            if (str(r[1] or "").strip().upper()
-                                    not in _main_ctgy or not tk):
-                                continue
-                            rt = _norm_root(tk)
-                            if not rt or len(rt) < 3:
-                                continue
-                            rest = tk[len(rt):]
-                            if not rest or not rest.isdigit():
-                                continue
-                            lst = mains_by_root.setdefault(rt, [])
-                            if tk not in lst:
-                                lst.append(tk)
-                        for rt, lst in mains_by_root.items():
-                            lst.sort(key=lambda t: (int(t[len(rt):]), t))
-                    except Exception:
-                        name_by_root = {}
-                        mains_by_root = {}
+                    # [v2.2.1.5] openai 3.1 — the SHARED map builders (the
+                    # early block used to re-inline a third copy of the
+                    # name/mains logic; drift risk: one copy edited, the
+                    # other stale — one vocabulary now).
+                    name_by_root = self._extra_name_map(conn)
+                    mains_by_root = self._extra_mains_map(conn)
                 if meta["src"] == "derivatives":
                     self._extra_termo_rows(out, name_by_root, mains_by_root)
                 else:
@@ -653,17 +626,10 @@ class TickersService:
             # CrpnNm (the user's "Empresa —" report): every named row of
             # the deduplicated catalog lends its name to the issuer's
             # root (PETR4 → PETR → PETROLEO BRASILEIRO…).
-            def _build_name_map() -> dict[str, str]:
-                m: dict[str, str] = {}
-                for r in conn.execute(
-                    "SELECT TckrSymb, CrpnNm FROM instruments"
-                    " WHERE CrpnNm IS NOT NULL AND TRIM(CrpnNm) != ''"
-                    " GROUP BY TckrSymb, SgmtNm, MktNm"
-                ).fetchall():
-                    root = _norm_root(str(r[0] or ""))
-                    if root and len(root) >= 4 and root not in m:
-                        m[root] = str(r[1] or "").strip()
-                return m
+            # [v2.2.1.5] openai 3.1 — the SHARED builder (the early
+            # source-DB block and this catalog branch read the same
+            # maps now; the local third copy is gone).
+            name_by_root = self._extra_name_map(conn)
 
             # [v2.2.1.2] THE MAIN-TICKER MAP (the user's ask: "after
             # Empresa we should try to link to the real company MAIN
@@ -674,30 +640,7 @@ class TickersService:
             # own listed tickers (ON/PN/UNIT/FUNDS/BDR, ordered by the
             # numeric suffix: 3, 4, 11 …; ABCB10F-style suffixed rows
             # are NOT mains, a rights BBDC1 is NOT a main).
-            def _build_mains_map() -> dict[str, list[str]]:
-                m: dict[str, list[str]] = {}
-                main_ctgy = {"SHARES", "COMMON EQUITIES", "UNIT", "FUNDS",
-                             "BDR"}
-                for r in conn.execute(
-                    "SELECT TckrSymb, SctyCtgyNm FROM instruments"
-                    " GROUP BY TckrSymb, SctyCtgyNm"
-                ).fetchall():
-                    tk = str(r[0] or "").strip().upper()
-                    if str(r[1] or "").strip().upper() not in main_ctgy \
-                            or not tk:
-                        continue
-                    root = _norm_root(tk)
-                    if not root or len(root) < 3:
-                        continue
-                    rest = tk[len(root):]
-                    if not rest or not rest.isdigit():
-                        continue    # ABCB10F (suffix letter) is not a main
-                    lst = m.setdefault(root, [])
-                    if tk not in lst:
-                        lst.append(tk)
-                for root, lst in m.items():
-                    lst.sort(key=lambda t: (int(t[len(root):]), t))
-                return m
+            mains_by_root = self._extra_mains_map(conn)
 
             # [WebUI v2.2.1.4] NOTE — the SOURCE-DB subs (termo ·
             # after_hours) returned EARLY above (their own readers,
@@ -723,8 +666,10 @@ class TickersService:
                 "SELECT " + ", ".join(cols) + " FROM instruments" + wsql +
                 " GROUP BY " + grp, params).fetchall()
 
-            name_by_root = _build_name_map()
-            mains_by_root = _build_mains_map()
+            # [v2.2.1.5] the SHARED builders — assigned above (the
+            # local third copy left with openai 3.1's dedup).
+            name_by_root = (name_by_root or self._extra_name_map(conn))
+            mains_by_root = (mains_by_root or self._extra_mains_map(conn))
 
             def _issuer_root(d: dict) -> str:
                 """The row's ISSUER root — a stock-future's own shape
@@ -817,7 +762,13 @@ class TickersService:
                     # quote counts (a via fallback — the ativo-objeto's
                     # price on a block lot — does NOT: the filter keeps
                     # the honest read).
-                    "has_own_quote": bool(tr) and not tr.get("via"),
+                    # [v2.2.1.5] openai 5.3 — a direct ticker record
+                    # whose EVERY quote field is NULL still counted as
+                    # "negotiated" (the dict exists, via is false);
+                    # an own quote now requires at least one
+                    # meaningful field (last · osc · vol).
+                    "has_own_quote": bool(tr) and not tr.get("via") and any(
+                        tr.get(k) is not None for k in ("last", "osc", "vol")),
                     "quote_via": bool(tr.get("via")),
                     "session_br": _iso2br(ses_d),
                     # [v2.2.1.1] the vocabulary color pills (the user's
@@ -873,6 +824,62 @@ class TickersService:
             return _api_connect(which, read_only=True)
         except Exception:
             return None
+
+    # [v2.2.1.5] THE SHARED MAP BUILDERS (openai 3.1 — the early
+    # source-DB block re-inlined a third copy of the name/mains logic;
+    # one edit could leave the two paths disagreeing — one vocabulary
+    # now, consumed by BOTH the catalog branch and the source-DB subs).
+    @staticmethod
+    def _extra_name_map(conn) -> dict[str, str]:
+        """issuer-root → company name (every named deduplicated catalog
+        row lends its name to the root — PETR4 → PETR → PETROLEO…)."""
+        from webui.services.extra import _norm_root
+        m: dict[str, str] = {}
+        try:
+            for r in conn.execute(
+                "SELECT TckrSymb, CrpnNm FROM instruments"
+                " WHERE CrpnNm IS NOT NULL AND TRIM(CrpnNm) != ''"
+                " GROUP BY TckrSymb, SgmtNm, MktNm"
+            ).fetchall():
+                root = _norm_root(str(r[0] or ""))
+                if root and len(root) >= 4 and root not in m:
+                    m[root] = str(r[1] or "").strip()
+        except Exception:
+            return {}
+        return m
+
+    @staticmethod
+    def _extra_mains_map(conn) -> dict[str, list[str]]:
+        """issuer-root → the company's own MAIN tickers (ON/PN/UNIT/
+        FUNDS/BDR, numeric suffix order; ABCB10F-style suffixed rows
+        are NOT mains, a rights BBDC1 is NOT a main)."""
+        from webui.services.extra import _norm_root
+        m: dict[str, list[str]] = {}
+        try:
+            main_ctgy = {"SHARES", "COMMON EQUITIES", "UNIT", "FUNDS",
+                         "BDR"}
+            for r in conn.execute(
+                "SELECT TckrSymb, SctyCtgyNm FROM instruments"
+                " GROUP BY TckrSymb, SctyCtgyNm"
+            ).fetchall():
+                tk = str(r[0] or "").strip().upper()
+                if str(r[1] or "").strip().upper() not in main_ctgy \
+                        or not tk:
+                    continue
+                root = _norm_root(tk)
+                if not root or len(root) < 3:
+                    continue
+                rest = tk[len(root):]
+                if not rest or not rest.isdigit():
+                    continue    # ABCB10F (suffix letter) is not a main
+                lst = m.setdefault(root, [])
+                if tk not in lst:
+                    lst.append(tk)
+            for root, lst in m.items():
+                lst.sort(key=lambda t: (int(t[len(root):]), t))
+        except Exception:
+            return {}
+        return m
 
     @classmethod
     def _extra_src_counts(cls) -> dict[str, int]:

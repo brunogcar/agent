@@ -385,6 +385,7 @@ INVENTORY: dict[str, set[str]] = {
                                            "webui.services.valuation"},
     "skills.cvm.backtest.helpers": {"webui.services.backtest"},
     "skills.cvm.calculations._registry": {"webui.services.company",
+                                          "webui.services.financials",
                                           "webui.services.historical",
                                           "webui.services.valuation"},
     "skills.cvm.calculations.engines.dre.earnings":

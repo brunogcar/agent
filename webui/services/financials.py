@@ -123,6 +123,22 @@ class FinancialsService:
     # would render without the new cards.
     _NS_OVERVIEW = "financials_overview_v4"
     _NS_STATEMENTS = "financials_statements"
+    # [v2.2.1.5] THE SUBTAB SPLIT — the Financeiro Visão Geral became
+    # THREE lazy subtabs (Visão Geral · Trajetória · Risco & Retorno),
+    # and each one now asks ONLY for the sections it renders: the
+    # full overview (still served, view="full") builds every engine
+    # (TTM + 10y annual + 8 quarterly + the 79-ratio walk + WACC +
+    # red flags + DVA) before a single table paints — the user's
+    # "3-minute load": the ratios walk + WACC alone are minutes on
+    # a full COTAHIST. The scoped views build/cache independently,
+    # so the DEFAULT subtab (main) never pays for the ratios walk
+    # it no longer shows (the Risco & Retorno subtab owns it) and
+    # the Trajetória subtab never pays for the TTM/red-flags it
+    # doesn't render.
+    _OVERVIEW_VIEWS = {"full", "main", "trajetoria", "risco"}
+    _NS_OVERVIEW_MAIN = "financials_overview_main_v1"
+    _NS_OVERVIEW_TRAJ = "financials_overview_traj_v1"
+    _NS_OVERVIEW_RISCO = "financials_overview_risco_v1"
     # [v2.0.14] The Red Flags subtab's own namespace (the full-detail
     # payload — its own cache so the subtab never recomputes the
     # 1-SQL-pass after the first visit).
@@ -140,12 +156,30 @@ class FinancialsService:
     # and both writing the same payload row). One per-ticker lock now:
     # the first caller builds, late arrivals wait and then re-check the
     # payload cache — which the builder just wrote — and return the hit.
+    # [v2.2.1.5] openai 1.2 — the registry is BOUNDED now (a long-lived
+    # server receiving arbitrary tickers accumulated lock objects
+    # forever): past _BUILD_LOCKS_MAX entries the sweep drops every
+    # lock that is not currently held (held ones are pinned by the
+    # building thread; a dropped-and-recreated lock only costs one
+    # redundant build, never a deadlock).
     _BUILD_LOCKS: dict[str, "threading.Lock"] = {}
     _BUILD_LOCKS_GUARD = threading.Lock()
+    _BUILD_LOCKS_MAX = 64
 
     @classmethod
     def _build_lock(cls, tk: str) -> "threading.Lock":
         with cls._BUILD_LOCKS_GUARD:
+            if len(cls._BUILD_LOCKS) >= cls._BUILD_LOCKS_MAX:
+                # probe every lock; a probe we WIN is free to drop (we
+                # release it right away), a probe we LOSE is held by a
+                # live builder and stays pinned.
+                keep: dict[str, "threading.Lock"] = {}
+                for k, lk in cls._BUILD_LOCKS.items():
+                    if not lk.acquire(blocking=False):
+                        keep[k] = lk          # held — pinned
+                    else:
+                        lk.release()           # won the probe — droppable
+                cls._BUILD_LOCKS = keep
             lock = cls._BUILD_LOCKS.get(tk)
             if lock is None:
                 lock = threading.Lock()
@@ -176,12 +210,22 @@ class FinancialsService:
                 "novas demonstrações (DFP/ITR) ou cotações; recalculam "
                 "automaticamente após a sincronização.")
 
-    def overview(self, ticker: str) -> dict[str, Any]:
-        """Overview data: TTM + annual + quarterly summaries + risk metrics.
+    def overview(self, ticker: str, view: str = "full") -> dict[str, Any]:
+        """Overview data — TTM + annual + quarterly summaries + risk metrics.
 
         [v1.26.1] Payload-cached (see module docstring): a hit returns the
         stored JSON + the ⚡ cache_note; a miss builds (the v1.3 fix 1
         body, unchanged) and stores.
+
+        [v2.2.1.5] VIEW-SCOPED BUILDS (the Financeiro subtab split): each
+        subtab asks for its own payload — ``main`` (the TTM tables + the
+        DRE waterfall's latest periods + the margins chips),
+        ``trajetoria`` (the 10y annual + 8 quarterly series + DVA payout
+        + year-end prices) and ``risco`` (the ratios walk + WACC what-if
+        + DuPont + Altman). ``full`` keeps every section (the legacy
+        one-payload contract). Each view caches under its own namespace
+        and builds ONLY its sections — the default landing subtab no
+        longer pays for the 79-ratio walk it doesn't render.
 
         Returns the data needed for:
           - Resultado TTM table (real trailing-twelve-months, latest quarter)
@@ -194,13 +238,17 @@ class FinancialsService:
           - Red Flags (server-side accounting consistency checks)
         """
         tk = ticker.upper()
+        view = view if view in self._OVERVIEW_VIEWS else "full"
+        ns = {"full": self._NS_OVERVIEW, "main": self._NS_OVERVIEW_MAIN,
+              "trajetoria": self._NS_OVERVIEW_TRAJ,
+              "risco": self._NS_OVERVIEW_RISCO}[view]
 
         # ── [v1.26.1] payload cache ──
         fp = self._fingerprint(tk)
         if fp:
             try:
                 from data_sources import _cache as _dc
-                cached = _dc.get_webui_payload(self._NS_OVERVIEW, tk, fp)
+                cached = _dc.get_webui_payload(ns, tk, fp)
             except Exception:
                 cached = None
             if cached is not None:
@@ -212,11 +260,11 @@ class FinancialsService:
         # [WebUI v2.2.1.4] single-flight — see _BUILD_LOCKS. Late
         # arrivals re-check the payload cache once the builder's
         # set_webui_payload lands; a build error degrades to building.
-        with self._build_lock(tk):
+        with self._build_lock(tk + ":" + view):
             if fp:
                 try:
                     from data_sources import _cache as _dc
-                    cached = _dc.get_webui_payload(self._NS_OVERVIEW, tk, fp)
+                    cached = _dc.get_webui_payload(ns, tk, fp)
                 except Exception:
                     cached = None
                 if cached is not None:
@@ -224,73 +272,98 @@ class FinancialsService:
                     if note:
                         cached["cache_note"] = note
                     return cached
-            result = self._build_overview(tk)
+            result = self._build_overview(tk, view=view)
 
             if fp and "_error" not in result:
                 try:
                     from data_sources import _cache as _dc
-                    _dc.set_webui_payload(self._NS_OVERVIEW, tk, fp, result)
+                    _dc.set_webui_payload(ns, tk, fp, result)
                 except Exception:
                     pass
         return result
 
-    def _build_overview(self, tk: str) -> dict[str, Any]:
+    def _build_overview(self, tk: str, view: str = "full") -> dict[str, Any]:
         result: dict[str, Any] = {"ticker": tk}
+
+        # [v2.2.1.5] the view's own section set — a section not in the
+        # set is never built (the whole point of the split: no batch
+        # compute of engines the subtab doesn't render).
+        sec = {
+            "ttm": view in ("full", "main"),
+            "annual": view in ("full", "main", "trajetoria"),
+            "quarterly": view in ("full", "main", "trajetoria"),
+            "ratios": view in ("full", "risco"),
+            "chips": view in ("full", "main", "risco"),
+            "prices": view in ("full", "trajetoria"),
+            "red_flags": view == "full",
+            "dva": view in ("full", "trajetoria"),
+            "wacc": view in ("full", "risco"),
+        }
+        # [v2.2.1.5] MAIN's OWN WEIGHT BUDGET: the DRE waterfall reads
+        # only the LATEST annual period + the LATEST standalone quarter
+        # — the main subtab trims both series to 1 period each (the
+        # Trajetória subtab owns the full 10y/8q reads).
+        annual_periods = 1 if view == "main" else _ANNUAL_PERIODS
+        quarterly_periods = 1 if view == "main" else _QUARTERLY_PERIODS
 
         # ── 1. Latest TTM (real trailing twelve months) ──
         # The ttm mode returns periods OLDEST-FIRST; the last entry is the
         # latest TTM window (ending at the most recent quarter). We keep the
         # last 2 to compute the Δ 1A in the UI (latest vs 4 quarters back).
-        try:
-            from skills._base import engine_cache_scope
-            from skills.cvm.financials.modes.ttm import ttm as ttm_mode
-            with engine_cache_scope():
-                ttm_data = ttm_mode(company=tk, periods=_TTM_PERIODS)
-            if ttm_data.get("status") == "ok" and ttm_data.get("periods"):
-                periods = ttm_data["periods"]
-                latest = periods[-1]
-                year_ago = periods[0] if len(periods) >= _TTM_PERIODS else None
-                result["ttm"] = {
-                    "period_range": latest.get("period_range", ""),
-                    "ttm_date": latest.get("ttm_date", ""),
-                    "quarter": latest.get("quarter", ""),
-                    "metrics": latest.get("metrics", {}),
-                    "ratios": latest.get("ratios", {}),
-                    "year_ago_metrics": (year_ago or {}).get("metrics", {}),
-                }
-            else:
+        if sec["ttm"]:
+            try:
+                from skills._base import engine_cache_scope
+                from skills.cvm.financials.modes.ttm import ttm as ttm_mode
+                with engine_cache_scope():
+                    ttm_data = ttm_mode(company=tk, periods=_TTM_PERIODS)
+                if ttm_data.get("status") == "ok" and ttm_data.get("periods"):
+                    periods = ttm_data["periods"]
+                    latest = periods[-1]
+                    year_ago = periods[0] if len(periods) >= _TTM_PERIODS else None
+                    result["ttm"] = {
+                        "period_range": latest.get("period_range", ""),
+                        "ttm_date": latest.get("ttm_date", ""),
+                        "quarter": latest.get("quarter", ""),
+                        "metrics": latest.get("metrics", {}),
+                        "ratios": latest.get("ratios", {}),
+                        "year_ago_metrics": (year_ago or {}).get("metrics", {}),
+                    }
+                else:
+                    result["ttm"] = None
+            except Exception as e:
                 result["ttm"] = None
-        except Exception as e:
-            result["ttm"] = None
-            result["ttm_error"] = str(e)
+                result["ttm_error"] = str(e)
 
         # ── 2. Annual summary (10 years — Trajetória from 2016) ──
-        try:
-            from skills.cvm.financials.modes.annual import annual
-            annual_data = annual(company=tk, periods=_ANNUAL_PERIODS)
-            result["annual"] = annual_data if annual_data.get("status") == "ok" else None
-        except Exception as e:
-            result["annual"] = None
-            result["annual_error"] = str(e)
+        if sec["annual"]:
+            try:
+                from skills.cvm.financials.modes.annual import annual
+                annual_data = annual(company=tk, periods=annual_periods)
+                result["annual"] = annual_data if annual_data.get("status") == "ok" else None
+            except Exception as e:
+                result["annual"] = None
+                result["annual_error"] = str(e)
 
         # ── 3. Quarterly summary (8 quarters — trend table) ──
-        try:
-            from skills.cvm.financials.modes.quarterly import quarterly
-            quarterly_data = quarterly(company=tk, periods=_QUARTERLY_PERIODS)
-            result["quarterly"] = quarterly_data if quarterly_data.get("status") == "ok" else None
-        except Exception as e:
-            result["quarterly"] = None
-            result["quarterly_error"] = str(e)
+        if sec["quarterly"]:
+            try:
+                from skills.cvm.financials.modes.quarterly import quarterly
+                quarterly_data = quarterly(company=tk, periods=quarterly_periods)
+                result["quarterly"] = quarterly_data if quarterly_data.get("status") == "ok" else None
+            except Exception as e:
+                result["quarterly"] = None
+                result["quarterly_error"] = str(e)
 
         # ── 4. Ratios (WACC / DuPont / Altman — point-in-time) ──
-        try:
-            ratios = _company.ratios(tk)
-            result["ratios"] = ratios if "_error" not in ratios else None
-        except Exception as e:
-            result["ratios"] = None
-            result["ratios_error"] = "falha ao calcular indicadores"
-            print(f"[webui] financials.overview ratios({tk}) failed: {e}\n"
-                  f"{traceback.format_exc()}", file=sys.stderr)
+        if sec["ratios"]:
+            try:
+                ratios = _company.ratios(tk)
+                result["ratios"] = ratios if "_error" not in ratios else None
+            except Exception as e:
+                result["ratios"] = None
+                result["ratios_error"] = "falha ao calcular indicadores"
+                print(f"[webui] financials.overview ratios({tk}) failed: {e}\n"
+                      f"{traceback.format_exc()}", file=sys.stderr)
 
         # ── 4b. [WebUI 2.0.1] Margens (TTM): ROE/ROA/ROIC chips + ROIC ──
         # The user's ask: "Margens (TTM) table — ROE and ROA didnt get the
@@ -308,77 +381,107 @@ class FinancialsService:
         # the user's NEW margins sheet (upload/Margem-bruta-liquida-ebit-
         # ebitda.png → skills/_colors/margins.py: ≤0 salmão Prejuízo /
         # 0–10% creme Fina / 10–20% verde Saudável / >20% azul Forte).
-        try:
-            from skills._colors.profitability import \
-                profitability_range_color as _prof_color
-            from skills._colors.margins import margins_range_color as _marg_color
+        # [v2.2.1.5] the MAIN view's light read: the Margens table's ROIC
+        # row is the ONLY ratios-walk number it renders — the full 79-
+        # ratio walk would be the whole cost of the subtab for one row.
+        # The main view asks the registry for ROIC alone (resolve_metric
+        # → ratio_fn, engine-cached like every other read).
+        if sec["chips"]:
+            try:
+                from skills._colors.profitability import \
+                    profitability_range_color as _prof_color
+                from skills._colors.margins import margins_range_color as _marg_color
 
-            def _pchip(v: Any) -> dict | None:
-                if v is None:
-                    return None
-                try:
-                    c = _prof_color(float(v))
-                except (TypeError, ValueError):
-                    return None
-                return ({"bg": c["bg"], "color": c["color"],
-                         "range": c["range"]} if c.get("bg") else None)
+                def _pchip(v: Any) -> dict | None:
+                    if v is None:
+                        return None
+                    try:
+                        c = _prof_color(float(v))
+                    except (TypeError, ValueError):
+                        return None
+                    return ({"bg": c["bg"], "color": c["color"],
+                             "range": c["range"]} if c.get("bg") else None)
 
-            def _mchip(v: Any) -> dict | None:
-                if v is None:
-                    return None
-                try:
-                    c = _marg_color(float(v))
-                except (TypeError, ValueError):
-                    return None
-                return ({"bg": c["bg"], "color": c["color"],
-                         "range": c["range"]} if c.get("bg") else None)
+                def _mchip(v: Any) -> dict | None:
+                    if v is None:
+                        return None
+                    try:
+                        c = _marg_color(float(v))
+                    except (TypeError, ValueError):
+                        return None
+                    return ({"bg": c["bg"], "color": c["color"],
+                             "range": c["range"]} if c.get("bg") else None)
 
-            ttm_ratios = ((result.get("ttm") or {}).get("ratios")) or {}
-            fin_ratios = result.get("ratios") or {}
-            roic_val = fin_ratios.get("roic")
-            result["roic"] = roic_val
-            result["margin_chips"] = {
-                "roe": _pchip(ttm_ratios.get("roe")),
-                "roa": _pchip(ttm_ratios.get("roa")),
-                "roic": _pchip(roic_val),
-                # [v2.0.2] the margins ladder (the user's new sheet)
-                "marg_bruta": _mchip(ttm_ratios.get("marg_bruta")),
-                "marg_ebitda": _mchip(ttm_ratios.get("marg_ebitda")),
-                "marg_ebit": _mchip(ttm_ratios.get("marg_ebit")),
-                "marg_liquida": _mchip(ttm_ratios.get("marg_liquida")),
-                "dupont_marg_liquida": _mchip(
-                    fin_ratios.get("net_margin")
-                    if fin_ratios.get("net_margin") is not None
-                    else fin_ratios.get("margem_liquida")),
-            }
-        except Exception as e:
-            result["roic"] = None
-            result["margin_chips"] = {"roe": None, "roa": None, "roic": None}
-            print(f"[webui] financials.overview margin_chips({tk}) failed: {e}",
-                  file=sys.stderr)
+                ttm_ratios = ((result.get("ttm") or {}).get("ratios")) or {}
+                fin_ratios = result.get("ratios") or {}
+                roic_val = fin_ratios.get("roic")
+                if roic_val is None and not sec["ratios"]:
+                    roic_val = self._single_ratio(tk, "roic")
+                result["roic"] = roic_val
+                result["margin_chips"] = {
+                    "roe": _pchip(ttm_ratios.get("roe")),
+                    "roa": _pchip(ttm_ratios.get("roa")),
+                    "roic": _pchip(roic_val),
+                    # [v2.0.2] the margins ladder (the user's new sheet)
+                    "marg_bruta": _mchip(ttm_ratios.get("marg_bruta")),
+                    "marg_ebitda": _mchip(ttm_ratios.get("marg_ebitda")),
+                    "marg_ebit": _mchip(ttm_ratios.get("marg_ebit")),
+                    "marg_liquida": _mchip(ttm_ratios.get("marg_liquida")),
+                    "dupont_marg_liquida": _mchip(
+                        fin_ratios.get("net_margin")
+                        if fin_ratios.get("net_margin") is not None
+                        else fin_ratios.get("margem_liquida")),
+                }
+            except Exception as e:
+                result["roic"] = None
+                result["margin_chips"] = {"roe": None, "roa": None, "roic": None}
+                print(f"[webui] financials.overview margin_chips({tk}) failed: {e}",
+                      file=sys.stderr)
 
         # ── 5. Year-end prices for the Trajetória overlay ──
         # {year: close} — Dec-31 (or closest prior trading day) close.
-        result["year_end_prices"] = self._year_end_prices(tk, result.get("annual"))
+        if sec["prices"]:
+            result["year_end_prices"] = self._year_end_prices(tk, result.get("annual"))
 
         # ── 6. Red Flags (server-side accounting consistency checks) ──
-        result["red_flags"] = self._red_flags(tk, result.get("annual"))
+        if sec["red_flags"]:
+            result["red_flags"] = self._red_flags(tk, result.get("annual"))
 
         # ── 7. [v2.1.7] the DVA per-exercício payout table (the v2.1.1
         # review's still-open pick): JCP × Dividendos × Lucros Retidos per
         # year + the payout against each year's lucro líquido (the
         # Sustentabilidade's own numbers, per exercise).
-        result["dva_payout"] = self._dva_payout(
-            tk, result.get("annual") or {})
+        if sec["dva"]:
+            result["dva_payout"] = self._dva_payout(
+                tk, result.get("annual") or {})
 
         # ── 8. [v2.1.7] the WACC what-if pre-fill (the v2.1.2 review's
         # ~60% pick): the LAST wacc_history row's components — the card's
         # inputs start at the registry's own numbers (kd, weights); a
         # missing row ships nothing and the card starts at its neutral
         # defaults.
-        result["wacc_components"] = self._wacc_components(tk)
+        if sec["wacc"]:
+            result["wacc_components"] = self._wacc_components(tk)
 
         return result
+
+    # [v2.2.1.5] ONE metric from the registry — the main view's ROIC row
+    # without the 79-ratio walk. Same engine-cache contract the walk
+    # rides; a metric that fails reads None (the walk's own behavior).
+    @staticmethod
+    def _single_ratio(tk: str, name: str) -> Any:
+        try:
+            from datetime import date as _date
+            from skills._base import engine_cache_scope
+            from skills.cvm.calculations._registry import resolve_metric
+            spec = resolve_metric(name)
+            if not spec or not spec.ratio_fn:
+                return None
+            today = _date.today().isoformat()
+            with engine_cache_scope():
+                return spec.ratio_fn(tk, today)
+        except Exception:
+            return None
 
     # ── [v2.1.7] the DVA payout read — one SQL pass over the DVA
     # statement, the per-exercise remuneração-do-capital-próprio split
@@ -484,6 +587,11 @@ class FinancialsService:
                 "d_weight": dw,
                 "tax": (row.get("tax") if row.get("tax") is not None
                         else _WACC_DEFAULT_TAX),
+                # [v2.2.1.5] the IR tooltip's honest label: True = the
+                # engine's own 25% fallback rode the row (no effective
+                # tax the DRE could read), False = the company's own
+                # alíquota efetiva.
+                "tax_default": row.get("tax") is None,
                 "date": row.get("date"),
             }
         except Exception:

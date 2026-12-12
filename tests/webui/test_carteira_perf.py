@@ -4037,3 +4037,22 @@ class TestV2202FeesCorpParity:
         assert mismatches == 0, (
             f"fee mirror ≠ engine differential: {mismatches}/400 books, "
             f"worst delta {worst:.4f}")
+
+
+# ── [v2.2.1.5] THE CAIXA AUDIT PAIR — the implicit drill-down rows ────────────
+
+class TestTheV2215CaixaAudit:
+    """The roadmap's cash-ledger item — the /funds payload carries the
+    implicit fills as DISPLAY rows (date × account × value, newest
+    first), so the total-return math reconciles against the brokerage
+    statement one click deep."""
+
+    def test_the_implicit_rows_payload(self):
+        import inspect
+        from webui.services.portfolio_perf import funds_report
+        src = inspect.getsource(funds_report)
+        assert '"implicit_rows": implicit_rows,' in src
+        assert '"implicit_count": len(implicit_rows),' in src
+        # the rows sort newest-first (date, then account)
+        assert 'implicit_rows.sort(key=lambda r: (r["date"], r["account_id"]),' \
+            in src

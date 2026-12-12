@@ -805,9 +805,18 @@ def company_fibonacci(ticker: Ticker):
 
 
 @router.get("/company/{ticker}/financials-overview")
-def company_financials_overview(ticker: Ticker):
-    """Financials overview data — annual + quarterly + ratios + risk metrics."""
-    data = _financials_service.overview(ticker.upper())
+def company_financials_overview(
+    ticker: Ticker,
+    view: str = Query("full"),
+):
+    """Financials overview data — annual + quarterly + ratios + risk metrics.
+
+    [v2.2.1.5] ``?view=`` scopes the build to the subtab that asks
+    (main · trajetoria · risco · full — anything else reads full): each
+    view builds and payload-caches only its own sections.
+    """
+    data = _financials_service.overview(
+        ticker.upper(), view=view if view in ("main", "trajetoria", "risco") else "full")
     return JSONResponse(data)
 
 

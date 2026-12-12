@@ -773,6 +773,27 @@ def funds_report(scope: str) -> dict[str, Any]:
             "account_id": ev["account_id"],
         })
     ledger.reverse()  # newest first
+    # [v2.2.1.5] THE AUDIT-TRAIL DRILL-DOWN (the roadmap's item — "the
+    # payload already carries implicit_by_account (per date × account);
+    # a drilldown surface makes the total-return math reconcilable
+    # against brokerage statements"): the implicit fills as DISPLAY
+    # rows — one line per date × account, the registered aporte that
+    # would replace each one. The KPI names the total; the drill-down
+    # answers "where did this cash number come from", one click deep.
+    _acc_names = led.get("account_names") or {}
+    implicit_rows = []
+    for k, v in (led.get("implicit_by_account") or {}).items():
+        date_part, _, acc_id = str(k).partition("|")
+        implicit_rows.append({
+            "date": date_part,
+            "date_br": _fmt_date(date_part),
+            "account_id": acc_id,
+            "account_name": _acc_names.get(acc_id, acc_id),
+            "amount": v,
+            "amount_br": _brl2(v),
+        })
+    implicit_rows.sort(key=lambda r: (r["date"], r["account_id"]),
+                       reverse=True)
     return {
         "ok": True,
         "empty": None,
@@ -780,6 +801,8 @@ def funds_report(scope: str) -> dict[str, Any]:
         "movements": movs,
         "ledger": ledger,
         "implicit_total_br": _brl2(led["implicit_total"]),
+        "implicit_rows": implicit_rows,
+        "implicit_count": len(implicit_rows),
         "notes": notes,
     }
 

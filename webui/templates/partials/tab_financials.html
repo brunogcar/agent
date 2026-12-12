@@ -24,12 +24,29 @@ pane loads, not always the old hardcoded first.
 [v2.0.14] THIRD subtab: Red Flags — the user's ask (the table that
 lived crammed at the bottom of the Visão Geral becomes its own tab,
 with FULL untruncated detail + per-check explanations). Renders
-through the generic /sections/financials:red_flags adapter. #}
+through the generic /sections/financials:red_flags adapter.
+
+[v2.2.1.5] THE SPLIT (the user's ask — "still takes long to load and
+fails; lets split that tab into subtabs"): Visão Geral keeps the TTM
+tables (Resultado · Margens · Balanço · Fluxo) + the Conversão da
+Receita waterfall and asks the ?view=main payload (TTM + the 2 latest
+periods + chips — no ratios walk, no WACC, no red flags); Trajetória
+owns the 10y annual + 8 quarterly series + DVA payout + year-end
+prices with ONE Anual/Trimestral switch driving every chart and table
+in it (?view=trajetoria); Risco & Retorno owns the ratios walk —
+WACC what-if + DuPont + Altman (?view=risco). Each pane builds and
+payload-caches its own scoped read.#}
 <div class="tab-financials" x-data="{ subtab: '{{ subtab or 'visao_geral' }}' }" data-subtab="{{ subtab or 'visao_geral' }}">
   <nav class="subtab-nav">
     <a class="subtab-btn{{ ' active' if (subtab or 'visao_geral') == 'visao_geral' else '' }}"
        data-nav-sub="visao_geral"
        href="/webui/company/{{ ticker }}/financeiro">Visão Geral</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'trajetoria' else '' }}"
+       data-nav-sub="trajetoria"
+       href="/webui/company/{{ ticker }}/financeiro/trajetoria">Trajetória</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'risco_retorno' else '' }}"
+       data-nav-sub="risco_retorno"
+       href="/webui/company/{{ ticker }}/financeiro/risco-retorno">Risco &amp; Retorno</a>
     <a class="subtab-btn{{ ' active' if subtab == 'demonstracoes' else '' }}"
        data-nav-sub="demonstracoes"
        href="/webui/company/{{ ticker }}/financeiro/demonstracoes">Demonstrações</a>
@@ -38,8 +55,18 @@ through the generic /sections/financials:red_flags adapter. #}
        href="/webui/company/{{ ticker }}/financeiro/red-flags">Red Flags</a>
   </nav>
 
-  {# ── Visão Geral subtab ── #}
+  {# ── Visão Geral subtab (the TTM tables + the DRE waterfall) ── #}
   <div x-show="subtab === 'visao_geral'" id="tab-fin-visao-geral" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── [v2.2.1.5] Trajetória subtab (the 10y/8q series, one switch) ── #}
+  <div x-show="subtab === 'trajetoria'"{{ ' style="display: none;"' if (subtab or 'visao_geral') != 'trajetoria' else '' }} id="tab-fin-trajetoria" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── [v2.2.1.5] Risco & Retorno subtab (WACC what-if + DuPont + Altman) ── #}
+  <div x-show="subtab === 'risco_retorno'"{{ ' style="display: none;"' if (subtab or 'visao_geral') != 'risco_retorno' else '' }} id="tab-fin-risco-retorno" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
 

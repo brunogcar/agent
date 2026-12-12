@@ -394,16 +394,78 @@ def wacc_components_at(company: str, date: str) -> dict:
 
 
 def wacc_components_latest(company: str, max_back_days: int = 14) -> dict | None:
-    """The latest computable WACC row — a small back-off walk, not a history.
+    """The latest computable WACC row — a newest-first back-off, not a history.
 
-    Tries today, then yesterday, … up to ``max_back_days`` back, returning
-    the FIRST row (newest-first) whose COE or WACC is non-None — the same
-    selection wacc_history()'s consumer used, at ~1/max_back_days of the
-    cost (one row per tried date instead of a full daily-axis walk).
-    Returns None when no date in the window yields a computable row.
+    [WebUI v2.2.1.4] replaced the v2.1.x consumer's full
+    ``wacc_history(today−120d, today)`` walk (a DAILY date axis — ~80
+    trading days × COE/beta+price+shares+debt+Kd+tax recomputes) with
+    this one-date read: try candidate dates newest-first, return the
+    FIRST row whose COE or WACC is non-None.
+
+    [v2.2.1.5] THE DATE-AXIS FIX (openai 1.1 + deepseek — the 14-day
+    CALENDAR walk was a selection regression): the old consumer walked
+    the HISTORY's own date axis — the union of coe/price/shares/debt/
+    tax dates — so a thinly-traded company whose last qualifying date
+    sat 20+ days back still got its WACC. A pure today-back calendar
+    walk returns None for exactly that company (the last price print
+    is older than the window). The candidates now come from the SAME
+    union the history walk builds — the DATE LISTS only (no per-date
+    engine computes; each source is one SQL/period read), newest-first.
+    Only when the union is empty does the calendar back-off run (the
+    degenerate no-sources case).
+
+    Returns None when no candidate date in the window yields a
+    computable row.
     """
     from datetime import date as _date, timedelta as _td
     today = _date.today()
+
+    # 1) the history's own candidate dates, newest-first. Each source
+    #    read is the SAME one the history walk pays per source (once),
+    #    not per date.
+    candidates: set[str] = set()
+    date_to = today.isoformat()
+    date_from = (today - _td(days=120)).isoformat()
+    for reader in (
+        lambda: coe_history(company, date_from, date_to),
+        lambda: price_series(company, date_from, date_to),
+    ):
+        try:
+            for entry in reader() or []:
+                d = (entry or {}).get("date")
+                if d:
+                    candidates.add(str(d))
+        except Exception:
+            pass
+    for reader in (
+        lambda: shares_periods(company),
+        lambda: debt_periods(company),
+        lambda: interest_paid_periods(company),
+    ):
+        try:
+            for sp in reader() or []:
+                d = (sp or {}).get("date")
+                if d and date_from <= str(d) <= date_to:
+                    candidates.add(str(d))
+        except Exception:
+            pass
+    try:
+        for entry in effective_tax_rate_history(company, date_from, date_to) or []:
+            d = (entry or {}).get("date")
+            if d:
+                candidates.add(str(d))
+    except Exception:
+        pass
+
+    if candidates:
+        for d in sorted(candidates, reverse=True):
+            row = wacc_components_at(company, d)
+            if row.get("coe") is not None or row.get("wacc") is not None:
+                return row
+        return None
+
+    # 2) degenerate fallback — no candidate dates at all: a short
+    #    calendar walk (the pre-v2.2.1.5 behavior, kept for honesty).
     for i in range(max_back_days):
         row = wacc_components_at(company, (today - _td(days=i)).isoformat())
         if row.get("coe") is not None or row.get("wacc") is not None:

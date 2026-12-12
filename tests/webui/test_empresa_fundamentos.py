@@ -63,7 +63,7 @@ def test_fin_overview_payload_cache_roundtrip(tmp_path, monkeypatch):
 
     calls = {"n": 0}
 
-    def fake_build(self, tk):
+    def fake_build(self, tk, view="full"):
         calls["n"] += 1
         return {"ticker": tk, "status": "ok",
                 "ttm": {"metrics": {"receita_liquida": 42.0}}}
@@ -105,7 +105,7 @@ def test_fin_overview_no_fingerprint_skips_cache(tmp_path, monkeypatch):
 
     calls = {"n": 0}
 
-    def fake_build(self, tk):
+    def fake_build(self, tk, view="full"):
         calls["n"] += 1
         return {"ticker": tk, "status": "ok", "ttm": None}
 
@@ -2110,7 +2110,7 @@ def test_persistent_payload_cache_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
     calls = {"n": 0}
 
-    def fake_build(self, tk):
+    def fake_build(self, tk, view="full"):
         calls["n"] += 1
         return {"ticker": tk, "status": "ok", "sections": [
             {"type": "table", "title": "x", "columns": ["a"],
@@ -2148,7 +2148,7 @@ def test_persistent_payload_cache_no_fingerprint(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
     calls = {"n": 0}
 
-    def fake_build(self, tk):
+    def fake_build(self, tk, view="full"):
         calls["n"] += 1
         return {"ticker": tk, "status": "ok", "sections": []}
 
@@ -2435,3 +2435,81 @@ class TestV2203ThesisRouteAndFco:
         # structured cell dropped it)
         assert any("lucro sem caixa" in ln for ln in cell["lines"])
         assert "accruals" in cell["analysis"]
+
+
+# ── [v2.2.1.5] THE FINANCEIRO-SPLIT ROUND — the scoped view builds ───────────
+
+class TestTheV2215ScopedViews:
+    """The Financeiro subtab split's own contract: each view builds and
+    caches ONLY its sections (the batch-calc fix — no ratios walk on
+    the main pane, no TTM on the Trajetória pane, no red flags outside
+    the full view)."""
+
+    def test_the_view_section_sets(self, tmp_path, monkeypatch):
+        """The section fences themselves — the truth table the
+        _build_overview view param owns."""
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+        from webui.services.financials import FinancialsService
+
+        calls = {}
+
+        def fake_build(self, tk, view="full"):
+            calls[view] = tk
+            return {"ticker": tk, "status": "ok"}
+
+        monkeypatch.setattr(FinancialsService, "_build_overview",
+                            fake_build)
+        monkeypatch.setattr(FinancialsService, "_fingerprint",
+                            staticmethod(lambda tk: None))
+        svc = FinancialsService()
+        # the unknown view answers the FULL payload (the legacy contract)
+        assert svc.overview("PETR4", view="bogus")["ticker"] == "PETR4"
+        assert calls == {"full": "PETR4"}
+        # each known view routes to its own build
+        svc.overview("PETR4", view="main")
+        svc.overview("PETR4", view="trajetoria")
+        svc.overview("PETR4", view="risco")
+        assert set(calls) == {"full", "main", "trajetoria", "risco"}
+
+    def test_the_section_fence_truth_table(self):
+        """The truth table itself — a missing section NEVER rides a
+        view's payload (red_flags is full-only; ratios is
+        full/risco-only; ttm is full/main-only)."""
+        from webui.services.financials import FinancialsService
+
+        src = open("webui/services/financials.py", encoding="utf-8").read()
+        block = src.split('sec = {')[1].split('}')[0]
+        assert '"red_flags": view == "full",' in block
+        assert '"ratios": view in ("full", "risco"),' in block
+        assert '"ttm": view in ("full", "main"),' in block
+        assert '"dva": view in ("full", "trajetoria"),' in block
+        assert '"wacc": view in ("full", "risco"),' in block
+
+    def test_the_wacc_candidate_union_axis(self):
+        """The review's #1 fix — wacc_components_latest walks the
+        HISTORY's own candidate dates (the union the walk builds),
+        newest-first; the 14-day calendar walk only runs when the
+        union is empty (the degenerate case)."""
+        src = open("skills/cvm/calculations/metrics/wacc.py",
+                   encoding="utf-8").read()
+        assert "THE DATE-AXIS FIX" in src
+        assert "candidates: set[str] = set()" in src
+        assert "for d in sorted(candidates, reverse=True):" in src
+        assert "degenerate fallback" in src
+
+    def test_the_quarterly_returns_engine(self):
+        """The Início vs Fim trimestral twin — per-quarter Início/Fim/
+        % with the '1T2025' label, oldest-first, the current partial
+        quarter included."""
+        from skills.b3.price.engines import compute_quarterly_returns
+        dates = ["2025-01-02", "2025-01-10", "2025-04-01", "2025-04-15",
+                 "2026-01-05"]
+        closes = [10.0, 11.0, 12.0, 13.0, 14.0]
+        out = compute_quarterly_returns(dates, closes)
+        assert [r["label"] for r in out] == ["1T2025", "2T2025", "1T2026"]
+        assert out[0]["inicio"] == 10.0 and out[0]["fim"] == 11.0
+        assert abs(out[0]["return_pct"] - 0.1) < 1e-9
+        assert out[1]["quarter"] == 2 and out[1]["year"] == 2025
+        # the current (incomplete) quarter rides with Fim = latest
+        assert out[-1]["fim"] == 14.0
