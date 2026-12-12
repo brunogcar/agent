@@ -56,7 +56,11 @@ from tests.webui.conftest import REPO, TEST, _bridge
 
 def test_fin_overview_payload_cache_roundtrip(tmp_path, monkeypatch):
     """Build once → hit forever (same fingerprint); new fingerprint →
-    rebuild. The hit carries the ⚡ cache_note; the fresh build doesn't."""
+    [v2.2.1.8] STALE-WHILE-REVALIDATE: the stale row serves IMMEDIATELY
+    (with the stale note) and the rebuild runs in the BACKGROUND (one
+    per namespace+ticker — the reload-while-pending pattern can't
+    double-build). The hit carries the ⚡ cache_note; the fresh build
+    doesn't."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
     from webui.services.financials import FinancialsService
@@ -82,18 +86,143 @@ def test_fin_overview_payload_cache_roundtrip(tmp_path, monkeypatch):
     assert "Pré-calculado" in r2["cache_note"]
     assert r2["ttm"]["metrics"]["receita_liquida"] == 42.0  # payload intact
 
-    # fingerprint changed (new filing/quote synced) → miss → rebuild
+    # fingerprint changed (new filing/quote synced) → miss → the STALE
+    # row serves NOW (the user's "loaded last run" load is instant) and
+    # the rebuild lands in the background
     monkeypatch.setattr(FinancialsService, "_fingerprint",
                         staticmethod(lambda tk: "fp-B"))
     r3 = svc.overview("PETR4")
+    assert r3["ttm"]["metrics"]["receita_liquida"] == 42.0  # stale payload
+    assert "segundo plano" in r3["cache_note"]              # the SWR note
+    _swr_wait_idle(FinancialsService)
+    assert calls["n"] == 2                 # the background rebuild ran
+    # the NEXT call hits the fresh row
+    r4 = svc.overview("PETR4")
     assert calls["n"] == 2
-    assert "cache_note" not in r3
+    assert "Pré-calculado" in r4["cache_note"]
 
     # another ticker never collides with PETR4's row
     monkeypatch.setattr(FinancialsService, "_fingerprint",
                         staticmethod(lambda tk: "fp-A"))
     svc.overview("VALE3")
     assert calls["n"] == 3
+
+
+def _swr_wait_idle(svc_cls, timeout: float = 5.0) -> None:
+    """Poll until every SWR background rebuild finished (the daemon
+    threads are unjoinable from here — the inflight registry clearing
+    is the deterministic signal)."""
+    import time as _t
+    _t0 = _t.time()
+    while svc_cls._SWR_INFLIGHT:
+        if _t.time() - _t0 > timeout:
+            raise AssertionError("SWR background rebuild never finished")
+        _t.sleep(0.02)
+
+
+def test_fin_overview_swr_too_old_row_builds_synchronously(
+        tmp_path, monkeypatch):
+    """[v2.2.1.8] A stale row OLDER than _SWR_MAX_AGE_S never serves —
+    the build runs synchronously (the pre-SWR behavior; a week-old
+    payload quietly serving would read like a bug, not a cache). The
+    max age is monkeypatched to 0: any real row age (>0µs) is past it."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.financials import FinancialsService
+
+    calls = {"n": 0}
+
+    def fake_build(self, tk, view="full"):
+        calls["n"] += 1
+        return {"ticker": tk, "status": "ok", "ttm": None}
+
+    monkeypatch.setattr(FinancialsService, "_build_overview", fake_build)
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-A"))
+    # max age 0 → every stale row is "too old" (age > 0 by the time it
+    # is read)
+    monkeypatch.setattr(FinancialsService, "_SWR_MAX_AGE_S", 0)
+    svc = FinancialsService()
+    svc.overview("PETR4")                    # the fp-A row lands
+    assert calls["n"] == 1
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-B"))
+    r = svc.overview("PETR4")
+    assert calls["n"] == 2                   # synchronous — no SWR serve
+    assert "cache_note" not in r             # fresh build, no stale note
+    _swr_wait_idle(FinancialsService)
+
+
+def test_fin_overview_swr_aged_row_builds_synchronously(
+        tmp_path, monkeypatch):
+    """The deterministic too-old twin: a row whose computed_at is aged
+    past _SWR_MAX_AGE_S serves NOTHING — the call builds synchronously
+    with no stale note."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from data_sources import _cache as _dc
+    from webui.services.financials import FinancialsService
+
+    calls = {"n": 0}
+
+    def fake_build(self, tk, view="full"):
+        calls["n"] += 1
+        return {"ticker": tk, "status": "ok", "ttm": None}
+
+    monkeypatch.setattr(FinancialsService, "_build_overview", fake_build)
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-A"))
+    svc = FinancialsService()
+    svc.overview("PETR4")                    # the fp-A row lands (now)
+    # age the row a day past the default 3-day max
+    from datetime import datetime as _dt, timedelta as _td
+    aged = (_dt.now() - _td(days=4)).isoformat()
+    with _dc._lock:
+        conn = _dc.connect(read_only=False)
+        try:
+            conn.execute(
+                "UPDATE webui_payloads SET computed_at = ? "
+                "WHERE namespace = ? AND key = ?",
+                (aged, FinancialsService._NS_OVERVIEW, "PETR4"))
+            conn.commit()
+        finally:
+            conn.close()
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-B"))
+    r = svc.overview("PETR4")
+    assert calls["n"] == 2                   # synchronous build
+    assert "cache_note" not in r             # fresh — no stale note
+    _swr_wait_idle(FinancialsService)
+
+
+def test_fin_overview_swr_single_background_rebuild(
+        tmp_path, monkeypatch):
+    """[v2.2.1.8] The reload-while-pending pattern can't double-build:
+    two misses on the same (namespace, ticker) share ONE background
+    rebuild (the inflight registry — the single-flight fix, bg form)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.financials import FinancialsService
+
+    calls = {"n": 0}
+
+    def fake_build(self, tk, view="full"):
+        calls["n"] += 1
+        return {"ticker": tk, "status": "ok", "ttm": None}
+
+    monkeypatch.setattr(FinancialsService, "_build_overview", fake_build)
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-A"))
+    svc = FinancialsService()
+    svc.overview("PETR4")
+    assert calls["n"] == 1
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-B"))
+    svc.overview("PETR4")                    # miss → stale serve + kick
+    svc.overview("PETR4")                    # miss → kick no-ops (inflight)
+    svc.overview("PETR4")                    # …and again
+    _swr_wait_idle(FinancialsService)
+    assert calls["n"] == 2                   # ONE background rebuild
 
 
 def test_fin_overview_no_fingerprint_skips_cache(tmp_path, monkeypatch):
@@ -133,7 +262,9 @@ def test_fin_statements_payload_cache(tmp_path, monkeypatch):
                 "statements": {"BPA": {"rows": []}}}
 
     monkeypatch.setattr(FinancialsService, "_build_statements", fake_build)
-    monkeypatch.setattr(FinancialsService, "_fingerprint",
+    # [v2.2.1.8] review A1 — statements caches on the STATEMENTS-ONLY
+    # fingerprint now (a quotes sync no longer invalidates the tables)
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
                         staticmethod(lambda tk: "fp-A"))
     svc = FinancialsService()
     r1 = svc.statements("PETR4", period="annual")
@@ -286,12 +417,20 @@ def test_red_flags_subtabs_registered_and_routed():
     assert "/sections/financials:red_flags" in app_js
 
 
-def test_financials_red_flags_view_full_detail_and_explanations(tmp_path,
+def test_financials_red_flags_view_full_detail_and_explanations(memory_root,
                                                                  monkeypatch):
     """[v2.0.14] The financeiro Red Flags subtab: FULL untruncated detail
     (the Visão Geral's compact box clips at 220 chars), the per-check
     explanation column ("explain eventual warnings" — the user's ask),
-    and the KPI trio counts the checks."""
+    and the KPI trio counts the checks.
+
+    [v2.2.1.8] review — the fixture: memory_root ISOLATED now. This
+    test used to run against the REAL memory_root: red_flags_view
+    computed a live fingerprint off the machine's own synced DBs and
+    STORED this hand-built x*400 payload into the real engine_cache.db
+    — the row then leaked into every later same-fp read (the v2.0.15
+    detail-lines twin caught it the moment red_flags_view moved to
+    the statements-only fingerprint)."""
     import webui.services.financials as fm
     # a hand-built check payload with a LONG divergence detail
     long_detail = "DRE 2025-12-31: " + ("x" * 400)
@@ -552,7 +691,13 @@ def test_v2015_red_flags_view_detail_lines_and_analysis(tmp_path,
         staticmethod(lambda ticker, annual, full_detail=False: {
             "rows": rows, "has_warnings": True,
             "keyed": {"DRE": dre}}))
+    # [v2.2.1.8] review — BOTH fingerprint resolves patched to None
+    # (red_flags_view reads the statements-only side now — the old
+    # _fingerprint-only patch stopped covering it and a machine with
+    # synced DBs read a stale cached row back instead of building).
     monkeypatch.setattr(FS, "_fingerprint", staticmethod(lambda tk: None))
+    monkeypatch.setattr(FS, "_fingerprint_statements",
+                        staticmethod(lambda tk: None))
     # [v2.1.0] determinism — the FCO/ROE analysis builders read the REAL
     # annual walk (skills.cvm...annual), so a machine with synced DFPs
     # (the user's) builds a real FCO analysis and the fallback below never
@@ -600,7 +745,12 @@ def test_v2015_rf_explain_covers_every_emitted_check(tmp_path,
     # The REAL rows from the local DFP (or the unavailable fallback —
     # tolerated). The labels the builders key on are asserted TOO, so
     # the guarantee holds even without the DB.
+    # [v2.2.1.8] review — BOTH fingerprint resolves None (the view
+    # reads the statements-only side now; a same-fp cached row from an
+    # earlier test would shadow the live read).
     monkeypatch.setattr(FS, "_fingerprint", staticmethod(lambda tk: None))
+    monkeypatch.setattr(FS, "_fingerprint_statements",
+                        staticmethod(lambda tk: None))
     out = FS().red_flags_view("PETR4")
     explain_labels = {lbl for lbl, _w, _y in FS._RF_EXPLAIN}
     emitted = []
@@ -2799,11 +2949,13 @@ class TestTheV2217Round:
                                  only=("wacc", "no_such_metric"))
         assert r3["no_such_metric"] is None
         assert "wacc" in r3
-        # the manifest itself — the pane's six + the source wiring
+        # the manifest itself — the pane's six + roic ([v2.2.1.8] review
+        # A3: the WACC what-if's verdict row reads ROIC vs WACC and the
+        # scoped walk had silently dropped it) + the source wiring
         from webui.services.financials import FinancialsService
         assert FinancialsService._RISCO_METRICS == (
             "wacc", "net_margin", "asset_turnover", "financial_leverage",
-            "dupont", "altman_z")
+            "dupont", "altman_z", "roic")
 
     def test_the_statements_only_fingerprint(self):
         """PERF-B's fix 1 — the statements-only composite: dfp+fre
@@ -2826,8 +2978,15 @@ class TestTheV2217Round:
                   encoding="utf-8") as _fh:
             src = _fh.read()
         assert "_fingerprint_statements" in src
-        assert ('fp = (self._fingerprint_statements(tk) if view == "main"'
-                in src)
+        # [v2.2.1.8] the rule moved into _resolve_fp (overview + the
+        # SWR background rebuild read the SAME one) — plus the two
+        # statement-derived payloads joined the statements-only side
+        # (review A1: statements() and red_flags_view())
+        assert ("return (cls._fingerprint_statements(tk)"
+                " if view == \"main\"" in src)
+        assert ("# [v2.2.1.8] review A1 — THE STATEMENTS-ONLY"
+                " FINGERPRINT" in src)
+        assert src.count("fp = self._fingerprint_statements(tk)") == 2
 
     def test_the_trajetoria_twenty_quarters(self):
         """The user's ask — the Trajetória subtab's Trimestral mode
@@ -2842,9 +3001,10 @@ class TestTheV2217Round:
                 "            quarterly_periods = "
                 "self._QUARTERLY_PERIODS_TRAJ") in src
         # the namespaces bumped (the traj payload grew 8 → 20 rows;
-        # the risco payload went scoped)
+        # the risco payload went scoped, then v2 → v3 when ROIC
+        # joined the manifest)
         assert S._NS_OVERVIEW_TRAJ == "financials_overview_traj_v2"
-        assert S._NS_OVERVIEW_RISCO == "financials_overview_risco_v2"
+        assert S._NS_OVERVIEW_RISCO == "financials_overview_risco_v3"
 
     def test_the_quarterly_ttm_opt_out(self):
         """PERF-B's fix 2 — the quarterly response's own ttm section
@@ -2884,3 +3044,137 @@ class TestTheV2217Round:
             src = _fh.read()
         assert 'view: str = Query("full")' in src
         assert "maturity=maturity, view=view" in src
+
+
+class TestTheV2218PerfRound:
+    """[v2.2.1.8] THE PERF ROUND — SWR payload cache, the ends-only
+    TTM walk, the engine-cache commit pragma and the miss-reason
+    lines (the user's "180s loads / its not caching at all" report)."""
+
+    def test_ttm_ends_mode_computes_only_two_windows(self, monkeypatch):
+        """windows='ends' computes ONLY the oldest and newest TTM
+        windows (the overview build reads just periods[0] +
+        periods[-1]); 'all' keeps the full walk."""
+        import skills.cvm.financials.modes.ttm as tmod
+        built: list[str] = []
+        quarters = []
+        for y in (2023, 2024):
+            for q in (1, 2, 3, 4):
+                quarters.append({"year": y, "quarter": q,
+                                 "period": f"{q}T{y}",
+                                 "metrics": {"ativo_total": 1.0}})
+
+        def fake_quarterly(company="", periods=8, consolidado=1,
+                           include_ttm=True):
+            return {"status": "ok", "periods": quarters}
+
+        def fake_compute(company, date, window):
+            built.append(date)
+            return {"status": "ok", "period_range": "x",
+                    "metrics": {"receita": 1.0}, "ratios": {}}
+
+        monkeypatch.setattr(tmod, "quarterly", fake_quarterly)
+        monkeypatch.setattr(tmod, "compute_ttm_with_engines", fake_compute)
+        out = tmod.ttm(company="PETR4", periods=5, windows="ends")
+        assert out["status"] == "ok"
+        assert len(built) == 2                       # first + last only
+        assert len(out["periods"]) == 2
+        # 'all' keeps the full 5-window walk
+        built.clear()
+        out_all = tmod.ttm(company="PETR4", periods=5, windows="all")
+        assert len(built) == 5
+        assert len(out_all["periods"]) == 5
+
+    def test_ttm_ends_mode_bails_when_the_latest_window_fails(
+            self, monkeypatch):
+        """Ends-mode honesty: a failed/skipped NEWEST window returns
+        insufficient_data (an older window never wears the 'latest'
+        label — the service falls back to the latest ANNUAL statement,
+        honestly labelled)."""
+        import skills.cvm.financials.modes.ttm as tmod
+        quarters = [{"year": y, "quarter": q, "period": f"{q}T{y}",
+                     "metrics": {}} for y in (2023, 2024)
+                    for q in (1, 2, 3, 4)]
+
+        def fake_quarterly(company="", periods=8, consolidado=1,
+                           include_ttm=True):
+            return {"status": "ok", "periods": quarters}
+
+        def fake_compute(company, date, window):
+            if date.startswith("2024-12-31"):   # the newest window
+                raise RuntimeError("boom")
+            return {"status": "ok", "period_range": "x",
+                    "metrics": {"receita": 1.0}, "ratios": {}}
+
+        monkeypatch.setattr(tmod, "quarterly", fake_quarterly)
+        monkeypatch.setattr(tmod, "compute_ttm_with_engines", fake_compute)
+        out = tmod.ttm(company="PETR4", periods=5, windows="ends")
+        assert out["status"] == "insufficient_data"
+
+    def test_ttm_ends_mode_short_history_ships_no_year_ago(
+            self, monkeypatch):
+        """[v2.2.1.8] review — the YEAR-AGO PAIRING GUARD: ends mode on
+        a SHORT history (5-7 quarters — recent IPOs) would ship windows
+        1-3 quarters apart, and the UI renders that Δ under the "1 ano"
+        label (the old >= 5 walk suppressed it). Only the newest window
+        ships; the service's year_ago stays None ("—" in Δ 1A)."""
+        import skills.cvm.financials.modes.ttm as tmod
+        built = []
+        # SIX quarters → eligible [3, 4, 5] → ends [3, 5] → distance 2
+        quarters = [{"year": y, "quarter": q, "period": f"{q}T{y}",
+                     "metrics": {}} for y, q in
+                    ((2024, 1), (2024, 2), (2024, 3), (2024, 4),
+                     (2025, 1), (2025, 2))]
+
+        def fake_quarterly(company="", periods=8, consolidado=1,
+                           include_ttm=True):
+            return {"status": "ok", "periods": quarters}
+
+        def fake_compute(company, date, window):
+            built.append(date)
+            return {"status": "ok", "period_range": "x",
+                    "metrics": {"receita": 1.0}, "ratios": {}}
+
+        monkeypatch.setattr(tmod, "quarterly", fake_quarterly)
+        monkeypatch.setattr(tmod, "compute_ttm_with_engines", fake_compute)
+        out = tmod.ttm(company="AXIA3", periods=5, windows="ends")
+        assert out["status"] == "ok"
+        assert len(out["periods"]) == 1               # the latest only
+        assert out["periods"][0]["ttm_date"] == "2025-06-30"
+
+    def test_the_service_rides_the_ends_walk(self):
+        """The overview build calls the ttm mode with windows='ends' and
+        reads the year-ago from the 2-entry walk (the old >= 5 guard was
+        for the 5-window walk)."""
+        with open("webui/services/financials.py",
+                  encoding="utf-8") as _fh:
+            src = _fh.read()
+        assert 'windows="ends"' in src
+        assert "year_ago = periods[0] if len(periods) >= 2 else None" in src
+
+    def test_the_swr_scaffolding(self):
+        """The stale-while-revalidate pieces: the stale read, the
+        single-kick registry, the 3-day max age, the stale note."""
+        with open("data_sources/_cache.py", encoding="utf-8") as _fh:
+            src = _fh.read()
+        assert "def get_webui_payload_stale" in src
+        with open("webui/services/financials.py",
+                  encoding="utf-8") as _fh:
+            src = _fh.read()
+        assert "def _swr_serve" in src
+        assert "def _swr_kick" in src
+        assert "_SWR_INFLIGHT" in src
+        assert "_SWR_MAX_AGE_S = 3 * 24 * 3600" in src
+        assert "def _cache_note_stale" in src
+        assert "segundo plano" in src
+        # the miss-reason lines: no-row, fp-moved (stored vs expected)
+        assert "cache miss (no row)" in src
+        assert "serving stale + rebuilding in" in src
+        assert "UNRESOLVED" in src
+
+    def test_the_engine_cache_commit_pragma(self):
+        """The write connection drops the per-commit fsync (a
+        REBUILDABLE cache; read-only connections untouched)."""
+        with open("data_sources/_cache.py", encoding="utf-8") as _fh:
+            src = _fh.read()
+        assert 'conn.execute("PRAGMA synchronous = OFF")' in src

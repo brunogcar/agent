@@ -94,6 +94,16 @@ the version log:
     completeness from per-ticker prices (openai P1), the generation
     fence (openai P2), the opt-in money-mask hints (openai P3)).
 
+[v2.2.1.8] THE ALERTS-UNIFY + MARKET-TAB + TRAJ-STACK + SWR-PERF ROUND —
+the version log:
+  - ?v=169/?v=172 (app.js/app.css — the v2.2.1.8 round: the ⚠️ Alertas
+    de preço unification (the Painel widget reads the alerts store —
+    every alert, no ⭐/user scoping — and 🔔→⚠️ everywhere), the 🌐
+    Alertas de mercado rules' own ⚙️ panel tab (left 🛠️ Global,
+    immediate saves), the Trajetória tables ALWAYS stacked with
+    Tendência first, the conta view bar's plain chrome (no box, no
+    scope line), the SWR payload cache + the ends-only TTM walk).
+
 [v2.2.0.12] THE HEADER-BOX + TICKER-COLUMNS + SIM/ALERTAS-PANEL ROUND —
 the version log:
   - ?v=159/?v=162 (app.js/app.css — the v2.2.0.12 round: the
@@ -747,7 +757,7 @@ options opening tabs" round):
      #sp-sec-tx — the sections carry the id, not a same-named class,
      so the original class rule never matched and the footers never
      stuck). #}
-  <link rel="stylesheet" href="/static/css/app.css?v=171">
+  <link rel="stylesheet" href="/static/css/app.css?v=172">
 </head>
 <body>
   <div class="app-shell">
@@ -923,6 +933,16 @@ options opening tabs" round):
         <button type="button" class="sp-nav-btn" data-sp-sec="global"
                 role="tab" aria-selected="false" id="sp-tab-global"
                 aria-controls="sp-sec-global">🛠️<span>Global</span></button>
+        {# [v2.2.1.8] 🌐 ALERTAS DE MERCADO — its own main tab (the user's
+           ask: "take that config from 🛠️ Global and make Alertas de
+           mercado (regras) its own main tab on ⚙️ Configurações right
+           side bar"): the rules editor's own panel section — the rules
+           left 🛠️ Global's Painel subsection (the schema row is hidden
+           now) and this dedicated tab renders the same 🌐 rules editor
+           with immediate saves. #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="market"
+                role="tab" aria-selected="false" id="sp-tab-market"
+                aria-controls="sp-sec-market">🌐<span>Alertas de mercado</span></button>
         <button type="button" class="sp-nav-btn" data-sp-sec="manage"
                 data-sp-page="dashboard"
                 role="tab" aria-selected="false" id="sp-tab-manage"
@@ -970,11 +990,13 @@ options opening tabs" round):
            carteira top right buttons, but clicking it will open on
            right side bar"); the form + the live list moved out of 🔎
            Observados &amp; Cadastro into this carteira-scoped tab; the
-           header's 🔔 button opens it. #}
+           header's ⚠️ button opens it. [v2.2.1.8] the emote is ⚠️ now
+           (the user's consistency ask — every alerts surface wears the
+           same one, the Painel widget included). #}
         <button type="button" class="sp-nav-btn" data-sp-sec="alerts"
                 data-sp-page="carteira"
                 role="tab" aria-selected="false" id="sp-tab-alerts"
-                aria-controls="sp-sec-alerts">🔔<span>Alertas</span></button>
+                aria-controls="sp-sec-alerts">⚠️<span>Alertas de preço</span></button>
         {# [v2.2.0.12] 🧪 Simular — the what-if simulator retired from the
            modal into the panel (the user's ask: "make simular open on
            right side bar"); the operations PERSIST until 🧹 Limpar or
@@ -1042,6 +1064,24 @@ options opening tabs" round):
           </div>
           <div class="settings-no-match" id="sp-settings-no-match" hidden>
             Nenhuma configuração encontrada.
+          </div>
+        </section>
+
+        {# ── [v2.2.1.8] 🌐 Alertas de mercado — the rules' own home (they
+           left 🛠️ Global's Painel subsection at the user's ask); the
+           editor renders client-side through bootMarketSection (the
+           shared rules-editor vocabulary, saves IMMEDIATELY per rule
+           add/remove — no dirty bar for a rules manager) ── #}
+        <section class="sp-section" id="sp-sec-market" role="tabpanel"
+                 aria-labelledby="sp-tab-market" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>🌐 Alertas de mercado</span>
+              <span class="cart-modal-msg" id="sp-market-msg"></span>
+            </div>
+          </div>
+          <div class="sp-scroll" id="sp-market-body">
+            <div class="loading">Carregando regras…</div>
           </div>
         </section>
 
@@ -1447,16 +1487,17 @@ options opening tabs" round):
             </div>
           </div>
         </section>
-        {# ── [v2.2.0.12] 🔔 Alertas de preço — the section the header's
-           🔔 button and the rail tab reach (the user's ask); the body
+        {# ── [v2.2.0.12] ⚠️ Alertas de preço — the section the header's
+           ⚠️ button and the rail tab reach (the user's ask); the body
            renders client-side through window.__cartAlertsRender (the
            carteira boot's own form + live list, the assets-section
-           pattern) ── #}
+           pattern). [v2.2.1.8] 🔔 → ⚠️ (the user's emote-consistency
+           ask — the Painel's widget wears the same one). ── #}
         <section class="sp-section" id="sp-sec-alerts" role="tabpanel"
                  aria-labelledby="sp-tab-alerts" hidden>
           <div class="sp-sec-head">
             <div class="sp-subhead-row">
-              <span>🔔 Alertas de preço</span>
+              <span>⚠️ Alertas de preço</span>
               <span class="cart-modal-msg" id="cart-alerts-msg"></span>
             </div>
           </div>
@@ -1531,6 +1572,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=168"></script>
+  <script src="/static/js/app.js?v=169"></script>
 </body>
 </html>

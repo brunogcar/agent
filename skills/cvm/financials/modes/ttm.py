@@ -37,13 +37,19 @@ _QUARTER_END_SUFFIX = {1: "03-31", 2: "06-30", 3: "09-30", 4: "12-31"}
         "company":     "str. B3 ticker (PETR4), name, or CNPJ. Required.",
         "periods":     "int. Number of TTM periods to return. Default: 8.",
         "consolidado": "int. 1=consolidated (default), 0=individual.",
+        "windows":     "str. 'all' (default) computes every TTM window; "
+                       "'ends' computes ONLY the first and the last (the "
+                       "WebUI's main view reads just latest + year-ago — "
+                       "the 3 middle windows were computed and thrown "
+                       "away).",
     },
     include_in_all=False,
     examples=[
         'skill(domain="cvm", sub_domain="financials", mode="ttm", params=\'{"company":"PETR4"}\')',
     ],
 )
-def ttm(company: str = "", periods: int = 8, consolidado: int = 1) -> dict:
+def ttm(company: str = "", periods: int = 8, consolidado: int = 1,
+        windows: str = "all") -> dict:
     """Rolling TTM (anualizado) time series.
 
     For each historical quarter-end date, computes TTM values:
@@ -61,6 +67,18 @@ def ttm(company: str = "", periods: int = 8, consolidado: int = 1) -> dict:
         company: Ticker, name, or CNPJ.
         periods: Number of TTM periods to return. Default: 8 (2 years).
         consolidado: 1=consolidated (default), 0=individual.
+        windows: [WebUI v2.2.1.8] 'all' (default) computes every window
+            in the range; 'ends' computes ONLY the OLDEST and NEWEST —
+            the WebUI's overview build reads just ``periods[0]`` (the
+            year-ago window) and ``periods[-1]`` (the latest), so the
+            middle windows were 8-engine chains computed and thrown
+            away on every build (the 180s loads' line item — 5 windows
+            → 2, a ~60% cut of the section's cost). 'ends' still
+            fetches the same ``periods + 3`` quarters (the year-ago
+            window's snapshot average needs them) and bails honest
+            (``insufficient_data``) when the NEWEST window can't
+            compute — an older window must never wear the 'latest'
+            label.
 
     Returns:
         Dict shaped as ``{"status": "ok", "company": ..., "periods": [...]}``
@@ -92,6 +110,22 @@ def ttm(company: str = "", periods: int = 8, consolidado: int = 1) -> dict:
     print(f"[financials] TTM: Computing TTM for {len(all_quarters) - 3} periods...", flush=True)
 
     ttm_periods: list[dict] = []
+    # [v2.2.1.8] THE ENDS-ONLY ELIGIBLE SET (the WebUI's main/full
+    # overview reads just the oldest (year-ago) and the newest
+    # (latest) windows — the middle ones were computed and discarded).
+    # Every other consumer keeps the full walk ('all').
+    eligible = list(range(3, len(all_quarters)))
+    if windows == "ends" and len(eligible) > 2:
+        eligible = [eligible[0], eligible[-1]]
+    # [v2.2.1.8] review — THE YEAR-AGO PAIRING GUARD: ends mode ships
+    # [oldest, newest] as [year-ago, latest], but a SHORT history
+    # (recent IPOs: 5-7 quarters) puts the two windows only 1-3
+    # quarters apart — the service would label that Δ as "1 ano"
+    # (the old >= _TTM_PERIODS walk suppressed it honestly). Only the
+    # newest window ships when the ends aren't a real year apart.
+    if (windows == "ends" and len(eligible) == 2
+            and (eligible[-1] - eligible[0]) < 4):
+        eligible = [eligible[-1]]
     # [v9] Wrap the TTM loop in engine_cache_scope() so the 8 engine calls
     # per period (revenue_at, ebit_at, da_at, ttm_earnings_at, operating_cf_at,
     # investing_cf_at, financing_cf_at, compute_ebitda_from_engines) share a
@@ -101,8 +135,8 @@ def ttm(company: str = "", periods: int = 8, consolidado: int = 1) -> dict:
     # (propagated via copy_context) already covers this — but when TTM is
     # called standalone, this scope is essential.
     with engine_cache_scope():
-        # Iterate from the 4th quarter onward (first 3 can't produce TTM)
-        for i in range(3, len(all_quarters)):
+        # Iterate the eligible set (oldest-first; 'ends' = first + last)
+        for i in eligible:
             if len(ttm_periods) >= periods:
                 break
 
@@ -113,6 +147,14 @@ def ttm(company: str = "", periods: int = 8, consolidado: int = 1) -> dict:
             qnum = latest.get("quarter")
 
             if year is None or qnum not in _QUARTER_END_SUFFIX:
+                # [v2.2.1.8] review — the malformed-NEWEST twin of the
+                # bail below: a `continue` on the newest eligible index
+                # would leave an OLDER window wearing the 'latest'
+                # label (the one hole in the ends-mode contract).
+                if windows == "ends" and i == eligible[-1]:
+                    return {"status": "insufficient_data",
+                            "error": ("latest TTM quarter malformed "
+                                      f"for {company}")}
                 continue
 
             ttm_date = f"{year}-{_QUARTER_END_SUFFIX[qnum]}"
@@ -132,8 +174,24 @@ def ttm(company: str = "", periods: int = 8, consolidado: int = 1) -> dict:
                     print(" done.", flush=True)
                 else:
                     print(" skipped (insufficient).", flush=True)
+                    # [v2.2.1.8] the ends-mode honesty twin: a SKIPPED
+                    # newest window bails too (same rule as the errored
+                    # one — an older window never wears 'latest').
+                    if windows == "ends" and i == eligible[-1]:
+                        return {"status": "insufficient_data",
+                                "error": ("latest TTM window insufficient "
+                                          f"for {company}")}
             except Exception as e:
                 print(f" error: {e}", flush=True)
+                # [v2.2.1.8] ENDS-MODE HONESTY: when the NEWEST window
+                # can't compute, an older window must never wear the
+                # 'latest' label — bail insufficient (the service's
+                # fallback renders the latest ANNUAL statement, honestly
+                # labelled) instead of shipping a stale window as new.
+                if windows == "ends" and i == eligible[-1]:
+                    return {"status": "insufficient_data",
+                            "error": ("latest TTM window could not be "
+                                      f"computed for {company}")}
 
     print(f"[financials] TTM: Done! {len(ttm_periods)} TTM periods.", flush=True)
 

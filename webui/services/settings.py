@@ -423,18 +423,23 @@ SCHEMA: list[dict[str, Any]] = [
     # [v2.1.13] THE MARKET-THRESHOLD RULES (mistral's v2.1.10 review —
     # the Painel's 🌐 Alertas de mercado card family): conditions over
     # the SGS macro series and the live quotes chain, a SEPARATE family
-    # from the ⭐ (market conditions, not your own book).
+    # from the ⚠️ Alertas de preço (market conditions, not your own
+    # per-ticker limits).
+    # [v2.2.1.8] THE OWN TAB (the user's ask: "take that config from
+    # 🛠️ Global and make Alertas de mercado (regras) its own main tab
+    # on ⚙️ Configurações right side bar"): the row is HIDDEN from the
+    # Global form now (as_schema skips it) but stays in the SCHEMA —
+    # values() still serves it, PUT still accepts it, and the 🌐 Alertas
+    # de mercado panel section renders its own dedicated editor.
     {
         "key": "painel.market_alerts", "section": "Painel",
         "label": "Alertas de mercado (regras)",
-        "type": "rules", "default": [],
-        "help": "Regras que acendem o cartão 🌐 Alertas de mercado no "
-                "Painel: métrica + operação + valor (ex.: IPCA 12m "
-                "acima de 5; Meta Selic mudou; BOVA11 caiu mais de 3). "
-                "Métricas: as séries SGS (IPCA/IGP-M 12m, Selic, CDI, "
-                "Meta Selic, USD/BRL, EUR/BRL) + cotações "
-                "(quote:BOVA11). Operações: >, ≥, <, ≤, mudou, subiu "
-                "%, caiu %.",
+        "type": "rules", "default": [], "hidden": True,
+        "help": "[oculto do 🛠️ Global — a aba 🌐 Alertas de mercado do "
+                "painel ⚙️ edita estas regras] Condições de mercado que "
+                "acendem o cartão 🌐 Alertas de mercado no Painel: "
+                "métrica + operação + valor (ex.: IPCA 12m acima de 5; "
+                "Meta Selic mudou; BOVA11 caiu mais de 3).",
     },
     {
         "key": "painel.icons", "section": "Painel",

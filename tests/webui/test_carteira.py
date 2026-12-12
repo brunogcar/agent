@@ -1995,52 +1995,41 @@ class TestWatchTargets:
         keys = [k for k, _ in pfmod._WATCH_COLUMNS]
         assert keys.index("target") == keys.index("var_52") + 1
 
-    def test_the_watch_card_lists_hits_and_ex_dates(self, svc, tmp_path,
+    def test_the_price_alert_card_lists_all_alerts(self, svc, tmp_path,
                                                     monkeypatch):
+        """[v2.2.1.8] THE UNIFICATION — the ⚠️ widget reads the ⚠️
+        Alertas de preço store: EVERY alert (no ⭐/user/account scoping
+        — none of these tickers is watched) with its live state:
+        disparado · aguardando (faltam %) · sem cotação."""
         from tests.webui.conftest import _isolated_settings, _seed, _tx
-        homemod = _isolated_settings(tmp_path, monkeypatch)
+        _isolated_settings(tmp_path, monkeypatch)
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]
         svc._test_quotes["PETR4"] = 40.00
         svc._test_refdates["PETR4"] = "2026-12-05"
-        assert svc.add_watch({"ticker": "PETR4"})["ok"]
+        svc._test_quotes["VALE3"] = 60.00
+        svc._test_refdates["VALE3"] = "2026-12-05"
+        # three alerts — hit, waiting, and a no-quote ticker
+        assert svc.add_alert({"ticker": "PETR4", "op": "above",
+                              "price": 38.0})["ok"]
+        assert svc.add_alert({"ticker": "VALE3", "op": "above",
+                              "price": 66.0})["ok"]
+        assert svc.add_alert({"ticker": "ABCD1", "op": "below",
+                              "price": 10.0})["ok"]
         # the card reads the module SINGLETON — point it at the fixture
-        # (the singleton's state outlives tests)
         import webui.services.portfolio as pfmod
         monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
-        from webui.services.settings import SettingsService
-        ss = SettingsService()
-        # [v2.1.12] a 38 target under a 40 close is a BUY target
-        # ("abaixo") — the card fires when the price FALLS to it
-        assert ss.update(
-            {"portfolio.watch_targets": {"PETR4": 38.0}})["ok"]
-        # a shared offline proventos service: no events (quiet ex-date)
-        monkeypatch.setattr(
-            homemod, "_proventos_service", lambda: _NoEventsSvc())
-        card = homemod.HomeService._watch_alert_card()
-        assert not [i for i in card["items"] if i["flag"] == "🎯"]
-        # the price at the target → the 🎯 fires (with the ↓ side named)
-        svc._test_quotes["PETR4"] = 38.00
-        svc._quotes = None
-        svc._quotes_seen = set()
-        card = homemod.HomeService._watch_alert_card()
+        import webui.services.home as homemod
+        card = homemod.HomeService._price_alert_card()
         assert card["key"] == "watch"
-        assert [i["flag"] for i in card["items"]] == ["🎯"]
-        hit = card["items"][0]
-        assert hit["code"] == "PETR4"
-        assert "38" in hit["due_br"]
-        # [v2.1.12] the side is named — the price sits AT the target, so
-        # the bare number infers "acima" (tgt >= close) and the ↑ fires
-        # (the explicit ↓ read has its own v2.1.12 test)
-        assert "↑" in hit["due_br"]
-        # a near ex-date joins (tomorrow's data com)
-        monkeypatch.setattr(
-            homemod, "_proventos_service", lambda: _ExDateSvc())
-        card = homemod.HomeService._watch_alert_card()
-        flags = [i["flag"] for i in card["items"]]
-        assert "📅" in flags and "🎯" in flags
-        due = [i for i in card["items"] if i["flag"] == "📅"][0]
-        assert "data com" in due["due_br"]
+        assert card["title"] == "⚠️ Alertas de preço"
+        rows = {i["code"]: i for i in card["items"]}
+        assert rows["PETR4"]["flag"] == "⚠️"          # 40 ≥ 38 — hit
+        assert "disparado" in rows["PETR4"]["due_br"]
+        assert rows["VALE3"]["flag"] == "⏳"          # 60 < 66 — waiting
+        assert "faltam" in rows["VALE3"]["due_br"]
+        assert rows["ABCD1"]["flag"] == "📡"          # no quote today
+        assert "sem cotação" in rows["ABCD1"]["due_br"]
 
 
 
@@ -2156,29 +2145,27 @@ class TestAlvoDirection:
         assert row["target_hit"] is False
 
 
-    def test_the_painel_card_follows_the_direction(self, svc, tmp_path,
-                                                    monkeypatch):
-        """The ⚠️ Alertas card's 🎯 row shares the direction-aware hit
-        test (and names the side: 'alvo 30,00 ↓')."""
+    def test_the_painel_card_follows_the_quote(self, svc, tmp_path,
+                                                 monkeypatch):
+        """[v2.2.1.8] the ⚠️ price-alerts card's row shares the live
+        evaluation (⏳ faltam % while the quote hasn't crossed, ⚠️
+        disparado once it does)."""
         from tests.webui.conftest import _isolated_settings
-        homemod = _isolated_settings(tmp_path, monkeypatch)
+        _isolated_settings(tmp_path, monkeypatch)
+        import webui.services.home as homemod
         self._watch(svc, close=38.0)
-        from webui.services.settings import SettingsService
-        assert SettingsService().update({"portfolio.watch_targets":
-                                         {"PETR4": {"price": 30.0,
-                                                    "dir": "abaixo"}}})["ok"]
+        assert svc.add_alert({"ticker": "PETR4", "op": "below",
+                              "price": 30.0})["ok"]
         # the card reads the module SINGLETON — point it at the fixture
         import webui.services.portfolio as pfmod
         monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
-        # a shared offline proventos service: no events (quiet ex-date)
-        monkeypatch.setattr(homemod, "_proventos_service",
-                            lambda: _NoEventsSvc())
-        card = homemod.HomeService._watch_alert_card()
-        assert not [i for i in card["items"] if i["flag"] == "🎯"]
+        card = homemod.HomeService._price_alert_card()
+        assert [i["flag"] for i in card["items"]] == ["⏳"]
+        assert "faltam" in card["items"][0]["due_br"]
         self._requote(svc, 29.9)
-        card = homemod.HomeService._watch_alert_card()
-        hit = [i for i in card["items"] if i["flag"] == "🎯"]
-        assert hit and "↓" in hit[0]["due_br"]
+        card = homemod.HomeService._price_alert_card()
+        assert [i["flag"] for i in card["items"]] == ["⚠️"]
+        assert "disparado" in card["items"][0]["due_br"]
 
 
 

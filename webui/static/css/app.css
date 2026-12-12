@@ -1774,28 +1774,17 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   .fin-traj-grid { grid-template-columns: 1fr 1fr 1fr; }
   .fin-traj-grid .fin-traj-span { grid-column: auto; }
 }
-/* [v2.2.1.6] the Alocação de Capital + Tendência tables share one
-   side-by-side row on wide screens (each keeps its own horizontal
-   scroll on narrow halves); stacked on mobile. */
+/* [v2.2.1.6] the Alocação de Capital + Tendência tables shared one
+   side-by-side row on wide screens; [v2.2.1.8] THE ALWAYS-STACK (the
+   user's consistency ask: "first Tendência Anual then Alocação de
+   Capital (anual), not side by side") — both modes stack vertically
+   in the same order now (Tendência first in the DOM), each table
+   keeping its own horizontal scroll when the columns overflow. */
 .fin-tables-grid {
   display: grid; grid-template-columns: 1fr;
   gap: var(--space-5);
 }
-@media (min-width: 1180px) {
-  .fin-tables-grid { grid-template-columns: 1fr 1fr; align-items: start; }
-  .fin-tables-grid .reg-table { min-width: 0; }
-  .fin-tables-grid .cart-table-wrap { overflow-x: auto; }
-}
-/* [v2.2.1.7] THE TRIMESTRAL STACK (the user's ask: the Trimestral mode
-   shows 20 quarters now — too wide for a half column): the tables grid
-   folds to ONE column with the Tendência table FIRST (grid order -1;
-   the Alocação card follows), each keeping its own horizontal scroll.
-   Anual keeps the side-by-side pair (the v2.2.1.6 layout). */
-@media (min-width: 980px) {
-  .fin-tables-grid[data-fp-mode="trimestral"] { grid-template-columns: 1fr; }
-  .fin-tables-grid[data-fp-mode="trimestral"] .fin-trend-card { order: -1; }
-}
-.fin-tables-grid[data-fp-mode="trimestral"] .cart-table-wrap { overflow-x: auto; }
+.fin-tables-grid .cart-table-wrap { overflow-x: auto; }
 /* [v2.1.7] THE FINANCEIRO REVIEW PICKS — the benchmark inline median, the
    WACC what-if inputs and the allocation card. The median reads as a
    small muted pill beside the row's own value (the price-table rows are
@@ -3880,12 +3869,13 @@ tr.liq-thin td {
   flex-wrap: wrap; margin-bottom: var(--space-3);
 }
 /* [v2.2.1.6] THE SURFACED VIEW BARS (the user's ask — "i want this
-   to have background as header"): the conta level's view bar (pills +
-   scope label + the action buttons) and the usuario level's subtab
-   bar ride the SAME chrome the .cart-head/.macro-header header boxes
-   wear — the app's card surface — so the bar reads as a surfaced
-   section of the page, not floating pills over the background. */
-.cart-viewbar-boxed,
+   to have background as header"): the usuario level's subtab bar rides
+   the SAME chrome the .cart-head/.macro-header header boxes wear —
+   the app's card surface — so the bar reads as a surfaced section of
+   the page, not floating pills over the background.
+   [v2.2.1.8] the CONTA level left the box (the user's follow-up: the
+   pills+actions bar "doesnt need to have background like header") —
+   only the usuario subtab keeps the boxed chrome. */
 .cart-subtab-boxed {
   padding: var(--space-4);
   background: var(--color-bg-card);
@@ -4196,6 +4186,9 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
   justify-content: flex-end; margin-top: var(--space-4);
 }
 .cart-modal-msg { flex: 1; font-size: 12px; color: var(--color-danger); }
+/* [v2.2.1.8] the market-rules panel's own ok flash (the 🌐 tab's
+   "✅ Salvo" — the base class reads danger-red by design). */
+.cart-modal-msg.is-ok { color: var(--color-success); }
 /* [v1.21 fix 2] the 🗑️ confirmation box */
 .cart-confirm-text {
   font-size: 13.5px; line-height: 1.55; margin: 0 0 var(--space-2);

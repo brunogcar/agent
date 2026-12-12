@@ -2334,20 +2334,21 @@ function renderFinTrajetoria(tab, ticker, data) {
   }
   html += '</div>';
 
+  // Tendência FIRST, then Alocação de Capital — [v2.2.1.8] the user's
+  // consistency ask: BOTH modes stack vertically in the same order
+  // (the v2.2.1.7 trimestral-only stack graduated to the pane's own
+  // layout; the side-by-side pair is retired for anual too).
   // Alocação de Capital + Distribuição por Exercício (annual mode rides
   // the DVA columns; trimestral mode is the FCO/FCI/FCL read — DVA is an
   // annual statement by nature, its columns don't ride quarters).
-  // [v2.2.1.6] the two tables share one side-by-side row now.
   html += '<div class="fin-tables-grid">';
-  html += '<div class="reg-table fin-alloc-card">';
-  html += '<div class="fin-trend-head"><div class="reg-title" id="fin-alloc-title">Alocação de Capital</div></div>';
-  html += '<div id="fin-alloc-wrap"></div>';
-  html += '</div>';
-
-  // Tendência table (same master mode).
   html += '<div class="reg-table fin-trend-card">';
   html += '<div class="fin-trend-head"><div class="reg-title" id="fin-trend-title">Tendência</div></div>';
   html += '<div id="fin-trend-table-wrap"></div>';
+  html += '</div>';
+  html += '<div class="reg-table fin-alloc-card">';
+  html += '<div class="fin-trend-head"><div class="reg-title" id="fin-alloc-title">Alocação de Capital</div></div>';
+  html += '<div id="fin-alloc-wrap"></div>';
   html += '</div>';
   html += '</div>';
 
@@ -2380,10 +2381,9 @@ function renderFinTrajetoria(tab, ticker, data) {
 
 // [v2.2.1.5] the one re-render pass the master switch owns — every
 // chart, table and title on the Trajetória subtab follows the mode.
-// [v2.2.1.7] THE TABLES GRID FOLLOWS TOO: trimestral mode stacks the
-// two tables (the 20-quarter reads are too wide for a half column)
-// with Tendência FIRST (the user's ask); anual keeps the side-by-side
-// pair (Alocação + Tendência — the v2.2.1.6 layout).
+// [v2.2.1.8] the tables grid is ALWAYS stacked with Tendência first
+// (both modes — the DOM order is the layout; the data-fp-mode attr
+// stays as a state hook for any mode-aware consumer).
 function renderFinTrajMode(tab) {
   var st = tab._finPeriod; if (!st) return;
   var anual = st.mode === 'anual';
@@ -7906,7 +7906,9 @@ function initSidePanel() {
   // follow sp-sec-<id> in base.html; the rail button is carteira-only).
   // [v2.2.0.10] 'assets' — the ⭐ Observados & Cadastro section (the
   // old ⚙️ Gerenciar modal, retired into the panel — the user's ask).
-  var SECS = ['sync', 'global', 'manage', 'grids', 'mov', 'tx',
+  // [v2.2.1.8] 'market' — the 🌐 Alertas de mercado rules' own main
+  // tab (they left 🛠️ Global at the user's ask; not page-scoped).
+  var SECS = ['sync', 'global', 'market', 'manage', 'grids', 'mov', 'tx',
               'assets', 'alerts', 'sim', 'log'];
   var SAVE_KEY = 'webui_side_panel_sec';
 
@@ -7979,6 +7981,9 @@ function initSidePanel() {
     booted[sec] = true;
     if (sec === 'sync') bootSyncSection();
     if (sec === 'global') bootGlobalSection();
+    // [v2.2.1.8] the 🌐 market-rules' own tab (left 🛠️ Global — the
+    // user's ask: its own main tab on the settings right sidebar).
+    if (sec === 'market') bootMarketSection();
     if (sec === 'manage') bootManageSection();
     // [v2.2.0.8] U8 — the grids section boots through renderManager
     // (the BODY render), NEVER openManager: openManager opens THIS
@@ -8659,6 +8664,123 @@ function initSidePanel() {
         loadSettings(true);
       }
     });
+  }
+
+  // ── [v2.2.1.8] 🌐 ALERTAS DE MERCADO — the rules' own panel section
+  //    (the user's ask: the editor left 🛠️ Global's Painel subsection
+  //    for its own main tab on the ⚙️ sidebar). One dedicated surface:
+  //    the SAME rules-editor vocabulary (_settingsControlHtml's
+  //    type 'rules' + _wireRulesEditor) but with IMMEDIATE saves — a
+  //    rules manager has no dirty bar; every add/remove PUTs
+  //    painel.market_alerts right away, bumps the shared revision (🛠️
+  //    Global refetches if open) and the Painel's next grid build
+  //    reads the new rules. ──
+  function bootMarketSection() {
+    var root = document.getElementById('sp-market-body');
+    var msgEl = document.getElementById('sp-market-msg');
+    if (!root) return;
+    var KEY = 'painel.market_alerts';
+    var spec = { key: KEY, type: 'rules',
+                 label: 'Alertas de mercado (regras)',
+                 help: 'Ex.: IPCA 12m acima de 5; Meta Selic mudou; ' +
+                       'BOVA11 caiu mais de 3. Valor em % para subiu/caiu ' +
+                       '(3 = 3%).' };
+    var state = { values: {}, dirty: {} };
+    // [v2.2.1.8] review — the last-known-good array: a FAILED save
+    // rolls the editor back (the optimistic chip would otherwise
+    // vanish on the next reload — the server never received it).
+    var lastGood = [];
+
+    function flash(txt, ok) {
+      if (!msgEl) return;
+      // ok wears the .is-ok green; errors keep the base danger-red
+      msgEl.className = 'cart-modal-msg' + (ok ? ' is-ok' : '');
+      msgEl.textContent = txt;
+      setTimeout(function() {
+        if (msgEl.textContent === txt) msgEl.textContent = '';
+      }, 2500);
+    }
+
+    function clearDirty() {
+      var row = root.querySelector('.setting-row');
+      if (row) row.classList.remove('is-dirty');
+    }
+
+    function saveRules() {
+      fetch('/api/webui/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 'painel.market_alerts': state.values[KEY] })
+      })
+        .then(function(r) { return r.json(); })
+        .then(function(j) {
+          if (!j || j.ok === false) {
+            // roll back to the last-known-good rules + repaint
+            state.values[KEY] = lastGood.slice();
+            render();
+            flash('⚠️ Falha ao salvar', false);
+            return;
+          }
+          lastGood = (state.values[KEY] || []).slice();
+          // the immediate save landed — no dirty marker survives it
+          clearDirty();
+          // the shared revision — 🛠️ Global and the Configurações page
+          // refetch on their next activation (their stale-checks read
+          // this; the rules row is hidden there, but the revision
+          // keeps every surface honest)
+          window.__settingsRev = (window.__settingsRev || 0) + 1;
+          document.dispatchEvent(
+            new CustomEvent('webui:settings-saved'));
+          flash('✅ Salvo', true);
+        })
+        .catch(function() {
+          state.values[KEY] = lastGood.slice();
+          render();
+          flash('⚠️ Falha de rede', false);
+        });
+    }
+
+    function render() {
+      root.innerHTML =
+        '<p class="cart-muted">💡 Condições de MERCADO (séries SGS + ' +
+        'cotações) que acendem o cartão 🌐 Alertas de mercado no Painel — ' +
+        'uma família separada dos ⚠️ Alertas de preço (que leem os seus ' +
+        'limites por ticker). Cada regra salva imediatamente.</p>' +
+        '<div class="settings-section">' +
+        _settingsRowHtml(spec, state.values, null) +
+        '</div>';
+      var ed = root.querySelector('.rules-editor[data-rules-key="' + KEY + '"]');
+      if (ed) _wireRulesEditor(ed, state, root, function() {
+        // the wire's own rerender + the immediate save — a rules
+        // manager never carries a dirty bar
+        render();
+        saveRules();
+      });
+    }
+
+    root.innerHTML = '<div class="loading">Carregando regras…</div>';
+    fetch('/api/webui/settings')
+      .then(function(r) { return r.json(); })
+      .then(function(j) {
+        if (!j || j._error) {
+          root.innerHTML = '<div class="error">' +
+            esc((j && j._error) || 'Erro') + '</div>';
+          return;
+        }
+        state.values[KEY] = (j.values || {})[KEY] || [];
+        lastGood = (state.values[KEY] || []).slice();
+        render();
+      })
+      .catch(function() {
+        root.innerHTML = '<div class="error">Falha ao carregar as regras.' +
+          '</div><button type="button" class="settings-btn sp-retry-btn" ' +
+          'data-sp-retry="market">Tentar novamente</button>';
+        var rb = root.querySelector('[data-sp-retry="market"]');
+        if (rb) rb.addEventListener('click', function() {
+          root.innerHTML = '<div class="loading">Carregando regras…</div>';
+          bootMarketSection();
+        });
+      });
   }
 
   // ── 🔧 Gerenciar Painel — initHomeManage renders the same body here
@@ -17767,13 +17889,15 @@ function initCarteiraPage() {
       html += '<button class="cart-btn primary" data-act="user" ' +
               'title="Criar um usuário">➕ Novo usuário</button>';
     }
-    // [v2.2.0.12] 🔔 ALERTAS — its own top-right door (the user's ask:
+    // [v2.2.0.12] ⚠️ ALERTAS — its own top-right door (the user's ask:
     // "🔔 Alertas de preço remove from inside the config and add to
     // carteira top right buttons, but clicking it will open on right
     // side bar") — the section moved out of 🔎 Observados & Cadastro
-    // into its own panel rail tab (sp-sec-alerts).
+    // into its own panel rail tab (sp-sec-alerts). [v2.2.1.8] the emote
+    // is ⚠️ (the user's consistency ask — the Painel widget + this
+    // door + the rail tab all wear the same one).
     html += '<button class="cart-btn" data-act="alerts" ' +
-            'title="🔔 Alertas de preço — criar, ver o estado e remover">🔔 Alertas de preço</button>';
+            'title="⚠️ Alertas de preço — criar, ver o estado e remover">⚠️ Alertas de preço</button>';
     // [v2.2.0.12] 🧩 GERENCIAR GRID — the one-click door to the panel's
     // grids manager (the user's ask: "🧩 Gerenciar Grid to all"); the
     // manager lists every grid the CURRENT level owns (usuarios on
@@ -18909,14 +19033,6 @@ function initCarteiraPage() {
       return;
     }
 
-    var labelBits = [];
-    if (d.scope_label) labelBits.push(d.scope_label);
-    if (d.session_date) labelBits.push('pregão ' + d.session_date);
-    // [v2.2.0.9] the user's ask — the five summary KPIs (Patrimônio,
-    // Custo (PM), Lucro não realizado, Lucro %, Lucro realizado)
-    // display ONLY on the 👤 user page; the account pages don't repeat
-    // them (the page starts at the alert banner — the payload's own
-    // KPI list stays unused here).
     var html = '';
     // [v1.22.3] Alertas disparados — the banner between the KPIs and
     // the view bar (loaded async; hidden when empty).
@@ -18925,12 +19041,13 @@ function initCarteiraPage() {
     // Evolução · Alocação — each lazy (loaded on first open).
     // [v2.0.9] TWO more: 💰 Caixa (aportes/retiradas CRUD + the saldo)
     // and 📅 Agenda (the upcoming ex/payment calendar).
-    // [v2.2.1.6] the view bar wears the HEADER'S OWN BOX (the user's
-    // ask — the pills + scope + actions read as one surfaced bar, the
-    // same chrome the 💼 Carteira header box rides) and the two bare
-    // pills get their emotes (📌 Posições · 🔄 Transações — every
-    // sibling pill already carried one).
-    html += '<div class="cart-viewbar cart-viewbar-boxed"><div class="cart-pills" role="group" aria-label="Visão">' +
+    // [v2.2.1.8] THE BOX RETIRED + THE SCOPE LABEL GONE (the user's
+    // asks: the conta view bar "doesnt need to have background like
+    // header" and the "Bruno · 307483-8 · XP · pregão …" line need not
+    // display) — the pills + action buttons ride a plain bar now (the
+    // v2.2.1.6 boxed chrome was the ask THEN; the consistency pass
+    // now reads the bar as a floating toolbar again).
+    html += '<div class="cart-viewbar"><div class="cart-pills" role="group" aria-label="Visão">' +
       '<button class="cart-pill' + (st.view === 'positions' ? ' is-active' : '') +
         '" data-view="positions">📌 Posições</button>' +
       '<button class="cart-pill' + (st.view === 'txs' ? ' is-active' : '') +
@@ -18952,7 +19069,6 @@ function initCarteiraPage() {
         '" data-view="perf">📈 Evolução</button>' +
       '<button class="cart-pill' + (st.view === 'alloc' ? ' is-active' : '') +
         '" data-view="alloc">🥧 Alocação</button></div>' +
-      '<span class="cart-scope-label">' + esc(labelBits.join(' · ')) + '</span>' +
       '<span class="cart-toolbar-spacer"></span>' +
       '<button class="cart-btn" data-act="sim" ' +
         'title="Simular vendas/compras sem gravar nada">🧪 Simular</button>' +
@@ -24088,13 +24204,13 @@ function loadAlloc() {
         return a.triggered === true;
       });
       if (!triggered.length) { box.innerHTML = ''; return; }
-      box.innerHTML = '<div class="cart-alerts-banner">🔔 ' +
+      box.innerHTML = '<div class="cart-alerts-banner">⚠️ ' +
         triggered.map(function(a) {
           return '<span class="cart-alert-chip" title="Alerta: ' +
             esc(a.ticker) + (a.op === 'above' ? ' acima de ' : ' abaixo de ') +
             esc(a.price_br) + ' — cotação ' + esc(a.current || '—') +
             (a.quote_date ? ' (pregão ' + esc(fmtDate(a.quote_date)) + ')' : '') +
-            '. Gerencie em 🔔 Alertas de preço (topo direito).">' +
+            '. Gerencie em ⚠️ Alertas de preço (topo direito).">' +
             '<b>' + esc(a.ticker) + '</b> ' +
             (a.op === 'above' ? '≥' : '≤') + ' ' + esc(a.price_br) +
             ' <span class="muted">(agora ' + esc(a.current || '—') + ')</span></span>';
@@ -25970,7 +26086,7 @@ function loadAlloc() {
         '<th class="th-num">Cotação</th><th>Estado</th><th></th></tr></thead><tbody>' +
         alerts.map(function(a) {
           var state = a.triggered === true
-            ? '<span class="val-pos">🔔 disparado</span>'
+            ? '<span class="val-pos">⚠️ disparado</span>'
             : (a.triggered === false
                 ? '<span class="val-zero">aguardando</span>'
                 : '<span class="muted">sem cotação</span>');

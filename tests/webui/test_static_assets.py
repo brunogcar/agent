@@ -218,10 +218,10 @@ def test_css_and_asset_versions():
     # EXTRA-TICKER-FAMILY + SIM-PER-ACCOUNT + REVIEW-6 round.
     # [v2.2.1.3] v=164 (JS) · v=167 (CSS) — the WATCH-ON-CARTEIRA +
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
-    # [v2.2.1.7] v=168 (JS) · v=171 (CSS) — the TAB-BAR-RETIRE +
+    # [v2.2.1.8] v=169 (JS) · v=172 (CSS) — the TAB-BAR-RETIRE +
     # CART-PILL-UNIFY + SCOPED-RISCO round.
-    assert "app.js?v=168" in _BASE
-    assert "app.css?v=171" in _BASE
+    assert "app.js?v=169" in _BASE
+    assert "app.css?v=172" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -367,7 +367,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=168" in base and "app.css?v=171" in base
+    assert "app.js?v=169" in base and "app.css?v=172" in base
     assert "v1.28.6" in base
 
 
@@ -762,7 +762,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=168" in base and "app.css?v=171" in base
+    assert "app.js?v=169" in base and "app.css?v=172" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1307,8 +1307,8 @@ def test_static_version_bumped():
     EXTRA-CHARTS round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.3] css rides v=167
-    assert "app.css?v=171" in base
-    assert "app.js?v=168" in base
+    assert "app.css?v=172" in base
+    assert "app.js?v=169" in base
     assert "?v=102" not in base
 
 
@@ -1938,8 +1938,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=171' in base
-    assert 'app.js?v=168' in base
+    assert 'app.css?v=172' in base
+    assert 'app.js?v=169' in base
 
 
 
@@ -2163,10 +2163,12 @@ class TestPanelShellPins:
     def test_mistral_s1_the_home_clocks_read_brasilia(self):
         with open("webui/services/home.py", encoding="utf-8") as _fh:
             src = _fh.read()
-        # the five card-family clocks (agenda · pagamentos · ⭐ alvos ·
-        # cadência · digest) migrated to the brazil_now seam — the
-        # count of imports proves each spot carries its own seam.
-        assert src.count("from webui.ports import brazil_now") >= 7
+        # the card-family clocks (agenda · pagamentos · cadência ·
+        # digest — the ⭐ alvos seam RETIRED with the v2.2.1.8
+        # unification: the card reads the alerts store, no clock)
+        # migrated to the brazil_now seam — the count of imports
+        # proves each spot carries its own seam.
+        assert src.count("from webui.ports import brazil_now") >= 6
         # no BARE host-clock read remains OUTSIDE the except fallbacks:
         # every remaining date.today() sits inside an except block.
         import re
@@ -2920,9 +2922,12 @@ class TestV2209SetSection:
         Cadastro section — the Gerenciar modal's retirement).
         [v2.2.0.12] 'alerts' + 'sim' joined after 'assets' (the 🔔
         Alertas de preço section left the 🔎 config body; the 🧪
-        Simular modal retired into the panel)."""
-        assert ("var SECS = ['sync', 'global', 'manage', 'grids', 'mov', "
-                "'tx',\n              'assets', 'alerts', 'sim', 'log'];") in self.JS
+        Simular modal retired into the panel).
+        [v2.2.1.8] 'market' joined after 'global' (the 🌐 Alertas de
+        mercado rules' own main tab — they left 🛠️ Global)."""
+        assert ("var SECS = ['sync', 'global', 'market', 'manage', "
+                "'grids', 'mov', 'tx',\n              'assets', 'alerts', "
+                "'sim', 'log'];") in self.JS
 
     def test_the_manager_retry_calls_renderManager(self):
         """The retry used to pass the HOST ELEMENT as the loadSettings
@@ -2986,7 +2991,8 @@ class TestV22012PanelSections:
         assert "loadAlertsManage();" in alerts
         assert "wireAlertsManage();" in alerts
         # the alert banner's tooltip points at the new home
-        assert "Gerencie em 🔔 Alertas de preço (topo direito)." in self.JS
+        # ([v2.2.1.8] the emote is ⚠️ everywhere — the user's ask)
+        assert "Gerencie em ⚠️ Alertas de preço (topo direito)." in self.JS
 
     def test_the_sim_modal_retired_into_the_panel(self):
         """The cart-sim <dialog> is gone from carteira.html — the
@@ -3288,9 +3294,10 @@ class TestV22010UserRoundPins:
         assert ">🔄 Recarregar</button>" not in actions
         assert 'data-act="reload"' not in actions
         assert "else if (act === 'reload')" not in self.JS
-        # the NEW header doors this round: 🔔 Alertas + 🧩 Gerenciar
+        # the NEW header doors this round: ⚠️ Alertas + 🧩 Gerenciar
+        # ([v2.2.1.8] the emote is ⚠️ everywhere — the user's ask)
         assert 'data-act="alerts"' in actions
-        assert '🔔 Alertas de preço</button>' in actions
+        assert '⚠️ Alertas de preço</button>' in actions
         assert 'data-act="grids"' in actions
         assert '🧩 Gerenciar Grid</button>' in actions
         # [v2.2.0.12] the ➕ emote on the user level's Nova conta
@@ -3739,25 +3746,44 @@ class TestTheV2216Round:
         assert "document.querySelectorAll('.left-drawer-link')" in self.JS
 
     def test_the_surfaced_carteira_bars(self):
-        """The user's ask — the conta view bar + the usuario subtab
-        bar wear the header's own background (the card chrome), and
-        the two bare pills get their emotes."""
-        assert "cart-viewbar-boxed" in self.JS and "cart-viewbar-boxed" \
-            in self.CSS
+        """The v2.2.1.6 surfaced bars — [v2.2.1.8] THE CONTA BAR LEFT
+        THE BOX (the user's follow-up: "doesnt need to have background
+        like header" + the "Bruno · 307483-8 · XP · pregão…" scope
+        line need not display): the usuario subtab bar KEEPS the
+        header's own chrome; the conta view bar rides a plain bar with
+        NO scope label; the two bare pills keep their emotes."""
         assert "cart-subtab-boxed" in self.JS and "cart-subtab-boxed" \
             in self.CSS
+        # the conta bar: plain (no box) + the scope label retired
+        # (scoped to the conta view bar's render — the ONLY other
+        # cart-scope-label lives in the taxas view, which KEEPS it)
+        assert 'cart-viewbar cart-viewbar-boxed' not in self.JS
+        assert '.cart-viewbar-boxed' not in self.CSS
+        assert 'cart-scope-label">' not in self.JS.split(
+            'function emptyGuide')[0]
         assert "📌 Posições</button>" in self.JS
         assert "🔄 Transações</button>" in self.JS
 
     def test_the_trajetoria_layout_pass(self):
         """The user's ask — the THREE charts side by side on one row
-        (Trajetória · Indicadores · Qualidade), the Alocação +
-        Tendência tables side by side below, breathing room between
-        the rows."""
+        (Trajetória · Indicadores · Qualidade); [v2.2.1.8] the TWO
+        tables below ALWAYS STACK with Tendência FIRST then Alocação
+        de Capital (both Anual and Trimestral — the consistency ask)."""
         assert "fin-tables-grid" in self.JS and "fin-tables-grid" in self.CSS
         assert "grid-template-columns: 1fr 1fr 1fr;" in self.CSS
         # the Qualidade card no longer spans — it rides the 3-col row
         assert 'fin-traj-card fin-traj-span"' not in self.JS
+        # the ALWAYS-STACK: one column, no wide-screen pair override
+        css = self.CSS
+        assert ".fin-tables-grid {\n  display: grid; grid-template-columns: 1fr;" \
+            in css
+        assert '[data-fp-mode="trimestral"] { grid-template-columns: 1fr; }' \
+            not in css
+        # Tendência rides FIRST in the DOM (before Alocação)
+        js = self.JS
+        tpos = js.index('id="fin-trend-table-wrap"')
+        apos = js.index('id="fin-alloc-wrap"')
+        assert tpos < apos
 
     def test_the_movers_two_ends(self):
         """The user's ask — 'show the 3 highest and 3 slowest changes':
@@ -3771,3 +3797,110 @@ class TestTheV2216Round:
         assert "_ups = sorted((m for m in movers if m[1] > 0)," in Path(
             REPO / "webui" / "services" / "home.py").read_text(
             encoding="utf-8")
+
+
+class TestTheV2218Round:
+    """[v2.2.1.8] THE ALERTS UNIFICATION + THE MARKET TAB ROUND."""
+
+    def setup_method(self):
+        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+            encoding="utf-8")
+        self.CSS = (REPO / "webui" / "static" / "css" / "app.css").read_text(
+            encoding="utf-8")
+        self.BASE = (REPO / "webui" / "templates" /
+                     "base.html").read_text(encoding="utf-8")
+
+    def test_the_price_alert_widget_unification(self):
+        """The ⚠️ widget reads the ⚠️ Alertas de preço store (every
+        alert, no ⭐/user scoping) and the entry points wear ⚠️ (the
+        🔔 is retired — the user's emote-consistency ask)."""
+        home = (REPO / "webui" / "services" / "home.py"
+                ).read_text(encoding="utf-8")
+        assert 'def _price_alert_card' in home
+        assert '"title": "⚠️ Alertas de preço"' in home
+        assert 'def _watch_alert_card' not in home
+        # the card reads the alerts store (NOT the watchlist/targets)
+        assert 'snap.get("alerts")' in home
+        assert 'portfolio.watch_targets' not in home.split(
+            "def _price_alert_card")[1].split("def _")[0]
+        # every entry point wears ⚠️ — the 🔔 is gone from the surfaces
+        assert ">⚠️ Alertas de preço</button>" in self.JS
+        assert ">🔔 Alertas de preço</button>" not in self.JS
+        assert "⚠️<span>Alertas de preço</span>" in self.BASE
+        assert "🔔<span>Alertas" not in self.BASE
+        assert "⚠️ disparado</span>" in self.JS
+
+    def test_the_market_alerts_own_tab(self):
+        """🌐 Alertas de mercado (regras) is its own main tab on the ⚙️
+        panel's right sidebar (the user's ask) — the rules editor left
+        🛠️ Global (the schema row is hidden) and renders through
+        bootMarketSection with IMMEDIATE saves."""
+        assert 'id="sp-tab-market"' in self.BASE
+        assert 'id="sp-sec-market"' in self.BASE
+        assert 'data-sp-sec="market"' in self.BASE
+        assert '🌐<span>Alertas de mercado</span>' in self.BASE
+        assert "function bootMarketSection()" in self.JS
+        assert "if (sec === 'market') bootMarketSection();" in self.JS
+        assert "'sync', 'global', 'market', 'manage'" in self.JS
+        # the immediate save + the shared revision bump
+        assert "'painel.market_alerts': state.values[KEY]" in self.JS
+        # the schema row left 🛠️ Global (hidden) but stays served
+        from webui.services.settings import SCHEMA, _SCHEMA_BY_KEY
+        spec = _SCHEMA_BY_KEY["painel.market_alerts"]
+        assert spec["type"] == "rules"
+        assert spec.get("hidden") is True
+        assert spec in SCHEMA
+
+
+class TestTheV2218DocsRound:
+    """[v2.2.1.8] THE DOCS ROUND — the review-prompt page + the ROADMAP
+    redo (the user's asks: the prompt page for other LLMs, and every
+    roadmap item with Where/What changes/Result + blank lines)."""
+
+    def test_the_review_prompts_page_exists(self):
+        """The page the user asked for: a ready-to-paste prompt for
+        reviewing v2.2.1.6 + v2.2.1.7 (the two commits of the round),
+        the reusable template, and the pipeline/perf variant."""
+        p = (REPO / "docs" / "webui" / "REVIEW_PROMPTS.md")
+        assert p.exists()
+        src = p.read_text(encoding="utf-8")
+        assert "f65a50d5" in src and "fe8827d0" in src
+        assert "v2.2.1.6" in src and "v2.2.1.7" in src
+        # the output contract the reviewers answer
+        assert "BLOCKER/HIGH/MED/LOW/NIT" in src
+        assert "safe to keep running in production" in src
+        # the reusable template + the pipeline variant
+        assert "COMMIT-SHA" in src
+        assert "180 seconds" in src
+
+    def test_the_roadmap_every_item_carries_the_triad(self):
+        """The redo's contract: every open item answers Where · What
+        changes · Result, with a blank line between items (the
+        reading-again ask)."""
+        p = (REPO / "docs" / "webui" / "ROADMAP.md")
+        src = p.read_text(encoding="utf-8")
+        items = [ln for ln in src.splitlines()
+                 if ln.startswith("- [ ] **")]
+        assert len(items) >= 30
+        for ln in items:
+            # every item is followed (in its block) by the three fields
+            title = ln.strip()
+            block_start = src.index(title)
+            block_end = src.index("\n- [ ]", block_start + 1) \
+                if "\n- [ ]" in src[block_start + 1:] else len(src)
+            block = src[block_start:block_end]
+            assert "**Where**" in block, title[:60]
+            assert "**What changes**" in block, title[:60]
+            assert "**Result**" in block, title[:60]
+        # a blank line separates every item block from the next
+        lines = src.splitlines()
+        for i, ln in enumerate(lines[:-1]):
+            if (ln.startswith("- [ ] **")
+                    and lines[i + 1].startswith("- [ ]")):
+                raise AssertionError(
+                    f"missing blank line between items at: {ln[:60]}")
+        # the categories every item carries
+        assert "The categories" in src
+        # the old broken tag (a stray backtick split "[mercado]") is
+        # gone — the exact broken form was the backticked `ercado]`
+        assert "`ercado]`" not in src

@@ -345,25 +345,26 @@ def compute_all_ratios(
 
     # [WebUI v2.2.1.7] THE VIEW-SCOPED MANIFEST — ``only`` resolves each
     # requested name through the registry (canonical ids AND aliases),
-    # then computes exactly that set: the WebUI's Risco pane renders 6
+    # then computes exactly that set: the WebUI's Risco pane renders 7
     # numbers (wacc · net_margin · asset_turnover · financial_leverage
-    # · dupont · altman_z) and the full 79-metric walk cost minutes on
-    # a full COTAHIST for values the pane throws away. An unknown
-    # name rides through as None (visible in the result — the consumer
-    # sees the key it asked for with the walk's honest miss value).
+    # · dupont · altman_z · roic) and the full 79-metric walk cost
+    # minutes on a full COTAHIST for values the pane throws away. An
+    # unknown name rides through as None (visible in the result — the
+    # consumer sees the key it asked for with the walk's honest miss
+    # value).
+    # [v2.2.1.8] review — the resolution rides the module-level
+    # _ALIASES map (registration-time maintained — the per-call
+    # _alias_index rebuild was O(METRICS) on every scoped walk), and
+    # iterates ``only`` directly (no zip over two independently built
+    # sets).
     if only is not None:
-        _alias_index: dict[str, str] = {}
-        for _name, _spec in METRICS.items():
-            _alias_index[_name] = _name
-            for _al in (_spec.aliases or []):
-                _alias_index[_al] = _name
-        _canon = [_alias_index.get(n, n) for n in set(only or [])]
-        for n, can in zip(set(only or []), _canon):
-            if can not in METRICS:
+        _canon = {_ALIASES.get(n, n) for n in only}
+        for n in only:
+            if _ALIASES.get(n, n) not in METRICS:
                 result[n] = None        # unknown name — the honest miss
         metrics_to_compute = [
             (name, METRICS[name]) for name in sorted(
-                can for can in set(_canon)
+                can for can in _canon
                 if can in METRICS and can not in exclude_set
             )
         ]

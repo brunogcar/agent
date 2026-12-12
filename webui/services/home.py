@@ -684,12 +684,14 @@ _ALERT_CATALOG: list[tuple[str, str]] = [
     ("prov", "📅 Próximos proventos"),
     ("prov_last", "💰 Últimos proventos"),
     # [v2.1.10] THE ROUND'S FOUR NEW CARDS (the roadmap batch):
-    #  · watch — the ⭐ tickers' own alarms (target crossings + ex-dates)
+    #  · watch — [v2.2.1.8] the ⚠️ PRICE-ALERTS state card (every
+    #    alert in the book + its live evaluation — the unification
+    #    the user asked: the widget reads the ⚠️ Alertas de preço store)
     #  · div_stopped — payers that quietly stopped paying
     #  · div_heat — the 🔥 ano × mês heatmap as a grid card
     #  · port — the portfolio's headline numbers (the Carteira's
     #    patrimônio/day/month/cash read, no click into the Carteira)
-    ("watch", "⚠️ Alertas dos ⭐"),
+    ("watch", "⚠️ Alertas de preço"),
     # [v2.1.13] the round's three cards — the cash calendar (minimax
     # F1's other half), the MARKET-threshold rules (mistral's v2.1.10
     # leftover — SEPARATE family from the ⭐) and the insider
@@ -2644,10 +2646,11 @@ class HomeService:
         round that removed them (the user's correction: THAT pair was
         the 30s one).
         [v2.1.10] the round's four new cards join (see the catalog):
-        watch (🎯 alvos + 📅 datas com), div_stopped (⏸️ pagadores que
-        pararam), div_heat (🔥 ano × mês) and port (💼 resumo da
-        carteira) — every one reads local SQLite (offline walks), the
-        same grid-speed contract the prov pair restored.
+        watch (the ⚠️ price-alerts state — [v2.2.1.8] the unification:
+        every alert in the book, not the ⭐ targets), div_stopped (⏸️
+        pagadores que pararam), div_heat (🔥 ano × mês) and port (💼
+        resumo da carteira) — every one reads local SQLite (offline
+        walks), the same grid-speed contract the prov pair restored.
         [v2.1.13.1] THE CARD TIMING LOG — the user's diagnosis ask
         ("be able to load one by one to identify which one is the
         problem"): every card build is timed; anything over 1s prints
@@ -2657,7 +2660,7 @@ class HomeService:
         builders: dict[str, Any] = {
             "prov": HomeService._prov_alert_card,
             "prov_last": HomeService._prov_last_card,
-            "watch": HomeService._watch_alert_card,
+            "watch": HomeService._price_alert_card,
             # [v2.1.13] the round's three cards: the 30-day cash
             # calendar, the market-threshold rules (a family SEPARATE
             # from the ⭐) and the insider cluster-buy read (REGISTROS
@@ -3215,143 +3218,84 @@ class HomeService:
     # ── [v2.1.10] THE ROUND'S FOUR NEW CARDS ─────────────────────────────
 
     @staticmethod
-    def _watch_alert_card() -> dict[str, Any]:
-        """⚠️ Alertas dos ⭐ (roadmap: target + watchlist alerts) — the
-        watched tickers' own alarms: 🎯 when a quote reaches the user's
-        target price (portfolio.watch_targets — the ⭐ table's Alvo
-        column) and 📅 when an ex-date is close (the next 30 days of
-        data-com dates, offline from the shared proventos service)."""
+    def _price_alert_card() -> dict[str, Any]:
+        """⚠️ Alertas de preço — [v2.2.1.8] THE UNIFICATION (the user's
+        asks: the Painel widget "isnt displaying whats set on 🔔 Alertas
+        de preço" and "make it display all alerts"): EVERY price alert
+        in the book — the portfolio store's own alerts list (the same
+        store the ⚠️ Alertas de preço panel section manages), NOT scoped
+        by user, account or ⭐. Each row reads its live state: ⚠️
+        disparado when the quote crossed the threshold, ⏳ aguardando
+        (com a distância % que falta), 📡 sem cotação when the quotes
+        source can't read the ticker. The old ⭐-target/ex-date alarms
+        this card computed are retired from it (the alvos stay in the ⭐
+        table's own Alvo column; the ex-dates live in the 📅 Próximos
+        proventos card) — ONE family of alerts, one store, one emoji
+        (⚠️ everywhere — the 🔔 that used to name the entry points
+        matched no other alert surface)."""
         card: dict[str, Any] = {
-            "key": "watch", "title": "⚠️ Alertas dos ⭐",
-            "subtitle": "Alvos atingidos · datas com chegando",
-            "href": "/webui",
-            "empty": "Nenhum alarme — defina preços-alvo na coluna Alvo "
-                     "da tabela ⭐ Tickers Observados; datas com dos "
-                     "tickers observados aparecem até 30 dias antes.",
-            "tooltip": "Os alarmes dos tickers OBSERVADOS: 🎯 a cotação "
-                       "atingiu o seu preço-alvo (a coluna Alvo da tabela "
-                       "⭐ — clique na célula para definir); 📅 a data com "
-                       "de um provento chega nos próximos 30 dias.",
+            "key": "watch", "title": "⚠️ Alertas de preço",
+            "subtitle": "Todos os alertas · estado ao vivo",
+            "href": "/webui/carteira",
+            "empty": "Nenhum alerta — crie no ⚠️ Alertas de preço do "
+                     "painel ⚙️ da Carteira (ex.: PETR4 acima de 40).",
+            "tooltip": "TODOS os alertas de preço do livro (sem filtro "
+                       "de usuário, conta ou ⭐) e o estado de cada um: "
+                       "⚠️ disparado — a cotação cruzou o limite; ⏳ "
+                       "aguardando — com a distância que falta; 📡 sem "
+                       "cotação. Criar/gerenciar: ⚠️ Alertas de preço no "
+                       "painel ⚙️ da Carteira.",
             "items": [],
         }
         try:
             from webui.services.portfolio import portfolio_service
-            from webui.services.settings import settings_service
             svc = portfolio_service()
             snap = svc._snapshot()
-            watch = sorted({str(w.get("ticker") or "").upper()
-                            for w in snap.get("watchlist", [])
-                            if w.get("ticker")})
-            if not watch:
-                card["empty"] = ("Nenhum ticker observado ainda — adicione "
-                                 "⭐ na tabela do Painel (⚙️ Gerenciar ⭐).")
+            alerts = [a for a in (snap.get("alerts") or [])
+                      if a.get("ticker") and a.get("price") is not None]
+            if not alerts:
                 return card
-            targets = settings_service().get(
-                "portfolio.watch_targets") or {}
-            svc._refresh_quotes(set(watch))
+            tickers = {str(a.get("ticker") or "").upper() for a in alerts}
+            svc._refresh_quotes(tickers)
             items: list[dict[str, Any]] = []
-            # [v2.2.0.4] mistral S1 — the ⭐ target alerts' own clock
-            # reads Brasília (the brazil_now seam), not the host UTC
-            # date — the 30-day window rolled one BRT day early.
-            try:
-                from webui.ports import brazil_now as _brazil_now
-                today = _brazil_now().date()
-            except Exception:
-                today = date.today()
-            for tk in watch:
+            for a in alerts:
+                tk = str(a.get("ticker") or "").upper()
+                above = a.get("op") == "above"
+                op_txt = "acima" if above else "abaixo"
+                thr = float(a.get("price"))
+                cond = f"{op_txt} de R$ {fmt_num(thr)}"
                 q = svc._quote(tk)
                 price = (q.get("close") if q else None)
-                tgt = targets.get(tk)
-                # [v2.1.12] openai's ⭐ Alvo direction: the target owns
-                # a SIDE — {"price", "dir"} from the settings (a bare
-                # number infers the side from the close). "acima" hits
-                # when the close RISES to the target, "abaixo" when it
-                # FALLS to it — a BUY target below the price no longer
-                # reads "alvo alcançado" on day one.
-                tgtdir: str | None = None
-                if isinstance(tgt, dict):
-                    _p = tgt.get("price")
-                    _d = str(tgt.get("dir") or "").strip().lower()
-                    if _d in ("acima", "abaixo"):
-                        tgtdir = _d
-                    tgt = _p if isinstance(
-                        _p, (int, float)) and not isinstance(_p, bool) \
-                        else None
-                if (price is not None
-                        and isinstance(tgt, (int, float)) and tgt > 0):
-                    # [v2.1.13] claude 1 — THE LEGACY BARE-NUMBER
-                    # CROSSING. Inferring the side from the CURRENT
-                    # close and then testing the side against the same
-                    # close made the two always DISAGREE (a legacy alvo
-                    # fired only at the exact price — 38,00 hit at
-                    # 38,00 and nothing else). A bare number now reads
-                    # as a CROSSING: prev_close on one side of the
-                    # target, the close on the other (or the exact
-                    # level). The {price, dir} shape keeps its own side
-                    # (saved with the target — the go-forward form).
-                    if tgtdir is None:
-                        prev = (q or {}).get("prev_close")
-                        prev = (float(prev)
-                                if isinstance(prev, (int, float))
-                                else None)
-                        t = float(tgt)
-                        if prev is not None:
-                            hit = ((prev < t <= price)
-                                   or (prev > t >= price))
-                        else:
-                            hit = abs(price - t) <= 1e-9
-                    else:
-                        hit = (price >= float(tgt) - 1e-9
-                               if tgtdir == "acima"
-                               else price <= float(tgt) + 1e-9)
-                    if hit:
-                        _t = float(tgt)
-                        # the arrow names the side (the {price,dir}
-                        # target's own; a legacy bare number names the
-                        # side the price CROSSED TO)
-                        _up = (tgtdir == "acima"
-                               if tgtdir is not None
-                               else price >= _t)
-                        dist = price / _t - 1.0
-                        items.append({
-                            "flag": "🎯",
-                            "code": tk,
-                            "value_br": "R$ " + fmt_num(price),
-                            "due_br": (f"alvo {fmt_num(_t)} "
-                                       + ("↑" if _up else "↓")
-                                       + " · " + fmt_pct(dist)),
-                            "sort": (0, -abs(dist), tk),
-                        })
-                try:
-                    for ev in _proventos_service().events_for(
-                            tk, offline=True):
-                        ex = str(ev.get("ex_date") or "")
-                        rate = ev.get("rate")
-                        if not ex or rate is None:
-                            continue
-                        if today.isoformat() <= ex <= (
-                                today + timedelta(days=30)).isoformat():
-                            days = (date.fromisoformat(ex)
-                                    - today).days
-                            when = ("amanhã" if days == 1
-                                    else f"em {days} dias"
-                                    if days > 1 else "hoje")
-                            items.append({
-                                "flag": "📅",
-                                "code": tk,
-                                "value_br": "R$ " + fmt_num(
-                                    rate, decimals=4 if rate < 1 else 2),
-                                "due_br": f"data com {_fmt_date(ex)} ({when})",
-                                "sort": (1, ex, tk),
-                            })
-                except Exception:
+                if price is None:
+                    items.append({
+                        "flag": "📡", "code": tk, "value_br": "—",
+                        "due_br": f"{cond} · sem cotação",
+                        "sort": (2, tk),
+                    })
                     continue
+                hit = (price >= thr if above else price <= thr)
+                if hit:
+                    state = "disparado"
+                else:
+                    # the % distance still to cross (always ≥ 0 when
+                    # not hit — the price is on the waiting side)
+                    try:
+                        miss = abs(thr / float(price) - 1.0) * 100.0
+                        state = ("faltam " + fmt_num(miss)
+                                 + "%" if miss > 0.05 else "no limite")
+                    except ZeroDivisionError:
+                        state = "aguardando"
+                items.append({
+                    "flag": "⚠️" if hit else "⏳",
+                    "code": tk,
+                    "value_br": "R$ " + fmt_num(price),
+                    "due_br": f"{cond} · {state}",
+                    "sort": (0 if hit else 1, tk),
+                })
+            # the user's ask — ALL alerts (no 12-cap): disparados first,
+            # then waiting, then no-quote, ticker A-Z inside each band.
             items.sort(key=lambda x: x["sort"])
-            del items[12:]
             card["items"] = items
-            if not items:
-                card["empty"] = ("Nada por agora — os ⭐ com alvo definido "
-                                 "acendem 🎯 quando a cotação chega lá.")
         except Exception:
             card["items"] = []
         return card
@@ -3360,10 +3304,11 @@ class HomeService:
     #    minimax F1's other half (the 30-day cash calendar over the 💰
     #    Caixa's own projection walk + the DARFs), mistral's v2.1.10
     #    leftover (the MARKET-threshold alerts — a family SEPARATE from
-    #    Alertas dos ⭐: market conditions, not your own book) and the
-    #    openai+mistral+deepseek insider cluster-buy (the VLMO DB read
-    #    for held tickers — REGISTROS DE COMPRA, the honest label: the
-    #    VLMO table carries no stable person identifier).
+    #    the ⚠️ Alertas de preço: market conditions, not your own
+    #    per-ticker limits) and the openai+mistral+deepseek insider
+    #    cluster-buy (the VLMO DB read for held tickers — REGISTROS DE
+    #    COMPRA, the honest label: the VLMO table carries no stable
+    #    person identifier).
 
     @staticmethod
     def _proj12_card() -> dict[str, Any]:
@@ -3615,20 +3560,24 @@ class HomeService:
         leftover, now its own family): THRESHOLD RULES over the macro
         series and the live quotes chain ("IPCA 12m > 5%", "Selic mudou",
         "BOVA11 caiu > 3%") — market CONDITIONS, a SEPARATE card family
-        from Alertas dos ⭐ (the ⭐ card alarms on YOUR OWN book). The
-        rules live in painel.market_alerts (the ⚙️ Configurações form)."""
+        from the ⚠️ Alertas de preço (those alarm on YOUR OWN limits per
+        ticker). [v2.2.1.8] the rules now live in the ⚙️ painel's own
+        🌐 Alertas de mercado tab (they left 🛠️ Global — the user's ask:
+        "make Alertas de mercado (regras) its own main tab on ⚙️
+        Configurações right side bar")."""
         card: dict[str, Any] = {
             "key": "market", "title": "🌐 Alertas de mercado",
             "subtitle": "Condições de mercado, não a sua carteira",
-            "href": "/webui/settings",
-            "empty": "Nenhuma regra definida — crie regras em ⚙️ "
-                     "Configurações → Alertas de mercado (ex.: IPCA 12m "
-                     "acima de 5, Selic mudou, BOVA11 caiu mais de 3%).",
+            "href": "/webui",
+            "empty": "Nenhuma regra definida — crie regras no 🌐 Alertas "
+                     "de mercado do painel ⚙️ (ex.: IPCA 12m acima de 5, "
+                     "Selic mudou, BOVA11 caiu mais de 3%).",
             "tooltip": "Regras de MERCADO sobre as séries do SGS e as "
                        "cotações (ex.: IPCA 12m acima de 5, Meta Selic "
                        "mudou, BOVA11 caiu mais de 3%) — uma família "
-                       "SEPARADA dos Alertas dos ⭐ (que lêem o seu "
-                       "livro). Gerencie as regras em ⚙️ Configurações.",
+                       "SEPARADA dos ⚠️ Alertas de preço (que lêem os "
+                       "seus limites por ticker). Gerencie as regras no 🌐 "
+                       "Alertas de mercado do painel ⚙️.",
             "items": [],
         }
         try:

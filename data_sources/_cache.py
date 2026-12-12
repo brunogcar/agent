@@ -179,6 +179,18 @@ def connect(read_only: bool = False) -> sqlite3.Connection:
     an extra commit before its real write. On Windows/antivirus disks each
     commit is an fsync — the engine-cache dance alone could add seconds
     per request. Schema now initializes ONCE per process (per path).
+
+    [WebUI v2.2.1.8] PERF (the 180s rebuild's per-write line item): the
+    write connection runs ``PRAGMA synchronous = OFF`` — this DB is a
+    REBUILDABLE CACHE (any corruption/power-loss costs one rebuild, the
+    engine values are pure functions of DFP/ITR/COTAHIST), but each of
+    the ~thousands of set_cached() commits a build performs paid a full
+    fsync (worst on Windows/antivirus disks — minutes of pure disk
+    flushing on a full ratios walk). OFF drops the fsync; process
+    crashes stay safe (the rollback journal still applies), only an OS
+    crash/power-loss can corrupt — the documented recovery is deleting
+    engine_cache.db (the file rebuilds). Read-only connections never
+    paid the fsync, so they stay untouched.
     """
     path = db_path()
     if read_only:
@@ -189,6 +201,10 @@ def connect(read_only: bool = False) -> sqlite3.Connection:
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        try:
+            conn.execute("PRAGMA synchronous = OFF")
+        except sqlite3.Error:
+            pass    # a locked/odd VFS falls back to the default — fine
         key = str(path)
         with _aux_lock:
             if not _SCHEMA_ONCE.get(key):
@@ -1035,6 +1051,43 @@ def get_webui_payload(namespace: str, key: str,
             return None
         payload["_cached_at"] = row["computed_at"]
         return payload
+    except Exception:
+        return None
+
+
+def get_webui_payload_stale(namespace: str, key: str) -> dict | None:
+    """[WebUI v2.2.1.8] The STALE-WHILE-REVALIDATE read.
+
+    Returns the stored row for (namespace, key) WHATEVER its
+    fingerprint — the caller just MISSED on the current fingerprint
+    (new filings/quotes synced since the row was computed) and wants
+    the previous answer NOW, rebuilding in the background. Shape:
+    ``{"payload": <dict with _cached_at>, "fingerprint": str,
+    "computed_at": str}`` or None (no row / any error — the caller
+    builds synchronously, the pre-v2.2.1.8 behavior).
+    """
+    if not is_enabled():
+        return None
+    try:
+        with _lock:
+            conn = connect(read_only=True)
+            try:
+                row = conn.execute(
+                    "SELECT fingerprint, payload_json, computed_at "
+                    "FROM webui_payloads WHERE namespace = ? AND key = ?",
+                    (namespace, key),
+                ).fetchone()
+            finally:
+                conn.close()
+        if row is None:
+            return None
+        payload = json.loads(row["payload_json"])
+        if not isinstance(payload, dict):
+            return None
+        payload["_cached_at"] = row["computed_at"]
+        return {"payload": payload,
+                "fingerprint": row["fingerprint"],
+                "computed_at": row["computed_at"]}
     except Exception:
         return None
 

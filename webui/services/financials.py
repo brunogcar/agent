@@ -140,10 +140,13 @@ class FinancialsService:
     # 20 periods — cached v1 rows would render 8) and risco_v1 → v2
     # (the ratios dict is SCOPED now — only the metrics the pane
     # renders, not the 79-walk's full set; a v1 row is a superset but
-    # the new contract is the scoped one).
+    # the new contract is the scoped one). [v2.2.1.8] the risco ns
+    # bumped v2 → v3 — ROIC joined the manifest, and a cached v2 row
+    # (computed without it) would render the pane's verdict line
+    # empty until a sync moved the fingerprint.
     _NS_OVERVIEW_MAIN = "financials_overview_main_v1"
     _NS_OVERVIEW_TRAJ = "financials_overview_traj_v2"
-    _NS_OVERVIEW_RISCO = "financials_overview_risco_v2"
+    _NS_OVERVIEW_RISCO = "financials_overview_risco_v3"
     # [v2.2.1.7] THE RISCO METRIC MANIFEST (the user's "not having to
     # compute all 79" ask + PERF-A/B's picks): the Risco & Retorno pane
     # renders SEVEN registry numbers (app.js renderFinRiscoRetorno) —
@@ -154,8 +157,13 @@ class FinancialsService:
     # away; ``only=`` scopes the walk to exactly these (each still the
     # engine-cached ratio_fn the walk itself rides). The ``full`` view
     # keeps the whole walk (the legacy one-payload contract).
+    # [v2.2.1.8] review A3 — ROIC JOINS the manifest (the docstring
+    # always promised it: the WACC what-if's verdict row reads ROIC vs
+    # WACC, and the scoped walk silently dropped it — the pane's
+    # "valor criado" line rendered empty).
     _RISCO_METRICS = ("wacc", "net_margin", "asset_turnover",
-                      "financial_leverage", "dupont", "altman_z")
+                      "financial_leverage", "dupont", "altman_z",
+                      "roic")
     # [v2.2.1.7] THE TRIMESTRAL DEPTH (the user's ask: the Trajetória
     # subtab's Trimestral mode shows 20 periods): the trajetória view's
     # quarterly read ships 20 quarters (5 years); every OTHER consumer
@@ -198,6 +206,20 @@ class FinancialsService:
     _BUILD_LOCKS_WAIT: dict[str, int] = {}
     _BUILD_LOCKS_GUARD = threading.Lock()
     _BUILD_LOCKS_MAX = 64
+    # [v2.2.1.8] THE SWR REBUILD REGISTRY — the stale-while-revalidate
+    # kick runs in a BACKGROUND thread (a stale row serves the user
+    # instantly; the rebuild lands for the NEXT load). The registry
+    # keeps ONE background rebuild per (namespace, ticker): the
+    # reload-while-pending pattern fired a second SWR kick per reload
+    # (each building the same payload — the exact waste the single-
+    # flight fix killed for the synchronous path, in bg form).
+    _SWR_INFLIGHT: set[str] = set()
+    _SWR_INFLIGHT_GUARD = threading.Lock()
+    # [v2.2.1.8] A stale row older than this serves the build
+    # synchronously instead (3 days: a "reloading from yesterday"
+    # that quietly serves week-old numbers reads like a bug, not a
+    # cache).
+    _SWR_MAX_AGE_S = 3 * 24 * 3600
 
     class _PinnedLock:
         """A handed-out lock + its unpin (the waiter count drops when
@@ -323,6 +345,145 @@ class FinancialsService:
                 "novas demonstrações (DFP/ITR) ou cotações; recalculam "
                 "automaticamente após a sincronização.")
 
+    @staticmethod
+    def _cache_note_stale(cached_at: str | None) -> str | None:
+        """[v2.2.1.8] The SWR variant — the row served is from a
+        PREVIOUS fingerprint (a sync landed since it was computed):
+        the note says WHEN it was computed, that newer data is syncing
+        and the refresh already runs in the background (the next load
+        reads it)."""
+        if not cached_at:
+            return None
+        ts = str(cached_at)
+        try:
+            from datetime import datetime as _dt
+            ts = _dt.fromisoformat(ts).strftime("%d/%m/%Y %H:%M")
+        except Exception:
+            pass
+        return (f"Pré-calculado em {ts} — dados novos foram sincronizados "
+                "desde então; o recálculo já roda em segundo plano (a "
+                "próxima visita lê os valores atualizados).")
+
+    # [v2.2.1.8] THE STALE-WHILE-REVALIDATE SERVE — the user's "its not
+    # caching at all, companies that i loaded on last run, trying to
+    # load again": a fingerprint change (any sync) used to mean a
+    # MINUTES-LONG synchronous rebuild on the next visit. When a row
+    # from a PREVIOUS fingerprint exists and is recent enough, it is
+    # served IMMEDIATELY (with the stale note) and the rebuild runs in
+    # a background thread (one per namespace+ticker — see _SWR_INFLIGHT)
+    # under the SAME single-flight lock a synchronous build rides.
+    def _swr_serve(self, ns: str, tk: str, view: str,
+                   fp: str) -> dict[str, Any] | None:
+        try:
+            from data_sources import _cache as _dc
+            row = _dc.get_webui_payload_stale(ns, tk)
+        except Exception:
+            row = None
+        if row is None:
+            # the miss-reason line — the user's log pinpoints WHY the
+            # cache missed (the row never existed vs the fp moved)
+            print(f"[webui] financials.overview({tk},{view}) payload "
+                  f"cache miss (no row) — building", file=sys.stderr)
+            return None
+        stored_fp = str(row.get("fingerprint") or "")
+        if stored_fp == fp:
+            return None    # same fp — get_webui_payload should've hit
+        # too old → build synchronously (see _SWR_MAX_AGE_S)
+        try:
+            from datetime import datetime as _dt
+            age = (_dt.now()
+                   - _dt.fromisoformat(str(row.get("computed_at")))).total_seconds()
+        except Exception:
+            age = None
+        if age is None or age > self._SWR_MAX_AGE_S:
+            _age_txt = "?" if age is None else f"{age / 3600:.1f}h"
+            print(f"[webui] financials.overview({tk},{view}) payload "
+                  f"cache miss (fp moved, row age {_age_txt} — too "
+                  f"old for SWR) — building", file=sys.stderr)
+            return None
+        # the miss-reason line: WHICH fingerprint side moved (dfp/fre/
+        # div/cot — the stored vs expected parts)
+        print(f"[webui] financials.overview({tk},{view}) payload cache "
+              f"miss (fp moved) — serving stale + rebuilding in "
+              f"background\n  stored:    {stored_fp}\n"
+              f"  expected:  {fp}", file=sys.stderr)
+        self._swr_kick(ns, tk, view, fp)
+        payload = row.get("payload") or {}
+        # [v2.2.1.8] review — _cached_at pops UNCONDITIONALLY (the
+        # fresh-hit path does the same; a leaked underscore key in the
+        # served JSON is harmless but inconsistent)
+        payload.pop("_cached_at", None)
+        note = self._cache_note_stale(row.get("computed_at"))
+        if note:
+            payload["cache_note"] = note
+        return payload
+
+    @classmethod
+    def _resolve_fp(cls, tk: str, view: str) -> str | None:
+        """[v2.2.1.8] ONE view→fingerprint rule (overview's own + the
+        SWR rebuild's): ``main`` caches on the statements-only composite
+        (its payload is DFP/ITR/FRE-derived), every other view on the
+        full composite (they read prices)."""
+        return (cls._fingerprint_statements(tk) if view == "main"
+                else cls._fingerprint(tk))
+
+    def _swr_kick(self, ns: str, tk: str, view: str, fp: str) -> None:
+        """The background rebuild — ONE per (ns, ticker) at a time.
+
+        The rebuild re-checks the payload cache under the lock first:
+        a synchronous builder (or an earlier background run) may have
+        landed the same fingerprint's row while this thread waited on
+        the single-flight lock — a re-check miss costs one SELECT, a
+        rebuild without it costs the whole minutes-long walk twice.
+
+        [v2.2.1.8] review A2 — THE FINGERPRINT RE-RESOLVES under the
+        lock: the captured fp can be stale by build time (a sync landed
+        mid-flight and a synchronous builder already stored the NEWER
+        row — storing under the captured fp would REPLACE it with an
+        older-fingerprinted row and force another full rebuild on the
+        next visit). The re-check, the build and the store all read the
+        CURRENT fingerprint for the view."""
+        guard_key = f"{ns}|{tk}"
+        with self._SWR_INFLIGHT_GUARD:
+            if guard_key in self._SWR_INFLIGHT:
+                return
+            self._SWR_INFLIGHT.add(guard_key)
+
+        def _bg() -> None:
+            try:
+                with self._build_lock(tk + ":" + view):
+                    # re-resolve NOW (under the lock) — a sync that
+                    # landed mid-flight moved the fingerprint
+                    fp_now = self._resolve_fp(tk, view)
+                    if fp_now:
+                        try:
+                            from data_sources import _cache as _dc
+                            fresh = _dc.get_webui_payload(ns, tk, fp_now)
+                        except Exception:
+                            fresh = None
+                        if fresh is not None:
+                            return    # landed while we waited
+                    result = self._build_overview(tk, view=view)
+                    if fp_now and "_error" not in result:
+                        try:
+                            from data_sources import _cache as _dc
+                            _dc.set_webui_payload(ns, tk, fp_now, result)
+                        except Exception:
+                            pass
+            finally:
+                with self._SWR_INFLIGHT_GUARD:
+                    self._SWR_INFLIGHT.discard(guard_key)
+
+        # [v2.2.1.8] review — a failed thread START must not leak the
+        # inflight key (the finally in _bg never runs; SWR rebuilds for
+        # this (ns, ticker) would stop firing until restart).
+        try:
+            threading.Thread(target=_bg, name=f"swr-{ns}-{tk}",
+                             daemon=True).start()
+        except Exception:
+            with self._SWR_INFLIGHT_GUARD:
+                self._SWR_INFLIGHT.discard(guard_key)
+
     def overview(self, ticker: str, view: str = "full") -> dict[str, Any]:
         """Overview data — TTM + annual + quarterly summaries + risk metrics.
 
@@ -359,8 +520,18 @@ class FinancialsService:
         # whole payload is DFP/ITR/FRE-derived — see
         # _fingerprint_statements; a quotes sync no longer rebuilds the
         # landing subtab). Every other view keeps the full composite.
-        fp = (self._fingerprint_statements(tk) if view == "main"
-              else self._fingerprint(tk))
+        # [v2.2.1.8] the rule lives in _resolve_fp (the SWR background
+        # rebuild reads the SAME rule — see _swr_kick).
+        fp = self._resolve_fp(tk, view)
+        # [v2.2.1.8] THE UNRESOLVED-FINGERPRINT LINE — fp None means the
+        # cache is SKIPPED entirely (every visit builds from scratch —
+        # reads exactly like "its not caching at all" from the outside).
+        # One stderr line pins it (a data source the fingerprint reads
+        # is missing/offline for this ticker).
+        if not fp:
+            print(f"[webui] financials.overview({tk},{view}) fingerprint "
+                  f"UNRESOLVED — payload cache skipped (every load "
+                  f"builds)", file=sys.stderr)
 
         # ── [v1.26.1] payload cache ──
         if fp:
@@ -374,6 +545,14 @@ class FinancialsService:
                 if note:
                     cached["cache_note"] = note
                 return cached
+            # [v2.2.1.8] STALE-WHILE-REVALIDATE — a fingerprint change
+            # no longer costs the user a minutes-long synchronous
+            # rebuild: a recent row from a PREVIOUS fingerprint serves
+            # NOW (with the stale note) and the rebuild runs in the
+            # background (see _swr_serve).
+            stale = self._swr_serve(ns, tk, view, fp)
+            if stale is not None:
+                return stale
 
         # [WebUI v2.2.1.4] single-flight — see _BUILD_LOCKS. Late
         # arrivals re-check the payload cache once the builder's
@@ -392,6 +571,12 @@ class FinancialsService:
                     if note:
                         cached["cache_note"] = note
                     return cached
+                # [v2.2.1.8] the in-lock SWR re-check — the background
+                # rebuild may have LANDED while this request waited on
+                # the single-flight lock (the fresh row is a HIT now).
+                stale = self._swr_serve(ns, tk, view, fp)
+                if stale is not None:
+                    return stale
             result = self._build_overview(tk, view=view)
 
             if fp and "_error" not in result:
@@ -445,16 +630,25 @@ class FinancialsService:
         # The ttm mode returns periods OLDEST-FIRST; the last entry is the
         # latest TTM window (ending at the most recent quarter). We keep the
         # last 2 to compute the Δ 1A in the UI (latest vs 4 quarters back).
+        # [v2.2.1.8] THE ENDS-ONLY WALK (PERF — the user's 180s loads):
+        # this build reads ONLY periods[0] (the year-ago window) and
+        # periods[-1] (the latest); ``windows="ends"`` computes exactly
+        # those two (the 3 middle 8-engine chains were computed and
+        # thrown away on every build — 5 windows → 2).
         if sec["ttm"]:
             try:
                 from skills._base import engine_cache_scope
                 from skills.cvm.financials.modes.ttm import ttm as ttm_mode
                 with engine_cache_scope():
-                    ttm_data = ttm_mode(company=tk, periods=_TTM_PERIODS)
+                    ttm_data = ttm_mode(company=tk, periods=_TTM_PERIODS,
+                                        windows="ends")
                 if ttm_data.get("status") == "ok" and ttm_data.get("periods"):
                     periods = ttm_data["periods"]
                     latest = periods[-1]
-                    year_ago = periods[0] if len(periods) >= _TTM_PERIODS else None
+                    # [v2.2.1.8] the ends walk ships [year-ago, latest]
+                    # (2 entries) — the old >= _TTM_PERIODS guard was for
+                    # the 5-window walk.
+                    year_ago = periods[0] if len(periods) >= 2 else None
                     result["ttm"] = {
                         "period_range": latest.get("period_range", ""),
                         "ttm_date": latest.get("ttm_date", ""),
@@ -1104,7 +1298,13 @@ class FinancialsService:
 
         # ── payload cache (the overview pattern — the checks ride the
         # same 1-SQL-pass + annual metrics) ──
-        fp = self._fingerprint(tk)
+        # [v2.2.1.8] review A1 — THE STATEMENTS-ONLY FINGERPRINT: the
+        # red-flags payload is 100% statement-derived (BPA/BPP/DRE/DFC
+        # consistency + annual metrics), yet it cached on the FULL
+        # composite — every daily COTAHIST sync (the startup +
+        # schedule auto-syncs) invalidated it. THE cross-run "loaded
+        # last run, slow again" pattern for this subtab, gone.
+        fp = self._fingerprint_statements(tk)
         if fp:
             try:
                 from data_sources import _cache as _dc
@@ -1625,7 +1825,14 @@ class FinancialsService:
         n = max(1, min(int(n), 40))
 
         # ── [v1.26.1] payload cache ──
-        fp = self._fingerprint(tk)
+        # [v2.2.1.8] review A1 — THE STATEMENTS-ONLY FINGERPRINT: the
+        # statements payload is 100% statement-derived (the 5
+        # statements' columnar rows), yet it cached on the FULL
+        # composite — every daily COTAHIST sync (the startup + schedule
+        # auto-syncs) invalidated it. THE cross-run "companies that i
+        # loaded on last run, trying to load again" pattern for the
+        # Completo/BPA/BPP/DRE/DFC/DVA tables, gone.
+        fp = self._fingerprint_statements(tk)
         cache_key = f"{tk}|{period}|{n}"
         if fp:
             try:

@@ -1448,7 +1448,9 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     assert out["alert_catalog"] == [
         {"key": "prov", "title": "📅 Próximos proventos"},
         {"key": "prov_last", "title": "💰 Últimos proventos"},
-        {"key": "watch", "title": "⚠️ Alertas dos ⭐"},
+        # [v2.2.1.8] the unification — the widget reads the ⚠️ Alertas
+        # de preço store (every alert, not the ⭐ targets)
+        {"key": "watch", "title": "⚠️ Alertas de preço"},
         {"key": "cash", "title": "📅 Caixa — próximos 30 dias"},
         {"key": "market", "title": "🌐 Alertas de mercado"},
         {"key": "insider_cluster",
@@ -2007,7 +2009,9 @@ class TestV2113MarketAlertsCard:
         card = homemod.HomeService._market_alert_card()
         assert card["key"] == "market"
         assert card["items"] == []
-        assert "Configura" in card["empty"]
+        # [v2.2.1.8] the pointer names the rules' own panel tab (they
+        # left 🛠️ Global — the user's ask)
+        assert "🌐 Alertas de mercado do painel ⚙️" in card["empty"]
 
     def test_a_rule_over_a_metric_reads_the_real_value(
             self, tmp_path, monkeypatch):

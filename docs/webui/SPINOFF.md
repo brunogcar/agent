@@ -292,6 +292,63 @@ The §3 claim "no service file changes" is corrected: the repoint
 sites are `ports.py` PLUS the trees' compatibility decisions above —
 which is exactly why Phase 0.5 exists (§6).
 
+### 4.8 The financials pipeline's own seam (the v2.2.1.4–1.8 perf line + the v2.2.1.8 pipeline review)
+
+The Financeiro pipeline (the heaviest read path the standalone will
+own) got four perf rounds inside the agent repo: scoped per-view
+payloads + single-flight + the statements-only fingerprints
+(v2.2.1.4–1.7), then the v2.2.1.8 stale-while-revalidate payload
+serve, the ends-only TTM walk, the engine-cache `synchronous=OFF`
+commit cut, and the review fixes (the ROIC manifest, the SWR
+fingerprint re-resolution, the year-ago pairing guard, the alias-index
+reuse). What that means for the cut — and what the v2.2.1.8 pipeline
+review (an independent LLM pass over the whole fetch→engine→metric
+chain) proposes beyond it:
+
+**What already holds the line:**
+
+- `webui/services/financials.py` is payload ORCHESTRATION only (view
+  manifests, the payload cache + SWR, PT-BR notes) — the financial
+  computation it still owns (`_dva_payout`, `_wacc_components`,
+  `_year_end_prices`/`_company_sibling_tickers`, `_red_flags` + the
+  `_rf_*` builders, ~600 lines) mirrors `skills/cvm/financials/report/`
+  helpers and moves there at the cut;
+- the engine→metric composition is genuinely registry-driven
+  (`skills/cvm/calculations/_registry.py`), and the scoped manifest
+  (`only=`) is the product policy the WebUI writes — a spinoff-ready
+  seam;
+- every payload the user hits now survives a quotes sync
+  (statements-only fingerprints) and serves stale-while-revalidating
+  when a sync does move it.
+
+**The review's reorganization proposals (the cut's Phase 0.5 backlog):**
+
+1. **Split `data_sources/_cache.py`'s three layers** (engine cache,
+   webui payload cache, fingerprint computation) — the engine-cache
+   store ships WITH `skills/cvm/calculations`; the payload store +
+   `webui_fingerprint*` ship with the orchestrator (the webui
+   namespace strings are webui policy living in a data module).
+2. **Move the ~600 lines of financial computation** (above) out of
+   `webui/services/financials.py` into `skills/cvm/financials/report/`.
+3. **Extract the view manifest** (the `sec` map, `_RISCO_METRICS`,
+   the period budgets — hardcoded webui policy today) into a
+   declarative `skills/cvm/financials/views.py`; the spinoff gets its
+   product definition in one file.
+4. **Hygiene**: expose a 3-function public surface from
+   `skills/cvm/financials/fetchers.py` (the webui imports private
+   names today); the metrics.py account-code catalog joins the
+   data-catalog side later.
+
+**The review's remaining perf picks** (registered in
+[ROADMAP.md](ROADMAP.md)'s `[dados]` financials-pipeline block): the
+batched engine-cache writes per scope (one transaction instead of
+~10² open/commit/close cycles), the per-SOURCE fingerprint memo (~120
+queries → 4 per company per TTL), the one-pass statements (the
+full/trajetória builds re-fetch the same DFP/ITR rows 4-5×), the
+statements()/red_flags_view() single-flight + SWR, and the
+`full`-view default retirement. All are incremental, all are
+spinoff-neutral (they live inside the seam either side of the cut).
+
 ## 5 · The proposed standalone layout
 
 ```
