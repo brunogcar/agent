@@ -400,8 +400,14 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
         # trailing chars (a hypothetical PETR4FM would read PETR4's
         # quote "via"), and a stray suffix-stack never should. A base
         # that ends in a digit is the honest share-class shape.
+        # [v2.2.1.6] openai 6.4 — the CONTRACT is "exactly one":
+        # PETR4D→PETR4 AND PETR4DD→PETR4D (never a stack — one char
+        # per call). The old `t[-2].isdigit()` guard kept PETR4DD
+        # whole; the digit gate rides the CALLER now (a base that
+        # doesn't end in a digit is not a quote base — PETR4DD strips
+        # to PETR4D which then answers as a rights lot of its own).
         def _strip_one_suffix(t: str) -> str:
-            if len(t) >= 2 and t[-1] in "FMQDE" and t[-2].isdigit():
+            if len(t) >= 2 and t[-1] in "FMQDE":
                 return t[:-1]
             return t
         misses = [t for t in tks if t not in out]
@@ -758,11 +764,17 @@ class ExtraService:
         # ativo-objeto's price on a block lot) lit the count too. The
         # honest rule: an OWN quote needs via=false AND at least one
         # real display field.
+        # [v2.2.1.6] openai 6.4 — `qty` never belonged in the
+        # predicate: the DISPLAY fields are Último · Osc. % · Vol. R$
+        # (qty is not rendered); a row with ONLY TradQty answered
+        # "negotiated" while every displayed column read "—". The
+        # documented rule ("at least one of last/osc/vol") now holds
+        # by construction.
         def _own_quote(tk: str) -> bool:
             tr = trades.get(tk) or {}
             return (bool(tr) and not tr.get("via")
                     and any(tr.get(k) is not None
-                            for k in ("last", "osc", "vol", "qty")))
+                            for k in ("last", "osc", "vol")))
         with_trades = sum(1 for r in rows
                           if _own_quote(str(r.get("TckrSymb") or "")))
         if rows and with_trades:
@@ -986,8 +998,19 @@ class ExtraService:
         2+session history renders lines.
         """
         syms = [str(r.get("TckrSymb") or "") for r in rows]
+        # [v2.2.1.6] no instruments at all → no chart section (the
+        # zero-session note below is a family WITH instruments whose
+        # trades history never synced — an empty catalog is a different
+        # silence the caller's own empty-state owns).
+        if not syms:
+            return None
         hist = self._trades_history(syms)
         dates = sorted(hist.keys())
+        # [v2.2.1.6] openai 6.6 — the ZERO-session case answers too
+        # (the docstring promised "sem histórico sincronizado" but the
+        # code returned None — the same silence as the error path):
+        # no session ever synced is its own honest sentence, distinct
+        # from "one session only".
         if len(dates) < 2:
             # [v2.2.1.5] the distinguishing note — one honest sentence
             # per case, rendered by the same sections pipeline (the
@@ -1002,7 +1025,13 @@ class ExtraService:
                               "o gráfico aparece no segundo pregão com "
                               "negócio da família."),
                         "chart_data": None}
-            return None
+            return {"type": "chart", "title": "Evolução por pregão",
+                    "description": (
+                        "Sem histórico sincronizado para a família — "
+                        "nenhum pregão com negócio na fonte b3-api-trades "
+                        "(TradeInformationConsolidated); o gráfico aparece "
+                        "no primeiro pregão sincronizado."),
+                    "chart_data": None}
         # the top symbols by the LAST session's volume
         last = hist.get(dates[-1]) or {}
         ranked = sorted(
@@ -1115,7 +1144,20 @@ class ExtraService:
             # the catalog lists it under its OWN family). A missing
             # catalog degrades to the shape fence (fail-open, the
             # re-keyed-event case still answers).
+            # [v2.2.1.6] openai 6.2 — THE THREE CATALOG STATES (the
+            # old `_shape_ok = bool(fam_isins)` fail-opened on MORE
+            # than a missing catalog: a readable catalog whose family
+            # row set came back EMPTY also degraded to shape, letting
+            # a well-formed sibling ISIN through on a live catalog).
+            # The states now: (1) catalog UNREADABLE → the shape
+            # fence (the documented fail-open — the re-keyed BBDC
+            # case still answers); (2) readable + family ISINs →
+            # exact membership; (3) readable but the family ABSENT
+            # from a populated catalog → NO ISIN-based acceptance
+            # (a real catalog lists every listed issuer — an event
+            # ISIN outside the family set is not this family's).
             fam_isins: set[str] = set()
+            catalog_ok = False
             try:
                 from data_sources.b3.api.catalog import (
                     connect as _ins_connect,
@@ -1131,6 +1173,7 @@ class ExtraService:
                         if (len(v) == 12 and v.startswith("BR" + root)
                                 and _norm_root(tk) == root):
                             fam_isins.add(v)
+                    catalog_ok = True
                 finally:
                     try:
                         ic.close()
@@ -1164,11 +1207,15 @@ class ExtraService:
                 """The EXACT identity read: the catalog says this ISIN
                 belongs to the family (the accept set above)."""
                 return str(isin or "").strip().upper() in fam_isins
-            _shape_ok = bool(fam_isins)
+            # the state machine: shape ONLY when the catalog itself
+            # could not be read (state 1) — a readable catalog is the
+            # authority for states 2/3 (exact membership; state 3's
+            # empty set answers False for every ISIN).
+            _shape_ok = not catalog_ok
             rows = [r for r in rows
                     if _norm_root(str(r[0] or "")) == root
                     or str(r[0] or "").strip().upper() == ticker.strip().upper()
-                    or (_isin_own(r[8]) if _shape_ok
+                    or (_isin_own(r[8]) if not _shape_ok
                         else _isin_family(r[8]))]
         try:
             conn.close()
@@ -1320,16 +1367,22 @@ class ExtraService:
         # source table has NO primary key, so a duplicate (sym, RptDt)
         # row made the badge's count disagree with the rendered rows
         # and double-counted the history/chart sums): one row per
-        # (symbol, session) — the largest OI wins, the same tie-break
-        # the read orders by.
+        # (symbol, session) — the largest OI wins.
+        # [v2.2.1.6] openai 6.3 — a TIE ON OI IS DETERMINISTIC NOW: the
+        # old `r["oi"] > cur[0]` kept whichever row SQLite happened
+        # to return first (the SQL's own OpnIntrst DESC ordering stops
+        # at the tie); the reducer compares the (oi, qty, valor)
+        # tuple — a full tie is two identical rows and either wins.
         deduped: dict[str, list[dict[str, Any]]] = {}
         for sym, lst in rows_by_sym.items():
             best: dict[tuple, tuple] = {}
             for r in lst:
                 k = (sym, r["d"])
+                rk = (r["oi"], r["qty"],
+                      r["val"] if r["val"] is not None else float("-inf"))
                 cur = best.get(k)
-                if cur is None or r["oi"] > cur[0]:
-                    best[k] = (r["oi"], r)
+                if cur is None or rk > cur[0]:
+                    best[k] = (rk, r)
             deduped[sym] = [best[k][1] for k in best]
             deduped[sym].sort(key=lambda r: r["d"], reverse=True)
         rows_by_sym = deduped

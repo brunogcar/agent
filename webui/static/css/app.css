@@ -122,8 +122,27 @@ a:hover { text-decoration: underline; }
   align-items: center;
   gap: var(--space-2);
   flex-shrink: 0;
+  /* [v2.2.1.6] the brand is a LINK now (BrFin → 🏠 Painel — the
+     same HTMX swap the tab bar rides); an <a> never paints the
+     link chrome under its own flex row. */
+  text-decoration: none;
+  border-radius: var(--radius-md);
+  padding: 2px 4px;
 }
+.topbar-brand:hover { background: var(--color-bg); }
 .topbar-brand .logo { font-size: 22px; line-height: 1; }
+/* [v2.2.1.6] THE BRFIN MARK — the Brazilian-flag + finance icon
+   (the green field, yellow rhombus, blue globe carrying a rising
+   white quote line). Crisp at 26px, decorates with the theme. */
+.topbar-brand .brand-logo { display: block; line-height: 0; }
+/* [v2.2.1.6] THE ☰ MENU DOOR — an emote + text button before the
+   logo (the user's ask); the text hides on the narrow topbar. */
+.drawer-toggle-wrap { display: flex; flex-shrink: 0; }
+.drawer-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 13px; font-weight: 600;
+}
+.drawer-toggle-label { line-height: 1; }
 /* [v2.0.9] The brand title wears the ACCENT — the one always-visible
    piece of chrome that changes when the Cor de destaque changes (the
    rest — section titles, active tabs, links, focus rings — already
@@ -351,7 +370,58 @@ a:hover { text-decoration: underline; }
   .search-box { order: 3; min-width: 100%; max-width: none; }
   .main-tabs { padding: 0 var(--space-2); }
   .content { padding: var(--space-3); }
+  .drawer-toggle-label { display: none; }
 }
+
+/* ── [v2.2.1.6] THE LEFT DRAWER (the ☰ Menu sidebar — the user's ask:
+   the six primary pages in one left panel; opens over a scrim, closes
+   on the scrim/✕/ESC/link pick; the same card chrome the right side
+   panel rides). ── */
+.drawer-scrim {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(0, 0, 0, 0.45);
+}
+.left-drawer {
+  position: fixed; top: 0; left: 0; bottom: 0; z-index: 61;
+  width: 284px; max-width: 86vw;
+  display: flex; flex-direction: column;
+  background: var(--color-bg-card);
+  border-right: 1px solid var(--color-border);
+  box-shadow: 8px 0 32px rgba(0, 0, 0, 0.35);
+  padding: var(--space-4) var(--space-3);
+}
+.left-drawer-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: var(--space-3);
+}
+.left-drawer-title { font-weight: 700; font-size: 14px; }
+.left-drawer-nav {
+  display: flex; flex-direction: column; gap: var(--space-1);
+  overflow-y: auto;
+}
+.left-drawer-link {
+  display: flex; align-items: center; gap: var(--space-3);
+  padding: 10px var(--space-3);
+  border-radius: var(--radius-md);
+  color: var(--color-text-sec);
+  text-decoration: none;
+  font-size: 14px; font-weight: 500;
+}
+.left-drawer-link .icon { font-size: 17px; line-height: 1; }
+.left-drawer-link:hover {
+  background: var(--color-bg); color: var(--color-text);
+}
+.left-drawer-link.active {
+  background: var(--color-brand); color: #fff; font-weight: 600;
+}
+.left-drawer-foot {
+  margin-top: auto; padding: var(--space-3) var(--space-2) 0;
+  font-size: 11.5px; border-top: 1px solid var(--color-border);
+}
+.left-drawer[hidden] { display: none; }
 
 /* ── Dashboard page (Painel landing) [v1.19] ── */
 .page-dashboard h1 { font-size: 24px; margin-bottom: var(--space-1); }
@@ -1686,13 +1756,35 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   display: flex; align-items: center; gap: var(--space-3);
   margin: 0 0 var(--space-4);
 }
+/* [v2.2.1.6] THE TRAJETÓRIA LAYOUT PASS (the user's ask): the THREE
+   charts ride ONE row on desktop (Trajetória · Indicadores ·
+   Qualidade — the old 2-col + full-width Qualidade stack retired),
+   with a mid-size 2-col step; the charts grid's bottom margin keeps
+   the breathing room between it and the tables row below. */
 .fin-traj-grid {
   display: grid; grid-template-columns: 1fr;
   gap: var(--space-5);
+  margin-bottom: var(--space-6);
 }
-@media (min-width: 960px) {
+@media (min-width: 760px) {
   .fin-traj-grid { grid-template-columns: 1fr 1fr; }
   .fin-traj-grid .fin-traj-span { grid-column: 1 / -1; }
+}
+@media (min-width: 1180px) {
+  .fin-traj-grid { grid-template-columns: 1fr 1fr 1fr; }
+  .fin-traj-grid .fin-traj-span { grid-column: auto; }
+}
+/* [v2.2.1.6] the Alocação de Capital + Tendência tables share one
+   side-by-side row on wide screens (each keeps its own horizontal
+   scroll on narrow halves); stacked on mobile. */
+.fin-tables-grid {
+  display: grid; grid-template-columns: 1fr;
+  gap: var(--space-5);
+}
+@media (min-width: 1180px) {
+  .fin-tables-grid { grid-template-columns: 1fr 1fr; align-items: start; }
+  .fin-tables-grid .reg-table { min-width: 0; }
+  .fin-tables-grid .cart-table-wrap { overflow-x: auto; }
 }
 /* [v2.1.7] THE FINANCEIRO REVIEW PICKS — the benchmark inline median, the
    WACC what-if inputs and the allocation card. The median reads as a
@@ -3776,6 +3868,20 @@ tr.liq-thin td {
 .cart-viewbar {
   display: flex; align-items: center; gap: var(--space-3);
   flex-wrap: wrap; margin-bottom: var(--space-3);
+}
+/* [v2.2.1.6] THE SURFACED VIEW BARS (the user's ask — "i want this
+   to have background as header"): the conta level's view bar (pills +
+   scope label + the action buttons) and the usuario level's subtab
+   bar ride the SAME chrome the .cart-head/.macro-header header boxes
+   wear — the app's card surface — so the bar reads as a surfaced
+   section of the page, not floating pills over the background. */
+.cart-viewbar-boxed,
+.cart-subtab-boxed {
+  padding: var(--space-4);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  margin-bottom: var(--space-4);
 }
 .cart-pills { display: flex; gap: var(--space-1); flex-wrap: wrap; }
 .cart-pill {

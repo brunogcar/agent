@@ -75,6 +75,25 @@ TABS: list[dict[str, str]] = [
 
 _TABS_BY_ID: dict[str, dict[str, str]] = {t["id"]: t for t in TABS}
 
+# [v2.2.1.6] THE LEFT DRAWER — the ☰ Menu button's own six (the
+# primary pages, fixed — the drawer is the always-there shortcut, not
+# a second configurable bar; sync/settings stay panel/URL-only).
+DRAWER_TAB_IDS: list[str] = [
+    "dashboard", "carteira", "mercado", "ticker", "macro", "tools",
+]
+
+
+def drawer_tabs(active_tab: str) -> list[dict[str, str]]:
+    """Render-ready tabs for the ☰ left drawer (the six primary pages
+    with the active flag; see DRAWER_TAB_IDS — the user's ask: the
+    hamburger opens one sidebar with the whole app in it)."""
+    out: list[dict] = []
+    for tid in DRAWER_TAB_IDS:
+        t = dict(_TABS_BY_ID[tid])
+        t["active"] = tid == active_tab
+        out.append(t)
+    return out
+
 
 def default_tab_ids() -> list[str]:
     """The schema default for ``ui.tabs`` — from the SAME list (no drift).

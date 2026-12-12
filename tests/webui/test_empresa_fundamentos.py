@@ -2478,7 +2478,12 @@ class TestTheV2215ScopedViews:
         full/risco-only; ttm is full/main-only)."""
         from webui.services.financials import FinancialsService
 
-        src = open("webui/services/financials.py", encoding="utf-8").read()
+        # [v2.2.1.6] openai/deepseek REVIEW-11 — the bare open().read()
+        # leaked the file handle (ResourceWarning under -W error →
+        # PytestUnraisableExceptionWarning → the two v2.2.1.5 fails
+        # the user pasted); every src read in this file uses `with`.
+        with open("webui/services/financials.py", encoding="utf-8") as _fh:
+            src = _fh.read()
         block = src.split('sec = {')[1].split('}')[0]
         assert '"red_flags": view == "full",' in block
         assert '"ratios": view in ("full", "risco"),' in block
@@ -2491,11 +2496,17 @@ class TestTheV2215ScopedViews:
         HISTORY's own candidate dates (the union the walk builds),
         newest-first; the 14-day calendar walk only runs when the
         union is empty (the degenerate case)."""
-        src = open("skills/cvm/calculations/metrics/wacc.py",
-                   encoding="utf-8").read()
+        with open("skills/cvm/calculations/metrics/wacc.py",
+                  encoding="utf-8") as _fh:
+            src = _fh.read()
         assert "THE DATE-AXIS FIX" in src
         assert "candidates: set[str] = set()" in src
-        assert "for d in sorted(candidates, reverse=True):" in src
+        # [v2.2.1.6] deepseek #4 — the COE dates walk FIRST (the dates
+        # a row can qualify on), then the rest of the union.
+        assert "coe_dates: set[str] = set()" in src
+        assert ("for d in (sorted(coe_dates, reverse=True)"
+                "\n                  + sorted(candidates - coe_dates,"
+                " reverse=True)):" in src)
         assert "degenerate fallback" in src
 
     def test_the_quarterly_returns_engine(self):
@@ -2513,3 +2524,129 @@ class TestTheV2215ScopedViews:
         assert out[1]["quarter"] == 2 and out[1]["year"] == 2025
         # the current (incomplete) quarter rides with Fim = latest
         assert out[-1]["fim"] == 14.0
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.6] THE REVIEW-11 + TRAJETÓRIA-HISTORY ROUND — the lock
+# registry's hand-out pin (openai 6.1), the WACC what-if's engine-owned
+# d_weight (deepseek #3), and the Trajetória Anual price fill via the
+# company's sibling tickers (the rename's old symbol — the user's
+# "take historical prices to fill the chart").
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestTheV2216Round:
+    """The round's contracts, pinned the way the other rounds pin."""
+
+    def test_the_lock_handout_pin(self):
+        """openai 6.1 — a lock handed out but not yet acquired is
+        PINNED against the bounded sweep (the pre-acquisition race
+        minted a second lock for the same key and both built); the
+        waiter count releases on the `with` exit."""
+        from webui.services.financials import FinancialsService as S
+        # isolate the class registry (the process's other tests share
+        # it); a discarded wrapper never fires __exit__, so every
+        # hand-out below that is not `with`-ed leaks its waiter — the
+        # reset keeps the leak inside the test.
+        S._BUILD_LOCKS, S._BUILD_LOCKS_WAIT = {}, {}
+        try:
+            # hand out more than the cap WITHOUT acquiring: the sweep
+            # a new key triggers must keep every one of them
+            # (waiters > 0)
+            handed = [S._build_lock(f"TK{i}:full") for i in range(70)]
+            assert len(S._BUILD_LOCKS_WAIT) >= 70
+            S._build_lock("THE-71ST:full")        # triggers the sweep
+            for i, lk in enumerate(handed):
+                assert f"TK{i}:full" in S._BUILD_LOCKS, (
+                    f"the sweep dropped a handed-out lock (TK{i})")
+            # acquire + release one of them: the wait count drops to
+            # zero on the `with` exit (the wrapper's own unpin)
+            with handed[0]:
+                assert S._BUILD_LOCKS_WAIT["TK0:full"] == 1
+            assert "TK0:full" not in S._BUILD_LOCKS_WAIT
+            # release the rest (the wrapper's unpin fires on __exit__)
+            for lk in handed[1:]:
+                with lk:
+                    pass
+            # EVERY hand-out returned and no lock is held: the sweep
+            # a new key triggers drops the unpinned registry
+            assert S._BUILD_LOCKS_WAIT == {"THE-71ST:full": 1}
+            S._build_lock("SWEEP:full")
+            assert "TK0:full" not in S._BUILD_LOCKS
+            assert "TK1:full" not in S._BUILD_LOCKS
+            assert "TK0:full" not in S._BUILD_LOCKS_WAIT
+        finally:
+            S._BUILD_LOCKS, S._BUILD_LOCKS_WAIT = {}, {}
+
+    def test_the_wacc_dw_reads_the_engine(self):
+        """deepseek #3 (carried twice) — the what-if's % Dívida reads
+        the ENGINE's own d_weight, not a re-derivation: a cap-less
+        debtor re-derived 100% debt for a company the engine refused
+        to weight."""
+        from pathlib import Path as _P
+        from webui.services.financials import FinancialsService
+        src = _P("webui/services/financials.py").read_text(
+            encoding="utf-8")
+        assert 'dw = w.get("d_weight")' in src
+        assert "dw = (d / (d + e))" not in src
+
+    def test_the_trajetoria_price_fill_via_siblings(self, tmp_path,
+                                                    monkeypatch):
+        """The user's ask ('Trajetória Anual chart price is just about
+        2025 — take historical prices to fill the chart'): a renamed
+        company's older years read the OLD ticker's series (same
+        cd_cvm in bridge.db); the current ticker keeps its own years;
+        a year with no price under ANY ticker stays honestly absent."""
+        import sqlite3
+        from core.config import cfg
+        cvm = tmp_path / "cvm"
+        cvm.mkdir(parents=True)
+        monkeypatch.setattr(cfg, "memory_root", str(tmp_path),
+                            raising=False)
+        b = sqlite3.connect(str(cvm / "bridge.db"))
+        b.execute("""CREATE TABLE ticker_map (
+            ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT,
+            trading_name TEXT, cnpj TEXT, denom_social TEXT,
+            denom_comerc TEXT, sit TEXT, setor_ativ TEXT,
+            tp_merc TEXT, synced_at TEXT)""")
+        # AXIA3 + its old symbol BION3 share cd_cvm 2437; a THIRD
+        # unrelated ticker answers nothing
+        for tk, cd in (("AXIA3", "2437"), ("BION3", "2437"),
+                       ("OTHER4", "00001")):
+            b.execute("INSERT INTO ticker_map (ticker, cd_cvm) "
+                      "VALUES (?, ?)", (tk, cd))
+        b.commit()
+        b.close()
+
+        series = {
+            # the NEW symbol only knows 2025
+            "AXIA3": [{"date": "2025-06-30", "close": 10.0},
+                      {"date": "2025-12-30", "close": 12.0}],
+            # the OLD symbol owns 2021–2024
+            "BION3": [{"date": "2021-12-29", "close": 3.0},
+                      {"date": "2022-12-29", "close": 4.0},
+                      {"date": "2023-12-28", "close": 5.0},
+                      {"date": "2024-12-30", "close": 6.5}],
+        }
+
+        def fake_series(ticker, d_from, d_to):
+            return [p for p in series.get(ticker, [])
+                    if d_from <= p["date"] <= d_to]
+
+        monkeypatch.setattr(
+            "skills.cvm.calculations.engines.price.price_series",
+            fake_series)
+
+        from webui.services.financials import FinancialsService
+        annual = {"periods": [{"period": y} for y in
+                  ("2021", "2022", "2023", "2024", "2025")]}
+        out = FinancialsService._year_end_prices("AXIA3", annual)
+        # the current ticker's year + every sibling-filled year
+        assert out["2025"] == 12.0
+        assert out["2021"] == 3.0 and out["2022"] == 4.0
+        assert out["2023"] == 5.0 and out["2024"] == 6.5
+        # a year NO ticker knows stays absent (the honest break)
+        annual7 = {"periods": [{"period": y} for y in
+                    ("2020", "2021", "2025")]}
+        out7 = FinancialsService._year_end_prices("AXIA3", annual7)
+        assert "2020" not in out7
+        assert out7["2021"] == 3.0

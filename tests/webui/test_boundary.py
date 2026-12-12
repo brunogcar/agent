@@ -164,8 +164,12 @@ INVENTORY: dict[str, set[str]] = {
     # [v2.1.9] home's consumer left with the demonstrações cards (the
     # restored proventos pair reads through ProventosService only).
     "data_sources.cvm._bridge": {"webui.services.proventos"},
+    # [v2.2.1.6] financials joined — the Trajetória Anual price fill
+    # reads bridge.db's ticker_map through cvm_db_path (the sibling
+    # ticker resolution — same cd_cvm/CNPJ, the rename's old symbol).
     "data_sources.cvm._db": {"webui.services.company",
                              "webui.services.comparison",
+                             "webui.services.financials",
                              "webui.services.proventos",
                              "webui.services.screener"},
     "data_sources.cvm.cgvn": {"webui.services.governance"},

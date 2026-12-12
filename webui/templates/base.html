@@ -747,7 +747,7 @@ options opening tabs" round):
      #sp-sec-tx — the sections carry the id, not a same-named class,
      so the original class rule never matched and the footers never
      stuck). #}
-  <link rel="stylesheet" href="/static/css/app.css?v=169">
+  <link rel="stylesheet" href="/static/css/app.css?v=170">
 </head>
 <body>
   <div class="app-shell">
@@ -764,10 +764,43 @@ options opening tabs" round):
        convention — the search box is their path). ── #}
     <div class="app-header">
       <header class="topbar">
-        <div class="topbar-brand">
-          <span class="logo" aria-hidden="true">📊</span>
-          <span class="brand-title">WebUI</span>
+        {# [v2.2.1.6] THE LEFT DRAWER DOOR — the ☰ Menu button (the
+           user's ask: an emote + text menu BEFORE the logo that opens
+           a left sidebar with the app's six primary pages). The drawer
+           itself + its scrim live right after the topbar (one
+           markup, initLeftDrawer in app.js owns open/close). #}
+        <div class="drawer-toggle-wrap">
+          <button type="button" class="icon-btn drawer-toggle" id="drawer-toggle"
+                  aria-label="Menu — navegação" aria-controls="left-drawer"
+                  aria-expanded="false" title="Abrir o menu de navegação">
+            <span aria-hidden="true">☰</span><span class="drawer-toggle-label">Menu</span>
+          </button>
         </div>
+        {# [v2.2.1.6] THE BRFIN BRAND — the old "📊 WebUI" became
+           BrFin: a Brazilian-flag + finance mark (the green field, the
+           yellow rhombus and the blue globe carrying a rising white
+           quote line) + the name; clicking it goes to the 🏠 Painel
+           (the app's home — the same HTMX swap the tab bar rides, no
+           full reload). #}
+        <a class="topbar-brand" href="/webui"
+           hx-get="/webui" hx-select="#content" hx-target="#content"
+           hx-swap="outerHTML show:window:top" hx-push-url="true"
+           title="BrFin — 🏠 Painel" aria-label="BrFin — voltar ao Painel">
+          <svg class="brand-logo" width="26" height="26" viewBox="0 0 26 26"
+               role="img" aria-hidden="true"
+               focusable="false">
+            <rect x="1" y="1" width="24" height="24" rx="6" fill="#009c3b"/>
+            <path d="M13 4.2 L22.8 13 L13 21.8 L3.2 13 Z" fill="#ffdf00"/>
+            <circle cx="13" cy="13" r="5.5" fill="#002776"/>
+            <path d="M10 14.9 L11.7 13 L12.9 14 L15.4 11.2"
+                  stroke="#ffffff" stroke-width="1.5" fill="none"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M13.9 10.9 H15.7 V12.7"
+                  stroke="#ffffff" stroke-width="1.5" fill="none"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="brand-title">BrFin</span>
+        </a>
         <div class="search-box">
           <input type="text"
                  aria-label="{{ t('company.search_placeholder') }}"
@@ -867,6 +900,41 @@ options opening tabs" round):
         </a>
         {% endfor %}
       </nav>
+
+      {# [v2.2.1.6] THE LEFT DRAWER — the ☰ Menu's sidebar (the user's
+         ask: 🏠 Painel · 💼 Carteira · 📈 Mercado · 🏷️ Tickers · 🌎
+         Macro · 🧰 Ferramentas). Same HTMX contract as the tab bar
+         (hx-get + hx-select #content — the shell never re-renders);
+         initLeftDrawer in app.js owns the open/close (scrim + ESC +
+         the active state); company pages highlight no drawer entry
+         (the tab bar's own convention). #}
+      <div class="drawer-scrim" id="drawer-scrim" hidden></div>
+      <aside class="left-drawer" id="left-drawer" role="dialog"
+             aria-modal="false" aria-label="Menu — navegação" hidden>
+        <div class="left-drawer-head">
+          <span class="left-drawer-title">☰ Menu</span>
+          <button type="button" class="syslog-icon-btn" id="left-drawer-close"
+                  aria-label="{{ t('common.close') }}"
+                  title="{{ t('common.close') }}">✕</button>
+        </div>
+        <nav class="left-drawer-nav" aria-label="Páginas">
+          {% for tab in drawer_tabs %}
+          <a href="{{ tab.href }}"
+             class="left-drawer-link{{ ' active' if tab.active else '' }}"
+             data-tab="{{ tab.id }}"
+             title="{{ t(tab.key) }}"
+             hx-get="{{ tab.href }}"
+             hx-select="#content"
+             hx-target="#content"
+             hx-swap="outerHTML show:window:top"
+             hx-push-url="true">
+            <span class="icon" aria-hidden="true">{{ tab.icon }}</span>
+            <span class="label">{{ t(tab.key) }}</span>
+          </a>
+          {% endfor %}
+        </nav>
+        <p class="left-drawer-foot muted">BrFin — mercados brasileiros em uma tela</p>
+      </aside>
     </div>
 
     {# ── Content area (HTMX swaps here — the main tabs swap this whole
@@ -1528,6 +1596,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=166"></script>
+  <script src="/static/js/app.js?v=167"></script>
 </body>
 </html>

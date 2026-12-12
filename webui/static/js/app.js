@@ -271,6 +271,14 @@ function syncMainTabs() {
       a.removeAttribute('aria-current');
     }
   });
+  // [v2.2.1.6] THE LEFT DRAWER — the ☰ Menu's links follow the same
+  // active state (one URL → one highlighted page everywhere; the
+  // drawer is part of the shell, never re-rendered by the swaps).
+  var dlinks = document.querySelectorAll('.left-drawer-link');
+  Array.prototype.forEach.call(dlinks, function(a) {
+    a.classList.toggle('active',
+                       a.getAttribute('data-tab') === active);
+  });
   // The page's <title> rides the tab (the swapped fragment carries no
   // <title>; htmx doesn't touch it for non-boosted swaps).
   if (titleFor) document.title = titleFor;
@@ -293,6 +301,52 @@ function initMainTabs() {
       var inp = document.querySelector('.search-box input');
       if (inp) { ev.preventDefault(); inp.focus(); }
     }
+  });
+}
+
+// [v2.2.1.6] THE LEFT DRAWER (the ☰ Menu button — the user's ask):
+// opens/closes the six-page sidebar. The links ride the SAME HTMX
+// contract as the tab bar (the shell never re-renders), so a pick
+// swaps #content and closes the drawer in one settle; the scrim, ✕
+// and ESC close it. The active state rides syncMainTabs (the drawer
+// is shell markup — it survives every swap).
+function initLeftDrawer() {
+  if (document.body._leftDrawerBooted) return;
+  document.body._leftDrawerBooted = true;
+  var drawer = document.getElementById('left-drawer');
+  var scrim = document.getElementById('drawer-scrim');
+  var btn = document.getElementById('drawer-toggle');
+  if (!drawer || !scrim || !btn) return;
+  var close = function() {
+    drawer.hidden = true; scrim.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+  };
+  btn.addEventListener('click', function() {
+    var open = drawer.hidden;
+    drawer.hidden = !open; scrim.hidden = !open;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      var first = drawer.querySelector('.left-drawer-link');
+      if (first) first.focus();
+    }
+  });
+  scrim.addEventListener('click', close);
+  var x = document.getElementById('left-drawer-close');
+  if (x) x.addEventListener('click', close);
+  document.addEventListener('keydown', function(ev) {
+    if (ev.key !== 'Escape' || drawer.hidden) return;
+    close();
+    btn.focus();
+  });
+  // a pick (or the browser's back) closes the drawer — the htmx
+  // settle fires on every content swap, opened or not.
+  document.body.addEventListener('htmx:afterSettle', function() {
+    if (!drawer.hidden) close();
+  });
+  drawer.addEventListener('click', function(ev) {
+    var a = ev.target.closest ? ev.target.closest('a.left-drawer-link')
+                              : null;
+    if (a) close();
   });
 }
 
@@ -2224,11 +2278,12 @@ function renderFinTrajetoria(tab, ticker, data) {
     '<button type="button" class="prov-pill" data-fp-mode="trimestral">Trimestral</button>' +
     '</div></div>';
 
-  // The charts SIDE BY SIDE (the user's ask): Trajetória +
-  // Indicadores share one 2-column grid; Qualidade spans full width
-  // under it. Each chart keeps its own renderer; the grid collapses to
-  // one column on narrow screens (the same auto-fit the preco-grid
-  // family rides).
+  // [v2.2.1.6] THE LAYOUT PASS (the user's ask): the THREE charts
+  // ride ONE row side by side on desktop (Trajetória · Indicadores ·
+  // Qualidade — the old 2+span stacked Qualidade under the pair);
+  // below, the Alocação de Capital + Tendência tables share a second
+  // row (side by side on wide screens, stacked on mobile), with the
+  // charts grid's own bottom margin breathing between the two rows.
   var annForRatios = annualPeriods.slice().reverse();
   var hasRatioTrend = annForRatios.length >= 2 && annForRatios.some(function(p) {
     var mm = p.metrics || {};
@@ -2256,7 +2311,7 @@ function renderFinTrajetoria(tab, ticker, data) {
       '<div class="muted fin-wf-note" data-fratio-note="1"></div></div>';
   }
   if (hasFcoLucro) {
-    html += '<div class="chart-section fin-traj-card fin-traj-span">';
+    html += '<div class="chart-section fin-traj-card">';
     html += '<div class="chart-header"><div class="reg-title" id="fin-fco-title">Qualidade dos Lucros — FCO × Lucro</div></div>';
     html += '<div class="chart-container"><canvas id="fin-fco-lucro-chart" aria-label="Fluxo de caixa operacional contra lucro líquido por período"></canvas></div>' +
       '<div class="muted fin-wf-note">FCO acima do lucro = caixa convertendo melhor que o resultado contábil; FCO abaixo por mais de um exercício = acumulação de accruals.</div></div>';
@@ -2266,6 +2321,8 @@ function renderFinTrajetoria(tab, ticker, data) {
   // Alocação de Capital + Distribuição por Exercício (annual mode rides
   // the DVA columns; trimestral mode is the FCO/FCI/FCL read — DVA is an
   // annual statement by nature, its columns don't ride quarters).
+  // [v2.2.1.6] the two tables share one side-by-side row now.
+  html += '<div class="fin-tables-grid">';
   html += '<div class="reg-table fin-alloc-card">';
   html += '<div class="fin-trend-head"><div class="reg-title" id="fin-alloc-title">Alocação de Capital</div></div>';
   html += '<div id="fin-alloc-wrap"></div>';
@@ -2275,6 +2332,7 @@ function renderFinTrajetoria(tab, ticker, data) {
   html += '<div class="reg-table fin-trend-card">';
   html += '<div class="fin-trend-head"><div class="reg-title" id="fin-trend-title">Tendência</div></div>';
   html += '<div id="fin-trend-table-wrap"></div>';
+  html += '</div>';
   html += '</div>';
 
   tab.innerHTML = html;
@@ -2579,7 +2637,28 @@ function renderFinRatiosChart(tab, group) {
   var periods = st.mode === 'trimestral'
     ? (st.quarterly || [])
     : (st.annual || []).slice().reverse();   // oldest-first
-  if (!periods.length) return;
+  // [v2.2.1.6] openai 2 — THE STALE-CHART KILL: the early `return`
+  // left the ANNUAL chart painted under a TRIMESTRAL selection (an
+  // empty quarterly series is its own honest sentence, not last
+  // year's chart). The canvas ↔ message swap mirrors renderFinTrajChart.
+  if (!periods.length) {
+    if (canvas._chart) { canvas._chart.destroy(); canvas._chart = null; }
+    canvas.replaceWith((function() {
+      var d = document.createElement('div');
+      d.className = 'loading'; d.id = 'fin-ratios-chart';
+      d.textContent = 'Sem indicadores para esta visão.';
+      return d;
+    })());
+    return;
+  }
+  // Rebuild the canvas when toggling back from a no-data swap.
+  if (canvas.tagName !== 'CANVAS') {
+    var rc = document.createElement('canvas');
+    rc.id = 'fin-ratios-chart';
+    rc.setAttribute('aria-label', 'Indicadores por período — rentabilidade, margens e alavancagem');
+    canvas.replaceWith(rc);
+    canvas = rc;
+  }
   var g = _FIN_RATIO_GROUPS[group] || _FIN_RATIO_GROUPS.rent;
   var labels = periods.map(function(p) { return p.period || ''; });
   var datasets = g.lines.map(function(line) {
@@ -2647,7 +2726,26 @@ function renderFinFcoLucroChart(tab) {
   var periods = st.mode === 'trimestral'
     ? (st.quarterly || [])
     : ((st.annual) || []).slice().reverse();
-  if (!periods.length) return;
+  // [v2.2.1.6] openai 2 — THE STALE-CHART KILL (the ratios chart's own
+  // fix): an empty series for the mode clears the chart + answers its
+  // own sentence; the canvas rebuilds when the mode has data again.
+  if (!periods.length) {
+    if (canvas._chart) { canvas._chart.destroy(); canvas._chart = null; }
+    canvas.replaceWith((function() {
+      var d = document.createElement('div');
+      d.className = 'loading'; d.id = 'fin-fco-lucro-chart';
+      d.textContent = 'Sem dados de FCO × Lucro para esta visão.';
+      return d;
+    })());
+    return;
+  }
+  if (canvas.tagName !== 'CANVAS') {
+    var fc = document.createElement('canvas');
+    fc.id = 'fin-fco-lucro-chart';
+    fc.setAttribute('aria-label', 'Fluxo de caixa operacional contra lucro líquido por período');
+    canvas.replaceWith(fc);
+    canvas = fc;
+  }
   var labels = periods.map(function(p) { return p.period || ''; });
   var fco = periods.map(function(p) {
     var v = (p.metrics || {}).fco;
@@ -14009,15 +14107,39 @@ function _simCadenceSetCarteiraSub(fn) {
 
 // is ANY surface showing this slot? (the widget's body exists with the
 // matching scope · the Carteira's sim section is open on it)
+// [v2.2.1.6] openai 5 — EXISTENCE ≠ VISIBILITY: the widget's body
+// mounting is not the same as the user seeing it (a collapsed/hidden
+// ancestor kept the 30s cadence repainting a card nobody watched);
+// the home widget now also requires a RENDERED ancestor chain
+// (offsetParent — null under display:none) and the document itself
+// visible. Re-arming: the visibilitychange listener below re-arms
+// every scope with a standing read the moment the tab comes back.
 function _simCadenceVisible(scopeKey) {
+  if (document.hidden) return false;
   var body = document.getElementById('home-sim-body');
-  if (body && (_homeSim.scope || 'all') === scopeKey) return true;
+  // getClientRects(): empty under display:none/hidden ancestors, and
+  // honest for position:fixed too (offsetParent lies there).
+  if (body && body.getClientRects().length > 0 &&
+      (_homeSim.scope || 'all') === scopeKey) return true;
   if (window._sidePanel && window._sidePanel.open &&
       window._sidePanel.sec === 'sim' &&
       typeof window.__cartSimScopeNow === 'function' &&
       window.__cartSimScopeNow() === scopeKey) return true;
   return false;
 }
+
+// [v2.2.1.6] the tab's own visibility transition — a hidden tab stops
+// the ticks (the predicate above); coming BACK re-arms every scope
+// that owns a standing read (one listener, bounded by the store's own
+// scope count — never a second timer per slot).
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState !== 'visible') return;
+  try {
+    Object.keys(_cartSimLoad().perScope || {}).forEach(function(k) {
+      _simCadenceArm(k);
+    });
+  } catch (e) { /* a re-arm never breaks the page */ }
+});
 
 // ONE timer per slot — armed only when the slot's saved result rides
 // auto-priced rows (the cadence's own reason to exist).
@@ -14061,6 +14183,15 @@ function _simCadenceStop(scopeKey) {
 function _simCadenceRun(scopeKey) {
   if (_simCadence.inflight[scopeKey]) return;    // one request per slot
   var slot = _cartSimGet(scopeKey);
+  // [v2.2.1.6] openai 5 — THE FINGERPRINT RIDES THE FULL SLOT SNAPSHOT
+  // (complete AND incomplete rows): the old fence computed the POST's
+  // fingerprint over the FILTERED rows and compared the response
+  // against the WHOLE slot — a slot holding any incomplete row (a
+  // ticker without qty) produced different fingerprints, so the
+  // cadence's own successful POST was discarded as if the rows had
+  // changed. The fence compares like-for-like now: the FULL snapshot
+  // before the POST vs the FULL slot after it.
+  var snapFp = _cartSimFp(slot.rows || []);
   var rows = (slot.rows || []).filter(function(r) {
     return r && r.ticker && String(r.qty).trim() !== '';
   });
@@ -14074,7 +14205,6 @@ function _simCadenceRun(scopeKey) {
                   price: (p === null ? null : p) });
   }
   if (!trades.length) return;
-  var rowsFp = _cartSimFp(rows);
   _simCadence.inflight[scopeKey] = true;
   fetch('/api/webui/portfolio/simulate', {
     method: 'POST',
@@ -14085,7 +14215,7 @@ function _simCadenceRun(scopeKey) {
     delete _simCadence.inflight[scopeKey];
     if (!(j && j.ok)) return;
     var cur = _cartSimGet(scopeKey);
-    if (_cartSimFp(cur.rows) !== rowsFp) return;  // rows changed — the
+    if (_cartSimFp(cur.rows) !== snapFp) return;  // rows changed — the
                                                   // surface's own run owns it
     _cartSimSet(scopeKey, cur.rows, j);
     _simCadence.subs.forEach(function(fn) {
@@ -17869,7 +17999,10 @@ function initCarteiraPage() {
       { key: 'ir', label: '🧾 IR',
         title: 'Imposto de renda mês a mês (swing × day trade, estimativa) — DARFs, pagamentos e a memória de cálculo' }
     ];
-    html += '<div class="subtab-nav" role="tablist">' + tabs.map(function(t) {
+    // [v2.2.1.6] the subtab bar wears the header's own box too (the
+    // user's ask — the same chrome the conta view bar + the 💼 Carteira
+    // header ride; one surfaced bar per level).
+    html += '<div class="subtab-nav cart-subtab-boxed" role="tablist">' + tabs.map(function(t) {
       return '<button type="button" role="tab" class="subtab-btn' +
         (t.key === tab ? ' active' : '') +
         '" data-usertab="' + esc(t.key) + '" aria-selected="' +
@@ -18770,11 +18903,16 @@ function initCarteiraPage() {
     // Evolução · Alocação — each lazy (loaded on first open).
     // [v2.0.9] TWO more: 💰 Caixa (aportes/retiradas CRUD + the saldo)
     // and 📅 Agenda (the upcoming ex/payment calendar).
-    html += '<div class="cart-viewbar"><div class="cart-pills" role="group" aria-label="Visão">' +
+    // [v2.2.1.6] the view bar wears the HEADER'S OWN BOX (the user's
+    // ask — the pills + scope + actions read as one surfaced bar, the
+    // same chrome the 💼 Carteira header box rides) and the two bare
+    // pills get their emotes (📌 Posições · 🔄 Transações — every
+    // sibling pill already carried one).
+    html += '<div class="cart-viewbar cart-viewbar-boxed"><div class="cart-pills" role="group" aria-label="Visão">' +
       '<button class="cart-pill' + (st.view === 'positions' ? ' is-active' : '') +
-        '" data-view="positions">Posições</button>' +
+        '" data-view="positions">📌 Posições</button>' +
       '<button class="cart-pill' + (st.view === 'txs' ? ' is-active' : '') +
-        '" data-view="txs">Transações</button>' +
+        '" data-view="txs">🔄 Transações</button>' +
       '<button class="cart-pill' + (st.view === 'caixa' ? ' is-active' : '') +
         '" data-view="caixa" title="Movimentações de caixa: aportes e retiradas">💰 Caixa</button>' +
       '<button class="cart-pill' + (st.view === 'proventos' ? ' is-active' : '') +
@@ -20435,6 +20573,11 @@ function initCarteiraPage() {
     if (pts.length < 2) return '';
     var W = 600, H = 56, PAD = 4;
     var mn = Math.min.apply(null, pts), mx = Math.max.apply(null, pts);
+    // [v2.2.1.6] openai 4 — THE REPORTED MAX IS THE REAL ONE: the
+    // scale widens by +1 on a CONSTANT walk (a division-by-zero guard)
+    // but the labels/aria read the walk's own max — a constant R$ 0
+    // balance answered "máx R$ 1,00" before.
+    var actualMax = mx;
     if (mx === mn) mx = mn + 1;
     var zeroY = null;
     if (mn < 0 && mx > 0) {
@@ -20452,7 +20595,7 @@ function initCarteiraPage() {
     var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" ' +
       'role="img" aria-label="Trajetória do saldo de caixa — mínimo ' +
       esc(fmtBRL(mn)) + ', máximo ' +
-      esc(fmtBRL(mx)) + ', atual ' +
+      esc(fmtBRL(actualMax)) + ', atual ' +
       esc(lastBrl) + '" style="width:100%;height:' + H + 'px;display:block;">' +
       (zeroY !== null
         ? '<line x1="0" x2="' + W + '" y1="' + zeroY.toFixed(1) + '" y2="' +
@@ -20469,7 +20612,7 @@ function initCarteiraPage() {
       svg +
       '<div class="cart-spark-meta"><span class="muted">mín ' +
       esc(fmtBRL(mn)) + '</span>' +
-      '<span class="muted">máx ' + esc(fmtBRL(mx)) + '</span>' +
+      '<span class="muted">máx ' + esc(fmtBRL(actualMax)) + '</span>' +
       '<span style="font-weight:600;">atual ' + esc(lastBrl) + '</span></div>' +
       '</div>';
   }
@@ -29144,6 +29287,9 @@ function initApp() {
   // shortcuts) — boots ONCE per process (the shell never re-renders;
   // the guards make every later call a no-op).
   initMainTabs();
+  // [v2.2.1.6] the ☰ left drawer (the Menu button's six-page sidebar —
+  // the shell's own markup, one boot per process).
+  initLeftDrawer();
   // [v1.20] System log drawer (base.html — every page) + the
   // schema-driven settings form (settings.html — the loader no-ops
   // everywhere else).

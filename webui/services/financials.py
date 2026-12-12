@@ -153,38 +153,91 @@ class FinancialsService:
     # [WebUI v2.2.1.4] PERF — SINGLE-FLIGHT. The overview build is the
     # heaviest payload in the app; the user's reload-while-pending
     # pattern fired a SECOND full build per reload (each minutes-long,
-    # and both writing the same payload row). One per-ticker lock now:
-    # the first caller builds, late arrivals wait and then re-check the
-    # payload cache — which the builder just wrote — and return the hit.
+    # and both writing the same payload row). The registry now: one
+    # PER-(ticker:view) lock (each scoped view builds only its own
+    # sections, so two DIFFERENT views of one ticker building in
+    # parallel costs two SMALL builds — never the same minutes-long
+    # walk twice; the SAME view's late arrivals wait, re-check the
+    # payload cache and return the first caller's row).
     # [v2.2.1.5] openai 1.2 — the registry is BOUNDED now (a long-lived
     # server receiving arbitrary tickers accumulated lock objects
     # forever): past _BUILD_LOCKS_MAX entries the sweep drops every
     # lock that is not currently held (held ones are pinned by the
     # building thread; a dropped-and-recreated lock only costs one
     # redundant build, never a deadlock).
+    # [v2.2.1.6] openai 6.1 — THE HAND-OUT PIN (the sweep's probe
+    # could drop a lock BETWEEN _build_lock returning it and the
+    # caller acquiring it: a second thread then minted a second lock
+    # for the same key and both built concurrently). Every handed-out
+    # lock is now waiter-counted: the sweep skips keys with live
+    # waiters exactly like held ones, and the count releases on the
+    # `with` exit (the _PinnedLock wrapper).
     _BUILD_LOCKS: dict[str, "threading.Lock"] = {}
+    _BUILD_LOCKS_WAIT: dict[str, int] = {}
     _BUILD_LOCKS_GUARD = threading.Lock()
     _BUILD_LOCKS_MAX = 64
 
+    class _PinnedLock:
+        """A handed-out lock + its unpin (the waiter count drops when
+        the `with` releases — the sweep can only reclaim a key whose
+        every hand-out has returned AND whose lock is unheld)."""
+
+        __slots__ = ("_lk", "_unpin")
+
+        def __init__(self, lk: "threading.Lock", unpin) -> None:
+            self._lk = lk
+            self._unpin = unpin
+
+        def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+            return self._lk.acquire(blocking, timeout)  # type: ignore[arg-type]
+
+        def release(self) -> None:
+            self._lk.release()
+
+        def locked(self) -> bool:
+            return self._lk.locked()
+
+        def __enter__(self) -> "FinancialsService._PinnedLock":
+            self._lk.acquire()
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            try:
+                self._lk.release()
+            finally:
+                self._unpin()
+
     @classmethod
-    def _build_lock(cls, tk: str) -> "threading.Lock":
+    def _build_lock(cls, tk: str) -> "FinancialsService._PinnedLock":
         with cls._BUILD_LOCKS_GUARD:
             if len(cls._BUILD_LOCKS) >= cls._BUILD_LOCKS_MAX:
                 # probe every lock; a probe we WIN is free to drop (we
-                # release it right away), a probe we LOSE is held by a
-                # live builder and stays pinned.
+                # release it right away) UNLESS a hand-out is still
+                # live (its waiter count pins it); a probe we LOSE is
+                # held by a live builder and stays pinned too.
                 keep: dict[str, "threading.Lock"] = {}
                 for k, lk in cls._BUILD_LOCKS.items():
-                    if not lk.acquire(blocking=False):
-                        keep[k] = lk          # held — pinned
+                    if (cls._BUILD_LOCKS_WAIT.get(k, 0) > 0
+                            or not lk.acquire(blocking=False)):
+                        keep[k] = lk          # held or handed out — pinned
                     else:
                         lk.release()           # won the probe — droppable
                 cls._BUILD_LOCKS = keep
+            cls._BUILD_LOCKS_WAIT[tk] = cls._BUILD_LOCKS_WAIT.get(tk, 0) + 1
             lock = cls._BUILD_LOCKS.get(tk)
             if lock is None:
                 lock = threading.Lock()
                 cls._BUILD_LOCKS[tk] = lock
-            return lock
+
+            def _unpin() -> None:
+                with cls._BUILD_LOCKS_GUARD:
+                    n = cls._BUILD_LOCKS_WAIT.get(tk, 0) - 1
+                    if n > 0:
+                        cls._BUILD_LOCKS_WAIT[tk] = n
+                    else:
+                        cls._BUILD_LOCKS_WAIT.pop(tk, None)
+
+            return cls._PinnedLock(lock, _unpin)
 
     @staticmethod
     def _fingerprint(tk: str) -> str | None:
@@ -566,9 +619,15 @@ class FinancialsService:
             if not row:
                 return None
             w = row.get("weights") or {}
-            e = w.get("e") or 0.0
-            d = w.get("d") or 0.0
-            dw = (d / (d + e)) if (d + e) > 0 else None
+            # [v2.2.1.6] deepseek #3 (carried from the v2.2.1.4
+            # review) — dw reads the ENGINE's own d_weight, not a
+            # re-derivation: a company with market cap None (e=0) but
+            # debt > 0 re-derived dw=1.0 — the what-if card pre-filled
+            # 100% debt for a company the engine itself refused to
+            # weight. d_weight is None exactly when the engine could
+            # not weight the row; the card's slider falls back to its
+            # own default then.
+            dw = w.get("d_weight")
             # [v2.1.8] openai 1.9 — the EFFECTIVE TAX the engine used
             # rides the components (the what-if's IR input pre-fills with
             # it: the old hardcoded 34.0 disagreed with the official WACC
@@ -600,11 +659,72 @@ class FinancialsService:
     # ── helpers ─────────────────────────────────────────────────────────────
 
     @staticmethod
-    def _year_end_prices(ticker: str, annual_result: dict | None) -> dict[str, float]:
+    def _company_sibling_tickers(ticker: str) -> list[str]:
+        """The company's OTHER B3 tickers (renames · old class codes).
+
+        [v2.2.1.6] THE TRAJETÓRIA ANUAL PRICE FILL — a renamed company
+        (or a re-coded class) trades its whole history under a ticker
+        the current one shadows: the Trajetória Anual chart's price
+        line read only the CURRENT symbol, so a 2025 rename showed a
+        2025-only line over 10 years of bars. The identity source the
+        app already trusts — bridge.db's ticker_map (cd_cvm + CNPJ,
+        one row per ticker ever resolved) — answers the siblings: every
+        OTHER ticker carrying the same cd_cvm (or CNPJ when the code is
+        empty) is the same company. Ordered longest-history-first is
+        left to the caller (each sibling is tried for the MISSING
+        years only, newest sibling wins by order).
+        """
+        try:
+            from data_sources.cvm._db import cvm_db_path
+            import sqlite3 as _sq
+            # cvm_db_path() is the CVM DIRECTORY (memory_db/cvm) — the
+            # bridge rides beside dfp.db/itr.db, not one level up.
+            db = cvm_db_path() / "bridge.db"
+            if not db.exists():
+                return []
+            tk = (ticker or "").strip().upper()
+            conn = _sq.connect(f"file:{db}?mode=ro", uri=True)
+            try:
+                row = conn.execute(
+                    "SELECT cd_cvm, cnpj FROM ticker_map WHERE ticker = ?",
+                    (tk,)).fetchone()
+                if not row:
+                    return []
+                cd_cvm, cnpj = (str(row[0] or "").strip(),
+                                str(row[1] or "").strip())
+                sibs: list[str] = []
+                for cand, key in ((cd_cvm, "cd_cvm"), (cnpj, "cnpj")):
+                    if not cand:
+                        continue
+                    for r in conn.execute(
+                        f"SELECT ticker FROM ticker_map"
+                        f" WHERE {key} = ? AND ticker != ?",
+                        (cand, tk)).fetchall():
+                        s = str(r[0] or "").strip().upper()
+                        if s and s not in sibs:
+                            sibs.append(s)
+                return sibs
+            finally:
+                conn.close()
+        except Exception:
+            return []
+
+    @classmethod
+    def _year_end_prices(cls, ticker: str,
+                         annual_result: dict | None) -> dict[str, float]:
         """Dec-31 (closest prior trading day) close per year label.
 
         Mirrors skills/cvm/financials/report/overview.py::_fetch_year_end_prices
         (single price_series fetch for the whole year range).
+
+        [v2.2.1.6] THE SIBLING FILL — years the CURRENT ticker never
+        traded (a rename: the company's price history lives under the
+        OLD symbol) read the company's OTHER tickers (same cd_cvm/CNPJ
+        — see _company_sibling_tickers): each missing year takes the
+        best Dec-31 close any sibling offers, so the Trajetória Anual
+        line spans the bars' whole range. A year with NO price under
+        any of the company's tickers stays honestly absent (the line
+        breaks — spanGaps is off for a reason).
         """
         try:
             periods = (annual_result or {}).get("periods") or []
@@ -612,14 +732,29 @@ class FinancialsService:
             if not years:
                 return {}
             from skills.cvm.calculations.engines.price import price_series
-            series = price_series(
-                ticker, f"{min(years)}-01-01", f"{max(years)}-12-31")
+            d_from, d_to = f"{min(years)}-01-01", f"{max(years)}-12-31"
+            series = price_series(ticker, d_from, d_to)
             by_year: dict[str, float] = {}
             for point in series or []:
                 d = point.get("date") or ""
                 if len(d) >= 4 and point.get("close") is not None:
                     by_year[d[:4]] = float(point["close"])
-            return {y: by_year[y] for y in years if y in by_year}
+            out = {y: by_year[y] for y in years if y in by_year}
+            missing = [y for y in years if y not in by_year]
+            if missing:
+                for sib in cls._company_sibling_tickers(ticker):
+                    s2 = price_series(sib, d_from, d_to) or []
+                    by2: dict[str, float] = {}
+                    for point in s2:
+                        d = point.get("date") or ""
+                        if len(d) >= 4 and point.get("close") is not None:
+                            by2[d[:4]] = float(point["close"])
+                    for y in missing:
+                        if y in by2 and y not in out:
+                            out[y] = by2[y]
+                    if all(y in out for y in years):
+                        break
+            return out
         except Exception:
             return {}
 

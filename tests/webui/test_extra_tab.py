@@ -835,9 +835,13 @@ class TestTheV2212Round(unittest.TestCase):
         self.assertIn("MAX(RptDt) mx", self.EXTRA)
         self.assertIn('"via": via,', self.EXTRA)
         # [v2.2.1.5] openai 5.5 — the strip removes EXACTLY ONE suffix
-        # (a suffix-stack never rode the via fallback)
+        # (a suffix-stack never rode the via fallback).
+        # [v2.2.1.6] openai 6.4 — the contract is "exactly one" for
+        # every shape: PETR4D→PETR4 AND PETR4DD→PETR4D (the old
+        # `t[-2].isdigit()` guard kept PETR4DD whole); the digit gate
+        # rides the CALLER now.
         self.assertIn("def _strip_one_suffix(t: str) -> str:", self.EXTRA)
-        self.assertIn('if len(t) >= 2 and t[-1] in "FMQDE" and t[-2].isdigit():',
+        self.assertIn('if len(t) >= 2 and t[-1] in "FMQDE":',
                       self.EXTRA)
         self.assertIn('"_d": d,', self.EXTRA)
         # the deterministic same-day tie-break (openai #9C) + the
@@ -1191,5 +1195,128 @@ class TestTheV2215TermoFences(unittest.TestCase):
                 # collapsed)
                 hist = out["sections"][1]["rows"]
                 self.assertEqual(len(hist), 2)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.6] THE REVIEW-11 ROUND — openai/deepseek's fences: the
+# own-quote predicate without qty, the (oi, qty, val) termo tie-break,
+# the zero-session chart note, and the ISIN fence's three catalog states.
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestTheV2216Round(unittest.TestCase):
+    """The round's contracts (source pins + the behavioral state-3)."""
+
+    def setUp(self):
+        self.EXTRA = Path("webui/services/extra.py").read_text(
+            encoding="utf-8")
+
+    def test_the_own_quote_predicate_drops_qty(self):
+        """openai 6.4 — the DISPLAY fields are Último · Osc. % · Vol.
+        R$; a row with ONLY TradQty answered 'negotiated' while every
+        displayed column read '—'."""
+        self.assertIn('for k in ("last", "osc", "vol")', self.EXTRA)
+        self.assertNotIn('for k in ("last", "osc", "vol", "qty")',
+                         self.EXTRA)
+
+    def test_the_termo_dedup_deterministic_tie_break(self):
+        """openai 6.3 — equal-OI duplicate rows answer a stable row
+        (the (oi, qty, valor) tuple; a full tie is two identical rows
+        and either wins)."""
+        self.assertIn('rk = (r["oi"], r["qty"],', self.EXTRA)
+        self.assertIn('r["val"] if r["val"] is not None else float("-inf")',
+                      self.EXTRA)
+        self.assertIn("if cur is None or rk > cur[0]:", self.EXTRA)
+
+    def test_the_strip_one_suffix_contract(self):
+        """The stated vector — PETR4D→PETR4 AND PETR4DD→PETR4D (never
+        a stack): the strip removes exactly ONE trailing suffix char,
+        the caller's digit gate owns the quote-base eligibility."""
+        self.assertIn('if len(t) >= 2 and t[-1] in "FMQDE":', self.EXTRA)
+
+    def test_the_zero_session_chart_note(self):
+        """openai 6.6 — zero synced sessions answer their own sentence
+        (the docstring promised it; the code returned None — the same
+        silence as the error path)."""
+        import tempfile
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            # a dividends.db with NO trades history and no trades.db:
+            # the catalog rows exist, the history never synced
+            import sqlite3
+            c = sqlite3.connect(str(b3 / "dividends.db"))
+            c.execute("CREATE TABLE subscriptions ("
+                      "ticker TEXT, label TEXT, isin_code TEXT, "
+                      "approved_on TEXT, last_date_prior TEXT, "
+                      "percentage REAL, asset_issued TEXT, "
+                      "price_unit REAL, subscription_date TEXT, "
+                      "trading_period TEXT, remarks TEXT)")
+            c.execute("INSERT INTO subscriptions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      ("PETR4", "ESUB", "BRPETRACNOR9", "2026-07-29",
+                       "2026-08-04", 5.72, "BRPETRACNOR9", 38.0,
+                       "2026-09-04", "2026-08-06 a 2026-09-01", ""))
+            c.commit()
+            c.close()
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                xs = ExtraService()
+                rows = [{"TckrSymb": "PETR4"}]
+                out = xs._trades_history_chart(rows, {})
+                self.assertIsNotNone(out)
+                self.assertIn("Sem histórico sincronizado",
+                              out["description"])
+                self.assertIsNone(out["chart_data"])
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_isin_fence_three_catalog_states(self):
+        """openai 6.2 — a READABLE catalog whose family row set is
+        empty (state 3) fails CLOSED for ISIN-keyed events: the old
+        `_shape_ok = bool(fam_isins)` degraded to the shape fence on a
+        live catalog, letting a well-formed sibling ISIN through."""
+        import sqlite3
+        import tempfile
+        from webui.services.extra import ExtraService
+
+        def _build(td: str) -> None:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True, exist_ok=True)
+            # dividends.db — the ISIN-keyed event (a well-formed BRPETR
+            # family ISIN under a foreign ticker)
+            c = sqlite3.connect(str(b3 / "dividends.db"))
+            c.execute("""CREATE TABLE subscriptions (
+                ticker TEXT, label TEXT, isin_code TEXT, approved_on TEXT,
+                last_date_prior TEXT, percentage REAL, asset_issued TEXT,
+                price_unit REAL, subscription_date TEXT,
+                trading_period TEXT, remarks TEXT)""")
+            c.execute(
+                "INSERT INTO subscriptions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                ("OUTRO-EMISSOR", "ESUB", "BRPETRACNPR4", "2015-12-17",
+                 "2015-12-22", 10.0, "BRPETRACNPR4", 22.0, "2016-01-10",
+                 "04/05/2026 a 28/05/2026", ""))
+            # instruments.db — READABLE but WITHOUT the PETR family
+            # (a populated catalog that never lists this family)
+            ic = sqlite3.connect(str(b3 / "instruments.db"))
+            ic.execute("CREATE TABLE instruments ("
+                       "TckrSymb TEXT, isin TEXT)")
+            ic.execute("INSERT INTO instruments VALUES (?, ?)",
+                       ("VALE3", "BRVALEACNOR3"))
+            ic.commit()
+            ic.close()
+            c.commit()
+            c.close()
+
+        with tempfile.TemporaryDirectory() as td:
+            _build(td)
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                xs = ExtraService()
+                # state 3 — the readable catalog is the authority and
+                # the family is absent: the ISIN path answers NOTHING
+                subs = xs._subscriptions_for("PETR4")
+                self.assertEqual(subs, [])
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)

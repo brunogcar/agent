@@ -218,8 +218,8 @@ def test_css_and_asset_versions():
     # EXTRA-TICKER-FAMILY + SIM-PER-ACCOUNT + REVIEW-6 round.
     # [v2.2.1.3] v=164 (JS) · v=167 (CSS) — the WATCH-ON-CARTEIRA +
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
-    assert "app.js?v=166" in _BASE
-    assert "app.css?v=169" in _BASE
+    assert "app.js?v=167" in _BASE
+    assert "app.css?v=170" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -365,7 +365,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=166" in base and "app.css?v=169" in base
+    assert "app.js?v=167" in base and "app.css?v=170" in base
     assert "v1.28.6" in base
 
 
@@ -760,7 +760,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=166" in base and "app.css?v=169" in base
+    assert "app.js?v=167" in base and "app.css?v=170" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1296,8 +1296,8 @@ def test_static_version_bumped():
     EXTRA-CHARTS round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.3] css rides v=167
-    assert "app.css?v=169" in base
-    assert "app.js?v=166" in base
+    assert "app.css?v=170" in base
+    assert "app.js?v=167" in base
     assert "?v=102" not in base
 
 
@@ -1927,8 +1927,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=169' in base
-    assert 'app.js?v=166' in base
+    assert 'app.css?v=170' in base
+    assert 'app.js?v=167' in base
 
 
 
@@ -3613,3 +3613,130 @@ class TestTheV2215Round:
         assert "salva às ' + hh + ':' + mm" not in self.JS
         # the error-status span stays (hidden until an error lands)
         assert 'data-hs-savedat="1"' in self.JS
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.6] THE REVIEW-11 + LAYOUT ROUND — the deepseek/openai review
+# fixes (the fingerprint snapshot, the stale-chart kill, the sparkline's
+# real max, the sim visibility predicate) + the user's layout asks (the
+# BrFin brand, the ☰ left drawer, the surfaced Carteira bars, the
+# Trajetória 3-chart row, the movers' two ends).
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestTheV2216Round:
+    """The round's contracts, pinned the way the other rounds pin them
+    (the exact strings the round shipped)."""
+
+    def setup_method(self):
+        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+            encoding="utf-8")
+        self.CSS = (REPO / "webui" / "static" / "css" / "app.css").read_text(
+            encoding="utf-8")
+        self.BASE = (REPO / "webui" / "templates" /
+                     "base.html").read_text(encoding="utf-8")
+        self.NAVPY = (REPO / "webui" / "nav.py").read_text(encoding="utf-8")
+
+    # ── the review fixes (app.js) ───────────────────────────────────────
+
+    def test_the_cadence_fingerprint_rides_the_full_slot(self):
+        """openai 5 — the fence compares the FULL normalized slot
+        before/after the POST (the filtered rows' fingerprint made an
+        unchanged slot WITH an incomplete row answer changed — the
+        cadence's own result was discarded)."""
+        assert "var snapFp = _cartSimFp(slot.rows || []);" in self.JS
+        assert "if (_cartSimFp(cur.rows) !== snapFp) return;" in self.JS
+
+    def test_the_stale_chart_kill(self):
+        """openai 2 — an empty series for the mode clears the chart +
+        answers its own sentence (the old early `return` left the
+        ANNUAL chart painted under a TRIMESTRAL selection)."""
+        for cid in ("fin-ratios-chart", "fin-fco-lucro-chart"):
+            assert ("var canvas = document.getElementById('" + cid +
+                    "');") in self.JS
+        assert "'Sem indicadores para esta visão.'" in self.JS
+        assert "'Sem dados de FCO × Lucro para esta visão.'" in self.JS
+
+    def test_the_sparkline_reports_the_real_max(self):
+        """openai 4 — the scale widens by +1 on a CONSTANT walk but
+        the labels/aria read the walk's own max (a constant R$ 0
+        balance answered 'máx R$ 1,00' before)."""
+        assert "var actualMax = mx;" in self.JS
+        assert "esc(fmtBRL(actualMax)) + ', atual ' +" in self.JS
+        assert "máx ' + esc(fmtBRL(actualMax)) + '" in self.JS
+
+    def test_the_sim_visibility_predicate(self):
+        """openai 5 — existence ≠ visibility: the home widget requires
+        a rendered ancestor chain (getClientRects) + a visible
+        document; the visibilitychange listener re-arms every scope
+        with a standing read when the tab comes back."""
+        assert "if (document.hidden) return false;" in self.JS
+        assert "body.getClientRects().length > 0" in self.JS
+        assert "document.addEventListener('visibilitychange'" in self.JS
+        assert "_simCadenceArm(k);" in self.JS
+
+    # ── the user's layout asks ──────────────────────────────────────────
+
+    def test_the_brfin_brand(self):
+        """The user's ask — 'change 📊 WebUI to BrFin and create an
+        icon with brazilian flag and finance; when click on this it
+        goes to painel': the SVG mark (green field · yellow rhombus ·
+        blue globe · the rising quote line) + the name + the HTMX
+        link to /webui."""
+        assert 'class="brand-logo"' in self.BASE
+        assert '#009c3b' in self.BASE and '#ffdf00' in self.BASE
+        assert '#002776' in self.BASE
+        assert "<span class=\"brand-title\">BrFin</span>" in self.BASE
+        assert ">WebUI</span>" not in self.BASE
+        # the brand link rides the shell's own HTMX contract → Painel
+        assert ('<a class="topbar-brand" href="/webui"' in self.BASE)
+
+    def test_the_left_drawer(self):
+        """The user's ask — 'before logo + Brfin add emote and text
+        menu, that will open a left side bar' with the six primary
+        pages; the drawer follows the tab bar's active state."""
+        assert 'id="drawer-toggle"' in self.BASE
+        assert '<span class="drawer-toggle-label">Menu</span>' in self.BASE
+        assert 'id="left-drawer"' in self.BASE
+        assert 'id="drawer-scrim"' in self.BASE
+        assert "function initLeftDrawer() {" in self.JS
+        assert "initLeftDrawer();" in self.JS
+        # the six pages + the active sync
+        assert 'DRAWER_TAB_IDS: list[str] = [' in self.NAVPY
+        for tid in ('"dashboard"', '"carteira"', '"mercado"',
+                    '"ticker"', '"macro"', '"tools"'):
+            assert tid in self.NAVPY
+        assert "document.querySelectorAll('.left-drawer-link')" in self.JS
+
+    def test_the_surfaced_carteira_bars(self):
+        """The user's ask — the conta view bar + the usuario subtab
+        bar wear the header's own background (the card chrome), and
+        the two bare pills get their emotes."""
+        assert "cart-viewbar-boxed" in self.JS and "cart-viewbar-boxed" \
+            in self.CSS
+        assert "cart-subtab-boxed" in self.JS and "cart-subtab-boxed" \
+            in self.CSS
+        assert "📌 Posições</button>" in self.JS
+        assert "🔄 Transações</button>" in self.JS
+
+    def test_the_trajetoria_layout_pass(self):
+        """The user's ask — the THREE charts side by side on one row
+        (Trajetória · Indicadores · Qualidade), the Alocação +
+        Tendência tables side by side below, breathing room between
+        the rows."""
+        assert "fin-tables-grid" in self.JS and "fin-tables-grid" in self.CSS
+        assert "grid-template-columns: 1fr 1fr 1fr;" in self.CSS
+        # the Qualidade card no longer spans — it rides the 3-col row
+        assert 'fin-traj-card fin-traj-span"' not in self.JS
+
+    def test_the_movers_two_ends(self):
+        """The user's ask — 'show the 3 highest and 3 slowest changes':
+        the digest ships TWO groups (alta/baixa), 3 items each, same
+        note; the no-move never rides either end."""
+        from webui.services.home import HomeService
+        assert "Os maiores do dia — alta" in Path(
+            REPO / "webui" / "services" / "home.py").read_text(
+            encoding="utf-8")
+        # the source shape: _ups/_downs, 3 each
+        assert "_ups = sorted((m for m in movers if m[1] > 0)," in Path(
+            REPO / "webui" / "services" / "home.py").read_text(
+            encoding="utf-8")

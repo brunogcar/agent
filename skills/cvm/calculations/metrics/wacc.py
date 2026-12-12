@@ -423,9 +423,24 @@ def wacc_components_latest(company: str, max_back_days: int = 14) -> dict | None
     # 1) the history's own candidate dates, newest-first. Each source
     #    read is the SAME one the history walk pays per source (once),
     #    not per date.
+    #    [v2.2.1.6] deepseek #4 — THE COE-DATE-FIRST ORDERING: the
+    #    union mixes DAILY price dates with the sparse statement dates;
+    #    a liquid name with a COE/beta gap walked every daily price
+    #    date first (each a full wacc_components_at compute that can
+    #    only fail the same way — COE is None on all of them). The
+    #    walk now takes the COE HISTORY's own dates first (the dates a
+    #    row can actually qualify on), then the rest of the union.
     candidates: set[str] = set()
+    coe_dates: set[str] = set()
     date_to = today.isoformat()
     date_from = (today - _td(days=120)).isoformat()
+    try:
+        for entry in coe_history(company, date_from, date_to) or []:
+            d = (entry or {}).get("date")
+            if d:
+                coe_dates.add(str(d))
+    except Exception:
+        pass
     for reader in (
         lambda: coe_history(company, date_from, date_to),
         lambda: price_series(company, date_from, date_to),
@@ -457,8 +472,9 @@ def wacc_components_latest(company: str, max_back_days: int = 14) -> dict | None
     except Exception:
         pass
 
-    if candidates:
-        for d in sorted(candidates, reverse=True):
+    if candidates or coe_dates:
+        for d in (sorted(coe_dates, reverse=True)
+                  + sorted(candidates - coe_dates, reverse=True)):
             row = wacc_components_at(company, d)
             if row.get("coe") is not None or row.get("wacc") is not None:
                 return row

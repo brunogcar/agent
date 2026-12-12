@@ -56,6 +56,7 @@ from webui.nav import (
     company_href,
     company_sub_from_slug,
     company_tab_from_slug,
+    drawer_tabs,
     macro_sub_from_slug,
     mercado_family_from_slug,
     mercado_sub_from_slug,
@@ -121,6 +122,8 @@ def _ctx(request: Request, **extra) -> dict:
     active = extra.get("active_tab", "")
     ctx["nav_tabs"] = nav_tabs(
         active, settings_service().get("ui.tabs"))
+    # [v2.2.1.6] the ☰ drawer's own six (the primary pages, fixed).
+    ctx["drawer_tabs"] = drawer_tabs(active)
     ctx.update(extra)
     return ctx
 

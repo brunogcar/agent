@@ -2208,10 +2208,21 @@ class TestV2113Digest:
         ]}
         d = homemod.HomeService._digest(snap)
         titles = [g["title"] for g in d["groups"]]
-        assert "Os maiores do dia" in titles
-        movers = next(g for g in d["groups"]
-                      if g["title"] == "Os maiores do dia")
-        assert [i["code"] for i in movers["items"]] == ["AAA1", "BBB2"]
+        # [v2.2.1.6] the user's ask — the TWO ENDS of the day: 3
+        # highest + 3 lowest, one group each (the old single group
+        # mixed both directions by ABSOLUTE move).
+        assert "Os maiores do dia — alta" in titles
+        assert "Os maiores do dia — baixa" in titles
+        movers_up = next(g for g in d["groups"]
+                         if g["title"] == "Os maiores do dia — alta")
+        movers_dn = next(g for g in d["groups"]
+                         if g["title"] == "Os maiores do dia — baixa")
+        assert [i["code"] for i in movers_up["items"]] == ["AAA1"]
+        assert [i["code"] for i in movers_dn["items"]] == ["BBB2"]
+        # a no-move (CCC3) never rides either end
+        codes = [i["code"] for g in d["groups"] for i in g["items"]
+                 if g["title"].startswith("Os maiores do dia")]
+        assert "CCC3" not in codes
 
 
 # ══════════════════════════════════════════════════════════════════════════

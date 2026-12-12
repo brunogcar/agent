@@ -4426,16 +4426,38 @@ class HomeService:
                 movers = [m for m in movers
                           if _digest_kind(m[2], _bdi_of(snap, m[2]))
                           in _kinds]
-                if movers[:3]:
+                # [v2.2.1.6] the user's ask — the TWO ENDS of the day:
+                # the old read showed only the 3 biggest ABSOLUTE moves
+                # (three gainers on a green day = half the story). The
+                # digest now carries BOTH the 3 HIGHEST (greatest
+                # positive variation) and the 3 LOWEST (greatest
+                # negative) — two groups, one per end, each with the
+                # same "variação vs fechamento anterior" note.
+                _ups = sorted((m for m in movers if m[1] > 0),
+                               key=lambda m: (-m[1], m[2]))[:3]
+                _downs = sorted((m for m in movers if m[1] < 0),
+                                key=lambda m: (m[1], m[2]))[:3]
+                if _ups:
                     groups.append({
-                        "flag": "📈", "title": "Os maiores do dia",
+                        "flag": "📈", "title": "Os maiores do dia — alta",
                         "note": "variação vs fechamento anterior",
                         "items": [{"code": tk,
                                    "kind": _digest_kind(
                                        tk, _bdi_of(snap, tk)),
                                    "value_br": fmt_pct(var),
                                    "due_br": ""}
-                                  for _a, var, tk in movers[:3]],
+                                  for _a, var, tk in _ups],
+                    })
+                if _downs:
+                    groups.append({
+                        "flag": "📉", "title": "Os maiores do dia — baixa",
+                        "note": "variação vs fechamento anterior",
+                        "items": [{"code": tk,
+                                   "kind": _digest_kind(
+                                       tk, _bdi_of(snap, tk)),
+                                   "value_br": fmt_pct(var),
+                                   "due_br": ""}
+                                  for _a, var, tk in _downs],
                     })
         except Exception:
             pass
