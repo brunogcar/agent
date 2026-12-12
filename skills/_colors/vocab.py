@@ -98,6 +98,10 @@ TICKER_SUFFIX_COLORS: dict[str, str] = {
     "6": "#be185d",    # PNB  — Preferencial Classe B      (rose)
     "11": "#0369a1",   # UNIT — Units / FIIs / ETFs        (sky)
     "BDR": "#ea580c",  # 31-39 — Brazilian Depositary Receipts (orange)
+    # [v2.2.1.9] the market-suffix LETTERS (the user's T/F rule) —
+    # TICKER_SUFFIX_LABELS carries their PT-BR tooltips.
+    "TERMO": "#b45309",   # amber-700 — T · a termo (EQUITY FORWARD)
+    "ODDLOT": "#f59e0b",  # amber-500 — F · mercado fracionário (odd lot)
 }
 
 # Ending → PT-BR label (tooltips on the ticker pills).
@@ -108,6 +112,46 @@ TICKER_SUFFIX_LABELS: dict[str, str] = {
     "6": "PNB — Preferencial Classe B",
     "11": "UNIT — Units / FIIs / ETFs",
     "BDR": "BDR — Brazilian Depositary Receipts",
+    # [v2.2.1.9] THE GLOBAL MARKET-SUFFIX LETTERS (the user's rule:
+    # "if it ends with T its termo, same for fractions if it ends
+    # with F its ODD LOT" — one hue per instrument KIND, the 3/4/11
+    # class under the letter never matters).
+    "TERMO": "T — Termo (EQUITY FORWARD — o contrato a termo da classe)",
+    "ODDLOT": "F — Fracionário (odd lot — o mercado fracionário da classe)",
+}
+
+# [v2.2.1.9] THE GLOBAL T/F LETTER RULES — the market-suffix letters
+# ride the ticker pill EVERYWHERE now (the user's ask: "apply this
+# color scheme to termo columns … apply those colors for global
+# ticker color schemes"): a root+digits+T symbol is a TERMO contract
+# (PETR4T) and a root+digits+F is the ODD-LOT (fracionário) listing
+# of the class (PETR4F). One hue per KIND — the user's report was
+# "all termo tickers have the same color, doesnt matter if its 3 or
+# 4 or whatever".
+TERMO_COLOR = "#b45309"       # amber-700 — T · a termo
+ODD_LOT_COLOR = "#f59e0b"     # amber-500 — F · mercado fracionário
+
+# The stock-future month shades (the user's ask: "you can add
+# different shades of lets say orange to current month, then next
+# and next, its always a set of current and + 1 and + 2 bases on the
+# letter on ticker") — d = the future's month vs the CURRENT month
+# (the month letter + YY digits on the ticker), d 0→3+ dark→light.
+FUT_MONTH_SHADES: list[str] = ["#9a3412", "#c2410c", "#ea580c",
+                               "#f97316"]
+
+# [v2.2.1.9] THE EXTRA-FAMILY SINGLE HUES (one color per family, the
+# user's ask: "column ticker, all that is receipts uses same color
+# for ticker, if its F just add a different shade and it surpasses
+# the rule F its ODD LOT") — the per-sub tables paint every ticker
+# with the family hue; the F variant (a different SHADE of the same
+# family) SURPASSES the global odd-lot rule (an odd-lot receipt reads
+# "an odd-lot receipt", not "an odd-lot share").
+FAMILY_TICKER_COLORS: dict[str, dict[str, str]] = {
+    "receipts":      {"base": "#0891b2", "f": "#155e75"},   # cyan
+    "rights":        {"base": "#9333ea", "f": "#6b21a8"},   # purple
+    "warrants":      {"base": "#db2777", "f": "#9d174d"},       # pink
+    "block_trading": {"base": "#475569", "f": "#334155"},   # slate
+    "termo":         {"base": TERMO_COLOR},                   # amber
 }
 
 # [v1.28.6 fix 1] BDR ticker endings run 31-39 (XPBR31 opened the range).
@@ -334,8 +378,15 @@ def ticker_suffix(ticker: Any) -> str:
 
     "PETR4" -> "4", "KLBN11" -> "11", "XPBR31" -> "BDR" (any 31-39
     ending is a BDR), "IBOV" -> "" (no ending -> fallback color).
+
+    [v2.2.1.9] THE MARKET-SUFFIX LETTERS join the key FIRST: a symbol
+    ending in T right after a digit is a TERMO contract (PETR4T) and
+    one ending in F is the class's ODD-LOT listing (PETR4F) — one hue
+    per KIND, whatever the 3/4/11 class under the letter is.
     """
     t = (ticker or "").strip().upper()
+    if len(t) >= 2 and t[-1] in ("T", "F") and t[-2].isdigit():
+        return "TERMO" if t[-1] == "T" else "ODDLOT"
     digits = ""
     for ch in reversed(t):
         if ch.isdigit():
@@ -416,6 +467,10 @@ def isin_type_color_known(isin: Any) -> "str | None":
 _FUT_SHAPE_V2 = re.compile(
     r"^[A-Z]{3,6}[A-Z][FGHJKMNQUVXZ]\d{2}$")
 
+# [v2.2.1.9] The month letters in calendar order (the shade walk's own
+# table — F=Jan … Z=Dec, the B3's own symbology).
+_FUT_MONTH_CODES = "FGHJKMNQUVXZ"
+
 
 def issuer_root_of(ticker: Any) -> str:
     """[v2.2.1.2] The ISSUER root of an instrument ticker — strips the
@@ -458,8 +513,15 @@ def ticker_suffix_color_known(ticker: Any) -> "str | None":
     ticker's numeric suffix is a KNOWN class (3=ON · 4=PN · 11=unit ·
     BDR 31-39 …); AZEV3 paints the ON hue, AZEV11 the unit hue, and a
     root without a known suffix answers None (the caller renders the
-    neutral text — never the whole-ticker hash rainbow)."""
+    neutral text — never the whole-ticker hash rainbow).
+
+    [v2.2.1.9] the T/F market letters are KNOWN kinds — PETR4T paints
+    the termo hue and PETR4F the odd-lot one (the "it ends with T its
+    termo / F its ODD LOT" global rule).
+    """
     key = ticker_suffix(ticker)
+    if key in ("TERMO", "ODDLOT"):
+        return TERMO_COLOR if key == "TERMO" else ODD_LOT_COLOR
     return TICKER_SUFFIX_COLORS.get(key) or None
 
 
@@ -519,6 +581,65 @@ def scty_ctgy_label(category: Any) -> str:
     return SCTY_CTGY_LABELS.get(v) or SCTY_CTGY_LABELS.get(v.upper(), "")
 
 
+def future_month_shade(ticker: Any,
+                       today: "tuple[int, int] | None" = None) -> "str | None":
+    """[v2.2.1.9] The stock-future MONTH SHADE — the user's rule: "all
+    that is future uses same color for ticker, you can add different
+    shades of lets say orange to current month, then next and next,
+    its always a set of current and + 1 and + 2 bases on the letter on
+    ticker". Parses the ROOT+class+MONTH+YY shape (the same
+    _FUT_SHAPE_V2 the issuer root rides), reads the month letter
+    (F G H J K M N Q U V X Z) + the 2-digit year, computes the month
+    distance vs TODAY (Brasília's clock — the market's own) and picks
+    the orange ramp: d=0 darkest → d=3+ lightest. None when the symbol
+    isn't a stock-future shape."""
+    t = str(ticker or "").strip().upper()
+    if not _FUT_SHAPE_V2.match(t):
+        return None
+    month = _FUT_MONTH_CODES.index(t[-3]) + 1
+    try:
+        year = 2000 + int(t[-2:])
+    except ValueError:
+        return None
+    if today is None:
+        # Brasília's clock (the market's own) — the stdlib zoneinfo read
+        # keeps the one-way rule (agent trees never import webui; the
+        # boundary suite pins it) and degrades to the host date.
+        try:
+            from datetime import datetime as _dt
+            from zoneinfo import ZoneInfo as _ZI
+            now = _dt.now(_ZI("America/Sao_Paulo"))
+        except Exception:
+            from datetime import date as _date
+            now = _date.today()
+        today = (now.year, now.month)
+    d = (year * 12 + month) - (today[0] * 12 + today[1])
+    if d < 0:
+        d = 0
+    return FUT_MONTH_SHADES[min(d, len(FUT_MONTH_SHADES) - 1)]
+
+
+def family_ticker_color(ticker: Any, family: str) -> "str | None":
+    """[v2.2.1.9] The EXTRA-FAMILY ticker hue — ONE color per family
+    (the user's per-sub rules: "column ticker, all that is receipts
+    uses same color for ticker" — receipts/rights/warrants/block
+    trading/termo), the F-variant (a different SHADE of the same
+    family) SURPASSING the global odd-lot rule, and the stock-futures'
+    own month-shade ramp. None when the family paints nothing (the
+    caller falls back to the regular scheme — e.g. after_hours'
+    3/4/11)."""
+    t = str(ticker or "").strip().upper()
+    if family == "stock_futures":
+        return future_month_shade(t)
+    spec = FAMILY_TICKER_COLORS.get(family)
+    if not spec:
+        return None
+    if (t.endswith("F") and len(t) >= 2 and t[-2].isdigit()
+            and spec.get("f")):
+        return spec["f"]
+    return spec.get("base")
+
+
 __all__ = [
     "CARGO_COLORS", "TIPO_COLORS", "ATIVO_COLORS",
     "TICKER_SUFFIX_COLORS", "TICKER_SUFFIX_LABELS",
@@ -532,4 +653,7 @@ __all__ = [
     "sgmt_name_color", "sgmt_name_label",
     "mkt_name_color", "mkt_name_label",
     "scty_ctgy_color", "scty_ctgy_label",
+    "TERMO_COLOR", "ODD_LOT_COLOR", "FUT_MONTH_SHADES",
+    "FAMILY_TICKER_COLORS", "future_month_shade",
+    "family_ticker_color", "ticker_suffix_color_known",
 ]

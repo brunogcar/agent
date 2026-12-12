@@ -90,6 +90,11 @@ from skills._colors.vocab import (
     scty_ctgy_color as _ctgy_color,
     sgmt_name_color as _sgmt_color,
     ticker_suffix_color_known as _suffix_color,
+    # [v2.2.1.9] THE FAMILY HUES — one color per Extra family (the
+    # user's per-sub rules: futures = the month-shade ramp of orange,
+    # receipts/rights/warrants/block = the family hue with the F
+    # variant surpassing the odd-lot rule, termo = the T hue).
+    family_ticker_color as _family_color,
 )
 
 # ── formatting (the ONE homes: ports for the compact BRL/int, _fmt for
@@ -529,6 +534,7 @@ class TickersService:
             try:
                 name_by_root: dict[str, str] = {}
                 mains_by_root: dict[str, list[str]] = {}
+                cls_vocab: dict[str, dict[str, str]] = {}
                 if conn is not None:
                     out["counts"].update(self._extra_src_counts())
                     # [v2.2.1.5] openai 3.1 — the SHARED map builders (the
@@ -537,8 +543,14 @@ class TickersService:
                     # other stale — one vocabulary now).
                     name_by_root = self._extra_name_map(conn)
                     mains_by_root = self._extra_mains_map(conn)
+                    # [v2.2.1.9] the CLASS VOCAB map — the termo table's
+                    # Categoria/Mercado columns read each class symbol's
+                    # own instruments row (PETR4T → PETR4's SctyCtgyNm/
+                    # MktNm; a termo symbol never rides the catalog).
+                    cls_vocab = self._extra_class_vocab(conn)
                 if meta["src"] == "derivatives":
-                    self._extra_termo_rows(out, name_by_root, mains_by_root)
+                    self._extra_termo_rows(out, name_by_root, mains_by_root,
+                                           cls_vocab)
                 else:
                     self._extra_after_hours_rows(out, name_by_root,
                                                 mains_by_root)
@@ -740,6 +752,7 @@ class TickersService:
                     "opt_style": d.get("OptnStyle") or "—",
                     "opt_type": d.get("OptnTp") or "—",
                     "isin": str(d.get("ISIN") or "").strip() or "—",
+                    "ctgy_color": _ctgy_color(d.get("SctyCtgyNm")),
                     # [v2.2.1.2] NEGOCIAÇÃO SPLIT (the user's ask: "split
                     # Negociação into start and end columns instead of
                     # both in negociação") — Início/Fim on their own, the
@@ -787,6 +800,13 @@ class TickersService:
                                               if str(d.get("ISIN") or
                                                      "").strip() else None),
                     "root_color": _root_color(tk),
+                    # [v2.2.1.9] THE FAMILY HUE — the user's per-sub
+                    # rules: futures paint the month-shade ramp of
+                    # orange, receipts/rights/warrants/block paint the
+                    # family hue (an F-suffixed symbol paints the F
+                    # VARIANT — the shade SURPASSES the global odd-lot
+                    # rule); None → the renderer keeps the root hue.
+                    "ticker_color": _family_color(tk, sub_id),
                     "mains": mains,
                     # the price-range palette on the MAIN price (the
                     # same {pill, text, range} the Ações Última rides)
@@ -881,6 +901,39 @@ class TickersService:
             return {}
         return m
 
+    @staticmethod
+    def _extra_class_vocab(conn) -> dict[str, dict[str, str]]:
+        """[v2.2.1.9] class symbol → its instruments-row vocabulary
+        (SctyCtgyNm/MktNm + the vocab palette colors) — the termo
+        table's Categoria/Mercado columns read each CLASS's own catalog
+        row (PETR4T → PETR4), since a termo symbol never rides the
+        instruments catalog itself."""
+        try:
+            avail = {r[1] for r in conn.execute(
+                "PRAGMA table_info(instruments)").fetchall()}
+            if "SctyCtgyNm" not in avail and "MktNm" not in avail:
+                return {}
+            m: dict[str, dict[str, str]] = {}
+            for r in conn.execute(
+                "SELECT TckrSymb, SctyCtgyNm, MktNm FROM instruments"
+                " GROUP BY TckrSymb, SctyCtgyNm, MktNm"
+            ).fetchall():
+                tk = str(r[0] or "").strip().upper()
+                if not tk:
+                    continue
+                ctgy = str(r[1] or "").strip()
+                mkt = str(r[2] or "").strip()
+                if tk not in m and (ctgy or mkt):
+                    m[tk] = {
+                        "ctgy": ctgy or "—",
+                        "ctgy_color": _ctgy_color(ctgy) if ctgy else "",
+                        "mkt": mkt or "—",
+                        "mkt_color": _mkt_color(mkt) if mkt else "",
+                    }
+            return m
+        except Exception:
+            return {}
+
     @classmethod
     def _extra_src_counts(cls) -> dict[str, int]:
         """The termo/after_hours pill counts — the latest session's
@@ -943,7 +996,8 @@ class TickersService:
 
     def _extra_termo_rows(self, out: dict[str, Any],
                           name_by_root: dict[str, str],
-                          mains_by_root: dict[str, list[str]]) -> None:
+                          mains_by_root: dict[str, list[str]],
+                          cls_vocab: dict[str, dict[str, str]] | None = None) -> None:
         """🧮 Termo — the MARKET-WIDE EQUITY FORWARD book, latest session
         (derivatives.db — the same source the company Extra's Termo
         subtab reads; here one row per class symbol, market-wide).
@@ -952,12 +1006,24 @@ class TickersService:
         like the other extras" — the Tickers Extra family's own 🧮
         Termo sub. Rows carry BOTH the raw numbers (the client's sort)
         and the formatted strings (the payload's own *_br convention).
+
+        [v2.2.1.9] THE VOCABULARY COLUMNS (the user's ask: "also add
+        Segmento - categoria - mercado - columns"): derivatives.db
+        owns the SEGMENTO (SgmtNm — EQUITY FORWARD/FORWARD); the
+        categoria/mercado come from the class symbol's own instruments
+        row (PETR4T reads PETR4's SctyCtgyNm/MktNm — a termo symbol
+        never rides InstrumentsConsolidated, its CLASS does). The
+        ticker pill wears the global T-termo hue (the user's rule:
+        "all termo tickers have the same color, doesnt matter if its 3
+        or 4 or whatever").
         """
+        from skills._colors.vocab import TERMO_COLOR
         from webui.services.extra import _br_float, _norm_root, _root_color
         out["src_note"] = ("Fonte derivatives.db (B3 API — "
                            "DerivativesOpenPosition, segmento EQUITY "
                            "FORWARD) — a mesma fonte da aba Termo da "
                            "página da empresa.")
+        cls_vocab = cls_vocab or {}
         conn = self._src_connect("derivatives")
         if conn is None:
             out["db_missing"] = True
@@ -973,7 +1039,7 @@ class TickersService:
             out["session_br"] = _fmt_date(latest)
             rows: list[dict[str, Any]] = []
             for r in conn.execute(
-                "SELECT TckrSymb, RptDt, OpnIntrst, CurQty, FwdPric"
+                "SELECT TckrSymb, RptDt, SgmtNm, OpnIntrst, CurQty, FwdPric"
                 " FROM derivatives"
                 " WHERE (SgmtNm = 'EQUITY FORWARD' OR SgmtNm = 'FORWARD')"
                 " AND RptDt = ?"
@@ -987,11 +1053,16 @@ class TickersService:
                 # whose symbol doesn't end in T never rides the read.
                 cls = sym[:-1] if sym.endswith("T") else sym
                 root = _norm_root(cls)
-                oi = _br_float(r[2]) or 0.0
-                qty = _br_float(r[3]) or 0.0
-                val = _br_float(r[4])
+                # [v2.2.1.9] the vocabulary columns — the termo's own
+                # SgmtNm + the CLASS's instruments row (categoria /
+                # mercado) when the catalog carries it.
+                cv = cls_vocab.get(cls) or {}
+                oi = _br_float(r[3]) or 0.0
+                qty = _br_float(r[4]) or 0.0
+                val = _br_float(r[5])
                 per = ((val / qty) if (val is not None and qty > 0)
                        else None)
+                sgmt = str(r[2] or "").strip()
                 rows.append({
                     "ticker": sym, "cls": cls, "root": root,
                     "name": name_by_root.get(root, ""),
@@ -1003,7 +1074,16 @@ class TickersService:
                     "per_br": (_fmt_num(per, decimals=2)
                                if per is not None else "—"),
                     "root_color": _root_color(sym),
+                    # the user's rule — ONE hue for every termo ticker
+                    # (T — the 3/4/11 class under it never matters).
+                    "ticker_color": TERMO_COLOR,
                     "cls_color": _suffix_color(cls),
+                    "sgmt": sgmt or "—",
+                    "sgmt_color": _sgmt_color(sgmt),
+                    "ctgy": cv.get("ctgy", "—"),
+                    "ctgy_color": (cv.get("ctgy_color") or ""),
+                    "mkt": cv.get("mkt", "—"),
+                    "mkt_color": (cv.get("mkt_color") or ""),
                 })
             rows.sort(key=lambda d: (-(d["val"] or 0.0), d["ticker"]))
             out["rows"] = rows
@@ -1081,6 +1161,14 @@ class TickersService:
                     "vol_br": (_fmt_num(vol, decimals=2)
                                if vol is not None else "—"),
                     "root_color": _root_color(t),
+                    # [v2.2.1.9] the REGULAR scheme (the user's ask:
+                    # "apply regular color schme for tickers, its just
+                    # a random rainbow at the moment, apply colors if
+                    # its 3,4 unit, bdr, fii, etc") — the class suffix
+                    # paints the same 3/4/11/31-39 palette everywhere
+                    # else rides; the renderer prefers it over the
+                    # root hue (None → neutral, never the rainbow).
+                    "suffix_color": _suffix_color(t),
                     "last_pill": _pill(last),
                 })
             rows.sort(key=lambda d: (-(d["vol"] or 0.0), d["ticker"]))

@@ -115,6 +115,12 @@ from skills._colors.vocab import (
     mkt_name_color as _mkt_color,
     sgmt_name_color as _sgmt_color,
     ticker_suffix_color_known as _suffix_color,
+    # [v2.2.1.9] the per-family hues (the T termo rule + the user's
+    # per-sub colors — futures month-shade orange, receipts/rights/
+    # warrants/block single hues with the F variant surpassing the
+    # odd-lot rule).
+    family_ticker_color as _family_color,
+    TERMO_COLOR as _TERMO_COLOR,
 )
 
 
@@ -829,9 +835,15 @@ class ExtraService:
                 # [v2.2.1.2] the ticker pill keys the ISSUER ROOT (one
                 # hue per family — ABEVOQ26 and ABEV3 read as AMBEV;
                 # the whole-ticker hash painted a rainbow before).
-                _pill(tk, _root_color(tk),
-                      "O emissor deste instrumento (a família "
-                      f"{_norm_root(tk)} pinta a cor)."),
+                # [v2.2.1.9] THE FAMILY HUE FIRST (the user's per-sub
+                # rules: the futures paint the month-shade orange ramp,
+                # the receipts/rights/warrants/block paint the family
+                # hue — the F variant surpasses the odd-lot rule); the
+                # issuer root stays the fallback.
+                _pill(tk, _family_color(tk, bucket_id) or _root_color(tk),
+                      "A família do instrumento pinta a cor (a regra "
+                      "própria da categoria — a rampa de meses nos "
+                      "futures, a cor única da família no resto)."),
                 str(r.get("SctyCtgyNm") or "—"),
                 _pill(str(r.get("SgmtNm") or "—"),
                       _sgmt_color(r.get("SgmtNm")),
@@ -1439,9 +1451,14 @@ class ExtraService:
             r = latest_by_sym[sym]
             cls = sym[:-1] if sym.endswith("T") else sym
             snap_rows.append([
-                _pill(sym, _root_color(sym),
+                # [v2.2.1.9] ONE hue for every termo ticker (the user's
+                # rule: "all termo tickers have the same color, doesnt
+                # matter if its 3 or 4 or whatever, if it ends with T
+                # its termo") — the T global rule, not the issuer root.
+                _pill(sym, _TERMO_COLOR,
                       "O contrato a termo da classe " + cls +
-                      " (a família " + root + " pinta a cor)."),
+                      " — toda a família do termo partilha a mesma cor "
+                      "(a regra do T)."),
                 _pill(cls, _suffix_color(cls),
                       "A classe-objeto (ON/PN/UNIT — a paleta por sufixo "
                       "pinta quando é conhecida)."),
@@ -1466,9 +1483,11 @@ class ExtraService:
         for sym in sorted(rows_by_sym):
             for r in rows_by_sym[sym]:
                 hist_rows.append([
-                    _pill(sym, _root_color(sym),
-                          "O contrato a termo (a família " + root +
-                          " pinta a cor)."),
+                    # [v2.2.1.9] the T rule here too — one hue for
+                    # every termo ticker on the history table.
+                    _pill(sym, _TERMO_COLOR,
+                          "O contrato a termo — toda a família do termo "
+                          "partilha a mesma cor (a regra do T)."),
                     {"text": _iso2br(r["d"]),
                      "tooltip": "O pregão da leitura (RptDt)."},
                     _fmt_num(r["oi"], decimals=0),

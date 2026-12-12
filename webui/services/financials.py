@@ -215,6 +215,16 @@ class FinancialsService:
     # flight fix killed for the synchronous path, in bg form).
     _SWR_INFLIGHT: set[str] = set()
     _SWR_INFLIGHT_GUARD = threading.Lock()
+    # [v2.2.1.9] THE FAILURE REGISTRY — the cold-miss kick (below)
+    # answers an immediate {building: true} and the client polls; a
+    # build that FAILS in the background would leave the poller
+    # spinning forever. The bg thread records the failure (its message
+    # + the monotonic ts); the next poll reads a FRESH failure as the
+    # pane's own _error (the client stops polling with an honest
+    # retry) and a NEW kick clears the marker.
+    _SWR_FAILED: dict[str, tuple[float, str]] = {}
+    _SWR_FAILED_GUARD = threading.Lock()
+    _SWR_FAILED_TTL_S = 600.0
     # [v2.2.1.8] A stale row older than this serves the build
     # synchronously instead (3 days: a "reloading from yesterday"
     # that quietly serves week-old numbers reads like a bug, not a
@@ -395,8 +405,13 @@ class FinancialsService:
                    - _dt.fromisoformat(str(row.get("computed_at")))).total_seconds()
         except Exception:
             age = None
-        if age is None or age > self._SWR_MAX_AGE_S:
-            _age_txt = "?" if age is None else f"{age / 3600:.1f}h"
+        # [v2.2.1.9] openai 6 — A NEGATIVE AGE (a computed_at in the
+        # future — a corrupt clock or a malformed timestamp) must not
+        # qualify as "fresh forever"; the honest degrade is the
+        # synchronous build, exactly like an unreadable age.
+        if age is None or age < 0 or age > self._SWR_MAX_AGE_S:
+            _age_txt = ("?" if age is None else
+                        ("futuro" if age < 0 else f"{age / 3600:.1f}h"))
             print(f"[webui] financials.overview({tk},{view}) payload "
                   f"cache miss (fp moved, row age {_age_txt} — too "
                   f"old for SWR) — building", file=sys.stderr)
@@ -442,12 +457,30 @@ class FinancialsService:
         row — storing under the captured fp would REPLACE it with an
         older-fingerprinted row and force another full rebuild on the
         next visit). The re-check, the build and the store all read the
-        CURRENT fingerprint for the view."""
+        CURRENT fingerprint for the view.
+
+        [v2.2.1.9] openai 2 — THE POST-BUILD RE-CHECK: a sync can land
+        DURING the build itself (minutes-long walks); a payload built
+        from a mid-sync source snapshot is a mixed generation — storing
+        it under the build's starting fp would serve mixed data until
+        the next sync moves the fp again. The fingerprint re-resolves
+        AFTER the build too; a MOVED fp skips the store (the next visit
+        rebuilds clean) and says so in the log.
+        """
+        import time as _time
         guard_key = f"{ns}|{tk}"
         with self._SWR_INFLIGHT_GUARD:
             if guard_key in self._SWR_INFLIGHT:
                 return
             self._SWR_INFLIGHT.add(guard_key)
+        # a NEW kick clears any stale failure marker (this build gets
+        # to fail on its own — see _SWR_FAILED)
+        with self._SWR_FAILED_GUARD:
+            self._SWR_FAILED.pop(guard_key, None)
+
+        def _fail(msg: str) -> None:
+            with self._SWR_FAILED_GUARD:
+                self._SWR_FAILED[guard_key] = (_time.monotonic(), msg)
 
         def _bg() -> None:
             try:
@@ -464,12 +497,37 @@ class FinancialsService:
                         if fresh is not None:
                             return    # landed while we waited
                     result = self._build_overview(tk, view=view)
-                    if fp_now and "_error" not in result:
-                        try:
-                            from data_sources import _cache as _dc
-                            _dc.set_webui_payload(ns, tk, fp_now, result)
-                        except Exception:
-                            pass
+                    if "_error" in result:
+                        _fail(str(result.get("_error") or
+                                  "build errored"))
+                        return
+                    if not fp_now:
+                        return    # cache skipped — nothing to store
+                    # [v2.2.1.9] the POST-BUILD re-check — the
+                    # fingerprint the build STARTED under may have
+                    # moved while the walk ran (a mid-build sync mixes
+                    # generations); a moved fp SKIPS the store (a
+                    # mixed payload must not shadow a clean rebuild).
+                    fp_after = self._resolve_fp(tk, view)
+                    if fp_after != fp_now:
+                        # NOT a failure marker: the poller's NEXT kick
+                        # rebuilds clean under the new fp automatically
+                        # (the self-healing path — a marker would stop
+                        # the poll and wait for a manual retry).
+                        print(f"[webui] financials.overview({tk},{view}) "
+                              f"bg rebuild DISCARDED (fp moved during "
+                              f"the build — the next kick rebuilds "
+                              f"clean)", file=sys.stderr)
+                        return
+                    try:
+                        from data_sources import _cache as _dc
+                        _dc.set_webui_payload(ns, tk, fp_now, result)
+                    except Exception:
+                        pass
+            except Exception as e:
+                # the poller reads this as the pane's own error (see
+                # the cold-miss path in overview())
+                _fail(str(e) or "build crashed")
             finally:
                 with self._SWR_INFLIGHT_GUARD:
                     self._SWR_INFLIGHT.discard(guard_key)
@@ -483,6 +541,29 @@ class FinancialsService:
         except Exception:
             with self._SWR_INFLIGHT_GUARD:
                 self._SWR_INFLIGHT.discard(guard_key)
+
+    @classmethod
+    def _swr_failure(cls, ns: str, tk: str) -> str | None:
+        """[v2.2.1.9] A FRESH background-build failure for this
+        (namespace, ticker), if any — the cold-miss poller surfaces it
+        as the pane's own _error (None when the last build landed, or
+        its failure is older than the TTL).
+
+        CONSUME-ON-READ: the marker pops when read — the pane that
+        sees the _error stops polling and shows its RETRY button, and
+        the retry's next load re-kicks a build (the kick clears the
+        marker anyway). Without the pop, a fresh failure would answer
+        _error for the whole TTL — the retry button would look broken
+        for 10 minutes."""
+        import time as _time
+        with cls._SWR_FAILED_GUARD:
+            hit = cls._SWR_FAILED.pop(f"{ns}|{tk}", None)
+        if not hit:
+            return None
+        ts, msg = hit
+        if (_time.monotonic() - ts) > cls._SWR_FAILED_TTL_S:
+            return None
+        return msg or "o cálculo falhou"
 
     def overview(self, ticker: str, view: str = "full") -> dict[str, Any]:
         """Overview data — TTM + annual + quarterly summaries + risk metrics.
@@ -512,7 +593,13 @@ class FinancialsService:
           - Red Flags (server-side accounting consistency checks)
         """
         tk = ticker.upper()
-        view = view if view in self._OVERVIEW_VIEWS else "full"
+        # [v2.2.1.9] deepseek 4 — an UNKNOWN view reads MAIN now (the
+        # old fallback was full: a client typo (?view=risk) paid the
+        # whole one-payload 3-minute walk; the dedicated route gates
+        # its own views, and nothing in the client asks full anymore —
+        # the generic /sections/ adapter registers financials:overview
+        # generic=False, so no external consumer rides the default).
+        view = view if view in self._OVERVIEW_VIEWS else "main"
         ns = {"full": self._NS_OVERVIEW, "main": self._NS_OVERVIEW_MAIN,
               "trajetoria": self._NS_OVERVIEW_TRAJ,
               "risco": self._NS_OVERVIEW_RISCO}[view]
@@ -553,6 +640,33 @@ class FinancialsService:
             stale = self._swr_serve(ns, tk, view, fp)
             if stale is not None:
                 return stale
+            # [v2.2.1.9] THE COLD-MISS KICK — the user's "AXIA3 still
+            # taking long to load, almost always fails on first try":
+            # the FIRST-EVER visit used to build synchronously — a
+            # minutes-long HTTP request that the browser/proxy gave
+            # up on, and the retry then hit the just-landed row (the
+            # reported exactly-fails-once pattern). The SCOPED views
+            # now answer an immediate {building: true} + the SAME
+            # background kick the SWR rides (the client shows its
+            # building state and polls — short requests, honest
+            # feedback, no long-lived connection to drop). The legacy
+            # ``full`` view keeps the synchronous contract (nothing in
+            # the client asks it; an external consumer still gets the
+            # one-payload answer).
+            if view != "full":
+                fail = self._swr_failure(ns, tk)
+                if fail:
+                    print(f"[webui] financials.overview({tk},{view}) "
+                          f"bg build FAILED — surfacing the error",
+                          file=sys.stderr)
+                    return {"ticker": tk, "_error":
+                            f"O cálculo falhou: {fail}"}
+                print(f"[webui] financials.overview({tk},{view}) cold "
+                      f"miss — answering building:true + kicking the bg "
+                      f"rebuild", file=sys.stderr)
+                self._swr_kick(ns, tk, view, fp)
+                return {"ticker": tk, "view": view, "building": True,
+                        "cache_note": None}
 
         # [WebUI v2.2.1.4] single-flight — see _BUILD_LOCKS. Late
         # arrivals re-check the payload cache once the builder's
@@ -577,14 +691,32 @@ class FinancialsService:
                 stale = self._swr_serve(ns, tk, view, fp)
                 if stale is not None:
                     return stale
+                # (the scoped views answer building:true BEFORE the
+                # lock — see the cold-miss kick above; only a ``full``
+                # view or an unresolved fingerprint reaches this lock,
+                # and both build synchronously.)
             result = self._build_overview(tk, view=view)
 
             if fp and "_error" not in result:
-                try:
-                    from data_sources import _cache as _dc
-                    _dc.set_webui_payload(ns, tk, fp, result)
-                except Exception:
-                    pass
+                # [v2.2.1.9] openai 2 — THE POST-BUILD RE-CHECK (the
+                # synchronous twin of the bg path): a sync that landed
+                # DURING the walk mixed the generations; storing the
+                # mixed payload under the starting fp would serve it
+                # until the NEXT sync. A moved fp skips the store (the
+                # user still gets this build's answer — the next visit
+                # rebuilds clean).
+                fp_after = self._resolve_fp(tk, view)
+                if fp_after == fp:
+                    try:
+                        from data_sources import _cache as _dc
+                        _dc.set_webui_payload(ns, tk, fp, result)
+                    except Exception:
+                        pass
+                else:
+                    print(f"[webui] financials.overview({tk},{view}) "
+                          f"build NOT stored (fp moved during the build "
+                          f"— the next visit rebuilds clean)",
+                          file=sys.stderr)
         # [v2.2.1.7] THE BUILD TIMING LINE — one line per build (the
         # user's 180s loads become diagnosable from the server log:
         # which view, which ticker, how long the build took; a cached

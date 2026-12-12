@@ -247,6 +247,102 @@ def test_fin_overview_no_fingerprint_skips_cache(tmp_path, monkeypatch):
     assert calls["n"] == 2                 # never cached
 
 
+def test_fin_overview_cold_miss_answers_building(tmp_path, monkeypatch):
+    """[v2.2.1.9] THE COLD-MISS KICK (the user's "AXIA3 almost always
+    fails on first try"): a scoped view with a resolved fingerprint and
+    NO row answers an immediate {building: true} and builds in the
+    BACKGROUND — the next call reads the landed row. A background
+    FAILURE surfaces as the pane's own _error (consume-on-read: the
+    retry's next call re-kicks a build)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.financials import FinancialsService
+
+    calls = {"n": 0, "fail": False}
+
+    def fake_build(self, tk, view="full"):
+        calls["n"] += 1
+        if calls["fail"]:
+            return {"ticker": tk, "_error": "boom"}
+        return {"ticker": tk, "status": "ok", "ttm": None}
+
+    monkeypatch.setattr(FinancialsService, "_build_overview", fake_build)
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-A"))
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: "fp-A"))
+    svc = FinancialsService()
+    # the COLD first call — building:true, no synchronous build
+    r = svc.overview("PETR4", view="main")
+    assert r["building"] is True
+    assert "ticker" in r
+    _swr_wait_idle(FinancialsService)
+    assert calls["n"] == 1                 # the bg build ran once
+    # the NEXT call reads the landed row (a HIT, not another building)
+    r2 = svc.overview("PETR4", view="main")
+    assert "building" not in r2
+    assert r2["status"] == "ok"
+    assert "Pré-calculado" in r2["cache_note"]
+
+    # the FAILURE path — a fresh marker surfaces as _error once, and
+    # the retry (the next call) re-kicks a build. A FRESH ticker (no
+    # row at all — the pure cold-miss path; PETR4 above has its fp-A
+    # row, and a fresh-ticker miss must not ride the SWR stale serve)
+    svc2 = FinancialsService()
+    calls["fail"] = True
+    r3 = svc2.overview("VALE3", view="main")
+    assert r3["building"] is True
+    _swr_wait_idle(FinancialsService)
+    # the marker surfaces as the pane's own error (consume-on-read)
+    r4 = svc2.overview("VALE3", view="main")
+    assert "_error" in r4 and "boom" in r4["_error"]
+    # …and the NEXT call is free to re-kick (no stale _error forever)
+    calls["fail"] = False
+    r5 = svc2.overview("VALE3", view="main")
+    assert r5["building"] is True
+    _swr_wait_idle(FinancialsService)
+
+
+def test_fin_overview_sync_post_build_fp_check(tmp_path, monkeypatch):
+    """[v2.2.1.9] openai 2 — THE POST-BUILD RE-CHECK: a fingerprint
+    that MOVES during the build skips the store (the mixed-generation
+    payload must not shadow a clean rebuild); the caller still gets
+    the answer."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from data_sources import _cache as _dc
+    from webui.services.financials import FinancialsService
+
+    calls = {"n": 0}
+    fps = {"now": "fp-A"}
+
+    def fake_build(self, tk, view="full"):
+        calls["n"] += 1
+        # the sync lands MID-BUILD — the fingerprint moves under us
+        fps["now"] = "fp-B"
+        return {"ticker": tk, "status": "ok", "ttm": None}
+
+    monkeypatch.setattr(FinancialsService, "_build_overview", fake_build)
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: fps["now"]))
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: fps["now"]))
+    svc = FinancialsService()
+    r = svc.overview("PETR4", view="full")   # full — synchronous path
+    assert calls["n"] == 1
+    assert r["status"] == "ok"               # the caller still has it
+    # …but nothing landed (the fp moved during the build)
+    with _dc._lock:
+        conn = _dc.connect(read_only=False)
+        try:
+            n = conn.execute(
+                "SELECT COUNT(*) FROM webui_payloads WHERE key = 'PETR4'"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+    assert n == 0
+
+
 def test_fin_statements_payload_cache(tmp_path, monkeypatch):
     from core.config import cfg
     monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
@@ -2612,15 +2708,24 @@ class TestTheV2215ScopedViews:
                             fake_build)
         monkeypatch.setattr(FinancialsService, "_fingerprint",
                             staticmethod(lambda tk: None))
+        # [v2.2.1.9] the MAIN view caches on the statements-only
+        # fingerprint (_resolve_fp's own rule) — patch it too, or the
+        # cold-miss kick answers building:true and never builds here
+        monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                            staticmethod(lambda tk: None))
         svc = FinancialsService()
-        # the unknown view answers the FULL payload (the legacy contract)
+        # [v2.2.1.9] the unknown view answers MAIN (deepseek 4 — a
+        # client typo no longer pays the whole one-payload walk; nothing
+        # in the client asks full, and the generic /sections/ adapter
+        # registers financials:overview generic=False)
         assert svc.overview("PETR4", view="bogus")["ticker"] == "PETR4"
-        assert calls == {"full": "PETR4"}
-        # each known view routes to its own build
+        assert calls == {"main": "PETR4"}
+        # each known view routes to its own build (the full view's
+        # caller would add it — the fallback above owns the typo case)
         svc.overview("PETR4", view="main")
         svc.overview("PETR4", view="trajetoria")
         svc.overview("PETR4", view="risco")
-        assert set(calls) == {"full", "main", "trajetoria", "risco"}
+        assert set(calls) == {"main", "trajetoria", "risco"}
 
     def test_the_section_fence_truth_table(self):
         """The truth table itself — a missing section NEVER rides a

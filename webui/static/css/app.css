@@ -241,42 +241,11 @@ a:hover { text-decoration: underline; }
   font-size: 10px; font-weight: 700; text-transform: uppercase;
   letter-spacing: 0.5px; color: var(--color-text-sec);
 }
-.theme-switcher, .lang-switcher { position: relative; }
-
-/* ── MAIN TAB BAR (the SD.Next tab-nav — the primary navigation) ──
-   Active tab: brand color + the underline merging into the header's
-   border (margin-bottom: -1px). Horizontal scroll on narrow screens
-   (their tabs scroll the same way). */
-.main-tabs {
-  display: flex;
-  gap: var(--space-1);
-  padding: 0 var(--space-4);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.main-tabs::-webkit-scrollbar { display: none; }
-.main-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: var(--space-2) var(--space-3);
-  color: var(--color-text-sec);
-  text-decoration: none;
-  font-size: 13px;
-  white-space: nowrap;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  transition: background 0.15s, color 0.15s;
-}
-.main-tab .icon { font-size: 14px; }
-.main-tab:hover { color: var(--color-text); background: var(--color-brand-dim); text-decoration: none; }
-.main-tab:focus-visible { outline: 2px solid var(--color-brand); outline-offset: -2px; }
-.main-tab.active {
-  color: var(--color-brand);
-  font-weight: 600;
-  border-bottom-color: var(--color-brand);
-}
+/* [v2.2.1.9] THE RETIRED-NAV REMNANTS LEFT (openai 1.6/1.7 #8): the
+   .theme-switcher/.lang-switcher (the topbar's own switchers — now
+   ⚙️ Configurações → 🛠️ Global → Interface) and the whole
+   .main-tabs/.main-tab bar (the v2.2.1.7 retirement — the ☰ drawer
+   is the nav) are gone; nothing rendered them. */
 
 /* ── Content area ── */
 .content { flex: 1; padding: var(--space-5); overflow-y: auto; }
@@ -368,7 +337,6 @@ a:hover { text-decoration: underline; }
   .topbar { flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-3); }
   .topbar-brand .brand-title { display: none; }
   .search-box { order: 3; min-width: 100%; max-width: none; }
-  .main-tabs { padding: 0 var(--space-2); }
   .content { padding: var(--space-3); }
   .drawer-toggle-label { display: none; }
 }
@@ -1115,6 +1083,42 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   padding: var(--space-4);
   font-size: 12px;
   color: var(--color-text-sec);
+}
+/* [v2.2.1.9] THE COMPACT ALERT FAMILY — the ⚠️ Alertas de preço and
+   🌐 Alertas de mercado widgets' own row shape (the user's ask: "they
+   should with 1 entrie fit a 2 column, 2 line with readable info,
+   adjustments" — the old fixed 4-column grid + nowrap due text
+   overflowed BOTH axes on a lone entry: a side scrollbar from the
+   never-wrapping condition, a bottom one from the tall row). TWO
+   lines per row: flag + ticker + value on the first, the condition
+   wrapping under it; the due text wraps anywhere, never scrolls. */
+.home-alert-compact .home-alert-item {
+  display: grid;
+  grid-template-columns: 22px minmax(44px, auto) minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  align-items: center;
+  padding: 7px var(--space-3);
+}
+.home-alert-compact .home-alert-item .alert-code {
+  font-size: 12.5px;
+}
+.home-alert-compact .home-alert-item .alert-val {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.home-alert-compact .home-alert-item .alert-due {
+  grid-column: 2 / -1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.25;
+  font-size: 11.5px;
+}
+.home-alert-compact .home-alert-item > span:first-child {
+  font-size: 13px;
+  align-self: start;
+  line-height: 1.3;
 }
 /* [v2.1.7] THE BODY SCROLLS (the user's ask: "we will need a vertical
    scroll for when the number of items exceeds the limits of itens that
@@ -3409,19 +3413,27 @@ a.subtab-btn.active .tk-extra-count {
    controls (the 🌐 rules editor's chips + selects) squeezed the
    label to one-word-per-line (the user's "text is all messed"
    report). The column shape gives the label the full width (the
-   help text wraps like a paragraph) and lets the controls wrap. */
-#sp-settings-root .setting-row {
+   help text wraps like a paragraph) and lets the controls wrap.
+   [v2.2.1.9] THE 🌐 MARKET TAB JOINS (the user's report: the Alertas
+   de mercado help text "is messed, basicly, one word per line" —
+   the market tab's own body never got the stacking rule; the same
+   .setting-row shape lives in #sp-market-body). */
+#sp-settings-root .setting-row,
+#sp-market-body .setting-row {
   flex-direction: column;
   align-items: stretch;
   gap: var(--space-2);
 }
-#sp-settings-root .setting-control {
+#sp-settings-root .setting-control,
+#sp-market-body .setting-control {
   width: 100%;
   flex-wrap: wrap;
   min-height: 0;
 }
-#sp-settings-root .rules-editor { max-width: none; }
-#sp-settings-root .rules-add .set-select { max-width: 100%; }
+#sp-settings-root .rules-editor,
+#sp-market-body .rules-editor { max-width: none; }
+#sp-settings-root .rules-add .set-select,
+#sp-market-body .rules-add .set-select { max-width: 100%; }
 
 /* the lazy-boot retry button (the sync/diag/global error views) */
 .sp-retry-btn { margin-top: var(--space-2); }
@@ -5022,6 +5034,26 @@ a .v-pill { text-decoration: none; }
   color: var(--color-text-sec);
 }
 .fin-cache-note .fin-cache-bolt { color: #0d9488; font-weight: 700; }
+/* [v2.2.1.9] THE BUILDING PANE — the cold-miss kick's client half
+   (the first-ever financeiro visit answers building:true + polls):
+   the honest "calculando…" card the three financeiro loaders paint
+   while the background build runs. */
+.fin-building {
+  display: flex; flex-direction: column; gap: var(--space-2);
+  padding: var(--space-6) var(--space-5);
+  background: var(--color-bg-card);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-lg);
+  max-width: 640px;
+  animation: fin-building-pulse 2s ease-in-out infinite;
+}
+@keyframes fin-building-pulse {
+  0%, 100% { border-color: var(--color-border); }
+  50% { border-color: var(--color-brand); }
+}
+.fin-building-title { font-weight: 700; font-size: 14px; }
+.fin-building .muted { font-size: 12.5px; line-height: 1.5; }
+.fin-building-note { font-size: 11px; opacity: 0.85; }
 
 /* ═══ [WebUI v1.27] Ferramentas — Comparação ═════════════════════════════
    The first tool of the new Ferramentas main tab: the online-shop

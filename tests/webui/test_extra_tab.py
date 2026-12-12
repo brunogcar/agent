@@ -418,18 +418,26 @@ class TestTheExtraRealDataPass(unittest.TestCase):
         """The Tickers Extra table's headers align with their data
         (th-num over val-val — the user's 'headers are not alighed'
         report) and the v2.2.1.2 compact pass rides: the Início/Fim
-        split (the user's 'split Negociação into start and end
-        columns'), the sortable headers, the with-quote filter and
-        the MAIN-ticker links."""
-        # [v2.2.1.2] the headers ride ONE name array — the th-num/
-        # val-sortable classes paint by index, Negociação split into
-        # Início/Fim
-        self.assertIn("'Tipo', 'Estilo', 'ISIN', 'Segmento', 'Mercado', 'Início', 'Fim',",
+        split, the sortable headers, the with-quote filter and the
+        MAIN-ticker links. [v2.2.1.9] the PER-SUB column set (the
+        user's removals: futures drop Exercício/Tipo/Estilo,
+        receipts/warrants/block drop Exercício/Vencimento/Tipo/
+        Estilo, rights keep the full read) + the CATEGORIA column
+        between Segmento and Mercado."""
+        # [v2.2.1.9] the per-sub middle columns (the removal asks)
+        self.assertIn("var _TK_MIDS = {", self.JS)
+        self.assertIn("stock_futures: ['underlying', 'expiry'],", self.JS)
+        self.assertIn("receipts: ['underlying'],", self.JS)
+        self.assertIn("rights: ['underlying', 'exercise', 'expiry',",
+                      self.JS)
+        self.assertIn("block_trading: ['underlying']", self.JS)
+        # the shared tail — CATEGORIA sits between Segmento and Mercado
+        self.assertIn("'ISIN', 'Segmento', 'Categoria', 'Mercado', 'Início', 'Fim',",
                       self.JS)
         self.assertIn("r.trading_start", self.JS)
         self.assertIn("r.trading_end", self.JS)
         # sortable (initValTableSort's own classes on every header)
-        self.assertIn("'val-sortable\">' + valEsc(c)", self.JS)
+        self.assertIn("'<th class=\"val-sortable\">' + valEsc(c)", self.JS)
         # the with-quote filter + its toggle
         self.assertIn("r.has_own_quote", self.JS)
         self.assertIn("data-tkextra-toggle", self.JS)
@@ -437,6 +445,45 @@ class TestTheExtraRealDataPass(unittest.TestCase):
         self.assertIn("tk-extra-mains", self.JS)
         self.assertIn("var mains = r.mains || [];", self.JS)
         self.assertIn("encodeURIComponent(mains[0])", self.JS)
+
+    def test_the_v2219_family_colors_and_termo_columns(self):
+        """[v2.2.1.9] THE FAMILY HUES — the user's per-sub rules: the
+        ticker pill paints the family color (the futures' month-shade
+        orange ramp, the receipts/rights/warrants/block single hue
+        with the F variant surpassing the odd-lot rule) and the termo
+        table gains the Segmento/Categoria/Mercado columns."""
+        # the catalog rows carry the family hue (tickers.py)
+        self.assertIn('"ticker_color": _family_color(tk, sub_id),',
+                      self.TK)
+        self.assertIn('"suffix_color": _suffix_color(t),', self.TK)
+        # the renderer prefers it over the issuer root
+        self.assertIn("r.ticker_color || r.root_color", self.JS)
+        # the termo table's vocabulary columns (the user's ask) + the
+        # one-hue T rule
+        self.assertIn("['Termo', 'Empresa', 'Classe', 'Segmento', 'Categoria', 'Mercado',",
+                      self.JS)
+        # the after-hours table paints the REGULAR suffix scheme
+        self.assertIn("r.suffix_color", self.JS)
+        # the vocab registry owns the rules
+        from skills._colors.vocab import (TERMO_COLOR, ODD_LOT_COLOR,
+                                          ticker_suffix,
+                                          ticker_suffix_color_known,
+                                          future_month_shade,
+                                          family_ticker_color)
+        assert ticker_suffix("PETR4T") == "TERMO"
+        assert ticker_suffix("ABCB10F") == "ODDLOT"
+        assert ticker_suffix_color_known("PETR4T") == TERMO_COLOR
+        assert ticker_suffix_color_known("ABCB10F") == ODD_LOT_COLOR
+        # the futures' month-shade ramp (each next month its own shade)
+        shades = [future_month_shade("ABEVZ26", (2026, 12)),
+                  future_month_shade("ABEVF27", (2026, 12)),
+                  future_month_shade("ABEVK27", (2026, 12))]
+        assert shades[0] != shades[1] != shades[2]
+        assert future_month_shade("PETR4", (2026, 12)) is None
+        # the family hues + the F variant (surpasses the odd-lot rule)
+        assert (family_ticker_color("ABCB10F", "receipts")
+                != family_ticker_color("ABCBR21", "receipts"))
+        assert family_ticker_color("AGXY3M", "block_trading")
 
     def test_the_subs_classe_column(self):
         """The rights history names WHICH class owns the event (the

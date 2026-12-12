@@ -158,6 +158,29 @@ async def put_settings(request: Request):
         )
 
     applied = result.get("applied", [])
+    # [v2.2.1.9] openai 1.6/1.7 #2 — THE PUT RETURNS THE COOKIE-DERIVED
+    # INTERFACE VALUES TOO: the GET overlays the request's theme/locale/
+    # accent cookies over the file's values (the cookie is the source
+    # of truth — the FOUC script reads it), but the PUT returned the
+    # file-backed values alone. Saving an UNRELATED key would flip the
+    # open form to the file's interface while the shell kept the
+    # cookie's — the two surfaces disagreed on the next render. The PUT
+    # overlays the same cookies for every interface key it did NOT
+    # just apply (an applied key's NEW value rides this response's own
+    # Set-Cookie — both agree on it).
+    accent = request.cookies.get("webui_accent", "teal")
+    if accent not in UI_ACCENTS:
+        accent = "teal"
+    cookie_iface = {
+        "ui.theme": request.cookies.get("webui_theme", "dark"),
+        "ui.locale": request.cookies.get("webui_locale", "pt-BR"),
+        "ui.accent": accent,
+    }
+    values = dict(result.get("values") or {})
+    for k, v in cookie_iface.items():
+        if k not in applied:
+            values[k] = v
+    result["values"] = values
     response = JSONResponse(result)
     if "ui.theme" in applied:
         response.set_cookie("webui_theme", str(result["values"]["ui.theme"]),

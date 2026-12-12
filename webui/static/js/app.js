@@ -99,15 +99,23 @@ function chartTheme() { return { grid: cssVar('--chart-grid') || 'rgba(128,128,1
 //   ending 6  (PNB)  -> rose    #be185d    ISIN ACNPB
 //   ending 11 (UNIT) -> sky     #0369a1    ISIN CDAM
 //   endings 32-39 (BDR)        -> orange   #ea580c
+// [v2.2.1.9] THE GLOBAL T/F MARKET-SUFFIX LETTERS (the user's rule:
+//   "if it ends with T its termo, same for fractions if it ends with
+//   F its ODD LOT") — root+digits+T is TERMO (PETR4T, amber-700),
+//   root+digits+F is ODD LOT / fracionário (PETR4F, amber-500):
+//   one hue per KIND, the 3/4/11 class under it never matters.
 // ═════════════════════════════════════════════════════════════════════════
 var TK_SUFFIX_COLORS = {
   "3": "#ca8a04", "4": "#16a34a", "5": "#7c3aed",
-  "6": "#be185d", "11": "#0369a1", "BDR": "#ea580c"
+  "6": "#be185d", "11": "#0369a1", "BDR": "#ea580c",
+  "TERMO": "#b45309", "ODDLOT": "#f59e0b"
 };
 var TK_SUFFIX_LABELS = {
   "3": "ON — Ação Ordinária", "4": "PN — Ação Preferencial",
   "5": "PNA — Preferencial Classe A", "6": "PNB — Preferencial Classe B",
-  "11": "UNIT — Units / FIIs / ETFs", "BDR": "BDR — Brazilian Depositary Receipts"
+  "11": "UNIT — Units / FIIs / ETFs", "BDR": "BDR — Brazilian Depositary Receipts",
+  "TERMO": "T — Termo (EQUITY FORWARD — o contrato a termo da classe)",
+  "ODDLOT": "F — Fracionário (odd lot — o mercado fracionário da classe)"
 };
 var TK_FALLBACK_HUES = ["#0ea5e9", "#8b5cf6", "#f97316", "#14b8a6", "#e11d48",
                         "#65a30d", "#a16207", "#9333ea", "#475569", "#c026d3"];
@@ -139,8 +147,16 @@ function _vocabFallback(value) {
 
 // The ticker's scheme key: its numeric ending ("4"), "BDR" for the
 // 31-39 endings, "" when there is none.
+// [v2.2.1.9] THE T/F MARKET LETTERS JOIN FIRST: a symbol ending in T
+// right after a digit is a TERMO contract (PETR4T) and one ending in
+// F is the class's ODD-LOT listing (PETR4F) — the global rule.
 function tkSuffix(ticker) {
   var t = String(ticker == null ? '' : ticker).trim().toUpperCase();
+  if (t.length >= 2 && (t.charAt(t.length - 1) === 'T' ||
+      t.charAt(t.length - 1) === 'F') &&
+      t.charAt(t.length - 2) >= '0' && t.charAt(t.length - 2) <= '9') {
+    return t.charAt(t.length - 1) === 'T' ? 'TERMO' : 'ODDLOT';
+  }
   var digits = '';
   for (var i = t.length - 1; i >= 0; i--) {
     var c = t.charAt(i);
@@ -157,6 +173,13 @@ function tkSuffix(ticker) {
 function tkSuffixColor(ticker) {
   var k = tkSuffix(ticker);
   return TK_SUFFIX_COLORS[k] || _vocabFallback(String(ticker || '').toUpperCase());
+}
+
+// [v2.2.1.9] THE CALM VARIANT — a color ONLY for a known ending (the
+// T/F kinds included); unknown endings answer null so the caller
+// renders neutral text instead of the whole-ticker hash rainbow.
+function tkSuffixColorKnown(ticker) {
+  return TK_SUFFIX_COLORS[tkSuffix(ticker)] || null;
 }
 
 // The ISIN's scheme key: the embedded security-type code ("ACNPR" in
@@ -314,9 +337,19 @@ function initLeftDrawer() {
   var scrim = document.getElementById('drawer-scrim');
   var btn = document.getElementById('drawer-toggle');
   if (!drawer || !scrim || !btn) return;
+  // [v2.2.1.9] openai 1.6/1.7 #5 — EVERY close path restores focus to
+  // the ☰ toggle when the focus lived inside the drawer (the scrim/✕/
+  // link closes used to leave it on a hidden element — the keyboard
+  // user lost their place). ONE close() owns it; the ESC path rides
+  // the same function now (its own btn.focus() left with the
+  // duplication).
   var close = function() {
+    var hadFocus = drawer.contains(document.activeElement);
     drawer.hidden = true; scrim.hidden = true;
     btn.setAttribute('aria-expanded', 'false');
+    if (hadFocus) {
+      try { btn.focus(); } catch (err) { /* noop */ }
+    }
   };
   btn.addEventListener('click', function() {
     var open = drawer.hidden;
@@ -333,7 +366,6 @@ function initLeftDrawer() {
   document.addEventListener('keydown', function(ev) {
     if (ev.key !== 'Escape' || drawer.hidden) return;
     close();
-    btn.focus();
   });
   // a pick (or the browser's back) closes the drawer — the htmx
   // settle fires on every content swap, opened or not.
@@ -2066,6 +2098,91 @@ function mountFibEvolutionCharts(tab, e1, e2, stopBuf) {
 window.recalcFib = recalcFib;
 
 // ── Financials subtab: Visão Geral ──
+// [v2.2.1.9] THE BUILDING PATTERN (the user's report: "AXIA3 still
+// taking long to load, almost always fails on first try"): the
+// server's COLD-MISS KICK answers an immediate {building: true} on the
+// first-ever visit (the minutes-long synchronous build used to drop
+// the connection — the retry then hit the just-landed row, the exact
+// reported pattern). The three financeiro loaders ride ONE shared
+// fetch helper: a building answer paints the honest "calculando…"
+// pane and polls every 3s (short requests, no connection to drop);
+// the landed row renders through the pane's own renderer; the
+// bg-build failure (the server surfaces it as _error) and the
+// poll-budget timeout (~12 min) both end with a RETRY button.
+var _finBuildTimers = {};
+var _finBuildPolls = {};
+function finFetchOverview(ticker, view, tab, onReady) {
+  fetch('/api/webui/company/' + encodeURIComponent(ticker) +
+        '/financials-overview?view=' + encodeURIComponent(view) +
+        '&_t=' + Date.now())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (data && data._error) {
+        finBuildEnd(tab, ticker, view,
+          '<div class="error">Erro: ' + esc(data._error) + '</div>');
+        return;
+      }
+      if (data && data.building) {
+        finBuildPoll(tab, ticker, view, onReady);
+        return;
+      }
+      _finBuildPolls[ticker + ':' + view] = 0;
+      onReady(data);
+    })
+    .catch(function(err) {
+      finBuildEnd(tab, ticker, view,
+        '<div class="error">Erro: ' + esc(err.message) + '</div>');
+    });
+}
+function finBuildEnd(tab, ticker, view, html) {
+  _finBuildPolls[ticker + ':' + view] = 0;
+  tab.innerHTML = html +
+    '<button type="button" class="settings-btn sp-retry-btn" ' +
+    'data-fin-retry="' + valEsc(view) + '">Tentar novamente</button>';
+  var rb = tab.querySelector('[data-fin-retry]');
+  if (rb) rb.addEventListener('click', function() {
+    tab.innerHTML = '<span class="loading">⏳ Carregando…</span>';
+    // the retry rides the pane's own init (its fetch + render path —
+    // the same one a fresh boot takes).
+    if (view === 'main') initFinVisaoGeral(ticker);
+    else if (view === 'trajetoria') initFinTrajetoria(ticker);
+    else initFinRiscoRetorno(ticker);
+  });
+}
+function finBuildPoll(tab, ticker, view, onReady) {
+  var key = ticker + ':' + view;
+  var n = (_finBuildPolls[key] || 0) + 1;
+  _finBuildPolls[key] = n;
+  if (n === 1) {
+    tab.innerHTML =
+      '<div class="fin-building" role="status" aria-live="polite">' +
+      '<div class="fin-building-title">⏳ Calculando os indicadores ' +
+        'de ' + esc(ticker) + '</div>' +
+      '<div class="muted">A primeira visita constrói o payload ' +
+        'completo (demonstrações · TTM · indicadores) e pode levar ' +
+        'alguns minutos nas fontes cheias — esta página atualiza ' +
+        'sozinha quando o cálculo termina.</div>' +
+      '<div class="fin-building-note muted">Acompanhe o progresso no ' +
+        'log do servidor (a linha "built in …s" nomeia a view e o ' +
+        'ticker).</div></div>';
+  }
+  if (n > 240) {   // ~12 min of 3s polls — give up honestly
+    clearTimeout(_finBuildTimers[key]);
+    finBuildEnd(tab, ticker, view,
+      '<div class="error">O cálculo demorou demais — o servidor ainda ' +
+      'pode estar construindo (a próxima visita lê o resultado).</div>');
+    return;
+  }
+  clearTimeout(_finBuildTimers[key]);
+  _finBuildTimers[key] = setTimeout(function() {
+    if (!document.body.contains(tab)) {
+      clearTimeout(_finBuildTimers[key]);
+      return;
+    }
+    finFetchOverview(ticker, view, tab, onReady);
+  }, 3000);
+}
+
 window.initFinVisaoGeral = function(ticker) {
   var tab = document.getElementById('tab-fin-visao-geral'); if (!tab) return;
   // [v2.1.7] THE SECTOR-MEDIAN fetch rides in PARALLEL (the Margens
@@ -2076,20 +2193,22 @@ window.initFinVisaoGeral = function(ticker) {
   // (?view=main: TTM + the latest annual/quarterly periods + the
   // margins chips; the ratios walk + WACC + red flags + the 10y
   // series live on their own subtabs now).
-  Promise.all([
-    fetch('/api/webui/company/' + encodeURIComponent(ticker) + '/financials-overview?view=main&_t=' + Date.now())
-      .then(function(r) { return r.json(); }),
-    fetch('/api/webui/tools/comparison/medians?ticker=' + encodeURIComponent(ticker))
-      .then(function(r) { return r.json(); })
-      .catch(function() { return null; })
-  ])
-    .then(function(res) {
-      var data = res[0];
-      var medians = (res[1] && res[1].status === 'ok') ? res[1] : null;
-      if (data._error) { tab.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>'; return; }
-      renderFinVisaoGeral(tab, ticker, data, medians);
-    })
-    .catch(function(err) { tab.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>'; });
+  // [v2.2.1.9] the overview fetch rides finFetchOverview (the cold
+  // building pattern) — the medians keep their own parallel fetch.
+  // [v2.2.1.9] the medians fetch rides in PARALLEL with the overview
+  // (the old Promise.all contract — a cold sector's own walk warms
+  // WHILE the overview builds/polls; a sequential fetch would SUM the
+  // two cold waits instead of taking the max).
+  var mediansP = fetch('/api/webui/tools/comparison/medians?ticker=' +
+    encodeURIComponent(ticker))
+    .then(function(r) { return r.json(); })
+    .catch(function() { return null; });
+  finFetchOverview(ticker, 'main', tab, function(data) {
+    mediansP.then(function(med) {
+      renderFinVisaoGeral(tab, ticker, data,
+        (med && med.status === 'ok') ? med : null);
+    });
+  });
 };
 
 function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
@@ -2260,13 +2379,11 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
 // sync").
 window.initFinTrajetoria = function(ticker) {
   var tab = document.getElementById('tab-fin-trajetoria'); if (!tab) return;
-  fetch('/api/webui/company/' + encodeURIComponent(ticker) + '/financials-overview?view=trajetoria&_t=' + Date.now())
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      if (data._error) { tab.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>'; return; }
-      renderFinTrajetoria(tab, ticker, data);
-    })
-    .catch(function(err) { tab.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>'; });
+  // [v2.2.1.9] the cold building pattern — finFetchOverview (the
+  // shared helper) paints the ⏳ poll pane on a cold miss.
+  finFetchOverview(ticker, 'trajetoria', tab, function(data) {
+    renderFinTrajetoria(tab, ticker, data);
+  });
 };
 
 function renderFinTrajetoria(tab, ticker, data) {
@@ -2482,13 +2599,11 @@ function renderFinAllocTable(tab) {
 // do retorno, risco de distress).
 window.initFinRiscoRetorno = function(ticker) {
   var tab = document.getElementById('tab-fin-risco-retorno'); if (!tab) return;
-  fetch('/api/webui/company/' + encodeURIComponent(ticker) + '/financials-overview?view=risco&_t=' + Date.now())
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      if (data._error) { tab.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>'; return; }
-      renderFinRiscoRetorno(tab, ticker, data);
-    })
-    .catch(function(err) { tab.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>'; });
+  // [v2.2.1.9] the cold building pattern — finFetchOverview (the
+  // shared helper) paints the ⏳ poll pane on a cold miss.
+  finFetchOverview(ticker, 'risco', tab, function(data) {
+    renderFinRiscoRetorno(tab, ticker, data);
+  });
 };
 
 function renderFinRiscoRetorno(tab, ticker, data) {
@@ -8690,6 +8805,13 @@ function initSidePanel() {
     // rolls the editor back (the optimistic chip would otherwise
     // vanish on the next reload — the server never received it).
     var lastGood = [];
+    // [v2.2.1.9] openai 1 — THE SAVE CHAIN: every immediate save rides
+    // ONE serialized promise queue. Overlapping PUTs used to race (A
+    // and B in flight; A's late response confirmed the CURRENT state —
+    // A+B — though only A was submitted, and B's failure rolled back
+    // to a state the server never saw). The chain lands the puts in
+    // order; each response judges ONLY the snapshot it submitted.
+    var saveChain = Promise.resolve();
 
     function flash(txt, ok) {
       if (!msgEl) return;
@@ -8707,37 +8829,50 @@ function initSidePanel() {
     }
 
     function saveRules() {
-      fetch('/api/webui/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 'painel.market_alerts': state.values[KEY] })
-      })
-        .then(function(r) { return r.json(); })
-        .then(function(j) {
-          if (!j || j.ok === false) {
-            // roll back to the last-known-good rules + repaint
+      // the SUBMITTED snapshot — the response judges THIS array, not
+      // whatever state.values carries by the time the server answers
+      // (a mid-flight edit used to advance lastGood to a state the
+      // server never received).
+      var submitted = (state.values[KEY] || []).slice();
+      saveChain = saveChain.then(function() {
+        return fetch('/api/webui/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ 'painel.market_alerts': submitted })
+        })
+          .then(function(r) {
+            // [v2.2.1.9] openai 4 — response.ok IS the gate: an HTTP
+            // error carrying a JSON body without ok===false used to
+            // read as a success (a 500 with {} confirmed the save).
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
+          .then(function(j) {
+            if (!j || j.ok === false) throw new Error('rejected');
+            lastGood = submitted.slice();
+            // the immediate save landed — no dirty marker survives it
+            clearDirty();
+            // the shared revision — 🛠️ Global and the Configurações
+            // page refetch on their next activation (their stale-checks
+            // read this; the rules row is hidden there, but the
+            // revision keeps every surface honest)
+            window.__settingsRev = (window.__settingsRev || 0) + 1;
+            document.dispatchEvent(
+              new CustomEvent('webui:settings-saved'));
+            flash('✅ Salvo', true);
+          })
+          .catch(function() {
+            // roll back to the last-known-good rules + repaint — the
+            // rollback restores the last SERVER-confirmed state, never
+            // a mid-flight mix (the chain's own serialization keeps an
+            // older response from overwriting a newer rollback).
             state.values[KEY] = lastGood.slice();
             render();
             flash('⚠️ Falha ao salvar', false);
-            return;
-          }
-          lastGood = (state.values[KEY] || []).slice();
-          // the immediate save landed — no dirty marker survives it
-          clearDirty();
-          // the shared revision — 🛠️ Global and the Configurações page
-          // refetch on their next activation (their stale-checks read
-          // this; the rules row is hidden there, but the revision
-          // keeps every surface honest)
-          window.__settingsRev = (window.__settingsRev || 0) + 1;
-          document.dispatchEvent(
-            new CustomEvent('webui:settings-saved'));
-          flash('✅ Salvo', true);
-        })
-        .catch(function() {
-          state.values[KEY] = lastGood.slice();
-          render();
-          flash('⚠️ Falha de rede', false);
-        });
+          });
+      });
+      // a chain failure never poisons the queue for the NEXT edit
+      saveChain = saveChain.catch(function() {});
     }
 
     function render() {
@@ -11076,12 +11211,17 @@ function tkExtraSrcRender(data, body, rows) {
       safeColor(color) + '14"' + (tip ? ' title="' + valEsc(tip) + '"' : '') +
       '>' + valEsc(String(text)) + '</span>';
   };
+  // [v2.2.1.9] THE TERMO VOCABULARY COLUMNS (the user's ask: "also
+  // add Segmento - categoria - mercado - columns"): derivatives.db
+  // owns the SEGMENTO (the termo's own SgmtNm); the categoria/mercado
+  // read the class symbol's own instruments row (PETR4T → PETR4).
   var headCols = isTermo
-    ? ['Termo', 'Empresa', 'Classe', 'Pregão', 'OI (contratos)',
-       'Qtd (ações)', 'Valor (R$)', 'Preço/ação']
+    ? ['Termo', 'Empresa', 'Classe', 'Segmento', 'Categoria', 'Mercado',
+       'Pregão', 'OI (contratos)', 'Qtd (ações)', 'Valor (R$)',
+       'Preço/ação']
     : ['Ticker', 'Empresa', 'Pregão', 'Último', 'Osc.', 'Mín', 'Máx',
        'Preço médio', 'Qtd', 'Vol. (R$)'];
-  var headNum = isTermo ? [3, 4, 5, 6, 7] : [2, 3, 4, 5, 6, 7, 8, 9];
+  var headNum = isTermo ? [6, 7, 8, 9, 10] : [2, 3, 4, 5, 6, 7, 8, 9];
   if (!rows.length) {
     body.innerHTML = '<div class="cart-empty"><h3>Nenhum ' +
       valEsc(_TK_EXTRA_NAMES[data.sub]) + '</h3><p>' +
@@ -11133,15 +11273,27 @@ function tkExtraSrcRender(data, body, rows) {
           '<td class="cart-tk"><a href="' + mainHref + '" title="' +
             (mains.length ? 'A página da empresa (' + mains.join(' · ') + ')'
                           : 'A página da empresa') + '">' +
-            pill(r.root_color, r.ticker,
+            pill(r.ticker_color || r.root_color, r.ticker,
                  'O contrato a termo da classe ' + r.cls +
-                 ' — a família do emissor pinta a cor') + '</a></td>' +
+                 ' — toda a família do termo partilha a mesma cor (a ' +
+                 'regra do T: a classe sob a letra nunca muda a cor)') +
+            '</a></td>' +
           nameCell +
           '<td class="cart-tk"><a href="/webui/company/' +
             encodeURIComponent(r.cls) + '">' +
             pill(r.cls_color, r.cls,
                  'A classe-objeto (ON/PN/UNIT — a paleta por sufixo)') +
             '</a></td>' +
+          // [v2.2.1.9] the vocabulary columns — the termo's own
+          // segment + the class's categoria/mercado (— when the
+          // catalog misses the class).
+          '<td>' + pill(r.sgmt_color, r.sgmt,
+                        'SgmtNm — o segmento do próprio termo') + '</td>' +
+          '<td>' + pill(r.ctgy_color, r.ctgy,
+                        'SctyCtgyNm — a categoria da classe-objeto') +
+            '</td>' +
+          '<td>' + pill(r.mkt_color, r.mkt,
+                        'MktNm — o mercado da classe-objeto') + '</td>' +
           '<td class="val-val">' + valEsc(data.session_br || '—') + '</td>' +
           '<td class="val-val" data-sort-value="' + (r.oi || 0) + '">' +
             valEsc(r.oi_br) + '</td>' +
@@ -11157,9 +11309,16 @@ function tkExtraSrcRender(data, body, rows) {
         '<td class="cart-tk"><a href="' + mainHref + '" title="' +
           (mains.length ? 'A página da empresa (' + mains.join(' · ') + ')'
                         : 'A página da empresa') + '">' +
-          pill(r.root_color, r.ticker,
-               'A classe que negociou no after-market — a família do ' +
-               'emissor pinta a cor') + '</a></td>' +
+          // [v2.2.1.9] the REGULAR scheme (the user's ask: "apply
+          // regular color schme for tickers, its just a random rainbow
+          // at the moment") — the class suffix (3/4/11/31-39…) paints
+          // the same palette every table rides; a class the palette
+          // doesn't know reads the neutral mono (never the rainbow).
+          (r.suffix_color
+            ? pill(r.suffix_color, r.ticker,
+                   'A classe que negociou no after-market — o sufixo ' +
+                   'pinta a cor (3 ON · 4 PN · 11 unit · 31-39 BDR)')
+            : valEsc(r.ticker)) + '</a></td>' +
         nameCell +
         '<td class="val-val">' + valEsc(data.session_br || '—') + '</td>' +
         '<td class="val-val"' + (r.last != null
@@ -11294,6 +11453,35 @@ function tkExtraRender(data) {
     companiesShown[r.name || r.ticker] = true;
   });
   var nCompanies = Object.keys(companiesShown).length;
+  // [v2.2.1.9] THE PER-SUB COLUMN SET (the user's asks): the futures
+  // drop Exercício/Tipo/Estilo (Vencimento stays), the receipts/
+  // warrants/block drop Exercício/Vencimento/Tipo/Estilo, the RIGHTS
+  // keep their full read (no removal asked) — and EVERY sub gains the
+  // CATEGORIA column between Segmento and Mercado (the SctyCtgyNm
+  // vocabulary pill — the same palette Segmento/Mercado ride).
+  var _TK_MID_DEFS = {
+    underlying: { h: 'Ativo-objeto' },
+    exercise: { h: 'Exercício', num: true },
+    expiry: { h: 'Vencimento', num: true },
+    opt_type: { h: 'Tipo' },
+    opt_style: { h: 'Estilo' }
+  };
+  var _TK_MIDS = {
+    stock_futures: ['underlying', 'expiry'],
+    receipts: ['underlying'],
+    rights: ['underlying', 'exercise', 'expiry', 'opt_type',
+             'opt_style'],
+    warrants: ['underlying'],
+    block_trading: ['underlying']
+  };
+  var mids = _TK_MIDS[data.sub] || _TK_MIDS.stock_futures;
+  // the ticker pill's color — the FAMILY hue first ([v2.2.1.9] the
+  // user's rules: futures = the month-shade orange ramp; receipts/
+  // rights/warrants/block = the family hue, the F variant surpassing
+  // the odd-lot rule), the issuer root as the fallback.
+  var tkColor = function(r) {
+    return r.ticker_color || r.root_color || '#888';
+  };
   var h = '<div class="cart-sec-head"><h3>' +
     valEsc(data.label || '') + ' — ' + headCount + ' · ' + nCompanies +
     ' empresa' + (nCompanies === 1 ? '' : 's') + '</h3>' +
@@ -11305,11 +11493,11 @@ function tkExtraRender(data) {
     '</div>' +
     '<div class="cart-table-wrap"><table class="val-table cart-table">' +
     '<thead><tr>' +
-    ['Ticker', 'Empresa', 'Ativo-objeto', 'Exercício', 'Vencimento',
-     'Tipo', 'Estilo', 'ISIN', 'Segmento', 'Mercado', 'Início', 'Fim',
-     'Último', 'Osc.', 'Vol. (R$)'].map(function(c, i) {
-      return '<th class="' + (i >= 3 && i !== 5 && i !== 6 && i !== 8 &&
-        i !== 9 ? 'th-num ' : '') + 'val-sortable">' + valEsc(c) +
+    ['Ticker', 'Empresa'].concat(
+      mids.map(function(k) { return _TK_MID_DEFS[k].h; }),
+      ['ISIN', 'Segmento', 'Categoria', 'Mercado', 'Início', 'Fim',
+       'Último', 'Osc.', 'Vol. (R$)']).map(function(c) {
+      return '<th class="val-sortable">' + valEsc(c) +
         '<span class="th-arrow"></span></th>';
     }).join('') + '</tr></thead><tbody>' +
     view.map(function(r) {
@@ -11340,50 +11528,72 @@ function tkExtraRender(data) {
               valEsc(m) + '</a>';
           }).join('') + '</span>'
         : '';
-      return '<tr>' +
+      // the per-column cell builder — one entry per rendered column
+      // (the per-sub set above owns WHICH columns exist).
+      var _midCell = function(k) {
+        if (k === 'underlying') {
+          return '<td class="cart-tk">' +
+            (r.underlying && r.underlying !== '—'
+              ? '<a href="/webui/company/' +
+                encodeURIComponent(r.underlying) + '">' +
+                valEsc(r.underlying) + '</a>'
+              : '<span class="muted">—</span>') + '</td>';
+        }
+        if (k === 'exercise') {
+          return '<td class="val-val"' + (r.exercise && r.exercise !== '—'
+            ? ' data-sort-value="' +
+              valEsc(r.exercise.replace(/[^\d,-]/g, '')
+                .replace('.', '').replace(',', '.')) + '"' : '') + '>' +
+            valEsc(r.exercise) + '</td>';
+        }
+        if (k === 'expiry') {
+          return '<td class="val-val">' + valEsc(r.expiry) + '</td>';
+        }
+        if (k === 'opt_type') return '<td>' + valEsc(r.opt_type) + '</td>';
+        return '<td>' + valEsc(r.opt_style) + '</td>';
+      };
+      var cells = [
+        // the ticker pill — the FAMILY hue (the month-shade ramp on
+        // the futures, the family single hue on the rest; an
+        // F-suffixed symbol paints the family's F variant).
         '<td class="cart-tk"><a href="' + mainHref + '" title="' +
           (mains.length
             ? 'A página da empresa (' + mains.join(' · ') + ')'
             : 'A página da empresa') + '">' +
           '<span class="v-pill" style="border-color:' +
-          safeColor(r.root_color || '#888') + ';color:' +
-          safeColor(r.root_color || '#888') + ';background:' +
-          safeColor(r.root_color || '#888') + '14" title="' +
-          valEsc(r.ticker) + ' — a família do emissor pinta a cor">' +
-          valEsc(r.ticker) + '</span></a></td>' +
+          safeColor(tkColor(r)) + ';color:' + safeColor(tkColor(r)) +
+          ';background:' + safeColor(tkColor(r)) + '14" title="' +
+          valEsc(r.ticker) + ' — a família do instrumento pinta a cor">' +
+          valEsc(r.ticker) + '</span></a></td>',
         '<td class="cart-name" title="' + valEsc(r.name) + '">' +
-          valEsc(r.name) + mainChips + '</td>' +
-        '<td class="cart-tk">' + (r.underlying && r.underlying !== '—'
-          ? '<a href="/webui/company/' + encodeURIComponent(r.underlying) +
-            '">' + valEsc(r.underlying) + '</a>'
-          : '<span class="muted">—</span>') + '</td>' +
-        '<td class="val-val"' + (r.exercise && r.exercise !== '—'
-          ? ' data-sort-value="' + valEsc(r.exercise.replace(/[^\d,-]/g, '')
-            .replace('.', '').replace(',', '.')) + '"' : '') + '>' +
-          valEsc(r.exercise) + '</td>' +
-        '<td class="val-val">' + valEsc(r.expiry) + '</td>' +
-        '<td>' + valEsc(r.opt_type) + '</td>' +
-        '<td>' + valEsc(r.opt_style) + '</td>' +
-        '<td class="val-val">' + vPill(r.isin_color, r.isin,
-          'ISIN — o código do instrumento (a paleta por tipo pinta o ' +
-          'valor quando o código carrega um tipo conhecido)') + '</td>' +
-        '<td>' + vPill(r.sgmt_color, r.sgmt,
-          'SgmtNm — o segmento de negociação') + '</td>' +
-        '<td>' + vPill(r.mkt_color, r.mkt,
-          'MktNm — o mercado') + '</td>' +
-        '<td class="val-val">' + valEsc(r.trading_start || '—') + '</td>' +
-        '<td class="val-val">' + valEsc(r.trading_end || '—') + '</td>' +
-        '<td class="val-val"' + (sesTip ? ' title="' + sesTip + '"' : '') +
-          '>' + (r.last_pill
-          ? homePricePill(r.last_pill, r.last_br)
-          : '<span class="muted">—</span>') + '</td>' +
-        '<td class="val-val"' + (oscCls ? ' style="font-weight:600"' : '') +
-          (sesTip ? ' title="' + sesTip + '"' : '') + '>' +
-          (r.last_br && r.last_br !== '—' && r.osc_br && r.osc_br !== '—'
-            ? '<span class="' + oscCls + '">' + valEsc(r.osc_br) + '</span>'
-            : '<span class="muted">—</span>') + '</td>' +
-        '<td class="val-val"' + (sesTip ? ' title="' + sesTip + '"' : '') +
-          '>' + valEsc(r.vol_br || '—') + '</td></tr>';
+          valEsc(r.name) + mainChips + '</td>'
+      ].concat(
+        mids.map(function(k) { return _midCell(k); }),
+        [
+          '<td class="val-val">' + vPill(r.isin_color, r.isin,
+            'ISIN — o código do instrumento (a paleta por tipo pinta o ' +
+            'valor quando o código carrega um tipo conhecido)') + '</td>',
+          '<td>' + vPill(r.sgmt_color, r.sgmt,
+            'SgmtNm — o segmento de negociação') + '</td>',
+          '<td>' + vPill(r.ctgy_color, r.ctgy,
+            'SctyCtgyNm — a categoria do instrumento') + '</td>',
+          '<td>' + vPill(r.mkt_color, r.mkt,
+            'MktNm — o mercado') + '</td>',
+          '<td class="val-val">' + valEsc(r.trading_start || '—') + '</td>',
+          '<td class="val-val">' + valEsc(r.trading_end || '—') + '</td>',
+          '<td class="val-val"' + (sesTip ? ' title="' + sesTip + '"' : '') +
+            '>' + (r.last_pill
+            ? homePricePill(r.last_pill, r.last_br)
+            : '<span class="muted">—</span>') + '</td>',
+          '<td class="val-val"' + (oscCls ? ' style="font-weight:600"' : '') +
+            (sesTip ? ' title="' + sesTip + '"' : '') + '>' +
+            (r.last_br && r.last_br !== '—' && r.osc_br && r.osc_br !== '—'
+              ? '<span class="' + oscCls + '">' + valEsc(r.osc_br) + '</span>'
+              : '<span class="muted">—</span>') + '</td>',
+          '<td class="val-val"' + (sesTip ? ' title="' + sesTip + '"' : '') +
+            '>' + valEsc(r.vol_br || '—') + '</td>'
+        ]).join('');
+      return '<tr>' + cells + '</tr>';
     }).join('') + '</tbody></table></div>' +
     '<p class="fin-source-note">Catálogo B3 (Instruments.db — fonte ' +
     'b3-api-instruments, deduplicado por ticker + segmento — o ' +
@@ -13973,6 +14183,12 @@ function homeAlertCard(card, width) {
   var list = active || card;
   var h = '<div class="home-card' + (tabs ? ' home-alert-tabbed' : '') +
     (card.port_kind ? ' home-alert-port' : '') +
+    // [v2.2.1.9] THE COMPACT FAMILY (the user's ask: "they should with
+    // 1 entrie fit a 2 column, 2 line with readable info") — the ⚠️
+    // Alertas de preço and 🌐 Alertas de mercado cards ride a two-line
+    // row (ticker + value on the first line, the condition under it);
+    // no side/bottom scrollbars on a lone entry.
+    (card.compact ? ' home-alert-compact' : '') +
     ' painel-w-' + valEsc(width || 'medium') +
     '" data-painel-key="' + esc(String(card.key != null ? card.key : '')) +
     '" data-painel-id="alert:' + esc(String(card.key != null ? card.key : '')) +

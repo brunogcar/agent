@@ -2,7 +2,7 @@
 
 # 🗣️ Review Prompts — asking other LLMs to review the WebUI rounds
 
-> **[v2.2.1.8]** The page the user asked for ("as you didnt provide
+> **[v2.2.1.9]** The page the user asked for ("as you didnt provide
 > page with instructions with prompt to ask other llms" + "next run,
 > provide prompt to ask other llms to review 2.2.1.6 and 7"): one
 > ready-to-paste prompt per round, plus the reusable template every
@@ -18,6 +18,47 @@
 > repo accepts lands in that round's commit (the `review —` lines in
 > the CHANGELOG rows are this loop closing); every proposal that
 > doesn't fit the round lands in [ROADMAP.md](ROADMAP.md).
+
+---
+
+## 0 · The v2.2.1.9 review prompt (the round this page ships with)
+
+Copy everything between the lines and paste it with the code attached.
+
+---
+
+Review the WebUI commit titled "WebUI v2.2.1.9 — THE COLD-BUILD-ANSWER + FAMILY-COLORS + ALERTS-COMPACT + REVIEW ROUND" (on top of 34b7613d — resolve it by title in brunogcar/agent; paste your SHA when you hand this over). Read the commit message first — it documents the round.
+
+You are an independent senior code reviewer for a Brazilian financial-data WebUI (FastAPI + Jinja2 templates + one vanilla-JS frontend, app.js ~29.5k lines; Python 3.12; local SQLite data sources — CVM DFP/ITR statements, B3 COTAHIST quotes, B3 API instruments/derivatives/after-hours). The repo is github.com/brunogcar/agent.
+
+WHAT THE ROUND SHIPPED (one user-feedback list + three external-LLM review rounds closed):
+
+1. THE COLD-MISS KICK (the user's "AXIA3 still taking long to load, almost always fails on first try"): a first-ever financeiro visit to a SCOPED view (main/trajetoria/risco) answers an immediate `{building: true}` and kicks the SAME background rebuild the SWR rides (`_swr_kick`); the client (finFetchOverview/finBuildPoll in app.js) paints an honest "calculando…" pane and polls every 3s (budget ~12 min); a background FAILURE is recorded in `_SWR_FAILED` and surfaces as `_error` CONSUME-ON-READ (the retry re-kicks). The `full` view keeps the synchronous contract; the route + the service now default unknown views to `main`.
+2. THE SWR FENCES (openai 2/6): the fingerprint RE-RESOLVES AFTER the build — a sync that landed mid-build (fp moved) SKIPS the store on both the bg and the synchronous paths (a mixed-generation payload never shadows a clean rebuild); a NEGATIVE stale age (a computed_at in the future) no longer qualifies for SWR.
+3. THE MARKET-RULES SAVE CHAIN (openai 1/4): bootMarketSection's saveRules rides ONE serialized promise queue; each response judges ONLY the snapshot IT submitted (`submitted`, not the live state); `response.ok` IS the gate (a 500 with a JSON body no longer reads as a success); the failure rolls back to the last SERVER-confirmed state.
+4. THE T/F GLOBAL TICKER RULES (the user's "if it ends with T its termo, same for fractions if it ends with F its ODD LOT"): `ticker_suffix` gains the market-letter keys (PETR4T → TERMO amber-700; ABCB10F → ODDLOT amber-500) in skills/_colors/vocab.py + the app.js mirror (TK_SUFFIX_COLORS/tkSuffix — the anti-drift test pins both).
+5. THE EXTRA-FAMILY COLORS: `family_ticker_color()` — stock futures paint the MONTH-SHADE orange ramp (d=0 darkest → d=3+ lightest, the month letter + YY on the ticker, Brasília's clock); receipts/rights/warrants/block_trading paint ONE family hue each, with an F-suffixed symbol painting the family's F VARIANT (surpassing the odd-lot rule); after_hours paints the REGULAR 3/4/11/31-39 suffix scheme (no more root-hash rainbow); the company Extra subtabs + the termo tables ride the same rules.
+6. THE EXTRA COLUMN SETS (the user's per-sub asks): the Categoria (SctyCtgyNm) column between Segmento and Mercado on every catalog sub; the futures drop Exercício/Tipo/Estilo; receipts/warrants/block drop Exercício/Vencimento/Tipo/Estilo; rights keep the full read; the termo table gains Segmento (its own SgmtNm) + Categoria/Mercado (the CLASS's instruments row).
+7. THE ALERTS CARDS (the user's "just display alerta that passed the set alert, not whats not triggered it yet" + "with 1 entrie fit a 2 column, 2 line"): the price-alerts card lists ONLY the crossed limits (waiting/no-quote stay with the manager); both alert cards carry `compact: true` and ride the new two-line `.home-alert-compact` rows (the due text wraps — no side/bottom scrollbars on a lone entry); the market tab's one-word-per-line help-text fix (the stacking rule now covers #sp-market-body).
+8. THE SMALLER REVIEW FIXES: the settings PUT overlays the request's cookie-derived theme/locale/accent over the file's values (openai 1.6/1.7 #2); the drawer's EVERY close path restores focus to the Menu toggle (#5); the dead .main-tabs/.theme-switcher CSS left (#8).
+
+The main surfaces: webui/services/financials.py, webui/static/js/app.js, webui/static/css/app.css, webui/services/home.py, webui/services/tickers.py, webui/services/extra.py, webui/routes/system.py, webui/routes/api.py, skills/_colors/vocab.py, webui/templates/base.html, tests/webui/*.
+
+REVIEW FOR (in priority order):
+
+1. The building contract's races — the cold-miss kick vs the SWR stale serve vs the in-lock re-check (can two requests both answer building:true while NEITHER builds? can a poller spin forever after a crash between the kick and the marker write?); the failure marker's consume-on-read (a second pane polling the same (ns,ticker) after the first consumed the error — does anything still spin?); the ~12-min client budget vs the server's TTL.
+2. The T/F rules' false positives — grep the B3 vocabularies for a LEGITIMATE ticker ending in T or F right after a digit that is NOT a termo/odd-lot (rights' D? block M/Q? the receipt E? the futures' own month letters?). The suffix now wins over the 3/4/11 class under it — does any surface render a PETR4T with the CLASS columns expecting green (PN)?
+3. The family colors' precedence — the F variant vs the global ODDLOT rule (a receipts-table F-suffix vs the same symbol on the Busca pane: two different colors for one symbol, right or wrong?); the month-shade ramp's timezone + year-rollover edges (a December current month vs a January future: d=1?).
+4. The column renderers' alignment — the per-sub mids array builds BOTH the headers and the cells (two .maps over the same list): count the columns for each sub (headers vs cells — one drift breaks the whole table); the termo table's 11 columns vs the 11 <td>s; the sort's data-sort-value still matching its column.
+5. The triggered-only card's honesty — the empty state says "nothing fired": is a no-quote alert genuinely never-triggered (the quotes source down for a day — a crossed limit invisible)? Is that the right trade-off for a widget?
+6. The save chain's interleavings — a failure's rollback repaint while a QUEUED later save still lands (the UI shows the rollback, the server has the later state — self-heals on the next edit?); the chain's catch-swallow (a poisoned queue?).
+7. Overall search, not just the commit — grep for the retired things (the old column arrays, root_color on the after-hours renderer, the "Todos os alertas" subtitle), and for any OTHER surface rendering T/F-suffixed tickers that now silently changed color.
+
+The webui suite runs with: .\venv\Scripts\python.exe -m pytest tests/webui -W error (expect ~1.604 passed, zero failures — and under TZ=America/Sao_Paulo).
+
+OUTPUT FORMAT — a numbered list; each finding: severity (BLOCKER/HIGH/MED/LOW/NIT), file:line, the problem in 1-3 lines, and the concrete fix. End with: (a) your top-3 picks by impact/effort, (b) a one-line verdict — safe to keep running in production?
+
+Do not restate the code back; only report issues and proposals.
 
 ---
 

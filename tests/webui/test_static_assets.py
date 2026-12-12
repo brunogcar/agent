@@ -220,8 +220,8 @@ def test_css_and_asset_versions():
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
     # [v2.2.1.8] v=169 (JS) · v=172 (CSS) — the TAB-BAR-RETIRE +
     # CART-PILL-UNIFY + SCOPED-RISCO round.
-    assert "app.js?v=169" in _BASE
-    assert "app.css?v=172" in _BASE
+    assert "app.js?v=170" in _BASE
+    assert "app.css?v=173" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -367,7 +367,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=169" in base and "app.css?v=172" in base
+    assert "app.js?v=170" in base and "app.css?v=173" in base
     assert "v1.28.6" in base
 
 
@@ -762,7 +762,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=169" in base and "app.css?v=172" in base
+    assert "app.js?v=170" in base and "app.css?v=173" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1307,8 +1307,8 @@ def test_static_version_bumped():
     EXTRA-CHARTS round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.3] css rides v=167
-    assert "app.css?v=172" in base
-    assert "app.js?v=169" in base
+    assert "app.css?v=173" in base
+    assert "app.js?v=170" in base
     assert "?v=102" not in base
 
 
@@ -1938,8 +1938,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=172' in base
-    assert 'app.js?v=169' in base
+    assert 'app.css?v=173' in base
+    assert 'app.js?v=170' in base
 
 
 
@@ -2052,9 +2052,15 @@ class TestPanelShellPins:
     def test_u4_the_panel_settings_rows_stack(self):
         with open("webui/static/css/app.css", encoding="utf-8") as _fh:
             css = _fh.read()
-        assert "#sp-settings-root .setting-row {" in css
+        # [v2.2.1.9] the stacking rule covers BOTH settings bodies
+        # (🛠️ Global + the 🌐 market tab's own #sp-market-body — the
+        # one-word-per-line report was the market tab missing it)
+        assert "#sp-settings-root .setting-row," in css
+        assert "#sp-market-body .setting-row {" in css
         assert "flex-direction: column" in css
-        assert "#sp-settings-root .rules-editor { max-width: none; }" in css
+        assert ("#sp-settings-root .rules-editor," in css
+                and "#sp-market-body .rules-editor { max-width: none; }"
+                in css)
 
     def test_u2_the_diagnostics_tab_on_sync(self):
         with open("webui/templates/base.html", encoding="utf-8") as _fh:
@@ -3535,10 +3541,14 @@ class TestTheV2215Round:
         """The batch-calc fix (the user's report: 'its calculated in
         batch even if its to call just one engine or metric') — each
         subtab asks ONLY its sections (?view=main/trajetoria/risco);
-        the ratios walk + WACC live on the Risco pane alone."""
-        assert 'financials-overview?view=main' in self.JS
-        assert 'financials-overview?view=trajetoria' in self.JS
-        assert 'financials-overview?view=risco' in self.JS
+        the ratios walk + WACC live on the Risco pane alone.
+        [v2.2.1.9] the three loaders ride finFetchOverview (the cold
+        building pattern — the ?view= rides the helper's own URL)."""
+        assert "function finFetchOverview(ticker, view, tab, onReady)" in self.JS
+        assert "finFetchOverview(ticker, 'main', tab," in self.JS
+        assert "finFetchOverview(ticker, 'trajetoria', tab," in self.JS
+        assert "finFetchOverview(ticker, 'risco', tab," in self.JS
+        assert "'/financials-overview?view='" in self.JS
         assert '_NS_OVERVIEW_MAIN = "financials_overview_main_v1"' \
             in self.FINPY
         assert 'if sec["ratios"]:' in self.FINPY
@@ -3843,7 +3853,14 @@ class TestTheV2218Round:
         assert "if (sec === 'market') bootMarketSection();" in self.JS
         assert "'sync', 'global', 'market', 'manage'" in self.JS
         # the immediate save + the shared revision bump
-        assert "'painel.market_alerts': state.values[KEY]" in self.JS
+        # [v2.2.1.9] openai 1/4 — the save rides ONE serialized chain
+        # and judges the SUBMITTED snapshot (never the live state),
+        # gated by response.ok (an HTTP error with a JSON body is NOT
+        # a success)
+        assert "'painel.market_alerts': submitted" in self.JS
+        assert "var saveChain = Promise.resolve();" in self.JS
+        assert "if (!r.ok) throw new Error('HTTP ' + r.status);" in self.JS
+        assert "lastGood = submitted.slice();" in self.JS
         # the schema row left 🛠️ Global (hidden) but stays served
         from webui.services.settings import SCHEMA, _SCHEMA_BY_KEY
         spec = _SCHEMA_BY_KEY["painel.market_alerts"]

@@ -1997,10 +1997,13 @@ class TestWatchTargets:
 
     def test_the_price_alert_card_lists_all_alerts(self, svc, tmp_path,
                                                     monkeypatch):
-        """[v2.2.1.8] THE UNIFICATION — the ⚠️ widget reads the ⚠️
-        Alertas de preço store: EVERY alert (no ⭐/user/account scoping
-        — none of these tickers is watched) with its live state:
-        disparado · aguardando (faltam %) · sem cotação."""
+        """[v2.2.1.9] THE TRIGGERED-ONLY READ (the user's ask: "just
+        display alerta that passed the set alert, not whats not
+        triggered it yet") — the ⚠️ widget reads the ⚠️ Alertas de
+        preço store (no ⭐/user/account scoping) but lists ONLY the
+        alerts whose live quote CROSSED the threshold; the waiting
+        ones and the no-quote ones stay with the manager (the empty
+        state names it)."""
         from tests.webui.conftest import _isolated_settings, _seed, _tx
         _isolated_settings(tmp_path, monkeypatch)
         _uid, aid = _seed(svc)
@@ -2023,13 +2026,37 @@ class TestWatchTargets:
         card = homemod.HomeService._price_alert_card()
         assert card["key"] == "watch"
         assert card["title"] == "⚠️ Alertas de preço"
+        # [v2.2.1.9] the COMPACT flag rides the card (the two-line row)
+        assert card["compact"] is True
         rows = {i["code"]: i for i in card["items"]}
         assert rows["PETR4"]["flag"] == "⚠️"          # 40 ≥ 38 — hit
         assert "disparado" in rows["PETR4"]["due_br"]
-        assert rows["VALE3"]["flag"] == "⏳"          # 60 < 66 — waiting
-        assert "faltam" in rows["VALE3"]["due_br"]
-        assert rows["ABCD1"]["flag"] == "📡"          # no quote today
-        assert "sem cotação" in rows["ABCD1"]["due_br"]
+        # the waiting row and the no-quote row are GONE — only the
+        # crossed limits ride the widget now (the manager owns the rest)
+        assert "VALE3" not in rows
+        assert "ABCD1" not in rows
+        # the empty state names the manager + the good state
+        assert "disparado" in card["empty"]
+
+    def test_the_price_alert_card_empty_when_none_fired(self, svc,
+                                                         tmp_path,
+                                                         monkeypatch):
+        """[v2.2.1.9] the no-fire book — nothing crossed, the card
+        answers EMPTY (the good state), not the waiting rows."""
+        from tests.webui.conftest import _isolated_settings, _seed, _tx
+        _isolated_settings(tmp_path, monkeypatch)
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+        svc._test_quotes["PETR4"] = 40.00
+        svc._test_refdates["PETR4"] = "2026-12-05"
+        assert svc.add_alert({"ticker": "PETR4", "op": "above",
+                              "price": 55.0})["ok"]
+        import webui.services.portfolio as pfmod
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        import webui.services.home as homemod
+        card = homemod.HomeService._price_alert_card()
+        assert card["items"] == []
+        assert "disparado" in card["empty"]
 
 
 
@@ -2148,8 +2175,9 @@ class TestAlvoDirection:
     def test_the_painel_card_follows_the_quote(self, svc, tmp_path,
                                                  monkeypatch):
         """[v2.2.1.8] the ⚠️ price-alerts card's row shares the live
-        evaluation (⏳ faltam % while the quote hasn't crossed, ⚠️
-        disparado once it does)."""
+        evaluation — [v2.2.1.9] the TRIGGERED-ONLY read: the waiting
+        row answers EMPTY (nothing fired), the crossed one rides the
+        card."""
         from tests.webui.conftest import _isolated_settings
         _isolated_settings(tmp_path, monkeypatch)
         import webui.services.home as homemod
@@ -2159,10 +2187,13 @@ class TestAlvoDirection:
         # the card reads the module SINGLETON — point it at the fixture
         import webui.services.portfolio as pfmod
         monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        # [v2.2.1.9] nothing crossed yet — the card is EMPTY (the good
+        # state; the waiting row stays with the ⚠️ manager)
         card = homemod.HomeService._price_alert_card()
-        assert [i["flag"] for i in card["items"]] == ["⏳"]
-        assert "faltam" in card["items"][0]["due_br"]
+        assert card["items"] == []
+        assert "disparado" in card["empty"]
         self._requote(svc, 29.9)
+        # crossed — the fired row rides the card
         card = homemod.HomeService._price_alert_card()
         assert [i["flag"] for i in card["items"]] == ["⚠️"]
         assert "disparado" in card["items"][0]["due_br"]

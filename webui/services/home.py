@@ -3219,33 +3219,33 @@ class HomeService:
 
     @staticmethod
     def _price_alert_card() -> dict[str, Any]:
-        """⚠️ Alertas de preço — [v2.2.1.8] THE UNIFICATION (the user's
-        asks: the Painel widget "isnt displaying whats set on 🔔 Alertas
-        de preço" and "make it display all alerts"): EVERY price alert
-        in the book — the portfolio store's own alerts list (the same
-        store the ⚠️ Alertas de preço panel section manages), NOT scoped
-        by user, account or ⭐. Each row reads its live state: ⚠️
-        disparado when the quote crossed the threshold, ⏳ aguardando
-        (com a distância % que falta), 📡 sem cotação when the quotes
-        source can't read the ticker. The old ⭐-target/ex-date alarms
-        this card computed are retired from it (the alvos stay in the ⭐
-        table's own Alvo column; the ex-dates live in the 📅 Próximos
-        proventos card) — ONE family of alerts, one store, one emoji
-        (⚠️ everywhere — the 🔔 that used to name the entry points
-        matched no other alert surface)."""
+        """⚠️ Alertas de preço — [v2.2.1.9] THE TRIGGERED-ONLY READ (the
+        user's ask: "just display alerta that passed the set alert, not
+        whats not triggered it yet"): the card lists ONLY the alerts
+        whose live quote crossed the threshold — the waiting ones
+        (⏳ aguardando) and the no-quote ones (📡 sem cotação) stay
+        with the ⚠️ Alertas de preço manager (the ⚙️ painel da
+        Carteira), where they're created and managed. An empty card is
+        the GOOD state (nothing crossed). Each fired row still reads
+        its live quote + the condition it crossed."""
         card: dict[str, Any] = {
             "key": "watch", "title": "⚠️ Alertas de preço",
-            "subtitle": "Todos os alertas · estado ao vivo",
+            "subtitle": "Somente os disparados · estado ao vivo",
             "href": "/webui/carteira",
-            "empty": "Nenhum alerta — crie no ⚠️ Alertas de preço do "
-                     "painel ⚙️ da Carteira (ex.: PETR4 acima de 40).",
-            "tooltip": "TODOS os alertas de preço do livro (sem filtro "
-                       "de usuário, conta ou ⭐) e o estado de cada um: "
-                       "⚠️ disparado — a cotação cruzou o limite; ⏳ "
-                       "aguardando — com a distância que falta; 📡 sem "
-                       "cotação. Criar/gerenciar: ⚠️ Alertas de preço no "
-                       "painel ⚙️ da Carteira.",
+            "empty": "Nenhum alerta disparado — os limites definidos "
+                     "ainda não foram cruzados (gerencie-os no ⚠️ "
+                     "Alertas de preço do painel ⚙️ da Carteira).",
+            "tooltip": "SOMENTE os alertas de preço que CRUZARAM o "
+                       "limite definido (⚠️ disparado — a cotação "
+                       "cruzou o limite). Os que ainda aguardam ficam "
+                       "no gerenciador: ⚠️ Alertas de preço no painel "
+                       "⚙️ da Carteira.",
             "items": [],
+            # [v2.2.1.9] the COMPACT two-line row (the user's ask: the
+            # widget "should with 1 entrie fit a 2 column, 2 line with
+            # readable info" — no side/bottom scrollbars on a lone row;
+            # the CSS compact family rides it).
+            "compact": True,
         }
         try:
             from webui.services.portfolio import portfolio_service
@@ -3267,33 +3267,23 @@ class HomeService:
                 q = svc._quote(tk)
                 price = (q.get("close") if q else None)
                 if price is None:
-                    items.append({
-                        "flag": "📡", "code": tk, "value_br": "—",
-                        "due_br": f"{cond} · sem cotação",
-                        "sort": (2, tk),
-                    })
+                    # [v2.2.1.9] sem cotação never fired — the honest
+                    # degrade stays with the manager (the card lists
+                    # ONLY the crossed limits).
                     continue
                 hit = (price >= thr if above else price <= thr)
-                if hit:
-                    state = "disparado"
-                else:
-                    # the % distance still to cross (always ≥ 0 when
-                    # not hit — the price is on the waiting side)
-                    try:
-                        miss = abs(thr / float(price) - 1.0) * 100.0
-                        state = ("faltam " + fmt_num(miss)
-                                 + "%" if miss > 0.05 else "no limite")
-                    except ZeroDivisionError:
-                        state = "aguardando"
+                if not hit:
+                    # [v2.2.1.9] waiting rows left the card too — only
+                    # the TRIGGERED ones ride the widget now.
+                    continue
                 items.append({
-                    "flag": "⚠️" if hit else "⏳",
-                    "code": tk,
+                    "flag": "⚠️", "code": tk,
                     "value_br": "R$ " + fmt_num(price),
-                    "due_br": f"{cond} · {state}",
-                    "sort": (0 if hit else 1, tk),
+                    "due_br": f"{cond} · disparado",
+                    "sort": (0, tk),
                 })
-            # the user's ask — ALL alerts (no 12-cap): disparados first,
-            # then waiting, then no-quote, ticker A-Z inside each band.
+            # the fired rows, ticker A-Z (one band now — everything on
+            # the card already fired).
             items.sort(key=lambda x: x["sort"])
             card["items"] = items
         except Exception:
@@ -3579,6 +3569,9 @@ class HomeService:
                        "seus limites por ticker). Gerencie as regras no 🌐 "
                        "Alertas de mercado do painel ⚙️.",
             "items": [],
+            # [v2.2.1.9] the COMPACT two-line row (the widget's own
+            # ask — 1 entry fits a 2-column 2-line card, no scrollbar).
+            "compact": True,
         }
         try:
             from webui.services.settings import settings_service

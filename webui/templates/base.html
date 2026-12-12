@@ -94,6 +94,31 @@ the version log:
     completeness from per-ticker prices (openai P1), the generation
     fence (openai P2), the opt-in money-mask hints (openai P3)).
 
+[v2.2.1.9] THE COLD-BUILD-ANSWER + FAMILY-COLORS + ALERTS-COMPACT ROUND —
+the version log:
+  - ?v=170/?v=173 (app.js/app.css): the COLD-MISS KICK (the user's
+    "AXIA3 still taking long to load, almost always fails on first
+    try" — a first-ever financeiro visit now answers an immediate
+    {building: true} + a background build; the pane polls every 3s
+    through finFetchOverview, no minutes-long HTTP request to drop),
+    the GLOBAL T/F ticker rules (T = termo · F = odd lot — one hue
+    per KIND everywhere), the EXTRA-FAMILY colors (the futures'
+    month-shade orange ramp, the receipts/rights/warrants/block
+    family hues with the F variant surpassing the odd-lot rule, the
+    after-hours' regular 3/4/11/BDR scheme), the per-sub EXTRA column
+    sets (the Categoria column between Segmento and Mercado; the
+    futures drop Exercício/Tipo/Estilo, receipts/warrants/block drop
+    Exercício/Vencimento/Tipo/Estilo, the termo table's own
+    Segmento/Categoria/Mercado), the ⚠️ Alertas de preço card
+    TRIGGERED-ONLY (the user's "just display alerta that passed the
+    set alert") + the COMPACT two-line rows (no side/bottom
+    scrollbars on a lone entry), the 🌐 market tab's one-word-per-line
+    CSS fix (the stacking rule covers #sp-market-body), the market
+    PUT's serialized save chain (the submitted-snapshot judgment +
+    response.ok), the settings PUT's cookie-derived interface values,
+    the drawer's every-path focus restore, and the SWR fences (the
+    post-build fingerprint re-check + the negative-age guard).
+
 [v2.2.1.8] THE ALERTS-UNIFY + MARKET-TAB + TRAJ-STACK + SWR-PERF ROUND —
 the version log:
   - ?v=169/?v=172 (app.js/app.css — the v2.2.1.8 round: the ⚠️ Alertas
@@ -757,7 +782,7 @@ options opening tabs" round):
      #sp-sec-tx — the sections carry the id, not a same-named class,
      so the original class rule never matched and the footers never
      stuck). #}
-  <link rel="stylesheet" href="/static/css/app.css?v=172">
+  <link rel="stylesheet" href="/static/css/app.css?v=173">
 </head>
 <body>
   <div class="app-shell">
@@ -1572,6 +1597,6 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <script src="/static/js/app.js?v=169"></script>
+  <script src="/static/js/app.js?v=170"></script>
 </body>
 </html>
