@@ -1,7 +1,18 @@
 """webui/services/tickers.py — Ticker page data service (DDM/B3, EOD only).
 
-[v2.2.1.12] The file's header dates its LAST round (the repo's own
-rule). The round's changes: the Extra catalog COUNTS are
+[v2.2.1.13] The file's header dates its LAST round (the repo's own
+rule). The round's changes (deepseek's review on v2.2.1.12): the Extra
+catalog COUNTS scan pushes INTO SQLite (deepseek 3 — five COUNT
+(DISTINCT CASE) columns in ONE pass; the old read fetched every
+grouped row and Python-filtered ~169k of them), the empty-signature
+state memoizes too (deepseek 2 — a missing instruments DB never
+re-pays the failing PRAGMA/SELECT per src-sub load), the bucket
+PREDICATES ride the ONE vocabulary the table's own listing reads
+(deepseek 4 — extra.py's _EXTRA_BUCKETS; badge/table drift is
+structurally gone), and the counts memo owns the snapshot memo's
+prune cap (deepseek 9 — never unbounded across roots).
+
+[v2.2.1.12] The round before: the Extra catalog COUNTS are
 category-deterministic (openai 2 — the grouping includes SctyCtgyNm,
 each bucket counts the SET of composites its rows satisfy) and
 MEMOIZED on the instruments DB's (mtime, size) signature (openai 5 +
@@ -532,6 +543,23 @@ class TickersService:
         (🧮 Termo · 🌙 After Hours) re-ran it; the pass is memoized on
         the instruments DB's own (mtime, size) signature — a sync that
         replaces the DB busts the memo, every other load reuses it.
+
+        [v2.2.1.13] THE DEEPSEEK ROUND (on v2.2.1.12): ① the
+        empty-signature state (a missing/unstat-able instruments DB)
+        memoizes TOO — the fail-open zeros never re-pay the failing
+        PRAGMA/SELECT per src-sub load (a DB that appears later
+        carries a real (mtime, size) and busts it); ② the scan pushed
+        INTO SQLite — five COUNT(DISTINCT composite) CASE columns
+        answer in ONE pass over the raw table (the old read fetched
+        every grouped row and Python-filtered ~169k of them — the
+        memo covers the steady state, the first load after a sync paid
+        the whole fetch); ③ the bucket PREDICATES ride the ONE
+        vocabulary the table's own listing reads (extra.py's
+        _EXTRA_BUCKETS — import-at-call, the lazy pattern this module
+        already rides) — the badge and the listing can never drift;
+        ④ the memo owns the snapshot memo's own prune cap (roots are
+        one in production, one per test in the suite — never
+        unbounded).
         """
         # only the FIVE catalog subs — the two source-DB counts
         # (termo · after_hours) are answered by their own DBs
@@ -548,51 +576,67 @@ class TickersService:
         except Exception:
             sig = ()
         hit = self._counts_memo.get(root)
-        if hit is not None and hit[0] == sig and sig:
+        # [v2.2.1.13] deepseek 2 — the empty signature IS a state: the
+        # match rides the comparison alone (no `and sig`), so a missing
+        # catalog memoizes its zeros instead of re-running the failing
+        # pass on every src-sub load.
+        if hit is not None and hit[0] == sig:
             return dict(hit[1])
+        ok = False
         try:
             avail = {r[1] for r in conn.execute(
                 "PRAGMA table_info(instruments)").fetchall()}
             grp_cols = [c for c in ("TckrSymb", "SgmtNm", "MktNm")
                         if c in avail] or ["TckrSymb"]
-            # [v2.2.1.12] openai 2 — the CATEGORY rides the grouping:
-            # every DISTINCT (composite, category) pair is one row, so
-            # no arbitrary category pick ever answers the read.
+            # [v2.2.1.13] deepseek 4 — the buckets' predicates from the
+            # ONE vocabulary the table's listing reads (extra.py's
+            # _EXTRA_BUCKETS): ctgy_like/sgmt_like ride as LIKE
+            # patterns against the SAME columns the classified scan
+            # predicates — badge/table drift is structurally gone.
+            from webui.services.extra import _EXTRA_BUCKETS as _buckets
+            bkt = {b["id"]: b for b in _buckets}
             has_ctgy = "SctyCtgyNm" in avail
-            sel_cols = grp_cols + (["SctyCtgyNm"] if has_ctgy else [])
-            sg_i = (grp_cols.index("SgmtNm")
-                    if "SgmtNm" in grp_cols else -1)
-
-            # the per-bucket SETS of composite keys (a composite whose
-            # snapshots carry two different categories counts once per
-            # bucket its rows really satisfy — the table's own
-            # predicate-based listing contract).
-            hits: dict[str, set] = {k: set() for k in counts}
-            for r in conn.execute(
-                "SELECT " + ", ".join(sel_cols) + " FROM instruments"
-                " GROUP BY " + ", ".join(sel_cols)
-            ).fetchall():
-                key = tuple(str(x or "").strip().upper()
-                            for x in r[:len(grp_cols)])
-                c = (str(r[len(grp_cols)] or "").strip().upper()
-                     if has_ctgy else "")
-                s = (key[sg_i] if sg_i >= 0 else "")
-                for k, m in self._EXTRA_SUBS.items():
-                    if m.get("src"):
-                        continue    # the source-DB subs never ride
-                    ctgy = str(m.get("ctgy") or "").strip().upper()
-                    sgmt = str(m.get("sgmt") or "").strip().upper()
-                    if k == "block_trading":
-                        if (ctgy and ctgy in c) or (sgmt and sgmt in s):
-                            hits[k].add(key)
-                    elif ctgy and ctgy in c:
-                        hits[k].add(key)
+            comp = " || '|' || ".join(grp_cols)
+            exprs: list[str] = []
+            params: list[str] = []
             for k in counts:
-                counts[k] = len(hits[k])
+                b = bkt.get(k)
+                conds: list[str] = []
+                if b is not None:
+                    ctgy = str(b.get("ctgy_like") or "").strip().upper()
+                    sgmt = str(b.get("sgmt_like") or "").strip().upper()
+                    if ctgy and has_ctgy:
+                        conds.append(
+                            "UPPER(SctyCtgyNm) LIKE '%' || ? || '%'")
+                        params.append(ctgy)
+                    if sgmt and "SgmtNm" in grp_cols:
+                        conds.append("UPPER(SgmtNm) LIKE '%' || ? || '%'")
+                        params.append(sgmt)
+                if not conds:
+                    exprs.append("0")
+                    continue
+                exprs.append(
+                    "COUNT(DISTINCT CASE WHEN " + " OR ".join(conds) +
+                    " THEN " + comp + " END)")
+            row = conn.execute(
+                "SELECT " + ", ".join(exprs) + " FROM instruments",
+                params).fetchone()
+            if row is not None:
+                for _k, _v in zip(counts, row):
+                    counts[_k] = int(_v or 0)
+            ok = True
         except Exception:
-            pass
-        if sig:
+            ok = False
+        # only a SUCCEEDED pass memoizes (a transient lock/PRAGMA
+        # failure answers its zeros without caching them under a
+        # healthy signature — the next load retries).
+        if ok:
             self._counts_memo[root] = (sig, dict(counts))
+            # [v2.2.1.13] deepseek 9 — the snapshot memo's own prune
+            # cap, mirrored: never unbounded across roots.
+            if len(self._counts_memo) > 64:
+                self._counts_memo = dict(
+                    list(self._counts_memo.items())[-64:])
         return counts
 
     def extra_section(self, sub: str = "") -> dict[str, Any]:

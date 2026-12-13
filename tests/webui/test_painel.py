@@ -1751,19 +1751,24 @@ def test_v211_heights_ride_the_layout_entries(tmp_path, monkeypatch):
     assert got == [("macro:tr", 2), ("ticker:PETR4", 3),
                    ("ranking:ibov", 4.5), ("alert:prov", 2)]
 
-    # the previous cut's saved defaults upgrade on read (the
-    # default-evolution: a CUSTOM height rides verbatim)
+    # [v2.2.1.13] THE HEIGHT MIGRATION RETIRED (the user's report: a
+    # saved 3,0-height alert widget — 📅 Próximos proventos's own seed
+    # height — was rewritten to 2 on EVERY read, so the user's resize
+    # could never save): a stored height now rides VERBATIM, whatever
+    # it is — the old rule rewrote ranking 6 → 4,5 and alert 3 → 2,
+    # but since v2.1.10 several alert cards SEED at 3 (and port at 4),
+    # so the section-wide rewrite reverted legitimate user choices.
     assert settings_service().update({"painel.layout": [
         {"id": "ranking:ibov", "section": "ranking", "row": 1, "col": 1,
-         "width": "medium", "height": 6},      # the old default → 4,5
+         "width": "medium", "height": 6},      # rides verbatim now
         {"id": "ranking:smll", "section": "ranking", "row": 2, "col": 1,
          "width": "medium", "height": 5},      # custom → rides verbatim
         {"id": "alert:prov", "section": "alert", "row": 3, "col": 1,
-         "width": "medium", "height": 3},      # the old default → 2
+         "width": "medium", "height": 3},      # the prov seed's own height
     ]})["ok"]
     got2 = [(e["id"], e["height"]) for e in _layout_setting()]
-    assert got2 == [("ranking:ibov", 4.5), ("ranking:smll", 5),
-                    ("alert:prov", 2)]
+    assert got2 == [("ranking:ibov", 6), ("ranking:smll", 5),
+                    ("alert:prov", 3)]
 
     # the 0,5 steps snap (a 4,2 read rounds to 4,0; "4,5" parses in the
     # settings page's own string form)
@@ -1853,22 +1858,28 @@ class TestPortfolioCards:
         # [v2.2.1.12] THE SIX HEADLINES (the user's renames + adds:
         # "rename Resultado do dia to Resultado (dia)" · "(mês)" · "+
         # Resultado (ano)" · "+ Resultado (total)" · keep Caixa)
+        # [v2.2.1.13] THE USER'S GRID ORDER ("💼 Patrimônio - 💰 Caixa
+        # disponível / 📈 Resultado (dia) - 🗓️ Resultado (mês) / 📅
+        # Resultado (ano) - 🎯 Resultado (total)") — patrimônio beside
+        # caixa on the first line, the four results after them.
         codes = [i["code"] for i in card["items"]]
-        assert codes == ["Patrimônio", "Resultado (dia)",
+        assert codes == ["Patrimônio", "Caixa disponível",
+                         "Resultado (dia)",
                          "Resultado (mês)", "Resultado (ano)",
-                         "Resultado (total)", "Caixa disponível"]
+                         "Resultado (total)"]
         assert card["items"][0]["value_br"] == "R$ 1.000,00"
-        assert card["items"][1]["value_br"] == "+R$ 50,00"
-        assert card["items"][1]["signed"] is True
+        assert card["items"][1]["value_br"] == "R$ 0,00"
+        # the day result (100 × +0,50) — the second line's lead
+        assert card["items"][2]["value_br"] == "+R$ 50,00"
+        assert card["items"][2]["signed"] is True
         # the month + year reads DISCLOSE their own gaps (no cotahist
         # in the sandbox → no 21-pregões / last-year baselines) — never
         # a partial sum
-        assert card["items"][2]["value_br"] == "—"
         assert card["items"][3]["value_br"] == "—"
+        assert card["items"][4]["value_br"] == "—"
         # the TOTAL reads the PM (100 × (10,00 − 10,00) → +0)
-        assert card["items"][4]["value_br"] == "+R$ 0,00"
-        assert card["items"][4]["signed"] is True
-        assert card["items"][5]["value_br"] == "R$ 0,00"
+        assert card["items"][5]["value_br"] == "+R$ 0,00"
+        assert card["items"][5]["signed"] is True
         # [v2.2.1.12] the account catalog rides the card (the select)
         assert isinstance(card["accounts"], list)
         assert isinstance(card["users"], list)

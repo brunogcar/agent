@@ -1,5 +1,13 @@
 """webui/services/home.py — Painel (landing page) data service.
 
+[v2.2.1.13] The file's header dates its LAST round. The round's
+changes (openai 7 on v2.2.1.12 + the user's list): the 💼 resumo
+card's subtitle rides the user's grid order (patrimônio · caixa · dia
+· mês · ano · total) and a FAILED resumo_report raises into the
+dispatcher's own error net (openai 7 — a failed read renders the
+honest "Este card falhou ao carregar" card, never the normal
+"Sem carteira ainda" empty state disguised as a failed read).
+
 [v1.19] The landing page of the WebUI — a one-screen summary of the
 Brazilian market. The old dashboard was a sync ribbon + three hardcoded
 company suggestions; the sync details moved to the bottom box (and the
@@ -4026,7 +4034,7 @@ class HomeService:
         value."""
         card: dict[str, Any] = {
             "key": "port", "title": "💼 Carteira (resumo)",
-            "subtitle": "Patrimônio · dia · mês · ano · total · caixa",
+            "subtitle": "Patrimônio · caixa · dia · mês · ano · total",
             "href": "/webui/carteira",
             "empty": "Sem carteira ainda — crie um usuário e uma conta na "
                      "aba Carteira e registre a primeira compra.",
@@ -4092,7 +4100,14 @@ class HomeService:
             except Exception:
                 pass
         except Exception:
-            card["items"] = []
+            # [v2.2.1.13] openai 7 — NO inner swallow: a failed
+            # resumo_report used to return the card with EMPTY items,
+            # which the grid painted as the normal "Sem carteira ainda"
+            # empty state — a failed read disguised as a book that was
+            # never created. The dispatcher's own error net (the
+            # [v2.1.13] per-card handler in _alert_cards) renders the
+            # honest "Este card falhou ao carregar" card instead.
+            raise
         return card
 
 

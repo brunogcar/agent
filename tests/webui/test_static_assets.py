@@ -220,8 +220,8 @@ def test_css_and_asset_versions():
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
     # [v2.2.1.8] v=169 (JS) · v=172 (CSS) — the TAB-BAR-RETIRE +
     # CART-PILL-UNIFY + SCOPED-RISCO round.
-    assert "app.js?v=176" in _BASE
-    assert "app.css?v=175" in _BASE
+    assert "app.js?v=177" in _BASE
+    assert "app.css?v=176" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -367,7 +367,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=176" in base and "app.css?v=175" in base
+    assert "app.js?v=177" in base and "app.css?v=176" in base
     assert "v1.28.6" in base
 
 
@@ -762,7 +762,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=176" in base and "app.css?v=175" in base
+    assert "app.js?v=177" in base and "app.css?v=176" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1310,9 +1310,10 @@ def test_static_version_bumped():
     FINANCEIRO-PERF + SIM-CONCURRENCY + EXTRA-ON-TICKERS +
     EXTRA-CHARTS round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    # [v2.2.1.3] css rides v=167
-    assert "app.css?v=175" in base
-    assert "app.js?v=176" in base
+    # [v2.2.1.13] js v=177 / css v=176 (the SIGNED-BASIS + HONEST
+    # WIDGETS + COPY-BUTTON round)
+    assert "app.css?v=176" in base
+    assert "app.js?v=177" in base
     assert "?v=102" not in base
 
 
@@ -1942,8 +1943,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=175' in base
-    assert 'app.js?v=176' in base
+    assert 'app.css?v=176' in base
+    assert 'app.js?v=177' in base
 
 
 
@@ -3748,10 +3749,20 @@ class TestTheV2216Round:
         goes to painel': the SVG mark (green field · yellow rhombus ·
         blue globe · the rising quote line) + the name + the HTMX
         link to /webui. [v2.2.1.7] the rename round: BrFin → BraFin
-        (the user's ask) — every surface reads BraFin."""
-        assert 'class="brand-logo"' in self.BASE
-        assert '#009c3b' in self.BASE and '#ffdf00' in self.BASE
-        assert '#002776' in self.BASE
+        (the user's ask) — every surface reads BraFin.
+        [v2.2.1.13] THE IMAGE LOGO (the user's ask: "i want to use
+        this image as BraFin logo") — the inline SVG left for the
+        generated mark (webui/static/img/brafin-logo.png, the same
+        green/rhombus/navy vocabulary) riding the same 26px slot,
+        the flag-green ring carrying the vocabulary in the CSS."""
+        assert 'class="brand-logo brand-logo-img"' in self.BASE
+        assert 'src="/static/img/brafin-logo.png"' in self.BASE
+        # the same 26px slot the SVG owned, the flag-green ring
+        assert ".topbar-brand .brand-logo-img {" in self.CSS
+        assert "#009c3b66" in self.CSS
+        # the file itself ships with the app
+        assert (REPO / "webui" / "static" / "img" /
+                "brafin-logo.png").exists()
         assert "<span class=\"brand-title\">BraFin</span>" in self.BASE
         assert ">WebUI</span>" not in self.BASE
         assert "BrFin" not in self.BASE  # the rename is total
@@ -4102,7 +4113,7 @@ class TestTheV22111Round:
         """The user's ask — the ⚠️ Alertas de preço tab rides every
         page's ⚙️ sidebar: the base template carries NO carteira gate
         on it and the JS version bumped (the module's own cache-bust)."""
-        assert 'app.js?v=176' in self.BASE
+        assert 'app.js?v=177' in self.BASE
         # the trio's top-level home + the panel bridge
         assert "function _alertsById(id) {" in self.JS
         assert "window.__cartAlertsRender = renderAlertsSection;" \
@@ -4165,10 +4176,17 @@ class TestTheV22112Round:
         pattern): the account select + the 2-column KPI grid; the
         select re-scopes through /api/webui/portfolio/resumo; every
         cell carries its note as the TOOLTIP (the user's ask:
-        "instead of text after value, just use it as tooltip")."""
+        "instead of text after value, just use it as tooltip").
+        [v2.2.1.13] openai 4 + 6 — the ONE scoped read
+        (_hsScopeRead) owns every flight: the select's change AND the
+        boot path's persisted-scope re-read ride it, and a failed JSON
+        answer paints the honest error state."""
         assert "function homePortCard(card, width)" in self.JS
         assert "function homePortRenderBody(cardData)" in self.JS
-        assert "fetch('/api/webui/portfolio/resumo?scope='" in self.JS
+        assert "function _hsScopeRead(cardData, kind)" in self.JS
+        assert "'/api/webui/portfolio/' + (isPort ? 'resumo'" \
+            " : 'proventos')" in self.JS
+        assert "j.ok === false || j._error" in self.JS
         assert "home-port-grid" in self.JS
         assert "home-port-cell" in self.JS
         # the 2-column grid CSS + the tooltip contract
@@ -4180,15 +4198,21 @@ class TestTheV22112Round:
         assert "m.d.key === 'port')" in self.JS
         assert "homePortCard(m.d, e.width)" in self.JS
         assert "homePortRenderBody(_portCardData)" in self.JS
+        # the persisted-scope re-read at boot (a fresh payload's "all"
+        # seed never paints under another scope's selection)
+        assert "_hsScopeRead(_portCardData, 'port');" in self.JS
+        # the scope normalizes against the offered set
+        assert "function _hsNormScope(cur, accounts, users)" in self.JS
 
     def test_the_heat_widget_renderer(self):
         """The 🔥 Proventos ano × mês card owns its renderer too — the
         account select re-scopes the heatmap through
-        /api/webui/portfolio/proventos."""
+        /api/webui/portfolio/proventos (the ONE scoped read's heat
+        flight — [v2.2.1.13] the error state rides it)."""
         assert "function homeHeatCard(card, width)" in self.JS
         assert "function homeHeatRenderBody(cardData)" in self.JS
-        assert "fetch('/api/webui/portfolio/proventos?scope='" \
-            in self.JS
+        assert "_hsScopeRead(cardData, 'heat')" in self.JS
+        assert "_hsScopeRead(_heatCardData, 'heat');" in self.JS
         assert "m.d.key === 'div_heat')" in self.JS
         assert "homeHeatCard(m.d, e.width)" in self.JS
         assert "homeHeatRenderBody(_heatCardData)" in self.JS
@@ -4196,6 +4220,12 @@ class TestTheV22112Round:
         assert "function _hsScopeOptions(cur, accounts, users)" \
             in self.JS
         assert "'>👤 ' + esc(u.name || 'usuário')" in self.JS
+        # [v2.2.1.13] THE ⭐-ONLY OFFERED SET (the user's report: "it
+        # displays all the users and carteiras, not just the ones
+        # with ⭐") — a user rides only when one of its accounts
+        # carries the ⭐; an unstarred account never rides the select
+        assert "if (!starUsers[u.id]) return;" in self.JS
+        assert "if (!a.watch) return;" in self.JS
 
     def test_the_alerts_paste_twin(self):
         """openai 1 (on v2.2.1.11) — the alerts' money mask carries the
@@ -4222,5 +4252,5 @@ class TestTheV22112Round:
         assert "window.__cartRefreshState = null;" in self.JS
 
     def test_the_versions_bumped(self):
-        assert "app.js?v=176" in self.BASE
-        assert "app.css?v=175" in self.BASE
+        assert "app.js?v=177" in self.BASE
+        assert "app.css?v=176" in self.BASE

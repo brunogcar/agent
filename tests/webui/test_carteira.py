@@ -2939,20 +2939,91 @@ class TestV2212ResumoScope:
         rep = resumo_report("all")
         assert rep["ok"] is True
         codes = [i["code"] for i in rep["items"]]
-        # the six headlines — the user's renames + the two new reads
-        assert codes == ["Patrimônio", "Resultado (dia)",
-                        "Resultado (mês)", "Resultado (ano)",
-                        "Resultado (total)", "Caixa disponível"]
+        # [v2.2.1.13] the user's grid order — patrimônio · caixa on
+        # the first line, the four results after them
+        assert codes == ["Patrimônio", "Caixa disponível",
+                         "Resultado (dia)",
+                         "Resultado (mês)", "Resultado (ano)",
+                         "Resultado (total)"]
         # the all-scope day result (100 × +0,50)
-        assert rep["items"][1]["value_br"] == "+R$ 50,00"
+        assert rep["items"][2]["value_br"] == "+R$ 50,00"
         # the account scope answers its own walk (the same numbers for
         # the ONE loaded account here)
         rep2 = resumo_report(f"account:{aid}")
         assert rep2["ok"] is True
-        assert rep2["items"][1]["value_br"] == "+R$ 50,00"
+        assert rep2["items"][2]["value_br"] == "+R$ 50,00"
         # an unknown scope answers the honest empty accounts set
         rep3 = resumo_report("account:nope")
         assert rep3["items"] == []
+
+    def test_resumo_total_reads_the_signed_basis(self, svc, monkeypatch):
+        """[v2.2.1.13] openai 1 — the cross-account direction never
+        cancels into a fabricated PM: +100 @ 10 in one account hedged
+        by −50 @ 12 in another reads basis Σ qty × PM = 400, so at close
+        11 the Resultado (total) answers +R$ 150,00 — the old
+        |qty|-weighted PM (32 on the net 50) answered −R$ 1.050,00 on
+        the same book."""
+        from webui.services.portfolio_perf import resumo_report
+        _u1, a1 = _seed(svc, "Ana", "Long")
+        _u2, a2 = _seed(svc, "Beto", "Hedge")
+        assert _tx(svc, a1, quantity=100, price=10.0)["ok"]
+        assert _tx(svc, a2, type="sell", quantity=50,
+                   price=12.0)["ok"]
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 11.00,
+                         "prev_close": 10.50, "refdate": "2026-12-05"}]})
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        tot = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (total)")
+        assert tot["value_br"] == "+R$ 150,00"
+
+    def test_resumo_total_accepts_a_zero_pm_position(self, svc, monkeypatch):
+        """[v2.2.1.13] openai 2 — a PM of R$ 0 is a legitimate cost
+        (rights received for free): the position contributes close ×
+        qty and the total stays COMPLETE, never "— preço médio
+        indisponível"."""
+        from webui.services.portfolio_perf import resumo_report
+        _uid, aid = _seed(svc)
+        assert svc.create_tx({
+            "account_id": aid, "ticker": "VALE3", "type": "corp",
+            "quantity": 3, "price": 0.0, "fees": 0.0,
+            "date": "2026-01-05", "action": "rights",
+            "factor": 1.0})["ok"]
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "VALE3", "close": 20.00,
+                         "prev_close": 19.50, "refdate": "2026-12-05"}]})
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        tot = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (total)")
+        assert tot["value_br"] == "+R$ 60,00"
+
+    def test_resumo_cash_cell_owns_its_completeness(self, svc, monkeypatch):
+        """[v2.2.1.13] openai 3 — a failed ledger read answers "—"
+        with its why, never a fake R$ 0,00 (a failed read disguised as
+        a genuine zero balance)."""
+        import webui.services.portfolio_perf as perfmod
+        from webui.services.portfolio_perf import resumo_report
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+
+        def _boom(scope, offline=False):
+            raise RuntimeError("ledger down")
+
+        monkeypatch.setattr(perfmod, "cash_ledger", _boom)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 10.00,
+                         "prev_close": 9.50, "refdate": "2026-12-05"}]})
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        caixa = next(i for i in rep["items"]
+                     if i["code"] == "Caixa disponível")
+        assert caixa["value_br"] == "—"
+        assert "indisponível" in caixa["due_br"]
 
     def test_the_resumo_route_answers_every_scope(self, client):
         # seed a book through the API (the route walks the real store)

@@ -1,5 +1,10 @@
 /* webui/static/css/app.css — WebUI styles.
  *
+ * [v2.2.1.13] THE ROUND'S RULES: the brand image logo rides the SVG's
+ * own 26px slot (the flag-green ring); the 💼 resumo KPI grid owns a
+ * container-query fallback (one column under the card's ~320px edge —
+ * a narrow card never clips its currency values).
+ *
  * [WebUI v1] Consumes the CSS variables from theme.py (inline <style> block
  * in base.html). Three layers: primitives (from theme JSON) → semantic
  * (this file) → component (this file).
@@ -135,6 +140,16 @@ a:hover { text-decoration: underline; }
    (the green field, yellow rhombus, blue globe carrying a rising
    white quote line). Crisp at 26px, decorates with the theme. */
 .topbar-brand .brand-logo { display: block; line-height: 0; }
+/* [v2.2.1.13] THE IMAGE LOGO (the user's ask: "i want to use this
+   image as BraFin logo") — the generated mark rides the same 26px
+   slot the inline SVG owned: rounded, never stretched, and the
+   Brazilian-flag green (#009c3b — the mark's own field color) rings
+   it on the dark topbar. */
+.topbar-brand .brand-logo-img {
+  width: 26px; height: 26px; flex-shrink: 0;
+  border-radius: 6px; object-fit: cover;
+  box-shadow: 0 0 0 1px #009c3b66;
+}
 /* [v2.2.1.6] THE ☰ MENU DOOR — an emote + text button before the
    logo (the user's ask); the text hides on the narrow topbar. */
 .drawer-toggle-wrap { display: flex; flex-shrink: 0; }
@@ -5950,6 +5965,22 @@ ul.cart-manage-list > li.hm-dragging {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-1) var(--space-2);
+}
+/* [v2.2.1.13] openai 8 — THE CARD-EDGE FALLBACK: the 2-col KPI grid
+   rode minmax(0,1fr) but the value cell kept white-space: nowrap with
+   no overflow strategy, so a narrow card (the manager's S bucket, a
+   squished grid column) clipped long currency values at the cell
+   edge. A container query collapses to ONE column under the card's own
+   ~320px edge — each number gets the card's full width — and inside it
+   the value may wrap (better than clipping); the label keeps the
+   ellipsis. */
+.home-port-card { container-type: inline-size; }
+@container (max-width: 320px) {
+  .home-port-grid { grid-template-columns: minmax(0, 1fr); }
+  .home-port-val { white-space: normal; overflow-wrap: anywhere; }
+  .home-port-cell:nth-last-child(2):nth-child(odd) {
+    border-bottom: 1px dotted var(--color-border);
+  }
 }
 .home-port-cell {
   display: flex; align-items: baseline; justify-content: space-between;

@@ -1,5 +1,21 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[v2.2.1.13] THE SIGNED-BASIS + HONEST-WIDGETS + REVIEW ROUND — the
+version log:
+  - ?v=177/?v=176 (app.js/app.css — the v2.2.1.13 round: the 💼
+    resumo's user's grid order (patrimônio · caixa on the first line)
+    + the signed-basis Resultado (total) + the cash completeness flag
+    (portfolio_perf.resumo_report — openai 1/2/3); the widgets'
+    ⭐-only scope select + the ONE scoped read with its honest error
+    state (openai 4/6); the alert rows' per-entry icons retired; the
+    alert manager's value-keyed 🗑️ (openai 9); the after-hours session
+    key normalized [:10] at the source (openai 5); the counts scan
+    pushed into SQLite with the shared bucket vocabulary (deepseek
+    2/3/4/9); the prov-size read-time height migration retired (the
+    user's "reverts to its default" report); the IMAGE LOGO —
+    webui/static/img/brafin-logo.png rides the SVG's own 26px slot
+    (the user's ask: "i want to use this image as BraFin logo")).
+
 [v2.2.1.3] THE WATCH-ON-CARTEIRA + SIM-FIX + TERMO/AFTER-HOURS +
 INDICATOR-GROUPS ROUND — the version log:
   - ?v=164/?v=167 (app.js/app.css — the v2.2.1.3 round: the 🔎
@@ -783,7 +799,7 @@ options opening tabs" round):
      so the original class rule never matched and the footers never
      stuck). #}
   <!-- [v2.2.1.10] the load clock's own rules. -->
-  <link rel="stylesheet" href="/static/css/app.css?v=175">
+  <link rel="stylesheet" href="/static/css/app.css?v=176">
 </head>
 <body>
   <div class="app-shell">
@@ -813,28 +829,24 @@ options opening tabs" round):
           </button>
         </div>
         {# [v2.2.1.6] THE BRAND — the old "📊 WebUI" became a mark and
-           [v2.2.1.7] named it BraFin: a Brazilian-flag + finance mark (the
-           green field, the yellow rhombus and the blue globe carrying
-           a rising white quote line) + the name; clicking it goes to
-           the 🏠 Painel (the app's home — the same HTMX swap the
-           drawer links ride, no full reload). #}
+           [v2.2.1.7] named it BraFin: a Brazilian-flag + finance mark
+           (the green field, the yellow rhombus and the blue globe
+           carrying a rising white quote line) + the name; clicking it
+           goes to the 🏠 Painel (the app's home — the same HTMX swap
+           the drawer links ride, no full reload).
+           [v2.2.1.13] THE IMAGE LOGO (the user's ask: "i want to use
+           this image as BraFin logo") — the v2.2.1.7 inline SVG left
+           for the generated mark (webui/static/img/brafin-logo.png,
+           the same green/rhombus/navy visual the app's own mark
+           rode); the link keeps its aria-label, the img rides
+           aria-hidden (the link speaks for it). #}
         <a class="topbar-brand" href="/webui"
            hx-get="/webui" hx-select="#content" hx-target="#content"
            hx-swap="outerHTML show:window:top" hx-push-url="true"
            title="BraFin — 🏠 Painel" aria-label="BraFin — voltar ao Painel">
-          <svg class="brand-logo" width="26" height="26" viewBox="0 0 26 26"
-               role="img" aria-hidden="true"
-               focusable="false">
-            <rect x="1" y="1" width="24" height="24" rx="6" fill="#009c3b"/>
-            <path d="M13 4.2 L22.8 13 L13 21.8 L3.2 13 Z" fill="#ffdf00"/>
-            <circle cx="13" cy="13" r="5.5" fill="#002776"/>
-            <path d="M10 14.9 L11.7 13 L12.9 14 L15.4 11.2"
-                  stroke="#ffffff" stroke-width="1.5" fill="none"
-                  stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M13.9 10.9 H15.7 V12.7"
-                  stroke="#ffffff" stroke-width="1.5" fill="none"
-                  stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
+          <img class="brand-logo brand-logo-img" src="/static/img/brafin-logo.png"
+               width="26" height="26" alt="" aria-hidden="true"
+               loading="eager" decoding="async">
           <span class="brand-title">BraFin</span>
         </a>
         <div class="search-box">
@@ -1610,6 +1622,6 @@ options opening tabs" round):
   <!-- [v2.2.1.11] the global alerts sidebar module + the honest badge
        counts + the term fences + the load-clock cleanup + the
        Brasília month shade — one more bump. -->
-  <script src="/static/js/app.js?v=176"></script>
+  <script src="/static/js/app.js?v=177"></script>
 </body>
 </html>

@@ -1,5 +1,25 @@
 /* webui/static/js/app.js — client-side app logic.
  *
+ * [v2.2.1.13] THE SIGNED-BASIS + HONEST-WIDGETS + REVIEW ROUND (the
+ * user's list + openai/deepseek/claude's reviews on v2.2.1.12):
+ *   - _hsScopeOptions offers only the ⭐-starred accounts/users (the
+ *     user's report: "it displays all the users and carteiras, not
+ *     just the ones with ⭐" — the sim widget's own offered-set rule).
+ *   - _hsScopeRead — the ONE scoped fetch both widgets' flights ride
+ *     (the select's change AND the boot path's persisted-scope
+ *     re-read; openai 4 — a fresh Painel payload's consolidated seed
+ *     never paints under another scope's selection; openai 6 — a
+ *     failed JSON answer renders the honest error state).
+ *   - _hsNormScope — a persisted scope normalizes against the offered
+ *     set (a deleted account / a lost ⭐ reads 'all').
+ *   - The ⚠️/🌐 alert rows lost their per-ENTRY icons (the user's
+ *     report: "the entries have the icons infront of the info like
+ *     the widget header — its not needed per entrie").
+ *   - The alert manager's 🗑️ rides the VALUE KEY (openai 9 — never
+ *     a flat index the rendered list can go stale against).
+ *   - The fin-ratio fallbacks require POSITIVE denominators + the
+ *     Payout line keeps its null gaps (claude's standing review).
+ *
  * [WebUI v1.5 — HARDENING] Handles:
  *   - Candlestick chart (OHLCV + MM20/50/100/200) with zoom/pan — ticker first in legend
  *     (wheel zoom requires Ctrl — plain scroll now pans the page, not the chart)
@@ -2872,6 +2892,14 @@ function renderFinRiscoRetorno(tab, ticker, data) {
 var _FIN_RATIO_GROUPS = {
   // [v2.2.1.5] the notes are mode-neutral now (the Trajetória subtab's
   // master switch renders them under both Anual and Trimestral).
+  // [v2.2.1.13] THE CLIENT FALLBACKS' DENOMINATOR GATES (claude's
+  // standing review on the fin ratios — the v2.2.1.3 bug class): a
+  // falsy-only gate accepted NEGATIVE denominators, so a loss-year's
+  // −100 lucro over −50 PL answered ROE +200% and a 300 debt over −50
+  // PL answered D/E −600% — a wrong sign on a headline ratio whenever
+  // the server's own ratio was absent. The fallbacks now require the
+  // POSITIVE denominators (PL > 0 · ativo > 0 · receita > 0); the
+  // server's own number always wins when present.
   rent: {
     note: 'ROE = lucro ÷ PL · ROA = lucro ÷ ativo · Giro = receita ÷ ' +
           'ativo — um ponto por período da visão ativa. Clique na legenda ' +
@@ -2879,15 +2907,18 @@ var _FIN_RATIO_GROUPS = {
     lines: [
       { label: 'ROE (%)', color: '#0d9488',
         fn: function(p) { return _finRatioOf(p, 'roe',
-          function(mm) { return (mm.lucro_liquido != null && mm.patrimonio_liquido)
+          function(mm) { return (mm.lucro_liquido != null
+            && mm.patrimonio_liquido > 0)
             ? mm.lucro_liquido / mm.patrimonio_liquido : null; }); } },
       { label: 'ROA (%)', color: '#6366f1',
         fn: function(p) { return _finRatioOf(p, 'roa',
-          function(mm) { return (mm.lucro_liquido != null && mm.ativo_total)
+          function(mm) { return (mm.lucro_liquido != null
+            && mm.ativo_total > 0)
             ? mm.lucro_liquido / mm.ativo_total : null; }); } },
       { label: 'Giro do ativo (%)', color: '#f59e0b',
         fn: function(p) { return _finRatioOf(p, null,
-          function(mm) { return (mm.receita_liquida != null && mm.ativo_total)
+          function(mm) { return (mm.receita_liquida != null
+            && mm.ativo_total > 0)
             ? mm.receita_liquida / mm.ativo_total : null; }); } },
     ] },
   margens: {
@@ -2898,19 +2929,23 @@ var _FIN_RATIO_GROUPS = {
     lines: [
       { label: 'Margem Bruta (%)', color: '#10b981',
         fn: function(p) { return _finRatioOf(p, 'marg_bruta',
-          function(mm) { return (mm.lucro_bruto != null && mm.receita_liquida)
+          function(mm) { return (mm.lucro_bruto != null
+            && mm.receita_liquida > 0)
             ? mm.lucro_bruto / mm.receita_liquida : null; }); } },
       { label: 'Margem EBITDA (%)', color: '#0d9488',
         fn: function(p) { return _finRatioOf(p, 'marg_ebitda',
-          function(mm) { return (mm.ebitda != null && mm.receita_liquida)
+          function(mm) { return (mm.ebitda != null
+            && mm.receita_liquida > 0)
             ? mm.ebitda / mm.receita_liquida : null; }); } },
       { label: 'Margem EBIT (%)', color: '#f59e0b',
         fn: function(p) { return _finRatioOf(p, 'marg_ebit',
-          function(mm) { return (mm.ebit != null && mm.receita_liquida)
+          function(mm) { return (mm.ebit != null
+            && mm.receita_liquida > 0)
             ? mm.ebit / mm.receita_liquida : null; }); } },
       { label: 'Margem Líquida (%)', color: '#a855f7',
         fn: function(p) { return _finRatioOf(p, 'marg_liquida',
-          function(mm) { return (mm.lucro_liquido != null && mm.receita_liquida)
+          function(mm) { return (mm.lucro_liquido != null
+            && mm.receita_liquida > 0)
             ? mm.lucro_liquido / mm.receita_liquida : null; }); } },
     ] },
   alav: {
@@ -2921,11 +2956,13 @@ var _FIN_RATIO_GROUPS = {
     lines: [
       { label: 'D/E bruta (%)', color: '#dc2626',
         fn: function(p) { return _finRatioOf(p, 'divida_bruta_pl',
-          function(mm) { return (mm.divida_bruta != null && mm.patrimonio_liquido)
+          function(mm) { return (mm.divida_bruta != null
+            && mm.patrimonio_liquido > 0)
             ? mm.divida_bruta / mm.patrimonio_liquido : null; }); } },
       { label: 'D/E líquida (%)', color: '#f97316',
         fn: function(p) { return _finRatioOf(p, 'divida_liquida_pl',
-          function(mm) { return (mm.divida_liquida != null && mm.patrimonio_liquido)
+          function(mm) { return (mm.divida_liquida != null
+            && mm.patrimonio_liquido > 0)
             ? mm.divida_liquida / mm.patrimonio_liquido : null; }); } },
       { label: 'Payout (%)', color: '#0ea5e9',
         fn: function(p) { return _finRatioOf(p, 'payout', null); } },
@@ -2991,7 +3028,13 @@ function renderFinRatiosChart(tab, group) {
       }),
       borderColor: line.color, backgroundColor: line.color,
       borderWidth: 2, pointRadius: 3, tension: 0.25, fill: false,
-      spanGaps: true,
+      // [v2.2.1.13] claude's standing Payout note — the bridging gap
+      // ride: every other line may bridge over a missing year, but
+      // Payout deliberately reads null on loss years (the server
+      // refuses the ratio — a negative denominator is not a payout);
+      // a spanGaps bridge would draw a fabricated payout ACROSS the
+      // loss years the line exists to stay honest about.
+      spanGaps: line.label.indexOf('Payout') < 0,
     };
   });
   var th = chartTheme();
@@ -14389,13 +14432,17 @@ function homeAlertBodyHtml(card, list) {
       var bal = it.bal_br
         ? '<span class="alert-bal" title="Saldo projetado depois deste evento">' +
           valEsc(it.bal_br) + '</span>' : '';
+      // [v2.2.1.13] NO PER-ENTRY ICON (the user's report: "the entries
+      // have the icons infront of the info like the widget header —
+      // its not needed per entrie"): the row's own flag span left —
+      // the ⚠️/🌐 emoji rides the CARD's title alone, the row reads
+      // code · value · due.
       return '<div class="home-alert-row">' +
         '<a class="home-alert-item" href="' +
         (card.href || '/webui/carteira') + '" title="' +
         valEsc((it.code || '') + ' · ' + (it.value_br || '') +
                (it.due_br ? ' · ' + it.due_br : '') +
                (it.bal_br ? ' · saldo ' + it.bal_br : '')) + '">' +
-        '<span>' + (it.flag || '') + '</span>' +
         '<span class="alert-code">' + valEsc(it.code || '') + '</span>' +
         '<span class="alert-val">' + vb + '</span>' +
         '<span class="alert-due">' + due + '</span>' +
@@ -15350,21 +15397,57 @@ var _homeHeatGen = 0;
 // the shared scope-options builder (the sim widget's own vocabulary —
 // Todas as contas + the 👤 user scopes + every account with its
 // owner's name, the ⭐ first; the values carry the FULL scope keys).
+// [v2.2.1.13] THE ⭐-ONLY OFFERED SET (the user's report: "it displays
+// all the users and carteiras, not just the ones with ⭐" — the same
+// filter the sim widget's own selector rides since v2.2.1.2): a user
+// entry rides only when one of its accounts carries the ⭐; an
+// unstarred account of another user never rides the select — "Todas"
+// (the consolidated read) is always offered.
 function _hsScopeOptions(cur, accounts, users) {
+  var starUsers = {};
+  (accounts || []).forEach(function(a) {
+    if (a.watch && a.user_id) starUsers[a.user_id] = true;
+  });
   var h = '<option value="all"' + (cur === 'all' ? ' selected' : '') +
     '>Todas as contas</option>';
   (users || []).forEach(function(u) {
+    if (!starUsers[u.id]) return;      // only users whose accounts carry ⭐
     var k = 'user:' + u.id;
     h += '<option value="' + esc(k) + '"' + (cur === k ? ' selected' : '') +
       '>👤 ' + esc(u.name || 'usuário') + ' — suas contas</option>';
   });
   (accounts || []).forEach(function(a) {
+    if (!a.watch) return;              // the ⭐ accounts only
     var k = 'account:' + a.id;
     var who = a.user_name ? (a.user_name + ' · ') : '';
     h += '<option value="' + esc(k) + '"' + (cur === k ? ' selected' : '') +
       '>' + (a.watch ? '⭐ ' : '') + esc(who + a.name) + '</option>';
   });
   return h;
+}
+
+// [v2.2.1.13] the persisted scope normalizes against the OFFERED set
+// (a deleted account or a lost ⭐ never leaves a phantom selection the
+// fetch still rides — the sim widget's own Finding-C contract).
+function _hsNormScope(cur, accounts, users) {
+  if (!cur || cur === 'all') return 'all';
+  var ok = false;
+  if (cur.indexOf('user:') === 0) {
+    var uid = cur.slice(5);
+    var star = {};
+    (accounts || []).forEach(function(a) {
+      if (a.watch && a.user_id) star[a.user_id] = true;
+    });
+    (users || []).forEach(function(u) {
+      if (star[u.id] && String(u.id) === String(uid)) ok = true;
+    });
+  } else if (cur.indexOf('account:') === 0) {
+    var aid = cur.slice(8);
+    (accounts || []).forEach(function(a) {
+      if (a.watch && String(a.id) === String(aid)) ok = true;
+    });
+  }
+  return ok ? cur : 'all';
 }
 
 // the 💼 RESUMO shell — the body renders after the grid lands.
@@ -15396,6 +15479,9 @@ function homePortRenderBody(cardData) {
   var users = (cardData && cardData.users) || [];
   var items = (cardData && cardData.items) || [];
   var empty = (cardData && cardData.empty) || '';
+  // [v2.2.1.13] the persisted scope normalizes against the offered set
+  // (a deleted account / a lost ⭐ reads 'all', never a phantom scope).
+  _homePortScope = _hsNormScope(_homePortScope, accounts, users);
   var h = '';
   if (accounts.length) {
     h += '<div class="home-sim-scope"><label for="home-port-acc" ' +
@@ -15434,6 +15520,81 @@ function homePortRenderBody(cardData) {
   _hsWirePortBody(cardData);
 }
 
+// [v2.2.1.13] THE ONE SCOPED READ (openai 4 + 6): both widgets' scope
+// flights — the select's own change AND the boot path's persisted-scope
+// re-read — ride this ONE generation-fenced fetch, so a fresh Painel
+// payload (always the consolidated "all" seed) never paints its
+// numbers under another scope's selection, and every failed JSON
+// answer (ok:false / _error — the route's 500 contract) renders the
+// honest error state, never "Sem proventos recebidos" on a failed read.
+function _hsScopeRead(cardData, kind) {
+  var isPort = kind === 'port';
+  var gen = isPort ? ++_homePortGen : ++_homeHeatGen;
+  var scope = isPort ? _homePortScope : _homeHeatScope;
+  var body = document.getElementById(isPort ? 'home-port-body'
+                                           : 'home-heat-body');
+  if (!body) return;
+  var sel = body.querySelector(isPort ? '#home-port-acc' : '#home-heat-acc');
+  if (sel) sel.disabled = true;
+  var keep = { accounts: cardData.accounts || [],
+              users: cardData.users || [] };
+  fetch('/api/webui/portfolio/' + (isPort ? 'resumo' : 'proventos') +
+        '?scope=' + encodeURIComponent(scope) + '&_t=' + Date.now())
+    .then(function(r) { return r.json(); })
+    .then(function(j) {
+      if (gen !== (isPort ? _homePortGen : _homeHeatGen)) return;
+      if (sel) sel.disabled = false;
+      // the ERROR state — a failed read (ok:false / _error) paints the
+      // honest message, never an empty-success read.
+      if (!j || j.ok === false || j._error) {
+        var err = (j && j._error) || 'Não foi possível ler o escopo.';
+        if (isPort) {
+          homePortRenderBody({
+            accounts: keep.accounts, users: keep.users,
+            items: [], empty: err
+          });
+        } else {
+          homeHeatRenderBody({
+            accounts: keep.accounts, users: keep.users,
+            heatmap: {}, empty: err
+          });
+        }
+        return;
+      }
+      if (isPort) {
+        homePortRenderBody({
+          accounts: keep.accounts, users: keep.users,
+          items: j.items || [], empty: j.empty || ''
+        });
+      } else {
+        var heat = j.heatmap || {};
+        homeHeatRenderBody({
+          accounts: keep.accounts, users: keep.users,
+          heatmap: heat,
+          empty: j.empty || (heat.years && heat.years.length
+            ? '' : 'Sem proventos recebidos neste escopo.')
+        });
+      }
+    })
+    .catch(function() {
+      if (gen !== (isPort ? _homePortGen : _homeHeatGen)) return;
+      if (sel) sel.disabled = false;
+      // the network failure — the honest error state too.
+      if (isPort) {
+        homePortRenderBody({
+          accounts: keep.accounts, users: keep.users,
+          items: [], empty: 'Não foi possível ler o escopo.'
+        });
+      } else {
+        homeHeatRenderBody({
+          accounts: keep.accounts, users: keep.users,
+          heatmap: {},
+          empty: 'Não foi possível ler o escopo.'
+        });
+      }
+    });
+}
+
 // the select's change — re-scopes the six numbers through /resumo (a
 // superseded flight renders nothing: the generation fence).
 function _hsWirePortBody(cardData) {
@@ -15444,34 +15605,7 @@ function _hsWirePortBody(cardData) {
     sel._portWired = true;
     sel.addEventListener('change', function() {
       _homePortScope = sel.value || 'all';
-      var gen = ++_homePortGen;
-      sel.disabled = true;
-      fetch('/api/webui/portfolio/resumo?scope=' +
-            encodeURIComponent(_homePortScope) + '&_t=' + Date.now())
-        .then(function(r) { return r.json(); })
-        .then(function(j) {
-          if (gen !== _homePortGen) return;
-          sel.disabled = false;
-          if (!j || j.ok === false || j._error) {
-            body.querySelector('.home-port-grid') &&
-              (body.querySelector('.home-port-grid').innerHTML =
-                '<div class="home-alert-empty">' + valEsc(
-                  (j && j._error) || 'Não foi possível ler o resumo.') +
-                '</div>');
-            return;
-          }
-          var data = {
-            accounts: cardData.accounts || [],
-            users: cardData.users || [],
-            items: j.items || [],
-            empty: j.empty || ''
-          };
-          homePortRenderBody(data);
-        })
-        .catch(function() {
-          if (gen !== _homePortGen) return;
-          sel.disabled = false;
-        });
+      _hsScopeRead(cardData, 'port');
     });
   }
 }
@@ -15502,6 +15636,9 @@ function homeHeatRenderBody(cardData) {
   var accounts = (cardData && cardData.accounts) || [];
   var users = (cardData && cardData.users) || [];
   var hm = (cardData && cardData.heatmap) || {};
+  // [v2.2.1.13] the persisted scope normalizes against the offered set
+  // (the 💼 body's own contract — a phantom scope never re-fetches).
+  _homeHeatScope = _hsNormScope(_homeHeatScope, accounts, users);
   var h = '';
   if (accounts.length) {
     h += '<div class="home-sim-scope"><label for="home-heat-acc" ' +
@@ -15553,7 +15690,8 @@ function homeHeatRenderBody(cardData) {
   _hsWireHeatBody(cardData);
 }
 
-// the select's change — re-scopes the heatmap through /proventos.
+// the select's change — re-scopes the heatmap through /proventos (the
+// ONE scoped read above owns the flight + the error states).
 function _hsWireHeatBody(cardData) {
   var body = document.getElementById('home-heat-body');
   if (!body) return;
@@ -15562,27 +15700,7 @@ function _hsWireHeatBody(cardData) {
     sel._heatWired = true;
     sel.addEventListener('change', function() {
       _homeHeatScope = sel.value || 'all';
-      var gen = ++_homeHeatGen;
-      sel.disabled = true;
-      fetch('/api/webui/portfolio/proventos?scope=' +
-            encodeURIComponent(_homeHeatScope) + '&_t=' + Date.now())
-        .then(function(r) { return r.json(); })
-        .then(function(j) {
-          if (gen !== _homeHeatGen) return;
-          sel.disabled = false;
-          var heat = (j && j.heatmap) || {};
-          homeHeatRenderBody({
-            accounts: cardData.accounts || [],
-            users: cardData.users || [],
-            heatmap: heat,
-            empty: (j && j.empty) || (heat.years && heat.years.length
-              ? '' : 'Sem proventos recebidos neste escopo.')
-          });
-        })
-        .catch(function() {
-          if (gen !== _homeHeatGen) return;
-          sel.disabled = false;
-        });
+      _hsScopeRead(cardData, 'heat');
     });
   }
 }
@@ -15756,6 +15874,13 @@ function renderHome(grid, data) {
   // [v2.2.1.12] the 💼 resumo + 🔥 heatmap bodies boot the same way
   // (the shells landed above; the select + the grid/heatmap wire
   // themselves now).
+  // [v2.2.1.13] openai 4 — THE PERSISTED-SCOPE RE-READ: a fresh Painel
+  // payload always seeds the CONSOLIDATED ("all") body, but the two
+  // scope vars persist across HTMX round-trips — returning to the
+  // Painel with account:2 still selected would paint the consolidated
+  // numbers under account:2's name. A scope ≠ 'all' at boot re-reads
+  // its own numbers through the ONE scoped fetch (_hsScopeRead — the
+  // same flight the select's change owns); 'all' paints the seed.
   var _portCardData = null, _heatCardData = null;
   layout.forEach(function(e) {
     var m = byId[e.id];
@@ -15763,10 +15888,16 @@ function renderHome(grid, data) {
     if (e.id === 'alert:port') _portCardData = m.d;
     if (e.id === 'alert:div_heat') _heatCardData = m.d;
   });
-  if (_portCardData && document.getElementById('home-port-body'))
-    homePortRenderBody(_portCardData);
-  if (_heatCardData && document.getElementById('home-heat-body'))
-    homeHeatRenderBody(_heatCardData);
+  if (_portCardData && document.getElementById('home-port-body')) {
+    if (_homePortScope && _homePortScope !== 'all')
+      _hsScopeRead(_portCardData, 'port');
+    else homePortRenderBody(_portCardData);
+  }
+  if (_heatCardData && document.getElementById('home-heat-body')) {
+    if (_homeHeatScope && _homeHeatScope !== 'all')
+      _hsScopeRead(_heatCardData, 'heat');
+    else homeHeatRenderBody(_heatCardData);
+  }
   applyPainelLayout();
   syncHomeGrids();
 }
@@ -29114,8 +29245,13 @@ function initHomeManage(fromPanel) {
               '<input type="checkbox" checked data-hm-alert="' + esc(k) + '">' +
               '<span class="cart-mname">' + esc(title(k)) + '</span></label>' +
               '<span class="cart-actions">' + sizeControls('alert:' + k) +
+              // [v2.2.1.13] openai 9 — the delete rides the KEY, never
+              // the flat index (an index-carrying button deletes the
+              // wrong card the moment the rendered list goes stale —
+              // the value-keyed contract the checkbox/show handlers
+              // already own).
               '<button class="cart-icon-btn" data-hm-del-a="' +
-              st.alerts.indexOf(k) +
+              esc(k) +
               '" title="🗑️ Ocultar aviso">🗑️</button></span></li>';
           }).join('') + '</ul>'
         : '<p class="cart-muted">Nenhum card visível nesta família.</p>';
@@ -29704,10 +29840,16 @@ function initHomeManage(fromPanel) {
       k = t.getAttribute('data-hm-showstar');
       if (st.stars.indexOf(k) < 0) { st.stars.push(k); touched = true; }
     } else if (t.hasAttribute('data-hm-del-a')) {
-      // [v2.1.0] hide an alert widget (the ⚠️ Avisos list)
-      i = parseInt(t.getAttribute('data-hm-del-a'), 10);
-      st.alerts.splice(i, 1);
-      touched = true;
+      // [v2.2.1.13] openai 9 — the VALUE-KEYED hide (the flat index
+      // left with the flat-list layout the two families share): the
+      // attribute carries the alert KEY; indexOf answers the live
+      // position whatever the rendered order.
+      k = t.getAttribute('data-hm-del-a');
+      var _di = st.alerts.indexOf(k);
+      if (_di >= 0) {
+        st.alerts.splice(_di, 1);
+        touched = true;
+      }
     } else if (t.hasAttribute('data-hm-showa')) {
       // [v2.1.0] re-enable a hidden alert widget (at the end)
       k = t.getAttribute('data-hm-showa');

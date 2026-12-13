@@ -1,5 +1,15 @@
 """webui/services/settings.py — schema-driven settings (SDNext-style).
 
+[v2.2.1.13] The file's header dates its LAST round. The round's change
+(the user's report on v2.2.1.12: "for some reason that widget i cant
+save when i change sizes, it reverts to its default" — the 📅
+Próximos proventos card): the painel.layout read-time HEIGHT MIGRATION
+is RETIRED — the v2.1.1 rule rewrote every alert-section entry whose
+height was EXACTLY 3 to 2 on every read, and since v2.1.10 several
+alert cards SEED at 3 (prov · prov_last · div_heat — port at 4), so a
+user's deliberate 3,0 resize silently reverted on every load. A
+stored height rides verbatim now.
+
 [v1.20] Settings as data: every setting is ONE dict entry in SCHEMA below
 (key, section, label, type, default + type-specific extras). The Settings
 page renders itself from ``as_schema()`` (GET /api/webui/settings) and
@@ -572,23 +582,25 @@ def _upgraded(key: str, stored: Any, spec: dict[str, Any]) -> Any:
     (ranking 6 · alert 3) upgrades to the CURRENT one (4,5 · 2) on
     read — the same virtual-migration rule as the list defaults (a
     CUSTOM height rides verbatim; macro 1 and ticker 3 never changed).
+
+    [v2.2.1.13] THE ALERT-HEIGHT MIGRATION RETIRED (the user's
+    report: "for some reason that widget i cant save when i change
+    sizes, it reverts to its default" — the 📅 Próximos proventos
+    card): the rule rewrote EVERY alert-section entry whose height was
+    EXACTLY 3 to 2 on read. Since v2.1.10 several alert cards' own
+    SEEDS ride 3 (prov · prov_last · div_heat · port at 4) — a user
+    resize landing on 3,0 (the grip's own 0,5-step scale) was silently
+    reverted on every read. The migration only ever needed to move the
+    v2.1.1-era store once; every store has been through the walk by
+    now, and the v2.1.1 height rule itself is long past (six years of
+    releases later, the alert family's heights are per-KEY — a
+    section-wide default rewrite has no meaning). The block is gone;
+    a stored height rides verbatim, whatever it is.
     """
-    if key == "painel.layout" and isinstance(stored, list):
-        prev = {"macro": 1, "ticker": 3, "ranking": 6, "alert": 3}
-        cur = {"macro": 1, "ticker": 3, "ranking": 4.5, "alert": 2}
-        out = []
-        for e in stored:
-            if isinstance(e, dict) and e.get("height") is not None:
-                sec = str(e.get("section") or "")
-                try:
-                    h = float(e["height"])
-                except (TypeError, ValueError):
-                    h = None
-                if h is not None and sec in prev and h == prev[sec]:
-                    e = dict(e)
-                    e["height"] = cur[sec]
-            out.append(e)
-        return out
+    if key == "painel.layout":
+        # [v2.2.1.13] the alert-height rewrite left (see the
+        # docstring) — a stored layout rides verbatim now.
+        return stored
     if not isinstance(stored, list):
         return stored
     current = spec["default"]

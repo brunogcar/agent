@@ -1977,6 +1977,58 @@ class TestTheV22111Round(unittest.TestCase):
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
 
+    def test_after_hours_session_key_is_normalized(self):
+        """[v2.2.1.13] openai 5 — a MIXED-REPRESENTATION source (a
+        date-only row AND a timestamp row for the same ticker/session)
+        reads ONE session everywhere: the reader normalizes RptDt to
+        its [:10] session key at the source, so the dedup collapses
+        the pair, the KPI reads one row and the chart never sums the
+        session's volume twice (the old read kept both rows — the
+        chart truncated both to the same date and double-counted)."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._after_hours(b3, [
+                # the SAME session in two representations — the date
+                # row carries the larger volume (the dedup winner)
+                ("AXIA3", "2026-08-26", "53,49", "-0,44", "53,40",
+                 "53,60", "53,49", "56", "898685,00"),
+                ("AXIA3", "2026-08-26T17:15:00", "53,50", "-0,40",
+                 "53,40", "53,60", "53,50", "10", "100000,00"),
+                # a second session (the chart needs its window)
+                ("AXIA3", "2026-08-24", "52,64", "-1,00", "52,60",
+                 "52,80", "52,64", "8", "121071,00"),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService().after_hours("AXIA3")
+                # the TABLE — the two representations collapsed to ONE
+                # 26/08 row (the largest-volume winner)
+                tab = [s for s in out["sections"]
+                       if s.get("type") != "chart"][0]["rows"]
+                dates = [r[1]["text"] for r in tab]
+                self.assertEqual(dates.count("26/08/2026"), 1)
+                self.assertEqual(len(tab), 2)
+                # the CHART — the Σ Vol series reads the session ONCE
+                # (898685 at 26/08, never 898685 + 100000)
+                chart = out["sections"][0]
+                self.assertEqual(chart.get("type"), "chart")
+                vol = chart["chart_data"]["data"]["datasets"][0]["data"]
+                self.assertEqual(vol, [121071.0, 898685.0])
+                # the KPI — one row for the session, one volume
+                kpis = {k["label"]: k["value"] for k in out["kpis"]}
+                self.assertEqual(kpis["Volume pós-pregão"],
+                                 "898.685,00")
+                # the code pin — the [:10] normalization at the source
+                self.assertIn('"d": str(r[1] or "")[:10]', self.EXTRA)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
     # ── 5. the block-trading DOUBLE ENTRIES dedupe ────────────────────
     def test_the_block_double_entries_dedupe(self):
         """The user's report: "double entries — AXIA3M twice (the same
@@ -2367,9 +2419,25 @@ class TestTheV22112Round(unittest.TestCase):
                 self.assertIn("self._counts_memo", self.TK)
                 self.assertIn('sig = (_os.path.getmtime(_p), '
                               '_os.path.getsize(_p))', self.TK)
-                # the grouping includes the category
+                # [v2.2.1.13] the SQL pushdown — the five counts ride
+                # ONE COUNT(DISTINCT CASE) pass, the predicates from
+                # the ONE bucket vocabulary the table's listing reads
                 self.assertIn(
-                    "GROUP BY \" + \", \".join(sel_cols)", self.TK)
+                    'from webui.services.extra import _EXTRA_BUCKETS '
+                    'as _buckets', self.TK)
+                self.assertIn(
+                    "COUNT(DISTINCT CASE WHEN", self.TK)
+                # the empty-signature state memoizes too (deepseek 2 —
+                # a missing catalog never re-pays the failing pass)
+                self.assertIn(
+                    "if hit is not None and hit[0] == sig:", self.TK)
+                self.assertNotIn(
+                    "if hit is not None and hit[0] == sig and sig:",
+                    self.TK)
+                # the prune cap mirrors the snapshot memo's own
+                # (deepseek 9 — never unbounded across roots)
+                self.assertIn(
+                    "list(self._counts_memo.items())[-64:]", self.TK)
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
 

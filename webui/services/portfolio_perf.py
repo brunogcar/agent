@@ -1,6 +1,17 @@
 """webui/services/portfolio_perf.py — TWR/XIRR vs CDI/IBOV + the
 patrimônio evolution curve.
 
+[v2.2.1.13] The file's header dates its LAST round. The round's
+changes (openai's review on v2.2.1.12, on resumo_report): the
+Resultado (total) reads the SIGNED cost basis (openai 1 — Σ close ×
+qty − Σ qty × PM; a long hedged by a short in another account keeps
+each side's direction, never a |qty|-weighted PM on the net); a PM of
+R$ 0 is a legitimate cost (openai 2 — rights received for free
+contribute close × qty); the caixa cell owns its completeness flag
+(openai 3 — a failed ledger read answers "—" with its why, never a
+fake R$ 0,00); and the items ride the user's grid order (patrimônio ·
+caixa on the first line, dia · mês · ano · total after them).
+
 [v1.22.3] Roadmap 4. Three numbers a serious investor asks ("am I
 beating CDI?") and the picture behind them:
 
@@ -680,11 +691,11 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
     headline numbers for ONE scope (all · user:{id} · account:{id}):
 
       · Patrimônio — Σ qty × último fechamento
+      · Caixa disponível — o saldo do 💰 Caixa
       · Resultado (dia) — vs fech. anterior
       · Resultado (mês) — vs o fechamento de 21 pregões atrás
       · Resultado (ano) — vs o último fechamento do ano passado
       · Resultado (total) — vs o preço médio de compra (o não-realizado)
-      · Caixa disponível — o saldo do 💰 Caixa
 
     The Painel card (home.py ``_portfolio_card``) builds its "all"
     body from this same walk; the widget's account select re-scopes
@@ -692,6 +703,17 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
     widget's own contract). Every result owns its completeness note —
     a missing baseline/PM answers "—" with its why, never a partial
     sum that reads as the full result (the v2.1.11 openai 2.1 rule).
+
+    [v2.2.1.13] THE SIGNED-BASIS ROUND (openai's review on
+    v2.2.1.12): the Resultado (total) reads ``Σ close × qty − Σ(qty ×
+    PM)`` — the cost basis keeps each account's POSITION DIRECTION
+    (a long +100 @ 10 hedged by a short −50 @ 12 reads basis 400, not
+    the old fabricated |qty|-weighted PM 32 on the net 50); a PM of 0
+    (rights received for free) is a legitimate cost; the caixa cell
+    owns its own completeness flag (a failed ledger read answers "—",
+    never a fake R$ 0,00). The items ride the USER'S GRID ORDER —
+    patrimônio · caixa on the first line, dia · mês · ano · total
+    after them.
     """
     from webui.ports import fmt_brl as _fmt_brl
 
@@ -711,11 +733,22 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
         return out
     accounts = _scope_accounts(snap, scope)
     held: dict[str, float] = {}
-    pm_by_tk: dict[str, float] = {}
-    # the position-weighted PM across the scope's accounts (a ticker
-    # held in two accounts reads the weighted average of the two
-    # ladders — the same merge the patrimônio sum owns).
+    # [v2.2.1.13] openai 1 — THE SIGNED COST BASIS: the old read
+    # aggregated ``abs(qty) × PM`` and divided by the NET qty, so a
+    # long in one account (+100 @ 10) hedged by a short in another
+    # (−50 @ 12) read a net 50-share position priced at a weighted
+    # |qty| PM of 32 (R$ 1.600 of cost) — the (close − PM) × qty read
+    # answered −R$ 1.050 at close 11 instead of the true +R$ 150. The
+    # cost basis is now Σ qty × PM per ticker (the SHORT's qty carries
+    # its own sign, so the hedge nets the basis honestly) and the
+    # Resultado (total) reads ``Σ close × qty − Σ qty × PM`` — the
+    # per-account direction never cancels into a fabricated PM.
     cost_by_tk: dict[str, float] = {}
+    # the zero-PM gate: PM == 0 is a LEGITIMATE cost (rights received
+    # for free — portfolio.py's own PM-0 contract), so the total's
+    # completeness only flags a PM that is genuinely MISSING (None /
+    # NaN), never a free position (openai 2).
+    pm_missing: set[str] = set()
     for acc in accounts:
         acc_txs = [t for t in snap["txs"]
                    if t.get("account_id") == acc["id"]]
@@ -725,10 +758,16 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
         for tk, pos in raw.items():
             if abs(pos.get("qty", 0.0)) > 1e-9:
                 held[tk] = held.get(tk, 0.0) + pos["qty"]
+                pm = pos.get("pm")
+                try:
+                    pm = float(pm) if pm is not None else None
+                except (TypeError, ValueError):
+                    pm = None
+                if pm is None or pm != pm:      # None/NaN — genuinely missing
+                    pm_missing.add(tk)
+                    continue
                 cost_by_tk[tk] = (cost_by_tk.get(tk, 0.0)
-                                  + abs(pos["qty"]) * (pos.get("pm") or 0.0))
-    for tk, qty in held.items():
-        pm_by_tk[tk] = (cost_by_tk[tk] / abs(qty)) if abs(qty) > 1e-9 else 0.0
+                                  + pos["qty"] * pm)
     if not held:
         out["empty"] = ("Posição zerada — o resumo acende com a primeira "
                         "posição aberta.")
@@ -790,25 +829,42 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
             year_res += (close - y0) * qty
         else:
             year_complete = False
-        pm = pm_by_tk.get(tk)
-        if pm is not None and pm > 0:
-            # (close − PM) × qty reads both signs: a short's entry PM
-            # flips the product's sign with the quantity (line 4620's
-            # own convention).
-            total_res += (close - pm) * qty
+        # [v2.2.1.13] openai 1 + 2 — the SIGNED-BASIS total: close × qty
+        # − Σ(qty × PM); a PM of 0 (rights for free) is a real cost
+        # (contributes close × qty), only a MISSING PM breaks the read.
+        basis = cost_by_tk.get(tk)
+        if tk not in pm_missing and basis is not None:
+            total_res += close * qty - basis
         else:
             total_complete = False
+    # [v2.2.1.13] openai 3 — THE CASH COMPLETENESS FLAG: a failed
+    # ledger read used to answer "Caixa disponível R$ 0,00" — a failed
+    # read disguised as a genuine zero balance. The flag owns the
+    # honesty now (— with its why, the same contract every other cell
+    # owns).
     cash = 0.0
+    cash_ok = True
     try:
         led = cash_ledger(scope, offline=True)
         cash = float(led.get("balance_today") or 0.0)
     except Exception:
         cash = 0.0
+        cash_ok = False
+    # [v2.2.1.13] THE USER'S GRID ORDER ("💼 Patrimônio - 💰 Caixa
+    # disponível / 📈 Resultado (dia) - 🗓️ Resultado (mês) / 📅
+    # Resultado (ano) - 🎯 Resultado (total)") — the card's 2-column
+    # grid reads row-pair by row-pair: patrimônio beside caixa, then
+    # the four results in their own stair (dia · mês on the second
+    # line, ano · total on the third).
     out["items"] = [
         {"flag": "💼", "code": "Patrimônio",
          "value_br": ("R$ " + fmt_num(value)) if complete else "—",
          "due_br": ("último pregão com cotação" if complete
                     else "cotação incompleta")},
+        {"flag": "💰", "code": "Caixa disponível",
+         "value_br": ("R$ " + fmt_num(cash)) if cash_ok else "—",
+         "due_br": ("💰 Caixa da Carteira" if cash_ok
+                    else "leitura do caixa indisponível")},
         {"flag": "📈", "code": "Resultado (dia)",
          "value_br": _signed_compact(day_res) if day_complete else "—",
          "due_br": ("vs fech. anterior" if day_complete
@@ -830,9 +886,6 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
          "due_br": ("vs preço médio de compra (não-realizado)"
                     if total_complete else "preço médio indisponível"),
          "signed": total_complete},
-        {"flag": "💰", "code": "Caixa disponível",
-         "value_br": "R$ " + fmt_num(cash),
-         "due_br": "💰 Caixa da Carteira"},
     ]
     return out
 

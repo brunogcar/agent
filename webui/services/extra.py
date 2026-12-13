@@ -1,5 +1,16 @@
 """webui/services/extra.py — the company page's Extra tab data service.
 
+[v2.2.1.13] The file's header dates its LAST round. The round's
+changes (openai 5 + deepseek 5 on v2.2.1.12): the COMPANY after-hours
+read normalizes every RptDt to its [:10] SESSION KEY at the source
+(openai 5 — a mixed-representation pregão (a date row beside a
+timestamp row) used to survive the dedup as TWO sessions while the
+chart truncated both to one date and summed the volumes twice; the
+dedup, the KPI, the table and the chart share ONE key now), and
+_norm_root delegates the TERMO shape to _is_termo_symbol (deepseek 5 —
+PETR4T's root is PETR, never PETR4T; the two half-rules for one symbol
+family are one).
+
 [v2.2.1.0] THE NON-COMMON INSTRUMENTS TAB (the user's ask: "i want to
 add an Extra (actuall name) tab page, for non common situations have
 subtabs, where we have from SctyCtgyNm STOCK FUTURE, RECEIPTS, RIGHTS,
@@ -207,6 +218,15 @@ def _norm_root(ticker: str) -> str:
     t = (ticker or "").strip().upper()
     if _FUT_SHAPE.match(t):
         return t[:-4]
+    # [v2.2.1.13] deepseek 5 — THE TERMO SHAPE (PETR4T → PETR): a
+    # termo symbol's root read used to keep the terminal T (T ∉ the
+    # FMQDE strip set), so any future caller running _row_in_root over
+    # a termo row would drop it — two half-rules for ONE symbol family
+    # (_is_termo_symbol was the other half). The shape validator owns
+    # the whole family now: a valid termo symbol's root is its class
+    # digits stripped (PETR4T → PETR, TIET11T → TIET).
+    if _is_termo_symbol(t):
+        return _norm_root(t[:-1])
     t = t.rstrip("0123456789")
     # one market-suffix letter (F/M/Q/D/E) sitting right after a digit
     while len(t) > 1 and t[-1] in "FMQDE" and len(t) > 1 and t[-2].isdigit():
@@ -1868,8 +1888,17 @@ class ExtraService:
                     # rides either.
                     if t != tk:
                         continue
+                    # [v2.2.1.13] openai 5 — THE SESSION KEY NORMALIZED
+                    # AT THE SOURCE ([:10]): a mixed-representation
+                    # source (a date row AND a timestamp row for the
+                    # same ticker/session) used to survive the dedup
+                    # below as TWO sessions — the KPI picked one
+                    # representation while the chart truncated BOTH to
+                    # the same date and summed the volumes twice. Every
+                    # downstream read (the dedup, the KPI's latest, the
+                    # table, the chart) now shares ONE session key.
                     rows.append({
-                        "tk": t, "d": str(r[1] or ""),
+                        "tk": t, "d": str(r[1] or "")[:10],
                         "last": _br_float(r[2]),
                         "osc": _br_float(r[3]),
                         "min": _br_float(r[4]),
