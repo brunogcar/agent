@@ -2915,3 +2915,69 @@ class TestFeeMirror2206Vectors:
         ]
         consumed, mirror = self._diff(txs)
         assert consumed == mirror
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.12] 💼 CARTEIRA (RESUMO) — the widget's own scope walk + route
+# (the user's ask: "add selection like Simular (what-if)" — the six
+# headline numbers answer any scope: all · user:{id} · account:{id}).
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2212ResumoScope:
+    def test_resumo_report_reads_the_scopes(self, svc, monkeypatch):
+        from webui.services.portfolio_perf import resumo_report
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]           # 100 × R$ 10.00
+        # a SECOND account the scope must exclude
+        assert svc.create_account(
+            {"user_id": _uid, "name": "outra"})["ok"]
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 10.00,
+                         "prev_close": 9.50, "refdate": "2026-12-05"}]})
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        assert rep["ok"] is True
+        codes = [i["code"] for i in rep["items"]]
+        # the six headlines — the user's renames + the two new reads
+        assert codes == ["Patrimônio", "Resultado (dia)",
+                        "Resultado (mês)", "Resultado (ano)",
+                        "Resultado (total)", "Caixa disponível"]
+        # the all-scope day result (100 × +0,50)
+        assert rep["items"][1]["value_br"] == "+R$ 50,00"
+        # the account scope answers its own walk (the same numbers for
+        # the ONE loaded account here)
+        rep2 = resumo_report(f"account:{aid}")
+        assert rep2["ok"] is True
+        assert rep2["items"][1]["value_br"] == "+R$ 50,00"
+        # an unknown scope answers the honest empty accounts set
+        rep3 = resumo_report("account:nope")
+        assert rep3["items"] == []
+
+    def test_the_resumo_route_answers_every_scope(self, client):
+        # seed a book through the API (the route walks the real store)
+        r = client.post("/api/webui/portfolio/users",
+                        json={"name": "Ana"})
+        uid = r.json()["user"]["id"]
+        r = client.post("/api/webui/portfolio/accounts",
+                        json={"user_id": uid, "name": "X"})
+        aid = r.json()["account"]["id"]
+        assert client.post("/api/webui/portfolio/txs", json={
+            "account_id": aid, "ticker": "PETR4", "type": "buy",
+            "quantity": 100, "price": 10.0, "fees": 0.0,
+            "date": "2026-02-02"}).json()["ok"]
+        r = client.get("/api/webui/portfolio/resumo")
+        assert r.status_code == 200
+        j = r.json()
+        assert j["ok"] is True
+        codes = [i["code"] for i in j["items"]]
+        assert "Resultado (total)" in codes
+        assert "Caixa disponível" in codes
+        # the scope param rides the same walk
+        r = client.get(
+            "/api/webui/portfolio/resumo?scope=account:" + aid)
+        assert r.status_code == 200
+        assert [i["code"] for i in r.json()["items"]][0] == "Patrimônio"
+        # an INVALID scope answers the 400 contract
+        r = client.get("/api/webui/portfolio/resumo?scope=whatever")
+        assert r.status_code == 400

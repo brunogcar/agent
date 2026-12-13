@@ -3383,6 +3383,7 @@ a.subtab-btn.active .tk-extra-count {
 #sp-manage-body[data-subsec="kpis"] .cart-manage-sec[data-hm-sec="kpis"],
 #sp-manage-body[data-subsec="cards"] .cart-manage-sec[data-hm-sec="cards"],
 #sp-manage-body[data-subsec="stars"] .cart-manage-sec[data-hm-sec="stars"],
+#sp-manage-body[data-subsec="ports"] .cart-manage-sec[data-hm-sec="ports"],
 #sp-manage-body[data-subsec="alerts"] .cart-manage-sec[data-hm-sec="alerts"],
 #sp-manage-body[data-subsec="watch"] .cart-manage-sec[data-hm-sec="watch"],
 #sp-manage-body[data-subsec="digest"] .cart-manage-sec[data-hm-sec="digest"] {
@@ -3397,6 +3398,7 @@ a.subtab-btn.active .tk-extra-count {
 [data-hm-body][data-subsec="kpis"] .cart-manage-sec[data-hm-sec="kpis"],
 [data-hm-body][data-subsec="cards"] .cart-manage-sec[data-hm-sec="cards"],
 [data-hm-body][data-subsec="stars"] .cart-manage-sec[data-hm-sec="stars"],
+[data-hm-body][data-subsec="ports"] .cart-manage-sec[data-hm-sec="ports"],
 [data-hm-body][data-subsec="alerts"] .cart-manage-sec[data-hm-sec="alerts"],
 [data-hm-body][data-subsec="watch"] .cart-manage-sec[data-hm-sec="watch"],
 [data-hm-body][data-subsec="digest"] .cart-manage-sec[data-hm-sec="digest"] {
@@ -5933,6 +5935,38 @@ ul.cart-manage-list > li.hm-dragging {
 .home-sim-scope-l {
   font-size: 11px; font-weight: 700; color: var(--color-text-sec);
   text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap;
+}
+/* [v2.2.1.12] 💼 CARTEIRA (RESUMO) — the user's own grid: the account
+   select line + a 2-column × 3-line KPI band (patrimônio · dia · mês ·
+   ano · total · caixa) = the "2 col, 4 lines" fit; each cell reads
+   label → value, the item's own note living on the cell's tooltip.
+   The 🔥 heatmap's scope strip rides the same contract. */
+.home-port-card .home-sim-scope,
+.home-heat-card .home-sim-scope {
+  padding-bottom: var(--space-2); margin-bottom: var(--space-1);
+}
+.home-port-acc, .home-heat-acc { flex: 1; min-width: 0; font-size: 12px; }
+.home-port-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-2);
+}
+.home-port-cell {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: var(--space-2); min-width: 0;
+  padding: 4px 2px;
+  border-bottom: 1px dotted var(--color-border);
+}
+.home-port-cell:last-child, .home-port-cell:nth-last-child(2):nth-child(odd) {
+  border-bottom: none;
+}
+.home-port-lbl {
+  font-size: 11px; color: var(--color-text-sec);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.home-port-val {
+  font-family: var(--font-mono); font-size: 13px; font-weight: 600;
+  white-space: nowrap;
 }
 .home-sim-acc { flex: 1; min-width: 0; font-size: 12px; }
 /* [v2.2.1.7] the widget's results block rides closer under the strip:

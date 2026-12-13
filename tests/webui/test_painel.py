@@ -1389,14 +1389,20 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     # own order — a SAVED layout on an existing install is the widget
     # truth and never auto-adds anything; the fresh grid just shows
     # them).
+    # [v2.2.1.12] the 💼 CARTEIRA family leads the alert band (the
+    # user's own order: prov_last · prov · sim · div_heat · port), the
+    # ⚠️ family follows; proj12 left the catalog entirely.
     assert [(e["id"], e["section"], e["width"]) for e in lay] == [
         ("macro:usd_brl", "macro", "small"),
         ("macro:tr", "macro", "small"),
         ("ticker:BOVA11", "ticker", "medium"),
         ("ranking:ibov", "ranking", "medium"),
         ("ranking:baixas", "ranking", "medium"),
-        ("alert:prov", "alert", "medium"),
         ("alert:prov_last", "alert", "medium"),
+        ("alert:prov", "alert", "medium"),
+        ("alert:sim", "alert", "medium"),
+        ("alert:div_heat", "alert", "medium"),
+        ("alert:port", "alert", "medium"),
         ("alert:watch", "alert", "medium"),
         # [v2.1.13] the round's three cards (cash calendar · market
         # rules · insider cluster-buy)
@@ -1404,15 +1410,6 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
         ("alert:market", "alert", "medium"),
         ("alert:insider_cluster", "alert", "medium"),
         ("alert:div_stopped", "alert", "medium"),
-        ("alert:div_heat", "alert", "medium"),
-        ("alert:port", "alert", "medium"),
-        # [v2.1.14] the round's card — the 12-month income projection
-        # (the Agenda's own 📊 Projeção 12m tab, one walk two surfaces).
-        ("alert:proj12", "alert", "medium"),
-        # [v2.2.0.13] the what-if widget (the 🧪 Simular card — the
-        # ⚠️ Avisos family's interactive seat; 4 row units on a fresh
-        # grid).
-        ("alert:sim", "alert", "medium"),
     ]
     # [v2.1.1 · the ratio rework] the seed rides UNPLACED (row/col 0 =
     # never placed): the client flows the flat order at the LIVE column
@@ -1430,24 +1427,24 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     # insider_cluster) — [v2.1.15] deepseek 1: the three seed at THREE
     # row units (the 2-unit default scrolled them inside their cell —
     # cash is a 30-day calendar and insider_cluster a per-week list).
+    # [v2.2.1.12] 15 entries (proj12 retired)
     assert [(e["row"], e["col"]) for e in lay] == [
         (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
-        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
+        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
         (0, 0), (0, 0), (0, 0)]
+    # [v2.2.1.12] port rides 4 (the account select + the 2-col ×
+    # 3-line KPI grid — the user's "2 col, 4 lines" fit)
     assert [e["height"] for e in lay] == [
-        1, 1, 3, 4.5, 4.5, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3, 4]
+        1, 1, 3, 4.5, 4.5, 3, 3, 4, 3, 4, 2, 3, 3, 3, 2]
     # the alert family rides the payload (the two proventos cards
     # seed in, their empty states render in this isolated fixture —
     # offline + shared, no network ever on the grid path) + the
     # [v2.1.10] four (their empty states in this fixture too)
     # + catalog
     assert [c["key"] for c in out["alert_cards"]] == [
-        "prov", "prov_last", "watch", "cash", "market",
-        "insider_cluster", "div_stopped", "div_heat", "port",
-        "proj12", "sim"]
+        "prov_last", "prov", "sim", "div_heat", "port",
+        "watch", "cash", "market", "insider_cluster", "div_stopped"]
     assert out["alert_catalog"] == [
-        {"key": "prov", "title": "📅 Próximos proventos"},
-        {"key": "prov_last", "title": "💰 Últimos proventos"},
         # [v2.2.1.8] the unification — the widget reads the ⚠️ Alertas
         # de preço store (every alert, not the ⭐ targets)
         {"key": "watch", "title": "⚠️ Alertas de preço"},
@@ -1455,13 +1452,16 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
         {"key": "market", "title": "🌐 Alertas de mercado"},
         {"key": "insider_cluster",
          "title": "🏢 Registros de compra (insiders)"},
-        {"key": "div_stopped", "title": "⚠️ Proventos que pararam"},
+        {"key": "div_stopped", "title": "⚠️ Proventos que pararam"}]
+    # [v2.2.1.12] the 💼 CARTEIRA family's own catalog — the manager's
+    # new subtab lists the five carteira widgets (the user's own
+    # order).
+    assert out["cart_catalog"] == [
+        {"key": "prov_last", "title": "💰 Últimos proventos"},
+        {"key": "prov", "title": "📅 Próximos proventos"},
+        {"key": "sim", "title": "🧪 Simular (what-if)"},
         {"key": "div_heat", "title": "🔥 Proventos ano × mês"},
-        {"key": "port", "title": "💼 Carteira (resumo)"},
-        # [v2.1.14] the round's card — the 12m income projection.
-        {"key": "proj12", "title": "📊 Renda projetada 12m"},
-        # [v2.2.0.13] the what-if widget (the user's ask).
-        {"key": "sim", "title": "🧪 Simular (what-if)"}]
+        {"key": "port", "title": "💼 Carteira (resumo)"}]
     # the sync-stamp line is GONE (the live-chain note stays None-safe)
     assert "kpis_freshness" not in out
 
@@ -1501,13 +1501,12 @@ def test_v219_retired_alert_widgets_leave_the_grid(tmp_path, monkeypatch):
     assert [c["key"] for c in out["alert_cards"]] == ["prov_last"]
     # [v2.1.10] the catalog grew the round's four cards (the retired
     # dfp/dfp_last ids still never resolve)
+    # [v2.2.1.12] the 💼 family split — the five carteira cards left
+    # the ⚠️ catalog (their own cart_catalog) and proj12 retired.
     assert [c["key"] for c in out["alert_catalog"]] == [
-        "prov", "prov_last", "watch", "cash", "market",
-        "insider_cluster", "div_stopped", "div_heat", "port",
-        # [v2.1.14] the round's card (the 12m income projection).
-        "proj12",
-        # [v2.2.0.13] the what-if widget (the 🧪 Simular card).
-        "sim"]
+        "watch", "cash", "market", "insider_cluster", "div_stopped"]
+    assert [c["key"] for c in out["cart_catalog"]] == [
+        "prov_last", "prov", "sim", "div_heat", "port"]
     assert all(c["key"] not in ("darfs", "dfp", "dfp_last")
                for c in out["alert_catalog"])
 
@@ -1824,21 +1823,22 @@ def test_v211_alert_walk_gated_by_the_layout(tmp_path, monkeypatch):
 # ══════════════════════════════════════════════════════════════════════
 
 class TestPortfolioCards:
-    def test_portfolio_card_the_four_headlines(self, svc, tmp_path,
-                                               monkeypatch):
+    def test_portfolio_card_the_six_headlines(self, svc, tmp_path,
+                                              monkeypatch):
         from tests.webui.conftest import _isolated_settings, _seed, _tx
         homemod = _isolated_settings(tmp_path, monkeypatch)
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]
-        # 100 × R$ 10.00; day: prev 9.50 → +50; cash: no funds → 0
+        # 100 × R$ 10.00; day: prev 9.50 → +50; total: PM 10.00 → 0;
+        # cash: no funds → 0
         svc._test_quotes["PETR4"] = 10.00
         svc._test_refdates["PETR4"] = "2026-12-05"
         # [v2.1.11] the day/month reads own their OWN completeness now
         # (openai 2.1): the quote fake carries a prev_close so the day
         # result reads the honest +50 (the old code silently summed
-        # what it had); the month baseline reads the cotahist stub
-        # (not_synced) → the "Resultado ~1 mês" row discloses "—" with
-        # its own why instead of a partial sum.
+        # what it had); the month/year baselines read the cotahist
+        # stub (not_synced) → those rows disclose "—" with their own
+        # why instead of a partial sum.
         import webui.services.portfolio as pfmod
         monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
             "status": "ok", "session_date": "2026-12-05",
@@ -1850,16 +1850,28 @@ class TestPortfolioCards:
         card = homemod.HomeService._portfolio_card()
         assert card["key"] == "port"
         assert card["port_kind"] is True
+        # [v2.2.1.12] THE SIX HEADLINES (the user's renames + adds:
+        # "rename Resultado do dia to Resultado (dia)" · "(mês)" · "+
+        # Resultado (ano)" · "+ Resultado (total)" · keep Caixa)
         codes = [i["code"] for i in card["items"]]
-        assert codes == ["Patrimônio", "Resultado do dia",
-                         "Resultado ~1 mês", "Caixa disponível"]
+        assert codes == ["Patrimônio", "Resultado (dia)",
+                         "Resultado (mês)", "Resultado (ano)",
+                         "Resultado (total)", "Caixa disponível"]
         assert card["items"][0]["value_br"] == "R$ 1.000,00"
         assert card["items"][1]["value_br"] == "+R$ 50,00"
         assert card["items"][1]["signed"] is True
-        # the month read DISCLOSES its own gap (no cotahist in the
-        # sandbox → no 21-pregões baseline) — never a partial sum
+        # the month + year reads DISCLOSE their own gaps (no cotahist
+        # in the sandbox → no 21-pregões / last-year baselines) — never
+        # a partial sum
         assert card["items"][2]["value_br"] == "—"
-        assert card["items"][3]["value_br"] == "R$ 0,00"
+        assert card["items"][3]["value_br"] == "—"
+        # the TOTAL reads the PM (100 × (10,00 − 10,00) → +0)
+        assert card["items"][4]["value_br"] == "+R$ 0,00"
+        assert card["items"][4]["signed"] is True
+        assert card["items"][5]["value_br"] == "R$ 0,00"
+        # [v2.2.1.12] the account catalog rides the card (the select)
+        assert isinstance(card["accounts"], list)
+        assert isinstance(card["users"], list)
 
     def test_portfolio_card_empty_without_a_book(self, tmp_path,
                                                  monkeypatch):
@@ -2613,71 +2625,42 @@ class TestV2114MacroRound:
 # card's honest error (openai P2 — THE SWALLOW IS GONE).
 # ══════════════════════════════════════════════════════════════════════════
 
-class TestV2114Proj12Card:
-    """📊 Renda projetada 12m — the Agenda's 📊 Projeção 12m tab's own
-    number as a grid card (one number per month, first three + the 12m
-    total in the subtitle)."""
+class TestV22112Proj12CardRetired:
+    """[v2.2.1.12] 📊 RENDA PROJETADA 12M LEFT THE GRID (the user's ask:
+    "remove widget Renda projetada 12m") — the builder, the catalog
+    entry and the seed height retired; a SAVED layout still naming
+    alert:proj12 drops at resolve; the 📅 Agenda keeps its own 📊
+    Projeção 12m tab (the projection_12m walk lives there)."""
 
-    def test_the_card_reads_the_projection_payload(self, tmp_path,
-                                                   monkeypatch):
+    def test_the_builder_and_catalog_left(self):
+        import webui.services.home as homemod
+        assert not hasattr(homemod.HomeService, "_proj12_card")
+        assert all(k != "proj12"
+                   for k, _t in homemod._ALERT_CATALOG)
+        assert all(k != "proj12"
+                   for k, _t in homemod._CART_CATALOG)
+        assert "proj12" not in homemod._ALERT_KEY_HEIGHT
+
+    def test_a_saved_layout_still_naming_proj12_drops(self, tmp_path,
+                                                      monkeypatch):
         from tests.webui.conftest import _isolated_settings
         homemod = _isolated_settings(tmp_path, monkeypatch)
-        from webui.services import portfolio_provents as pp
-        monkeypatch.setattr(
-            pp, "projection_12m",
-            lambda scope: {
-                "ok": True,
-                "scope_label": "Tudo",
-                "kpis": [
-                    {"label": "Renda projetada 12m", "value": "R$ 1.200,00"},
-                    {"label": "Média mensal", "value": "R$ 100,00"},
-                    {"label": "Melhor mês", "value": "01/2027 · R$ 200,00"},
-                    {"label": "Pior mês", "value": "02/2027 · R$ 50,00"},
-                ],
-                "monthly": [
-                    {"label": f"{m:02d}/2027", "base_br": "R$ 100,00",
-                     "firm": False} for m in (1, 2, 3, 4)
-                ] + [{"label": "05/2027", "base_br": "R$ 400,00",
-                      "firm": True}],
-            })
-        card = homemod.HomeService._proj12_card()
-        assert card["key"] == "proj12"
-        assert card["title"] == "📊 Renda projetada 12m"
-        # the FIRST THREE months, one item each
-        assert [i["code"] for i in card["items"]] == \
-            ["01/2027", "02/2027", "03/2027"]
-        assert all(i["flag"] == "📅" for i in card["items"])
-        # the subtitle carries the 12m total (the headline read)
-        assert "Total 12m: R$ 1.200,00" in card["subtitle"]
-        assert "média R$ 100,00" in card["subtitle"]
-
-    def test_the_empty_projection_reads_the_payloads_own_note(
-            self, tmp_path, monkeypatch):
-        from tests.webui.conftest import _isolated_settings
-        homemod = _isolated_settings(tmp_path, monkeypatch)
-        from webui.services import portfolio_provents as pp
-        monkeypatch.setattr(
-            pp, "projection_12m",
-            lambda scope: {"ok": True, "empty": "no_positions",
-                           "note": "Sem posições compradas neste escopo — "
-                                   "nada a projetar."})
-        card = homemod.HomeService._proj12_card()
-        assert card["items"] == []
-        assert card["empty"] == ("Sem posições compradas neste escopo — "
-                                 "nada a projetar.")
-
-    def test_the_card_joins_the_alert_family(self, tmp_path, monkeypatch):
-        """The builder rides _alert_cards' own registry — the card is a
-        first-class Alertas-family member (not a ranking one)."""
-        from tests.webui.conftest import _isolated_settings
-        homemod = _isolated_settings(tmp_path, monkeypatch)
-        from webui.services import portfolio_provents as pp
-        monkeypatch.setattr(
-            pp, "projection_12m",
-            lambda scope: {"ok": True, "empty": "no_positions",
-                           "note": "vazio"})
-        cards = homemod.HomeService._alert_cards({"proj12"})
-        assert len(cards) == 1 and cards[0]["key"] == "proj12"
+        from webui.services.settings import settings_service
+        assert settings_service().update({"painel.layout": [
+            {"id": "macro:tr", "section": "macro", "row": 1, "col": 1,
+             "width": "small"},
+            {"id": "alert:proj12", "section": "alert", "row": 2,
+             "col": 1, "width": "medium"},
+        ]})["ok"]
+        from webui.services.home import HomeService
+        svc = HomeService()
+        svc._kpis = lambda keys=None: (
+            [{"key": k, "label": k, "value": "1"}
+             for k in keys], None, None, None)
+        out = svc._compute()
+        assert [e["id"] for e in out["layout"]] == ["macro:tr"]
+        assert all(c["key"] != "proj12"
+                   for c in out["alert_cards"])
 
 
 class TestV2114CashCardSwallow:
@@ -3372,9 +3355,20 @@ class TestV21155StarCards:
         assert card["items"] == []
 
     def test_sim_card_registered_in_the_alert_catalog(self):
-        """The ⚙️ manager's ⚠️ Avisos family lists the widget (the
-        catalog + the height bucket for a fresh grid)."""
+        """[v2.2.1.12] The ⚙️ manager's 💼 CARTEIRA family lists the
+        widget (the catalog + the height bucket for a fresh grid) —
+        the five carteira cards left the ⚠️ Avisos family for their
+        own subtab at the user's ask."""
         import webui.services.home as homemod
-        keys = [k for k, _t in homemod._ALERT_CATALOG]
+        keys = [k for k, _t in homemod._CART_CATALOG]
+        assert keys == ["prov_last", "prov", "sim", "div_heat", "port"]
         assert "sim" in keys
         assert homemod._ALERT_KEY_HEIGHT.get("sim") == 4
+        # the ⚠️ family keeps the five avisos
+        assert [k for k, _t in homemod._ALERT_CATALOG] == [
+            "watch", "cash", "market", "insider_cluster", "div_stopped"]
+        # proj12 left BOTH catalogs (the user's "remove widget Renda
+        # projetada 12m")
+        assert "proj12" not in keys
+        assert all(k != "proj12" for k, _t in homemod._ALERT_CATALOG)
+        assert homemod._ALERT_KEY_HEIGHT.get("port") == 4

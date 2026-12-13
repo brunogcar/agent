@@ -118,7 +118,13 @@ INVENTORY: dict[str, set[str]] = {
                                               # page's category rankings
                                               # + listings (market_snapshot,
                                               # EOD — no live overlay).
-                                              "webui.services.tickers"},
+                                              "webui.services.tickers",
+                                              # [v2.2.1.12] the 💼 Carteira
+                                              # (resumo) widget's shared walk
+                                              # (portfolio_perf.resumo_report)
+                                              # reads daily_closes for the
+                                              # mês/ano baselines.
+                                              "webui.services.portfolio_perf"},
     # [v2.2.1.0] routes/pages joined — the company tab bar's own
     # capabilities probe (the honest-visibility rule: the Opções link
     # only renders when the cotahist derivatives chain answers for

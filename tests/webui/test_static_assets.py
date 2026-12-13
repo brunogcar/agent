@@ -220,8 +220,8 @@ def test_css_and_asset_versions():
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
     # [v2.2.1.8] v=169 (JS) · v=172 (CSS) — the TAB-BAR-RETIRE +
     # CART-PILL-UNIFY + SCOPED-RISCO round.
-    assert "app.js?v=175" in _BASE
-    assert "app.css?v=174" in _BASE
+    assert "app.js?v=176" in _BASE
+    assert "app.css?v=175" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -367,7 +367,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=175" in base and "app.css?v=174" in base
+    assert "app.js?v=176" in base and "app.css?v=175" in base
     assert "v1.28.6" in base
 
 
@@ -762,7 +762,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=175" in base and "app.css?v=174" in base
+    assert "app.js?v=176" in base and "app.css?v=175" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -828,8 +828,12 @@ def test_v210_client_contracts_present():
     # the retired height math is GONE (the buckets own the sizes)
     assert "function syncPainelHeights" not in src
     # (2) the ⚙️ box: the flat-layout state + the ⚠️ Avisos + the sizes
+    # [v2.2.1.12] the 💼 Carteira family — the per-family section
+    # builder (_hmFamilySec) owns the TWO alert-family lists (ports +
+    # alerts) off ONE flat st.alerts.
     assert "function syncLayoutFromLists()" in src
-    assert 'data-hm-list="alerts"' in src
+    assert "var _hmFamilySec = function(opts)" in src
+    assert "data-hm-list=\"" in src
     assert "data-hm-size=" in src
     assert "data-hm-showa=" in src
     # (3) the settings page's layout textarea
@@ -1307,8 +1311,8 @@ def test_static_version_bumped():
     EXTRA-CHARTS round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.3] css rides v=167
-    assert "app.css?v=174" in base
-    assert "app.js?v=175" in base
+    assert "app.css?v=175" in base
+    assert "app.js?v=176" in base
     assert "?v=102" not in base
 
 
@@ -1938,8 +1942,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=174' in base
-    assert 'app.js?v=175' in base
+    assert 'app.css?v=175' in base
+    assert 'app.js?v=176' in base
 
 
 
@@ -2930,8 +2934,11 @@ class TestV2209SetSection:
         Alertas de preço section left the 🔎 config body; the 🧪
         Simular modal retired into the panel).
         [v2.2.1.8] 'market' joined after 'global' (the 🌐 Alertas de
-        mercado rules' own main tab — they left 🛠️ Global)."""
-        assert ("var SECS = ['sync', 'global', 'market', 'manage', "
+        mercado rules' own main tab — they left 🛠️ Global).
+        [v2.2.1.12] 'manage' moved right after 'global' (the user's
+        ask: "on right side bar place 🔧 Gerenciar Painel after 🛠️
+        Global") — 'market' follows it now."""
+        assert ("var SECS = ['sync', 'global', 'manage', 'market', "
                 "'grids', 'mov', 'tx',\n              'assets', 'alerts', "
                 "'sim', 'log'];") in self.JS
 
@@ -2981,8 +2988,12 @@ class TestV22012PanelSections:
         assert "window.__cartAlertsRender = renderAlertsSection;" \
             in self.JS
         assert "window.__cartSimRender = renderSimSection;" in self.JS
-        assert "window.__cartRefreshState = function() { loadState(); };" \
-            in self.JS
+        # [v2.2.1.12] openai 4 — the bridge owns the CONNECTED guard
+        # now (a stale Carteira closure never fires off its page) and
+        # the afterSettle sweep clears it.
+        assert "window.__cartRefreshState = function() {" in self.JS
+        assert "if (!root || !root.isConnected) return;" in self.JS
+        assert "window.__cartRefreshState = null;" in self.JS
         assert "if (sec === 'alerts' && typeof window.__cartAlertsRender === 'function')" \
             in self.JS
         assert "if (sec === 'sim' && typeof window.__cartSimRender === 'function')" \
@@ -3861,7 +3872,7 @@ class TestTheV2218Round:
         assert '🌐<span>Alertas de mercado</span>' in self.BASE
         assert "function bootMarketSection()" in self.JS
         assert "if (sec === 'market') bootMarketSection();" in self.JS
-        assert "'sync', 'global', 'market', 'manage'" in self.JS
+        assert "'sync', 'global', 'manage', 'market'" in self.JS
         # the immediate save + the shared revision bump
         # [v2.2.1.9] openai 1/4 — the save rides ONE serialized chain
         # and judges the SUBMITTED snapshot (never the live state),
@@ -4091,7 +4102,7 @@ class TestTheV22111Round:
         """The user's ask — the ⚠️ Alertas de preço tab rides every
         page's ⚙️ sidebar: the base template carries NO carteira gate
         on it and the JS version bumped (the module's own cache-bust)."""
-        assert 'app.js?v=175' in self.BASE
+        assert 'app.js?v=176' in self.BASE
         # the trio's top-level home + the panel bridge
         assert "function _alertsById(id) {" in self.JS
         assert "window.__cartAlertsRender = renderAlertsSection;" \
@@ -4100,3 +4111,116 @@ class TestTheV22111Round:
         # twin on the alerts button — pinned in the rail-sections test)
         assert 'data-sp-sec="alerts"\n                data-sp-page="carteira"' \
             not in self.BASE
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.12] THE ROUND — the 💼 Carteira manager subtab, the two
+# scope-selectable widgets, the alerts' paste twin, the honest-aligned
+# tables, and the 🔧-after-🛠️ rail order.
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestTheV22112Round:
+    """The round's client contracts (source pins)."""
+
+    @classmethod
+    def setup_class(cls):
+        cls.JS = (REPO / "webui" / "static" / "js" / "app.js"
+                  ).read_text(encoding="utf-8")
+        cls.BASE = (REPO / "webui" / "templates" / "base.html"
+                    ).read_text(encoding="utf-8")
+        cls.CSS = (REPO / "webui" / "static" / "css" / "app.css"
+                   ).read_text(encoding="utf-8")
+
+    def test_the_ports_family_subtab(self):
+        """The user's ask: "create new subtab for ⭐Carteiras and change
+        icon to 💼 Carteira" — the manager's family strip carries the
+        💼 Carteira tab (right after ⭐ Carteiras), the section builder
+        renders the two families off ONE flat st.alerts, and the CSS
+        chip filter owns the ports family."""
+        assert "['ports', 'Carteira']" in self.JS
+        assert "ports: '💼'" in self.JS
+        assert "f[0] === 'ports' ? iconFor('ports')" in self.JS
+        assert "var _hmFamilySec = function(opts)" in self.JS
+        assert "fam: 'ports', icon: '💼', label: 'Carteira'" in self.JS
+        assert "fam: 'alerts', icon: iconFor('alert')" in self.JS
+        # the partial drag — dragging inside one family's list
+        # reorders only that family's keys inside the flat st.alerts
+        assert "var partial = (which === 'alerts' || " \
+               "which === 'ports');" in self.JS
+        assert "which === 'ports' ? st.cartCatalog : st.alertCatalog" \
+            in self.JS
+        assert "st.alerts.filter(function(k) {" in self.JS
+        # the state wiring — the cart catalog rides both loaders
+        assert "cartCatalog: []" in self.JS
+        assert "st.cartCatalog = d.cart_catalog || [];" in self.JS
+        assert "window._homeData.cart_catalog" in self.JS
+        # the CSS chip filter
+        assert '[data-hm-body][data-subsec="ports"] ' \
+               '.cart-manage-sec[data-hm-sec="ports"]' in self.CSS
+        assert '#sp-manage-body[data-subsec="ports"] ' \
+               '.cart-manage-sec[data-hm-sec="ports"]' in self.CSS
+
+    def test_the_port_widget_renderer(self):
+        """The 💼 resumo card renders its own shell (the sim widget's
+        pattern): the account select + the 2-column KPI grid; the
+        select re-scopes through /api/webui/portfolio/resumo; every
+        cell carries its note as the TOOLTIP (the user's ask:
+        "instead of text after value, just use it as tooltip")."""
+        assert "function homePortCard(card, width)" in self.JS
+        assert "function homePortRenderBody(cardData)" in self.JS
+        assert "fetch('/api/webui/portfolio/resumo?scope='" in self.JS
+        assert "home-port-grid" in self.JS
+        assert "home-port-cell" in self.JS
+        # the 2-column grid CSS + the tooltip contract
+        assert "grid-template-columns: repeat(2, minmax(0, 1fr))" \
+            in self.CSS
+        assert ".home-port-cell {" in self.CSS
+        assert "title=\"" in self.JS
+        # the grid dispatch + the boot after the grid lands
+        assert "m.d.key === 'port')" in self.JS
+        assert "homePortCard(m.d, e.width)" in self.JS
+        assert "homePortRenderBody(_portCardData)" in self.JS
+
+    def test_the_heat_widget_renderer(self):
+        """The 🔥 Proventos ano × mês card owns its renderer too — the
+        account select re-scopes the heatmap through
+        /api/webui/portfolio/proventos."""
+        assert "function homeHeatCard(card, width)" in self.JS
+        assert "function homeHeatRenderBody(cardData)" in self.JS
+        assert "fetch('/api/webui/portfolio/proventos?scope='" \
+            in self.JS
+        assert "m.d.key === 'div_heat')" in self.JS
+        assert "homeHeatCard(m.d, e.width)" in self.JS
+        assert "homeHeatRenderBody(_heatCardData)" in self.JS
+        # the shared scope-options builder (the sim vocabulary)
+        assert "function _hsScopeOptions(cur, accounts, users)" \
+            in self.JS
+        assert "'>👤 ' + esc(u.name || 'usuário')" in self.JS
+
+    def test_the_alerts_paste_twin(self):
+        """openai 1 (on v2.2.1.11) — the alerts' money mask carries the
+        Carteira's own PASTE contract (pasting '0,0432' used to ride
+        the cents-fill path '00432' → 4,32 — a 100× error)."""
+        assert "el.addEventListener('paste', function(e) {" in self.JS
+        assert "setMoney(_alertsParseBr(txt));" in self.JS
+        assert "var dec = (v > 0 && v < 1) ? 4 : 2;" in self.JS
+
+    def test_the_rail_order_manage_after_global(self):
+        """The user's ask: "on right side bar place 🔧 Gerenciar Painel
+        after 🛠️ Global" — the base template's rail carries the 🔧
+        button between 🛠️ Global and 🌐 Alertas de mercado."""
+        gi = self.BASE.index('data-sp-sec="global"')
+        mi = self.BASE.index('data-sp-sec="manage"')
+        ki = self.BASE.index('data-sp-sec="market"')
+        assert gi < mi < ki
+
+    def test_the_refresh_bridge_guard(self):
+        """openai 4 — the bridge only fires while the Carteira that
+        armed it is still connected; a settle off the Carteira clears
+        it (a stale closure never lingers past the swap)."""
+        assert "if (!root || !root.isConnected) return;" in self.JS
+        assert "window.__cartRefreshState = null;" in self.JS
+
+    def test_the_versions_bumped(self):
+        assert "app.js?v=176" in self.BASE
+        assert "app.css?v=175" in self.BASE

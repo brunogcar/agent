@@ -429,16 +429,22 @@ class TestTheExtraRealDataPass(unittest.TestCase):
         self.assertIn("var _TK_MIDS = {", self.JS)
         self.assertIn("stock_futures: ['underlying', 'expiry'],", self.JS)
         self.assertIn("receipts: ['underlying'],", self.JS)
-        self.assertIn("rights: ['underlying', 'exercise', 'expiry',",
-                      self.JS)
+        self.assertIn("rights: ['underlying'],", self.JS)
         self.assertIn("block_trading: ['underlying']", self.JS)
-        # the shared tail — CATEGORIA sits between Segmento and Mercado
-        self.assertIn("'ISIN', 'Segmento', 'Categoria', 'Mercado', 'Início', 'Fim',",
+        # the shared tail — CATEGORIA sits between Segmento and
+        # Mercado ([v2.2.1.12] every column whose cells wear val-val
+        # rides th-num on its header — the alignment fix; the RIGHTS'
+        # own slim set dropped exercício/vencimento/tipo/estilo)
+        self.assertIn("{ h: 'ISIN', num: true }, { h: 'Segmento' },",
                       self.JS)
+        self.assertIn("{ h: 'Início', num: true },", self.JS)
+        self.assertIn("(c.num ? 'th-num ' : '')", self.JS)
         self.assertIn("r.trading_start", self.JS)
         self.assertIn("r.trading_end", self.JS)
-        # sortable (initValTableSort's own classes on every header)
-        self.assertIn("'<th class=\"val-sortable\">' + valEsc(c)", self.JS)
+        # sortable (initValTableSort's own classes on every header —
+        # [v2.2.1.12] th-num rides the right-aligned columns' headers)
+        self.assertIn("'<span class=\"th-arrow\"></span></th>'", self.JS)
+        self.assertIn("'val-sortable\">' + valEsc(c.h)", self.JS)
         # the with-quote filter + its toggle
         self.assertIn("r.has_own_quote", self.JS)
         self.assertIn("data-tkextra-toggle", self.JS)
@@ -1261,9 +1267,18 @@ class TestTheV2215TermoFences(unittest.TestCase):
                 # (the user's ask) — OI now sits at index 6.
                 self.assertEqual(snap[0][6], "110")
                 self.assertEqual(snap[0][0]["text"], "PETR4T")
+                # [v2.2.1.12] THE CHARTS FIRST (the user's ask:
+                # "move charts … before the table Histórico por
+                # pregão") — the sections read: snapshot table · the
+                # per-class chart pair · the Histórico table LAST.
+                titles = [s.get("title") for s in out["sections"]]
+                self.assertTrue(
+                    str(titles[1]).startswith("PETR4T — Ações × "
+                                              "Cotação × PM"))
+                self.assertEqual(titles[-1], "Histórico por pregão")
                 # the history table: 2 sessions, not 3 (the duplicate
                 # collapsed)
-                hist = out["sections"][1]["rows"]
+                hist = out["sections"][-1]["rows"]
                 self.assertEqual(len(hist), 2)
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
@@ -1293,11 +1308,20 @@ class TestTheV2216Round(unittest.TestCase):
     def test_the_termo_dedup_deterministic_tie_break(self):
         """openai 6.3 — equal-OI duplicate rows answer a stable row
         (the (oi, qty, valor) tuple; a full tie is two identical rows
-        and either wins)."""
-        self.assertIn('rk = (r["oi"], r["qty"],', self.EXTRA)
-        self.assertIn('r["val"] if r["val"] is not None else float("-inf")',
+        and either wins). [v2.2.1.12] openai 6 — the rule lives in the
+        ONE shared _termo_rank + _keep_ranked pair (the company read,
+        the market table and the market chart ride them; never three
+        drift-prone copies)."""
+        self.assertIn("def _termo_rank(oi: float, qty: float, "
+                      "val: float | None)", self.EXTRA)
+        self.assertIn("def _keep_ranked(best: dict, key, rank, payload)",
                       self.EXTRA)
-        self.assertIn("if cur is None or rk > cur[0]:", self.EXTRA)
+        self.assertIn('float(val) if val is not None else float("-inf")',
+                      self.EXTRA)
+        self.assertIn("if cur is None or rank > cur[0]:", self.EXTRA)
+        self.assertIn('_keep_ranked(best, (sym, r["d"]),', self.EXTRA)
+        self.assertIn('_termo_rank(r["oi"], r["qty"], r["val"]), r)',
+                      self.EXTRA)
 
     def test_the_strip_one_suffix_contract(self):
         """The stated vector — PETR4D→PETR4 AND PETR4DD→PETR4D (never
@@ -1544,7 +1568,14 @@ class TestTheV22110Round(unittest.TestCase):
                 db_ = {d["label"]: d for d in b["data"]["datasets"]}
                 self.assertEqual(db_["Contratos (OI)"]["borderColor"],
                                  "#e8c33a")
-                self.assertTrue(db_["Contratos (OI)"]["fill"])   # the area
+                # [v2.2.1.12] THE CONTRATOS AS BARS (the user's ask:
+                # "make contratos area into bars, still yellow") —
+                # the dataset-level bar type rides the mixed-chart
+                # contract; the yellow stays.
+                self.assertEqual(db_["Contratos (OI)"]["type"], "bar")
+                self.assertEqual(db_["Contratos (OI)"]["backgroundColor"],
+                                 "#e8c33acc")
+                self.assertNotIn("fill", db_["Contratos (OI)"])
                 self.assertEqual(db_["Ratio (PM ÷ Cotação × 10 mil)"]
                                  ["borderColor"], "#15803d")
                 # the ratio math: per ÷ close × 10.000
@@ -1920,7 +1951,17 @@ class TestTheV22111Round(unittest.TestCase):
                 # only the page's own ticker rode anything
                 self.assertNotIn("AXIA7", blob)
                 self.assertNotIn("AXIA3F", blob)
-                tab = out["sections"][0]["rows"]
+                # [v2.2.1.12] THE CHART FIRST (the user's ask: "make
+                # chart Evolução do after-market por sessão before
+                # table Negócios da sessão pós-pregão") — the two
+                # sessions answer the chart, the table rides after it.
+                self.assertEqual(out["sections"][0].get("type"),
+                                 "chart")
+                self.assertEqual(
+                    out["sections"][0]["title"],
+                    "Evolução do after-market por sessão")
+                tab = [s for s in out["sections"]
+                       if s.get("type") != "chart"][0]["rows"]
                 self.assertEqual({r[0]["text"] for r in tab},
                                  {"AXIA3"})
                 # the DUPLICATE collapsed — 26/08 renders ONCE
@@ -2227,3 +2268,207 @@ class TestTheV22111Round(unittest.TestCase):
                                  len(rows))
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.12] THE ROUND — the charts-first orders, the Contratos bars,
+# the honest-align tables, the rights' slim set, the deterministic +
+# memoized catalog counts, the normalized session keys, the shared
+# termo dedup helpers, and the root-length guard.
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestTheV22112Round(unittest.TestCase):
+    """The round's contracts — behavioral + the source pins."""
+
+    def setUp(self):
+        self.EXTRA = _read("webui/services/extra.py")
+        self.TK = _read("webui/services/tickers.py")
+        self.JS = _read("webui/static/js/app.js")
+        self.BASE = _read("webui/templates/base.html")
+
+    @staticmethod
+    def _instruments(b3: Path, rows: list[tuple]) -> None:
+        import sqlite3
+        cols = ["TckrSymb", "SctyCtgyNm", "CrpnNm", "UndrlygTckrSymb1",
+                "Asst", "ISIN", "SgmtNm", "MktNm", "ExrcPric", "XprtnDt",
+                "OptnStyle", "OptnTp", "TradgStartDt", "TradgEndDt"]
+        c = sqlite3.connect(str(b3 / "instruments.db"))
+        c.execute("CREATE TABLE instruments (" + ",".join(cols) + ")")
+        c.executemany("INSERT INTO instruments VALUES (" +
+                      ",".join("?" * len(cols)) + ")", rows)
+        c.commit()
+        c.close()
+
+    @staticmethod
+    def _derivatives(b3: Path, rows: list[tuple]) -> None:
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "derivatives.db"))
+        c.execute("""CREATE TABLE derivatives (
+            TckrSymb TEXT, Asst TEXT, RptDt TEXT, OpnIntrst REAL,
+            CurQty REAL, FwdPric REAL, SgmtNm TEXT)""")
+        c.executemany("INSERT INTO derivatives VALUES (?,?,?,?,?,?,?)", rows)
+        c.commit()
+        c.close()
+
+    # ── 1. the counts are CATEGORY-DETERMINISTIC (openai 2) ──────────
+    def test_the_counts_are_category_deterministic_and_memoized(self):
+        """openai 2 — the old pass SELECTed SctyCtgyNm over a GROUP BY
+        that did NOT include it, so SQLite answered an ARBITRARY
+        category among a composite's duplicate snapshots: a composite
+        carrying RIGHT + WARRANT snapshots could paint its badge off
+        whichever row SQLite picked. The grouping now includes the
+        category — each bucket counts the SET of composites any of
+        its rows satisfy (the table's own predicate listing). openai
+        5/deepseek 3 — the pass is MEMOIZED on the instruments DB's
+        (mtime, size) signature."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.tickers import TickersService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._instruments(b3, [
+                # PETR4's row names the root
+                ("PETR4", "SHARES", "PETROLEO BRASILEIRO S.A.", "", "",
+                 "BRPETRACNPR4", "CASH", "EQUITY-CASH", "", "", "", "",
+                 "2020-01-01", ""),
+                # ONE composite carrying TWO different categories
+                # across its duplicate snapshots — the RIGHT row and
+                # the WARRANT row must EACH answer their own bucket
+                # (never an arbitrary pick)
+                ("DUAL1", "RIGHT", "DUAL S.A.", "PETR4", "",
+                 "BRDUALACNOR1", "CASH", "EQUITY-CASH", "", "", "", "",
+                 "2026-01-01", ""),
+                ("DUAL1", "WARRANT", "DUAL S.A.", "PETR4", "",
+                 "BRDUALACNOR2", "CASH", "EQUITY-CASH", "", "", "", "",
+                 "2026-01-01", ""),
+                # a plain second right — the honest per-bucket count
+                ("OTHR1", "RIGHT", "OTHER S.A.", "PETR4", "",
+                 "BROTHRACNOR1", "CASH", "EQUITY-CASH", "", "", "", "",
+                 "2026-01-01", ""),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                svc = TickersService()
+                out = svc.extra_section(sub="rights")
+                # BOTH rights count (DUAL1 + OTHR1) — the composite's
+                # RIGHT snapshot answers the RIGHT bucket no matter
+                # which row SQLite would have picked arbitrarily
+                self.assertEqual(out["counts"]["rights"], 2)
+                self.assertEqual(out["counts"]["warrants"], 1)
+                # the memo answers the SAME counts on the second call
+                out2 = svc.extra_section(sub="rights")
+                self.assertEqual(out2["counts"]["rights"], 2)
+                self.assertEqual(out2["counts"]["warrants"], 1)
+                # the code pin — the (mtime, size) signature keys the
+                # memo (a sync that replaces the DB busts it)
+                self.assertIn("self._counts_memo", self.TK)
+                self.assertIn('sig = (_os.path.getmtime(_p), '
+                              '_os.path.getsize(_p))', self.TK)
+                # the grouping includes the category
+                self.assertIn(
+                    "GROUP BY \" + \", \".join(sel_cols)", self.TK)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 2. the mixed-representation session normalizes (openai 3) ───
+    def test_the_market_termo_mixed_session_dates(self):
+        """openai 3 — a pregão carrying MIXED representations (a
+        date-only row beside a '…T00:00:00' timestamp row) made the
+        raw MAX(RptDt) pick the timestamp form while the exact
+        equality match dropped the date-only rows of the SAME session
+        (the badge/table vs the [:10]-normalizing chart disagreed).
+        Every market surface normalizes [:10] at the source now."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.tickers import TickersService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._derivatives(b3, [
+                # the SAME session in two representations
+                ("AXIA3T", "AXIA", "2026-11-28T00:00:00", 15.0,
+                 10000.0, 385000.0, "EQUITY FORWARD"),
+                ("PETR4T", "PETR", "2026-11-28", 9.0, 2000.0,
+                 52000.0, "EQUITY FORWARD"),
+                ("PETR4T", "PETR", "2026-11-27", 7.0, 1000.0,
+                 38000.0, "EQUITY FORWARD"),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = TickersService().extra_section(sub="termo")
+                # BOTH symbols ride the latest session (the
+                # date-only PETR4T row never dropped)
+                self.assertEqual({r["ticker"] for r in out["rows"]},
+                                 {"AXIA3T", "PETR4T"})
+                # the badge == the table (one normalized session)
+                self.assertEqual(out["counts"]["termo"],
+                                 len(out["rows"]))
+                # the substr pins — every MAX/equality normalizes
+                self.assertIn(
+                    "SELECT MAX(substr(RptDt, 1, 10)) FROM derivatives",
+                    self.TK)
+                self.assertIn(
+                    "AND substr(RptDt, 1, 10) = ?", self.TK)
+                self.assertIn(
+                    "SELECT MAX(substr(RptDt, 1, 10)) FROM after_hours",
+                    self.TK)
+                self.assertIn(
+                    "WHERE substr(RptDt, 1, 10) = ?", self.TK)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 3. the root-length guard (deepseek 7) ─────────────────────────
+    def test_the_root_length_guard(self):
+        """deepseek 7 — a 1-2-letter root ('A3T' · 'AB3T') is a
+        malformed drift the docstring exists to reject; B3 issuer
+        roots carry at least three letters (the mains map's own
+        len>=3 cut)."""
+        from webui.services.extra import _is_termo_symbol
+        self.assertTrue(_is_termo_symbol("PETR4T"))
+        self.assertTrue(_is_termo_symbol("TIET11T"))
+        self.assertFalse(_is_termo_symbol("A3T"))
+        self.assertFalse(_is_termo_symbol("AB3T"))
+        self.assertFalse(_is_termo_symbol("PETRAT"))
+        self.assertIn("return 3 <= i < len(cls) and cls[:i].isalpha()",
+                      self.EXTRA)
+
+    # ── 4. the charts-first orders + the Contratos bars (pins) ───────
+    def test_the_orders_and_the_bars_pins(self):
+        # the termo page: the Histórico table appends AFTER the chart
+        # loop (the user's "move charts … before the table")
+        self.assertIn("hist_section = table_section(", self.EXTRA)
+        self.assertIn("# the Histórico table AFTER the charts "
+                      "(the user's own order)\n        "
+                      "sections.append(hist_section)", self.EXTRA)
+        # the after-hours page: the table builds but appends after the
+        # chart (the user's "before table Negócios da sessão
+        # pós-pregão")
+        self.assertIn("trades_section = table_section(", self.EXTRA)
+        self.assertIn("# the table AFTER the chart (the user's own "
+                      "order)\n        sections.append(trades_section)",
+                      self.EXTRA)
+        # the Contratos dataset is a yellow BAR now (the user's "make
+        # contratos area into bars, still yellow")
+        self.assertIn('{"type": "bar",\n                             '
+                      '"label": "Contratos (OI)"', self.EXTRA)
+        self.assertIn('"backgroundColor": "#e8c33acc"', self.EXTRA)
+        # the description names the bars
+        self.assertIn("barras amarelas, eixo esq.", self.EXTRA)
+
+    # ── 5. the shared dedup helpers own the rule (openai 6) ───────────
+    def test_the_shared_dedup_helpers_own_the_rule(self):
+        self.assertIn("def _termo_rank(", self.EXTRA)
+        self.assertIn("def _keep_ranked(", self.EXTRA)
+        # the company read rides them
+        self.assertIn("_keep_ranked(best, (sym, r[\"d\"]),", self.EXTRA)
+        # the market table + the market chart ride the SAME helpers
+        self.assertIn("from webui.services.extra import _keep_ranked, "
+                      "_termo_rank", self.TK)
+        self.assertIn("_keep_ranked(best, sym,", self.TK)
+        self.assertIn("_keep_ranked(\n                        ev, "
+                      "(d2, sym2),", self.TK)

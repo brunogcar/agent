@@ -231,7 +231,32 @@ def _is_termo_symbol(sym: str) -> bool:
     i = len(cls)
     while i > 0 and cls[i - 1].isdigit():
         i -= 1
-    return 0 < i < len(cls) and cls[:i].isalpha()
+    # [v2.2.1.12] deepseek 7 — the ROOT-LENGTH guard: B3 issuer roots
+    # carry at least three letters, so a malformed 1-2-letter drift
+    # ("A3T" · "AB3T") the docstring exists to reject never rides (the
+    # guard stays conservative — the mains map's own len>=3 cut).
+    return 3 <= i < len(cls) and cls[:i].isalpha()
+
+
+def _termo_rank(oi: float, qty: float, val: float | None) -> tuple:
+    """[v2.2.1.12] openai 6 — THE ONE (OI, qtd, valor) RANKING TUPLE
+    every termo session-dedup rides (the company read · the market
+    table · the market chart — the old three independent reducers
+    could drift around null-value handling; one rule everywhere now).
+    A None value ranks below any real one (a missing FwdPric never
+    beats a present one on the same OI/qty tie)."""
+    return (float(oi or 0.0), float(qty or 0.0),
+            float(val) if val is not None else float("-inf"))
+
+
+def _keep_ranked(best: dict, key, rank, payload) -> None:
+    """[v2.2.1.12] openai 6 — the keep-the-largest-rank reducer every
+    (session × symbol) termo dedup rides: the payload whose rank tuple
+    is the largest wins (a FULL tie is two identical rows — the first
+    one kept, deterministically)."""
+    cur = best.get(key)
+    if cur is None or rank > cur[0]:
+        best[key] = (rank, payload)
 
 
 def _row_in_root(r: dict[str, Any], root: str) -> bool:
@@ -1471,12 +1496,11 @@ class ExtraService:
         for sym, lst in rows_by_sym.items():
             best: dict[tuple, tuple] = {}
             for r in lst:
-                k = (sym, r["d"])
-                rk = (r["oi"], r["qty"],
-                      r["val"] if r["val"] is not None else float("-inf"))
-                cur = best.get(k)
-                if cur is None or rk > cur[0]:
-                    best[k] = (rk, r)
+                # [v2.2.1.12] openai 6 — the ONE shared (OI, qtd, valor)
+                # reducer (the market table + the market chart ride the
+                # same helpers — never three drift-prone copies).
+                _keep_ranked(best, (sym, r["d"]),
+                             _termo_rank(r["oi"], r["qty"], r["val"]), r)
             deduped[sym] = [best[k][1] for k in best]
             deduped[sym].sort(key=lambda r: r["d"], reverse=True)
         rows_by_sym = deduped
@@ -1675,14 +1699,19 @@ class ExtraService:
                      if r["per"] is not None else "—"),
                 ])
         hist_rows.sort(key=lambda row: str(row[1]["text"]), reverse=True)
-        sections.append(table_section(
+        # [v2.2.1.12] THE CHARTS FIRST (the user's ask: "move charts
+        # AXIA3T — Ações × Cotação × PM and AXIA3T — Contratos × Ratio
+        # before the table Histórico por pregão") — the per-class pair
+        # renders right under the snapshot table; the Histórico rides
+        # after the charts.
+        hist_section = table_section(
             "Histórico por pregão",
             ["Termo", "Pregão", "OI (contratos)", "Qtd (ações)",
              "Valor (R$)", "Preço/ação"],
             hist_rows, sortable=True,
             note="Cada pregão sincronizado da posição a termo — o OI, a "
                  "quantidade, o valor financeiro e o preço por ação de "
-                 "cada classe. " + db_note))
+                 "cada classe. " + db_note)
         # [v2.2.1.10] THE USER'S TERM CHARTS (the two uploaded images —
         # termo.png: Ações (gray, eixo esq.) × Cotação (azul) × PM
         # (vermelho), ambos no eixo dir.; termo 2.png: Contratos (área
@@ -1758,19 +1787,25 @@ class ExtraService:
                     "title": f"{sym} — Contratos × Ratio",
                     "description": (
                         "Os contratos a termo em aberto (OpnIntrst — "
-                        "área amarela, eixo esq.) contra o Ratio do "
+                        "barras amarelas, eixo esq.) contra o Ratio do "
                         "termo — PM ÷ Cotação × 10.000 (10.000 = "
                         "paridade: o termo custa o mesmo que a vista; "
                         "acima, o prêmio de carregamento; abaixo, "
                         "desconto), no eixo dir."),
                     "chart_data": {"type": "line",
                         "data": {"labels": dates, "datasets": [
-                            {"label": "Contratos (OI)",
+                            # [v2.2.1.12] THE CONTRATOS AS BARS (the
+                            # user's ask: "make contratos area into
+                            # bars, still yellow") — the dataset-level
+                            # bar type rides the same mixed-chart
+                            # contract the MACD histogram owns; the
+                            # yellow stays.
+                            {"type": "bar",
+                             "label": "Contratos (OI)",
                              "data": [r.get("oi") for r in hist],
-                             "borderColor": "#e8c33a", "borderWidth": 1.5,
-                             "backgroundColor": "#e8c33a55",
-                             "pointRadius": 0, "tension": 0.25,
-                             "fill": True, "yAxisID": "y"},
+                             "borderColor": "#e8c33a", "borderWidth": 1,
+                             "backgroundColor": "#e8c33acc",
+                             "yAxisID": "y"},
                             {"label": "Ratio (PM ÷ Cotação × 10 mil)",
                              "data": ratio,
                              "borderColor": "#15803d", "borderWidth": 2,
@@ -1785,6 +1820,8 @@ class ExtraService:
                              "hideLegend": True},
                         ]}},
                 })
+        # the Histórico table AFTER the charts (the user's own order)
+        sections.append(hist_section)
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections}
 
@@ -1923,7 +1960,11 @@ class ExtraService:
                 _fmt_num(r["vol"], decimals=2) if r["vol"] is not None
                     else "—",
             ])
-        sections.append(table_section(
+        # [v2.2.1.12] THE CHART FIRST (the user's ask: "make chart
+        # Evolução do after-market por sessão before table Negócios da
+        # sessão pós-pregão") — the table section is built here and
+        # appended AFTER the chart below.
+        trades_section = table_section(
             "Negócios da sessão pós-pregão",
             ["Ticker", "Pregão", "Último", "Osc.", "Mín", "Máx",
              "Preço médio", "Qtd", "Vol. (R$)"],
@@ -1932,7 +1973,7 @@ class ExtraService:
                  + tk + ") — "
                  "o leilão de fechamento e a sessão pós-pregão (as "
                  "operações de fechamento de posição e ajuste que o "
-                 "usuário nomeou). " + db_note))
+                 "usuário nomeou). " + db_note)
         # [WebUI v2.2.1.4] THE EVOLUTION CHART (the user's ask on the
         # Extra page: "you didnt add charts to show evolution of those
         # extra") — Σ Vol. (R$) per sessão pós-pregão + the most-traded
@@ -1987,5 +2028,7 @@ class ExtraService:
                     "data": {"labels": labels, "datasets": datasets},
                         },
             })
+        # the table AFTER the chart (the user's own order)
+        sections.append(trades_section)
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections}

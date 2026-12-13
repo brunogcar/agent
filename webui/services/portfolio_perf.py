@@ -675,6 +675,168 @@ def cash_ledger(scope: str, offline: bool = False,
     }
 
 
+def resumo_report(scope: str = "all") -> dict[str, Any]:
+    """[v2.2.1.12] The 💼 Carteira (resumo) widget's OWN read — the six
+    headline numbers for ONE scope (all · user:{id} · account:{id}):
+
+      · Patrimônio — Σ qty × último fechamento
+      · Resultado (dia) — vs fech. anterior
+      · Resultado (mês) — vs o fechamento de 21 pregões atrás
+      · Resultado (ano) — vs o último fechamento do ano passado
+      · Resultado (total) — vs o preço médio de compra (o não-realizado)
+      · Caixa disponível — o saldo do 💰 Caixa
+
+    The Painel card (home.py ``_portfolio_card``) builds its "all"
+    body from this same walk; the widget's account select re-scopes
+    through the ``/api/webui/portfolio/resumo`` route (the sim
+    widget's own contract). Every result owns its completeness note —
+    a missing baseline/PM answers "—" with its why, never a partial
+    sum that reads as the full result (the v2.1.11 openai 2.1 rule).
+    """
+    from webui.ports import fmt_brl as _fmt_brl
+
+    def _signed_compact(v: float | None) -> str:
+        """home.py's ``_signed_brl`` twin — '+R$ 1,23 mi' (the widget
+        cells keep the compact signed read the resumo always wore)."""
+        if v is None:
+            return "—"
+        return (("+" if v >= 0 else "−") + _fmt_brl(abs(v)))
+    out: dict[str, Any] = {"ok": True, "scope": scope, "items": [],
+                           "empty": ""}
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    if not snap["users"] or not snap["accounts"] or not snap["txs"]:
+        out["empty"] = ("Sem carteira ainda — crie um usuário e uma conta "
+                        "na aba Carteira e registre a primeira compra.")
+        return out
+    accounts = _scope_accounts(snap, scope)
+    held: dict[str, float] = {}
+    pm_by_tk: dict[str, float] = {}
+    # the position-weighted PM across the scope's accounts (a ticker
+    # held in two accounts reads the weighted average of the two
+    # ladders — the same merge the patrimônio sum owns).
+    cost_by_tk: dict[str, float] = {}
+    for acc in accounts:
+        acc_txs = [t for t in snap["txs"]
+                   if t.get("account_id") == acc["id"]]
+        if not acc_txs:
+            continue
+        raw, _shorts = svc._replay_for(acc["id"], acc_txs, rev=snap["rev"])
+        for tk, pos in raw.items():
+            if abs(pos.get("qty", 0.0)) > 1e-9:
+                held[tk] = held.get(tk, 0.0) + pos["qty"]
+                cost_by_tk[tk] = (cost_by_tk.get(tk, 0.0)
+                                  + abs(pos["qty"]) * (pos.get("pm") or 0.0))
+    for tk, qty in held.items():
+        pm_by_tk[tk] = (cost_by_tk[tk] / abs(qty)) if abs(qty) > 1e-9 else 0.0
+    if not held:
+        out["empty"] = ("Posição zerada — o resumo acende com a primeira "
+                        "posição aberta.")
+        return out
+    svc._refresh_quotes(set(held))
+    # the baselines: the close 21 pregões back (mês) + the LAST close
+    # of the previous year (ano) — both read the RAW daily closes so
+    # every name owns one consistent window (the v2.1.11 mistral 1
+    # rule; the year baseline reaches back 500 calendar days to cross
+    # the year boundary with room for pregões).
+    month_close: dict[str, float] = {}
+    year_close: dict[str, float] = {}
+    try:
+        from data_sources.b3.cotahist.query_engine import (
+            daily_closes as _daily_closes,
+        )
+        from datetime import timedelta as _td
+        today = date.today()
+        year_gate = f"{today.year}-01-01"
+        res = _daily_closes(sorted(held),
+                            (today - _td(days=500)).isoformat())
+        if res.get("status") == "ok":
+            for tk, series in (res.get("symbols") or {}).items():
+                closes = sorted((series or {}).items())
+                if len(closes) >= 22:
+                    month_close[str(tk)] = closes[-22][1]
+                # the year baseline — the last close BEFORE Jan 1
+                prev = [c for c in closes if c[0] < year_gate]
+                if prev:
+                    year_close[str(tk)] = prev[-1][1]
+    except Exception:
+        month_close = {}
+        year_close = {}
+    value = day_res = month_res = year_res = total_res = 0.0
+    complete = day_complete = month_complete = True
+    year_complete = total_complete = True
+    for tk, qty in held.items():
+        q = svc._quote(tk)
+        if not q or q.get("close") is None:
+            complete = day_complete = False
+            month_complete = False
+            year_complete = False
+            total_complete = False
+            continue
+        close = float(q["close"])
+        value += close * qty
+        prev = q.get("prev_close")
+        if prev is not None:
+            day_res += (close - float(prev)) * qty
+        else:
+            day_complete = False
+        m0 = month_close.get(tk)
+        if m0 is not None and m0 > 0:
+            month_res += (close - m0) * qty
+        else:
+            month_complete = False
+        y0 = year_close.get(tk)
+        if y0 is not None and y0 > 0:
+            year_res += (close - y0) * qty
+        else:
+            year_complete = False
+        pm = pm_by_tk.get(tk)
+        if pm is not None and pm > 0:
+            # (close − PM) × qty reads both signs: a short's entry PM
+            # flips the product's sign with the quantity (line 4620's
+            # own convention).
+            total_res += (close - pm) * qty
+        else:
+            total_complete = False
+    cash = 0.0
+    try:
+        led = cash_ledger(scope, offline=True)
+        cash = float(led.get("balance_today") or 0.0)
+    except Exception:
+        cash = 0.0
+    out["items"] = [
+        {"flag": "💼", "code": "Patrimônio",
+         "value_br": ("R$ " + fmt_num(value)) if complete else "—",
+         "due_br": ("último pregão com cotação" if complete
+                    else "cotação incompleta")},
+        {"flag": "📈", "code": "Resultado (dia)",
+         "value_br": _signed_compact(day_res) if day_complete else "—",
+         "due_br": ("vs fech. anterior" if day_complete
+                    else "fech. anterior incompleto"),
+         "signed": day_complete},
+        {"flag": "🗓️", "code": "Resultado (mês)",
+         "value_br": _signed_compact(month_res) if month_complete else "—",
+         "due_br": ("vs 21 pregões atrás" if month_complete
+                    else "série 21 pregões incompleta"),
+         "signed": month_complete},
+        {"flag": "📅", "code": "Resultado (ano)",
+         "value_br": _signed_compact(year_res) if year_complete else "—",
+         "due_br": ("vs o último fechamento do ano passado"
+                    if year_complete
+                    else "série ano anterior incompleta"),
+         "signed": year_complete},
+        {"flag": "🎯", "code": "Resultado (total)",
+         "value_br": _signed_compact(total_res) if total_complete else "—",
+         "due_br": ("vs preço médio de compra (não-realizado)"
+                    if total_complete else "preço médio indisponível"),
+         "signed": total_complete},
+        {"flag": "💰", "code": "Caixa disponível",
+         "value_br": "R$ " + fmt_num(cash),
+         "due_br": "💰 Caixa da Carteira"},
+    ]
+    return out
+
+
 def funds_report(scope: str) -> dict[str, Any]:
     """The 💰 Caixa view's payload: the movements CRUD table (aportes /
     retiradas, newest first) + the ledger KPIs (what the 💰 Caixa view

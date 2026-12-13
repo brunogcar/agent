@@ -286,6 +286,21 @@ def get_funds(scope: str = "all"):
     return JSONResponse(funds_report(scope))
 
 
+# [v2.2.1.12] THE 💼 CARTEIRA (RESUMO) WIDGET'S OWN ROUTE (the user's
+# ask: the resumo card "add selection like Simular (what-if)" — the
+# account select re-scopes the six headline numbers through this
+# endpoint; the Painel card's initial body seeds consolidated "all").
+@router.get("/resumo")
+def get_resumo(scope: str = "all"):
+    """Patrimônio · resultado (dia · mês · ano · total) · caixa for the
+    scope (all · user:{id} · account:{id})."""
+    bad = _scope_or_400(scope)
+    if bad:
+        return bad
+    from webui.services.portfolio_perf import resumo_report
+    return _report(resumo_report, scope)
+
+
 # [v2.1.10] THE 90-DAY CASH-FLOW PROJECTION (roadmap — the 💰 Caixa's
 # Projeção subtab): the projected balance walk (recurrences + dated
 # dividend receipts) for the scope.

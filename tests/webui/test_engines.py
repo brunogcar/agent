@@ -3268,9 +3268,13 @@ class TestV22010RevSweep:
     def test_the_snapshot_caller_count_matches_the_sweep(self):
         """13 snapshot-based callers + the store-based one in portfolio
         (all of them carry a rev= now). [v2.2.0.13] home.py grew the
-        🧪 sim card's own held-tickers replay (the Painel widget)."""
+        🧪 sim card's own held-tickers replay (the Painel widget).
+        [v2.2.1.12] the 💼 resumo card's own replay MOVED to
+        portfolio_perf.resumo_report (the shared walk the widget's
+        /resumo route rides) — home.py 5 → 4, portfolio_perf 5 → 6."""
         for rel, expected in (
-            ("webui/services/home.py", 5),
+            ("webui/services/home.py", 4),
+            ("webui/services/portfolio_perf.py", 6),
             ("webui/services/portfolio_views.py", 2),
             ("webui/services/shareholders.py", 1),
             ("webui/services/portfolio_provents.py", 5),

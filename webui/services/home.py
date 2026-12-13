@@ -604,16 +604,19 @@ _ROW_HEIGHT = {"macro": 1, "ticker": 3, "ranking": 4.5,
 # [v2.1.10] the new ⚠️/🔥/💼 cards: the watch + stopped pair read as
 # compact 2-unit strips (a handful of rows); the 📅-shaped pair
 # (heatmap + portfolio resumo) ride 3 like the tabbed cards.
-# [v2.1.14] + proj12 (the 12-month income projection — the tab bar
-# + compact rows fit at the prov pair's own 3).
 # [v2.1.15] deepseek 1 (the v2.1.14 review): the v2.1.13 list cards
 # fell to the 2-unit default and scrolled inside their cell — cash
 # is a day-by-day 30-day calendar and insider_cluster a per-week
 # cluster list (both multi-row); market carries the threshold rules
 # (2 often fits, 3 never scrolls). Same class of fix as the v2.1.4
 # "no scroll" round.
+# [v2.2.1.12] THE RESUMO'S OWN GRID (the user's ask: "make it fit in
+# 2 col, 4 lines widgets") — the 💼 card's body is the account select
+# + a 2-column × 3-line KPI grid (patrimônio · dia · mês · ano · total
+# · caixa), so the card seeds at FOUR row units (proj12 left the
+# catalog this round).
 _ALERT_KEY_HEIGHT = {"prov": 3, "prov_last": 3, "div_heat": 3,
-                     "port": 3, "proj12": 3, "cash": 3,
+                     "port": 4, "cash": 3,
                      "insider_cluster": 3, "market": 3,
                      # [v2.2.0.13] the 🧪 what-if widget — the form +
                      # the KPI/total reads ride 4 units on a fresh
@@ -680,40 +683,43 @@ def _width_span(width: Any, cols: int) -> int:
 # sync happens where the user asks for it: the Sincronização page or
 # the company page). A saved layout still naming dfp/dfp_last drops at
 # resolve (the grid renders what it knows; the ⚙️ box prunes stale ids).
+# [v2.2.1.12] THE 💼 CARTEIRA FAMILY SPLIT (the user's ask: "create
+# new subtab for ⭐Carteiras and change icon to 💼 Carteira — move
+# widgets 💰 Últimos proventos / 📅 Próximos proventos / 🧪 Simular
+# (what-if) / 🔥 Proventos ano × mês / 💼 Carteira (resumo)"): the five
+# carteira-flavored cards LEFT the ⚠️ Avisos family and own their
+# ⚙️-manager subtab (the 💼 Carteira section — layout ids keep the
+# alert:<key> scheme, so a SAVED painel.layout keeps every card in
+# place; only the manager's own grouping changed). The projection card
+# (proj12 — "Renda projetada 12m") LEFT the catalog entirely (the
+# user's "remove widget Renda projetada 12m").
 _ALERT_CATALOG: list[tuple[str, str]] = [
-    ("prov", "📅 Próximos proventos"),
-    ("prov_last", "💰 Últimos proventos"),
-    # [v2.1.10] THE ROUND'S FOUR NEW CARDS (the roadmap batch):
-    #  · watch — [v2.2.1.8] the ⚠️ PRICE-ALERTS state card (every
-    #    alert in the book + its live evaluation — the unification
-    #    the user asked: the widget reads the ⚠️ Alertas de preço store)
-    #  · div_stopped — payers that quietly stopped paying
-    #  · div_heat — the 🔥 ano × mês heatmap as a grid card
-    #  · port — the portfolio's headline numbers (the Carteira's
-    #    patrimônio/day/month/cash read, no click into the Carteira)
     ("watch", "⚠️ Alertas de preço"),
-    # [v2.1.13] the round's three cards — the cash calendar (minimax
-    # F1's other half), the MARKET-threshold rules (mistral's v2.1.10
-    # leftover — SEPARATE family from the ⭐) and the insider
-    # cluster-buy (openai+mistral+deepseek, ~90% reuse).
     ("cash", "📅 Caixa — próximos 30 dias"),
     ("market", "🌐 Alertas de mercado"),
     ("insider_cluster", "🏢 Registros de compra (insiders)"),
     ("div_stopped", "⚠️ Proventos que pararam"),
+]
+# the 💼 Carteira manager family (the user's own order): the two
+# proventos cards, the 🧪 what-if widget, the 🔥 heatmap and the 💼
+# resumo — every one a carteira read the sidebar's own 💼 tab lists.
+_CART_CATALOG: list[tuple[str, str]] = [
+    ("prov_last", "💰 Últimos proventos"),
+    ("prov", "📅 Próximos proventos"),
+    ("sim", "🧪 Simular (what-if)"),
     ("div_heat", "🔥 Proventos ano × mês"),
     ("port", "💼 Carteira (resumo)"),
-    # [v2.1.14] qwen v2.1.13 review — the 12-month recurring-income
-    # projection card (the Agenda's own 📊 Projeção 12m tab, one number
-    # per month + the 12m total).
-    ("proj12", "📊 Renda projetada 12m"),
-    # [v2.2.0.13] THE WHAT-IF WIDGET (the user's ask: "🏠 Painel >
-    # ⚙️ Configurações > 🔧 Gerenciar Painel > ⚠️ Avisos — add 🧪
-    # Simular card (widget)") — the Carteira's 🧪 simulator promoted
-    # to a Painel card: the panel's own body renders the interactive
-    # form (the held tickers ride the payload); every run hits the
-    # same /simulate the carteira's own section rides, scope "all".
-    ("sim", "🧪 Simular (what-if)"),
 ]
+
+
+def _all_alert_keys() -> list[tuple[str, str]]:
+    """[v2.2.1.12] the RESOLVER's known set — the two manager families
+    share the ONE alert:<key> layout id scheme, so every resolve/seed/
+    dispatch pass reads this union (a saved layout never drops a
+    carteira card for having changed its manager subtab). The 💼
+    family leads (the manager's own subtab order — the seed band and
+    the dispatch walk it first)."""
+    return _CART_CATALOG + _ALERT_CATALOG
 
 
 def _date_desc_key(iso: str) -> str:
@@ -920,7 +926,10 @@ def _seed_layout() -> list[dict[str, Any]]:
         entries.append({"id": f"ranking:{k}", "section": "ranking",
                         "row": 0, "col": 0, "width": "medium",
                         "height": _ROW_HEIGHT["ranking"]})
-    for k, _t in _ALERT_CATALOG:
+    # [v2.2.1.12] the seed rides the UNION (the 💼 carteira cards
+    # join in the user's own order — prov_last · prov · sim · div_heat
+    # · port — with the ⚠️ family after them).
+    for k, _t in _all_alert_keys():
         entries.append({"id": f"alert:{k}", "section": "alert",
                         "row": 0, "col": 0, "width": "medium",
                         # [v2.1.4] the two 📅 tabbed cards ride 3 row
@@ -2671,16 +2680,18 @@ class HomeService:
             "div_stopped": HomeService._div_stopped_card,
             "div_heat": HomeService._div_heat_card,
             "port": HomeService._portfolio_card,
-            # [v2.1.14] the 12-month income projection card.
-            "proj12": HomeService._proj12_card,
             # [v2.2.0.13] the what-if widget (the interactive client
             # body rides the payload's tickers — see _sim_card).
+            # [v2.2.1.12] proj12 left the catalog this round (the
+            # user's "remove widget Renda projetada 12m" — a saved
+            # layout still naming it drops at resolve).
             "sim": HomeService._sim_card,
         }
         cards: list[dict[str, Any]] = []
-        for k in ("prov", "prov_last", "watch", "cash", "market",
-                  "insider_cluster", "div_stopped", "div_heat", "port",
-                  "proj12", "sim"):
+        # [v2.2.1.12] the dispatch order rides the UNION (the two
+        # manager families share the alert:<key> id scheme — the
+        # carteira cards build in the user's own 💼 order).
+        for k, _t in _all_alert_keys():
             if k not in keys:
                 continue
             _t0 = _time.monotonic()
@@ -2692,7 +2703,7 @@ class HomeService:
                 # the offender): the card renders its honest error row.
                 print(f"[webui] card error: alert:{k}: "
                       f"{type(_e).__name__}: {_e}", file=sys.stderr)
-                title = next((t for _k, t in _ALERT_CATALOG
+                title = next((t for _k, t in _all_alert_keys()
                               if _k == k), k)
                 cards.append({
                     "key": k, "title": title,
@@ -3347,66 +3358,12 @@ class HomeService:
     #    COMPRA, the honest label: the VLMO table carries no stable
     #    person identifier).
 
-    @staticmethod
-    def _proj12_card() -> dict[str, Any]:
-        """📊 Renda projetada 12m (qwen's v2.1.13 review): the monthly
-        income projection as a grid card — the next three months by
-        value + the 12m total + the monthly average in the subtitle.
-        Reads the SAME projection_12m the Agenda's own 📊 Projeção 12m
-        tab renders (one walk, two surfaces — they can never disagree);
-        fully offline (the events cache never heals from the grid)."""
-        card: dict[str, Any] = {
-            "key": "proj12", "title": "📊 Renda projetada 12m",
-            "subtitle": "Padrão histórico × quantidade atual",
-            "href": "/webui/carteira",
-            "empty": "Sem posições compradas — a projeção precisa de "
-                     "posições (e histórico de pagamentos) para ler.",
-            "tooltip": "A renda RECORRENTE projetada mês a mês: o padrão "
-                       "histórico de pagamentos de cada posição (DPA "
-                       "ajustado por desdobramentos) × a quantidade "
-                       "atual; eventos já anunciados substituem o padrão "
-                       "no mês. Estimativa de padrão, não garantia — o "
-                       "detalhe completo está na 📅 Agenda → 📊 Projeção "
-                       "12m.",
-            "items": [],
-        }
-        from webui.services.portfolio_provents import projection_12m
-        rep = projection_12m("all")
-        if rep.get("empty"):
-            card["empty"] = rep.get("note") or card["empty"]
-            return card
-        kpis = {str(k.get("label")): k for k in rep.get("kpis", [])}
-        total = next((k.get("value") for lb, k in kpis.items()
-                      if "12m" in lb), None)
-        avg = next((k.get("value") for lb, k in kpis.items()
-                    if "Média" in lb), None)
-        months = rep.get("monthly") or []
-        # [v2.1.15] openai P2 — the three-state month status with the
-        # AGENDA's OWN chip vocabulary (mistral §4.1: the card's old
-        # words "anunciado/padrão" vs the Agenda's ✅/🔵 chips broke the
-        # at-a-glance parity between the two surfaces of the same walk).
-        _status_chips = {"firm": "✅ anunciado", "pattern": "🔵 padrão",
-                         "mixed": "🔶 misto"}
-        items = []
-        for m in months[:3]:
-            _st = str(m.get("status")
-                      or ("firm" if m.get("firm") else "pattern"))
-            items.append({
-                "flag": "📅",
-                "code": str(m.get("label")),
-                "value_br": str(m.get("base_br") or "—"),
-                "due_br": _status_chips.get(_st, _st),
-                "signed": False,
-                "sort": (str(m.get("label")), ""),
-            })
-        card["items"] = items
-        if total:
-            card["subtitle"] = (f"Total 12m: {total}"
-                                + (f" · média {avg}" if avg else ""))
-        if not items:
-            card["empty"] = ("Nada projetado — as posições não têm "
-                             "histórico de pagamentos para ler o padrão.")
-        return card
+    # [v2.2.1.12] 📊 RENDA PROJETADA 12M LEFT THE GRID (the user's
+    # ask: "remove widget Renda projetada 12m") — the card, its builder
+    # and its seed entry retired this round; a SAVED layout still naming
+    # alert:proj12 drops at resolve (the ⚙️ box prunes the stale id) and
+    # the 📅 Agenda keeps its own 📊 Projeção 12m tab (the walk lives
+    # there — webui.services.portfolio_provents.projection_12m).
 
     @staticmethod
     def _cash_agenda_card() -> dict[str, Any]:
@@ -3948,20 +3905,29 @@ class HomeService:
     def _div_heat_card() -> dict[str, Any]:
         """🔥 Proventos ano × mês (roadmap) — the Carteira's own 🔥
         heatmap as a grid-native card (the which-months-pay-me read,
-        without the click into the 🪙 Proventos tab)."""
+        without the click into the 🪙 Proventos tab).
+
+        [v2.2.1.12] THE ACCOUNT SELECT (the user's ask: "add selection
+        like Simular (what-if)") — the card's body is the client's own
+        renderer (homeHeatCard): the account select re-scopes the
+        heatmap through the /api/webui/portfolio/proventos report (the
+        same walk the Carteira's 🪙 tab owns); the payload seeds the
+        consolidated "all" grid + the accounts catalog."""
         card: dict[str, Any] = {
             "key": "div_heat", "title": "🔥 Proventos ano × mês",
-            "subtitle": "Recebido por mês · consolidado",
+            "subtitle": "Recebido por mês · consol. (a conta escolhe)",
             "href": "/webui/carteira",
             "empty": "Sem proventos recebidos ainda — a heatmap preenche "
                      "com os pagamentos creditados (a 🪙 Proventos da "
                      "Carteira carrega a leitura completa).",
             "tooltip": "Os proventos RECEBIDOS (data de pagamento) por "
                        "mês e ano — a mesma 🔥 heatmap da aba 🪙 "
-                       "Proventos da Carteira, escopo consolidado: quais "
-                       "meses pagam você.",
-            "items": [],
+                       "Proventos da Carteira, o escopo escolhido no "
+                       "seletor (consolidado, um usuário ou uma conta): "
+                       "quais meses pagam você.",
+            "items": [], "accounts": [], "users": [],
         }
+        card["heat_kind"] = True
         try:
             from webui.services.portfolio_provents import proventos_report
             rep = proventos_report("all", offline=True)
@@ -3994,6 +3960,43 @@ class HomeService:
                 "months": _BR_MONTHS,
             }
             card["note"] = "Quanto mais escuro, mais recebeu no mês."
+            # [v2.2.1.12] the account/user catalog (the sim widget's
+            # own slim shape — the select offers 'todas' + 👤 user:{id}
+            # + every account with its owner's name, the ⭐ first). Its
+            # own net: a broken portfolio read never kills the heatmap
+            # that already built (the select simply doesn't render).
+            try:
+                from webui.services.portfolio import portfolio_service
+                snap = portfolio_service()._snapshot()
+                users_by_id = {str(u.get("id")): u
+                               for u in snap["users"]}
+                accounts_out: list[dict[str, Any]] = []
+                users_out: list[dict[str, Any]] = []
+                seen_users: set[str] = set()
+                for acc in snap["accounts"]:
+                    acc_txs = [t for t in snap["txs"]
+                               if t.get("account_id") == acc["id"]]
+                    if not acc_txs:
+                        continue
+                    uid = str(acc.get("user_id") or "")
+                    usr = users_by_id.get(uid) or {}
+                    accounts_out.append({
+                        "id": acc["id"], "name": acc["name"],
+                        "user_id": uid,
+                        "user_name": str(usr.get("name") or ""),
+                        "watch": bool(acc.get("watch")),
+                    })
+                    if uid and uid not in seen_users:
+                        seen_users.add(uid)
+                        users_out.append(
+                            {"id": uid,
+                             "name": str(usr.get("name") or "")})
+                accounts_out.sort(key=lambda a: (not a["watch"],
+                                                 a["name"]))
+                card["accounts"] = accounts_out
+                card["users"] = sorted(users_out, key=lambda u: u["name"])
+            except Exception:
+                pass
         except Exception:
             # [v2.1.15] openai P2 — no inner swallow: a partial heatmap
             # that lost its cells to an exception reads as "nothing
@@ -4003,136 +4006,95 @@ class HomeService:
 
     @staticmethod
     def _portfolio_card() -> dict[str, Any]:
-        """💼 Carteira (resumo) (roadmap — mistral ~70% reuse) — the
-        portfolio's headline numbers ON the Painel: patrimônio, day
-        result, month result and available cash, no click into the
-        Carteira. The positions/perf engines own every number; the card
-        is the compact read (the roadmap's "fifth widget" landing as
-        an alert-family card)."""
+        """💼 Carteira (resumo) — the portfolio's headline numbers ON
+        the Painel: patrimônio, resultado (dia · mês · ano · total) and
+        available cash, no click into the Carteira.
+
+        [v2.2.1.12] THE ACCOUNT SELECT + THE NEW GRID (the user's
+        asks: "add selection like Simular (what-if)" · the renames
+        "Resultado do dia → Resultado (dia)" / "Resultado do mes →
+        Resultado (mês)" · "+ Resultado (ano)" · "+ Resultado (total)"
+        · keep "Caixa disponível" · "instead of text after value, just
+        use it as tooltip" · "make it fit in 2 col, 4 lines widgets"):
+        the card's body is the CLIENT's own renderer (homePortCard —
+        the account select re-scopes through /api/webui/portfolio/
+        resumo, the same contract the sim widget rides), and the six
+        numbers come from the ONE shared walk
+        (portfolio_perf.resumo_report — the route answers every
+        scope: all · user:{id} · account:{id}). The subtitle's own
+        label rides the cell tooltips now, never a line under the
+        value."""
         card: dict[str, Any] = {
             "key": "port", "title": "💼 Carteira (resumo)",
-            "subtitle": "Patrimônio · dia · ~1 mês · caixa",
+            "subtitle": "Patrimônio · dia · mês · ano · total · caixa",
             "href": "/webui/carteira",
             "empty": "Sem carteira ainda — crie um usuário e uma conta na "
                      "aba Carteira e registre a primeira compra.",
-            "tooltip": "Os números de cabeceira da CARTEIRA consolidada: "
-                       "patrimônio = Σ quantidade × último fechamento; "
-                       "resultado do dia = Σ quantidade × (fechamento − "
-                       "fech. anterior); resultado ~1 mês = o mesmo vs o "
-                       "fechamento de 21 pregões atrás (uma leitura de "
-                       "variação das posições ATUAIS, não um resultado "
-                       "histórico da carteira); "
-                       "caixa disponível = o saldo do 💰 Caixa (aportes − "
+            "tooltip": "Os números de cabeceira da carteira: patrimônio "
+                       "= Σ quantidade × último fechamento; resultado "
+                       "(dia) = vs o fechamento anterior; (mês) = vs o "
+                       "fechamento de 21 pregões atrás; (ano) = vs o "
+                       "último fechamento do ano passado; (total) = vs o "
+                       "preço médio de compra (o não-realizado); caixa "
+                       "disponível = o saldo do 💰 Caixa (aportes − "
                        "retiradas + proventos creditados − compras + "
-                       "vendas). A leitura completa vive na Carteira.",
-            "items": [],
+                       "vendas) — leituras das posições ATUAIS, cada "
+                       "célula com sua própria nota de completude. A "
+                       "leitura completa vive na Carteira.",
+            "items": [], "accounts": [], "users": [],
         }
         try:
-            from webui.services.portfolio import portfolio_service
-            from webui.services.portfolio_perf import cash_ledger
-            svc = portfolio_service()
-            snap = svc._snapshot()
-            if not snap["users"] or not snap["accounts"] \
-                    or not snap["txs"]:
-                return card
-            held: dict[str, float] = {}
-            for acc in snap["accounts"]:
-                acc_txs = [t for t in snap["txs"]
-                           if t.get("account_id") == acc["id"]]
-                if not acc_txs:
-                    continue
-                raw, _shorts = svc._replay_for(acc["id"], acc_txs,
-                                                rev=snap["rev"])
-                for tk, pos in raw.items():
-                    if abs(pos.get("qty", 0.0)) > 1e-9:
-                        held[tk] = held.get(tk, 0.0) + pos["qty"]
-            if not held:
-                card["empty"] = ("Posição zerada — a resumo acende com a "
-                                 "primeira posição aberta.")
-                return card
-            svc._refresh_quotes(set(held))
-            value = day_res = month_res = 0.0
-            # [v2.1.11] mistral 1 — THE "~1 MÊS" BASELINE WAS THE
-            # RESAMPLED SPARKLINE's pts[-5]: a 52-week series resampled
-            # to 40 points puts pts[-5] ~31 pregões (~6 weeks) back for
-            # a liquid ticker and ~5 pregões (~1 week) for a thin one,
-            # both summed into one "Resultado ~1 mês". The baseline now
-            # reads the RAW daily closes — the close exactly 21 pregões
-            # (~1 mês de pregões) back per ticker, one consistent
-            # window for every name.
-            month_close: dict[str, float] = {}
-            try:
-                from data_sources.b3.cotahist.query_engine import (
-                    daily_closes as _daily_closes,
-                )
-                from datetime import date as _d, timedelta as _td
-                _from = (_d.today() - _td(days=120)).isoformat()
-                res = _daily_closes(sorted(held), _from)
-                if res.get("status") == "ok":
-                    for tk, series in (res.get("symbols")
-                                      or {}).items():
-                        closes = sorted((series or {}).items())
-                        if len(closes) >= 22:
-                            month_close[str(tk)] = closes[-22][1]
-            except Exception:
-                month_close = {}
-            complete = True
-            # [v2.1.11] openai 2.1 — the day/month reads own their OWN
-            # completeness flags (a missing prev_close/baseline used to
-            # silently shrink the sum while the label still read as the
-            # full result).
-            day_complete = True
-            month_complete = True
-            for tk, qty in held.items():
-                q = svc._quote(tk)
-                if not q or q.get("close") is None:
-                    complete = False
-                    day_complete = False
-                    month_complete = False
-                    continue
-                close = float(q["close"])
-                value += close * qty
-                prev = q.get("prev_close")
-                if prev is not None:
-                    day_res += (close - float(prev)) * qty
-                else:
-                    day_complete = False
-                m0 = month_close.get(tk)
-                if m0 is not None and m0 > 0:
-                    month_res += (close - m0) * qty
-                else:
-                    month_complete = False
-            cash = 0.0
-            try:
-                led = cash_ledger("all", offline=True)
-                cash = float(led.get("balance_today") or 0.0)
-            except Exception:
-                cash = 0.0
-            items = [
-                {"flag": "💼", "code": "Patrimônio",
-                 "value_br": ("R$ " + fmt_num(value)) if complete else "—",
-                 "due_br": ("último pregão com cotação" if complete
-                            else "cotação incompleta")},
-                {"flag": "📈", "code": "Resultado do dia",
-                 "value_br": _signed_brl(day_res) if day_complete else "—",
-                 "due_br": ("vs fech. anterior" if day_complete
-                            else "fech. anterior incompleto"),
-                 "signed": day_complete},
-                {"flag": "🗓️", "code": "Resultado ~1 mês",
-                 "value_br": _signed_brl(month_res) if month_complete
-                 else "—",
-                 "due_br": ("vs 21 pregões atrás" if month_complete
-                            else "série 21 pregões incompleta"),
-                 "signed": month_complete},
-                {"flag": "💰", "code": "Caixa disponível",
-                 "value_br": "R$ " + fmt_num(cash),
-                 "due_br": "💰 Caixa da Carteira"},
-            ]
-            card["items"] = items
+            # [v2.2.1.12] the ONE shared walk (resumo_report owns the
+            # six numbers + their completeness notes; the card builds
+            # the consolidated "all" body from it — the account select
+            # re-scopes through the route, never a re-render here).
+            from webui.services.portfolio_perf import resumo_report
+            rep = resumo_report("all")
+            card["items"] = rep.get("items") or []
+            if rep.get("empty"):
+                card["empty"] = rep["empty"]
             card["port_kind"] = True
+            # the account/user catalogs (the sim widget's own shape —
+            # every account with its owner's name, the ⭐ first; the
+            # client's select offers 'todas' + 👤 user:{id} + each
+            # account). Its own net: a broken catalog read never
+            # blanks the six numbers that already built.
+            try:
+                from webui.services.portfolio import portfolio_service
+                snap = portfolio_service()._snapshot()
+                users_by_id = {str(u.get("id")): u
+                               for u in snap["users"]}
+                accounts_out: list[dict[str, Any]] = []
+                users_out: list[dict[str, Any]] = []
+                seen_users: set[str] = set()
+                for acc in snap["accounts"]:
+                    acc_txs = [t for t in snap["txs"]
+                               if t.get("account_id") == acc["id"]]
+                    if not acc_txs:
+                        continue
+                    uid = str(acc.get("user_id") or "")
+                    usr = users_by_id.get(uid) or {}
+                    accounts_out.append({
+                        "id": acc["id"], "name": acc["name"],
+                        "user_id": uid,
+                        "user_name": str(usr.get("name") or ""),
+                        "watch": bool(acc.get("watch")),
+                    })
+                    if uid and uid not in seen_users:
+                        seen_users.add(uid)
+                        users_out.append(
+                            {"id": uid,
+                             "name": str(usr.get("name") or "")})
+                accounts_out.sort(key=lambda a: (not a["watch"],
+                                                 a["name"]))
+                card["accounts"] = accounts_out
+                card["users"] = sorted(users_out, key=lambda u: u["name"])
+            except Exception:
+                pass
         except Exception:
             card["items"] = []
         return card
+
 
     @staticmethod
     def _sim_card() -> dict[str, Any]:
@@ -4561,7 +4523,7 @@ class HomeService:
                           for e in layout_stored
                           if e["id"].startswith("alert:")
                           and any(e["id"][len("alert:"):] == k
-                                  for k, _t in _ALERT_CATALOG)]
+                                  for k, _t in _all_alert_keys())]
             star_ids: set[str] = set()
             try:
                 from webui.services.portfolio import (
@@ -4618,6 +4580,10 @@ class HomeService:
                              for k, t in _CARD_CATALOG],
             "alert_catalog": [{"key": k, "title": t}
                               for k, t in _ALERT_CATALOG],
+            # [v2.2.1.12] the 💼 CARTEIRA family's own catalog (the
+            # manager's new subtab lists the five carteira widgets).
+            "cart_catalog": [{"key": k, "title": t}
+                             for k, t in _CART_CATALOG],
             # [v2.1.15.5] the ⭐ Carteiras catalog — the ⚙️ box's own
             # section reads it here too (a local store read: the box
             # ALWAYS opens, stall or no stall — the payload's own
@@ -4777,6 +4743,10 @@ class HomeService:
                                "alert_cards": alert_cards,
                                "alert_catalog": [{"key": k, "title": t}
                                                   for k, t in _ALERT_CATALOG],
+                               # [v2.2.1.12] the 💼 carteira family's
+                               # own catalog rides the grid payload too.
+                               "cart_catalog": [{"key": k, "title": t}
+                                                 for k, t in _CART_CATALOG],
                                # [v2.2.0.6] the section icons (the
                                # manager's tabs + the page's own family
                                # headers read ONE vocabulary)

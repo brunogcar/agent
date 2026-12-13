@@ -8207,7 +8207,9 @@ function initSidePanel() {
   // old ⚙️ Gerenciar modal, retired into the panel — the user's ask).
   // [v2.2.1.8] 'market' — the 🌐 Alertas de mercado rules' own main
   // tab (they left 🛠️ Global at the user's ask; not page-scoped).
-  var SECS = ['sync', 'global', 'market', 'manage', 'grids', 'mov', 'tx',
+  // [v2.2.1.12] the rail order follows base.html — 🔧 Gerenciar
+  // Painel right after 🛠️ Global (the user's ask).
+  var SECS = ['sync', 'global', 'manage', 'market', 'grids', 'mov', 'tx',
               'assets', 'alerts', 'sim', 'log'];
   var SAVE_KEY = 'webui_side_panel_sec';
 
@@ -11693,11 +11695,13 @@ function tkExtraRender(data) {
     opt_type: { h: 'Tipo' },
     opt_style: { h: 'Estilo' }
   };
+  // [v2.2.1.12] THE RIGHTS' OWN SLIM SET (the user's ask: "remove
+  // columns exercicio - vencimento - tipo - estilo") — the rights
+  // table rides the same compact mid set as receipts/warrants.
   var _TK_MIDS = {
     stock_futures: ['underlying', 'expiry'],
     receipts: ['underlying'],
-    rights: ['underlying', 'exercise', 'expiry', 'opt_type',
-             'opt_style'],
+    rights: ['underlying'],
     warrants: ['underlying'],
     block_trading: ['underlying']
   };
@@ -11720,11 +11724,23 @@ function tkExtraRender(data) {
     '</div>' +
     '<div class="cart-table-wrap"><table class="val-table cart-table">' +
     '<thead><tr>' +
+    // [v2.2.1.12] THE ALIGNMENT FIX — every column whose cells wear
+    // val-val (right-aligned mono: Exercício · Vencimento · ISIN ·
+    // Início · Fim · Último · Osc. · Vol.) carries th-num on its
+    // header too, so the header sits over its own data (the user's
+    // report: "lots of table headers and data are not aligned").
     ['Ticker', 'Empresa'].concat(
-      mids.map(function(k) { return _TK_MID_DEFS[k].h; }),
-      ['ISIN', 'Segmento', 'Categoria', 'Mercado', 'Início', 'Fim',
-       'Último', 'Osc.', 'Vol. (R$)']).map(function(c) {
-      return '<th class="val-sortable">' + valEsc(c) +
+      mids.map(function(k) {
+        return { h: _TK_MID_DEFS[k].h,
+                 num: !!_TK_MID_DEFS[k].num };
+      }),
+      [{ h: 'ISIN', num: true }, { h: 'Segmento' },
+       { h: 'Categoria' }, { h: 'Mercado' }, { h: 'Início', num: true },
+       { h: 'Fim', num: true }, { h: 'Último', num: true },
+       { h: 'Osc.', num: true }, { h: 'Vol. (R$)', num: true }]
+    ).map(function(c) {
+      return '<th class="' + (c.num ? 'th-num ' : '') +
+        'val-sortable">' + valEsc(c.h) +
         '<span class="th-arrow"></span></th>';
     }).join('') + '</tr></thead><tbody>' +
     view.map(function(r) {
@@ -15315,6 +15331,262 @@ _simCadence.subs.push(function(scopeKey, j) {
   if (resB) resB.innerHTML = _homeSimResultsHtml(j);
 });
 
+// ═══ [v2.2.1.12] 💼 CARTEIRA (RESUMO) + 🔥 PROVENTOS ANO × MÊS — THE
+// SCOPE-SELECTABLE WIDGETS ═════════════════════════════════════════
+// The user's asks: the resumo card "add selection like Simular
+// (what-if)" with the renamed/new reads — Resultado (dia) · (mês) ·
+// (ano) · (total) + Caixa disponível, "instead of text after value,
+// just use it as tooltip", "make it fit in 2 col, 4 lines widgets";
+// the 🔥 heatmap "add selection like Simular (what-if)" too. Both
+// widgets render their own shell (like homeSimCard) + boot the body
+// after the grid lands; the account select re-scopes through the
+// portfolio API (/resumo for the six numbers, /proventos for the
+// heatmap — the same walks the Carteira owns).
+var _homePortScope = 'all';
+var _homeHeatScope = 'all';
+var _homePortGen = 0;
+var _homeHeatGen = 0;
+
+// the shared scope-options builder (the sim widget's own vocabulary —
+// Todas as contas + the 👤 user scopes + every account with its
+// owner's name, the ⭐ first; the values carry the FULL scope keys).
+function _hsScopeOptions(cur, accounts, users) {
+  var h = '<option value="all"' + (cur === 'all' ? ' selected' : '') +
+    '>Todas as contas</option>';
+  (users || []).forEach(function(u) {
+    var k = 'user:' + u.id;
+    h += '<option value="' + esc(k) + '"' + (cur === k ? ' selected' : '') +
+      '>👤 ' + esc(u.name || 'usuário') + ' — suas contas</option>';
+  });
+  (accounts || []).forEach(function(a) {
+    var k = 'account:' + a.id;
+    var who = a.user_name ? (a.user_name + ' · ') : '';
+    h += '<option value="' + esc(k) + '"' + (cur === k ? ' selected' : '') +
+      '>' + (a.watch ? '⭐ ' : '') + esc(who + a.name) + '</option>';
+  });
+  return h;
+}
+
+// the 💼 RESUMO shell — the body renders after the grid lands.
+function homePortCard(card, width) {
+  var h = '<div class="home-card home-port-card painel-w-' +
+    valEsc(width || 'medium') +
+    '" data-painel-key="port" data-painel-id="alert:port"' +
+    (card.tooltip ? ' title="' + valEsc(card.tooltip) + '"' : '') + '>' +
+    painelDragHandle() +
+    painelResizeHandle() +
+    painelHideHandle() +
+    '<div class="home-card-head"><div class="home-card-title">' +
+    valEsc(card.title || '💼 Carteira (resumo)') + '</div></div>' +
+    '<div class="home-port-body" id="home-port-body"></div></div>';
+  return h;
+}
+
+// the 💼 body — the account select + the 2-column × 3-line KPI grid
+// (the select line + the grid's 3 lines = the user's "2 col, 4 lines"
+// fit); each cell reads label → value with the item's own due_br as
+// the tooltip (the user's ask: "instead of text after value, just
+// use it as tooltip").
+function homePortRenderBody(cardData) {
+  var body = document.getElementById('home-port-body');
+  if (!body) return;
+  window.__homePortCardData = cardData;
+  _homePortGen++;   // a re-render fences every in-flight scope fetch
+  var accounts = (cardData && cardData.accounts) || [];
+  var users = (cardData && cardData.users) || [];
+  var items = (cardData && cardData.items) || [];
+  var empty = (cardData && cardData.empty) || '';
+  var h = '';
+  if (accounts.length) {
+    h += '<div class="home-sim-scope"><label for="home-port-acc" ' +
+      'class="home-sim-scope-l">Conta:</label>' +
+      '<select class="cart-select home-port-acc" id="home-port-acc" ' +
+      'aria-label="Conta do resumo">' +
+      _hsScopeOptions(_homePortScope, accounts, users) +
+      '</select></div>';
+  }
+  if (empty && !items.length) {
+    body.innerHTML = h + '<div class="home-alert-empty">' +
+      valEsc(empty) + '</div>';
+    _hsWirePortBody(cardData);
+    return;
+  }
+  if (!items.length) {
+    body.innerHTML = h + '<div class="home-alert-empty">Sem dados</div>';
+    _hsWirePortBody(cardData);
+    return;
+  }
+  h += '<div class="home-port-grid">' + items.map(function(it) {
+    var v = valEsc(it.value_br || '—');
+    if (it.signed && it.value_br) {
+      v = '<span class="' + (String(it.value_br).charAt(0) === '+'
+        ? 'val-pos' : (String(it.value_br).charAt(0) === '−'
+        ? 'val-neg' : 'val-zero')) + '">' + v + '</span>';
+    }
+    var tip = (it.code || '') + ': ' + (it.value_br || '—') +
+      (it.due_br ? ' · ' + it.due_br : '');
+    return '<div class="home-port-cell" title="' + valEsc(tip) + '">' +
+      '<span class="home-port-lbl">' + (it.flag || '') + ' ' +
+      valEsc(it.code || '') + '</span>' +
+      '<span class="home-port-val">' + v + '</span></div>';
+  }).join('') + '</div>';
+  body.innerHTML = h;
+  _hsWirePortBody(cardData);
+}
+
+// the select's change — re-scopes the six numbers through /resumo (a
+// superseded flight renders nothing: the generation fence).
+function _hsWirePortBody(cardData) {
+  var body = document.getElementById('home-port-body');
+  if (!body) return;
+  var sel = body.querySelector('#home-port-acc');
+  if (sel && !sel._portWired) {
+    sel._portWired = true;
+    sel.addEventListener('change', function() {
+      _homePortScope = sel.value || 'all';
+      var gen = ++_homePortGen;
+      sel.disabled = true;
+      fetch('/api/webui/portfolio/resumo?scope=' +
+            encodeURIComponent(_homePortScope) + '&_t=' + Date.now())
+        .then(function(r) { return r.json(); })
+        .then(function(j) {
+          if (gen !== _homePortGen) return;
+          sel.disabled = false;
+          if (!j || j.ok === false || j._error) {
+            body.querySelector('.home-port-grid') &&
+              (body.querySelector('.home-port-grid').innerHTML =
+                '<div class="home-alert-empty">' + valEsc(
+                  (j && j._error) || 'Não foi possível ler o resumo.') +
+                '</div>');
+            return;
+          }
+          var data = {
+            accounts: cardData.accounts || [],
+            users: cardData.users || [],
+            items: j.items || [],
+            empty: j.empty || ''
+          };
+          homePortRenderBody(data);
+        })
+        .catch(function() {
+          if (gen !== _homePortGen) return;
+          sel.disabled = false;
+        });
+    });
+  }
+}
+
+// the 🔥 HEATMAP shell — same pattern (the body renders + wires after
+// the grid lands).
+function homeHeatCard(card, width) {
+  var h = '<div class="home-card home-heat-card painel-w-' +
+    valEsc(width || 'medium') +
+    '" data-painel-key="div_heat" data-painel-id="alert:div_heat"' +
+    (card.tooltip ? ' title="' + valEsc(card.tooltip) + '"' : '') + '>' +
+    painelDragHandle() +
+    painelResizeHandle() +
+    painelHideHandle() +
+    '<div class="home-card-head"><div class="home-card-title">' +
+    valEsc(card.title || '🔥 Proventos ano × mês') + '</div></div>' +
+    '<div class="home-heat-body" id="home-heat-body"></div></div>';
+  return h;
+}
+
+// the 🔥 body — the account select + the same year × month grid the
+// alert family owns (homeAlertBodyHtml's own markup, one home).
+function homeHeatRenderBody(cardData) {
+  var body = document.getElementById('home-heat-body');
+  if (!body) return;
+  window.__homeHeatCardData = cardData;
+  _homeHeatGen++;   // a re-render fences every in-flight scope fetch
+  var accounts = (cardData && cardData.accounts) || [];
+  var users = (cardData && cardData.users) || [];
+  var hm = (cardData && cardData.heatmap) || {};
+  var h = '';
+  if (accounts.length) {
+    h += '<div class="home-sim-scope"><label for="home-heat-acc" ' +
+      'class="home-sim-scope-l">Conta:</label>' +
+      '<select class="cart-select home-heat-acc" id="home-heat-acc" ' +
+      'aria-label="Conta da heatmap">' +
+      _hsScopeOptions(_homeHeatScope, accounts, users) +
+      '</select></div>';
+  }
+  if (!hm.years || !hm.years.length) {
+    body.innerHTML = h + '<div class="home-alert-empty">' +
+      valEsc((cardData && cardData.empty) ||
+        'Sem proventos recebidos ainda.') + '</div>';
+    _hsWireHeatBody(cardData);
+    return;
+  }
+  var hmax = parseFloat(hm.max) || 0;
+  var months = hm.months || ['jan', 'fev', 'mar', 'abr', 'mai', 'jun',
+                              'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  h += '<div class="home-card-scroll"><div class="home-heat">' +
+    '<table class="home-heat-table"><thead><tr><th></th>' +
+    months.map(function(m) { return '<th>' + valEsc(m) + '</th>'; }).join('') +
+    '</tr></thead><tbody>';
+  hm.years.forEach(function(y) {
+    var row = (hm.cells && hm.cells[y]) || [];
+    h += '<tr><td class="home-heat-year">' + valEsc(String(y)) + '</td>';
+    for (var mi = 0; mi < 12; mi++) {
+      var v = row[mi];
+      if (v === null || v === undefined) {
+        h += '<td class="home-heat-cell is-empty">·</td>';
+        continue;
+      }
+      var t = hmax > 0 ? Math.max(0.06, v / hmax) : 0.06;
+      var vBr = String(Math.round(v * 100) / 100).replace('.', ',');
+      h += '<td class="home-heat-cell" style="background:' +
+        'color-mix(in srgb, var(--color-accent, #0d9488) ' +
+        Math.round(10 + t * 62) + '%, transparent)"' +
+        ' title="' + valEsc(months[mi] + '/' + String(y) + ': R$ ' + vBr) +
+        '">' + (v >= 0.005 ? vBr : '0') + '</td>';
+    }
+    h += '</tr>';
+  });
+  h += '</tbody></table></div></div>';
+  if (cardData && cardData.note) {
+    h += '<div class="home-card-sub home-alert-extra">' +
+      valEsc(cardData.note) + '</div>';
+  }
+  body.innerHTML = h;
+  _hsWireHeatBody(cardData);
+}
+
+// the select's change — re-scopes the heatmap through /proventos.
+function _hsWireHeatBody(cardData) {
+  var body = document.getElementById('home-heat-body');
+  if (!body) return;
+  var sel = body.querySelector('#home-heat-acc');
+  if (sel && !sel._heatWired) {
+    sel._heatWired = true;
+    sel.addEventListener('change', function() {
+      _homeHeatScope = sel.value || 'all';
+      var gen = ++_homeHeatGen;
+      sel.disabled = true;
+      fetch('/api/webui/portfolio/proventos?scope=' +
+            encodeURIComponent(_homeHeatScope) + '&_t=' + Date.now())
+        .then(function(r) { return r.json(); })
+        .then(function(j) {
+          if (gen !== _homeHeatGen) return;
+          sel.disabled = false;
+          var heat = (j && j.heatmap) || {};
+          homeHeatRenderBody({
+            accounts: cardData.accounts || [],
+            users: cardData.users || [],
+            heatmap: heat,
+            empty: (j && j.empty) || (heat.years && heat.years.length
+              ? '' : 'Sem proventos recebidos neste escopo.')
+          });
+        })
+        .catch(function() {
+          if (gen !== _homeHeatGen) return;
+          sel.disabled = false;
+        });
+    });
+  }
+}
+
 // [v2.1.0] THE GRID PAINEL — one renderer, one grid. The payload carries
 // the resolved flat `layout` + the widget data lists (kpis / ticker_cards
 // / cards / alert_cards); the renderer keys every widget by its GLOBAL
@@ -15338,7 +15610,8 @@ function renderHome(grid, data) {
   if (data.icons && typeof data.icons === 'object') {
     window._pnlIcons = Object.assign(
       {}, { macro: '📈', ticker: '📊', ranking: '🃏', star: '⭐',
-            alert: '⚠️', watch: '🔎', digest: '🕰️' }, data.icons);
+            ports: '💼', alert: '⚠️', watch: '🔎', digest: '🕰️' },
+      data.icons);
   }
   var byId = {};
   (data.kpis || []).forEach(function(k) {
@@ -15458,6 +15731,13 @@ function renderHome(grid, data) {
     // the body wires itself after the grid lands).
     else if (m.w === 'alert' && m.d && m.d.key === 'sim')
       html += homeSimCard(m.d, e.width);
+    // [v2.2.1.12] the 💼 resumo + the 🔥 heatmap ride their own
+    // scope-selectable renderers (the account select + the body —
+    // the body wires itself after the grid lands).
+    else if (m.w === 'alert' && m.d && m.d.key === 'port')
+      html += homePortCard(m.d, e.width);
+    else if (m.w === 'alert' && m.d && m.d.key === 'div_heat')
+      html += homeHeatCard(m.d, e.width);
     else if (m.w === 'alert') html += homeAlertCard(m.d, e.width);
   });
   grid.innerHTML = html || '<div class="muted home-card-empty">Nenhum widget — gerencie pelo ⚙️.</div>';
@@ -15473,6 +15753,20 @@ function renderHome(grid, data) {
   });
   if (_simCardData && document.getElementById('home-sim-body'))
     homeSimRenderBody(_simCardData);
+  // [v2.2.1.12] the 💼 resumo + 🔥 heatmap bodies boot the same way
+  // (the shells landed above; the select + the grid/heatmap wire
+  // themselves now).
+  var _portCardData = null, _heatCardData = null;
+  layout.forEach(function(e) {
+    var m = byId[e.id];
+    if (!m) return;
+    if (e.id === 'alert:port') _portCardData = m.d;
+    if (e.id === 'alert:div_heat') _heatCardData = m.d;
+  });
+  if (_portCardData && document.getElementById('home-port-body'))
+    homePortRenderBody(_portCardData);
+  if (_heatCardData && document.getElementById('home-heat-body'))
+    homeHeatRenderBody(_heatCardData);
   applyPainelLayout();
   syncHomeGrids();
 }
@@ -17907,9 +18201,29 @@ function _alertsCents(el) {
   // digits fill from the cents (1·2·3·4 → 0,01 → 0,12 → 1,23 → 12,34);
   // a typed ','/ '.' switches to explicit decimals; deleting the
   // comma returns to the cents-fill mode.
+  // [v2.2.1.12] openai 1 — THE PASTE TWIN (the Carteira's brCents
+  // owns one; the alerts' copy dropped it): pasting "0,0432" used to
+  // ride the cents-fill input path ("00432" → 4,32 — a 100× error);
+  // the paste now parses through _alertsParseBr and lands the whole
+  // value with the explicit-decimals mode armed.
   function fmt(n) {
     var s = String(Math.round(n)).padStart(3, '0');
     return s.slice(0, -2) + ',' + s.slice(-2);
+  }
+  function setMoney(v) {
+    // the Carteira's own moneyStr/setMoney pair, verbatim: a value
+    // under R$ 1 keeps its 4 decimals (penny stocks, 0,0432), every
+    // other value lands with 2 — and the explicit-decimals mode arms
+    // itself exactly when the landed value carries > 2 decimals.
+    if (v === null || v === undefined || isNaN(v) || v < 0) {
+      el.value = '';
+      el._explicit = false;
+      return;
+    }
+    var dec = (v > 0 && v < 1) ? 4 : 2;
+    var n = Math.round(v * Math.pow(10, dec)) / Math.pow(10, dec);
+    el.value = String(n).replace('.', ',');
+    el._explicit = ((el.value.split(',')[1] || '').length > 2);
   }
   el.addEventListener('keydown', function(e) {
     if (e.key === ',' || e.key === '.') {
@@ -17919,6 +18233,11 @@ function _alertsCents(el) {
         if (!el.value.replace(/\D/g, '')) el.value = '0,';
       }
     }
+  });
+  el.addEventListener('paste', function(e) {
+    var txt = e.clipboardData ? e.clipboardData.getData('text') : '';
+    e.preventDefault();
+    setMoney(_alertsParseBr(txt));   // "3,65"/"3.65"/"0,0432" land right
   });
   el.addEventListener('input', function() {
     var v = el.value;
@@ -26655,7 +26974,16 @@ function loadAlloc() {
   // page); what stays HERE is the carteira-only refresh hook — an
   // alert add/delete repaints the account banner (loadState) when
   // the Carteira is the page under the panel.
-  window.__cartRefreshState = function() { loadState(); };
+  // [v2.2.1.12] openai 4 — THE CONNECTED GUARD: the bridge only
+  // fires while the Carteira that armed it is still IN the document
+  // (an alert add/delete on ANOTHER page used to call the stale
+  // closure — a pointless /state fetch touching detached-page state;
+  // the afterSettle handler below also clears the bridge when the
+  // settled page is not the Carteira).
+  window.__cartRefreshState = function() {
+    if (!root || !root.isConnected) return;
+    loadState();
+  };
   window.__cartSimRender = renderSimSection;
   // [v2.2.0.13] THE INVALIDATION TWIN (openai P2's other half) — the
   // panel's own lifecycle calls this when the user LEAVES the sim
@@ -28122,6 +28450,8 @@ function initHomeManage(fromPanel) {
   var st = { layout: [], kpiKeys: [], kpis: [], cards: [], alerts: [],
              stars: [], starCatalog: [],
              catalog: [], kpiCatalog: [], alertCatalog: [],
+             // [v2.2.1.12] the 💼 Carteira manager family's catalog
+             cartCatalog: [],
              watch: [], watchCols: [], loaded: false, loadError: false,
              icons: {}, _lastSaved: [] };
 
@@ -28739,51 +29069,88 @@ function initHomeManage(fromPanel) {
     // retired alert widget can still live in a SAVED painel.layout —
     // the server drops it at resolve; the ⚙️ box prunes it here too
     // (no phantom rows, and the next save writes the clean list).
-    // [v2.1.9] the PROVENTOS pair is back (offline + shared — see the
-    // home.py catalog note); the demonstrações pair retired THIS time
-    // (the user's correction — that pair was the 30s one).
-    if (st.alertCatalog.length) {
-      var _knownAlerts = {};
-      st.alertCatalog.forEach(function(c) { _knownAlerts[c.key] = true; });
-      st.alerts = st.alerts.filter(function(k) {
-        return _knownAlerts[k];
+    // [v2.2.1.12] THE 💼 CARTEIRA SPLIT (the user's ask: "create new
+    // subtab for ⭐Carteiras and change icon to 💼 Carteira — move
+    // widgets 💰 Últimos proventos / 📅 Próximos proventos / 🧪 Simular
+    // (what-if) / 🔥 Proventos ano × mês / 💼 Carteira (resumo)"): the
+    // five carteira cards left THIS section for their own 💼 subtab
+    // (the ids stay the ONE alert:<key> scheme — the flat layout list
+    // st.alerts feeds both sections; each renders its family's slice).
+    var _knownAlerts = {};
+    st.alertCatalog.concat(st.cartCatalog).forEach(function(c) {
+      _knownAlerts[c.key] = true;
+    });
+    st.alerts = st.alerts.filter(function(k) {
+      return _knownAlerts[k];
+    });
+    // the per-family section builder — same list markup, same
+    // handlers (the checkbox/delete/hidden rows ride the family's own
+    // keys; the drag commits the PARTIAL reorder inside st.alerts).
+    var _hmFamilySec = function(opts) {
+      var fam = opts.fam, icon = opts.icon, label = opts.label,
+          blurb = opts.blurb, listName = opts.listName;
+      var cat = fam === 'ports' ? st.cartCatalog : st.alertCatalog;
+      var familyKeys = cat.map(function(c) { return c.key; });
+      var mine = st.alerts.filter(function(k) {
+        return familyKeys.indexOf(k) >= 0;
+      });
+      var title = function(k) {
+        for (var i = 0; i < cat.length; i++) {
+          if (cat[i].key === k) return cat[i].title;
+        }
+        return k;
+      };
+      var hidden = familyKeys.filter(function(k) {
+        return st.alerts.indexOf(k) < 0;
+      });
+      var hh = '<section class="cart-manage-sec" data-hm-sec="' + fam +
+        '"><h4>' + icon + ' ' + label + '</h4>' +
+        '<p class="cart-muted">' + blurb + '</p>';
+      hh += mine.length
+        ? '<ul class="cart-manage-list" data-hm-list="' + listName + '">' +
+          mine.map(function(k) {
+            return '<li data-hm-key="' + esc(k) + '">' + dragHandle() +
+              '<label class="hm-card-label">' +
+              '<input type="checkbox" checked data-hm-alert="' + esc(k) + '">' +
+              '<span class="cart-mname">' + esc(title(k)) + '</span></label>' +
+              '<span class="cart-actions">' + sizeControls('alert:' + k) +
+              '<button class="cart-icon-btn" data-hm-del-a="' +
+              st.alerts.indexOf(k) +
+              '" title="🗑️ Ocultar aviso">🗑️</button></span></li>';
+          }).join('') + '</ul>'
+        : '<p class="cart-muted">Nenhum card visível nesta família.</p>';
+      if (hidden.length) {
+        hh += '<div class="hm-hidden-row"><span class="hm-hidden-title">Ocultos:</span>' +
+          hidden.map(function(k) {
+            return '<button class="cart-btn hm-enable" data-hm-showa="' + esc(k) +
+              '" title="Mostrar no Painel">+ ' + esc(title(k)) + '</button>';
+          }).join('') + '</div>';
+      }
+      return hh + '</section>';
+    };
+    // the 💼 CARTEIRA family (the user's own subtab — the five
+    // carteira cards; each renders its account selector client-side)
+    if (st.cartCatalog.length) {
+      h += _hmFamilySec({
+        fam: 'ports', icon: '💼', label: 'Carteira',
+        listName: 'ports',
+        blurb: '💡 Os cards de CARTEIRA do Painel — 💰 Últimos e 📅 ' +
+          'Próximos proventos, o 🧪 Simular (what-if), a 🔥 heatmap ' +
+          'ano × mês e o 💼 resumo (patrimônio · resultado dia / mês / ' +
+          'ano / total · caixa). Arraste no grid para onde fizer ' +
+          'sentido.'
       });
     }
-    var alertTitle = function(k) {
-      for (var i = 0; i < st.alertCatalog.length; i++) {
-        if (st.alertCatalog[i].key === k) return st.alertCatalog[i].title;
-      }
-      return k;
-    };
-    var hiddenAlerts = st.alertCatalog
-      .map(function(c) { return c.key; })
-      .filter(function(k) { return st.alerts.indexOf(k) < 0; });
-    h += '<section class="cart-manage-sec" data-hm-sec="alerts"><h4>' + iconFor('alert') + ' Avisos</h4>' +
-      '<p class="cart-muted">💡 Os cards de proventos do Painel — 📅 ' +
-      'Próximos (os DPA anunciados a caminho) e 💰 Últimos (os créditos ' +
-      'dos últimos 30 dias), cada um nas abas Minha carteira ↔ Todos. ' +
-      'Leitura local (sem sincronizar pela rede) — sincronize os ' +
-      'proventos na página Sincronização. Arraste no grid para onde ' +
-      'fizer sentido.</p>';
-    h += st.alerts.length
-      ? '<ul class="cart-manage-list" data-hm-list="alerts">' + st.alerts.map(function(k, i) {
-          return '<li data-hm-key="' + esc(k) + '">' + dragHandle() +
-            '<label class="hm-card-label">' +
-            '<input type="checkbox" checked data-hm-alert="' + esc(k) + '">' +
-            '<span class="cart-mname">' + esc(alertTitle(k)) + '</span></label>' +
-            '<span class="cart-actions">' + sizeControls('alert:' + k) +
-            '<button class="cart-icon-btn" data-hm-del-a="' + i +
-            '" title="🗑️ Ocultar aviso">🗑️</button></span></li>';
-        }).join('') + '</ul>'
-      : '<p class="cart-muted">Nenhum aviso visível.</p>';
-    if (hiddenAlerts.length) {
-      h += '<div class="hm-hidden-row"><span class="hm-hidden-title">Ocultos:</span>' +
-        hiddenAlerts.map(function(k) {
-          return '<button class="cart-btn hm-enable" data-hm-showa="' + esc(k) +
-            '" title="Mostrar no Painel">+ ' + esc(alertTitle(k)) + '</button>';
-        }).join('') + '</div>';
-    }
-    h += '</section>';
+    h += _hmFamilySec({
+      fam: 'alerts', icon: iconFor('alert'), label: 'Avisos',
+      listName: 'alerts',
+      blurb: '💡 Os avisos do Painel — ⚠️ Alertas de preço (cada alerta ' +
+        'do book com a cotação ao vivo), 📅 Caixa — próximos 30 dias, ' +
+        '🌐 Alertas de mercado (as regras de limite), 🏢 Registros de ' +
+        'compra (insiders) e ⚠️ Proventos que pararam. Leitura local ' +
+        '(sem sincronizar pela rede). Arraste no grid para onde ' +
+        'fizer sentido.'
+    });
 
     // ⭐ Tickers Observados — the watchlist, IN the Painel
     // [v2.0.18] …and its COLUMN MANAGER (the user's ask: "also make
@@ -28894,14 +29261,18 @@ function initHomeManage(fromPanel) {
   // edits the family's emoji and EVERY place that names the family
   // follows (both tab strips, the modal's section headers, the page's
   // own ⭐ Observados / 🕰️ digest headers — one edit, all places).
+  // [v2.2.1.12] 💼 CARTEIRA joins the strip (the user's ask: "create
+  // new subtab … and change icon to 💼 Carteira") — the five carteira
+  // widgets' own family, right after ⭐ Carteiras.
   var _HM_FAMILIES = [
     ['macro', 'KPIs macro'], ['kpis', 'KPIs tickers'],
     ['cards', 'Rankings'], ['stars', 'Carteiras'],
-    ['alerts', 'Avisos'], ['watch', 'Observados'],
+    ['ports', 'Carteira'], ['alerts', 'Avisos'],
+    ['watch', 'Observados'],
     ['digest', 'Digest']];
   var _HM_ICON_DEFAULTS = { macro: '📈', ticker: '📊', ranking: '🃏',
-                            star: '⭐', alert: '⚠️', watch: '🔎',
-                            digest: '🕰️' };
+                            star: '⭐', ports: '💼', alert: '⚠️',
+                            watch: '🔎', digest: '🕰️' };
 
   function iconFor(sec) {
     return st.icons[sec] || _HM_ICON_DEFAULTS[sec] || '·';
@@ -28913,9 +29284,11 @@ function initHomeManage(fromPanel) {
       var ic = f[0] === 'kpis' ? iconFor('ticker')
              : (f[0] === 'cards' ? iconFor('ranking')
              : (f[0] === 'stars' ? iconFor('star')
+             : (f[0] === 'ports' ? iconFor('ports')
              : (f[0] === 'alerts' ? iconFor('alert')
              : (f[0] === 'watch' ? iconFor('watch')
-             : (f[0] === 'digest' ? iconFor('digest') : iconFor('macro'))))));
+             : (f[0] === 'digest' ? iconFor('digest')
+             : iconFor('macro')))))));
       return '<button type="button" class="sp-subsec' +
         (f[0] === fam ? ' is-active' : '') +
         '" data-hm-family="' + f[0] + '" title="' + esc(f[1]) +
@@ -29048,6 +29421,7 @@ function initHomeManage(fromPanel) {
       st.catalog = cat;
       st.kpiCatalog = kcat && kcat.length ? kcat : [];
       st.alertCatalog = acat || [];
+      st.cartCatalog = (window._homeData && window._homeData.cart_catalog) || [];
       st.starCatalog = scat || [];
       if (!st.layout.length && rlayout && rlayout.length) st.layout = rlayout;
       done();
@@ -29064,6 +29438,7 @@ function initHomeManage(fromPanel) {
           st.catalog = d.card_catalog || [];
           st.kpiCatalog = d.kpi_catalog || [];
           st.alertCatalog = d.alert_catalog || [];
+          st.cartCatalog = d.cart_catalog || [];
           st.starCatalog = d.star_catalog || [];
           if (!st.layout.length && d.layout && d.layout.length) {
             st.layout = d.layout;
@@ -29073,7 +29448,8 @@ function initHomeManage(fromPanel) {
         .catch(function() {
           if (_hmTmr) clearTimeout(_hmTmr);
           st.catalog = []; st.kpiCatalog = [];
-          st.alertCatalog = []; st.starCatalog = []; st.layout = [];
+          st.alertCatalog = []; st.cartCatalog = [];
+          st.starCatalog = []; st.layout = [];
           st.loadError = true;
           done();
         });
@@ -29574,23 +29950,45 @@ function initHomeManage(fromPanel) {
     li.classList.remove('hm-dragging');
     if (!ul.isConnected || !li.parentNode) return;
     var which = ul.getAttribute('data-hm-list');
+    // [v2.2.1.12] 'ports' rides the PARTIAL reorder (the 💼 and ⚠️
+    // sections render ONE flat st.alerts in two family slices —
+    // dragging inside a section reorders only that family's keys,
+    // keeping every other key in its flat position).
+    var partial = (which === 'alerts' || which === 'ports');
     var arr = which === 'macro' ? st.kpiKeys
       : which === 'kpis' ? st.kpis
-      : which === 'alerts' ? st.alerts
+      : (partial ? st.alerts
       : which === 'watchcols' ? st.watchCols
       : which === 'stars' ? st.stars
-      : which === 'cards' ? st.cards : null;
+      : which === 'cards' ? st.cards : null);
     if (!arr) return;
     var order = [];
     Array.prototype.forEach.call(ul.querySelectorAll(':scope > li[data-hm-key]'),
       function(row) { order.push(row.getAttribute('data-hm-key')); });
-    // only commit when the order actually changed (keys intact — the
-    // list is re-rendered on every other mutation, so a half-state
-    // can't sneak in here)
-    if (order.length !== arr.length ||
-        arr.some(function(k, i) { return k !== order[i]; })) return;
-    arr.length = 0;
-    Array.prototype.push.apply(arr, order);
+    if (partial) {
+      // the family's own slice (the catalog keys of THIS section)
+      var _pcat = which === 'ports' ? st.cartCatalog : st.alertCatalog;
+      var _pk = _pcat.map(function(c) { return c.key; });
+      var _pidx = [];
+      arr.forEach(function(k, ix) {
+        if (_pk.indexOf(k) >= 0) _pidx.push(ix);
+      });
+      // only commit when the slice's order actually changed (keys
+      // intact — the list re-renders on every mutation)
+      if (order.length !== _pidx.length) return;
+      if (order.every(function(k, ix) { return k === arr[_pidx[ix]]; })) return;
+      // the STABLE PARTIAL reorder — each family slot takes the next
+      // dragged key, the other keys keep their flat positions
+      _pidx.forEach(function(ix, j) { arr[ix] = order[j]; });
+    } else {
+      // only commit when the order actually changed (keys intact —
+      // the list is re-rendered on every other mutation, so a
+      // half-state can't sneak in here)
+      if (order.length !== arr.length ||
+          arr.some(function(k, i) { return k !== order[i]; })) return;
+      arr.length = 0;
+      Array.prototype.push.apply(arr, order);
+    }
     // [v2.1.1] a ⭐ COLUMN reorder is NOT a grid mutation — the layout
     // and its positions save untouched (putLayout); the grid families'
     // drags re-flow through the order (saveLayout).
@@ -29859,6 +30257,14 @@ function initApp() {
   });
 
   document.body.addEventListener('htmx:afterSettle', function() {
+    // [v2.2.1.12] openai 4 — THE ALERTS BRIDGE SWEEP: a settle that
+    // landed a page with no #carteira-root clears the Carteira's
+    // refresh hook (the connected guard is the belt; this is the
+    // suspenders — the stale closure never lingers past the swap).
+    if (typeof window.__cartRefreshState === 'function' &&
+        !document.getElementById('carteira-root')) {
+      window.__cartRefreshState = null;
+    }
     // [WebUI 2.0] The main tab bar re-syncs on every settle — the
     // no-reload navigation swaps #content, and the active tab + the
     // page <title> are the shell's own state now (also covers the

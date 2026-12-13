@@ -1,10 +1,18 @@
 """webui/services/tickers.py — Ticker page data service (DDM/B3, EOD only).
 
-[v2.2.0.13] The file's header now dates its LAST round (deepseek 3,
-the v2.2.0.12 review: the docstring still said v2.2.0.9 while the body
-carried the .10/.12/.13 markers). The round's own changes: the listing
-row's trades/volume reads keep None in BOTH the display ("—") and the
-RAW sort field (the null-last client comparator finally sees the None).
+[v2.2.1.12] The file's header dates its LAST round (the repo's own
+rule). The round's changes: the Extra catalog COUNTS are
+category-deterministic (openai 2 — the grouping includes SctyCtgyNm,
+each bucket counts the SET of composites its rows satisfy) and
+MEMOIZED on the instruments DB's (mtime, size) signature (openai 5 +
+deepseek 3); every termo/after-hours session key normalizes
+substr(RptDt,1,10) at the SOURCE (openai 3 — a mixed-representation
+pregão keeps ONE session on the badge, the table and the chart); and
+the market termo dedups through the ONE shared _termo_rank +
+_keep_ranked pair (openai 6 — never a third drift-prone copy). The
+[v2.2.0.13] note (deepseek 3): the listing row's trades/volume reads
+keep None in BOTH the display ("—") and the RAW sort field (the
+null-last client comparator finally sees the None).
 
 [v2.2.0.9] The 🏷️ Ticker main tab (the user's ask: "a new Main tab
 'Ticker'. Inside: sub-tabs Ações, BDR, ETF and FII… Each category has
@@ -208,6 +216,14 @@ class TickersService:
         # that fixes the DB shows up on the next request, never after a
         # full TTL); past _SNAP_MEMO_MAX_ROOTS the OLDEST entries drop.
         self._snap_memo: dict[str, tuple[float, dict]] = {}
+        # [v2.2.1.12] THE CATALOG-COUNTS MEMO (openai 5 + deepseek 3 on
+        # v2.2.1.11) — {data_root: (sig, counts)}: the five Extra badge
+        # counts are a FULL instruments GROUP BY (~169k rows), and
+        # EVERY src-sub load (termo · after_hours) ran it again; the
+        # memo keys the instruments DB's own (mtime, size) signature —
+        # a sync that replaces the DB busts it, anything else reuses
+        # the pass.
+        self._counts_memo: dict[str, tuple[tuple, dict[str, int]]] = {}
 
     # [v2.2.0.10] the shared snapshot memo's prune cap — one root per
     # running WebUI in production, but the tests swap roots per test:
@@ -499,41 +515,84 @@ class TickersService:
         catalog branch and the source-DB branch (🧮 Termo · 🌙 After
         Hours) read, so the pill bar never paints 0 on a sub that
         owns rows.
+
+        [v2.2.1.12] openai 2 — THE CATEGORY-DETERMINISTIC READ: the
+        old pass SELECTed SctyCtgyNm over a GROUP BY that did NOT
+        include it, so SQLite answered an ARBITRARY category among a
+        composite's duplicate snapshots (a RIGHT row whose other
+        snapshot carries WARRANT answered whichever SQLite picked —
+        the badge and the table could disagree). The grouping now
+        includes the category: every DISTINCT (composite, category)
+        pair is its own deterministic row, each bucket counts the
+        SET of composite keys any of its rows satisfy — exactly what
+        the table's WHERE-predicate listing shows.
+
+        [v2.2.1.12] openai 5 + deepseek 3 — THE MEMO: the counts are a
+        full ~169k-row catalog GROUP BY, and EVERY src-sub load
+        (🧮 Termo · 🌙 After Hours) re-ran it; the pass is memoized on
+        the instruments DB's own (mtime, size) signature — a sync that
+        replaces the DB busts the memo, every other load reuses it.
         """
         # only the FIVE catalog subs — the two source-DB counts
         # (termo · after_hours) are answered by their own DBs
         # (_extra_src_counts) and must survive this update.
         counts = {k: 0 for k in self._EXTRA_SUBS
                   if not self._EXTRA_SUBS[k].get("src")}
+        root = _data_root_key()
+        sig: tuple = ()
+        try:
+            from data_sources.b3.api.catalog import db_path
+            import os as _os
+            _p = db_path("instruments")
+            sig = (_os.path.getmtime(_p), _os.path.getsize(_p))
+        except Exception:
+            sig = ()
+        hit = self._counts_memo.get(root)
+        if hit is not None and hit[0] == sig and sig:
+            return dict(hit[1])
         try:
             avail = {r[1] for r in conn.execute(
                 "PRAGMA table_info(instruments)").fetchall()}
             grp_cols = [c for c in ("TckrSymb", "SgmtNm", "MktNm")
                         if c in avail] or ["TckrSymb"]
-            grp = ", ".join(grp_cols)
+            # [v2.2.1.12] openai 2 — the CATEGORY rides the grouping:
+            # every DISTINCT (composite, category) pair is one row, so
+            # no arbitrary category pick ever answers the read.
+            has_ctgy = "SctyCtgyNm" in avail
+            sel_cols = grp_cols + (["SctyCtgyNm"] if has_ctgy else [])
+            sg_i = (grp_cols.index("SgmtNm")
+                    if "SgmtNm" in grp_cols else -1)
 
-            def _bucket_of(c: str, s: str) -> list[str]:
-                hits: list[str] = []
+            # the per-bucket SETS of composite keys (a composite whose
+            # snapshots carry two different categories counts once per
+            # bucket its rows really satisfy — the table's own
+            # predicate-based listing contract).
+            hits: dict[str, set] = {k: set() for k in counts}
+            for r in conn.execute(
+                "SELECT " + ", ".join(sel_cols) + " FROM instruments"
+                " GROUP BY " + ", ".join(sel_cols)
+            ).fetchall():
+                key = tuple(str(x or "").strip().upper()
+                            for x in r[:len(grp_cols)])
+                c = (str(r[len(grp_cols)] or "").strip().upper()
+                     if has_ctgy else "")
+                s = (key[sg_i] if sg_i >= 0 else "")
                 for k, m in self._EXTRA_SUBS.items():
                     if m.get("src"):
-                        continue        # the source-DB subs never ride
+                        continue    # the source-DB subs never ride
                     ctgy = str(m.get("ctgy") or "").strip().upper()
                     sgmt = str(m.get("sgmt") or "").strip().upper()
                     if k == "block_trading":
                         if (ctgy and ctgy in c) or (sgmt and sgmt in s):
-                            hits.append(k)
+                            hits[k].add(key)
                     elif ctgy and ctgy in c:
-                        hits.append(k)
-                return hits
-            for r in conn.execute(
-                "SELECT SctyCtgyNm, SgmtNm FROM instruments"
-                f" GROUP BY {grp}"
-            ).fetchall():
-                for k in _bucket_of(str(r[0] or "").strip().upper(),
-                                    str(r[1] or "").strip().upper()):
-                    counts[k] += 1
+                        hits[k].add(key)
+            for k in counts:
+                counts[k] = len(hits[k])
         except Exception:
             pass
+        if sig:
+            self._counts_memo[root] = (sig, dict(counts))
         return counts
 
     def extra_section(self, sub: str = "") -> dict[str, Any]:
@@ -990,8 +1049,17 @@ class TickersService:
         conn = cls._src_connect("derivatives")
         if conn is not None:
             try:
+                # [v2.2.1.12] openai 3 — the session key NORMALIZES to
+                # the 10-char date at the SOURCE (substr(RptDt,1,10)):
+                # a pregão carrying MIXED representations (date-only
+                # rows beside '…T00:00:00' timestamps) made the raw
+                # MAX(RptDt) pick the timestamp form while the exact
+                # equality match dropped the date-only rows of the
+                # same session — the badge/table/chart now share ONE
+                # normalized key, the same one the company read
+                # normalizes on build.
                 row = conn.execute(
-                    "SELECT MAX(RptDt) FROM derivatives"
+                    "SELECT MAX(substr(RptDt, 1, 10)) FROM derivatives"
                     " WHERE SgmtNm = 'EQUITY FORWARD' OR SgmtNm = 'FORWARD'"
                 ).fetchone()
                 if row and row[0]:
@@ -1010,7 +1078,8 @@ class TickersService:
                         1 for (t,) in conn.execute(
                             "SELECT DISTINCT TckrSymb FROM derivatives"
                             " WHERE (SgmtNm = 'EQUITY FORWARD'"
-                            " OR SgmtNm = 'FORWARD') AND RptDt = ?",
+                            " OR SgmtNm = 'FORWARD')"
+                            " AND substr(RptDt, 1, 10) = ?",
                             (row[0],),
                         ).fetchall()
                         if _is_termo_symbol(str(t or "")))
@@ -1026,7 +1095,8 @@ class TickersService:
         if conn is not None:
             try:
                 row = conn.execute(
-                    "SELECT MAX(RptDt) FROM after_hours").fetchone()
+                    "SELECT MAX(substr(RptDt, 1, 10)) FROM after_hours"
+                ).fetchone()
                 if row and row[0]:
                     # the share-class fence in the COUNT too (ROOT+digits
                     # only — a termo PETR4T must not inflate the badge):
@@ -1037,7 +1107,7 @@ class TickersService:
                     n = 0
                     for (t,) in conn.execute(
                         "SELECT DISTINCT TckrSymb FROM after_hours"
-                        " WHERE RptDt = ?", (row[0],),
+                        " WHERE substr(RptDt, 1, 10) = ?", (row[0],),
                     ).fetchall():
                         t = str(t or "").strip().upper()
                         rt = _norm_root(t)
@@ -1089,8 +1159,11 @@ class TickersService:
             out["db_missing"] = True
             return
         try:
+            # [v2.2.1.12] openai 3 — the session key normalizes [:10] at
+            # the SOURCE (the same substr the badge owns): a mixed-
+            # representation pregão keeps ONE session on every surface.
             mx = conn.execute(
-                "SELECT MAX(RptDt) FROM derivatives"
+                "SELECT MAX(substr(RptDt, 1, 10)) FROM derivatives"
                 " WHERE SgmtNm = 'EQUITY FORWARD' OR SgmtNm = 'FORWARD'"
             ).fetchone()
             latest = (mx[0] if mx else None) or ""
@@ -1108,13 +1181,17 @@ class TickersService:
             # symbol shape rides the ONE shared validator
             # (_is_termo_symbol: issuer root + class digits + T), so
             # a malformed drift (PETRAT) never rides any surface.
+            # [v2.2.1.12] openai 6 — the dedup rides the ONE shared
+            # helpers the company read owns (_termo_rank + _keep_ranked
+            # — the (OI, qtd, valor) winner rule, never a third copy).
+            from webui.services.extra import _keep_ranked, _termo_rank
             best: dict[str, tuple[tuple[float, float, float],
                                   tuple[Any, ...]]] = {}
             for r in conn.execute(
                 "SELECT TckrSymb, RptDt, SgmtNm, OpnIntrst, CurQty, FwdPric"
                 " FROM derivatives"
                 " WHERE (SgmtNm = 'EQUITY FORWARD' OR SgmtNm = 'FORWARD')"
-                " AND RptDt = ?"
+                " AND substr(RptDt, 1, 10) = ?"
                 " ORDER BY TckrSymb", (latest,),
             ).fetchall():
                 sym = str(r[0] or "").strip().upper()
@@ -1122,15 +1199,10 @@ class TickersService:
                     continue
                 if not _is_termo_symbol(sym):
                     continue
-                cls = sym[:-1]
-                root = _norm_root(cls)
-                oi = _br_float(r[3]) or 0.0
-                qty = _br_float(r[4]) or 0.0
-                val = _br_float(r[5])
-                rk = (oi, qty, val if val is not None else float("-inf"))
-                cur = best.get(sym)
-                if cur is None or rk > cur[0]:
-                    best[sym] = (rk, r)
+                _keep_ranked(best, sym,
+                             _termo_rank(_br_float(r[3]) or 0.0,
+                                        _br_float(r[4]) or 0.0,
+                                        _br_float(r[5])), r)
             rows: list[dict[str, Any]] = []
             for sym, (_rk, r) in best.items():
                 cls = sym[:-1]
@@ -1180,6 +1252,9 @@ class TickersService:
             # source row than the table on a same-OI tie — one rule
             # everywhere now).
             try:
+                # [v2.2.1.12] openai 6 — the chart dedup rides the ONE
+                # shared (OI, qtd, valor) helpers too (the old third
+                # copy could pick a different winner on a same-OI tie).
                 ev: dict[tuple[str, str],
                          tuple[tuple[float, float, float],
                                tuple[float, float]]] = {}
@@ -1192,15 +1267,13 @@ class TickersService:
                     sym2 = str(r2[1] or "").strip().upper()
                     if not (d2 and sym2 and _is_termo_symbol(sym2)):
                         continue
-                    oi2 = _br_float(r2[2]) or 0.0
-                    qty2 = _br_float(r2[3]) or 0.0
-                    val2 = _br_float(r2[4])
-                    rk2 = (oi2, qty2,
-                           val2 if val2 is not None else float("-inf"))
-                    k2 = (d2, sym2)
-                    cur2 = ev.get(k2)
-                    if cur2 is None or rk2 > cur2[0]:
-                        ev[k2] = (rk2, (oi2, val2 or 0.0))
+                    _keep_ranked(
+                        ev, (d2, sym2),
+                        _termo_rank(_br_float(r2[2]) or 0.0,
+                                    _br_float(r2[3]) or 0.0,
+                                    _br_float(r2[4])),
+                        (_br_float(r2[2]) or 0.0,
+                         _br_float(r2[4]) or 0.0))
                 by_date: dict[str, dict[str, float]] = {}
                 for (d2, _s2), (_rk2, (oi2, val2)) in ev.items():
                     acc2 = by_date.setdefault(d2, {"oi": 0.0, "val": 0.0})
@@ -1265,8 +1338,12 @@ class TickersService:
             out["db_missing"] = True
             return
         try:
+            # [v2.2.1.12] openai 3 — the session key normalizes [:10]
+            # here too (the badge's own substr — one session on every
+            # surface, never a mixed-representation split).
             mx = conn.execute(
-                "SELECT MAX(RptDt) FROM after_hours").fetchone()
+                "SELECT MAX(substr(RptDt, 1, 10)) FROM after_hours"
+            ).fetchone()
             latest = (mx[0] if mx else None) or ""
             if not latest:
                 return
@@ -1283,7 +1360,7 @@ class TickersService:
             for r in conn.execute(
                 "SELECT TckrSymb, RptDt, LastPric, OscnPctg, MinPric,"
                 " MaxPric, TradAvrgPric, TradQty, NtlFinVol"
-                " FROM after_hours WHERE RptDt = ?"
+                " FROM after_hours WHERE substr(RptDt, 1, 10) = ?"
                 " ORDER BY TckrSymb", (latest,),
             ).fetchall():
                 t = str(r[0] or "").strip().upper()
