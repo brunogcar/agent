@@ -220,8 +220,8 @@ def test_css_and_asset_versions():
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
     # [v2.2.1.8] v=169 (JS) · v=172 (CSS) — the TAB-BAR-RETIRE +
     # CART-PILL-UNIFY + SCOPED-RISCO round.
-    assert "app.js?v=170" in _BASE
-    assert "app.css?v=173" in _BASE
+    assert "app.js?v=174" in _BASE
+    assert "app.css?v=174" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -367,7 +367,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=170" in base and "app.css?v=173" in base
+    assert "app.js?v=174" in base and "app.css?v=174" in base
     assert "v1.28.6" in base
 
 
@@ -762,7 +762,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=170" in base and "app.css?v=173" in base
+    assert "app.js?v=174" in base and "app.css?v=174" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1307,8 +1307,8 @@ def test_static_version_bumped():
     EXTRA-CHARTS round)."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.3] css rides v=167
-    assert "app.css?v=173" in base
-    assert "app.js?v=170" in base
+    assert "app.css?v=174" in base
+    assert "app.js?v=174" in base
     assert "?v=102" not in base
 
 
@@ -1938,8 +1938,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=173' in base
-    assert 'app.js?v=170' in base
+    assert 'app.css?v=174' in base
+    assert 'app.js?v=174' in base
 
 
 
@@ -3921,3 +3921,121 @@ class TestTheV2218DocsRound:
         # the old broken tag (a stray backtick split "[mercado]") is
         # gone — the exact broken form was the backticked `ercado]`
         assert "`ercado]`" not in src
+
+
+class TestTheV22110Round:
+    """[v2.2.1.10] THE LOAD CLOCK + SAVE GENERATION + FAMILY MIRROR +
+    THE TERM CHARTS' CLIENT HALF — the round's source pins."""
+
+    def setup_method(self):
+        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+            encoding="utf-8")
+        self.CSS = (REPO / "webui" / "static" / "css" / "app.css").read_text(
+            encoding="utf-8")
+        self.FINPY = (REPO / "webui" / "services" /
+                      "financials.py").read_text(encoding="utf-8")
+        self.HOMEPY = (REPO / "webui" / "services" /
+                       "home.py").read_text(encoding="utf-8")
+        self.APIPY = (REPO / "webui" / "routes" /
+                      "api.py").read_text(encoding="utf-8")
+
+    def test_the_load_clock(self):
+        """The user's ask ("doesnt show time of loading anymore, not hard
+        [now] to say how long it takes"): the building pane carries a
+        LIVE elapsed line (data-fin-elapsed, updated every 3s poll) and
+        the landed pane carries the ⏱ stamp (finLoadStamp over
+        data._load_ms — the whole cold walk from the FIRST fetch)."""
+        assert "function finLoadStamp(data)" in self.JS
+        assert "function finElapsedTxt(key)" in self.JS
+        assert 'data-fin-elapsed="1"' in self.JS
+        assert "data._load_ms = Date.now() - _finBuildT0[key];" in self.JS
+        assert "html += finLoadStamp(data);" in self.JS
+        assert "var _finBuildT0 = {};" in self.JS
+        assert ".fin-building-elapsed" in self.CSS
+        assert ".fin-load-stamp" in self.CSS
+
+    def test_the_retry_flag(self):
+        """The RETRY button rides ?retry=1 (the [v2.2.1.10] grace-window
+        force): a fresh bg failure answers _error to every poller for a
+        short window (the consume-on-read fix), and the retry re-kicks
+        NOW — the button never reads broken for the window's life."""
+        assert "var _finForceRetry = {};" in self.JS
+        assert "(retry ? '&retry=1' : '')" in self.JS
+        assert "_finForceRetry[ticker + ':' + view] = true;" in self.JS
+        assert "retry: int = Query(0)," in self.APIPY
+        assert "force=bool(retry))" in self.APIPY
+        assert 'def overview(self, ticker: str, view: str = "full",\n'                "                 force: bool = False)" in self.FINPY
+
+    def test_the_save_generation_guard(self):
+        """openai 4 — a FAILED save's rollback repaint only runs when
+        no NEWER submission exists (a queued B still owns the screen;
+        the old code repainted A's rollback while B was in flight and
+        the server ended with B)."""
+        assert "var saveGen = 0;" in self.JS
+        assert "var gen = ++saveGen;" in self.JS
+        assert "if (gen === saveGen) {" in self.JS
+        assert "state.values[KEY] = lastGood.slice();\n" \
+               "              render();" in self.JS
+
+    def test_the_busca_family_pill(self):
+        """openai 5 / deepseek 9 — the Busca pane resolves the family
+        from the row's own SctyCtgyNm and paints the family hue (the F
+        variant surpassing the odd-lot rule; the month shade on the
+        futures): ONE symbol, ONE color, every surface."""
+        assert "function tkFamilyPillHtml(ticker, ctgy, cls)" in self.JS
+        assert "tkFamilyPillHtml(tk, r.SctyCtgyNm)" in self.JS
+        assert "var TK_FAMILY_COLORS = {" in self.JS
+        assert "function futMonthShade(ticker)" in self.JS
+        assert "function tkFamilyColor(ticker, ctgy)" in self.JS
+
+    def test_the_market_termo_chart_renderer(self):
+        """The tickers 🧮 Termo page's own evolution card — Σ Contratos
+        (yellow area, eixo esq.) × Σ Valor (R$, eixo dir.), mounted via
+        the same generic renderValChart every chart section rides."""
+        assert 'canvas id="tk-extra-termo-chart"' in self.JS
+        assert "renderValChart(_tChart, data.chart);" in self.JS
+
+    def test_the_alert_card_honest_empty_states(self):
+        """deepseek 6 / openai 3 — the triggered-only card never reads
+        as an all-clear on UNVERIFIABLE data: the quote-refresh failure,
+        the every-alert-sem-cotação case and the mixed case each name
+        their own honest state."""
+        assert "Cotações indisponíveis agora" in self.HOMEPY
+        assert "sem cotação para" in self.HOMEPY
+        assert "alerta(s) sem cotação ficaram sem verificação" \
+            in self.HOMEPY
+        assert "Não foi possível ler os alertas agora" in self.HOMEPY
+        assert "no_quote += 1" in self.HOMEPY
+
+    def test_the_pinnedlock_enter_order(self):
+        """deepseek 5/7 — __enter__ ACQUIRES FIRST and flags after (a
+        raising acquire must not leak the hand-out pin); the redundant
+        __exit__ flag write is gone."""
+        assert "self._lk.acquire()\n            self._entered = True" \
+            in self.FINPY
+        # the old redundant line is gone
+        enter_exit = self.FINPY.split("def __exit__")[1].split("def ")[0]
+        # the ASSIGNMENT is gone from the exit path (the comment names
+        # the retired line; the code must not)
+        assert "self._entered = True" not in enter_exit
+
+    def test_the_swr_failure_registry_contract(self):
+        """deepseek 1/2 / openai 2 — the failure marker PEEKS (never
+        pops on read; every poller sees the SAME error inside the grace
+        window) and the TTL covers the client's whole ~12-min poll
+        budget (the old 600s expired before the pane gave up)."""
+        assert "_SWR_FAILED_GRACE_S = 30.0" in self.FINPY
+        assert "_SWR_FAILED_TTL_S = 780.0" in self.FINPY
+        assert 'cls._SWR_FAILED.get(f"{ns}|{tk}")' in self.FINPY
+        # the consume-on-read pop is gone from the reader
+        reader = self.FINPY.split("def _swr_failure")[1].split("def ")[0]
+        assert "_SWR_FAILED.pop" not in reader
+        assert "if not self._swr_kick(ns, tk, view, fp):" in self.FINPY
+
+    def test_the_cached_at_strip_is_pinned(self):
+        """deepseek 4 — the _cached_at strip rides ONE pinned helper
+        (the cache layer returns a FRESH json.loads copy per read, so
+        the strip never reaches another reader's dict)."""
+        assert "def _strip_cached_at(payload" in self.FINPY
+        assert "self._strip_cached_at(cached)" in self.FINPY
+        assert 'self._strip_cached_at(payload)' in self.FINPY

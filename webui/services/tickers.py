@@ -949,12 +949,18 @@ class TickersService:
                     " WHERE SgmtNm = 'EQUITY FORWARD' OR SgmtNm = 'FORWARD'"
                 ).fetchone()
                 if row and row[0]:
-                    counts["termo"] = conn.execute(
-                        "SELECT COUNT(DISTINCT TckrSymb) FROM derivatives"
-                        " WHERE (SgmtNm = 'EQUITY FORWARD'"
-                        " OR SgmtNm = 'FORWARD') AND RptDt = ?",
-                        (row[0],),
-                    ).fetchone()[0]
+                    # [v2.2.1.10] openai 6 — the T-fence rides the COUNT
+                    # too (the badge and the table must agree: a non-T
+                    # drift inside the segment never rides the table,
+                    # so it must not inflate the badge either).
+                    counts["termo"] = sum(
+                        1 for (t,) in conn.execute(
+                            "SELECT DISTINCT TckrSymb FROM derivatives"
+                            " WHERE (SgmtNm = 'EQUITY FORWARD'"
+                            " OR SgmtNm = 'FORWARD') AND RptDt = ?",
+                            (row[0],),
+                        ).fetchall()
+                        if str(t or "").strip().upper().endswith("T"))
             except Exception:
                 pass
             finally:
@@ -1051,7 +1057,15 @@ class TickersService:
                 # the shape fence — a term symbol is root+class digits+T
                 # (PETR4T); Asst carries the issuer ROOT (PETR). A row
                 # whose symbol doesn't end in T never rides the read.
-                cls = sym[:-1] if sym.endswith("T") else sym
+                # [v2.2.1.10] openai 6 — the fence is ENFORCED now (the
+                # comment promised it since v2.2.1.4 but the code still
+                # accepted a non-T symbol and painted it with the termo
+                # hue): a non-T drift inside the EQUITY FORWARD /
+                # FORWARD records is not this market's termo and never
+                # rides the table.
+                if not sym.endswith("T"):
+                    continue
+                cls = sym[:-1]
                 root = _norm_root(cls)
                 # [v2.2.1.9] the vocabulary columns — the termo's own
                 # SgmtNm + the CLASS's instruments row (categoria /
@@ -1087,6 +1101,64 @@ class TickersService:
                 })
             rows.sort(key=lambda d: (-(d["val"] or 0.0), d["ticker"]))
             out["rows"] = rows
+            # [v2.2.1.10] THE MARKET EVOLUTION (the user's uploaded
+            # termo 2.png kind — Contratos on the left axis, the value
+            # on the right): the market-wide Σ per pregão, every class
+            # symbol summed. The (session × symbol) dedup rides the
+            # SAME max-OI rule the company read owns (the source table
+            # has no primary key — a duplicate row would double-count
+            # the Σ).
+            try:
+                best: dict[tuple[str, str], tuple[float, float]] = {}
+                for r2 in conn.execute(
+                    "SELECT RptDt, TckrSymb, OpnIntrst, FwdPric"
+                    " FROM derivatives"
+                    " WHERE SgmtNm = 'EQUITY FORWARD' OR SgmtNm = 'FORWARD'"
+                ).fetchall():
+                    d2 = str(r2[0] or "")[:10]
+                    sym2 = str(r2[1] or "").strip().upper()
+                    if not (d2 and sym2 and sym2.endswith("T")):
+                        continue
+                    oi2 = _br_float(r2[2]) or 0.0
+                    val2 = _br_float(r2[3]) or 0.0
+                    k2 = (d2, sym2)
+                    cur2 = best.get(k2)
+                    if cur2 is None or (oi2, val2) > cur2:
+                        best[k2] = (oi2, val2)
+                by_date: dict[str, dict[str, float]] = {}
+                for (d2, _s2), (oi2, val2) in best.items():
+                    acc2 = by_date.setdefault(d2, {"oi": 0.0, "val": 0.0})
+                    acc2["oi"] += oi2
+                    acc2["val"] += val2
+                dts = sorted(by_date)
+                if len(dts) >= 2:
+                    out["chart"] = {
+                        "type": "line",
+                        "data": {"labels": dts, "datasets": [
+                            {"label": "Contratos (Σ OI)",
+                             "data": [round(by_date[d2]["oi"], 0)
+                                      for d2 in dts],
+                             "borderColor": "#e8c33a", "borderWidth": 1.5,
+                             "backgroundColor": "#e8c33a55",
+                             "pointRadius": 0, "tension": 0.25,
+                             "fill": True, "yAxisID": "y"},
+                            {"label": "Valor (R$)",
+                             "data": [round(by_date[d2]["val"], 2)
+                                      for d2 in dts],
+                             "borderColor": "#15803d", "borderWidth": 2,
+                             "pointRadius": 0, "tension": 0.25,
+                             "fill": False, "yAxisID": "y1"},
+                        ]}}
+                    out["chart_title"] = ("Evolução do termo — mercado "
+                                          "(Σ das classes)")
+                    out["chart_note"] = (
+                        "A posição a termo de TODO o mercado por pregão "
+                        "sincronizado — Σ contratos em aberto (área "
+                        "amarela, eixo esq.) e Σ valor financeiro em R$ "
+                        "(eixo dir.), as classes deduplicadas por "
+                        "pregão (o maior OI de cada (símbolo, pregão)).")
+            except Exception:
+                out.pop("chart", None)
         except Exception:
             out["rows"] = []
         finally:

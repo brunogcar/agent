@@ -5054,6 +5054,16 @@ a .v-pill { text-decoration: none; }
 .fin-building-title { font-weight: 700; font-size: 14px; }
 .fin-building .muted { font-size: 12.5px; line-height: 1.5; }
 .fin-building-note { font-size: 11px; opacity: 0.85; }
+/* [v2.2.1.10] THE LOAD CLOCK (the user's ask: "doesnt show time of
+   loading anymore, not hard [now] to say how long it takes") — the
+   building pane's live elapsed line + the landed pane's ⏱ stamp
+   beside the ⚡ cache note. */
+.fin-building-elapsed { font-size: 12px; font-variant-numeric: tabular-nums; }
+.fin-load-stamp {
+  margin: -4px 0 10px 0; font-size: 11px;
+  color: var(--color-text-sec);
+  font-variant-numeric: tabular-nums;
+}
 
 /* ═══ [WebUI v1.27] Ferramentas — Comparação ═════════════════════════════
    The first tool of the new Ferramentas main tab: the online-shop

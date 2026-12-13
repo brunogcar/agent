@@ -123,9 +123,13 @@ INVENTORY: dict[str, set[str]] = {
     # capabilities probe (the honest-visibility rule: the Opções link
     # only renders when the cotahist derivatives chain answers for
     # the underlying root).
+    # [v2.2.1.10] webui.services.extra joined the consumers — the
+    # company Extra 🧮 Termo charts' Cotação series (cotahist.db's
+    # à-vista closes per class, market_type 10).
     "data_sources.b3.cotahist.catalog": {"webui.services.correlacao",
                                          "webui.services.portfolio_views",
-                                         "webui.routes.pages"},
+                                         "webui.routes.pages",
+                                         "webui.services.extra"},
     # [v2.2.1.0] webui.services.extra (the Extra tab's RIGHTS subtab
     # reads the subscriptions history) + webui.routes.pages (the
     # Proventos link's own visibility probe) joined the dividends

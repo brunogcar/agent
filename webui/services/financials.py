@@ -224,7 +224,23 @@ class FinancialsService:
     # retry) and a NEW kick clears the marker.
     _SWR_FAILED: dict[str, tuple[float, str]] = {}
     _SWR_FAILED_GUARD = threading.Lock()
-    _SWR_FAILED_TTL_S = 600.0
+    # [v2.2.1.10] deepseek 2 — the TTL now COVERS the client's whole
+    # poll budget (the ~12-min / 240×3s walk in finBuildPoll + slack):
+    # the old 600s marker expired BEFORE the pane gave up, and a
+    # failure recorded at minute 9 went silent for the last minutes
+    # of polling. Every poller sees the marker for as long as it can
+    # possibly still be polling.
+    _SWR_FAILED_TTL_S = 780.0
+    # [v2.2.1.10] deepseek 1 / openai 2 — THE GRACE WINDOW (the
+    # consume-on-read fix): the marker used to POP on the first read,
+    # so a SECOND pane polling the same (namespace, ticker) saw no
+    # marker at all and spun for its entire ~12-min budget on a build
+    # that had already failed. The marker now SURVIVES reads for this
+    # window (every poller — every browser tab — sees the SAME
+    # failure and stops); past the window a cold miss clears it and
+    # re-kicks (the auto-retry), and the client's RETRY (force=True)
+    # clears it immediately.
+    _SWR_FAILED_GRACE_S = 30.0
     # [v2.2.1.8] A stale row older than this serves the build
     # synchronously instead (3 days: a "reloading from yesterday"
     # that quietly serves week-old numbers reads like a bug, not a
@@ -264,12 +280,22 @@ class FinancialsService:
             return self._lk.locked()
 
         def __enter__(self) -> "FinancialsService._PinnedLock":
-            self._entered = True
+            # [v2.2.1.10] deepseek 5 — ACQUIRE FIRST, FLAG AFTER: the
+            # old order marked the wrapper entered BEFORE acquire()
+            # ran, so an acquire that raised (a non-reentrant re-entry)
+            # left an entered-but-unacquired wrapper — __del__ then
+            # skipped the unpin and the hand-out waiter count leaked.
+            # Acquired-then-flagged keeps the __del__ net exact: an
+            # un-entered wrapper (acquire raised OR never entered)
+            # unpins, an entered one never double-unpins.
             self._lk.acquire()
+            self._entered = True
             return self
 
         def __exit__(self, *exc: object) -> None:
-            self._entered = True
+            # [v2.2.1.10] deepseek 7 — the redundant `_entered = True`
+            # is gone (the flag was already True from __enter__; the
+            # line only hid which path owns the flag).
             try:
                 self._lk.release()
             finally:
@@ -427,7 +453,11 @@ class FinancialsService:
         # [v2.2.1.8] review — _cached_at pops UNCONDITIONALLY (the
         # fresh-hit path does the same; a leaked underscore key in the
         # served JSON is harmless but inconsistent)
-        payload.pop("_cached_at", None)
+        # [v2.2.1.10] deepseek 4 — the pop rides _strip_cached_at now:
+        # data_sources._cache returns a FRESH json.loads copy per
+        # read, so the strip can never reach another reader's dict
+        # (the regression test pins the copy-on-read contract).
+        self._strip_cached_at(payload)
         note = self._cache_note_stale(row.get("computed_at"))
         if note:
             payload["cache_note"] = note
@@ -442,7 +472,23 @@ class FinancialsService:
         return (cls._fingerprint_statements(tk) if view == "main"
                 else cls._fingerprint(tk))
 
-    def _swr_kick(self, ns: str, tk: str, view: str, fp: str) -> None:
+    @staticmethod
+    def _strip_cached_at(payload: dict[str, Any]) -> str | None:
+        """[v2.2.1.10] deepseek 4 — ONE pinned place for the
+        ``_cached_at`` strip. The cache layer (get_webui_payload /
+        get_webui_payload_stale) returns a FRESH json.loads dict per
+        call — never the stored object — so deleting the underscore
+        key from THIS dict can't mutate what a later reader sees (the
+        old inline pops looked exactly like the shared-dict mutation
+        flagged in v2.2.1.5). The regression test pins the
+        copy-on-read contract both reads rely on."""
+        ts = payload.get("_cached_at")
+        if ts is not None:
+            del payload["_cached_at"]
+        return ts
+
+    def _swr_kick(self, ns: str, tk: str, view: str,
+                  fp: str) -> bool:
         """The background rebuild — ONE per (ns, ticker) at a time.
 
         The rebuild re-checks the payload cache under the lock first:
@@ -466,12 +512,20 @@ class FinancialsService:
         the next sync moves the fp again. The fingerprint re-resolves
         AFTER the build too; a MOVED fp skips the store (the next visit
         rebuilds clean) and says so in the log.
+
+        [v2.2.1.10] openai 1 — THE START ANSWER: a failed thread START
+        (thread exhaustion, resource limits) used to leave the caller
+        answering {building: true} with NO worker running — the pane
+        polled for its entire ~12-min budget on a build that never
+        existed. The kick now records the start failure in
+        _SWR_FAILED (the very next poll surfaces the honest _error)
+        AND answers False so the caller can answer _error immediately.
         """
         import time as _time
         guard_key = f"{ns}|{tk}"
         with self._SWR_INFLIGHT_GUARD:
             if guard_key in self._SWR_INFLIGHT:
-                return
+                return True   # a worker already owns this build
             self._SWR_INFLIGHT.add(guard_key)
         # a NEW kick clears any stale failure marker (this build gets
         # to fail on its own — see _SWR_FAILED)
@@ -535,37 +589,53 @@ class FinancialsService:
         # [v2.2.1.8] review — a failed thread START must not leak the
         # inflight key (the finally in _bg never runs; SWR rebuilds for
         # this (ns, ticker) would stop firing until restart).
+        # [v2.2.1.10] openai 1 — AND the caller must learn the start
+        # FAILED (it answered building:true — the poller would spin
+        # for its whole budget on a build that never existed): the
+        # failure is recorded (the next poll surfaces _error) and the
+        # kick answers False so THIS call answers _error now.
         try:
             threading.Thread(target=_bg, name=f"swr-{ns}-{tk}",
                              daemon=True).start()
-        except Exception:
+            return True
+        except Exception as e:
             with self._SWR_INFLIGHT_GUARD:
                 self._SWR_INFLIGHT.discard(guard_key)
+            _fail(f"não foi possível iniciar a reconstrução em segundo "
+                  f"plano ({e}) — tente novamente")
+            return False
 
     @classmethod
-    def _swr_failure(cls, ns: str, tk: str) -> str | None:
+    def _swr_failure(cls, ns: str, tk: str) -> "tuple[float, str] | None":
         """[v2.2.1.9] A FRESH background-build failure for this
         (namespace, ticker), if any — the cold-miss poller surfaces it
         as the pane's own _error (None when the last build landed, or
         its failure is older than the TTL).
 
-        CONSUME-ON-READ: the marker pops when read — the pane that
-        sees the _error stops polling and shows its RETRY button, and
-        the retry's next load re-kicks a build (the kick clears the
-        marker anyway). Without the pop, a fresh failure would answer
-        _error for the whole TTL — the retry button would look broken
-        for 10 minutes."""
+        [v2.2.1.10] deepseek 1 / openai 2 — NO MORE CONSUME-ON-READ:
+        the marker used to POP on the first read ("the pane that sees
+        the _error stops polling and shows its RETRY button"), so a
+        SECOND pane polling the same (ns, ticker) after the pop saw
+        NO marker — no _error, no retry, a full ~12-min spin on a
+        build that had already failed (and a deterministic failure
+        could even loop new build/failure cycles). The marker now
+        PEEKS: it survives for the grace window so EVERY poller reads
+        the same failure; the grace's expiry (or the client's forced
+        retry) clears it and re-kicks. The TTL is the hard fence — a
+        marker older than the client's whole poll budget reads as no
+        failure (the honest next step is a fresh build anyway)."""
         import time as _time
         with cls._SWR_FAILED_GUARD:
-            hit = cls._SWR_FAILED.pop(f"{ns}|{tk}", None)
+            hit = cls._SWR_FAILED.get(f"{ns}|{tk}")
         if not hit:
             return None
         ts, msg = hit
         if (_time.monotonic() - ts) > cls._SWR_FAILED_TTL_S:
             return None
-        return msg or "o cálculo falhou"
+        return (ts, msg or "o cálculo falhou")
 
-    def overview(self, ticker: str, view: str = "full") -> dict[str, Any]:
+    def overview(self, ticker: str, view: str = "full",
+                 force: bool = False) -> dict[str, Any]:
         """Overview data — TTM + annual + quarterly summaries + risk metrics.
 
         [v1.26.1] Payload-cached (see module docstring): a hit returns the
@@ -628,7 +698,8 @@ class FinancialsService:
             except Exception:
                 cached = None
             if cached is not None:
-                note = self._cache_note(cached.pop("_cached_at", None))
+                note = self._cache_note(
+                    self._strip_cached_at(cached))
                 if note:
                     cached["cache_note"] = note
                 return cached
@@ -654,17 +725,43 @@ class FinancialsService:
             # the client asks it; an external consumer still gets the
             # one-payload answer).
             if view != "full":
+                # [v2.2.1.10] THE GRACE READ (deepseek 1 / openai 2 —
+                # the consume-on-read fix): a PEEK, never a pop. Inside
+                # the grace window EVERY poller (a second pane, a second
+                # browser tab) reads the SAME _error and stops — the
+                # old pop left the second pane spinning for its whole
+                # budget on a build that had already failed. Past the
+                # grace the marker clears and the cold miss re-kicks
+                # (the auto-retry); the client's RETRY rides force=True
+                # and clears it immediately (a fresh failure can never
+                # dead-lock the retry button for the TTL).
                 fail = self._swr_failure(ns, tk)
-                if fail:
-                    print(f"[webui] financials.overview({tk},{view}) "
-                          f"bg build FAILED — surfacing the error",
-                          file=sys.stderr)
-                    return {"ticker": tk, "_error":
-                            f"O cálculo falhou: {fail}"}
+                if fail is not None:
+                    import time as _t
+                    age = _t.monotonic() - fail[0]
+                    if age <= self._SWR_FAILED_GRACE_S and not force:
+                        print(f"[webui] financials.overview({tk},{view}) "
+                              f"bg build FAILED ({age:.0f}s atrás) — "
+                              f"surfacing the error", file=sys.stderr)
+                        return {"ticker": tk, "_error":
+                                f"O cálculo falhou: {fail[1]}"}
+                    with self._SWR_FAILED_GUARD:
+                        self._SWR_FAILED.pop(f"{ns}|{tk}", None)
                 print(f"[webui] financials.overview({tk},{view}) cold "
                       f"miss — answering building:true + kicking the bg "
                       f"rebuild", file=sys.stderr)
-                self._swr_kick(ns, tk, view, fp)
+                # [v2.2.1.10] openai 1 — a kick whose thread NEVER
+                # STARTED (thread exhaustion) must not answer
+                # building:true (the pane would poll its whole budget
+                # on a build that never existed): the kick records the
+                # start failure and answers False — the honest answer
+                # is the pane's own _error, now.
+                if not self._swr_kick(ns, tk, view, fp):
+                    return {"ticker": tk, "_error":
+                            "O cálculo falhou: a reconstrução em segundo "
+                            "plano não pôde ser iniciada (recursos de "
+                            "thread esgotados no servidor) — tente "
+                            "novamente"}
                 return {"ticker": tk, "view": view, "building": True,
                         "cache_note": None}
 
@@ -681,7 +778,8 @@ class FinancialsService:
                 except Exception:
                     cached = None
                 if cached is not None:
-                    note = self._cache_note(cached.pop("_cached_at", None))
+                    note = self._cache_note(
+                        self._strip_cached_at(cached))
                     if note:
                         cached["cache_note"] = note
                     return cached
@@ -1444,7 +1542,8 @@ class FinancialsService:
             except Exception:
                 cached = None
             if cached is not None:
-                note = self._cache_note(cached.pop("_cached_at", None))
+                note = self._cache_note(
+                    self._strip_cached_at(cached))
                 if note:
                     cached["cache_note"] = note
                 return cached
@@ -1973,7 +2072,9 @@ class FinancialsService:
             except Exception:
                 cached = None
             if cached is not None:
-                cached.pop("_cached_at", None)
+                # [v2.2.1.10] deepseek 4 — the pinned strip (the same
+                # copy-on-read contract the overview reads ride).
+                self._strip_cached_at(cached)
                 return cached
 
         result = self._build_statements(tk, period, n)

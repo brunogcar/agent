@@ -252,8 +252,11 @@ def test_fin_overview_cold_miss_answers_building(tmp_path, monkeypatch):
     fails on first try"): a scoped view with a resolved fingerprint and
     NO row answers an immediate {building: true} and builds in the
     BACKGROUND — the next call reads the landed row. A background
-    FAILURE surfaces as the pane's own _error (consume-on-read: the
-    retry's next call re-kicks a build)."""
+    FAILURE surfaces as the pane's own _error. [v2.2.1.10] THE GRACE
+    WINDOW (deepseek 1 / openai 2 — the consume-on-read fix): the
+    marker SURVIVES reads, so a SECOND pane reads the SAME _error
+    (the old pop left it spinning for its whole poll budget); the
+    retry (force=True — the client's ?retry=1) re-kicks NOW."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
     from webui.services.financials import FinancialsService
@@ -284,23 +287,31 @@ def test_fin_overview_cold_miss_answers_building(tmp_path, monkeypatch):
     assert r2["status"] == "ok"
     assert "Pré-calculado" in r2["cache_note"]
 
-    # the FAILURE path — a fresh marker surfaces as _error once, and
-    # the retry (the next call) re-kicks a build. A FRESH ticker (no
-    # row at all — the pure cold-miss path; PETR4 above has its fp-A
-    # row, and a fresh-ticker miss must not ride the SWR stale serve)
+    # the FAILURE path — a fresh marker surfaces as _error to EVERY
+    # reader. A FRESH ticker (no row at all — the pure cold-miss path;
+    # PETR4 above has its fp-A row, and a fresh-ticker miss must not
+    # ride the SWR stale serve)
     svc2 = FinancialsService()
     calls["fail"] = True
     r3 = svc2.overview("VALE3", view="main")
     assert r3["building"] is True
     _swr_wait_idle(FinancialsService)
-    # the marker surfaces as the pane's own error (consume-on-read)
+    # the marker surfaces as the pane's own error — pane #1
     r4 = svc2.overview("VALE3", view="main")
     assert "_error" in r4 and "boom" in r4["_error"]
-    # …and the NEXT call is free to re-kick (no stale _error forever)
-    calls["fail"] = False
+    # [v2.2.1.10] …and a SECOND pane reads the SAME error inside the
+    # grace window (the peek — the old consume-on-read pop left the
+    # second poller with no marker and a full-budget spin)
     r5 = svc2.overview("VALE3", view="main")
-    assert r5["building"] is True
+    assert "_error" in r5 and "boom" in r5["_error"]
+    # …and the RETRY (force=True — the client's ?retry=1) re-kicks a
+    # build NOW (the grace window never dead-locks the retry button)
+    calls["fail"] = False
+    r6 = svc2.overview("VALE3", view="main", force=True)
+    assert r6["building"] is True
     _swr_wait_idle(FinancialsService)
+    r7 = svc2.overview("VALE3", view="main")
+    assert r7.get("status") == "ok"
 
 
 def test_fin_overview_sync_post_build_fp_check(tmp_path, monkeypatch):
@@ -3283,3 +3294,91 @@ class TestTheV2218PerfRound:
         with open("data_sources/_cache.py", encoding="utf-8") as _fh:
             src = _fh.read()
         assert 'conn.execute("PRAGMA synchronous = OFF")' in src
+
+
+def test_swr_kick_thread_start_failure_answers_error(tmp_path, monkeypatch):
+    """[v2.2.1.10] openai 1 — a failed thread START (thread exhaustion,
+    resource limits) must not answer building:true (the pane would poll
+    its whole ~12-min budget on a build that never existed): the kick
+    records the failure in _SWR_FAILED AND answers False so the caller
+    answers the pane's own _error immediately."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    import threading
+    from webui.services.financials import FinancialsService
+
+    def fake_build(self, tk, view="full"):
+        raise AssertionError("the build must never run")
+
+    monkeypatch.setattr(FinancialsService, "_build_overview", fake_build)
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-A"))
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: "fp-A"))
+
+    def boom(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", boom)
+    svc = FinancialsService()
+    r = svc.overview("PETR4", view="main")
+    assert r.get("building") is None            # NOT building
+    assert "_error" in r
+    assert "segundo plano" in r["_error"]
+    # the failure marker is recorded (the very next poll surfaces the
+    # same honest error — no silent spin)
+    marker = FinancialsService._swr_failure(
+        "financials_overview_main_v1", "PETR4")
+    assert marker is not None and "thread" in marker[1]
+
+
+def test_swr_failure_marker_peeks_and_ttl_covers_the_budget(tmp_path):
+    """[v2.2.1.10] deepseek 1/2 / openai 2 — the marker PEEKS (a second
+    poller reads the SAME failure; the old consume-on-read pop left it
+    spinning for its whole budget), and the TTL covers the client's
+    ~12-min poll budget (240 x 3s + slack)."""
+    import time
+    from webui.services.financials import FinancialsService as F
+    assert F._SWR_FAILED_TTL_S >= 720.0          # the client budget
+    assert 0 < F._SWR_FAILED_GRACE_S <= 60.0    # a short, sane window
+    F._SWR_FAILED["nsX|TK1"] = (time.monotonic() - 1.0, "boom")
+    try:
+        first = F._swr_failure("nsX", "TK1")
+        second = F._swr_failure("nsX", "TK1")
+        # BOTH readers see the SAME marker — no consume-on-read
+        assert first is not None and second is not None
+        assert first[1] == "boom" and second[1] == "boom"
+        # past the TTL the marker reads as no failure (the honest next
+        # step is a fresh build anyway)
+        F._SWR_FAILED["nsX|TK2"] = (
+            time.monotonic() - (F._SWR_FAILED_TTL_S + 60.0), "old")
+        assert F._swr_failure("nsX", "TK2") is None
+    finally:
+        F._SWR_FAILED.pop("nsX|TK1", None)
+        F._SWR_FAILED.pop("nsX|TK2", None)
+
+
+def test_webui_payload_reads_return_fresh_copies(tmp_path, monkeypatch):
+    """[v2.2.1.10] deepseek 4 — the copy-on-read contract the
+    _cached_at strip rides on: two consecutive reads answer
+    INDEPENDENT dicts (mutating one never reaches the other), so the
+    strip can never make the provenance line vanish for a later
+    reader."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from data_sources import _cache as dc
+
+    dc.set_webui_payload("t_ns", "TK1", "fp-1", {"a": 1, "b": 2})
+    r1 = dc.get_webui_payload("t_ns", "TK1", "fp-1")
+    r2 = dc.get_webui_payload("t_ns", "TK1", "fp-1")
+    assert r1 is not None and r2 is not None
+    assert r1 is not r2                          # a FRESH dict per read
+    r1.pop("_cached_at", None)
+    r1["a"] = 999
+    assert r2.get("_cached_at") is not None      # untouched
+    assert r2["a"] == 1
+    # the stale twin carries the same contract
+    s1 = dc.get_webui_payload_stale("t_ns", "TK1")
+    s2 = dc.get_webui_payload_stale("t_ns", "TK1")
+    assert s1 is not None and s2 is not None
+    assert s1["payload"] is not s2["payload"]

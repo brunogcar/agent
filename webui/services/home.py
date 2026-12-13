@@ -3247,6 +3247,15 @@ class HomeService:
             # the CSS compact family rides it).
             "compact": True,
         }
+        # [v2.2.1.10] deepseek 6 / openai 3 — THE HONEST EMPTY STATE:
+        # the triggered-only card used to collapse THREE materially
+        # different conditions into one "nothing fired" line (nothing
+        # configured · verified-and-not-crossed · UNVERIFIABLE — the
+        # quotes source down for a day made a genuinely crossed limit
+        # invisible and read as "all clear"). The card still lists ONLY
+        # the crossed limits, but its empty state now names WHICH
+        # honest state it is (and the quote-refresh failure is NEVER an
+        # all-clear).
         try:
             from webui.services.portfolio import portfolio_service
             svc = portfolio_service()
@@ -3254,10 +3263,25 @@ class HomeService:
             alerts = [a for a in (snap.get("alerts") or [])
                       if a.get("ticker") and a.get("price") is not None]
             if not alerts:
+                card["empty"] = ("Nenhum alerta de preço definido — crie "
+                                 "os seus limites no ⚠️ Alertas de preço "
+                                 "do painel ⚙️ da Carteira.")
                 return card
             tickers = {str(a.get("ticker") or "").upper() for a in alerts}
-            svc._refresh_quotes(tickers)
+            try:
+                svc._refresh_quotes(tickers)
+            except Exception:
+                # the refresh itself failed — the quotes source is
+                # unavailable, and NO alert could be verified: never
+                # report an all-clear on unverifiable data
+                card["empty"] = ("Cotações indisponíveis agora — não foi "
+                                 "possível verificar nenhum dos "
+                                 f"{len(alerts)} alerta(s) (a fonte de "
+                                 "cotações pode estar fora do ar; "
+                                 "gerencie-os no painel ⚙️ da Carteira).")
+                return card
             items: list[dict[str, Any]] = []
+            no_quote = 0
             for a in alerts:
                 tk = str(a.get("ticker") or "").upper()
                 above = a.get("op") == "above"
@@ -3269,7 +3293,10 @@ class HomeService:
                 if price is None:
                     # [v2.2.1.9] sem cotação never fired — the honest
                     # degrade stays with the manager (the card lists
-                    # ONLY the crossed limits).
+                    # ONLY the crossed limits). [v2.2.1.10] the count
+                    # rides the empty state (a no-quote alert is
+                    # UNVERIFIED, not "not fired").
+                    no_quote += 1
                     continue
                 hit = (price >= thr if above else price <= thr)
                 if not hit:
@@ -3286,8 +3313,28 @@ class HomeService:
             # the card already fired).
             items.sort(key=lambda x: x["sort"])
             card["items"] = items
+            if not items:
+                if no_quote == len(alerts):
+                    # EVERY configured alert lacks a quote — nothing
+                    # was verifiable; "nothing fired" would overstate
+                    card["empty"] = (
+                        "Nenhum alerta disparado — os "
+                        f"{no_quote} alerta(s) estão sem cotação para "
+                        "verificar agora (a fonte de cotações pode "
+                        "estar indisponível).")
+                elif no_quote:
+                    card["empty"] = (
+                        "Nenhum alerta disparado — os limites verificados "
+                        "não foram cruzados; " + str(no_quote) +
+                        " alerta(s) sem cotação ficaram sem verificação "
+                        "(gerencie-os no painel ⚙️ da Carteira).")
         except Exception:
+            # [v2.2.1.10] the outer failure is NEVER an all-clear
+            # either — the honest read says the card itself failed.
             card["items"] = []
+            card["empty"] = ("Não foi possível ler os alertas agora — "
+                             "a fonte pode estar indisponível "
+                             "(gerencie-os no painel ⚙️ da Carteira).")
         return card
 
     # ── [v2.1.13] THE ROUND'S THREE NEW CARDS ─────────────────────────────

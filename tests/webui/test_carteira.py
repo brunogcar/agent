@@ -2058,6 +2058,79 @@ class TestWatchTargets:
         assert card["items"] == []
         assert "disparado" in card["empty"]
 
+    def test_the_price_alert_card_honest_unverifiable_states(
+            self, svc, tmp_path, monkeypatch):
+        """[v2.2.1.10] deepseek 6 / openai 3 — the triggered-only card
+        NEVER reads as an all-clear on unverifiable data: the
+        quote-refresh failure, the every-alert-sem-cotação case and the
+        mixed case each name their own honest state (the old empty read
+        "nothing fired" on a quotes source that had been down for a
+        day — a crossed limit stayed invisible)."""
+        from tests.webui.conftest import _isolated_settings, _seed, _tx
+        _isolated_settings(tmp_path, monkeypatch)
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+        import webui.services.portfolio as pfmod
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        import webui.services.home as homemod
+
+        # 1) the REFRESH failure — never an all-clear
+        svc._test_quotes["PETR4"] = 40.00
+        svc._test_refdates["PETR4"] = "2026-12-05"
+        assert svc.add_alert({"ticker": "PETR4", "op": "above",
+                              "price": 38.0})["ok"]
+
+        def boom(tickers):
+            raise RuntimeError("quotes source down")
+
+        _real_refresh = svc._refresh_quotes
+        monkeypatch.setattr(svc, "_refresh_quotes", boom)
+        card = homemod.HomeService._price_alert_card()
+        assert card["items"] == []
+        assert "Cotações indisponíveis" in card["empty"]
+        monkeypatch.setattr(svc, "_refresh_quotes", _real_refresh)
+
+        # 2) EVERY alert sem cotação — unverifiable, not "not fired"
+        assert svc.add_alert({"ticker": "NOSQ1", "op": "below",
+                              "price": 10.0})["ok"]
+        svc._test_quotes.pop("PETR4", None)      # now PETR4 sem cotação too
+        card = homemod.HomeService._price_alert_card()
+        assert card["items"] == []
+        assert "sem cotação para verificar" in card["empty"]
+
+        # 3) the MIXED case — one verified-and-quiet, one sem cotação
+        # (a FRESH ticker: the refresh memo covers already-seen symbols
+        # for 30s, so PETR4's re-quote would not re-read)
+        svc._test_quotes["VALE3"] = 60.00         # 60 < 66 — quiet
+        svc._test_refdates["VALE3"] = "2026-12-05"
+        assert svc.add_alert({"ticker": "VALE3", "op": "above",
+                              "price": 66.0})["ok"]
+        card = homemod.HomeService._price_alert_card()
+        assert card["items"] == []
+        assert "sem cotação ficaram sem verificação" in card["empty"]
+        assert "Nenhum alerta disparado" in card["empty"]
+
+    def test_the_price_alert_card_read_failure_is_never_all_clear(
+            self, tmp_path, monkeypatch):
+        """[v2.2.1.10] the outer read failure — the honest answer says
+        the card itself failed, never "nothing fired"."""
+        import webui.services.home as homemod
+
+        def boom():
+            raise RuntimeError("snapshot read failed")
+
+        # point the snapshot read at a raising portfolio service
+        import webui.services.portfolio as pfmod
+
+        class _Boom:
+            def _snapshot(self):
+                raise RuntimeError("nope")
+
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: _Boom())
+        card = homemod.HomeService._price_alert_card()
+        assert card["items"] == []
+        assert "Não foi possível ler os alertas" in card["empty"]
+
 
 
 # ══════════════════════════════════════════════════════════════════════════

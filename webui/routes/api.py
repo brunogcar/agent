@@ -818,11 +818,12 @@ def company_fibonacci(ticker: Ticker):
 def company_financials_overview(
     ticker: Ticker,
     view: str = Query("main"),
+    retry: int = Query(0),
 ):
     """Financials overview data — annual + quarterly + ratios + risk metrics.
 
     [v2.2.1.5] ``?view=`` scopes the build to the subtab that asks
-    (main · trajetoria · risco · full — anything else reads full): each
+    (main · trajetoria · risco · full — anything else reads main): each
     view builds and payload-caches only its own sections.
 
     [v2.2.1.9] the DEFAULT reads main (the roadmap's "no URL answers
@@ -830,11 +831,18 @@ def company_financials_overview(
     review's A6): a bare bookmark used to pay the whole one-payload
     legacy walk; nothing in the client asks full anymore, and ``full``
     stays explicitly opt-in for any external consumer.
+
+    [v2.2.1.10] ``?retry=1`` rides the pane's RETRY button: a fresh
+    background-build failure answers _error to every poller for a
+    short grace window (the consume-on-read fix — a second pane must
+    see the SAME error, not spin), and the retry's force re-kicks the
+    build immediately instead of waiting the window out.
     """
     data = _financials_service.overview(
         ticker.upper(),
         view=view if view in ("main", "trajetoria", "risco", "full")
-        else "main")
+        else "main",
+        force=bool(retry))
     return JSONResponse(data)
 
 

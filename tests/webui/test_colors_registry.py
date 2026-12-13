@@ -1118,3 +1118,63 @@ def test_the_daily_cdi_chip_agrees_with_its_annual_twin_at_every_edge():
             assert a_verdict == d_verdict, (
                 f"annual {annual} reads {a_verdict!r} while its daily "
                 f"twin {daily!r} reads {d_verdict!r}")
+
+
+# ── [v2.2.1.10] deepseek 3 / openai 5 — the D/E/M/Q letters + the family
+# mirror (one symbol, one color, every surface) ──────────────────────────────
+
+def test_the_d_e_m_q_market_letters():
+    """deepseek 3 — a rights symbol ending in D (PETR4D) used to fall
+    through to the digit suffix and paint PN green on the Busca pane;
+    the letter now names the KIND (D rights · E receipts · M/Q block
+    lot), each wearing its FAMILY hue — the same hue the Extra per-sub
+    tables ride."""
+    from skills._colors.vocab import (TICKER_SUFFIX_COLORS,
+                                      ticker_suffix,
+                                      ticker_suffix_color_known)
+    assert ticker_suffix("PETR4T") == "TERMO"
+    assert ticker_suffix("ABCB10F") == "ODDLOT"
+    assert ticker_suffix("PETR4D") == "RIGHTS"
+    assert ticker_suffix("BBDC3E") == "RECEIPT"
+    assert ticker_suffix("AGXY3M") == "BLOCK"
+    assert ticker_suffix("GFSA15Q") == "BLOCK"
+    # the family hues (the same single hues the per-sub tables paint)
+    assert ticker_suffix_color_known("PETR4D") == TICKER_SUFFIX_COLORS["RIGHTS"]
+    assert ticker_suffix_color_known("PETR4D") == "#9333ea"    # rights
+    assert ticker_suffix_color_known("BBDC3E") == "#0891b2"    # receipts
+    assert ticker_suffix_color_known("AGXY3M") == "#475569"    # block
+    # the ordinary classes never changed
+    assert ticker_suffix("PETR4") == "4"
+    assert ticker_suffix("KLBN11") == "11"
+    assert ticker_suffix("XPBR31") == "BDR"
+
+
+def test_the_js_family_mirror_matches_python():
+    """openai 5 / deepseek 9 — the client-side family mirror
+    (TK_FAMILY_COLORS + FUT_MONTH_SHADES) answers the SAME hues
+    family_ticker_color paints server-side, so a receipt's F-suffixed
+    symbol wears ONE color on the Busca pane AND the Receipts subtab."""
+    from skills._colors.vocab import (FAMILY_TICKER_COLORS,
+                                      FUT_MONTH_SHADES)
+    js = APP_JS.read_text(encoding="utf-8")
+    # the four JS-mirrored families (the termo entry rides the T letter
+    # rule — TK_SUFFIX_COLORS — not the family map)
+    mirrored = ("receipts", "rights", "warrants", "block_trading")
+    for fam in mirrored:
+        spec = FAMILY_TICKER_COLORS[fam]
+        # the JS literal is not JSON (unquoted keys, nested single-
+        # quoted objects) — each family's base/f hexes are pinned by
+        # regex against the Python registry's own values
+        for key in ("base", "f"):
+            if not spec.get(key):
+                continue
+            m = re.search(
+                fam + r":\s*\{[^}]*" + key +
+                r":\s*'#([0-9a-f]{6})'", js)
+            assert m, (fam, key)
+            assert "#" + m.group(1) == spec[key], (fam, key)
+    # the month-shade ramp mirrors the Python list exactly
+    m = re.search(r"var FUT_MONTH_SHADES = \[(.*?)\];", js, re.S)
+    assert m
+    shades = json.loads("[" + m.group(1).replace("'", '"') + "]")
+    assert shades == FUT_MONTH_SHADES

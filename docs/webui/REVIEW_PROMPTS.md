@@ -2,7 +2,7 @@
 
 # 🗣️ Review Prompts — asking other LLMs to review the WebUI rounds
 
-> **[v2.2.1.9]** The page the user asked for ("as you didnt provide
+> **[v2.2.1.10]** The page the user asked for ("as you didnt provide
 > page with instructions with prompt to ask other llms" + "next run,
 > provide prompt to ask other llms to review 2.2.1.6 and 7"): one
 > ready-to-paste prompt per round, plus the reusable template every
@@ -21,7 +21,48 @@
 
 ---
 
-## 0 · The v2.2.1.9 review prompt (the round this page ships with)
+## 0 · The v2.2.1.10 review prompt (the round this page ships with)
+
+Copy everything between the lines and paste it with the code attached.
+
+---
+
+Review the WebUI commit titled "WebUI v2.2.1.10 — THE TERM-CHARTS + LOAD-CLOCK + SWR-HONESTY + REVIEW ROUND" (on top of 6f2afbe — resolve it by title in brunogcar/agent; paste your SHA when you hand this over). Read the commit message first — it documents the round.
+
+You are an independent senior code reviewer for a Brazilian financial-data WebUI (FastAPI + Jinja2 templates + one vanilla-JS frontend, app.js ~30k lines; Python 3.12; local SQLite data sources — CVM DFP/ITR statements, B3 COTAHIST quotes, B3 API instruments/derivatives/after-hours). The repo is github.com/brunogcar/agent.
+
+WHAT THE ROUND SHIPPED (one user-feedback list + two external-LLM review rounds closed — deepseek + openai on v2.2.1.9):
+
+1. THE TERM CHARTS (the user's two uploaded images — termo.png: Ações × Cotação × PM; termo 2.png: Contratos × Ratio): the company Extra 🧮 Termo page renders TWO charts per class symbol straight off the deduplicated (symbol × session) history — (A) Ações (CurQty, gray, eixo esq.) × PM (FwdPric ÷ CurQty, red) × Cotação (cotahist.db's à-vista closes per class, market_type 10, blue; eixo dir.), and (B) Contratos (OpnIntrst, yellow AREA) × Ratio (PM ÷ Cotação × 10.000, green with triangle markers, dashed parity line at 10.000). The page's snapshot table gains the Segmento (the termo's own SgmtNm) / Categoria / Mercado columns (the CLASS's instruments row — the same trio the Tickers twin carries), a PM ÷ Cotação KPI joins, and the OLD Σ OI × Σ Valor evolution chart is retired.
+2. THE MARKET-WIDE TERM CHART (the tickers 🏷️ Extra → 🧮 Termo page): Σ Contratos (yellow area) × Σ Valor (R$, right axis) per pregão, the (session × symbol) dedup applied (the same max-OI rule the company read owns), riding the generic renderValChart; the T-fence is ENFORCED now in the rows AND the badge count (openai 6 — the comment always promised it).
+3. THE LOAD CLOCK (the user's "doesnt show time of loading anymore, not hard [now] to say how long it takes"): the building pane carries a LIVE elapsed line (⏱ calculando há X min Ys, updated every 3s poll) and the landed pane paints ⏱ carregado em X,Xs beside the ⚡ cache note (the client stamps t0 on the FIRST fetch of a (ticker, view) — the whole cold walk).
+4. THE COMPANY-EXTRA COLUMN SET (the user's ask): CATEGORIA sits BETWEEN Segmento and Mercado on every company-Extra table and wears the SctyCtgyNm vocabulary pill (it was plain text before); Exercício/Tipo/Estilo are GONE from every company-Extra table (Vencimento stays — it was not in the removal list).
+5. THE SWR HONESTY (openai 1 + deepseek 1/2 — the three HIGH/MED findings): a failed thread START answers the pane's own _error immediately (the kick records the failure in _SWR_FAILED AND answers False — the pane never polls ~12 min on a build that never existed); the failure marker PEEKS (never pops — a SECOND pane polling the same (namespace, ticker) reads the SAME _error inside a 30s grace window; the old consume-on-read left it spinning), the TTL now covers the client's whole budget (780s ≥ the ~12-min walk), and the RETRY rides ?retry=1 → force=True (re-kicks NOW — the grace window never dead-locks the button).
+6. THE SUFFIX + FAMILY COMPLETIONS (deepseek 3 / openai 5): D (rights) · E (receipts) · M/Q (block lot) join the market-letter keys (PETR4D paints the rights family purple, never the PN green under it) in vocab.py AND the app.js mirror; the Busca pane resolves the row's own SctyCtgyNm and paints the family hue (tkFamilyColor/tkFamilyPillHtml — the JS mirror of family_ticker_color, the F variant surpassing the odd-lot rule, the month shade on the futures) so ONE symbol wears ONE color on every surface.
+7. THE SAVE-CHAIN GENERATION (openai 4 — the rollback/repaint race): every market-rules submission bumps a generation; a failure's rollback repaint runs ONLY when no newer submission exists (a queued B still owns the screen while in flight — the server ends with B, and the old code repainted A's rollback over it).
+8. THE HONEST ALERT CARD (deepseek 6 / openai 3): the triggered-only ⚠️ card never reads as an all-clear on unverifiable data — the quote-refresh failure ("Cotações indisponíveis agora"), the every-alert-sem-cotação case, and the mixed case each name their own empty state; the outer read failure says the card itself failed.
+9. THE SMALLER FIXES: the _cached_at strip rides ONE pinned helper (_strip_cached_at — data_sources._cache returns a FRESH json.loads copy per read, and the regression test pins that contract); _PinnedLock.__enter__ acquires BEFORE flagging (a raising acquire can no longer leak the hand-out pin); the redundant __exit__ flag write is gone; deepseek 8 verified NO change (the cd_cvm XOR cnpj sibling-identity rule already lives in financials._company_sibling_tickers).
+
+The main surfaces: webui/services/extra.py, webui/services/tickers.py, webui/services/financials.py, webui/services/home.py, webui/routes/api.py, webui/static/js/app.js, webui/static/css/app.css, skills/_colors/vocab.py, docs/webui/SPINOFF.md, tests/webui/*.
+
+REVIEW FOR (in priority order):
+
+1. The term charts' data pipeline — the derivatives read (the dedup, the T-fence, the per-(symbol, session) max-OI rule) feeding BOTH the tables and the charts; the cotahist à-vista join (market_type 10; the Cotação series only when cotahist owns the class's closes — a missing source never paints a dead legend entry); the Ratio math (PM ÷ Cotação × 10.000 — can a zero/negative close or per produce a lying point?); the chart payloads riding the generic renderer (ISO labels → the BR date axis, y/y1 axes, fill/borderDash/hideLegend honored).
+2. The SWR grace window's edges — two pollers inside the grace (both stop with the SAME error — verified by tests, but check the route's ?retry=1 path); the grace expiry + the auto-re-kick (a cold miss past 30s clears the marker and kicks — can a FAILED-again build loop for a poller that never stops? the pollers stop on _error, but what about a browser tab that lands past the grace and keeps polling?); the force path's marker clear (a fresh failure can never dead-lock the retry for the TTL — confirm).
+3. The load clock — the t0 stamps per (ticker:view) on the FIRST fetch (a pane that lands on the cached row paints the stamp too — is that the user's intent?); the poll-budget timeout clearing the stamp; a second visit within the same tab.
+4. The company-Extra column set — the reorder's index consumers (the tests moved with it — any OTHER consumer of the columns by position?); the Categoria pill's vocabulary coverage (a category outside SCTY_CTGY_COLORS rides the hash fallback — is that still "a color scheme"?).
+5. The suffix rules' false positives — D/E/M/Q after a digit: does any LEGITIMATE non-rights/non-receipt/non-block ticker end that way (the stock futures' month letters end in YY digits — safe; but check real BDR/CI codes)? Does any surface render a PETR4D expecting the class columns?
+6. Overall search, not just the commit — grep for stragglers (the old Σ OI × Σ Valor chart's constants, the consume-on-read's `_SWR_FAILED.pop` in the reader path, the old column arrays, tkPillHtml callers on catalog rows that should ride the family pill).
+
+The webui suite runs with: .\venv\Scripts\python.exe -m pytest tests/webui -W error (expect ~1.540 passed, zero failures — and under TZ=America/Sao_Paulo).
+
+OUTPUT FORMAT — a numbered list; each finding: severity (BLOCKER/HIGH/MED/LOW/NIT), file:line, the problem in 1-3 lines, and the concrete fix. End with: (a) your top-3 picks by impact/effort, (b) a one-line verdict — safe to keep running in production?
+
+Do not restate the code back; only report issues and proposals.
+
+---
+
+## 1 · The v2.2.1.9 review prompt (the previous round)
 
 Copy everything between the lines and paste it with the code attached.
 
@@ -62,7 +103,7 @@ Do not restate the code back; only report issues and proposals.
 
 ---
 
-## 1 · The v2.2.1.6 + v2.2.1.7 review prompt (the round this page ships with)
+## 1c · The v2.2.1.6 + v2.2.1.7 review prompt (an earlier round)
 
 Copy everything between the lines and paste it with the code attached.
 

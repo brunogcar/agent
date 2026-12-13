@@ -105,17 +105,25 @@ function chartTheme() { return { grid: cssVar('--chart-grid') || 'rgba(128,128,1
 //   root+digits+F is ODD LOT / fracionário (PETR4F, amber-500):
 //   one hue per KIND, the 3/4/11 class under it never matters.
 // ═════════════════════════════════════════════════════════════════════════
+// [v2.2.1.10] deepseek 3 — the REST of the documented market
+// letters join the set (the repo's issuer-root strip set "FMQDE"):
+// D = rights, E = receipts, M/Q = block-trading lot. Each paints its
+// FAMILY hue so a PETR4D on the Busca pane never reads as green PN.
 var TK_SUFFIX_COLORS = {
   "3": "#ca8a04", "4": "#16a34a", "5": "#7c3aed",
   "6": "#be185d", "11": "#0369a1", "BDR": "#ea580c",
-  "TERMO": "#b45309", "ODDLOT": "#f59e0b"
+  "TERMO": "#b45309", "ODDLOT": "#f59e0b",
+  "RIGHTS": "#9333ea", "RECEIPT": "#0891b2", "BLOCK": "#475569"
 };
 var TK_SUFFIX_LABELS = {
   "3": "ON — Ação Ordinária", "4": "PN — Ação Preferencial",
   "5": "PNA — Preferencial Classe A", "6": "PNB — Preferencial Classe B",
   "11": "UNIT — Units / FIIs / ETFs", "BDR": "BDR — Brazilian Depositary Receipts",
   "TERMO": "T — Termo (EQUITY FORWARD — o contrato a termo da classe)",
-  "ODDLOT": "F — Fracionário (odd lot — o mercado fracionário da classe)"
+  "ODDLOT": "F — Fracionário (odd lot — o mercado fracionário da classe)",
+  "RIGHTS": "D — Direito de subscrição (rights — a família dos direitos)",
+  "RECEIPT": "E — Recibo (receipt — a família dos recibos)",
+  "BLOCK": "M/Q — Block trading (lote negociado em bloco)"
 };
 var TK_FALLBACK_HUES = ["#0ea5e9", "#8b5cf6", "#f97316", "#14b8a6", "#e11d48",
                         "#65a30d", "#a16207", "#9333ea", "#475569", "#c026d3"];
@@ -150,12 +158,20 @@ function _vocabFallback(value) {
 // [v2.2.1.9] THE T/F MARKET LETTERS JOIN FIRST: a symbol ending in T
 // right after a digit is a TERMO contract (PETR4T) and one ending in
 // F is the class's ODD-LOT listing (PETR4F) — the global rule.
+// [v2.2.1.10] deepseek 3 — D (rights), E (receipts) and M/Q (block
+// lot) join the set: the letter names the KIND; a PETR4D never
+// paints the PN green under it.
 function tkSuffix(ticker) {
   var t = String(ticker == null ? '' : ticker).trim().toUpperCase();
-  if (t.length >= 2 && (t.charAt(t.length - 1) === 'T' ||
-      t.charAt(t.length - 1) === 'F') &&
-      t.charAt(t.length - 2) >= '0' && t.charAt(t.length - 2) <= '9') {
-    return t.charAt(t.length - 1) === 'T' ? 'TERMO' : 'ODDLOT';
+  if (t.length >= 2) {
+    var p = t.charAt(t.length - 2), last = t.charAt(t.length - 1);
+    if (p >= '0' && p <= '9') {
+      if (last === 'T') return 'TERMO';
+      if (last === 'F') return 'ODDLOT';
+      if (last === 'D') return 'RIGHTS';
+      if (last === 'E') return 'RECEIPT';
+      if (last === 'M' || last === 'Q') return 'BLOCK';
+    }
   }
   var digits = '';
   for (var i = t.length - 1; i >= 0; i--) {
@@ -217,6 +233,84 @@ function tkPillHtml(ticker, cls) {
     (label ? ' title="' + valEsc(t) + ' — ' + valEsc(label) + '"' : '') +
     ' style="border-color:' + safeColor(color) + ';color:' + safeColor(color) +
     ';background:' + safeColor(color) + '14">' + valEsc(t) + '</span>';
+}
+
+// [v2.2.1.10] openai 5 / deepseek 9 — THE FAMILY MIRROR: the SAME
+// family hues the Extra per-sub tables paint server-side
+// (family_ticker_color in skills/_colors/vocab.py) ride the CLIENT
+// too, so the Busca pane (whose pills used the global suffix scheme
+// alone) paints a receipt's F-suffixed symbol the family's F variant
+// — the SAME color the Receipts subtab wears for it. One symbol, one
+// color, every surface.
+// receipts: cyan · rights: purple · warrants: pink · block: slate
+var TK_FAMILY_COLORS = {
+  receipts:      { base: '#0891b2', f: '#155e75' },
+  rights:        { base: '#9333ea', f: '#6b21a8' },
+  warrants:      { base: '#db2777', f: '#9d174d' },
+  block_trading: { base: '#475569', f: '#334155' }
+};
+var FUT_MONTH_CODES = 'FGHJKMNQUVXZ';
+var FUT_MONTH_SHADES = ['#9a3412', '#c2410c', '#ea580c', '#f97316'];
+var _FUT_SHAPE_RE = /^[A-Z]{3,6}[A-Z][FGHJKMNQUVXZ]\d{2}$/;
+// the month-shade ramp (the stock futures' own rule — d = the
+// future's month vs the CURRENT month on the user's clock, d 0→3+
+// dark→light; mirrors future_month_shade in vocab.py).
+function futMonthShade(ticker) {
+  var t = String(ticker == null ? '' : ticker).trim().toUpperCase();
+  if (!_FUT_SHAPE_RE.test(t)) return null;
+  var mi = FUT_MONTH_CODES.indexOf(t.charAt(t.length - 3));
+  if (mi < 0) return null;
+  var yy = parseInt(t.slice(-2), 10);
+  if (isNaN(yy)) return null;
+  var now = new Date();
+  var d = ((2000 + yy) * 12 + mi + 1) - (now.getFullYear() * 12 + now.getMonth() + 1);
+  if (d < 0) d = 0;
+  return FUT_MONTH_SHADES[Math.min(d, FUT_MONTH_SHADES.length - 1)];
+}
+// The family a catalog row's SctyCtgyNm names (the same substrings
+// the buckets read — STOCK FUTURE · RECEIPT · RIGHT · WARRANT ·
+// BLOCK); '' when the category paints nothing.
+function tkFamilyOfCtgy(ctgy) {
+  var c = String(ctgy == null ? '' : ctgy).trim().toUpperCase();
+  if (!c) return '';
+  if (c.indexOf('STOCK FUTURE') >= 0) return 'stock_futures';
+  if (c.indexOf('RECEIPT') >= 0) return 'receipts';
+  if (c.indexOf('RIGHT') >= 0) return 'rights';
+  if (c.indexOf('WARRANT') >= 0) return 'warrants';
+  if (c.indexOf('BLOCK') >= 0) return 'block_trading';
+  return '';
+}
+// family_ticker_color's mirror: the month shade on the futures, the
+// single family hue on the rest, the F VARIANT surpassing the
+// odd-lot rule. null when the family paints nothing (the caller
+// falls back to the global suffix scheme).
+function tkFamilyColor(ticker, ctgy) {
+  var t = String(ticker == null ? '' : ticker).trim().toUpperCase();
+  var fam = tkFamilyOfCtgy(ctgy);
+  if (fam === 'stock_futures') return futMonthShade(t);
+  var spec = TK_FAMILY_COLORS[fam];
+  if (!spec) return null;
+  if (t.length >= 2 && t.charAt(t.length - 1) === 'F' &&
+      t.charAt(t.length - 2) >= '0' && t.charAt(t.length - 2) <= '9' &&
+      spec.f) return spec.f;
+  return spec.base;
+}
+// The FAMILY-AWARE pill: the family hue when the row names one
+// (Busca renders catalog rows that carry their SctyCtgyNm), the
+// global suffix scheme otherwise (the T/F/D/E/M/Q letters included).
+function tkFamilyPillHtml(ticker, ctgy, cls) {
+  var t = String(ticker == null ? '' : ticker).trim().toUpperCase();
+  var fc = tkFamilyColor(t, ctgy);
+  if (!fc) return tkPillHtml(t, cls);
+  var fam = tkFamilyOfCtgy(ctgy);
+  var tip = fam === 'stock_futures'
+    ? 'A família do futuro — a rampa de meses pinta a cor (o mês atual a mais escuro)'
+    : 'A família do instrumento pinta a cor (a regra própria da categoria' +
+      (t.charAt(t.length - 1) === 'F' ? ' — a variante F' : '') + ')';
+  return '<span class="v-pill' + (cls ? ' ' + cls : '') + '"' +
+    ' title="' + valEsc(t) + ' — ' + valEsc(tip) + '"' +
+    ' style="border-color:' + safeColor(fc) + ';color:' + safeColor(fc) +
+    ';background:' + safeColor(fc) + '14">' + valEsc(t) + '</span>';
 }
 
 // [v1.5] Shared range map (was duplicated ×4 with drift).
@@ -2111,10 +2205,44 @@ window.recalcFib = recalcFib;
 // poll-budget timeout (~12 min) both end with a RETRY button.
 var _finBuildTimers = {};
 var _finBuildPolls = {};
+// [v2.2.1.10] THE RETRY FLAG — the pane's RETRY button answers a
+// fresh bg-build failure, and the server answers _error to every
+// poller for a short grace window (the consume-on-read fix — a
+// second pane must see the SAME error). The retry rides ?retry=1 so
+// the server re-kicks immediately instead of waiting the window out.
+var _finForceRetry = {};
+// [v2.2.1.10] THE LOAD CLOCK (the user's ask: "doesnt show time of
+// loading anymore, not hard [now] to say how long it takes"): the
+// FIRST fetch of a (ticker, view) stamps t0; the landed payload
+// carries _load_ms and the pane paints the ⏱ stamp beside the ⚡
+// cache note. The building pane's own elapsed line updates every
+// poll (3s).
+var _finBuildT0 = {};
+function finLoadStamp(data) {
+  var ms = data && data._load_ms;
+  if (!ms || !isFinite(ms) || ms < 0) return '';
+  var s = ms / 1000;
+  var txt = s >= 60
+    ? Math.floor(s / 60) + ' min ' + (s % 60).toFixed(0) + ' s'
+    : (Math.round(s * 10) / 10).toFixed(1).replace('.', ',') + ' s';
+  return '<div class="fin-load-stamp muted">⏱ carregado em ' + txt +
+    '</div>';
+}
+function finElapsedTxt(key) {
+  var t0 = _finBuildT0[key];
+  if (!t0) return '0 s';
+  var s = Math.max(0, Math.round((Date.now() - t0) / 1000));
+  if (s < 60) return s + ' s';
+  return Math.floor(s / 60) + ' min ' + (s % 60) + ' s';
+}
 function finFetchOverview(ticker, view, tab, onReady) {
+  var key = ticker + ':' + view;
+  if (!_finBuildT0[key]) _finBuildT0[key] = Date.now();
+  var retry = _finForceRetry[key] ? 1 : 0;
+  _finForceRetry[key] = false;
   fetch('/api/webui/company/' + encodeURIComponent(ticker) +
         '/financials-overview?view=' + encodeURIComponent(view) +
-        '&_t=' + Date.now())
+        (retry ? '&retry=1' : '') + '&_t=' + Date.now())
     .then(function(r) { return r.json(); })
     .then(function(data) {
       if (data && data._error) {
@@ -2127,6 +2255,13 @@ function finFetchOverview(ticker, view, tab, onReady) {
         return;
       }
       _finBuildPolls[ticker + ':' + view] = 0;
+      // [v2.2.1.10] the boot-to-painted clock — the WHOLE cold walk
+      // (the first fetch + every 3s poll) rides the payload so the
+      // pane can say how long the load took.
+      if (_finBuildT0[key]) {
+        data._load_ms = Date.now() - _finBuildT0[key];
+        delete _finBuildT0[key];
+      }
       onReady(data);
     })
     .catch(function(err) {
@@ -2136,12 +2271,17 @@ function finFetchOverview(ticker, view, tab, onReady) {
 }
 function finBuildEnd(tab, ticker, view, html) {
   _finBuildPolls[ticker + ':' + view] = 0;
+  delete _finBuildT0[ticker + ':' + view];
   tab.innerHTML = html +
     '<button type="button" class="settings-btn sp-retry-btn" ' +
     'data-fin-retry="' + valEsc(view) + '">Tentar novamente</button>';
   var rb = tab.querySelector('[data-fin-retry]');
   if (rb) rb.addEventListener('click', function() {
     tab.innerHTML = '<span class="loading">⏳ Carregando…</span>';
+    // [v2.2.1.10] the retry re-kicks NOW — ?retry=1 forces the
+    // server past the fresh-failure grace window (the button must
+    // never read broken for the window's whole life).
+    _finForceRetry[ticker + ':' + view] = true;
     // the retry rides the pane's own init (its fetch + render path —
     // the same one a fresh boot takes).
     if (view === 'main') initFinVisaoGeral(ticker);
@@ -2158,6 +2298,10 @@ function finBuildPoll(tab, ticker, view, onReady) {
       '<div class="fin-building" role="status" aria-live="polite">' +
       '<div class="fin-building-title">⏳ Calculando os indicadores ' +
         'de ' + esc(ticker) + '</div>' +
+      // [v2.2.1.10] THE LIVE ELAPSED — the "how long it takes" line:
+      // updates on every poll right under the title.
+      '<div class="fin-building-elapsed muted" data-fin-elapsed="1">⏱ ' +
+        'calculando há ' + finElapsedTxt(key) + '</div>' +
       '<div class="muted">A primeira visita constrói o payload ' +
         'completo (demonstrações · TTM · indicadores) e pode levar ' +
         'alguns minutos nas fontes cheias — esta página atualiza ' +
@@ -2165,6 +2309,9 @@ function finBuildPoll(tab, ticker, view, onReady) {
       '<div class="fin-building-note muted">Acompanhe o progresso no ' +
         'log do servidor (a linha "built in …s" nomeia a view e o ' +
         'ticker).</div></div>';
+  } else {
+    var el = tab.querySelector('[data-fin-elapsed]');
+    if (el) el.textContent = '⏱ calculando há ' + finElapsedTxt(key);
   }
   if (n > 240) {   // ~12 min of 3s polls — give up honestly
     clearTimeout(_finBuildTimers[key]);
@@ -2227,6 +2374,7 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
   if (data.cache_note) {
     html += '<div class="fin-cache-note"><span class="fin-cache-bolt">⚡</span> ' + esc(data.cache_note) + '</div>';
   }
+  html += finLoadStamp(data);
 
   // ── Section 1: Resultado TTM (real trailing twelve months) + Margens ──
   // [v1.3 fix 1] Uses the ttm mode (compute_ttm_with_engines) — the TTM window
@@ -2401,6 +2549,7 @@ function renderFinTrajetoria(tab, ticker, data) {
   if (data.cache_note) {
     html += '<div class="fin-cache-note"><span class="fin-cache-bolt">⚡</span> ' + esc(data.cache_note) + '</div>';
   }
+  html += finLoadStamp(data);
 
   // THE MASTER SWITCH — one pill group at the top owns the mode; every
   // chart and table below reads tab._finPeriod.mode and re-renders
@@ -2612,6 +2761,7 @@ function renderFinRiscoRetorno(tab, ticker, data) {
   if (data.cache_note) {
     html += '<div class="fin-cache-note"><span class="fin-cache-bolt">⚡</span> ' + esc(data.cache_note) + '</div>';
   }
+  html += finLoadStamp(data);
   // ── Section 4: Análise de Risco — WACC (what-if) + DuPont + Altman Z ──
   // [WebUI v1.3 fix 2] Single-column tables — the old trailing Δ column was
   // always "—" in these boxes, so it is gone (finRow1/finRowPct1 helpers).
@@ -8812,6 +8962,15 @@ function initSidePanel() {
     // to a state the server never saw). The chain lands the puts in
     // order; each response judges ONLY the snapshot it submitted.
     var saveChain = Promise.resolve();
+    // [v2.2.1.10] openai 4 — THE SAVE GENERATION: a FAILED save's
+    // rollback repaint used to land while a QUEUED later save (B,
+    // submitted from the editor's newer state) was still in flight —
+    // B then landed on the server but the editor showed A's rollback
+    // (a stale paint over a newer submitted state). Every submission
+    // bumps the generation; a failure only repaints when it is the
+    // NEWEST one (no queued successor owns the screen). lastGood
+    // still advances on every success — the server-confirmed truth.
+    var saveGen = 0;
 
     function flash(txt, ok) {
       if (!msgEl) return;
@@ -8834,6 +8993,10 @@ function initSidePanel() {
       // (a mid-flight edit used to advance lastGood to a state the
       // server never received).
       var submitted = (state.values[KEY] || []).slice();
+      // [v2.2.1.10] openai 4 — this submission's own generation:
+      // the rollback repaint below only runs while no NEWER
+      // submission exists (a queued B still owns the screen).
+      var gen = ++saveGen;
       saveChain = saveChain.then(function() {
         return fetch('/api/webui/settings', {
           method: 'PUT',
@@ -8864,10 +9027,15 @@ function initSidePanel() {
           .catch(function() {
             // roll back to the last-known-good rules + repaint — the
             // rollback restores the last SERVER-confirmed state, never
-            // a mid-flight mix (the chain's own serialization keeps an
-            // older response from overwriting a newer rollback).
-            state.values[KEY] = lastGood.slice();
-            render();
+            // a mid-flight mix. [v2.2.1.10] openai 4 — ONLY when no
+            // NEWER submission exists: a queued later save (B) still
+            // owns the screen and its own response lands the server's
+            // truth; repainting A's rollback now would clobber the
+            // editor while B is in flight (server B ≠ screen A-old).
+            if (gen === saveGen) {
+              state.values[KEY] = lastGood.slice();
+              render();
+            }
             flash('⚠️ Falha ao salvar', false);
           });
       });
@@ -11054,11 +11222,17 @@ function initTickerPage() {
           cols.forEach(function(c) {
             if (c === 'TckrSymb') {
               var tk = String(r[c] == null ? '' : r[c]);
+              // [v2.2.1.10] openai 5 — the FAMILY-AWARE pill: the
+              // row's own SctyCtgyNm names the family (a receipt's
+              // F-suffix paints the receipts' F variant, a stock
+              // future the month shade) — the SAME hue the Extra
+              // subtab wears; the global suffix scheme stays the
+              // fallback for ordinary classes.
               h += '<td>' + (tk && companyLinkable(tk)
                 ? '<a href="/webui/company/' + encodeURIComponent(tk) + '">' +
-                  tkPillHtml(tk) + '</a>'
+                  tkFamilyPillHtml(tk, r.SctyCtgyNm) + '</a>'
                 : (tk
-                    ? tkPillHtml(tk)
+                    ? tkFamilyPillHtml(tk, r.SctyCtgyNm)
                     : '<span class="muted">—</span>')) + '</td>';
             } else if (SEARCH_PILL_COLS[c]) {
               // [v2.2.0.10] the vocab cells — the MktNm/Categoria/
@@ -11347,7 +11521,26 @@ function tkExtraSrcRender(data, body, rows) {
     '<p class="fin-source-note">' + valEsc(data.src_note || '') +
     ' · tabela do ÚLTIMO pregão sincronizado de cada fonte' +
     ' [v2.2.1.4]</p>';
+  // [v2.2.1.10] THE MARKET EVOLUTION (the user's termo 2.png kind) —
+  // the termo sub's own chart card rides ABOVE the table: Σ Contratos
+  // (área amarela, eixo esq.) × Σ Valor (R$, eixo dir.), mounted
+  // through the same generic renderValChart every chart section rides.
+  if (isTermo && data.chart) {
+    h = '<div class="chart-section fin-chart-card">' +
+      '<div class="chart-header"><div class="reg-title">' +
+      valEsc(data.chart_title || 'Evolução do termo — mercado') +
+      '</div></div>' +
+      (data.chart_note
+        ? '<div class="val-desc">' + valEsc(data.chart_note) + '</div>'
+        : '') +
+      '<div class="chart-container" style="height:340px">' +
+      '<canvas id="tk-extra-termo-chart"></canvas></div></div>' + h;
+  }
   body.innerHTML = h;
+  if (isTermo && data.chart) {
+    var _tChart = document.getElementById('tk-extra-termo-chart');
+    if (_tChart) renderValChart(_tChart, data.chart);
+  }
 }
 
 function tkExtraRender(data) {

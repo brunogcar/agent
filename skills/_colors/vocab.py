@@ -102,6 +102,16 @@ TICKER_SUFFIX_COLORS: dict[str, str] = {
     # TICKER_SUFFIX_LABELS carries their PT-BR tooltips.
     "TERMO": "#b45309",   # amber-700 — T · a termo (EQUITY FORWARD)
     "ODDLOT": "#f59e0b",  # amber-500 — F · mercado fracionário (odd lot)
+    # [v2.2.1.10] deepseek 3 — THE REST OF THE DOCUMENTED MARKET
+    # LETTERS (issuer_root_of already strips "FMQDE" — the repo's own
+    # documented suffix set): D = direitos de subscrição (rights),
+    # E = recibos (receipts), M/Q = block-trading lot units. Each
+    # paints its FAMILY hue (the same single hue the Extra per-sub
+    # tables ride) so a PETR4D on the Busca pane never reads as green
+    # PN — the letter names the KIND, the class under it never matters.
+    "RIGHTS": "#9333ea",   # purple-600 — D · direito de subscrição
+    "RECEIPT": "#0891b2",  # cyan-600   — E · recibo (receipt)
+    "BLOCK": "#475569",    # slate-600  — M/Q · block trading lot
 }
 
 # Ending → PT-BR label (tooltips on the ticker pills).
@@ -118,6 +128,11 @@ TICKER_SUFFIX_LABELS: dict[str, str] = {
     # class under the letter never matters).
     "TERMO": "T — Termo (EQUITY FORWARD — o contrato a termo da classe)",
     "ODDLOT": "F — Fracionário (odd lot — o mercado fracionário da classe)",
+    # [v2.2.1.10] deepseek 3 — the D/E and M/Q letters join the
+    # documented set (one hue per KIND, the family's own).
+    "RIGHTS": "D — Direito de subscrição (rights — a família dos direitos)",
+    "RECEIPT": "E — Recibo (receipt — a família dos recibos)",
+    "BLOCK": "M/Q — Block trading (lote negociado em bloco)",
 }
 
 # [v2.2.1.9] THE GLOBAL T/F LETTER RULES — the market-suffix letters
@@ -383,10 +398,26 @@ def ticker_suffix(ticker: Any) -> str:
     ending in T right after a digit is a TERMO contract (PETR4T) and
     one ending in F is the class's ODD-LOT listing (PETR4F) — one hue
     per KIND, whatever the 3/4/11 class under the letter is.
+
+    [v2.2.1.10] deepseek 3 — D (rights) and E (receipts) join the
+    set: a PETR4D used to fall through to the digit suffix and paint
+    PN green on every global surface (the Busca pane, the watch
+    table) — a rights symbol is its own KIND and paints the family
+    hue. M/Q (the block-trading lot units) ride the same rule.
     """
     t = (ticker or "").strip().upper()
-    if len(t) >= 2 and t[-1] in ("T", "F") and t[-2].isdigit():
-        return "TERMO" if t[-1] == "T" else "ODDLOT"
+    if len(t) >= 2 and t[-2].isdigit():
+        last = t[-1]
+        if last == "T":
+            return "TERMO"
+        if last == "F":
+            return "ODDLOT"
+        if last == "D":
+            return "RIGHTS"
+        if last == "E":
+            return "RECEIPT"
+        if last in ("M", "Q"):
+            return "BLOCK"
     digits = ""
     for ch in reversed(t):
         if ch.isdigit():
@@ -518,10 +549,13 @@ def ticker_suffix_color_known(ticker: Any) -> "str | None":
     [v2.2.1.9] the T/F market letters are KNOWN kinds — PETR4T paints
     the termo hue and PETR4F the odd-lot one (the "it ends with T its
     termo / F its ODD LOT" global rule).
+    [v2.2.1.10] the D/E/M/Q letters are known kinds too (deepseek 3
+    — a rights D paints the rights family hue, never the class
+    under it).
     """
     key = ticker_suffix(ticker)
-    if key in ("TERMO", "ODDLOT"):
-        return TERMO_COLOR if key == "TERMO" else ODD_LOT_COLOR
+    if key in ("TERMO", "ODDLOT", "RIGHTS", "RECEIPT", "BLOCK"):
+        return TICKER_SUFFIX_COLORS[key]
     return TICKER_SUFFIX_COLORS.get(key) or None
 
 

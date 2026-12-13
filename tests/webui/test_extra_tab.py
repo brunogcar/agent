@@ -640,22 +640,32 @@ class TestTheExtraRealDataFunctional(unittest.TestCase):
                 rows = sf["sections"][0]["rows"]
                 self.assertEqual(len(rows), 2)
                 r0 = rows[0]
-                self.assertEqual(r0[8], "PETR4")  # ativo-objeto (Asst)
+                # [v2.2.1.10] THE NEW COLUMN SET (the user's ask):
+                # Ticker · Segmento · Categoria · Mercado · Vencimento
+                # · Ativo-objeto · ISIN · Início · Fim · Último ·
+                # Osc. · Vol. · Empresa (Exercício/Tipo/Estilo gone)
+                self.assertEqual(r0[5], "PETR4")  # ativo-objeto (Asst)
                 self.assertEqual(r0[-1],
                                  "PETROLEO BRASILEIRO S.A. PETROBRAS")
                 # [v2.2.1.2] the Negociação split — Início/Fim on their
                 # own (the user's ask), the 31/12/9999 sentinel '—'
-                self.assertEqual(r0[10], "02/01/2026")   # Início
-                self.assertEqual(r0[11], "21/08/2026")   # Fim
-                self.assertEqual(r0[12]["text"], "39,10")  # Último
-                self.assertEqual(r0[13]["text"], "1,69%")   # Osc.
-                self.assertEqual(r0[14]["text"], "150.000.000")  # Vol. R$
-                self.assertTrue(r0[12].get("price"))       # the palette
-                # the WARRANT's dot-decimal exercise price reads 26 —
-                # the 100× bug (deepseek #2)
+                self.assertEqual(r0[7], "02/01/2026")   # Início
+                self.assertEqual(r0[8], "21/08/2026")   # Fim
+                self.assertEqual(r0[9]["text"], "39,10")  # Último
+                self.assertEqual(r0[10]["text"], "1,69%")   # Osc.
+                self.assertEqual(r0[11]["text"], "150.000.000")  # Vol. R$
+                self.assertTrue(r0[9].get("price"))       # the palette
+                # the WARRANT's dot-decimal exercise price read (the
+                # 100× bug — deepseek #2) left the table with the
+                # [v2.2.1.10] Exercício removal; the money parser's
+                # own roundtrip test owns the contract now
                 wa = xs._subtab("PETR4", "warrants")
-                self.assertEqual(wa["sections"][0]["rows"][0][4],
-                                 "R$ 26,00")
+                # the Categoria cell paints the vocabulary pill now
+                # ([v2.2.1.10] "add color scheme to categoria")
+                self.assertEqual(
+                    wa["sections"][0]["rows"][0][2]["text"], "WARRANT")
+                self.assertTrue(
+                    wa["sections"][0]["rows"][0][2].get("pill"))
                 # the RIGHTS subscriptions: the Classe column names
                 # the event's own ticker + the rows deduplicate
                 # ([v2.2.1.2] the Classe is a {text, pill} cell and the
@@ -1237,7 +1247,11 @@ class TestTheV2215TermoFences(unittest.TestCase):
                 self.assertEqual(len(snap), 1)
                 self.assertEqual(snap[0][0]["text"], "PETR4T")
                 # the latest session's OI (the dedup kept the biggest)
-                self.assertEqual(snap[0][3], "110")
+                # [v2.2.1.10] the snapshot table grew the
+                # Segmento/Categoria/Mercado columns before Pregão/OI
+                # (the user's ask) — OI now sits at index 6.
+                self.assertEqual(snap[0][6], "110")
+                self.assertEqual(snap[0][0]["text"], "PETR4T")
                 # the history table: 2 sessions, not 3 (the duplicate
                 # collapsed)
                 hist = out["sections"][1]["rows"]
@@ -1365,5 +1379,239 @@ class TestTheV2216Round(unittest.TestCase):
                 # the family is absent: the ISIN path answers NOTHING
                 subs = xs._subscriptions_for("PETR4")
                 self.assertEqual(subs, [])
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.10] THE ROUND — the user's uploaded termo.png/termo 2.png (the
+# two per-class charts), the company-Extra column set (categoria between
+# segmento/mercado + the exercicio/tipo/estilo removal), the honest
+# alert card, and the review fixes.
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestTheV22110Round(unittest.TestCase):
+    """The round's contracts — source pins + the term charts' own
+    behavioral read against a synthetic derivatives + cotahist
+    fixture."""
+
+    def setUp(self):
+        self.EXTRA = Path("webui/services/extra.py").read_text(
+            encoding="utf-8")
+        self.TK = Path("webui/services/tickers.py").read_text(
+            encoding="utf-8")
+        self.JS = Path("webui/static/js/app.js").read_text(
+            encoding="utf-8")
+
+    @staticmethod
+    def _build_termo_root(tmp: Path) -> None:
+        """A synthetic b3 root: derivatives.db (three sessions, one
+        dup row, one non-T imposter) + cotahist.db (the class's à
+        -vista closes for the same window)."""
+        import sqlite3
+        b3 = tmp / "b3"
+        b3.mkdir(parents=True, exist_ok=True)
+        c = sqlite3.connect(str(b3 / "derivatives.db"))
+        c.execute("""CREATE TABLE derivatives (
+            TckrSymb TEXT, SgmtNm TEXT, RptDt TEXT, Asst TEXT,
+            OpnIntrst TEXT, VartnOpnIntrst TEXT, CvrdQty TEXT,
+            TtlBlckdPos TEXT, UcvrdQty TEXT, TtlPos TEXT, BrrwrQty TEXT,
+            LndrQty TEXT, FwdPric TEXT, ISIN TEXT, XprtnCd TEXT,
+            DstrbtnId TEXT, CurQty TEXT, _ingested_at TEXT)""")
+        # AXIA3T over three sessions — FwdPric is the TOTAL R$ value
+        # (per-share = FwdPric ÷ CurQty)
+        rows = [
+            ("AXIA3T", "EQUITY FORWARD", "2026-11-26", "AXIA", "10",
+             "", "", "", "", "", "", "", "260000,00", "", "", "",
+             "10000", ""),
+            ("AXIA3T", "EQUITY FORWARD", "2026-11-27", "AXIA", "12",
+             "", "", "", "", "", "", "", "312500,00", "", "", "",
+             "12500", ""),
+            ("AXIA3T", "EQUITY FORWARD", "2026-11-28", "AXIA", "15",
+             "", "", "", "", "", "", "", "385000,00", "", "", "",
+             "14000", ""),
+            # the (symbol, session) DUPLICATE — the dedup keeps the
+            # biggest OI
+            ("AXIA3T", "EQUITY FORWARD", "2026-11-28", "AXIA", "2",
+             "", "", "", "", "", "", "", "1000,00", "", "", "",
+             "1000", ""),
+            # the NON-T imposter inside the segment — never rides the
+            # read (openai 6: the fence is enforced now)
+            ("AXIA3", "EQUITY FORWARD", "2026-11-28", "AXIA", "999",
+             "", "", "", "", "", "", "", "999999,00", "", "", "",
+             "9999", ""),
+        ]
+        c.executemany("INSERT INTO derivatives VALUES (" + ",".join(
+            "?" * 18) + ")", rows)
+        c.commit()
+        c.close()
+        # cotahist.db — the class's à-vista closes (market_type 10)
+        c = sqlite3.connect(str(b3 / "cotahist.db"))
+        c.execute("""CREATE TABLE cotahist (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, regtype TEXT,
+            refdate TEXT NOT NULL, symbol TEXT NOT NULL, bdi_code INTEGER,
+            market_type INTEGER, corp_name TEXT, spec_code TEXT,
+            days_settle INTEGER, currency TEXT, open REAL, high REAL,
+            low REAL, average REAL, close REAL, best_bid REAL,
+            best_ask REAL, trade_count INTEGER, contracts INTEGER,
+            volume REAL, strike REAL, strike_adj TEXT, maturity TEXT,
+            lot_size INTEGER, strike_pts REAL, isin TEXT, dist_id INTEGER,
+            _ingested_at TEXT)""")
+        for d, close in (("2026-11-26", 25.0), ("2026-11-27", 24.6),
+                         ("2026-11-28", 27.0)):
+            c.execute(
+                "INSERT INTO cotahist (refdate, symbol, market_type,"
+                " close) VALUES (?,?,10,?)", (d, "AXIA3", close))
+        c.commit()
+        c.close()
+
+    def test_the_company_extra_column_set(self):
+        """The user's ask — CATEGORIA sits BETWEEN Segmento and Mercado
+        and wears the vocabulary pill; Exercício/Tipo/Estilo are GONE
+        from every company-Extra table (Vencimento stays)."""
+        self.assertIn(
+            'columns = ["Ticker", "Segmento", "Categoria", "Mercado",',
+            self.EXTRA)
+        self.assertIn(
+            '           "Vencimento", "Ativo-objeto", "ISIN", "Início",',
+            self.EXTRA)
+        self.assertNotIn('"Exercício", "Vencimento", "Tipo", "Estilo",',
+                         self.EXTRA)
+        # the Categoria pill paints (scty_ctgy_color)
+        self.assertIn("scty_ctgy_color as _ctgy_color,", self.EXTRA)
+        self.assertIn('_ctgy_color(r.get("SctyCtgyNm"))', self.EXTRA)
+
+    def test_the_termo_charts_per_the_uploaded_images(self):
+        """The user's two uploaded images: one PAIR of charts per class
+        symbol — (A) Ações (eixo esq.) × Cotação + PM (eixo dir.), both
+        lines the images' own colors; (B) Contratos (área amarela) ×
+        Ratio (PM ÷ Cotação × 10 mil, com a linha de paridade)."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            self._build_termo_root(Path(td))
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService().termo("AXIA3")
+                charts = [s for s in out["sections"]
+                          if s.get("type") == "chart"]
+                self.assertEqual(len(charts), 2)
+                # CHART A — the uploaded termo.png: Ações gray with
+                # point markers, PM red, Cotação blue; y/y1 axes
+                a = charts[0]["chart_data"]
+                labels = [d["label"] for d in a["data"]["datasets"]]
+                self.assertIn("Ações (qtd)", labels)
+                self.assertIn("PM (R$)", labels)
+                self.assertIn("Cotação (R$)", labels)
+                ds = {d["label"]: d for d in a["data"]["datasets"]}
+                self.assertEqual(ds["Ações (qtd)"]["borderColor"],
+                                 "#a6a6a6")
+                self.assertEqual(ds["Ações (qtd)"]["yAxisID"], "y")
+                self.assertEqual(ds["PM (R$)"]["borderColor"], "#c00000")
+                self.assertEqual(ds["Cotação (R$)"]["borderColor"],
+                                 "#4472c4")
+                self.assertEqual(ds["PM (R$)"]["yAxisID"], "y1")
+                # ISO date labels (the renderer's BR-format axis)
+                self.assertEqual(a["data"]["labels"],
+                                 ["2026-11-26", "2026-11-27",
+                                  "2026-11-28"])
+                # the dedup — the duplicate session never rides the
+                # series (qty 10000 · 12500 · 14000, NOT 1000)
+                self.assertEqual(ds["Ações (qtd)"]["data"],
+                                 [10000.0, 12500.0, 14000.0])
+                # the Cotação series reads cotahist's closes
+                self.assertEqual(ds["Cotação (R$)"]["data"],
+                                 [25.0, 24.6, 27.0])
+                # CHART B — the uploaded termo 2.png: Contratos yellow
+                # AREA + Ratio green with the parity line
+                b = charts[1]["chart_data"]
+                lb = [d["label"] for d in b["data"]["datasets"]]
+                self.assertIn("Contratos (OI)", lb)
+                self.assertIn("Ratio (PM ÷ Cotação × 10 mil)", lb)
+                self.assertIn("Paridade (10.000)", lb)
+                db_ = {d["label"]: d for d in b["data"]["datasets"]}
+                self.assertEqual(db_["Contratos (OI)"]["borderColor"],
+                                 "#e8c33a")
+                self.assertTrue(db_["Contratos (OI)"]["fill"])   # the area
+                self.assertEqual(db_["Ratio (PM ÷ Cotação × 10 mil)"]
+                                 ["borderColor"], "#15803d")
+                # the ratio math: per ÷ close × 10.000
+                # (260000÷10000=26.0 → 26.0/25.0*10000 = 10400.0)
+                self.assertEqual(
+                    db_["Ratio (PM ÷ Cotação × 10 mil)"]["data"][0],
+                    10400.0)
+                self.assertEqual(db_["Paridade (10.000)"]["data"],
+                                 [10000.0, 10000.0, 10000.0])
+                self.assertTrue(db_["Paridade (10.000)"]["hideLegend"])
+                # the non-T imposter never rode anything (one symbol
+                # only — the snapshot table says so)
+                snap = out["sections"][0]
+                self.assertEqual(
+                    {r[0]["text"] for r in snap["rows"]}, {"AXIA3T"})
+                # the snapshot table's vocabulary columns
+                self.assertEqual(
+                    snap["columns"][-8:],
+                    ["Segmento", "Categoria", "Mercado", "Pregão",
+                     "OI (contratos)", "Qtd (ações)", "Valor (R$)",
+                     "Preço/ação"])
+                # the Ratio KPI (termo 2.png's own metric)
+                kpi_labels = [k["label"] for k in out["kpis"]]
+                self.assertIn("PM ÷ Cotação", kpi_labels)
+                ratio_kpi = [k for k in out["kpis"]
+                             if k["label"] == "PM ÷ Cotação"][0]
+                # 385000÷14000 = 27.5 ÷ 27.0 = 101,9%
+                self.assertEqual(ratio_kpi["value"], "101,9%")
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_termo_t_fence_and_the_market_chart(self):
+        """openai 6 — the tickers 🧮 Termo table's T-fence is ENFORCED
+        (a non-T drift inside the segment never rides the table NOR the
+        badge count) + the market evolution chart (the user's termo
+        2.png kind: Σ Contratos × Σ Valor)."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.tickers import TickersService
+        with tempfile.TemporaryDirectory() as td:
+            self._build_termo_root(Path(td))
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = TickersService().extra_section(sub="termo")
+                rows = out["rows"]
+                self.assertEqual({r["ticker"] for r in rows},
+                                 {"AXIA3T"})
+                # the fence — the code checks, not just comments
+                self.assertIn('if not sym.endswith("T"):', self.TK)
+                # the market chart — Σ Contratos (yellow area) × Σ
+                # Valor (green), the (session × symbol) dedup applied
+                self.assertIn('out["chart"] = {', self.TK)
+                ch = out.get("chart") or {}
+                self.assertEqual(ch.get("type"), "line")
+                lb = [d["label"] for d in ch["data"]["datasets"]]
+                self.assertIn("Contratos (Σ OI)", lb)
+                self.assertIn("Valor (R$)", lb)
+                dm = {d["label"]: d for d in ch["data"]["datasets"]}
+                self.assertTrue(dm["Contratos (Σ OI)"]["fill"])
+                # the dedup in the Σ — 2026-11-28's OI is 15 (the max),
+                # never 15+2
+                self.assertEqual(
+                    dm["Contratos (Σ OI)"]["data"],
+                    [10.0, 12.0, 15.0])
+                self.assertEqual(dm["Valor (R$)"]["data"],
+                                 [260000.0, 312500.0, 385000.0])
+                # the badge count fence — only the T symbols
+                self.assertIn(
+                    'if str(t or "").strip().upper().endswith("T"))',
+                    self.TK)
+                # the client half — the chart card + the generic mount
+                self.assertIn('canvas id="tk-extra-termo-chart"',
+                              self.JS)
+                self.assertIn(
+                    "renderValChart(_tChart, data.chart);", self.JS)
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)

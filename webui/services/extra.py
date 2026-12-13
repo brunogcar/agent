@@ -114,6 +114,10 @@ from skills._colors.vocab import (
     issuer_root_color as _root_color,
     mkt_name_color as _mkt_color,
     sgmt_name_color as _sgmt_color,
+    # [v2.2.1.10] the user's ask ("add color scheme to categoria") —
+    # the SctyCtgyNm vocabulary paints the Categoria cells the same
+    # way Segmento/Mercado already paint.
+    scty_ctgy_color as _ctgy_color,
     ticker_suffix_color_known as _suffix_color,
     # [v2.2.1.9] the per-family hues (the T termo rule + the user's
     # per-sub colors — futures month-shade orange, receipts/rights/
@@ -802,10 +806,19 @@ class ExtraService:
         # wearing the honest '—'. The table is SORTABLE (the user's
         # ask: "make the tables sortable" — the generic renderer's own
         # val-sortable headers ride initValTableSort).
-        columns = ["Ticker", "Categoria", "Segmento", "Mercado",
-                   "Exercício", "Vencimento", "Tipo", "Estilo",
-                   "Ativo-objeto", "ISIN", "Início", "Fim",
-                   "Último", "Osc.", "Vol. (R$)", "Empresa"]
+        # [v2.2.1.10] THE COMPANY-EXTRA COLUMN SET (the user's ask:
+        # "add column categoria for the subtitles if is there segmento
+        # and mercado columns, between them, if already added just move
+        # and add color scheme to categoria. remove columns exercicio -
+        # tipo and estilo — those instructions are for all company
+        # extra pages"): CATEGORIA now sits BETWEEN Segmento and
+        # Mercado (the same order the Tickers-Extra table rides) and
+        # wears the SctyCtgyNm vocabulary pill; Exercício/Tipo/Estilo
+        # are GONE from every company-Extra table (Vencimento stays —
+        # it was not in the removal list).
+        columns = ["Ticker", "Segmento", "Categoria", "Mercado",
+                   "Vencimento", "Ativo-objeto", "ISIN", "Início",
+                   "Fim", "Último", "Osc.", "Vol. (R$)", "Empresa"]
         trows = []
         for r in rows:
             tk = str(r.get("TckrSymb") or "—")
@@ -844,19 +857,24 @@ class ExtraService:
                       "A família do instrumento pinta a cor (a regra "
                       "própria da categoria — a rampa de meses nos "
                       "futures, a cor única da família no resto)."),
-                str(r.get("SctyCtgyNm") or "—"),
                 _pill(str(r.get("SgmtNm") or "—"),
                       _sgmt_color(r.get("SgmtNm")),
                       "SgmtNm — o segmento de negociação (o vocabulário "
                       "de segmentos da B3 pinta o valor)."),
+                # [v2.2.1.10] the Categoria column — BETWEEN Segmento
+                # and Mercado (the user's ask) and painted with the
+                # SctyCtgyNm vocabulary palette (the "add color scheme
+                # to categoria" half of the ask; it was plain text
+                # before).
+                _pill(str(r.get("SctyCtgyNm") or "—"),
+                      _ctgy_color(r.get("SctyCtgyNm")),
+                      "SctyCtgyNm — a categoria do instrumento (o "
+                      "vocabulário de categorias da B3 pinta o valor)."),
                 _pill(str(r.get("MktNm") or "—"),
                       _mkt_color(r.get("MktNm")),
                       "MktNm — o mercado (o vocabulário de mercados da "
                       "B3 pinta o valor)."),
-                _money_br(r.get("ExrcPric")),
                 _iso2br(r.get("XprtnDt")),
-                str(r.get("OptnTp") or "—"),
-                str(r.get("OptnStyle") or "—"),
                 und,
                 # [v2.2.1.2] the ISIN paints ONLY when the type code is
                 # known (ACNOR/ACNPR/…/BDR/CTF — else the neutral mono
@@ -1329,7 +1347,7 @@ class ExtraService:
                 # contract every Extra read owns).
                 for r in conn.execute(
                     "SELECT TckrSymb, Asst, RptDt, OpnIntrst, CurQty,"
-                    " FwdPric FROM derivatives"
+                    " FwdPric, SgmtNm FROM derivatives"
                     " WHERE (SgmtNm = 'EQUITY FORWARD' OR SgmtNm = 'FORWARD')"
                     " AND (Asst = ? OR TckrSymb LIKE ?)"
                     # [v2.2.1.4] the deterministic same-day tie-break —
@@ -1366,6 +1384,11 @@ class ExtraService:
                         "val": val,
                         "per": ((val / qty) if (val is not None
                                 and qty > 0) else None),
+                        # [v2.2.1.10] the termo's OWN SgmtNm (the
+                        # snapshot table's Segmento column — the user's
+                        # ask rides the same vocabulary the tickers
+                        # twin carries).
+                        "sgmt": str(r[6] or "").strip() or "—",
                     })
         except Exception:
             rows_by_sym = {}
@@ -1419,6 +1442,52 @@ class ExtraService:
         latest_dates = sorted({r["d"] for r in latest_by_sym.values()},
                               reverse=True)
         latest = latest_dates[0] if latest_dates else ""
+        # [v2.2.1.10] THE CLASS VOCABULARY (the user's v2.2.1.10 ask —
+        # the company page's own termo table now carries the
+        # Segmento/Categoria/Mercado columns like the Tickers twin):
+        # the CLASS's instruments row (PETR4T reads PETR4's
+        # SctyCtgyNm/MktNm — a termo symbol never rides the catalog,
+        # its class does).
+        cls_vocab: dict[str, dict[str, str]] = {}
+        try:
+            for r in (self._rows_for_root(root)[0]):
+                sym = str(r.get("TckrSymb") or "").strip().upper()
+                if sym and sym not in cls_vocab:
+                    cls_vocab[sym] = {
+                        "ctgy": str(r.get("SctyCtgyNm") or "").strip(),
+                        "mkt": str(r.get("MktNm") or "").strip(),
+                    }
+        except Exception:
+            cls_vocab = {}
+        # [v2.2.1.10] THE SPOT SERIES (the user's uploaded termo.png /
+        # termo 2.png — the Cotação line): cotahist.db's daily closes
+        # (market_type 10 — à vista) for every class the company's
+        # termos reference, over the window the derivatives history
+        # spans. A missing cotahist degrades to no Cotação line (the
+        # Ações/PM/Contratos charts still render).
+        spot_by_cls: dict[str, dict[str, float]] = {}
+        try:
+            from data_sources.b3.cotahist.catalog import \
+                connect as _cot_connect
+            cot = _cot_connect(read_only=True)
+            try:
+                syms = sorted({(s[:-1] if s.endswith("T") else s)
+                               for s in rows_by_sym})
+                if syms:
+                    for row in cot.execute(
+                        "SELECT symbol, refdate, close FROM cotahist"
+                        " WHERE market_type = 10 AND symbol IN ("
+                        + ",".join("?" * len(syms)) + ")",
+                        syms).fetchall():
+                        d = str(row[1] or "")[:10]
+                        if d and row[2] is not None:
+                            spot_by_cls.setdefault(
+                                str(row[0] or "").upper(), {}
+                            )[d] = float(row[2])
+            finally:
+                cot.close()
+        except Exception:
+            spot_by_cls = {}
         # the page's OWN class first (PETR4 on the PETR4 page), else
         # the largest-OI class — the KPI's price/share reads it
         page_sym = tk + "T" if tk[-1].isdigit() else None
@@ -1428,6 +1497,30 @@ class ExtraService:
                        key=lambda r: r["oi"]) if latest_by_sym else None
         tot_oi = sum(r["oi"] for r in latest_by_sym.values())
         tot_val = sum((r["val"] or 0.0) for r in latest_by_sym.values())
+        # [v2.2.1.10] THE RATIO READ (the uploaded termo 2.png's own
+        # metric): PM ÷ Cotação of the MAIN symbol's latest session —
+        # the termo premium over the spot (100% = paridade).
+        ratio_txt = "—"
+        ratio_tip = ("PM ÷ Cotação do termo principal no último pregão "
+                     "(a cotação à vista da classe-objeto lê o cotahist "
+                     "do mesmo pregão ou do último anterior).")
+        if main and main.get("per"):
+            _cls = main["sym"][:-1]
+            _spot = spot_by_cls.get(_cls) or {}
+            _c = _spot.get(main.get("d") or "")
+            if _c is None:
+                _cands = [d2 for d2 in _spot
+                          if main.get("d") and d2 <= main["d"]]
+                if _cands:
+                    _c = _spot[max(_cands)]
+            if _c:
+                ratio_txt = (_fmt_num(main["per"] / _c * 100.0,
+                                      decimals=1) + "%")
+                ratio_tip = (
+                    "FwdPric ÷ CurQty ÷ a cotação à vista de " + _cls +
+                    " (" + _fmt_num(_c, decimals=2) + ") — o prêmio do "
+                    "termo sobre a vista (100% = paridade; acima, o "
+                    "custo de carregamento embutido; abaixo, desconto).")
         kpis = [
             kpi("Termos em aberto", str(len(latest_by_sym)),
                 "Quantas classes da companhia têm contratos a termo em "
@@ -1445,11 +1538,17 @@ class ExtraService:
                 "FwdPric ÷ CurQty — o preço a termo por ação da classe "
                 + (main["sym"] if main else "") + " no último pregão (o "
                 "spot + o custo de carregamento até o vencimento)."),
+            # [v2.2.1.10] the user's termo 2.png metric
+            kpi("PM ÷ Cotação", ratio_txt, ratio_tip),
         ]
         snap_rows = []
         for sym in sorted(latest_by_sym):
             r = latest_by_sym[sym]
             cls = sym[:-1] if sym.endswith("T") else sym
+            cv = cls_vocab.get(cls) or {}
+            ctgy = cv.get("ctgy") or "—"
+            mkt = cv.get("mkt") or "—"
+            sgmt = r.get("sgmt") or "—"
             snap_rows.append([
                 # [v2.2.1.9] ONE hue for every termo ticker (the user's
                 # rule: "all termo tickers have the same color, doesnt
@@ -1462,6 +1561,18 @@ class ExtraService:
                 _pill(cls, _suffix_color(cls),
                       "A classe-objeto (ON/PN/UNIT — a paleta por sufixo "
                       "pinta quando é conhecida)."),
+                # [v2.2.1.10] the vocabulary columns — the termo's own
+                # SgmtNm + the class's Categoria/Mercado (the same
+                # trio the Tickers-Extra termo table carries).
+                _pill(sgmt, _sgmt_color(sgmt),
+                      "SgmtNm — o segmento do próprio termo (EQUITY "
+                      "FORWARD / FORWARD)."),
+                _pill(ctgy, _ctgy_color(ctgy),
+                      "SctyCtgyNm — a categoria da classe-objeto (o "
+                      "vocabulário de categorias da B3 pinta o valor)."),
+                _pill(mkt, _mkt_color(mkt),
+                      "MktNm — o mercado da classe-objeto (o vocabulário "
+                      "de mercados da B3 pinta o valor)."),
                 {"text": _iso2br(r["d"]),
                  "tooltip": "O pregão da leitura (RptDt)."},
                 _fmt_num(r["oi"], decimals=0),
@@ -1472,8 +1583,9 @@ class ExtraService:
             ])
         sections.append(table_section(
             "Posições em aberto — último pregão",
-            ["Termo", "Classe", "Pregão", "OI (contratos)",
-             "Qtd (ações)", "Valor (R$)", "Preço/ação"],
+            ["Termo", "Classe", "Segmento", "Categoria", "Mercado",
+             "Pregão", "OI (contratos)", "Qtd (ações)", "Valor (R$)",
+             "Preço/ação"],
             snap_rows, sortable=True,
             note="A posição a termo em aberto de cada classe da "
                  "companhia no último pregão sincronizado ("
@@ -1505,57 +1617,102 @@ class ExtraService:
             note="Cada pregão sincronizado da posição a termo — o OI, a "
                  "quantidade, o valor financeiro e o preço por ação de "
                  "cada classe. " + db_note))
-        # [WebUI v2.2.1.4] THE EVOLUTION CHART (the user's ask on the
-        # Extra page: "you didnt add charts to show evolution of those
-        # extra") — the company's Σ OI and Σ Valor (R$) per pregão,
-        # straight off the history rows the section above renders.
-        by_date: dict[str, dict[str, float]] = {}
-        for _s, lst in rows_by_sym.items():
-            for r in lst:
-                d = str(r.get("d") or "")[:10]
-                if not d:
-                    continue
-                acc = by_date.setdefault(d, {"oi": 0.0, "val": 0.0})
-                acc["oi"] += (r.get("oi") or 0.0)
-                acc["val"] += (r.get("val") or 0.0)
-        dates = sorted(by_date.keys())
-        if len(dates) >= 2:
-            labels = [_iso2br(d) for d in dates]
-            sections.append({
-                "type": "chart",
-                "title": "Evolução do termo por pregão",
-                "description": (
-                    # [v2.2.1.5] openai 4.3 — the honest COMPOSITION
-                    # disclosure: the series sums the classes with
-                    # records in each session, so its membership can
-                    # change per pregão (a class that leaves the book
-                    # stops contributing — a fall is not necessarily a
-                    # position close).
-                    "Σ das posições das classes com registros em cada "
-                    "pregão; a composição da série pode variar conforme "
-                    "entradas e saídas do livro. A posição a termo da "
-                    "companhia em cada pregão sincronizado "
-                    "(derivatives.db) — Σ contratos em aberto (eixo esq.) "
-                    "e Σ valor financeiro em R$ (eixo dir.) das classes "
-                    "da companhia."),
-                "chart_data": {
-                    "type": "line",
-                    "data": {"labels": labels, "datasets": [
-                        {"label": "Σ OI (contratos)",
-                         "data": [round(by_date[d]["oi"], 0)
-                                  for d in dates],
-                         "borderColor": "#0d9488", "borderWidth": 2,
-                         "pointRadius": 0, "tension": 0.25,
-                         "fill": False, "yAxisID": "y"},
-                        {"label": "Σ Valor (R$)",
-                         "data": [round(by_date[d]["val"], 2)
-                                  for d in dates],
-                         "borderColor": "#f59e0b", "borderWidth": 2,
-                         "pointRadius": 0, "tension": 0.25,
-                         "fill": False, "yAxisID": "y1"},
-                    ]},
-                        },
-            })
+        # [v2.2.1.10] THE USER'S TERM CHARTS (the two uploaded images —
+        # termo.png: Ações (gray, eixo esq.) × Cotação (azul) × PM
+        # (vermelho), ambos no eixo dir.; termo 2.png: Contratos (área
+        # amarela) × Ratio (verde)) — one PAIR per class symbol,
+        # straight off the SAME deduplicated history the Histórico
+        # table renders. The old Σ OI × Σ Valor evolution chart is
+        # retired (its numbers live in the KPIs and the history table;
+        # the user's two charts take its place).
+        for sym in sorted(rows_by_sym):
+            cls = sym[:-1] if sym.endswith("T") else sym
+            hist = sorted(rows_by_sym[sym], key=lambda r: r["d"])
+            if len(hist) < 2:
+                continue
+            dates = [r["d"] for r in hist]
+            spot = spot_by_cls.get(cls) or {}
+            # CHART A — Ações (eixo esq.) × Cotação + PM (eixo dir.)
+            if any(r.get("per") is not None for r in hist):
+                _ds: list[dict[str, Any]] = [{
+                    "label": "Ações (qtd)",
+                    "data": [r.get("qty") for r in hist],
+                    "borderColor": "#a6a6a6", "borderWidth": 1.5,
+                    "pointRadius": 1.5, "tension": 0.25,
+                    "fill": False, "yAxisID": "y",
+                }, {
+                    "label": "PM (R$)",
+                    "data": [r.get("per") for r in hist],
+                    "borderColor": "#c00000", "borderWidth": 2,
+                    "pointRadius": 0, "tension": 0.25,
+                    "fill": False, "yAxisID": "y1",
+                }]
+                # the Cotação line only when cotahist actually owns
+                # the class's closes (a missing source never paints a
+                # flat dead legend entry)
+                if any(d in spot for d in dates):
+                    _ds.append({
+                        "label": "Cotação (R$)",
+                        "data": [spot.get(d) for d in dates],
+                        "borderColor": "#4472c4", "borderWidth": 2,
+                        "pointRadius": 0, "tension": 0.25,
+                        "fill": False, "yAxisID": "y1",
+                    })
+                sections.append({
+                    "type": "chart",
+                    "title": f"{sym} — Ações × Cotação × PM",
+                    "description": (
+                        "A posição a termo da classe em cada pregão "
+                        "sincronizado: a quantidade de ações (CurQty — "
+                        "eixo esq.) contra o preço a termo (PM = FwdPric "
+                        "÷ CurQty) e a cotação à vista da classe "
+                        "(cotahist.db, mercado à vista), ambas no eixo "
+                        "dir. — o vão entre o PM e a cotação é o custo "
+                        "de carregamento embutido no termo."),
+                    "chart_data": {"type": "line",
+                                   "data": {"labels": dates,
+                                            "datasets": _ds}},
+                })
+            # CHART B — Contratos (área) × Ratio (PM ÷ Cotação)
+            ratio: list[float | None] = []
+            for r, d in zip(hist, dates):
+                c = spot.get(d)
+                ratio.append((round(r["per"] / c * 10000.0, 1)
+                              if (r.get("per") is not None and c)
+                              else None))
+            if any(v is not None for v in ratio):
+                sections.append({
+                    "type": "chart",
+                    "title": f"{sym} — Contratos × Ratio",
+                    "description": (
+                        "Os contratos a termo em aberto (OpnIntrst — "
+                        "área amarela, eixo esq.) contra o Ratio do "
+                        "termo — PM ÷ Cotação × 10.000 (10.000 = "
+                        "paridade: o termo custa o mesmo que a vista; "
+                        "acima, o prêmio de carregamento; abaixo, "
+                        "desconto), no eixo dir."),
+                    "chart_data": {"type": "line",
+                        "data": {"labels": dates, "datasets": [
+                            {"label": "Contratos (OI)",
+                             "data": [r.get("oi") for r in hist],
+                             "borderColor": "#e8c33a", "borderWidth": 1.5,
+                             "backgroundColor": "#e8c33a55",
+                             "pointRadius": 0, "tension": 0.25,
+                             "fill": True, "yAxisID": "y"},
+                            {"label": "Ratio (PM ÷ Cotação × 10 mil)",
+                             "data": ratio,
+                             "borderColor": "#15803d", "borderWidth": 2,
+                             "pointRadius": 1.5,
+                             "pointStyle": "triangle", "tension": 0.25,
+                             "fill": False, "yAxisID": "y1"},
+                            {"label": "Paridade (10.000)",
+                             "data": [10000.0] * len(dates),
+                             "borderColor": "#94a3b8", "borderWidth": 1,
+                             "borderDash": [6, 4], "pointRadius": 0,
+                             "fill": False, "yAxisID": "y1",
+                             "hideLegend": True},
+                        ]}},
+                })
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections}
 
