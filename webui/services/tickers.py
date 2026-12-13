@@ -488,6 +488,54 @@ class TickersService:
                         "src": "after_hours"},
     }
 
+    def _extra_catalog_counts(self, conn: Any) -> dict[str, int]:
+        """[v2.2.1.11] THE FIVE CATALOG COUNTS — ONE shared pass
+        (openai's dedup review twin + the user's report: "isnt
+        displaying the correct number of entries after the tab name,
+        its not 0 on those"). The badge must agree with the table the
+        pill opens: the SAME composite GROUP BY (TckrSymb, SgmtNm,
+        MktNm — a ticker listed in two segments keeps BOTH honest
+        listings) and the SAME five-bucket classification both the
+        catalog branch and the source-DB branch (🧮 Termo · 🌙 After
+        Hours) read, so the pill bar never paints 0 on a sub that
+        owns rows.
+        """
+        # only the FIVE catalog subs — the two source-DB counts
+        # (termo · after_hours) are answered by their own DBs
+        # (_extra_src_counts) and must survive this update.
+        counts = {k: 0 for k in self._EXTRA_SUBS
+                  if not self._EXTRA_SUBS[k].get("src")}
+        try:
+            avail = {r[1] for r in conn.execute(
+                "PRAGMA table_info(instruments)").fetchall()}
+            grp_cols = [c for c in ("TckrSymb", "SgmtNm", "MktNm")
+                        if c in avail] or ["TckrSymb"]
+            grp = ", ".join(grp_cols)
+
+            def _bucket_of(c: str, s: str) -> list[str]:
+                hits: list[str] = []
+                for k, m in self._EXTRA_SUBS.items():
+                    if m.get("src"):
+                        continue        # the source-DB subs never ride
+                    ctgy = str(m.get("ctgy") or "").strip().upper()
+                    sgmt = str(m.get("sgmt") or "").strip().upper()
+                    if k == "block_trading":
+                        if (ctgy and ctgy in c) or (sgmt and sgmt in s):
+                            hits.append(k)
+                    elif ctgy and ctgy in c:
+                        hits.append(k)
+                return hits
+            for r in conn.execute(
+                "SELECT SctyCtgyNm, SgmtNm FROM instruments"
+                f" GROUP BY {grp}"
+            ).fetchall():
+                for k in _bucket_of(str(r[0] or "").strip().upper(),
+                                    str(r[1] or "").strip().upper()):
+                    counts[k] += 1
+        except Exception:
+            pass
+        return counts
+
     def extra_section(self, sub: str = "") -> dict[str, Any]:
         """[v2.2.1.0] The 🏷️ Ticker page's Extra family — one subtab per
         non-common category (the user's ask: "make an Extra subtab in
@@ -526,6 +574,13 @@ class TickersService:
         # from their own DBs, and a missing catalog just leaves the
         # Empresa column name-less (the rows still render). The catalog
         # subs keep the fail-closed not_synced read.
+        # [v2.2.1.11] THE FIVE CATALOG COUNTS RIDE THE SRC SUBS TOO
+        # (the user's report on /ticker/extra: "Stock Future 0 ·
+        # Receipts 0 · Rights 0 …" while viewing 🧮 Termo) — the src
+        # branch used to answer only its own two counts, so the five
+        # catalog pills painted 0 on the very bar that owns them; ONE
+        # shared pass now answers all seven (a missing catalog keeps
+        # the fail-open 0 contract).
         if meta.get("src"):
             try:
                 conn = _instruments_connect("instruments", read_only=True)
@@ -535,8 +590,16 @@ class TickersService:
                 name_by_root: dict[str, str] = {}
                 mains_by_root: dict[str, list[str]] = {}
                 cls_vocab: dict[str, dict[str, str]] = {}
+                # [v2.2.1.11] the SOURCE-DB counts answer FIRST and
+                # ALWAYS (they never need the catalog — the user's
+                # "🧮 Termo 0" twin of the five-zero report: a missing
+                # catalog must not zero its own DB's badge); the five
+                # catalog counts ride the shared pass only when the
+                # catalog answers.
+                out["counts"].update(self._extra_src_counts())
                 if conn is not None:
-                    out["counts"].update(self._extra_src_counts())
+                    out["counts"].update(
+                        self._extra_catalog_counts(conn))
                     # [v2.2.1.5] openai 3.1 — the SHARED map builders (the
                     # early block used to re-inline a third copy of the
                     # name/mains logic; drift risk: one copy edited, the
@@ -588,23 +651,6 @@ class TickersService:
             cols = [c for c in want if c in avail] or \
                 ["TckrSymb", "SctyCtgyNm", "SgmtNm", "MktNm"]
 
-            def _bucket_of(c: str, s: str) -> list[str]:
-                """The SAME predicates the company Extra tab rides
-                (extra.py's _classified — block trading rides OR: the
-                user's ask names the category AND the SgmtNm 'Equity
-                Block Trading Lot' case; the other four ride the
-                category match only)."""
-                hits: list[str] = []
-                for k, m in self._EXTRA_SUBS.items():
-                    ctgy = str(m.get("ctgy") or "").strip().upper()
-                    sgmt = str(m.get("sgmt") or "").strip().upper()
-                    if k == "block_trading":
-                        if (ctgy and ctgy in c) or (sgmt and sgmt in s):
-                            hits.append(k)
-                    elif ctgy and ctgy in c:
-                        hits.append(k)
-                return hits
-
             # [v2.2.1.1] THE FIVE COUNTS IN ONE DEDUPLICATED PASS —
             # GROUP BY TckrSymb collapses the full-snapshot catalog's
             # duplicate rows first (the old COUNT(*) read every daily
@@ -616,23 +662,23 @@ class TickersService:
             # segment/market rows keeps BOTH honest listings while
             # identical duplicates still collapse (GROUP BY TckrSymb
             # alone let SQLite pick arbitrary metadata).
-            grp_cols = [c for c in ("TckrSymb", "SgmtNm", "MktNm")
-                        if c in avail] or ["TckrSymb"]
-            grp = ", ".join(grp_cols)
-            counts = {k: 0 for k in self._EXTRA_SUBS}
-            for r in conn.execute(
-                "SELECT SctyCtgyNm, SgmtNm FROM instruments"
-                f" GROUP BY {grp}"
-            ).fetchall():
-                for k in _bucket_of(str(r[0] or "").strip().upper(),
-                                    str(r[1] or "").strip().upper()):
-                    counts[k] += 1
+            # [v2.2.1.11] the pass rides the ONE shared helper
+            # (_extra_catalog_counts) — the same counts the source-DB
+            # subs answer on their own pill bar.
+            out["counts"].update(self._extra_catalog_counts(conn))
             # [WebUI v2.2.1.4] the two SOURCE-DATABASE counts join the
             # pill bar (termo/after_hours never ride the instruments
             # catalog — their own DBs answer; fail-open 0 like every
             # other Extra read).
             out["counts"].update(self._extra_src_counts())
             out["total"] = out["counts"][sub_id]
+
+            # [v2.2.1.2] the row read's own COMPOSITE GROUP KEY (the
+            # same TckrSymb+SgmtNm+MktNm triple the shared counts
+            # helper rides — one deduplicated listing set everywhere).
+            grp_cols = [c for c in ("TckrSymb", "SgmtNm", "MktNm")
+                        if c in avail] or ["TckrSymb"]
+            grp = ", ".join(grp_cols)
 
             # the company-name map — the futures rows carry an EMPTY
             # CrpnNm (the user's "Empresa —" report): every named row of
@@ -953,6 +999,13 @@ class TickersService:
                     # too (the badge and the table must agree: a non-T
                     # drift inside the segment never rides the table,
                     # so it must not inflate the badge either).
+                    # [v2.2.1.11] openai 5 — the fence is the ONE shared
+                    # TERM-SHAPE rule now (_is_termo_symbol: root +
+                    # class digits + T), the SAME shape the table, the
+                    # chart and the company read fence with — a
+                    # malformed drift (PETRAT) never rides any surface.
+                    from webui.services.extra import (
+                        _is_termo_symbol, _norm_root)
                     counts["termo"] = sum(
                         1 for (t,) in conn.execute(
                             "SELECT DISTINCT TckrSymb FROM derivatives"
@@ -960,7 +1013,7 @@ class TickersService:
                             " OR SgmtNm = 'FORWARD') AND RptDt = ?",
                             (row[0],),
                         ).fetchall()
-                        if str(t or "").strip().upper().endswith("T"))
+                        if _is_termo_symbol(str(t or "")))
             except Exception:
                 pass
             finally:
@@ -1024,7 +1077,8 @@ class TickersService:
         or 4 or whatever").
         """
         from skills._colors.vocab import TERMO_COLOR
-        from webui.services.extra import _br_float, _norm_root, _root_color
+        from webui.services.extra import (
+            _br_float, _is_termo_symbol, _norm_root, _root_color)
         out["src_note"] = ("Fonte derivatives.db (B3 API — "
                            "DerivativesOpenPosition, segmento EQUITY "
                            "FORWARD) — a mesma fonte da aba Termo da "
@@ -1043,7 +1097,19 @@ class TickersService:
             if not latest:
                 return
             out["session_br"] = _fmt_date(latest)
-            rows: list[dict[str, Any]] = []
+            # [v2.2.1.11] openai 1/4/5 — THE SHARED DEDUP + THE ONE
+            # T-FENCE: the source table has NO primary key, so a
+            # duplicate (symbol, session) row used to ride the TABLE
+            # raw (while the chart deduped its Σ — the badge counted
+            # DISTINCT symbols and the three surfaces disagreed). ONE
+            # dedup rule now feeds BOTH the table and the chart — the
+            # SAME deterministic winner the company read owns: the
+            # (OI, CurQty, FwdPric) tuple, the largest wins — and the
+            # symbol shape rides the ONE shared validator
+            # (_is_termo_symbol: issuer root + class digits + T), so
+            # a malformed drift (PETRAT) never rides any surface.
+            best: dict[str, tuple[tuple[float, float, float],
+                                  tuple[Any, ...]]] = {}
             for r in conn.execute(
                 "SELECT TckrSymb, RptDt, SgmtNm, OpnIntrst, CurQty, FwdPric"
                 " FROM derivatives"
@@ -1054,17 +1120,19 @@ class TickersService:
                 sym = str(r[0] or "").strip().upper()
                 if not sym:
                     continue
-                # the shape fence — a term symbol is root+class digits+T
-                # (PETR4T); Asst carries the issuer ROOT (PETR). A row
-                # whose symbol doesn't end in T never rides the read.
-                # [v2.2.1.10] openai 6 — the fence is ENFORCED now (the
-                # comment promised it since v2.2.1.4 but the code still
-                # accepted a non-T symbol and painted it with the termo
-                # hue): a non-T drift inside the EQUITY FORWARD /
-                # FORWARD records is not this market's termo and never
-                # rides the table.
-                if not sym.endswith("T"):
+                if not _is_termo_symbol(sym):
                     continue
+                cls = sym[:-1]
+                root = _norm_root(cls)
+                oi = _br_float(r[3]) or 0.0
+                qty = _br_float(r[4]) or 0.0
+                val = _br_float(r[5])
+                rk = (oi, qty, val if val is not None else float("-inf"))
+                cur = best.get(sym)
+                if cur is None or rk > cur[0]:
+                    best[sym] = (rk, r)
+            rows: list[dict[str, Any]] = []
+            for sym, (_rk, r) in best.items():
                 cls = sym[:-1]
                 root = _norm_root(cls)
                 # [v2.2.1.9] the vocabulary columns — the termo's own
@@ -1105,28 +1173,36 @@ class TickersService:
             # termo 2.png kind — Contratos on the left axis, the value
             # on the right): the market-wide Σ per pregão, every class
             # symbol summed. The (session × symbol) dedup rides the
-            # SAME max-OI rule the company read owns (the source table
-            # has no primary key — a duplicate row would double-count
-            # the Σ).
+            # SAME max-(OI, Qtd, Valor) rule the company read AND the
+            # market table above own (the source table has no primary
+            # key — a duplicate row would double-count the Σ; openai
+            # 4: the old (OI, Valor) tie-break could pick a DIFFERENT
+            # source row than the table on a same-OI tie — one rule
+            # everywhere now).
             try:
-                best: dict[tuple[str, str], tuple[float, float]] = {}
+                ev: dict[tuple[str, str],
+                         tuple[tuple[float, float, float],
+                               tuple[float, float]]] = {}
                 for r2 in conn.execute(
-                    "SELECT RptDt, TckrSymb, OpnIntrst, FwdPric"
+                    "SELECT RptDt, TckrSymb, OpnIntrst, CurQty, FwdPric"
                     " FROM derivatives"
                     " WHERE SgmtNm = 'EQUITY FORWARD' OR SgmtNm = 'FORWARD'"
                 ).fetchall():
                     d2 = str(r2[0] or "")[:10]
                     sym2 = str(r2[1] or "").strip().upper()
-                    if not (d2 and sym2 and sym2.endswith("T")):
+                    if not (d2 and sym2 and _is_termo_symbol(sym2)):
                         continue
                     oi2 = _br_float(r2[2]) or 0.0
-                    val2 = _br_float(r2[3]) or 0.0
+                    qty2 = _br_float(r2[3]) or 0.0
+                    val2 = _br_float(r2[4])
+                    rk2 = (oi2, qty2,
+                           val2 if val2 is not None else float("-inf"))
                     k2 = (d2, sym2)
-                    cur2 = best.get(k2)
-                    if cur2 is None or (oi2, val2) > cur2:
-                        best[k2] = (oi2, val2)
+                    cur2 = ev.get(k2)
+                    if cur2 is None or rk2 > cur2[0]:
+                        ev[k2] = (rk2, (oi2, val2 or 0.0))
                 by_date: dict[str, dict[str, float]] = {}
-                for (d2, _s2), (oi2, val2) in best.items():
+                for (d2, _s2), (_rk2, (oi2, val2)) in ev.items():
                     acc2 = by_date.setdefault(d2, {"oi": 0.0, "val": 0.0})
                     acc2["oi"] += oi2
                     acc2["val"] += val2
@@ -1156,7 +1232,8 @@ class TickersService:
                         "sincronizado — Σ contratos em aberto (área "
                         "amarela, eixo esq.) e Σ valor financeiro em R$ "
                         "(eixo dir.), as classes deduplicadas por "
-                        "pregão (o maior OI de cada (símbolo, pregão)).")
+                        "pregão (o maior (OI, qtd, valor) de cada "
+                        "(símbolo, pregão)).")
             except Exception:
                 out.pop("chart", None)
         except Exception:
@@ -1194,7 +1271,15 @@ class TickersService:
             if not latest:
                 return
             out["session_br"] = _fmt_date(latest)
-            rows: list[dict[str, Any]] = []
+            # [v2.2.1.11] THE (symbol × session) DEDUP — the source
+            # table has no primary key, so a duplicate (TckrSymb,
+            # RptDt) row would double-render a symbol while the badge
+            # counts DISTINCT symbols; ONE row per symbol wins (the
+            # largest financial volume, TradQty as the tie-break) so
+            # the badge, the table and the "N registros" header all
+            # read the same set.
+            _best: dict[str, tuple[tuple[float, float],
+                                   tuple[Any, ...]]] = {}
             for r in conn.execute(
                 "SELECT TckrSymb, RptDt, LastPric, OscnPctg, MinPric,"
                 " MaxPric, TradAvrgPric, TradQty, NtlFinVol"
@@ -1209,6 +1294,13 @@ class TickersService:
                 # the share-class fence (ROOT+digits)
                 if not (root and rest.isdigit()):
                     continue
+                _rk = (_br_float(r[8]) or 0.0, _br_float(r[7]) or 0.0)
+                cur = _best.get(t)
+                if cur is None or _rk > cur[0]:
+                    _best[t] = (_rk, r)
+            rows: list[dict[str, Any]] = []
+            for t, (_rk, r) in _best.items():
+                root = _norm_root(t)
                 last = _br_float(r[2])
                 osc = _br_float(r[3])
                 vol = _br_float(r[8])

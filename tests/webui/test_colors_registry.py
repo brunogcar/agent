@@ -1178,3 +1178,21 @@ def test_the_js_family_mirror_matches_python():
     assert m
     shades = json.loads("[" + m.group(1).replace("'", '"') + "]")
     assert shades == FUT_MONTH_SHADES
+
+
+def test_the_market_letters_wear_the_family_hues():
+    """[v2.2.1.11] deepseek 7 — the global D/E/M/Q/T suffix keys and the
+    FAMILY_TICKER_COLORS map are TWO constants that must never drift
+    apart (a future palette edit splitting them would paint one hue on
+    the Busca pane and another on the Extra tables — "one symbol, one
+    color on every surface" is the user's standing rule)."""
+    from skills._colors.vocab import (FAMILY_TICKER_COLORS,
+                                      TICKER_SUFFIX_COLORS)
+    assert TICKER_SUFFIX_COLORS["RIGHTS"] == \
+        FAMILY_TICKER_COLORS["rights"]["base"]
+    assert TICKER_SUFFIX_COLORS["RECEIPT"] == \
+        FAMILY_TICKER_COLORS["receipts"]["base"]
+    assert TICKER_SUFFIX_COLORS["BLOCK"] == \
+        FAMILY_TICKER_COLORS["block_trading"]["base"]
+    assert TICKER_SUFFIX_COLORS["TERMO"] == \
+        FAMILY_TICKER_COLORS["termo"]["base"]

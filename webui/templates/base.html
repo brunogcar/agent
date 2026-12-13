@@ -1018,9 +1018,15 @@ options opening tabs" round):
            Observados &amp; Cadastro into this carteira-scoped tab; the
            header's ⚠️ button opens it. [v2.2.1.8] the emote is ⚠️ now
            (the user's consistency ask — every alerts surface wears the
-           same one, the Painel widget included). #}
+           same one, the Painel widget included).
+           [v2.2.1.11] THE GATE IS GONE (the user's ask: "painel > ⚙️
+           Configurações > ⚠️ Alertas de preço — add to the right side
+           bar config, so we can set or edit from main config as
+           well"): no more data-sp-page="carteira" — the tab rides
+           EVERY page's ⚙️ sidebar (the renderer is the top-level
+           alerts module in app.js now, so the form + the live list
+           answer anywhere, not only on the Carteira). #}
         <button type="button" class="sp-nav-btn" data-sp-sec="alerts"
-                data-sp-page="carteira"
                 role="tab" aria-selected="false" id="sp-tab-alerts"
                 aria-controls="sp-sec-alerts">⚠️<span>Alertas de preço</span></button>
         {# [v2.2.0.12] 🧪 Simular — the what-if simulator retired from the
@@ -1598,9 +1604,9 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <!-- [v2.2.1.10] the load clock + the family pill + the market termo
-       chart + the save generation — one more bump (the building pane,
-       the Busca pill and the Extra chart renderer all changed). -->
-  <script src="/static/js/app.js?v=174"></script>
+  <!-- [v2.2.1.11] the global alerts sidebar module + the honest badge
+       counts + the term fences + the load-clock cleanup + the
+       Brasília month shade — one more bump. -->
+  <script src="/static/js/app.js?v=175"></script>
 </body>
 </html>

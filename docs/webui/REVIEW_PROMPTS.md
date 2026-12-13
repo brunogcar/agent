@@ -2,16 +2,14 @@
 
 # 🗣️ Review Prompts — asking other LLMs to review the WebUI rounds
 
-> **[v2.2.1.10]** The page the user asked for ("as you didnt provide
-> page with instructions with prompt to ask other llms" + "next run,
-> provide prompt to ask other llms to review 2.2.1.6 and 7"): one
-> ready-to-paste prompt per round, plus the reusable template every
-> future round reuses.
+> **[v2.2.1.11]** The newest prompt sits at §0 — one ready-to-paste
+> prompt per round, plus the reusable template every future round
+> reuses.
 >
 > **How to use**: pick the prompt below, paste it into any capable LLM
 > (ChatGPT, Claude, Gemini, DeepSeek, Qwen…), and attach the code —
 > either the whole repo ZIP, or just the two commits' diffs
-> (`git show f65a50d5` + `git show fe8827d0`). The prompt tells the
+> (`git show 72827d53` + the new round's SHA). The prompt tells the
 > reviewer exactly what shipped, where to look, and how to answer.
 >
 > **What comes back** feeds the next round: every finding that the
@@ -21,7 +19,47 @@
 
 ---
 
-## 0 · The v2.2.1.10 review prompt (the round this page ships with)
+## 0 · The v2.2.1.11 review prompt (the round this page ships with)
+
+Copy everything between the lines and paste it with the code attached.
+
+---
+
+Review the WebUI commit titled "WebUI v2.2.1.11 — THE OWN-CLASS FENCES + HONEST BADGES + GLOBAL ALERTS + REVIEW ROUND" (on top of 72827d53 — resolve it by title in brunogcar/agent; paste your SHA when you hand this over). Read the commit message first — it documents the round.
+
+You are an independent senior code reviewer for a Brazilian financial-data WebUI (FastAPI + Jinja2 templates + one vanilla-JS frontend, app.js ~30k lines; Python 3.12; local SQLite data sources — CVM DFP/ITR statements, B3 COTAHIST quotes, B3 API instruments/derivatives/after-hours). The repo is github.com/brunogcar/agent.
+
+WHAT THE ROUND SHIPPED (one user-feedback list + the two external-LLM reviews on v2.2.1.10 — deepseek + openai — closed or verified):
+
+1. THE OWN-CLASS TERM FENCE (the user's rule: "on AXIA3 just display info for AXIA3T for the tables and charts, you added extra charts for non AXIA3 like AXIA7T data"): the company Extra 🧮 Termo page — snapshot table · Histórico · both charts · KPIs — reads ONLY the page's own class symbol (page_ticker + 'T'; AXIA3 → AXIA3T); a sibling class's forward (AXIA7T) is AXIA7's page's data. The capabilities probe matches the read (the tab lights only when the page's own class owns contracts — fail-open on a DB error stays).
+2. THE OWN-TICKER AFTER-HOURS FENCE (the user's rule: "again only the same ticker as the company so no place for AXIA7 in link for AXIA3"): the company Extra 🌙 After Hours page reads ONLY the page's exact ticker — sibling classes (AXIA7), fractions (AXIA3F) and termos (AXIA3T) never ride; the (ticker × session) DEDUP collapses duplicate source rows (the largest NtlFinVol wins); the probe matches the read.
+3. THE BLOCK-TRADING DOUBLE ENTRIES (the user's report: "double entries — AXIA3M twice… might be the same for other extra"): every company-Extra bucket deduplicates by the (TckrSymb, SgmtNm, MktNm) composite — the SAME honest-listing rule the Tickers twin's GROUP BY owns — keeping the NEWEST listing (latest TradgStartDt, XprtnDt tie-break); the table, the Instrumentos KPI and the capabilities count read the same set.
+4. THE F-FREE CHARTS (the user's ask on the Rights/Warrants pages: "no need to add the fraction security F to the chart"): the catalog subtabs' evolution chart (_trades_history_chart) excludes digit+F tickers from the Σ Vol line, the top-3 Último lines AND the session window (the TABLE keeps every row — the fraction stays listed, just never charted).
+5. THE HONEST BADGES (the user's report on /ticker/extra: "Stock Future 0 · Receipts 0 · Rights 0 … Termo 372" while viewing the Termo sub): the SOURCE-DB subs answer the FIVE catalog counts too now (ONE shared _extra_catalog_counts pass — the badge never paints 0 on a sub that owns rows, and the src-DB counts answer even when the catalog is missing); the market-wide 🧮 Termo TABLE rides the same (symbol × session) dedup the chart owns (one row per symbol — the duplicate never double-renders); the badge count == the table; the 🌙 After Hours market table dedupes by symbol (largest volume wins) — badge == table there too.
+6. THE ONE TERM SHAPE (openai 5): _is_termo_symbol — issuer root + share-class digits + terminal T (PETR4T · AXIA3T · TIET11T) — is the ONE validator the company read, the company probe, the market table, the market chart AND the market badge ride (a malformed drift — PETRAT, letters straight to the T — never rides any surface); the market chart's tie-break now reads the SAME (OI, qtd, valor) tuple the company read and the market table own (openai 4 — the old (OI, valor) could pick a different source row on a same-OI tie).
+7. THE GLOBAL ALERTS SIDEBAR (the user's ask: "painel > ⚙️ Configurações > ⚠️ Alertas de preço — add to the right side bar config, so we can set or edit from main config as well"): the ⚠️ Alertas de preço tab rides EVERY page's ⚙️ sidebar (the data-sp-page gate is gone) and its renderer is a TOP-LEVEL module (the form + live list + wiring with their own small helpers — the old trio lived inside the Carteira boot's closure, so the body rendered nowhere else); the Carteira lends its banner-refresh hook (window.__cartRefreshState) when it IS the page under the panel.
+8. THE REVIEW FIXES: openai 2 — RptDt NORMALIZED to the 10-char date on build (the derivatives source can carry '2026-11-28T00:00:00' timestamps which broke the cotahist spot join and the renderer's ISO date axis — the same key now rides the dedup, the join, the KPI and the labels); openai 3 — the Ratio (KPI and chart B) requires STRICTLY POSITIVE sides (PM > 0 AND Cotação > 0 — two negative prices used to answer a positive premium; the Cotação LINE still paints the raw values); openai 6 — the STALE path inspects the kick's bool (a failed thread START keeps serving the stale payload but the note says the rebuild could NOT start — the old note claimed a worker was running); openai 7 — the load clock's abandoned pane clears its WHOLE state (t0 + poll count — the old cleanup kept them, so a revisit reported an inflated ⏱); openai 8 — futMonthShade reads Brasília's clock (Intl timeZone 'America/Sao_Paulo', the exact mirror of vocab.future_month_shade — the browser's zone never owns the shade); deepseek 7 — a pin test keeps TICKER_SUFFIX_COLORS == FAMILY_TICKER_COLORS for D/E/M/Q/T; deepseek 1/2/3/5/8/9 + openai's table verified NO change needed (the peek/TTL/lock/strip/retry contracts were already landed at 72827d53 — deepseek's raw read was stale).
+
+The main surfaces: webui/services/extra.py, webui/services/tickers.py, webui/services/financials.py, webui/routes/api.py, webui/static/js/app.js, webui/templates/base.html, tests/webui/*.
+
+REVIEW FOR (in priority order):
+
+1. The own-class fences — the termo's page_t (tk+'T') vs the SQL's root-based discovery (can a ticker whose page form differs from the book's symbol form — a UNIT page, a BDR — light the tab but read empty?); the after-hours exact-ticker read vs the LIKE-root SQL (performance fine, correctness of the fence); the probes matching their reads (a tab that lights must own rows).
+2. The dedups — the composite listing rule (does a SAME symbol in two genuinely different segments still keep both rows, as documented?); the (ticker × session) after-hours dedup's volume-first winner; the market termo's (oi, qty, valor) tuple vs the company read's — is ONE shared helper the right end state or should they be literally the same function?
+3. The badge/table agreement — the five catalog counts on src subs (the shared _extra_catalog_counts pass runs on EVERY src-sub load now — cost?); the badge == len(rows) contract on all three market surfaces (termo table/chart/badge; after-hours table/badge).
+4. The F-exclusion's edges — the odd-lot shape (digit+F): does any LEGITIMATE family instrument end digit+F and deserve its own chart line? The trades-history window now excludes F-only sessions — right call?
+5. The global alerts module — the top-level trio's small helpers (_alertsApi/_alertsCents/_alertsParseBr) vs the Carteira closure's originals (drift risk: two masks/parsers to keep in sync — should the module own the ONE copy?); the state-refresh bridge (window.__cartRefreshState) when the Carteira is not the page.
+6. Overall search, not just the commit — grep for stragglers (the old root+digit after-hours fence, the bare endswith("T") checks, the carteira-gated alerts button, the local-clock futMonthShade).
+
+The webui suite runs with: .\venv\Scripts\python.exe -m pytest tests/webui -W error (expect 1.554 passed, zero failures — and under TZ=America/Sao_Paulo).
+
+OUTPUT FORMAT — a numbered list; each finding: severity (BLOCKER/HIGH/MED/LOW/NIT), file:line, the problem in 1-3 lines, and the concrete fix. End with: (a) your top-3 picks by impact/effort, (b) a one-line verdict — safe to keep running in production?
+
+Do not restate the code back; only report issues and proposals.
+
+---
+
+## 0b · The v2.2.1.10 review prompt (the previous round)
 
 Copy everything between the lines and paste it with the code attached.
 

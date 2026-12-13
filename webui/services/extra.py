@@ -214,6 +214,26 @@ def _norm_root(ticker: str) -> str:
     return t
 
 
+def _is_termo_symbol(sym: str) -> bool:
+    """[v2.2.1.11] openai 5 — THE ONE TERM-SHAPE VALIDATOR every
+    termo surface rides (the company read · the company probe · the
+    market table · the market badge · the market chart). A termo
+    symbol is ISSUER ROOT + share-class DIGITS + the terminal T
+    (PETR4T · AXIA3T · TIET11T); a bare ``endswith("T")`` let a
+    malformed drift (PETRAT — letters straight to the T) ride the
+    market-wide table and badge while the company read's own
+    root-relative fence rejected it — one shape rule everywhere
+    now."""
+    s = str(sym or "").strip().upper()
+    if not s.endswith("T") or len(s) < 3:
+        return False
+    cls = s[:-1]
+    i = len(cls)
+    while i > 0 and cls[i - 1].isdigit():
+        i -= 1
+    return 0 < i < len(cls) and cls[:i].isalpha()
+
+
 def _row_in_root(r: dict[str, Any], root: str) -> bool:
     """[v2.2.1.1] the issuer-ownership fence (deepseek #7 / openai
     Finding A — "does PETR accidentally own PETRAB1-style foreign
@@ -623,6 +643,29 @@ class ExtraService:
                         buckets[b["id"]].append(r)
                 elif in_ctgy:
                     buckets[b["id"]].append(r)
+        # [v2.2.1.11] THE COMPOSITE DEDUP (the user's report: "double
+        # entries" — AXIA3M twice on the company's 🧊 Block Trading
+        # table, the catalog carrying the same (TckrSymb, SgmtNm,
+        # MktNm) listing on two TradgStartDt rows; "might be the
+        # same for other extra"). ONE row per (TckrSymb, SgmtNm,
+        # MktNm) composite — the SAME honest-listing rule the
+        # Tickers twin's GROUP BY owns — keeping the NEWEST listing
+        # (the latest TradgStartDt, XprtnDt as the tie-break): the
+        # table, the KPI count and the capabilities count all read
+        # the same deduplicated set now.
+        def _listing_rank(r: dict[str, Any]) -> tuple[str, str]:
+            return (str(r.get("TradgStartDt") or "").strip(),
+                    str(r.get("XprtnDt") or "").strip())
+        for b in _EXTRA_BUCKETS:
+            best: dict[tuple[str, str, str], dict[str, Any]] = {}
+            for r in buckets[b["id"]]:
+                k = (str(r.get("TckrSymb") or "").strip().upper(),
+                     str(r.get("SgmtNm") or "").strip().upper(),
+                     str(r.get("MktNm") or "").strip().upper())
+                cur = best.get(k)
+                if cur is None or _listing_rank(r) > _listing_rank(cur):
+                    best[k] = r
+            buckets[b["id"]] = list(best.values())
         # the memo keeps the NEWEST entries (deepseek #4)
         self._scan_memo = dict(list(self._scan_memo.items())[-63:])
         self._scan_memo[root] = (sig, now, self._instruments_mtime(),
@@ -662,15 +705,13 @@ class ExtraService:
             caps[b["id"] + "_count"] = n
             if n:
                 caps["any"] = True
-        # the termo probe — EQUITY FORWARD positions for the root.
-        # [v2.2.1.4] THE TWO-SHAPE FENCE (deepseek's P1, adapted): this
-        # DB's EQUITY FORWARD rows carry the issuer ROOT on Asst
-        # (PETR — verified against the synced data; the OPTIONS rows
-        # carry the class PETR4, but the term probe never reads those).
-        # A NULL/empty Asst still needs a fence though — the probe now
-        # ALSO accepts root+class+T symbols via TckrSymb, mirroring
-        # termo()'s own discovery-then-fence read, so a shape change on
-        # either side of the pair can't silently blank the subtab.
+        # the termo probe — the page's OWN class contract (PETR4T on
+        # the PETR4 page). [v2.2.1.4] the two-shape fence (Asst root
+        # OR TckrSymb LIKE) is now [v2.2.1.11] the exact-class read:
+        # the user's rule — "on AXIA3 just display info for AXIA3T"
+        # — the termo tab lights ONLY when the page's own class
+        # owns contracts (a sibling AXIA7T is AXIA7's page's data,
+        # never this page's empty-table tab).
         root = _root_of(tk)
         try:
             from data_sources.b3.api.catalog import \
@@ -681,8 +722,8 @@ class ExtraService:
                     "SELECT 1 FROM derivatives"
                     " WHERE (SgmtNm = 'EQUITY FORWARD'"
                     " OR SgmtNm = 'FORWARD')"
-                    " AND (Asst = ? OR TckrSymb LIKE ?)"
-                    " LIMIT 1", (root, root + "%")).fetchone()
+                    " AND TckrSymb = ?"
+                    " LIMIT 1", (tk + "T",)).fetchone()
                 caps["termo"] = hit is not None
             finally:
                 try:
@@ -693,32 +734,21 @@ class ExtraService:
             caps["termo"] = True   # unknown — the fail-open read
         if caps["termo"]:
             caps["any"] = True
-        # the after-hours probe — the company's classes in the
-        # post-market session (the SAME ROOT+digits fence the subtab
-        # owns: a termo PETR4T or an option-like drift never lights
-        # the tab alone).
-        # [v2.2.1.4] THE UNBOUNDED FENCE (deepseek P2 #2): the old
-        # probe read DISTINCT symbols with LIMIT 200 BEFORE the
-        # digit-tail fence — a crowded prefix (200+ option-like
-        # PETR… symbols ahead of PETR3/PETR4 in the DISTINCT order)
-        # hid the tab for a company that HAS after-hours trades. The
-        # fence now runs in ONE unbounded pass (the after-hours
-        # universe is a per-ticker handful of rows — the cap bought
-        # nothing).
+        # the after-hours probe — the page's OWN ticker (the user's
+        # rule: "only the same ticker as the company so no place for
+        # AXIA7 in link for AXIA3"): the sibling classes never light
+        # this page's tab alone. A missing DB stays fail-open — the
+        # honest-visibility contract: unknown is never "no data".
         caps["after_hours"] = False
         try:
             from data_sources.b3.api.catalog import \
                 connect as _ah_connect
             conn = _ah_connect("after_hours", read_only=True)
             try:
-                for c in conn.execute(
-                    "SELECT DISTINCT TckrSymb FROM after_hours"
-                    " WHERE TckrSymb LIKE ?",
-                    (root + "%",)).fetchall():
-                    t = str(c[0] or "").strip().upper()
-                    if t.startswith(root) and t[len(root):].isdigit():
-                        caps["after_hours"] = True
-                        break
+                hit = conn.execute(
+                    "SELECT 1 FROM after_hours"
+                    " WHERE TckrSymb = ? LIMIT 1", (tk,)).fetchone()
+                caps["after_hours"] = hit is not None
             finally:
                 try:
                     conn.close()
@@ -1026,8 +1056,24 @@ class ExtraService:
         ("sem histórico sincronizado") vs printed exactly ONE session
         ("apenas um pregão — sem trajetória ainda"); only a real
         2+session history renders lines.
+
+        [v2.2.1.11] THE F-FRACTION NEVER RIDES THE CHART (the user's
+        ask on the Rights/Warrants pages: "no need to add the fraction
+        security F to the chart") — a digit+F ticker (BBDC13F) is the
+        fractional mirror of the family's own lot, not an instrument
+        of its own: the Σ Vol line, the Último lines AND the session
+        window read the non-fraction family only (the TABLE keeps
+        every row — the fraction stays listed, just never charted).
         """
-        syms = [str(r.get("TckrSymb") or "") for r in rows]
+        # the odd-lot shape — a digit immediately before the final F
+        # (the same rule tkFamilyColor's F variant rides)
+        def _is_odd_lot(s: str) -> bool:
+            return (len(s) >= 2 and s[-1] == "F" and s[-2].isdigit())
+        syms = sorted({str(r.get("TckrSymb") or "").strip().upper()
+                       for r in rows
+                       if str(r.get("TckrSymb") or "").strip()
+                       and not _is_odd_lot(
+                           str(r.get("TckrSymb") or "").strip().upper())})
         # [v2.2.1.6] no instruments at all → no chart section (the
         # zero-session note below is a family WITH instruments whose
         # trades history never synced — an empty catalog is a different
@@ -1327,6 +1373,13 @@ class ExtraService:
         preço a termo por ação = FwdPric ÷ CurQty)."""
         tk = (ticker or "").strip().upper()
         root = _root_of(tk)
+        # [v2.2.1.11] THE PAGE'S OWN CLASS (the user's rule: "on AXIA3
+        # just display info for AXIA3T for the tables and charts, you
+        # added extra charts for non AXIA3 like AXIA7T data") — the
+        # whole page (snapshot · history · charts · KPIs) reads the
+        # page's own class symbol only; a sibling class's termo
+        # (AXIA7T) is AXIA7's page's data.
+        page_t = tk + "T" if tk[-1:].isdigit() else None
         kpis: list[dict[str, Any]] = []
         sections: list[dict[str, Any]] = []
         rows_by_sym: dict[str, list[dict[str, Any]]] = {}
@@ -1364,21 +1417,27 @@ class ExtraService:
                         continue
                     if not sym.startswith(root):
                         continue
-                    # [v2.2.1.5] THE T-SHAPE FENCE (openai 3.2 — the
-                    # comment said "a row whose symbol doesn't end in T
-                    # never rides the read" but the code never enforced
-                    # it): a termo symbol is root + share-class digits
-                    # + 'T' (PETR4T). A non-T symbol inside the EQUITY
-                    # FORWARD segment is not this company's forward —
-                    # the advertised contract now holds by construction.
-                    _rest = sym[len(root):]
-                    if not (_rest.endswith("T") and _rest[:-1].isdigit()
-                            and _rest[:-1]):
+                    # [v2.2.1.5] THE T-SHAPE FENCE (openai 3.2) and
+                    # [v2.2.1.11] THE OWN-CLASS FENCE (the user's rule)
+                    # — the one symbol this page owns is the page's
+                    # ticker + T (AXIA3T on the AXIA3 page); a sibling
+                    # class's forward (AXIA7T) never rides the read.
+                    if page_t is None or sym != page_t:
+                        continue
+                    if not _is_termo_symbol(sym):
                         continue
                     qty = _br_float(r[4]) or 0.0
                     val = _br_float(r[5])
                     rows_by_sym.setdefault(sym, []).append({
-                        "sym": sym, "d": str(r[2] or ""),
+                        "sym": sym,
+                        # [v2.2.1.11] openai 2 — RptDt NORMALIZED to the
+                        # 10-char date ON BUILD (the derivatives source
+                        # can carry full timestamps — '2026-11-28T00:00:
+                        # 00' — which broke the cotahist spot join and
+                        # the renderer's ISO date axis): the same
+                        # normalized key now rides the dedup, the spot
+                        # join, the KPI and the chart labels.
+                        "d": str(r[2] or "")[:10],
                         "oi": _br_float(r[3]) or 0.0,
                         "qty": qty,
                         "val": val,
@@ -1424,19 +1483,19 @@ class ExtraService:
         if not rows_by_sym:
             return {"ticker": tk, "status": "ok", "kpis": [
                         kpi("Contratos em aberto", "—",
-                            "Nenhuma posição a termo em aberto para as "
-                            "classes desta companhia na última leitura da "
-                            "fonte. " + db_note)],
+                            "Nenhuma posição a termo em aberto para a "
+                            "classe " + (page_t or tk) + " da página "
+                            "na última leitura da fonte. " + db_note)],
                     "sections": [table_section(
                         "Termo (posições em aberto)",
                         ["Termo", "Classe", "Pregão", "OI (contratos)",
                          "Qtd (ações)", "Valor (R$)", "Preço/ação"],
                         [], sortable=True,
                         note="Nenhum contrato a termo (EQUITY FORWARD) "
-                             "em aberto para esta companhia — o termo de "
-                             "ações é roteado ao Balcão Organizado e a "
-                             "posição aparece aqui quando houver. "
-                             + db_note)]}
+                             "em aberto para a classe " + (page_t or tk)
+                             + " — o termo de ações é roteado ao Balcão "
+                             "Organizado e a posição aparece aqui quando "
+                             "houver. " + db_note)]}
         # the LATEST session per symbol (the snapshot table)
         latest_by_sym = {s: v[0] for s, v in rows_by_sym.items()}
         latest_dates = sorted({r["d"] for r in latest_by_sym.values()},
@@ -1500,11 +1559,15 @@ class ExtraService:
         # [v2.2.1.10] THE RATIO READ (the uploaded termo 2.png's own
         # metric): PM ÷ Cotação of the MAIN symbol's latest session —
         # the termo premium over the spot (100% = paridade).
+        # [v2.2.1.11] openai 3 — STRICTLY POSITIVE INPUTS ONLY (the
+        # old truthiness checks accepted a zero/negative close or PM:
+        # two negative prices answered a POSITIVE premium — a lying
+        # point); a non-positive side answers the honest '—'.
         ratio_txt = "—"
         ratio_tip = ("PM ÷ Cotação do termo principal no último pregão "
                      "(a cotação à vista da classe-objeto lê o cotahist "
                      "do mesmo pregão ou do último anterior).")
-        if main and main.get("per"):
+        if main and main.get("per") and main["per"] > 0:
             _cls = main["sym"][:-1]
             _spot = spot_by_cls.get(_cls) or {}
             _c = _spot.get(main.get("d") or "")
@@ -1513,7 +1576,7 @@ class ExtraService:
                           if main.get("d") and d2 <= main["d"]]
                 if _cands:
                     _c = _spot[max(_cands)]
-            if _c:
+            if _c is not None and _c > 0:
                 ratio_txt = (_fmt_num(main["per"] / _c * 100.0,
                                       decimals=1) + "%")
                 ratio_tip = (
@@ -1522,13 +1585,16 @@ class ExtraService:
                     "termo sobre a vista (100% = paridade; acima, o "
                     "custo de carregamento embutido; abaixo, desconto).")
         kpis = [
+            # [v2.2.1.11] the own-class read — the page's ticker + T is
+            # the one symbol this page owns (1 when trading, 0 never
+            # renders — the empty state answers instead).
             kpi("Termos em aberto", str(len(latest_by_sym)),
-                "Quantas classes da companhia têm contratos a termo em "
-                "aberto no último pregão da fonte (" + _iso2br(latest)
-                + ")."),
+                "A classe da página (" + (page_t or tk) + ") tem "
+                "contratos a termo em aberto no último pregão da fonte ("
+                + _iso2br(latest) + ")."),
             kpi("Contratos em aberto", _fmt_num(tot_oi, decimals=0),
-                "Σ OpnIntrst das classes da companhia no último pregão "
-                "(" + _iso2br(latest) + ")."),
+                "Σ OpnIntrst da classe da página (" + (page_t or tk)
+                + ") no último pregão (" + _iso2br(latest) + ")."),
             kpi("Valor financeiro", _fmt_num(tot_val, decimals=2),
                 "Σ FwdPric (o valor financeiro das posições a termo em "
                 "aberto, em R$) no último pregão."),
@@ -1587,9 +1653,9 @@ class ExtraService:
              "Pregão", "OI (contratos)", "Qtd (ações)", "Valor (R$)",
              "Preço/ação"],
             snap_rows, sortable=True,
-            note="A posição a termo em aberto de cada classe da "
-                 "companhia no último pregão sincronizado ("
-                 + _iso2br(latest) + "). " + db_note))
+            note="A posição a termo em aberto da classe da página ("
+            + (page_t or tk) + ") no último pregão sincronizado ("
+            + _iso2br(latest) + "). " + db_note))
         # the HISTORY — every (symbol × session), newest first
         hist_rows: list[list[Any]] = []
         for sym in sorted(rows_by_sym):
@@ -1674,11 +1740,17 @@ class ExtraService:
                                             "datasets": _ds}},
                 })
             # CHART B — Contratos (área) × Ratio (PM ÷ Cotação)
+            # [v2.2.1.11] openai 3 — the Ratio rides STRICTLY POSITIVE
+            # sides only (PM > 0 AND Cotação > 0 — two negative prices
+            # used to answer a positive Ratio, a lying point); any
+            # non-positive session answers None (a gap in the line).
             ratio: list[float | None] = []
             for r, d in zip(hist, dates):
                 c = spot.get(d)
-                ratio.append((round(r["per"] / c * 10000.0, 1)
-                              if (r.get("per") is not None and c)
+                per = r.get("per")
+                ratio.append((round(per / c * 10000.0, 1)
+                              if (per is not None and per > 0
+                                  and c is not None and c > 0)
                               else None))
             if any(v is not None for v in ratio):
                 sections.append({
@@ -1750,11 +1822,14 @@ class ExtraService:
                     (root + "%",),
                 ).fetchall():
                     t = str(r[0] or "").strip().upper()
-                    # the fence — only the company's own SHARE classes
-                    # (ROOT+digits): a termo PETR4T or a foreign root's
-                    # drift never rides the read.
-                    if not (t.startswith(root)
-                            and t[len(root):].isdigit()):
+                    # [v2.2.1.11] THE OWN-TICKER FENCE (the user's
+                    # rule: "again only the same ticker as the company
+                    # so no place for AXIA7 in link for AXIA3") — the
+                    # page reads ITS OWN ticker's after-market prints;
+                    # a sibling class (AXIA7) is AXIA7's page's data,
+                    # and a fraction (AXIA3F) or a termo (AXIA3T) never
+                    # rides either.
+                    if t != tk:
                         continue
                     rows.append({
                         "tk": t, "d": str(r[1] or ""),
@@ -1774,33 +1849,48 @@ class ExtraService:
                     conn.close()
                 except Exception:
                     pass
+        # [v2.2.1.11] THE (ticker × session) DEDUP — the source table
+        # has no primary key, so a duplicate (TckrSymb, RptDt) row
+        # would double-render a session; ONE row per session wins, the
+        # largest financial volume first (NtlFinVol, TradQty as the
+        # tie-break — the same deterministic-winner contract the termo
+        # read's (oi, qty, valor) rule owns).
+        _best: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            cur = _best.get(r["d"])
+            if cur is None or ((r["vol"] or 0.0), (r["qty"] or 0.0)) \
+                    > ((cur["vol"] or 0.0), (cur["qty"] or 0.0)):
+                _best[r["d"]] = r
+        rows = sorted(_best.values(), key=lambda r: r["d"], reverse=True)
         if not rows:
             return {"ticker": tk, "status": "ok", "kpis": [
                         kpi("Negócios pós-pregão", "—",
-                            "Nenhum negócio no after-market para as "
-                            "classes desta companhia. " + db_note)],
+                            "Nenhum negócio no after-market para "
+                            + tk + ". " + db_note)],
                     "sections": [table_section(
                         "After Hours (negócios pós-pregão)",
                         ["Ticker", "Pregão", "Último", "Osc.", "Mín",
                          "Máx", "Preço médio", "Qtd", "Vol. (R$)"],
                         [], sortable=True,
                         note="Nenhum negócio da sessão pós-pregão para "
-                             "esta companhia — o after-market é um "
-                             "leilão de baixa liquidez; a maioria dos "
-                             "tickers não negocia. " + db_note)]}
+                             + tk + " — o after-market é um leilão de "
+                             "baixa liquidez; a maioria dos tickers não "
+                             "negocia. " + db_note)]}
         latest = rows[0]["d"]
         latest_rows = [r for r in rows if r["d"] == latest]
         latest_tks = {r["tk"] for r in latest_rows}
         latest_vol = sum((r["vol"] or 0.0) for r in latest_rows)
         kpis = [
             kpi("Tickers no after-market", str(len(latest_tks)),
-                "Quantas classes da companhia negociaram na sessão "
-                "pós-pregão de " + _iso2br(latest) + "."),
+                "O ticker da página (" + tk + ") negociou na sessão "
+                "pós-pregão de " + _iso2br(latest) + " (a leitura é do "
+                "próprio ticker — as demais classes da companhia são "
+                "as páginas delas)."),
             kpi("Pregão mais recente", _iso2br(latest),
                 "A última sessão pós-pregão sincronizada da fonte "
                 "(RptDt)."),
             kpi("Volume pós-pregão", _fmt_num(latest_vol, decimals=2),
-                "Σ NtlFinVol das classes da companhia na sessão de "
+                "Σ NtlFinVol de " + tk + " na sessão de "
                 + _iso2br(latest) + " (o valor financeiro do "
                 "after-market)."),
         ]
@@ -1838,7 +1928,8 @@ class ExtraService:
             ["Ticker", "Pregão", "Último", "Osc.", "Mín", "Máx",
              "Preço médio", "Qtd", "Vol. (R$)"],
             trows, sortable=True,
-            note="Cada negócio after-market das classes da companhia — "
+            note="Cada negócio after-market do ticker da página ("
+                 + tk + ") — "
                  "o leilão de fechamento e a sessão pós-pregão (as "
                  "operações de fechamento de posição e ajuste que o "
                  "usuário nomeou). " + db_note))
@@ -1886,9 +1977,10 @@ class ExtraService:
                 "type": "chart",
                 "title": "Evolução do after-market por sessão",
                 "description": (
-                    "A sessão pós-pregão da companhia em cada pregão "
+                    "A sessão pós-pregão do ticker da página ("
+                    + tk + ") em cada pregão "
                     "sincronizado (after_hours.db) — Σ Vol. R$ (eixo "
-                    "esq.) e o Último da classe mais constante (eixo "
+                    "esq.) e o Último do próprio ticker (eixo "
                     "dir.). Linhas quebradas = sem negócio na sessão."),
                 "chart_data": {
                     "type": "line",

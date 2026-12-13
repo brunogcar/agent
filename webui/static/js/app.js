@@ -252,8 +252,32 @@ var TK_FAMILY_COLORS = {
 var FUT_MONTH_CODES = 'FGHJKMNQUVXZ';
 var FUT_MONTH_SHADES = ['#9a3412', '#c2410c', '#ea580c', '#f97316'];
 var _FUT_SHAPE_RE = /^[A-Z]{3,6}[A-Z][FGHJKMNQUVXZ]\d{2}$/;
+// [v2.2.1.11] openai 8 — BRASÍLIA'S CLOCK (the market's own), the
+// EXACT mirror of vocab.future_month_shade (which reads
+// America/Sao_Paulo): the browser's local timezone used to own the
+// "current month", so a user in another zone saw a different shade
+// for the same instrument around a month boundary. The Intl read
+// answers (year, month 1-12) in São Paulo's timezone; any engine
+// without Intl.DateTimeFormat degrades to the local clock (the old
+// behavior — never a crash over a color).
+function _spNowMonth() {
+  try {
+    var parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric', month: 'numeric'
+    }).formatToParts(new Date());
+    var y = 0, m = 0;
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].type === 'year') y = parseInt(parts[i].value, 10);
+      if (parts[i].type === 'month') m = parseInt(parts[i].value, 10);
+    }
+    if (y > 0 && m > 0) return [y, m];
+  } catch (e) { /* fall through to the local clock */ }
+  var d = new Date();
+  return [d.getFullYear(), d.getMonth() + 1];
+}
 // the month-shade ramp (the stock futures' own rule — d = the
-// future's month vs the CURRENT month on the user's clock, d 0→3+
+// future's month vs the CURRENT month on Brasília's clock, d 0→3+
 // dark→light; mirrors future_month_shade in vocab.py).
 function futMonthShade(ticker) {
   var t = String(ticker == null ? '' : ticker).trim().toUpperCase();
@@ -262,8 +286,8 @@ function futMonthShade(ticker) {
   if (mi < 0) return null;
   var yy = parseInt(t.slice(-2), 10);
   if (isNaN(yy)) return null;
-  var now = new Date();
-  var d = ((2000 + yy) * 12 + mi + 1) - (now.getFullYear() * 12 + now.getMonth() + 1);
+  var now = _spNowMonth();
+  var d = ((2000 + yy) * 12 + mi + 1) - (now[0] * 12 + now[1]);
   if (d < 0) d = 0;
   return FUT_MONTH_SHADES[Math.min(d, FUT_MONTH_SHADES.length - 1)];
 }
@@ -2323,7 +2347,17 @@ function finBuildPoll(tab, ticker, view, onReady) {
   clearTimeout(_finBuildTimers[key]);
   _finBuildTimers[key] = setTimeout(function() {
     if (!document.body.contains(tab)) {
+      // [v2.2.1.11] openai 7 — THE ABANDONED PANE CLEARS ITS WHOLE
+      // CLOCK STATE (the old cleanup stopped the timer but kept the
+      // t0 stamp and the poll count): a later visit to the same
+      // (ticker, view) reused the abandoned pane's timestamp and
+      // reported an inflated ⏱ — and resumed at the old poll count.
+      // A fresh visit re-stamps t0 on its own first fetch (the
+      // honest whole-walk clock).
       clearTimeout(_finBuildTimers[key]);
+      delete _finBuildTimers[key];
+      delete _finBuildT0[key];
+      delete _finBuildPolls[key];
       return;
     }
     finFetchOverview(ticker, view, tab, onReady);
@@ -17828,6 +17862,185 @@ var CART_VIEW_SLUGS = { positions: 'posicoes', txs: 'transacoes', caixa: 'caixa'
 // diario subtab pre-armed (st.perfTab).
 var CART_SUBVIEW_SLUGS = { diario: 'diario' };
 
+// ═══ [v2.2.1.11] ⚠️ ALERTAS DE PREÇO — the GLOBAL sidebar section ════════
+// The user's ask: "painel > ⚙️ Configurações > ⚠️ Alertas de preço —
+// add to the right side bar config, so we can set or edit from main
+// config as well". The section was Carteira-only (data-sp-page) and
+// its renderer lived INSIDE initCarteiraPage's closure — the body
+// rendered nowhere else. The trio (form + live list + wiring) now
+// lives at TOP LEVEL with its own small helpers, so EVERY page's ⚙️
+// sidebar renders and edits the same alerts store (the account
+// banner still repaints through window.__cartRefreshState when the
+// Carteira IS the page under the panel).
+function _alertsById(id) { return document.getElementById(id); }
+function _alertsApi(method, path, body) {
+  // the portfolio API wrapper's top-level twin (the alerts store
+  // lives under /api/webui/portfolio) — same non-JSON degrade.
+  return fetch('/api/webui/portfolio' + path, {
+    method: method,
+    headers: body !== undefined
+      ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  }).then(function(r) {
+    return r.text().then(function(txt) {
+      var j = null;
+      try { j = JSON.parse(txt); } catch (e) { /* not JSON */ }
+      return { ok: r.ok, j: j };
+    });
+  });
+}
+function _alertsParseBr(v) {
+  // parseBr's top-level twin — "12,34" → 12.34; "3.65" (US decimal)
+  // → 3.65; "1.234" (PT-BR thousands) → 1234.
+  var raw = String(v === null || v === undefined ? '' : v).trim();
+  if (raw.indexOf(',') < 0 && /^\d+\.\d+$/.test(raw) &&
+      !/^\d{1,3}\.\d{3}$/.test(raw)) {
+    var dn = parseFloat(raw);
+    return isNaN(dn) ? null : dn;
+  }
+  var s = raw.replace(/\./g, '').replace(',', '.');
+  var n = parseFloat(s);
+  return isNaN(n) ? null : n;
+}
+function _alertsCents(el) {
+  // brCents' top-level twin (no hints) — the POS-style money mask:
+  // digits fill from the cents (1·2·3·4 → 0,01 → 0,12 → 1,23 → 12,34);
+  // a typed ','/ '.' switches to explicit decimals; deleting the
+  // comma returns to the cents-fill mode.
+  function fmt(n) {
+    var s = String(Math.round(n)).padStart(3, '0');
+    return s.slice(0, -2) + ',' + s.slice(-2);
+  }
+  el.addEventListener('keydown', function(e) {
+    if (e.key === ',' || e.key === '.') {
+      e.preventDefault();
+      if (!el._explicit) {
+        el._explicit = true;
+        if (!el.value.replace(/\D/g, '')) el.value = '0,';
+      }
+    }
+  });
+  el.addEventListener('input', function() {
+    var v = el.value;
+    if (el._explicit) {
+      if (v.indexOf(',') < 0) {
+        el._explicit = false;
+        var back = v.replace(/\D/g, '').slice(0, 11);
+        el.value = back === '' ? '' : fmt(parseInt(back, 10));
+      } else {
+        var parts = v.split(',');
+        el.value = parts[0].replace(/\D/g, '') + ',' +
+                   (parts[1] || '').replace(/\D/g, '').slice(0, 4);
+      }
+    } else {
+      var dd = v.replace(/\D/g, '').slice(0, 11);
+      el.value = dd === '' ? '' : fmt(parseInt(dd, 10));
+    }
+  });
+}
+function loadAlertsManage() {
+  var box = _alertsById('cart-alert-list');
+  if (!box) return;
+  _alertsApi('GET', '/alerts').then(function(res) {
+    if (!res.ok || !res.j || !res.j.ok) {
+      box.innerHTML = '<p class="cart-muted">' +
+        esc((res.j && (res.j._error || res.j.quotes_note)) || 'Erro') + '</p>';
+      return;
+    }
+    var alerts = res.j.alerts || [];
+    if (!alerts.length) {
+      box.innerHTML = '<p class="cart-muted">Nenhum alerta — crie o primeiro ' +
+        'acima (ex: PETR4 acima de 40).</p>';
+      return;
+    }
+    box.innerHTML = '<div class="cart-table-wrap"><table class="val-table">' +
+      '<thead><tr><th>Ticker</th><th>Condição</th><th class="th-num">Limite</th>' +
+      '<th class="th-num">Cotação</th><th>Estado</th><th></th></tr></thead><tbody>' +
+      alerts.map(function(a) {
+        var state = a.triggered === true
+          ? '<span class="val-pos">⚠️ disparado</span>'
+          : (a.triggered === false
+              ? '<span class="val-zero">aguardando</span>'
+              : '<span class="muted">sem cotação</span>');
+        return '<tr><td class="cart-tk">' + esc(a.ticker) + '</td>' +
+          '<td>' + (a.op === 'above' ? 'acima de' : 'abaixo de') + '</td>' +
+          '<td class="val-val">' + esc(a.price_br || '—') + '</td>' +
+          '<td class="val-val">' + esc(a.current || '—') +
+            (a.quote_date ? ' <span class="muted">(' + esc(fmtDate(a.quote_date)) + ')</span>' : '') + '</td>' +
+          '<td>' + state + '</td>' +
+          '<td class="cart-actions"><button class="cart-icon-btn" data-dal="' + esc(a.id) +
+            '" title="🗑️ Remover alerta">🗑️</button></td></tr>';
+      }).join('') + '</tbody></table></div>';
+    box.querySelectorAll('[data-dal]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        _alertsApi('DELETE', '/alerts/' + b.getAttribute('data-dal'))
+          .then(function() {
+            if (typeof window.__cartRefreshState === 'function')
+              window.__cartRefreshState();
+            loadAlertsManage();
+          });
+      });
+    });
+  });
+}
+function wireAlertsManage() {
+  var addBtn = _alertsById('cart-alert-add');
+  if (!addBtn) return;
+  var priceEl = _alertsById('cart-alert-price');
+  _alertsCents(priceEl);
+  function doAddAlert() {
+    var tk = (_alertsById('cart-alert-ticker').value || '').trim().toUpperCase();
+    var price = _alertsParseBr(priceEl.value);
+    _alertsApi('POST', '/alerts', {
+      ticker: tk, op: _alertsById('cart-alert-op').value, price: price,
+    }).then(function(res) {
+      // [v2.2.0.13] openai P1 — THE MESSAGE TARGET IS THE ALERTS'
+      // OWN (cart-alerts-msg): both the error and the clear ride the
+      // section the user is looking at now.
+      var msgEl = _alertsById('cart-alerts-msg');
+      if (!res.ok) {
+        if (msgEl) msgEl.textContent =
+          (res.j && res.j.errors && (res.j.errors.ticker ||
+                                     res.j.errors.price)) || 'Alerta inválido.';
+        return;
+      }
+      if (msgEl) msgEl.textContent = '';
+      _alertsById('cart-alert-ticker').value = '';
+      priceEl.value = '';
+      if (typeof window.__cartRefreshState === 'function')
+        window.__cartRefreshState();
+      loadAlertsManage();
+    });
+  }
+  addBtn.addEventListener('click', doAddAlert);
+  _alertsById('cart-alert-ticker').addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') { e.preventDefault(); doAddAlert(); }
+  });
+}
+function renderAlertsSection() {
+  var box = _alertsById('cart-alerts-body');
+  if (!box) return;
+  box.innerHTML =
+    '<p class="cart-muted">💡 Aviso quando a cotação cruza o limite — ' +
+    'aparece no topo da página da conta (e aqui, com a cotação atual).</p>' +
+    '<div class="cart-watch-add">' +
+    '<input type="text" id="cart-alert-ticker" maxlength="8" placeholder="PETR4" ' +
+    'style="text-transform: uppercase;" aria-label="Ticker do alerta">' +
+    '<select id="cart-alert-op" class="cart-select" aria-label="Condição">' +
+      '<option value="above">acima de</option>' +
+      '<option value="below">abaixo de</option></select>' +
+    '<input type="text" id="cart-alert-price" inputmode="decimal" placeholder="0,00" ' +
+      'aria-label="Preço" style="max-width: 110px;">' +
+    '<button class="cart-btn" id="cart-alert-add">➕ Criar</button></div>' +
+    '<div id="cart-alert-list"></div>';
+  loadAlertsManage();
+  wireAlertsManage();
+}
+// [v2.2.0.12] the panel bridge — TOP-LEVEL now (every page's
+// ensureSection('alerts') reaches it; the Carteira's own banner
+// repaint rides window.__cartRefreshState).
+window.__cartAlertsRender = renderAlertsSection;
+
 function initCarteiraPage() {
   var root = document.getElementById('carteira-root');
   if (!root || root._booted) return;
@@ -26432,37 +26645,17 @@ function loadAlloc() {
     st.watchColsCfg = null;
   };
 
-  // ── [v2.2.0.12] 🔔 ALERTAS DE PREÇO — its own panel section ──────────
-  // The user's ask: "🔔 Alertas de preço remove from inside the config
-  // and add to carteira top right buttons, but clicking it will open on
-  // right side bar" — the form + the live list render into
-  // #cart-alerts-body (the sp-sec-alerts section), reached by the
-  // header's 🔔 Alertas de preço button and the rail's own tab; the
-  // exact v1.22.3 form/list/wiring the section owned inside 🔎
-  // Observados & Cadastro, promoted to its own surface. ──
-  function renderAlertsSection() {
-    var box = $('cart-alerts-body');
-    if (!box) return;
-    box.innerHTML =
-      '<p class="cart-muted">💡 Aviso quando a cotação cruza o limite — ' +
-      'aparece no topo da página da conta (e aqui, com a cotação atual).</p>' +
-      '<div class="cart-watch-add">' +
-      '<input type="text" id="cart-alert-ticker" maxlength="8" placeholder="PETR4" ' +
-      'style="text-transform: uppercase;" aria-label="Ticker do alerta">' +
-      '<select id="cart-alert-op" class="cart-select" aria-label="Condição">' +
-        '<option value="above">acima de</option>' +
-        '<option value="below">abaixo de</option></select>' +
-      '<input type="text" id="cart-alert-price" inputmode="decimal" placeholder="0,00" ' +
-        'aria-label="Preço" style="max-width: 110px;">' +
-      '<button class="cart-btn" id="cart-alert-add">➕ Criar</button></div>' +
-      '<div id="cart-alert-list"></div>';
-    loadAlertsManage();
-    wireAlertsManage();
-  }
-  // [v2.2.0.12] THE PANEL BRIDGES (the window.__cartManageRender
-  // pattern): the panel's ensureSection reaches these closure-private
-  // renderers through globals.
-  window.__cartAlertsRender = renderAlertsSection;
+  // ── [v2.2.0.12 → v2.2.1.11] 🔔 ALERTAS DE PREÇO — GLOBAL PANEL SECTION ──
+  // The alerts form + live list now live at TOP LEVEL (the user's
+  // ask: "add to the right side bar config, so we can set or edit
+  // from main config as well" — the ⚠️ Alertas de preço tab answers
+  // on EVERY page's ⚙️ sidebar, not only the Carteira's). The section
+  // itself renders through the GLOBAL module defined just before
+  // initCarteiraPage (window.__cartAlertsRender reaches it from any
+  // page); what stays HERE is the carteira-only refresh hook — an
+  // alert add/delete repaints the account banner (loadState) when
+  // the Carteira is the page under the panel.
+  window.__cartRefreshState = function() { loadState(); };
   window.__cartSimRender = renderSimSection;
   // [v2.2.0.13] THE INVALIDATION TWIN (openai P2's other half) — the
   // panel's own lifecycle calls this when the user LEAVES the sim
@@ -26474,85 +26667,11 @@ function loadAlloc() {
     _simScopeStr = '';
   };
 
-  // ── [v1.22.3] Gerenciar: the alerts section ────────────────────────────
-  function loadAlertsManage() {
-    var box = $('cart-alert-list');
-    if (!box) return;
-    api('GET', '/alerts').then(function(res) {
-      if (!res.ok || !res.j || !res.j.ok) {
-        box.innerHTML = '<p class="cart-muted">' +
-          esc((res.j && (res.j._error || res.j.quotes_note)) || 'Erro') + '</p>';
-        return;
-      }
-      var alerts = res.j.alerts || [];
-      if (!alerts.length) {
-        box.innerHTML = '<p class="cart-muted">Nenhum alerta — crie o primeiro ' +
-          'acima (ex: PETR4 acima de 40).</p>';
-        return;
-      }
-      box.innerHTML = '<div class="cart-table-wrap"><table class="val-table">' +
-        '<thead><tr><th>Ticker</th><th>Condição</th><th class="th-num">Limite</th>' +
-        '<th class="th-num">Cotação</th><th>Estado</th><th></th></tr></thead><tbody>' +
-        alerts.map(function(a) {
-          var state = a.triggered === true
-            ? '<span class="val-pos">⚠️ disparado</span>'
-            : (a.triggered === false
-                ? '<span class="val-zero">aguardando</span>'
-                : '<span class="muted">sem cotação</span>');
-          return '<tr><td class="cart-tk">' + esc(a.ticker) + '</td>' +
-            '<td>' + (a.op === 'above' ? 'acima de' : 'abaixo de') + '</td>' +
-            '<td class="val-val">' + esc(a.price_br || '—') + '</td>' +
-            '<td class="val-val">' + esc(a.current || '—') +
-              (a.quote_date ? ' <span class="muted">(' + esc(fmtDate(a.quote_date)) + ')</span>' : '') + '</td>' +
-            '<td>' + state + '</td>' +
-            '<td class="cart-actions"><button class="cart-icon-btn" data-dal="' + esc(a.id) +
-              '" title="🗑️ Remover alerta">🗑️</button></td></tr>';
-        }).join('') + '</tbody></table></div>';
-      box.querySelectorAll('[data-dal]').forEach(function(b) {
-        b.addEventListener('click', function() {
-          api('DELETE', '/alerts/' + b.getAttribute('data-dal'))
-            .then(function() { loadState(); loadAlertsManage(); });
-        });
-      });
-    });
-  }
-
-  function wireAlertsManage() {
-    var addBtn = $('cart-alert-add');
-    if (!addBtn) return;
-    var priceEl = $('cart-alert-price');
-    brCents(priceEl);
-    function doAddAlert() {
-      var tk = ($('cart-alert-ticker').value || '').trim().toUpperCase();
-      var price = parseBr(priceEl.value);
-      api('POST', '/alerts', {
-        ticker: tk, op: $('cart-alert-op').value, price: price,
-      }).then(function(res) {
-        // [v2.2.0.13] openai P1 (the v2.2.0.12 review) — THE MESSAGE
-        // TARGET IS THE ALERTS' OWN (cart-alerts-msg): the old writes
-        // landed on cart-manage-msg (the 🔎 Assets section's element)
-        // — an invalid alert answered INVISIBLY, its error painted
-        // inside a hidden section. Both the error and the clear ride
-        // the section the user is looking at now.
-        var msgEl = $('cart-alerts-msg');
-        if (!res.ok) {
-          if (msgEl) msgEl.textContent =
-            (res.j && res.j.errors && (res.j.errors.ticker ||
-                                       res.j.errors.price)) || 'Alerta inválido.';
-          return;
-        }
-        if (msgEl) msgEl.textContent = '';
-        $('cart-alert-ticker').value = '';
-        priceEl.value = '';
-        loadState();
-        loadAlertsManage();
-      });
-    }
-    addBtn.addEventListener('click', doAddAlert);
-    $('cart-alert-ticker').addEventListener('keydown', function(e) {
-      if (e.key === 'Enter') { e.preventDefault(); doAddAlert(); }
-    });
-  }
+  // ── [v1.22.3 → v2.2.1.11] the alerts list/wiring moved to the
+  // GLOBAL module before initCarteiraPage (loadAlertsManage /
+  // wireAlertsManage were closure-private to the Carteira boot, so
+  // the panel section went blank on every other page — the user's
+  // ask put the config on every page's sidebar).
 
   // ── [v1.22.3] Gerenciar: export / restore the store ───────────────────
   function wireBackupManage() {

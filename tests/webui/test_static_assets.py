@@ -220,7 +220,7 @@ def test_css_and_asset_versions():
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
     # [v2.2.1.8] v=169 (JS) · v=172 (CSS) — the TAB-BAR-RETIRE +
     # CART-PILL-UNIFY + SCOPED-RISCO round.
-    assert "app.js?v=174" in _BASE
+    assert "app.js?v=175" in _BASE
     assert "app.css?v=174" in _BASE
     assert "v1.28.4" in _BASE
 
@@ -367,7 +367,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=174" in base and "app.css?v=174" in base
+    assert "app.js?v=175" in base and "app.css?v=174" in base
     assert "v1.28.6" in base
 
 
@@ -762,7 +762,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=174" in base and "app.css?v=174" in base
+    assert "app.js?v=175" in base and "app.css?v=174" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1308,7 +1308,7 @@ def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.3] css rides v=167
     assert "app.css?v=174" in base
-    assert "app.js?v=174" in base
+    assert "app.js?v=175" in base
     assert "?v=102" not in base
 
 
@@ -1939,7 +1939,7 @@ def test_v220_the_cache_bust_bump():
     base = _BASE
     # [v2.2.1.3] css rides v=167
     assert 'app.css?v=174' in base
-    assert 'app.js?v=174' in base
+    assert 'app.js?v=175' in base
 
 
 
@@ -2969,15 +2969,20 @@ class TestV22012PanelSections:
         assert 'id="sp-tab-sim"' in self.BASE
         assert 'id="sp-sec-sim"' in self.BASE
         assert 'data-sp-sec="sim"' in self.BASE
-        # both carteira-scoped (the rail buttons hide elsewhere)
+        # [v2.2.1.11] alerts ride EVERY page's rail now (no data-sp-page
+        # twin — the user's ask put the config on the main sidebar);
+        # only 🧪 Simular stays carteira-scoped
         assert 'data-sp-sec="alerts"\n                data-sp-page="carteira"' \
-            in self.BASE
+            not in self.BASE
         assert 'data-sp-sec="sim"\n                data-sp-page="carteira"' \
             in self.BASE
-        # the bodies render through the carteira boot's own bridges
+        # the alerts body renders through the TOP-LEVEL module (the
+        # carteira boot only lends its state-refresh hook)
         assert "window.__cartAlertsRender = renderAlertsSection;" \
             in self.JS
         assert "window.__cartSimRender = renderSimSection;" in self.JS
+        assert "window.__cartRefreshState = function() { loadState(); };" \
+            in self.JS
         assert "if (sec === 'alerts' && typeof window.__cartAlertsRender === 'function')" \
             in self.JS
         assert "if (sec === 'sim' && typeof window.__cartSimRender === 'function')" \
@@ -2988,11 +2993,13 @@ class TestV22012PanelSections:
         🔎 Observados & Cadastro body) — renderAlertsSection owns them
         (the #cart-alerts-body section element)."""
         manage = self.JS[self.JS.index("function renderManage() {"):
-                         self.JS.index("function renderAlertsSection() {")]
+                         self.JS.index(
+                             "window.__cartRefreshState = function() {")]
         assert "<h4>🔔 Alertas de preço</h4>" not in manage
         assert "loadAlertsManage();" not in manage
         alerts = self.JS[self.JS.index("function renderAlertsSection() {"):
-                         self.JS.index("// ── [v1.22.3] Gerenciar: the alerts section")]
+                         self.JS.index(
+                             "window.__cartAlertsRender = renderAlertsSection;")]
         assert 'id="cart-alert-ticker"' in alerts
         assert "loadAlertsManage();" in alerts
         assert "wireAlertsManage();" in alerts
@@ -3479,9 +3486,11 @@ class TestV22013UserRound:
         element), never the assets section's cart-manage-msg."""
         wire = self.JS.split("function wireAlertsManage() {")[1] \
                     .split("addBtn.addEventListener")[0]
-        assert "var msgEl = $('cart-alerts-msg');" in wire
+        # [v2.2.1.11] the trio lives at TOP LEVEL now — the ids read
+        # _alertsById (the module's own $ twin)
+        assert "var msgEl = _alertsById('cart-alerts-msg');" in wire
         # the old target is only NAMED in the explanatory comment —
-        # no live $() lookup writes it anymore
+        # no live lookup writes it anymore
         assert "$('cart-manage-msg')" not in wire
 
     def test_the_money_mask_hints_are_opt_in(self):
@@ -3492,10 +3501,11 @@ class TestV22013UserRound:
         assert "if (hints) updateHints();" in self.JS
         assert "brQtyMask($('cart-tx-qty'), { hints: true });" in self.JS
         assert "brCents($('cart-tx-price'), { hints: true });" in self.JS
-        # the alerts price rides the silent default
+        # [v2.2.1.11] the alerts price rides the module's own mask
+        # (the top-level _alertsCents twin — always silent)
         alerts = self.JS.split("function wireAlertsManage() {")[1] \
                        .split("function doAddAlert() {")[0]
-        assert "brCents(priceEl);" in alerts
+        assert "_alertsCents(priceEl);" in alerts
 
 
 # ── [v2.2.1.5] THE FINANCEIRO-SPLIT + CAIXA-AUDIT + SIM-ARBITRATION ROUND ───
@@ -4039,3 +4049,54 @@ class TestTheV22110Round:
         assert "def _strip_cached_at(payload" in self.FINPY
         assert "self._strip_cached_at(cached)" in self.FINPY
         assert 'self._strip_cached_at(payload)' in self.FINPY
+
+
+class TestTheV22111Round:
+    """[v2.2.1.11] THE GLOBAL ALERTS SIDEBAR + THE LOAD-CLOCK ABANDON
+    CLEANUP + THE BRASÍLIA MONTH SHADE — the round's client-side
+    pins."""
+
+    def setup_method(self):
+        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+            encoding="utf-8")
+        self.BASE = (REPO / "webui" / "templates" /
+                     "base.html").read_text(encoding="utf-8")
+
+    def test_the_load_clock_abandon_clears_its_whole_state(self):
+        """openai 7 — the abandoned pane (a poll timeout whose tab left
+        the document) clears the t0 stamp AND the poll count now (the
+        old cleanup only stopped the timer, so a later visit to the
+        same (ticker, view) reused the abandoned timestamp and
+        reported an inflated ⏱)."""
+        cb = self.JS.split("if (!document.body.contains(tab)) {")[1] \
+                    .split("finFetchOverview(ticker, view, tab, onReady);")[0]
+        assert "delete _finBuildT0[key];" in cb
+        assert "delete _finBuildPolls[key];" in cb
+        assert "delete _finBuildTimers[key];" in cb
+
+    def test_the_month_shade_reads_brasilias_clock(self):
+        """openai 8 — futMonthShade computes the current month in
+        São Paulo's timezone (the EXACT mirror of vocab.py's
+        future_month_shade), with the local-clock degrade when Intl
+        is unavailable — the browser's zone never owns the shade."""
+        assert "timeZone: 'America/Sao_Paulo'," in self.JS
+        assert "function _spNowMonth() {" in self.JS
+        assert "var now = _spNowMonth();" in self.JS
+        # the old local-clock read is gone from the shade itself
+        shade = self.JS.split("function futMonthShade(ticker) {")[1] \
+                      .split("// The family a catalog row's")[0]
+        assert "new Date()" not in shade
+
+    def test_the_alerts_sidebar_is_global(self):
+        """The user's ask — the ⚠️ Alertas de preço tab rides every
+        page's ⚙️ sidebar: the base template carries NO carteira gate
+        on it and the JS version bumped (the module's own cache-bust)."""
+        assert 'app.js?v=175' in self.BASE
+        # the trio's top-level home + the panel bridge
+        assert "function _alertsById(id) {" in self.JS
+        assert "window.__cartAlertsRender = renderAlertsSection;" \
+            in self.JS
+        # the sidebar's own nav sync never hides it (no data-sp-page
+        # twin on the alerts button — pinned in the rail-sections test)
+        assert 'data-sp-sec="alerts"\n                data-sp-page="carteira"' \
+            not in self.BASE

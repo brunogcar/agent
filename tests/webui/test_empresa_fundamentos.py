@@ -3382,3 +3382,47 @@ def test_webui_payload_reads_return_fresh_copies(tmp_path, monkeypatch):
     s2 = dc.get_webui_payload_stale("t_ns", "TK1")
     assert s1 is not None and s2 is not None
     assert s1["payload"] is not s2["payload"]
+
+
+def test_swr_stale_serve_kick_failure_note_is_honest(tmp_path, monkeypatch):
+    """[v2.2.1.11] openai 6 — the STALE path inspects the kick's bool
+    too: a failed thread START used to answer the stale payload with
+    the note "o recálculo já roda em segundo plano" — a claim about a
+    worker that never existed. The stale data still serves (it IS the
+    useful answer); the note now says the rebuild could NOT start
+    (and the pane's retry re-kicks)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    import threading
+    from webui.services.financials import FinancialsService
+
+    # a recent row from a PREVIOUS fingerprint serves as the stale hit
+    from data_sources import _cache as _dc
+    _dc.set_webui_payload(
+        "financials_overview_main_v1", "PETR4", "fp-OLD",
+        {"ticker": "PETR4", "ok": True})
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-NEW"))
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: "fp-NEW"))
+
+    def boom(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", boom)
+    svc = FinancialsService()
+    r = svc.overview("PETR4", view="main")
+    # the STALE payload still serves — with the HONEST note
+    assert r.get("ok") is True
+    note = str(r.get("cache_note") or "")
+    assert "NÃO pôde ser iniciado" in note
+    assert "já roda em segundo plano" not in note
+    # the kick's start failure was recorded (the retry path's marker)
+    marker = FinancialsService._swr_failure(
+        "financials_overview_main_v1", "PETR4")
+    assert marker is not None and "thread" in marker[1]
+    # the code pins: the stale path READS the kick's answer
+    with open("webui/services/financials.py", encoding="utf-8") as _fh:
+        src = _fh.read()
+    assert "kick_ok = self._swr_kick(ns, tk, view, fp)" in src
+    assert "if not kick_ok:" in src

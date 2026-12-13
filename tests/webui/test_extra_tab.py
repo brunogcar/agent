@@ -19,6 +19,7 @@ Preço color scheme, and the goal bar's yellow-at-50% milestone.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import unittest
@@ -1131,28 +1132,36 @@ class TestTheV2213Round(unittest.TestCase):
 
     def test_the_after_hours_read(self):
         """The after-market read — after_hours.db (the same schema as
-        trades): the ROOT+digits fence (only the company's own share
-        classes — a termo PETR4T or an option-like drift never rides
-        the page), the latest-session KPIs, and the fail-open empty."""
+        trades): the OWN-TICKER fence ([v2.2.1.11] the user's rule:
+        "only the same ticker as the company so no place for AXIA7 in
+        link for AXIA3" — a sibling class, a fraction or a termo never
+        rides the page), the latest-session KPIs, and the fail-open
+        empty."""
         from webui.services.extra import ExtraService
         svc = ExtraService()
         res = svc.after_hours("ZZZZ9")
         self.assertEqual(res["status"], "ok")
         self.assertEqual(len(res["sections"][0]["rows"]), 0)
-        # the fence — only the share classes
-        self.assertIn("t.startswith(root)", self.EXTRA)
-        self.assertIn("and t[len(root):].isdigit()):", self.EXTRA)
+        # the fence — the page's own ticker only
+        self.assertIn("if t != tk:", self.EXTRA)
 
     def test_the_capabilities_probes_light_the_tab(self):
         """A company with no extra INSTRUMENTS can still own term
         contracts and/or after-hours trades — both probes ride
         capabilities() (fail-open: a missing DB answers True, never
-        a false 'no data')."""
+        a false 'no data'). [v2.2.1.11] the probes read the PAGE'S OWN
+        class contract now (tk+'T' for the termo · the exact ticker
+        for after-hours) — the tab lights exactly when the page's own
+        table owns rows."""
         self.assertIn('caps["termo"] = True   # unknown — the fail-open read',
                       self.EXTRA)
         self.assertIn('caps["after_hours"] = True'
                       "   # unknown — the fail-open read", self.EXTRA)
         self.assertIn("caps[\"termo\"] = hit is not None", self.EXTRA)
+        self.assertIn('" AND TckrSymb = ?"\n                    " LIMIT 1",'
+                      " (tk + \"T\",)).fetchone()", self.EXTRA)
+        self.assertIn('" WHERE TckrSymb = ? LIMIT 1", (tk,)).fetchone()',
+                      self.EXTRA)
 
     # ── the interactive indicator-trend groups (the Financeiro tab) ──
     def test_the_indicator_trend_groups(self):
@@ -1571,7 +1580,13 @@ class TestTheV22110Round(unittest.TestCase):
         """openai 6 — the tickers 🧮 Termo table's T-fence is ENFORCED
         (a non-T drift inside the segment never rides the table NOR the
         badge count) + the market evolution chart (the user's termo
-        2.png kind: Σ Contratos × Σ Valor)."""
+        2.png kind: Σ Contratos × Σ Valor).
+        [v2.2.1.11] openai 1/4/5 — the fence is the ONE shared term
+        SHAPE rule (_is_termo_symbol: issuer root + class digits + T
+        — a PETRAT drift never rides any surface), the market TABLE
+        rides the same (symbol × session) dedup the chart owns, and
+        the chart's winner reads the SAME (OI, qtd, valor) tuple the
+        company read and the table ride."""
         import os
         import tempfile
         from pathlib import Path
@@ -1585,8 +1600,16 @@ class TestTheV22110Round(unittest.TestCase):
                 rows = out["rows"]
                 self.assertEqual({r["ticker"] for r in rows},
                                  {"AXIA3T"})
-                # the fence — the code checks, not just comments
-                self.assertIn('if not sym.endswith("T"):', self.TK)
+                # one row per symbol (the dedup — the duplicate session
+                # row never rides the table)
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["oi"], 15.0)
+                # the fence — the ONE shared shape validator, not a
+                # bare endswith("T")
+                self.assertIn("if not _is_termo_symbol(sym):", self.TK)
+                self.assertIn(
+                    "if not (d2 and sym2 and _is_termo_symbol(sym2)):",
+                    self.TK)
                 # the market chart — Σ Contratos (yellow area) × Σ
                 # Valor (green), the (session × symbol) dedup applied
                 self.assertIn('out["chart"] = {', self.TK)
@@ -1604,14 +1627,603 @@ class TestTheV22110Round(unittest.TestCase):
                     [10.0, 12.0, 15.0])
                 self.assertEqual(dm["Valor (R$)"]["data"],
                                  [260000.0, 312500.0, 385000.0])
-                # the badge count fence — only the T symbols
+                # the badge count fence — the SAME shared validator
                 self.assertIn(
-                    'if str(t or "").strip().upper().endswith("T"))',
-                    self.TK)
+                    "if _is_termo_symbol(str(t or \"\")))", self.TK)
                 # the client half — the chart card + the generic mount
                 self.assertIn('canvas id="tk-extra-termo-chart"',
                               self.JS)
                 self.assertIn(
                     "renderValChart(_tChart, data.chart);", self.JS)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+
+class TestTheV22111Round(unittest.TestCase):
+    """The round's contracts — the user's list (the own-class termo ·
+    the own-ticker after-hours · the block double entries · the
+    F-free charts · the honest badge counts · the alerts sidebar) +
+    the openai v2.2.1.10 review (the market dedup/tie-break/T-shape ·
+    the RptDt join · the ratio guards)."""
+
+    def setUp(self):
+        self.EXTRA = Path("webui/services/extra.py").read_text(
+            encoding="utf-8")
+        self.TK = Path("webui/services/tickers.py").read_text(
+            encoding="utf-8")
+
+    # ── the fixtures ─────────────────────────────────────────────────
+    @staticmethod
+    def _derivatives(b3: Path, rows: list[tuple]) -> None:
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "derivatives.db"))
+        c.execute("""CREATE TABLE derivatives (
+            TckrSymb TEXT, Asst TEXT, RptDt TEXT, OpnIntrst REAL,
+            CurQty REAL, FwdPric REAL, SgmtNm TEXT)""")
+        c.executemany("INSERT INTO derivatives VALUES (?,?,?,?,?,?,?)", rows)
+        c.commit()
+        c.close()
+
+    @staticmethod
+    def _cotahist(b3: Path, closes: list[tuple]) -> None:
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "cotahist.db"))
+        c.execute("""CREATE TABLE cotahist (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, regtype TEXT,
+            refdate TEXT NOT NULL, symbol TEXT NOT NULL, bdi_code INTEGER,
+            market_type INTEGER, corp_name TEXT, spec_code TEXT,
+            days_settle INTEGER, currency TEXT, open REAL, high REAL,
+            low REAL, average REAL, close REAL, best_bid REAL,
+            best_ask REAL, trade_count INTEGER, contracts INTEGER,
+            volume REAL, strike REAL, strike_adj TEXT, maturity TEXT,
+            lot_size INTEGER, strike_pts REAL, isin TEXT, dist_id INTEGER,
+            _ingested_at TEXT)""")
+        for sym, d, close in closes:
+            c.execute(
+                "INSERT INTO cotahist (refdate, symbol, market_type,"
+                " close) VALUES (?,?,10,?)", (d, sym, close))
+        c.commit()
+        c.close()
+
+    @staticmethod
+    def _after_hours(b3: Path, rows: list[tuple]) -> None:
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "after_hours.db"))
+        c.execute("CREATE TABLE after_hours (TckrSymb TEXT, RptDt TEXT,"
+                  " LastPric TEXT, OscnPctg TEXT, MinPric TEXT,"
+                  " MaxPric TEXT, TradAvrgPric TEXT, TradQty TEXT,"
+                  " NtlFinVol TEXT)")
+        c.executemany("INSERT INTO after_hours VALUES (" +
+                      ",".join("?" * 9) + ")", rows)
+        c.commit()
+        c.close()
+
+    @staticmethod
+    def _instruments(b3: Path, rows: list[tuple]) -> None:
+        import sqlite3
+        cols = ["TckrSymb", "SctyCtgyNm", "CrpnNm", "UndrlygTckrSymb1",
+                "Asst", "ISIN", "SgmtNm", "MktNm", "ExrcPric", "XprtnDt",
+                "OptnStyle", "OptnTp", "TradgStartDt", "TradgEndDt"]
+        c = sqlite3.connect(str(b3 / "instruments.db"))
+        c.execute("CREATE TABLE instruments (" + ",".join(cols) + ")")
+        c.executemany("INSERT INTO instruments VALUES (" +
+                      ",".join("?" * len(cols)) + ")", rows)
+        c.commit()
+        c.close()
+
+    # ── 1. the termo reads ONLY the page's own class ─────────────────
+    def test_the_termo_reads_only_the_pages_own_class(self):
+        """The user's rule: "on AXIA3 just display info for AXIA3T for
+        the tables and charts, you added extra charts for non AXIA3
+        like AXIA7T data" — the whole page (snapshot · history ·
+        charts · KPIs) reads the page's own class symbol only."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._derivatives(b3, [
+                ("AXIA3T", "AXIA", "2026-11-26", 10.0, 10000.0,
+                 260000.0, "EQUITY FORWARD"),
+                ("AXIA3T", "AXIA", "2026-11-27", 12.0, 12500.0,
+                 312500.0, "EQUITY FORWARD"),
+                ("AXIA3T", "AXIA", "2026-11-28", 15.0, 14000.0,
+                 385000.0, "EQUITY FORWARD"),
+                # the sibling class's forward — AXIA7's page's data,
+                # never AXIA3's
+                ("AXIA7T", "AXIA", "2026-11-26", 40.0, 4000.0,
+                 96000.0, "EQUITY FORWARD"),
+                ("AXIA7T", "AXIA", "2026-11-27", 44.0, 4100.0,
+                 98400.0, "EQUITY FORWARD"),
+                ("AXIA7T", "AXIA", "2026-11-28", 50.0, 4200.0,
+                 104000.0, "EQUITY FORWARD"),
+            ])
+            self._cotahist(b3, [
+                ("AXIA3", "2026-11-26", 25.0),
+                ("AXIA3", "2026-11-27", 24.6),
+                ("AXIA3", "2026-11-28", 27.0),
+                ("AXIA7", "2026-11-28", 52.0),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService().termo("AXIA3")
+                blob = json.dumps(out, default=str)
+                # the SNAPSHOT table — AXIA3T only
+                snap = out["sections"][0]["rows"]
+                self.assertEqual({r[0]["text"] for r in snap},
+                                 {"AXIA3T"})
+                # the charts — ONE pair, the page's own class only
+                charts = [s for s in out["sections"]
+                          if s.get("type") == "chart"]
+                self.assertEqual(len(charts), 2)
+                for ch in charts:
+                    self.assertIn("AXIA3T", ch["title"])
+                    self.assertNotIn("AXIA7T", ch["title"])
+                # the sibling class NEVER rode anything
+                self.assertNotIn("AXIA7T", blob)
+                # the KPI reads the own-class contract
+                kpis = {k["label"]: k["value"] for k in out["kpis"]}
+                self.assertEqual(kpis["Termos em aberto"], "1")
+                # the code pins — the own-class fence
+                self.assertIn("if page_t is None or sym != page_t:",
+                              self.EXTRA)
+                self.assertIn('page_t = tk + "T" if tk[-1:].isdigit()'
+                              " else None", self.EXTRA)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 2. the timestamp RptDt joins the spot + the ISO labels ───────
+    def test_the_termo_timestamp_rptdt_joins_the_spot(self):
+        """openai 2 — the derivatives source can carry full timestamps
+        ('2026-11-27T00:00:00') while the cotahist keys are 10-char
+        dates: the normalized [:10] key rides the dedup, the spot
+        join, the KPI and the chart labels (the Cotação line never
+        silently vanishes)."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._derivatives(b3, [
+                ("AXIA3T", "AXIA", "2026-11-26T00:00:00", 10.0,
+                 10000.0, 260000.0, "EQUITY FORWARD"),
+                ("AXIA3T", "AXIA", "2026-11-27T00:00:00", 12.0,
+                 12500.0, 312500.0, "EQUITY FORWARD"),
+            ])
+            self._cotahist(b3, [
+                ("AXIA3", "2026-11-26", 25.0),
+                ("AXIA3", "2026-11-27", 24.6),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService().termo("AXIA3")
+                charts = [s for s in out["sections"]
+                          if s.get("type") == "chart"]
+                self.assertTrue(charts)
+                a = charts[0]["chart_data"]
+                # the labels are the NORMALIZED 10-char dates (the
+                # renderer's ISO date axis owns them)
+                self.assertEqual(a["data"]["labels"],
+                                 ["2026-11-26", "2026-11-27"])
+                ds = {d["label"]: d for d in a["data"]["datasets"]}
+                # the Cotação series JOINED (not a dead legend entry)
+                self.assertEqual(ds["Cotação (R$)"]["data"],
+                                 [25.0, 24.6])
+                # the ratio KPI computed off the normalized join
+                kpis = {k["label"]: k["value"] for k in out["kpis"]}
+                self.assertNotEqual(kpis["PM ÷ Cotação"], "—")
+                # the code pin — the normalized build key
+                self.assertIn('"d": str(r[2] or "")[:10],', self.EXTRA)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 3. the ratio guards — no lying point out of bad prices ───────
+    def test_the_termo_ratio_guards_non_positive_prices(self):
+        """openai 3 — the Ratio (KPI and chart) rides STRICTLY POSITIVE
+        sides only: a zero/negative close or PM used to answer a
+        positive premium out of two negative prices."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._derivatives(b3, [
+                ("AXIA3T", "AXIA", "2026-11-26", 10.0, 10000.0,
+                 260000.0, "EQUITY FORWARD"),
+                ("AXIA3T", "AXIA", "2026-11-27", 12.0, 12500.0,
+                 312500.0, "EQUITY FORWARD"),
+                ("AXIA3T", "AXIA", "2026-11-28", 15.0, 14000.0,
+                 385000.0, "EQUITY FORWARD"),
+            ])
+            # a NEGATIVE middle close and a ZERO latest close — neither
+            # may feed the Ratio
+            self._cotahist(b3, [
+                ("AXIA3", "2026-11-26", 25.0),
+                ("AXIA3", "2026-11-27", -24.6),
+                ("AXIA3", "2026-11-28", 0.0),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService().termo("AXIA3")
+                # the KPI — the latest close is 0 → the honest '—'
+                kpis = {k["label"]: k["value"] for k in out["kpis"]}
+                self.assertEqual(kpis["PM ÷ Cotação"], "—")
+                charts = [s for s in out["sections"]
+                          if s.get("type") == "chart"]
+                b = charts[1]["chart_data"]
+                db_ = {d["label"]: d for d in b["data"]["datasets"]}
+                ratio = db_["Ratio (PM ÷ Cotação × 10 mil)"]["data"]
+                # the positive session computed; the negative and the
+                # zero answered None (a gap, never a lying point)
+                self.assertEqual(ratio[0], 10400.0)
+                self.assertIsNone(ratio[1])
+                self.assertIsNone(ratio[2])
+                # the Cotação LINE still paints the raw values (the
+                # honest data — only the derived Ratio is guarded)
+                da = {d["label"]: d for d in
+                      charts[0]["chart_data"]["data"]["datasets"]}
+                self.assertEqual(da["Cotação (R$)"]["data"],
+                                 [25.0, -24.6, 0.0])
+                # the code pins — strictly positive guards
+                self.assertIn("main[\"per\"] > 0:", self.EXTRA)
+                self.assertIn("and c is not None and c > 0)", self.EXTRA)
+                self.assertIn("if _c is not None and _c > 0:", self.EXTRA)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 4. after-hours reads ONLY the page's own ticker ──────────────
+    def test_the_after_hours_reads_only_the_pages_own_ticker(self):
+        """The user's rule: "again only the same ticker as the company
+        so no place for AXIA7 in link for AXIA3" — plus the
+        (ticker × session) dedup (a duplicate row never double-renders
+        a session)."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._after_hours(b3, [
+                # the page's own ticker, two sessions
+                ("AXIA3", "2026-08-26", "53,49", "-0,44", "53,40",
+                 "53,60", "53,49", "56", "898685,00"),
+                ("AXIA3", "2026-08-24", "52,64", "-1,00", "52,60",
+                 "52,80", "52,64", "8", "121071,00"),
+                # the sibling class — AXIA7's page's data
+                ("AXIA7", "2026-08-26", "52,88", "-0,50", "52,80",
+                 "52,90", "52,88", "3", "15864,00"),
+                ("AXIA7", "2026-08-24", "52,00", "-1,20", "51,90",
+                 "52,10", "52,00", "1", "5200,00"),
+                # the fraction — never the page's read either
+                ("AXIA3F", "2026-08-26", "53,50", "-0,40", "53,40",
+                 "53,60", "53,50", "10", "5350,00"),
+                # the DUPLICATE (AXIA3, session) — the dedup keeps the
+                # largest volume
+                ("AXIA3", "2026-08-26", "53,49", "-0,44", "53,40",
+                 "53,60", "53,49", "1", "53,49"),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService().after_hours("AXIA3")
+                blob = json.dumps(out, default=str)
+                # only the page's own ticker rode anything
+                self.assertNotIn("AXIA7", blob)
+                self.assertNotIn("AXIA3F", blob)
+                tab = out["sections"][0]["rows"]
+                self.assertEqual({r[0]["text"] for r in tab},
+                                 {"AXIA3"})
+                # the DUPLICATE collapsed — 26/08 renders ONCE
+                dates = [r[1]["text"] for r in tab]
+                self.assertEqual(dates.count("26/08/2026"), 1)
+                # the dedup kept the largest-volume row (56, not 1)
+                self.assertEqual(len(tab), 2)
+                # the KPI counts the page's own ticker
+                kpis = {k["label"]: k["value"] for k in out["kpis"]}
+                self.assertEqual(kpis["Tickers no after-market"], "1")
+                # the code pin — the (ticker × session) dedup
+                self.assertIn('_best[r["d"]] = r', self.EXTRA)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 5. the block-trading DOUBLE ENTRIES dedupe ────────────────────
+    def test_the_block_double_entries_dedupe(self):
+        """The user's report: "double entries — AXIA3M twice (the same
+        (TckrSymb, SgmtNm, MktNm) listing on two TradgStartDt rows)…
+        might be the same for other extra" — ONE row per composite
+        listing, the NEWEST listing wins; the KPI count and the
+        capabilities count read the same deduplicated set."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._instruments(b3, [
+                # the company's own share (names the root)
+                ("AXIA3", "SHARES", "AXIA ENERGIA S.A.", "", "",
+                 "BRAXIAACNOR0", "CASH", "EQUITY-CASH", "", "", "", "",
+                 "2020-01-01", ""),
+                # AXIA3M TWICE — the user's exact double entry (the
+                # same composite listing, two TradgStartDt rows)
+                ("AXIA3M", "SHARES", "AXIA ENERGIA S.A.", "AXIA3", "",
+                 "BRAXIAACNOR0", "Equity Block Trading Lot",
+                 "EQUITY-CASH", "", "", "", "", "2026-06-10", ""),
+                ("AXIA3M", "SHARES", "AXIA ENERGIA S.A.", "AXIA3", "",
+                 "BRAXIAACNOR0", "Equity Block Trading Lot",
+                 "EQUITY-CASH", "", "", "", "", "2026-08-14", ""),
+                # AXIA3Q once — a different symbol stays
+                ("AXIA3Q", "SHARES", "AXIA ENERGIA S.A.", "AXIA3", "",
+                 "BRAXIAACNOR0", "Equity Block Trading Lot",
+                 "EQUITY-CASH", "", "", "", "", "2026-08-14", ""),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                svc = ExtraService()
+                rows = svc._bucket_rows("AXIA3", "block_trading")
+                # ONE row per listing — the double entry collapsed
+                self.assertEqual(len(rows), 2)
+                self.assertEqual(
+                    {r["TckrSymb"] for r in rows},
+                    {"AXIA3M", "AXIA3Q"})
+                # the NEWEST listing won (14/08, not 10/06)
+                m = [r for r in rows if r["TckrSymb"] == "AXIA3M"][0]
+                self.assertEqual(m["TradgStartDt"], "2026-08-14")
+                # the capabilities count reads the SAME set (2, not 3)
+                caps = svc.capabilities("AXIA3")
+                self.assertEqual(caps["block_trading_count"], 2)
+                self.assertTrue(caps["block_trading"])
+                # the rendered table + its Instrumentos KPI agree
+                out = svc.block_trading("AXIA3")
+                tab = out["sections"][0]["rows"]
+                self.assertEqual(len(tab), 2)
+                starts = {r[0]["text"]: r[7] for r in tab}
+                self.assertEqual(starts["AXIA3M"], "14/08/2026")
+                kpis = {k["label"]: k["value"] for k in out["kpis"]}
+                self.assertEqual(kpis["Instrumentos"], "2")
+                # the code pins — the composite dedup + its rank
+                self.assertIn("def _listing_rank(", self.EXTRA)
+                self.assertIn("buckets[b[\"id\"]] = list(best.values())",
+                              self.EXTRA)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 6. the evolution chart EXCLUDES the F fraction ────────────────
+    def test_the_evolution_chart_excludes_the_f_fraction(self):
+        """The user's ask on the Rights/Warrants pages: "no need to add
+        the fraction security F to the chart" — the Σ Vol line, the
+        Último lines and the session window read the non-fraction
+        family only (the TABLE keeps every row)."""
+        import os
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            c = sqlite3.connect(str(b3 / "trades.db"))
+            c.execute("CREATE TABLE trades (TckrSymb,RptDt,LastPric,"
+                      "OscnPctg,NtlFinVol,TradQty)")
+            ins = [
+                # the RIGHTS lot — two sessions
+                ("BBDC13", "2026-12-09", "0,28", "1,20", "1000,00",
+                 "3000"),
+                ("BBDC13", "2026-12-10", "0,29", "3,57", "2000,00",
+                 "4000"),
+                # the F FRACTION — its volume never joins the Σ and
+                # its sessions never light the window alone
+                ("BBDC13F", "2026-12-09", "0,29", "1,10", "500,00",
+                 "900"),
+                ("BBDC13F", "2026-12-11", "0,30", "2,00", "700,00",
+                 "800"),
+            ]
+            c.executemany("INSERT INTO trades VALUES (" +
+                          ",".join("?" * 6) + ")", ins)
+            c.commit()
+            c.close()
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                svc = ExtraService()
+                chart = svc._trades_history_chart(
+                    [{"TckrSymb": "BBDC13"},
+                     {"TckrSymb": "BBDC13F"}], {})
+                self.assertIsNotNone(chart)
+                data = (chart or {}).get("chart_data") or {}
+                # the F-only session (2026-12-11) never lights the
+                # window — the labels are the family's own sessions
+                labels = [l.replace("/", "-") for l in
+                          data["data"]["labels"]]
+                # labels arrive dd/mm/yyyy — the raw ISO set
+                self.assertEqual(len(labels), 2)
+                blob = json.dumps(chart, default=str)
+                # no Último line for the fraction, and its volume is
+                # NOT in the Σ (1000 and 2000, never 1500/2700)
+                self.assertNotIn("BBDC13F", blob)
+                sv = {d["label"]: d for d in data["data"]["datasets"]}
+                self.assertEqual(
+                    sv["Σ Vol. (R$) da família"]["data"],
+                    [1000.0, 2000.0])
+                # the code pin — the odd-lot exclusion
+                self.assertIn("def _is_odd_lot(s: str) -> bool:",
+                              self.EXTRA)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 7. the market termo: table × chart × badge agree ───────────────
+    def test_the_market_termo_table_chart_and_badge_agree(self):
+        """openai 1/4/5 — the market-wide table rides the SAME
+        (symbol × session) dedup the chart owns (one row per symbol;
+        the duplicate never double-renders), the winner rule is the
+        SAME (OI, qtd, valor) tuple everywhere, the T-fence is the
+        ONE shared shape rule (PETRAT never rides), and the badge
+        count equals the table."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.tickers import TickersService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._derivatives(b3, [
+                # two sessions, two honest symbols
+                ("AXIA3T", "AXIA", "2026-11-27", 12.0, 12500.0,
+                 312500.0, "EQUITY FORWARD"),
+                ("PETR4T", "PETR", "2026-11-27", 7.0, 1000.0,
+                 38000.0, "EQUITY FORWARD"),
+                ("AXIA3T", "AXIA", "2026-11-28", 15.0, 10000.0,
+                 100000.0, "EQUITY FORWARD"),
+                ("PETR4T", "PETR", "2026-11-28", 9.0, 2000.0,
+                 52000.0, "EQUITY FORWARD"),
+                # the DUPLICATE (AXIA3T, 2026-11-28): SAME OI, SMALLER
+                # qty — the (oi, qty, val) tie-break keeps the qty
+                # 10000 row (openai 4: the old (oi, val) rule could
+                # disagree with the company read)
+                ("AXIA3T", "AXIA", "2026-11-28", 15.0, 9000.0,
+                 99999.0, "EQUITY FORWARD"),
+                # the malformed drift — letters straight to the T
+                ("PETRAT", "PETR", "2026-11-28", 500.0, 10.0,
+                 5000.0, "EQUITY FORWARD"),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = TickersService().extra_section(sub="termo")
+                rows = out["rows"]
+                # the drift never rode the table
+                self.assertEqual({r["ticker"] for r in rows},
+                                 {"AXIA3T", "PETR4T"})
+                # ONE row per symbol (the duplicate collapsed) and
+                # the tie-break kept the qty-10000 row (per = 10.0)
+                ax = [r for r in rows if r["ticker"] == "AXIA3T"][0]
+                self.assertEqual(ax["qty"], 10000.0)
+                self.assertEqual(ax["per"], 10.0)
+                # the badge == the table (the honest count)
+                self.assertEqual(out["counts"]["termo"], len(rows))
+                # the chart Σ rides the SAME winner (2026-11-28's
+                # values: AXIA 100000 + PETR 52000)
+                ch = out["chart"]["data"]["datasets"]
+                dm = {d["label"]: d for d in ch}
+                self.assertEqual(dm["Contratos (Σ OI)"]["data"][-1],
+                                 24.0)
+                self.assertEqual(dm["Valor (R$)"]["data"][-1],
+                                 152000.0)
+                # the code pin — the shared helper owns the counts on
+                # BOTH branches (the src branch + the catalog branch)
+                self.assertIn(
+                    "out[\"counts\"].update(\n"
+                    "                        self._extra_catalog_"
+                    "counts(conn))",
+                    self.TK)
+                self.assertIn(
+                    "out[\"counts\"].update(self._extra_catalog_counts("
+                    "conn))",
+                    self.TK)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 8. the source subs answer the five catalog counts ────────────
+    def test_the_src_subs_answer_the_five_catalog_counts(self):
+        """The user's report on /ticker/extra: "📈 Stock Future 0 · 🧾
+        Receipts 0 · ⚖️ Rights 0 … 🧮 Termo 372" while VIEWING the
+        Termo sub — the src branch answered only its own two counts,
+        so the five catalog pills painted 0 on the very bar that owns
+        them; the shared catalog pass rides the src subs too now."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.tickers import TickersService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._instruments(b3, [
+                ("PETR4", "SHARES", "PETROLEO BRASILEIRO S.A.", "", "",
+                 "BRPETRACNPR4", "CASH", "EQUITY-CASH", "", "", "", "",
+                 "2020-01-01", ""),
+                ("PETROQ26", "STOCK FUTURE", "", "", "PETR4",
+                 "BRPETROQ26FUT", "FINANCIAL", "FUTURE", "",
+                 "2026-08-21", "", "", "2026-01-02", "2026-08-21"),
+                ("PETR11", "RIGHTS", "PETROLEO BRASILEIRO S.A.",
+                 "PETR4", "", "BRPETRACNOR1", "CASH", "EQUITY-CASH",
+                 "", "2027-01-04", "", "", "2026-11-01", "2027-01-04"),
+                ("PETR12", "WARRANT", "PETROLEO BRASILEIRO S.A.",
+                 "PETR4", "", "BRPETRACNOR2", "CASH", "EQUITY-CASH",
+                 "26.00", "2027-06-18", "", "", "2026-11-01",
+                 "2027-06-18"),
+                ("PETR4M", "SHARES", "", "PETR4", "", "BRPETRACNPR4M",
+                 "Equity Block Trading Lot", "EQUITY-CASH", "", "",
+                 "", "", "2026-06-10", ""),
+            ])
+            self._derivatives(b3, [
+                ("AXIA3T", "AXIA", "2026-11-28", 15.0, 10000.0,
+                 100000.0, "EQUITY FORWARD"),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = TickersService().extra_section(sub="termo")
+                counts = out["counts"]
+                # the src sub answers ALL SEVEN counts now
+                self.assertGreaterEqual(counts["stock_futures"], 1)
+                self.assertGreaterEqual(counts["rights"], 1)
+                self.assertGreaterEqual(counts["warrants"], 1)
+                self.assertGreaterEqual(counts["block_trading"], 1)
+                self.assertGreaterEqual(counts["termo"], 1)
+                # a receipt joins the set for completeness
+                self.assertEqual(counts["receipts"], 0)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 9. the market after-hours dedup ───────────────────────────────
+    def test_the_market_after_hours_dedup(self):
+        """The market-wide after-hours table rides the same ONE-row-
+        per-symbol rule (a duplicate never double-renders); the badge
+        (DISTINCT symbols) equals the table."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.tickers import TickersService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._after_hours(b3, [
+                ("PETR4", "2026-08-26", "38,00", "-0,44", "37,90",
+                 "38,10", "38,00", "500", "190000,00"),
+                ("PETR3", "2026-08-26", "34,00", "-0,50", "33,90",
+                 "34,10", "34,00", "100", "34000,00"),
+                # the DUPLICATE (PETR4, session) — the larger volume
+                # wins, the row renders once
+                ("PETR4", "2026-08-26", "38,00", "-0,44", "37,90",
+                 "38,10", "38,00", "1", "38,00"),
+                # a previous session (the read is latest-only)
+                ("PETR4", "2026-08-25", "37,00", "-1,00", "36,90",
+                 "37,10", "37,00", "50", "18500,00"),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = TickersService().extra_section(sub="after_hours")
+                rows = out["rows"]
+                self.assertEqual({r["ticker"] for r in rows},
+                                 {"PETR3", "PETR4"})
+                petr = [r for r in rows if r["ticker"] == "PETR4"][0]
+                # the dedup kept the largest-volume row
+                self.assertEqual(petr["vol"], 190000.0)
+                # the badge == the table
+                self.assertEqual(out["counts"]["after_hours"],
+                                 len(rows))
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)

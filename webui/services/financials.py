@@ -448,7 +448,7 @@ class FinancialsService:
               f"miss (fp moved) — serving stale + rebuilding in "
               f"background\n  stored:    {stored_fp}\n"
               f"  expected:  {fp}", file=sys.stderr)
-        self._swr_kick(ns, tk, view, fp)
+        kick_ok = self._swr_kick(ns, tk, view, fp)
         payload = row.get("payload") or {}
         # [v2.2.1.8] review — _cached_at pops UNCONDITIONALLY (the
         # fresh-hit path does the same; a leaked underscore key in the
@@ -458,6 +458,37 @@ class FinancialsService:
         # read, so the strip can never reach another reader's dict
         # (the regression test pins the copy-on-read contract).
         self._strip_cached_at(payload)
+        # [v2.2.1.11] openai 6 — THE START ANSWER RIDES THE STALE PATH
+        # TOO: the kick's bool was ignored here, so a failed thread
+        # START still answered the stale payload claiming "o recálculo
+        # já roda em segundo plano" — a note about a worker that
+        # never existed. The stale data still serves (it IS the useful
+        # answer); the NOTE now says the truth (the rebuild could not
+        # start — try again). The kick already recorded the failure
+        # in _SWR_FAILED, so the pane's own retry (force=True) re-kicks.
+        if not kick_ok:
+            print(f"[webui] financials.overview({tk},{view}) SWR kick "
+                  f"FAILED to start — serving stale with the honest "
+                  f"note", file=sys.stderr)
+            try:
+                from datetime import datetime as _dt
+                _ts = str(row.get("computed_at") or "")
+                try:
+                    _ts = _dt.fromisoformat(_ts).strftime(
+                        "%d/%m/%Y %H:%M")
+                except Exception:
+                    pass
+                payload["cache_note"] = (
+                    f"Pré-calculado em {_ts} — dados novos foram "
+                    "sincronizados desde então; o recálculo em segundo "
+                    "plano NÃO pôde ser iniciado agora (recursos do "
+                    "servidor) — tente novamente para reconstruir.")
+            except Exception:
+                payload["cache_note"] = (
+                    "Pré-calculado — dados novos foram sincronizados "
+                    "desde então; o recálculo em segundo plano NÃO "
+                    "pôde ser iniciado agora — tente novamente.")
+            return payload
         note = self._cache_note_stale(row.get("computed_at"))
         if note:
             payload["cache_note"] = note
