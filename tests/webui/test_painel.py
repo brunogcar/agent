@@ -450,17 +450,24 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
     # catalog-only)
     from webui.services.settings import SCHEMA
     by_key = {s["key"]: s for s in SCHEMA}
+    # [v2.2.1.18] the user's round — the default grew the twelve
+    # (the five FX majors, ADA/SOL, the five commodities)
     assert by_key["home.kpis"]["default"] == [
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes", "igpm_12m",
         "usd_brl", "eur_brl", "ibov", "sp500", "nasdaq", "btc", "eth",
-        "gold", "silver", "brent", "dxy"]
+        "gold", "silver", "brent", "dxy",
+        "eur_usd", "cad_usd", "gbp_usd", "jpy_usd", "cny_usd",
+        "ada", "sol", "iron", "soy", "corn", "coffee", "pulp"]
     assert settings_service().update(
         {"home.kpis": by_key["home.kpis"]["default"]})["ok"]
     from webui.services.home import _kpis_setting
     assert _kpis_setting() == ["selic_aa", "tr", "ipca_mes", "ipca_12m",
                                "igpm_mes", "igpm_12m", "usd_brl", "eur_brl",
                                "ibov", "sp500", "nasdaq", "btc", "eth",
-                               "gold", "silver", "brent", "dxy"]
+                               "gold", "silver", "brent", "dxy",
+                               "eur_usd", "cad_usd", "gbp_usd", "jpy_usd",
+                               "cny_usd", "ada", "sol", "iron", "soy",
+                               "corn", "coffee", "pulp"]
 
     # the catalog rides the payload — [v1.28.3] all 23 + [v2.0.18] the
     # five LIVE keys + [v2.0.19] the ndx twin + the four commodities
@@ -484,7 +491,11 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
         # [v2.0.18] the LIVE indices/crypto block closes the catalog;
         # [v2.0.19] the ndx twin + the commodities/FX block follow
         "ibov", "sp500", "nasdaq", "ndx", "btc", "eth",
-        "gold", "silver", "brent", "dxy"]
+        "gold", "silver", "brent", "dxy",
+        # [v2.2.1.18] the user's round — the FX majors, ADA/SOL and
+        # the five commodities close the catalog (45 keys)
+        "eur_usd", "cad_usd", "gbp_usd", "jpy_usd", "cny_usd",
+        "ada", "sol", "iron", "soy", "corn", "coffee", "pulp"]
     assert payload["kpi_catalog"][1]["title"] == "Selic mercado (mês)"
     assert payload["kpi_catalog"][11]["title"] == "IPCA (ano)"
     assert payload["kpi_catalog"][20]["title"] == "Poupança (ano)"
@@ -494,6 +505,15 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
     assert payload["kpi_catalog"][29]["title"] == "Ethereum (US$)"
     assert payload["kpi_catalog"][30]["title"] == "Ouro (US$)"
     assert payload["kpi_catalog"][33]["title"] == "DXY"
+    # the twelve new keys — the families' own titles
+    assert payload["kpi_catalog"][34]["title"] == "EUR/USD"
+    assert payload["kpi_catalog"][38]["title"] == "CNY/USD"
+    assert payload["kpi_catalog"][39]["title"] == "Cardano (US$)"
+    assert payload["kpi_catalog"][40]["title"] == "Solana (US$)"
+    assert payload["kpi_catalog"][41]["title"] == "Minério de ferro (US$)"
+    assert payload["kpi_catalog"][44]["title"] == "Café (US$)"
+    assert payload["kpi_catalog"][45]["title"] == "Celulose/madeira (US$)"
+
 
 
 def test_kpi_degradation_is_per_kpi_and_families_lazy(tmp_path, monkeypatch):
@@ -3899,3 +3919,124 @@ class TestTheV2217RadarOutageStates:
         assert card["items"] == []
         assert "degraded" not in card
         assert card["empty"].startswith("Nenhuma demonstração nova")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [v2.2.1.18] THE REVIEW ROUND (openai MED 2 — the radar's metric parse)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class TestV2218RadarMetricParse:
+    """openai MED 2 on .17: a malformed DFP metric ("N/A") raised
+    ValueError out of float() and took down the WHOLE radar (one
+    corrupt issuer killed every other ticker's row); float("nan")
+    passed the old truthiness gate and rode into the margin math. The
+    parse is per-ticker-degrading now — the seam answers its own None
+    for a malformed metric, never an exception."""
+
+    def _seam(self, homemod, monkeypatch, periods):
+        """_radar_financials with the DFP reader monkeypatched to the
+        given periods payload (the annual summary's own shape)."""
+        def _reader(cnpj, periods=2, consolidado=1):
+            return {"status": "ok", "periods": periods}
+        # rebind: the payload rides a closure (the kwarg shadows the
+        # outer name inside a plain lambda)
+        def _make(pl):
+            def _r(cnpj, periods=2, consolidado=1):
+                return {"status": "ok", "periods": pl}
+            return _r
+        monkeypatch.setattr(
+            "skills.cvm.financials.fetchers._build_annual_summary",
+            _make(periods), raising=False)
+        monkeypatch.setattr(
+            "data_sources._cache.resolve_cnpj",
+            lambda tk: "12345678000195", raising=False)
+        return homemod.HomeService._radar_financials
+
+    def test_malformed_na_metric_degrades_to_the_ticker_miss(self, tmp_path,
+                                                             monkeypatch):
+        """A 'N/A' string never escapes as ValueError — the ticker is
+        a miss (None), the card survives (other tickers still row)."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        seam = self._seam(homemod, monkeypatch, [
+            {"period": "2025", "data_fim_exerc": "2025-12-31",
+             "metrics": {"receita_liquida": "N/A",
+                         "lucro_liquido": "100.0"}},
+            {"period": "2024", "data_fim_exerc": "2024-12-31",
+             "metrics": {"receita_liquida": "90.0",
+                         "lucro_liquido": "9.0"}}])
+        assert seam("PETR4") is None
+
+    def test_nan_metric_degrades_to_the_ticker_miss(self, tmp_path,
+                                                    monkeypatch):
+        """float('nan') passes the old ``not float(rec)`` gate (NaN is
+        truthy) — the finite gate rejects it as the ticker's own miss."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        seam = self._seam(homemod, monkeypatch, [
+            {"period": "2025", "data_fim_exerc": "2025-12-31",
+             "metrics": {"receita_liquida": "nan",
+                         "lucro_liquido": "100.0"}},
+            {"period": "2024", "data_fim_exerc": "2024-12-31",
+             "metrics": {"receita_liquida": "90.0",
+                         "lucro_liquido": "9.0"}}])
+        assert seam("PETR4") is None
+
+    def test_the_card_survives_one_corrupt_issuer(self, tmp_path,
+                                                  monkeypatch):
+        """The per-ticker degradation contract: a corrupt metric on one
+        held ticker never takes the card down — the valid ticker still
+        rows, no nan reaches the output."""
+        from tests.webui.conftest import _isolated_settings
+        from datetime import timedelta
+        from webui.ports import brazil_now
+        try:
+            today = brazil_now().date()
+        except Exception:
+            from datetime import date
+            today = date.today()
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        fim = (today - timedelta(days=30)).isoformat()
+        old = (today - timedelta(days=400)).isoformat()
+        by = {
+            # the corrupt issuer: the reader itself answered garbage
+            "GARB4": {"status": "ok", "periods": [
+                {"period": "2025", "data_fim_exerc": fim,
+                 "metrics": {"receita_liquida": "N/A",
+                             "lucro_liquido": "10.0"}},
+                {"period": "2024", "data_fim_exerc": old,
+                 "metrics": {"receita_liquida": "90.0",
+                             "lucro_liquido": "9.0"}}]},
+            # the healthy one rides the same seam (status ok, metrics)
+            "PETR4": {"status": "ok", "periods": [
+                {"period": "2025", "data_fim_exerc": fim,
+                 "receita": 200.0, "lucro": 30.0},
+                {"period": "2024", "data_fim_exerc": old,
+                 "receita": 100.0, "lucro": 10.0}]},
+        }
+
+        # GARB4's seam call degrades to None (the parse); PETR4's rows
+        monkeypatch.setattr(
+            "skills.cvm.financials.fetchers._build_annual_summary",
+            lambda cnpj, periods=2, consolidado=1: {
+                "status": "ok", "periods": by["GARB4"]["periods"]},
+            raising=False)
+        monkeypatch.setattr(
+            "data_sources._cache.resolve_cnpj",
+            lambda tk: "12345678000195", raising=False)
+        assert homemod.HomeService._radar_financials("GARB4") is None
+
+        # the card-level seam: GARB4 already degraded to None (the
+        # parse gate above), PETR4 rows its own payload
+        by_card = {"GARB4": None, "PETR4": by["PETR4"]}
+        monkeypatch.setattr(
+            homemod.HomeService, "_radar_financials",
+            staticmethod(lambda tk: by_card.get(tk)), raising=False)
+        monkeypatch.setattr(
+            homemod.HomeService, "_held_tickers",
+            staticmethod(lambda: {"GARB4", "PETR4"}), raising=False)
+        card = homemod.HomeService._radar_card()
+        # the corrupt issuer is a MISS, never a raise; the healthy
+        # ticker's row stands
+        assert [it["code"] for it in card["items"]] == ["PETR4"]
+        assert "degraded" not in card

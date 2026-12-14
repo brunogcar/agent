@@ -223,15 +223,52 @@ _SPLIT_ACTION_LABELS = ("DESDOBRAMENTO", "BONIFICACAO", "GRUPAMENTO",
 
 # [v2.1.14] ticker -> [(effective_date, qty_multiplier)] — the in-module
 # per-ticker cache the per-year/per-month/TTM loops need (one
-# stock_dividends read per ticker per process, not one per event). Stock
-# dividends are rare, immutable history — a process-lifetime cache is
-# honest here. [v2.2.0.10] THE ROOT JOINS THE KEY (the root-isolation
-# contract): the chain reads the resolved root's own b3-dividends DBs,
-# so a data-root switch mid-process must never serve the previous
-# root's split chain. [v2.2.1.16] the cache MOVED here with the chain
-# (proventos.py re-exports the SAME dict so the webui suite's reset
-# fixture keeps speaking one object).
+# stock_dividends read per ticker per process, not one per event).
+# [v2.2.0.10] THE ROOT JOINS THE KEY (the root-isolation contract).
+# [v2.2.1.16] the cache MOVED here with the chain (proventos.py
+# re-exports the SAME dict so the webui suite's reset fixture keeps
+# speaking one object).
+# [v2.2.1.18] TWO HONESTY GATES (deepseek HIGH 2 + MEDIUM 3 on .17):
+# (a) a read EXCEPTION no longer caches its empty chain — the old
+# ``except: chain = []`` + unconditional store POISONED the key for
+# the PROCESS LIFETIME, so a transient locked/corrupt dividends.db
+# during the first Proventos read permanently disabled split
+# adjustment for that ticker (every rate_adj/DPA read stayed raw)
+# until restart; the failure now degrades to a SHORT negative TTL
+# (60s) so the next read retries, and only a SUCCESSFUL read caches
+# for the process. (b) a successfully-cached chain is no longer
+# immortal — a long-running WebUI that cached the chain BEFORE a new
+# split was announced would never see the announcement (the .17
+# future-bound fix works only for processes that read the chain
+# AFTER the insert); a 10-minute TTL lets a later sync's announcement
+# into the chain without re-reading stock_dividends per event.
+# Tests that seed the cache DIRECTLY (no timestamp) stay immortal —
+# the companion _SPLIT_CHAIN_AT map only stamps entries the reader
+# itself caches.
 _SPLIT_FACTOR_CACHE: dict[tuple[str, str], list[tuple[str, float]]] = {}
+# [v2.2.1.18] the reader-cached entries' monotonic stamps — seeded
+# entries (no stamp) ride the immortal path above.
+_SPLIT_CHAIN_AT: dict[tuple[str, str], float] = {}
+# [v2.2.1.18] a failed read retries after 60s (deepseek's negative
+# TTL); a successful read re-reads after 10min (a new announcement
+# must reach a running process).
+_SPLIT_CHAIN_NEG_TTL = 60.0
+_SPLIT_CHAIN_TTL = 600.0
+
+
+def _split_chain_fresh(key: tuple[str, str]) -> bool:
+    """[v2.2.1.18] The key's cache-hit gate: a seeded (stamp-less)
+    entry is fresh forever; a reader-cached entry is fresh for
+    _SPLIT_CHAIN_TTL; a failed read's negative stamp only holds the
+    miss for _SPLIT_CHAIN_NEG_TTL (then the read retries — never a
+    process-lifetime poison)."""
+    at = _SPLIT_CHAIN_AT.get(key)
+    if at is None:
+        return True
+    now = _time.monotonic()
+    if at < 0.0:      # the negative stamp — a failed read's short miss
+        return (now + at) > _SPLIT_CHAIN_NEG_TTL
+    return (now - at) < _SPLIT_CHAIN_TTL
 
 
 def _split_factor_chain(ticker: str) -> list[tuple[str, float]]:
@@ -258,7 +295,7 @@ def _split_factor_chain(ticker: str) -> list[tuple[str, float]]:
     tk = str(ticker or "").strip().upper()
     key = (_data_root_key(), tk)
     hit = _SPLIT_FACTOR_CACHE.get(key)
-    if hit is not None:
+    if hit is not None and _split_chain_fresh(key):
         return hit
     chain: list[tuple[str, float]] = []
     try:
@@ -297,10 +334,18 @@ def _split_factor_chain(ticker: str) -> list[tuple[str, float]]:
         # missing DB / missing table (the seeded fixtures carry only
         # cash_dividends) / any read error -> NO chain -> the raw rates
         # ride unchanged (an adjustment we cannot compute honestly is
-        # an adjustment we do not make).
+        # an adjustment we do not make). [v2.2.1.18] the failure NEVER
+        # caches for the process (deepseek HIGH 2): the old unconditional
+        # store poisoned the key for the process lifetime — a transient
+        # locked DB permanently disabled split adjustment until restart.
+        # A 60s negative stamp holds the miss so a hot loop doesn't
+        # re-raise per event, then the read retries.
         _log_err("dividends split chain", e)
-        chain = []
+        _SPLIT_FACTOR_CACHE[key] = []
+        _SPLIT_CHAIN_AT[key] = -_time.monotonic()
+        return []
     _SPLIT_FACTOR_CACHE[key] = chain
+    _SPLIT_CHAIN_AT[key] = _time.monotonic()
     return chain
 
 
@@ -336,7 +381,17 @@ def _split_adjusted_rate(ticker: str, ex_date: str | None,
     # (the canonical rate_adj went wrong until the action became
     # effective). The bound resolves ONCE: explicit as_of wins, else
     # today; only ex <= eff <= bound compounds.
-    bound = as_of or _today_iso()
+    # [v2.2.1.18] F6 (deepseek LOW 6 / openai LOW 4): "today" is the
+    # BRASÍLIA date, not the host clock's — a UTC host between 21:00
+    # and midnight BRT has already rolled its calendar day while
+    # Brazil hasn't, so a split effective "amanhã" in Brazil would
+    # compound early on the default path (the rate would flip before
+    # the effective date has begun in the country whose market it
+    # rides). The seam is the skills-layer twin of the app's own
+    # ``_brazil_today`` convention: zoneinfo's America/Sao_Paulo, with
+    # the honest fixed UTC−3 fallback (Brazil has had no DST since
+    # 2019) — the same shape bcb/sgs/fetcher.py owns.
+    bound = as_of or _brazil_today_iso()
     cum = 1.0
     for eff, m in _split_factor_chain(ticker):
         if ex <= eff <= bound:
@@ -752,6 +807,22 @@ def _norm_event(tk: str, src: str, type_key: str, type_pt: str,
 def _today_iso() -> str:
     from datetime import date as _d
     return _d.today().isoformat()
+
+
+def _brazil_today_iso() -> str:
+    """[v2.2.1.18] F6 — the Brasília calendar date as ISO (the split
+    bound's own "today"): America/Sao_Paulo via zoneinfo, with the
+    fixed UTC−3 arithmetic fallback (no DST since 2019 — the same
+    convention bcb/sgs/fetcher.py's gate owns). Used ONLY by the split
+    bound; the module's other today reads (future-flag, DDM window)
+    keep their own conventions."""
+    try:
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        from zoneinfo import ZoneInfo
+        return _dt.now(ZoneInfo("America/Sao_Paulo")).date().isoformat()
+    except Exception:
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        return (_dt.now(_tz.utc) - _td(hours=3)).date().isoformat()
 
 
 def _merge_ddm(tk: str, events: list[dict],

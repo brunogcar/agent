@@ -865,6 +865,10 @@ def set_cached_batch(rows) -> None:
     pairs: dict[tuple[str, str], tuple[str, str]] = {}
     value_rows: list[tuple] = []
     now = datetime.now().isoformat()
+    # [v2.2.1.18] F3 — the DEDUPED invalidation set (built in the
+    # finally from pairs; declared here so the finally never sees an
+    # unbound name even on an early raise inside the try).
+    invalidated: set[tuple[str, str]] = set()
     for engine_name, company, date, value in rows:
         if value is None:          # set_cached's contract — None never stored
             continue
@@ -915,7 +919,15 @@ def set_cached_batch(rows) -> None:
         # memo TTL expired. The VALUE tuple carries the resolved CNPJ.
         for (engine_name, _company), (cnpj, _fp) in pairs.items():
             if cnpj:
-                _isvalid_memo_invalidate(engine_name, cnpj)
+                # [v2.2.1.18] F3 (openai LOW 3 on .17): DEDUPE by the
+                # resolved (engine, cnpj) — two aliases of the same
+                # CNPJ in one flush (PETR4 + PETR4F) used to pop the
+                # memo twice; the invalidation is idempotent so it
+                # wasn't a correctness bug, but the one-invalidation-
+                # per-(engine, cnpj) contract is now explicit.
+                invalidated.add((engine_name, cnpj))
+        for engine_name, cnpj in invalidated:
+            _isvalid_memo_invalidate(engine_name, cnpj)
 
 
 def set_cached_periods_batch(rows) -> None:
@@ -931,6 +943,9 @@ def set_cached_periods_batch(rows) -> None:
     pairs: dict[tuple[str, str], tuple[str, str]] = {}
     value_rows: list[tuple] = []
     now = datetime.now().isoformat()
+    # [v2.2.1.18] F3 — the DEDUPED invalidation set (values writer's
+    # own twin; declared before the try for the finally's safety).
+    invalidated: set[tuple[str, str]] = set()
     for engine_name, company, args_suffix, periods in rows:
         try:
             periods_json = json.dumps(periods, cls=_StrictJSONEncoder)
@@ -984,7 +999,12 @@ def set_cached_periods_batch(rows) -> None:
         # memo TTL expired. The VALUE tuple carries the resolved CNPJ.
         for (engine_name, _company), (cnpj, _fp) in pairs.items():
             if cnpj:
-                _isvalid_memo_invalidate(engine_name, cnpj)
+                # [v2.2.1.18] F3 (openai LOW 3 on .17): the resolved
+                # (engine, cnpj) DEDUPE — same shape the values writer
+                # owns just above (one invalidation per unique pair).
+                invalidated.add((engine_name, cnpj))
+        for engine_name, cnpj in invalidated:
+            _isvalid_memo_invalidate(engine_name, cnpj)
 
 
 # ── Cache read/write — *_periods() (JSON-serialized lists) ───────────────────

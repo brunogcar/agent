@@ -141,6 +141,65 @@ SYMBOLS: dict[str, dict[str, Any]] = {
     "eur_brl": {"label": "EUR/BRL", "currency": "BRL", "decimals": 4,
                 "unit": "",
                 "yahoo": "EURBRL=X", "tv": "FX:EURBRL", "stooq": "eurb"},
+    # [v2.2.1.18] THE 🌎 CÂBIO MAJORS (the user's ask: "lets add to 🌎
+    # Câmbio: EUR/USD CAD/USD GBP/USD JPY/USD CNY/USD") — the FX major
+    # pairs, USD-quoted (Yahoo's =X pair family; TradingView's FX:
+    # namespace; Stooq's concatenation). unit "" (a plain FX rate
+    # 1,0468, 4 decimals — the usd_brl/eur_brl twins' own convention).
+    "eur_usd": {"label": "EUR/USD", "currency": "USD", "decimals": 4,
+                "unit": "",
+                "yahoo": "EURUSD=X", "tv": "FX:EURUSD", "stooq": "eurusd"},
+    "cad_usd": {"label": "CAD/USD", "currency": "USD", "decimals": 4,
+                "unit": "",
+                "yahoo": "CADUSD=X", "tv": "FX:CADUSD", "stooq": "cadusd"},
+    "gbp_usd": {"label": "GBP/USD", "currency": "USD", "decimals": 4,
+                "unit": "",
+                "yahoo": "GBPUSD=X", "tv": "FX:GBPUSD", "stooq": "gbpusd"},
+    "jpy_usd": {"label": "JPY/USD", "currency": "USD", "decimals": 4,
+                "unit": "",
+                "yahoo": "JPYUSD=X", "tv": "FX:JPYUSD", "stooq": "jpyusd"},
+    "cny_usd": {"label": "CNY/USD", "currency": "USD", "decimals": 4,
+                "unit": "",
+                "yahoo": "CNYUSD=X", "tv": "FX:CNYUSD", "stooq": "cnyusd"},
+    # [v2.2.1.18] THE 🪙 CRIPTO EXTENSION (the user's ask: "lets add to
+    # 🪙 Cripto: ADAUSDT SOLUSDT") — the Binance USDT pair twins of
+    # btc/eth's own row shape (yahoo pair, tv scanner symbol, the
+    # Binance 24h ticker itself, stooq's concat).
+    "ada":    {"label": "Cardano", "currency": "USD", "decimals": 4,
+               "unit": "usd",
+               "yahoo": "ADA-USD", "tv": "BINANCE:ADAUSDT",
+               "binance": "ADAUSDT", "stooq": "adausd"},
+    "sol":    {"label": "Solana", "currency": "USD", "decimals": 2,
+               "unit": "usd",
+               "yahoo": "SOL-USD", "tv": "BINANCE:SOLUSDT",
+               "binance": "SOLUSDT", "stooq": "solusd"},
+    # [v2.2.1.18] THE 🛢️ COMMODITIES EXTENSION (the user's ask: "minério
+    # de ferro, soja, milho, café, celulose"). Soja/milho/café: the
+    # CBOT/ICE futures (ZS=F/ZC=F/KC=F — the same shape Brent's BZ=F
+    # owns; Stooq's futures family .f suffixes). Minério de ferro: no
+    # clean Yahoo symbol exists (62% Fe is the Singapore TSI swap —
+    # OTC); TradingView's TVC:IRON_ORE spot is the honest primary.
+    # Celulose: the NBSK pulp swaps are OTC (no liquid public future);
+    # TradingView's TVC:WOOD (the wood family) is the proxy, labeled
+    # honestly "madeira" so the read never claims to be the pulp swap.
+    "iron":   {"label": "Minério de ferro", "currency": "USD",
+               "decimals": 2, "unit": "usd",
+               "tv": "TVC:IRON_ORE"},
+    "soy":    {"label": "Soja", "currency": "USD", "decimals": 2,
+               "unit": "usd",
+               "yahoo": "ZS=F", "tv": "CBOT:ZS1!",
+               "stooq": "zs.f"},
+    "corn":   {"label": "Milho", "currency": "USD", "decimals": 2,
+               "unit": "usd",
+               "yahoo": "ZC=F", "tv": "CBOT:ZC1!",
+               "stooq": "zc.f"},
+    "coffee": {"label": "Café", "currency": "USD", "decimals": 2,
+               "unit": "usd",
+               "yahoo": "KC=F", "tv": "ICEUS:KC1!",
+               "stooq": "kc.f"},
+    "pulp":   {"label": "Celulose (madeira)", "currency": "USD",
+               "decimals": 2, "unit": "usd",
+               "tv": "TVC:WOOD"},
 }
 
 _TTL_SECONDS = 60.0            # positive cache (per key)

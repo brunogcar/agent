@@ -1557,6 +1557,17 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   border-radius: var(--radius-lg);
 }
 .identity-card .ticker { font-size: 11px; font-family: var(--font-mono); letter-spacing: 2px; color: var(--color-brand); }
+/* [v2.2.1.18] THE COMPANY ICON ROW (the user's ask — icones-b3): the
+   logo + the ticker pill + the name read as ONE flex row (the icon a
+   44px rounded square, shrink-safe, hidden by the <img>'s own
+   onerror when the ticker has no icon in the base). */
+.identity-icon-row { display: flex; align-items: flex-start; gap: var(--space-3); }
+.identity-icon {
+  width: 44px; height: 44px; border-radius: var(--radius-md);
+  object-fit: contain; flex: 0 0 auto; margin-top: var(--space-1);
+  background: var(--color-bg-inset, transparent);
+  border: 1px solid var(--color-border);
+}
 /* [v1.28.6] The identity card's ticker pill — the .v-pill shape at the
    card's own scale (13px mono, no letter-spacing — the pill has its own
    padding rhythm; the hue comes inline from ticker_suffix_color). */

@@ -3348,3 +3348,53 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
                                  _fmt(20.0, decimals=2) + "%")
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
+
+
+class TestTheV2218Round(unittest.TestCase):
+    """[v2.2.1.18] — U2 (the stock-future's three market tables sit
+    side by side) + U3 (the block-trading table is the CURRENT ticker's
+    own lots only — the PETR3 page never shows PETR4's lots)."""
+
+    def setUp(self):
+        self.EXTRA = _read("webui/services/extra.py")
+        self.CONTRACT = _read("webui/adapters/contract.py")
+        self.JS = _read("webui/static/js/app.js")
+        self.CSS = _read("webui/static/css/app.css")
+
+    def test_block_trading_is_the_current_tickers_own_lots(self):
+        """The subtab's rows filter to the page's own ticker prefix
+        (PETR4 page → PETR4M/PETR4Q; never PETR3's lots), and the
+        capability count rides the SAME filter (a sibling class's lot
+        never lights this page's tab)."""
+        self.assertIn('if bucket_id == "block_trading":', self.EXTRA)
+        self.assertIn(
+            '.startswith(own)]', self.EXTRA)
+        # the capability's own-class count (the tab lights only when
+        # THIS ticker's class carries a lot)
+        self.assertIn('if b["id"] == "block_trading":', self.EXTRA)
+        self.assertIn('.startswith(tk))', self.EXTRA)
+
+    def test_the_three_market_tables_ride_side_by_side(self):
+        """Calendário de rolagem · Volume e OI · Basis vs spot — the
+        three consecutive marked tables share ONE responsive grid row
+        (the layout='side-by-side' mechanism; val-side-grid)."""
+        self.assertIn('layout: str = ""', self.CONTRACT)
+        self.assertIn('if layout:\n        out["layout"] = layout',
+                      self.CONTRACT)
+        for title in ('"Calendário de rolagem"', '"Volume e OI (último pregão)"',
+                      '"Basis vs spot (fechamento)"'):
+            self.assertIn(title, self.EXTRA)
+        self.assertIn('layout="side-by-side"', self.EXTRA)
+        self.assertIn("val-side-grid", self.CSS)
+
+    def test_the_identity_card_carries_the_company_icon(self):
+        """The company header rides the icones-b3 logo (derived URL,
+        onerror-hidden); the template + CSS own the rendering."""
+        HDR = _read("skills/cvm/_shared_report/company_header.py")
+        CARD = _read("webui/templates/partials/identity_card.html")
+        self.assertIn("icones-b3", HDR)
+        self.assertIn("raw.githubusercontent.com", HDR)
+        self.assertIn('class="identity-icon"', CARD)
+        self.assertIn("onerror", CARD)
+        self.assertIn(".identity-icon {", self.CSS)
+        self.assertIn(".identity-icon-row {", self.CSS)

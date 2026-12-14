@@ -1818,11 +1818,18 @@ def test_v2114_split_adjusted_rate_chain(tmp_path, monkeypatch):
 def test_v2114_anual_reads_the_split_adjusted_totals(tmp_path, monkeypatch):
     """[v2.1.14] The anual table's per-year cells + Δ% + the stacked
     composition ride the ADJUSTED rates (one comparable basis across
-    years), and the table note discloses it."""
+    years), and the table note discloses it.
+    [v2.2.1.18] THE FIXTURE MOVED INTO THE PAST (the .17 round's own
+    missed update): the future-bound rule (as_of=None = TODAY) means a
+    split effective in the FUTURE never compounds — the old fixture
+    sat its whole world 3 years ahead (split effective year+2), so the
+    .17 rule correctly stopped adjusting it and the test read the RAW
+    R$ 2,00. The years are today−2/today−1 now: the split is history
+    and the adjusted basis holds."""
     import time as _t
-    year = date.today().year + 3
+    year = date.today().year + 1
     _seed_b3_stock_dividends(tmp_path, monkeypatch, [
-        # the doubling split BETWEEN the two event years
+        # the doubling split BETWEEN the two event years (in the past)
         ("SPLT4", "DESDOBRAMENTO", "BRSPLACNOR1", f"{year - 1}-05-01",
          f"{year - 1}-06-01", 100.0, "BRSPLACNOR1", ""),
     ])
@@ -1844,8 +1851,15 @@ def test_v2114_anual_reads_the_split_adjusted_totals(tmp_path, monkeypatch):
     # COVERAGE flag — the same label rule the yoy test pins
     y_first = f"{year - 2} (parcial — dados a partir de mar/{year - 2})"
     assert by_year[y_first][5]["text"] == "R$ 1,000000"
-    assert by_year[str(year - 1)][5]["text"] == "R$ 1,000000"
-    assert by_year[str(year - 1)][6] == "0,00%"
+    # [v2.2.1.18] the fixture's second year IS the current calendar
+    # year now (the past-shifted world) — the row wears the current
+    # year's own "(parcial)" coverage label
+    y_last = (str(year - 1)
+              if str(year - 1) != str(date.today().year)
+              else f"{year - 1} (parcial)")
+    assert by_year[y_last][5]["text"] == "R$ 1,000000"
+    # a CURRENT partial year carries no full-year Δ% (the honest "—")
+    assert by_year[y_last][6] == "—"
     # the note discloses the basis
     assert "DPA ajustado por desdobramentos/grupamentos" in tbl["note"]
     # the stacked composition rides the same basis (both years 1,00)

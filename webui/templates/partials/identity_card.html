@@ -8,15 +8,26 @@ market cap, shares). The registration tables live in the Visão Geral tab.
     {# [v1.28.6] Ticker pill — the ending's hue (ON yellow / PN green /
        UNIT sky / BDR orange…; skills/_colors/vocab.py, the same scheme
        as the Painel/carteira pills). Falls back to plain text. #}
-    {% if header.ticker_color %}
-    <div class="ticker"><span class="v-pill v-pill-lg" style="border-color:{{ header.ticker_color }};color:{{ header.ticker_color }};background:{{ header.ticker_color }}14"{% if header.ticker_label %} title="{{ header.ticker }} — {{ header.ticker_label }}"{% endif %}>{{ header.ticker }}</span></div>
-    {% else %}
-    <div class="ticker">{{ header.ticker }}</div>
-    {% endif %}
-    <div class="name">{{ header.name }}</div>
-    {% if header.trade_name and header.trade_name != header.name %}
-    <div class="trade-name">{{ header.trade_name }}</div>
-    {% endif %}
+    {# [v2.2.1.18] THE COMPANY ICON (the user's ask — icones-b3): the
+       logo rides LEFT of the ticker pill; onerror hides it cleanly
+       (a ticker with no icon in the community base degrades to the
+       plain card — no broken-image glyph). #}
+    <div class="identity-icon-row">
+      {% if header.icon_url %}
+      <img class="identity-icon" src="{{ header.icon_url }}" alt=""
+           loading="lazy" width="44" height="44"
+           onerror="this.style.display='none'">
+      {% endif %}
+      {% if header.ticker_color %}
+      <div class="ticker"><span class="v-pill v-pill-lg" style="border-color:{{ header.ticker_color }};color:{{ header.ticker_color }};background:{{ header.ticker_color }}14"{% if header.ticker_label %} title="{{ header.ticker }} — {{ header.ticker_label }}"{% endif %}>{{ header.ticker }}</span></div>
+      {% else %}
+      <div class="ticker">{{ header.ticker }}</div>
+      {% endif %}
+      <div class="name">{{ header.name }}</div>
+      {% if header.trade_name and header.trade_name != header.name %}
+      <div class="trade-name">{{ header.trade_name }}</div>
+      {% endif %}
+    </div>
   </div>
   <div class="identity-right">
     {% if header.last_close_str %}

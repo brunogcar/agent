@@ -1129,10 +1129,20 @@ def resumo_batch(scopes: list[str]) -> dict[str, dict[str, Any]]:
     # the UNION of every scope's held tickers — one pass over the
     # scopes' accounts (the replay memo makes the per-scope reports'
     # own replays free re-reads).
+    # [v2.2.1.18] F1 (openai MED 1 on .17): the union pass ISOLATES
+    # per account — the old one-try-wrapping-everything cleared the
+    # WHOLE union when ANY account's replay raised, so account B's
+    # failure degraded account A's own healthy report (its month/year
+    # baselines were handed an empty shared block and its results
+    # read "—"). Each account's replay now rides its own net: the
+    # healthy accounts' tickers STAY in the union; the failing
+    # account contributes nothing (its OWN resumo_report call below
+    # still owns its per-scope error item — the failing scope's report
+    # replays for its own accounts again and fails on its own).
     union: set[str] = set()
-    try:
-        for scope in scopes:
-            for acc in _scope_accounts(snap, scope):
+    for scope in scopes:
+        for acc in _scope_accounts(snap, scope):
+            try:
                 acc_txs = [t for t in snap["txs"]
                            if t.get("account_id") == acc["id"]]
                 if not acc_txs:
@@ -1142,8 +1152,11 @@ def resumo_batch(scopes: list[str]) -> dict[str, dict[str, Any]]:
                 for tk, pos in raw.items():
                     if abs(pos.get("qty", 0.0)) > 1e-9:
                         union.add(tk)
-    except Exception:
-        union = set()      # the per-scope reports own their own errors
+            except Exception:
+                # THIS account's replay failed — keep the healthy
+                # union built so far (never erase it); the account's
+                # own scoped report surfaces its own error below.
+                continue
     if union:
         try:
             svc._refresh_quotes(set(union))

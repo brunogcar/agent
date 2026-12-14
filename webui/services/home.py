@@ -329,6 +329,25 @@ _KPI_CATALOG: tuple[tuple[str, str], ...] = (
     ("silver", "Prata (US$)"),
     ("brent", "Brent (US$)"),
     ("dxy", "DXY"),
+    # [v2.2.1.18] THE USER'S ROUND — Câmbio majors, the crypto
+    # extension and the commodities extension (the Painel's 📈 KPIs
+    # macro "lets add to" ask): the five FX majors (EUR/USD CAD/USD
+    # GBP/USD JPY/USD CNY/USD), ADA + SOL, and minério de ferro/
+    # soja/milho/café/celulose — every one a live-quotes key riding
+    # the SAME chain (catalog options; the default below picks the
+    # user's named set).
+    ("eur_usd", "EUR/USD"),
+    ("cad_usd", "CAD/USD"),
+    ("gbp_usd", "GBP/USD"),
+    ("jpy_usd", "JPY/USD"),
+    ("cny_usd", "CNY/USD"),
+    ("ada", "Cardano (US$)"),
+    ("sol", "Solana (US$)"),
+    ("iron", "Minério de ferro (US$)"),
+    ("soy", "Soja (US$)"),
+    ("corn", "Milho (US$)"),
+    ("coffee", "Café (US$)"),
+    ("pulp", "Celulose/madeira (US$)"),
 )
 _KPI_TITLES: dict[str, str] = dict(_KPI_CATALOG)
 # The v1.21 row — rates (Selic, TR), inflation mês → 12m, then FX —
@@ -339,13 +358,21 @@ _KPI_DEFAULT: tuple[str, ...] = (
     "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes", "igpm_12m",
     "usd_brl", "eur_brl", "ibov", "sp500", "nasdaq", "btc", "eth",
     "gold", "silver", "brent", "dxy",
+    # [v2.2.1.18] the user's named additions join the default row —
+    # the five FX majors, ADA/SOL and the five commodities.
+    "eur_usd", "cad_usd", "gbp_usd", "jpy_usd", "cny_usd",
+    "ada", "sol", "iron", "soy", "corn", "coffee", "pulp",
 )
 
 # [v2.0.19] The live-keys set — which catalog entries read the LIVE
 # engine (the occurrence check below rides it).
+# [v2.2.1.18] the twelve new keys (the FX majors, ADA/SOL, the five
+# commodities) ride the SAME live engine — every one a live-quotes key.
 _LIVE_KEYS = frozenset({
     "ibov", "sp500", "nasdaq", "ndx", "btc", "eth",
     "gold", "silver", "brent", "dxy",
+    "eur_usd", "cad_usd", "gbp_usd", "jpy_usd", "cny_usd",
+    "ada", "sol", "iron", "soy", "corn", "coffee", "pulp",
 })
 
 _BR_MONTHS = ("jan", "fev", "mar", "abr", "mai", "jun",
@@ -4345,13 +4372,29 @@ class HomeService:
             m = p.get("metrics") or {}
             rec = m.get("receita_liquida")
             luc = m.get("lucro_liquido")
-            if rec is None or luc is None or not float(rec):
+            # [v2.2.1.18] F2 (openai MED 2 on .17): the metric parse is
+            # PER-TICKER-DEGRADING, never card-killing — a malformed
+            # string ("N/A") used to raise ValueError out of float()
+            # and escape into _radar_card's outer handler (one corrupt
+            # issuer took down the WHOLE radar), and float("nan")
+            # passed the old ``not float(rec)`` gate (NaN is truthy)
+            # and propagated into the margin math. Both metrics parse
+            # ONCE through a finite gate; a value that doesn't parse
+            # finite is THIS ticker's miss (None), never an exception.
+            try:
+                rec_f = float(rec) if rec is not None else None
+                luc_f = float(luc) if luc is not None else None
+            except (TypeError, ValueError):
+                return None        # the period's metric is malformed — miss
+            if (rec_f is None or luc_f is None
+                    or not math.isfinite(rec_f) or not math.isfinite(luc_f)
+                    or not rec_f):
                 return None        # the period exists, the metrics don't
             out.append({"period": str(p.get("period") or ""),
                         "data_fim_exerc":
                             str(p.get("data_fim_exerc") or ""),
-                        "receita": float(rec),
-                        "lucro": float(luc)})
+                        "receita": rec_f,
+                        "lucro": luc_f})
         return {"status": "ok", "periods": out}
 
     @staticmethod

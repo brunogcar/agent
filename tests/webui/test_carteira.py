@@ -3773,3 +3773,64 @@ class TestV2216UserRound:
         out2 = pp.resumo_batch(["all", f"account:{aid}"])
         assert out2["all"]["ok"] is False
         assert out2[f"account:{aid}"]["items"] == []
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [v2.2.1.18] THE REVIEW ROUND (openai MED 1 on the .17 commit — the union pass)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class TestV2218UnionIsolation:
+    def test_one_accounts_replay_failure_never_erases_the_union(self, svc,
+                                                                 monkeypatch):
+        """[v2.2.1.18] openai MED 1: the .17 union pass wrapped EVERY
+        scope/account in ONE try — account B's replay exception cleared
+        the WHOLE union, so account A's own healthy report received an
+        EMPTY shared baseline (its month/year results read "—"). The
+        isolation is per ACCOUNT now: the healthy accounts' tickers
+        STAY in the union; the failing account's own scoped report
+        still owns its error below."""
+        import webui.services.portfolio_perf as pp
+        from webui.services import portfolio as pfmod
+
+        # TWO accounts: A healthy (PETR4), B poisoned at replay time
+        _uid, a_h = _seed(svc, user="Ana", account="Saudável")
+        _uid2, a_b = _seed(svc, user="Bia", account="Quebrada")
+        assert _tx(svc, a_h)["ok"]
+        assert _tx(svc, a_b, ticker="VALE3", price=20.0)["ok"]
+        monkeypatch.setattr(pp, "portfolio_service", lambda: svc)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [
+                {"ticker": "PETR4", "close": 10.00, "prev_close": 9.50,
+                 "refdate": "2026-12-05"},
+                {"ticker": "VALE3", "close": 20.00, "prev_close": 19.50,
+                 "refdate": "2026-12-05"}]})
+        bl_calls: list = []
+        real_bl = pp._resumo_baselines
+
+        def _counting(held):
+            bl_calls.append(sorted(held))
+            return real_bl(held)
+
+        monkeypatch.setattr(pp, "_resumo_baselines", _counting)
+
+        # B's replay raises ONLY for B's account id
+        real_replay = svc._replay_for
+
+        def _poisoned(acc_id, txs, rev=None):
+            if acc_id == a_b:
+                raise RuntimeError("replay boom")
+            return real_replay(acc_id, txs, rev=rev)
+
+        monkeypatch.setattr(svc, "_replay_for", _poisoned)
+        out = pp.resumo_batch([f"account:{a_h}", f"account:{a_b}"])
+        # the healthy account's baseline read still saw ITS ticker —
+        # the union kept PETR4 despite B's failure (A's month/year
+        # results are not degraded to "—")
+        assert bl_calls and "PETR4" in bl_calls[0]
+        # the healthy scope's report answered its own full read
+        items_a = out[f"account:{a_h}"]["items"]
+        assert [i["code"] for i in items_a][:1] == ["Patrimônio"]
+        # the failing scope owns its own error item (ok:false), never
+        # a silent healthy answer
+        assert out[f"account:{a_b}"]["ok"] is False

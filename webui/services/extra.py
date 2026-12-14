@@ -1030,6 +1030,14 @@ class ExtraService:
         caps: dict[str, Any] = {"any": False, "db_ok": True}
         for b in _EXTRA_BUCKETS:
             n = len(buckets.get(b["id"]) or [])
+            # [v2.2.1.18] U3 — the block-trading count reads the SAME
+            # own-class filter the subtab's table rides (a PETR4 lot
+            # never lights the PETR3 page's tab; the count the
+            # capability answers is the count the table renders).
+            if b["id"] == "block_trading":
+                n = sum(1 for r in (buckets.get("block_trading") or [])
+                        if str(r.get("TckrSymb") or "").strip().upper()
+                        .startswith(tk))
             caps[b["id"]] = n > 0
             caps[b["id"] + "_count"] = n
             if n:
@@ -1097,6 +1105,20 @@ class ExtraService:
             return error_payload(tk, "Subseção extra desconhecida.")
         _buckets, _db_ok, company = self._classified(tk)
         rows = list(_buckets.get(bucket_id) or [])
+        # [v2.2.1.18] U3 — BLOCK TRADING IS THE CURRENT TICKER'S OWN
+        # (the user's report: "on PETR4 page no need to display PETR3
+        # block trades" — the lots ride the ROOT + CLASS + month-code
+        # shape (PETR3M/PETR3Q/PETR4M/PETR4Q), and the root-fenced
+        # scan naturally carried EVERY class's lots). The filter keeps
+        # only the lots whose ticker STARTS WITH the page's own ticker
+        # (PETR4 page → PETR4M/PETR4Q; PETR3 page → PETR3M/PETR3Q);
+        # the empty-note below answers honestly when a class carries
+        # no lot of its own.
+        if bucket_id == "block_trading":
+            own = tk
+            rows = [r for r in rows
+                    if str(r.get("TckrSymb") or "").strip().upper()
+                    .startswith(own)]
 
         # [v2.2.1.1] the daily market read — ONE trades.db pass for
         # the whole table (Último · Osc. % · Vol. R$)
@@ -1519,10 +1541,17 @@ class ExtraService:
                  if ann is not None else "—"),
             ])
         return [
+            # [v2.2.1.18] U2 — the three market reads sit SIDE BY SIDE (the
+            # user's ask: "make tables side by side — Calendário de
+            # rolagem / Volume e OI / Basis vs spot") — the SAME
+            # layout='side-by-side' mechanism the macro Juros/Inflação
+            # tables ride; three consecutive marked tables share one
+            # responsive grid row (val-side-grid), stacking on narrow
+            # screens.
             table_section(
                 "Calendário de rolagem",
                 ["Ticker", "Vencimento", "Último", "Dias restantes"],
-                cal_rows, sortable=True,
+                cal_rows, sortable=True, layout="side-by-side",
                 note="Os contratos da companhia ordenados pelo vencimento "
                      "(XprtnDt) — a janela de rolagem; o Último vem do "
                      "último pregão da fonte b3-api-trades (trades.db) e "
@@ -1533,6 +1562,7 @@ class ExtraService:
                 ["Ticker", "Vol. (R$)", "Qtd. negociada",
                  "OI (contratos)"],
                 [row for _k, row in rank_rows], sortable=True,
+                layout="side-by-side",
                 note="Ranking por volume financeiro (NtlFinVol, trades.db — "
                      "último pregão). A Qtd. é a quantidade NEGOCIADA no "
                      "pregão (FinInstrmQty/TradQty — negociada, NÃO o "
@@ -1544,7 +1574,7 @@ class ExtraService:
                 "Basis vs spot (fechamento)",
                 ["Ticker", "Último (futuro)", "Spot (fech.)",
                  "Basis (R$)", "Basis anualizado"],
-                basis_rows, sortable=True,
+                basis_rows, sortable=True, layout="side-by-side",
                 note="Basis = Último do futuro − a cotação à vista do "
                      "ativo-objeto (cotahist, mercado à vista — "
                      "REFERÊNCIA de fechamento, EOD, nunca tempo real); o "

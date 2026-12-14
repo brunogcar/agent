@@ -264,13 +264,20 @@ SCHEMA: list[dict[str, Any]] = [
         "default": ["selic_aa", "tr", "ipca_mes", "ipca_12m",
                     "igpm_mes", "igpm_12m", "usd_brl", "eur_brl",
                     "ibov", "sp500", "nasdaq", "btc", "eth",
-                    "gold", "silver", "brent", "dxy"],
+                    "gold", "silver", "brent", "dxy",
+                    # [v2.2.1.18] the user's round — the five FX majors,
+                    # ADA/SOL and the five commodities join the seed.
+                    "eur_usd", "cad_usd", "gbp_usd", "jpy_usd", "cny_usd",
+                    "ada", "sol", "iron", "soy", "corn", "coffee", "pulp"],
         "help": "Os KPIs do topo do Painel, em ordem — as opções vêm das "
                 "famílias do Mercado: Selic/CDI/Meta Selic mercado e "
                 "CDI/Meta Selic (Juros), IPCA/IGP-M/INPC — ano (Inflação) "
                 "e Poupança; os índices, criptos, comodities e FX "
                 "(IBOV, S&P 500, NASDAQ, Nasdaq-100, Bitcoin, Ethereum, "
-                "Ouro, Prata, Brent e DXY) são cotações AO VIVO "
+                "Cardano, Solana, Ouro, Prata, Brent, DXY, minério de "
+                "ferro, soja, milho, café, celulose e os pares de câmbio "
+                "USD/BRL, EUR/BRL, EUR/USD, CAD/USD, GBP/USD, JPY/USD, "
+                "CNY/USD) são cotações AO VIVO "
                 "(Yahoo com TradingView/Binance/Stooq/brapi como "
                 "reserva). Gerencie pelo ⚙️ no canto superior direito "
                 "do Painel. [v2.1.1] SEMENTE DO GRID: com um layout "
@@ -533,6 +540,11 @@ _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
     # [v2.1.3] the euro twin (eur_brl) joins the default — a stored
     # copy of the v2.0.19 default upgrades to it (the virtual-migration
     # rule: what the user never decided about gets appended).
+    # [v2.2.1.18] the user's own round: the FX majors (EUR/USD CAD/USD
+    # GBP/USD JPY/USD CNY/USD), ADA/SOL and the five commodities join
+    # the default — a stored copy of the v2.1.3 seventeen upgrades to
+    # it (same rule: what the user never decided about gets appended;
+    # a trimmed/custom list rides verbatim).
     "home.kpis": [[
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
         "igpm_12m", "usd_brl"], [
@@ -541,7 +553,10 @@ _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
         "btc", "eth"], [
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
         "igpm_12m", "usd_brl", "ibov", "sp500", "nasdaq",
-        "btc", "eth", "gold", "silver", "brent", "dxy"]],
+        "btc", "eth", "gold", "silver", "brent", "dxy"], [
+        "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
+        "igpm_12m", "usd_brl", "eur_brl", "ibov", "sp500",
+        "nasdaq", "btc", "eth", "gold", "silver", "brent", "dxy"]],
     # [v2.2.0.6] THE TAB DEFAULT SHRANK: sync + settings left the bar
     # (the side panel owns both surfaces now). A stored copy of the
     # OLD seven-tab default upgrades to the CURRENT one; a list the

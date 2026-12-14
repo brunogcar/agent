@@ -423,4 +423,19 @@ def build_company_header(company: str) -> dict:
     except Exception:
         pass
 
+    # [v2.2.1.18] THE COMPANY ICON (the user's ask — the icones-b3
+    # project: https://github.com/thefintz/icones-b3, a community base
+    # of B3 company/ETF/FII logos under icones/{TICKER}.png on the
+    # raw.githubusercontent CDN). The URL is DERIVED, not probed (no
+    # HEAD request on the header build — the identity card is a local
+    # read; the <img> carries onerror to hide itself when the ticker
+    # has no icon, so the card degrades to the plain text it always
+    # was). The template owns the rendering.
+    try:
+        header["icon_url"] = (
+            "https://raw.githubusercontent.com/thefintz/icones-b3/"
+            "main/icones/" + ticker + ".png")
+    except Exception:
+        pass
+
     return header

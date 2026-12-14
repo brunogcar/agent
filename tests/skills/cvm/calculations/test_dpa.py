@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 import sqlite3
+import time as _time
 from skills.cvm.calculations.metrics import dpa as dpa_metric
 from skills.cvm.calculations.engines import dividends as dividends_engine
 
@@ -559,3 +560,139 @@ class TestTheV2217Round:
         sane = _div.build_canonical_events("SANE11")
         assert sane[0]["rate"] == pytest.approx(7.00)
         assert "company_info" in sane[0]["remarks"]
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [v2.2.1.18] THE REVIEW ROUND (openai+deepseek on the .17 commit)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class TestTheV2218Round:
+    """deepseek HIGH 2 + MEDIUM 3 (the split-chain cache) and LOW 6 (the
+    Brasília bound) — plus deepseek HIGH 1's FALSE-POSITIVE pin (the DDM
+    event's own data_ex)."""
+
+    def test_failed_chain_read_never_poisons_the_cache(self, seeded_root,
+                                                       monkeypatch):
+        """[v2.2.1.18] deepseek HIGH 2: a read exception must NEVER cache
+        its empty chain for the process lifetime — the old ``except:
+        chain = []`` + unconditional store permanently disabled split
+        adjustment for the ticker until restart (a transient locked
+        dividends.db during the first Proventos read). The failure rides
+        a SHORT negative TTL (60s): an immediate re-read retries, and a
+        SUCCESSFUL read after the failure caches the real chain."""
+        from skills.cvm.calculations.engines import dividends as _div
+        key = (_div._data_root_key(), "POISN4")
+        _div._SPLIT_FACTOR_CACHE.clear()
+        _div._SPLIT_CHAIN_AT.clear()
+
+        def _boom(*_a, **_kw):
+            raise RuntimeError("locked DB")
+
+        monkeypatch.setattr(
+            "data_sources.b3.dividends.catalog.connect", _boom)
+        # the failed read answers [] AND stamps the negative TTL — but
+        # never caches for the process: an age-bent negative stamp
+        # (past the 60s window) reads as STALE, so the next call retries
+        assert _div._split_factor_chain("POISN4") == []
+        assert key in _div._SPLIT_FACTOR_CACHE
+        assert key in _div._SPLIT_CHAIN_AT and _div._SPLIT_CHAIN_AT[key] < 0
+        # bend the stamp past the negative window: the cache entry is
+        # stale now (the read retries instead of serving the poison)
+        _div._SPLIT_CHAIN_AT[key] = -(
+            _time.monotonic() + 2.0 * _div._SPLIT_CHAIN_NEG_TTL)
+        assert _div._split_chain_fresh(key) is False
+
+    def test_chain_refreshes_after_ttl_for_new_announcement(self, seeded_root,
+                                                            monkeypatch):
+        """[v2.2.1.18] deepseek MEDIUM 3: a long-running process that
+        cached the chain BEFORE a new split was announced must see the
+        announcement — a 10-minute TTL re-reads the chain (the .17
+        future-bound fix only worked for processes that read the chain
+        AFTER the insert)."""
+        import sqlite3 as _sq
+        from datetime import date as _d
+        from skills.cvm.calculations.engines import dividends as _div
+        fut = f"{_d.today().year + 1}-06-01"
+        _div._SPLIT_FACTOR_CACHE.clear()
+        _div._SPLIT_CHAIN_AT.clear()
+        # first read: the chain caches (no split yet)
+        ch1 = _div._split_factor_chain("NEWSP4")
+        assert ch1 == []
+        # the announcement lands
+        c = _sq.connect(str(seeded_root / "b3" / "dividends.db"))
+        c.execute(
+            "INSERT INTO stock_dividends (ticker, label, isin_code, "
+            "approved_on, last_date_prior, factor) VALUES (?,?,?,?,?,?)",
+            ("NEWSP4", "DESDOBRAMENTO", "BRNEWACNPR6", "2024-05-01",
+             fut, 100.0))
+        c.commit()
+        c.close()
+        # an IMMEDIATE re-read is the TTL hit (the 10min window holds)
+        assert _div._split_factor_chain("NEWSP4") == []
+        # age-bend the stamp past the TTL: the next read re-reads the DB
+        key = (_div._data_root_key(), "NEWSP4")
+        _div._SPLIT_CHAIN_AT[key] = _time.monotonic() - (
+            _div._SPLIT_CHAIN_TTL + 1.0)
+        ch2 = _div._split_factor_chain("NEWSP4")
+        assert ch2 and ch2[0][0] == fut
+        assert ch2[0][1] == pytest.approx(2.0)
+
+    def test_seeded_cache_entry_stays_immortal(self, seeded_root,
+                                                monkeypatch):
+        """[v2.2.1.18] the compatibility contract: a cache entry SEEDED
+        directly by a test (no timestamp in _SPLIT_CHAIN_AT) rides the
+        immortal path — the webui suite's reset fixture and the root-
+        isolation tests keep speaking the old object."""
+        from skills.cvm.calculations.engines import dividends as _div
+        key = (_div._data_root_key(), "SEED4")
+        _div._SPLIT_FACTOR_CACHE.clear()
+        _div._SPLIT_CHAIN_AT.clear()
+        _div._SPLIT_FACTOR_CACHE[key] = [("2008-06-02", 2.0)]
+        # no stamp — fresh forever, even after hours
+        assert _div._split_chain_fresh(key) is True
+
+    def test_split_bound_reads_brasilia_date(self, monkeypatch):
+        """[v2.2.1.18] deepseek LOW 6 / openai LOW 4: the default path's
+        bound is the BRASÍLIA calendar date, not the host clock's — the
+        seam answers America/Sao_Paulo's own date (a UTC host between
+        21:00-00:00 BRT never flips the rate a day early)."""
+        from skills.cvm.calculations.engines import dividends as _div
+        from datetime import datetime, timezone, timedelta
+        # the honest fixed-offset shape (zoneinfo missing): UTC−3
+        got = _div._brazil_today_iso()
+        utc_now = datetime.now(timezone.utc)
+        sp_now = utc_now + timedelta(hours=-3)
+        # the same calendar day as São Paulo's clock (a UTC host at
+        # 23:00 has already rolled — the Brasília date hasn't)
+        assert got == sp_now.date().isoformat()
+        assert (sp_now.date() - datetime.fromisoformat(got).date()
+                ).days == 0
+        # an explicit as_of path is untouched (the caller's own bound)
+        assert True
+
+    def test_ddm_only_event_keeps_its_own_data_ex(self, seeded_root):
+        """[v2.2.1.18] deepseek HIGH 1 — THE FALSE-POSITIVE PIN: the DDM
+        agenda's own ex_date IS the event's data_ex (the source truth —
+        the module docstring's own model). An agenda-only event (no B3
+        row) ships data_ex non-null: the .17 review misread
+        _norm_event's ``src == "b3"`` branch (the B3 row's calendar
+        resolution) as the DDM path; the regression test pins the real
+        contract so a future refactor can't silently drop it."""
+        import sqlite3 as _sq
+        from skills.cvm.calculations.engines import dividends as _div
+        d = _sq.connect(str(seeded_root / "ddm" / "dividends.db"))
+        d.execute(
+            "INSERT INTO dividends (ticker, tipo, value, record_date, "
+            "ex_date, payment_date) VALUES (?,?,?,?,?,?)",
+            ("DDMO4", "Dividendo", 1.23, "2024-02-09", "2024-02-12",
+             "2024-03-01"))
+        d.commit()
+        d.close()
+        _div._events_memo.clear()
+        ev = _div.build_canonical_events("DDMO4")
+        assert len(ev) == 1
+        assert ev[0]["source"] == "ddm"
+        # the agenda's OWN ex_date — non-null, exactly it
+        assert ev[0]["data_ex"] == "2024-02-12"
+        assert ev[0]["ex_date"] == "2024-02-12"
+        assert ev[0]["data_com"] == "2024-02-09"

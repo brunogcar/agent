@@ -15497,17 +15497,26 @@ function _hsSaveScope(storeKey, val) {
 // unstarred account too; the ⭐ badge marks the starred ones (the
 // starred read first in the accounts group — the favorites stay
 // where the eye goes). "Todas as contas" keeps the first slot.
-function _hsScopeOptions(cur, accounts, users) {
+// [v2.2.1.18] U1 (the user's report: "💼 Carteira (resumo) still
+// displays all the users, i just want ⭐ carteiras"): the resumo's
+// select is starOnly — ONLY "Todas as contas" + the ⭐-starred
+// accounts (no 👤 user scopes, no unstarred accounts); the 🔥 heatmap
+// keeps the full catalog (both widgets share this builder, the mode
+// picks the set).
+function _hsScopeOptions(cur, accounts, users, starOnly) {
   var starFirst = (accounts || []).slice().sort(
     function(a, b) { return (b.watch ? 1 : 0) - (a.watch ? 1 : 0) ||
       String(a.name || '').localeCompare(String(b.name || '')); });
+  if (starOnly) starFirst = starFirst.filter(function(a) { return a.watch; });
   var h = '<option value="all"' + (cur === 'all' ? ' selected' : '') +
     '>Todas as contas</option>';
-  (users || []).forEach(function(u) {
-    var k = 'user:' + u.id;
-    h += '<option value="' + esc(k) + '"' + (cur === k ? ' selected' : '') +
-      '>👤 ' + esc(u.name || 'usuário') + ' — suas contas</option>';
-  });
+  if (!starOnly) {
+    (users || []).forEach(function(u) {
+      var k = 'user:' + u.id;
+      h += '<option value="' + esc(k) + '"' + (cur === k ? ' selected' : '') +
+        '>👤 ' + esc(u.name || 'usuário') + ' — suas contas</option>';
+    });
+  }
   starFirst.forEach(function(a) {
     var k = 'account:' + a.id;
     var who = a.user_name ? (a.user_name + ' · ') : '';
@@ -15523,10 +15532,15 @@ function _hsScopeOptions(cur, accounts, users) {
 // [v2.2.1.17] U3 — the offered set is the FULL catalog now (every
 // user, every account), so a persisted scope survives an unstarred
 // account/user too; only a GONE id fences back to 'all'.
-function _hsNormScope(cur, accounts, users) {
+// [v2.2.1.18] U1 — ``starOnly`` mode (the resumo's ⭐-only select):
+// a persisted user-scope is gone from the offered set (fenced to
+// 'all'), and an account-scope must still BE starred — a lost ⭐
+// fences back too (the select never offers what it can't render).
+function _hsNormScope(cur, accounts, users, starOnly) {
   if (!cur || cur === 'all') return 'all';
   var ok = false;
   if (cur.indexOf('user:') === 0) {
+    if (starOnly) return 'all';
     var uid = cur.slice(5);
     (users || []).forEach(function(u) {
       if (String(u.id) === String(uid)) ok = true;
@@ -15535,6 +15549,8 @@ function _hsNormScope(cur, accounts, users) {
     var aid = cur.slice(8);
     (accounts || []).forEach(function(a) {
       if (String(a.id) === String(aid)) ok = true;
+      // starOnly: the account must still carry the ⭐
+      if (starOnly && !a.watch) ok = false;
     });
   }
   return ok ? cur : 'all';
@@ -15572,14 +15588,18 @@ function homePortRenderBody(cardData) {
   var empty = (cardData && cardData.empty) || '';
   // [v2.2.1.13] the persisted scope normalizes against the offered set
   // (a deleted account / a lost ⭐ reads 'all', never a phantom scope).
-  _homePortScope = _hsNormScope(_homePortScope, accounts, users);
+  // [v2.2.1.18] U1 — the resumo's set is the ⭐ accounts, so a lost ⭐
+  // (or a persisted user-scope from the .17 catalog) fences to 'all'.
+  _homePortScope = _hsNormScope(_homePortScope, accounts, users, true);
   var h = '';
   if (accounts.length) {
     h += '<div class="home-sim-scope"><label for="home-port-acc" ' +
       'class="home-sim-scope-l">Conta:</label>' +
       '<select class="cart-select home-port-acc" id="home-port-acc" ' +
       'aria-label="Conta do resumo">' +
-      _hsScopeOptions(_homePortScope, accounts, users) +
+      // [v2.2.1.18] U1 — starOnly: the resumo's select offers ONLY the
+      // ⭐ accounts (+ Todas as contas) — the user's explicit ask.
+      _hsScopeOptions(_homePortScope, accounts, users, true) +
       '</select></div>';
   }
   if (empty && !items.length) {
@@ -29389,11 +29409,16 @@ function initHomeManage(fromPanel) {
         poupanca_mes: 'Inflação', poupanca_ano: 'Inflação',
         poupanca_12m: 'Inflação',
         usd_brl: 'Câmbio', eur_brl: 'Câmbio',
+        eur_usd: 'Câmbio', cad_usd: 'Câmbio', gbp_usd: 'Câmbio',
+        jpy_usd: 'Câmbio', cny_usd: 'Câmbio',
         ibov: 'Índices', sp500: 'Índices', nasdaq: 'Índices',
         ndx: 'Índices',
         btc: 'Cripto', eth: 'Cripto',
+        ada: 'Cripto', sol: 'Cripto',
         gold: 'Commodities', silver: 'Commodities',
-        brent: 'Commodities', dxy: 'Commodities'
+        brent: 'Commodities', dxy: 'Commodities',
+        iron: 'Commodities', soy: 'Commodities', corn: 'Commodities',
+        coffee: 'Commodities', pulp: 'Commodities'
       };
       var CAT_ICON = { 'Juros': '🏦', 'Inflação': '📈', 'Câmbio': '🌎',
                        'Índices': '📊', 'Cripto': '🪙',

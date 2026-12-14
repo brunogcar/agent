@@ -3271,10 +3271,13 @@ class TestV22010RevSweep:
         🧪 sim card's own held-tickers replay (the Painel widget).
         [v2.2.1.12] the 💼 resumo card's own replay MOVED to
         portfolio_perf.resumo_report (the shared walk the widget's
-        /resumo route rides) — home.py 5 → 4, portfolio_perf 5 → 6."""
+        /resumo route rides) — home.py 5 → 4, portfolio_perf 5 → 6.
+        [v2.2.1.17] resumo_batch's union pass added the seventh
+        (the directory's one-walk read — the .17 round's own miss,
+        fixed in .18)."""
         for rel, expected in (
             ("webui/services/home.py", 4),
-            ("webui/services/portfolio_perf.py", 6),
+            ("webui/services/portfolio_perf.py", 7),
             ("webui/services/portfolio_views.py", 2),
             ("webui/services/shareholders.py", 1),
             ("webui/services/portfolio_provents.py", 5),

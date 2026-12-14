@@ -275,3 +275,44 @@ def test_set_cached_batch_invalidates_the_cnpj_keyed_memo(tmp_path,
     assert ("eng_p", "33000167000101") not in _cache._isvalid_memo
     assert _cache.get_cached_periods("eng_p", "PETR4") == [
         {"date": "2024-12-31", "v": 1.0}]
+
+
+def test_set_cached_batch_dedupes_invalidation_by_resolved_cnpj(
+        tmp_path, monkeypatch):
+    """[v2.2.1.18] openai LOW 3 on .17: two aliases of the SAME CNPJ in
+    one flush (PETR4 + PETR4F) invalidated the memo TWICE — the
+    invalidation is idempotent so it wasn't a correctness bug, but the
+    one-invalidation-per-(engine, resolved CNPJ) contract is now
+    explicit: the loop DEDUPES the resolved pairs before popping."""
+    monkeypatch.setenv("CVM_SKIP_DB_CACHE", "0")
+
+    from data_sources import _cache
+
+    monkeypatch.setattr(_cache, "cache_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(_cache, "db_path",
+                        lambda: tmp_path / "engine_cache.db")
+    monkeypatch.setattr(_cache, "resolve_cnpj",
+                        lambda c: "33000167000101")
+    monkeypatch.setattr(_cache, "get_current_fingerprint",
+                        lambda e, c: "test_fp")
+    pops: list = []
+    real_inv = _cache._isvalid_memo_invalidate
+
+    def _counting(engine_name, cnpj):
+        pops.append((engine_name, cnpj))
+        return real_inv(engine_name, cnpj)
+
+    monkeypatch.setattr(_cache, "_isvalid_memo_invalidate", _counting)
+    # TWO aliases of the same CNPJ in ONE flush
+    _cache.set_cached_batch([
+        ("eng_m", "PETR4", "2024-12-31", 1.5),
+        ("eng_m", "PETR4F", "2024-12-31", 1.5)])
+    # ONE invalidation per unique (engine, resolved CNPJ)
+    assert pops == [("eng_m", "33000167000101")]
+
+    # the periods twin owns the same dedupe
+    pops.clear()
+    _cache.set_cached_periods_batch([
+        ("eng_p", "PETR4", "", [{"date": "2024-12-31", "v": 1.0}]),
+        ("eng_p", "PETR4F", "", [{"date": "2024-12-31", "v": 1.0}])])
+    assert pops == [("eng_p", "33000167000101")]

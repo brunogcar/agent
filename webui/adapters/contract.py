@@ -137,7 +137,8 @@ def price_pill(price: float | int | None) -> dict[str, str] | None:
 
 def table_section(title: str, columns: list, rows: list[list[Any]],
                   description: str = "", note: str = "",
-                  sortable: bool = False) -> dict[str, Any]:
+                  sortable: bool = False,
+                  layout: str = "") -> dict[str, Any]:
     """Table section. Cells are strings or {text, tooltip} dicts —
     [v1.28.3] or {text, tooltip?, price} for a MAIN-price cell
     (the price-range palette pill; see price_pill()) — [v2.0.7] or
@@ -148,7 +149,13 @@ def table_section(title: str, columns: list, rows: list[list[Any]],
     [v2.2.1.2] sortable=True marks the table's headers val-sortable
     (the user's ask: "make the tables sortable" — the generic
     renderer + initValTableSort own the click/sort; the PT-BR
-    number/date parsers live there)."""
+    number/date parsers live there).
+    [v2.2.1.18] ``layout='side-by-side'`` rides the section dict for
+    valSectionsHtml's own responsive grid grouping (consecutive marked
+    tables share ONE row — the user's "make tables side by side" ask
+    on the stock-future's three market reads; the layout flag is the
+    SAME mechanism the macro Juros/Inflação tables ride since
+    v2.0.10)."""
     out: dict[str, Any] = {"type": "table", "title": title,
                            "columns": columns, "rows": rows}
     if description:
@@ -157,6 +164,8 @@ def table_section(title: str, columns: list, rows: list[list[Any]],
         out["note"] = note
     if sortable:
         out["sortable"] = True
+    if layout:
+        out["layout"] = layout
     return out
 
 
