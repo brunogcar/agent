@@ -1,9 +1,20 @@
 /* webui/static/css/app.css — WebUI styles.
  *
- * [v2.2.1.13] THE ROUND'S RULES: the brand image logo rides the SVG's
- * own 26px slot (the flag-green ring); the 💼 resumo KPI grid owns a
- * container-query fallback (one column under the card's ~320px edge —
- * a narrow card never clips its currency values).
+ * [v2.2.1.14] THE ROUND'S RULES: the alert rows speak their own
+ * FLAGLESS columns (the user's report: the ⚠️ Alertas de preço /
+ * 🌐 Alertas de mercado columns "messed, data displays in an odd way"
+ * after v2.2.1.13 dropped the per-entry icon span — the grids kept
+ * the 22px flag gutter, so the code fell in the dead column and every
+ * following span shifted: the base row is code · value · due (+ bal)
+ * now, the compact family is code · value on line one with the due
+ * spanning the full second line); the brand image slot reads
+ * object-fit: contain with the USER'S OWN uploaded mark (no ring —
+ * the user's logo, bit for bit, never the generated one).
+ *
+ * [v2.2.1.13] The brand image logo rides the SVG's own 26px slot;
+ * the 💼 resumo KPI grid owns a container-query fallback (one column
+ * under the card's ~320px edge — a narrow card never clips its
+ * currency values).
  *
  * [WebUI v1] Consumes the CSS variables from theme.py (inline <style> block
  * in base.html). Three layers: primitives (from theme JSON) → semantic
@@ -141,14 +152,16 @@ a:hover { text-decoration: underline; }
    white quote line). Crisp at 26px, decorates with the theme. */
 .topbar-brand .brand-logo { display: block; line-height: 0; }
 /* [v2.2.1.13] THE IMAGE LOGO (the user's ask: "i want to use this
-   image as BraFin logo") — the generated mark rides the same 26px
-   slot the inline SVG owned: rounded, never stretched, and the
-   Brazilian-flag green (#009c3b — the mark's own field color) rings
-   it on the dark topbar. */
+   image as BraFin logo"). [v2.2.1.14] THE USER'S OWN MARK: the
+   v2.2.1.13 round shipped a GENERATED image (the user's report:
+   "still see the one you created… not the logo i provided") — the
+   file now carries the user's own uploaded mark, BIT FOR BIT (no
+   generation, no re-render). The slot reads object-fit: contain (the
+   user's mark is a transparent-canvas composition — never cropped)
+   and the flag-green ring left with the generated mark it framed. */
 .topbar-brand .brand-logo-img {
   width: 26px; height: 26px; flex-shrink: 0;
-  border-radius: 6px; object-fit: cover;
-  box-shadow: 0 0 0 1px #009c3b66;
+  border-radius: 6px; object-fit: contain;
 }
 /* [v2.2.1.6] THE ☰ MENU DOOR — an emote + text button before the
    logo (the user's ask); the text hides on the narrow topbar. */
@@ -1069,7 +1082,14 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
 }
 .home-alert-item {
   display: grid;
-  grid-template-columns: 22px 52px minmax(0, 1fr) 96px;
+  /* [v2.2.1.14] THE FLAGLESS ROW'S OWN COLUMNS (the user's report:
+     the ⚠️/🌐 cards' columns "messed, data displays in an odd way"
+     after v2.2.1.13 dropped the per-entry icon span): the grid kept
+     the 22px FLAG column the removed span owned, so the code fell in
+     the dead gutter and every following span shifted a column. The
+     row speaks code · value · due (+ bal) now — auto columns for the
+     right-side pair, the value riding the 1fr middle right-aligned. */
+  grid-template-columns: minmax(44px, auto) minmax(0, 1fr) auto auto;
   gap: var(--space-2);
   align-items: center;
   padding: 7px var(--space-4);
@@ -1105,11 +1125,16 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    adjustments" — the old fixed 4-column grid + nowrap due text
    overflowed BOTH axes on a lone entry: a side scrollbar from the
    never-wrapping condition, a bottom one from the tall row). TWO
-   lines per row: flag + ticker + value on the first, the condition
-   wrapping under it; the due text wraps anywhere, never scrolls. */
+   lines per row: code + value on the first, the condition wrapping
+   under it; the due text wraps anywhere, never scrolls.
+   [v2.2.1.14] THE FLAGLESS COLUMNS (the user's report on v2.2.1.13:
+   the row kept the 22px flag gutter the removed icon span owned, so
+   the ticker squeezed into the dead column and the due span started
+   one column late): the first line is code · value (left · right),
+   the due spans the FULL second line (grid-column 1 / -1). */
 .home-alert-compact .home-alert-item {
   display: grid;
-  grid-template-columns: 22px minmax(44px, auto) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(44px, auto) minmax(0, 1fr);
   gap: 2px 8px;
   align-items: center;
   padding: 7px var(--space-3);
@@ -1123,7 +1148,7 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   line-height: 1.25;
 }
 .home-alert-compact .home-alert-item .alert-due {
-  grid-column: 2 / -1;
+  grid-column: 1 / -1;
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;
@@ -1259,9 +1284,10 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
 }
 /* [v2.1.10] THE 💼 RESUMO CARD's own columns — the label column needs
    more than the DARF code's 52px ("Resultado ~1 mês"), and the value
-   reads mono right like every signed number. */
+   reads mono right like every signed number. [v2.2.1.14] the flagless
+   columns (the dead 26px gutter left with the icon span it owned). */
 .home-alert-port .home-alert-item {
-  grid-template-columns: 26px minmax(0, 1fr)
+  grid-template-columns: minmax(0, 1fr)
                         minmax(78px, auto) minmax(84px, auto);
 }
 .home-alert-port .home-alert-item .alert-code {

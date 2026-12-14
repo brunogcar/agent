@@ -1,12 +1,23 @@
 """webui/services/home.py — Painel (landing page) data service.
 
-[v2.2.1.13] The file's header dates its LAST round. The round's
-changes (openai 7 on v2.2.1.12 + the user's list): the 💼 resumo
-card's subtitle rides the user's grid order (patrimônio · caixa · dia
-· mês · ano · total) and a FAILED resumo_report raises into the
-dispatcher's own error net (openai 7 — a failed read renders the
-honest "Este card falhou ao carregar" card, never the normal
-"Sem carteira ainda" empty state disguised as a failed read).
+[v2.2.1.14] The file's header dates its LAST round. The round's
+changes (openai's review on v2.2.1.13): _held_tickers RAISES on a
+broken book read (never the empty-set swallow that made every
+held-tickers card report "no findings" over a failed store); the
+proventos pair renders honest PARTIAL states (a failed primary B3
+read raises into the dispatcher's error card; DDM/ticker-level
+failures ride disclosure notes — a never-synced source still answers
+its honest empty); the insider/sim cards stopped swallowing their own
+failures into normal empty cards; and the 💼 card's account catalog
+admits accounts with fund movements but no transactions (a cash-only
+book's account rides the select).
+
+[v2.2.1.13] The 💼 resumo card's subtitle rides the user's grid order
+(patrimônio · caixa · dia · mês · ano · total) and a FAILED
+resumo_report raises into the dispatcher's own error net (openai 7 —
+a failed read renders the honest "Este card falhou ao carregar" card,
+never the normal "Sem carteira ainda" empty state disguised as a
+failed read).
 
 [v1.19] The landing page of the WebUI — a one-screen summary of the
 Brazilian market. The old dashboard was a sync ribbon + three hardcoded
@@ -2743,25 +2754,30 @@ class HomeService:
     def _held_tickers() -> set[str]:
         """[v2.1.4] The tickers the book CURRENTLY OWNS (long, > 0) —
         across every user/account (the sold tickers stay out: "dont
-        include ones i have sold already, just what i current own")."""
-        try:
-            from webui.services.portfolio import portfolio_service
-            snap = portfolio_service()._snapshot()
-            svc = portfolio_service()
-            held: set[str] = set()
-            for acc in snap["accounts"]:
-                acc_txs = [t for t in snap["txs"]
-                           if t.get("account_id") == acc["id"]]
-                if not acc_txs:
-                    continue
-                raw, _shorts = svc._replay_for(acc["id"], acc_txs,
-                                                rev=snap["rev"])
-                for tk, pos in raw.items():
-                    if pos.get("qty", 0.0) > 1e-9:
-                        held.add(tk)
-            return held
-        except Exception:
-            return set()
+        include ones i have sold already, just what i current own").
+        [v2.2.1.14] openai (the v2.2.1.13 review) — the old swallow
+        caught every snapshot/replay failure into an EMPTY set, so a
+        broken book made the proventos/stopped-payer/insider cards
+        report "no findings" over a failed read (the false-empty
+        class the round kills). The failure now PROPAGATES — the
+        dispatcher's per-card net renders the honest failure card
+        (the digest box keeps its own local degrade — the box is
+        informational and must never take the whole grid down)."""
+        from webui.services.portfolio import portfolio_service
+        snap = portfolio_service()._snapshot()
+        svc = portfolio_service()
+        held: set[str] = set()
+        for acc in snap["accounts"]:
+            acc_txs = [t for t in snap["txs"]
+                       if t.get("account_id") == acc["id"]]
+            if not acc_txs:
+                continue
+            raw, _shorts = svc._replay_for(acc["id"], acc_txs,
+                                            rev=snap["rev"])
+            for tk, pos in raw.items():
+                if pos.get("qty", 0.0) > 1e-9:
+                    held.add(tk)
+        return held
 
     # [v2.1.9] the compact type badge the cards' rows wear (DIV · JCP…).
     _PROV_SHORT_TYPE = {"div": "DIV", "jcp": "JCP", "rend": "REND",
@@ -2871,22 +2887,38 @@ class HomeService:
         # [v2.1.9] the SHARED OFFLINE walk: one service for both cards,
         # each ticker walked ONCE per 60s (the v2.1.7 pair walked one
         # fresh service per ticker per card — the 30s grid).
+        # [v2.2.1.14] openai — the honest PARTIAL read: a ticker whose
+        # events_for FAILED (a real read error — never a
+        # never-synced-source FileNotFoundError, which is the honest
+        # empty) rides a disclosure note, and the shared service/
+        # held-tickers failures RAISE (the dispatcher's error card —
+        # never "Nenhum provento" over a broken read).
         mine: list[dict[str, Any]] = []
-        try:
-            svc = _proventos_service()
-            for tk in sorted(HomeService._held_tickers()):
-                try:
-                    for ev in svc.events_for(tk, offline=True):
-                        r = _row(tk, ev)
-                        if r:
-                            mine.append(r)
-                except Exception:
-                    continue
-        except Exception:
-            mine = []
+        mine_failed: list[str] = []
+        svc = _proventos_service()
+        for tk in sorted(HomeService._held_tickers()):
+            try:
+                for ev in svc.events_for(tk, offline=True):
+                    r = _row(tk, ev)
+                    if r:
+                        mine.append(r)
+            except FileNotFoundError:
+                continue        # the local source was never synced — the
+                                # honest empty owns the message below
+            except Exception:
+                mine_failed.append(tk)
         mine.sort(key=lambda x: x["sort"])
         # ── tab 2: TODOS — every ticker's upcoming events (B3 + DDM) ──
+        # [v2.2.1.14] openai — the PRIMARY B3 read owns the card's
+        # honesty: a never-synced source (FileNotFoundError) still
+        # answers the honest empty with its sync hint, but a FAILED
+        # read over an existing DB RAISES into the dispatcher's error
+        # card — never the old `all_rows = []` swallow that painted
+        # "Nenhum provento futuro gravado" over a broken read. The
+        # DDM twin (a secondary source) discloses its own failure as
+        # a partial note instead.
         all_rows: list[dict[str, Any]] = []
+        ddm_failed = False
         try:
             from webui.services.proventos import ProventosService
             from webui.services.proventos import _TYPES
@@ -2989,8 +3021,14 @@ class HomeService:
                     all_rows.append({
                         "ticker": tk, "type_key": tkey, "rate": rate,
                         "ex": ex, "pay": pay})
+            except FileNotFoundError:
+                pass            # the optional DDM twin was never synced —
+                                # a normal absent source, not a failure
             except Exception:
-                pass
+                # [v2.2.1.14] openai — a FAILED DDM read (the DB exists
+                # but the read broke) discloses itself: the card keeps
+                # its B3 rows but the tab carries the partial note.
+                ddm_failed = True
             all_rows = sorted(all_rows,
                               key=lambda r: (
                                   # [v2.1.7] the actionable date owns the
@@ -3000,8 +3038,15 @@ class HomeService:
                                    if (r["ex"] and r["ex"] >= today) else
                                    (r["pay"] or r["ex"])),
                                   r["ticker"]))
+        except FileNotFoundError:
+            all_rows = []   # the B3 source was never synced — the honest
+                            # empty below owns its sync hint
         except Exception:
-            all_rows = []
+            # [v2.2.1.14] openai — a FAILED primary read raises into the
+            # dispatcher's per-card net (the honest "Este card falhou ao
+            # carregar" card): never "Nenhum provento futuro gravado"
+            # over a broken read again.
+            raise
         for tab_key, label, rows in (("mine", "Minha carteira", mine),
                                      ("all", "Todos", [])):
             if tab_key == "all":
@@ -3031,6 +3076,25 @@ class HomeService:
                     if tab_key == "mine" else
                     "Nenhum provento futuro gravado — sincronize a fonte "
                     "dividendos (B3) na página Sincronização.")
+            # [v2.2.1.14] openai — THE HONEST PARTIAL DISCLOSURE: a tab
+            # that read PARTIALLY (per-ticker failures on mine, a failed
+            # DDM read on all) says so — under the rows when they exist,
+            # appended to the empty's why when they don't. A partial read
+            # never wears the clean-empty costume.
+            bits: list[str] = []
+            if tab_key == "mine" and mine_failed:
+                bits.append("leitura falhou para "
+                            + ", ".join(sorted(mine_failed))
+                            + " — aba parcial")
+            if tab_key == "all" and ddm_failed:
+                bits.append("agenda DDM indisponível agora — leitura "
+                            "parcial (só B3)")
+            if bits:
+                if rows:
+                    tab["extra_br"] = "; ".join(bits)
+                else:
+                    tab["empty"] = (tab.get("empty") or "—") \
+                        + " — " + "; ".join(bits)
             card["tabs"].append(tab)
         return card
 
@@ -3098,23 +3162,32 @@ class HomeService:
             }
 
         # ── tab 1: MINHA CARTEIRA — the held tickers' recent credits ──
+        # [v2.2.1.14] openai — the same honest PARTIAL read the upcoming
+        # card owns: per-ticker failures disclose, a failed shared
+        # service/held read raises (never "Nenhum provento pago" over a
+        # broken read); a never-synced source stays the honest empty.
         mine: list[dict[str, Any]] = []
-        try:
-            svc = _proventos_service()
-            for tk in sorted(HomeService._held_tickers()):
-                try:
-                    for ev in svc.events_for(tk, offline=True):
-                        r = _row(tk, ev)
-                        if r:
-                            mine.append(r)
-                except Exception:
-                    continue
-        except Exception:
-            mine = []
+        mine_failed: list[str] = []
+        svc = _proventos_service()
+        for tk in sorted(HomeService._held_tickers()):
+            try:
+                for ev in svc.events_for(tk, offline=True):
+                    r = _row(tk, ev)
+                    if r:
+                        mine.append(r)
+            except FileNotFoundError:
+                continue        # the local source was never synced
+            except Exception:
+                mine_failed.append(tk)
         mine.sort(key=lambda x: x["sort"])
 
         # ── tab 2: TODOS — the market's recent credits (B3 + DDM) ──
+        # [v2.2.1.14] openai — the primary-read contract the upcoming
+        # card owns: FileNotFoundError is the never-synced honest
+        # empty, any OTHER failure raises into the dispatcher's error
+        # card, and the DDM twin discloses its own failure as a note.
         all_rows: list[dict[str, Any]] = []
+        ddm_failed = False
         try:
             from data_sources.b3.dividends.catalog import connect
             conn = connect(read_only=True)
@@ -3200,10 +3273,19 @@ class HomeService:
                     all_rows.append({
                         "ticker": tk, "type_key": tkey, "rate": rate,
                         "ex": ex, "pay": pay})
+            except FileNotFoundError:
+                pass            # the optional DDM twin was never synced
             except Exception:
-                pass
+                ddm_failed = True
+        except FileNotFoundError:
+            all_rows = []   # the B3 source was never synced — the honest
+                            # empty below owns its sync hint
         except Exception:
-            all_rows = []
+            # [v2.2.1.14] openai — a FAILED primary read raises into the
+            # dispatcher's per-card net (the honest "Este card falhou ao
+            # carregar" card): never "Nenhum provento pago" over a
+            # broken read again.
+            raise
         tab_all: list[dict[str, Any]] = []
         for r in sorted(all_rows,
                         key=lambda r: (_date_desc_key(r["pay"]),
@@ -3231,6 +3313,22 @@ class HomeService:
                     "Nenhum provento pago nos últimos 30 dias gravado — "
                     "sincronize a fonte dividendos (B3) na página "
                     "Sincronização.")
+            # [v2.2.1.14] openai — the honest PARTIAL disclosure (the
+            # upcoming card's own contract — see _prov_alert_card).
+            bits: list[str] = []
+            if tab_key == "mine" and mine_failed:
+                bits.append("leitura falhou para "
+                            + ", ".join(sorted(mine_failed))
+                            + " — aba parcial")
+            if tab_key == "all" and ddm_failed:
+                bits.append("agenda DDM indisponível agora — leitura "
+                            "parcial (só B3)")
+            if bits:
+                if rows:
+                    tab["extra_br"] = "; ".join(bits)
+                else:
+                    tab["empty"] = (tab.get("empty") or "—") \
+                        + " — " + "; ".join(bits)
             card["tabs"].append(tab)
         return card
 
@@ -3759,73 +3857,93 @@ class HomeService:
                        "registros declarados.",
             "items": [],
         }
+        from data_sources.cvm.vlmo.query_engine import (
+            query as _vlmo_q,
+        )
+        # [v2.2.0] G.3 — THE WINDOW READS BRASÍLIA'S CALENDAR: the
+        # service walked the HOST clock (date.today()), so a UTC-
+        # hosted deployment at 21:00 BRT already sat on the next
+        # calendar day and the 90-day cutoff drifted a day — the
+        # same class of boundary the live-history/insider flake
+        # round fixed on the TEST side. The seam (webui/ports.py)
+        # supplies the Brasília clock with an explicit host
+        # fallback; the last-week-Monday formula stays RELATIVE to
+        # whichever date this captures.
         try:
-            from data_sources.cvm.vlmo.query_engine import (
-                query as _vlmo_q,
-            )
-            # [v2.2.0] G.3 — THE WINDOW READS BRASÍLIA'S CALENDAR: the
-            # service walked the HOST clock (date.today()), so a UTC-
-            # hosted deployment at 21:00 BRT already sat on the next
-            # calendar day and the 90-day cutoff drifted a day — the
-            # same class of boundary the live-history/insider flake
-            # round fixed on the TEST side. The seam (webui/ports.py)
-            # supplies the Brasília clock with an explicit host
-            # fallback; the last-week-Monday formula stays RELATIVE to
-            # whichever date this captures.
-            try:
-                from webui.ports import brazil_now as _brazil_now
-                _bnow = _brazil_now()
-            except Exception:
-                _bnow = None
-            today = (_bnow.date() if _bnow is not None
-                     else date.today())
-            window_start = (today
-                            - timedelta(days=HomeService._INSIDER_WINDOW_DAYS)).isoformat()
-            items: list[dict[str, Any]] = []
-            for tk in sorted(HomeService._held_tickers()):
-                try:
-                    res = _vlmo_q(company=tk, limit=200)
-                except Exception:
-                    continue
-                if not isinstance(res, dict) or res.get("status") != "ok":
-                    continue
-                # week-key → [count, volume, first_date]
-                weeks: dict[str, dict[str, Any]] = {}
-                for m in res.get("movements") or []:
-                    tipo = str(m.get("Tipo_Movimentacao") or "").strip()
-                    if not tipo.lower().startswith("compra"):
-                        continue
-                    mov = str(m.get("Data_Movimentacao") or "")[:10]
-                    if not mov or mov < window_start:
-                        continue
-                    try:
-                        d = date.fromisoformat(mov)
-                    except ValueError:
-                        continue
-                    wk = (d - timedelta(days=d.weekday())).isoformat()
-                    w = weeks.setdefault(wk, {"count": 0, "vol": 0.0,
-                                              "first": mov})
-                    w["count"] += 1
-                    try:
-                        w["vol"] += float(m.get("Volume") or 0.0)
-                    except (TypeError, ValueError):
-                        pass
-                for wk, w in weeks.items():
-                    if w["count"] < HomeService._INSIDER_CLUSTER_MIN:
-                        continue
-                    items.append({
-                        "flag": "🏢",
-                        "code": tk,
-                        "value_br": (f"{w['count']} registros · "
-                                     + fmt_brl(w["vol"])),
-                        "due_br": f"semana de {_fmt_date(wk)}",
-                        "sort": (-w["count"], tk, wk),
-                    })
-            items.sort(key=lambda x: x["sort"])
-            del items[12:]
-            card["items"] = items
+            from webui.ports import brazil_now as _brazil_now
+            _bnow = _brazil_now()
         except Exception:
-            card["items"] = []
+            _bnow = None
+        today = (_bnow.date() if _bnow is not None
+                 else date.today())
+        window_start = (today
+                        - timedelta(days=HomeService._INSIDER_WINDOW_DAYS)).isoformat()
+        items: list[dict[str, Any]] = []
+        # [v2.2.1.14] openai — the honest PARTIAL read: a VLMO query
+        # that RAISED (never a status-error answer, which is the
+        # engine's own "no data for this ticker") rides the
+        # disclosure note — the card says which tickers it could NOT
+        # cover, never a clean "Nenhum registro" over partial data.
+        vlmo_failed: list[str] = []
+        for tk in sorted(HomeService._held_tickers()):
+            try:
+                res = _vlmo_q(company=tk, limit=200)
+            except Exception:
+                vlmo_failed.append(tk)
+                continue
+            if not isinstance(res, dict) or res.get("status") != "ok":
+                continue
+            # week-key → [count, volume, first_date]
+            weeks: dict[str, dict[str, Any]] = {}
+            for m in res.get("movements") or []:
+                tipo = str(m.get("Tipo_Movimentacao") or "").strip()
+                if not tipo.lower().startswith("compra"):
+                    continue
+                mov = str(m.get("Data_Movimentacao") or "")[:10]
+                if not mov or mov < window_start:
+                    continue
+                try:
+                    d = date.fromisoformat(mov)
+                except ValueError:
+                    continue
+                wk = (d - timedelta(days=d.weekday())).isoformat()
+                w = weeks.setdefault(wk, {"count": 0, "vol": 0.0,
+                                          "first": mov})
+                w["count"] += 1
+                try:
+                    w["vol"] += float(m.get("Volume") or 0.0)
+                except (TypeError, ValueError):
+                    pass
+            for wk, w in weeks.items():
+                if w["count"] < HomeService._INSIDER_CLUSTER_MIN:
+                    continue
+                items.append({
+                    "flag": "🏢",
+                    "code": tk,
+                    "value_br": (f"{w['count']} registros · "
+                                 + fmt_brl(w["vol"])),
+                    "due_br": f"semana de {_fmt_date(wk)}",
+                    "sort": (-w["count"], tk, wk),
+                })
+        items.sort(key=lambda x: x["sort"])
+        del items[12:]
+        card["items"] = items
+        # [v2.2.1.14] openai — the VLMO partial disclosure rides the
+        # card's own extra line (under the rows when they exist,
+        # appended to the empty's why when they don't).
+        if vlmo_failed:
+            _bit = ("VLMO indisponível para "
+                    + ", ".join(sorted(vlmo_failed))
+                    + " — leitura parcial")
+            if items:
+                card["extra_br"] = _bit
+            else:
+                card["empty"] = (card.get("empty")
+                                  + " — " + _bit)
+        # [v2.2.1.14] openai — NO outer swallow: a card that catches its
+        # own exception and answers empty items disguises the failure as
+        # "no findings" (the exact false-empty class this round kills);
+        # the dispatcher's per-card net renders the honest failed card.
         return card
 
     @staticmethod
@@ -3982,9 +4100,16 @@ class HomeService:
                 users_out: list[dict[str, Any]] = []
                 seen_users: set[str] = set()
                 for acc in snap["accounts"]:
+                    # [v2.2.1.14] openai — an account with FUND MOVEMENTS
+                    # but no transactions is still a scoped read (a
+                    # cash-only book's account rides the select too —
+                    # its resumo/heatmap answers; the old txs-only gate
+                    # left it off the catalog).
                     acc_txs = [t for t in snap["txs"]
                                if t.get("account_id") == acc["id"]]
-                    if not acc_txs:
+                    acc_funds = [f for f in (snap.get("funds") or [])
+                                 if f.get("account_id") == acc["id"]]
+                    if not acc_txs and not acc_funds:
                         continue
                     uid = str(acc.get("user_id") or "")
                     usr = users_by_id.get(uid) or {}
@@ -4076,9 +4201,16 @@ class HomeService:
                 users_out: list[dict[str, Any]] = []
                 seen_users: set[str] = set()
                 for acc in snap["accounts"]:
+                    # [v2.2.1.14] openai — an account with FUND MOVEMENTS
+                    # but no transactions is still a scoped read (a
+                    # cash-only book's account rides the select too —
+                    # its resumo/heatmap answers; the old txs-only gate
+                    # left it off the catalog).
                     acc_txs = [t for t in snap["txs"]
                                if t.get("account_id") == acc["id"]]
-                    if not acc_txs:
+                    acc_funds = [f for f in (snap.get("funds") or [])
+                                 if f.get("account_id") == acc["id"]]
+                    if not acc_txs and not acc_funds:
                         continue
                     uid = str(acc.get("user_id") or "")
                     usr = users_by_id.get(uid) or {}
@@ -4210,7 +4342,13 @@ class HomeService:
                                 "com a primeira posição aberta.")
             return card
         except Exception:
-            return card
+            # [v2.2.1.14] openai — NO inner swallow: the old catch
+            # answered the card's normal "Sem posições abertas" empty
+            # over ANY failure (a broken book read disguised as a
+            # position-less book — the exact false-empty class this
+            # round kills). The dispatcher's per-card net renders the
+            # honest "Este card falhou ao carregar" card.
+            raise
 
     # ── the landing payload ─────────────────────────────────────────────────
     def __init__(self) -> None:
@@ -4257,7 +4395,15 @@ class HomeService:
         first = not since
         groups: list[dict[str, Any]] = []
 
-        held = HomeService._held_tickers()
+        # [v2.2.1.14] the digest's own held read stays LOCALLY guarded
+        # (openai — _held_tickers now RAISES on a broken book, but the
+        # 🕰️ digest box is the informational summary: its own degrade
+        # never takes the whole Painel payload down; the CARD family
+        # carries the honest failure state instead).
+        try:
+            held = HomeService._held_tickers()
+        except Exception:
+            held = set()
         if held and since:
             # 1) proventos ANNOUNCED for held tickers since the stamp
             ann: list[dict[str, Any]] = []

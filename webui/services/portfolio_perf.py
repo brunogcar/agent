@@ -1,16 +1,22 @@
 """webui/services/portfolio_perf.py — TWR/XIRR vs CDI/IBOV + the
 patrimônio evolution curve.
 
-[v2.2.1.13] The file's header dates its LAST round. The round's
-changes (openai's review on v2.2.1.12, on resumo_report): the
-Resultado (total) reads the SIGNED cost basis (openai 1 — Σ close ×
-qty − Σ qty × PM; a long hedged by a short in another account keeps
-each side's direction, never a |qty|-weighted PM on the net); a PM of
-R$ 0 is a legitimate cost (openai 2 — rights received for free
-contribute close × qty); the caixa cell owns its completeness flag
-(openai 3 — a failed ledger read answers "—" with its why, never a
-fake R$ 0,00); and the items ride the user's grid order (patrimônio ·
-caixa on the first line, dia · mês · ano · total after them).
+[v2.2.1.14] The file's header dates its LAST round. The round's
+change (openai's review on v2.2.1.13, on resumo_report): a CASH-ONLY
+book is not "no portfolio" — fund movements (aportes/retiradas)
+without a single open position still own their six-cell grid (the
+caixa cell live, patrimônio R$ 0,00 with its note, the four results'
+honest zero), never the old "Posição zerada"/"Sem carteira ainda"
+empty that buried a genuine balance behind "no book".
+
+[v2.2.1.13] The SIGNED cost basis (openai 1 — Σ close × qty − Σ qty ×
+PM; a long hedged by a short in another account keeps each side's
+direction, never a |qty|-weighted PM on the net); a PM of R$ 0 is a
+legitimate cost (openai 2 — rights received for free contribute close
+× qty); the caixa cell owns its completeness flag (openai 3 — a failed
+ledger read answers "—" with its why, never a fake R$ 0,00); and the
+items ride the user's grid order (patrimônio · caixa on the first
+line, dia · mês · ano · total after them).
 
 [v1.22.3] Roadmap 4. Three numbers a serious investor asks ("am I
 beating CDI?") and the picture behind them:
@@ -693,7 +699,7 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
       · Patrimônio — Σ qty × último fechamento
       · Caixa disponível — o saldo do 💰 Caixa
       · Resultado (dia) — vs fech. anterior
-      · Resultado (mês) — vs o fechamento de 21 pregões atrás
+      · Resultado (mês) — vs o fechamento de 21 pregões DO MERCADO atrás
       · Resultado (ano) — vs o último fechamento do ano passado
       · Resultado (total) — vs o preço médio de compra (o não-realizado)
 
@@ -714,6 +720,16 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
     never a fake R$ 0,00). The items ride the USER'S GRID ORDER —
     patrimônio · caixa on the first line, dia · mês · ano · total
     after them.
+
+    [v2.2.1.14] THE TRUE 21-MARKET-SESSION BASELINE (the roadmap's
+    [painel] item): the mês baseline reads the MARKET's session
+    calendar (``recent_sessions`` — the dates ANY security printed)
+    and each ticker's LAST close ON or BEFORE the 21st session back,
+    so every name answers the SAME 21 trading sessions (the old read
+    took the ticker's own 22nd print — a thinly traded paper's "21
+    pregões" could span months of calendar time); a paper that didn't
+    print on the baseline session carries its last traded close and
+    the cell's note flags it.
     """
     from webui.ports import fmt_brl as _fmt_brl
 
@@ -727,7 +743,12 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
                            "empty": ""}
     svc = portfolio_service()
     snap = svc._snapshot()
-    if not snap["users"] or not snap["accounts"] or not snap["txs"]:
+    # [v2.2.1.14] openai 2 — a book of FUND MOVEMENTS with no buy/sell
+    # transactions is still a book: aportes exist, positions don't (the
+    # old gate answered "Sem carteira ainda" over a funded caixa). The
+    # gate only fires when there are no txs AND no fund records.
+    if ((not snap["users"] or not snap["accounts"] or not snap["txs"])
+            and not (snap.get("funds") or [])):
         out["empty"] = ("Sem carteira ainda — crie um usuário e uma conta "
                         "na aba Carteira e registre a primeira compra.")
         return out
@@ -769,31 +790,95 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
                 cost_by_tk[tk] = (cost_by_tk.get(tk, 0.0)
                                   + pos["qty"] * pm)
     if not held:
+        # [v2.2.1.14] openai 2 — THE CASH-ONLY BOOK: movements in the
+        # ledger (aportes/retiradas, or a fully-sold book's residual
+        # cash) without open positions still own their six cells — the
+        # caixa cell reads LIVE, patrimônio answers its honest R$ 0,00
+        # with its why, and the four results read the honest zero of a
+        # book with no positions (never the old "Posição zerada" empty
+        # that buried a genuine balance). Only a book with NO movements
+        # at all answers the zeroed-empty.
+        cash = 0.0
+        cash_ok = True
+        has_movs = False
+        try:
+            led = cash_ledger(scope, offline=True)
+            cash = float(led.get("balance_today") or 0.0)
+            has_movs = (bool(led.get("first_date"))
+                        or abs(cash) > 1e-9)
+        except Exception:
+            cash = 0.0
+            cash_ok = False
+            has_movs = True    # an UNREADABLE ledger never reads "no book"
+        if has_movs:
+            zero = "R$ " + fmt_num(0.0)
+            out["items"] = [
+                {"flag": "💼", "code": "Patrimônio",
+                 "value_br": zero,
+                 "due_br": "sem posições abertas — só caixa"},
+                {"flag": "💰", "code": "Caixa disponível",
+                 "value_br": ("R$ " + fmt_num(cash)) if cash_ok else "—",
+                 "due_br": ("💰 Caixa da Carteira" if cash_ok
+                            else "leitura do caixa indisponível")},
+                {"flag": "📈", "code": "Resultado (dia)",
+                 "value_br": zero, "due_br": "sem posições em carteira"},
+                {"flag": "🗓️", "code": "Resultado (mês)",
+                 "value_br": zero, "due_br": "sem posições em carteira"},
+                {"flag": "📅", "code": "Resultado (ano)",
+                 "value_br": zero, "due_br": "sem posições em carteira"},
+                {"flag": "🎯", "code": "Resultado (total)",
+                 "value_br": zero, "due_br": "sem posições em carteira"},
+            ]
+            return out
         out["empty"] = ("Posição zerada — o resumo acende com a primeira "
                         "posição aberta.")
         return out
     svc._refresh_quotes(set(held))
-    # the baselines: the close 21 pregões back (mês) + the LAST close
-    # of the previous year (ano) — both read the RAW daily closes so
-    # every name owns one consistent window (the v2.1.11 mistral 1
-    # rule; the year baseline reaches back 500 calendar days to cross
-    # the year boundary with room for pregões).
+    # [v2.2.1.14] THE TRUE 21-MARKET-SESSION BASELINE (the roadmap's
+    # [painel] item — openai P1 3.3 on v2.1.11): the old read took
+    # the ticker's OWN 22nd-from-last print (``closes[-22]``), so a
+    # thinly traded paper's "21 pregões" could span months of calendar
+    # time — two tickers, two different real periods, one label. The
+    # baseline now reads the MARKET's session calendar
+    # (recent_sessions — the dates ANY security printed) and each
+    # ticker's LAST close ON or BEFORE the 21st session back, so
+    # every name answers the SAME 21 trading sessions; a paper that
+    # didn't print on the baseline session carries its last traded
+    # close and the cell's note flags it (never a silent carry). The
+    # year baseline keeps its own read (the last close BEFORE Jan 1 —
+    # each name's own year-end close, the v2.1.11 mistral 1 rule; the
+    # 500-calendar-day window crosses the year boundary with room).
     month_close: dict[str, float] = {}
     year_close: dict[str, float] = {}
+    month_session = ""          # the ONE baseline session (21 back)
+    month_carried: list[str] = []   # papers reading an older close
     try:
         from data_sources.b3.cotahist.query_engine import (
             daily_closes as _daily_closes,
+            recent_sessions as _recent_sessions,
         )
         from datetime import timedelta as _td
         today = date.today()
         year_gate = f"{today.year}-01-01"
+        cal = _recent_sessions(22)
         res = _daily_closes(sorted(held),
                             (today - _td(days=500)).isoformat())
         if res.get("status") == "ok":
+            # the market calendar owns the baseline session — the
+            # 22nd-from-last date ANY security printed (the DB's own
+            # latest session, never today's clock).
+            if (cal or {}).get("status") == "ok":
+                dates = cal.get("sessions") or []
+                if len(dates) >= 22:
+                    month_session = str(dates[-22])
             for tk, series in (res.get("symbols") or {}).items():
                 closes = sorted((series or {}).items())
-                if len(closes) >= 22:
-                    month_close[str(tk)] = closes[-22][1]
+                if month_session:
+                    base = [c for c in closes if c[0] <= month_session]
+                    if base:
+                        month_close[str(tk)] = base[-1][1]
+                        if base[-1][0] < month_session:
+                            month_carried.append(str(tk))
                 # the year baseline — the last close BEFORE Jan 1
                 prev = [c for c in closes if c[0] < year_gate]
                 if prev:
@@ -801,6 +886,8 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
     except Exception:
         month_close = {}
         year_close = {}
+        month_session = ""
+        month_carried = []
     value = day_res = month_res = year_res = total_res = 0.0
     complete = day_complete = month_complete = True
     year_complete = total_complete = True
@@ -856,6 +943,18 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
     # grid reads row-pair by row-pair: patrimônio beside caixa, then
     # the four results in their own stair (dia · mês on the second
     # line, ano · total on the third).
+    # [v2.2.1.14] the mês note — the SAME-21-sessions read plus the
+    # carried flag: a paper without a print ON the baseline session
+    # read its last traded close (honest, flagged — never silent).
+    def _month_note(ok: bool, carried: list[str]) -> str:
+        if not ok:
+            return "sem cotação há 21 pregões"
+        if carried:
+            shown = ", ".join(carried[:6]) + ("…" if len(carried) > 6
+                                              else "")
+            return ("vs 21 pregões atrás · cotação mais antiga: "
+                    + shown)
+        return "vs 21 pregões atrás"
     out["items"] = [
         {"flag": "💼", "code": "Patrimônio",
          "value_br": ("R$ " + fmt_num(value)) if complete else "—",
@@ -872,8 +971,7 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
          "signed": day_complete},
         {"flag": "🗓️", "code": "Resultado (mês)",
          "value_br": _signed_compact(month_res) if month_complete else "—",
-         "due_br": ("vs 21 pregões atrás" if month_complete
-                    else "série 21 pregões incompleta"),
+         "due_br": _month_note(month_complete, month_carried),
          "signed": month_complete},
         {"flag": "📅", "code": "Resultado (ano)",
          "value_br": _signed_compact(year_res) if year_complete else "—",

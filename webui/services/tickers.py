@@ -1,16 +1,25 @@
 """webui/services/tickers.py — Ticker page data service (DDM/B3, EOD only).
 
-[v2.2.1.13] The file's header dates its LAST round (the repo's own
-rule). The round's changes (deepseek's review on v2.2.1.12): the Extra
-catalog COUNTS scan pushes INTO SQLite (deepseek 3 — five COUNT
-(DISTINCT CASE) columns in ONE pass; the old read fetched every
-grouped row and Python-filtered ~169k of them), the empty-signature
-state memoizes too (deepseek 2 — a missing instruments DB never
+[v2.2.1.14] The file's header dates its LAST round (the repo's own
+rule). The round's change (openai's review on v2.2.1.13): the Extra
+catalog COUNTS are NULL-SAFE — each bucket counts COUNT(*) over
+SELECT DISTINCT <the table's own grouped columns> (the old
+COUNT(DISTINCT CASE … THEN col||'|'||col END) dropped every composite
+with a NULL SgmtNm/MktNm from the badge while the table's GROUP BY
+kept its row — the badge could undercount the table it opens; SELECT
+DISTINCT and GROUP BY share the NULLs-equal-NULLs semantics, so the
+badge == the table BY CONSTRUCTION), and the predicates ride the
+listing's own bare-LIKE forms with the listing's join rule (OR only
+when both category and segment ride).
+
+[v2.2.1.13] The deepseek round (on v2.2.1.12): the Extra catalog
+COUNTS scan pushes INTO SQLite (five count columns in ONE pass), the
+empty-signature state memoizes too (a missing instruments DB never
 re-pays the failing PRAGMA/SELECT per src-sub load), the bucket
 PREDICATES ride the ONE vocabulary the table's own listing reads
-(deepseek 4 — extra.py's _EXTRA_BUCKETS; badge/table drift is
-structurally gone), and the counts memo owns the snapshot memo's
-prune cap (deepseek 9 — never unbounded across roots).
+(extra.py's _EXTRA_BUCKETS; badge/table drift is structurally gone),
+and the counts memo owns the snapshot memo's prune cap (never
+unbounded across roots).
 
 [v2.2.1.12] The round before: the Extra catalog COUNTS are
 category-deterministic (openai 2 — the grouping includes SctyCtgyNm,
@@ -588,39 +597,50 @@ class TickersService:
                 "PRAGMA table_info(instruments)").fetchall()}
             grp_cols = [c for c in ("TckrSymb", "SgmtNm", "MktNm")
                         if c in avail] or ["TckrSymb"]
-            # [v2.2.1.13] deepseek 4 — the buckets' predicates from the
-            # ONE vocabulary the table's listing reads (extra.py's
-            # _EXTRA_BUCKETS): ctgy_like/sgmt_like ride as LIKE
-            # patterns against the SAME columns the classified scan
-            # predicates — badge/table drift is structurally gone.
+            # [v2.2.1.14] openai 3 — NULL-SAFE GROUPED SUBQUERIES: the old
+            # pass counted COUNT(DISTINCT CASE WHEN … THEN
+            # TckrSymb || '|' || SgmtNm || '|' || MktNm END) — the '||'
+            # concatenation is SQL NULL whenever ANY grouped column is
+            # NULL, so a row with a NULL SgmtNm/MktNm VANISHED from the
+            # badge while the table's own GROUP BY kept its group (the
+            # badge could undercount the table it opens). Each bucket now
+            # counts COUNT(*) over SELECT DISTINCT <the same grouped
+            # columns> — SELECT DISTINCT and GROUP BY share ONE NULL
+            # semantics (NULLs equal NULLs), so the badge == the table's
+            # row count BY CONSTRUCTION, NULL composites included.
             from webui.services.extra import _EXTRA_BUCKETS as _buckets
             bkt = {b["id"]: b for b in _buckets}
             has_ctgy = "SctyCtgyNm" in avail
-            comp = " || '|' || ".join(grp_cols)
+            grp = ", ".join(grp_cols)
             exprs: list[str] = []
             params: list[str] = []
             for k in counts:
                 b = bkt.get(k)
+                ctgy = str(b.get("ctgy_like") or "").strip().upper() \
+                    if b is not None else ""
+                sgmt = str(b.get("sgmt_like") or "").strip().upper() \
+                    if b is not None else ""
                 conds: list[str] = []
-                if b is not None:
-                    ctgy = str(b.get("ctgy_like") or "").strip().upper()
-                    sgmt = str(b.get("sgmt_like") or "").strip().upper()
-                    if ctgy and has_ctgy:
-                        conds.append(
-                            "UPPER(SctyCtgyNm) LIKE '%' || ? || '%'")
-                        params.append(ctgy)
-                    if sgmt and "SgmtNm" in grp_cols:
-                        conds.append("UPPER(SgmtNm) LIKE '%' || ? || '%'")
-                        params.append(sgmt)
+                # [v2.2.1.14] the predicates ride the table listing's OWN
+                # forms (bare LIKE — SQLite's LIKE is ASCII-case-blind, so
+                # the UPPER() twin matched the same rows; the join rule
+                # mirrors the listing's: OR when BOTH ride, else AND).
+                if ctgy and has_ctgy:
+                    conds.append("SctyCtgyNm LIKE ?")
+                    params.append(f"%{ctgy}%")
+                if sgmt and "SgmtNm" in grp_cols:
+                    conds.append("SgmtNm LIKE ?")
+                    params.append(f"%{sgmt}%")
                 if not conds:
                     exprs.append("0")
                     continue
+                joined = (" OR ".join(conds) if (ctgy and sgmt)
+                         else " AND ".join(conds))
                 exprs.append(
-                    "COUNT(DISTINCT CASE WHEN " + " OR ".join(conds) +
-                    " THEN " + comp + " END)")
+                    "(SELECT COUNT(*) FROM (SELECT DISTINCT " + grp
+                    + " FROM instruments WHERE " + joined + "))")
             row = conn.execute(
-                "SELECT " + ", ".join(exprs) + " FROM instruments",
-                params).fetchone()
+                "SELECT " + ", ".join(exprs), params).fetchone()
             if row is not None:
                 for _k, _v in zip(counts, row):
                     counts[_k] = int(_v or 0)

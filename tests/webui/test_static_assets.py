@@ -220,8 +220,8 @@ def test_css_and_asset_versions():
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
     # [v2.2.1.8] v=169 (JS) · v=172 (CSS) — the TAB-BAR-RETIRE +
     # CART-PILL-UNIFY + SCOPED-RISCO round.
-    assert "app.js?v=177" in _BASE
-    assert "app.css?v=176" in _BASE
+    assert "app.js?v=178" in _BASE
+    assert "app.css?v=177" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -367,7 +367,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=177" in base and "app.css?v=176" in base
+    assert "app.js?v=178" in base and "app.css?v=177" in base
     assert "v1.28.6" in base
 
 
@@ -762,7 +762,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=177" in base and "app.css?v=176" in base
+    assert "app.js?v=178" in base and "app.css?v=177" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1312,8 +1312,8 @@ def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.13] js v=177 / css v=176 (the SIGNED-BASIS + HONEST
     # WIDGETS + COPY-BUTTON round)
-    assert "app.css?v=176" in base
-    assert "app.js?v=177" in base
+    assert "app.css?v=177" in base
+    assert "app.js?v=178" in base
     assert "?v=102" not in base
 
 
@@ -1943,8 +1943,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=176' in base
-    assert 'app.js?v=177' in base
+    assert 'app.css?v=177' in base
+    assert 'app.js?v=178' in base
 
 
 
@@ -3751,15 +3751,18 @@ class TestTheV2216Round:
         link to /webui. [v2.2.1.7] the rename round: BrFin → BraFin
         (the user's ask) — every surface reads BraFin.
         [v2.2.1.13] THE IMAGE LOGO (the user's ask: "i want to use
-        this image as BraFin logo") — the inline SVG left for the
-        generated mark (webui/static/img/brafin-logo.png, the same
-        green/rhombus/navy vocabulary) riding the same 26px slot,
-        the flag-green ring carrying the vocabulary in the CSS."""
+        this image as BraFin logo"). [v2.2.1.14] THE USER'S OWN MARK
+        (the user's report: "still see the one you created… not the
+        logo i provided") — the file carries the user's uploaded
+        image BIT FOR BIT, the slot reads object-fit: contain (the
+        transparent-canvas mark is never cropped) and the flag-green
+        ring left with the generated mark it framed."""
         assert 'class="brand-logo brand-logo-img"' in self.BASE
         assert 'src="/static/img/brafin-logo.png"' in self.BASE
-        # the same 26px slot the SVG owned, the flag-green ring
+        # the same 26px slot the SVG owned
         assert ".topbar-brand .brand-logo-img {" in self.CSS
-        assert "#009c3b66" in self.CSS
+        assert "object-fit: contain;" in self.CSS
+        assert "#009c3b66" not in self.CSS
         # the file itself ships with the app
         assert (REPO / "webui" / "static" / "img" /
                 "brafin-logo.png").exists()
@@ -4113,7 +4116,7 @@ class TestTheV22111Round:
         """The user's ask — the ⚠️ Alertas de preço tab rides every
         page's ⚙️ sidebar: the base template carries NO carteira gate
         on it and the JS version bumped (the module's own cache-bust)."""
-        assert 'app.js?v=177' in self.BASE
+        assert 'app.js?v=178' in self.BASE
         # the trio's top-level home + the panel bridge
         assert "function _alertsById(id) {" in self.JS
         assert "window.__cartAlertsRender = renderAlertsSection;" \
@@ -4252,5 +4255,49 @@ class TestTheV22112Round:
         assert "window.__cartRefreshState = null;" in self.JS
 
     def test_the_versions_bumped(self):
-        assert "app.js?v=177" in self.BASE
-        assert "app.css?v=176" in self.BASE
+        assert "app.js?v=178" in self.BASE
+        assert "app.css?v=177" in self.BASE
+
+    def test_the_boot_normalizes_the_persisted_scope_first(self):
+        """[v2.2.1.14] openai 1 (on v2.2.1.13) — the boot path re-read a
+        persisted scope BEFORE _hsNormScope checked it against the fresh
+        payload's offered set, so a scope that lost its ⭐ fetched its
+        own phantom numbers and only then relabeled the select "Todas as
+        contas". Both widgets normalize the persisted scope against the
+        BOOT payload's accounts/users BEFORE the fetch decision."""
+        # the normalization rides _hsNormScope against the boot card's
+        # own catalogs, BEFORE the fetch branch
+        i_norm = self.JS.index("_homePortScope = _hsNormScope(_homePortScope,")
+        i_fetch = self.JS.index("_hsScopeRead(_portCardData, 'port');")
+        assert i_norm < i_fetch
+        i_norm_h = self.JS.index(
+            "_homeHeatScope = _hsNormScope(_homeHeatScope,")
+        i_fetch_h = self.JS.index(
+            "_hsScopeRead(_heatCardData, 'heat');")
+        assert i_norm_h < i_fetch_h
+
+    def test_the_alert_rows_speak_the_flagless_columns(self):
+        """[v2.2.1.14] the user's report ("last updated messed a bit
+        with its CSS after removing icons, its columns are messed, data
+        displays in a odd way") — v2.2.1.13 dropped the per-entry icon
+        span but the grids kept the 22px flag column it owned: the code
+        fell in the dead gutter and every following span shifted one
+        column. The base row and the compact family speak the flagless
+        row's own columns now."""
+        # the base row: code · value · due (+ bal) — no dead 22px gutter
+        assert "grid-template-columns: minmax(44px, auto) " \
+            "minmax(0, 1fr) auto auto;" in self.CSS
+        assert "grid-template-columns: 22px" not in self.CSS
+        # the compact two-line family: code · value on line one, the
+        # due spanning the FULL second line
+        assert ".home-alert-compact .home-alert-item {" in self.CSS
+        assert "grid-template-columns: minmax(44px, auto) " \
+            "minmax(0, 1fr);\n" in self.CSS
+        i_due = self.CSS.index(".home-alert-compact .home-alert-item "
+                               ".alert-due {")
+        assert "grid-column: 1 / -1;" in self.CSS[i_due:i_due + 400]
+        assert "grid-column: 2 / -1" not in self.CSS
+        # the row markup carries no per-entry flag span
+        i_row = self.JS.index("'<span class=\"alert-code\">'")
+        assert "it.flag" not in self.JS[i_row - 400:i_row + 400]
+

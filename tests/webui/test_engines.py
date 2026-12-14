@@ -13,7 +13,7 @@ Run:  python -m pytest tests/webui/test_engines.py -v"""
 from __future__ import annotations
 
 from data_sources._base.catalog import DB_SOURCE_EXTERNAL, DB_SOURCE_FILE, data_file, db_source, db_url_masked, resolve_data_root
-from data_sources.b3.cotahist.query_engine import quotes_for
+from data_sources.b3.cotahist.query_engine import quotes_for, recent_sessions
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import ModuleType
@@ -3233,7 +3233,7 @@ class TestV22010RevSweep:
             "webui/services/home.py": [
                 'svc._replay_for(aid, acc_txs, rev=snap["rev"])',
                 'svc._replay_for(acc["id"], acc_txs,\n'
-                '                                                '
+                '                                            '
                 'rev=snap["rev"])',
                 '_psvc()._replay_for(\n'
                 '                        aid, _atxs, rev=_psnap["rev"])',
@@ -3398,3 +3398,47 @@ def test_a_partial_nextlink_walk_never_publishes_to_the_cache(monkeypatch):
     # and the cache never carried it
     with f._cache_lock:
         assert not [k for k in f._cache if k.startswith("series:11:")]
+
+
+# ── N. recent_sessions — the market session calendar ───────────────────────
+
+class TestV2214RecentSessions:
+    """[v2.2.1.14] The resumo mês baseline's calendar — the last n
+    sessions (the dates ANY security printed, ASC, the DB's own latest
+    — never today's clock)."""
+
+    def test_reads_the_dbs_own_latest_sessions_asc(self, cotahist_db):
+        _seed(cotahist_db, [
+            ("2026-11-17", "PETR4", 2, 39.00, 40.00, 39.50),
+            ("2026-11-18", "PETR4", 2, 38.00, 38.20, 37.10),
+            ("2026-11-19", "PETR4", 2, 37.00, 37.40, 36.90),
+        ])
+        res = recent_sessions(2)
+        assert res["status"] == "ok"
+        assert res["sessions"] == ["2026-11-18", "2026-11-19"]
+
+    def test_a_fractional_only_session_still_counts(self, cotahist_db):
+        """The calendar carries NO universe filter — a session where
+        only the fractional market printed is still a market session."""
+        _seed(cotahist_db, [
+            ("2026-11-18", "PETR4F", 96, 38.00, None, None, 70),
+            ("2026-11-19", "PETR4", 2, 37.00, 37.40, 36.90),
+        ])
+        res = recent_sessions(5)
+        assert res["status"] == "ok"
+        assert res["sessions"] == ["2026-11-18", "2026-11-19"]
+
+    def test_n_bigger_than_the_table_answers_what_exists(
+            self, cotahist_db):
+        _seed(cotahist_db, [
+            ("2026-11-18", "PETR4", 2, 38.00, None, None),
+            ("2026-11-19", "PETR4", 2, 37.00, None, None),
+        ])
+        res = recent_sessions(22)
+        assert res["status"] == "ok"
+        assert res["sessions"] == ["2026-11-18", "2026-11-19"]
+
+    def test_an_empty_table_answers_not_found(self, cotahist_db):
+        res = recent_sessions(22)
+        assert res["status"] == "not_found"
+        assert res["sessions"] == []

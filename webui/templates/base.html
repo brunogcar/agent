@@ -1,20 +1,32 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
-[v2.2.1.13] THE SIGNED-BASIS + HONEST-WIDGETS + REVIEW ROUND — the
+[v2.2.1.14] THE REVIEW-FIX + USER-LOGO + ALERT-ROW-GRID ROUND — the
 version log:
-  - ?v=177/?v=176 (app.js/app.css — the v2.2.1.13 round: the 💼
-    resumo's user's grid order (patrimônio · caixa on the first line)
-    + the signed-basis Resultado (total) + the cash completeness flag
-    (portfolio_perf.resumo_report — openai 1/2/3); the widgets'
-    ⭐-only scope select + the ONE scoped read with its honest error
-    state (openai 4/6); the alert rows' per-entry icons retired; the
-    alert manager's value-keyed 🗑️ (openai 9); the after-hours session
-    key normalized [:10] at the source (openai 5); the counts scan
-    pushed into SQLite with the shared bucket vocabulary (deepseek
-    2/3/4/9); the prov-size read-time height migration retired (the
-    user's "reverts to its default" report); the IMAGE LOGO —
-    webui/static/img/brafin-logo.png rides the SVG's own 26px slot
-    (the user's ask: "i want to use this image as BraFin logo")).
+  - ?v=178/?v=177 (app.js/app.css — the v2.2.1.14 round: openai's
+    review on v2.2.1.13 — the widgets' boot NORMALIZES the persisted
+    scope against the fresh payload's offered set BEFORE the
+    persisted-scope fetch (openai 1 — a lost ⭐ / a deleted account
+    never fetches phantom numbers under the "Todas as contas"
+    label); the ⚠️/🌐 alert rows' FLAGLESS grids (the user's report:
+    "last updated messed a bit with its CSS after removing icons, its
+    columns are messed, data displays in a odd way" — the 22px dead
+    flag column the removed icon span owned left with it); and the
+    USER'S OWN BraFin logo — webui/static/img/brafin-logo.png now
+    carries the user's uploaded mark BIT FOR BIT (the user's report:
+    "still see the one you created… not the logo i provided"),
+    object-fit: contain, no generated ring).
+
+[v2.2.1.13] THE SIGNED-BASIS + HONEST-WIDGETS ROUND — the version
+log: the 💼 resumo's user's grid order + the signed-basis
+Resultado (total) + the cash completeness flag (openai 1/2/3); the
+widgets' ⭐-only scope select + the ONE scoped read with its honest
+error state (openai 4/6); the alert rows' per-entry icons retired;
+the alert manager's value-keyed 🗑️ (openai 9); the after-hours
+session key normalized [:10] at the source (openai 5); the counts
+scan pushed into SQLite with the shared bucket vocabulary (deepseek
+2/3/4/9); the prov-size read-time height migration retired; the
+image logo slot (v2.2.1.13's generated mark — replaced by the user's
+own this round).
 
 [v2.2.1.3] THE WATCH-ON-CARTEIRA + SIM-FIX + TERMO/AFTER-HOURS +
 INDICATOR-GROUPS ROUND — the version log:
@@ -799,7 +811,7 @@ options opening tabs" round):
      so the original class rule never matched and the footers never
      stuck). #}
   <!-- [v2.2.1.10] the load clock's own rules. -->
-  <link rel="stylesheet" href="/static/css/app.css?v=176">
+  <link rel="stylesheet" href="/static/css/app.css?v=177">
 </head>
 <body>
   <div class="app-shell">
@@ -1622,6 +1634,6 @@ options opening tabs" round):
   <!-- [v2.2.1.11] the global alerts sidebar module + the honest badge
        counts + the term fences + the load-clock cleanup + the
        Brasília month shade — one more bump. -->
-  <script src="/static/js/app.js?v=177"></script>
+  <script src="/static/js/app.js?v=178"></script>
 </body>
 </html>

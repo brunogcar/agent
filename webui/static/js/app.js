@@ -1,22 +1,33 @@
 /* webui/static/js/app.js — client-side app logic.
  *
- * [v2.2.1.13] THE SIGNED-BASIS + HONEST-WIDGETS + REVIEW ROUND (the
- * user's list + openai/deepseek/claude's reviews on v2.2.1.12):
- *   - _hsScopeOptions offers only the ⭐-starred accounts/users (the
- *     user's report: "it displays all the users and carteiras, not
- *     just the ones with ⭐" — the sim widget's own offered-set rule).
+ * [v2.2.1.14] THE REVIEW-FIX + ALERT-ROW-GRID + USER-LOGO ROUND
+ * (openai's review on v2.2.1.13 + the user's two reports):
+ *   - THE BOOT NORMALIZES BEFORE IT FETCHES (openai 1 — the boot path
+ *     re-read a persisted scope BEFORE _hsNormScope checked it against
+ *     the fresh payload's offered set, so a scope that lost its ⭐ (or
+ *     a deleted account) fetched its own phantom numbers and only
+ *     then normalized the SELECT to "Todas as contas" — account-only
+ *     figures painted under the consolidated label. Both widgets now
+ *     normalize the persisted scope against the boot payload FIRST;
+ *     a phantom scope reads 'all' and paints the consolidated seed).
+ *   - THE ALERT ROW GRIDS LOST THEIR DEAD FLAG COLUMN (the user's
+ *     report: the ⚠️ Alertas de preço / 🌐 Alertas de mercado columns
+ *     "messed, data displays in an odd way" after v2.2.1.13 dropped
+ *     the per-entry icon span): the CSS grids kept the 22px flag
+ *     column the removed span owned, so the ticker rode the dead
+ *     gutter and the due span started at the wrong column — the
+ *     grids now speak the flagless row's own columns (see app.css).
+ *
+ * [v2.2.1.13] THE SIGNED-BASIS + HONEST-WIDGETS ROUND:
+ *   - _hsScopeOptions offers only the ⭐-starred accounts/users.
  *   - _hsScopeRead — the ONE scoped fetch both widgets' flights ride
  *     (the select's change AND the boot path's persisted-scope
- *     re-read; openai 4 — a fresh Painel payload's consolidated seed
- *     never paints under another scope's selection; openai 6 — a
- *     failed JSON answer renders the honest error state).
+ *     re-read; a failed JSON answer renders the honest error state).
  *   - _hsNormScope — a persisted scope normalizes against the offered
  *     set (a deleted account / a lost ⭐ reads 'all').
- *   - The ⚠️/🌐 alert rows lost their per-ENTRY icons (the user's
- *     report: "the entries have the icons infront of the info like
- *     the widget header — its not needed per entrie").
- *   - The alert manager's 🗑️ rides the VALUE KEY (openai 9 — never
- *     a flat index the rendered list can go stale against).
+ *   - The ⚠️/🌐 alert rows lost their per-ENTRY icons.
+ *   - The alert manager's 🗑️ rides the VALUE KEY (never a flat index
+ *     the rendered list can go stale against).
  *   - The fin-ratio fallbacks require POSITIVE denominators + the
  *     Payout line keeps its null gaps (claude's standing review).
  *
@@ -15889,11 +15900,25 @@ function renderHome(grid, data) {
     if (e.id === 'alert:div_heat') _heatCardData = m.d;
   });
   if (_portCardData && document.getElementById('home-port-body')) {
+    // [v2.2.1.14] openai 1 — NORMALIZE BEFORE THE BOOT FLIGHT: the
+    // persisted scope checks itself against THIS payload's offered
+    // set first (a lost ⭐ / a deleted account reads 'all' NOW), so a
+    // phantom scope never fetches its own numbers under the select
+    // the render would then relabel "Todas as contas" — the boot
+    // either re-reads a LIVE scope or paints the consolidated seed.
+    _homePortScope = _hsNormScope(_homePortScope,
+                                   _portCardData.accounts || [],
+                                   _portCardData.users || []);
     if (_homePortScope && _homePortScope !== 'all')
       _hsScopeRead(_portCardData, 'port');
     else homePortRenderBody(_portCardData);
   }
   if (_heatCardData && document.getElementById('home-heat-body')) {
+    // [v2.2.1.14] openai 1 — the heatmap's own boot normalization (the
+    // 💼 body's contract above — a phantom scope never re-fetches).
+    _homeHeatScope = _hsNormScope(_homeHeatScope,
+                                   _heatCardData.accounts || [],
+                                   _heatCardData.users || []);
     if (_homeHeatScope && _homeHeatScope !== 'all')
       _hsScopeRead(_heatCardData, 'heat');
     else homeHeatRenderBody(_heatCardData);

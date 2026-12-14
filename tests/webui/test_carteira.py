@@ -3025,6 +3025,144 @@ class TestV2212ResumoScope:
         assert caixa["value_br"] == "—"
         assert "indisponível" in caixa["due_br"]
 
+    def test_resumo_total_flags_a_missing_pm_across_three_accounts(
+            self, svc, monkeypatch):
+        """[v2.2.1.14] openai (on v2.2.1.13) — a ticker held in THREE
+        accounts with mixed longs/shorts where ONE leg's PM is genuinely
+        missing (the replay's pm reads NaN — the replay itself never
+        yields a None pm, so the wrapper forces the completeness gap):
+        the total answers "—" with its why while the day result keeps
+        its OWN completeness (each cell owns its own flag — one bad PM
+        never blankets the read)."""
+        from webui.services.portfolio_perf import resumo_report
+        _u1, a1 = _seed(svc, "Ana", "Long")
+        _u2, a2 = _seed(svc, "Beto", "Hedge")
+        _u3, a3 = _seed(svc, "Caio", "Broken")
+        assert _tx(svc, a1, quantity=100, price=10.0)["ok"]
+        assert _tx(svc, a2, type="sell", quantity=50, price=12.0)["ok"]
+        assert _tx(svc, a3, quantity=40, price=10.0)["ok"]
+        _orig_replay = svc._replay_for
+
+        def _replay_missing_pm(account_id, txs, rev=None):
+            raw, shorts = _orig_replay(account_id, txs, rev=rev)
+            if account_id == a3 and "PETR4" in raw:
+                raw = dict(raw)
+                raw["PETR4"] = dict(raw["PETR4"],
+                                     pm=float("nan"))   # genuinely NaN
+            return raw, shorts
+
+        monkeypatch.setattr(svc, "_replay_for", _replay_missing_pm)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 11.00,
+                         "prev_close": 10.50, "refdate": "2026-12-05"}]})
+        # resumo_report resolves portfolio_service in ITS OWN module —
+        # patch the binding the walk actually reads (the portfolio.py
+        # attr alone would leave the real singleton serving the store)
+        import webui.services.portfolio_perf as perfmod
+        monkeypatch.setattr(perfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        # held = +100 − 50 + 40 = 90 → patrimônio 990, day +45
+        pat = next(i for i in rep["items"] if i["code"] == "Patrimônio")
+        assert pat["value_br"] == "R$ 990,00"
+        dia = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (dia)")
+        assert dia["value_br"] == "+R$ 45,00"
+        # the total owns the honest "—" (the NaN PM in ONE leg)
+        tot = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (total)")
+        assert tot["value_br"] == "—"
+        assert "preço médio" in tot["due_br"]
+
+    def test_resumo_total_reads_a_cross_account_washout(self, svc,
+                                                        monkeypatch):
+        """[v2.2.1.14] openai — a cross-account WASHOUT (net qty 0,
+        both legs' PM complete): the value reads its honest R$ 0,00 and
+        the signed basis keeps its own truth (+100 @ 10 hedged by
+        −100 @ 12 → basis −200 → the total answers the round trip's
+        +R$ 200,00, COMPLETE — never a blanketing "—" over a net-zero
+        book)."""
+        from webui.services.portfolio_perf import resumo_report
+        _u1, a1 = _seed(svc, "Ana", "Long")
+        _u2, a2 = _seed(svc, "Beto", "Short")
+        assert _tx(svc, a1, quantity=100, price=10.0)["ok"]
+        assert _tx(svc, a2, type="sell", quantity=100, price=12.0)["ok"]
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 11.00,
+                         "prev_close": 10.50, "refdate": "2026-12-05"}]})
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        pat = next(i for i in rep["items"] if i["code"] == "Patrimônio")
+        assert pat["value_br"] == "R$ 0,00"
+        tot = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (total)")
+        assert tot["value_br"] == "+R$ 200,00"
+
+    def test_resumo_total_flags_a_washout_with_a_missing_leg(
+            self, svc, monkeypatch):
+        """[v2.2.1.14] openai — the same cross-account washout with ONE
+        leg's PM missing (forced NaN through the replay wrapper): the
+        value still reads R$ 0,00 (its own completeness) while the
+        TOTAL answers "—" — the basis is genuinely incomplete."""
+        from webui.services.portfolio_perf import resumo_report
+        _u1, a1 = _seed(svc, "Ana", "Long")
+        _u2, a2 = _seed(svc, "Beto", "BrokenShort")
+        assert _tx(svc, a1, quantity=100, price=10.0)["ok"]
+        assert _tx(svc, a2, type="sell", quantity=100, price=12.0)["ok"]
+        _orig_replay = svc._replay_for
+
+        def _replay_missing_pm(account_id, txs, rev=None):
+            raw, shorts = _orig_replay(account_id, txs, rev=rev)
+            if account_id == a2 and "PETR4" in raw:
+                raw = dict(raw)
+                raw["PETR4"] = dict(raw["PETR4"], pm=float("nan"))
+            return raw, shorts
+
+        monkeypatch.setattr(svc, "_replay_for", _replay_missing_pm)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 11.00,
+                         "prev_close": 10.50, "refdate": "2026-12-05"}]})
+        import webui.services.portfolio_perf as perfmod
+        monkeypatch.setattr(perfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        pat = next(i for i in rep["items"] if i["code"] == "Patrimônio")
+        assert pat["value_br"] == "R$ 0,00"
+        tot = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (total)")
+        assert tot["value_br"] == "—"
+        assert "preço médio" in tot["due_br"]
+
+    def test_resumo_answers_a_cash_only_book(self, svc, monkeypatch):
+        """[v2.2.1.14] openai — a book with fund movements but NO
+        transactions still answers its six cells: the caixa reads LIVE,
+        patrimônio its honest R$ 0,00 with its why — never the old
+        "Posição zerada"/"Sem carteira ainda" empty that buried a
+        funded balance behind "no book"."""
+        from webui.services.portfolio_perf import resumo_report
+        _uid, aid = _seed(svc)
+        assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                                 "date": "2026-01-02", "amount": 1000.0,
+                                 "note": "aporte"})["ok"]
+        import webui.services.portfolio_perf as perfmod
+        monkeypatch.setattr(perfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        # the six-cell grid rides (the user's own order)
+        assert [i["code"] for i in rep["items"]] == [
+            "Patrimônio", "Caixa disponível", "Resultado (dia)",
+            "Resultado (mês)", "Resultado (ano)", "Resultado (total)"]
+        caixa = next(i for i in rep["items"]
+                     if i["code"] == "Caixa disponível")
+        assert caixa["value_br"] == "R$ 1.000,00"
+        pat = next(i for i in rep["items"] if i["code"] == "Patrimônio")
+        assert pat["value_br"] == "R$ 0,00"
+        assert "só caixa" in pat["due_br"]
+        tot = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (total)")
+        assert tot["value_br"] == "R$ 0,00"
+        assert "sem posições" in tot["due_br"]
+
     def test_the_resumo_route_answers_every_scope(self, client):
         # seed a book through the API (the route walks the real store)
         r = client.post("/api/webui/portfolio/users",
@@ -3052,3 +3190,177 @@ class TestV2212ResumoScope:
         # an INVALID scope answers the 400 contract
         r = client.get("/api/webui/portfolio/resumo?scope=whatever")
         assert r.status_code == 400
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.14] THE TRUE 21-MARKET-SESSION BASELINE — the mês cell reads the
+# MARKET's session calendar (the dates ANY security printed), never the
+# ticker's own 22nd print: every name answers the SAME 21 sessions.
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2214MarketSessionBaseline:
+    """The resumo's Resultado (mês) — same 21 sessions for every name."""
+
+    _SESS = [f"2026-10-{d:02d}" for d in range(1, 31)]      # 30 sessions
+
+    def _seed_cotahist(self, db, rows):
+        """rows: (refdate, symbol, close)."""
+        import sqlite3 as s3
+        conn = s3.connect(str(db))
+        for r in rows:
+            conn.execute(
+                "INSERT INTO cotahist (refdate, symbol, corp_name, bdi_code,"
+                " market_type, close, volume, trade_count, _ingested_at)"
+                " VALUES (?, ?, 'X', 2, 10, ?, 1000, 100, 'x')",
+                (r[0], r[1], r[2]))
+        conn.commit()
+        conn.close()
+
+    def test_thin_ticker_reads_the_market_session_not_its_own_print(
+            self, svc, monkeypatch, cotahist_db):
+        """A paper printing every 5th session reads its last close ON or
+        BEFORE the market's 21-sessions-back session (its note flags the
+        carry) — the old read wanted the ticker's own 22nd print and
+        answered the honest "—" over a paper that HAS a close near the
+        session."""
+        from webui.services.portfolio_perf import resumo_report
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, ticker="PETR4", quantity=2,
+                   price=10.0)["ok"]
+        assert _tx(svc, aid, ticker="VALE3", quantity=3,
+                   price=100.0)["ok"]
+        rows = [(d, "PETR4", 10.0 + i)
+                for i, d in enumerate(self._SESS)]
+        # VALE3 prints only every 5th session (i = 4 · 9 · 14 · 19 · 24 · 29)
+        rows += [(d, "VALE3", 100.0 + i)
+                 for i, d in enumerate(self._SESS) if (i + 1) % 5 == 0]
+        self._seed_cotahist(cotahist_db, rows)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": self._SESS[-1],
+            "symbols": [
+                {"ticker": "PETR4", "close": 40.0,
+                 "prev_close": 39.5, "refdate": self._SESS[-1]},
+                {"ticker": "VALE3", "close": 25.0,
+                 "prev_close": 24.5, "refdate": self._SESS[-1]}]})
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        mes = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (mês)")
+        # 30 sessions → the baseline session is the 22nd back =
+        # _SESS[8] (2026-10-09): PETR4 printed it (close 18.0);
+        # VALE3's last close on-or-before it is _SESS[4] (2026-10-05,
+        # close 104.0) — carried.
+        assert mes["signed"] is True
+        assert mes["value_br"] == "−R$ 193,00"
+        assert mes["due_br"] == ("vs 21 pregões atrás · "
+                                "cotação mais antiga: VALE3")
+
+    def test_every_ticker_answers_the_same_21_sessions(
+            self, svc, monkeypatch, cotahist_db):
+        """The roadmap's own claim: a paper that prints every session up
+        to 2026-10-25 then goes silent still reads the close of the
+        MARKET's baseline session (2026-10-09) — the same session PETR4
+        reads — never its own 22nd-from-last print (2026-10-04)."""
+        from webui.services.portfolio_perf import resumo_report
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, ticker="PETR4", quantity=2,
+                   price=10.0)["ok"]
+        assert _tx(svc, aid, ticker="GOAL3", quantity=1,
+                   price=50.0)["ok"]
+        rows = [(d, "PETR4", 10.0 + i)
+                for i, d in enumerate(self._SESS)]
+        # GOAL3 prints i = 0..24 then goes silent
+        rows += [(d, "GOAL3", 50.0 + i)
+                 for i, d in enumerate(self._SESS) if i <= 24]
+        self._seed_cotahist(cotahist_db, rows)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": self._SESS[-1],
+            "symbols": [
+                {"ticker": "PETR4", "close": 40.0,
+                 "prev_close": 39.5, "refdate": self._SESS[-1]},
+                {"ticker": "GOAL3", "close": 60.0,
+                 "prev_close": 59.5, "refdate": self._SESS[-1]}]})
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        mes = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (mês)")
+        # both baselines are the 2026-10-09 closes: PETR4 18.0 ·
+        # GOAL3 58.0 → 2 × (40 − 18) + 1 × (60 − 58) = +R$ 46,00
+        assert mes["signed"] is True
+        assert mes["value_br"] == "+R$ 46,00"
+        assert mes["due_br"] == "vs 21 pregões atrás"
+
+    def test_a_paper_without_a_baseline_close_stays_incomplete(
+            self, svc, monkeypatch, cotahist_db):
+        """A paper listed INSIDE the 21-session window (its first print
+        AFTER the baseline session) has NO baseline close — the mês
+        answers "—" with its why, never a baseline fabricated off the
+        first print."""
+        from webui.services.portfolio_perf import resumo_report
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, ticker="PETR4", quantity=2,
+                   price=10.0)["ok"]
+        assert _tx(svc, aid, ticker="NEWS6", quantity=1,
+                   price=30.0)["ok"]
+        rows = [(d, "PETR4", 10.0 + i)
+                for i, d in enumerate(self._SESS)]
+        # NEWS6 only lists on the last 5 sessions
+        rows += [(d, "NEWS6", 30.0 + i)
+                 for i, d in enumerate(self._SESS) if i >= 25]
+        self._seed_cotahist(cotahist_db, rows)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": self._SESS[-1],
+            "symbols": [
+                {"ticker": "PETR4", "close": 40.0,
+                 "prev_close": 39.5, "refdate": self._SESS[-1]},
+                {"ticker": "NEWS6", "close": 35.0,
+                 "prev_close": 34.5, "refdate": self._SESS[-1]}]})
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        mes = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (mês)")
+        assert mes["value_br"] == "—"
+        assert mes["due_br"] == "sem cotação há 21 pregões"
+        assert mes["signed"] is False
+
+    def test_a_short_calendar_never_fabricates_a_baseline(
+            self, svc, monkeypatch, cotahist_db):
+        """A fresh DB with only 10 sessions synced: the calendar cannot
+        name the 21-sessions-back session, so the mês reads "—"
+        (never a fallback to the ticker's own-22nd-print read)."""
+        from webui.services.portfolio_perf import resumo_report
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, ticker="PETR4", quantity=2,
+                   price=10.0)["ok"]
+        self._seed_cotahist(cotahist_db, [
+            (d, "PETR4", 10.0 + i)
+            for i, d in enumerate(self._SESS[:10])])
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": self._SESS[9],
+            "symbols": [{"ticker": "PETR4", "close": 40.0,
+                         "prev_close": 39.5,
+                         "refdate": self._SESS[9]}]})
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        mes = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (mês)")
+        assert mes["value_br"] == "—"
+        assert mes["due_br"] == "sem cotação há 21 pregões"
+
+    def test_no_cotahist_at_all_keeps_the_honest_degrade(
+            self, svc, monkeypatch):
+        """No cotahist.db under the root: the whole baseline read
+            degrades alone — the mês cell answers "—" with its why."""
+        from webui.services.portfolio_perf import resumo_report
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 10.00,
+                         "prev_close": 9.50, "refdate": "2026-12-05"}]})
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        mes = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (mês)")
+        assert mes["value_br"] == "—"
+        assert mes["due_br"] == "sem cotação há 21 pregões"

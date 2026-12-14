@@ -704,3 +704,43 @@ def daily_closes(symbols: list[str], date_from: str) -> dict:
     finally:
         conn.close()
     return {"status": "ok", "symbols": out, "date_from": date_from}
+
+
+def recent_sessions(n: int = 22) -> dict:
+    """The last ``n`` MARKET sessions — the session calendar, ASC.
+
+    [WebUI v2.2.1.14] Powers the Carteira resumo's "Resultado (mês) —
+    vs 21 pregões atrás" baseline (the roadmap's true-21-market-session
+    item): the calendar gives the ONE baseline session every held
+    ticker reads against, so a thinly traded paper's "21 pregões" is
+    the MARKET's last 21 sessions — never "whenever this one happened
+    to print". No BDI/universe filter rides the query — a session is
+    a session (the dates ANY security printed, mirroring
+    market_snapshot()'s own Step-1 scan: reverse index walk on
+    idx_cotahist_refdate, microseconds even on a multi-year table).
+
+    Returns ``{"status": "ok", "sessions": ["2026-11-02", ...]}``
+    (ASC); "not_synced" when cotahist.db is missing, "not_found" when
+    the table is empty — the caller degrades per its own completeness
+    contract.
+    """
+    try:
+        wanted = max(1, int(n))
+    except (TypeError, ValueError):
+        return {"status": "error", "sessions": []}
+    try:
+        conn = connect(read_only=True)
+    except FileNotFoundError as e:
+        return {"status": "not_synced", "error": str(e)}
+    try:
+        rows = [r[0] for r in conn.execute(
+            "SELECT DISTINCT refdate FROM cotahist "
+            "ORDER BY refdate DESC LIMIT ?",
+            (wanted,),
+        ).fetchall()]
+    finally:
+        conn.close()
+    sessions = sorted(str(r) for r in rows if r)
+    if not sessions:
+        return {"status": "not_found", "sessions": []}
+    return {"status": "ok", "sessions": sessions}

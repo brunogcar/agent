@@ -2419,14 +2419,17 @@ class TestTheV22112Round(unittest.TestCase):
                 self.assertIn("self._counts_memo", self.TK)
                 self.assertIn('sig = (_os.path.getmtime(_p), '
                               '_os.path.getsize(_p))', self.TK)
-                # [v2.2.1.13] the SQL pushdown — the five counts ride
-                # ONE COUNT(DISTINCT CASE) pass, the predicates from
-                # the ONE bucket vocabulary the table's listing reads
+                # [v2.2.1.14] the null-safe form — the five counts ride
+                # COUNT(*) over SELECT DISTINCT <the grouped columns>
+                # (openai 3: the old COUNT(DISTINCT CASE … THEN ||'ed
+                # composite END) dropped NULL-bearing composites the
+                # table's GROUP BY kept), the predicates from the ONE
+                # bucket vocabulary the table's listing reads
                 self.assertIn(
                     'from webui.services.extra import _EXTRA_BUCKETS '
                     'as _buckets', self.TK)
                 self.assertIn(
-                    "COUNT(DISTINCT CASE WHEN", self.TK)
+                    "(SELECT COUNT(*) FROM (SELECT DISTINCT ", self.TK)
                 # the empty-signature state memoizes too (deepseek 2 —
                 # a missing catalog never re-pays the failing pass)
                 self.assertIn(
@@ -2438,6 +2441,43 @@ class TestTheV22112Round(unittest.TestCase):
                 # (deepseek 9 — never unbounded across roots)
                 self.assertIn(
                     "list(self._counts_memo.items())[-64:]", self.TK)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 1b. the counts are NULL-SAFE (openai's v2.2.1.13 review) ─────
+    def test_the_counts_survive_null_group_columns(self):
+        """openai (on v2.2.1.13) — the old pass counted COUNT(DISTINCT
+        CASE WHEN … THEN TckrSymb || '|' || SgmtNm || '|' || MktNm END):
+        the '||' concatenation reads SQL NULL whenever ANY grouped
+        column is NULL, so a rights row with a NULL SgmtNm VANISHED
+        from the badge while the table's own GROUP BY kept its group —
+        the badge undercounted the table it opens. The grouped
+        subquery counts it: badge == table BY CONSTRUCTION."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.tickers import TickersService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._instruments(b3, [
+                # a right whose SgmtNm/MktNm are NULL — the concatenating
+                # composite dropped it from the badge; the GROUP BY
+                # listing kept its row
+                ("NULLR1", "RIGHT", "NULL S.A.", "PETR4", "",
+                 "BRNULLCNOR1", None, None, "", "", "", "",
+                 "2026-01-01", ""),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = TickersService().extra_section(sub="rights")
+                # the table rides the NULL group row …
+                self.assertEqual({r["ticker"] for r in out["rows"]},
+                                 {"NULLR1"})
+                # … and the badge counts it (the badge == the table)
+                self.assertEqual(out["counts"]["rights"],
+                                 len(out["rows"]))
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
 
